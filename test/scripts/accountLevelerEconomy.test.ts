@@ -68,6 +68,7 @@ test('secondary gathering uses stocked food and honors the Wilderness setting', 
 test('the first bank check after reaching target discards pending training and starts a sale', async () => {
     const s = snapshot();
     s.stock.coal = 1100;
+    s.stock.coins = 100_000;
     const bot = new AccountLeveler();
     const queued: ActivityPlan = { id: 'old', objective: 'smithing', label: 'Smith', script: 'SmithingBot', settings: {}, needs: [] };
     bot['pendingPlans'] = [queued];

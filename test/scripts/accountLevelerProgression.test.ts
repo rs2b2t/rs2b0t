@@ -156,11 +156,11 @@ test.each([
         expect(work).toHaveBeenCalledTimes(1);
         expect(bot['session'].plan).toBe(plan);
         s.stock[item.toLowerCase()] = 1008;
-        s.bankStock = { [item.toLowerCase()]: 981 };
+        s.bankStock = { ...s.stock, [item.toLowerCase()]: 981 };
         await bot.loop();
         expect(work).toHaveBeenCalledTimes(2);
         expect(bot['session'].plan).toBe(plan);
-        s.bankStock = { [item.toLowerCase()]: 1008 };
+        s.bankStock = { ...s.stock };
         bankOpen = plan.script === 'EssMiner'; carried = 0;
         await bot.loop();
         expect(bot['session'].plan).toBeNull();

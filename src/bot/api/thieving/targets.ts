@@ -7,6 +7,9 @@ interface TargetSpot {
 }
 
 const SPOTS: Record<string, TargetSpot> = {
+    'Man': { anchor: new Tile(2614, 3318, 0), leash: 24 },
+    'Farmer': { anchor: new Tile(2645, 3367, 0), leash: 19 },
+    'Warrior woman': { anchor: new Tile(2629, 3295, 0), leash: 19 },
     'Guard': { anchor: new Tile(2661, 3306, 0), leash: 19 },
     'Knight of Ardougne': { anchor: new Tile(2661, 3306, 0), leash: 29 },
     'Paladin': { anchor: new Tile(2655, 3311, 0), leash: 12 },

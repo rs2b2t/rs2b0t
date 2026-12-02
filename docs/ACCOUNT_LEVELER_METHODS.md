@@ -6,6 +6,8 @@ The default target is 70 in every enabled skill. Each account randomly draws its
 
 The planner checks loaded bank contents, inventory, equipment, levels, quest completion, supplier failures and available gold before choosing work. It buys tools separately from choosing resources: a better pickaxe doesn't force a switch to a higher ore. Completed resource dependencies return to their queued objective.
 
+A bank balance below 100,000 GP starts a cash refill with ArdyThiever. It pickpockets men from level 1, farmers from 10, warrior women from 25, guards from 40 and Knights of Ardougne from 55. The refill survives reconnects and ends when the bank holds 1,000,000 GP. The leveler then resumes its interrupted objective. Regular Thieving skill training follows its own level target.
+
 ## Lost City and dragon weapons
 
 Lost City joins the rotation once Crafting reaches 31 and Woodcutting reaches 36. The planner prepares food and Strike runes, leaves melee equipment behind for Entrana, and reserves a way out of Zanaris: a Diamond, a cuttable Uncut diamond, or Varrock teleport supplies with Magic 25. Unavailable supplies defer the quest while other training continues.

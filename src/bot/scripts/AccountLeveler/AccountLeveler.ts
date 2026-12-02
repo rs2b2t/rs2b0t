@@ -43,6 +43,7 @@ import { ScriptAborted } from '../../runtime/ScriptContext.js';
 import { ScriptActivity } from '../../runtime/ScriptActivity.js';
 import { ScriptRegistry, type ScriptMeta } from '../../runtime/ScriptRegistry.js';
 import { ScriptRunner } from '../../runtime/ScriptRunner.js';
+import { REFILL_BELOW, RECOVERY_GOAL, recoveryPlan, type ThievingRecovery } from './thievingRecovery.js';
 import type { SettingsSchema } from '../../runtime/Settings.js';
 import { dragonSwordSupply, emptyMemory, enabledSkills, planNext, readySupplierSaleItems, resolveActivity } from './planner.js';
 import { LevelerSession, usesActivityCooldown } from './session.js';
@@ -106,6 +107,7 @@ export default class AccountLeveler extends LoopingBot {
     private retry: ActivityPlan | null = null;
     private resetCount = 0;
     private waitingUntil = 0;
+    private thievingRecovery?: ThievingRecovery;
     private target = 70;
     private dragonStage?: number;
     private wilderness = true;
@@ -139,7 +141,7 @@ export default class AccountLeveler extends LoopingBot {
     private sampleCrowd(now: number): void {
         this.nextCrowdSample = now + 1000;
         const plan = this.session.plan;
-        if (!plan || this.crowdedPlan === plan) return;
+        if (!plan || this.thievingRecovery || this.crowdedPlan === plan) return;
         const area = trainingArea(plan);
         if (!area) return;
         const child = this.activity.child;
@@ -236,6 +238,13 @@ export default class AccountLeveler extends LoopingBot {
                 return;
             }
             const snapshot = this.snapshot();
+            if (!this.thievingRecovery && Bank.ready() && snapshot.bankReady && bankedStockOf(snapshot, 'Coins') < REFILL_BELOW) {
+                this.beginThievingRecovery();
+                this.activity.stop();
+                this.session.resupply(Date.now());
+                this.phase = 'bank';
+                return;
+            }
             const outgrewNet = plan.script === 'Fisher' && plan.settings.fishMethod === FISH[0].method && snapshot.levels.fishing >= 40;
             if (outgrewNet || plan.deathWalk && combatLevel(snapshot.levels) >= 15 && !Game.inCombat()) {
                 this.activity.stop();
@@ -455,18 +464,43 @@ export default class AccountLeveler extends LoopingBot {
         this.save();
     }
 
+    private beginThievingRecovery(): void {
+        if (this.thievingRecovery) return;
+        this.thievingRecovery = { basis: 'bank', resume: this.session.memory.objective ?? this.displayPlan?.objective ?? null };
+        this.pendingPlans = [];
+        this.retry = null;
+        this.setStatus('Bank below 100,000 GP; starting Ardougne thieving to bank 1,000,000 GP');
+    }
+
     private async selectAndStart(): Promise<void> {
         this.actions.destination = undefined;
         this.shoppingBudget = 0;
         this.setStatus('checking supplies at the nearest bank');
         if (!Bank.isOpen()) await BankTeleport.cast(String(this.displayPlan?.bankTeleport ?? this.displayPlan?.settings.bankTeleport ?? 'Off'), message => this.log(message), this.displayPlan?.script === 'GreenDragon');
         if (!(await this.supplies.bank())) throw new Error('Nearest bank could not be opened');
+        let snapshot = this.snapshot();
+        if (snapshot.bankReady && snapshot.levels.thieving > 0 && bankedStockOf(snapshot, 'Coins') < REFILL_BELOW) this.beginThievingRecovery();
         const supplierOnly = this.settings.bool('supplierOnly', false);
-        if (this.bankClueId !== undefined || Inventory.items().some(item => supplierOnly || item.noted && item.name === 'Rune essence')) {
+        const needsDeposit = this.bankClueId !== undefined || Inventory.items().some(item => supplierOnly || item.noted && item.name === 'Rune essence');
+        const depositRefill = this.thievingRecovery && stockOf(snapshot, 'Coins') >= RECOVERY_GOAL && bankedStockOf(snapshot, 'Coins') < RECOVERY_GOAL;
+        if (needsDeposit || depositRefill) {
             await this.supplies.deposit();
             this.bankClueId = undefined;
+            if (depositRefill) await Execution.delayUntil(() => bankedStockOf(this.snapshot(), 'Coins') >= RECOVERY_GOAL, 4000);
+            snapshot = this.snapshot();
         }
-        let snapshot = this.snapshot();
+        if (this.thievingRecovery) {
+            if (!snapshot.bankReady || !(snapshot.levels.thieving > 0)) return;
+            const banked = bankedStockOf(snapshot, 'Coins');
+            if (banked < RECOVERY_GOAL) {
+                if (depositRefill) return;
+                return this.startPlannedActivity(recoveryPlan(snapshot, banked), snapshot);
+            }
+            this.session.memory.objective = this.thievingRecovery.resume;
+            this.thievingRecovery = undefined;
+            this.retry = null;
+            this.setStatus('Bank holds 1,000,000 GP. Resuming the original goal');
+        }
         if (snapshot.supplierOnly || snapshot.supplySeers && snapshot.bankReady && snapshot.mode !== 'Hard clue farming' && enabledSkills.every(skill => snapshot.levels[skill] >= snapshot.target)) {
             this.retry = null;
             this.pendingPlans = [];
@@ -741,6 +775,10 @@ export default class AccountLeveler extends LoopingBot {
     }
 
     private reached(plan: ActivityPlan, snapshot: LevelerSnapshot): boolean {
+        if (this.thievingRecovery && plan.script === 'ArdyThiever') {
+            if (snapshot.bankReady && stockOf(snapshot, 'Coins') >= RECOVERY_GOAL) return true;
+            return !!plan.prerequisiteLevels && Object.entries(plan.prerequisiteLevels).every(([skill, level]) => snapshot.levels[skill] >= level);
+        }
         if (plan.script === 'EssMiner' && plan.output && (!Bank.isOpen() || !Bank.ready() || Inventory.count(plan.output.item) > 0)) return false;
         if (snapshot.supplierOnly && plan.output && Bank.isOpen() && readySupplierSaleItems(snapshot, this.session.memory).length) return true;
         if (plan.output && (snapshot.supplierOnly || banksGatheredResource(plan))) return snapshot.bankReady && bankedStockOf(snapshot, requirementKey(plan.output)) >= plan.output.count;
@@ -845,9 +883,13 @@ export default class AccountLeveler extends LoopingBot {
         const key = this.key();
         if (!key) return;
         try {
-            const saved = JSON.parse(this.storage()?.getItem(key) ?? '{}') as Partial<SessionMemory> & { diagnostics?: { history?: { at: number; message: string }[]; failure?: FailureDiagnostic } };
+            const saved = JSON.parse(this.storage()?.getItem(key) ?? '{}') as Partial<SessionMemory> & { thievingRecovery?: ThievingRecovery; diagnostics?: { history?: { at: number; message: string }[]; failure?: FailureDiagnostic } };
+            const recovery = saved.thievingRecovery;
+            const validResume = recovery && (recovery.resume === null || typeof recovery.resume === 'string');
+            this.thievingRecovery = validResume && recovery.basis === 'bank' ? recovery : undefined;
             const memory = emptyMemory();
             memory.objective = typeof saved.objective === 'string' && enabledSkills.includes(saved.objective) ? saved.objective : null;
+            if (validResume && !this.thievingRecovery) memory.objective = recovery.resume;
             memory.recent = Array.isArray(saved.recent) ? saved.recent.filter(v => typeof v === 'string').slice(-6) : [];
             for (const field of ['attempted', 'cooldowns'] as const) {
                 const values = saved[field];
@@ -868,7 +910,7 @@ export default class AccountLeveler extends LoopingBot {
         const key = this.key();
         if (!key) return;
         try {
-            this.storage()?.setItem(key, JSON.stringify({ ...this.session.memory, diagnostics: {
+            this.storage()?.setItem(key, JSON.stringify({ ...this.session.memory, thievingRecovery: this.thievingRecovery, diagnostics: {
                 action: this.status, detail: this.detail, plan: this.displayPlan?.label, failure: this.lastFailure,
                 tile: Game.tile(), destination: this.actions.destination,
                 queue: this.actions.items, history: this.actions.history.slice(-20)

@@ -11,7 +11,7 @@ import type { ActivityPlan, LevelerSnapshot } from '#/bot/scripts/AccountLeveler
 afterEach(() => mock.restore());
 
 const snapshot = (): LevelerSnapshot => ({
-    stock: { coal: 1000 }, bankStock: { coal: 1000 }, bankReady: true, quests: {},
+    stock: { coal: 1000, coins: 100_000 }, bankStock: { coal: 1000, coins: 100_000 }, bankReady: true, quests: {},
     levels: Object.fromEntries(enabledSkills.map(skill => [skill, 1])), target: 70,
     supplierOnly: true, seersWorld: true, supplySeers: false, wilderness: false, mode: 'Hard clue farming', now: Date.now()
 });
@@ -30,7 +30,7 @@ test('supplier banks the last load and starts a market sale ahead of clues and q
     bot['pendingPlans'] = [training];
     bot['retry'] = training;
     let banked = false;
-    bot['snapshot'] = () => ({ ...snapshot(), bankStock: { coal: banked ? 1000 : 990 } });
+    bot['snapshot'] = () => ({ ...snapshot(), bankStock: { coal: banked ? 1000 : 990, coins: 100_000 } });
     spyOn(Bank, 'isOpen').mockReturnValue(true);
     spyOn(Inventory, 'items').mockReturnValue([{ name: 'Coal', count: 10 }] as ReturnType<typeof Inventory.items>);
     spyOn(bot['supplies'], 'bank').mockResolvedValue(true);
