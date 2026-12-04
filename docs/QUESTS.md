@@ -15,6 +15,7 @@ provisioning, the queue, the watchdog and execution.
 | [Quest preparation audit](reference/quest-preparation-audit.md) | requirements and recovery caveats for all 63 quests |
 | [Exec primitives](reference/quest-primitives.md) | the shared step executors |
 | [Fight model](reference/quest-fight-model.md) | pricing a fight from content stats before it starts |
+| [Fight step](reference/quest-fight-step.md) | the shared fight loop, when it leaves a fight, and the prayer hold |
 | [Eligibility](reference/quest-eligibility.md) | requirement gating, official reqs vs bot-proven floors |
 | [Why quest state is not read from varps](decisions/quest-state-not-varps.md) | what the client cannot see, and what to read instead |
 | [Add a quest](how-to/add-a-quest.md) | the six steps, and which def to start from |

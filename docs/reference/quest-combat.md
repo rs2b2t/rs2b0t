@@ -32,12 +32,14 @@ three shapes and `prayerUpkeep()` is called from each:
 | a step that returns to the engine each pass | `QuestEngine` tick | Dragon Slayer, Witch's House |
 | a loop that already runs `Sustain` | the quester's `Sustain` hook | Fight Arena, Heroes' Quest, Horror from the Deep, Troll Stronghold |
 | a loop that owns the bot for minutes | the loop itself | Fremennik Trials, Underground Pass (via `driveUntil`), Vampire Slayer |
+| a [`fight` step](quest-fight-step.md) with `pray` | the quester's `Sustain` hook, with the protection held | none yet |
 
 | Situation | Action |
 |---|---|
 | in combat, points at `PRAYER_FLOOR`, a dose held | drink |
 | in combat, protection down and available | raise it |
 | the fight ends | drop it, held through the walk out it empties the flask |
+| a `fight` step holds it | keep it up between swings, drink at the floor in or out of combat |
 | Prayer below the prayer's level | log once, fight on food alone |
 
 Doses join the float like food, drawn once. Declared only on the nine quests above, whose fights

@@ -4,8 +4,8 @@
 
 [`quests/fight/`](../../src/bot/api/ai/quests/fight/) prices a quest fight before the account
 starts it: whether the pack and the account's levels win it with a margin, and how much food it
-costs. Every function is pure. No quest calls it yet; a fight step reads it to wait, top up or
-refuse.
+costs. Every function is pure. The [fight step](quest-fight-step.md) reads it to price a fight,
+top up and leave.
 
 | File | Holds |
 |---|---|
@@ -112,5 +112,6 @@ Both read `CONTENT_DIR`. A value the config leaves out takes the content default
 
 ## See also
 
+- [Quest fight step](quest-fight-step.md)
 - [Quest combat](quest-combat.md)
 - [Quest provisioning](quest-provisioning.md)

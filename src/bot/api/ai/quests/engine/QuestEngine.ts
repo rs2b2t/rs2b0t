@@ -115,6 +115,7 @@ function describeStep(step: QuestStep): string {
         case 'deposit': return `bank all but ${step.keep.length} kept item type(s)`;
         case 'mineRock': return `mine ${step.item}`;
         case 'buy': return `buy ${step.qty}× ${step.item} from ${step.shop.npc}`;
+        case 'fight': return `fight ${step.npc}`;
         case 'custom': return step.name;
         case 'wait': return step.reason;
         case 'done': return 'done';
