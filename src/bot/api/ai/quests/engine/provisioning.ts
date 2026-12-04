@@ -157,3 +157,22 @@ export function coinFloatPlan(
     }
     return floatDrawPlan(held, banked, target, alreadyDrawn);
 }
+
+/** The kit label of the engine's one-time food redraw. */
+export const FOOD_REDRAW_KIT = 'food again';
+
+/**
+ * Why: the food float stays closed while the quest eats, so a quest that ate its float on a walk met its next fight with none.
+ * Why: a module that asks (`foodAgain`) reopens it once per run, and a redraw the bank cannot cover leaves the one chance unspent.
+ */
+export function foodRedrawPlan(
+    held: number,
+    banked: number,
+    target: number,
+    state: { drawn: boolean; redrawn: boolean; wanted: boolean }
+): { qty: number } {
+    if (!state.drawn || state.redrawn || !state.wanted) {
+        return { qty: 0 };
+    }
+    return { qty: Math.max(0, Math.min(target - held, banked)) };
+}

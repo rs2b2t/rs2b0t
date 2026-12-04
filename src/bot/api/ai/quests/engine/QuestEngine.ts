@@ -21,7 +21,10 @@ import { QUEST_DEFS, defById } from '../defs/index.js';
 import { executeStep } from '../exec/steps.js';
 import { prepareQuestRetaliation } from './retaliation.js';
 import type { BankInventorySnapshot, PlayerState, QuestEligibility, QuestRecord } from '../types.js';
-import { COIN_FLOAT, coinFloatPlan, depositPlan, floatDrawPlan, planProvisioning, shouldFreshenPack } from './provisioning.js';
+import { COIN_FLOAT, FOOD_REDRAW_KIT, coinFloatPlan, depositPlan, floatDrawPlan, foodRedrawPlan, planProvisioning, shouldFreshenPack } from './provisioning.js';
+import { BANKED_DRAW_CAP, BANKED_DRAW_KIT, drawBankedQuestItems } from './bankedDraw.js';
+import { guardModules } from './dropGuard.js';
+import { RoomNotes } from './room.js';
 
 export { COIN_FLOAT };
 import { nextQuest, queueRows, type QueueRow } from './queue.js';
@@ -70,6 +73,12 @@ const FRESH_GIVE_UP = 3;
 
 export const PROVISION_BANK = new Tile(3093, 3243, 0);
 
+function packIds(): Map<number, number> {
+    const counts = new Map<number, number>();
+    for (const item of Inventory.items()) counts.set(item.id, (counts.get(item.id) ?? 0) + item.count);
+    return counts;
+}
+
 function equipmentCounts(): Map<string, number> {
     const counts = new Map<string, number>();
     for (const item of Equipment.items()) {
@@ -112,7 +121,7 @@ function describeStep(step: QuestStep): string {
         case 'scanBank': return 'check the bank';
         case 'withdraw': return `withdraw ${step.items.map(i => `${i.name}×${i.qty}`).join(', ')}`;
         // Family Crest banks its coin float mid-quest, so this isn't always previous-quest spillover.
-        case 'deposit': return `bank all but ${step.keep.length} kept item type(s)`;
+        case 'deposit': return `bank all but ${step.keep.length} kept item type(s)${step.reason ? ` (${step.reason})` : ''}`;
         case 'mineRock': return `mine ${step.item}`;
         case 'buy': return `buy ${step.qty}× ${step.item} from ${step.shop.npc}`;
         case 'custom': return step.name;
@@ -149,6 +158,10 @@ export class QuestEngine implements Task {
     private readonly foodDrawn = new Set<string>();
     private readonly potionsDrawn = new Set<string>();
     private readonly coinsDrawn = new Set<string>();
+    private readonly foodRedrawn = new Set<string>();
+    private readonly bankedDraws = new Map<string, Map<number, number>>();
+    private readonly bankedDrawFailed = new Set<string>();
+    private readonly roomNotes = new RoomNotes();
     private readonly blocked = new Map<string, string[]>();
     /** Modules that have already emitted {@link QuestModule.warnReadiness}. */
     private readonly readinessWarned = new Set<string>();
@@ -180,7 +193,9 @@ export class QuestEngine implements Task {
 
     private readonly coordination = new Map<string, { stage?: number }>();
 
-    constructor(private readonly host: QuestHost) {}
+    constructor(private readonly host: QuestHost) {
+        guardModules(QUEST_DEFS);
+    }
 
     coordinationProgress(): ReadonlyMap<string, { stage?: number }> { return this.coordination; }
 
@@ -389,6 +404,7 @@ export class QuestEngine implements Task {
             this.foodDrawn.delete(id);
             this.potionsDrawn.delete(id);
             this.coinsDrawn.delete(id);
+            this.clearEngineDraws(id);
             this.blocked.delete(id);
             this.resetWatchdog();
             this.runningId = null;
@@ -514,6 +530,8 @@ export class QuestEngine implements Task {
             step = module.decide(snap);
         }
 
+        if (!inQuestArea) step = this.engineDraw(module, id, snap, step);
+
         if (!inQuestArea && await this.prepareResume(module, id, snap, rows, step)) return;
 
         const partnerWaiting = (step.kind === 'wait' || step.kind === 'custom') && step.cooperative === true
@@ -588,6 +606,15 @@ export class QuestEngine implements Task {
             this.waitCount = 0;
         }
 
+        const roomRepeat = step.kind === 'deposit' ? this.roomNotes.repeat(step, packIds()) : null;
+        if (roomRepeat) {
+            this.host.log(`${module.record.name}: ${roomRepeat} — parking`);
+            this.parkOrGiveUp(id, module.record.name, [roomRepeat]);
+            this.resetWatchdog();
+            this.runningId = null;
+            return;
+        }
+
         const bankAwareStep: QuestStep = step.kind === 'withdraw' || step.kind === 'deposit'
             ? { ...step, leaveOpen: true }
             : step;
@@ -604,6 +631,7 @@ export class QuestEngine implements Task {
             }
         });
         const took = Date.now() - startedAt;
+        this.noteEngineDraw(id, step, ok, snap);
 
         // Why: a cooperative step may have returned because death interrupted it.
         if (await this.recoverDeathIfPending()) {
@@ -875,12 +903,71 @@ export class QuestEngine implements Task {
         this.foodDrawn.delete(deadId);
         this.potionsDrawn.delete(deadId);
         this.coinsDrawn.delete(deadId);
+        this.foodRedrawn.delete(deadId);
+        this.bankedDrawFailed.delete(deadId);
         this.resetWatchdog();
         this.stepSubLog.clear();
         this.lastStepLogged = '';
         this.waitKey = '';
         this.waitCount = 0;
         return true;
+    }
+
+    /** Puts the engine's own draws ahead of the decided step: the food float once more, or the quest's banked items. */
+    private engineDraw(module: QuestModule, id: string, snap: QuestSnapshot, step: QuestStep): QuestStep {
+        const foodItem = this.host.foodItem();
+        if (module.food && module.foodAgain && foodItem && this.bankKnown) {
+            const key = foodItem.toLowerCase();
+            const plan = foodRedrawPlan(snap.inv.get(key) ?? 0, this.lastBankCounts.get(key) ?? 0, module.food, {
+                drawn: this.foodDrawn.has(id), redrawn: this.foodRedrawn.has(id), wanted: module.foodAgain(snap)
+            });
+            if (plan.qty > 0) {
+                return { kind: 'withdraw', kit: FOOD_REDRAW_KIT, items: [{ name: foodItem, qty: plan.qty }], bank: bankFor(module) };
+            }
+        }
+        if (!module.toolIds || this.bankedDrawFailed.has(id)) return step;
+        const drawn = this.bankedDraws.get(id);
+        const draw = drawBankedQuestItems(module, snap, step, {
+            skip: item => (drawn?.get(item) ?? 0) >= BANKED_DRAW_CAP,
+            foods: foodItem ? [foodItem] : []
+        });
+        return draw ? { ...draw, bank: bankFor(module) } : step;
+    }
+
+    private noteEngineDraw(id: string, step: QuestStep, ok: boolean, before: QuestSnapshot): void {
+        if (step.kind === 'deposit' && step.room !== undefined) {
+            const names = new Map<string, number>();
+            for (const item of Inventory.items()) {
+                const name = item.name ?? `obj ${item.id}`;
+                names.set(name, (names.get(name) ?? 0) + item.count);
+            }
+            const why = this.roomNotes.note(step, Inventory.free(), packIds(), names);
+            if (why) this.host.log(`  ${why}`);
+            return;
+        }
+        if (step.kind !== 'withdraw') return;
+        if (step.kit === BANKED_DRAW_KIT) {
+            if (!ok) {
+                this.bankedDrawFailed.add(id);
+                return;
+            }
+            const drawn = this.bankedDraws.get(id) ?? new Map<number, number>();
+            for (const item of step.items) {
+                if (item.id !== undefined) drawn.set(item.id, (drawn.get(item.id) ?? 0) + 1);
+            }
+            this.bankedDraws.set(id, drawn);
+        } else if (step.kit === FOOD_REDRAW_KIT) {
+            const food = step.items[0]?.name ?? '';
+            // Why: a bank walk cut short leaves the chance unspent, but food that landed spends it.
+            if (ok || Inventory.count(food) > (before.inv.get(food.toLowerCase()) ?? 0)) this.foodRedrawn.add(id);
+        }
+    }
+
+    private clearEngineDraws(id: string): void {
+        this.foodRedrawn.delete(id);
+        this.bankedDraws.delete(id);
+        this.bankedDrawFailed.delete(id);
+        this.roomNotes.clear();
     }
 
     /** Bank the pack to nothing before a quest opens; true when the loop should yield after the trip. */
@@ -1059,6 +1146,7 @@ export class QuestEngine implements Task {
         this.foodDrawn.delete(id);
         this.potionsDrawn.delete(id);
         this.coinsDrawn.delete(id);
+        this.clearEngineDraws(id);
         this.retreated.delete(id);
         this.retreatTries.delete(id);
         this.waitKey = '';
