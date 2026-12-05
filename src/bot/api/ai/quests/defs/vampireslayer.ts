@@ -69,6 +69,8 @@ const COIN_FLOAT = 5000;
 const COIN_RESERVE = 2000;
 
 const DRAYNOR_BANK = new Tile(3093, 3243, 0);
+// Why: a Defence 1, 29 HP account fighting on food died to the Count four times running; Protect from Melee blocks his hits, so it stands in for the levels.
+const COUNT_FLOOR = { defence: 20, hitpoints: 30, protectMelee: 43 } as const;
 const JOLLY_BOAR = new Tile(3277, 3490, 0);
 const VARROCK_GENERAL = { npc: 'Shop keeper', anchor: new Tile(3218, 3415, 0) };
 const VARROCK_SWORDS = { npc: 'Shop keeper', anchor: new Tile(3203, 3397, 0) };
@@ -384,7 +386,20 @@ function stageTwo(snap: QuestSnapshot, area: VampireSlayerArea): QuestStep {
         return { kind: 'buy', item: ITEM.SWORD, qty: 1, shop: VARROCK_SWORDS, estGp: 1000 };
     }
 
+    const short = countFloorShortfall(snap);
+    if (short) {
+        return area === 'crypt' ? customStep('leave the crypt until the account can fight the Count', leaveCrypt) : waitStep(short);
+    }
     return customStep('enter the crypt and defeat Count Draynor', fightCount);
+}
+
+/** Why the account should not fight the Count yet; null when Protect from Melee holds or the levels are unread. */
+export function countFloorShortfall(snap: QuestSnapshot): string | null {
+    const { defence = 0, hitpoints = 0, prayerLevel = 0 } = snap;
+    if (defence <= 0 || hitpoints <= 0 || prayerLevel >= COUNT_FLOOR.protectMelee) return null;
+    if (defence >= COUNT_FLOOR.defence && hitpoints >= COUNT_FLOOR.hitpoints) return null;
+    return `Count Draynor needs Defence ${COUNT_FLOOR.defence} and Hitpoints ${COUNT_FLOOR.hitpoints}, or Prayer ${COUNT_FLOOR.protectMelee}`
+        + ` (have ${defence}, ${hitpoints}, ${prayerLevel})`;
 }
 
 export function decide(snap: QuestSnapshot): QuestStep {
@@ -411,7 +426,10 @@ export function decide(snap: QuestSnapshot): QuestStep {
     const normalize = normalizePack(snap);
     if (normalize) return normalize;
 
-    if (snap.stage === VAMPIRE_SLAYER_STAGE.NOT_STARTED) return talkTo(MORGAN);
+    if (snap.stage === VAMPIRE_SLAYER_STAGE.NOT_STARTED) {
+        const short = countFloorShortfall(snap);
+        return short ? waitStep(short) : talkTo(MORGAN);
+    }
     if (snap.stage === VAMPIRE_SLAYER_STAGE.STARTED) {
         const garlic = sourceBankedOr(snap, ITEM.GARLIC, () => customStep("take garlic from Morgan's cupboard", takeGarlic));
         return garlic ?? talkTo(HARLOW_FIRST);

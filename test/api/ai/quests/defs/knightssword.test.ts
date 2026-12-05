@@ -101,14 +101,23 @@ describe("The Knight's Sword decide()", () => {
             .toMatchObject({ kind: 'custom', name: 'take the portrait' });
     });
 
+    test('withdraws a banked portrait, which the cupboard would refuse to replace', () => {
+        const step = decide({ stage: KS_STAGE.LOOKING_PORTRAIT, bankIds: [[KS_ID.PORTRAIT, 1]] });
+        expect(step).toEqual({ kind: 'withdraw', items: [{ name: 'Portrait', qty: 1, id: KS_ID.PORTRAIT }] });
+    });
+
+    test('reads an unread bank before searching the cupboard', () => {
+        expect(decide({ stage: KS_STAGE.LOOKING_PORTRAIT, bankKnown: false }).kind).toBe('scanBank');
+    });
+
     test('takes a held portrait to Thurgo', () => {
         const step = decide({ stage: KS_STAGE.LOOKING_PORTRAIT, invIds: [[KS_ID.PORTRAIT, 1]] });
         expect(talkTo(step)).toBe('Thurgo');
     });
 
     test('never banks the portrait', () => {
-        // search_cupboard refuses while one is in the bank, so a banked portrait
-        // is an unrecoverable wedge. Nothing may ever produce that step.
+        // search_cupboard refuses while one is in the bank, so banking it only
+        // costs a withdrawal. Nothing may ever produce that step.
         for (const stage of Object.values(KS_STAGE)) {
             const step = decide({ stage, invIds: [[KS_ID.PORTRAIT, 1]] });
             const banking = step.kind === 'deposit';
