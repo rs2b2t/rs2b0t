@@ -24,6 +24,7 @@ import {
 import { iceQueenRockslideEdges } from '#/bot/event/webwalk/iceQueenRockslide.js';
 import { essenceExitEdges } from '#/bot/event/webwalk/essenceExit.js';
 import { lighthouseTravelEdges } from '#/bot/event/webwalk/lighthouseTravel.js';
+import { CASTLE_WARS_LOBBY, castleWarsExitEdges } from '#/bot/event/webwalk/castleWarsExit.js';
 import { specialCrossingForTransport } from '#/bot/event/webwalk/data/specialCrossings.js';
 // namesHaveEntranaRestrictedGear / hasEntranaRestrictedGear live in exec/specialCrossing
 // (client-heavy). Keep pure catalog tests free of that import graph.
@@ -119,6 +120,7 @@ describe('ferries / cart', () => {
             + desertMiningCampEdges().length
             + iceQueenRockslideEdges().length
             + lighthouseTravelEdges().length
+            + castleWarsExitEdges().length
         );
         const names = new Set(all.map(e => e.debugName));
         expect(names.has('ferry_port_sarim_to_entrana')).toBe(true);
@@ -132,6 +134,16 @@ describe('ferries / cart', () => {
         expect(names.has('magearena_scan_out')).toBe(true);
         expect(names.has('agi_castle_crumbling_wall')).toBe(true);
         expect(names.has('handelmort_inner_door_out')).toBe(true);
+        expect(names.has('castlewars_zamorak_exit')).toBe(true);
+    });
+
+    test('Castle Wars waiting-room portals each lead one way to the lobby', () => {
+        const edges = castleWarsExitEdges();
+
+        expect(edges.map(e => e.locId)).toEqual([4389, 4390]);
+        expect(edges.every(e => e.kind === 'portal' && e.action === 'Exit')).toBe(true);
+        expect(edges.every(e => e.to.x === CASTLE_WARS_LOBBY.x && e.to.z === CASTLE_WARS_LOBBY.z)).toBe(true);
+        expect(CASTLE_WARS_LOBBY).toEqual({ x: 2441, z: 3090, level: 0 });
     });
 
     test('Handelmort mansion door is one directed edge, northward side only', () => {
