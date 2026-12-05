@@ -23,3 +23,11 @@ describe('mortton villager houses', () => {
         expect(inHouse(SM_HOUSE.RAZMIRE, { x: 3488, z: 3295, level: 1 })).toBe(false);
     });
 });
+
+describe('mortton sink stand', () => {
+    test('the vial is used from inside the house, north of the sink, off the tile the open door walls', () => {
+        expect(inHouse(SM_HOUSE.ULSQUIRE, SM_TILE.SINK)).toBe(true);
+        expect({ x: SM_TILE.SINK.x, z: SM_TILE.SINK.z }).toEqual({ x: 3496, z: 3289 });
+        expect(SM_TILE.SINK.x).not.toBe(SM_HOUSE.ULSQUIRE.inside.x);
+    });
+});

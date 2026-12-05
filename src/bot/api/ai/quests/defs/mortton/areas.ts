@@ -135,8 +135,9 @@ export const SM_TILE = {
     SHELF: new Tile(3481, 3279, 0),
     TABLE: new Tile(3482, 3278, 0),
     VIALS: new Tile(3481, 3278, 0),
-    // Why: the sink stands on (3495,3288) and blocks it, so the anchor is the tile the walker can finish on.
-    SINK: new Tile(3495, 3289, 0),
+    // Why: the sink covers (3495-3496,3288), and Ulsquire's door opens onto the south edge of (3495,3289), walling the sink off from it.
+    // Why: so the vial is used from (3496,3289), north of the sink's east half, which no door edge touches.
+    SINK: new Tile(3496, 3289, 0),
     DEAD_TREE: new Tile(3491, 3289, 0),
     RAZMIRE: new Tile(3489, 3296, 0),
     ULSQUIRE: new Tile(3496, 3289, 0),
