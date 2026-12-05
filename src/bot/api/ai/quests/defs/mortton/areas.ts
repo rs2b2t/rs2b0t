@@ -194,6 +194,27 @@ interface Pos {
     level: number;
 }
 
+/** The floor inside a villager's walls, and the first floor tile through its door. */
+export interface VillagerHouse {
+    inside: Tile;
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+}
+
+// Why: a walk that only comes within 2 of a villager can end outside his wall, where no path reaches him with the door shut.
+// Why: walls and doors (loc_1530 at 3488,3294 and 3494,3289) are from m54_51; the walker opens a door to reach its inside tile.
+export const SM_HOUSE = {
+    RAZMIRE: { inside: new Tile(3488, 3295, 0), minX: 3487, maxX: 3490, minZ: 3295, maxZ: 3297 },
+    ULSQUIRE: { inside: new Tile(3495, 3289, 0), minX: 3495, maxX: 3497, minZ: 3288, maxZ: 3291 }
+} as const satisfies Record<string, VillagerHouse>;
+
+/** Whether a tile is on the floor inside a villager's walls. */
+export function inHouse(house: VillagerHouse, t: Pos | null | undefined): boolean {
+    return !!t && t.level === 0 && t.x >= house.minX && t.x <= house.maxX && t.z >= house.minZ && t.z <= house.maxZ;
+}
+
 /** The Mort'ton map square, everything this quest does happens inside it. */
 export function inMortton(t: Pos | null | undefined): boolean {
     return !!t && t.level === 0 && t.x >= 3456 && t.x <= 3519 && t.z >= 3264 && t.z <= 3327;
