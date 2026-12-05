@@ -34,6 +34,8 @@ export interface PrayerUpkeepInput {
     protectAvailable: boolean;
     points: number;
     doses: number;
+    /** A fight step holds the protection between swings, so it is never dropped for being out of combat. */
+    held?: boolean;
 }
 
 /**
@@ -41,7 +43,7 @@ export interface PrayerUpkeepInput {
  * Why: protection is dropped as soon as a fight ends; held through the walk out it empties the flask the next fight needed.
  */
 export function prayerUpkeepAction(input: PrayerUpkeepInput): PrayerAction {
-    if (!input.inCombat) {
+    if (!input.inCombat && !input.held) {
         return input.protectActive ? 'drop' : 'none';
     }
     if (input.points <= PRAYER_FLOOR && input.doses > 0) {
@@ -64,6 +66,7 @@ export function protectionLevel(pray: QuestPrayer): number {
 /** Shared Prayer upkeep for one-shot steps, Sustain loops, and long-running fight loops. */
 export const QuestPrayerState = {
     current: null as QuestPrayer | null,
+    held: null as ProtectionKind | null,
     warned: false,
     log: null as ((m: string) => void) | null
 };
@@ -75,9 +78,15 @@ export function setQuestPrayer(pray: QuestPrayer | null | undefined, log: ((m: s
     QuestPrayerState.log = log;
 }
 
+/** Why: the module-wide upkeep drops protection whenever combat pauses, so a fight step holds its own until it ends; null releases it. */
+export function holdProtection(kind: ProtectionKind | null): void {
+    QuestPrayerState.held = kind;
+}
+
 /** Spend at most one tick holding the running quest's protection prayer. True when a tick was spent. */
 export async function prayerUpkeep(): Promise<boolean> {
-    const pray = QuestPrayerState.current;
+    const held = QuestPrayerState.held;
+    const pray = held ? { protect: held } : QuestPrayerState.current;
     if (!pray) {
         return false;
     }
@@ -95,7 +104,8 @@ export async function prayerUpkeep(): Promise<boolean> {
         protectActive: Prayer.active(name),
         protectAvailable: Prayer.available(name),
         points: Prayer.points(),
-        doses: doses.length
+        doses: doses.length,
+        held: held !== null
     })) {
         case 'drink':
             QuestPrayerState.log?.(`drinking a prayer dose (${Prayer.points()}/${Prayer.max()})`);

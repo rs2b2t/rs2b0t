@@ -35,8 +35,8 @@ export interface QuestModule {
 ```
 
 `decide()` returns one of a closed set of steps, `talk`, `grabGround`, `pickLoc`,
-`interactLoc`, `useOn`, `equip`, `withdraw`, `deposit`, `mineRock`, `buy`, `custom`,
-`wait`, `done` (see [`engine/types.ts`](../../src/bot/api/ai/quests/engine/types.ts)), and
+`interactLoc`, `useOn`, `equip`, `withdraw`, `deposit`, `mineRock`, `buy`,
+[`fight`](quest-fight-step.md), `custom`, `wait`, `done` (see [`engine/types.ts`](../../src/bot/api/ai/quests/engine/types.ts)), and
 [`executeStep`](../../src/bot/api/ai/quests/exec/steps.ts) knows how to perform each kind.
 
 Because `decide()` is a pure function of the snapshot, a quest is restartable from
