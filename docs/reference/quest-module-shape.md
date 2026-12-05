@@ -27,6 +27,7 @@ export interface QuestModule {
     ownsInventory?: boolean;                  // module manages every loadout itself
     recover?: (tile: WorldTile) => QuestStep | null;
     resumeAt?: (tile: WorldTile) => boolean;
+    pockets?: readonly QuestPocket[];         // places no walk leaves, with their way out
     readStage?: () => number | undefined | Promise<number | undefined>;
     sustain?: QuestSustain;                   // quest-specific food and eat threshold
     warnReadiness?: () => string | null;      // soft: untested combat / power level
@@ -47,11 +48,14 @@ completed or unselected quests. `resumeAt()` identifies a quest's sealed areas:
 the engine resumes that in-progress quest before the ordinary queue order and
 leaves inventory preparation to its steps while inside. Generic preparation
 resumes outside. If the area owner is blocked, skipped, or unselected, the engine
-stops with that reason instead of attempting another quest's bank trip.
+stops with that reason instead of attempting another quest's bank trip, unless the
+area lies in a declared pocket, which it leaves first. `pockets` are the ways out a
+stranded account takes; see [stranded walk-out](quest-stranded.md).
 
 ## See also
 
 - [Quest engine](quest-engine.md)
+- [Stranded walk-out](quest-stranded.md)
 - [Add a quest](../how-to/add-a-quest.md)
 
 ## Auto-retaliate
