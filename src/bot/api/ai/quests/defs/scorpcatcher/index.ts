@@ -5,12 +5,13 @@ import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { BARCRAWL_CARD, BARCRAWL_GP } from '../../barcrawl/BarcrawlLogic.js';
 import {
-    ANTIPOISON_DOSES, ANTIPOISON_GP, CAGE_ID, CAGE_NAME, EVERY_CAGE, EVERY_SCORPION, SC_ITEM,
+    ANTIPOISON_DOSES, ANTIPOISON_GP, CAGE_ID, CAGE_NAME, EVERY_CAGE, EVERY_SCORPION, SC_ID, SC_ITEM,
     SC_STAGE, SC_TILE, SCORPION_LABEL, THORMAC, caughtIn
 } from './areas.js';
 import { readScorpionProgress } from './journal.js';
 import { CATCH_LEG, askTheSeer } from './legs.js';
 import { FOOD_FLOAT } from '../../food.js';
+import { bankedId, heldId } from '../../engine/snapshotItems.js';
 
 function firstCage(counts: ReadonlyMap<number, number> | undefined): number | undefined {
     for (const id of EVERY_CAGE) {
@@ -64,6 +65,11 @@ export function decide(snap: QuestSnapshot): QuestStep {
         if ((snap.bank?.get(BARCRAWL_CARD.toLowerCase()) ?? 0) > 0) {
             return { kind: 'withdraw', items: [{ name: BARCRAWL_CARD, qty: 1 }] };
         }
+    }
+    // Why: the deep gate never uses the key up, so a banked one saves the Jailer fight and Velrak's cell; drawn only above ground, where the bank is a walk.
+    const aboveGround = snap.tile !== null && snap.tile !== undefined && snap.tile.z < 6400;
+    if (next === 'a' && aboveGround && heldId(snap, SC_ID.DUSTY_KEY) === 0 && bankedId(snap, SC_ID.DUSTY_KEY) > 0) {
+        return { kind: 'withdraw', items: [{ name: SC_ITEM.DUSTY_KEY, qty: 1, id: SC_ID.DUSTY_KEY }] };
     }
     return customStep(`catch the ${SCORPION_LABEL[next]} scorpion`, CATCH_LEG[next]);
 }
