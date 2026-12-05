@@ -1,3 +1,4 @@
+import { Reachability } from '../../../../../event/webwalk/geometry/Reachability.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
@@ -18,6 +19,7 @@ const LOOT_RADIUS = 12;
 const EAT_AT_MISSING = 12;
 /** Ticks a single shade is given before the loop gives the step back. */
 const FIGHT_GUARD = 220;
+const REACH_STEPS = 4096;
 
 // Why: a Loar Shadow becomes a Loar Shade once attacked, keeping its index, so the pair is one target.
 const SHADE_IDS: readonly number[] = [SM_NPC_ID.SHADOW, SM_NPC_ID.SHADE];
@@ -27,12 +29,14 @@ function hungry(): boolean {
     return max > 0 && Skills.effective('hitpoints') <= max - EAT_AT_MISSING;
 }
 
+// Why: a shade 15 tiles off can stand behind a house wall, and one seen from inside a shut house is out of reach, so only a reachable one counts.
 function target(): Npc | null {
     return Npcs.query()
         .where(n => SHADE_IDS.includes(n.id))
         .action('Attack')
         .where(n => !n.targetsAnotherPlayer())
         .within(SEARCH_RADIUS)
+        .where(n => Reachability.canReach(n.tile(), { adjacentOk: true, maxSteps: REACH_STEPS }))
         .nearest();
 }
 
@@ -66,7 +70,7 @@ export async function huntShade(log: (m: string) => void): Promise<boolean> {
         }
         shade = await findSceneTarget(target, 6);
         if (!shade) {
-            log('no Loar Shadow in the streets yet — they respawn on their own timer');
+            log('no reachable Loar Shadow in the streets yet — they respawn on their own timer');
             return false;
         }
     }
