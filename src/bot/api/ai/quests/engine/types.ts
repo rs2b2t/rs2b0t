@@ -153,6 +153,8 @@ export interface QuestModule {
     // Why: declared only on the quests whose fights threaten the account; a level-2 goblin isn't worth the points.
     /** Protection prayer to hold through this quest's fights, and the doses it carries. */
     pray?: QuestPrayer;
+    /** Lost fights and deaths in one fight step inside a day before the quest is held out of the queue, default 2. */
+    maxNearDeaths?: number;
     // Why: set 0 when the quest spends nothing, as a default 1000 still draws walking-around money on the first provision pass.
 
     /** Spending money to keep in the pack, default `COIN_FLOAT`. */

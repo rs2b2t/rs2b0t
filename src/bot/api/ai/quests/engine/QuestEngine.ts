@@ -19,7 +19,9 @@ import { evaluate } from '../EligibilityEvaluator.js';
 import { QUESTS } from '../data/quests.js';
 import { QUEST_DEFS, defById } from '../defs/index.js';
 import { executeStep } from '../exec/steps.js';
+import { takeLostFight } from '../exec/fight.js';
 import { ESCAPE_DRAWS, escapeDraw } from './escapeKit.js';
+import { NearDeathLedger } from './nearDeaths.js';
 import { prepareQuestRetaliation } from './retaliation.js';
 import type { BankInventorySnapshot, PlayerState, QuestEligibility, QuestRecord } from '../types.js';
 import { COIN_FLOAT, coinFloatPlan, depositPlan, floatDrawPlan, planProvisioning, shouldFreshenPack } from './provisioning.js';
@@ -152,6 +154,9 @@ export class QuestEngine implements Task {
     private readonly potionsDrawn = new Set<string>();
     private readonly coinsDrawn = new Set<string>();
     private readonly escapeDraws = new Map<string, number>();
+    private readonly nearDeaths = new NearDeathLedger();
+    /** The fight step last run, so a death noticed after it returns still counts against that step. */
+    private lastFight: { id: string; desc: string } | null = null;
     private readonly blocked = new Map<string, string[]>();
     /** Modules that have already emitted {@link QuestModule.warnReadiness}. */
     private readonly readinessWarned = new Set<string>();
@@ -264,7 +269,7 @@ export class QuestEngine implements Task {
         if (await this.recoverArea(picked, elig)) return;
 
         if (this.runningId === null) {
-            const selectable = new Set([...picked].filter(id => !this.blocked.has(id)));
+            const selectable = new Set([...picked].filter(id => !this.blocked.has(id) && !this.nearDeaths.held(id, Date.now())));
             const tile = Game.tile();
             const owner = tile && QUEST_DEFS.find(module => module.resumeAt?.(tile) && Quests.status(module.record.name) === 'inProgress');
             if (owner) {
@@ -599,6 +604,7 @@ export class QuestEngine implements Task {
             this.host.log(`  drawing a ${draw.items[0].name} as the fight's way out`);
             runStep = draw;
         }
+        this.lastFight = runStep.kind === 'fight' ? { id, desc: stepDesc } : null;
         const bankAwareStep: QuestStep = runStep.kind === 'withdraw' || runStep.kind === 'deposit'
             ? { ...runStep, leaveOpen: true }
             : runStep;
@@ -618,6 +624,11 @@ export class QuestEngine implements Task {
 
         // Why: a cooperative step may have returned because death interrupted it.
         if (await this.recoverDeathIfPending()) {
+            return;
+        }
+        const lost = runStep.kind === 'fight' ? takeLostFight() : null;
+        if (lost) {
+            this.nearDeath(id, module, stepDesc, `lost a fight: ${lost}`);
             return;
         }
 
@@ -881,18 +892,44 @@ export class QuestEngine implements Task {
                 this.host.log(`  ${line}`);
             }
         }
-        this.provisioned.delete(deadId);
-        this.deposited.delete(deadId);
-        this.foodDrawn.delete(deadId);
-        this.potionsDrawn.delete(deadId);
-        this.coinsDrawn.delete(deadId);
-        this.escapeDraws.delete(deadId);
+        this.forgetProvisioning(deadId);
         this.resetWatchdog();
         this.stepSubLog.clear();
         this.lastStepLogged = '';
         this.waitKey = '';
         this.waitCount = 0;
+        const fight = this.lastFight;
+        if (fight?.id === deadId && !this.preparation && deadModule) {
+            this.nearDeath(deadId, deadModule, fight.desc, 'died in the fight');
+        }
         return true;
+    }
+
+    /** Why: a lost fight leaves the pack short of food, so the next run provisions again as it does after a death. */
+    private forgetProvisioning(id: string): void {
+        this.provisioned.delete(id);
+        this.deposited.delete(id);
+        this.foodDrawn.delete(id);
+        this.potionsDrawn.delete(id);
+        this.coinsDrawn.delete(id);
+        this.escapeDraws.delete(id);
+    }
+
+    /** Why: a quest that keeps losing one fight would be retried until the account dies, so each near-death parks it and the cap holds it out. */
+    private nearDeath(id: string, module: QuestModule, desc: string, why: string): void {
+        const now = Date.now();
+        const note = this.nearDeaths.note(id, desc, now, module.maxNearDeaths);
+        this.host.log(`${module.record.name}: near-death ${note.count}/${note.cap} on '${desc}' inside a day: ${why}`);
+        const reason = note.until === null
+            ? `near-death on '${desc}': ${why}`
+            : `${note.count} near-deaths on '${desc}' inside a day: held out for ${formatDuration(note.until - now)}`;
+        if (note.until !== null) this.host.log(`${module.record.name} held out of the queue for ${formatDuration(note.until - now)}`);
+        this.forgetProvisioning(id);
+        this.parked.add(id);
+        this.parkedReasons.set(id, [reason]);
+        this.lastFight = null;
+        this.resetWatchdog();
+        this.runningId = null;
     }
 
     /** Bank the pack to nothing before a quest opens; true when the loop should yield after the trip. */

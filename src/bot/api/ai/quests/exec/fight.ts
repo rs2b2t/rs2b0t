@@ -272,6 +272,15 @@ async function leaveFight(step: FightStep, peakHit: number, log: (m: string) => 
     return 'no way out landed';
 }
 
+let lostFight: string | null = null;
+
+/** The last fight step's lost fight, for the engine's near-death count; reading it clears it. */
+export function takeLostFight(): string | null {
+    const why = lostFight;
+    lostFight = null;
+    return why;
+}
+
 /** Why: the module upkeep drops a protection only while it declares the same one, so a prayer this step raised is dropped here. */
 async function releasePrayer(step: FightStep): Promise<void> {
     holdProtection(null);
@@ -281,6 +290,7 @@ async function releasePrayer(step: FightStep): Promise<void> {
 }
 
 export async function runFightStep(step: FightStep, log: (m: string) => void): Promise<boolean> {
+    lostFight = null;
     const radius = step.radius ?? DEFAULT_RADIUS;
     const here = Game.tile();
     const near = here !== null && here.level === step.anchor.level && step.anchor.distanceTo(here) <= radius;
@@ -296,7 +306,7 @@ export async function runFightStep(step: FightStep, log: (m: string) => void): P
         const end = await fightLoop(liveEnv(first, step.pray), { label: step.npc, peakHit, priced, budgetMs: step.budgetMs ?? DEFAULT_BUDGET_MS, leave: step.leave, log });
         if (end.outcome === 'won') return true;
         log(`fight: ${step.npc} ${end.outcome}${end.why ? `: ${end.why}` : ''}`);
-        if (end.outcome === 'left') log(`fight: ${await leaveFight(step, peakHit, log)}`);
+        if (end.outcome === 'left') lostFight = `${end.why}; ${await leaveFight(step, peakHit, log)}`;
         return false;
     } finally {
         await releasePrayer(step);
