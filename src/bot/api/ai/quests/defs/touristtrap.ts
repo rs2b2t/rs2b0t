@@ -987,6 +987,37 @@ async function crossMineCave(toInnerMine: boolean, log: (m: string) => void): Pr
     return false;
 }
 
+/** `~damage_self` of a slipped escape rock and of a missed mine-cart squeeze, from quest_desertrescue.rs2. */
+const ROCK_FALL = 7;
+const CART_FALL = 2;
+const FALL_MARGIN = 3;
+const FALL_REST_MS = 8 * 60_000;
+
+/** Hitpoints to stand at before a try that can fall for `damage`; full hitpoints when the pool is too small for the margin. */
+export function fallFloor(damage: number, maxHp: number): number {
+    return Math.min(damage + FALL_MARGIN + 1, maxHp);
+}
+
+// Why: both falls are a plain `~damage_self` on an Agility roll, which kills at a low enough count, so each try starts with room for the fall.
+
+/** Eat, then rest up to 8 minutes, until a fall of `damage` would leave hitpoints to spare; false when it never got there. */
+async function steadyForFall(damage: number, log: (m: string) => void): Promise<boolean> {
+    const floor = (): number => fallFloor(damage, Skills.level('hitpoints'));
+    const ready = (): boolean => Skills.level('hitpoints') <= 0 || Skills.effective('hitpoints') >= floor();
+    for (const name of [...configuredFoodForms(), ITEM.KEBAB]) {
+        for (let food = Inventory.first(name); food && !ready(); food = Inventory.first(name)) {
+            const before = Inventory.count(name);
+            if (!(await food.interact('Eat'))) break;
+            await Execution.delayUntilTicks(() => Inventory.count(name) < before, 3);
+        }
+    }
+    if (ready()) return true;
+    log(`resting to ${floor()} hitpoints before a try that can fall for ${damage}`);
+    await Execution.delayUntil(() => ready() || EventSignal.pending(), FALL_REST_MS);
+    if (!ready()) log(`still at ${Skills.effective('hitpoints')} hitpoints, below the ${floor()} a fall for ${damage} wants`);
+    return ready();
+}
+
 async function escapeSurfaceJail(log: (m: string) => void): Promise<boolean> {
     const start = Game.tile();
     const stillInCell = start !== null && start.x >= 3284 && start.x <= 3286 && start.z >= 3032 && start.z <= 3036;
@@ -1005,6 +1036,7 @@ async function escapeSurfaceJail(log: (m: string) => void): Promise<boolean> {
             .within(12)
             .nearest();
         if (rock) {
+            if (!(await steadyForFall(ROCK_FALL, log))) return false;
             if (!(await rock.interact('Climb-to'))) return false;
             const preference = rock.id === 2694 ? ["Yes, I'll give it a try."] : [];
             if (!(await drainInteractionDialog(preference, log))) return false;
@@ -1018,7 +1050,12 @@ async function escapeSurfaceJail(log: (m: string) => void): Promise<boolean> {
             .action('Climb down')
             .within(12)
             .nearest();
-        if (!descent || !(await descent.interact('Climb down'))) {
+        if (!descent) {
+            log('no next outbound surface-jail rock is reachable');
+            return false;
+        }
+        if (!(await steadyForFall(ROCK_FALL, log))) return false;
+        if (!(await descent.interact('Climb down'))) {
             log('no next outbound surface-jail rock is reachable');
             return false;
         }
@@ -1509,6 +1546,7 @@ async function searchSurfaceBarrel(log: (m: string) => void): Promise<boolean> {
 async function rideMineCart(anchor: Tile, log: (m: string) => void): Promise<boolean> {
     await Sustain.run();
     if (EventSignal.pending()) return false;
+    if (!(await steadyForFall(CART_FALL, log))) return false;
     const fromLower = anchor.distanceTo(LOWER_CART) <= 1;
     const origin = fromLower ? 'lower mine' : 'deep mine';
     const destination = fromLower ? 'deep mine' : 'lower mine';
