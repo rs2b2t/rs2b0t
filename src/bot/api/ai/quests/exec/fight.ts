@@ -13,10 +13,14 @@ import { Npcs, type Npc } from '../../../npcs/Npcs.js';
 import { Prayer } from '../../../prayer/Prayer.js';
 import { Skills } from '../../../skills/Skills.js';
 import { Sustain } from '../../../sustain/Sustain.js';
+import { Quests } from '../../../ui/questlog/Quests.js';
+import { Modals } from '../../../ui/widgets/Modals.js';
 import { findSceneTarget } from '../../../walking/Reach.js';
 import { Traversal } from '../../../walking/Traversal.js';
+import { executeTeleportHop } from '../../../../event/webwalk/teleportExecute.js';
 import type { FightStep, ProtectionKind } from '../engine/types.js';
 import { decideFight, FIGHT_RETARGET_MAX, FightWatch, startGate, type FightReading, type FightView } from '../fight/decide.js';
+import { ESCAPE_SENDS, escapeTeleports, walkOutRisk } from '../fight/escape.js';
 import { pricedLossPerMinute } from '../fight/leave.js';
 import { fighterVs, foeByNpc, foePeakHit, wornBonuses } from '../fight/melee.js';
 import { holdProtection, PROTECTION_NAME, QuestPrayerState } from '../prayer.js';
@@ -212,17 +216,60 @@ function priceFor(npcId: number, step: FightStep): { priced: number; peakHit: nu
     return { priced: step.pricedPerMinute ?? pricedLossPerMinute(foe, fighter, step.pray), peakHit: foePeakHit(foe) };
 }
 
-async function walkOut(step: FightStep, log: (m: string) => void): Promise<void> {
-    if (Game.autoRetaliateOn()) Game.setAutoRetaliate(false);
+async function walkOut(step: FightStep, log: (m: string) => void): Promise<boolean> {
     const here = Game.tile();
     const bank = here && !step.retreat ? await nearestWalkableBankAsync(here, async (from, to) => {
         const path = await Navigator.findPath(from, to);
         return path.ok ? path.cost : null;
     }) : null;
     const dest = step.retreat ?? bank?.tile;
-    if (!dest || !(await Traversal.walkResilient(dest, { radius: 3, attempts: 2, timeoutMs: 120_000, log }))) {
-        log('fight: no walk out of the fight landed');
+    if (dest && await Traversal.walkResilient(dest, { radius: 3, attempts: 2, timeoutMs: 120_000, log })) return true;
+    log('fight: no walk out of the fight landed');
+    return false;
+}
+
+function packCounts(): Map<string, number> {
+    const counts = new Map<string, number>();
+    for (const item of Inventory.items()) {
+        if (item.name) counts.set(item.name.toLowerCase(), (counts.get(item.name.toLowerCase()) ?? 0) + item.count);
     }
+    return counts;
+}
+
+/** Why: a teleport that did not land is sent again by the next way out, as a rub whose menu closed would fail the same way twice. */
+async function teleportOut(log: (m: string) => void): Promise<boolean> {
+    for (let send = 0; send < ESCAPE_SENDS; send++) {
+        const ways = escapeTeleports({ items: packCounts(), magic: Skills.effective('magic'), questDone: quest => Quests.status(quest) === 'complete', from: Game.tile() });
+        const way = ways[send % Math.max(ways.length, 1)];
+        if (!way) {
+            log('fight: no teleport the pack pays for from here');
+            return false;
+        }
+        if (reader.modals().main !== -1) await Modals.close();
+        const landed = await executeTeleportHop({
+            kind: 'teleport', teleportId: way.teleportId, action: way.family === 'spell' ? 'Cast' : 'Rub', locName: way.label,
+            locX: 0, locZ: 0, toTile: way.to, toLevel: way.to.level
+        }, log);
+        if (landed) return true;
+    }
+    return false;
+}
+
+/** How a left fight got out: by teleport when the step declares an escape and the walk could kill, else on foot. */
+async function leaveFight(step: FightStep, peakHit: number, log: (m: string) => void): Promise<string> {
+    if (Game.autoRetaliateOn()) Game.setAutoRetaliate(false);
+    const risk = step.escape
+        ? walkOutRisk({ hp: Skills.effective('hitpoints'), maxHp: Skills.level('hitpoints'), food: packFood().bites, peakHit }, step.escape)
+        : null;
+    if (risk) {
+        log(`fight: teleporting out: ${risk}`);
+        if (await teleportOut(log)) return 'teleported out';
+        log('fight: no teleport landed, walking out');
+    }
+    if (await walkOut(step, log)) return 'walked out';
+    // Why: a walk that did not land leaves the account where it was losing, so a declared escape is tried even when the walk looked safe.
+    if (step.escape && !risk && await teleportOut(log)) return 'teleported out after the walk failed';
+    return 'no way out landed';
 }
 
 /** Why: the module upkeep drops a protection only while it declares the same one, so a prayer this step raised is dropped here. */
@@ -249,7 +296,7 @@ export async function runFightStep(step: FightStep, log: (m: string) => void): P
         const end = await fightLoop(liveEnv(first, step.pray), { label: step.npc, peakHit, priced, budgetMs: step.budgetMs ?? DEFAULT_BUDGET_MS, leave: step.leave, log });
         if (end.outcome === 'won') return true;
         log(`fight: ${step.npc} ${end.outcome}${end.why ? `: ${end.why}` : ''}`);
-        if (end.outcome === 'left') await walkOut(step, log);
+        if (end.outcome === 'left') log(`fight: ${await leaveFight(step, peakHit, log)}`);
         return false;
     } finally {
         await releasePrayer(step);

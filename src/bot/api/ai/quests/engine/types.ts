@@ -4,6 +4,7 @@ import type { QuestStatus } from '#/bot/api/ui/questlog/Quests.js';
 import type { QuestRecord } from '../types.js';
 import type { NpcStop, LadderHop } from '../exec/primitives.js';
 import type { FightReading } from '../fight/decide.js';
+import type { EscapePlan } from '../fight/escape.js';
 
 export interface QuestProgress {
     stage: number;
@@ -82,6 +83,8 @@ export interface FightStep {
     retreat?: Tile;
     /** A quest's own reason to leave, asked at every look; null fights on. */
     leave?: (reading: FightReading) => string | null;
+    /** Carry teleport jewellery into the fight and leave by teleport when the walk out could kill, or always. */
+    escape?: EscapePlan;
 }
 
 export type QuestStep =

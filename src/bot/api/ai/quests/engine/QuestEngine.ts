@@ -19,6 +19,7 @@ import { evaluate } from '../EligibilityEvaluator.js';
 import { QUESTS } from '../data/quests.js';
 import { QUEST_DEFS, defById } from '../defs/index.js';
 import { executeStep } from '../exec/steps.js';
+import { ESCAPE_DRAWS, escapeDraw } from './escapeKit.js';
 import { prepareQuestRetaliation } from './retaliation.js';
 import type { BankInventorySnapshot, PlayerState, QuestEligibility, QuestRecord } from '../types.js';
 import { COIN_FLOAT, coinFloatPlan, depositPlan, floatDrawPlan, planProvisioning, shouldFreshenPack } from './provisioning.js';
@@ -150,6 +151,7 @@ export class QuestEngine implements Task {
     private readonly foodDrawn = new Set<string>();
     private readonly potionsDrawn = new Set<string>();
     private readonly coinsDrawn = new Set<string>();
+    private readonly escapeDraws = new Map<string, number>();
     private readonly blocked = new Map<string, string[]>();
     /** Modules that have already emitted {@link QuestModule.warnReadiness}. */
     private readonly readinessWarned = new Set<string>();
@@ -390,6 +392,7 @@ export class QuestEngine implements Task {
             this.foodDrawn.delete(id);
             this.potionsDrawn.delete(id);
             this.coinsDrawn.delete(id);
+            this.escapeDraws.delete(id);
             this.blocked.delete(id);
             this.resetWatchdog();
             this.runningId = null;
@@ -589,9 +592,16 @@ export class QuestEngine implements Task {
             this.waitCount = 0;
         }
 
-        const bankAwareStep: QuestStep = step.kind === 'withdraw' || step.kind === 'deposit'
-            ? { ...step, leaveOpen: true }
-            : step;
+        let runStep = step;
+        const draw = (this.escapeDraws.get(id) ?? 0) < ESCAPE_DRAWS ? escapeDraw(snap, step, bankFor(module)) : null;
+        if (draw?.kind === 'withdraw') {
+            this.escapeDraws.set(id, (this.escapeDraws.get(id) ?? 0) + 1);
+            this.host.log(`  drawing a ${draw.items[0].name} as the fight's way out`);
+            runStep = draw;
+        }
+        const bankAwareStep: QuestStep = runStep.kind === 'withdraw' || runStep.kind === 'deposit'
+            ? { ...runStep, leaveOpen: true }
+            : runStep;
         const startedAt = Date.now();
         const ok = await prepareQuestRetaliation(module, snap) && await executeStep(bankAwareStep, module.hops ?? [], m => {
             // Verbose keeps the repeats: a sub-log that fires once per rock is the record of a mining leg.
@@ -876,6 +886,7 @@ export class QuestEngine implements Task {
         this.foodDrawn.delete(deadId);
         this.potionsDrawn.delete(deadId);
         this.coinsDrawn.delete(deadId);
+        this.escapeDraws.delete(deadId);
         this.resetWatchdog();
         this.stepSubLog.clear();
         this.lastStepLogged = '';
