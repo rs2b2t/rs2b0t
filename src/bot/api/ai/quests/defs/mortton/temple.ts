@@ -10,7 +10,7 @@ import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { settleScene, useOnLoc } from '../../exec/prompts.js';
-import { isTempleWall, SM_ID, SM_LOC, SM_LOC_ID, SM_TILE, SM_VARP } from './areas.js';
+import { inMortton, isTempleWall, SM_ID, SM_LOC, SM_LOC_ID, SM_TILE, SM_VARP } from './areas.js';
 import { permSerumVialId, serumVialId } from './supplies.js';
 
 const REPAIR = 'Repair';
@@ -68,6 +68,19 @@ export const altarLit = (): Loc | null => altar(SM_LOC_ID.ALTAR_LIT);
 function hungry(): boolean {
     const max = Skills.level('hitpoints');
     return max > 0 && Skills.effective('hitpoints') <= max - EAT_AT_MISSING;
+}
+
+const foodHeld = (): number => Inventory.items().filter(i => i.actions().includes('Eat')).length;
+
+// Why: a death or a chase leaves the account outside the town, and walking back in from Lumbridge is a new trip the kit should start, not this stay.
+// Why: hurt with nothing to eat, the next shade wins, so the stay ends and the kit restocks before the account goes back.
+
+/** Why a temple stay must end now, or null while it can go on. */
+export function templeStayEnd(tile: { x: number; z: number; level: number } | null | undefined, hurt: boolean, food: number): string | null {
+    if (!inMortton(tile)) {
+        return "outside Mort'ton";
+    }
+    return hurt && food === 0 ? 'hurt with no food left' : null;
 }
 
 // Why: the temple refuses in `~mesbox`, which is `if_openchat` ending in `p_pausebutton`, so the paused script holds the player until it's answered.
@@ -133,6 +146,11 @@ export async function repairTemple(log: (m: string) => void): Promise<boolean> {
             continue;
         }
         lastTick = now;
+        const end = templeStayEnd(Game.tile(), hungry(), foodHeld());
+        if (end !== null) {
+            log(`temple stay over: ${end}, at ${templeRepaired()}% repaired`);
+            return false;
+        }
         built = built || templeSanctity() > lastSanctity || templeResources() < lastPool;
         lastSanctity = templeSanctity();
         lastPool = templeResources();
@@ -226,6 +244,11 @@ export async function lightAltar(log: (m: string) => void): Promise<boolean> {
             continue;
         }
         lastTick = now;
+        const end = templeStayEnd(Game.tile(), hungry(), foodHeld());
+        if (end !== null) {
+            log(`temple stay over: ${end}, at sanctity ${templeSanctity()}%`);
+            return false;
+        }
         if (altarLit() !== null) {
             await clearBox();
             return true;
