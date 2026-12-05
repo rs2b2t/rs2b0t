@@ -1143,6 +1143,10 @@ export class QuestEngine implements Task {
             ranged: Skills.level('ranged'),
             magic: Skills.effective('magic'),
             mining: Skills.effective('mining'),
+            defence: Skills.level('defence'),
+            hitpoints: Skills.level('hitpoints'),
+            prayerLevel: Skills.level('prayer'),
+            combatLevel: reader.combatLevel(),
             freeSlots: Inventory.free(),
             combatXp: Skills.xp('attack') + Skills.xp('strength') + Skills.xp('defence') + Skills.xp('ranged') + Skills.xp('magic') + Skills.xp('hitpoints')
         };

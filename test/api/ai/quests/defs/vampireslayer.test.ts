@@ -2,6 +2,7 @@ import { customName, nameCounts } from '../../../../lib/questSteps.js';
 import { describe, expect, test } from 'bun:test';
 import type { WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import {
+    countFloorShortfall,
     decide,
     parseVampireSlayerJournal,
     vampireSlayerArea,
@@ -23,6 +24,7 @@ interface SnapshotOptions {
     bankKnown?: boolean;
     tile?: WorldTile | null;
     freeSlots?: number;
+    levels?: Pick<QuestSnapshot, 'defence' | 'hitpoints' | 'prayerLevel'>;
 }
 
 function snap(options: SnapshotOptions = {}): QuestSnapshot {
@@ -37,7 +39,8 @@ function snap(options: SnapshotOptions = {}): QuestSnapshot {
         bank,
         bankKnown: options.bankKnown ?? true,
         tile: options.tile === undefined ? MAINLAND : options.tile,
-        freeSlots: options.freeSlots ?? 28
+        freeSlots: options.freeSlots ?? 28,
+        ...options.levels
     };
 }
 
@@ -209,5 +212,34 @@ describe('Vampire Slayer terminal and defensive states', () => {
         expect(decide(snap({ journal: 'unknown' })).kind).toBe('wait');
         expect(decide(snap({ stage: null })).kind).toBe('wait');
         expect(decide(snap({ stage: 2, tile: { x: 3200, z: 3200, level: 2 } })).kind).toBe('wait');
+    });
+});
+
+describe('Vampire Slayer Count floor', () => {
+    const WEAK = { defence: 1, hitpoints: 29, prayerLevel: 1 };
+    const READY = ['Stake', 'Garlic', 'Hammer'];
+
+    test('a weak account without Protect from Melee waits before Morgan and before the crypt', () => {
+        const start = decide(snap({ stage: 0, levels: WEAK }));
+        expect(start.kind).toBe('wait');
+        expect(start.kind === 'wait' && start.reason).toContain('Defence 20');
+        const fight = decide(snap({ stage: 2, inv: READY, worn: ['Iron sword'], levels: WEAK }));
+        expect(fight.kind).toBe('wait');
+    });
+
+    test('a weak account already in the crypt walks out instead of fighting', () => {
+        const step = decide(snap({ stage: 2, inv: READY, worn: ['Iron sword'], tile: CRYPT, levels: WEAK }));
+        expect(customName(step)).toBe('leave the crypt until the account can fight the Count');
+    });
+
+    test('Protect from Melee, or the floor itself, clears the gate', () => {
+        expect(countFloorShortfall(snap({ levels: { ...WEAK, prayerLevel: 43 } }))).toBeNull();
+        expect(countFloorShortfall(snap({ levels: { defence: 20, hitpoints: 30, prayerLevel: 1 } }))).toBeNull();
+        expect(countFloorShortfall(snap({ levels: { defence: 20, hitpoints: 29, prayerLevel: 1 } }))).not.toBeNull();
+    });
+
+    test('unread levels never hold the quest', () => {
+        expect(countFloorShortfall(snap())).toBeNull();
+        expect(customName(decide(snap({ stage: 2, inv: READY, worn: ['Iron sword'] })))).toBe('enter the crypt and defeat Count Draynor');
     });
 });
