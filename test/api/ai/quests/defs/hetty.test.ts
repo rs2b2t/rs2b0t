@@ -1,5 +1,5 @@
 import { expect, test, describe } from 'bun:test';
-import { decide, gatherOnion, gatherRatsTail, gatherEyeOfNewt, gatherBurntMeat, hetty } from '#/bot/api/ai/quests/defs/hetty.js';
+import { decide, gatherOnion, gatherRatsTail, gatherEyeOfNewt, gatherBurntMeat, hetty, inRatHouse } from '#/bot/api/ai/quests/defs/hetty.js';
 import { snap } from './inventory-snapshot.fixture.js';
 
 const TAIL = "rat's tail";
@@ -94,5 +94,17 @@ describe('hetty module wiring', () => {
         expect(hetty.record.items.some(i => i.name === "Rat's tail")).toBe(true);
         expect(hetty.grind).toContain('Rat');
         expect(Object.keys(hetty.gather ?? {}).sort()).toEqual(['burnt meat', 'eye of newt', 'onion', TAIL]);
+    });
+});
+
+describe('hetty rat house', () => {
+    test('the four rat spawns are inside and the street past its door is not', () => {
+        for (const [x, z] of [[2953, 3204], [2955, 3202], [2959, 3202], [2960, 3205]]) {
+            expect(inRatHouse({ x: x!, z: z!, level: 0 })).toBe(true);
+        }
+        expect(inRatHouse({ x: 2955, z: 3206, level: 0 })).toBe(false);
+        expect(inRatHouse({ x: 2961, z: 3203, level: 0 })).toBe(false);
+        expect(inRatHouse({ x: 2956, z: 3203, level: 1 })).toBe(false);
+        expect(inRatHouse(null)).toBe(false);
     });
 });
