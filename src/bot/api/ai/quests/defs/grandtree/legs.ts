@@ -301,6 +301,11 @@ export function resetRootCursor(): void {
     rootCursor = 0;
 }
 
+/** Full rounds of the 15 roots searched since the module loaded. */
+export function rootRoundsSearched(): number {
+    return Math.floor(rootCursor / GT_ROOTS.length);
+}
+
 // Why: 14 of the 15 roots answer "You search the root but don't find anything", which is a search that worked, so it isn't reported as a failed step.
 
 /** Search one root for the Daconia rock. */

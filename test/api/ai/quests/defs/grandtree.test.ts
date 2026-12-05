@@ -1,8 +1,8 @@
 import { customName, itemCounts, nameCounts, talkTarget } from '../../../../lib/questSteps.js';
 import { afterEach, describe, expect, test } from 'bun:test';
 
-import { GT_OBJ, GT_STAGE, GT_TILE, NARNODE_TRANSLATION } from '#/bot/api/ai/quests/defs/grandtree/areas.js';
-import { decide, grandtree } from '#/bot/api/ai/quests/defs/grandtree/index.js';
+import { GT_OBJ, GT_ROOTS, GT_STAGE, GT_TILE, NARNODE_TRANSLATION } from '#/bot/api/ai/quests/defs/grandtree/areas.js';
+import { decide, decideAt, grandtree } from '#/bot/api/ai/quests/defs/grandtree/index.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 
@@ -13,6 +13,7 @@ interface Options {
     inv?: string[];
     worn?: string[];
     bank?: string[];
+    bankIds?: number[];
     bankKnown?: boolean;
     tile?: { x: number; z: number; level: number };
     freeSlots?: number;
@@ -32,6 +33,7 @@ function snap(options: Options = {}): QuestSnapshot {
         bankCoins: 2_000_000,
         stage: options.stage,
         bank: nameCounts(options.bank ?? []),
+        bankIds: itemCounts(options.bankIds ?? []),
         bankKnown: options.bankKnown ?? true,
         tile: options.tile ?? STRONGHOLD,
         freeSlots: options.freeSlots ?? 20
@@ -199,6 +201,35 @@ describe('The Grand Tree decide()', () => {
             .toBe('give the King the Daconia rock');
     });
 
+    test('a banked Daconia rock is withdrawn on the surface, since no root gives a second', () => {
+        const step = decide(snap({ stage: GT_STAGE.SEARCHING_DACONIA, bankIds: [GT_OBJ.DACONIA] }));
+
+        expect(step.kind).toBe('withdraw');
+        expect(step.kind === 'withdraw' && step.items[0]?.id).toBe(GT_OBJ.DACONIA);
+    });
+
+    test('a banked Daconia rock climbs out of the caves for it', () => {
+        expect(customName(decide(snap({ stage: GT_STAGE.SEARCHING_DACONIA, tile: CAVES, bankIds: [GT_OBJ.DACONIA] }))))
+            .toBe('climb out of the root caves for the banked Daconia rock');
+    });
+
+    test('stage 150 reads an unknown bank before dropping back into the caves', () => {
+        expect(decide(snap({ stage: GT_STAGE.SEARCHING_DACONIA, bankKnown: false })).kind).toBe('scanBank');
+    });
+
+    test('a full pack makes a slot for the rock before the roots', () => {
+        expect(decide(snap({ stage: GT_STAGE.SEARCHING_DACONIA, freeSlots: 0 })).kind).toBe('deposit');
+        expect(customName(decide(snap({ stage: GT_STAGE.SEARCHING_DACONIA, tile: CAVES, freeSlots: 0 }))))
+            .toBe('climb out of the root caves for a free slot for the rock');
+    });
+
+    test('an unread bank only sends the caves up after a full round of empty roots', () => {
+        const below = snap({ stage: GT_STAGE.SEARCHING_DACONIA, tile: CAVES, bankKnown: false });
+
+        expect(customName(decideAt(below, 0))).toBe('search the roots for the Daconia rock');
+        expect(customName(decideAt(below, 1))).toBe('climb out of the root caves for a bank read after a round of empty roots');
+    });
+
     test('the underground King is the one stage 140 walks to', () => {
         const step = decide(snap({ stage: GT_STAGE.DEFEATED_BLACK_DEMON, tile: CAVES }));
 
@@ -210,6 +241,14 @@ describe('The Grand Tree module', () => {
     test('keeps every quest item off the spillover deposit', () => {
         expect(grandtree.tools).toContain('twigs');
         expect(grandtree.tools).toContain('daconia rock');
+    });
+
+    test('every root is searched from beside its west edge, never from a corner', () => {
+        for (const { sw, stand } of GT_ROOTS) {
+            expect(stand.x).toBe(sw.x - 1);
+            expect(stand.z).toBeGreaterThanOrEqual(sw.z);
+            expect(stand.z).toBeLessThanOrEqual(sw.z + 2);
+        }
     });
 
     test('banks wherever it is standing, since the quest crosses three kingdoms', () => {
