@@ -14,6 +14,7 @@ import { Bank } from '../../../bank/Bank.js';
 import { driveDialog, gotoNpc, isUnderground, talkThrough, walkWithHops, type LadderHop, type NpcStop } from '../exec/primitives.js';
 import { executeStep, openBankLeg } from '../exec/steps.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
+import type { QuestStatus } from '../../../ui/questlog/Quests.js';
 import { questRecord } from '../data/quests.js';
 
 const GOLDEN_KEY_ID = 2944;
@@ -460,8 +461,18 @@ async function essenceLeg(log: (m: string) => void): Promise<boolean> {
             return false;
         }
     }
+    // Why: Aubury's essence teleport refuses anyone short of `^runemysteries_complete`, so a dry bank waits on that quest.
+    if (!essenceMineOpen(Quests.status(questRecord('runemysteries').name))) {
+        log('priestperil: essence — bank dry and Aubury only teleports after Rune Mysteries; finish it or bank the essence');
+        return false;
+    }
     log('priestperil: essence — bank dry, mining the shortfall via Aubury');
     return mineEssence(log);
+}
+
+/** Whether Aubury will teleport to the essence mine; an unread quest log doesn't hold the leg back. */
+export function essenceMineOpen(runeMysteries: QuestStatus): boolean {
+    return runeMysteries !== 'notStarted' && runeMysteries !== 'inProgress';
 }
 
 async function mineEssence(log: (m: string) => void): Promise<boolean> {
