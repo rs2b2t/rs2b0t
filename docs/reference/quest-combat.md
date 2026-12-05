@@ -80,5 +80,6 @@ the crystal respawns, then proceeds to King Arthur instead of repeating the alta
 
 ## See also
 
+- [Quest fight model](quest-fight-model.md)
 - [Quest provisioning](quest-provisioning.md)
 - [Quest engine](quest-engine.md)
