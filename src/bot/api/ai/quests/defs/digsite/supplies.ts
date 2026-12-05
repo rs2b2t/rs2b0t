@@ -8,6 +8,8 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { Shop } from '../../../../shop/Shop.js';
+import { Skills } from '../../../../skills/Skills.js';
+import { Sustain } from '../../../../sustain/Sustain.js';
 import { Reach } from '../../../../walking/Reach.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { findSceneTarget, driveChoice, settleScene } from '../../exec/prompts.js';
@@ -145,6 +147,36 @@ const PICKPOCKET_MS = 8 * 60_000;
 // Why: a pocket hands over 4 pairs of gloves and 6 brushes on the way to 2 ropes, and tidying only at 4 free slots hands the cave legs a full pack.
 const SPOIL_FREE = 10;
 
+// Why: a failed pocket is `~damage_self(1)` plus an 8-tick stun, and it kills at 1 hitpoint, so stealing stops at a floor.
+
+/** Hitpoints at or under which the pickpocket loop eats or rests instead of stealing. */
+export function pocketFloor(maxHp: number): number {
+    return Math.max(4, Math.floor(maxHp / 4));
+}
+
+/** Hitpoints a rest with nothing to eat climbs back to before stealing again. */
+export function pocketResume(maxHp: number): number {
+    return Math.max(pocketFloor(maxHp) + 1, Math.ceil(maxHp / 2));
+}
+
+/** Eat, or rest toward `pocketResume`, while hitpoints sit at the floor; true when stealing may go on. */
+async function abovePocketFloor(deadline: number, log: (m: string) => void): Promise<boolean> {
+    const max = Skills.level('hitpoints');
+    if (max <= 0 || Skills.effective('hitpoints') > pocketFloor(max)) {
+        return true;
+    }
+    await Sustain.run();
+    if (Skills.effective('hitpoints') > pocketFloor(max)) {
+        return true;
+    }
+    log(`resting at ${Skills.effective('hitpoints')} hitpoints with nothing to eat; each failed pocket costs one`);
+    await Execution.delayUntil(
+        () => Skills.effective('hitpoints') >= pocketResume(max) || EventSignal.pending(),
+        Math.max(0, deadline - performance.now())
+    );
+    return false;
+}
+
 // Why: the specimen brush has no other source ("we have a bit of a shortage of those at the moment") and the green student's rock sample is only ever a pocket.
 
 /** Steal from digsite workmen until the goal lands, dropping the spade-and-bucket spoil as it comes. */
@@ -165,6 +197,9 @@ export async function pickpocketWorkman(
         }
         await Modals.closeIfOpen();
         await dropSpoil(log, SPOIL_FREE);
+        if (!(await abovePocketFloor(deadline, log))) {
+            continue;
+        }
         if (!npcById(DIG_NPC.WORKMAN, 14)) {
             await walkTo(DIG_TILE.WORKMEN, 4, log);
             await settleScene();
