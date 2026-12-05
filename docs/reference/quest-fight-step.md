@@ -19,6 +19,7 @@ return { kind: 'fight', npc: 'Monk of Zamorak', anchor: MONK_ROOM, pray: 'melee'
 | `pricedPerMinute` | from content stats | hitpoints a minute the fight is priced to cost |
 | `retreat` | nearest bank | where a fight that is left walks to |
 | `leave` | none | a quest's own reason to leave, asked at every look |
+| `escape` | none | leave by teleport, see the [death guard](quest-death-guard.md) |
 
 ## Files
 
@@ -59,7 +60,9 @@ A target gone from the scene, or showing an empty bar, for three looks is won.
 ## Leaving a fight
 
 A fight is left only when it is being lost, never on an early burst. The account then
-turns auto-retaliate off and walks to `retreat` or the nearest bank, and the step fails.
+turns auto-retaliate off and walks to `retreat` or the nearest bank, or teleports out when the
+step declares an `escape`, and the step fails. A left fight is a near-death, which parks the
+quest; see the [death guard](quest-death-guard.md).
 
 | Rule | Leaves when |
 |---|---|
@@ -114,6 +117,7 @@ Prayer is still gated on the base level, as the upkeep does.
 
 ## See also
 
+- [Quest death guard](quest-death-guard.md)
 - [Quest fight model](quest-fight-model.md)
 - [Quest combat](quest-combat.md)
 - [Module shape](quest-module-shape.md)
