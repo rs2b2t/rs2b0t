@@ -3,6 +3,8 @@ import type { WorldTile } from '../../../../adapter/ClientAdapter.js';
 import type { QuestStatus } from '#/bot/api/ui/questlog/Quests.js';
 import type { QuestRecord } from '../types.js';
 import type { NpcStop, LadderHop } from '../exec/primitives.js';
+import type { FightReading } from '../fight/decide.js';
+import type { EscapePlan } from '../fight/escape.js';
 
 export interface QuestProgress {
     stage: number;
@@ -60,6 +62,31 @@ export interface QuestSnapshot {
 
 export { heldId, bankedId } from './snapshotItems.js';
 
+/** Fight one npc to its death, eating by the host's sustain and leaving only a fight it is losing. */
+export interface FightStep {
+    kind: 'fight';
+    /** Display name of the npc. */
+    npc: string;
+    /** Exact npc id when several share the name. */
+    npcId?: number;
+    /** Where the npc is found; the step walks here first. */
+    anchor: Tile;
+    /** Tiles from the account the target may stand, default 16. */
+    radius?: number;
+    /** Milliseconds before an unfinished fight gives up, default 3 minutes. */
+    budgetMs?: number;
+    /** Protection prayer held from the first blow to the end of the step, drunk for at `PRAYER_FLOOR`. */
+    pray?: ProtectionKind;
+    /** Hitpoints a minute the fight is priced to cost; absent prices it from the npc's content stats. */
+    pricedPerMinute?: number;
+    /** Where a fight that is left walks to; absent walks to the nearest bank. */
+    retreat?: Tile;
+    /** A quest's own reason to leave, asked at every look; null fights on. */
+    leave?: (reading: FightReading) => string | null;
+    /** Carry teleport jewellery into the fight and leave by teleport when the walk out could kill, or always. */
+    escape?: EscapePlan;
+}
+
 export type QuestStep =
     | { kind: 'talk'; stop: NpcStop }
     | { kind: 'grabGround'; item: string; anchor: Tile; waitIfMissing?: boolean }
@@ -72,6 +99,7 @@ export type QuestStep =
     | { kind: 'deposit'; keep: string[]; caps?: readonly { id: number; qty: number }[]; keepIds?: readonly number[]; bank?: Tile; leaveOpen?: boolean; exactKeep?: boolean }
     | { kind: 'mineRock'; rock: string; item: string; qty: number; anchor: Tile }
     | { kind: 'buy'; item: string; alternative?: string; qty: number; shop: { npc: string; anchor: Tile }; estGp: number; bank?: Tile }
+    | FightStep
     | { kind: 'custom'; name: string; cooperative?: boolean; run: (log: (m: string) => void) => Promise<boolean> }
     | { kind: 'wait'; reason: string; cooperative?: boolean }
     | { kind: 'done' };
@@ -125,6 +153,8 @@ export interface QuestModule {
     // Why: declared only on the quests whose fights threaten the account; a level-2 goblin isn't worth the points.
     /** Protection prayer to hold through this quest's fights, and the doses it carries. */
     pray?: QuestPrayer;
+    /** Lost fights and deaths in one fight step inside a day before the quest is held out of the queue, default 2. */
+    maxNearDeaths?: number;
     // Why: set 0 when the quest spends nothing, as a default 1000 still draws walking-around money on the first provision pass.
 
     /** Spending money to keep in the pack, default `COIN_FLOAT`. */

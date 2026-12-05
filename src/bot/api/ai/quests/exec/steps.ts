@@ -19,6 +19,7 @@ import { QUEST_ROCK_TYPES, ROCK_TYPES } from '../../../../data/miningRocks.js';
 import type { QuestStep } from '../engine/types.js';
 import { gotoNpc, talkThrough, type LadderHop } from './primitives.js';
 import { buyPurseTopUp } from '../engine/provisioning.js';
+import { runFightStep } from './fight.js';
 
 /** How deep into the straight-line shortlist to look before giving up. */
 const BANK_CANDIDATES = 6;
@@ -284,6 +285,8 @@ export async function executeStep(step: QuestStep, hops: LadderHop[], log: (m: s
             }
             return Execution.delayUntil(() => Inventory.count(step.item) > before, 20_000);
         }
+        case 'fight':
+            return runFightStep(step, log);
         case 'custom':
             return step.run(log);
         case 'wait':
