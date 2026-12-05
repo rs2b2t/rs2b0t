@@ -2,7 +2,7 @@ import { customStep, journalStep, talkTo, waitForJournal, waitStep } from '../en
 import { Execution } from '../../../execution/Execution.js';
 import { Game } from '../../../game/Game.js';
 import { Inventory } from '../../../inventory/Inventory.js';
-import { Modals } from '../../../ui/widgets/Modals.js';
+import { Quests } from '../../../ui/questlog/Quests.js';
 import { ChatDialog } from '../../../ui/dialogue/ChatDialog.js';
 import { Locs } from '../../../locs/Locs.js';
 import { Npcs } from '../../../npcs/Npcs.js';
@@ -11,6 +11,7 @@ import { Traversal } from '../../../walking/Traversal.js';
 import Tile from '../../../../geometry/Tile.js';
 import type { NpcStop } from '../exec/primitives.js';
 import { gotoNpc, talkThrough } from '../exec/primitives.js';
+import { driveUntil } from '../exec/prompts.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { questRecord } from '../data/quests.js';
 
@@ -31,6 +32,7 @@ const WYDIN_SHOP = { npc: 'Wydin', anchor: new Tile(3014, 3204, 0) };
 const DRAYNOR_BANK = new Tile(3093, 3243, 0);
 // Why: Content @289 renamed the obj from "Rats tail" (274) to "Rat's tail"; name match is apostrophe-exact.
 const RATS_TAIL = "Rat's tail";
+const HETTY_QUEST = questRecord('hetty').name;
 
 const INGREDIENTS = [RATS_TAIL.toLowerCase(), 'onion', 'eye of newt', 'burnt meat'];
 
@@ -167,7 +169,8 @@ async function handInAndDrink(log: (m: string) => void): Promise<boolean> {
     if (!(await cauldron.interact('Drink From'))) {
         return false;
     }
-    await Execution.delayUntilTicks(() => ChatDialog.canContinue() || ChatDialog.isOpen() || Modals.isOpen(), 3);
+    // Why: `hetty_quest_complete` is queued after the drink's `~mesbox` pause returns, so the box must be continued, not closed, for the quest to finish.
+    await driveUntil(() => Quests.status(HETTY_QUEST) === 'complete', [], log, 12_000);
     return true;
 }
 
