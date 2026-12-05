@@ -1,0 +1,69 @@
+// docs/reference/quest-kits-and-room.md#room-at-the-bank
+import { reader } from '../../../../adapter/ClientAdapter.js';
+import { Bank } from '../../../bank/Bank.js';
+import { Execution } from '../../../execution/Execution.js';
+import { Inventory } from '../../../inventory/Inventory.js';
+import { describeTrims, packHoldings, planRoomTrims, withdrawSlots, type RoomKeep, type RoomTrim } from '../engine/room.js';
+import type { QuestStep } from '../engine/types.js';
+
+let stackableIds: ReadonlySet<number> | null = null;
+
+/** Stackability from the object cache, read once it has loaded. */
+export function cacheStackable(id: number): boolean {
+    if (stackableIds === null) {
+        const catalog = reader.objCatalog();
+        if (catalog.length === 0) return false;
+        stackableIds = new Set(catalog.filter(obj => obj.stackable).map(obj => obj.id));
+    }
+    return stackableIds.has(id);
+}
+
+function packName(id: number): string {
+    return Inventory.items().find(item => item.id === id)?.name ?? '';
+}
+
+/** Banks the trims at an open bank and draws back the copies each keeps. */
+async function bankTrims(trims: readonly RoomTrim[], log: (m: string) => void): Promise<void> {
+    const ids = new Set(trims.map(trim => trim.id));
+    await Bank.depositAllMatching((_, id) => ids.has(id), log);
+    await Execution.delayUntil(() => trims.every(trim => Inventory.countById(trim.id) === 0), 4000);
+    for (const trim of trims) {
+        if (trim.keep > 0) await Bank.withdrawXById(trim.id, trim.keep);
+    }
+}
+
+/**
+ * A deposit's room rule: when the deposit left fewer than `room` free slots, bank the kept surplus `keep` names and draw back what each keeps.
+ * Returns the trims it banked; none when the room is already there or nothing kept is surplus.
+ */
+export async function depositForRoom(room: number, keep: RoomKeep, log: (m: string) => void): Promise<RoomTrim[]> {
+    const short = room - Inventory.free();
+    if (short <= 0) return [];
+    const trims = planRoomTrims(packHoldings(Inventory.items()), short, keep, undefined, packName);
+    if (trims.length === 0) {
+        log(`the deposit leaves ${Inventory.free()} free slots of the ${room} it is for, and nothing it keeps is surplus`);
+        return [];
+    }
+    await bankTrims(trims, log);
+    log(`banked what is kept beyond need for room: ${describeTrims(trims)}; ${Inventory.free()} free slots now`);
+    return trims;
+}
+
+/** Makes room at an open bank for a withdrawal that would not fit, banking only the kept surplus its `room` names. */
+export async function roomForWithdraw(step: Extract<QuestStep, { kind: 'withdraw' }>, log: (m: string) => void): Promise<RoomTrim[]> {
+    if (!step.room) return [];
+    const pack = packHoldings(Inventory.items());
+    const counts = new Map([...pack].map(([id, held]) => [id, held.count]));
+    const short = withdrawSlots(step.items, counts, cacheStackable) - Inventory.free();
+    if (short <= 0) return [];
+    const kitNeed = new Map<number, number>();
+    for (const item of step.items) {
+        if (item.id !== undefined) kitNeed.set(item.id, (kitNeed.get(item.id) ?? 0) + item.qty + (counts.get(item.id) ?? 0));
+    }
+    const trims = planRoomTrims(pack, short, step.room, kitNeed, packName);
+    if (trims.length > 0) {
+        await bankTrims(trims, log);
+        log(`banked what is kept beyond need for the kit: ${describeTrims(trims)}; ${Inventory.free()} free slots now`);
+    }
+    return trims;
+}
