@@ -50,6 +50,7 @@ const PASTE_HELD = '@str@I have spoken to Caroline and agreed to help.||'
 
 interface Options extends ProgressSnapshotOptions {
     tile?: { x: number; z: number; level: number };
+    freeSlots?: number;
 }
 
 const ON_SHORE = { x: 2716, z: 3302, level: 0 };
@@ -60,7 +61,8 @@ const ON_ISLAND = { x: 2797, z: 3320, level: 0 };
 function snap(options: Options = {}): QuestSnapshot {
     return {
         ...progressSnapshot(options, () => ({ stage: options.stage ?? SS_STAGE.STARTED, flags: new Set() })),
-        tile: options.tile ?? ON_SHORE
+        tile: options.tile ?? ON_SHORE,
+        freeSlots: options.freeSlots ?? 28
     };
 }
 
@@ -240,10 +242,50 @@ describe('Sea Slug decide', () => {
         expect(customName(step)).toBe('swing the crane over to Kennith');
     });
 
-    test('stops rather than looping when stage 10 has no torch to climb with', () => {
+    test('stage 10 with no torch sails ashore for one, since Bailey hands none over', () => {
         const step = decide(snap({ stage: SS_STAGE.NEED_KENNITH_PATH, tile: ON_DECK }));
 
-        expect(step.kind).toBe('wait');
+        expect(customName(step)).toBe('sail ashore for a torch Bailey no longer hands over');
+    });
+
+    test('stage 10 ashore takes a banked torch, else buys one from Jiminua', () => {
+        const banked = decide(snap({ stage: SS_STAGE.NEED_KENNITH_PATH, bank: ['Torch'] }));
+        expect(banked.kind === 'withdraw' && banked.items[0].name).toBe('Torch');
+
+        const bought = decide(snap({ stage: SS_STAGE.NEED_KENNITH_PATH }));
+        expect(bought.kind === 'buy' && bought.shop.npc).toBe('Jiminua');
+
+        expect(decide(snap({ stage: SS_STAGE.NEED_KENNITH_PATH, bankKnown: false })).kind).toBe('scanBank');
+    });
+
+    test('an account already on the upper deck swings the crane without a torch', () => {
+        const step = decide(snap({ stage: SS_STAGE.NEED_KENNITH_PATH, tile: UPPER_DECK }));
+
+        expect(customName(step)).toBe('swing the crane over to Kennith');
+    });
+
+    test('a pack with no room for the torch, sticks and glass banks before the crossing', () => {
+        const step = decide(snap({ stage: SS_STAGE.SPOKEN_KENT, freeSlots: 2 }));
+
+        expect(step.kind).toBe('deposit');
+        expect(step.kind === 'deposit' && step.keep).toContain('torch');
+    });
+
+    test('on the deck, a full pack sails ashore for room rather than waiting on a grab', () => {
+        const step = decide(snap({ stage: SS_STAGE.SPOKEN_KENT, tile: ON_DECK, invIds: [SS_OBJ.TORCH_UNLIT], freeSlots: 1 }));
+
+        expect(customName(step)).toBe("sail ashore for room for the torch's makings");
+    });
+
+    test('dry sticks need no more room, so a full pack still rubs them', () => {
+        const step = decide(snap({
+            stage: SS_STAGE.SPOKEN_KENT,
+            tile: ON_DECK,
+            invIds: [SS_OBJ.TORCH_UNLIT, SS_OBJ.DRY_STICKS],
+            freeSlots: 0
+        }));
+
+        expect(customName(step)).toBe('rub the dry sticks together');
     });
 
     test('sails home from the platform once Kennith is in the boat', () => {

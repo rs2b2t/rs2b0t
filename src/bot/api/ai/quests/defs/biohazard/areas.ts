@@ -83,7 +83,8 @@ export const BIO_TILE = {
     LADDER_EAST: new Tile(2559, 3267, 0),
     ROTTEN_APPLES: new Tile(2535, 3333, 0),
     CAULDRON: new Tile(2542, 3332, 0),
-    NURSE_CUPBOARD: new Tile(2518, 3275, 0),
+    // Why: the cupboard (2517-2518,3276) faces south like Jerico's; 2518,3275 sits inside the hut door, and a radius-1 walk to it can stop outside at 2519,3275.
+    NURSE_CUPBOARD: new Tile(2517, 3275, 0),
     // Why: a wall door's gated side is the door's own tile, so this is outside the building and HQ_INSIDE is the tile the crossing lands on.
     HQ_DOOR: new Tile(2551, 3320, 0),
     HQ_INSIDE: new Tile(2551, 3321, 0),

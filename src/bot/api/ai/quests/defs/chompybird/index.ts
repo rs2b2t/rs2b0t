@@ -20,7 +20,7 @@ import { CookState, askKids, cookChompy, seasoningStep } from './cook.js';
 import { type BoxDrive, talkBoxes } from './dialogue.js';
 import { ChestState, catchToad, huntChompy, openChest, watchRantzShoot } from './hunt.js';
 import { readChompyProgress } from './journal.js';
-import { feathersStep, heldId, loadoutStep, scanBank, toolStep, toolsHeld, withdraw } from './supplies.js';
+import { bankedId, feathersStep, heldId, loadoutStep, scanBank, toolStep, toolsHeld, withdraw } from './supplies.js';
 
 const TOADIES = 'How do we make the chompys come?';
 const STABBERS = ["Ok, I'll make you some 'stabbers'.", "Ok, I'll make the 'stabbers' for you."];
@@ -193,10 +193,23 @@ function arrowLeg(snap: QuestSnapshot): QuestStep {
     return fletchLeg(snap) ?? custom('hand Rantz the six ogre arrows', giveArrows);
 }
 
+// Why: Rantz lends or sells a bow only while `~obj_gettotal(ogre_bow)` is 0, and that total counts the bank, so a banked bow left him offering nothing.
+
+/** The account's own bow from the bank, else Rantz's. */
+function bowStep(snap: QuestSnapshot): QuestStep {
+    if (!snap.bankKnown) {
+        return scanBank();
+    }
+    if (bankedId(snap, CB_ID.BOW) > 0) {
+        return withdraw([{ name: CB_NAME.BOW, qty: 1, id: CB_ID.BOW }]);
+    }
+    return custom('borrow the ogre bow from Rantz', getBow);
+}
+
 /** The bow, the arrows and the bellows, whichever is still missing before a shot. */
 function shootingLeg(snap: QuestSnapshot): QuestStep | null {
     if (!hasBow(snap)) {
-        return custom('borrow the ogre bow from Rantz', getBow);
+        return bowStep(snap);
     }
     if (!hasArrows(snap)) {
         if (!toolsHeld(snap)) {

@@ -3,7 +3,7 @@ import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs } from '../../../../locs/Locs.js';
-import { Npcs } from '../../../../npcs/Npcs.js';
+import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { ensureBarcrawl } from '../../barcrawl/RunBarcrawl.js';
@@ -19,6 +19,8 @@ const WALK_MS = 300_000;
 const CATCH_MS = 10_000;
 const CLIMB_MS = 8000;
 const SEER_MS = 45_000;
+// Why: `catch_scorp` is an `npc_del`, and each quest scorpion has `respawnrate=100` (60 s), so a scorpion another player caged comes back within a minute.
+const RESPAWN_MS = 70_000;
 
 /** The seer's closing line, once the looking glass has placed the first scorpion. */
 const HINT_GIVEN = 'see if you can find that scorpion';
@@ -88,7 +90,12 @@ async function cageScorpion(key: ScorpionKey, log: (m: string) => void): Promise
     }
     await settleScene();
     const npcId = SCORPION_NPC[key];
-    const scorpion = Npcs.query().where(npc => npc.id === npcId).within(10).nearest();
+    const find = (): Npc | null => Npcs.query().where(npc => npc.id === npcId).within(10).nearest();
+    if (!find()) {
+        log(`scorpcatcher: no ${key.toUpperCase()} scorpion here, waiting out its respawn`);
+        await Execution.delayUntil(() => find() !== null, RESPAWN_MS);
+    }
+    const scorpion = find();
     const cage = Inventory.items().find(item => item.id === cageId);
     if (!scorpion || !cage) {
         log(`scorpcatcher: no Kharid Scorpion ${npcId} within 10 tiles`);

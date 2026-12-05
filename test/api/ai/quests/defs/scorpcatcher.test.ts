@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { BARCRAWL_CARD, BARCRAWL_GP } from '#/bot/api/ai/quests/barcrawl/BarcrawlLogic.js';
 import {
-    ANTIPOISON_DOSES, ANTIPOISON_GP, CAGE_ID, SC_STAGE
+    ANTIPOISON_DOSES, ANTIPOISON_GP, CAGE_ID, SC_ID, SC_STAGE
 } from '#/bot/api/ai/quests/defs/scorpcatcher/areas.js';
 import { decide, scorpcatcher } from '#/bot/api/ai/quests/defs/scorpcatcher/index.js';
 import type { QuestStep } from '#/bot/api/ai/quests/engine/types.js';
@@ -81,6 +81,20 @@ describe('Scorpion Catcher decide', () => {
 
     test('a cage holding the outpost scorpion moves on to Taverley', () => {
         const step = decide(snap({ invIds: [CAGE_ID.B] }));
+        expect(step.kind === 'custom' && step.name).toContain('Taverley');
+    });
+
+    test('a banked dusty key is drawn above ground before the Taverley leg', () => {
+        const above = snap({ invIds: [CAGE_ID.B], bankIds: [SC_ID.DUSTY_KEY] });
+        above.tile = { x: 2884, z: 3398, level: 0 };
+        const step = decide(above);
+        expect(step.kind === 'withdraw' && step.items[0]?.id).toBe(SC_ID.DUSTY_KEY);
+    });
+
+    test('below ground a banked dusty key is left, and Velrak gives another', () => {
+        const below = snap({ invIds: [CAGE_ID.B], bankIds: [SC_ID.DUSTY_KEY] });
+        below.tile = { x: 2930, z: 9690, level: 0 };
+        const step = decide(below);
         expect(step.kind === 'custom' && step.name).toContain('Taverley');
     });
 

@@ -170,6 +170,15 @@ describe('big chompy bird hunting decide', () => {
         expect(named(step({ stage: CB_STAGE.RANTZ_MISSED }))).toBe('borrow the ogre bow from Rantz');
     });
 
+    test('a banked ogre bow is withdrawn, since Rantz offers nothing while one is owned anywhere', () => {
+        const s = step({ stage: CB_STAGE.RANTZ_MISSED, bankIds: [[CB_ID.BOW, 1]] });
+        expect(s.kind === 'withdraw' && s.items[0]?.id).toBe(CB_ID.BOW);
+    });
+
+    test('an unread bank is scanned before Rantz is asked for the bow', () => {
+        expect(step({ stage: CB_STAGE.RANTZ_MISSED, bankKnown: false }).kind).toBe('scanBank');
+    });
+
     // Why: past the loan Rantz sells the replacement for 500-550 coins and answers an empty purse with "come back when you have".
     test('coins come out of the bank before the bow is asked for', () => {
         const s = step({ stage: CB_STAGE.GOT_BOW, inv: [['coins', 0]] });

@@ -141,6 +141,33 @@ async function talkInCell(log: (m: string) => void): Promise<boolean> {
     return driveDialog(VELRAK.prefer, log);
 }
 
+/** A dusty key an earlier talk dropped on the cell floor, taken up. */
+async function takeDustyKeyFromFloor(log: (m: string) => void): Promise<boolean> {
+    const key = GroundItems.query().where(g => g.id === SC_ID.DUSTY_KEY).within(4).nearest();
+    if (!key || !(await key.interact('Take'))) {
+        return false;
+    }
+    log('scorpcatcher: taking the dusty key off the cell floor');
+    return Execution.delayUntil(() => heldId(SC_ID.DUSTY_KEY) > 0, DOOR_MS);
+}
+
+// Why: Velrak's `inv_add` on a full pack drops the key under the account, and the next talk, seeing none held, drops another.
+// Why: the jail key is spent once inside, since the cell opens from within with a plain Open.
+
+/** One free slot for Velrak's key (or one he dropped): the jail key dropped, else a food eaten. */
+async function makeKeyRoom(log: (m: string) => void): Promise<boolean> {
+    if (Inventory.free() > 0) {
+        return true;
+    }
+    const jailKey = Inventory.items().find(item => item.id === SC_ID.JAIL_KEY);
+    const spare = jailKey ?? Inventory.items().find(item => item.actions().includes('Eat'));
+    if (!spare || !(await spare.interact(jailKey ? 'Drop' : 'Eat'))) {
+        log("scorpcatcher: no free slot for Velrak's dusty key, and no jail key or food to make one");
+        return false;
+    }
+    return Execution.delayUntil(() => Inventory.free() > 0, DOOR_MS);
+}
+
 /** Velrak's cell: kill the Jailer for his key, unlock the door, and take the dusty key off him. */
 export async function fetchDustyKey(log: (m: string) => void): Promise<boolean> {
     if (heldId(SC_ID.DUSTY_KEY) > 0) {
@@ -162,10 +189,13 @@ export async function fetchDustyKey(log: (m: string) => void): Promise<boolean> 
         }
         await settleScene();
     }
-    if (!(await talkInCell(log))) {
+    if (!(await makeKeyRoom(log))) {
         return false;
     }
-    const got = await Execution.delayUntil(() => heldId(SC_ID.DUSTY_KEY) > 0, DOOR_MS);
+    if (!(await takeDustyKeyFromFloor(log)) && !(await talkInCell(log))) {
+        return false;
+    }
+    const got = await Execution.delayUntil(() => heldId(SC_ID.DUSTY_KEY) > 0, DOOR_MS) || await takeDustyKeyFromFloor(log);
     if (!got) {
         log('scorpcatcher: Velrak handed over no dusty key');
         return false;
