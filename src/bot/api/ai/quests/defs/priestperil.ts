@@ -39,6 +39,7 @@ const COFFIN = new Tile(3413, 3486, 2);
 const AUBURY_TILE = new Tile(3253, 3402, 0);
 const VARROCK_EAST_BANK = new Tile(3253, 3420, 0);
 const VARROCK_GENERAL = { npc: 'Shop keeper', anchor: new Tile(3218, 3414, 0) };
+const BOB = { npc: 'Bob', anchor: new Tile(3232, 3203, 0) };
 
 const MONUMENTS: Tile[] = [
     new Tile(3428, 9890, 0),
@@ -488,8 +489,13 @@ async function mineEssence(log: (m: string) => void): Promise<boolean> {
                     break;
                 }
             }
+            // Why: Bob's Axes stocks 5 bronze pickaxes in Lumbridge, so an empty bank costs a short walk instead of the essence round.
             if (!Inventory.items().some(i => /pickaxe/i.test(i.name ?? ''))) {
-                log('priestperil: no pickaxe held or banked — cannot mine essence (park)');
+                log('priestperil: no pickaxe held or banked — buying a Bronze pickaxe from Bob');
+                await executeStep({ kind: 'buy', item: 'Bronze pickaxe', qty: 1, shop: BOB, estGp: 10 }, HOPS, log);
+            }
+            if (!Inventory.items().some(i => /pickaxe/i.test(i.name ?? ''))) {
+                log('priestperil: Bob sold no pickaxe — cannot mine essence yet');
                 return false;
             }
         }
