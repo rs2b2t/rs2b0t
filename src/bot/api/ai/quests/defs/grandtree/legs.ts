@@ -311,7 +311,7 @@ export async function searchNextRoot(log: Log): Promise<boolean> {
     const index = rootCursor % GT_ROOTS.length;
     const root = GT_ROOTS[index]!;
     rootCursor++;
-    if (!(await Traversal.walkResilient(root.stand, { radius: 1, attempts: 3, timeoutMs: 120_000, log }))) {
+    if (!(await Traversal.walkResilient(root.stand, { radius: 0, attempts: 3, timeoutMs: 120_000, log }))) {
         return false;
     }
     // Why: both root models render "Root" and the closest pair stands 3 tiles apart, so match on placement.
