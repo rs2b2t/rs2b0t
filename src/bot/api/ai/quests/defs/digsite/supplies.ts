@@ -159,6 +159,14 @@ export function pocketResume(maxHp: number): number {
     return Math.max(pocketFloor(maxHp) + 1, Math.ceil(maxHp / 2));
 }
 
+// Why: `Execution.delayUntil` reads a zero timeout as an unlimited wait, so a spent budget must skip the rest rather than clamp to zero.
+
+/** Milliseconds left for a foodless rest before `deadline`, or null when the pickpocket budget is spent. */
+export function pocketRestMs(deadline: number, now: number): number | null {
+    const left = deadline - now;
+    return left > 0 ? left : null;
+}
+
 /** Eat, or rest toward `pocketResume`, while hitpoints sit at the floor; true when stealing may go on. */
 async function abovePocketFloor(deadline: number, log: (m: string) => void): Promise<boolean> {
     const max = Skills.level('hitpoints');
@@ -169,10 +177,14 @@ async function abovePocketFloor(deadline: number, log: (m: string) => void): Pro
     if (Skills.effective('hitpoints') > pocketFloor(max)) {
         return true;
     }
+    const restMs = pocketRestMs(deadline, performance.now());
+    if (restMs === null) {
+        return false;
+    }
     log(`resting at ${Skills.effective('hitpoints')} hitpoints with nothing to eat; each failed pocket costs one`);
     await Execution.delayUntil(
         () => Skills.effective('hitpoints') >= pocketResume(max) || EventSignal.pending(),
-        Math.max(0, deadline - performance.now())
+        restMs
     );
     return false;
 }
