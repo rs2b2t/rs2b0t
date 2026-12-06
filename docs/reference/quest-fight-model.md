@@ -47,8 +47,9 @@ which, so the caller passes it to `foeByNpc(id, zap)`.
 - the account eats by the host's sustain rule (`pickBite`): the first bite that heals without overheal,
   else any bite at `MIN_EAT_HP`, or at the caller's `eatLine` when one is given;
 - a bite adds `BITE_TICKS` (3) to the action delay (`consume.rs2`), and bites are 2 ticks apart;
-- with a `prayer` supply, Protect from Melee holds while points last, drains a point every 5
-  ticks, and a dose is drunk at `PRAYER_FLOOR` in combat, as `prayerUpkeepAction` does;
+- with a `prayer` supply at Prayer 43 or over (`PROTECT_LEVEL.melee`), Protect from Melee holds
+  while points last, drains a point every 5 ticks, and a dose is drunk at `PRAYER_FLOOR` in combat,
+  as `prayerUpkeepAction` does; under that level the supply is left untouched;
 - otherwise the account performs the next action of its phases when its delay is up.
 
 A fight ends won, dead, out of offence, or out of time at `FIGHT_MAX_TICKS` (ten minutes).
