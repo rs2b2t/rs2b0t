@@ -5,6 +5,7 @@ import { GT_OBJ, GT_STAGE, GT_TILE, NARNODE_TRANSLATION } from '#/bot/api/ai/que
 import { decide, grandtree } from '#/bot/api/ai/quests/defs/grandtree/index.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
+import { KARAMJA_FARE } from '#/bot/api/ai/quests/defs/grandtree/index.js';
 
 interface Options {
     journal?: QuestSnapshot['journal'];
@@ -82,7 +83,7 @@ describe('The Grand Tree decide()', () => {
     });
 
     test('visits the prisoner, then searches the cupboard he points at', () => {
-        expect(talkTarget(decide(snap({ stage: GT_STAGE.FOUND_PRISONER })))).toBe('Charlie');
+        expect(customName(decide(snap({ stage: GT_STAGE.FOUND_PRISONER })))).toBe('talk to Charlie in the jail');
         expect(customName(decide(snap({ stage: GT_STAGE.SPOKEN_PRISONER })))).toBe("search Glough's cupboard");
     });
 
@@ -92,8 +93,9 @@ describe('The Grand Tree decide()', () => {
     });
 
     test('stage 80 flies out of the stronghold, and talks to the foreman once it lands', () => {
-        expect(customName(decide(snap({ stage: GT_STAGE.RELEASED_PRISON, tile: STRONGHOLD }))))
-            .toBe('take the glider to Karamja');
+        const home = snap({ stage: GT_STAGE.RELEASED_PRISON, tile: STRONGHOLD });
+        home.inv.set('coins', KARAMJA_FARE);
+        expect(customName(decide(home))).toBe('take the glider to Karamja');
         expect(customName(decide(snap({ stage: GT_STAGE.RELEASED_PRISON, tile: KARAMJA }))))
             .toBe('get the lumber order from the foreman');
     });
@@ -101,7 +103,8 @@ describe('The Grand Tree decide()', () => {
     test('stage 90 rides the cart back in from outside, and talks to Charlie once inside', () => {
         expect(customName(decide(snap({ stage: GT_STAGE.OBTAINED_LUMBER_ORDER, tile: KARAMJA }))))
             .toBe("ride Femi's cart into the stronghold");
-        expect(talkTarget(decide(snap({ stage: GT_STAGE.OBTAINED_LUMBER_ORDER, tile: STRONGHOLD })))).toBe('Charlie');
+        expect(customName(decide(snap({ stage: GT_STAGE.OBTAINED_LUMBER_ORDER, tile: STRONGHOLD }))))
+            .toBe('talk to Charlie in the jail');
     });
 
     test('stage 100 fetches the key before it opens the chest', () => {
