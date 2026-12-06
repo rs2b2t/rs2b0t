@@ -27,6 +27,8 @@ export interface FightEnv {
     attack(): Promise<boolean>;
     /** One pass of the host's sustain; true when it spent the tick on a bite or a prayer. */
     upkeep(): Promise<boolean>;
+    /** Raises the step's protection prayer and waits until it shows on; true too when the step holds none. */
+    protect(): Promise<boolean>;
     /** Waits one tick; false when the bot must yield. */
     tick(): Promise<boolean>;
     /** Turns the attack to the npc on the account; false when none is in view. */
@@ -61,7 +63,10 @@ const DEFAULT_BUDGET_MS = 180_000;
 const SPAWN_WAIT_TICKS = 10;
 const EAT_ANIM = 829;
 
-/** Why: eating clears the attack, so the loop judges leaving before the bite, eats, and only then sends the attack again. */
+/**
+ * Why: eating clears the attack, so the loop judges leaving before the bite, eats, and only then sends the attack again.
+ * Why: at full hitpoints the top-up spends no tick on upkeep, so the protection is raised and confirmed here or the opening hit lands unprotected.
+ */
 export async function fightLoop(env: FightEnv, o: FightLoopOptions): Promise<FightEnd> {
     const stopped: FightEnd = { outcome: 'stopped', why: 'the bot had to yield' };
     for (let i = 0; i < TOP_UP_LOOKS; i++) {
@@ -72,6 +77,7 @@ export async function fightLoop(env: FightEnv, o: FightLoopOptions): Promise<Fig
         if (!(await env.upkeep())) break;
         if (!(await env.tick())) return stopped;
     }
+    if (!(await env.protect())) o.log(`fight: ${o.label}: the protection prayer is not up before the first attack, fighting on food alone`);
     const start = env.now();
     let watch = new FightWatch(o.peakHit, o.priced);
     const engage = async (): Promise<boolean> => {
@@ -177,6 +183,11 @@ function liveEnv(first: Npc, pray?: ProtectionKind): FightEnv {
             const before = state();
             await Sustain.run();
             return state() !== before;
+        },
+        async protect(): Promise<boolean> {
+            if (!pray) return true;
+            const name = PROTECTION_NAME[pray];
+            return Prayer.active(name) || await Prayer.set(name, true);
         },
         async tick(): Promise<boolean> {
             await Execution.delayTicks(1);

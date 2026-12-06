@@ -16,6 +16,10 @@ class ScriptedFight implements FightEnv {
     resumed = 0;
     hasOther = false;
     firstBack = false;
+    prayerOn = false;
+    canPray = true;
+    /** Whether the protection was on at each attack. */
+    attackPrayed: boolean[] = [];
 
     constructor(private readonly script: (env: ScriptedFight) => void) {}
 
@@ -25,6 +29,7 @@ class ScriptedFight implements FightEnv {
 
     attack(): Promise<boolean> {
         this.attacks.push(this.t);
+        this.attackPrayed.push(this.prayerOn);
         return Promise.resolve(true);
     }
 
@@ -38,6 +43,11 @@ class ScriptedFight implements FightEnv {
             return Promise.resolve(true);
         }
         return Promise.resolve(false);
+    }
+
+    protect(): Promise<boolean> {
+        this.prayerOn = this.canPray;
+        return Promise.resolve(this.prayerOn);
     }
 
     tick(): Promise<boolean> {
@@ -185,6 +195,29 @@ describe('fightLoop', () => {
         const end = await fightLoop(empty, options());
         expect(end.outcome).toBe('refused');
         expect(empty.attacks).toEqual([]);
+    });
+
+    test('raises and confirms the protection before the first attack at full hitpoints', async () => {
+        const env = new ScriptedFight(e => {
+            e.view.total = 30;
+            e.view.inCombat = true;
+            e.view.health = Math.max(e.view.health - 3, 0);
+            if (e.view.health === 0) e.view.alive = false;
+        });
+        env.view.health = 30;
+        expect(env.view.hp).toBe(env.view.maxHp);
+        await fightLoop(env, options());
+        expect(env.attacks[0]).toBe(0);
+        expect(env.attackPrayed[0]).toBe(true);
+
+        const lowPrayer = new ScriptedFight(e => {
+            e.view.alive = false;
+        });
+        lowPrayer.canPray = false;
+        const lines: string[] = [];
+        await fightLoop(lowPrayer, options(lines));
+        expect(lowPrayer.attackPrayed).toEqual([false]);
+        expect(lines.some(line => line.includes('protection prayer is not up'))).toBe(true);
     });
 
     test('yields when the bot has to', async () => {
