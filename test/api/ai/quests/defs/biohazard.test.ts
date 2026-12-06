@@ -253,8 +253,72 @@ describe('biohazard decide — West Ardougne', () => {
     });
 
     test('a lost distillator is looked for in the crate again', () => {
-        expect(name(decide(snapshot({ stage: BIO_STAGE.FOUND_DISTILLATOR, tile: HQ }))))
-            .toBe("search the crate for Elena's distillator");
+        const step = decide(snapshot({
+            stage: BIO_STAGE.FOUND_DISTILLATOR,
+            tile: HQ,
+            wornIds: new Set([BIO_ITEM.DOCTOR_GOWN.id]),
+            invIds: carrying([BIO_ITEM.MOURNER_KEY, 1])
+        }));
+        expect(name(step)).toBe("search the crate for Elena's distillator");
+    });
+
+    test('a lost distillator draws the banked gown before the crate, as the cupboard refuses while it is banked', () => {
+        const step = decide(snapshot({
+            stage: BIO_STAGE.FOUND_DISTILLATOR,
+            bankIds: new Map([...PURSE, [BIO_ITEM.DOCTOR_GOWN.id, 1], [BIO_ITEM.MOURNER_KEY.id, 1]])
+        }));
+        expect(step.kind === 'withdraw' && step.items[0]?.id).toBe(BIO_ITEM.DOCTOR_GOWN.id);
+    });
+
+    test('a lost distillator in West Ardougne goes back over the wall for the banked gown', () => {
+        const step = decide(snapshot({
+            stage: BIO_STAGE.FOUND_DISTILLATOR,
+            tile: WEST,
+            bankIds: new Map([...PURSE, [BIO_ITEM.DOCTOR_GOWN.id, 1]])
+        }));
+        expect(name(step)).toBe('leave for the East Ardougne side');
+    });
+
+    test('a lost distillator draws the banked key once the gown is on', () => {
+        const step = decide(snapshot({
+            stage: BIO_STAGE.FOUND_DISTILLATOR,
+            wornIds: new Set([BIO_ITEM.DOCTOR_GOWN.id]),
+            bankIds: new Map([...PURSE, [BIO_ITEM.MOURNER_KEY.id, 1]])
+        }));
+        expect(step.kind === 'withdraw' && step.items[0]?.id).toBe(BIO_ITEM.MOURNER_KEY.id);
+    });
+
+    test('a lost distillator with no key anywhere waits, as the sick mourner gives none after stage 6', () => {
+        const step = decide(snapshot({
+            stage: BIO_STAGE.FOUND_DISTILLATOR,
+            tile: HQ,
+            wornIds: new Set([BIO_ITEM.DOCTOR_GOWN.id])
+        }));
+        expect(step.kind).toBe('wait');
+        expect(step.kind === 'wait' && step.reason).toContain('sick mourner');
+    });
+
+    test('a lost distillator with no gown owned searches the cupboard, which gives one at stage 7', () => {
+        expect(name(decide(snapshot({ stage: BIO_STAGE.FOUND_DISTILLATOR, tile: WEST }))))
+            .toBe("search the nurse's cupboard for a doctors' gown");
+    });
+
+    test('a banked distillator is drawn rather than searched for', () => {
+        const step = decide(snapshot({
+            stage: BIO_STAGE.FOUND_DISTILLATOR,
+            bankIds: new Map([...PURSE, [BIO_ITEM.DISTILLATOR.id, 1]])
+        }));
+        expect(step.kind === 'withdraw' && step.items[0]?.id).toBe(BIO_ITEM.DISTILLATOR.id);
+    });
+
+    test('the tidy before the hand-back keeps the gown and the key', () => {
+        const step = decide(snapshot({
+            stage: BIO_STAGE.FOUND_DISTILLATOR,
+            invIds: carrying([BIO_ITEM.DOCTOR_GOWN, 1], [BIO_ITEM.MOURNER_KEY, 1]),
+            freeSlots: 4
+        }));
+        expect(step.kind).toBe('deposit');
+        expect(step.kind === 'deposit' && step.keepIds).toEqual(expect.arrayContaining([BIO_ITEM.DOCTOR_GOWN.id, BIO_ITEM.MOURNER_KEY.id]));
     });
 });
 
