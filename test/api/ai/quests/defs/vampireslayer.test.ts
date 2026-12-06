@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import type { WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import {
     countFloorShortfall,
+    countPrayerAction,
     decide,
     parseVampireSlayerJournal,
     vampireSlayerArea,
@@ -25,6 +26,7 @@ interface SnapshotOptions {
     tile?: WorldTile | null;
     freeSlots?: number;
     levels?: Pick<QuestSnapshot, 'defence' | 'hitpoints' | 'prayerLevel'>;
+    prayer?: number;
 }
 
 function snap(options: SnapshotOptions = {}): QuestSnapshot {
@@ -40,6 +42,7 @@ function snap(options: SnapshotOptions = {}): QuestSnapshot {
         bankKnown: options.bankKnown ?? true,
         tile: options.tile === undefined ? MAINLAND : options.tile,
         freeSlots: options.freeSlots ?? 28,
+        prayer: options.prayer,
         ...options.levels
     };
 }
@@ -236,6 +239,36 @@ describe('Vampire Slayer Count floor', () => {
         expect(countFloorShortfall(snap({ levels: { ...WEAK, prayerLevel: 43 } }))).toBeNull();
         expect(countFloorShortfall(snap({ levels: { defence: 20, hitpoints: 30, prayerLevel: 1 } }))).toBeNull();
         expect(countFloorShortfall(snap({ levels: { defence: 20, hitpoints: 29, prayerLevel: 1 } }))).not.toBeNull();
+    });
+
+    test('base Prayer 43 with no prayer points and no potion never opens the Coffin', () => {
+        const levels = { defence: 1, hitpoints: 10, prayerLevel: 43 };
+        expect(countFloorShortfall(snap({ levels }))).toBeNull();
+        expect(countPrayerAction(levels, 0, 0)).toBe('hold');
+
+        const mainland = decide(snap({ stage: 2, inv: READY, worn: ['Iron sword'], levels, prayer: 0 }));
+        expect(mainland.kind).toBe('wait');
+        expect(mainland.kind === 'wait' && mainland.reason).toContain('Protect from Melee');
+
+        const crypt = decide(snap({ stage: 2, inv: READY, worn: ['Iron sword'], tile: CRYPT, levels, prayer: 0 }));
+        expect(customName(crypt)).toBe('leave the crypt until Protect from Melee has prayer points');
+    });
+
+    test('base Prayer 43 with no prayer points drinks a held dose before the Coffin', () => {
+        const levels = { defence: 1, hitpoints: 10, prayerLevel: 43 };
+        expect(countPrayerAction(levels, 0, 1)).toBe('drink');
+
+        const inv = [...READY, 'Prayer potion(3)'];
+        expect(customName(decide(snap({ stage: 2, inv, worn: ['Iron sword'], levels, prayer: 0 })))).toBe('drink a prayer dose before opening the Coffin');
+        const step = decide(snap({ stage: 2, inv, worn: ['Iron sword'], tile: CRYPT, levels, prayer: 0 }));
+        expect(customName(step)).toBe('drink a prayer dose before opening the Coffin');
+
+        expect(customName(decide(snap({ stage: 2, inv, worn: ['Iron sword'], levels, prayer: 43 })))).toBe('enter the crypt and defeat Count Draynor');
+    });
+
+    test('accounts that clear the floor on their own levels ignore prayer points', () => {
+        expect(countPrayerAction({ defence: 20, hitpoints: 30, prayerLevel: 43 }, 0, 0)).toBe('fight');
+        expect(countPrayerAction({ defence: 1, hitpoints: 10, prayerLevel: 43 }, undefined, 0)).toBe('fight');
     });
 
     test('unread levels never hold the quest', () => {
