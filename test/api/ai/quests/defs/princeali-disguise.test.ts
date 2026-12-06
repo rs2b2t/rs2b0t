@@ -57,7 +57,7 @@ describe('the wig chain never re-buys a consumed input', () => {
 
     test('dye and three balls of wool but no wig -> Ned makes the wig', () => {
         const step = makeBlondWig(snap([[I.YELLOW_DYE.id, 1], [I.BALL_OF_WOOL.id, 3]]));
-        expect(step?.kind === 'talk' && step.stop.npc).toBe('Ned');
+        expect(step?.kind === 'custom' && step.name).toBe('ask Ned for a wig');
     });
 
     test('dye plus plain wig -> dye the wig', () => {

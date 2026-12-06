@@ -9,7 +9,7 @@ import { driveUntil, settleScene } from '../../exec/prompts.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { BARTENDER, JOE_BEER, NED_ROPE, PA_ITEM, PA_LOC, PA_NPC, PA_TILE } from './areas.js';
 import { PRINCE_STAGE } from './journal.js';
-import { fromBank, held, heldItem } from './supplies.js';
+import { fromBank, held, heldItem, nedStep } from './supplies.js';
 
 /** joe_beer consumes 1, then 2 more, in a single conversation. */
 const BEERS_NEEDED = 3;
@@ -39,7 +39,7 @@ export function sourceRopes(snap: QuestSnapshot): QuestStep | null {
     if (held(snap, PA_ITEM.ROPE.id) >= want) {
         return null;
     }
-    return fromBank(snap, PA_ITEM.ROPE, want) ?? talkTo(NED_ROPE);
+    return fromBank(snap, PA_ITEM.ROPE, want) ?? nedStep(NED_ROPE, 'rope');
 }
 
 function missingKit(snap: QuestSnapshot): QuestStep | null {
