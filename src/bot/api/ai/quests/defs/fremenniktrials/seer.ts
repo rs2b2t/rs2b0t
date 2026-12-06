@@ -41,6 +41,40 @@ const RIDDLES: readonly [RegExp, string][] = [
 const PEER_START = ['Ask about becoming a Fremennik', 'Yes'];
 export const PEER_BANK = ['Ask about depositing your equipment', 'Bank your equipment', 'Yes'];
 
+/** Objects the bank refuses (`param=unbankable`) that can be let go of anywhere: the Bloated toad, via its `Release All` op. */
+export const PEER_SPELL_BLOCKERS: readonly number[] = [FT_ID.BLOATED_TOAD];
+
+// Why: Peer's spell deposits the pack and the worn items one by one, and when `bank_check_allowed` refuses any of them he says "the spell is not working" and nothing is left behind banked.
+// Why: a Bloated toad left over from Big Chompy Bird Hunting is unbankable, so every ask for the spell failed until it was released.
+
+/** What in the pack Peer's banking spell cannot take. */
+export function peerSpellBlockers(invIds: ReadonlyMap<number, number> | undefined): number[] {
+    return PEER_SPELL_BLOCKERS.filter(id => (invIds?.get(id) ?? 0) > 0);
+}
+
+/** Peer's banking spell, after letting go of anything that would make the whole spell fail. */
+export function peerBankStep(snap: QuestSnapshot): QuestStep {
+    if (peerSpellBlockers(snap.invIds).length > 0) {
+        return customStep("release what Peer's spell cannot bank", releaseBlockers);
+    }
+    return talkTo(PEER(PEER_BANK));
+}
+
+async function releaseBlockers(log: (m: string) => void): Promise<boolean> {
+    for (const id of PEER_SPELL_BLOCKERS) {
+        const item = Inventory.items().find(i => i.id === id);
+        if (!item) {
+            continue;
+        }
+        if (!(await item.interact('Release All')) || !(await Execution.delayUntil(() => Inventory.countById(id) === 0, 3000))) {
+            log(`${item.name ?? id} would not release — Peer's spell fails while it is carried`);
+            return false;
+        }
+        log(`released ${item.name ?? id}, which the bank refuses`);
+    }
+    return true;
+}
+
 const holding = (id: number): boolean => Inventory.countById(id) > 0;
 
 const BUCKETS = [FT_ID.BUCKET_EMPTY, FT_ID.BUCKET_1, FT_ID.BUCKET_2, FT_ID.BUCKET_3, FT_ID.BUCKET_4, FT_ID.BUCKET_5];
@@ -70,7 +104,7 @@ export function seerStep(snap: QuestSnapshot): QuestStep | null {
     }
     // Why: the trial refuses anyone carrying or wearing anything, and Peer's own spell is the only bank within reach.
     if (snap.inv.size > 0 || snap.worn.size > 0) {
-        return talkTo(PEER(PEER_BANK));
+        return peerBankStep(snap);
     }
     return customStep("solve the lock on Peer's door", solveRiddleAndEnter);
 }

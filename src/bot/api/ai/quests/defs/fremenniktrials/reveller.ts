@@ -5,6 +5,8 @@ import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Reach } from '../../../../walking/Reach.js';
 import { hasFlag, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
+import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
+import { driveDialog } from '../../exec/primitives.js';
 import { driveUntil, settleScene } from '../../exec/prompts.js';
 import { FT_ID, FT_LOC, FT_TILE, MANNI, inLonghall } from './areas.js';
 import { gatherCoins, gatherTinderbox, heldId, talkUntil, walkTo } from './supplies.js';
@@ -14,6 +16,17 @@ const BEER_PRICE = 100;
 const CONTEST_WON = /completed the Revellers' trial/i;
 
 const holding = (id: number): boolean => Inventory.countById(id) > 0;
+
+// Why: the firecracker in the pipe is the `viking_firecracker_placed` bit, which the client never sees, so once it leaves the pack this latch is the only record of it.
+// Why: the latch is process state; a fresh session draws another Beer and firecracker, which costs a trip and nothing else.
+let firecrackerPlaced = false;
+
+// Why: `[opheldu,viking_low_alcahol_beerkeg]` refuses a swap with this line only when the bit is clear; a swap that did not take for any other reason leaves the firecracker in the pipe.
+
+/** Whether the chat on screen is Manni catching a swap with no distraction placed. */
+export function manniCaughtSwap(texts: readonly string[]): boolean {
+    return texts.some(text => /cheating my test/i.test(text));
+}
 
 // Why: the contest is unwinnable straight, `viking_reveller_drinkcontest` only concedes when the `keg_lowalc` bit is set.
 // Why: that bit is only set by swapping the kegs, and the swap is refused while Manni can see you, so the firecracker in the drain pipe is required.
@@ -39,7 +52,7 @@ export function revellerStep(snap: QuestSnapshot): QuestStep | null {
     }
 
     // Why: this order follows the road: the keg and beer in the Forester's Arms, then Catherby, then the workman on the bridge north of it, then Rellekka.
-    const cracker = heldId(snap, FT_ID.FIRECRACKER) > 0 || heldId(snap, FT_ID.FIRECRACKER_LIT) > 0;
+    const cracker = firecrackerPlaced || heldId(snap, FT_ID.FIRECRACKER) > 0 || heldId(snap, FT_ID.FIRECRACKER_LIT) > 0;
     if (!cracker && !snap.inv.has('beer')) {
         return gatherCoins(snap, BEER_PRICE)
             ?? customStep("buy a beer at the Forester's Arms", buyBeer);
@@ -106,6 +119,7 @@ async function swapKeg(log: (m: string) => void): Promise<boolean> {
             return false;
         }
         await driveUntil(() => !holding(FT_ID.FIRECRACKER_LIT), [], log, 10_000);
+        firecrackerPlaced = !holding(FT_ID.FIRECRACKER_LIT);
     }
     if (!(await walkTo(FT_TILE.LONGHALL, 2, log))) {
         return false;
@@ -120,14 +134,28 @@ async function swapKeg(log: (m: string) => void): Promise<boolean> {
     if (!keg || !lowAlcohol) {
         return false;
     }
+    // Why: the pipe ends on the player's own chat line, and a dialogue left open swallows the keg's use.
+    if (ChatDialog.isOpen()) {
+        await driveDialog([], log);
+    }
     if (!(await keg.useOn(lowAlcohol))) {
         return false;
     }
-    const swapped = await Execution.delayUntil(() => !holding(FT_ID.LOW_ALCOHOL_KEG), 8000);
-    if (!swapped) {
-        log('Manni refused the swap — the firecracker never reached the pipe');
+    const swapped = await Execution.delayUntil(
+        () => !holding(FT_ID.LOW_ALCOHOL_KEG) || manniCaughtSwap(ChatDialog.texts()),
+        8000
+    ) && !holding(FT_ID.LOW_ALCOHOL_KEG);
+    if (swapped) {
+        return true;
     }
-    return swapped;
+    if (manniCaughtSwap(ChatDialog.texts())) {
+        log('Manni caught the swap — the firecracker is not in the pipe');
+        firecrackerPlaced = false;
+    } else {
+        log('the keg swap did not take and Manni said nothing — the firecracker stays placed, swapping again');
+    }
+    await driveDialog([], log);
+    return false;
 }
 
 // Why: the contest is a chain of `p_delay`s with the chat shut between beats, which outlasts driveDialog's own gap.

@@ -53,6 +53,8 @@ export const FT_ID = {
     SEERS_KEY: 3745,
     RED_GOOP: 3746,
     RAW_SHARK: 383,
+    /** Big Chompy Bird Hunting's bait; the bank refuses it. */
+    BLOATED_TOAD: 2875,
     KNIFE: 946,
     COINS: 995,
     POTATO: 1942,
@@ -95,6 +97,8 @@ export const FT_LOC = {
     UNICORN_HEAD: 4181,
     BULL_HEAD: 4182,
     WARRIOR_LADDER: 4187,
+    /** The battleground's way back up (`viking_warrior_ladder_up`), which deletes the account's Koschei on the climb. */
+    WARRIOR_LADDER_UP: 4188,
     WARRIOR_LADDER_DOWN: 4189
 } as const;
 
@@ -158,6 +162,7 @@ export const FT_TILE = {
     PUZZLE_FROZEN_TABLE: new Tile(2638, 3664, 2),
 
     WARRIOR_LADDER: new Tile(2666, 3694, 0),
+    WARRIOR_LADDER_UP: new Tile(2672, 10099, 2),
     /** Where the honourable death drops you, one floor above Thorvald. */
     WARRIOR_LOFT: new Tile(2667, 3692, 1),
     WARRIOR_LOFT_LADDER: new Tile(2666, 3694, 1)

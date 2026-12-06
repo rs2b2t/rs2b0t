@@ -1,9 +1,10 @@
 import { itemCounts, nameCounts } from '../../../../lib/questSteps.js';
 import { describe, expect, test } from 'bun:test';
 
-import { FT_ID, decide, fremenniktrials, riddleAnswer } from '#/bot/api/ai/quests/defs/fremenniktrials/index.js';
+import { FT_ID, FT_TILE, decide, fremenniktrials, riddleAnswer } from '#/bot/api/ai/quests/defs/fremenniktrials/index.js';
 import { FT_STAGE } from '#/bot/api/ai/quests/defs/fremenniktrials/journal.js';
 import { resetBardLatch } from '#/bot/api/ai/quests/defs/fremenniktrials/bard.js';
+import { manniCaughtSwap } from '#/bot/api/ai/quests/defs/fremenniktrials/reveller.js';
 import { around, middle, narrow } from '#/bot/api/ai/quests/defs/fremenniktrials/hunter.js';
 import { MAZE_ROUTE } from '#/bot/api/ai/quests/defs/fremenniktrials/areas.js';
 import { mazeLegAt } from '#/bot/api/ai/quests/defs/fremenniktrials/navigator.js';
@@ -24,6 +25,7 @@ interface Options {
     tile?: QuestSnapshot['tile'];
     coins?: number;
     bankedCoins?: number;
+    freeSlots?: number;
 }
 
 function snap(options: Options = {}): QuestSnapshot {
@@ -49,7 +51,7 @@ function snap(options: Options = {}): QuestSnapshot {
         bankIds: itemCounts(options.bankIds ?? []),
         bankKnown: options.bankKnown ?? true,
         tile: options.tile ?? null,
-        freeSlots: 28
+        freeSlots: options.freeSlots ?? 28
     };
 }
 
@@ -140,6 +142,12 @@ describe("Manni's drinking contest", () => {
 
         expect(customName(step)).toBe('drink Manni under the table');
     });
+
+    test("only Manni's own line says the firecracker is not in the pipe", () => {
+        expect(manniCaughtSwap(["Thinking of cheating my test, outerlander? I don't think so!"])).toBe(true);
+        expect(manniCaughtSwap(['That is going to make a really loud bang when it goes off!'])).toBe(false);
+        expect(manniCaughtSwap([])).toBe(false);
+    });
 });
 
 describe("Olaf's lyre", () => {
@@ -174,6 +182,25 @@ describe("Olaf's lyre", () => {
         const step = decide(snap({ flags: bard(), invIds: [FT_ID.UNSTRUNG_LYRE, FT_ID.PET_ROCK] }));
 
         expect(step).toMatchObject({ kind: 'pickLoc', loc: 'Cabbage' });
+    });
+
+    test("banks the pack's clutter at Seers when the stew has no room", () => {
+        const step = decide(snap({ flags: bard(), invIds: [FT_ID.UNSTRUNG_LYRE, FT_ID.PET_ROCK, 1511], freeSlots: 2 }));
+
+        expect(step).toMatchObject({ kind: 'deposit', keep: [] });
+        expect(step.kind === 'deposit' && step.keepIds).toContain(FT_ID.UNSTRUNG_LYRE);
+    });
+
+    test('picks once the pack has a slot for each crop and the fleece', () => {
+        const step = decide(snap({ flags: bard(), invIds: [FT_ID.UNSTRUNG_LYRE, FT_ID.PET_ROCK, 1511], freeSlots: 4 }));
+
+        expect(step).toMatchObject({ kind: 'pickLoc', loc: 'Cabbage' });
+    });
+
+    test('waits rather than banking the quest items for room', () => {
+        const step = decide(snap({ flags: bard(), invIds: [FT_ID.UNSTRUNG_LYRE, FT_ID.PET_ROCK], freeSlots: 0 }));
+
+        expect(step.kind).toBe('wait');
     });
 
     test('spins the fleece before stringing the lyre', () => {
@@ -264,6 +291,12 @@ describe("Peer's puzzle house", () => {
 
     test('has Peer bank everything before the door', () => {
         expect(talkTo(decide(snap({ flags: seer(), inv: ['Coins'] })))).toBe('Peer the Seer');
+    });
+
+    test("releases a Bloated toad before Peer's spell, which fails on anything unbankable", () => {
+        const step = decide(snap({ flags: seer(), inv: ['Bloated toad', 'Coins'], invIds: [FT_ID.BLOATED_TOAD] }));
+
+        expect(customName(step)).toBe("release what Peer's spell cannot bank");
     });
 
     test('solves the lock once the pack is empty', () => {
@@ -359,6 +392,29 @@ describe("Thorvald's battleground", () => {
         const step = decide(snap({ flags: warrior(), tile: { x: 2671, z: 10098, level: 2 } }));
 
         expect(customName(step)).toBe('fight Koschei to the death');
+    });
+
+    test('fights on down there without a journal read or a bank read', () => {
+        const arena = { x: 2671, z: 10098, level: 2 } as const;
+        const unread: QuestSnapshot = { ...snap({ tile: arena, bankKnown: false }), stage: undefined, progress: undefined };
+
+        expect(customName(decide(unread))).toBe('fight Koschei to the death');
+    });
+
+    test('draws food at Seers before the climb when the bank has some', () => {
+        const step = decide(snap({ flags: warrior(), bank: Array<string>(40).fill('Lobster') }));
+
+        expect(step).toEqual({ kind: 'withdraw', items: [{ name: 'Lobster', qty: 28 }], bank: FT_TILE.SEERS_BANK });
+    });
+
+    test('climbs down carrying only food', () => {
+        const step = decide(snap({ flags: warrior(), inv: Array<string>(12).fill('Lobster'), freeSlots: 16 }));
+
+        expect(customName(step)).toBe("climb down to Thorvald's battleground");
+    });
+
+    test('banks through Peer when anything but food is carried', () => {
+        expect(talkTo(decide(snap({ flags: warrior(), inv: ['Lobster', 'Coins'] })))).toBe('Peer the Seer');
     });
 
     test('climbs out of the loft the honourable death drops it in', () => {
