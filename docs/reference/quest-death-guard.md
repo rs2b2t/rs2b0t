@@ -59,7 +59,8 @@ not land tries the teleport too.
 
 `escapeTeleports` lists the ways out the pack pays for from where the account stands: the
 teleport spells its runes, Magic level and finished quests pay for, then one destination for
-each piece of jewellery it holds. The Wilderness rules of the teleport catalog apply, so at
+each piece of jewellery it holds. A worn elemental staff pays its runes, so a staff of air, a law
+rune and a fire rune pay for Varrock Teleport. The Wilderness rules of the teleport catalog apply, so at
 level 25 only a glory leaves. Each send goes through `executeTeleportHop`, which waits for the
 landing. A send that does not land is followed by the next way out in the list, up to 4 sends.
 If none lands the account walks out.

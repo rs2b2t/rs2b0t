@@ -250,7 +250,7 @@ function packCounts(): Map<string, number> {
 /** Why: a teleport that did not land is sent again by the next way out, as a rub whose menu closed would fail the same way twice. */
 async function teleportOut(log: (m: string) => void): Promise<boolean> {
     for (let send = 0; send < ESCAPE_SENDS; send++) {
-        const ways = escapeTeleports({ items: packCounts(), magic: Skills.effective('magic'), questDone: quest => Quests.status(quest) === 'complete', from: Game.tile() });
+        const ways = escapeTeleports({ items: packCounts(), magic: Skills.effective('magic'), questDone: quest => Quests.status(quest) === 'complete', from: Game.tile(), worn: Equipment.items().map(item => item.name ?? '') });
         const way = ways[send % Math.max(ways.length, 1)];
         if (!way) {
             log('fight: no teleport the pack pays for from here');

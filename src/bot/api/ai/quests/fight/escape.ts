@@ -1,4 +1,5 @@
 // docs/reference/quest-death-guard.md
+import { STAFF_RUNES } from '../../../../data/spelldb.js';
 import { JEWELLERY_TELEPORTS, SPELL_TELEPORTS, teleportAllowedFromOrigin, type TeleportDestination } from '../../../../event/webwalk/teleportCatalog.js';
 import type { NavPoint } from '../../../../event/webwalk/types.js';
 
@@ -63,13 +64,21 @@ export interface EscapePack {
     questDone: (quest: string) => boolean;
     /** Where the account stands; null skips the Wilderness check. */
     from: NavPoint | null;
+    /** Names of the worn items; an elemental staff among them pays its runes. */
+    worn?: readonly string[];
 }
 
-function paysSpell(dest: TeleportDestination, pack: EscapePack): boolean {
+/** The lower-case rune names the worn staves supply without limit. */
+function staffRunes(worn: readonly string[]): Set<string> {
+    const wornNames = new Set(worn.map(name => name.toLowerCase()));
+    return new Set(Object.entries(STAFF_RUNES).filter(([staff]) => wornNames.has(staff.toLowerCase())).flatMap(([, runes]) => runes.map(rune => rune.toLowerCase())));
+}
+
+function paysSpell(dest: TeleportDestination, pack: EscapePack, staffed: ReadonlySet<string>): boolean {
     const needs = dest.requires;
     return (needs?.skills ?? []).every(skill => skill.name !== 'magic' || pack.magic >= skill.level)
         && (needs?.quests ?? []).every(q => pack.questDone(q.quest))
-        && (needs?.items ?? []).every(item => (pack.items.get(item.name.toLowerCase()) ?? 0) >= item.count);
+        && (needs?.items ?? []).every(item => staffed.has(item.name.toLowerCase()) || (pack.items.get(item.name.toLowerCase()) ?? 0) >= item.count);
 }
 
 /** Why: the glory's four destinations share one item, so each held jewel is one way out and a resend tries another, not the same rub. */
@@ -87,6 +96,7 @@ function heldJewellery(pack: EscapePack): TeleportDestination[] {
 /** The ways out the pack pays for from where the account stands, in the order an escape sends them: spells first, then jewellery. */
 export function escapeTeleports(pack: EscapePack): TeleportDestination[] {
     const from = pack.from;
-    const ways = [...SPELL_TELEPORTS.filter(dest => paysSpell(dest, pack)), ...heldJewellery(pack)];
+    const staffed = staffRunes(pack.worn ?? []);
+    const ways = [...SPELL_TELEPORTS.filter(dest => paysSpell(dest, pack, staffed)), ...heldJewellery(pack)];
     return from ? ways.filter(dest => teleportAllowedFromOrigin(dest, from).ok) : ways;
 }

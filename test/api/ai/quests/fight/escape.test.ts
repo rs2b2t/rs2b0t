@@ -57,6 +57,12 @@ describe('escapeTeleports', () => {
         expect(ids(pack({ 'law rune': 1, 'air rune': 3, 'fire rune': 1, 'ring of dueling(3)': 1 }))).toEqual(['varrock', 'dueling_arena']);
     });
 
+    test('a worn staff of air pays the air, so a law and a fire rune cast Varrock Teleport', () => {
+        expect(ids(pack({ 'law rune': 1, 'fire rune': 1 }, { worn: ['Staff of air'] }))).toEqual(['varrock', 'camelot']);
+        expect(ids(pack({ 'law rune': 1, 'fire rune': 1 }))).toEqual([]);
+        expect(ids(pack({ 'law rune': 1, 'fire rune': 1 }, { worn: ['Staff of water'] }))).toEqual([]);
+    });
+
     test('a glory is one way out, not one per destination', () => {
         expect(ids(pack({ 'amulet of glory(2)': 1 }))).toEqual(['glory_edgeville']);
     });
