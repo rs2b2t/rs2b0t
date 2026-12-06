@@ -258,6 +258,15 @@ describe('Sea Slug decide', () => {
         expect(decide(snap({ stage: SS_STAGE.NEED_KENNITH_PATH, bankKnown: false })).kind).toBe('scanBank');
     });
 
+    test('stage 10 ashore with a full pack banks for room before withdrawing the banked torch', () => {
+        const full = decide(snap({ stage: SS_STAGE.NEED_KENNITH_PATH, bank: ['Torch'], freeSlots: 0 }));
+        expect(full.kind).toBe('deposit');
+        expect(full.kind === 'deposit' && full.keep).toContain('torch');
+
+        const roomy = decide(snap({ stage: SS_STAGE.NEED_KENNITH_PATH, bank: ['Torch'], freeSlots: 3 }));
+        expect(roomy.kind === 'withdraw' && roomy.items[0].name).toBe('Torch');
+    });
+
     test('an account already on the upper deck swings the crane without a torch', () => {
         const step = decide(snap({ stage: SS_STAGE.NEED_KENNITH_PATH, tile: UPPER_DECK }));
 

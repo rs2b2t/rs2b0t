@@ -68,12 +68,16 @@ export function sourcePaste(snap: QuestSnapshot): QuestStep | null {
 export function torchStep(snap: QuestSnapshot): QuestStep {
     const offshore = onPlatform(snap.tile) || onIsland(snap.tile);
     const noTorch = held(snap, SS_OBJ.TORCH_LIT) + held(snap, SS_OBJ.TORCH_UNLIT) === 0;
-    if (noTorch && snap.stage === SS_STAGE.NEED_KENNITH_PATH) {
-        return offshore ? ashoreStep('a torch Bailey no longer hands over') : sourceTorch(snap);
+    const replaceTorch = noTorch && snap.stage === SS_STAGE.NEED_KENNITH_PATH;
+    if (replaceTorch && offshore) {
+        return ashoreStep('a torch Bailey no longer hands over');
     }
-    // Why: every grab on the deck waits forever on a full pack, and the platform has no bank, so the room is made ashore.
+    // Why: every grab on the deck waits forever on a full pack, and the platform has no bank, so the room is made ashore; a banked torch's withdraw needs it too.
     if ((snap.freeSlots ?? 28) < torchRoom(snap)) {
         return offshore ? ashoreStep("room for the torch's makings") : { kind: 'deposit', keep: TOOLS };
+    }
+    if (replaceTorch) {
+        return sourceTorch(snap);
     }
     if (!onPlatform(snap.tile)) {
         return sailStep();
