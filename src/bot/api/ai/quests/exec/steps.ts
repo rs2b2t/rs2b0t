@@ -186,7 +186,13 @@ export async function executeStep(step: QuestStep, hops: LadderHop[], log: (m: s
             if (!(await openBankLeg('withdraw: no known bank', step.bank, log))) {
                 return false;
             }
-            await roomForWithdraw(step, log);
+            // Why: a redraw that came up short fails the step before the kit is drawn, so the quest retries at the bank instead of leaving with less than it kept.
+            if (!(await roomForWithdraw(step, log)).ok) {
+                if (!step.leaveOpen) {
+                    await Modals.close();
+                }
+                return false;
+            }
             let ok = true;
             for (const it of step.items) {
                 const withdrawn = it.id === undefined
@@ -236,11 +242,10 @@ export async function executeStep(step: QuestStep, hops: LadderHop[], log: (m: s
                         && await Bank.backpackReady(undefined, log));
                 }
             }
-            if (ok && step.room !== undefined) {
-                await depositForRoom(step.room, step.roomKeep ?? {}, log);
-            }
             if (!ok) {
                 log('deposit: backpack contents did not confirm the deposit');
+            } else if (step.room !== undefined && !(await depositForRoom(step.room, step.roomKeep ?? {}, log)).ok) {
+                ok = false;
             }
             if (!step.leaveOpen) {
                 await Modals.close();

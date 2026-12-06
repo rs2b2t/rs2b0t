@@ -76,6 +76,10 @@ The engine remembers a deposit for room that left the pack short (`RoomNotes`). 
 over the same pack, it parks at once, naming what fills the pack, instead of running the
 watchdog's eight steps.
 
+A trim checks the pack after its redraw. When a kept count did not come back, it logs the count
+the pack holds, not the count it meant to keep, and fails the step while the bank is still open,
+so the quest can retry there. A withdrawal that fails this way draws none of its kit.
+
 ## Spent items
 
 `QuestModule.spent(snap)` lists ids the quest is done with. The banked-item draw never draws

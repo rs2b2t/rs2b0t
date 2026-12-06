@@ -18,9 +18,10 @@ const WIG = 2419;
 const GOLD_BAR = 2357;
 const VIAL = 227;
 const PESTLE = 233;
+const LOBSTER = 379;
 const STACKS = new Set([COINS, 554, 555, 556, 563]);
 const NAMES = new Map([[COINS, 'Coins'], [SHARK, 'Shark'], [BAR, 'Bronze bar'], [ONION, 'Onion'], [ROPE, 'Rope'],
-    [GOLD_BAR, 'Gold bar'], [VIAL, 'Vial of water'], [PESTLE, 'Pestle and mortar'], [1265, 'Bronze pickaxe'], [1267, 'Iron pickaxe']]);
+    [GOLD_BAR, 'Gold bar'], [VIAL, 'Vial of water'], [PESTLE, 'Pestle and mortar'], [LOBSTER, 'Lobster'], [1265, 'Bronze pickaxe'], [1267, 'Iron pickaxe']]);
 
 const restores: (() => void)[] = [];
 afterEach(() => { for (const restore of restores.splice(0).reverse()) restore(); });
@@ -77,13 +78,27 @@ describe('depositForRoom', () => {
             { id: 2424, count: 1 }, { id: 590, count: 1 }, ...ones(ONION, 2), ...ones(BAR, 2), ...ones(ROPE, 2), ...ones(SHARK, 14)]);
         expect(Inventory.free()).toBe(2);
         const keep = { caps: [{ id: BAR, qty: 1 }, { id: ONION, qty: 2 }, { id: ROPE, qty: 2 }], foods: [SHARK, 373, 379] };
-        const trims = await depositForRoom(5, keep, keepLog);
-        expect(trims.length).toBeGreaterThan(0);
+        const pass = await depositForRoom(5, keep, keepLog);
+        expect(pass.ok).toBe(true);
+        expect(pass.trims.length).toBeGreaterThan(0);
         expect(Inventory.free()).toBeGreaterThanOrEqual(5);
         expect([countById(BAR), countById(ONION), countById(ROPE), countById(KEY), countById(WIG)]).toEqual([1, 2, 2, 1, 1]);
         expect(countById(SHARK)).toBe(12);
         expect(state.bank.get(SHARK)).toBe(2);
-        expect(await depositForRoom(5, keep, keepLog)).toEqual([]);
+        expect(await depositForRoom(5, keep, keepLog)).toEqual({ trims: [], ok: true });
+    });
+
+    test('four lobsters trimmed to three with a failed redraw reports failure and logs the true count', async () => {
+        const { state, countById } = fakeBank([...ones(KEY, 24), ...ones(LOBSTER, 4)]);
+        spyOn(Bank, 'withdrawXById').mockResolvedValue(false);
+        log.length = 0;
+        const pass = await depositForRoom(1, { foods: [LOBSTER], foodFloor: 3 }, keepLog);
+        expect(pass.ok).toBe(false);
+        expect(pass.trims).toEqual([{ id: LOBSTER, name: 'Lobster', held: 4, keep: 3, freed: 1 }]);
+        expect(countById(LOBSTER)).toBe(0);
+        expect(state.bank.get(LOBSTER)).toBe(4);
+        expect(log.some(line => line.includes('kept 0 Lobster of the 3'))).toBe(true);
+        expect(log.some(line => line.includes('keeping 3'))).toBe(false);
     });
 });
 
@@ -113,6 +128,27 @@ describe('room rules on the bank steps', () => {
         }, [], keepLog);
         expect(ok).toBe(false);
         expect(log.some(line => line.includes('no room in the pack'))).toBe(true);
+    });
+
+    test('a failed redraw fails the deposit step while the bank stays open', async () => {
+        fakeBank([...ones(KEY, 24), ...ones(LOBSTER, 4)]);
+        spyOn(Bank, 'withdrawXById').mockResolvedValue(false);
+        const ok = await executeStep({
+            kind: 'deposit', keep: ['lobster'], keepIds: [KEY], bank, leaveOpen: true, room: 1, roomKeep: { foods: [LOBSTER], foodFloor: 3 }, reason: 'room'
+        }, [], keepLog);
+        expect(ok).toBe(false);
+    });
+
+    test('a failed redraw fails a kit withdrawal before it draws the kit', async () => {
+        const { countById } = fakeBank([...ones(KEY, 24), ...ones(LOBSTER, 4)], { [VIAL]: 3 });
+        const withdraw = spyOn(Bank, 'withdrawXById').mockResolvedValue(false);
+        const ok = await executeStep({
+            kind: 'withdraw', kit: 'potion', bank, leaveOpen: true, items: [{ name: 'Vial of water', id: VIAL, qty: 1 }],
+            room: { foods: [LOBSTER], foodFloor: 3 }
+        }, [], keepLog);
+        expect(ok).toBe(false);
+        expect(withdraw.mock.calls.map(call => call[0])).toEqual([LOBSTER]);
+        expect(countById(VIAL)).toBe(0);
     });
 
     test('a deposit sheds a spent id its keep names would hold, and makes its room', async () => {

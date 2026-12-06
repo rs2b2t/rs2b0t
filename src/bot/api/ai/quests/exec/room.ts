@@ -22,48 +22,62 @@ function packName(id: number): string {
     return Inventory.items().find(item => item.id === id)?.name ?? '';
 }
 
-/** Banks the trims at an open bank and draws back the copies each keeps. */
-async function bankTrims(trims: readonly RoomTrim[], log: (m: string) => void): Promise<void> {
+/** What a room pass did: the trims it banked, and whether every kept count is back in the pack. */
+export interface RoomPass { trims: RoomTrim[]; ok: boolean }
+
+/** Banks the trims at an open bank and draws back the copies each keeps; false when a kept count did not come back, logging the count the pack holds. */
+async function bankTrims(trims: readonly RoomTrim[], log: (m: string) => void): Promise<boolean> {
     const ids = new Set(trims.map(trim => trim.id));
     await Bank.depositAllMatching((_, id) => ids.has(id), log);
     await Execution.delayUntil(() => trims.every(trim => Inventory.countById(trim.id) === 0), 4000);
     for (const trim of trims) {
         if (trim.keep > 0) await Bank.withdrawXById(trim.id, trim.keep);
     }
+    await Execution.delayUntil(() => trims.every(trim => Inventory.countById(trim.id) >= trim.keep), 4000);
+    const short = trims.filter(trim => Inventory.countById(trim.id) < trim.keep);
+    for (const trim of short) {
+        log(`room: kept ${Inventory.countById(trim.id)} ${trim.name || `obj ${trim.id}`} of the ${trim.keep} meant to stay; the redraw came up short`);
+    }
+    return short.length === 0;
 }
 
 /**
  * A deposit's room rule: when the deposit left fewer than `room` free slots, bank the kept surplus `keep` names and draw back what each keeps.
- * Returns the trims it banked; none when the room is already there or nothing kept is surplus.
+ * Returns the trims it banked, none when the room is already there or nothing kept is surplus, and `ok` false when a redraw came up short.
  */
-export async function depositForRoom(room: number, keep: RoomKeep, log: (m: string) => void): Promise<RoomTrim[]> {
+export async function depositForRoom(room: number, keep: RoomKeep, log: (m: string) => void): Promise<RoomPass> {
     const short = room - Inventory.free();
-    if (short <= 0) return [];
+    if (short <= 0) return { trims: [], ok: true };
     const trims = planRoomTrims(packHoldings(Inventory.items()), short, keep, undefined, packName);
     if (trims.length === 0) {
         log(`the deposit leaves ${Inventory.free()} free slots of the ${room} it is for, and nothing it keeps is surplus`);
-        return [];
+        return { trims: [], ok: true };
     }
-    await bankTrims(trims, log);
+    if (!(await bankTrims(trims, log))) {
+        log(`banking for room left a kept count short; ${Inventory.free()} free slots now`);
+        return { trims, ok: false };
+    }
     log(`banked what is kept beyond need for room: ${describeTrims(trims)}; ${Inventory.free()} free slots now`);
-    return trims;
+    return { trims, ok: true };
 }
 
-/** Makes room at an open bank for a withdrawal that would not fit, banking only the kept surplus its `room` names. */
-export async function roomForWithdraw(step: Extract<QuestStep, { kind: 'withdraw' }>, log: (m: string) => void): Promise<RoomTrim[]> {
-    if (!step.room) return [];
+/** Makes room at an open bank for a withdrawal that would not fit, banking only the kept surplus its `room` names; `ok` false when a redraw came up short. */
+export async function roomForWithdraw(step: Extract<QuestStep, { kind: 'withdraw' }>, log: (m: string) => void): Promise<RoomPass> {
+    if (!step.room) return { trims: [], ok: true };
     const pack = packHoldings(Inventory.items());
     const counts = new Map([...pack].map(([id, held]) => [id, held.count]));
     const short = withdrawSlots(step.items, counts, cacheStackable) - Inventory.free();
-    if (short <= 0) return [];
+    if (short <= 0) return { trims: [], ok: true };
     const kitNeed = new Map<number, number>();
     for (const item of step.items) {
         if (item.id !== undefined) kitNeed.set(item.id, (kitNeed.get(item.id) ?? 0) + item.qty + (counts.get(item.id) ?? 0));
     }
     const trims = planRoomTrims(pack, short, step.room, kitNeed, packName);
-    if (trims.length > 0) {
-        await bankTrims(trims, log);
-        log(`banked what is kept beyond need for the kit: ${describeTrims(trims)}; ${Inventory.free()} free slots now`);
+    if (trims.length === 0) return { trims, ok: true };
+    if (!(await bankTrims(trims, log))) {
+        log(`banking for the kit's room left a kept count short; ${Inventory.free()} free slots now`);
+        return { trims, ok: false };
     }
-    return trims;
+    log(`banked what is kept beyond need for the kit: ${describeTrims(trims)}; ${Inventory.free()} free slots now`);
+    return { trims, ok: true };
 }
