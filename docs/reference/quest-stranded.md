@@ -34,9 +34,11 @@ so one other answer keeps the old behaviour.
    the account stands in is left by its own way out. When that lands it in
    another pocket, that one is left in turn, up to four deep.
 2. **A teleport the pack pays for.** Spells first (runes, Magic level and quest
-   gates from the teleport catalog), then one destination for each held piece of
-   jewellery. The catalog's Wilderness limits apply, and landings within 30
-   tiles or inside the pocket are skipped. Up to three are sent, each through
+   gates from the teleport catalog, with a worn elemental staff supplying its
+   runes), then one destination for each held piece of jewellery. The
+   catalog's Wilderness limits apply, and landings within 30 tiles or inside the
+   pocket are skipped before a piece's destination is chosen, so a glory beside
+   Edgeville still offers Karamja. Up to three are sent, each through
    `executeTeleportHop`.
 3. **Park.** When nothing moved the account, the running quest parks with the
    reason `stranded at (x,z): ...`. It's a park, not a block, so the usual three

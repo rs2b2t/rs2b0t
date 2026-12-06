@@ -96,6 +96,21 @@ describe('payableTeleports', () => {
         expect(payableTeleports(atVarrock).map(d => d.teleportId)).not.toContain('varrock');
     });
 
+    test('a glory beside one of its landings still offers another', () => {
+        const besideEdgeville = { ...pack([['amulet of glory(4)', 1]]), from: { x: 3088, z: 3496, level: 0 } };
+        const ways = payableTeleports(besideEdgeville).map(d => d.teleportId);
+        expect(ways).not.toContain('glory_edgeville');
+        expect(ways).toEqual(['glory_karamja']);
+    });
+
+    test('a worn elemental staff supplies its runes to a spell', () => {
+        const worn = (items: [string, number][], staff: string): EscapePack => ({ ...pack(items), worn: [staff] });
+        expect(payableTeleports(worn([['law rune', 1], ['earth rune', 1]], 'Staff of air')).map(d => d.teleportId)).toContain('lumbridge');
+        expect(payableTeleports(worn([['law rune', 1], ['fire rune', 1]], 'Staff of air')).map(d => d.teleportId)).toContain('varrock');
+        expect(payableTeleports(pack([['law rune', 1], ['fire rune', 1]])).map(d => d.teleportId)).not.toContain('varrock');
+        expect(payableTeleports(worn([['law rune', 1], ['fire rune', 1]], 'Staff of water')).map(d => d.teleportId)).not.toContain('varrock');
+    });
+
     test('an empty pack pays for nothing', () => {
         expect(payableTeleports(pack([]))).toEqual([]);
     });

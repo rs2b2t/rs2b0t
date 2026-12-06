@@ -3,6 +3,7 @@ import type { WorldTile } from '../../../../adapter/ClientAdapter.js';
 import { Navigator } from '../../../../event/webwalk/Navigator.js';
 import { executeTeleportHop } from '../../../../event/webwalk/teleportExecute.js';
 import { nearestBanks } from '../../../bank/BankLocations.js';
+import { Equipment } from '../../../equipment/Equipment.js';
 import { Game } from '../../../game/Game.js';
 import { Inventory } from '../../../inventory/Inventory.js';
 import { Skills } from '../../../skills/Skills.js';
@@ -60,7 +61,8 @@ export const WalkOut = {
 
     /** Sends the teleports the pack pays for, in turn, until one lands away from `from` and outside `pocket`. */
     async teleportOut(from: WorldTile, pocket: QuestPocket | null, log: (m: string) => void): Promise<boolean> {
-        const ways = payableTeleports({ items: packCounts(), magic: Skills.effective('magic'), questDone: q => Quests.status(q) === 'complete', from },
+        const worn = Equipment.items().flatMap(item => item.name ? [item.name] : []);
+        const ways = payableTeleports({ items: packCounts(), magic: Skills.effective('magic'), worn, questDone: q => Quests.status(q) === 'complete', from },
             tile => pocket?.contains(tile) ?? false);
         if (ways.length === 0) {
             log('no teleport the pack pays for leaves from here');

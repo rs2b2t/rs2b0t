@@ -1,5 +1,6 @@
 // docs/reference/quest-stranded.md
 import type { WorldTile } from '../../../../adapter/ClientAdapter.js';
+import { STAFF_RUNES } from '../../../../data/spelldb.js';
 import { JEWELLERY_TELEPORTS, SPELL_TELEPORTS, teleportAllowedFromOrigin, type TeleportDestination } from '../../../../event/webwalk/teleportCatalog.js';
 import type { NavPoint } from '../../../../event/webwalk/types.js';
 import type { QuestModule, QuestPocket } from './types.js';
@@ -85,24 +86,35 @@ export interface EscapePack {
     /** Pack counts keyed by lower-case item name. */
     items: ReadonlyMap<string, number>;
     magic: number;
+    /** Worn item names; an elemental staff among them supplies its runes. */
+    worn?: readonly string[];
     questDone: (quest: string) => boolean;
     from: WorldTile;
 }
 
+function staffRunes(worn: readonly string[]): Set<string> {
+    const wornNames = new Set(worn.map(name => name.toLowerCase()));
+    return new Set(Object.entries(STAFF_RUNES)
+        .filter(([staff]) => wornNames.has(staff.toLowerCase()))
+        .flatMap(([, runes]) => runes.map(rune => rune.toLowerCase())));
+}
+
 function paysSpell(dest: TeleportDestination, pack: EscapePack): boolean {
     const needs = dest.requires;
+    const supplied = staffRunes(pack.worn ?? []);
     return (needs?.skills ?? []).every(skill => skill.name !== 'magic' || pack.magic >= skill.level)
         && (needs?.quests ?? []).every(q => pack.questDone(q.quest))
-        && (needs?.items ?? []).every(item => (pack.items.get(item.name.toLowerCase()) ?? 0) >= item.count);
+        && (needs?.items ?? []).every(item => supplied.has(item.name.toLowerCase()) || (pack.items.get(item.name.toLowerCase()) ?? 0) >= item.count);
 }
 
 // Why: a glory's 4 destinations share one item, so each held piece is one way out and the next send tries another item, not the same rub.
+// Why: landings that do not leave are dropped first, so a glory beside Edgeville still offers Karamja.
 
-function heldJewellery(pack: EscapePack): TeleportDestination[] {
+function heldJewellery(pack: EscapePack, lands: (dest: TeleportDestination) => boolean): TeleportDestination[] {
     const seen = new Set<string>();
     return JEWELLERY_TELEPORTS.filter(dest => {
         const match = dest.itemNameMatch?.[0]?.toLowerCase();
-        if (!match || seen.has(match)) return false;
+        if (!match || seen.has(match) || !lands(dest)) return false;
         const held = [...pack.items].some(([name, count]) => count > 0 && name.includes(match));
         if (held) seen.add(match);
         return held;
@@ -111,6 +123,7 @@ function heldJewellery(pack: EscapePack): TeleportDestination[] {
 
 /** The teleports the pack pays for from where it stands, spells first, that land away from it and outside `inside`. */
 export function payableTeleports(pack: EscapePack, inside: (tile: WorldTile) => boolean = () => false): TeleportDestination[] {
-    return [...SPELL_TELEPORTS.filter(dest => paysSpell(dest, pack)), ...heldJewellery(pack)]
-        .filter(dest => teleportAllowedFromOrigin(dest, pack.from).ok && leftTile(pack.from, dest.to) && !inside(dest.to));
+    const lands = (dest: TeleportDestination): boolean =>
+        teleportAllowedFromOrigin(dest, pack.from).ok && leftTile(pack.from, dest.to) && !inside(dest.to);
+    return [...SPELL_TELEPORTS.filter(dest => paysSpell(dest, pack) && lands(dest)), ...heldJewellery(pack, lands)];
 }
