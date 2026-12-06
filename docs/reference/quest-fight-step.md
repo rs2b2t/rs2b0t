@@ -37,9 +37,11 @@ against a scripted fight.
 1. Walk to the anchor, then wait up to 10 ticks for a target to spawn. The pick prefers an
    npc already on the account and skips one another player is fighting.
 2. Price the fight from `NPC_COMBAT_DB` and the worn bonuses, unless the step names a price.
-3. Raise the held prayer, at the target, not on the walk.
-4. Top up before the first blow to `fightStartHp`. A fight the leave rule would end at once,
+3. Top up before the first blow to `fightStartHp`. A fight the leave rule would end at once,
    at the eat line with no food, is refused.
+4. Raise the held prayer, at the target, not on the walk, and wait until it shows on before the
+   first attack, so it covers the opening hit. A prayer that can't go up, under its level or out
+   of points, is logged and the fight goes on food alone.
 5. Each tick: look, judge, then run the host's `Sustain` (a bite or a prayer), and only on a
    tick it did not spend send the attack again.
 

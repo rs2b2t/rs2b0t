@@ -1,7 +1,7 @@
 // docs/reference/quest-fight-model.md
 import { runesPerCast } from '../../../combat/CombatStyleLogic.js';
 import { MIN_EAT_HP, foodForms, foodHealAmount } from '../../../combat/food.js';
-import { PRAYER_FLOOR } from '../prayer.js';
+import { PRAYER_FLOOR, PROTECT_LEVEL } from '../prayer.js';
 import { DEFAULT_ATTACK_TICKS, foeAttackParts, foePeakHit, meleeExchange, type Fighter, type Foe } from './melee.js';
 
 /** Why: rolls, and the bonuses a caller leaves out, only make the fight cheaper than priced; a quarter matches the logged fights. */
@@ -36,7 +36,7 @@ export interface FightPhase {
     runes?: ReadonlyMap<string, number>;
 }
 
-/** Protect from Melee, held while points last, with doses drunk at the upkeep's floor. */
+/** Protect from Melee, held while points last, with doses drunk at the upkeep's floor; nothing under the prayer's level. */
 export interface PrayerSupply {
     points: number;
     level: number;
@@ -97,6 +97,7 @@ export function simulateFight(input: FightSimInput): FightSimResult {
     const maxHp = input.maxHp > 0 ? input.maxHp : input.hp;
     const bites = [...input.bites];
     const prayer = input.prayer ? { ...input.prayer } : undefined;
+    const protects = prayer !== undefined && prayer.level >= PROTECT_LEVEL.melee;
     let foeHp = input.foeHp && input.foeHp > 0 ? input.foeHp : input.foe.hitpoints;
     let hp = input.hp;
     let phase = 0;
@@ -113,7 +114,7 @@ export function simulateFight(input: FightSimInput): FightSimResult {
             eatReady = t + EAT_GAP_TICKS;
             nextAct = Math.max(nextAct, t) + BITE_TICKS;
         } else {
-            if (prayer && prayer.points <= PRAYER_FLOOR && prayer.doses > 0) {
+            if (protects && prayer.points <= PRAYER_FLOOR && prayer.doses > 0) {
                 prayer.points = Math.min(prayer.points + prayerDosePoints(prayer.level), prayer.level);
                 prayer.doses--;
             }
@@ -130,7 +131,7 @@ export function simulateFight(input: FightSimInput): FightSimResult {
             res.endHp = hp;
             return res;
         }
-        const praying = prayer !== undefined && prayer.points > 0;
+        const praying = protects && prayer.points > 0;
         if (praying && ++prayedTicks % PRAYER_DRAIN_TICKS === 0) prayer.points--;
         if (t % foeTicks === 0) hp -= (praying ? parts.zap : parts.melee + parts.zap) * scale;
         if (!(praying && input.protectExtra)) hp -= extra;

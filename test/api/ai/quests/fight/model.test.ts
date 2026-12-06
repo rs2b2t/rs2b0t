@@ -108,6 +108,15 @@ describe('simulateFight', () => {
         expect(simulateFight(base).minHp).toBeLessThan(50);
     });
 
+    test('under Prayer 43 the supply buys no Protect from Melee against a Lesser demon', () => {
+        const demon = foeByNpc(82)!;
+        const base = { foe: demon, fighter: { attack: 1, strength: 1, defence: 1, magic: 1 }, hp: 80, maxHp: 80, bites: [], phases: [], maxTicks: 50 };
+        const low = simulateFight({ ...base, prayer: { points: 42, level: 42, doses: 0 } });
+        expect(low.minHp).toBeLessThan(80);
+        expect(low.prayerLeft).toEqual({ points: 42, level: 42, doses: 0 });
+        expect(simulateFight({ ...base, prayer: { points: 43, level: 43, doses: 0 } }).minHp).toBe(80);
+    });
+
     test('other attackers hit through the prayer unless they melee too', () => {
         const base = { foe: { ...ogre, hitpoints: 10 }, fighter: { attack: 1, strength: 1, defence: 1, magic: 1 }, hp: 50, maxHp: 50, bites: [], phases: [], maxTicks: 20, extra: 0.5, prayer: { points: 40, level: 50, doses: 0 } };
         expect(simulateFight(base).minHp).toBeCloseTo(50 - 20 * 0.5 * 1.25, 9);
