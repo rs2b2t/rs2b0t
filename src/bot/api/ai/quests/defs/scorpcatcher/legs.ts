@@ -131,7 +131,9 @@ async function catchOutpostScorpion(log: (m: string) => void): Promise<boolean> 
     return cageScorpion('b', log);
 }
 
-/** Taverley: the dusty key, the dragon corridor, then the wall by the 2 coffins. */
+// Why: past the dusty-key gate the coffin wall is reached only through the Black Demons' hall (x 2845-2880, z 9762-9790), and the leg carries no teleport out.
+
+/** Taverley: the dusty key, the dragon corridor and the Black Demons' hall, then the wall by the 2 coffins. */
 async function catchTaverleyScorpion(log: (m: string) => void): Promise<boolean> {
     await stockAntipoison(log);
     const mark = poisonMark();
