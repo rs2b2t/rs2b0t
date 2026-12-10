@@ -25,7 +25,7 @@ const razmire = (name: string): NpcSnapshot => ({
 function fixture() {
     const state = {
         pack: [] as InvItemSnapshot[], npcs: [razmire(SM_NPC.RAZMIRE)], locs: [] as LocSnapshot[],
-        tick: 0, pages: [] as string[], event: false, animating: false,
+        tick: 0, pages: [] as string[], event: false, animating: false, at: SM_TILE.TEMPLE_INSIDE,
         vars: new Map<number, number>([[SM_VARP.TEMPLE_REPAIRED, 100], [SM_VARP.TEMPLE_RESOURCES, 100], [SM_VARP.TEMPLE_SANCTITY, 55]]),
         onTick: () => {}, onContinue: () => {}
     };
@@ -38,7 +38,7 @@ function fixture() {
     spyOn(reader, 'varp').mockImplementation(id => state.vars.get(id) ?? 0);
     spyOn(reader, 'chatModalTexts').mockImplementation(() => state.pages.slice(0, 1));
     spyOn(reader, 'toLocal').mockImplementation((x, z) => ({ lx: x, lz: z }));
-    spyOn(Game, 'tile').mockReturnValue(SM_TILE.TEMPLE_INSIDE);
+    spyOn(Game, 'tile').mockImplementation(() => state.at);
     spyOn(Game, 'inCombat').mockReturnValue(false);
     spyOn(Game, 'animating').mockImplementation(() => state.animating);
     spyOn(EventSignal, 'pending').mockImplementation(() => state.event);
@@ -56,7 +56,7 @@ function fixture() {
     spyOn(ChatDialog, 'isOpen').mockImplementation(() => state.pages.length > 0);
     spyOn(ChatDialog, 'options').mockReturnValue([]);
     spyOn(ChatDialog, 'continue').mockImplementation(async () => { state.onContinue(); state.pages.shift(); return true; });
-    spyOn(supply, 'walk').mockResolvedValue(true);
+    spyOn(supply, 'walk').mockImplementation(async tile => { state.at = tile; return true; });
     spyOn(supply, 'combatReady').mockResolvedValue(true);
     return { state, supply, temple: new Temple(supply) };
 }
@@ -315,10 +315,11 @@ test('local oil uses a lit altar at ten sanctity without requiring rebuilt walls
 });
 
 test('local oil buys its bottles before the first temple visit', async () => {
-    const { temple, supply } = localFixture();
+    const { state, temple, supply } = localFixture();
     const boughtBeforeArrival: number[] = [];
     spyOn(supply, 'walk').mockImplementation(async tile => {
         if (tile === SM_TILE.TEMPLE_INSIDE) boughtBeforeArrival.push(Inventory.countById(SM_ID.OLIVE_OIL3));
+        state.at = tile;
         return true;
     });
     expect(await temple.localOil(4)).toBe(true);

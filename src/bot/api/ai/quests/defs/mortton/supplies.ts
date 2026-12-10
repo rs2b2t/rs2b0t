@@ -1,5 +1,6 @@
 import { waitStep } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
+import { Game } from '../../../../game/Game.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Traversal } from '../../../../walking/Traversal.js';
@@ -284,9 +285,13 @@ export function makeAshes(want: { ashes: number; logs: number }): (log: (m: stri
     };
 }
 
-/** Fill an empty vial at the Mort'ton sink. */
-export function fillVial(log: (m: string) => void): Promise<boolean> {
+/** Fill an empty vial at the Mort'ton sink, from the one stand its house door can't wall off. */
+export async function fillVial(log: (m: string) => void): Promise<boolean> {
     const before = Inventory.countById(SM_ID.VIAL_WATER);
+    const here = Game.tile();
+    if (!here || here.x !== SM_TILE.SINK.x || here.z !== SM_TILE.SINK.z) {
+        await Traversal.walkResilient(SM_TILE.SINK, { radius: 0, attempts: 3, timeoutMs: 180_000, log });
+    }
     return useOnLoc(
         SM_ID.VIAL_EMPTY,
         { name: SM_LOC.SINK, near: SM_TILE.SINK, id: SM_LOC_ID.SINK, within: 8 },

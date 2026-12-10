@@ -2,6 +2,7 @@ import { customName } from '../../../../lib/questSteps.js';
 import { afterEach, describe, expect, test } from 'bun:test';
 import {
     decide,
+    fallFloor,
     forgeBarWastedSince,
     observeTouristTrap,
     parseTouristTrapJournal,
@@ -1317,5 +1318,16 @@ describe('Tourist Trap prototype forge attempts', () => {
         expect(forgeBarWastedSince(currentAttempt)).toBe(false);
         GameMessages.record('You have an unlucky accident and waste the bronze bar.');
         expect(forgeBarWastedSince(currentAttempt)).toBe(true);
+    });
+});
+
+describe('Tourist Trap falls', () => {
+    test('a climb or a cart starts with the fall plus a margin of three to spare', () => {
+        expect(fallFloor(7, 40)).toBe(11);
+        expect(fallFloor(2, 40)).toBe(6);
+    });
+
+    test('a pool too small for the margin climbs at full hitpoints', () => {
+        expect(fallFloor(7, 10)).toBe(10);
     });
 });
