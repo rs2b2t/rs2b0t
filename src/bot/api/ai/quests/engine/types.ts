@@ -54,6 +54,11 @@ export interface QuestSnapshot {
     ranged?: number;
     magic?: number;
     mining?: number;
+    /** Base Defence, Hitpoints and Prayer levels, and the combat level aggressive monsters compare against. */
+    defence?: number;
+    hitpoints?: number;
+    prayerLevel?: number;
+    combatLevel?: number;
     freeSlots?: number;
     combatXp?: number;
 }
