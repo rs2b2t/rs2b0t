@@ -7,6 +7,7 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import { bankedId, heldId, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
 import { GARLIC, takeGarlic } from '../../exec/garlic.js';
 import { heldId as liveHeldId, settleScene } from '../../exec/prompts.js';
+import { QuestFood } from '../../food.js';
 import { FC_ID, FC_TILE, HARRY_SHOP, nearestSpade, RED_VINE_LOCS } from './areas.js';
 import { claimPass } from './contest.js';
 
@@ -30,6 +31,20 @@ const ROD_GP = 60;
 const COIN_TRIP = 200;
 const DIG_MS = 10_000;
 
+/** What every bank visit of the quest leaves in the pack. */
+export const TOOLS = ['fishing pass', 'garlic', 'fishing rod', 'spade', 'red vine worm', 'fishing trophy', 'raw giant carp', 'coins'];
+
+// Why: the dwarf's `inv_add` of a pass, start or spare, ignores a full pack, so the talk said "there you go" and nothing arrived.
+
+/** One free slot before a giver, banked down to the quest's tools and the food float; null when one is free. */
+export function roomForOne(snap: QuestSnapshot): QuestStep | null {
+    if ((snap.freeSlots ?? 28) > 0) {
+        return null;
+    }
+    const food = QuestFood.name?.toLowerCase();
+    return { kind: 'deposit', keep: [...TOOLS, ...(food ? [food] : [])] };
+}
+
 function fromBank(snap: QuestSnapshot, id: number, name: string, qty: number): QuestStep | null {
     if (!snap.bankKnown) {
         return { kind: 'scanBank' };
@@ -43,6 +58,7 @@ export function sourcePass(snap: QuestSnapshot): QuestStep | null {
         return null;
     }
     return fromBank(snap, FC_ID.PASS, ITEM.PASS, 1)
+        ?? roomForOne(snap)
         ?? customStep('ask the dwarf for another competition pass', claimPass);
 }
 
@@ -91,7 +107,9 @@ export function sourceWorms(snap: QuestSnapshot, need: number): QuestStep | null
     if (banked) {
         return banked;
     }
+    // Why: `dig_red_vine` adds a worm only into a free slot or onto a held stack; a refused dig would read as an unreachable vine.
     return sourceSpade(snap)
+        ?? (held === 0 ? roomForOne(snap) : null)
         ?? { kind: 'custom', name: `dig ${WORM_TARGET - held} red vine worm(s)`, run: log => digWorms(WORM_TARGET, log) };
 }
 

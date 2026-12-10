@@ -79,7 +79,12 @@ export function decide(snap: QuestSnapshot): QuestStep {
         if (!gloves) {
             return { kind: 'equip', item: WH_NAME.GLOVES };
         }
+        // Why: `magnetcbopen` answers "You don't find anything interesting." while `~obj_gettotal(magnet)` counts one, the bank included.
         if (heldId(snap, WH_OBJ.MAGNET) === 0) {
+            if (!snap.bankKnown) return { kind: 'scanBank', bank: FALADOR_WEST_BANK };
+            if (bankedId(snap, WH_OBJ.MAGNET) > 0) {
+                return { kind: 'withdraw', items: [{ name: 'Magnet', id: WH_OBJ.MAGNET, qty: 1 }], bank: FALADOR_WEST_BANK };
+            }
             return custom('search the cellar cupboard for the magnet', fetchMagnet);
         }
         if (stage === WH_STAGE.STARTED) {

@@ -120,25 +120,25 @@ export const GT_PILLARS = [
 ] as const;
 
 // Why: `%daconia_rock_root` is `random_range(1,15)` and the client cannot read it, so the rock is found by searching every root.
-// Why: each root is a 3x3 that blocks its own footprint, and the stands below are the nearest walkable tile in the caves' own component.
+// Why: each stand is beside a root's west edge, never on a corner: a walk to a corner arrived a tile early and the Search went out mid-step, unanswered.
 
 /** The 15 roots of `daconia_coords`, with a stand each. */
 export const GT_ROOTS: readonly { sw: Tile; stand: Tile }[] = [
-    { sw: new Tile(2456, 9886, 0), stand: new Tile(2455, 9885, 0) },
+    { sw: new Tile(2456, 9886, 0), stand: new Tile(2455, 9886, 0) },
     { sw: new Tile(2457, 9881, 0), stand: new Tile(2456, 9882, 0) },
     { sw: new Tile(2455, 9874, 0), stand: new Tile(2454, 9875, 0) },
-    { sw: new Tile(2443, 9878, 0), stand: new Tile(2442, 9877, 0) },
+    { sw: new Tile(2443, 9878, 0), stand: new Tile(2442, 9878, 0) },
     { sw: new Tile(2439, 9881, 0), stand: new Tile(2438, 9881, 0) },
-    { sw: new Tile(2444, 9893, 0), stand: new Tile(2443, 9892, 0) },
-    { sw: new Tile(2452, 9893, 0), stand: new Tile(2451, 9892, 0) },
-    { sw: new Tile(2465, 9891, 0), stand: new Tile(2464, 9890, 0) },
-    { sw: new Tile(2468, 9890, 0), stand: new Tile(2467, 9889, 0) },
-    { sw: new Tile(2467, 9896, 0), stand: new Tile(2466, 9895, 0) },
-    { sw: new Tile(2473, 9897, 0), stand: new Tile(2472, 9896, 0) },
-    { sw: new Tile(2481, 9904, 0), stand: new Tile(2480, 9903, 0) },
-    { sw: new Tile(2485, 9885, 0), stand: new Tile(2484, 9884, 0) },
-    { sw: new Tile(2490, 9889, 0), stand: new Tile(2489, 9888, 0) },
-    { sw: new Tile(2467, 9872, 0), stand: new Tile(2466, 9871, 0) }
+    { sw: new Tile(2444, 9893, 0), stand: new Tile(2443, 9893, 0) },
+    { sw: new Tile(2452, 9893, 0), stand: new Tile(2451, 9893, 0) },
+    { sw: new Tile(2465, 9891, 0), stand: new Tile(2464, 9891, 0) },
+    { sw: new Tile(2468, 9890, 0), stand: new Tile(2467, 9890, 0) },
+    { sw: new Tile(2467, 9896, 0), stand: new Tile(2466, 9896, 0) },
+    { sw: new Tile(2473, 9897, 0), stand: new Tile(2472, 9897, 0) },
+    { sw: new Tile(2481, 9904, 0), stand: new Tile(2480, 9904, 0) },
+    { sw: new Tile(2485, 9885, 0), stand: new Tile(2484, 9885, 0) },
+    { sw: new Tile(2490, 9889, 0), stand: new Tile(2489, 9889, 0) },
+    { sw: new Tile(2467, 9872, 0), stand: new Tile(2466, 9872, 0) }
 ];
 
 // Why: the King only accepts the 2nd and 3rd answers in one order, so listing them ahead of "None of the above." picks right on every page.

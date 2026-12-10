@@ -301,6 +301,11 @@ export function resetRootCursor(): void {
     rootCursor = 0;
 }
 
+/** Full rounds of the 15 roots searched since the module loaded. */
+export function rootRoundsSearched(): number {
+    return Math.floor(rootCursor / GT_ROOTS.length);
+}
+
 // Why: 14 of the 15 roots answer "You search the root but don't find anything", which is a search that worked, so it isn't reported as a failed step.
 
 /** Search one root for the Daconia rock. */
@@ -311,7 +316,7 @@ export async function searchNextRoot(log: Log): Promise<boolean> {
     const index = rootCursor % GT_ROOTS.length;
     const root = GT_ROOTS[index]!;
     rootCursor++;
-    if (!(await Traversal.walkResilient(root.stand, { radius: 1, attempts: 3, timeoutMs: 120_000, log }))) {
+    if (!(await Traversal.walkResilient(root.stand, { radius: 0, attempts: 3, timeoutMs: 120_000, log }))) {
         return false;
     }
     // Why: both root models render "Root" and the closest pair stands 3 tiles apart, so match on placement.
