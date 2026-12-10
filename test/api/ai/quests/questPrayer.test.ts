@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { PRAYER_FLOOR, PROTECTION_NAME, prayerUpkeepAction } from '#/bot/api/ai/quests/prayer.js';
+import { holdProtection, PRAYER_FLOOR, PROTECTION_NAME, prayerUpkeepAction, QuestPrayerState } from '#/bot/api/ai/quests/prayer.js';
 
 const base = {
     inCombat: true,
@@ -51,5 +51,26 @@ describe('prayerUpkeepAction', () => {
 
     test('an empty bar out of combat is left alone', () => {
         expect(prayerUpkeepAction({ ...base, inCombat: false, points: 0 })).toBe('none');
+    });
+});
+
+describe('a fight step holding its protection', () => {
+    const held = { ...base, held: true };
+
+    test('keeps it up between swings instead of dropping it out of combat', () => {
+        expect(prayerUpkeepAction({ ...held, inCombat: false, protectActive: true })).toBe('none');
+        expect(prayerUpkeepAction({ ...held, inCombat: false })).toBe('protect');
+    });
+
+    test('drinks at the same floor in or out of combat', () => {
+        expect(prayerUpkeepAction({ ...held, inCombat: false, protectActive: true, points: PRAYER_FLOOR })).toBe('drink');
+        expect(prayerUpkeepAction({ ...held, protectActive: true, points: PRAYER_FLOOR + 1 })).toBe('none');
+    });
+
+    test('holdProtection names the held prayer and null releases it', () => {
+        holdProtection('magic');
+        expect(QuestPrayerState.held).toBe('magic');
+        holdProtection(null);
+        expect(QuestPrayerState.held).toBeNull();
     });
 });
