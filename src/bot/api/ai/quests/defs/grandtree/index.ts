@@ -6,7 +6,6 @@ import { heldId as held } from '../../engine/snapshotItems.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { FOOD_FLOAT, QuestFood } from '../../food.js';
 import {
-    CHARLIE,
     GLOUGH,
     GT_HOPS,
     GT_ITEMS,
@@ -35,7 +34,8 @@ import {
     searchNextRoot,
     startQuest,
     giveRock,
-    flyToKaramja
+    flyToKaramja,
+    talkToCharlie
 } from './legs.js';
 
 /** Lobsters to have in the pack before dropping in on the demon. */
@@ -68,6 +68,26 @@ function demonKit(snap: QuestSnapshot): QuestStep | null {
     if (!snap.bankKnown) return { kind: 'scanBank' };
     const qty = Math.min(missing, snap.bank?.get(food.toLowerCase()) ?? 0);
     return qty > 0 ? { kind: 'withdraw', items: [{ name: food, qty }] } : null;
+}
+
+/** One ship's fare off Karamja, the only way back from where the glider crash-lands. */
+export const KARAMJA_FARE = 30;
+
+/** What a short purse draws: both ships home with a margin. */
+const FARE_DRAW = 60;
+
+// Why: `gnome_glider.rs2` sets the ride down in the Karamja jungle and the Gandius glider flies only a finished quest, so the way home is a 30-coin ship and a ride without it strands the account.
+
+/** Coins for the ship home before the glider ride, a wait when there are none to draw, or null once the pack holds the fare. */
+export function karamjaFare(snap: QuestSnapshot): QuestStep | null {
+    const coins = snap.inv.get('coins') ?? 0;
+    if (coins >= KARAMJA_FARE) return null;
+    if (!snap.bankKnown) return { kind: 'scanBank' };
+    if (coins + snap.bankCoins < KARAMJA_FARE) {
+        return waitStep(`the glider crash-lands on Karamja and only a ${KARAMJA_FARE}-coin ship comes back, but the pack holds ${coins} and the bank ${snap.bankCoins}`);
+    }
+    const draw: QuestStep = { kind: 'withdraw', items: [{ name: 'Coins', qty: Math.min(FARE_DRAW - coins, snap.bankCoins) }] };
+    return (coins === 0 ? roomFor(snap, 1) : null) ?? draw;
 }
 
 // Why: the King re-issues twigs whenever none is held, and one already on its pillar counts as neither held nor lost, so only ask with an empty pack at stage 120.
@@ -124,7 +144,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
         case GT_STAGE.SPOKEN_GLOUGH:
             return talkTo(NARNODE);
         case GT_STAGE.FOUND_PRISONER:
-            return talkTo(CHARLIE);
+            return custom('talk to Charlie in the jail', talkToCharlie);
         case GT_STAGE.SPOKEN_PRISONER:
             return custom("search Glough's cupboard", searchCupboard);
         case GT_STAGE.FOUND_JOURNAL:
@@ -132,10 +152,10 @@ export function decide(snap: QuestSnapshot): QuestStep {
         case GT_STAGE.RELEASED_PRISON:
             return inKaramja(snap.tile)
                 ? custom('get the lumber order from the foreman', foremanOrder)
-                : custom('take the glider to Karamja', flyToKaramja);
+                : karamjaFare(snap) ?? custom('take the glider to Karamja', flyToKaramja);
         case GT_STAGE.OBTAINED_LUMBER_ORDER:
             return inStronghold(snap.tile)
-                ? talkTo(CHARLIE)
+                ? custom('talk to Charlie in the jail', talkToCharlie)
                 : custom("ride Femi's cart into the stronghold", femiCart);
         case GT_STAGE.CLUE_CHARLIE:
             return invasionPlans(snap);

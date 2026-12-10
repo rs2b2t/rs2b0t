@@ -11,12 +11,16 @@ const STAGES = [SC_STAGE.STARTED, SC_STAGE.FIRST_HINT, SC_STAGE.SECOND_HINT];
 /** Every place a cage can be sitting when a run resumes. */
 const WHERE = ['pack', 'bank', 'lost'] as const;
 
+// Why: the Taverley leg waits on purpose with no food anywhere, so the pack carries its supplies and only the cage's position is under test.
+
 function snap(stage: number, cage: number | null, where: (typeof WHERE)[number]): QuestSnapshot {
-    return scorpionSnapshot({
+    const s = scorpionSnapshot({
         stage,
         invIds: where === 'pack' && cage !== null ? [cage] : [],
         bankIds: where === 'bank' && cage !== null ? [cage] : []
     });
+    s.inv = new Map([['shark', 5], ['antipoison(4)', 1]]);
+    return s;
 }
 
 // Why: the engine restarts a killed run by re-deciding from the snapshot, so a state that answers `wait` is a state the quest can never leave.

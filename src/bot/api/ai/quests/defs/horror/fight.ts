@@ -10,7 +10,9 @@ import { Skills } from '../../../../skills/Skills.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { driveDialog } from '../../exec/primitives.js';
 import { settleScene } from '../../exec/prompts.js';
+import { QuestPrayerState } from '../../prayer.js';
 import { HD_ID, HD_TILE } from './areas.js';
+import { MISSILES_PRAYER_LEVEL, PRAYER_DOSES, shouldDrink, shouldTopUpEat } from './prayer.js';
 import { meleeReady, meleeWeaponName } from './supplies.js';
 
 const MAGIC_TAB = 6;
@@ -57,6 +59,46 @@ const byIds = (ids: readonly number[]): Npc | null =>
 const mother = (): Npc | null => byIds(MOTHER_IDS);
 const junior = (): Npc | null => byIds([DAGANNOTH_JR]);
 
+const doseItem = () => Inventory.items().find(item => PRAYER_DOSES.some(p => p.id === item.id));
+
+/** At most a bar's worth of drinks or a pack's worth of bites. */
+const TOP_UP_TRIES = 28;
+
+// Why: whatever Jossik summons attacks at once, so the bar and the hitpoints are filled from the pack before the talk, not mid-fight.
+
+/** Drink doses into the bar until one would spill, then eat to near full. */
+async function topUp(log: (m: string) => void): Promise<void> {
+    let drunk = 0;
+    let eaten = 0;
+    for (let i = 0; i < TOP_UP_TRIES; i++) {
+        const dose = doseItem();
+        if (Prayer.max() >= MISSILES_PRAYER_LEVEL && dose && shouldDrink(Prayer.points(), Prayer.max())) {
+            const before = Prayer.points();
+            if (!(await dose.interact('Drink'))) {
+                break;
+            }
+            await Execution.delayUntilTicks(() => Prayer.points() > before, 3);
+            drunk++;
+            continue;
+        }
+        const food = Inventory.items().find(item => item.actions().includes('Eat'));
+        if (food && shouldTopUpEat(Skills.effective('hitpoints'), Skills.level('hitpoints'))) {
+            const before = Skills.effective('hitpoints');
+            if (!(await food.interact('Eat'))) {
+                break;
+            }
+            await Execution.delayUntilTicks(() => Skills.effective('hitpoints') > before, 3);
+            eaten++;
+            continue;
+        }
+        break;
+    }
+    if (drunk + eaten > 0) {
+        log(`topped up before Jossik: ${drunk} doses, ${eaten} bites (prayer ${Prayer.points()}/${Prayer.max()}, `
+            + `hp ${Skills.effective('hitpoints')}/${Skills.level('hitpoints')})`);
+    }
+}
+
 // Why: at stage 4 this queues the junior and at stage 5 the mother; neither respawns on its own, so it's how a death resumes.
 
 /** Talk to Jossik to queue the next dagannoth. */
@@ -88,6 +130,16 @@ const PROTECT = {
 } as const;
 
 type ProtectKind = keyof typeof PROTECT;
+
+// Why: the shared upkeep (`Sustain` when the loop eats, and the engine between steps) raises the module's declared prayer, which under the mother is the wrong one and drops Missiles.
+
+/** Point the shared prayer upkeep at the protection this fight holds. */
+export function pointUpkeepAt(kind: ProtectKind): void {
+    const current = QuestPrayerState.current;
+    if (current && current.protect !== kind) {
+        QuestPrayerState.current = { ...current, protect: kind };
+    }
+}
 
 class Protection {
     readonly usable: boolean;
@@ -164,6 +216,7 @@ async function fightLoop(plan: FightPlan, log: (m: string) => void): Promise<boo
     if (!prayers.usable) {
         log(`prayer below ${PROTECT[plan.protect].level} — the ${plan.what} will land hits this fight`);
     }
+    pointUpkeepAt(plan.protect);
     // Prayer first, tab second. Whatever is already attacking doesn't wait for an interface.
     await prayers.hold();
     // The spellbook root is only walkable once its tab is built, so open it before the first form change.
@@ -182,6 +235,7 @@ async function fightLoop(plan: FightPlan, log: (m: string) => void): Promise<boo
             if (plan.won()) {
                 log(`the ${plan.what} is dead (${casts} casts, ${swings} melee attacks, ${prayers.arms} prayer re-arms)`);
                 if (plan.handover) {
+                    pointUpkeepAt(plan.handover);
                     await new Protection(plan.handover).hold();
                     handedOver = true;
                 }
@@ -195,6 +249,7 @@ async function fightLoop(plan: FightPlan, log: (m: string) => void): Promise<boo
             lastTick = now;
             const target = plan.target();
             if (!target) {
+                await topUp(log);
                 if (!(await pokeJossik(log))) {
                     return false;
                 }
@@ -208,6 +263,13 @@ async function fightLoop(plan: FightPlan, log: (m: string) => void): Promise<boo
             }
             if (prayers.usable && !prayers.up() && Prayer.points() > 0) {
                 await prayers.hold();
+                continue;
+            }
+            const dose = prayers.usable ? doseItem() : undefined;
+            if (dose && shouldDrink(Prayer.points(), Prayer.max())) {
+                const before = Prayer.points();
+                await dose.interact('Drink');
+                await Execution.delayUntilTicks(() => Prayer.points() > before, 3);
                 continue;
             }
             if (hungry()) {

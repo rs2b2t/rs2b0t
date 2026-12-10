@@ -80,7 +80,9 @@ describe('Scorpion Catcher decide', () => {
     });
 
     test('a cage holding the outpost scorpion moves on to Taverley', () => {
-        const step = decide(snap({ invIds: [CAGE_ID.B] }));
+        const stocked = snap({ invIds: [CAGE_ID.B] });
+        stocked.inv = new Map([['shark', 5], ['antipoison(3)', 1]]);
+        const step = decide(stocked);
         expect(step.kind === 'custom' && step.name).toContain('Taverley');
     });
 

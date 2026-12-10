@@ -90,7 +90,7 @@ function pigeonStep(snap: QuestSnapshot): QuestStep | null {
 }
 
 /** Everything the mourner headquarters leg needs, in the order the building demands it. */
-function distillatorStep(snap: QuestSnapshot, area: BioArea): QuestStep {
+function distillatorStep(snap: QuestSnapshot, area: BioArea, stage: number): QuestStep {
     if (owned(snap, BIO_ITEM.DOCTOR_GOWN) === 0) {
         return inWest(area, custom("search the nurse's cupboard for a doctors' gown", takeDoctorGown));
     }
@@ -101,16 +101,22 @@ function distillatorStep(snap: QuestSnapshot, area: BioArea): QuestStep {
     }
     if (held(snap, BIO_ITEM.MOURNER_KEY) === 0) {
         const key = reclaim(snap, BIO_ITEM.MOURNER_KEY);
-        return key ? onMainland(area, key) : inWest(area, custom('take the key off the sick mourner', takeMournerKey));
+        if (key) {
+            return onMainland(area, key);
+        }
+        // Why: mourner.rs2 only lets the sick mourner talk, and so drop his key, at stage 6, so a later key is one the pack or bank already holds.
+        return stage === BIO_STAGE.POISONED_STEW
+            ? inWest(area, custom('take the key off the sick mourner', takeMournerKey))
+            : waitStep('the gate key is in neither the pack nor the bank, and the sick mourner gives none after stage 6');
     }
     return inWest(area, custom("search the crate for Elena's distillator", searchTheCrate));
 }
 
 // Why: Elena returns four items individually under `inv_freespace > 1`, requiring five free slots for all of them.
-function returnDistillatorStep(snap: QuestSnapshot, area: BioArea): QuestStep {
+// Why: the crate gives a second distillator at stage 7 while `~obj_gettotal(distillator)` is 0, but behind the same gown-locked door and keyed gate as the first, so a lost one runs the whole headquarters leg again.
+function returnDistillatorStep(snap: QuestSnapshot, area: BioArea, stage: number): QuestStep {
     if (held(snap, BIO_ITEM.DISTILLATOR) === 0) {
-        const banked = reclaim(snap, BIO_ITEM.DISTILLATOR);
-        return banked ?? inWest(area, custom("search the crate for Elena's distillator", searchTheCrate));
+        return reclaim(snap, BIO_ITEM.DISTILLATOR) ?? distillatorStep(snap, area, stage);
     }
     return onMainland(area, tidy(snap, HANDBACK_SLOTS) ?? custom('hand Elena her distillator', handOverDistillator));
 }
@@ -198,9 +204,9 @@ function stageStep(snap: QuestSnapshot, area: BioArea, stage: number): QuestStep
             }
             return inWest(area, custom("poison the mourners' stew", poisonTheStew));
         case BIO_STAGE.POISONED_STEW:
-            return distillatorStep(snap, area);
+            return distillatorStep(snap, area, stage);
         case BIO_STAGE.FOUND_DISTILLATOR:
-            return returnDistillatorStep(snap, area);
+            return returnDistillatorStep(snap, area, stage);
         case BIO_STAGE.GIVEN_DISTILLATOR:
             return reagentStep(snap, area)
                 ?? onMainland(area, custom('ask the chemist for touch paper', getTouchPaper));

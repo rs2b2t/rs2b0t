@@ -21,7 +21,7 @@ export function poisonMark(): number {
     return GameMessages.mark();
 }
 
-// Why: best-effort; the quest has always finished without a cure, so an empty shop or short purse runs the corridor uncured.
+// Why: a fallback for a run restarted underground; above ground `taverleySupplies` has already put a dose in the pack.
 
 /** Cross to Musa Point for a dose before the dungeon. */
 export async function stockAntipoison(log: (m: string) => void): Promise<void> {

@@ -5,8 +5,11 @@ import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Game } from '../../../../game/Game.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
+import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { SV_ITEM, SV_LOC, SV_TILE } from './areas.js';
-import { driveUntil, heldId, here, locNear, promptLoc, settleScene, useOnLoc } from './scene.js';
+import { AH_ZA_RHOON_FINDS, type AhZaRhoonFind } from './finds.js';
+import { clearBoxes, driveUntil, heldId, here, locNear, promptLoc, settleScene, useOnLoc, type LocPrompt } from './scene.js';
+import { foodNames } from './supplies.js';
 
 const YES_CRAWL = ["Yes, I'll give it a go!"];
 const YES_SEARCH = ["Yes, I'm quite sure."];
@@ -148,14 +151,9 @@ export async function takeTatteredScroll(log: (m: string) => void): Promise<bool
         return false;
     }
     // Why: a failed Agility roll drops the ceiling on you, and the step runs again.
-    return promptLoc(
-        {
-            name: SV_LOC.LOOSE_ROCKS,
-            op: 'Search',
-            near: SV_TILE.LOOSE_ROCKS,
-            prefer: YES_SEARCH,
-            expect: () => heldId(SV_ITEM.TATTERED_SCROLL.id) > 0
-        },
+    return searchForFind(
+        AH_ZA_RHOON_FINDS.TATTERED,
+        { name: SV_LOC.LOOSE_ROCKS, op: 'Search', near: SV_TILE.LOOSE_ROCKS, prefer: YES_SEARCH },
         log
     );
 }
@@ -167,15 +165,7 @@ export async function takeCrumpledScroll(log: (m: string) => void): Promise<bool
     if (!(await inSouthRoom(log))) {
         return false;
     }
-    return promptLoc(
-        {
-            name: SV_LOC.OLD_SACKS,
-            op: 'Search',
-            near: SV_TILE.OLD_SACKS,
-            expect: () => heldId(SV_ITEM.CRUMPLED_SCROLL.id) > 0
-        },
-        log
-    );
+    return searchForFind(AH_ZA_RHOON_FINDS.CRUMPLED, { name: SV_LOC.OLD_SACKS, op: 'Search', near: SV_TILE.OLD_SACKS }, log);
 }
 
 export async function takeZadimusCorpse(log: (m: string) => void): Promise<boolean> {
@@ -185,16 +175,59 @@ export async function takeZadimusCorpse(log: (m: string) => void): Promise<boole
     if (!(await inSouthRoom(log))) {
         return false;
     }
-    return promptLoc(
+    return searchForFind(
+        AH_ZA_RHOON_FINDS.CORPSE,
+        { name: SV_LOC.GALLOWS, op: 'Search', near: SV_TILE.GALLOWS, prefer: YES_CORPSE },
+        log
+    );
+}
+
+// Why: a find a full pack cannot take falls on the floor, where the spot's `~obj_gettotal` no longer counts it, so the next search makes another to lose.
+
+/** Eat a bite when the pack is full, so the find has a slot; false when it stays full. */
+async function roomForFind(find: AhZaRhoonFind, log: (m: string) => void): Promise<boolean> {
+    if (!Inventory.isFull()) {
+        return true;
+    }
+    const foods = foodNames().map(name => name.toLowerCase());
+    const food = Inventory.items().find(item => foods.includes((item.name ?? '').toLowerCase()));
+    if (food && (await food.interact('Eat'))) {
+        await Execution.delayUntilTicks(() => !Inventory.isFull(), 3);
+    }
+    if (!Inventory.isFull()) {
+        return true;
+    }
+    log(`no pack slot for the ${find.item.name} from ${find.spot} and no food to eat for one: the find would fall on the floor and be lost`);
+    return false;
+}
+
+/** Search a spot for its find; a spot that answers "nothing" is reported as a copy in the bank. */
+async function searchForFind(find: AhZaRhoonFind, spot: Omit<LocPrompt, 'expect'>, log: (m: string) => void): Promise<boolean> {
+    if (!(await roomForFind(find, log))) {
+        return false;
+    }
+    const mark = GameMessages.mark();
+    let nothing = false;
+    const found = (): boolean => heldId(find.item.id) > 0;
+    await promptLoc(
         {
-            name: SV_LOC.GALLOWS,
-            op: 'Search',
-            near: SV_TILE.GALLOWS,
-            prefer: YES_CORPSE,
-            expect: () => heldId(SV_ITEM.ZADIMUS_CORPSE.id) > 0
+            ...spot,
+            expect: () => {
+                nothing ||= GameMessages.sawSince(mark, find.nothing) || ChatDialog.texts().some(text => find.nothing.test(text));
+                return found() || nothing;
+            }
         },
         log
     );
+    if (found()) {
+        return true;
+    }
+    if (nothing) {
+        await clearBoxes();
+        const counted = find.counts.map(item => item.name).join(' or ');
+        log(`${find.spot} gave no ${find.item.name}: the spot gives none while a ${counted} is banked, so check the bank`);
+    }
+    return false;
 }
 
 // Why: reading sets the bits that gate the Bervirius tomb and the necklace craft, and the journal stops rendering them once the dolmen is searched, so read on sight.

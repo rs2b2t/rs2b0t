@@ -6,6 +6,7 @@ import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { bodyOrigin, engageRangeFor, gapTo } from '../../../../combat/hunting/logic.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
+import { Equipment } from '../../../../equipment/Equipment.js';
 import { Game } from '../../../../game/Game.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
@@ -23,6 +24,56 @@ const SPIDER_SPAWNS = [new Tile(3088, 9945, 0), new Tile(3089, 9943, 0), new Til
 export const SAFESPOT = new Tile(3089, 9932, 0);
 const STANDS = [SAFESPOT, new Tile(3085, 9930, 0), new Tile(3085, 9931, 0), new Tile(3086, 9931, 0), new Tile(3090, 9932, 0)];
 export const BLASTS = ['Wind blast', 'Water blast', 'Earth blast', 'Fire blast'] as const;
+
+// Why: a flag is set only by a blast that lands (pvm_spell_success -> chronozon_spell), and his magic defence roll is (1 + 9) * 64 = 640
+// Why: against (Magic + 9) * (magic attack + 64), so melee armour's magic penalty decides it: a plate set splashed 11 of 12 blasts.
+// Why: the penalties are the `param=magicattack` values of the content obj configs; a trimmed (g)/(t) name shares its base piece's value.
+const MAGIC_PENALTY: readonly (readonly [RegExp, number])[] = [
+    [/ platebody$|^saradomin plate$/, 30],
+    [/ platelegs$| plateskirt$|^saradomin (legs|skirt)$/, 21],
+    [/ chainbody$|^dragonhide body$/, 15],
+    [/^granite shield$/, 12],
+    [/^dragon vambraces$|^dragonhide chaps$|^ranger boots$|^robin hood hat$/, 10],
+    [/ kiteshield$|^saradomin kite$|^fremennik shield$/, 8],
+    [/ full helm$| sq shield$|^saradomin full$|^fremennik helm$/, 6],
+    [/^(archer|berserker|warrior) helm$|^studded chaps$/, 5],
+    [/^(hardleather|studded) body$/, 4],
+    [/ med helm$| snelm$/, 3],
+    [/^leather body$/, 2],
+    [/^coif$/, 1]
+];
+
+/** The magic attack bonus a worn armour piece takes away, 0 for anything not listed (weapons stay on). */
+export function magicPenalty(name: string): number {
+    const base = name.toLowerCase().replace(/ \([gt]\)$/, '');
+    return MAGIC_PENALTY.find(([pattern]) => pattern.test(base))?.[1] ?? 0;
+}
+
+/** Worn pieces to take off before the blasts: worst magic penalty first, as many as `free` pack slots hold. */
+export function armourToShed(worn: readonly { id: number; name: string | null }[], free: number): { id: number; name: string }[] {
+    return worn
+        .map(item => ({ id: item.id, name: item.name ?? '', penalty: magicPenalty(item.name ?? '') }))
+        .filter(item => item.penalty > 0)
+        .sort((a, b) => b.penalty - a.penalty)
+        .slice(0, Math.max(0, free))
+        .map(({ id, name }) => ({ id, name }));
+}
+
+async function shedArmour(shed: number[], log: (m: string) => void): Promise<void> {
+    for (const piece of armourToShed(Equipment.items(), Inventory.free())) {
+        if (EventSignal.pending()) return;
+        if (await Equipment.unequip(piece.name)) shed.push(piece.id);
+    }
+    if (shed.length) log(`took off ${shed.length} armour piece(s) with a magic penalty so the blasts land`);
+}
+
+async function wearBack(shed: readonly number[], log: (m: string) => void): Promise<void> {
+    let worn = 0;
+    for (const id of shed) {
+        if (Inventory.countById(id) > 0 && await Equipment.equipById(id)) worn++;
+    }
+    if (worn) log(`put ${worn} armour piece(s) back on`);
+}
 
 function spiders(): Tile[] {
     return reader.npcs().filter(n => n.id === 134 && n.tile.level === 0).map(n => Tile.from(n.networkTile ?? n.tile));
@@ -95,14 +146,16 @@ function inPassage(tile: WorldTile | null): boolean {
 export async function fightChronozon(log: (m: string) => void): Promise<boolean> {
     const restore = Game.autoRetaliateOn();
     if (restore && (!Game.setAutoRetaliate(false) || !(await Execution.delayUntilTicks(() => !Game.autoRetaliateOn(), 5)))) return false;
+    const shed: number[] = [];
     try {
-        return await runFight(log);
+        return await runFight(shed, log);
     } finally {
+        await wearBack(shed, log);
         if (restore && !inChronozonLair(Game.tile())) Game.setAutoRetaliate(true);
     }
 }
 
-async function runFight(log: (m: string) => void): Promise<boolean> {
+async function runFight(shed: number[], log: (m: string) => void): Promise<boolean> {
     let poisonMark = GameMessages.mark();
     if (!inPassage(Game.tile()) && !(await Traversal.walkResilient(GATE_APPROACH, { radius: 0, attempts: 3, timeoutMs: 300_000, log }))) return false;
     const here = Game.tile();
@@ -112,6 +165,7 @@ async function runFight(log: (m: string) => void): Promise<boolean> {
         if (!Game.runEnabled() && Game.energy() > 0) actions.setRun(true);
         if (here.z > GATE_BEND.z && clearance(GATE_BEND, spiders()) > 2 && !(await walkClear(GATE_BEND, log))) return false;
     }
+    await shedArmour(shed, log);
 
     let spell = 0;
     let attempts = 0;

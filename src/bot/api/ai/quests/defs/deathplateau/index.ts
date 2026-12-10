@@ -156,6 +156,16 @@ function depositKeep(keep: string[] = KEEP, keepIds?: number[]): QuestStep {
     return { kind: 'deposit', keep, keepIds, bank: FALADOR_WEST_BANK, exactKeep: true };
 }
 
+/** Tenzing takes ten trout and ten bread, so a pack of nothing but quest items banks only the copies above that. */
+export const TENZING_FOOD_FLOOR = 10;
+
+/** The trout and bread held above Tenzing's ten, as deposit caps; empty when none is spare. */
+export function spareFoodCaps(snap: QuestSnapshot): { id: number; qty: number }[] {
+    return [DEATH_ITEM.TROUT, DEATH_ITEM.BREAD]
+        .filter(item => (snap.invIds ? heldId(snap, item.id) : heldName(snap, item.name)) > TENZING_FOOD_FLOOR)
+        .map(item => ({ id: item.id, qty: TENZING_FOOD_FLOOR }));
+}
+
 function makeSpace(snap: QuestSnapshot, slots: number): QuestStep | null {
     if (snap.freeSlots !== undefined && snap.freeSlots >= slots) {
         return null;
@@ -164,7 +174,12 @@ function makeSpace(snap: QuestSnapshot, slots: number): QuestStep | null {
     if (junk) {
         return depositKeep();
     }
-    return { kind: 'deposit', keep: ['coins'], bank: FALADOR_WEST_BANK, exactKeep: true };
+    // Why: a deposit of all but coins banked the trout, bread and iron bar the next steps withdraw again, so only spare food goes, and a pack with none parks with its reason instead of a deposit that banks nothing.
+    const caps = spareFoodCaps(snap);
+    if (caps.length === 0) {
+        return waitStep(`need ${slots} free slot(s), and the pack carries only Death Plateau items with no trout or bread above Tenzing's ${TENZING_FOOD_FLOOR}`);
+    }
+    return { kind: 'deposit', keep: KEEP, caps, bank: FALADOR_WEST_BANK, exactKeep: true };
 }
 
 function sourceCoins(snap: QuestSnapshot, need: number): QuestStep | null {
