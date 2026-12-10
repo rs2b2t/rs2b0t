@@ -5,7 +5,7 @@
 
 # Bundled scripts
 
-- Scripts: 77. Categories: 21.
+- Scripts: 79. Categories: 22.
 - Source: [`src/bot/scripts/`](../src/bot/scripts/). API: [scripting API](API.md).
 - Settings are the parameters the panel exposes before a script starts.
 
@@ -21,11 +21,12 @@
 - [General](#general) — 1
 - [Herblore](#herblore) — 5
 - [Magic](#magic) — 3
+- [Minigames](#minigames) — 1
 - [Mining](#mining) — 3
 - [Money making](#money-making) — 9
 - [Navigation](#navigation) — 2
 - [Prayer](#prayer) — 1
-- [Quest](#quest) — 3
+- [Quest](#quest) — 4
 - [Runecrafting](#runecrafting) — 3
 - [Smithing](#smithing) — 3
 - [Thieving](#thieving) — 3
@@ -37,7 +38,7 @@
 
 ### BrimhavenAgility
 
-Brimhaven Agility Arena — banks food+coins at Ardougne south, ships to Brimhaven, pays Cap'n Izzy, tags ticket pillars on the level-optimal path, and grinds centre spikes between tags. Optional steal restock (Thieving 20) takes cakes from the Baker's stall and coins from guards.
+Brimhaven Agility Arena — banks food+coins at Ardougne south, ships to Brimhaven, pays Cap'n Izzy, tags ticket pillars on the level-optimal path, and trains on the nearest usable spikes or pressure pads between tags. Uses Ardougne teleport when food runs out, stocking return runes from the bank when unlocked. Optional steal restock (Thieving 20) takes cakes from the Baker's stall and coins from guards.
 
 - Tags: `brimhaven`, `arena`, `tickets`, `banking`, `food`
 
@@ -57,7 +58,7 @@ Edgeville dungeon monkey bars — restock via dungeon ladder or after death. NOT
 | Setting | Type | Default | Notes |
 |---|---|---|---|
 | `loadout` | string | `""` | Loadout — one of:  |
-| `food` | string | `"Lobster"` | Food |
+| `food` | string | `""` | Food |
 | `foodAmount` | number (5–28) | `20` | Food to withdraw |
 | `minFood` | number (0–28) | `1` | Bank below food count |
 | `restockMode` | string | `"After death only"` | Restock mode — one of: Dungeon ladder (out of food), After death only |
@@ -101,7 +102,7 @@ Fights East Ardougne market guards, feeds itself from the Baker's stall, loots r
 | `anchor` | tile | `{"x":2661,"z":3306,"level":0}` | Market anchor (x,z) |
 | `leashRadius` | number (5–25) | `12` | Leash radius (tiles) |
 | `target` | string | `"Guard"` | NPC to fight (name) |
-| `combatStyle` | string | `"strength"` | Combat style — one of: attack, strength, controlled, defence |
+| `combatStyle` | string | `"strength"` | Combat style — one of: attack, strength, controlled, defence, minimum |
 | `bankStand` | tile | `{"x":2655,"z":3286,"level":0}` | Bank stand tile (x,z) |
 | `loadout` | string | `""` | Loadout — one of:  |
 | `panicHp` | number (0–100) | `25` | Panic below HP% (no food) |
@@ -128,7 +129,7 @@ Start-or-coordinate fighter — kills any named NPC in its leash, loots selected
 | `coordinates` | tile | `{"x":3273,"z":3427,"level":0}` | Killing coordinates (x,z) |
 | `leashRadius` | number (2–30) | `8` | Leash radius (tiles) |
 | `combatStyle` | string | `"melee"` | Combat style — one of: melee, mage, range |
-| `meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence |
+| `meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence, minimum |
 | `useSpecial` | boolean | `true` | Use special attacks |
 | `spell` | string | `"Fire Strike"` | Autocast spell — one of: Wind Strike, Water Strike, Earth Strike, Fire Strike, Wind Bolt, Water Bolt, Earth Bolt, Fire Bolt, Wind Blast, Water Blast, Earth Blast, Fire Blast, Wind Wave, Water Wave, Earth Wave, Fire Wave |
 | `runesWithdraw` | number (1–1000) | `150` | Casts of runes per bank trip |
@@ -136,6 +137,12 @@ Start-or-coordinate fighter — kills any named NPC in its leash, loots selected
 | `ammo` | string | `"Bronze arrow"` | Ammo (withdrawn from bank) |
 | `ammoWithdraw` | number (1–5000) | `500` | Ammo per bank trip |
 | `ammoRestockBelow` | number (0–100) | `25` | Bank for ammo below % |
+| `useSuperAttack` | boolean | `false` | Use super attack |
+| `superAttackCount` | number (1–27) | `1` | Super attack bottles per trip |
+| `useSuperStrength` | boolean | `false` | Use super strength |
+| `superStrengthCount` | number (1–27) | `1` | Super strength bottles per trip |
+| `useSuperDefence` | boolean | `false` | Use super defence |
+| `superDefenceCount` | number (1–27) | `1` | Super defence bottles per trip |
 | `loadout` | string | `""` | Loadout — one of:  |
 | `food` | string | `""` | Food to eat |
 | `foodWithdraw` | number (0–27) | `10` | Food to carry |
@@ -145,9 +152,13 @@ Start-or-coordinate fighter — kills any named NPC in its leash, loots selected
 | `avoidHerbs` | string[] | `[]` | Herbs to avoid — one of: Guam leaf, Marrentill, Tarromin, Harralander, Ranarr weed, Toadflax, Irit leaf, Avantoe, Kwuarm, Snapdragon, Cadantine, Lantadyme, Dwarf weed, Torstol, Snake weed, Ardrigal, Sito foil, Volencia moss, Rogues purse |
 | `buryBones` | boolean | `false` | Bury regular bones |
 | `buryBigBones` | boolean | `false` | Bury big bones |
+| `buryBabyDragonBones` | boolean | `false` | Bury baby dragon bones |
 | `solveClues` | boolean | `true` | Solve clue drops |
 | `banking` | string | `"Auto"` | Banking — one of: Auto, None |
 | `bankLocation` | string | `"Nearest"` | Bank location — one of: Nearest, Varrock East, Varrock West, Al Kharid, Draynor, Falador East, Falador West, Edgeville, Seers, Catherby, Yanille, Ardougne West, Ardougne East, Canifis, Shilo Village, Zanaris, Fishing Guild, Legends Guild, Shantay Pass, Mage Arena, Grand Tree, Duel Arena |
+| `bankTeleport` | string | `"Off"` | Bank teleport — one of: Off, Varrock, Falador, Camelot, Ardougne |
+| `travelCoins` | number (0–200000) | `0` | Travel coins per trip |
+| `travelItems` | string[] | `[]` | Travel items |
 | `bankAtLootSlots` | number (1–27) | `12` | Bank at loot slots |
 | `bankEveryMinutes` | number (0–120) | `0` | Bank every N minutes |
 | `bankCommonJunk` | boolean | `true` | Bank common junk too |
@@ -161,7 +172,7 @@ Brimhaven moss giant island: range/mage/melee walk-and-fight (multicombat, safes
 | Setting | Type | Default | Notes |
 |---|---|---|---|
 | `combatStyle` | string | `"melee"` | Combat style — one of: melee, mage, range |
-| `meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence |
+| `meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence, minimum |
 | `staff` | string | `"Staff of air"` | Staff — one of: Staff, Magic staff, Staff of air, Staff of water, Staff of earth, Staff of fire, Battlestaff, Air battlestaff, Water battlestaff, Earth battlestaff, Fire battlestaff, Mystic air staff, Mystic water staff, Mystic earth staff, Mystic fire staff |
 | `spell` | string | `"Wind Strike"` | Autocast spell — one of: Wind Strike, Water Strike, Earth Strike, Fire Strike, Wind Bolt, Water Bolt, Earth Bolt, Fire Bolt, Wind Blast, Water Blast, Earth Blast, Fire Blast, Wind Wave, Water Wave, Earth Wave, Fire Wave |
 | `runesWithdraw` | number (1–1000) | `150` | Casts of runes per bank trip |
@@ -211,7 +222,7 @@ Kills chickens, loots and buries bones (anchor = start tile)
 | `lootMatch` | string | `"bones"` | Loot name match (\| = OR) |
 | `buryBones` | boolean | `true` | Bury bones? |
 | `combatStyle` | string | `"melee"` | Combat style — one of: melee, mage, range |
-| `meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence |
+| `meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence, minimum |
 | `spell` | string | `"Wind Strike"` | Autocast spell — one of: Wind Strike, Water Strike, Earth Strike, Fire Strike, Wind Bolt, Water Bolt, Earth Bolt, Fire Bolt, Wind Blast, Water Blast, Earth Blast, Fire Blast, Wind Wave, Water Wave, Earth Wave, Fire Wave |
 | `runesWithdraw` | number (1–1000) | `100` | Casts of runes per bank trip |
 | `rangeStyle` | string | `"rapid"` | Ranged style — one of: accurate, rapid, longrange |
@@ -239,7 +250,7 @@ Walks to the Lumbridge, north-west Lumbridge, south-Falador, or East Ardougne co
 | `lootMatch` | string | `"Cowhide"` | Loot name match (\| = OR) |
 | `buryBones` | boolean | `false` | Bury bones? |
 | `combatStyle` | string | `"melee"` | Combat style — one of: melee, mage, range |
-| `meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence |
+| `meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence, minimum |
 | `spell` | string | `"Wind Strike"` | Autocast spell — one of: Wind Strike, Water Strike, Earth Strike, Fire Strike, Wind Bolt, Water Bolt, Earth Bolt, Fire Bolt, Wind Blast, Water Blast, Earth Blast, Fire Blast, Wind Wave, Water Wave, Earth Wave, Fire Wave |
 | `runesWithdraw` | number (1–1000) | `100` | Casts of runes per bank trip |
 | `rangeStyle` | string | `"rapid"` | Ranged style — one of: accurate, rapid, longrange |
@@ -273,7 +284,7 @@ Waterfall Dungeon fire giants: range/mage safespot or melee, enters by raft + ro
 | Setting | Type | Default | Notes |
 |---|---|---|---|
 | `combatStyle` | string | `"melee"` | Combat style — one of: melee, mage, range |
-| `meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence |
+| `meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence, minimum |
 | `staff` | string | `"Staff of air"` | Staff — one of: Staff, Magic staff, Staff of air, Staff of water, Staff of earth, Staff of fire, Battlestaff, Air battlestaff, Water battlestaff, Earth battlestaff, Fire battlestaff, Mystic air staff, Mystic water staff, Mystic earth staff, Mystic fire staff |
 | `spell` | string | `"Wind Strike"` | Autocast spell — one of: Wind Strike, Water Strike, Earth Strike, Fire Strike, Wind Bolt, Water Bolt, Earth Bolt, Fire Bolt, Wind Blast, Water Blast, Earth Blast, Fire Blast, Wind Wave, Water Wave, Earth Wave, Fire Wave |
 | `runesWithdraw` | number (1–2000) | `150` | Casts of runes per bank trip |
@@ -306,9 +317,9 @@ Wilderness green dragons N of Edgeville: melee/mage w/ anti-dragon shield, banks
 | Setting | Type | Default | Notes |
 |---|---|---|---|
 | `combatStyle` | string | `"melee"` | Combat style — one of: melee, mage |
-| `meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence |
+| `meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence, minimum |
 | `useSpecial` | boolean | `true` | Use special attacks |
-| `weapon` | string | `"Rune scimitar"` | Weapon — one of: Bronze scimitar, Iron scimitar, Steel scimitar, Black scimitar, Mithril scimitar, Adamant scimitar, Rune scimitar, Bronze sword, Iron sword, Steel sword, Black sword, Mithril sword, Adamant sword, Rune sword, Bronze longsword, Iron longsword, Steel longsword, Black longsword, Mithril longsword, Adamant longsword, Rune longsword, Dragon longsword, Bronze dagger, Iron dagger, Steel dagger, Black dagger, Mithril dagger, Adamant dagger, Rune dagger, Dragon dagger, Dragon dagger(p), Dragon battleaxe, Dragon mace |
+| `weapon` | string | `"Rune scimitar"` | Weapon — one of: Bronze scimitar, Iron scimitar, Steel scimitar, Black scimitar, Mithril scimitar, Adamant scimitar, Rune scimitar, Bronze sword, Iron sword, Steel sword, Black sword, Mithril sword, Adamant sword, Rune sword, Bronze longsword, Iron longsword, Steel longsword, Black longsword, Mithril longsword, Adamant longsword, Rune longsword, Dragon longsword, Bronze dagger, Iron dagger, Steel dagger, Black dagger, Mithril dagger, Adamant dagger, Rune dagger, Dragon dagger, Dragon dagger(p), Dragon battleaxe, Rune mace, Dragon mace |
 | `staff` | string | `"Staff of fire"` | Staff — one of: Staff, Magic staff, Staff of air, Staff of water, Staff of earth, Staff of fire, Battlestaff, Air battlestaff, Water battlestaff, Earth battlestaff, Fire battlestaff, Mystic air staff, Mystic water staff, Mystic earth staff, Mystic fire staff |
 | `spell` | string | `"Fire Strike"` | Autocast spell — one of: Wind Strike, Water Strike, Earth Strike, Fire Strike, Wind Bolt, Water Bolt, Earth Bolt, Fire Bolt, Wind Blast, Water Blast, Earth Blast, Fire Blast, Wind Wave, Water Wave, Earth Wave, Fire Wave |
 | `runesWithdraw` | number (1–1000) | `150` | Casts of runes per bank trip |
@@ -321,10 +332,11 @@ Wilderness green dragons N of Edgeville: melee/mage w/ anti-dragon shield, banks
 | `foodReserve` | number (0–27) | `4` | Food kept back from slot-freeing |
 | `solveClues` | boolean | `true` | Solve clue drops |
 | `escape` | string | `"Flee to bank"` | Escape mode — one of: Flee to bank, Teleport to Varrock |
-| `loot` | string[] | `["Adamant full helm","Adamantite ore","Chaos talisman","Coins","Dragon bones","Dragon spear","Dragonhide","Fire rune","Half of a key","Herb","Law rune","Mithril axe","Mithril kiteshield","Mithril spear","Nature rune","Nature talisman","Rune dagger","Rune javelin","Rune spear","Shield left half","Steel battleaxe","Steel platelegs","Uncut diamond","Uncut emerald","Uncut ruby","Uncut sapphire","Water rune"]` | Loot to pick up (drop table) — one of: Adamant full helm, Adamantite ore, Bass, Chaos talisman, Coins, Dragon bones, Dragon spear, Dragonhide, Fire rune, Half of a key, Herb, Law rune, Mithril axe, Mithril kiteshield, Mithril spear, Nature rune, Nature talisman, Rune dagger, Rune javelin, Rune spear, Shield left half, Steel battleaxe, Steel platelegs, Uncut diamond, Uncut emerald, Uncut ruby, Uncut sapphire, Water rune |
+| `loot` | string[] | `["Adamant full helm","Adamantite ore","Chaos talisman","Coins","Dragon bones","Dragon spear","Dragonhide","Fire rune","Half of a key","Herb","Law rune","Mithril axe","Mithril kiteshield","Mithril spear","Nature rune","Nature talisman","Rune dagger","Rune javelin","Rune spear","Shield left half","Steel battleaxe","Steel platelegs","Uncut diamond","Uncut emerald","Uncut ruby","Uncut sapphire","Water rune","Adamant platebody","Adamantite bar","Blood rune","Chocolate cake","Death rune","Mithril 2h sword","Mithril battleaxe","Mithril javelin","Rune arrow","Rune dart","Rune longsword"]` | Loot to pick up (drop table) — one of: Adamant full helm, Adamantite ore, Bass, Chaos talisman, Coins, Dragon bones, Dragon spear, Dragonhide, Fire rune, Half of a key, Herb, Law rune, Mithril axe, Mithril kiteshield, Mithril spear, Nature rune, Nature talisman, Rune dagger, Rune javelin, Rune spear, Shield left half, Steel battleaxe, Steel platelegs, Uncut diamond, Uncut emerald, Uncut ruby, Uncut sapphire, Water rune, Adamant platebody, Adamantite bar, Blood rune, Chocolate cake, Death rune, Mithril 2h sword, Mithril battleaxe, Mithril javelin, Rune arrow, Rune dart, Rune longsword |
 | `buryBones` | boolean | `false` | Bury dragon bones |
 | `bankCommonJunk` | boolean | `true` | Also grab shared gems/junk |
-| `anchorTile` | tile | `{"x":3096,"z":3814,"level":0}` | Dragon field tile |
+| `target` | string | `"Green dragon"` | Wilderness dragon — one of: Green dragon, Red dragon |
+| `anchorTile` | tile | `{"x":3096,"z":3814,"level":0}` | Green dragon field tile |
 | `bankTile` | tile | `{"x":3094,"z":3493,"level":0}` | Bank stand tile (Edgeville) |
 | `logDetail` | string | `"Normal"` | Log detail — one of: Normal, Verbose |
 
@@ -336,7 +348,7 @@ Edgeville dungeon hill giants — enters through the public trapdoor and banks l
 
 | Setting | Type | Default | Notes |
 |---|---|---|---|
-| `meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence |
+| `meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence, minimum |
 | `weapon` | string | `""` | Weapon to wield |
 | `loadout` | string | `""` | Loadout — one of:  |
 | `foodWithdraw` | number (1–27) | `12` | Food per trip |
@@ -389,8 +401,8 @@ Taverley Dungeon blue or black dragons, or the Heroes' Guild dragon fought throu
 |---|---|---|---|
 | `enclaveTargets` | string | `"both"` | Gu'Tanoth targets — one of: both, dragons, demons |
 | `combatStyle` | string | `"range"` | Combat style — one of: melee, mage, range |
-| `meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence |
-| `weapon` | string | `"Best available"` | Weapon — one of: Best available, Bronze scimitar, Iron scimitar, Steel scimitar, Black scimitar, Mithril scimitar, Adamant scimitar, Rune scimitar, Bronze sword, Iron sword, Steel sword, Black sword, Mithril sword, Adamant sword, Rune sword, Bronze longsword, Iron longsword, Steel longsword, Black longsword, Mithril longsword, Adamant longsword, Rune longsword, Dragon longsword, Bronze dagger, Iron dagger, Steel dagger, Black dagger, Mithril dagger, Adamant dagger, Rune dagger, Dragon dagger, Dragon dagger(p), Dragon battleaxe, Dragon mace |
+| `meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence, minimum |
+| `weapon` | string | `"Best available"` | Weapon — one of: Best available, Bronze scimitar, Iron scimitar, Steel scimitar, Black scimitar, Mithril scimitar, Adamant scimitar, Rune scimitar, Bronze sword, Iron sword, Steel sword, Black sword, Mithril sword, Adamant sword, Rune sword, Bronze longsword, Iron longsword, Steel longsword, Black longsword, Mithril longsword, Adamant longsword, Rune longsword, Dragon longsword, Bronze dagger, Iron dagger, Steel dagger, Black dagger, Mithril dagger, Adamant dagger, Rune dagger, Dragon dagger, Dragon dagger(p), Dragon battleaxe, Rune mace, Dragon mace |
 | `staff` | string | `"Staff of fire"` | Staff — one of: Staff, Magic staff, Staff of air, Staff of water, Staff of earth, Staff of fire, Battlestaff, Air battlestaff, Water battlestaff, Earth battlestaff, Fire battlestaff, Mystic air staff, Mystic water staff, Mystic earth staff, Mystic fire staff |
 | `spell` | string | `"Fire Strike"` | Autocast spell — one of: Wind Strike, Water Strike, Earth Strike, Fire Strike, Wind Bolt, Water Bolt, Earth Bolt, Fire Bolt, Wind Blast, Water Blast, Earth Blast, Fire Blast, Wind Wave, Water Wave, Earth Wave, Fire Wave |
 | `runesWithdraw` | number (1–2000) | `150` | Casts of runes per bank trip |
@@ -481,7 +493,7 @@ Moss giants N of Ardougne: range/mage safespot or melee, banks all loot
 | Setting | Type | Default | Notes |
 |---|---|---|---|
 | `combatStyle` | string | `"melee"` | Combat style — one of: melee, mage, range |
-| `meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence |
+| `meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence, minimum |
 | `staff` | string | `"Staff of air"` | Staff — one of: Staff, Magic staff, Staff of air, Staff of water, Staff of earth, Staff of fire, Battlestaff, Air battlestaff, Water battlestaff, Earth battlestaff, Fire battlestaff, Mystic air staff, Mystic water staff, Mystic earth staff, Mystic fire staff |
 | `spell` | string | `"Wind Strike"` | Autocast spell — one of: Wind Strike, Water Strike, Earth Strike, Fire Strike, Wind Bolt, Water Bolt, Earth Bolt, Fire Bolt, Wind Blast, Water Blast, Earth Blast, Fire Blast, Wind Wave, Water Wave, Earth Wave, Fire Wave |
 | `runesWithdraw` | number (1–1000) | `150` | Casts of runes per bank trip |
@@ -509,7 +521,7 @@ Rellekka rock crabs: aggro-stack-kill-reset, loots key halves
 | Setting | Type | Default | Notes |
 |---|---|---|---|
 | `combatStyle` | string | `"melee"` | Combat style — one of: melee, mage, range |
-| `meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence |
+| `meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence, minimum |
 | `rangeStyle` | string | `"rapid"` | Ranged style — one of: accurate, rapid, longrange |
 | `staff` | string | `"Staff of air"` | Staff — one of: Staff, Magic staff, Staff of air, Staff of water, Staff of earth, Staff of fire, Battlestaff, Air battlestaff, Water battlestaff, Earth battlestaff, Fire battlestaff, Mystic air staff, Mystic water staff, Mystic earth staff, Mystic fire staff |
 | `bow` | string | `"Maple shortbow"` | Ranged weapon — one of: Shortbow, Longbow, Oak shortbow, Oak longbow, Willow shortbow, Willow longbow, Maple shortbow, Maple longbow, Yew shortbow, Yew longbow, Magic shortbow, Magic longbow, Bronze dart, Iron dart, Steel dart, Black dart, Mithril dart, Adamant dart, Rune dart, Other |
@@ -757,16 +769,17 @@ Spam-attaches feathers to stackable dart tips at the five-action-per-tick server
 
 ### AccountLeveler
 
-Trains melee first, then remaining combat skills, then other enabled members skills to 60. Stocks essence in batches of 1,000 and uses Edgeville monkey bars from Agility 15. Buys supplies, runs required quests, and recovers from death. Wilderness training is optional and enabled by default.
+Randomly rotates between unfinished combat and skilling tasks up to level 70 and completes their supply and quest prerequisites. Optional Hard clue farming repeatedly hunts hellhounds, solves trails, and prepares supported quest and skill requirements while retaining the clue. Buys or gathers supplies and recovers from death. Wilderness training and clue steps follow the Wilderness setting. The dedicated Seers Market supplier gathers and sells goods in lots of 1,000 on World 1.
 
-- Tags: `training`, `combat`, `skilling`, `quests`, `banking`, `death-recovery`
+- Tags: `training`, `combat`, `skilling`, `quests`, `clues`, `banking`, `death-recovery`
 
 | Setting | Type | Default | Notes |
 |---|---|---|---|
-| `targetLevel` | number (2–60) | `60` | Target level |
-| `marketAxes` | boolean | `true` | Try Seers market axes |
-| `marketAxeBudget` | number (0–1000000) | `50000` | Market axe price limit |
-| `wilderness` | boolean | `true` | Allow Wilderness training |
+| `mode` | string | `"Train skills"` | Goal — one of: Train skills, Hard clue farming |
+| `supplierOnly` | boolean | `false` | Supply Seers Market only |
+| `supplySeers` | boolean | `true` | Supply Seers after target |
+| `targetLevel` | number (2–70) | `70` | Target level |
+| `wilderness` | boolean | `true` | Allow Wilderness |
 
 ## Herblore
 
@@ -782,19 +795,19 @@ Banks at the nearest bank, withdraws unidentified herbs, cleans (identifies) eve
 
 ### HerbloreSecondaries
 
-Collects one herblore secondary — red spiders' eggs, snape grass, eye of newt, chocolate dust (buy+grind), white berries (dragonfire shield), toad's legs, or unicorn horn dust (grinds banked horns at the nearest bank) — with food on dangerous routes and a 5k coin cap for shops
+Collects red spiders' eggs, snape grass, eye of newt, chocolate dust, white berries, toad's legs, blue dragon scales, or unicorn horn dust. Blue dragon scales use the Taverley Dungeon, a Dusty key, and a dragonfire shield. Carries food on dangerous routes and caps shop coins at 5k.
 
 - Tags: `herblore`, `secondaries`, `banking`, `shopping`, `loot`
 
 | Setting | Type | Default | Notes |
 |---|---|---|---|
-| `secondary` | string | `"Red spiders' eggs"` | Secondary — one of: Red spiders' eggs, Snape grass, Eye of newt, Chocolate dust, White berries, Toad's legs, Unicorn horn dust |
+| `secondary` | string | `"Red spiders' eggs"` | Secondary — one of: Red spiders' eggs, Snape grass, Eye of newt, Chocolate dust, White berries, Toad's legs, Blue dragon scale, Unicorn horn dust |
 | `loadout` | string | `""` | Loadout — one of:  |
 | `foodWithdraw` | number (0–27) | `10` | Food to withdraw |
 
 ### PotionMaker
 
-Banks at the nearest bank, withdraws vials of water and a chosen herb, spam-makes 14 unfinished potions, then withdraws a chosen secondary to finish them and deposits the potions, repeating the cycle. Each leg picks an herb and a secondary from the dropdowns, or types one via Custom
+Brews up to 14 potions per bank trip. Select a herb and secondary from the dropdowns or enter their names with Custom.
 
 - Tags: `herblore`, `potion`, `banking`, `members`, `afk`
 
@@ -802,7 +815,7 @@ Banks at the nearest bank, withdraws vials of water and a chosen herb, spam-make
 |---|---|---|---|
 | `herb` | string | `"Custom"` | Herb — one of: Guam leaf, Marrentill, Tarromin, Harralander, Ranarr weed, Toadflax, Irit leaf, Avantoe, Kwuarm, Snapdragon, Cadantine, Lantadyme, Dwarf weed, Torstol, Custom |
 | `herbCustom` | string | `"Guam leaf"` | Custom herb |
-| `secondary` | string | `"Custom"` | Secondary — one of: Eye of newt, Red spiders' eggs, Limpwurt root, Snape grass, Unicorn horn dust, White berries, Dragon scale dust, Wine of zamorak, Jangerberries, Custom |
+| `secondary` | string | `"Custom"` | Secondary — one of: Toad's legs, Eye of newt, Red spiders' eggs, Limpwurt root, Snape grass, Unicorn horn dust, White berries, Dragon scale dust, Wine of zamorak, Jangerberries, Custom |
 | `secondaryCustom` | string | `"Eye of newt"` | Custom secondary |
 
 ### RoguesPurse
@@ -848,8 +861,9 @@ Alchemy loop — tick the items to alch and the bot drains them richest first, w
 
 | Setting | Type | Default | Notes |
 |---|---|---|---|
+| `useFireRunes` | boolean | `false` | Use fire runes instead of a staff |
 | `spell` | string | `"High"` | Spell — one of: High Level Alchemy, Low Level Alchemy |
-| `items` | string[] | `["black_dragonhide_body","red_dragonhide_body","blue_dragonhide_body","dragonhide_body","black_dragonhide_chaps","red_dragonhide_chaps","blue_dragonhide_chaps","dragonhide_chaps","magic_longbow","steel_platebody","yew_longbow"]` | Items to alch — one of: Custom item (named below), Adamant 2h sword (3,840), Adamant kiteshield (3,264), Adamant platebody (7,680), Adamant platelegs (3,840), Air battlestaff (9,300), Battlestaff (4,200), Black d'hide body (8,088), Black d'hide chaps (3,732), Black platebody (2,304), Blue d'hide body (5,616), Blue d'hide chaps (2,592), Earth battlestaff (9,300), Fire battlestaff (9,300), Green d'hide body (4,680), Green d'hide chaps (2,340), Magic longbow (1,536), Maple longbow (384), Mithril 2h sword (1,560), Mithril kiteshield (1,326), Mithril platebody (3,120), Mithril platelegs (1,560), Red d'hide body (6,738), Red d'hide chaps (3,108), Rune 2h sword (38,400), Rune chainbody (30,000), Rune full helm (21,120), Rune kiteshield (32,640), Rune platebody (39,000), Rune platelegs (38,400), Rune scimitar (15,360), Rune sq shield (23,040), Steel 2h sword (600), Steel platebody (1,200), Steel platelegs (600), Water battlestaff (9,300), Yew longbow (768) |
+| `items` | string[] | `["black_dragonhide_body","red_dragonhide_body","blue_dragonhide_body","dragonhide_body","black_dragonhide_chaps","red_dragonhide_chaps","blue_dragonhide_chaps","dragonhide_chaps","magic_longbow","steel_platebody","yew_longbow"]` | Items to alch — one of: Custom item (named below), Adamant 2h sword (3,840), Adamant kiteshield (3,264), Adamant platebody (7,680), Adamant platelegs (3,840), Air battlestaff (9,300), Battlestaff (4,200), Black d'hide body (8,088), Black d'hide chaps (3,732), Black platebody (2,304), Blue d'hide body (5,616), Blue d'hide chaps (2,592), Earth battlestaff (9,300), Fire battlestaff (9,300), Green d'hide body (4,680), Green d'hide chaps (2,340), Magic longbow (1,536), Maple longbow (384), Mithril 2h sword (1,560), Mithril kiteshield (1,326), Mithril platebody (3,120), Mithril platelegs (1,560), Red d'hide body (6,738), Red d'hide chaps (3,108), Rune 2h sword (38,400), Rune chainbody (30,000), Rune full helm (21,120), Rune kiteshield (32,640), Rune platebody (39,000), Rune platelegs (38,400), Rune plateskirt (38,400), Rune scimitar (15,360), Rune sq shield (23,040), Steel 2h sword (600), Steel platebody (1,200), Steel platelegs (600), Water battlestaff (9,300), Yew longbow (768) |
 | `customItem` | string | `""` | Custom item |
 | `alchs` | number (1–1000) | `27` | Alchs per trip |
 
@@ -862,6 +876,19 @@ Stands at the nearest bank and enchants one jewel picked from the dropdown: wiel
 | Setting | Type | Default | Notes |
 |---|---|---|---|
 | `jewel` | string | `"Sapphire ring"` | Jewel — one of: Sapphire ring, Sapphire necklace, Sapphire amulet, Emerald ring, Emerald amulet, Ruby ring, Ruby amulet, Diamond ring, Diamond amulet, Dragonstone ring, Dragonstone amulet |
+
+## Minigames
+
+### ShadesOfMortton
+
+Fiyr shades, magic pyres and silver chests with automatic key progression, temple repair and renewable supplies
+
+- Tags: `shades`, `mortton`, `firemaking`, `prayer`, `self-supplying`
+
+| Setting | Type | Default | Notes |
+|---|---|---|---|
+| `prayerPotions` | boolean | `true` | Use prayer potions |
+| `highAlchemy` | boolean | `false` | High alch valuable loot |
 
 ## Mining
 
@@ -979,6 +1006,7 @@ Plays the Ranging Guild archery competition for tickets and trades every 2000 fo
 
 | Setting | Type | Default | Notes |
 |---|---|---|---|
+| `coinsReserve` | number (0–1000000) | `0` | Coins to keep |
 | `coinsPerTrip` | number (200–1000000) | `10000` | Coins per bank trip |
 
 ### ShopBuyout
@@ -989,11 +1017,11 @@ Parks at ONE shop and buys it out repeatedly on a total gp budget — no routing
 
 | Setting | Type | Default | Notes |
 |---|---|---|---|
-| `shop` | string | `"Aemad's vials — East Ardougne (Ardougne East bank)"` | Shop — one of: Aemad's vials — East Ardougne (Ardougne East bank), Mage Arena runes — Lundail (Gundai bank), Betty's runes — Port Sarim (Falador West bank), Aubury's runes — Varrock (Varrock East bank), Lowe's arrows — Varrock (Varrock East bank), Hickton's arrows — Catherby (Catherby bank), Gerrant's feathers — Port Sarim (Draynor bank), Harry's fishing — Catherby (Catherby bank), Fernahei's fishing — Shilo Village (Shilo bank), Bob's axes — Lumbridge (Draynor bank), Nurmof's pickaxes — Dwarven Mine (Falador East bank), Wizard Guild runes — Yanille (Yanille bank) |
+| `shop` | string | `"Aemad's vials — East Ardougne (Ardougne East bank)"` | Shop — one of: Aemad's vials — East Ardougne (Ardougne East bank), Mage Arena runes — Lundail (Gundai bank), Betty's runes — Port Sarim (Falador West bank), Aubury's runes — Varrock (Varrock East bank), Lowe's arrows — Varrock (Varrock East bank), Hickton's arrows — Catherby (Catherby bank), Gerrant's feathers — Port Sarim (Draynor bank), Harry's fishing — Catherby (Catherby bank), Fernahei's fishing — Shilo Village (Shilo bank), Bob's axes — Lumbridge (Draynor bank), Nurmof's pickaxes — Dwarven Mine (Falador East bank), Wizard Guild runes — Yanille (Yanille bank), Zaff's staffs — Varrock (Varrock West bank), Scavvo's runes — Champions' Guild (Varrock West bank) |
 | `budgetGp` | number (100–) | `250000` | Total gp to spend |
 | `perTripGp` | number (100–) | `100000` | Gp per bank trip |
 | `stopFloorGp` | number (0–) | `5000` | Stop below bank gp |
-| `buyItems` | string[] | `[]` | Items to buy (empty = all stock) — one of: Adamant arrow, Adamant arrowtips, Adamant pickaxe, Air rune, Ball of wool, Battlestaff, Big fishing net, Blood rune, Body rune, Bolts, Bronze arrow, Bronze arrowtips, Bronze axe, Bronze pickaxe, Chaos rune, Cooked meat, Cosmic rune, Crossbow, Death rune, Earth rune, Eye of newt, Feather, Fire rune, Fishing bait, Fishing rod, Fly fishing rod, Harpoon, Iron arrow, Iron arrowtips, Iron axe, Iron battleaxe, Iron pickaxe, Law rune, Lobster pot, Longbow, Mind rune, Mithril arrow, Mithril arrowtips, Mithril battleaxe, Mithril pickaxe, Nature rune, Oak longbow, Oak shortbow, Papyrus, Raw anchovies, Raw bass, Raw cod, Raw herring, Raw lobster, Raw mackerel, Raw pike, Raw salmon, Raw sardine, Raw shark, Raw shrimps, Raw swordfish, Raw trout, Raw tuna, Rope, Rune arrow, Rune arrowtips, Rune pickaxe, Shortbow, Small fishing net, Soul rune, Staff of air, Staff of earth, Staff of fire, Staff of water, Steel arrow, Steel arrowtips, Steel axe, Steel battleaxe, Steel pickaxe, Studded body, Studded chaps, Tinderbox, Vial of water, Water rune, Wizards hat |
+| `buyItems` | string[] | `[]` | Items to buy (empty = all stock) — one of: Adamant arrow, Adamant arrowtips, Adamant pickaxe, Air rune, Ball of wool, Battlestaff, Big fishing net, Blood rune, Body rune, Bolts, Bronze arrow, Bronze arrowtips, Bronze axe, Bronze pickaxe, Chaos rune, Coif, Cooked meat, Cosmic rune, Crossbow, Death rune, Dragon vambraces, Dragonhide chaps, Earth rune, Eye of newt, Feather, Fire rune, Fishing bait, Fishing rod, Fly fishing rod, Harpoon, Iron arrow, Iron arrowtips, Iron axe, Iron battleaxe, Iron pickaxe, Law rune, Lobster pot, Longbow, Magic staff, Mind rune, Mithril arrow, Mithril arrowtips, Mithril battleaxe, Mithril pickaxe, Nature rune, Oak longbow, Oak shortbow, Papyrus, Raw anchovies, Raw bass, Raw cod, Raw herring, Raw lobster, Raw mackerel, Raw pike, Raw salmon, Raw sardine, Raw shark, Raw shrimps, Raw swordfish, Raw trout, Raw tuna, Rope, Rune arrow, Rune arrowtips, Rune chainbody, Rune longsword, Rune mace, Rune pickaxe, Rune platelegs, Rune plateskirt, Rune sword, Shortbow, Small fishing net, Soul rune, Staff, Staff of air, Staff of earth, Staff of fire, Staff of water, Steel arrow, Steel arrowtips, Steel axe, Steel battleaxe, Steel pickaxe, Studded body, Studded chaps, Tinderbox, Vial of water, Water rune, Wizards hat |
 | `recheckSeconds` | number (5–600) | `60` | Restock recheck (s) |
 
 ### ShopRunner
@@ -1103,18 +1131,29 @@ Alfred Grimhand's Barcrawl — banks for the drinks, gets the card from the outp
 
 - Tags: `miniquest`, `barcrawl`, `barbarian outpost`, `gate`
 
+### DragonfireShield
+
+Farms free anti-dragonbreath shields from Duke Horacio in Lumbridge Castle (requires the %dragon_shield var, unlocked by Oziach in the Dark Slayer quest) — drop-mode: un-noted shields are dropped at the Duke, looted and banked; noted shields are carried to seed the pile and freely drop-safe to the floor
+
+- Tags: `dark slayer`, `dragonfire shield`, `antidragonbreath shield`, `duke horacio`, `certificates`, `faucet`
+
+| Setting | Type | Default | Notes |
+|---|---|---|---|
+| `tripSecs` | number (20–600) | `50` | Farm seconds per trip |
+| `carryNotes` | boolean | `true` | Carry noted shields |
+
 ## Runecrafting
 
 ### JiveRC
 
-Master/runner crafting for Nature, Air and Cosmic runes. Nature runners unnote at Jiminua, Air runners bank at Falador East, and Cosmic runners bank in Zanaris. Start Cosmic accounts in Zanaris or the cosmic altar.
+Solo or master/runner crafting for Nature, Air, Cosmic and Law runes. Solo banks its own essence or unnotes Nature essence at Jiminua. Law uses Draynor bank and the direct Port Sarim ferry, banking equipment before boarding. Start Cosmic accounts in Zanaris or the cosmic altar.
 
-- Tags: `runecrafting`, `nature`, `air`, `cosmic`, `trade`, `master`, `runner`, `jive`
+- Tags: `runecrafting`, `nature`, `air`, `cosmic`, `law`, `solo`, `trade`, `master`, `runner`, `jive`
 
 | Setting | Type | Default | Notes |
 |---|---|---|---|
-| `rune` | string | `"Nature runes"` | Rune — one of: Nature runes, Air runes, Cosmic runes |
-| `mode` | string | `"Master"` | Mode — one of: Master, Runner |
+| `rune` | string | `"Nature runes"` | Rune — one of: Nature runes, Air runes, Law runes, Cosmic runes |
+| `mode` | string | `"Master"` | Mode — one of: Master, Runner, Solo |
 | `partner` | string | `""` | Partner name(s) |
 | `bankEvery` | number (0–) | `60` | Bank everything every N minutes (0 = never) |
 | `withdrawEss` | number (0–) | `0` | Essence per restock (0 = default) |
@@ -1138,13 +1177,13 @@ Crafter + mule runecrafting loop — meet at the altar temple or overworld ruins
 
 ### RuneCrafter
 
-AIO Runecrafting (Air/Earth) — Solo banks its own essence and crafts at the altar; a Runner needs its own talisman and carries a full 26-essence load into the altar; the Mule Recipient camps next to the altar, never leaves, and crafts between the deliveries runners bring it
+AIO Runecrafting (Air/Earth/Fire). Solo banks its own essence and crafts at the altar; a Runner needs its own talisman and carries a full 26-essence load into the altar; the Mule Recipient camps next to the altar, never leaves, and crafts between deliveries.
 
 - Tags: `runecrafting`, `banking`, `trade`, `runner`, `mule`, `afk`
 
 | Setting | Type | Default | Notes |
 |---|---|---|---|
-| `rune` | string | `"Air runes"` | Rune — one of: Air runes, Earth runes |
+| `rune` | string | `"Air runes"` | Rune — one of: Air runes, Water runes, Fire runes, Earth runes |
 | `mode` | string | `"Solo"` | Mode — one of: Solo, Runner, Mule Recipient |
 | `partner` | string | `""` | Trade essence to (IGN) |
 
@@ -1189,8 +1228,11 @@ Smelts bars with the Superheat Item spell instead of a furnace — withdraws ore
 
 | Setting | Type | Default | Notes |
 |---|---|---|---|
+| `useFireRunes` | boolean | `false` | Use fire runes instead of a staff |
 | `bar` | string | `"Bronze"` | Bar to smelt — one of: Bronze, Iron, Silver, Steel, Gold, Mithril, Adamant, Rune, Blurite |
 | `natures` | number (28–1000) | `50` | Nature runes to keep in the pack |
+| `goldsmithGauntlets` | boolean | `true` | Goldsmith gauntlets |
+| `fastBank` | boolean | `true` | Instant bank leg |
 
 ## Thieving
 
@@ -1258,6 +1300,8 @@ Solves the easy clue scroll (or opens the casket) in your pack — banks everyth
 | Setting | Type | Default | Notes |
 |---|---|---|---|
 | `loadout` | string | `""` | Loadout — one of:  |
+| `food` | string | `""` | Food (blank uses loadout) |
+| `allowClueWilderness` | boolean | `true` | Allow Wilderness clue steps |
 | `foodWithdraw` | number (1–27) | `8` | Food to withdraw |
 | `restorePrayer` | boolean | `true` | Top up prayer between trails |
 | `useTeleports` | boolean | `true` | Use teleports |

@@ -1380,7 +1380,7 @@ export const CASES: readonly Case[] = [
         status: 'unvetted',
         args: [],
         budgetMin: 8,
-        note: 'Standalone TickWoodcutter starts at Seers Willows with axe, knife and a carrier log already held, measures 3-tick willow XP/hr at 600ms, then fills the pack and asserts the cycle resumes with the carrier kept'
+        note: 'Standalone TickWoodcutter starts at Seers Willows with axe, knife and a carrier log already held, measures 180s of 3-tick willow XP/hr at 600ms (85,054 XP/hr local), then fills the pack and asserts the cycle resumes with the carrier kept'
     },
     {
         id: 'miner-bank-food-live',

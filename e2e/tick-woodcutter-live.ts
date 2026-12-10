@@ -12,9 +12,14 @@ type Abi = {
     };
 };
 
-const CAMP = { x: 2711, z: 3500, level: 0 };
+const parseTile = (value: string, fallback: { x: number; z: number; level: number }) => {
+    const [x, z, level] = value.split(',').map(Number);
+    return [x, z, level].every(Number.isFinite) ? { x: x!, z: z!, level: level! } : fallback;
+};
+const CAMP = parseTile(process.env.TICK_WC_CAMP ?? '', { x: 2711, z: 3500, level: 0 });
+const LOCATION = process.env.TICK_WC_LOCATION ?? 'Seers Willows';
 const MIN_XP_HR = Number(process.env.TICK_WC_MIN_XP_HR ?? 80_000);
-const RUN_MS = Number(process.env.TICK_WC_MS ?? 60_000);
+const RUN_MS = Number(process.env.TICK_WC_MS ?? 180_000);
 const PACK_FILL = Number(process.env.TICK_WC_PACK ?? 24);
 
 const xpNow = (page: import('playwright-core').Page): Promise<number> =>
@@ -44,7 +49,7 @@ async function main(): Promise<void> {
         }
         await setSettings(page, 'TickWoodcutter', {
             treeName: 'Willow',
-            location: 'Seers Willows',
+            location: LOCATION,
             bank: false,
             toolAcquire: 'Off',
             diagnostics: true
