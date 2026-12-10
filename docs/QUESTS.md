@@ -12,6 +12,7 @@ provisioning, the queue, the watchdog and execution.
 | [Module shape](reference/quest-module-shape.md) | what a quest def looks like |
 | [Quest engine](reference/quest-engine.md) | quest state, provisioning, the queue and watchdog |
 | [Preparation and recovery](decisions/quest-preparation-recovery.md) | training, supply gathering, restart and abort behavior |
+| [Stranded walk-out](reference/quest-stranded.md) | leaving a place no bank walk leaves, before parking |
 | [Quest preparation audit](reference/quest-preparation-audit.md) | requirements and recovery caveats for all 63 quests |
 | [Exec primitives](reference/quest-primitives.md) | the shared step executors |
 | [Eligibility](reference/quest-eligibility.md) | requirement gating, official reqs vs bot-proven floors |

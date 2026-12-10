@@ -91,6 +91,18 @@ export interface QuestSustain {
     eatBelowHp: number;
 }
 
+// Why: an instanced or one-way area has a way out the walk graph lacks, so a bank walk from inside plans nothing.
+// Why: the engine runs `leave` only when a bank walk or a quest switch cannot be planned; the quest's own legs inside are untouched.
+
+/** A place no walk leaves, with the way out its quest knows. */
+export interface QuestPocket {
+    /** For the log, and the key a failed way out is held under. */
+    name: string;
+    contains(tile: WorldTile): boolean;
+    /** Takes the account out; true once it stands outside. It may land in another pocket, which is left in turn. */
+    leave(log: (m: string) => void): Promise<boolean>;
+}
+
 export interface QuestModule {
     record: QuestRecord;
     autoRetaliate?: boolean | ((snap: QuestSnapshot) => boolean);
@@ -111,6 +123,8 @@ export interface QuestModule {
     exit?: (log: (m: string) => void) => Promise<boolean>;
     recover?: (tile: WorldTile) => QuestStep | null;
     resumeAt?: (tile: WorldTile) => boolean;
+    /** Places no walk leaves, with their way out; while stranded in one, only quests whose pocket or `resumeAt` covers the tile run. */
+    pockets?: readonly QuestPocket[];
     /** The module owns all banking/loadout decisions, including restarts in bankless areas. */
     ownsInventory?: boolean;
     // Why: food is the bulkiest withdrawal, so a module that arms itself from the bank has to be dressed before the pack fills.

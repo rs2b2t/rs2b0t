@@ -50,6 +50,8 @@ recovery, even if movement keeps repeating. After those two attempts, the engine
 retreats and aborts that quest for the session. Three deaths also abort the quest.
 Restart quest requests the bank reset directly; Skip cancels preparation and restores
 the pack before moving on. An unsafe retreat or incomplete restoration stops the run.
+A bank reset that cannot plan a route to any bank first tries the
+[stranded walk-out](../reference/quest-stranded.md).
 Coins stay banked and are redrawn through the quest's normal coin allowance.
 
 
