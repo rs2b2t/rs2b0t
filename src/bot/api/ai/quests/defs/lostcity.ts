@@ -20,6 +20,7 @@ import { talkThrough, type NpcStop } from '../exec/primitives.js';
 import { FOOD_FLOAT, QuestFood } from '../food.js';
 import { prepareStrikes, STRIKE_CASTS } from '../strike.js';
 import { defeatTreeSpirit } from './lostcityCombat.js';
+import { dropProtected } from '../engine/dropGuard.js';
 
 export const LOST_CITY_STAGE = {
     NOT_STARTED: 0,
@@ -330,6 +331,7 @@ async function takeDungeonAxe(): Promise<boolean> {
         const keep = mainlandKeep();
         const junk = Inventory.items().find(item => item.name !== null
             && !keep.includes(item.name.toLowerCase())
+            && dropProtected(item.id, 'zanaris') === null
             && item.actions().some(op => op.toLowerCase() === 'drop'));
         if (junk) {
             await junk.interact('Drop');
@@ -383,6 +385,7 @@ async function chopBranch(log: (m: string) => void): Promise<boolean> {
         const keep = mainlandKeep();
         const junk = Inventory.items().find(item => item.name !== null
             && !keep.includes(item.name.toLowerCase())
+            && dropProtected(item.id, 'zanaris') === null
             && item.actions().some(op => op.toLowerCase() === 'drop'));
         const food = selectedFood()?.toLowerCase();
         const item = junk ?? (food ? Inventory.items().find(item => item.name?.toLowerCase() === food

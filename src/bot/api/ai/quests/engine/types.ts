@@ -3,6 +3,7 @@ import type { WorldTile } from '../../../../adapter/ClientAdapter.js';
 import type { QuestStatus } from '#/bot/api/ui/questlog/Quests.js';
 import type { QuestRecord } from '../types.js';
 import type { NpcStop, LadderHop } from '../exec/primitives.js';
+import type { RoomKeep } from './room.js';
 
 export interface QuestProgress {
     stage: number;
@@ -68,11 +69,11 @@ export type QuestStep =
     | { kind: 'useOn'; item: string; targetKind: 'npc' | 'loc' | 'item'; target: string; anchor: Tile; product?: string }
     | { kind: 'equip'; item: string }
     | { kind: 'scanBank'; bank?: Tile }
-    | { kind: 'withdraw'; items: { name: string; qty: number; id?: number }[]; bank?: Tile; leaveOpen?: boolean }
-    | { kind: 'deposit'; keep: string[]; caps?: readonly { id: number; qty: number }[]; keepIds?: readonly number[]; bank?: Tile; leaveOpen?: boolean; exactKeep?: boolean }
+    | { kind: 'withdraw'; items: { name: string; qty: number; id?: number; stackable?: boolean }[]; bank?: Tile; leaveOpen?: boolean; kit?: string; room?: RoomKeep }
+    | { kind: 'deposit'; keep: string[]; caps?: readonly { id: number; qty: number }[]; keepIds?: readonly number[]; bank?: Tile; leaveOpen?: boolean; exactKeep?: boolean; shed?: readonly number[]; room?: number; roomKeep?: RoomKeep; reason?: string }
     | { kind: 'mineRock'; rock: string; item: string; qty: number; anchor: Tile }
     | { kind: 'buy'; item: string; alternative?: string; qty: number; shop: { npc: string; anchor: Tile }; estGp: number; bank?: Tile }
-    | { kind: 'custom'; name: string; cooperative?: boolean; run: (log: (m: string) => void) => Promise<boolean> }
+    | { kind: 'custom'; name: string; cooperative?: boolean; needIds?: readonly number[]; run: (log: (m: string) => void) => Promise<boolean> }
     | { kind: 'wait'; reason: string; cooperative?: boolean }
     | { kind: 'done' };
 
@@ -135,5 +136,13 @@ export interface QuestModule {
     warnReadiness?: () => string | null;
     /** Extra log lines when this quest decides a step (or on death); context for stuck runs. Piloted on Tourist Trap. */
     observe?: (snap: QuestSnapshot, step: QuestStep) => readonly string[];
+    /** The quest's own items by id; setting it lets the engine draw one back from the bank when a step needs it. */
+    toolIds?: readonly number[];
+    /** Ids the quest is done with, never drawn back and banked by a resume trim. */
+    spent?: (snap: QuestSnapshot) => readonly number[];
+    /** True when the next fight or walk needs the food float back after it was eaten; the engine redraws it once. */
+    foodAgain?: (snap: QuestSnapshot) => boolean;
+    /** Ids another quest's drop-junk step must leave in the pack. */
+    keepFromDrop?: readonly number[];
     decide(snap: QuestSnapshot): QuestStep;
 }

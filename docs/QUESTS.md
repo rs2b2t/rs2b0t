@@ -11,6 +11,7 @@ provisioning, the queue, the watchdog and execution.
 |---|---|
 | [Module shape](reference/quest-module-shape.md) | what a quest def looks like |
 | [Quest engine](reference/quest-engine.md) | quest state, provisioning, the queue and watchdog |
+| [Kits and pack room](reference/quest-kits-and-room.md) | kits by id, room at the bank, banked draws, food redraw, the drop guard |
 | [Preparation and recovery](decisions/quest-preparation-recovery.md) | training, supply gathering, restart and abort behavior |
 | [Quest preparation audit](reference/quest-preparation-audit.md) | requirements and recovery caveats for all 63 quests |
 | [Exec primitives](reference/quest-primitives.md) | the shared step executors |

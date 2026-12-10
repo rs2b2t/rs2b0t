@@ -53,6 +53,7 @@ export function resumePreparation(
             .some(id => (snap.invIds?.get(id) ?? 0) > 0 || inventory.some(item => item.id === id && item.count > 0))) return null;
 
     const questIds = new Set(QUEST_IDS[module.record.id] ?? []);
+    const spent = new Set(module.spent?.(snap) ?? []);
     const materialFood = new Map(Object.entries(MATERIAL_FOOD[module.record.id] ?? {}));
     const materials = new Set([
         ...module.record.items.map(item => item.name.toLowerCase()),
@@ -84,8 +85,8 @@ export function resumePreparation(
         const edible = name !== null && foods.has(name);
         const tool = name !== null && tools.some(tool => name.includes(tool));
         const spareGear = EQUIPMENT_IDS.has(id) && item.slots > 1 && item.count === item.slots && !questIds.has(id) && !material && !tool;
-        if (name === null || PROTECTED_IDS.has(id) || questIds.has(id) || material || edible
-            || tool || / rune$|potion|antipoison|antifire/.test(name)) {
+        if (!spent.has(id) && (name === null || PROTECTED_IDS.has(id) || questIds.has(id) || material || edible
+            || tool || / rune$|potion|antipoison|antifire/.test(name))) {
             keepIds.push(id);
         }
         const target = name !== null && materialFood.has(name) ? materialFood.get(name) : edible && !material ? remainingFood : spareGear ? 1 : undefined;

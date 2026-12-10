@@ -19,6 +19,8 @@ import { QUEST_ROCK_TYPES, ROCK_TYPES } from '../../../../data/miningRocks.js';
 import type { QuestStep } from '../engine/types.js';
 import { gotoNpc, talkThrough, type LadderHop } from './primitives.js';
 import { buyPurseTopUp } from '../engine/provisioning.js';
+import { NO_ROOM } from '../engine/room.js';
+import { depositForRoom, roomForWithdraw } from './room.js';
 
 /** How deep into the straight-line shortlist to look before giving up. */
 const BANK_CANDIDATES = 6;
@@ -184,6 +186,13 @@ export async function executeStep(step: QuestStep, hops: LadderHop[], log: (m: s
             if (!(await openBankLeg('withdraw: no known bank', step.bank, log))) {
                 return false;
             }
+            // Why: a redraw that came up short fails the step before the kit is drawn, so the quest retries at the bank instead of leaving with less than it kept.
+            if (!(await roomForWithdraw(step, log)).ok) {
+                if (!step.leaveOpen) {
+                    await Modals.close();
+                }
+                return false;
+            }
             let ok = true;
             for (const it of step.items) {
                 const withdrawn = it.id === undefined
@@ -191,7 +200,8 @@ export async function executeStep(step: QuestStep, hops: LadderHop[], log: (m: s
                     : await Bank.withdrawXById(it.id, it.qty);
                 if (!withdrawn) {
                     const exact = it.id === undefined ? '' : ` (id ${it.id})`;
-                    log(`withdraw: '${it.name}'${exact} x${it.qty} failed`);
+                    const full = step.room !== undefined && Inventory.free() === 0 ? `: ${NO_ROOM}` : '';
+                    log(`withdraw: '${it.name}'${exact} x${it.qty} failed${full}`);
                     ok = false;
                 }
             }
@@ -205,7 +215,11 @@ export async function executeStep(step: QuestStep, hops: LadderHop[], log: (m: s
                 return false;
             }
             const keepIds = new Set(step.keepIds ?? []);
+            const shed = new Set(step.shed ?? []);
             const kept = (name: string, id: number): boolean => {
+                if (shed.has(id)) {
+                    return false;
+                }
                 if (keepIds.has(id)) {
                     return true;
                 }
@@ -230,6 +244,8 @@ export async function executeStep(step: QuestStep, hops: LadderHop[], log: (m: s
             }
             if (!ok) {
                 log('deposit: backpack contents did not confirm the deposit');
+            } else if (step.room !== undefined && !(await depositForRoom(step.room, step.roomKeep ?? {}, log)).ok) {
+                ok = false;
             }
             if (!step.leaveOpen) {
                 await Modals.close();
