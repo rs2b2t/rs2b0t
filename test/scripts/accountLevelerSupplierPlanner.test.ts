@@ -88,22 +88,23 @@ test('equipped high-combat suppliers hunt dragons ahead of nearly finished start
     expect(planNext(s, emptyMemory(), () => 0)).toMatchObject({ plan: { script: 'JiveDragons', output: { item: 'Dragon bones' } } });
 });
 
-test('a Wilderness supplier prioritizes green dragon hides and bones until a lot is ready', () => {
-    const s = snapshot({ coins: 200, lobster: 70, '#1753': 80, 'dragon bones': 40, 'bronze axe': 1, 'yew logs': 999,
+test('a Wilderness supplier prioritizes red dragon hides and bones until a lot is ready', () => {
+    const s = snapshot({ coins: 200, lobster: 70, '#1749': 80, 'dragon bones': 40, 'bronze axe': 1, 'yew logs': 999,
         'rune scimitar': 1, 'iron chainbody': 1, 'iron platelegs': 1, 'dragonfire shield': 1 });
     s.wilderness = true;
     s.accountName = 'Supplier3';
     Object.assign(s.levels, { hitpoints: 70, attack: 70, strength: 70, defence: 70, woodcutting: 80 });
     const memory = emptyMemory();
-    memory.recent.push('prayer-green-dragons');
-    memory.cooldowns['crowd:3096,3814,0'] = s.now + 30 * 60000;
+    memory.recent.push('prayer-red-dragons');
+    memory.cooldowns['crowd:3216,3820,0'] = s.now + 30 * 60000;
     const next = () => planNext(s, memory, () => 0.99);
-    expect(next()).toMatchObject({ plan: { script: 'GreenDragon', output: { item: 'Dragonhide', id: 1753, count: 1000 },
+    expect(next()).toMatchObject({ plan: { script: 'JiveDragons', output: { item: 'Dragonhide', id: 1749, count: 1000 },
         settings: { loot: expect.arrayContaining(['Dragon bones', 'Dragonhide', 'Uncut ruby']), buryBones: false } } });
     s.stock['dragon bones'] = 999;
-    expect(next()).toMatchObject({ plan: { script: 'GreenDragon', output: { item: 'Dragon bones', count: 1000 } } });
-    memory.cooldowns['prayer-green-dragons'] = s.now + 60000;
-    expect(next()).toMatchObject({ plan: { id: 'prayer-red-dragons' } });
+    expect(next()).toMatchObject({ plan: { script: 'JiveDragons', output: { item: 'Dragon bones', count: 1000 } } });
+    memory.cooldowns['prayer-red-dragons'] = s.now + 60000;
+    memory.cooldowns['prayer-blue-dragons'] = s.now + 60000;
+    expect(next()).toMatchObject({ plan: { script: 'Woodcutter' } });
 });
 
 test('a red dragon supplier banks the red hide lot and falls back when the camp is unavailable', () => {
@@ -118,15 +119,22 @@ test('a red dragon supplier banks the red hide lot and falls back when the camp 
         output: { item: 'Dragonhide', id: 1749, count: 1000 }, settings: { target: 'Red dragon',
             loot: expect.arrayContaining(['Dragon bones', 'Dragonhide', 'Adamant platebody']), buryBones: false } } });
     s.levels.defence = 69;
-    expect(next()).toMatchObject({ plan: { id: 'prayer-green-dragons' } });
+    expect(next()).toMatchObject({ plan: { id: 'prayer-blue-dragons' } });
     s.levels.defence = 70;
     memory.cooldowns['prayer-red-dragons'] = s.now + 60000;
-    expect(next()).toMatchObject({ plan: { id: 'prayer-green-dragons' } });
+    expect(next()).toMatchObject({ plan: { id: 'prayer-blue-dragons' } });
     s.wilderness = false;
     expect(next()).toMatchObject({ plan: { id: 'prayer-blue-dragons' } });
+    s.wilderness = true;
+    for (let i = 0; i < 100; i++) {
+        const decision = next();
+        if (decision.kind !== 'activity' || decision.plan.id === 'prayer-green-dragons') break;
+        memory.cooldowns[decision.plan.id] = s.now + 60000;
+    }
+    expect(next()).toMatchObject({ plan: { id: 'prayer-green-dragons', settings: { site: 'wilderness-green' } } });
 });
 
-test('twenty eligible suppliers keep a stable split between green dragons and other work across replans', () => {
+test('twenty eligible suppliers keep a stable split between red dragons and other work across replans', () => {
     const s = snapshot({ coins: 200, lobster: 70, 'bronze axe': 1, 'yew logs': 999,
         'rune scimitar': 1, 'iron chainbody': 1, 'iron platelegs': 1, 'dragonfire shield': 1 });
     s.wilderness = true;
@@ -134,13 +142,26 @@ test('twenty eligible suppliers keep a stable split between green dragons and ot
     const choose = (accountName: string, roll: number) => {
         const next = planNext({ ...s, accountName }, emptyMemory(), () => roll);
         if (next.kind !== 'activity') throw new Error('Expected supplier work');
-        return next.plan.script;
+        return next.plan.settings.site ?? next.plan.script;
     };
     const names = Array.from({ length: 20 }, (_, i) => 'Supplier' + i);
     const jobs = names.map(name => choose(name, 0));
-    expect(jobs.filter(script => script === 'GreenDragon')).toHaveLength(4);
+    expect(jobs.filter(script => script === 'wilderness-red')).toHaveLength(4);
     expect(jobs.filter(script => script === 'Woodcutter')).toHaveLength(16);
     expect(names.map(name => choose(name.toUpperCase(), 0.99))).toEqual(jobs);
     s.wilderness = false;
     expect(choose(names[jobs.indexOf('Woodcutter')], 0)).toBe('Woodcutter');
+});
+
+test('AutoGatherer keeps producing past a market lot unless selling on World 1', () => {
+    const s = { ...snapshot({ coal: 1999, 'bronze pickaxe': 1 }), sellSurplus: false };
+    s.levels.mining = 30;
+    for (const worldOne of [true, false]) {
+        s.seersWorld = worldOne;
+        expect(planNext(s, emptyMemory(), () => 0)).toMatchObject({ plan: { script: 'Miner', output: { item: 'Coal', count: 2000 } } });
+    }
+    s.sellSurplus = true;
+    expect(planNext(s, emptyMemory(), () => 0)).toMatchObject({ plan: { script: 'Miner' } });
+    s.seersWorld = true;
+    expect(planNext(s, emptyMemory(), () => 0)).toMatchObject({ plan: { script: 'MarketSeller', settings: { item: 'coal', quantity: 1000 } } });
 });

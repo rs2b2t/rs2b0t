@@ -51,8 +51,9 @@ test('nearby training anchors share the cooldown on the same floor', () => {
     expect(spotCrowded(spot, memory, 2000)).toBe(false);
 });
 
-test('the crowd watcher skips green dragons for suppliers and Prayer training', () => {
+test('the crowd watcher allows suppliers and Prayer trainees to swarm red dragons', () => {
     for (const objective of ['economy', 'prayer'] as const) {
-        expect(trainingArea({ id: 'prayer-green-dragons', label: 'Green dragons', script: 'GreenDragon', objective, needs: [], settings: {} })).toBeUndefined();
+        expect(trainingArea({ id: 'prayer-green-dragons', label: 'Green dragons', script: 'JiveDragons', objective, needs: [], settings: { site: 'wilderness-green' } })?.spot).toEqual({ x: 3096, z: 3814, level: 0 });
+        expect(trainingArea({ id: 'prayer-red-dragons', label: 'Red dragons', script: 'JiveDragons', objective, needs: [], settings: { site: 'wilderness-red' } })).toBeUndefined();
     }
 });

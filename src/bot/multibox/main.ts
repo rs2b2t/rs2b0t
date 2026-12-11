@@ -507,6 +507,7 @@ function boot(): void {
     const confirmLegacy = (suffix: string, user: string) =>
         window.confirm(`Older versions shared "${suffix}" between standalone settings and profile "${user}". Does this setting belong to that profile?`);
     const settings = new SettingsPanel({
+        askEveryTime: () => prompt.askEveryTime(),
         confirmLegacy,
         ensureUnlocked: () => ensureUnlocked(),
         snapshot: () => ({

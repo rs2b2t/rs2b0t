@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 // docs/reference/quest-primitives.md
 import { reader } from '../../../../adapter/ClientAdapter.js';
 import { Execution } from '../../../execution/Execution.js';
@@ -330,7 +331,7 @@ export async function useOnLoc(
         .nearest());
     const item = Inventory.items().find(entry => entry.id === itemId);
     if (!target || !item) {
-        log(`no '${loc.name}'${loc.id === undefined ? '' : ` id ${loc.id}`} or no item ${itemId} to use on it near (${loc.near.x},${loc.near.z})`);
+        log(`no '${loc.name}'${loc.id === undefined ? '' : ` id ${loc.id}`} or no ${itemName(itemId)} to use on it near (${loc.near.x},${loc.near.z})`);
         return false;
     }
     if (!(await item.useOn(target))) {

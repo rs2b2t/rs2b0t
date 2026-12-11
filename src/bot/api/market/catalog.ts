@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 import { reader, type ObjRecord } from '../../adapter/ClientAdapter.js';
 import { UNTRADEABLE_IDS } from '../../data/untradeable.js';
 import { ITEM_ALIASES, NAME_SYNONYMS } from '../../data/itemAliases.js';
@@ -76,8 +77,10 @@ const SYNONYMS = new Map<string, string>(
 
 /** What the shop calls an obj, which is the plain name until the content repeats it. */
 // Why: for speaking and painting only; anything that clicks an item needs clientName.
-export function displayName(cat: Catalog, id: number): string {
-    return cat.aliases.get(id)?.label ?? cat.byId.get(id)?.name ?? `item ${id}`;
+export function displayName(cat: Catalog, id: number, observed?: string | null): string {
+    const base = cat.unnotedOf.get(id) ?? id;
+    const label = cat.aliases.get(base)?.label ?? itemName(base, cat.byId.get(base)?.name, cat.byId.get(id)?.name, observed);
+    return base === id ? label : `${label} (noted)`;
 }
 
 /** What the client itself calls an obj, which is the only name a click can be aimed by. */

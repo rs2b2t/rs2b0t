@@ -163,11 +163,10 @@ class ScriptRunnerImpl {
 
         const previous = this.ctx ? { name: this.meta?.name ?? '?', epitaph: endEpitaph(this.ctx) } : null;
         const ctx = new ScriptContext();
-        const bot = meta.create();
+        const settings = meta.settingsSchema ? new SettingsBag(SettingsStore.resolve(meta.name, meta.settingsSchema)) : undefined;
+        const bot = meta.create(settings);
         bot.bindLog(msg => ctx.addLog('info', msg));
-        if (meta.settingsSchema) {
-            bot.settings = new SettingsBag(SettingsStore.resolve(meta.name, meta.settingsSchema));
-        }
+        if (settings) bot.settings = settings;
 
         this.ctx = ctx;
         this.bot = bot;

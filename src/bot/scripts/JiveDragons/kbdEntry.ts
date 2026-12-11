@@ -7,8 +7,8 @@ import { Traversal } from '../../api/walking/Traversal.js';
 import type Tile from '../../geometry/Tile.js';
 import type { DragonSite } from '../../api/combat/hunting/sites.js';
 import { escapeRunesFor, teleportOut, waitFed, type JiveHost } from '../../api/combat/hunting/supply.js';
-import { doseDue } from './logic.js';
-import type { LairRoute, LocStop } from './sites.js';
+import { doseDue } from './kbdLogic.js';
+import type { LairRoute, LocStop } from './kbdRoute.js';
 
 /** What the way in and out needs from the bot on top of what supply needs. */
 export interface EntryHost extends JiveHost {
@@ -90,11 +90,11 @@ export async function enterKbdLair(h: EntryHost, site: DragonSite, route: LairRo
         }
         warnOfPlayers(h, 'ladder');
         if (doseDue(h.lastDoseTick, Game.tick())) {
-            if (await h.drinkAntipoison()) {
-                h.log('drank a Superantipoison before the lever spiders');
-            } else {
-                h.log('WARNING: no Superantipoison to drink before the lever spiders. Going in uncured.');
+            if (!(await h.drinkAntipoison())) {
+                h.log('could not drink Superantipoison before the lever spiders. Staying above the ladder.');
+                return false;
             }
+            h.log('drank a Superantipoison before the lever spiders');
         }
         if (!(await useStop(h, route.ladder, 'ladder', 'climbing down into the Lava Maze dungeon', () => route.inDungeon(Game.tile())))) {
             return false;
@@ -112,17 +112,21 @@ export async function enterKbdLair(h: EntryHost, site: DragonSite, route: LairRo
 
 /** Teleport home from the lair, or pull the exit lever and climb out when the cast will not fire. */
 export async function leaveKbdLair(h: EntryHost, site: DragonSite, route: LairRoute): Promise<boolean> {
-    if (route.inDungeon(Game.tile()) && !(await useStop(h, route.lever, 'lever', 'pulling the lever into the lair to teleport', () => site.inArea(Game.tile())))) {
+    const inDungeon = route.inDungeon(Game.tile());
+    if (inDungeon && h.leaveByWalk()) {
+        return useStop(h, route.upLadder, 'ladder', 'climbing out of the Lava Maze dungeon', () => !route.inDungeon(Game.tile()));
+    }
+    if (inDungeon && !(await useStop(h, route.lever, 'lever', 'pulling the lever into the lair to teleport', () => site.inArea(Game.tile())))) {
         return false;
     }
     if (!site.inArea(Game.tile())) {
         return true;
     }
-    const why = await teleportOut(h, site);
-    if (why === null) {
-        return true;
+    if (!h.leaveByWalk()) {
+        const why = await teleportOut(h, site);
+        if (why === null) return true;
+        h.log(`the ${escapeRunesFor(site.escapeTeleportId).label} will not fire (${why}). Walking out by the exit lever and the ladder instead.`);
     }
-    h.log(`the ${escapeRunesFor(site.escapeTeleportId).label} will not fire (${why}). Walking out by the exit lever and the ladder instead.`);
     if (!(await useStop(h, route.outLever, 'exit lever', 'pulling the exit lever', () => route.inDungeon(Game.tile())))) {
         return false;
     }

@@ -1,4 +1,6 @@
 import { CANT_REACH, GameMessages } from '../../../../chatbox/gameMessages.js';
+import { EventSignal } from '../../../../execution/EventSignal.js';
+import { WalkExecutor } from '../../../../../event/webwalk/WalkExecutor.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
@@ -15,7 +17,7 @@ import { orderSeams } from './rank.js';
 import { crossOnce } from './cross.js';
 import { bySideThatLands } from './stand.js';
 import { verdictSince } from './verdict.js';
-import { CAVERN_LINKS, PLATFORM_LINKS, type PlatformLink, UP_ITEM, UP_LOC, type UpassItem } from './areas.js';
+import { CAVERN_LINKS, PLATFORM_LINKS, inPassCavern, type PlatformLink, UP_ITEM, UP_LOC, type UpassItem } from './areas.js';
 
 // Why: every seam is a scripted obstacle on a tile the collision pack marks blocked, so `walkResilient` past one reports "unreachable" (a component report over the seam endpoints fails 10 of 14 anchors). Movement here is walk the pocket, cross one obstacle, repeat.
 // Why: The pass has 16 measured pockets separated by scripted crossings; only the main level-1 landing reaches both wall tunnels on foot.
@@ -772,20 +774,33 @@ async function crossByRoute(
 }
 
 /** Walk to the pocket's edge in each direction, looking for a crossing that was out of sight. */
-async function sweepPocket(dest: Tile, log: (m: string) => void, spent: SpentSides): Promise<boolean> {
+async function sweepPocket(dest: Tile, log: (m: string) => void, spent: SpentSides): Promise<boolean | 'interrupted'> {
     const from = here();
-    if (!from) {
-        return false;
+    if (!from || !inPassCavern(from)) {
+        return 'interrupted';
     }
+    const origin = Tile.from(from);
+    const interrupted = (): boolean => {
+        const now = here();
+        return !now || !inPassCavern(now) || origin.distanceTo(now) > SWEEP_SEARCH + 8 || EventSignal.pending();
+    };
+    const walk = async (tile: Tile, radius: number, attempts: number, timeoutMs: number): Promise<boolean | 'interrupted'> => {
+        if (interrupted()) return 'interrupted';
+        const reached = await Traversal.walkResilient(tile, { radius, attempts, timeoutMs, log, ...Traversal.pureWalk });
+        return interrupted() || (!reached && WalkExecutor.lastOutcome === 'interrupted') ? 'interrupted' : reached;
+    };
     // Why: a compass probe follows where the pocket extends, which in the main cavern is a corridor away from the bridge 15 tiles north. Walking at a seam the scene can see but not reach carries the build area to it.
     // Why: the client's flood called the collapsed bridge walled off from 29 tiles inside the same pocket, which the collision pack says is one walk, so every seam in the scene gets walked at with the budget of that walk.
     let skipped = 0;
     for (const loc of seamsInScene(SWEEP_SEARCH).sort((a, b) => chebyshev(a.tile(), dest) - chebyshev(b.tile(), dest))) {
+        if (interrupted()) return 'interrupted';
         if (!(await packRouteBeside(here() ?? from, loc.tile()))) {
             skipped++;
             continue;
         }
-        if (!(await Traversal.walkResilient(loc.tile(), { radius: 8, attempts: 2, timeoutMs: 60_000 }))) {
+        const reached = await walk(loc.tile(), 8, 2, 60_000);
+        if (reached === 'interrupted') return reached;
+        if (!reached) {
             continue;
         }
         log(`pass: closed on ${loc.name ?? loc.id} at (${loc.tile().x},${loc.tile().z}) — now at (${here()?.x},${here()?.z})`);
@@ -805,7 +820,9 @@ async function sweepPocket(dest: Tile, log: (m: string) => void, spent: SpentSid
         .sort((a, b) => chebyshev(a, dest) - chebyshev(b, dest));
     log(`pass: sweeping ${probes.length} edge(s) of the pocket at (${from.x},${from.z})`);
     for (const probe of probes) {
-        if (!(await Traversal.walkResilient(probe, { radius: 4, attempts: 1, timeoutMs: 30_000, log }))) {
+        const reached = await walk(probe, 4, 1, 30_000);
+        if (reached === 'interrupted') return reached;
+        if (!reached) {
             continue;
         }
         log(`pass: swept to (${here()?.x},${here()?.z}) looking for a crossing out of sight`);
@@ -825,6 +842,15 @@ async function sweepPocket(dest: Tile, log: (m: string) => void, spent: SpentSid
 const spentByDest = new Map<string, SpentSides>();
 
 export async function travelTo(dest: Tile, radius: number, log: (m: string) => void): Promise<boolean> {
+    const start = here();
+    if (!start) return false;
+    if (!inPassCavern(start)) {
+        if (inPassCavern(dest)) {
+            log('pass: enter the cave before walking to an underground destination');
+            return false;
+        }
+        return Traversal.walkResilient(dest, { radius, attempts: 2, log });
+    }
     const destKey = `${dest.x},${dest.z},${dest.level}`;
     if (!spentByDest.has(destKey)) {
         spentByDest.clear();
@@ -833,11 +859,12 @@ export async function travelTo(dest: Tile, radius: number, log: (m: string) => v
     const spent = spentByDest.get(destKey)!;
     // Why: once the navigator says there's no route, asking again costs a full walk timeout per obstacle; only a crossing changes the answer.
     let navWorthTrying = true;
-    const start = here();
     log(`pass: leg to (${dest.x},${dest.z},${dest.level}) r${radius} from (${start?.x},${start?.z}) — ${spent.size} seam(s) already spent this leg`);
     for (let hop = 0; hop < MAX_HOPS; hop++) {
-        const at = here();
-        if (at && at.level === dest.level && dest.distanceTo(at) <= radius) {
+        if (EventSignal.pending()) return false;
+        let at = here();
+        if (!at || !inPassCavern(at)) return false;
+        if (at.level === dest.level && dest.distanceTo(at) <= radius) {
             spentByDest.delete(destKey);
             log(`pass: arrived at (${at.x},${at.z}), within ${radius} of (${dest.x},${dest.z}) after ${hop} crossing(s)`);
             return true;
@@ -850,11 +877,15 @@ export async function travelTo(dest: Tile, radius: number, log: (m: string) => v
                 log(`pass: walked the rest of the way to (${dest.x},${dest.z})`);
                 return true;
             }
+            if (WalkExecutor.lastOutcome === 'interrupted' || EventSignal.pending()) return false;
+            at = here();
+            if (!at || !inPassCavern(at)) return false;
             navWorthTrying = false;
         }
         // Why: the derived route first. Every crossing has a fixed stand and landing that `tools/nav/upass-areas.ts` reads off the map and scripts, so the area you stand in names the action. The free search below stays for legs that aren't loc ops: the fire arrow, the spiked grid, the orb corridor.
         if (at && at.level === dest.level) {
             const took = await crossOnce(dest, log);
+            if (took === 'refused' || EventSignal.pending()) return false;
             if (took === 'crossed') {
                 navWorthTrying = await packRoute(here() ?? at, dest);
                 continue;
@@ -868,7 +899,12 @@ export async function travelTo(dest: Tile, radius: number, log: (m: string) => v
             navWorthTrying = await packRoute(here() ?? at, dest);
             continue;
         }
-        if (!(await hopToward(dest, log, spent)) && !(await sweepPocket(dest, log, spent))) {
+        const crossed = await hopToward(dest, log, spent) || await sweepPocket(dest, log, spent);
+        if (crossed === 'interrupted') {
+            log('pass: pocket search interrupted, checking the current quest step');
+            return false;
+        }
+        if (!crossed) {
             const stuck = here();
             log(`pass: STUCK on hop ${hop + 1} at (${stuck?.x},${stuck?.z}) — nothing in the shortlist crossed and the pocket sweep found nothing new toward (${dest.x},${dest.z})`);
             if (stuck) {

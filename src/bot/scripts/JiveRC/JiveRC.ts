@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 import { TaskBot, type Task } from '../../api/bot/Bot.js';
 import { BotHost } from '../../runtime/BotHost.js';
 import { Execution } from '../../api/execution/Execution.js';
@@ -28,7 +29,7 @@ import { inRuneTemple, inZanaris, planStoreStep, offerCount, coinTargetFor, shor
 const ESSENCE = 'Rune essence';
 const ESSENCE_ID = 1436; // blankrune (unnoted essence); the bank-note variant has a different id
 const RUINS = 'Mysterious ruins';
-const ALTAR = { name: 'Altar', op: 'Craft-rune' };
+const ALTAR = { name: 'Altar', op: 'Craft-rune', size: 3 };
 const PORTAL = { name: 'Portal', op: 'Use' };
 const BOOTH = { name: 'Bank booth', op: 'Use-quickly' };
 const TRADEREQ_CHAT = 4; // Client.addChat(4, 'wishes to trade with you.', player)
@@ -369,7 +370,7 @@ class DropLitter implements Task {
         const item = this.nextItem();
         if (!item) return;
         this.bot.setStatus('dropping random-event junk');
-        this.bot.say(`dropping ${item.name ?? `item#${item.id}`}`);
+        this.bot.say(`dropping ${itemName(item.id, item.name)}`);
         const before = Inventory.countById(item.id);
         if (await item.interact('Drop')) {
             await Execution.delayUntil(() => Inventory.countById(item.id) < before, 3000);
@@ -464,6 +465,14 @@ class HandleOpenTrade implements Task {
     }
 }
 
+function besideAltar(origin: Tile): boolean {
+    const here = Game.tile();
+    if (!here || here.level !== origin.level) return false;
+    const dx = Math.max(origin.x - here.x, 0, here.x - (origin.x + ALTAR.size - 1));
+    const dz = Math.max(origin.z - here.z, 0, here.z - (origin.z + ALTAR.size - 1));
+    return dx + dz === 1;
+}
+
 class CraftRunes implements Task {
     constructor(private bot: JiveRC) {}
     validate(): boolean { return this.bot.inTemple() && unnotedEssence() > 0; }
@@ -473,11 +482,21 @@ class CraftRunes implements Task {
         this.bot.setStatus('crafting runes');
         const before = unnotedEssence();
         this.bot.log(`crafting ${before} essence at the altar`);
+        const origin = altar.tile();
+        const approaching = !besideAltar(origin);
+        const crafted = () => unnotedEssence() === 0;
         if (!(await altar.interact(ALTAR.op))) { await Execution.delayTicks(2); return; }
-        await Execution.delayUntil(() => unnotedEssence() === 0, 8000);
-        const made = before - unnotedEssence();
-        this.bot.countCraft(made);
-        this.bot.log(`crafted ${made} ${this.bot.cfg().rune}s`);
+        if (approaching && !crafted()) {
+            const arrived = await Execution.delayUntil(() => crafted() || besideAltar(origin), altar.distance() * 600 + 1800);
+            if (!arrived) return;
+            if (!crafted() && !(await altar.interact(ALTAR.op))) return;
+        }
+        if (!crafted() && !(await Execution.delayUntil(crafted, 1200))) {
+            this.bot.log('Essence still in pack, retrying the altar');
+            return;
+        }
+        this.bot.countCraft(before);
+        this.bot.log(`crafted ${before} essence into ${this.bot.cfg().rune}s`);
         if (!this.bot.stayInsideAltar()) {
             await portalOut(this.bot);
         }

@@ -1,3 +1,4 @@
+import { thievingMilestones } from './thievingRecovery.js';
 import { FISH_RECIPES as FISH } from '../../data/fishingMethods.js';
 import { membersReady, membersTravelReady } from './locations.js';
 import { CHAOS_GAUNTLETS, combatGauntlets, gatheringTool } from './equipment.js';
@@ -81,7 +82,7 @@ export { FISH };
 
 export const MILESTONES: Record<string, readonly number[]> = {
     runecraft: [5, 9, 14, 27, 44, 54],
-    agility: [15, 60], thieving: [10, 25, 60], herblore: [5, 12, 22, 30, 38, 45, 48, 55, 66, 69],
+    agility: [15, 60], thieving: thievingMilestones, herblore: [5, 12, 22, 30, 38, 45, 48, 55, 66, 69],
     mining: [6, 21, 30, 31, 41], woodcutting: [15, 30, 60], fishing: [20, 30, 40, 60, 76], cooking: [15, 25, 40, 60, 80],
     firemaking: [15, 30, 45, 60], fletching: [5, 10, 20, 25, 35, 40, 50, 55, 65, 70], crafting: [10, 60, 63], smithing: [15, 20, 30, 40, 50, 60, 70, 85],
     attack: [5, 20, 30, 40], defence: [5, 20, 30, 40], ranged: [5, 20, 30, 40], magic: [5, 9, 13, 17, 23, 29, 35, 43, 55]

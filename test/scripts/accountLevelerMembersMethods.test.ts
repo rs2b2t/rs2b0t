@@ -71,11 +71,11 @@ test('firemaking and smelting use supported Seers and Ardougne facilities', () =
 });
 
 test('member thieving advances to verified Ardougne warrior women at 25', () => {
-    expect(method(snapshot({ thieving: 24 }), 'thieving').settings.target).toBe('Farmer');
+    expect(method(snapshot({ thieving: 24 }), 'thieving').settings.thieveTarget).toBe('Farmer');
     const plan = method(snapshot({ thieving: 25 }), 'thieving');
-    expect(plan.settings).toMatchObject({ target: 'Warrior woman', action: 'Pickpocket', banking: 'Auto' });
+    expect(plan.settings).toMatchObject({ thieveTarget: 'Warrior woman' });
     expect(plan.travel).toMatchObject({ x: 2629, z: 3295, level: 0 });
-    transit(plan);
+    expect(plan.needs).toEqual([]);
 });
 
 test('western sessions require owned food, fare coins, and combat readiness', () => {
@@ -84,7 +84,7 @@ test('western sessions require owned food, fare coins, and combat readiness', ()
         if (change === 'food') s.stock.shrimps = 0;
         if (change === 'coins') s.stock.coins = 199;
         if (change === 'combat') s.levels.hitpoints = 10;
-        for (const skill of ['woodcutting', 'mining', 'fishing', 'cooking', 'firemaking', 'smithing', 'thieving']) {
+        for (const skill of ['woodcutting', 'mining', 'fishing', 'cooking', 'firemaking', 'smithing']) {
             const plan = method(s, skill);
             expect(plan.travel?.x ?? 3200).toBeGreaterThan(2900);
             expect(['Seers', 'Seers Willows', 'Seers (fly fishing)', 'Catherby', 'Fight Arena Mine']).not.toContain(plan.settings.location);

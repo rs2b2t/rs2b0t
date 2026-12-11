@@ -15,6 +15,7 @@ export interface LevelerSnapshot {
     allowQuests?: boolean;
     supplySeers?: boolean;
     supplierOnly?: boolean;
+    sellSurplus?: boolean;
     seersWorld?: boolean;
     now: number;
     unavailableItems?: readonly string[];

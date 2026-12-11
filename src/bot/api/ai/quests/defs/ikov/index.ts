@@ -117,15 +117,25 @@ function withdrawFor(snap: QuestSnapshot, wanted: { name: string; id: number; qt
 }
 
 // Why: the lava bridge fails at any non-negative weight, so the bow and the arrows stay in the bank until the ice-arrow leg is done.
-function dungeonKitStep(snap: QuestSnapshot): QuestStep | null {
+function bootsKitStep(snap: QuestSnapshot): QuestStep | null {
     const wanted: { name: string; id: number; qty: number }[] = [{ name: IKOV_NAME.KNIFE, id: IKOV_OBJ.KNIFE, qty: 1 }];
-    if (held(snap, IKOV_OBJ.LIT_CANDLE) === 0) {
-        wanted.push(
-            { name: IKOV_NAME.CANDLE, id: IKOV_OBJ.UNLIT_CANDLE, qty: 1 },
-            { name: IKOV_NAME.TINDERBOX, id: IKOV_OBJ.TINDERBOX, qty: 1 }
-        );
+    const canLight = held(snap, IKOV_OBJ.UNLIT_CANDLE) > 0 && held(snap, IKOV_OBJ.TINDERBOX) > 0;
+    if (!held(snap, IKOV_OBJ.LIT_CANDLE) && !canLight) {
+        if (heldOrBanked(snap, IKOV_OBJ.LIT_CANDLE) > 0) {
+            wanted.push({ name: IKOV_NAME.LIT_CANDLE, id: IKOV_OBJ.LIT_CANDLE, qty: 1 });
+        } else {
+            wanted.push(
+                { name: IKOV_NAME.CANDLE, id: IKOV_OBJ.UNLIT_CANDLE, qty: 1 },
+                { name: IKOV_NAME.TINDERBOX, id: IKOV_OBJ.TINDERBOX, qty: 1 }
+            );
+        }
     }
-    return withdrawFor(snap, wanted);
+    const withdraw = withdrawFor(snap, wanted);
+    if (withdraw) return withdraw;
+    if (!held(snap, IKOV_OBJ.KNIFE)) {
+        return { kind: 'grabGround', item: IKOV_NAME.KNIFE, anchor: IKOV_TILE.KNIFE_SPAWN, waitIfMissing: true };
+    }
+    return null;
 }
 
 function warriorStep(snap: QuestSnapshot): QuestStep {
@@ -194,16 +204,16 @@ export function decide(snap: QuestSnapshot, fletchingLevel?: number): QuestStep 
     if (stage === IKOV_STAGE.NOT_STARTED) {
         return talkTo(LUCIEN_START);
     }
-    if (!snap.bankKnown) {
-        return { kind: 'scanBank' };
-    }
-
     if (stage >= IKOV_STAGE.HELPING_ARMADYL) {
         return customStep('leave the temple and banish Lucien', finishForArmadyl);
     }
 
     if (stage >= IKOV_STAGE.PAID_WINELDA) {
         return customStep('join the Guardians of Armadyl', joinTheGuardians);
+    }
+
+    if (!snap.bankKnown) {
+        return { kind: 'scanBank' };
     }
 
     // Why: Lucien re-issues the pendant and the Door of Fear is shut without it; this sits below the stage-60 return so it can't fire on the far side of the lava, which has no walk back.
@@ -253,7 +263,7 @@ export function decide(snap: QuestSnapshot, fletchingLevel?: number): QuestStep 
             if (trim) {
                 return trim;
             }
-            const kit = dungeonKitStep(snap);
+            const kit = needBoots ? bootsKitStep(snap) : null;
             if (kit) {
                 return kit;
             }

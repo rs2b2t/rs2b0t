@@ -119,7 +119,7 @@ try {
     assert.equal(results.filter(result => result.status === 'rejected').length, 1);
     const loser = results[0].status === 'rejected' ? first : second;
     assert.equal(loser.status(), 'locked');
-    await assert.rejects(loser.setup('retry'), /locked/);
+    await assert.rejects(loser.setup('retry'), /Unlock the existing profiles first/);
     console.log('shared vault preserves concurrent account and world edits');
 } finally {
     rmSync(directory, { recursive: true, force: true });

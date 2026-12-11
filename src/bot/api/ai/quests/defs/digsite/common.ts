@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 import type { WorldTile } from '../../../../../adapter/ClientAdapter.js';
 import type Tile from '../../../../../geometry/Tile.js';
 import { Execution } from '../../../../execution/Execution.js';
@@ -127,7 +128,7 @@ export async function useOnLocIds(
     const target = await findSceneTarget(() => locByIds(locIds, 8));
     const item = Inventory.items().find(entry => entry.id === itemId) ?? null;
     if (!target || !item) {
-        log(`no loc ${locIds.join('/')} or no item ${itemId} at (${stand.x},${stand.z})`);
+        log(`no loc ${locIds.join('/')} or no ${itemName(itemId)} at (${stand.x},${stand.z})`);
         return false;
     }
     if (!(await item.useOn(target))) {
@@ -154,7 +155,7 @@ export async function useOnNpcId(
     const target = await findSceneTarget(() => npcById(npcId, 16));
     const item = Inventory.items().find(entry => entry.id === itemId) ?? null;
     if (!target || !item) {
-        log(`no npc ${npcId} or no item ${itemId} near (${anchor.x},${anchor.z})`);
+        log(`no npc ${npcId} or no ${itemName(itemId)} near (${anchor.x},${anchor.z})`);
         return false;
     }
     // Why: `opnpcu` has the server path to the npc; a client-side chase of a wandering student burns the walk budget on a moving target.
@@ -216,7 +217,7 @@ export async function dropSpoil(log: (m: string) => void, keepFree = 4): Promise
             continue;
         }
         if (await item.interact('Drop')) {
-            log(`dropped ${surplus ? 'surplus' : 'spoil'}: ${item.name ?? item.id}`);
+            log(`dropped ${surplus ? 'surplus' : 'spoil'}: ${itemName(item.id, item.name)}`);
             await Execution.delayTicks(1);
         }
     }

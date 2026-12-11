@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { reader } from '../../../../../adapter/ClientAdapter.js';
 import { Execution } from '../../../../execution/Execution.js';
@@ -204,7 +205,7 @@ export function readScroll(itemId: number): (log: (m: string) => void) => Promis
     return async log => {
         const scroll = Inventory.items().find(item => item.id === itemId);
         if (!scroll) {
-            log(`no scroll ${itemId} in the pack to read`);
+            log(`no ${itemName(itemId)} in the pack to read`);
             return false;
         }
         await Execution.delayTicks(1);

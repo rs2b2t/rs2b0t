@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 import { afterDialogueAction } from '../../exec/primitives.js';
 import { actions, reader } from '../../../../../adapter/ClientAdapter.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
@@ -367,7 +368,7 @@ export async function dropDown(wants: readonly { id: number; keep: number }[], l
             const before = Inventory.countById(want.id);
             const item = Inventory.items().find(i => i.id === want.id);
             if (!item || !(await item.interact('Drop'))) {
-                log(`item ${want.id} would not drop`);
+                log(`${itemName(want.id)} would not drop`);
                 return false;
             }
             if (!(await Execution.delayUntil(() => Inventory.countById(want.id) < before, 5000))) {

@@ -1,5 +1,6 @@
 import type { PlayerSnapshot, WorldTile } from '../../adapter/ClientAdapter.js';
 import { TAVERLEY_BLUE } from '../../api/combat/hunting/sites.js';
+import { targetSpot } from '../../api/thieving/targets.js';
 import { cookLocation } from '../../api/cooking/CookLocations.js';
 import { FIRE_SPOTS } from '../../api/firemaking/Firemaking.js';
 import { MINING_LOCATIONS } from '../../data/miningLocations.js';
@@ -29,8 +30,6 @@ function templeArea(mapX: number): TrainingArea {
 
 const fixed: Record<string, TrainingArea | undefined> = {
     EssMiner: templeArea(45),
-    TannerBot: { spot: { x: 3277, z: 3191, level: 0 }, radius: 4 },
-    JiveDragons: { spot: TAVERLEY_BLUE.meleeAnchor, radius: 16 },
     FlaxAIO: { spot: { x: 2741, z: 3444, level: 0 }, radius: 8 },
     EdgevilleMonkeyBars: { spot: { x: 3121, z: 9964, level: 0 }, radius: 10 },
     GnomeCourse: { spot: { x: 2474, z: 3436, level: 0 }, radius: 20 },
@@ -42,6 +41,10 @@ const fixed: Record<string, TrainingArea | undefined> = {
 export function trainingArea(plan: ActivityPlan): TrainingArea | undefined {
     const location = String(plan.settings.location);
     switch (plan.script) {
+        case 'JiveDragons':
+            if (plan.settings.site === 'wilderness-red') return undefined;
+            if (plan.settings.site === 'wilderness-green') return { spot: { x: 3096, z: 3814, level: 0 }, radius: 16 };
+            return { spot: TAVERLEY_BLUE.meleeAnchor, radius: 16 };
         case 'RuneCrafter': case 'JiveRC': {
             const elemental = elementalTemples[String(plan.settings.rune)];
             if (elemental) return templeArea(elemental);
@@ -52,7 +55,11 @@ export function trainingArea(plan: ActivityPlan): TrainingArea | undefined {
             const camp = resources[plan.script].find(c => c.name === location);
             return camp && { spot: camp.spot, radius: camp.campRadius ?? 16, bank: camp.bankStand };
         }
-        case 'AutoFighter': case 'Thiever': case 'RangingGuild':
+        case 'ArdyThiever': {
+            const { anchor, leash } = targetSpot(String(plan.settings.thieveTarget));
+            return { spot: anchor, radius: leash };
+        }
+        case 'AutoFighter': case 'RangingGuild':
             return plan.travel && { spot: plan.travel, radius: Number(plan.settings.leashRadius ?? 10) };
         case 'CookBot': {
             const site = cookLocation(location);

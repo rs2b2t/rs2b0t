@@ -80,8 +80,12 @@ engine without world routing.
 ## Profiles and the vault
 
 `ProfileVault` encrypts profiles at rest in `localStorage` with AES-GCM under a
-PBKDF2-derived key (SHA-256, 310 000 iterations, per-vault salt and IV), using WebCrypto,
-no dependency.
+PBKDF2-derived key (SHA-256, 310 000 iterations, per-vault salt) via WebCrypto,
+using a fresh IV for each write.
+
+WALL opens profiles automatically on the same device. An existing encrypted vault needs its WALL passphrase once. Remembering the unlock key preserves the original passphrase and ciphertext. Desktop stores the key under OS protection. The browser stores a non-exportable key in IndexedDB. If the key store is unavailable during setup, WALL offers passphrase setup before moving saved profiles.
+
+Choose **Settings → Profile unlock → Ask every time** on a shared device. WALL asks you to set a passphrase if your vault was created automatically. Keep a profile export before clearing browser or desktop profile data.
 
 `VaultStatus` is `'empty' | 'locked' | 'plaintext-legacy' | 'unlocked'`.
 `plaintext-legacy` is the migration state from an older build that stored profiles

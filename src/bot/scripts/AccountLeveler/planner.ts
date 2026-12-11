@@ -141,7 +141,7 @@ function supplierSaleId(item: string): string {
 }
 
 export function readySupplierSaleItems(s: LevelerSnapshot, memory: SessionMemory): string[] {
-    if (!s.bankReady || !s.seersWorld) return [];
+    if (!s.bankReady || s.sellSurplus === false) return [];
     return supplierSaleItems(s.bankStock ?? s.stock).filter(item => !(memory.cooldowns[supplierSaleId(item)] > s.now));
 }
 
@@ -163,21 +163,23 @@ function supplierWork(s: LevelerSnapshot, memory: SessionMemory, random: () => n
         if (!plan.output) return [];
         const item = requirementKey(plan.output);
         const sale = supplierSaleId(item);
-        if (memory.cooldowns[sale] > s.now) return [];
+        if (s.sellSurplus !== false && memory.cooldowns[sale] > s.now) return [];
         const remaining = Math.min(ECONOMY_SALE_LOT, plan.output.count - bankedStockOf(s, item));
         return [{ plan, recentlySold: memory.recent.includes(sale), remaining, tie: random() }];
     });
     candidates.sort((a, b) => Number(a.recentlySold) - Number(b.recentlySold) || b.plan.supplyTier - a.plan.supplyTier || a.remaining - b.remaining || a.tie - b.tie);
     const account = JString.toUserhash(s.accountName ?? '');
     const prefersDragons = account % 5n === 3n;
-    const otherWork = prefersDragons ? undefined : candidates.find(({ plan }) => plan.script !== 'GreenDragon' && plan.script !== 'JiveDragons');
-    const plan = (otherWork ?? candidates[0])?.plan;
+    const otherWork = prefersDragons ? undefined : candidates.find(({ plan }) => plan.script !== 'JiveDragons');
+    const red = candidates.find(({ plan }) => plan.id === 'prayer-red-dragons');
+    const otherCamp = candidates.find(({ plan }) => plan.id !== 'prayer-green-dragons');
+    const plan = (otherWork ?? red ?? otherCamp ?? candidates[0])?.plan;
     return plan ? { kind: 'activity', plan, queue: [plan] } : { kind: 'blocked', reason: 'Waiting for a Seers supply run to become available' };
 }
 
 export function planNext(s: LevelerSnapshot, memory: SessionMemory, random: () => number = Math.random): Decision {
     if (!s.bankReady) return { kind: 'refresh' };
-    if (s.supplierOnly) {
+    if (s.supplierOnly && (s.sellSurplus === undefined || s.sellSurplus && s.seersWorld)) {
         const sale = supplierSale(s, memory, random);
         if (sale) return sale;
     }

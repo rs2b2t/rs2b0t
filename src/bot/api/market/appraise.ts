@@ -46,7 +46,7 @@ function fold(cat: Catalog, items: readonly OfferItem[], coinId: number) {
             continue;
         }
         const id = unnotedId(cat, item.id);
-        const name = cat.byId.has(id) ? displayName(cat, id) : (item.name ?? `item ${id}`);
+        const name = displayName(cat, id, item.name);
         goods.set(id, { name, count: (goods.get(id)?.count ?? 0) + units });
     }
     return { goods, coins };

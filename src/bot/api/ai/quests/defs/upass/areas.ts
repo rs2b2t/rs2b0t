@@ -162,6 +162,7 @@ export const UP_TILE = {
 
     ROCKSWING_WEST: new Tile(2462, 9699, 0),
     ROCKSWING_EAST: new Tile(2466, 9699, 0),
+    GRID_PIT: new Tile(2395, 9559, 0),
     GRID_EAST: new Tile(2477, 9677, 0),
     // Why: the stall launches from Koftik's lip, a tile further out than the handhold return, so the journal is up before you're on the trapped ground; nothing east of here routes.
     GRID_APPROACH: new Tile(2479, 9679, 0),
@@ -180,6 +181,7 @@ export const UP_TILE = {
     // Why: the boulder's own tile is a 14-tile nook walled off from the cavern floor, so this is the nearest stand a walk can reach and the use is sent from here.
     BOULDER: new Tile(2398, 9596, 0),
     UNICORN_CAGE: new Tile(2375, 9604, 0),
+    UNICORN_TUNNEL_RETURN: new Tile(2371, 9666, 0),
     MUDPILE: new Tile(2423, 9661, 0),
     MUD_DIG: new Tile(2393, 9650, 0),
 
@@ -273,6 +275,13 @@ export type UpassArea =
     | 'kalrag'
     | 'voyage'
     | 'unknown';
+
+const passSquares = new Set(['0/37/149', '0/37/150', '0/37/151', '0/38/150', '0/38/151', '0/39/151',
+    '0/36/153', '0/36/154', '1/33/71', '1/33/72', '1/33/73', '1/31/73']);
+
+export function inPassCavern(tile: { x: number; z: number; level: number }): boolean {
+    return passSquares.has(`${tile.level}/${tile.x >> 6}/${tile.z >> 6}`);
+}
 
 /**
  * Which sealed pocket of the pass you're standing in.

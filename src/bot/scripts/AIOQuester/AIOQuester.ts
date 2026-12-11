@@ -24,6 +24,7 @@ import { QuestLoadout } from '../../api/ai/quests/gear.js';
 import { FOOD_OPTIONS } from '../../api/combat/food.js';
 import { LOADOUT_SETTING, selectedLoadout } from '../../api/loadout/loadoutSetting.js';
 import type { QueueRow } from '../../api/ai/quests/engine/queue.js';
+import { desktopStorage } from '../../runtime/desktopStorage.js';
 import { ScriptRunner } from '../../runtime/ScriptRunner.js';
 import { LEGENDS_REWARD_OPTIONS } from '../../api/ai/quests/defs/legends/config.js';
 import type { SettingsSchema } from '../../runtime/Settings.js';
@@ -205,7 +206,7 @@ export default class AIOQuester extends TaskBot {
 
         const queueNames = QUEST_DEFS.filter(d => this.picked.has(d.record.id)).map(d => d.record.name);
         this.log(`AIOQuester, queue: ${queueNames.join(', ') || '(none)'}`);
-        this.engine = new QuestEngine(this);
+        this.engine = new QuestEngine(this, this.questBookmark());
         this.partnerships = new QuestPartnerships({
             arravPartner: this.settings.str('arravPartner', ''),
             heroPartner: this.settings.str('heroPartner', ''),
@@ -326,6 +327,19 @@ export default class AIOQuester extends TaskBot {
         return peer && (id === 'blackarmgang' || id === 'hero') ? `${peer.session}:${peer.quests[id]?.stage ?? ''}:${peer.quests[id]?.hasKey ?? ''}` : '';
     }
 
+    private questBookmark(quest?: string): string | null {
+        const name = Game.myName()?.trim().toLowerCase();
+        if (!name) return null;
+        try {
+            const store = desktopStorage ?? globalThis.localStorage;
+            const key = `rs2b0t:aioquester:${name}:quest`;
+            if (quest) store?.setItem(key, quest);
+            return quest ?? store?.getItem(key) ?? null;
+        } catch {
+            return null;
+        }
+    }
+
     pickedIds(): Set<string> {
         return this.picked;
     }
@@ -338,6 +352,7 @@ export default class AIOQuester extends TaskBot {
             this.questSince = Date.now();
         }
         if (runningId !== this.runningId) {
+            if (runningId) this.questBookmark(runningId);
             const quest = runningId ? defById(runningId) : undefined;
             setQuestPrayer(quest?.pray, m => this.log(`${quest?.record.name ?? 'quest'}: ${m}`));
         }

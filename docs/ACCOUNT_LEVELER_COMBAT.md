@@ -112,7 +112,7 @@ Both Wilderness sites require Wilderness training enabled. [Training camp audits
 
 ### Additional regions and dungeon camps
 
-The 20 camps in [advancedCamps.ts](../src/bot/scripts/AccountLeveler/advancedCamps.ts) declare quest completions, route skills, supplies, food, floor and target radius where needed. Completed quests unlock camps even when automatic questing is disabled. Missing route skills or unavailable supplies exclude the camp before tier selection. Required lobster supplies must be banked or producible with the account's current Fishing/Cooking levels.
+The camps in [advancedCamps.ts](../src/bot/scripts/AccountLeveler/advancedCamps.ts) declare quest completions, route skills, supplies, food, floor and target radius where needed. Completed quests unlock camps even when automatic questing is disabled. Missing route skills or unavailable supplies exclude the camp before tier selection. The [Wilderness camp table](ACCOUNT_LEVELER_METHODS.md#wilderness-combat-camps) covers the Lava Maze and eastern demons. Required lobster supplies must be banked or producible with the account's current Fishing/Cooking levels.
 
 | Camp | Combat minimum; HP / offence / Defence | Access and preparation |
 | --- | --- | --- |

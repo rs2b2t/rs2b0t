@@ -13,7 +13,7 @@ import { DirectNavigator } from '../../../event/webwalk/DirectNavigator.js';
 import { Reachability } from '../../../event/webwalk/geometry/Reachability.js';
 import Tile from '../../../geometry/Tile.js';
 import { SAFESPOT_BLIND_MS, bodyOrigin, chaseMode, engageRangeFor, gapTo, holdDue, hurtOnSpot, nextSafespot, noteSighting, retreatAim, retreatDue, settled, type Sighting, type Style } from './logic.js';
-import { huntNames, GUTANOTH_BLUE, HEROES_BLUE, TAVERLEY_BLACK, TAVERLEY_BLUE, type DragonSite } from './sites.js';
+import { huntNames, KBD_LAIR, GUTANOTH_BLUE, HEROES_BLUE, TAVERLEY_BLACK, TAVERLEY_BLUE, type DragonSite } from './sites.js';
 import { waitFed, walkApproach, type JiveHost } from './supply.js';
 
 /** What a fight needs from the bot on top of what supply needs. */
@@ -85,22 +85,13 @@ const RETREAT_RETRY_MS = 5000;
 /** Whether the ladder ran, and whether the bot is back on a tile it can fight from. */
 type Step = 'held' | 'moved' | 'stuck';
 
-interface Engagement {
-    isOurs: boolean;
-    inCombat: boolean;
-    targetsMe: boolean;
-    targetsAnother: boolean;
-}
-
-// Why: an npc's faceEntity clears between its own attacks, so a dragon another player is mid-fight with reads as free for a tick, and "in combat but not facing us" closes that gap.
-// Why: our own target is exempt, since its faceEntity flickers the same way and dropping it would churn targets every few ticks.
-
-/** Whether a dragon already belongs to someone else's fight. */
-function takenByAnother(e: Engagement): boolean {
-    if (e.isOurs) {
-        return false;
+function claimedByAnother(site: DragonSite, npc: Npc, checkCombatBar = false): boolean {
+    if (site.multiway && npc.name === site.target) {
+        const tile = npc.networkTile();
+        const origin = bodyOrigin(tile, npc.size);
+        if (site.multiway({ ...origin, level: tile.level })) return false;
     }
-    return e.targetsAnother || (e.inCombat && !e.targetsMe);
+    return npc.targetsAnotherPlayer() || (checkCombatBar && npc.inCombat && !npc.targetsMe());
 }
 
 export function anchorFor(site: DragonSite, style: Style, index: number): Tile {
@@ -153,12 +144,8 @@ function huntableNear(site: DragonSite, name: string, ours: number | null, radiu
         .name(name)
         .action(ATTACK)
         .where(n => (from === null ? n.distance() <= radius : gapTo(from, n.networkTile(), n.size) <= radius)
-            && site.inArea(from === null ? n.tile() : n.networkTile()) && (from === null || sightedFrom(from, n)) && !takenByAnother({
-            isOurs: n.index === ours,
-            inCombat: n.inCombat,
-            targetsMe: n.targetsMe(),
-            targetsAnother: n.targetsAnotherPlayer()
-        }))
+            && site.inArea(from === null ? n.tile() : n.networkTile()) && (from === null || sightedFrom(from, n))
+            && (n.index === ours || !claimedByAnother(site, n, true)))
         .results();
 }
 
@@ -401,7 +388,7 @@ export class Fight implements Task {
                 }
             }
             const live = this.engaged === null ? undefined : (field.find(n => n.index === this.engaged) ?? (facing?.index === this.engaged ? facing : undefined));
-            if (live && live.targetsAnotherPlayer()) {
+            if (live && claimedByAnother(this.site, live)) {
                 this.host.log(`${name} ${live.index} was taken by another player. Finding another.`);
                 this.skip.set(live.index, performance.now() + TAKEN_SKIP_MS);
                 this.clearTarget();
@@ -509,7 +496,8 @@ export class Fight implements Task {
             return adultsNear(this.site, this.engaged, Math.min(radius, engageRangeFor('range')), this.anchor())
                 .filter(n => (this.engaged === null || n.index === this.engaged) && (this.skip.get(n.index) ?? 0) < performance.now());
         }
-        const adults = adultsNear(this.site, this.engaged, this.host.rotateSpawns?.() === true ? Infinity : radius, usesSafespot(this.host.style()) ? this.anchor() : null);
+        const searchScene = this.host.rotateSpawns?.() === true || (this.site.key === KBD_LAIR.key && this.host.style() === 'melee');
+        const adults = adultsNear(this.site, this.engaged, searchScene ? Infinity : radius, usesSafespot(this.host.style()) ? this.anchor() : null);
         if (this.host.style() === 'melee') {
             const names = this.site.key === TAVERLEY_BLUE.key ? ['Baby blue dragon']
                 : this.site.key === GUTANOTH_BLUE.key ? ['Blue dragon', 'Greater demon', 'Ogre chieftain'] : [];
@@ -679,7 +667,7 @@ export class Fight implements Task {
                 return false;
             }
             const current = this.field(FIELD_RADIUS).find(n => n.index === target.index && n.id === target.id && n.name === target.name);
-            if (!current || current.targetsAnotherPlayer() || !Reachability.canReach(current.tile()) || EventSignal.pending() || this.host.died || !this.host.hasFood()) return false;
+            if (!current || claimedByAnother(this.site, current) || !Reachability.canReach(current.tile()) || EventSignal.pending() || this.host.died || !this.host.hasFood()) return false;
             target = current;
         }
         if (style === 'melee' && await this.host.ensureMeleeStyle?.(target) === false) return false;
@@ -688,7 +676,7 @@ export class Fight implements Task {
             return false;
         }
         const current = usesSafespot(style) || chasesTarget(this.site, style) ? this.field(FIELD_RADIUS).find(n => n.index === target.index && n.id === target.id && n.name === target.name) : target;
-        if (!current || !Game.sceneReady() || EventSignal.pending() || this.host.died || current.targetsAnotherPlayer() || (usesSafespot(style) && (!atTile(this.anchor()) || !this.inReach(current) || (this.skip.get(current.index) ?? 0) > performance.now()))) {
+        if (!current || !Game.sceneReady() || EventSignal.pending() || this.host.died || claimedByAnother(this.site, current) || (usesSafespot(style) && (!atTile(this.anchor()) || !this.inReach(current) || (this.skip.get(current.index) ?? 0) > performance.now()))) {
             await this.idle();
             return false;
         }

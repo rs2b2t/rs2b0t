@@ -64,6 +64,42 @@ test('disabling Wilderness keeps agility on the Gnome course', () => {
     expect(methodFor(s, 'agility', emptyMemory(), () => 0)?.script).toBe('GnomeCourse');
 });
 
+test('Fishing 40 keeps the shrimp run for hitpoints until the cooking batch is ready', async () => {
+    const s = snapshot();
+    s.target = 30;
+    s.quests = {};
+    Object.assign(s.levels, { fishing: 40, cooking: 1, hitpoints: 29 });
+    s.stock = { coins: 100000, 'small fishing net': 1 };
+    const next = planNext(s, { ...emptyMemory(), objective: 'hitpoints' }, () => 0);
+    expect(next.kind).toBe('activity');
+    if (next.kind !== 'activity') return;
+    expect(next.queue.map(step => step.script)).toEqual(['Fisher', 'CookBot', 'AutoFighter']);
+    const bot = new AccountLeveler();
+    spyOn(Game, 'sceneReady').mockReturnValue(true);
+    spyOn(Game, 'tile').mockReturnValue(null);
+    spyOn(Game, 'inCombat').mockReturnValue(false);
+    spyOn(Game, 'myName').mockReturnValue(null);
+    bot['snapshot'] = () => s;
+    bot['observe'] = () => {};
+    const work = spyOn(bot['activity'], 'loop').mockResolvedValue(undefined);
+    try {
+        bot['phase'] = 'train';
+        bot['session'].start(next.plan, Date.now(), () => 0);
+        bot['pendingPlans'] = next.queue.slice(1);
+        for (const count of [0, 27]) {
+            s.stock['raw shrimps'] = count;
+            await bot.loop();
+            expect(bot['session'].plan).toBe(next.plan);
+        }
+        expect(work).toHaveBeenCalledTimes(2);
+        s.stock['raw shrimps'] = 28;
+        await bot.loop();
+        expect(String(bot['phase'])).toBe('bank');
+        expect(bot['session'].plan).toBeNull();
+        expect(bot['pendingPlans']).toEqual(next.queue.slice(1));
+    } finally { bot.onStop(); }
+});
+
 test('hitpoints training finishes the current fight before switching from Strength to Attack', async () => {
     const s = snapshot();
     Object.assign(s.levels, { attack: 20, strength: 24, defence: 1, hitpoints: 25 });
@@ -156,11 +192,11 @@ test.each([
         expect(work).toHaveBeenCalledTimes(1);
         expect(bot['session'].plan).toBe(plan);
         s.stock[item.toLowerCase()] = 1008;
-        s.bankStock = { [item.toLowerCase()]: 981 };
+        s.bankStock = { ...s.stock, [item.toLowerCase()]: 981 };
         await bot.loop();
         expect(work).toHaveBeenCalledTimes(2);
         expect(bot['session'].plan).toBe(plan);
-        s.bankStock = { [item.toLowerCase()]: 1008 };
+        s.bankStock = { ...s.stock };
         bankOpen = plan.script === 'EssMiner'; carried = 0;
         await bot.loop();
         expect(bot['session'].plan).toBeNull();

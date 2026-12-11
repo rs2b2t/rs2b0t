@@ -186,3 +186,24 @@ test('baby blue dragons require the key and an equipped shield for the adult dra
     s.levels.hitpoints = 59;
     expect(combatPlan(s, 'attack', memory, () => 0)).toBeNull();
 });
+
+test.each(['lava-maze-hill-giants', 'lava-maze-black-knights', 'lava-maze-lesser-demons', 'wilderness-greater-demons'])('%s rotates for eligible Wilderness accounts', id => {
+    const s = snapshot();
+    const memory = isolate(id);
+    s.stock.knife = 1;
+    s.levels.fishing = 1;
+    expect(combatPlan(s, 'attack', memory, () => 0)).toBeNull();
+    s.wilderness = true;
+    const plan = combatPlan(s, 'attack', memory, () => 0);
+    expect(plan?.id).toBe(id);
+    if (id.endsWith('demons')) {
+        expect(plan?.food).toBe('Lobster');
+        expect(combatPlan(s, 'prayer', memory, () => 0)).toBeNull();
+    } else {
+        expect(plan?.needs).toContainEqual({ item: 'Knife', count: 1, carry: 1 });
+        expect(plan?.settings.travelItems).toContain('Knife');
+    }
+    expect(combatPlan(s, 'magic', memory, () => 0)?.id).toBe(id);
+    memory.cooldowns[id] = s.now + 1000;
+    expect(combatPlan(s, 'attack', memory, () => 0)).toBeNull();
+});

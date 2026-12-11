@@ -61,6 +61,7 @@ function prepareStorage(app) {
                 }
             }
             const origin = new URL(serverUrl).origin;
+            require('./profile-keys.cjs').registerProfileKeys(ipcMain, require('electron').safeStorage, directory, origin);
             const clients = new Map();
             const tracked = new WeakSet();
             const valid = frame => frame && !frame.isDestroyed() && !frame.detached && new URL(frame.url).origin === origin;

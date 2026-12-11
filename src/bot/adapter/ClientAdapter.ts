@@ -6,7 +6,7 @@ import IfType from '#/client/config/IfType.js';
 import LocType from '#/client/config/LocType.js';
 import { resolveMultiloc } from '#/client/config/resolveMultiloc.js';
 import ObjType from '#/client/config/ObjType.js';
-import CollisionMap from '#/client/dash3d/CollisionMap.js';
+import CollisionMap, { BuildArea } from '#/client/dash3d/CollisionMap.js';
 import Model from '#/client/dash3d/Model.js';
 import type ModelSource from '#/client/dash3d/ModelSource.js';
 import { ClientProt } from '#/client/io/ClientProt.js';
@@ -15,9 +15,10 @@ import WordFilter from '#/client/wordfilter/WordFilter.js';
 import WordPack from '#/client/wordfilter/WordPack.js';
 import JString from '#/client/datastruct/JString.js';
 
+import { menuWalkAllowed, walkAllowed } from './sceneWalkGuard.js';
 import { SELF_TEST, type RawClient } from './RawClient.js';
 
-const SCENE_SIZE = 104;
+export const SCENE_SIZE = BuildArea.SIZE;
 
 // Why: locs() scans 104x104 tiles across four typecodes, so reuse it within a client tick.
 let locCache: LocSnapshot[] | null = null;
@@ -1690,6 +1691,7 @@ export const actions = {
             return false;
         }
 
+        if (!menuWalkAllowed(raw, action, a, b, c)) return false;
         raw.menuAction[SCRATCH_SLOT] = action;
         raw.menuParamA[SCRATCH_SLOT] = a;
         raw.menuParamB[SCRATCH_SLOT] = b;
@@ -1775,6 +1777,7 @@ export const actions = {
             return false;
         }
 
+        if (!walkAllowed(lx, lz, false)) return false;
         return raw.tryMove(raw.localPlayer.routeX[0], raw.localPlayer.routeZ[0], lx, lz, true, 0, 0, 0, 0, 0, 0);
     },
 

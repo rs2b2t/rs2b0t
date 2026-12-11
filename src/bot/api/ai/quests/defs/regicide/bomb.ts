@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 import { actions, reader } from '../../../../../adapter/ClientAdapter.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { Execution } from '../../../../execution/Execution.js';
@@ -32,7 +33,7 @@ async function useHeldOnLoc(itemId: number, locIds: readonly number[], expect: (
     const target = await findSceneTarget(() => reachableLoc(locIds));
     const item = Inventory.items().find(entry => entry.id === itemId);
     if (!target || !item) {
-        log(`nothing to use ${itemId} on within reach`);
+        log(`nothing to use ${itemName(itemId)} on within reach`);
         return false;
     }
     const mark = GameMessages.mark();
@@ -46,7 +47,7 @@ async function useHeldOnLoc(itemId: number, locIds: readonly number[], expect: (
     const said = GameMessages.since(mark).map(m => m.text).slice(-2).join(' / ');
     const at = target.tile();
     const me = Game.tile();
-    log(`using ${itemId} on ${target.id}@(${at.x},${at.z}) from (${me?.x},${me?.z}) changed nothing${said ? ` — it said: ${said}` : ''}`);
+    log(`using ${itemName(itemId)} on ${target.id}@(${at.x},${at.z}) from (${me?.x},${me?.z}) changed nothing${said ? ` — it said: ${said}` : ''}`);
     return false;
 }
 

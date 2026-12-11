@@ -932,7 +932,7 @@ export const CASES: readonly Case[] = [
     {
         id: 'jivekbd-live',
         harness: 'jivekbd-live.ts',
-        covers: { scripts: ['JiveKBD'] },
+        covers: { scripts: ['JiveDragons'] },
         status: 'vetted',
         budgetMin: 45,
         provenAt: 'ec523361',
@@ -1091,7 +1091,7 @@ export const CASES: readonly Case[] = [
     {
         id: 'greendragon-pk-flee-test',
         harness: 'greendragon-pk-flee-test.ts',
-        covers: { scripts: ['GreenDragon'] },
+        covers: { scripts: ['JiveDragons'] },
         status: 'unvetted'
     },
     {
@@ -1104,7 +1104,7 @@ export const CASES: readonly Case[] = [
     {
         id: 'greendragon-test',
         harness: 'greendragon-test.ts',
-        covers: { scripts: ['GreenDragon'] },
+        covers: { scripts: ['JiveDragons'] },
         status: 'unvetted'
     },
     {

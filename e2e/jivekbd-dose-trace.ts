@@ -7,7 +7,7 @@ export interface KbdDoseSource {
 
 export function installKbdDoseTrace(source: KbdDoseSource = globalThis as typeof globalThis & KbdDoseSource): void {
     const bot = source.rs2b0t.runner.bot;
-    if (!bot || typeof bot.drinkAntipoison !== 'function') throw new Error('JiveKBD dose observer requires the active bot');
+    if (!bot || typeof bot.drinkAntipoison !== 'function') throw new Error('JiveDragons KBD dose observer requires the active bot');
     source.__jiveKbdDoseTrace?.restore();
     const events: KbdDose[] = [];
     const drink = bot.drinkAntipoison;

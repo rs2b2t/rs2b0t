@@ -1,6 +1,8 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { QuestEngine, type QuestHost } from '#/bot/api/ai/quests/engine/QuestEngine.js';
 import type { QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import { upass } from '#/bot/api/ai/quests/defs/upass/index.js';
+import { UP_ITEM } from '#/bot/api/ai/quests/defs/upass/areas.js';
 import { runemysteries } from '#/bot/api/ai/quests/defs/runemysteries.js';
 import { Equipment } from '#/bot/api/equipment/Equipment.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
@@ -10,7 +12,7 @@ import { Skills } from '#/bot/api/skills/Skills.js';
 import { Quests, type QuestStatus } from '#/bot/api/ui/questlog/Quests.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { Navigator } from '#/bot/event/webwalk/Navigator.js';
-import { BANK_LOCATIONS } from '#/bot/api/bank/BankLocations.js';
+import { QuestBankReset } from '#/bot/api/ai/quests/engine/recovery.js';
 import Tile from '#/bot/geometry/Tile.js';
 import { essencePack, item, mockStartupBank } from '../startup-bank.fixture.js';
 
@@ -39,13 +41,13 @@ function fixture(pack = essencePack()) {
     spyOn(Skills, 'level').mockReturnValue(60);
     spyOn(Skills, 'effective').mockReturnValue(60);
     spyOn(Skills, 'xp').mockReturnValue(10000);
-    spyOn(Quests, 'status').mockImplementation(() => state.status);
+    spyOn(Quests, 'status').mockImplementation(name => name === runemysteries.record.name ? state.status : 'complete');
     spyOn(Quests, 'points').mockReturnValue(100);
     spyOn(runemysteries, 'readStage').mockImplementation(async () => 1);
     spyOn(runemysteries, 'decide').mockImplementation(() => state.next ?? ({kind: 'custom', name: 'quest action', run: async () => { state.attempts++; return true; }}));
     spyOn(Execution, 'delayTicks').mockResolvedValue(undefined);
     spyOn(Execution, 'delayUntil').mockImplementation(async condition => condition());
-    return {state, engine: new QuestEngine(host)};
+    return {state, host, engine: new QuestEngine(host)};
 }
 
 test('a resumed inventory-owning quest clears a full junk pack at the nearby bank before its first action', async () => {
@@ -77,27 +79,34 @@ test('a resumed quest can prepare at the bank it already requested', async () =>
     expect(state.bank.openCalls).toHaveLength(1);
 });
 
-test('a full mainland pack is prepared before a quest action without teleporting', async () => {
+test('a session restart on the mainland continues with the carried pack', async () => {
     const {engine, state} = fixture();
     state.tile = new Tile(3222, 3218, 0);
     await engine.execute();
-    expect(state.attempts).toBe(0);
-    expect(state.bank.pack.map(i => i.id)).toEqual([1438]);
-    expect(Traversal.walkResilient).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({policy: {useTeleports: false}}));
+    expect(state.attempts).toBe(1);
+    expect(state.bank.pack).toHaveLength(28);
+    expect(state.bank.openCalls).toEqual([]);
+    expect(Traversal.walkResilient).not.toHaveBeenCalled();
 });
 
-test('mainland preparation selects a reachable bank when the closest is toll-gated', async () => {
-    const {engine, state} = fixture();
-    state.tile = new Tile(3222, 3218, 0);
-    const bank = BANK_LOCATIONS.find(bank => bank.name === 'Draynor')!;
-    spyOn(Navigator, 'findPath').mockImplementation(async (_from, to) => to.x === bank.tile.x && to.z === bank.tile.z
-        ? {ok: true, cost: 180, waypoints: [], hops: [], expanded: 1}
-        : {ok: false, reason: 'unreachable', expanded: 1});
-    await engine.execute();
-    expect(state.attempts).toBe(0);
-    expect(Traversal.walkResilient).toHaveBeenCalledWith(bank.tile, expect.objectContaining({policy: {useTeleports: false}}));
-    expect(Navigator.findPath).toHaveBeenCalledWith(state.tile, bank.tile, expect.objectContaining({useTeleportCatalog: false, policy: {useTeleports: false}}));
-    expect(state.bank.pack.map(i => i.id)).toEqual([1438]);
+test('cold start in the field bypasses supply preparation, spillover and the coin float', async () => {
+    const {engine, host, state} = fixture([item(1438, 'Air talisman', 0), item(1436, 'Rune essence', 1)]);
+    runemysteries.ownsInventory = false;
+    const previousFood = runemysteries.food;
+    runemysteries.food = 12;
+    const prepare = spyOn(QuestBankReset.prototype, 'prepare').mockResolvedValue(false);
+    try {
+        state.food = 'Lobster';
+        state.tile = new Tile(2382, 9598, 0);
+        host.prepare = async () => 'ready';
+        await engine.execute();
+        await engine.execute();
+        expect(prepare).not.toHaveBeenCalled();
+        expect(state.bank.openCalls).toEqual([]);
+        expect(state.attempts).toBe(2);
+    } finally {
+        runemysteries.food = previousFood;
+    }
 });
 
 test('food caps deposit the exact item even when names collide', async () => {
@@ -159,4 +168,26 @@ test('refused generic spillover deposits have a bounded retry count', async () =
     expect(state.attempts).toBe(0);
     expect(engine['blocked'].get('runemysteries')?.join(' ')).toContain('inventory');
     expect(state.bank.openCalls).toHaveLength(3);
+});
+
+test('a restart on the Underground Pass tunnel shelf selects the horn recovery step with a depleted pack', async () => {
+    const {engine, host, state} = fixture([item(UP_ITEM.RAILING.id, 'Piece of railing', 0)]);
+    state.tile = new Tile(2371, 9666, 0);
+    host.pickedIds = () => new Set(['runemysteries', 'upass']);
+    host.prepare = async () => 'ready';
+    const bank = spyOn(QuestBankReset.prototype, 'prepare').mockResolvedValue(false);
+    spyOn(Quests, 'status').mockImplementation(name =>
+        name === upass.record.name || name === runemysteries.record.name ? 'inProgress' : 'complete');
+    spyOn(upass, 'readProgress').mockImplementation(async () => ({stage: 3, flags: new Set<string>()}));
+    const decide = upass.decide;
+    const steps: string[] = [];
+    spyOn(upass, 'decide').mockImplementation(snap => {
+        const step = decide(snap);
+        if (step.kind === 'custom') steps.push(step.name);
+        return {kind: 'custom', name: 'resume', run: async () => true};
+    });
+    await engine.execute();
+    expect(steps).toEqual(['return through the unicorn tunnel']);
+    expect(bank).not.toHaveBeenCalled();
+    expect(state.bank.openCalls).toEqual([]);
 });

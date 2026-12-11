@@ -88,7 +88,7 @@ function locById(id: number, op: string | null, within = 12): Loc | null {
     return (op === null ? base : base.action(op)).within(within).nearest();
 }
 
-async function climbWell(log: (m: string) => void): Promise<boolean> {
+export async function climbWell(log: (m: string) => void): Promise<boolean> {
     if (!(await travelTo(UP_TILE.WELL, 3, log))) {
         return false;
     }
@@ -158,7 +158,7 @@ async function leaveVoyageTemple(log: (m: string) => void): Promise<boolean> {
  * Up the unicorn tunnel from the second cavern onto the paladins' shelf.
  * Why: by the door's own tile: 4 of these doors stand in the cavern and only the pair at z 9611 lands on the shelf, the others send the leg back to the loose railings it came from.
  */
-async function climbUnicornTunnel(log: (m: string) => void): Promise<boolean> {
+export async function climbUnicornTunnel(log: (m: string) => void): Promise<boolean> {
     if (!(await travelTo(UNICORN_TUNNEL_STAND, 1, log))) {
         log(`could not stand at (${UNICORN_TUNNEL_STAND.x},${UNICORN_TUNNEL_STAND.z}) for the unicorn tunnel`);
         return false;

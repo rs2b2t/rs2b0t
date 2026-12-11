@@ -2,6 +2,9 @@ import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { Bank } from '#/bot/api/bank/Bank.js';
 import { Game } from '#/bot/api/game/Game.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
+import AutoGatherer, { SETTINGS as gathererSettings } from '#/bot/scripts/AutoGatherer/AutoGatherer.js';
+import { dragonArmourTrip as trip } from '#/bot/runtime/WorldSwitch.js';
+import { emptyMemory } from '#/bot/scripts/AccountLeveler/planner.js';
 import { SettingsBag } from '#/bot/runtime/Settings.js';
 import AccountLeveler, { SETTINGS } from '#/bot/scripts/AccountLeveler/AccountLeveler.js';
 import { activityActions } from '#/bot/scripts/AccountLeveler/actions.js';
@@ -11,7 +14,7 @@ import type { ActivityPlan, LevelerSnapshot } from '#/bot/scripts/AccountLeveler
 afterEach(() => mock.restore());
 
 const snapshot = (): LevelerSnapshot => ({
-    stock: { coal: 1000 }, bankStock: { coal: 1000 }, bankReady: true, quests: {},
+    stock: { coal: 1000, coins: 100_000 }, bankStock: { coal: 1000, coins: 100_000 }, bankReady: true, quests: {},
     levels: Object.fromEntries(enabledSkills.map(skill => [skill, 1])), target: 70,
     supplierOnly: true, seersWorld: true, supplySeers: false, wilderness: false, mode: 'Hard clue farming', now: Date.now()
 });
@@ -30,7 +33,7 @@ test('supplier banks the last load and starts a market sale ahead of clues and q
     bot['pendingPlans'] = [training];
     bot['retry'] = training;
     let banked = false;
-    bot['snapshot'] = () => ({ ...snapshot(), bankStock: { coal: banked ? 1000 : 990 } });
+    bot['snapshot'] = () => ({ ...snapshot(), bankStock: { coal: banked ? 1000 : 990, coins: 100_000 } });
     spyOn(Bank, 'isOpen').mockReturnValue(true);
     spyOn(Inventory, 'items').mockReturnValue([{ name: 'Coal', count: 10 }] as ReturnType<typeof Inventory.items>);
     spyOn(bot['supplies'], 'bank').mockResolvedValue(true);
@@ -86,4 +89,29 @@ test('banking a full lot of a secondary drop sends the supplier back to market',
     expect(bot['reached'](plan, s)).toBe(true);
     bot['session'].memory.cooldowns['sell-seers-surplus:dragon bones'] = s.now + 60000;
     expect(bot['reached'](plan, s)).toBe(false);
+});
+
+test('AutoGatherer banks by default and visits World 1 only for a saleable lot', () => {
+    const bot = new AutoGatherer();
+    expect(gathererSettings.sellSurplus.default).toBe(false);
+    expect(bot['snapshot']()).toMatchObject({ supplierOnly: true, sellSurplus: false });
+    bot.settings = new SettingsBag({ sellSurplus: true });
+    expect(bot['snapshot']().sellSurplus).toBe(true);
+    const visit = spyOn(trip, 'visit').mockReturnValue(true);
+    const home = spyOn(trip, 'returnHome').mockReturnValue(true);
+    const phase = spyOn(trip, 'status').mockReturnValue('home');
+    const s = { ...snapshot(), sellSurplus: false, seersWorld: false };
+    const check = () => bot['gathererMarketTrip'](s, emptyMemory());
+    expect(check()).toBe(false);
+    expect(visit).not.toHaveBeenCalled();
+    s.sellSurplus = true;
+    expect(check()).toBe(true);
+    expect(visit).toHaveBeenCalledTimes(1);
+    phase.mockReturnValue('shopping');
+    s.seersWorld = true;
+    expect(check()).toBe(false);
+    expect(home).not.toHaveBeenCalled();
+    s.bankStock = {};
+    expect(check()).toBe(true);
+    expect(home).toHaveBeenCalledWith(true);
 });

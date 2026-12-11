@@ -1,3 +1,4 @@
+import { EventSignal } from '../../../../execution/EventSignal.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
@@ -8,6 +9,7 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { settleScene } from '../../exec/prompts.js';
 import { UPASS_AREAS, UPASS_CROSSINGS, type UpassCrossing } from './route.js';
+import { UP_LOC } from './areas.js';
 import { verdictSince } from './verdict.js';
 
 // Why: Resolve the current area once instead of repeatedly scoring distance, walls, and spent crossings.
@@ -76,7 +78,7 @@ export function chainFrom(from: string, goal: string): UpassCrossing | null {
 
 /** Send the crossing's op, or use the item it wants on the loc. */
 async function operate(edge: UpassCrossing, log: (m: string) => void): Promise<boolean> {
-    const loc = Locs.query().where(l => l.id === edge.loc).within(8).nearest();
+    const loc = Locs.query().where(l => l.id === edge.loc && edge.at.equals(l.tile())).within(8).nearest();
     if (!loc) {
         log(`pass: loc ${edge.loc} is not in the scene from (${here()?.x},${here()?.z})`);
         return false;
@@ -97,7 +99,7 @@ async function operate(edge: UpassCrossing, log: (m: string) => void): Promise<b
  * Take one crossing out of the current area toward `dest`.
  * Returns 'crossed' when the area changed, 'same' when it did not, and 'nowhere' when there is no chain.
  */
-export async function crossOnce(dest: Tile, log: (m: string) => void): Promise<'crossed' | 'same' | 'nowhere'> {
+export async function crossOnce(dest: Tile, log: (m: string) => void): Promise<'crossed' | 'same' | 'nowhere' | 'refused'> {
     const me = here();
     if (!me) {
         return 'nowhere';
@@ -111,6 +113,7 @@ export async function crossOnce(dest: Tile, log: (m: string) => void): Promise<'
         // Why: standing on a tile the pack calls blocked, so nothing about the graph applies until the nearest anchor puts you back on it.
         log(`pass: (${me.x},${me.z}) is not on the walkable graph — stepping back onto it`);
         for (const area of UPASS_AREAS) {
+            if (EventSignal.pending()) return 'refused';
             if (await Traversal.walkResilient(area.anchor, { radius: 2, attempts: 1, timeoutMs: 15_000 })) {
                 return 'crossed';
             }
@@ -144,13 +147,13 @@ export async function crossOnce(dest: Tile, log: (m: string) => void): Promise<'
     const said = verdictSince(mark);
     if (said === 'refused' || said === 'failed') {
         log(`pass: ${edge.op} ${edge.loc} ${said} — ${GameMessages.since(mark).map(m => m.text).slice(-2).join(' / ')}`);
-        return 'same';
+        return said === 'refused' ? 'refused' : 'same';
     }
     // Why: `delayUntil` polls every frame and can't await, so watch the landing tile and ask the area once after.
     await Execution.delayUntil(() => {
         const t = here();
         return t !== null && t.x === edge.lands.x && t.z === edge.lands.z && t.level === edge.lands.level;
-    }, said === 'crossing' ? CROSS_MS : QUIET_MS);
+    }, said === 'crossing' || edge.loc === UP_LOC.PIPE_AREA2 ? CROSS_MS : QUIET_MS);
     await settleScene();
     const now = here() ?? me;
     const landed = await areaAt(now);

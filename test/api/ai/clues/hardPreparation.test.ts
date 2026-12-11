@@ -1,3 +1,7 @@
+import ClueSolver from '#/bot/scripts/ClueSolver/ClueSolver.js';
+import * as market from '#/bot/scripts/AccountLeveler/market.js';
+import { dragonArmourTrip } from '#/bot/runtime/WorldSwitch.js';
+import { resetLiveCatalog } from '#/bot/api/market/catalog.js';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { reader, type InvItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
 import JiveDragons from '#/bot/scripts/JiveDragons/JiveDragons.js';
@@ -934,4 +938,106 @@ test('a recovery kit shortage restores the host outfit and resumes after supplie
     expect(worn[0].id).toBe(1231);
     expect(pack.filter(i => i.id === 385)).toHaveLength(15);
     expect(ClueExecutor.solveHeldClue).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+    { home: 1, result: 'bought' }, { home: 1, result: 'unavailable' },
+    { home: 3, result: 'bought' }, { home: 3, result: 'unavailable' }
+] as const)('standalone ClueSolver restocks missing superantipoison at Seers %j', async ({ home, result }) => {
+    bank = bank.filter(i => i.id !== 2448);
+    bank.push(item(995, 'Coins', 50000));
+    const flasks = [item(2448, 'Superantipoison(4)'), item(181, 'Superantipoison(3)')];
+    resetLiveCatalog();
+    spyOn(reader, 'objCatalog').mockReturnValue(flasks.flatMap(({ id, name }) => [
+        { id, name: name!, cost: 100, stackable: false, members: true, equippable: false, certlink: -1, certtemplate: -1 },
+        { id: id + 1, name: name!, cost: 100, stackable: true, members: true, equippable: false, certlink: id, certtemplate: 799 }
+    ]));
+    spyOn(Game, 'sceneReady').mockReturnValue(true);
+    spyOn(Bank, 'backpackReady').mockResolvedValue(true);
+    let world: 1 | 3 = home;
+    let phase: ReturnType<typeof dragonArmourTrip.status> = 'home';
+    spyOn(dragonArmourTrip, 'world').mockImplementation(() => world);
+    spyOn(dragonArmourTrip, 'status').mockImplementation(() => phase);
+    const visit = spyOn(dragonArmourTrip, 'visit').mockImplementation(() => { phase = 'switching'; return true; });
+    const back = spyOn(dragonArmourTrip, 'returnHome').mockImplementation(success => {
+        phase = success ? 'home' : 'failed';
+        world = home;
+        return true;
+    });
+    const buy = spyOn(market, 'buyMarketItem').mockImplementation(async order => {
+        expect(world).toBe(1);
+        expect(open).toBe(false);
+        expect(order).toMatchObject({ world: 1, quantity: 50, exactQuantity: true, reserve: 5000 });
+        if (result === 'bought') pack.push(item(order.id + 1, 'Superantipoison(4)', 50));
+        return result;
+    });
+    spyOn(Bank, 'depositXById').mockImplementation(async (id, count) => {
+        if (!open || !pack.some(i => i.id === id && i.count === count)) return false;
+        pack = pack.filter(i => i.id !== id);
+        bank.push(item(id - 1, 'Superantipoison(4)', count));
+        return true;
+    });
+    const start = async () => {
+        const bot = new ClueSolver();
+        bot.bindLog(() => {});
+        await bot.onStart();
+        return bot;
+    };
+    let bot = await start();
+    try {
+        await bot.loop();
+        if (home !== 1) {
+            expect(visit).toHaveBeenCalledTimes(1);
+            expect(buy).not.toHaveBeenCalled();
+            bot.disposeSubscriptions();
+            phase = 'shopping';
+            world = 1;
+            bot = await start();
+            await bot.loop();
+            expect(back.mock.calls[0]?.[0]).toBe(result === 'bought');
+            expect(ClueExecutor.solveHeldClue).not.toHaveBeenCalled();
+            bot.disposeSubscriptions();
+            bot = await start();
+        }
+        await bot.loop();
+        expect(buy.mock.calls.map(([order]) => order.id)).toEqual(result === 'bought' ? [2448] : [2448, 181]);
+        expect(pack.some(i => i.id === clue.id)).toBe(true);
+        if (result === 'bought') {
+            expect(ClueExecutor.solveHeldClue).toHaveBeenCalled();
+            expect(pack.some(i => i.id === 2448)).toBe(true);
+        } else {
+            expect(ClueExecutor.solveHeldClue).not.toHaveBeenCalled();
+        }
+    } finally {
+        resetLiveCatalog();
+        bot.disposeSubscriptions();
+    }
+});
+
+test('standalone ClueSolver uses a partial flask and orders only the missing Sharks', async () => {
+    bank = bank.filter(i => i.id !== 2448 && i.id !== 385);
+    bank.push(item(995, 'Coins', 50000), item(385, 'Shark', 13), item(185, 'Superantipoison(1)'));
+    resetLiveCatalog();
+    spyOn(reader, 'objCatalog').mockReturnValue([
+        { id: 385, name: 'Shark', cost: 100, stackable: false, members: true, equippable: false, certlink: -1, certtemplate: -1 }
+    ]);
+    spyOn(Game, 'sceneReady').mockReturnValue(true);
+    spyOn(Bank, 'backpackReady').mockResolvedValue(true);
+    spyOn(dragonArmourTrip, 'world').mockReturnValue(1);
+    const buy = spyOn(market, 'buyMarketItem').mockImplementation(async order => {
+        expect(order).toMatchObject({ id: 385, quantity: 2, exactQuantity: true });
+        bank.find(i => i.id === 385)!.count += 2;
+        return 'bought';
+    });
+    const bot = new ClueSolver();
+    bot.bindLog(() => {});
+    try {
+        await bot.onStart();
+        await bot.loop();
+        expect(buy).toHaveBeenCalledTimes(1);
+        expect(ClueExecutor.solveHeldClue).toHaveBeenCalledTimes(1);
+    } finally {
+        resetLiveCatalog();
+        bot.disposeSubscriptions();
+    }
 });

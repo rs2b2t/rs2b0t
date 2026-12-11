@@ -9176,5 +9176,137 @@
     "options": [
       "leave"
     ]
+  },
+  {
+    "from": {
+      "x": 3029,
+      "z": 3852,
+      "level": 0
+    },
+    "to": {
+      "x": 3031,
+      "z": 3852,
+      "level": 0
+    },
+    "locName": "Web",
+    "action": "Slash",
+    "kind": "door",
+    "locId": 733,
+    "locX": 3030,
+    "locZ": 3852,
+    "debugName": "bigweb_slashable",
+    "options": [
+      "Slash"
+    ]
+  },
+  {
+    "from": {
+      "x": 3031,
+      "z": 3852,
+      "level": 0
+    },
+    "to": {
+      "x": 3029,
+      "z": 3852,
+      "level": 0
+    },
+    "locName": "Web",
+    "action": "Slash",
+    "kind": "door",
+    "locId": 733,
+    "locX": 3030,
+    "locZ": 3852,
+    "debugName": "bigweb_slashable",
+    "options": [
+      "Slash"
+    ]
+  },
+  {
+    "from": {
+      "x": 3082,
+      "z": 3833,
+      "level": 0
+    },
+    "to": {
+      "x": 3084,
+      "z": 3833,
+      "level": 0
+    },
+    "locName": "Web",
+    "action": "Slash",
+    "kind": "door",
+    "locId": 733,
+    "locX": 3083,
+    "locZ": 3833,
+    "debugName": "bigweb_slashable",
+    "options": [
+      "Slash"
+    ]
+  },
+  {
+    "from": {
+      "x": 3084,
+      "z": 3833,
+      "level": 0
+    },
+    "to": {
+      "x": 3082,
+      "z": 3833,
+      "level": 0
+    },
+    "locName": "Web",
+    "action": "Slash",
+    "kind": "door",
+    "locId": 733,
+    "locX": 3083,
+    "locZ": 3833,
+    "debugName": "bigweb_slashable",
+    "options": [
+      "Slash"
+    ]
+  },
+  {
+    "from": {
+      "x": 3115,
+      "z": 3858,
+      "level": 0
+    },
+    "to": {
+      "x": 3115,
+      "z": 3860,
+      "level": 0
+    },
+    "locName": "Web",
+    "action": "Slash",
+    "kind": "door",
+    "locId": 733,
+    "locX": 3115,
+    "locZ": 3859,
+    "debugName": "bigweb_slashable",
+    "options": [
+      "Slash"
+    ]
+  },
+  {
+    "from": {
+      "x": 3115,
+      "z": 3860,
+      "level": 0
+    },
+    "to": {
+      "x": 3115,
+      "z": 3858,
+      "level": 0
+    },
+    "locName": "Web",
+    "action": "Slash",
+    "kind": "door",
+    "locId": 733,
+    "locX": 3115,
+    "locZ": 3859,
+    "debugName": "bigweb_slashable",
+    "options": [
+      "Slash"
+    ]
   }
 ]

@@ -1,3 +1,4 @@
+import { profileKeys, type ProfileKeys } from './ProfileKeys.js';
 import { indexByUsername } from './MultiBoxController.js';
 import { desktopStorage } from '../runtime/desktopStorage.js';
 import type { WorldNumber } from '../../client/config/worlds.js';
@@ -26,6 +27,7 @@ type VaultStatus = 'empty' | 'locked' | 'plaintext-legacy' | 'unlocked';
 const KEY = 'rs2b0t:multibox:profiles';
 const LEGACY_KEY = 'rs2b0t:multibox:accounts';
 const ITER = 310000;
+const ASK_KEY = KEY + ':ask';
 const MAIN_TAB = 'Main';
 
 const hasLocal = typeof localStorage !== 'undefined';
@@ -33,6 +35,7 @@ type VaultStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 interface StoredBlob {
     v: number;
+    deviceOnly?: true;
     kdf: string;
     iter: number;
     salt: string;
@@ -157,9 +160,17 @@ function parsePayload(text: string): VaultPayload {
     return payload;
 }
 
-async function deriveKey(pass: string, salt: Uint8Array<ArrayBuffer>, iter: number): Promise<CryptoKey> {
+async function deriveKey(pass: string, salt: Uint8Array<ArrayBuffer>, iter: number, extractable = false): Promise<CryptoKey> {
     const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
-    return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, material, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, material, { name: 'AES-GCM', length: 256 }, extractable, ['encrypt', 'decrypt']);
+}
+
+async function encryptPayload(key: CryptoKey, salt: Uint8Array<ArrayBuffer>, plaintext: Uint8Array<ArrayBuffer>, deviceOnly: boolean, iter = ITER): Promise<string> {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext);
+    const blob: StoredBlob = { v: 1, kdf: 'PBKDF2-SHA256', iter, salt: b64(salt), iv: b64(iv), ct: b64(new Uint8Array(ct)) };
+    if (deviceOnly) blob.deviceOnly = true;
+    return JSON.stringify(blob);
 }
 
 export class ProfileVault {
@@ -175,8 +186,20 @@ export class ProfileVault {
 
     private sharedTail = Promise.resolve();
     private sharedTabs: string[] = [];
+    private remembered = false;
 
-    constructor(private storage: VaultStorage | undefined = hasLocal ? localStorage : undefined) {}
+    get openedAutomatically(): boolean { return this.remembered; }
+
+    constructor(private storage: VaultStorage | undefined = hasLocal ? localStorage : undefined, private keys: ProfileKeys = profileKeys) {}
+
+    get deviceOnly(): boolean {
+        return parseBlob(this.storage?.getItem(KEY) ?? null)?.deviceOnly === true;
+    }
+
+    get askEveryTime(): boolean {
+        const salt = parseBlob(this.storage?.getItem(KEY) ?? null)?.salt;
+        return !!salt && this.storage?.getItem(ASK_KEY) === salt;
+    }
 
     private get shared(): boolean {
         return !!desktopStorage && this.storage === localStorage;
@@ -276,57 +299,141 @@ export class ProfileVault {
         return 'empty';
     }
 
-    async setup(pass: string): Promise<void> {
-        if (this.status() === 'locked') {
-            throw new Error('vault is locked — unlock or reset first');
-        }
-        this.persistGeneration++;
-        const raw = this.storage ? this.storage!.getItem(KEY) : null;
-        const legacy = parseLegacy(raw) ?? (this.storage ? parseLegacy(this.storage!.getItem(LEGACY_KEY)) : null) ?? [];
-        this.salt = crypto.getRandomValues(new Uint8Array(16));
-        this.key = await deriveKey(pass, this.salt, ITER);
-        this.cache = legacy;
-        this.customTabs = [];
-        this.active = MAIN_TAB;
-        try {
-            await this.persist(raw);
-        } catch (error) {
-            this.cache = null;
-            this.key = null;
-            this.salt = null;
-            throw error;
-        }
-        this.storage?.removeItem(LEGACY_KEY);
-        this.adoptGroupState();
-    }
-
-    async unlock(pass: string): Promise<boolean> {
-        if (this.pendingReplacement) return this.afterReplacement(() => this.unlock(pass));
-        const blob = parseBlob(this.storage ? this.storage!.getItem(KEY) : null);
-        if (!blob) {
-            return false;
-        }
-        const salt = unb64(blob.salt);
-        const key = await deriveKey(pass, salt, blob.iter);
-        let pt: ArrayBuffer;
-        try {
-            pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(blob.iv) }, key, unb64(blob.ct));
-        } catch {
-            return false;
-        }
-        const payload = parsePayload(new TextDecoder().decode(pt));
+    private use(payload: VaultPayload, key: CryptoKey, salt: Uint8Array<ArrayBuffer>): void {
         this.cache = payload.profiles;
         this.customTabs = payload.tabs;
         this.active = payload.activeTab;
         this.key = key;
         this.salt = salt;
         this.adoptGroupState();
+    }
+
+    private async initialize(pass?: string): Promise<void> {
+        const store = this.storage;
+        if (!store) throw new Error('Profile storage unavailable');
+        const raw = store.getItem(KEY);
+        if (parseBlob(raw)) throw new Error('Unlock the existing profiles first.');
+        const previous = store.getItem(LEGACY_KEY);
+        const source = raw ?? previous;
+        const profiles = source === null ? [] : parseLegacy(source);
+        if (!profiles) throw new Error('Saved profiles could not be read.');
+        const generation = this.persistGeneration;
+        const salt = crypto.getRandomValues(new Uint8Array(16));
+        const automatic = pass === undefined;
+        const key = await deriveKey(pass ?? b64(crypto.getRandomValues(new Uint8Array(32))), salt, ITER, automatic);
+        const payload = { profiles, tabs: [], activeTab: MAIN_TAB };
+        const encoded = await encryptPayload(key, salt, new TextEncoder().encode(JSON.stringify(payload)), automatic);
+        try {
+            if (automatic) {
+                await this.keys.write(b64(salt), key);
+                const saved = await this.keys.read(b64(salt));
+                if (!saved) throw new Error('Unlock key was not saved');
+                const blob = parseBlob(encoded)!;
+                await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(blob.iv) }, saved, unb64(blob.ct));
+            }
+            if (generation !== this.persistGeneration || store.getItem(LEGACY_KEY) !== previous || !this.compareAndSet(raw, encoded)) throw new Error('Saved profiles changed. Open profiles again.');
+        } catch (error) {
+            if (automatic) await this.keys.remove(b64(salt)).catch(() => {});
+            throw error;
+        }
+        this.use(payload, key, salt);
+        this.remembered = automatic;
+        if (previous !== null && store.getItem(LEGACY_KEY) === previous) store.removeItem(LEGACY_KEY);
+    }
+
+    async setup(pass: string, ask = false): Promise<void> {
+        await this.initialize(pass);
+        if (ask) this.storage!.setItem(ASK_KEY, b64(this.salt!));
+    }
+
+    async openOnDevice(): Promise<boolean> {
+        if (this.status() === 'unlocked') return true;
+        if (this.status() !== 'locked') {
+            try {
+                await this.initialize();
+                return true;
+            } catch {
+                if (this.status() !== 'locked') return false;
+            }
+        }
+        if (this.askEveryTime) return false;
+        const raw = this.storage!.getItem(KEY);
+        const blob = parseBlob(raw);
+        if (!blob) return false;
+        const key = await this.keys.read(blob.salt).catch(() => undefined);
+        this.remembered = !!key && await this.openBlob(raw!, blob, key);
+        return this.remembered;
+    }
+
+    private async openBlob(raw: string, blob: StoredBlob, key: CryptoKey): Promise<boolean> {
+        let pt: ArrayBuffer;
+        try {
+            pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(blob.iv) }, key, unb64(blob.ct));
+        } catch {
+            return false;
+        }
+        if (this.storage!.getItem(KEY) !== raw) return false;
+        this.use(parsePayload(new TextDecoder().decode(pt)), key, unb64(blob.salt));
         return true;
+    }
+
+    async unlock(pass: string, remember?: boolean): Promise<boolean> {
+        if (this.pendingReplacement) return this.afterReplacement(() => this.unlock(pass, remember));
+        const raw = this.storage?.getItem(KEY);
+        const blob = parseBlob(raw ?? null);
+        if (!blob || !raw) return false;
+        const key = await deriveKey(pass, unb64(blob.salt), blob.iter, remember === true);
+        if (!await this.openBlob(raw, blob, key)) return false;
+        this.remembered = false;
+        if (remember) {
+            try {
+                await this.keys.write(blob.salt, key);
+                this.remembered = true;
+                if (this.storage!.getItem(ASK_KEY) === blob.salt) this.storage!.removeItem(ASK_KEY);
+            } catch {
+                return true;
+            }
+        } else if (remember === false) {
+            this.storage!.setItem(ASK_KEY, blob.salt);
+            await this.keys.remove(blob.salt).catch(() => {});
+        }
+        return true;
+    }
+
+    async forgetKey(): Promise<void> {
+        this.assertUnlocked();
+        const blob = parseBlob(this.storage!.getItem(KEY));
+        if (!blob || blob.deviceOnly || !this.salt || blob.salt !== b64(this.salt)) throw new Error('Set a WALL passphrase first.');
+        this.storage!.setItem(ASK_KEY, blob.salt);
+        await this.keys.remove(blob.salt);
+        this.remembered = false;
+    }
+
+    async requirePassphrase(pass: string): Promise<void> {
+        this.assertUnlocked();
+        if (!pass) throw new Error('Enter a WALL passphrase.');
+        await Promise.all([this.sharedTail, this.persistTail, this.worldTail, this.pendingReplacement]);
+        const raw = this.storage!.getItem(KEY);
+        const old = parseBlob(raw);
+        if (!old) throw new Error('Open profiles again.');
+        const payload = await this.decrypt(old);
+        const salt = crypto.getRandomValues(new Uint8Array(16));
+        const key = await deriveKey(pass, salt, ITER);
+        const encoded = await encryptPayload(key, salt, new TextEncoder().encode(JSON.stringify(payload)), false);
+        if (!this.compareAndSet(raw, encoded)) throw new Error('Saved profiles changed. Try again.');
+        this.persistGeneration++;
+        this.use(payload, key, salt);
+        this.remembered = false;
+        this.storage!.setItem(ASK_KEY, b64(salt));
+        await this.keys.remove(old.salt).catch(() => {});
     }
 
     reset(): void {
         this.persistGeneration++;
         if (this.storage) {
+            const blob = parseBlob(this.storage.getItem(KEY));
+            if (blob) void this.keys.remove(blob.salt).catch(() => {});
+            this.storage.removeItem(ASK_KEY);
             this.storage!.removeItem(KEY);
             this.storage!.removeItem(LEGACY_KEY);
         }
@@ -386,7 +493,7 @@ export class ProfileVault {
         const generation = this.persistGeneration;
         return this.queueReplacement(async () => {
             const payload = build();
-            await this.persist(undefined, payload);
+            await this.persist(payload);
             if (generation !== this.persistGeneration) return;
             this.cache = payload.profiles;
             this.customTabs = payload.tabs;
@@ -642,7 +749,7 @@ export class ProfileVault {
         return this.cache;
     }
 
-    private persist(expected?: string | null, replacement?: VaultPayload): Promise<void> {
+    private persist(replacement?: VaultPayload): Promise<void> {
         if (!this.storage || !this.key || !this.salt || !this.cache) {
             return Promise.resolve();
         }
@@ -652,16 +759,16 @@ export class ProfileVault {
         const plaintext = new TextEncoder().encode(JSON.stringify(payload));
         const generation = this.persistGeneration;
         const write = this.persistTail.then(async () => {
-            const iv = crypto.getRandomValues(new Uint8Array(12));
-            const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext);
-            if (generation !== this.persistGeneration) {
-                return;
-            }
-            const blob: StoredBlob = { v: 1, kdf: 'PBKDF2-SHA256', iter: ITER, salt: b64(salt), iv: b64(iv), ct: b64(new Uint8Array(ct)) };
-            const encoded = JSON.stringify(blob);
+            if (generation !== this.persistGeneration) return;
+            const raw = this.storage!.getItem(KEY);
+            const current = parseBlob(raw);
+            if (current?.salt !== b64(salt)) throw new Error('Saved accounts changed; unlock the vault again.');
+            const encoded = await encryptPayload(key, salt, plaintext, !!current.deviceOnly, current.iter);
+            if (generation !== this.persistGeneration) return;
             if (this.shared) {
-                if (!this.compareAndSet(expected ?? null, encoded)) throw new Error('Saved accounts changed in another instance; unlock the vault again.');
+                if (!this.compareAndSet(raw, encoded)) throw new Error('Saved accounts changed in another instance; unlock the vault again.');
             } else {
+                if (parseBlob(this.storage!.getItem(KEY))?.salt !== current.salt) throw new Error('Saved accounts changed; unlock the vault again.');
                 this.storage!.setItem(KEY, encoded);
             }
         });

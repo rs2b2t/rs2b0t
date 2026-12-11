@@ -1,3 +1,5 @@
+import { sharedWildernessSettings as shared, wildernessKey } from './wildernessSettings.js';
+import { replaceMissingDragonShield } from '../../api/acquisition/DragonShield.js';
 import { configuredLootNames } from '../../api/bank/bankRules.js';
 import { reader } from '../../adapter/ClientAdapter.js';
 import { GameMessages } from '../../api/chatbox/gameMessages.js';
@@ -5,7 +7,7 @@ import { SolveClue, walkToBank } from '../../api/ai/clues/SolveClue.js';
 import { paintClueProgress } from '../../api/ai/clues/cluePaint.js';
 import { AXES } from '../../api/acquisition/Tools.js';
 import { Bank } from '../../api/bank/Bank.js';
-import { nearestBankReachable } from '../../api/bank/BankLocations.js';
+import { ARDOUGNE_WEST, nearestBankReachable } from '../../api/bank/BankLocations.js';
 import type { Task } from '../../api/bot/Bot.js';
 import { HuntingBot, Parked } from '../../api/combat/hunting/HuntingBot.js';
 import { EMPTY_VIAL, SUPER_SET, plannedPotions, potionToSip, rangingPlan, type PotionPlan } from '../../api/combat/boostPotions.js';
@@ -25,7 +27,8 @@ import { Execution } from '../../api/execution/Execution.js';
 import { Game, waitForPlayerTile } from '../../api/game/Game.js';
 import { GroundItems, type GroundItem } from '../../api/grounditems/GroundItems.js';
 import { Inventory } from '../../api/inventory/Inventory.js';
-import { scriptFood, suppliesOf } from '../../api/loadout/loadoutPlan.js';
+import { HUNT_FOOD_SETTING, huntFood } from '../../api/combat/hunting/food.js';
+import { suppliesOf } from '../../api/loadout/loadoutPlan.js';
 import { LOADOUT_SETTING, selectedLoadout } from '../../api/loadout/loadoutSetting.js';
 import { ArmAutocast } from '../../api/tasks/ArmAutocast.js';
 import { Skills } from '../../api/skills/Skills.js';
@@ -41,11 +44,21 @@ import Tile from '../../geometry/Tile.js';
 import { jiveFrame } from '../../paint/jive.js';
 import { fmtDuration } from '../../paint/paintLogic.js';
 import { ScriptRunner } from '../../runtime/ScriptRunner.js';
-import { SettingsStore, type SettingsBag, type SettingsSchema } from '../../runtime/Settings.js';
+import WildernessDragonHunt, { SETTINGS as WILDERNESS_SETTINGS } from './wildernessHunt.js';
+import { SettingsStore, SettingsBag, type SettingsSchema } from '../../runtime/Settings.js';
 import { Fight, HoldSafespot, Retreat, WalkToSpot, anchorFor, chasesTarget, type CombatHost } from '../../api/combat/hunting/combat.js';
 import { ANTIFIRE_MARGIN_TICKS, ANTIFIRE_TICKS, POTION_PROTECTS, SHIELD_ABSORBS, antifireDue, antifireLapsed, keepDoses, keyStatus, lootHalts, lootReach, siteTileOf, chaseMode, prayerFor, prayerSipDue, styleGate, wantsDrop, type Style } from '../../api/combat/hunting/logic.js';
 import { BRIMHAVEN_IRON, BRIMHAVEN_STEEL, ENCLAVE_TARGET_OPTIONS, GUTANOTH_BLUE, HEROES_BLUE, MAX_STANDS, SITE_OPTIONS, STAND_SITE_KEYS, TAVERLEY_BLACK, TAVERLEY_BLUE, enclaveTargets, huntNames, needsShield, siteFor, standFor, type DragonSite } from '../../api/combat/hunting/sites.js';
 import { ANTIFIRE_DOSES, ANTIPOISON_DOSES, PRAYER_DOSES, prayerPlan, COINS, POISONED, acquireKey, antifirePlan, antipoisonPlan, bankRoutine, doseToDrink, enterLair, escapeRunesFor, feePrepaid, inCell, leaveCell, leaveLair, type BankOpts, type KeyState } from '../../api/combat/hunting/supply.js';
+
+import { KBD_LAIR } from '../../api/combat/hunting/sites.js';
+import { guarded, LOOT_GUARD } from '../../api/combat/hunting/guarded.js';
+import { enterKbdLair, leaveKbdLair } from './kbdEntry.js';
+import { KBD_ROUTE } from './kbdRoute.js';
+import { doseDue } from './kbdLogic.js';
+import { dragonArmourTrip } from '../../runtime/WorldSwitch.js';
+import { wearingHuntArmour } from './huntArmour.js';
+import { prepareKbdSupplies, resumeKbdShopping } from './kbdSupplies.js';
 
 const SHIELD = 'Dragonfire shield';
 
@@ -95,7 +108,11 @@ const SHOW_BLACK = { key: 'site', anyOf: [TAVERLEY_BLACK.key] };
 const SHOW_IRON = { key: 'site', anyOf: [BRIMHAVEN_IRON.key] };
 const SHOW_STEEL = { key: 'site', anyOf: [BRIMHAVEN_STEEL.key] };
 
-export const SETTINGS: SettingsSchema = {
+const SHOW_KBD = { key: 'site', anyOf: [KBD_LAIR.key] };
+const KBD_DROPS = DROP_DB[KBD_LAIR.target] ?? [];
+const FIRE_SITES = { key: 'site', anyOf: [...SHOW_BRIMHAVEN.anyOf, KBD_LAIR.key] };
+
+const DUNGEON_SETTINGS: SettingsSchema = {
     enclaveTargets: { type: 'string', default: 'both', options: ENCLAVE_TARGET_OPTIONS, label: "Gu'Tanoth targets", group: 'Combat', showIf: SHOW_ENCLAVE, help: 'dragons, greater demons, or both. Both prefers dragons and kills demons between spawns. Stand 1 can see both for mage and range; melee follows targets into reach' },
     combatStyle: { type: 'string', default: 'range', options: ['melee', 'mage', 'range'], label: 'Combat style', help: 'mage and range fight from a tile no dragon can path to. Melee stands in the dragonfire and needs the Dragonfire shield' },
     meleeStyle: { type: 'string', default: 'strength', options: COMBAT_STYLE_OPTIONS, label: 'Melee style', group: 'Combat', showIf: SHOW_MELEE },
@@ -113,7 +130,7 @@ export const SETTINGS: SettingsSchema = {
     prayMelee: { type: 'boolean', default: true, label: 'Pray Protect from Melee on the metal dragons', group: 'Combat', showIf: SHOW_MELEE, help: 'the metal dragons stop at ten tiles and breathe, so melee walks to one and fights beside it, where it headbutts for up to 22; the overhead makes that 0 and the shield with a dose takes the close breath. Needs 43 Prayer' },
 
     loadout: { ...LOADOUT_SETTING, group: 'Food & healing' },
-    food: { type: 'string', default: '', label: 'Food', group: 'Food & healing', help: 'blank uses the selected loadout or the site default' },
+    food: HUNT_FOOD_SETTING,
     foodWithdraw: { type: 'number', default: 20, min: 1, max: 27, label: 'Food to withdraw per bank run', group: 'Food & healing' },
     panicHp: { type: 'number', default: 30, min: 1, max: 98, label: 'Panic-to-bank below HP%', group: 'Food & healing', help: 'out of food and this low, the run leaves the lair for the bank' },
     retreatHp: { type: 'number', default: 50, min: 0, max: 99, label: 'Retreat to a safespot below HP%', group: 'Food & healing', help: 'off the safespot and this hurt, the run walks back to the nearest one and heals there. Eating in dragonfire loses the race, so this outranks the bite. An empty pack sends it back whatever the HP, since nothing in the lair heals. 0 turns off both' },
@@ -121,6 +138,8 @@ export const SETTINGS: SettingsSchema = {
     healTo: { type: 'number', default: 90, min: 10, max: 100, label: 'Heal to HP% before heading back', group: 'Food & healing', help: 'the walk in is long, so the trip eats up at the booth and tops the food back up after' },
 
     loot: { type: 'string[]', default: DEFAULT_LOOT, options: DROPS, label: 'Loot to pick up (drop table)', group: 'Banking & loot', showIf: SHOW_BLUE, help: 'the blue dragon table. Everything picked up is banked. Bass and Coins start unticked because neither pays for the walk off the safespot' },
+    lootKbd: { type: 'string[]', default: KBD_DROPS, options: KBD_DROPS, label: 'KBD loot to pick up', group: 'Banking & loot', showIf: SHOW_KBD },
+    kbdAntipoison: { type: 'number', default: 1, min: 1, max: 4, label: 'Superantipoison flasks per trip', group: 'Food & healing', showIf: SHOW_KBD, help: 'Uses partial flasks first. Orders 100 at W1 Seers Market when the bank and backpack are empty.' },
     lootBlack: { type: 'string[]', default: DEFAULT_BLACK_LOOT, options: BLACK_DROPS, label: 'Loot to pick up (drop table)', group: 'Banking & loot', showIf: SHOW_BLACK, help: 'the black dragon table, a different list from the blue one. Everything picked up is banked. Coins and Chocolate cake start unticked because neither pays for the walk off the safespot' },
     lootEnclave: { type: 'string[]', default: DEFAULT_ENCLAVE_LOOT, options: ENCLAVE_DROPS, label: 'Loot to pick up (drop table)', group: 'Banking & loot', showIf: SHOW_ENCLAVE, help: 'the blue dragon and greater demon tables merged, since the stand kills both. Everything picked up is banked. Bass, Coins, Tuna, Ashes and Thread start unticked because none pays for the walk off the safespot' },
     lootIron: { type: 'string[]', default: DEFAULT_IRON_LOOT, options: IRON_DROPS, label: 'Loot to pick up (drop table)', group: 'Banking & loot', showIf: SHOW_IRON, help: 'the iron dragon table. Every kill drops five Iron bars and the bones, and the coin piles are 270 to 990, so all three start ticked; untick the bars to spend the slots on food. Bolts and Curry start unticked' },
@@ -129,13 +148,13 @@ export const SETTINGS: SettingsSchema = {
     buryBones: { type: 'boolean', default: false, label: 'Bury dragon bones', group: 'Banking & loot', help: 'bury Dragon bones for Prayer xp instead of banking them (always looted when on). They are the best drop here, so this trades gold for xp' },
     rangingPotion: { type: 'boolean', default: false, label: 'Drink a ranging potion', group: 'Combat', showIf: SHOW_RANGE, help: 'sips a dose once the boost decays to within a tenth of the base level. The loadout carry list sets the dose form and the count per trip, otherwise one Ranging potion(3)' },
     antipoisonDoses: { type: 'number', default: 1, min: 0, max: 4, label: 'Superantipoison flasks per trip', group: 'Food & healing', showIf: SHOW_BLACK, help: 'the walk to the black dragons passes the dungeon spiders. A dose is drunk on the poison message; 0 carries none' },
-    antifireDoses: { type: 'number', default: 3, min: 0, max: 6, label: 'Antifire potion flasks per trip', group: 'Food & healing', showIf: SHOW_BRIMHAVEN, help: 'a metal dragon breathes from ten tiles and the shield alone leaves 5 a breath; a dose on top makes it 0 for six minutes, and the next goes down as the last lapses, so the doses are what a trip burns and three flasks is 72 minutes. The Brimhaven sites carry 8 food a trip while the food knob sits on its default. 0 carries none and the food takes the breaths' },
-    prayerDoses: { type: 'number', default: 3, min: 0, max: 6, label: 'Prayer potion flasks per trip', group: 'Food & healing', showIf: SHOW_BRIMHAVEN, help: 'melee only. A dose restores a quarter of the level plus seven, and Protect from Melee drains about a point every two seconds beside a dragon' },
+    antifireDoses: { type: 'number', default: 3, min: 0, max: 6, label: 'Antifire potion flasks per trip', group: 'Food & healing', showIf: FIRE_SITES, help: 'a metal dragon breathes from ten tiles and the shield alone leaves 5 a breath; a dose on top makes it 0 for six minutes, and the next goes down as the last lapses, so the doses are what a trip burns and three flasks is 72 minutes. The Brimhaven sites carry 8 food a trip while the food knob sits on its default. 0 carries none and the food takes the breaths' },
+    prayerDoses: { type: 'number', default: 3, min: 0, max: 6, label: 'Prayer potion flasks per trip', group: 'Food & healing', showIf: FIRE_SITES, help: 'melee only. A dose restores a quarter of the level plus seven, and Protect from Melee drains about a point every two seconds beside a dragon' },
     axe: { type: 'string', default: 'Rune axe', options: AXES.map(t => t.name), label: 'Axe for the vines', group: 'Location', showIf: SHOW_BRIMHAVEN, help: 'the walk in chops through two vine walls, so an axe rides in the pack every trip; any tier works, a better one chops faster' },
 
     solveClues: { type: 'boolean', default: true, label: 'Solve clue drops', group: 'Clues', help: 'blue dragons drop hard clues. The trail leaves the dungeon and comes back' },
 
-    site: { type: 'string', default: 'taverley-blue', options: SITE_OPTIONS, label: 'Dragon site', group: 'Location', help: "below combat 97 the Taverley baby blues aggress on the walk in, above it they never do. The Heroes' Guild dragon is one adult penned behind a fence. Mage and range attack through it; melee and looting open the gate. The guild doors need Heroes' Quest. The Gu'Tanoth Enclave offers dragons, greater demons or both: the Enclave guard waves you past once Watch Tower is complete, the six stands cover different dragons, stand 1 also reaches greater demons, and the cave shares its floor with greater demons, ogre shamans and chieftains. The Brimhaven Dungeon metal dragons cost Saniboch 875 coins a trip and the walk in chops two vines and crosses stepping stones, a log and a pipe, so it wants Woodcutting 22, Agility 34 and an axe; they park at ten tiles and breathe, so the stand is the open tile that sees the most of them, every style wears the Dragonfire shield with an Antifire dose up, range is refused, iron and steel finish whichever bites, and the trip banks at Ardougne on the Ardougne teleport, which needs Plague City" },
+    site: { type: 'string', default: 'taverley-blue', options: [...SITE_OPTIONS, 'wilderness-red', 'wilderness-green'], optionLabels: { 'kbd-lair': 'King Black Dragon', 'wilderness-red': 'Wilderness red dragons', 'wilderness-green': 'Wilderness green dragons' }, label: 'Dragon site', group: 'Location', help: "below combat 97 the Taverley baby blues aggress on the walk in, above it they never do. The Heroes' Guild dragon is one adult penned behind a fence. Mage and range attack through it; melee and looting open the gate. The guild doors need Heroes' Quest. The Gu'Tanoth Enclave offers dragons, greater demons or both: the Enclave guard waves you past once Watch Tower is complete, the six stands cover different dragons, stand 1 also reaches greater demons, and the cave shares its floor with greater demons, ogre shamans and chieftains. The Brimhaven Dungeon metal dragons cost Saniboch 875 coins a trip and the walk in chops two vines and crosses stepping stones, a log and a pipe, so it wants Woodcutting 22, Agility 34 and an axe; they park at ten tiles and breathe, so the stand is the open tile that sees the most of them, every style wears the Dragonfire shield with an Antifire dose up, range is refused, iron and steel finish whichever bites, and the trip banks at Ardougne on the Ardougne teleport, which needs Plague City" },
     rotateSpawns: { type: 'boolean', default: false, label: 'Alternate blue dragon spawns', group: 'Location', showIf: SHOW_MELEE, help: 'Taverley and Gu\'Tanoth melee search all loaded blue dragons inside the chosen site, preferring spawns killed least recently. Finishes each fight and its loot before moving to the next. Other players\' fights are skipped' },
     stand: { type: 'number', default: 1, min: 1, max: MAX_STANDS, label: 'Stand', group: 'Location', showIf: SHOW_STAND, help: 'which of the site\'s numbered stands to fight from, one per dragon. The Enclave has six, listed north, west, north-west, south, east, far east; 1 is the roomiest and the one with a live proof behind it. The iron dragons have two open camps. Change stands live from the paint\'s Options page; the switch waits for the fight and loot to finish and replaces custom fight tiles. A number past the end takes the last, and a site with one stand ignores it' },
     safespot1: { type: 'tile', default: TAVERLEY_BLUE.safespots[0], label: 'Safespot 1', group: 'Location', showIf: SHOW_SAFESPOT, help: 'the chosen stand fills these; set one to move it off the derived tile' },
@@ -147,6 +166,61 @@ export const SETTINGS: SettingsSchema = {
     teleStock: { type: 'number', default: 2, min: 0, max: 10, label: 'Spare escape casts', group: 'Location', help: 'casts carried on top of the one needed to leave' },
     logDetail: { type: 'string', default: 'Normal', options: ['Normal', 'Verbose'], label: 'Log detail', group: 'Diagnostics', help: 'Verbose adds the loot, slot-freeing and key-state traces' }
 };
+
+export const SETTINGS: SettingsSchema = Object.fromEntries(Object.entries(DUNGEON_SETTINGS).map(([key, def]) =>
+    [key, key === 'site' || shared.has(key) ? def : { ...def, showIfAll: [{ key: 'site', anyOf: SITE_OPTIONS }] }]));
+const kbdStyleKeys: string[] = [];
+const otherDungeons = SITE_OPTIONS.filter(site => site !== KBD_LAIR.key);
+for (const [key, def] of Object.entries(DUNGEON_SETTINGS)) {
+    if (key !== 'combatStyle' && def.showIf?.key !== 'combatStyle') continue;
+    SETTINGS[key] = { ...SETTINGS[key], showIfAll: [{ key: 'site', anyOf: otherDungeons }] };
+    if (key === 'rotateSpawns' || key === 'safespot3' || def.showIf?.anyOf.every(style => style === 'range')) continue;
+    kbdStyleKeys.push(key);
+    SETTINGS['kbd_' + key] = key === 'combatStyle'
+        ? { type: 'string', default: 'mage', options: ['mage', 'melee'], label: 'Combat style', group: 'Combat', showIf: SHOW_KBD }
+        : { ...def, showIf: { key: 'kbd_combatStyle', anyOf: def.showIf!.anyOf }, showIfAll: [SHOW_KBD] };
+}
+SETTINGS.kbd_prayMelee.label = 'Pray Protect from Melee against KBD';
+SETTINGS.kbd_prayMelee.help = 'Uses the overhead in melee range. Requires 43 Prayer.';
+const wildernessSites = ['wilderness-red', 'wilderness-green'];
+for (const site of wildernessSites) {
+    for (const [key, def] of Object.entries(WILDERNESS_SETTINGS)) {
+        if (key === 'target' || shared.has(key)) continue;
+        const condition = def.showIf;
+        const target = site === 'wilderness-red' ? 'Red dragon' : 'Green dragon';
+        if (condition?.key === 'target' && !condition.anyOf.includes(target)) continue;
+        const name = wildernessKey(key, site);
+        if (SETTINGS[name]) {
+            SETTINGS[name].showIf!.anyOf.push(site);
+            continue;
+        }
+        SETTINGS[name] = { ...def, showIf: { key: 'site', anyOf: [site] }, showIfAll: condition && condition.key !== 'target'
+            ? [{ ...condition, key: wildernessKey(condition.key, site) }] : [] };
+        if (key === 'bankTile' && site === 'wilderness-red') {
+            SETTINGS[name].default = ARDOUGNE_WEST.tile;
+            SETTINGS[name].label = 'Bank stand tile (Ardougne West)';
+        }
+    }
+}
+
+class WildernessDragons extends WildernessDragonHunt {
+    override async onStart(): Promise<void> {
+        const values = this.settings.raw();
+        const site = this.settings.str('site');
+        const settings: Record<string, unknown> = { target: site === 'wilderness-red' ? 'Red dragon' : 'Green dragon' };
+        for (const [key, def] of Object.entries(WILDERNESS_SETTINGS)) {
+            if (key === 'target') continue;
+            const name = wildernessKey(key, site);
+            settings[key] = values[name] ?? SETTINGS[name]?.default ?? def.default;
+        }
+        this.settings = new SettingsBag(settings);
+        await super.onStart();
+    }
+}
+
+export function createJiveDragons(settings?: SettingsBag) {
+    return wildernessSites.includes(settings?.str('site') ?? '') ? new WildernessDragons() : new JiveDragons();
+}
 
 /** The panel keys the safespot ladder is offered through. A site with more tiles keeps the rest of its own. */
 const SPOT_KEYS = ['safespot1', 'safespot2', 'safespot3'];
@@ -201,6 +275,13 @@ let PRAYER_WANT = 0;
 function wieldedNames(): string[] {
     return Equipment.items().map(i => i.name ?? '');
 }
+function isKbd(): boolean {
+    return SITE.key === KBD_LAIR.key;
+}
+function hasAntipoison(): boolean {
+    return ANTIPOISON_DOSES.some(name => Inventory.count(name) > 0);
+}
+
 function hpFrac(): number {
     return Skills.hpFraction();
 }
@@ -239,8 +320,9 @@ function needStyleSupplies(): boolean {
 // Why: every optional field falls back to a supply.ts module default, so a knob left out of this object is one the panel offers and the run ignores.
 
 /** Every setting bankRoutine reads. */
-function bankOpts(depositInventory: boolean): BankOpts {
+function bankOpts(depositInventory: boolean, bot: JiveDragons): BankOpts {
     return {
+        ...(isKbd() ? { prepare: () => prepareKbdSupplies(bot), leave: () => leaveKbdLair(bot, SITE, KBD_ROUTE), packFlasksFirst: true } : {}),
         depositInventory, withdrawFood: true, runeCasts: RUNE_CASTS, runeBuffer: RUNE_BUFFER, ammo: AMMO_WITHDRAW, escapeStock: ESCAPE_STOCK, healTo: HEAL_TO, potions: POTIONS,
         flasks: [...(ANTIPOISON_WANT > 0 ? [antipoisonPlan(ANTIPOISON_WANT)] : []), ...(ANTIFIRE_WANT > 0 ? [antifirePlan(ANTIFIRE_WANT)] : []), ...(PRAYER_WANT > 0 ? [prayerPlan(PRAYER_WANT)] : [])],
         carry: SITE.axe === true && AXE !== '' ? [AXE] : []
@@ -260,8 +342,13 @@ async function bankTrip(bot: JiveDragons): Promise<void> {
     bot.lootRun = null;
     if (bot.clueRestock && !SITE.inArea(Game.tile()) && !(await walkToBank(SITE.bank, m => bot.log(m)))) return;
     const before = bot.bankTrips;
-    await bankRoutine(bot, SITE, bankOpts(bot.clueRestock));
+    await bankRoutine(bot, SITE, bankOpts(bot.clueRestock, bot));
     if (bot.bankTrips > before) {
+        if (isKbd() && (!hasAntipoison() || (ANTIFIRE_WANT > 0 && !antifireHeld()))) {
+            bot.parkFor('Could not pack the required KBD potions. Check bank stock and pack space.');
+            return;
+        }
+        bot.kbdBankAudit = false;
         bot.noteTrip(hasFood(), !needStyleSupplies());
     }
 }
@@ -423,9 +510,12 @@ function burialAvailable(bot: JiveDragons): boolean {
 function findLoot(bot: JiveDragons): GroundItem | null {
     const now = performance.now();
     const stacksOnly = Inventory.isFull() && foodCount() <= slotFoodReserve();
+    const guards = isKbd() && STYLE === 'mage' ? Npcs.query().name(SITE.target).within(12 + LOOT_GUARD).results()
+        .map(npc => ({ tile: npc.tile(), size: npc.size })) : [];
     const priority = (g: GroundItem): number => !BURY_BONES ? 0 : g.name?.toLowerCase() === SITE.bones.toLowerCase() ? 0 : g.name?.toLowerCase() === 'dragonhide' ? 1 : 2;
     return GroundItems.query()
         .where(g => SITE.inArea(g.tile()) && (lootSkip.get(lootKey(g)) ?? 0) < now && wantsDrop({ id: g.id, name: g.name }, lootFilter()))
+        .where(g => !guards.length || !guarded(g.tile(), guards))
         .where(g => SITE.key !== TAVERLEY_BLUE.key || STYLE !== 'range' || g.id !== 892 || g.count >= 4)
         .where(g => !BURY_BONES || burialAvailable(bot) || g.name?.toLowerCase() !== SITE.bones.toLowerCase())
         .where(g => !stacksOnly || lootStacksIntoPack(g.name))
@@ -705,11 +795,12 @@ class CurePoison implements Task {
     async execute(): Promise<void> {
         this.mark = GameMessages.mark();
         this.bot.setStatus('poisoned, drinking an antipoison');
-        if (await drinkAntipoison()) {
+        if (await this.bot.drinkAntipoison()) {
             this.bot.log('poisoned. Drank a Superantipoison');
             this.warned = false;
             return;
         }
+        this.bot.lastDoseTick = null;
         if (!this.warned) {
             this.bot.log('WARNING: poisoned with no Superantipoison in the pack. The food covers it until the bank run.');
             this.warned = true;
@@ -1008,7 +1099,7 @@ class BankRun implements Task {
         if (this.bot.parked || this.bot.solveClue?.ownsEquipment()) {
             return false;
         }
-        if (this.bot.clueRestock) return true;
+        if (this.bot.clueRestock || this.bot.kbdBankAudit || this.bot.needsKbdSupplies()) return true;
         if (!this.bot.shieldReady() && Inventory.count(SHIELD) === 0) {
             return true;
         }
@@ -1114,18 +1205,35 @@ class AcquireKey implements Task {
 class EnterLair implements Task {
     constructor(private readonly bot: JiveDragons) {}
     validate(): boolean {
-        if (this.bot.parked || !this.bot.shieldReady() || SITE.inArea(Game.tile()) || hpFrac() < PANIC_HP || needCoins()) {
+        if (this.bot.parked || this.bot.needsKbdSupplies() || !this.bot.shieldReady() || SITE.inArea(Game.tile()) || hpFrac() < PANIC_HP || needCoins()) {
             return false;
         }
         return SITE.keyItem === null || Inventory.countById(SITE.keyItem.id) > 0;
     }
     async execute(): Promise<void> {
-        await enterLair(this.bot, SITE);
+        if (isKbd()) await enterKbdLair(this.bot, SITE, KBD_ROUTE);
+        else await enterLair(this.bot, SITE);
     }
 }
 
 export default class JiveDragons extends HuntingBot implements CombatHost {
     clueRestock = false;
+
+    kbdBankAudit = false;
+    lastDoseTick: number | null = null;
+
+    async drinkAntipoison(): Promise<boolean> {
+        if (!await drinkAntipoison()) return false;
+        this.lastDoseTick = Game.tick();
+        return true;
+    }
+
+    needsKbdSupplies(): boolean {
+        if (!isKbd()) return false;
+        if (STYLE === 'melee' && !wearingHuntArmour()) return true;
+        if (!hasAntipoison() && doseDue(this.lastDoseTick, Game.tick())) return true;
+        return ANTIFIRE_WANT > 0 && antifireHeld() === 0 && Game.tick() >= antifire.until;
+    }
 
     cluesSolved = 0;
     activeStand = 1;
@@ -1146,6 +1254,15 @@ export default class JiveDragons extends HuntingBot implements CombatHost {
         await waitForPlayerTile();
 
         const base = enclaveTargets(siteFor(this.settings.str('site', 'taverley-blue')), this.settings.str('enclaveTargets', 'both'));
+        if (base.key === KBD_LAIR.key) {
+            const values = this.settings.raw();
+            for (const key of kbdStyleKeys) {
+                if (values['kbd_' + key] !== undefined) values[key] = values['kbd_' + key];
+            }
+            values.combatStyle ??= 'mage';
+            this.settings = new SettingsBag(values);
+        }
+        this.lastDoseTick = null;
         this.activeStand = Math.min(Math.max(1, Math.trunc(this.settings.num('stand', 1))), base.stands?.length ?? 1);
         this.pendingStand = null;
         const stand = standFor(base, this.activeStand);
@@ -1159,6 +1276,8 @@ export default class JiveDragons extends HuntingBot implements CombatHost {
             this.log(`standing at ${stand.label}, stand ${this.settings.num('stand', 1)} of ${base.stands!.length}`);
         }
         STYLE = this.settings.str('combatStyle', 'range') as Style;
+        const here = Game.tile();
+        this.kbdBankAudit = isKbd() && here !== null && SITE.bank.distanceTo(here) <= 14;
         this.roaming = this.settings.bool('rotateSpawns', false);
         MELEE_STYLE = parseCombatStyle(this.settings.str('meleeStyle', 'strength'));
         RANGE_MODE = parseRangeStyle(this.settings.str('rangeStyle', 'rapid'));
@@ -1172,7 +1291,6 @@ export default class JiveDragons extends HuntingBot implements CombatHost {
         if (WEAPON_PICKED) {
             WEAPON = meleeWeaponHeld() ?? '';
         }
-        FOOD_NAME = this.settings.str('food', '').trim() || scriptFood(this.settings, SITE.food ?? 'Lobster');
         LEAVE_WALK = this.settings.str('leaveVia', 'teleport') === 'walk';
         ESCAPE_LABEL = LEAVE_WALK ? 'walk out' : escapeRunesFor(SITE.escapeTeleportId).label;
         BURY_BONES = this.settings.bool('buryBones', false) && SITE.bones !== 'Ashes';
@@ -1186,6 +1304,7 @@ export default class JiveDragons extends HuntingBot implements CombatHost {
         // Why: the panel knob is one for every site, so a site with its own figure takes it only while the knob sits on the schema default.
         const foodKnob = this.settings.num('foodWithdraw', 20);
         FOOD_WITHDRAW = SITE.foodPerTrip !== undefined && foodKnob === SETTINGS.foodWithdraw!.default ? SITE.foodPerTrip : foodKnob;
+        this.pickFood();
         FOOD_RESERVE = this.settings.num('foodReserve', 4);
         ESCAPE_STOCK = this.settings.num('teleStock', 2);
         HEAL_TO = this.settings.num('healTo', 90) / 100;
@@ -1204,7 +1323,7 @@ export default class JiveDragons extends HuntingBot implements CombatHost {
         POTIONS = STYLE === 'melee' && this.settings.bool('usePotions', true) ? plannedPotions(carry, SUPER_SET)
             : STYLE === 'range' && this.settings.bool('rangingPotion', false) ? [rangingPlan(carry)]
                 : [];
-        ANTIPOISON_WANT = SITE.antipoison === true ? this.settings.num('antipoisonDoses', 1) : 0;
+        ANTIPOISON_WANT = isKbd() ? this.settings.num('kbdAntipoison', 1) : SITE.antipoison === true ? this.settings.num('antipoisonDoses', 1) : 0;
         ANTIFIRE_WANT = SITE.antifire === true ? this.settings.num('antifireDoses', 1) : 0;
         PRAYER = this.settings.bool('prayMelee', true) ? prayerFor(STYLE, SITE.fireAtRange === true) : null;
         PRAYER_WANT = PRAYER === null ? 0 : this.settings.num('prayerDoses', 3);
@@ -1229,6 +1348,7 @@ export default class JiveDragons extends HuntingBot implements CombatHost {
                 this.setStatus(s);
             },
             isFood: n => isFoodItem(n, FOOD_NAME),
+            pickFood: target => this.pickFood(target),
             foodName: () => FOOD_NAME,
             foodWithdraw: () => FOOD_WITHDRAW,
             hardFoodTarget: 12,
@@ -1237,7 +1357,7 @@ export default class JiveDragons extends HuntingBot implements CombatHost {
             enabled: () => SOLVE_CLUES && !this.fight?.blocksLoot() && this.lootRun === null,
             prepareInitialBank: async () => {
                 this.clueRestock = true;
-                if (!(await leaveLair(this, SITE))) return false;
+                if (!(await (isKbd() ? leaveKbdLair(this, SITE, KBD_ROUTE) : leaveLair(this, SITE)))) return false;
                 const here = Game.tile();
                 const bank = here ? await nearestBankReachable(here, Navigator) : null;
                 if (!bank) {
@@ -1263,10 +1383,12 @@ export default class JiveDragons extends HuntingBot implements CombatHost {
         }
 
         // Why: waitFed, Fight.idle and every walkResilient in this script pump Sustain, and with no hook set all of them stood in dragonfire without taking a bite.
+        const cure = new CurePoison(this);
         Sustain.set(async () => {
             if (needEat()) {
                 await eatOnce(this);
             }
+            if (isKbd() && cure.validate()) await cure.execute();
             if (ANTIFIRE_WANT > 0 && antifireHeld() > 0 && antifire.due()) {
                 await sipAntifire(this);
             }
@@ -1281,6 +1403,7 @@ export default class JiveDragons extends HuntingBot implements CombatHost {
 
         this.fight = new Fight(this, SITE);
         this.add(
+            ...(isKbd() ? [{ validate: () => !this.parked && dragonArmourTrip.status() !== 'home', execute: () => resumeKbdShopping(this) }] : []),
             new Parked(this),
             new ContinueDialog(),
             new DeathRecovery(this, {
@@ -1300,7 +1423,7 @@ export default class JiveDragons extends HuntingBot implements CombatHost {
             }),
             new Retreat(this, SITE),
             new Eat(this),
-            new CurePoison(this),
+            cure,
             new SipAntifire(this),
             new SipPrayer(this),
             new PrayMelee(this),
@@ -1357,8 +1480,14 @@ export default class JiveDragons extends HuntingBot implements CombatHost {
     style(): Style {
         return STYLE;
     }
+    replaceMissingShield(): Promise<boolean> {
+        return replaceMissingDragonShield(SITE.bank, FOOD_NAME, m => this.log(m), reason => this.parkFor(reason));
+    }
     shieldReady(): boolean {
-        return !needsShield(SITE, STYLE) || Equipment.contains(SHIELD);
+        return (!needsShield(SITE, STYLE) || Equipment.contains(SHIELD)) && (!isKbd() || STYLE !== 'melee' || wearingHuntArmour());
+    }
+    pickFood(target = FOOD_WITHDRAW): void {
+        FOOD_NAME = huntFood(this.settings, SITE.food ?? 'Lobster', target);
     }
     foodName(): string {
         return FOOD_NAME;

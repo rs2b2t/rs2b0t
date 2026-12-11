@@ -28,7 +28,7 @@ function scenario() {
         partner: 'seers market', seller: 'seers market', response: '1 x Rune axe = 18,000gp (18,000ea). Trade me.',
         theirs: [{ id: 1360, name: 'Rune axe', count: 1 }] as TradeItem[], mine: [] as TradeItem[],
         confirmTheirs: null as TradeItem[] | null, confirmMine: null as TradeItem[] | null,
-        available: true, open: true, complete: true, accepts: 0, offers: [] as number[], walks: 0, messages: 0, delays: 0 };
+        players: [{ name: 'Seers market', distance: 1 }], open: true, complete: true, accepts: 0, offers: [] as number[], walks: 0, messages: 0, delays: 0 };
     spyOn(Game, 'sceneReady').mockReturnValue(true);
     spyOn(Game, 'myName').mockReturnValue('Buyer');
     spyOn(Game, 'inCombat').mockReturnValue(false);
@@ -46,7 +46,9 @@ function scenario() {
     });
     spyOn(Bank, 'depositXById').mockImplementation(async (_id, count) => { state.purse -= count; return true; });
     spyOn(Bank, 'close').mockImplementation(async () => { state.bankOpen = false; return true; });
-    spyOn(reader, 'players').mockImplementation(() => state.available ? [{ index: 5, name: 'Seers market', tile: { x: 2725, z: 3491, level: 0 }, distance: 1, inCombat: false, combatLevel: 3, faceEntity: -1 }] : []);
+    spyOn(reader, 'players').mockImplementation(() => state.players.map(({ name, distance }, index) => ({
+        index: index + 5, name, tile: { x: 2725 + distance, z: 3491, level: 0 }, distance, inCombat: false, combatLevel: 3, faceEntity: -1
+    })));
     spyOn(reader, 'objCatalog').mockReturnValue([
         { id: 1359, name: 'Rune axe', cost: 12800, stackable: false, members: false, equippable: true, certlink: -1, certtemplate: -1 },
         { id: 1360, name: 'Rune axe', cost: 12800, stackable: true, members: false, equippable: false, certlink: 1359, certtemplate: 799 }
@@ -96,7 +98,7 @@ test('buys one authenticated noted axe at the quoted price and checks the receip
 
 test.each(['absent', 'sold out', 'silent', 'busy', 'world', 'insufficient coins', 'reserve', 'foreign quote', 'stale quote'])('optional market miss continues without spending: %s', async reason => {
     const { state, buy } = scenario();
-    if (reason === 'absent') state.available = false;
+    if (reason === 'absent') state.players = [];
     if (reason === 'sold out') state.response = 'I have no Rune axe right now.';
     if (reason === 'silent') state.response = '';
     if (reason === 'busy') state.open = false;
@@ -370,21 +372,40 @@ test('a bank fetch waits for the invitation naming this buyer and item', async (
     expect(state.messages).toBe(1);
 });
 
-test('a queued buyer lets the first customer finish before refreshing the trade request', async () => {
+test.each(['finishes', 'leaves'])('a queued buyer waits until the first customer %s', async outcome => {
     const { state, buy } = scenario();
     state.open = false;
+    state.players.push({ name: 'First', distance: 8 });
     spyOn(Execution, 'delay').mockImplementation(async () => {
         state.delays++;
         if (state.delays === 3) state.chats.unshift({ type: 2, username: state.seller, text: 'Buyer, serving First first. One moment.' });
         if (state.delays > 3 && state.delays <= 70) expect(Trade.request).toHaveBeenCalledTimes(1);
         if (state.delays === 70) {
             state.open = true;
-            state.chats.unshift({ type: 2, username: state.seller, text: 'Thanks First. Pleasure doing business.' });
+            if (outcome === 'finishes') state.chats.unshift({ type: 2, username: state.seller, text: 'Thanks First. Pleasure doing business.' });
+            else state.players.pop();
         }
     });
     expect(await buyMarketItem(buy)).toBe('bought');
+    expect(state.delays).toBeLessThan(80);
     expect(Trade.request).toHaveBeenCalledTimes(2);
     expect(state.messages).toBe(1);
+});
+
+test('the maker leaving before the trade opens promptly returns the withdrawn coins', async () => {
+    const { state, buy } = scenario();
+    state.open = false;
+    spyOn(Execution, 'delay').mockImplementation(async () => {
+        if (++state.delays === 4) {
+            expect(state.purse).toBe(18000);
+            state.players = [];
+        }
+    });
+    expect(await buyMarketItem(buy)).toBe('retry');
+    expect(state.delays).toBeLessThan(10);
+    expect(state.purse).toBe(0);
+    expect(state.offers).toEqual([]);
+    expect(Trade.request).toHaveBeenCalledTimes(1);
 });
 
 test('a suppressed quote is asked for again after the maker repeat interval', async () => {
@@ -497,4 +518,21 @@ test('rejects an alchable quote exceeding its cap before withdrawing coins', asy
     expect(Bank.withdrawX).not.toHaveBeenCalled();
     expect(state.offers).toEqual([]);
     expect(await buyMarketItem({ ...buy, maxUnitPrice: 18000 })).toBe('bought');
+});
+
+test.each([
+    { quantity: 100, exactQuantity: true, asked: 100, result: 'bought' },
+    { quantity: 99, exactQuantity: true, asked: 100, result: 'unavailable' },
+    { quantity: 99, exactQuantity: false, asked: 1000, result: 'unavailable' }
+] as const)('Superantipoison order asks for $asked and handles a $quantity fill', async ({ quantity, exactQuantity, asked, result }) => {
+    const { state } = scenario();
+    const potion = { id: 2448, name: 'Superantipoison(4)', cost: 360, stackable: false, members: true, equippable: false, certlink: -1, certtemplate: -1 };
+    spyOn(reader, 'objCatalog').mockReturnValue([potion, { ...potion, id: 2449, stackable: true, certlink: 2448, certtemplate: 799 }]);
+    state.price = quantity * 100;
+    state.response = `${quantity} x Superantipoison(4) = ${state.price}gp (100ea). Trade me.`;
+    state.theirs = [{ id: 2449, name: potion.name, count: quantity }];
+    spyOn(Inventory, 'countById').mockImplementation(id => id === 995 ? state.purse : id === 2449 ? state.axes * quantity : 0);
+    expect(await buyMarketItem({ id: 2448, quantity: 100, exactQuantity, world: 1 })).toBe(result);
+    expect(actions.sayPublic).toHaveBeenCalledWith(`buying ${asked} Superantipoison(4)`);
+    expect(state.offers).toEqual(result === 'bought' ? [10000] : []);
 });

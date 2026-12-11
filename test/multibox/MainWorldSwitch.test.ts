@@ -11,6 +11,7 @@ import { DiagSampler } from '#/bot/multibox/DiagSampler.js';
 import { FreezeWatch } from '#/bot/runtime/diag/FreezeWatch.js';
 import type { MultiBoxController } from '#/bot/multibox/MultiBoxController.js';
 import type { Account, SlotSnapshot } from '#/bot/multibox/types.js';
+import type { ArmourTrip } from '#/bot/runtime/WorldSwitch.js';
 import type { WorldNumber } from '#/client/config/worlds.js';
 // Why: TARGET captures the environment on first import, before withWall overrides it for the fixture.
 import '#/client/config/target.js';
@@ -1318,6 +1319,108 @@ test('local wall refuses assignment before preparation, unlock, or profile write
             unlock.mockRestore();
             prepare.mockRestore();
             save.mockRestore();
+        }
+    });
+});
+
+function dragonFrame(username: string) {
+    return document.querySelector<HTMLIFrameElement & { armourTrip?: ArmourTrip }>(`iframe[title="${username}"]`)!;
+}
+
+function connectDragonFrame(frame: HTMLIFrameElement, world: WorldNumber, script: string, active = false) {
+    const runner = { state: active ? 'running' : 'idle', meta: active ? { name: script } : null as { name: string } | null };
+    const runtime = {
+        world, runner,
+        reader: { ingame: () => true, localPlayerName: () => frame.title },
+        client: { constructor: { loopCycle: 0 } }, renderGate: { drawn: 0 },
+        prepareWorldSwitch: () => true, cancelWorldSwitch() {},
+        setRenderMode() {}, setLoginCoordination() {}, setCredentials() {}, setAutoLogin() {},
+        roster: { selectedScript: () => script },
+        startSelectedScript() { runner.state = 'running'; runner.meta = { name: script }; },
+        stopScript() { runner.state = 'stopped'; }
+    };
+    Reflect.set(frame.contentWindow!, 'rs2b0t', runtime);
+    return runner;
+}
+
+for (const [home, bought, script] of [[2, true, 'JiveDragons'], [3, false, 'JiveDragons'], [3, true, 'ClueSolver']] as const) {
+    test(`a World ${home} armour trip returns home after a ${bought ? 'successful' : 'failed'} purchase and resumes ${script}`, async () => {
+        await withWall('proxy', async wall => {
+            await vault.setWorld('bob', home);
+            wall.add({ username: 'bob', password: 'b', world: home });
+            wall.add({ username: 'alice', password: 'a', world: 1 });
+            const other = dragonFrame('alice');
+            const original = dragonFrame('bob');
+            connectDragonFrame(original, home, script, true);
+            original.contentWindow!.history.replaceState(null, '', `?${script}.food=Trout&Global.runAuto=false`);
+            await waitFor(() => wall.slots()[0].ready);
+            expect(original.armourTrip?.visit()).toBe(true);
+            await waitFor(() => original !== dragonFrame('bob'));
+            const market = dragonFrame('bob');
+            expect(new URL(market.src).searchParams.get('world')).toBe('1');
+            expect(new URL(market.src).searchParams.get(`${script}.food`)).toBe('Trout');
+            expect(new URL(market.src).searchParams.get('Global.runAuto')).toBe('false');
+            expect(vault.list().find(p => p.username === 'bob')!.world).toBe(home);
+            const shopping = connectDragonFrame(market, 1, script);
+            await waitFor(() => shopping.state === 'running');
+            expect(market.armourTrip?.status()).toBe('shopping');
+            const refused = spyOn(wall.controller, 'switchWorld').mockResolvedValueOnce(false);
+            try {
+                expect(market.armourTrip?.returnHome(bought, bought ? undefined : 'seller had no rune legs')).toBe(true);
+                await waitFor(() => market.armourTrip?.status() === 'return-pending');
+            } finally {
+                refused.mockRestore();
+            }
+            expect(market.armourTrip?.returnHome(!bought)).toBe(true);
+            await waitFor(() => market !== dragonFrame('bob'));
+            const homeFrame = dragonFrame('bob');
+            expect(new URL(homeFrame.src).searchParams.get('world')).toBe(String(home));
+            expect(new URL(homeFrame.src).searchParams.get(`${script}.food`)).toBe('Trout');
+            const hunting = connectDragonFrame(homeFrame, home, script);
+            await waitFor(() => hunting.state === 'running');
+            expect(homeFrame.armourTrip?.status()).toBe(bought ? 'home' : 'failed');
+            expect(homeFrame.armourTrip?.status()).toBe(bought ? 'home' : 'failed');
+            expect(homeFrame.armourTrip?.failureReason()).toBe(bought ? undefined : 'seller had no rune legs');
+            homeFrame.armourTrip?.clearFailure();
+            expect(homeFrame.armourTrip?.failureReason()).toBeUndefined();
+            expect(homeFrame.armourTrip?.status()).toBe('home');
+            expect(dragonFrame('alice')).toBe(other);
+        });
+    });
+}
+
+test('Stop All during replacement frame startup cancels the armour trip restart', async () => {
+    await withWall('proxy', async wall => {
+        wall.add({ username: 'bob', password: 'b', world: 2 });
+        const original = dragonFrame('bob');
+        connectDragonFrame(original, 2, 'JiveDragons', true);
+        await waitFor(() => wall.slots()[0].ready);
+        expect(original.armourTrip?.visit()).toBe(true);
+        await waitFor(() => original !== dragonFrame('bob'));
+        wall.controller.stopAll();
+        const market = dragonFrame('bob');
+        const runner = connectDragonFrame(market, 1, 'JiveDragons');
+        await waitFor(() => wall.slots()[0].ready);
+        expect(runner.meta).toBeNull();
+        expect(market.armourTrip?.status()).toBe('shopping');
+    });
+});
+
+test('a rejected armour hop parks that run on its original world', async () => {
+    await withWall('proxy', async wall => {
+        wall.add({ username: 'bob', password: 'b', world: 2 });
+        const frame = dragonFrame('bob');
+        connectDragonFrame(frame, 2, 'JiveDragons', true);
+        await waitFor(() => wall.slots()[0].ready);
+        const refused = spyOn(wall.controller, 'switchWorld').mockRejectedValueOnce(new Error('disconnected'));
+        try {
+            expect(frame.armourTrip?.visit()).toBe(true);
+            await waitFor(() => frame.armourTrip?.status() === 'failed');
+            expect(frame.armourTrip?.failureReason()).toContain('disconnected');
+            expect(frame.armourTrip?.visit()).toBe(false);
+            expect(dragonFrame('bob')).toBe(frame);
+        } finally {
+            refused.mockRestore();
         }
     });
 });

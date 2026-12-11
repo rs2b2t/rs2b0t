@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 import { customStep, talkTo, waitStep } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
 import type Tile from '../../../../../geometry/Tile.js';
@@ -158,7 +159,7 @@ async function useHeldOnNpc(
     const npc = await findSceneTarget(() => Npcs.query().name(npcName).within(10).nearest());
     const item = heldItem(itemId);
     if (!npc || !item) {
-        log(`useHeldOnNpc: no '${npcName}' or no item ${itemId} in the pack`);
+        log(`useHeldOnNpc: no '${npcName}' or no ${itemName(itemId)} in the pack`);
         return false;
     }
     if (!(await item.useOn(npc))) {

@@ -1,5 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 
+import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { Input } from '#/bot/input/Input.js';
+import { returnThroughUnicornTunnel } from '#/bot/api/ai/quests/defs/upass/area2.js';
+import { Game } from '#/bot/api/game/Game.js';
+import { EventSignal } from '#/bot/api/execution/EventSignal.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { Inventory } from '#/bot/api/inventory/Inventory.js';
+import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
+import { WalkExecutor } from '#/bot/event/webwalk/WalkExecutor.js';
+import { Navigator } from '#/bot/event/webwalk/Navigator.js';
+import { travelTo } from '#/bot/api/ai/quests/defs/upass/pass.js';
+import { stubProps } from '../../../lib/stubSingletons.js';
 import { chainFrom } from '#/bot/api/ai/quests/defs/upass/cross.js';
 import { UPASS_AREAS, UPASS_CROSSINGS } from '#/bot/api/ai/quests/defs/upass/route.js';
 import Tile from '#/bot/geometry/Tile.js';
@@ -39,6 +51,7 @@ describe('leaving the mud pocket', () => {
         const first = chainFrom(MUD_POCKET, RAILINGS);
         expect(first?.loc).toBe(3238);
         expect(first?.op).toBe('Cross');
+        expect(first?.at).toEqual(new Tile(2374, 9644, 0));
         expect(first?.stand).toEqual(new Tile(2375, 9644, 0));
         expect(first?.lands).toEqual(new Tile(2374, 9638, 0));
     });
@@ -74,4 +87,82 @@ describe('the cage corridor', () => {
         expect(cage?.op).toBe('Pick-lock');
         expect(cage?.lands).toEqual(new Tile(2393, 9654, 0));
     });
+});
+
+test('an interrupted walk to the horn yields before searching for a tunnel', async () => {
+    const dest = new Tile(2375, 9604, 0);
+    const restore = [
+        stubProps(Game, { tile: () => new Tile(2382, 9598, 0) }),
+        stubProps(EventSignal, { pending: () => false }),
+        stubProps(WalkExecutor, { lastOutcome: 'failed' }),
+        stubProps(Traversal, { walkResilient: async () => { WalkExecutor.lastOutcome = 'interrupted'; return false; } }),
+        stubProps(Navigator, { findPath: async () => { throw new Error('searched for a crossing after interruption'); } })
+    ];
+    try {
+        expect(await travelTo(dest, 3, () => {})).toBe(false);
+    } finally {
+        for (const undo of restore.reverse()) undo();
+    }
+});
+
+test('uses the tunnel on the shelf to return to the smashed cage', async () => {
+    let tile = new Tile(2371, 9666);
+    const restore = [
+        stubProps(Game, { tile: () => tile }),
+        stubProps(reader, {
+            toLocal: (x, z) => ({ lx: x - 2368, lz: z - 9664 }),
+            locs: () => [3218, 3219].map((id, i) => ({
+                id, typecode: id << 14, name: 'Tunnel', ops: ['Pass-through'],
+                tile: new Tile(2370 + i, 9665), distance: 1
+            }))
+        }),
+        stubProps(Traversal, { walkResilient: async stand => tile.equals(stand) }),
+        stubProps(Input, { interactLoc: (lx, lz, code, op) => {
+            expect([lx, lz, code, op]).toEqual([3, 1, 3219 << 14, 1]);
+            tile = new Tile(2376, 9610);
+            return true;
+        } })
+    ];
+    try {
+        expect(await returnThroughUnicornTunnel(() => {})).toBe(true);
+    } finally {
+        for (const undo of restore.reverse()) undo();
+    }
+});
+
+test('the cavern walker yields on the surface before searching for the dwarf tunnel', async () => {
+    const undo = stubProps(Game, { tile: () => new Tile(2501, 3381, 0) });
+    const walking = stubProps(Traversal, { walkResilient: async () => { throw new Error('searched on the surface'); } });
+    try {
+        expect(await travelTo(new Tile(2150, 4545, 1), 3, () => {})).toBe(false);
+    } finally {
+        walking();
+        undo();
+    }
+});
+
+test.each([false, true])('discards remaining pocket probes after relocation (walk returned %p)', async arrived => {
+    const dest = new Tile(2150, 4545, 1);
+    let tile = new Tile(2486, 9716, 0);
+    let probes = 0;
+    const restore = [
+        stubProps(Game, { tile: () => tile }),
+        stubProps(EventSignal, { pending: () => false }),
+        stubProps(WalkExecutor, { lastOutcome: 'failed' }),
+        stubProps(reader, { locs: () => [] }),
+        stubProps(Inventory, { items: () => [] }),
+        stubProps(Reachability, { canReach: () => true }),
+        stubProps(Traversal, { walkResilient: async target => {
+            if (dest.equals(target)) return false;
+            probes++;
+            tile = new Tile(2655, 3283, 0);
+            return arrived;
+        } })
+    ];
+    try {
+        expect(await travelTo(dest, 3, () => {})).toBe(false);
+        expect(probes).toBe(1);
+    } finally {
+        for (const undo of restore.reverse()) undo();
+    }
 });

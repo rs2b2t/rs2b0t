@@ -1,7 +1,8 @@
+import { Reachability } from '../../../../../event/webwalk/geometry/Reachability.js';
 import { customStep as custom, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
-import { UP_ITEM, UP_TILE, carried, held, insideIbanTemple, insideWitchHouse, pastGridTile, upassArea, worn, type UpassArea } from './areas.js';
+import { UP_ITEM, UP_TILE, carried, held, inPassCavern, insideIbanTemple, insideWitchHouse, pastGridTile, upassArea, worn, type UpassArea } from './areas.js';
 import { UP_FLAG, UP_STAGE, readUpassProgress } from './journal.js';
 import {
     armFireArrow,
@@ -18,12 +19,16 @@ import {
     startQuest
 } from './bridge.js';
 import { sweepOrbs } from './area1.js';
+import { climbUnicornTunnel, climbWell, eastOfChasm, onShelf } from '../regicide/pass.js';
 import { crossGrid } from './grid.js';
 import {
     badgesHeld,
     crossTheTemple,
+    enterMainCavern,
     crushUnicorn,
-    takeRailing
+    takeRailing,
+    takeUnicornHorn,
+    returnThroughUnicornTunnel
 } from './area2.js';
 import {
     ascendFromDwarves,
@@ -50,7 +55,7 @@ import {
     searchCages,
     throwDoll
 } from './doll.js';
-import { outstandingCrossing, takeNextCrossing } from './railings.js';
+import { OUT_OF_CAGES, outstandingCrossing, takeNextCrossing } from './railings.js';
 import { bowWorn, drawGear, kitShortfall, meleeCarried, sourceKit, wearGear } from './supplies.js';
 
 function flag(snap: QuestSnapshot, name: string): boolean {
@@ -71,8 +76,8 @@ function inWest(snap: QuestSnapshot, area: UpassArea, step: QuestStep): QuestSte
 }
 
 // Why: the cave mouth is the last point with a bank behind it, so a pack short of the kit stops here and says what's missing.
-function readyToDescend(snap: QuestSnapshot): QuestStep | null {
-    const missing = kitShortfall(snap);
+function readyToDescend(snap: QuestSnapshot, reentry = false): QuestStep | null {
+    const missing = kitShortfall(snap, reentry);
     // Why: 3 paladins at level 62, 3 demons and Kalrag stand between the bridge and the end, with no bank past the cave mouth, so the fire arrow's bow alone can't win it.
     if (!meleeCarried(snap)) {
         missing.push('a melee weapon (the paladins, the demons and Kalrag), have none');
@@ -112,9 +117,20 @@ function orbLeg(snap: QuestSnapshot): QuestStep {
 
 // Why: stages 3 and 4 are one leg because the journal can't tell them apart, both print "I must work my way deeper into these caverns" and differ only in which line is struck through. The horn is what the snapshot can see, so it ends the step.
 function unicornLeg(snap: QuestSnapshot, area: UpassArea): QuestStep {
-    if (held(snap, UP_ITEM.UNICORN_HORN) > 0 || badgesHeld(snap) > 0 || area !== 'area2') {
+    if (held(snap, UP_ITEM.UNICORN_HORN) > 0 || badgesHeld(snap) > 0) {
         return paladinLeg();
     }
+    if (held(snap, UP_ITEM.RAILING) > 0 && snap.tile?.level === 0) {
+        const flood = { adjacentOk: false, maxSteps: 2000 };
+        const back = UP_TILE.UNICORN_TUNNEL_RETURN;
+        if (back.distanceTo(snap.tile) <= 2) {
+            return custom('return through the unicorn tunnel', returnThroughUnicornTunnel);
+        }
+        if (UP_TILE.UNICORN_CAGE.distanceTo(snap.tile) <= 24 && Reachability.canReach(UP_TILE.UNICORN_CAGE, flood)) {
+            return custom('search the crushed cage for the unicorn horn', takeUnicornHorn);
+        }
+    }
+    if (area !== 'area2') return paladinLeg();
     if (held(snap, UP_ITEM.RAILING) === 0) {
         // Why: 6 crossings stand between the well's corridor and that cage, and the engine recognises "the same step" by description alone, so one step for all of them never resets the attempt counter and the watchdog parks it. Each crossing is its own step.
         const next = outstandingCrossing();
@@ -226,16 +242,47 @@ function finishLeg(area: UpassArea): QuestStep {
     }
 }
 
+function reentryStep(snap: QuestSnapshot, area: UpassArea, stage: number): QuestStep | null {
+    if (area === 'mainland' || area === 'westardougne') {
+        const short = readyToDescend(snap, true);
+        if (short) {
+            return area === 'mainland' ? outfit(snap, area) ?? short : custom('return to East Ardougne for pass supplies', crossToEast);
+        }
+        return area === 'mainland' ? custom('cross the wall into West Ardougne', crossToWest)
+            : custom('enter the underground pass', enterCave);
+    }
+    if (area === 'area1') {
+        if (!pastGridTile(snap.tile)) return custom('cross the spiked grid', crossGrid);
+        if (stage >= UP_STAGE.ENTERED_SECOND_AREA && !onShelf(snap.tile ?? null)) return custom('climb the well into the second cavern', climbWell);
+        if (stage >= UP_STAGE.ENTERED_MAIN_AREA) return custom('pass the unlocked temple doors', enterMainCavern);
+    }
+    if (area === 'gridpit' && snap.tile && UP_TILE.GRID_PIT.distanceTo(snap.tile) <= 2) {
+        return custom('climb out of the pit and cross the spiked grid', crossGrid);
+    }
+    if (stage >= UP_STAGE.ENTERED_MAIN_AREA && (area === 'area2' || area === 'gridpit')) {
+        const crossing = outstandingCrossing(OUT_OF_CAGES);
+        return crossing ? custom(`cross ${crossing.what}`, log => takeNextCrossing(log, OUT_OF_CAGES))
+            : custom('take the unicorn tunnel to the temple shelf', climbUnicornTunnel);
+    }
+    return null;
+}
+
 function stageStep(snap: QuestSnapshot, area: UpassArea, stage: number): QuestStep {
 // Why: The doll chest pocket's only exit is absent from the nav pack, so leave it explicitly.
     if (insideWitchHouse(snap.tile)) {
         return custom("let yourself out of Kardia's house", leaveWitchHouse);
     }
     // Why: Keep the bow equipped through the rope shot and reserve inventory space for the orb sweep; equip melee gear only after the robe-only door.
+    const underway = stage >= UP_STAGE.PASSED_BRIDGE && stage < UP_STAGE.DEFEATED_IBAN;
+    if (underway && area === 'area1' && eastOfChasm(snap.tile ?? null)) return bridgeLeg(snap, area);
     const bare = flag(snap, UP_FLAG.DOLL_COMPLETE) && stage < UP_STAGE.DEFEATED_IBAN;
     const gear = stage >= UP_STAGE.PASSED_BRIDGE && !bare ? drawGear(snap) : null;
     if (gear) {
         return gear;
+    }
+    if (underway) {
+        const entry = reentryStep(snap, area, stage);
+        if (entry) return entry;
     }
     switch (stage) {
         case UP_STAGE.NOT_STARTED:
@@ -287,6 +334,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
 }
 
 export const upass: QuestModule = {
+    resumeAt: inPassCavern,
     record: questRecord('upass'),
     pray: { protect: 'melee', potions: 2 },
     bank: UP_TILE.ARDOUGNE_BANK,

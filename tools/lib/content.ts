@@ -15,7 +15,7 @@ export function blocks(text: string): Block[] {
     let cur: Block | null = null;
     for (const raw of text.split('\n')) {
         const line = raw.trim();
-        const head = /^\[([a-z0-9_]+)\]$/.exec(line);
+        const head = /^\[([a-z0-9_+]+)\]$/.exec(line);
         if (head) {
             cur = { id: head[1], lines: [] };
             out.push(cur);

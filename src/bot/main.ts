@@ -18,6 +18,7 @@ import { AutoRelogin } from './runtime/AutoRelogin.js';
 import type { LoginCoordination } from './runtime/LoginCoordination.js';
 import { RenderGate, type RenderMode } from './runtime/RenderGate.js';
 import { RunManager } from './runtime/RunManager.js';
+import { bindArmourTrip, type ArmourTrip } from './runtime/WorldSwitch.js';
 import { WelcomeDismisser } from './runtime/WelcomeScreen.js';
 import { Scheduler } from './runtime/Scheduler.js';
 import { ScriptRegistry } from './runtime/ScriptRegistry.js';
@@ -52,6 +53,8 @@ if (typeof document !== 'undefined' && document.getElementById('canvas')) {
     const client = new BotClient(nodeid, lowmem, members, () => {
         window.frameElement?.dispatchEvent(new Event('mbx-client-initialized'));
     });
+    const frame = window.frameElement as (Element & { armourTrip?: ArmourTrip }) | null;
+    bindArmourTrip(() => client.ingame ? world : null, frame?.armourTrip);
     let reconnectAfterSwitch = false;
     const prepareWorldSwitch = (): boolean => {
         reconnectAfterSwitch ||= client.ingame;

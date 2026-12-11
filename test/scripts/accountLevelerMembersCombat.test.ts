@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { gunzipSync } from 'fflate';
 import { expect, test } from 'bun:test';
+import herbPolicy from '#/bot/scripts/AccountLeveler/herbCamps.json';
 import { COMBAT_CAMPS, combatPlan } from '#/bot/scripts/AccountLeveler/combat.js';
 import { emptyMemory, enabledSkills, planNext } from '#/bot/scripts/AccountLeveler/planner.js';
 import { PathFinder } from '#/bot/event/webwalk/PathFinder.js';
@@ -208,7 +209,8 @@ test.skipIf(!existsSync('out/collision.lcnav.gz')).each(starters.map(([id]) => i
 });
 
 test.skipIf(!existsSync(`${content}/maps`))('new camps contain verified surface NPC spawns within the fighter leash', () => {
-    for (const [id, npcIds] of [...members, ...starters]) {
+    const herbs = herbPolicy.map(camp => [camp.id, camp.npcIds] as const);
+    for (const [id, npcIds] of [...members, ...starters, ...herbs]) {
         const camp = COMBAT_CAMPS.find(camp => camp.id === id);
         expect(camp, id).toBeDefined();
         if (!camp) continue;
@@ -265,3 +267,15 @@ test.skipIf(!existsSync('out/collision.lcnav.gz'))('members camps route around d
         if (route.ok && ['seers', 'catherby'].includes(camp.region)) expect(route.hops.some(hop => hop.kind === 'ship')).toBe(true);
     }
 }, 20000);
+
+test('herb hunts spread strong accounts across tougher camps and fall back through eligible camps', () => {
+    const s = snapshot(65);
+    const memory = emptyMemory();
+    const high = new Set(['ardougne-moss-giants', 'rimmington-hobgoblins', 'yanille-giants']);
+    const picked = new Set<string>();
+    for (let i = 0; i < 20; i++) picked.add(combatPlan(s, 'herblore', memory, () => i / 20, '#199')!.id);
+    expect(picked).toEqual(high);
+    for (const id of high) memory.cooldowns[id] = s.now + 60000;
+    expect(combatPlan(s, 'herblore', memory, () => 0, '#199')!.settings.target).not.toBe('Man');
+    expect(high.has(combatPlan(snapshot(1), 'herblore', emptyMemory(), () => 0, '#199')!.id)).toBe(false);
+});

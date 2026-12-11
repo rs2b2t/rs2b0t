@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 import { CANT_LIGHT } from '../../../../firemaking/Firemaking.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
@@ -26,7 +27,7 @@ export async function combine(useId: number, targetId: number, productId: number
     const use = Inventory.items().find(i => i.id === useId);
     const target = Inventory.items().find(i => i.id === targetId);
     if (!use || !target) {
-        log(`pack is missing item ${use ? targetId : useId}`);
+        log(`pack is missing ${itemName(use ? targetId : useId)}`);
         return false;
     }
     if (!(await use.useOn(target))) {

@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 import { customStep, journalStep, talkTo, waitStep } from '../engine/questSteps.js';
 import { EventSignal } from '../../../execution/EventSignal.js';
 import { Execution } from '../../../execution/Execution.js';
@@ -275,7 +276,7 @@ async function takeBead(bead: GroundItem, log: (m: string) => void): Promise<boo
     }
     const drop = GroundItems.query().where(item => item.id === id).action('Take').within(BEAD_RADIUS).nearest();
     if (!drop) {
-        log(`the ${bead.name ?? id} at (${where.x},${where.z}) was taken by someone else`);
+        log(`the ${itemName(id, bead.name)} at (${where.x},${where.z}) was taken by someone else`);
         return false;
     }
     const before = Inventory.countById(id);
@@ -284,7 +285,7 @@ async function takeBead(bead: GroundItem, log: (m: string) => void): Promise<boo
     }
     const took = await Execution.delayUntil(() => Inventory.countById(id) > before, TAKE_MS);
     if (took) {
-        log(`picked up ${drop.name ?? id}`);
+        log(`picked up ${itemName(id, drop.name)}`);
     }
     return took;
 }

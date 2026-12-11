@@ -8,7 +8,6 @@ const args = positionalArgs(process.argv.slice(2), 'http://localhost:8888');
 const base = args[0];
 const tag = Date.now().toString(36).slice(-6);
 const users = [`tab${tag}a`, `tab${tag}b`, `tab${tag}c`] as const;
-const PASSPHRASE = 'tabs-e2e';
 
 interface Snap { id: number; username: string; ingame: boolean; focused: boolean; tab: string }
 type Mbx = {
@@ -43,13 +42,8 @@ try {
     });
 
     // ---- create the vault and three profiles through the UI ----
-    for (const [i, user] of users.entries()) {
+    for (const user of users) {
         await page.click('#mbx-add');
-        if (i === 0) {
-            await page.fill('#mbx-vault-pass', PASSPHRASE);
-            await page.fill('#mbx-vault-confirm', PASSPHRASE);
-            await page.click('#mbx-vault-go');
-        }
         await page.fill('#mbx-new-user', user);
         await page.fill('#mbx-new-pass', 'test');
         await page.click('#mbx-new-go');
@@ -235,8 +229,6 @@ try {
     want(state.tabs, ['Main'], 'locked wall starts with just Main');
 
     await page.click('#mbx-add');
-    await page.fill('#mbx-vault-pass', PASSPHRASE);
-    await page.click('#mbx-vault-go');
     await page.click('#mbx-load-all');
     await page.waitForFunction(n => (globalThis as never as Mbx).multibox.slots().length === n, users.length, { timeout: 15000 });
     state = await mbx();

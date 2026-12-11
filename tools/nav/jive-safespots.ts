@@ -1,4 +1,4 @@
-/** Derive the safespots and melee anchor of a Jive grind site, which feed sites.ts under scripts/JiveDragons, scripts/JiveDemons and scripts/JiveKBD.
+/** Derive the safespots and melee anchor of a Jive grind site, which feed sites.ts under scripts/JiveDragons and scripts/JiveDemons.
  *  Why: walkable is not reachable and a multi-tile body slides several tiles off its spawn, so the melee-proof set has to come from the collision pack rather than from looking at the map. */
 
 //   bun tools/nav/jive-safespots.ts [--target blue|demon|kbd] [--anywhere] [--probe x,z] [--content ~/code/rs2b2t-content] [--engine ~/code/rs2b2t-engine]

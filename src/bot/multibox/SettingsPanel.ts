@@ -1,3 +1,4 @@
+import { profileUnlockHelp } from './VaultPrompt.js';
 import { PROFILE_FILE_NAME, parseProfileFile, serializeProfileFile, type ConfirmLegacySetting, type ProfileSnapshot } from './ProfileTransfer.js';
 
 export interface SettingsPanelHooks {
@@ -7,6 +8,7 @@ export interface SettingsPanelHooks {
     replaceAll: (data: ProfileSnapshot) => Promise<void>;
     download?: (filename: string, text: string) => void;
     onImported?: (data: ProfileSnapshot) => void;
+    askEveryTime?: () => Promise<boolean>;
     beforeExport?: () => Promise<void>;
 }
 
@@ -91,6 +93,19 @@ export class SettingsPanel {
         this.err.id = 'mbx-settings-error';
 
         actions.append(exp, imp, this.fileInput);
+        if (hooks.askEveryTime) {
+            const ask = document.createElement('button');
+            ask.type = 'button';
+            ask.textContent = 'Ask every time';
+            ask.addEventListener('click', () => {
+                void hooks.askEveryTime!().then(saved => {
+                    if (saved) this.err.textContent = 'WALL will ask for your passphrase next time.';
+                }).catch(error => { this.err.textContent = String(error); });
+            });
+            const label = document.createElement('div');
+            label.textContent = 'Profile unlock';
+            actions.append(label, ask, profileUnlockHelp('mbx-settings-unlock-tip'));
+        }
         box.append(title, actions, this.err);
         this.el.appendChild(box);
     }

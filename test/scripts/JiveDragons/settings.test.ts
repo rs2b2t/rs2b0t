@@ -117,8 +117,8 @@ describe('JiveDragons Brimhaven settings', () => {
         }
     });
 
-    test('the antifire flask count and the axe show for the Brimhaven sites only', () => {
-        expect(SETTINGS.antifireDoses!.showIf).toEqual({ key: 'site', anyOf: ['brimhaven-iron', 'brimhaven-steel'] });
+    test('the fire-breathing sites offer antifire and only Brimhaven needs an axe', () => {
+        expect(SETTINGS.antifireDoses!.showIf).toEqual({ key: 'site', anyOf: ['brimhaven-iron', 'brimhaven-steel', 'kbd-lair'] });
         expect(SETTINGS.axe!.showIf).toEqual({ key: 'site', anyOf: ['brimhaven-iron', 'brimhaven-steel'] });
         expect(SETTINGS.axe!.options).toContain('Rune axe');
         expect(SETTINGS.axe!.default).toBe('Rune axe');

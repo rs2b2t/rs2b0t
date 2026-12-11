@@ -1,5 +1,5 @@
 import type { AbstractBot } from '../api/bot/Bot.js';
-import type { SettingsSchema } from './Settings.js';
+import type { SettingsBag, SettingsSchema } from './Settings.js';
 
 export interface ScriptMeta {
     name: string;
@@ -9,7 +9,7 @@ export interface ScriptMeta {
     tags?: string[];
     origin?: string;
     settingsSchema?: SettingsSchema;
-    create(): AbstractBot;
+    create(settings?: SettingsBag): AbstractBot;
 }
 
 class ScriptRegistryImpl {

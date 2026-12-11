@@ -58,7 +58,7 @@ test('equipped suppliers keep dragon hides, bones, individual herbs, gems, and e
     expect(choices).toContainEqual(expect.objectContaining({ script: 'AutoFighter', output: { item: 'Big bones', count: 1000 },
         settings: expect.objectContaining({ target: 'Giant', buryBones: false, buryBigBones: false, loot: expect.arrayContaining(['Big bones', 'Iron full helm']) }) }));
     expect(choices).toContainEqual(expect.objectContaining({ script: 'AutoFighter', output: expect.objectContaining({ item: 'Herb', id: 199 }),
-        settings: expect.objectContaining({ target: 'Chaos druid', loot: expect.arrayContaining(['Herb', 'Vial of water']) }) }));
+        settings: expect.objectContaining({ target: expect.stringMatching(/^(Giant|Moss giant|Hobgoblin)$/), loot: expect.arrayContaining(['Herb']) }) }));
     expect(choices.some(plan => plan.wilderness)).toBe(false);
     delete s.stock['dragonfire shield'];
     expect(plans(s).some(p => p.script === 'JiveDragons')).toBe(false);

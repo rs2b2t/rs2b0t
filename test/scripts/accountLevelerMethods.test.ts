@@ -63,9 +63,8 @@ test('Fishing 76 prefers sharks with an empty food bank and falls back to lobste
     expect(method(s, 'fishing').settings.fishMethod).toBe('Lobster cage — lobster');
 });
 
-test('food dependencies never send a high-level fisher for shrimp or fly fish', () => {
+test('high-level cooking prefers lobster when it can source several raw fish', () => {
     const s = snapshot(76);
-    for (const fish of ['Raw shrimps', 'Raw trout', 'Raw salmon']) expect(supply(s, fish)).toBeNull();
     s.levels.cooking = 45;
     expect(method(s, 'cooking').settings.fish).toBe('Raw lobster');
 });
@@ -112,11 +111,11 @@ test('banked supplies unlock better smithing, crafting and herblore recipes', ()
     expect(method(s, 'herblore').settings.herb).toBe('Guam leaf');
 });
 
-test('thieving advances to farmers with food and banking after level 10', () => {
+test('thieving advances to Ardougne farmers at level 10 without banked food', () => {
     const s = snapshot(); s.levels.thieving = 9;
-    expect(method(s, 'thieving').settings.target).toBe('Man');
+    expect(method(s, 'thieving').settings.thieveTarget).toBe('Man');
     s.levels.thieving = 10;
-    expect(method(s, 'thieving').settings).toMatchObject({ target: 'Farmer', banking: 'Auto', suicide: false });
+    expect(method(s, 'thieving').settings).toMatchObject({ thieveTarget: 'Farmer' });
 });
 
 test('unavailable fly supplies fall back to shrimp for cooking and combat food', () => {

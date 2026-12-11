@@ -5,7 +5,7 @@ import { ITEM_DB } from '../../data/itemdb.js';
 import { wildernessLevelAt } from '../../event/webwalk/wilderness.js';
 import { SECONDARY_SOURCES, DRAGONFIRE_SHIELD } from '../../data/herbloreSecondarySources.js';
 import { GEMS } from '../../data/gems.js';
-import { FISH, POTIONS, WOODS } from './catalog.js';
+import { FISH, isSupplyCatch, POTIONS, WOODS } from './catalog.js';
 import { trainingTier } from './combatProgression.js';
 import { combatPlan } from './combat.js';
 import { crowdBlocked } from './crowding.js';
@@ -46,7 +46,9 @@ export function supplierProduction(snapshot: LevelerSnapshot, memory: SessionMem
 
     const products: Record<string, number> = { Coal: 1, 'Iron ore': 1, 'Bronze bar': 0, 'Iron bar': 1, 'Steel bar': 1 };
     for (const wood of WOODS) products[wood.item] = productionTier(wood.level);
-    for (const fish of FISH) products['Raw ' + fish.food.toLowerCase()] = productionTier(fish.level);
+    for (const fish of FISH) {
+        if (isSupplyCatch(s.levels.fishing, fish)) products['Raw ' + fish.food.toLowerCase()] = productionTier(fish.level);
+    }
     if (s.quests['Rune Mysteries Quest']) {
         products['Rune essence'] = 1;
         for (const rune of ['Air rune', 'Water rune', 'Earth rune', 'Fire rune', 'Cosmic rune', 'Nature rune', 'Law rune']) {
@@ -113,7 +115,7 @@ export function supplierProduction(snapshot: LevelerSnapshot, memory: SessionMem
             return;
         }
         const meal = plan.needs.find(need => need.item === plan.food);
-        const dragon = plan.script === 'GreenDragon' || plan.script === 'JiveDragons';
+        const dragon = plan.script === 'JiveDragons';
         const foods = dragon ? ['Shark', 'Lobster'] : ['Shark', 'Swordfish', 'Lobster', 'Salmon', 'Trout', 'Shrimps'];
         const food = meal && foods.find(name => stockOf(s, name) >= meal.count);
         if (meal && !food) return;
@@ -127,21 +129,21 @@ export function supplierProduction(snapshot: LevelerSnapshot, memory: SessionMem
     const combatTier = trainingTier(s.levels);
     const camps = [
         ['Chicken', 'Feather', 0, combatTier === 0], ['Cow', 'Cow hide', 0, combatTier < 3],
-        ['Giant', 'Big bones', 1, true], ['Chaos druid', 'Herb', 1, true]
+        ['Giant', 'Big bones', 1, true]
     ] as const;
     for (const [target, item, tier, eligible] of camps) {
         if (!eligible) continue;
-        const herb = item === 'Herb';
-        hunt(combatPlan(s, OBJECTIVE, memory, random, herb ? '#199' : item, target), target, item, tier, herb ? 199 : undefined);
+        hunt(combatPlan(s, OBJECTIVE, memory, random, item, target), target, item, tier);
     }
-    const dragon = dragonPrayer(s, memory, random, 'supply');
-    const camp = ADULT_DRAGONS.find(site => site.id === dragon?.id);
-    if (dragon && camp) {
-        const { hide, target } = camp;
+    const herbs = combatPlan(s, OBJECTIVE, memory, random, '#199');
+    if (herbs) hunt(herbs, String(herbs.settings.target), 'Herb', 1, 199);
+    for (const camp of ADULT_DRAGONS) {
+        const dragon = dragonPrayer(s, memory, random, 'supply', camp.id);
+        if (!dragon) continue;
+        const { hide, target, supplyTier } = camp;
         const partial = (key: string) => bankedStockOf(s, key) % ECONOMY_SALE_LOT;
-        const tier = dragon.wilderness ? 3 : 2;
-        if (partial('#' + hide) > partial('Dragon bones')) hunt(dragon, target, 'Dragonhide', tier, hide);
-        else hunt(dragon, target, 'Dragon bones', tier);
+        if (partial('#' + hide) > partial('Dragon bones')) hunt(dragon, target, 'Dragonhide', supplyTier, hide);
+        else hunt(dragon, target, 'Dragon bones', supplyTier);
     }
 
     if (stockOf(s, 'Coins') >= 200) add({ ...bankJob('FlaxAIO', 'Flax', { picking: true, spinning: false }, [{ item: 'Coins', count: 200, carry: 200 }]),

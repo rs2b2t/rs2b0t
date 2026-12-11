@@ -163,8 +163,10 @@ export function sourceKit(snap: QuestSnapshot): QuestStep | null {
 }
 
 /** What the kit is still short of, for the stop message. */
-export function kitShortfall(snap: QuestSnapshot): string[] {
-    const short = KIT.filter(({ item, qty }) => carried(snap, item) < qty)
+export function kitShortfall(snap: QuestSnapshot, reentry = false): string[] {
+    const kit = reentry ? KIT.map(supply => supply.item === UP_ITEM.BRONZE_ARROW || supply.item === UP_ITEM.ROPE
+        ? { ...supply, qty: 1 } : supply) : KIT;
+    const short = kit.filter(({ item, qty }) => carried(snap, item) < qty)
         .map(({ item, qty, reason }) => `${qty}x ${item.name} (${reason}), have ${carried(snap, item)}`);
     if (!bowCarried(snap)) {
         short.push('a bow (firing the bridge stay rope), have none');

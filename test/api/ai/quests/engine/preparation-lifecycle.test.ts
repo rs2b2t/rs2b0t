@@ -85,6 +85,18 @@ function pendingPreparation(engine: QuestEngine): void {
         reset: new QuestBankReset('Trout'), phase: 'bank', tries: 0 };
 }
 
+test('a mid-quest food request reaches preparation after the bank refresh', async () => {
+    const { engine, host, state } = fixture();
+    const food = { item: 'Lobster', count: 8 };
+    spyOn(runemysteries, 'decide').mockReturnValue({ kind: 'wait', reason: 'restock Lobster', prepareFood: food });
+    spyOn(QuestBankReset.prototype, 'prepare').mockResolvedValue(true);
+    const prepare = mock(async () => 'working' as const);
+    host.prepare = prepare;
+    await engine.execute();
+    expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ food }));
+    expect(state.questActions).toBe(0);
+});
+
 test('another Restart during partial recovery preserves and restores the original loadout', async () => {
     const { engine, state } = fixture();
     let pack: RecoveryItem[] = [{ id: 1438, name: 'Air talisman', count: 1 }];
@@ -196,4 +208,21 @@ test('a failed activity exit retains the quest pack snapshot and stops after bou
     expect(restore).not.toHaveBeenCalled();
     expect(engine['preparation']).toBe(task);
     expect(state.finished).toContain('Arena exit failed');
+});
+
+test('bank recovery uses the stock it just saw instead of triggering a second preparation reset', async () => {
+    const {engine, state} = fixture();
+    runemysteries.food = 8;
+    state.restart = true;
+    spyOn(QuestBankReset.prototype, 'tick').mockImplementation(async (_module, _snap, _log, readBank) => {
+        state.bank = true;
+        readBank?.();
+        state.bank = false;
+        return true;
+    });
+    const bankingAgain = spyOn(QuestBankReset.prototype, 'prepare').mockResolvedValue(false);
+    for (let i = 0; i < 8 && !state.questActions; i++) await engine.execute();
+    expect(bankingAgain).not.toHaveBeenCalled();
+    expect(state.questActions).toBe(1);
+    expect(state.withdrawals).toEqual(['Coins', 'Trout']);
 });

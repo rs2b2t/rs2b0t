@@ -157,6 +157,32 @@ describe('Temple of Ikov decide', () => {
         expect(label(step)).toBe('custom:string the yew shortbow');
     });
 
+    test('stage 10 at Edgeville withdraws the banked lit candle before fetching the boots', () => {
+        const state = snap(IKOV_STAGE.STARTED, {
+            tile: { x: 3094, z: 3491, level: 0 },
+            inv: [[IKOV_OBJ.PENDANT_LUCIEN, 1], [IKOV_OBJ.KNIFE, 1], [IKOV_OBJ.TINDERBOX, 1]],
+            invNames: [['coins', 1000], ['tinderbox', 1], ['knife', 1], ['pendant of lucien', 1]],
+            bank: [[IKOV_OBJ.LIT_CANDLE, 1], [IKOV_OBJ.YEW_SHORTBOW, 1]]
+        });
+        expect(decide(state)).toEqual({ kind: 'withdraw', items: [{ name: IKOV_NAME.LIT_CANDLE, id: IKOV_OBJ.LIT_CANDLE, qty: 1 }] });
+        state.invIds = new Map([...state.invIds!, [IKOV_OBJ.LIT_CANDLE, 1]]);
+        expect(label(decide(state))).toBe('custom:fetch the boots of lightness');
+    });
+
+    test('a banked unlit candle needs a tinderbox in the dungeon pack', () => {
+        const state = snap(IKOV_STAGE.STARTED, {
+            inv: [[IKOV_OBJ.PENDANT_LUCIEN, 1], [IKOV_OBJ.KNIFE, 1]],
+            bank: [[IKOV_OBJ.UNLIT_CANDLE, 1], [IKOV_OBJ.TINDERBOX, 1], [IKOV_OBJ.YEW_SHORTBOW, 1]]
+        });
+        const step = decide(state);
+        expect(step.kind === 'withdraw' && step.items.map(item => item.id)).toEqual([IKOV_OBJ.UNLIT_CANDLE, IKOV_OBJ.TINDERBOX]);
+    });
+
+    test('a character who already owns a bow still sources a missing knife for the boots web', () => {
+        const state = snap(IKOV_STAGE.STARTED, { inv: KIT.filter(([id]) => id !== IKOV_OBJ.KNIFE) });
+        expect(decide(state)).toMatchObject({ kind: 'grabGround', item: IKOV_NAME.KNIFE });
+    });
+
     test('the whole kit banked sends the bot down for the boots', () => {
         const step = decide(snap(IKOV_STAGE.STARTED, { inv: [[IKOV_OBJ.PENDANT_LUCIEN, 1]], bank: KIT }));
         // Why: the pack is empty, so the candle and the knife are withdrawn before the descent.
@@ -399,6 +425,11 @@ describe('Temple of Ikov decide', () => {
     test('the spent roots never re-open the farm', () => {
         const step = decide(snap(IKOV_STAGE.PAID_WINELDA, { inv: [] }));
         expect(label(step)).toBe('custom:join the Guardians of Armadyl');
+    });
+
+    test('resuming past the ferry with an unread bank continues on the far side', () => {
+        expect(label(decide(snap(IKOV_STAGE.PAID_WINELDA, { bankKnown: false })))).toBe('custom:join the Guardians of Armadyl');
+        expect(label(decide(snap(IKOV_STAGE.HELPING_ARMADYL, { bankKnown: false })))).toBe('custom:leave the temple and banish Lucien');
     });
 
     test('the guardians joined ends in Lucien', () => {

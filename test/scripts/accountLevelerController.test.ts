@@ -4,7 +4,8 @@ import AccountLeveler from '#/bot/scripts/AccountLeveler/AccountLeveler.js';
 import AutoFighter from '#/bot/scripts/AutoFighter/AutoFighter.js';
 import { SolveClue } from '#/bot/api/ai/clues/SolveClue.js';
 import { reader } from '#/bot/adapter/ClientAdapter.js';
-import { planNext } from '#/bot/scripts/AccountLeveler/planner.js';
+import { enabledSkills, planNext } from '#/bot/scripts/AccountLeveler/planner.js';
+import type { Decision } from '#/bot/scripts/AccountLeveler/types.js';
 import { LoopingBot } from '#/bot/api/bot/Bot.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
 import { Equipment } from '#/bot/api/equipment/Equipment.js';
@@ -62,6 +63,8 @@ test.each([false, true])('an expired combat session keeps its clue unless progre
         for (const patch of patches) patch.mockRestore();
     }
 });
+
+const fundedBank = { id: 995, name: 'Coins', count: 100000, slot: 0, comId: 5382, ops: [] };
 
 test('a pending bank operation reports its action and position without claiming progress', async () => {
     let now = 1000;
@@ -308,7 +311,7 @@ test.each([0, 200])('parent travel hands crossings to the safe route planner wit
         spyOn(Skills, 'level').mockImplementation(skill => skill === 'cooking' ? 20 : 70),
         spyOn(Skills, 'xp').mockReturnValue(0),
         spyOn(Bank, 'ready').mockReturnValue(true),
-        spyOn(Bank, 'items').mockReturnValue([]),
+        spyOn(Bank, 'items').mockReturnValue([fundedBank]),
         spyOn(Inventory, 'items').mockReturnValue([]),
         spyOn(Equipment, 'items').mockReturnValue([]),
         spyOn(bot['supplies'], 'bank').mockResolvedValue(true),
@@ -477,6 +480,34 @@ test('empty shop stock retries without blacklisting the item or the activity', a
     } finally { bot.onStop(); for (const patch of patches) patch.mockRestore(); }
 });
 
+test.each([false, true])('Cooking 65 chooses its next catch after running out of shrimp: explicit output=%s', async explicit => {
+    const bot = new AccountLeveler();
+    const levels = Object.fromEntries(enabledSkills.map(skill => [skill, 65]));
+    bot['snapshot'] = () => ({ levels, stock: { coins: 100000, 'lobster pot': 1, 'small fishing net': 1 },
+        bankReady: true, quests: {}, target: 70, wilderness: false, now: 1000 });
+    const decisions: Decision[] = [];
+    bot['enactDecision'] = async decision => { decisions.push(decision); };
+    const patches = [
+        spyOn(Game, 'sceneReady').mockReturnValue(true), spyOn(Game, 'inCombat').mockReturnValue(false),
+        spyOn(Game, 'myName').mockReturnValue(null), spyOn(Bank, 'isOpen').mockReturnValue(true),
+        spyOn(Bank, 'items').mockReturnValue([]), spyOn(Inventory, 'items').mockReturnValue([]),
+        spyOn(bot['supplies'], 'bank').mockResolvedValue(true)
+    ];
+    try {
+        bot['shoppingChecked'] = true;
+        bot['session'].start({ id: 'cook-shrimps', objective: 'cooking', label: 'Cook shrimps', script: 'CookBot',
+            needs: [{ item: 'Raw shrimps', count: 28 }], settings: { fish: 'Raw shrimps' },
+            ...(explicit ? { output: { item: 'Shrimps', count: 24 } } : {}) }, Date.now(), () => 0);
+        bot['phase'] = 'train';
+        await bot.loop();
+        await bot.loop();
+        const raw = explicit ? 'Raw shrimps' : 'Raw lobster';
+        expect(decisions).toMatchObject([{ kind: 'activity', queue: [
+            { script: 'Fisher', output: { item: raw } }, { script: 'CookBot', settings: { fish: raw } }
+        ] }]);
+    } finally { bot.onStop(); for (const patch of patches) patch.mockRestore(); }
+});
+
 test('consuming the last equipped arrow triggers resupply rather than a failed combat attempt', async () => {
     const bot = new AccountLeveler();
     const patches = [
@@ -587,15 +618,15 @@ test('blocked supplies are rechecked and training starts when supplies arrive', 
         spyOn(Game, 'myName').mockReturnValue(null),
         spyOn(Game, 'tile').mockReturnValue({ x: 3092, z: 3245, level: 0 }),
         spyOn(Game, 'inCombat').mockReturnValue(false),
-        spyOn(Skills, 'level').mockImplementation(skill => skill === 'fishing' ? 1 : 40),
+        spyOn(Skills, 'level').mockImplementation(skill => skill === 'fishing' ? 1 : 70),
         spyOn(Skills, 'xp').mockReturnValue(0),
         spyOn(Bank, 'ready').mockReturnValue(true),
-        spyOn(Bank, 'items').mockImplementation(() => stocked ? [{ id: 303, name: 'Small fishing net', count: 1, slot: 0, comId: 5382, ops: [] }] : []),
+        spyOn(Bank, 'items').mockImplementation(() => stocked ? [fundedBank, { id: 303, name: 'Small fishing net', count: 1, slot: 1, comId: 5382, ops: [] }] : [fundedBank]),
         spyOn(Bank, 'close').mockResolvedValue(true),
         spyOn(Inventory, 'items').mockReturnValue([]),
         spyOn(Equipment, 'items').mockReturnValue([]),
-        spyOn(bot['supplies'], 'stock').mockReturnValue({ 'small fishing net': 1 }),
-        spyOn(bot['supplies'], 'held').mockReturnValue(1),
+        spyOn(bot['supplies'], 'stock').mockImplementation(() => ({ 'small fishing net': stocked ? 1 : 0, coins: fundedBank.count })),
+        spyOn(bot['supplies'], 'held').mockImplementation(item => item === 'Coins' ? 200 : 1),
         spyOn(bot['supplies'], 'equipment').mockReturnValue([]),
         spyOn(bot['supplies'], 'deposit').mockResolvedValue(),
         spyOn(bot['supplies'], 'withdraw').mockResolvedValue(true),
@@ -605,7 +636,7 @@ test('blocked supplies are rechecked and training starts when supplies arrive', 
     ];
     try {
         bot['shoppingChecked'] = true;
-        bot['unavailableItems'].add('small fishing net');
+        bot['temporarilyUnavailable'].set('small fishing net', now + 5 * 30000);
         for (let attempt = 0; attempt < 5; attempt++) {
             await bot.loop();
             expect(finish).not.toHaveBeenCalled();
@@ -637,7 +668,7 @@ test('reaching every target still finishes the leveler', async () => {
         spyOn(Game, 'myName').mockReturnValue(null),
         spyOn(Skills, 'level').mockReturnValue(70),
         spyOn(Bank, 'ready').mockReturnValue(true),
-        spyOn(Bank, 'items').mockReturnValue([]),
+        spyOn(Bank, 'items').mockReturnValue([fundedBank]),
         spyOn(Bank, 'close').mockResolvedValue(true),
         spyOn(Inventory, 'items').mockReturnValue([]),
         spyOn(Equipment, 'items').mockReturnValue([]),
@@ -776,7 +807,7 @@ test('a routine bank check sorts the open bank before selecting work', async () 
     bot.settings = new SettingsBag({ supplySeers: false });
     const sort = spyOn(bankSorting, 'sortBank').mockResolvedValue({ sorted: true, moves: 1, mode: 'swap', unmatched: [], reason: 'sorted' });
     const patches = [sort, spyOn(bot['supplies'], 'bank').mockResolvedValue(true), spyOn(Bank, 'close').mockResolvedValue(true),
-        spyOn(Game, 'myName').mockReturnValue(null), spyOn(Bank, 'items').mockReturnValue([]), spyOn(Skills, 'level').mockReturnValue(70),
+        spyOn(Game, 'myName').mockReturnValue(null), spyOn(Bank, 'items').mockReturnValue([fundedBank]), spyOn(Skills, 'level').mockReturnValue(70),
         spyOn(Bank, 'ready').mockReturnValue(true), spyOn(bot, 'requestFinish').mockImplementation(() => {})];
     try {
         bot['shoppingChecked'] = true;
