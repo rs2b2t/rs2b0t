@@ -1,4 +1,4 @@
-// Live GreenDragon proof: [base]. Case 1, a hard clue on the ground with a pack full of lobsters: spend food for the slot, take the clue by obj id, hand to SolveClue, leave the wilderness, open a bank.
+// Live JiveDragons proof: [base]. Case 1, a hard clue on the ground with a pack full of lobsters: spend food for the slot, take the clue by obj id, hand to SolveClue, leave the wilderness, open a bank.
 // Case 2, clues off and teleported off the field: the bot walks itself back. Proven on a short hop rather than a full trail, which is slow and flakes on the known nav-island destinations.
 // Potion cases: a pack of flasks in empty wilderness stays sealed, and the dose only lands once a dragon is engaged.
 
@@ -164,9 +164,9 @@ async function equip(page: Page, id: number, op: string, wornName: string): Prom
 async function startBot(page: Page): Promise<void> {
     await page.evaluate(() => {
         const g = globalThis as never as Api;
-        const meta = g.rs2b0t.registry.get('GreenDragon');
+        const meta = g.rs2b0t.registry.get('JiveDragons');
         if (!meta) {
-            throw new Error('GreenDragon is not registered');
+            throw new Error('JiveDragons is not registered');
         }
         g.rs2b0t.runner.start(meta);
     });
@@ -193,12 +193,13 @@ async function prepare(page: Page, user: string, at: { x: number; z: number }): 
 
 async function caseClueHandover(page: Page, user: string): Promise<void> {
     await prepare(page, user, QUIET_FIELD);
-    await setSettings(page, 'GreenDragon', {
+    await setSettings(page, 'JiveDragons', {
+        site: 'wilderness-green',
         solveClues: true,
         logDetail: 'Verbose',
         foodReserve: 4,
         food: 'Tuna',
-        anchorTile: `${QUIET_FIELD.x},${QUIET_FIELD.z},0`
+        wild_anchorTile: `${QUIET_FIELD.x},${QUIET_FIELD.z},0`
     });
 
     await give(page, 'rune_scimitar', SCIMITAR, 1);
@@ -236,7 +237,7 @@ async function caseClueHandover(page: Page, user: string): Promise<void> {
     console.log(`seeded: pack FULL (${setup.lobsters} tuna), hard clue #${HARD_CLUE} on the ground`);
 
     await startBot(page);
-    console.log('GreenDragon started (clues on)');
+    console.log('JiveDragons started (clues on)');
 
     // 1. spends food for the slot instead of walking to the bank
     const freed = await page
@@ -330,7 +331,7 @@ async function caseClueHandover(page: Page, user: string): Promise<void> {
 
 async function caseRegainControl(page: Page, user: string): Promise<void> {
     await prepare(page, user, ANCHOR);
-    await setSettings(page, 'GreenDragon', { solveClues: false, logDetail: 'Verbose' });
+    await setSettings(page, 'JiveDragons', { site: 'wilderness-green', solveClues: false, logDetail: 'Verbose' });
 
     // Gear first, bulk food after, fewer inventory updates in flight between
     // the two equips, which is where a stale snapshot loses the shield.
@@ -355,7 +356,7 @@ async function caseRegainControl(page: Page, user: string): Promise<void> {
     console.log(`stranded ${offBy} tiles off the field at (${at.x},${at.z})`);
 
     await startBot(page);
-    console.log('GreenDragon started (clues off), off the field');
+    console.log('JiveDragons started (clues off), off the field');
 
     const returned = await page
         .waitForFunction(
@@ -379,12 +380,13 @@ async function caseBuryBones(page: Page, user: string): Promise<void> {
     await prepare(page, user, QUIET_FIELD);
     // Bones deliberately left OUT of the loot list: burying must force them to
     // be looted and buried anyway.
-    await setSettings(page, 'GreenDragon', {
+    await setSettings(page, 'JiveDragons', {
+        site: 'wilderness-green',
         solveClues: false,
         buryBones: true,
         logDetail: 'Verbose',
-        loot: 'Dragonhide',
-        anchorTile: `${QUIET_FIELD.x},${QUIET_FIELD.z},0`
+        wild_loot: 'Dragonhide',
+        wild_anchorTile: `${QUIET_FIELD.x},${QUIET_FIELD.z},0`
     });
 
     await give(page, 'rune_scimitar', SCIMITAR, 1);
@@ -407,7 +409,7 @@ async function caseBuryBones(page: Page, user: string): Promise<void> {
     console.log(`seeded: 1 Dragon bones held + 1 on the ground, prayer xp ${prayerBefore}, bones NOT in the loot list`);
 
     await startBot(page);
-    console.log('GreenDragon started (bury on)');
+    console.log('JiveDragons started (bury on)');
 
     // 1. buries what it is holding, Prayer xp is the proof, not the slot count
     const gainedXp = await page
@@ -435,7 +437,7 @@ async function caseBuryBones(page: Page, user: string): Promise<void> {
 
 async function caseDepositControl(page: Page, user: string): Promise<void> {
     await prepare(page, user, { x: 3094, z: 3493 });
-    await setSettings(page, 'GreenDragon', { solveClues: false, logDetail: 'Verbose', bankTile: '3094,3493,0', anchorTile: '3094,3493,0' });
+    await setSettings(page, 'JiveDragons', { site: 'wilderness-green', solveClues: false, logDetail: 'Verbose', wild_greenBankTile: '3094,3493,0', wild_anchorTile: '3094,3493,0' });
     await give(page, 'dragon_bones', DRAGON_BONES, 27);
     const before = await page.evaluate(() => (globalThis as never as Api).__rs2b0t.Inventory.used());
     console.log(`control: pack ${before}/28 of non-keep junk at the Edgeville bank`);
@@ -445,7 +447,7 @@ async function caseDepositControl(page: Page, user: string): Promise<void> {
         .then(() => true).catch(() => false);
     await dump(page, 'deposit control', 25);
     if (!shrank) {
-        fail('CONTROL: GreenDragon own bank run also deposited nothing -> Bank.depositAllMatching is broken generally');
+        fail('CONTROL: JiveDragons own bank run also deposited nothing -> Bank.depositAllMatching is broken generally');
     }
     console.log('CONTROL PASS — depositAllMatching does work for the ordinary bank run');
 }
@@ -455,7 +457,7 @@ async function caseDepositControl(page: Page, user: string): Promise<void> {
  *  Why: low hp and no food stay true after arriving, so Escape re-walks a zero-tile path and logs forever while BankRun sits below it. */
 async function caseFleeAndRecover(page: Page, user: string): Promise<void> {
     await prepare(page, user, ANCHOR);
-    await setSettings(page, 'GreenDragon', { solveClues: false, logDetail: 'Verbose', foodWithdraw: 10 });
+    await setSettings(page, 'JiveDragons', { site: 'wilderness-green', solveClues: false, logDetail: 'Verbose', foodWithdraw: 10 });
     await give(page, 'rune_scimitar', SCIMITAR, 1);
     await give(page, 'antidragonbreathshield', SHIELD, 1);
     await equip(page, SCIMITAR, 'Wield', 'Rune scimitar');
@@ -474,7 +476,7 @@ async function caseFleeAndRecover(page: Page, user: string): Promise<void> {
     console.log(`stranded in the field at ${start.hp}hp with no food`);
 
     await startBot(page);
-    console.log('GreenDragon started (panic state)');
+    console.log('JiveDragons started (panic state)');
 
     const recovered = await page
         .waitForFunction(
@@ -530,13 +532,14 @@ async function caseFleeAndRecover(page: Page, user: string): Promise<void> {
 /** Standing in the wilderness with flasks in the pack is not a reason to drink one. */
 async function casePotionHold(page: Page, user: string): Promise<void> {
     await prepare(page, user, QUIET_FIELD);
-    await setSettings(page, 'GreenDragon', {
+    await setSettings(page, 'JiveDragons', {
+        site: 'wilderness-green',
         solveClues: false,
         buryBones: false,
-        usePotions: true,
+        wild_usePotions: true,
         logDetail: 'Verbose',
-        anchorTile: `${QUIET_FIELD.x},${QUIET_FIELD.z},0`,
-        bankTile: `${QUIET_FIELD.x},${QUIET_FIELD.z},0`
+        wild_anchorTile: `${QUIET_FIELD.x},${QUIET_FIELD.z},0`,
+        wild_greenBankTile: `${QUIET_FIELD.x},${QUIET_FIELD.z},0`
     });
     await give(page, 'rune_scimitar', SCIMITAR, 1);
     await give(page, 'antidragonbreathshield', SHIELD, 1);
@@ -553,7 +556,7 @@ async function casePotionHold(page: Page, user: string): Promise<void> {
     console.log(`parked in empty wilderness at (${QUIET_FIELD.x},${QUIET_FIELD.z}) with both flasks, attack ${base.attack}, strength ${base.strength}`);
 
     await startBot(page);
-    console.log('GreenDragon started (potions on, no dragons in reach)');
+    console.log('JiveDragons started (potions on, no dragons in reach)');
     await page.waitForTimeout(60_000);
     await dump(page, 'after a minute with nothing to fight', 20);
 
@@ -581,12 +584,13 @@ async function casePotionHold(page: Page, user: string): Promise<void> {
 /** The dose lands mid-fight, and the drained flask does not squat a slot. */
 async function casePotionSip(page: Page, user: string): Promise<void> {
     await prepare(page, user, ANCHOR);
-    await setSettings(page, 'GreenDragon', {
+    await setSettings(page, 'JiveDragons', {
+        site: 'wilderness-green',
         solveClues: false,
         buryBones: false,
-        usePotions: true,
+        wild_usePotions: true,
         logDetail: 'Verbose',
-        anchorTile: `${ANCHOR.x},${ANCHOR.z},0`
+        wild_anchorTile: `${ANCHOR.x},${ANCHOR.z},0`
     });
     await give(page, 'rune_scimitar', SCIMITAR, 1);
     await give(page, 'antidragonbreathshield', SHIELD, 1);
@@ -601,7 +605,7 @@ async function casePotionSip(page: Page, user: string): Promise<void> {
     console.log(`at the dragon field with Super attack(1) + Super strength(3), attack base ${base}`);
 
     await startBot(page);
-    console.log('GreenDragon started (potions on, dragons in reach)');
+    console.log('JiveDragons started (potions on, dragons in reach)');
 
     const boosted = await page
         .waitForFunction(
@@ -663,13 +667,14 @@ async function casePotionSip(page: Page, user: string): Promise<void> {
 /** The bank trip keeps the flask it is holding and tops the missing one up. */
 async function casePotionRestock(page: Page, user: string): Promise<void> {
     await prepare(page, user, { x: 3094, z: 3493 });
-    await setSettings(page, 'GreenDragon', {
+    await setSettings(page, 'JiveDragons', {
+        site: 'wilderness-green',
         solveClues: false,
         buryBones: false,
-        usePotions: true,
+        wild_usePotions: true,
         logDetail: 'Verbose',
-        bankTile: '3094,3493,0',
-        anchorTile: '3094,3493,0'
+        wild_greenBankTile: '3094,3493,0',
+        wild_anchorTile: '3094,3493,0'
     });
     await give(page, 'rune_scimitar', SCIMITAR, 1);
     await give(page, 'antidragonbreathshield', SHIELD, 1);
@@ -695,7 +700,7 @@ async function casePotionRestock(page: Page, user: string): Promise<void> {
     console.log('at the Edgeville bank holding 1 Super attack(3), none of strength, 5 of each banked');
 
     await startBot(page);
-    console.log('GreenDragon started (bank run due, potions on)');
+    console.log('JiveDragons started (bank run due, potions on)');
 
     const stocked = await page
         .waitForFunction(
@@ -768,4 +773,4 @@ client.cleanup();
 if (failed) {
     process.exit(1);
 }
-console.log('\nall GreenDragon cases passed');
+console.log('\nall JiveDragons cases passed');

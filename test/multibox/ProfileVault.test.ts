@@ -185,15 +185,15 @@ describe('ProfileVault', () => {
 
 // Encrypt an arbitrary payload as ProfileVault does, so migration and
 // corruption paths can be exercised against blobs the current code never writes.
-async function writeBlob(pass: string, payload: unknown): Promise<void> {
+async function writeBlob(pass: string, payload: unknown, iterations = 310000): Promise<void> {
     const enc = new TextEncoder();
     const salt = crypto.getRandomValues(new Uint8Array(16));
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const material = await crypto.subtle.importKey('raw', enc.encode(pass), 'PBKDF2', false, ['deriveKey']);
-    const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 310000, hash: 'SHA-256' }, material, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+    const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations, hash: 'SHA-256' }, material, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
     const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(JSON.stringify(payload))));
     const b64 = (bytes: Uint8Array) => btoa(Array.from(bytes, b => String.fromCharCode(b)).join(''));
-    localStorage.setItem(KEY, JSON.stringify({ v: 1, kdf: 'PBKDF2-SHA256', iter: 310000, salt: b64(salt), iv: b64(iv), ct: b64(ct) }));
+    localStorage.setItem(KEY, JSON.stringify({ v: 1, kdf: 'PBKDF2-SHA256', iter: iterations, salt: b64(salt), iv: b64(iv), ct: b64(ct) }));
 }
 
 function quotaLimitedStorage() {
@@ -563,4 +563,72 @@ describe('ProfileVault worlds', () => {
             expect(localStorage.getItem(KEY)).toBe(raw);
         });
     }
+});
+
+describe('remembered profile keys', () => {
+    function device() {
+        const keys = new Map<string, CryptoKey>();
+        return {
+            async read(id: string) { return keys.get(id); },
+            async write(id: string, key: CryptoKey) { keys.set(id, key); },
+            async remove(id: string) { keys.delete(id); }
+        };
+    }
+
+    test('opens an existing vault after one manual unlock and keeps the original passphrase usable', async () => {
+        const keys = device();
+        const original = new ProfileVault(localStorage, keys);
+        await original.setup('wall-pass');
+        await original.upsert({ username: 'alice', password: 'game-pass', world: 2 });
+        const ciphertext = localStorage.getItem(KEY);
+        const upgraded = new ProfileVault(localStorage, keys);
+        expect(await upgraded.openOnDevice()).toBe(false);
+        expect(await upgraded.unlock('wrong', true)).toBe(false);
+        expect(await upgraded.unlock('wall-pass', true)).toBe(true);
+        const restarted = new ProfileVault(localStorage, keys);
+        expect(await restarted.openOnDevice()).toBe(true);
+        expect(restarted.snapshot()).toEqual(original.snapshot());
+        expect(localStorage.getItem(KEY)).toBe(ciphertext);
+        expect(await new ProfileVault().unlock('wall-pass')).toBe(true);
+    });
+
+    test('keeps the original passphrase after editing a remembered vault with an older work factor', async () => {
+        const keys = device();
+        await writeBlob('old-wall-pass', [{ username: 'alice', password: 'game' }], 100000);
+        const upgraded = new ProfileVault(localStorage, keys);
+        expect(await upgraded.unlock('old-wall-pass', true)).toBe(true);
+        const restarted = new ProfileVault(localStorage, keys);
+        expect(await restarted.openOnDevice()).toBe(true);
+        await restarted.setWorld('alice', 3);
+        await restarted.forgetKey();
+        const shared = new ProfileVault(localStorage, keys);
+        expect(await shared.openOnDevice()).toBe(false);
+        expect(await shared.unlock('old-wall-pass')).toBe(true);
+        expect(shared.list()[0].world).toBe(3);
+    });
+
+    test('creates a vault without a passphrase, then switches it to ask every time', async () => {
+        const keys = device();
+        const vault = new ProfileVault(localStorage, keys);
+        expect(await vault.openOnDevice()).toBe(true);
+        await vault.upsert({ username: 'alice', password: 'game-pass', world: 3 });
+        const restored = new ProfileVault(localStorage, keys);
+        expect(await restored.openOnDevice()).toBe(true);
+        await restored.requirePassphrase('shared');
+        const locked = new ProfileVault(localStorage, keys);
+        expect(await locked.openOnDevice()).toBe(false);
+        expect(await locked.unlock('shared')).toBe(true);
+        expect(locked.snapshot()).toEqual(vault.snapshot());
+    });
+
+    test('keeps plaintext legacy profiles if the device cannot save a key', async () => {
+        const keys = device();
+        keys.write = async () => { throw new Error('unavailable'); };
+        const legacy = JSON.stringify([{ username: 'alice', password: 'legacy' }]);
+        localStorage.setItem(LEGACY_KEY, legacy);
+        const vault = new ProfileVault(localStorage, keys);
+        expect(await vault.openOnDevice()).toBe(false);
+        expect(localStorage.getItem(LEGACY_KEY)).toBe(legacy);
+        expect(localStorage.getItem(KEY)).toBeNull();
+    });
 });

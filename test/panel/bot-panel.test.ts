@@ -431,3 +431,23 @@ test.each(['local', 'session'])('restores a NatureCrafter selection from %s stor
         if (previous) ScriptRegistry.register(previous);
     }
 });
+
+test('a WALL frame restores the old KBD selection and mage settings before the roster opens', () => {
+    setURL(PLAIN_URL + '?box=alice');
+    const previous = ScriptRegistry.get('JiveDragons');
+    ScriptRegistry.register({ name: 'JiveDragons', description: '', create: () => { throw new Error('unused'); } });
+    localStorage.setItem('rs2b0t:alice:selectedScript', 'JiveKBD');
+    sessionStorage.removeItem('rs2b0t:alice:selectedScript');
+    localStorage.setItem('rs2b0t:alice:set:JiveKBD:staff', 'Staff of air');
+    try {
+        const root = document.createElement('div');
+        const panel = new BotPanel(root, { selfTestMissing: [], addDrawListener: () => {} } as unknown as BotHostImpl);
+        expect(panel.selectedScriptName()).toBe('JiveDragons');
+        expect(localStorage.getItem('rs2b0t:alice:set:JiveDragons:site')).toBe('kbd-lair');
+        expect(localStorage.getItem('rs2b0t:alice:set:JiveDragons:kbd_combatStyle')).toBe('mage');
+        expect(localStorage.getItem('rs2b0t:alice:set:JiveDragons:kbd_staff')).toBe('Staff of air');
+    } finally {
+        ScriptRegistry.unregister('JiveDragons');
+        if (previous) ScriptRegistry.register(previous);
+    }
+});

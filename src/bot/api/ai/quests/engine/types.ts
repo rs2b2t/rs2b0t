@@ -1,6 +1,7 @@
 import type Tile from '../../../../geometry/Tile.js';
 import type { WorldTile } from '../../../../adapter/ClientAdapter.js';
 import type { QuestStatus } from '#/bot/api/ui/questlog/Quests.js';
+import type { QuestPreparationRequest } from './preparationTypes.js';
 import type { QuestRecord } from '../types.js';
 import type { NpcStop, LadderHop } from '../exec/primitives.js';
 
@@ -73,7 +74,7 @@ export type QuestStep =
     | { kind: 'mineRock'; rock: string; item: string; qty: number; anchor: Tile }
     | { kind: 'buy'; item: string; alternative?: string; qty: number; shop: { npc: string; anchor: Tile }; estGp: number; bank?: Tile }
     | { kind: 'custom'; name: string; cooperative?: boolean; run: (log: (m: string) => void) => Promise<boolean> }
-    | { kind: 'wait'; reason: string; cooperative?: boolean }
+    | { kind: 'wait'; reason: string; cooperative?: boolean; prepareFood?: QuestPreparationRequest['food'] }
     | { kind: 'done' };
 
 export type ProtectionKind = 'melee' | 'magic' | 'missiles';

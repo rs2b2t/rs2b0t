@@ -89,9 +89,9 @@ export class Desk {
         }
     }
 
-    pruneIntents(nowMs: number, ttlMs: number): void {
+    pruneIntents(nowMs: number, ttlMs: number, present?: ReadonlySet<string>): void {
         for (const [k, i] of this.intents) {
-            if (nowMs - i.askedAtMs > ttlMs) {
+            if (nowMs - i.askedAtMs > ttlMs || (present && !present.has(k))) {
                 this.intents.delete(k);
             }
         }

@@ -54,6 +54,6 @@ export interface SlotHandle {
 }
 
 export interface SlotOps {
-    spawn(account: Account): SlotHandle;
+    spawn(account: Account, switchWorld?: (world: WorldNumber) => Promise<void>): SlotHandle;
     move(handle: SlotHandle, before: SlotHandle | null): void;
 }

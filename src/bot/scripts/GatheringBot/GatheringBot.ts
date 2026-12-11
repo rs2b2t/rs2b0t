@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 import {
     createReturnToAnchorTask,
     HOME_ARRIVE_RADIUS,
@@ -3033,7 +3034,7 @@ export default class GatheringBot extends TaskBot {
         }
         return Inventory.items()
             .filter(item => this.shouldDeposit(item.name ?? ''))
-            .map(item => item.name ?? `item ${item.id}`);
+            .map(item => itemName(item.id, item.name));
     }
 
     desertCampSupplyPlanAtOpenBank(): DesertCampSupplyPlan | null {

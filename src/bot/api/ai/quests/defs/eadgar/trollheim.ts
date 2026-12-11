@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 import { customStep, waitStep } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
@@ -47,7 +48,7 @@ async function mixIds(fromId: number, ontoId: number, productId: number, log: (m
     const from = invById(fromId);
     const onto = invById(ontoId);
     if (!from || !onto) {
-        log(`mix: missing item ${!from ? fromId : ontoId}`);
+        log(`mix: missing ${itemName(!from ? fromId : ontoId)}`);
         return false;
     }
     if (!(await from.useOn(onto))) {

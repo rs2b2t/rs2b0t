@@ -1,6 +1,14 @@
+import { sharedWildernessSettings, wildernessSettings } from '../scripts/JiveDragons/wildernessSettings.js';
 import { isRosterScript } from './RosterTypes.js';
 import { boxKey, boxKeyTail, clearBoxItem, profileStorageKeys, readBoxItem } from '../runtime/box.js';
 import { desktopStorage, storeKeys } from '../runtime/desktopStorage.js';
+
+const kbdSettings = new Map([
+    ['combatStyle', 'kbd_combatStyle'], ['staff', 'kbd_staff'], ['spell', 'kbd_spell'],
+    ['runesWithdraw', 'kbd_runesWithdraw'], ['runeBuffer', 'kbd_runeBuffer'],
+    ['safespot1', 'kbd_safespot1'], ['safespot2', 'kbd_safespot2'],
+    ['loot', 'lootKbd'], ['dosesWithdraw', 'kbdAntipoison']
+]);
 
 function canonicalScript(script: string): string {
     return script === 'NatureCrafter' ? 'JiveRC' : script;
@@ -21,7 +29,28 @@ function keys(id: string): string[] {
 }
 
 export function readProfileScript(username: string): string {
-    return canonicalScript(readBoxItem('selectedScript', username) ?? '');
+    const selected = readBoxItem('selectedScript', username) ?? '';
+    if (selected !== 'JiveKBD' && selected !== 'GreenDragon') return canonicalScript(selected);
+    const legacy = savedSettings(username, selected);
+    const converted = selected === 'GreenDragon'
+        ? wildernessSettings({ bankTile: '3094,3493,0', ...legacy }, legacy.target === 'Red dragon' ? 'wilderness-red' : 'wilderness-green')
+        : { ...Object.fromEntries(Object.entries(legacy).map(([key, value]) => [kbdSettings.get(key) ?? key, value])), site: 'kbd-lair', kbd_combatStyle: 'mage' };
+    const selectionKey = boxKey('selectedScript', username);
+    const targets = stores().filter(store => {
+        const saved = store.getItem(selectionKey);
+        return saved === null || saved === selected;
+    });
+    const previous = selected === 'GreenDragon' ? scriptEntries(username, 'JiveDragons') : [];
+    for (const store of targets) {
+        for (const { suffix, setting } of previous) {
+            if (setting.startsWith('wild_') || sharedWildernessSettings.has(setting)) clearBoxItem(store, suffix, username);
+        }
+        for (const [key, value] of Object.entries(converted)) {
+            store.setItem(boxKey('set:JiveDragons:' + key, username), value);
+        }
+    }
+    for (const store of targets) store.setItem(selectionKey, 'JiveDragons');
+    return 'JiveDragons';
 }
 
 export function readProfileScripts(usernames: string[]): Map<string, string> {
@@ -50,16 +79,22 @@ function scriptEntries(username: string, script: string) {
     return entries;
 }
 
-export function readScriptSettings(username: string, script: string): Record<string, string> {
-    script = requireScript(script);
+function savedSettings(username: string, script: string): Record<string, string> {
     return Object.fromEntries(scriptEntries(username, script).flatMap(({ suffix, setting }) => {
         const value = readBoxItem(suffix, username);
         return value === null ? [] : [[setting, value]];
     }));
 }
 
+export function readScriptSettings(username: string, script: string): Record<string, string> {
+    script = requireScript(script);
+    if (script === 'JiveDragons') readProfileScript(username);
+    return savedSettings(username, script);
+}
+
 export function replaceScriptSettings(username: string, script: string, values: Record<string, string>): void {
     script = requireScript(script);
+    if (script === 'JiveDragons') readProfileScript(username);
     const previous = scriptEntries(username, script);
     for (const store of stores()) {
         for (const { suffix } of previous) clearBoxItem(store, suffix, username);
@@ -76,7 +111,10 @@ export function storedScripts(usernames: string[], selections = readProfileScrip
                 const suffix = boxKeyTail(key, 'set:', username);
                 if (suffix === null) continue;
                 const end = suffix.indexOf(':');
-                if (end > 0) scripts.add(canonicalScript(suffix.slice(0, end)));
+                if (end > 0) {
+                    const name = suffix.slice(0, end);
+                    scripts.add(name === 'JiveKBD' || name === 'GreenDragon' ? 'JiveDragons' : canonicalScript(name));
+                }
             }
         }
     }

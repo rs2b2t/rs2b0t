@@ -106,6 +106,9 @@ async function openMarketOrder(item: string, wanted: number, lotSize: number, re
     let askAt = 20_000;
     let requestAt = 0;
     for (let elapsed = 0; elapsed < 240_000 && safe(); elapsed += POLL_MS) {
+        const players = reader.players();
+        const present = (name: string) => players.some(player => namesMatch(player.name ?? '', name));
+        if (!present(MAKER)) return 'retry';
         if (Trade.onOfferScreen()) {
             const partner = Trade.partner();
             if (partner !== null) return requested && quote && namesMatch(partner, MAKER) ? quote : 'retry';
@@ -158,6 +161,10 @@ async function openMarketOrder(item: string, wanted: number, lotSize: number, re
                     requestAt = elapsed;
                 }
             }
+            if (queuedBehind && !present(queuedBehind)) {
+                queuedBehind = '';
+                requestAt = elapsed;
+            }
             if (quote && quote.quantity % lotSize !== 0) {
                 wanted = quote.quantity - quote.quantity % lotSize;
                 quote = undefined;
@@ -193,7 +200,7 @@ async function bankRemainingCoins(log: MarketRequest['log']): Promise<void> {
     }
 }
 
-export async function buyMarketItem(request: MarketRequest & { id: number; quantity: number }): Promise<'bought' | MarketMiss> {
+export async function buyMarketItem(request: MarketRequest & { id: number; quantity: number; exactQuantity?: boolean }): Promise<'bought' | MarketMiss> {
     const { id } = request;
     if (request.world !== 1 || !Number.isSafeInteger(request.quantity) || request.quantity < 1
         || !safe() || Trade.active() || Inventory.free() < 1) return 'retry';
@@ -202,8 +209,8 @@ export async function buyMarketItem(request: MarketRequest & { id: number; quant
     if (!row) return 'retry';
     const item = displayName(catalog, id);
     const noted = catalog.notedOf.get(id);
-    const lotSize = marketLotSize(row.name, request.quantity);
-    const wanted = marketOrderQuantity(row.name, request.quantity);
+    const lotSize = request.exactQuantity ? request.quantity : marketLotSize(row.name, request.quantity);
+    const wanted = request.exactQuantity ? request.quantity : marketOrderQuantity(row.name, request.quantity);
     const quantity = noted === undefined && !row.stackable ? Math.min(wanted, Inventory.free()) : wanted;
     if (quantity < lotSize) return 'unavailable';
     const ids = noted === undefined ? [id] : [id, noted];

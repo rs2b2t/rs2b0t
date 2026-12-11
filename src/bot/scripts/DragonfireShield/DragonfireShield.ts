@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 import { reader } from '../../adapter/ClientAdapter.js';
 import { Bank } from '../../api/bank/Bank.js';
 import { TaskBot, type Task } from '../../api/bot/Bot.js';
@@ -91,7 +92,7 @@ export default class DragonfireShield extends TaskBot {
         await Execution.delayUntil(() => Quests.status(PRINCE_ALI_QUEST) !== 'unknown', 5000);
         this.gateFee = Quests.status(PRINCE_ALI_QUEST) === 'complete' ? 0 : GATE_FEE;
         this.log(
-            `DragonfireShield: ${this.tripSecs}s trips, carrying notes: ${this.carryNotes}, note obj ${this.noteId === -1 ? '(none)' : `#${this.noteId}`}, ` +
+            `DragonfireShield: ${this.tripSecs}s trips, carrying notes: ${this.carryNotes}, note ${this.noteId === -1 ? '(none)' : itemName(this.noteId)}, ` +
                 `Prince Ali Rescue=${Quests.status(PRINCE_ALI_QUEST)} gate fee=${this.gateFee}`
         );
         this.add(new ContinueDialog(), new LootShields(this), new FarmShields(this), new BankTrip(this), new GoToDuke(this));
@@ -180,7 +181,7 @@ export default class DragonfireShield extends TaskBot {
             const before = Inventory.countById(id);
             const clicked = await it.interact('Drop');
             const dropped = await Execution.delayUntil(() => Inventory.countById(id) < before, 3000);
-            this.log(`drop #${id}: ${before} -> ${Inventory.countById(id)} (clicked=${clicked} dropped=${dropped})`);
+            this.log(`drop ${itemName(id)}: ${before} -> ${Inventory.countById(id)} (clicked=${clicked} dropped=${dropped})`);
             if (!clicked) {
                 await Execution.delayTicks(1);
             }
@@ -379,7 +380,7 @@ class LootShields implements Task {
             }
             const drop = pile[0];
             if (!bot.canLoot(drop)) {
-                bot.log(`LootShields: cannot pick up #${drop.id} (pack free=${Inventory.free()}) — bank instead`);
+                bot.log(`LootShields: cannot pick up ${itemName(drop.id, drop.name)} (pack free=${Inventory.free()}) — bank instead`);
                 break;
             }
             const before = Inventory.countById(drop.id);
@@ -391,7 +392,7 @@ class LootShields implements Task {
                 );
                 return now > before || !stillThere;
             }, 4000);
-            bot.log(`LootShields: take #${drop.id} clicked=${clicked} got=${got} inv=${Inventory.countById(drop.id)}`);
+            bot.log(`LootShields: take ${itemName(drop.id, drop.name)} clicked=${clicked} got=${got} inv=${Inventory.countById(drop.id)}`);
             taken++;
         }
         bot.log(`LootShields: picked ${taken} stack(s), free=${Inventory.free()}`);

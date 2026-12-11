@@ -283,11 +283,32 @@ export default class MarketMaker extends TaskBot {
     // Why: doing either in the lowest-priority task means the shop goes deaf and mute for the length of any bank trip, and chat scrolls out of the client's 20-line buffer while it is away.
     override async loop(): Promise<number | void> {
         this.pumpChat();
+        this.pruneDepartedCustomers();
         this.drainChat();
         if (this.onStation() && !this.tradeStalled()) {
             Supervisor.noteProgress();
         }
         return super.loop();
+    }
+
+    private pruneDepartedCustomers(): void {
+        const window = this.desk.current();
+        if (!window && !this.tradeRequests.size && !this.desk.intentCount()) return;
+        if (window?.sawOpen || Trade.active() || !Game.sceneReady()) return;
+        const here = Game.tile();
+        const atStand = here !== null && this.spot.distanceTo(here) <= SPOT_LEASH;
+        if (!atStand && !window) return;
+
+        const present = new Set(reader.players().map(player => (player.name ?? '').trim().toLowerCase()));
+        if (window && !present.has(window.customer.trim().toLowerCase())) {
+            this.desk.forget(window.customer);
+            this.release(window.customer, 'customer left before the trade opened');
+        }
+        if (!atStand) return;
+        this.desk.pruneIntents(Date.now(), this.intentTtlMs, present);
+        for (const name of this.tradeRequests) {
+            if (!present.has(name.trim().toLowerCase())) this.tradeRequests.delete(name);
+        }
     }
 
     /** Read what has been said and act on it. */
@@ -818,7 +839,7 @@ export default class MarketMaker extends TaskBot {
     /** One line, since the live harness surfaces a bounded number of log lines per poll. */
     describeWindow(a: Appraisal): string {
         const show = (m: ReadonlyMap<number, number>): string =>
-            [...m].map(([id, n]) => `${this.cat.byId.get(id)?.name ?? id}(${id})x${n}`).join('+') || 'nothing';
+            [...m].map(([id, n]) => `${displayName(this.cat, id)}(${id})x${n}`).join('+') || 'nothing';
         const mine = normaliseOffer(this.cat, Trade.myOffer() as OfferItem[]);
         const theirs = normaliseOffer(this.cat, Trade.theirOffer() as OfferItem[]);
         return `window: owe=${show(a.owe)}; mine=${show(mine)} theirs=${show(theirs)}`;
@@ -1212,11 +1233,12 @@ class OpenWindow implements Task {
             this.bot.requests().delete(name);
             this.bot.setStatus(`opening a window with ${name}`);
             this.bot.log(`opening a window with ${name}`);
-            this.bot.counter().open(name, now);
             if (!(await Trade.request(name))) {
                 this.bot.log(`${name} is not in range to trade`);
                 this.bot.say(`${name}, stand next to me.`);
+                continue;
             }
+            this.bot.counter().open(name, Date.now());
             return;
         }
         await Execution.delayTicks(1);

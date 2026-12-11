@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
@@ -274,7 +275,7 @@ async function useOnStone(itemId: number, at: Tile, expect: () => boolean, log: 
     const stone = await findSceneTarget(() => Locs.query().name(NS_LOC.STONE).where(l => l.tile().distanceTo(at) === 0).nearest());
     const item = Inventory.items().find(i => i.id === itemId);
     if (!stone || !item) {
-        log(`no stone at (${at.x},${at.z}) or no item ${itemId} to place on it`);
+        log(`no stone at (${at.x},${at.z}) or no ${itemName(itemId)} to place on it`);
         return false;
     }
     if (!(await item.useOn(stone))) {

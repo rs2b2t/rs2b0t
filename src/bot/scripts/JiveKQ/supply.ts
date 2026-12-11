@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 import { Bank } from '../../api/bank/Bank.js';
 import { Banking } from '../../api/bank/Banking.js';
 import { Equipment } from '../../api/equipment/Equipment.js';
@@ -79,10 +80,10 @@ async function withdraw(id: number, count: number): Promise<void> {
     await bankReady();
     const need = count - Inventory.countById(id);
     if (need <= 0) return;
-    if (Bank.countById(id) < need) throw new BankShortage(`KQ bank needs ${need} more of item ${id}`);
+    if (Bank.countById(id) < need) throw new BankShortage(`KQ bank needs ${need} more of ${itemName(id)}`);
     if (!(await Bank.withdrawXById(id, need))) {
         await bankReady();
-        throw new Error(`KQ could not withdraw item ${id}`);
+        throw new Error(`KQ could not withdraw ${itemName(id)}`);
     }
 }
 
@@ -118,7 +119,7 @@ async function prepare(slot: number, log: (s: string) => void, waitForGear: bool
     }
     await Bank.close();
     for (const id of GEAR) {
-        if (!(await equip(id))) throw new Error(`Cannot equip KQ item ${id}; check level and quest requirements`);
+        if (!(await equip(id))) throw new Error(`Cannot equip ${itemName(id)}; check level and quest requirements`);
     }
     while (Skills.effective('hitpoints') < Skills.level('hitpoints') - 5 || Prayer.points() < Prayer.max() - 5) {
         if (!(await open(log))) return false;

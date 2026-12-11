@@ -59,6 +59,14 @@ contextBridge.exposeInMainWorld('rs2b0tDesktopStorage', {
     subscribe: callback => { listeners.add(callback); }
 });
 
+if (typeof process !== 'undefined' && process.isMainFrame) {
+    contextBridge.exposeInMainWorld('rs2b0tProfileKeys', {
+        read: id => ipcRenderer.invoke('rs2b0t-profile-key', 'read', id),
+        write: (id, encoded) => ipcRenderer.invoke('rs2b0t-profile-key', 'write', id, encoded),
+        remove: id => ipcRenderer.invoke('rs2b0t-profile-key', 'remove', id)
+    });
+}
+
 const parallelism = typeof process !== 'undefined' && process.isMainFrame && process.argv.find(arg => arg.startsWith('--multibox-parallelism='));
 if (parallelism) {
     let nextId = 0;

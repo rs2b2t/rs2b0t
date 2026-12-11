@@ -103,6 +103,40 @@ test('a priority cache miss wakes the idle worker', async () => {
     expect(scope.postMessage).toHaveBeenCalledWith({ type: 'message', message: 'Loading extra files - 100%' });
 });
 
+test('requests the whole item model again when the asset socket closes mid-download', async () => {
+    const socket = () => ({
+        readyState: WebSocket.OPEN,
+        onmessage: (_event: MessageEvent) => {},
+        onclose: () => {},
+        close() {},
+        send: mock(function (this: { onmessage: (event: MessageEvent) => void }, bytes: Uint8Array) {
+            if (bytes.length === 1) this.onmessage(new MessageEvent('message', { data: new ArrayBuffer(8) }));
+        })
+    });
+    const first = socket();
+    const second = socket();
+    const now = spyOn(performance, 'now').mockReturnValue(1000);
+    const connect = spyOn(ClientStream, 'openSocket')
+        .mockResolvedValueOnce(first as unknown as WebSocket)
+        .mockResolvedValueOnce(second as unknown as WebSocket);
+    await init(false);
+    await message({ type: 'request', archive: 0, file: 1 });
+    await advance(20);
+    const header = [0, 0, 1, 1, 245];
+    first.onmessage(new MessageEvent('message', { data: Uint8Array.of(...header, 0, ...Array(500).fill(7)).buffer }));
+    await advance(20);
+    now.mockReturnValue(6000);
+    first.onclose();
+    await advance(20);
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(second.send).toHaveBeenCalledWith(Uint8Array.of(0, 0, 1, 2));
+    second.onmessage(new MessageEvent('message', { data: Uint8Array.of(...header, 0, ...Array(500).fill(9), ...header, 1, 3).buffer }));
+    await advance(20);
+    expect(scope.postMessage).toHaveBeenCalledWith({
+        type: 'completed', archive: 0, file: 1, urgent: true, data: Uint8Array.of(...Array(500).fill(9), 3).buffer
+    }, expect.any(Array));
+});
+
 test('pending requests retry and the in-game stream keeps its keepalive cadence', async () => {
     const writes: number[][] = [];
     const socket = {

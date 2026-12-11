@@ -40,6 +40,53 @@ test('fletching still gathers logs when woodcutting already reached 40', () => {
     expect(result.kind === 'activity' && result.plan.script).toBe('Woodcutter');
 });
 
+test('a high-level fisher can net the shrimps needed for level 1 Cooking', () => {
+    const s = trained();
+    s.levels.cooking = 1;
+    s.stock = { 'small fishing net': 1 };
+    const result = planNext(s, emptyMemory(), () => 0);
+    expect(result).toMatchObject({ kind: 'activity', queue: [
+        { script: 'Fisher', output: { item: 'Raw shrimps', count: 28 } },
+        { script: 'CookBot', settings: { fish: 'Raw shrimps' } }
+    ] });
+});
+
+test('cooking can source trout when the only fishing kit is a fly rod and feathers', () => {
+    const s = trained();
+    s.levels.cooking = 15;
+    s.stock = { 'fly fishing rod': 1, feather: 200 };
+    const result = planNext(s, emptyMemory(), () => 0);
+    expect(result).toMatchObject({ kind: 'activity', queue: [
+        { script: 'Fisher', settings: { location: 'Barbarian Village' }, output: { item: 'Raw trout' } },
+        { script: 'CookBot', settings: { fish: 'Raw trout' } }
+    ] });
+});
+
+test('fletching can gather oaks outside Draynor with no supplies for Seers travel', () => {
+    const s = trained();
+    s.levels.fletching = 25;
+    const memory = emptyMemory();
+    memory.cooldowns['crowd:3105,3245,0'] = s.now + 1800000;
+    const result = planNext(s, memory, () => 0);
+    expect(result).toMatchObject({ kind: 'activity', queue: [
+        { script: 'Woodcutter', settings: { location: 'S Falador Oaks', treeName: 'Oak' } },
+        { script: 'BankFletcher', settings: { material: 'Oak logs' } }
+    ] });
+});
+
+test('crafting can tan banked cow hides while other players use the tanner', () => {
+    const s = trained();
+    s.levels.crafting = 1;
+    s.stock['cow hide'] = 26;
+    const memory = emptyMemory();
+    memory.cooldowns['crowd:3277,3191,0'] = s.now + 1800000;
+    const result = planNext(s, memory, () => 0);
+    expect(result).toMatchObject({ kind: 'activity', queue: [
+        { script: 'TannerBot', output: { item: 'Leather', count: 26 } },
+        { script: 'LeatherCrafter' }
+    ] });
+});
+
 test('herblore schedules only its required quest', () => {
     const snapshot = trained(); snapshot.levels.herblore = 1; snapshot.stock.shrimps = 100;
     const result = planNext(snapshot, { ...emptyMemory(), objective: 'herblore' }, () => 0);

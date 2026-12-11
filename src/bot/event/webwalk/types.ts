@@ -158,6 +158,7 @@ export interface PathPolicy {
     allowTeleportIds?: readonly string[];
     /** Teleport ids suppressed for this plan (server rejected mid-walk); applied after the allowlist. */
     denyTeleportIds?: readonly string[];
+    denyTransportNames?: readonly string[];
     useShips?: boolean;
     useShortcuts?: boolean;
 }

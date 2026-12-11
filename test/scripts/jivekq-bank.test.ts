@@ -42,7 +42,7 @@ test('a bank closing during the empty-pack deposit retries provisioning instead 
 test('an open and ready bank with no bow still reports the stock shortage', async () => {
     const state = bankScene();
     state.stock = 0;
-    await expect(provision(1, () => {})).rejects.toThrow('KQ bank needs 1 more of item 861');
+    await expect(provision(1, () => {})).rejects.toThrow('KQ bank needs 1 more of Magic shortbow');
 });
 
 test('a bank closing during withdrawal retries provisioning', async () => {

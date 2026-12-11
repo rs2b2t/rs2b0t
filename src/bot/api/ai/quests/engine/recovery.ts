@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 import { reader } from '../../../../adapter/ClientAdapter.js';
 import type { WorldTile } from '../../../../adapter/ClientAdapter.js';
 import { Input } from '../../../../input/Input.js';
@@ -88,8 +89,8 @@ export class QuestBankReset {
             .map(item => ({ item: item.name ?? `#${item.id}`, id: item.id, count: item.count })) : [];
     }
 
-    async tick(module: QuestModule, snap: QuestSnapshot, log: Log): Promise<boolean> {
-        return await this.prepare(module, snap, log) && this.restore(log);
+    async tick(module: QuestModule, snap: QuestSnapshot, log: Log, readBank?: () => void): Promise<boolean> {
+        return await this.prepare(module, snap, log) && this.restore(log, readBank);
     }
 
     async prepare(module: QuestModule, snap: QuestSnapshot, log: Log): Promise<boolean> {
@@ -128,7 +129,7 @@ export class QuestBankReset {
         return true;
     }
 
-    async restore(log: Log): Promise<boolean> {
+    async restore(log: Log, readBank?: () => void): Promise<boolean> {
         const saved = this.saved;
         if (!saved) return true;
         if (this.port.inCombat()) return this.fail('leave combat before restoring the quest loadout', log);
@@ -136,27 +137,33 @@ export class QuestBankReset {
             if (!(await this.clearLoadout(saved.module, log))) return false;
             this.restoring = true;
         }
-        for (const item of saved.equipment) {
-            const missing = item.count - count(this.port.equipment(), item.id);
-            if (missing <= 0) continue;
+        const toEquip = saved.equipment.filter(item => count(this.port.equipment(), item.id) < item.count);
+        if (toEquip.length) {
             if (!(await this.port.openBank(saved.module, log))) return this.fail('cannot reopen the bank to restore equipment', log);
-            const inventory = await this.port.bankInventory();
-            if (!inventory) return this.fail('waiting for the bank backpack before restoring equipment', log);
-            const draw = missing - count(inventory, item.id);
-            if (draw > 0 && !(await this.port.withdraw(item.id, draw))) return this.fail(`cannot restore equipped item ${item.id}; keep this quest selected and check the bank`, log);
-            if (!(await this.port.closeBank()) || !(await this.port.equip(item.id))
-                || count(this.port.equipment(), item.id) < item.count) return this.fail(`could not re-equip item ${item.id}`, log);
+            for (const item of toEquip) {
+                const inventory = await this.port.bankInventory();
+                if (!inventory) return this.fail('waiting for the bank backpack before restoring equipment', log);
+                const draw = item.count - count(this.port.equipment(), item.id) - count(inventory, item.id);
+                if (draw > 0 && !(await this.port.withdraw(item.id, draw))) return this.fail(`cannot restore equipped ${itemName(item.id, item.name)}; keep this quest selected and check the bank`, log);
+            }
+            if (!(await this.port.closeBank())) return this.fail('could not close the bank to equip the loadout', log);
+            for (const item of toEquip) {
+                if (!(await this.port.equip(item.id)) || count(this.port.equipment(), item.id) < item.count) {
+                    return this.fail(`could not re-equip ${itemName(item.id, item.name)}`, log);
+                }
+            }
         }
         if (!(await this.port.openBank(saved.module, log))) return this.fail('cannot reopen the bank to restore quest items', log);
         for (const item of saved.inventory) {
             const inventory = await this.port.bankInventory();
             if (!inventory) return this.fail('waiting for the bank backpack before restoring quest items', log);
             const missing = item.count - count(inventory, item.id);
-            if (missing > 0 && !(await this.port.withdraw(item.id, missing))) return this.fail(`cannot restore quest item ${item.id}; keep this quest selected and check the bank`, log);
+            if (missing > 0 && !(await this.port.withdraw(item.id, missing))) return this.fail(`cannot restore quest item ${itemName(item.id, item.name)}; keep this quest selected and check the bank`, log);
         }
         const inventory = await this.port.bankInventory();
         if (!inventory || saved.inventory.some(item => count(inventory, item.id) < item.count)) return this.fail('quest inventory restoration is incomplete', log);
         if (saved.equipment.some(item => count(this.port.equipment(), item.id) < item.count)) return this.fail('quest equipment restoration is incomplete', log);
+        readBank?.();
         if (!(await this.port.closeBank())) return this.fail('could not close the bank after restoring the loadout', log);
         this.saved = null;
         this.prepared = false;
@@ -171,9 +178,10 @@ export class QuestBankReset {
         await this.port.depositAll();
         let inventory = await this.port.bankInventory();
         if (!inventory || inventory.some(item => item.count > 0)) return this.fail('the bank backpack still contains items after depositing', log);
+        if (!this.port.equipment().length) return true;
         if (!(await this.port.closeBank())) return this.fail('could not close the bank to remove equipment', log);
         for (const item of this.port.equipment()) {
-            if (!(await this.port.unequip(item.id))) return this.fail(`could not remove equipped item ${item.id}`, log);
+            if (!(await this.port.unequip(item.id))) return this.fail(`could not remove equipped ${itemName(item.id, item.name)}`, log);
         }
         if (this.port.equipment().some(item => item.count > 0)) return this.fail('equipment is still worn after removal', log);
         if (!(await this.port.openBank(module, log)) || !(await this.port.bankInventory())) return this.fail('cannot reopen the bank to deposit equipment', log);

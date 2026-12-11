@@ -28,6 +28,7 @@
         "gen:shopdb": "bun tools/shops/gen-shopdb.ts",
         "gen:cluedb": "bun tools/clues/gen-cluedb.ts",
         "gen:dropdb": "bun tools/combat/gen-dropdb.ts",
+        "gen:itemnames": "bun tools/items/gen-itemnames.ts",
         "gen:itemdb": "bun tools/items/gen-itemdb.ts",
         "gen:untradeable": "bun tools/items/gen-untradeable.ts",
         "gen:namecollisions": "bun tools/items/gen-namecollisions.ts",

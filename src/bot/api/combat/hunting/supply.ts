@@ -6,7 +6,8 @@ import { withdrawTo } from '../../bank/withdrawTo.js';
 import { depositAllExcept } from '../../bank/bankRules.js';
 import type { PotionPlan } from '../boostPotions.js';
 import { castsAvailable, runeWithdrawList } from '../CombatStyleLogic.js';
-import { foodCount as foodCountIn, isEdibleFood } from '../food.js';
+import { foodCount as foodCountIn, isEdibleFood, isFoodItem } from '../food.js';
+import { pickBankFood, withdrawHuntFood } from './food.js';
 import { combatKeepNames } from '../keepList.js';
 import { Equipment } from '../../equipment/Equipment.js';
 import { EventSignal } from '../../execution/EventSignal.js';
@@ -40,6 +41,8 @@ export interface JiveHost {
     parkFor(reason: string): void;
     countBankTrip(): void;
     style(): Style;
+    pickFood?(): void;
+    replaceMissingShield?(): Promise<boolean>;
     foodName(): string;
     foodWithdraw(): number;
     weaponName(): string;
@@ -64,6 +67,8 @@ export interface FlaskPlan {
 export interface BankOpts {
     withdrawFood: boolean;
     depositInventory?: boolean;
+    prepare?: () => Promise<boolean>;
+    packFlasksFirst?: boolean;
     /** Casts of spell runes to withdraw. */
     runeCasts?: number;
     /** Spare runes per type, on top of the cast budget. */
@@ -534,7 +539,7 @@ async function openSiteBank(h: JiveHost, site: DragonSite): Promise<boolean> {
         h.log('could not open the bank. Will retry.');
         return false;
     }
-    return Execution.delayUntil(() => Bank.isOpen() && Bank.loaded(), 5000);
+    return Bank.waitReady(5000, say(h));
 }
 
 function depositLoot(h: JiveHost, site: DragonSite): Promise<void> {
@@ -555,9 +560,18 @@ export async function bankRoutine(h: JiveHost, site: DragonSite, opts: BankOpts)
     if (h.style() === 'melee' && h.pickWeapon) {
         h.pickWeapon([...Bank.items(), ...Inventory.items(), ...Equipment.items()].map(i => i.name ?? ''));
     }
+    if (opts.prepare && !await opts.prepare()) return;
     if (opts.depositInventory) await Bank.depositAllMatching(() => true, say(h));
     else await depositLoot(h, site);
-    if (opts.withdrawFood) {
+    await pickBankFood(h);
+    if (needsShield(site, h.style()) && h.replaceMissingShield && !await h.replaceMissingShield()) return;
+    const boosts = (opts.potions ?? []).map(asFlask);
+    const flasks = opts.packFlasksFirst ? [...(opts.flasks ?? []), ...boosts] : [...boosts, ...(opts.flasks ?? [])];
+    if (opts.packFlasksFirst) {
+        const needed = flasks.reduce((slots, plan) => slots + Math.max(0, plan.want - flasksHeld(plan)), 0);
+        if (Inventory.free() < needed) await Bank.depositAllMatching(name => isFoodItem(name, h.foodName()), say(h));
+        await withdrawFlasks(h, flasks, true);
+    } else if (opts.withdrawFood) {
         await withdrawFoodTo(h);
     }
     await withdrawKey(h, site);
@@ -568,10 +582,12 @@ export async function bankRoutine(h: JiveHost, site: DragonSite, opts: BankOpts)
     await withdrawCoins(h, site);
     await withdrawStyleSupplies(h, opts);
     await withdrawEscapeRunes(h, site, opts);
-    await withdrawFlasks(h, [...(opts.potions ?? []).map(asFlask), ...(opts.flasks ?? [])]);
+    if (!opts.packFlasksFirst) await withdrawFlasks(h, flasks);
+    if (opts.packFlasksFirst && opts.withdrawFood) await withdrawFoodTo(h);
     // Why: Equipment.equip shuts the bank to get the backpack ops back, so every withdrawal has to land before anything is worn.
     await equipGear(h, site, opts.wear);
     if (await healUp(h, opts.healTo ?? HEAL_TO) && opts.withdrawFood && await openSiteBank(h, site)) {
+        await pickBankFood(h);
         await withdrawFoodTo(h);
     }
     await Bank.close();
@@ -581,16 +597,7 @@ export async function bankRoutine(h: JiveHost, site: DragonSite, opts: BankOpts)
 
 async function withdrawFoodTo(h: JiveHost): Promise<void> {
     h.setStatus(`withdrawing ${h.foodName()}`);
-    const want = h.foodWithdraw();
-    for (let guard = 0; guard < 12 && foodCount(h) < want && !Inventory.isFull(); guard++) {
-        const before = foodCount(h);
-        const need = want - before;
-        await Bank.withdraw(h.foodName(), need >= 10 ? 'Withdraw-10' : need >= 5 ? 'Withdraw-5' : 'Withdraw-1');
-        if (!(await Execution.delayUntil(() => foodCount(h) > before, 2500))) {
-            break;
-        }
-    }
-    if (foodCount(h) === 0) {
+    if (await withdrawHuntFood(h.foodName(), h.foodWithdraw()) === 0) {
         h.log(`WARNING: no '${h.foodName()}' in the bank. Deposit food to resume eating.`);
     }
 }
@@ -622,7 +629,7 @@ async function needOne(h: JiveHost, name: string): Promise<void> {
 }
 
 async function withdrawGear(h: JiveHost, site: DragonSite, wear: readonly string[] = [], carry: readonly string[] = []): Promise<boolean> {
-    if (!Bank.isOpen() || !Bank.loaded()) {
+    if (!Bank.ready()) {
         return false;
     }
     if (needsShield(site, h.style())) {
@@ -632,7 +639,7 @@ async function withdrawGear(h: JiveHost, site: DragonSite, wear: readonly string
             if (!food?.name || !(await Bank.deposit(food.name, 'Deposit-1'))) {
                 return false;
             }
-            if (!(await Execution.delayUntil(() => Bank.isOpen() && Bank.loaded() && Inventory.used() < used, 2500))) {
+            if (!(await Execution.delayUntil(() => Bank.ready() && Inventory.used() < used, 2500))) {
                 return false;
             }
         }
@@ -642,7 +649,7 @@ async function withdrawGear(h: JiveHost, site: DragonSite, wear: readonly string
     for (const name of [...wear, ...carry]) {
         await needOne(h, name);
     }
-    if (!Bank.isOpen() || !Bank.loaded()) {
+    if (!Bank.ready()) {
         return false;
     }
     const gate = shieldGate(h.style(), site.fireAtRange === true, Equipment.contains(SHIELD) || Inventory.count(SHIELD) > 0 || Bank.count(SHIELD) > 0);
@@ -726,12 +733,14 @@ function flasksHeld(plan: FlaskPlan): number {
 // Why: a flask is counted across every dose form, so a part-used one carried back from the last trip is topped up rather than stocked on top of.
 
 /** Top each dose family up to its flask count. */
-async function withdrawFlasks(h: JiveHost, plans: readonly FlaskPlan[]): Promise<void> {
+async function withdrawFlasks(h: JiveHost, plans: readonly FlaskPlan[], useOtherDoses = false): Promise<void> {
     for (const plan of plans) {
         const start = flasksHeld(plan);
         for (let guard = 0; guard < 12 && flasksHeld(plan) < plan.want && !Inventory.isFull(); guard++) {
             const before = flasksHeld(plan);
-            await Bank.withdraw(plan.flask, 'Withdraw-1');
+            const flask = useOtherDoses && !Bank.count(plan.flask) ? plan.doses.find(name => Bank.count(name) > 0) : plan.flask;
+            if (!flask) break;
+            await Bank.withdraw(flask, 'Withdraw-1');
             if (!(await Execution.delayUntil(() => flasksHeld(plan) > before, 2500))) {
                 break;
             }
@@ -966,6 +975,8 @@ export async function acquireKey(h: JiveHost, site: DragonSite): Promise<KeyStat
         return state();
     }
     await depositLoot(h, site);
+    await pickBankFood(h);
+    if (needsShield(site, h.style()) && h.replaceMissingShield && !await h.replaceMissingShield()) return state();
     const fromBank = await withdrawKey(h, site);
     // Why: this leg walks into the Jailer fight and on into the lair, so the gear leaves the booth with the key rather than waiting for a bank run that only comes after the first kill.
     if (!(await withdrawGear(h, site))) {

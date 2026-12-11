@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 
+import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
+import { stubProps } from '../../../lib/stubSingletons.js';
 import { UP_ITEM } from '#/bot/api/ai/quests/defs/upass/areas.js';
-import { decide } from '#/bot/api/ai/quests/defs/upass/index.js';
+import { decide, upass } from '#/bot/api/ai/quests/defs/upass/index.js';
 import { UP_FLAG, UP_STAGE } from '#/bot/api/ai/quests/defs/upass/journal.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 
@@ -53,6 +55,30 @@ const kindOf = (step: unknown): string => (step as { kind: string }).kind;
 const reasonOf = (step: unknown): string => (step as { reason?: string }).reason ?? '';
 
 describe('Underground Pass decide()', () => {
+    test('claims the cavern on a cold start, including the cage, platforms and dwarf camp', () => {
+        for (const [x, z, level] of [[2382, 9598, 0], [2371, 9666, 0], [2173, 4725, 1], [2315, 9806, 0]]) {
+            expect(upass.resumeAt?.({ x, z, level })).toBe(true);
+        }
+        expect(upass.resumeAt?.({ x: 3103, z: 9572, level: 0 })).toBe(false);
+        expect(upass.resumeAt?.({ x: 2436, z: 3315, level: 0 })).toBe(false);
+    });
+
+    test.each([
+        [2501, 3381, 0, 'cross the wall into West Ardougne'],
+        [2655, 3283, 0, 'cross the wall into West Ardougne'],
+        [2500, 3300, 0, 'enter the underground pass'],
+        [2494, 9716, 0, 'take the damp cloth'],
+        [2486, 9716, 0, 'take the damp cloth'],
+        [2442, 9716, 0, 'cross the spiked grid'],
+        [2396, 9560, 0, 'climb out of the pit'],
+        [2416, 9674, 0, 'climb the well'],
+        [2371, 9666, 0, 'temple doors'],
+        [2173, 4725, 1, 'wall tunnel to the dwarves']
+    ] satisfies [number, number, number, string][])('stage five resumes at %i,%i,%i', (x, z, level, expected) => {
+        const step = decide(snapshot({ stage: UP_STAGE.ENTERED_MAIN_AREA, carried: KIT, tile: { x, z, level } }));
+        expect(nameOf(step)).toContain(expected);
+    });
+
     test('an unloaded journal waits rather than guessing a stage', () => {
         expect(kindOf(decide(snapshot({ journal: 'unknown' })))).toBe('wait');
     });
@@ -77,6 +103,24 @@ describe('Underground Pass decide()', () => {
             const after = decide(snapshot({ stage, tile: inArea2, carried: [UP_ITEM.UNICORN_HORN.id] }));
             expect(nameOf(after)).toContain('crests');
         }
+    });
+
+    test.each([[2373, 9595], [2382, 9598], [2376, 9610]])('resumes horn pickup from (%i,%i)', (x, z) => {
+        const undo = stubProps(Reachability, { canReach: tile => tile.x === 2375 && tile.z === 9604 });
+        try {
+            const step = decide(snapshot({ stage: 3, tile: { x, z, level: 0 }, carried: [UP_ITEM.RAILING.id] }));
+            expect(nameOf(step)).toContain('search the crushed cage');
+        } finally {
+            undo();
+        }
+    });
+
+    test('returns through the unicorn tunnel when interrupted before taking the horn', () => {
+        const tile = { x: 2371, z: 9666, level: 0 };
+        const step = decide(snapshot({ stage: 3, tile, carried: [UP_ITEM.RAILING.id] }));
+        expect(nameOf(step)).toContain('return through the unicorn tunnel');
+        const withHorn = decide(snapshot({ stage: 3, tile, carried: [UP_ITEM.RAILING.id, UP_ITEM.UNICORN_HORN.id] }));
+        expect(nameOf(withHorn)).toContain('crests');
     });
 
     // Why: firing the arrow swaps the bow in and leaves the scimitar packed.

@@ -13,7 +13,7 @@ import {
     wantsGroundItem,
     WILDY_MIN_Z,
     type SlotFreeingState
-} from '#/bot/scripts/GreenDragon/GreenDragonLogic.js';
+} from '#/bot/scripts/JiveDragons/wildernessLogic.js';
 
 const HARD_CLUE = 2723; // trail_clue_hard_sextant001
 const HARD_CASKET = 2724; // trail_clue_hard_sextant001_casket

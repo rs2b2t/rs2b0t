@@ -648,3 +648,37 @@ test('a completed quest step returns to the tick-paced runner immediately', asyn
     expect(state.attempts).toBe(1);
     expect(Execution.delayTicks).not.toHaveBeenCalled();
 });
+
+test('a new session resumes a selected journal quest before starting another', async () => {
+    const {engine, state} = fixture();
+    const journal = spyOn(Quests, 'status').mockImplementation(name => name === doric.record.name ? 'inProgress' : 'notStarted');
+    restores.push(() => journal.mockRestore());
+    await engine.execute();
+    expect(state.running).toBe('doric');
+});
+
+test('when two quests are in progress a new session resumes the saved quest', async () => {
+    const {host, state} = fixture();
+    await new QuestEngine(host, 'doric').execute();
+    expect(state.running).toBe('doric');
+});
+
+test('a restart waits for the saved quest journal before selecting another ready quest', async () => {
+    const {host, state} = fixture();
+    const journal = spyOn(Quests, 'status').mockImplementation(name => name === doric.record.name ? 'unknown' : 'notStarted');
+    restores.push(() => journal.mockRestore());
+    const engine = new QuestEngine(host, 'doric');
+    await engine.execute();
+    expect(state.running).toBeNull();
+    expect(state.bankActions).toEqual([]);
+    journal.mockReturnValue('inProgress');
+    await engine.execute();
+    expect(state.running).toBe('doric');
+});
+
+test('a saved quest excluded from the current queue cannot override the selection', async () => {
+    const {host, state} = fixture();
+    state.picked.delete('doric');
+    await new QuestEngine(host, 'doric').execute();
+    expect(state.running).toBe('runemysteries');
+});

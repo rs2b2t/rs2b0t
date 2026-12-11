@@ -1,4 +1,6 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
+import * as dialogue from '#/bot/api/ai/quests/exec/primitives.js';
+import { DS_NPC } from '#/bot/api/ai/quests/defs/dragonslayer/areas.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
 import { Equipment } from '#/bot/api/equipment/Equipment.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
@@ -59,7 +61,8 @@ for (const kind of ['dragons', 'kbd'] as const) {
     }
 
     test(`${kind} fetches a bank-only shield before entering with food and runes held`, async () => {
-        const { bot, task, site } = await safetyScenario(kind);
+        const { bot, task, site, state } = await safetyScenario(kind);
+        if (kind === 'kbd') state.pack.push(food('Superantipoison(1)', 185), food('Antifire potion(1)', 2458));
         expect(Bank.count(SHIELD)).toBe(0);
         expect(bot.parked).toBe(false);
         expect(await task('BankRun').validate()).toBe(true);
@@ -83,10 +86,12 @@ for (const kind of ['dragons', 'kbd'] as const) {
             const { bot, state, site } = await safetyScenario(kind);
             expect(bot.parked).toBe(false);
             if (bank === 'missing') state.bank = [];
+            const duke = spyOn(dialogue, 'talkStrict').mockResolvedValue(false);
             if (bank === 'unloaded') state.loaded = false;
             if (bank === 'failed-open') state.openAllowed = false;
             if (bank === 'closed-mid-withdrawal') spyOn(Bank, 'withdraw').mockImplementation(() => { state.open = false; return false; });
             await bankRoutine(bot, site, { withdrawFood: false, runeCasts: 0, runeBuffer: 0, escapeStock: 0, healTo: 0, leave: async () => true });
+            expect(duke).toHaveBeenCalledTimes(bank === 'missing' ? 1 : 0);
             expect(bot.parked).toBe(bank === 'missing');
             if (bank !== 'missing') expect(bot.bankTrips).toBe(0);
         });
@@ -115,6 +120,55 @@ for (const kind of ['dragons', 'kbd'] as const) {
         expect(attack).toHaveBeenCalledTimes(1);
     });
 }
+
+test('restocks one missing shield from Duke Horacio and finishes the trip at the site bank', async () => {
+    const { bot, state, site } = await safetyScenario('dragons');
+    state.bank = [];
+    const duke = spyOn(dialogue, 'talkStrict').mockImplementation(async (name, choices) => {
+        expect(state.tile).toEqual(DS_NPC.DUKE);
+        expect(name).toBe('Duke Horacio');
+        expect(choices.join(' ')).toContain('shield');
+        state.pack.push(shield());
+        return true;
+    });
+    await bankRoutine(bot, site, { withdrawFood: true, healTo: 0, leave: async () => true });
+    expect(duke).toHaveBeenCalledTimes(1);
+    expect(Equipment.contains(SHIELD)).toBe(true);
+    expect(state.tile).toEqual(site.bank);
+    expect(bot.parked).toBe(false);
+    expect(bot.bankTrips).toBe(1);
+});
+
+test('a pending backpack snapshot defers the Duke trip', async () => {
+    const { bot, state, site } = await safetyScenario('dragons');
+    state.bank = [];
+    spyOn(Bank, 'backpackReady').mockResolvedValue(false);
+    const duke = spyOn(dialogue, 'talkStrict').mockResolvedValue(false);
+    await bankRoutine(bot, site, { withdrawFood: false, leave: async () => true });
+    expect(duke).not.toHaveBeenCalled();
+    expect(bot.parked).toBe(false);
+});
+
+test('shield recovery makes a free slot and verifies the Duke shield before continuing', async () => {
+    const { bot, state, site } = await safetyScenario('dragons');
+    state.bank = [];
+    state.pack.push(...Array.from({ length: 5 }, (_, i) => ({ ...state.pack[0], slot: 23 + i })));
+    const deposit = spyOn(Bank, 'depositXById').mockImplementation(async id => {
+        state.pack.splice(state.pack.findIndex(i => i.id === id), 1);
+        return true;
+    });
+    spyOn(dialogue, 'talkStrict').mockImplementation(async () => {
+        expect(Inventory.free()).toBe(1);
+        state.pack.push(shield());
+        return true;
+    });
+    spyOn(Equipment, 'equip').mockResolvedValue(true);
+    await bankRoutine(bot, site, { withdrawFood: true, healTo: 0, leave: async () => true });
+    expect(deposit).toHaveBeenCalledWith(state.pack[0].id, 1);
+    expect(bot.bankTrips).toBe(0);
+    expect(bot.parked).toBe(true);
+    expect(state.tile).toEqual(DS_NPC.DUKE);
+});
 
 test('Dragons does not force shield banking while a clue owns equipment', async () => {
     const { bot, task } = await safetyScenario('dragons');

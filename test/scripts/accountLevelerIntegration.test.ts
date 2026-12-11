@@ -3,8 +3,8 @@ import '#/bot/scripts/index.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { ScriptActivity } from '#/bot/runtime/ScriptActivity.js';
 import { Game } from '#/bot/api/game/Game.js';
-import { Loadouts } from '#/bot/api/loadout/loadoutStore.js';
-import ThievingBot from '#/bot/scripts/ThievingBot/ThievingBot.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
+import ArdyThiever from '#/bot/scripts/ArdyThiever/ArdyThiever.js';
 import { ScriptRegistry } from '#/bot/runtime/ScriptRegistry.js';
 import { emptyMemory, enabledSkills, planNext } from '#/bot/scripts/AccountLeveler/planner.js';
 import { methodFor, producer } from '#/bot/scripts/AccountLeveler/methods.js';
@@ -62,7 +62,7 @@ test('every eligible combat camp has a valid adapter for its supported combat st
         memory.cooldowns=Object.fromEntries(COMBAT_CAMPS.filter(c=>c.id!==camp.id).map(c=>[c.id,s.now+60000]));
         for (const objective of ['attack','ranged','magic']) {
             const plan=combatPlan(s,objective,memory,()=>0);
-            if ((objective === 'ranged' && (camp.trainingTier ?? TARGET_TIERS[camp.target] ?? 0) > 2)
+            if ((objective === 'ranged' && !camp.ranged && (camp.trainingTier ?? TARGET_TIERS[camp.target] ?? 0) > 2)
                 || (camp.styles && !camp.styles.includes(objective === 'attack' ? 'melee' : objective === 'ranged' ? 'range' : 'mage'))) {
                 expect(plan,camp.id).toBeNull();
                 continue;
@@ -151,32 +151,21 @@ test('Cooking 1 ignores banked trout when choosing a recipe it can cook', () => 
     expect(plan?.settings.fish).toBe('Raw shrimps');
 });
 
-test.each([
-    { loadoutFood: '', useFallback: false, expected: 'shark' },
-    { loadoutFood: 'Lobster', useFallback: false, expected: 'shark' },
-    { loadoutFood: 'Lobster', useFallback: true, expected: 'lobster' }
-])('Paladin rune collection starts with $expected (loadout "$loadoutFood", fallback $useFallback)', async ({ loadoutFood, useFallback, expected }) => {
-    const s = snapshot(70);
-    s.stock.shark = 24;
-    const plan = producer(s, 'magic', { item: 'Chaos rune', count: 68 }, emptyMemory(), () => 0)!;
+test('Paladin rune collection starts ArdyThiever with an empty food bank', async () => {
+    const plan = producer(snapshot(70), 'magic', { item: 'Chaos rune', count: 68 }, emptyMemory(), () => 0)!;
     const activity = new ScriptActivity(() => {});
     const patches = [
         spyOn(Execution, 'delayUntil').mockImplementation(async condition => condition()),
         spyOn(Game, 'ingame').mockReturnValue(true),
         spyOn(Game, 'tile').mockReturnValue({ x: 2655, z: 3311, level: 0 }),
-        spyOn(Loadouts, 'all').mockReturnValue(loadoutFood ? [{ name: 'Saved', worn: {}, carry: [{ item: loadoutFood, qty: 12 }] }] : [])
+        spyOn(Skills, 'level').mockReturnValue(70)
     ];
     try {
         expect(plan.output).toEqual({ item: 'Chaos rune', count: 68 });
-        expect(plan.settings.food).toBe('Shark');
-        await activity.start(ScriptRegistry.get(plan.script)!, useFallback ? { ...plan.settings, food: '  ' } : plan.settings);
+        await activity.start(ScriptRegistry.get(plan.script)!, plan.settings);
         expect(activity.outcome).toBeNull();
-        const thiever = activity.child;
-        expect(thiever).toBeInstanceOf(ThievingBot);
-        if (!(thiever instanceof ThievingBot)) return;
-        expect(thiever.targetName()).toBe('Paladin');
-        expect(thiever.foodKeyword()).toBe(expected);
-        expect(thiever.foodTarget()).toBe(12);
+        expect(activity.child).toBeInstanceOf(ArdyThiever);
+        expect(activity.child?.settings.str('thieveTarget')).toBe('Paladin');
     } finally {
         activity.stop();
         for (const patch of patches) patch.mockRestore();

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { ANTIPOISON_DOSES, DOSE_MARGIN_TICKS, IMMUNE_TICKS, POISONED, antipoisonPlan, doseDue, doseToDrink } from '#/bot/scripts/JiveKBD/logic.js';
+import { ANTIPOISON_DOSES, POISONED, antipoisonPlan, doseToDrink } from '#/bot/api/combat/hunting/supply.js';
+import { DOSE_MARGIN_TICKS, IMMUNE_TICKS, doseDue } from '#/bot/scripts/JiveDragons/kbdLogic.js';
 
 describe('POISONED', () => {
     test('matches the poison_player line whatever the case', () => {

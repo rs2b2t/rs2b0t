@@ -38,7 +38,7 @@ const methodCases: [string, string, Record<string, unknown>][] = [
     ['smithing', 'SmithingBot', { bar: 'Steel', product: 'Platebody' }],
     ['herblore', 'PotionMaker', { herb: 'Kwuarm', secondary: 'Limpwurt root' }],
     ['prayer', 'BoneBurier', { boneName: 'Dragon bones' }],
-    ['thieving', 'Thiever', { target: 'Warrior woman' }],
+    ['thieving', 'ArdyThiever', { thieveTarget: 'Knight of Ardougne' }],
     ['agility', 'EdgevilleMonkeyBars', {}],
     ['runecraft', 'JiveRC', { rune: 'Law runes', mode: 'Solo' }]
 ];

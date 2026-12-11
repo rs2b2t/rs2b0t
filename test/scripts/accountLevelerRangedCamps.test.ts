@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { COMBAT_CAMPS, combatPlan } from '#/bot/scripts/AccountLeveler/combat.js';
+import { methodFor } from '#/bot/scripts/AccountLeveler/methods.js';
 import { emptyMemory, enabledSkills } from '#/bot/scripts/AccountLeveler/planner.js';
 import type { LevelerSnapshot } from '#/bot/scripts/AccountLeveler/types.js';
 
@@ -12,7 +13,7 @@ const snapshot = (): LevelerSnapshot => ({
 const isolate = (id: string) => ({ ...emptyMemory(), cooldowns: Object.fromEntries(COMBAT_CAMPS.filter(camp => camp.id !== id).map(camp => [camp.id, 2000])) });
 
 test.each([
-    'edgeville-dungeon-giants', 'rimmington-hobgoblins', 'wilderness-hobgoblins', 'ardougne-moss-giants',
+    'edgeville-dungeon-giants', 'wilderness-hobgoblins',
     'burthorpe-guards', 'crandor-moss-giants', 'canifis-south-ghouls', 'gu-tanoth-ogres',
     'karamja-lesser-demons', 'crandor-lesser-demons', 'troll-stronghold-trolls', 'gu-tanoth-city-guards',
     'brimhaven-dungeon-moss-giants', 'brimhaven-dungeon-fire-giants'
@@ -24,18 +25,21 @@ test.each([
     expect(combatPlan(s, 'ranged', memory, () => 0)).toBeNull();
 });
 
-test('ranged keeps rotating lower camps when higher groups are unlocked', () => {
+test('a combat 99 ranger upgrades from bears and falls back to the next eligible camp', () => {
     const s = snapshot();
+    Object.assign(s.levels, { ranged: 61, attack: 80, strength: 80, defence: 80, hitpoints: 80, prayer: 60 });
     const memory = emptyMemory();
-    const targets = new Set<string>();
-    for (let i = 0; i < 100; i++) {
-        const plan = combatPlan(s, 'ranged', memory, () => i / 100);
-        expect(plan).not.toBeNull();
-        expect(['Guard', 'Bear', 'Zombie', 'Skeleton', 'Warrior woman', 'Chaos druid', 'Unicorn', 'Scorpion', 'Khazard trooper', 'Soldier', 'Pirate', 'Thief']).toContain(String(plan!.settings.target));
-        targets.add(String(plan!.settings.target));
-        memory.recent = [...memory.recent, plan!.id].slice(-6);
+    memory.cooldowns['ranging-guild'] = s.now + 60000;
+    for (const roll of [0, 0.5, 0.999]) {
+        expect(methodFor(s, 'ranged', memory, () => roll)?.id).toBe('ardougne-moss-giants');
     }
-    expect(targets.size).toBeGreaterThan(1);
+    memory.cooldowns['ardougne-moss-giants'] = s.now + 60000;
+    expect(combatPlan(s, 'ranged', memory, () => 0)?.id).toBe('rimmington-hobgoblins');
+    s.levels.defence = 20;
+    expect(combatPlan(s, 'ranged', isolate('rimmington-hobgoblins'), () => 0)).toBeNull();
+    s.levels.defence = 80;
+    s.levels.ranged = 15;
+    expect(combatPlan(s, 'ranged', isolate('ardougne-moss-giants'), () => 0)).toBeNull();
 });
 
 test('cooldowns and resource selection cannot force ranged into an unsafe higher group', () => {

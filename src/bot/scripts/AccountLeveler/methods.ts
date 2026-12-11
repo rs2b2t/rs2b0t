@@ -1,3 +1,4 @@
+import { pickpocketPlan } from './thievingRecovery.js';
 import { earlyMeleeStep, isMeleeSkill } from './priority.js';
 import { crowdBlocked } from './crowding.js';
 import { utilityMagicPlan } from './utilityMagic.js';
@@ -11,7 +12,6 @@ import { STRIKE_CASTS, strikeSpell } from '../../api/ai/quests/strike.js';
 import { runesPerCast } from '../../api/combat/CombatStyleLogic.js';
 import { dragonFoodLevels, dragonPlanks, dragonPrayer, dragonReady, dragonSupplyLevels, nextDragonQuest } from './dragons.js';
 import { canStealChaos, RUNE_TARGETS } from './runes.js';
-import Tile from '../../geometry/Tile.js';
 import { combatPlan, foodFor } from './combat.js';
 import { rangingGuildPlan } from './rangingGuild.js';
 import { gatheringTool, meleeEquipment } from './equipment.js';
@@ -131,11 +131,8 @@ function selectMethod(s: LevelerSnapshot, objective: string, memory: SessionMemo
                 })), wilderness: true };
             }
             return withFood(s, activity(objective, 'gnome-course', 'GnomeCourse', {}));
-        case 'thieving': {
-            const food = foodFor(s);
-            const farmer = s.levels.thieving >= 10;
-            return { ...activity(objective, farmer ? 'pickpocket-farmers' : 'pickpocket-men', 'Thiever', { target: farmer ? 'Farmer' : 'Man', action: 'Pickpocket', banking: 'Auto', food, foodWithdraw: 12, suicide: false, loadout: '' }, [{ item: food, count: 24, carry: 12 }]), travel: farmer ? new Tile(2645, 3367, 0) : new Tile(3221, 3219, 0), food };
-        }
+        case 'thieving':
+            return pickpocketPlan(s, objective);
         case 'herblore':
             if (!s.quests['Druidic Ritual']) {
                 if (s.allowQuests === false) return null;
@@ -232,7 +229,8 @@ function fishPlan(s: LevelerSnapshot, objective: string, recipe: typeof FISH[num
 function cookPlan(s: LevelerSnapshot, objective: string, requested?: string): ActivityPlan {
     const available = [...FISH].reverse().filter(f => s.levels.cooking >= f.cooking);
     const food = requested ?? (available.find(f => stockOf(s, `Raw ${f.food.toLowerCase()}`) >= 28)
-        ?? available.find(f => isSupplyCatch(s.levels.fishing, f) && canCatch(s, f)) ?? FISH[0])!.food;
+        ?? available.find(f => isSupplyCatch(s.levels.fishing, f) && canCatch(s, f))
+        ?? available.find(f => canCatch(s, f)) ?? FISH[0]).food;
     return activity(objective, `cook-${food.toLowerCase()}`, 'CookBot', { fish: `Raw ${food.toLowerCase()}`, location: 'Draynor', surface: 'Range' }, [banked(`Raw ${food.toLowerCase()}`)]);
 }
 
@@ -266,8 +264,7 @@ export function producer(s: LevelerSnapshot, objective: string, need: Requiremen
     const herb = HERBS.find(herb => herb.name.toLowerCase() === need.item.toLowerCase() && herb.unidId < 300 && herb.level <= s.levels.herblore);
     if (herb) return { ...activity(objective, `clean-${herb.key}`, 'HerbCleaner', { herbs: [herb.name] }, [banked(`#${herb.unidId}`, Math.max(1, need.count - stockOf(s, herb.name)))]), output: { item: need.item, count: need.count } };
     if (HERBS.some(herb => `#${herb.unidId}` === need.item && herb.unidId < 300)) {
-        const druids = ['#209', '#213'].includes(need.item) ? combatPlan(s, objective, memory, random, need.item, 'Chaos druid') : null;
-        const hunt = druids ?? combatPlan(s, objective, memory, random, need.item);
+        const hunt = combatPlan(s, objective, memory, random, need.item);
         return hunt ? { ...hunt, output: { item: need.item, count: need.count } } : null;
     }
     switch (need.item.toLowerCase()) {
@@ -275,21 +272,17 @@ export function producer(s: LevelerSnapshot, objective: string, need: Requiremen
         case 'law rune': case 'nature rune': case 'cosmic rune': case 'fire rune': case 'earth rune': case 'water rune': case 'air rune':
             plan = runePlan(s, objective, need.item[0].toUpperCase() + need.item.slice(1).toLowerCase(), memory);
             break;
-        case 'chaos rune': {
+        case 'chaos rune':
             if (!canStealChaos(s)) return null;
-            const food = foodFor(s);
-            plan = { ...activity(objective, 'pickpocket-paladins', 'Thiever', {
-                target: 'Paladin', action: 'Pickpocket', banking: 'Auto', food, foodWithdraw: 12, suicide: false, loadout: ''
-            }, [{ item: food, count: 24, carry: 12 }]), food };
+            plan = pickpocketPlan(s, objective, 'Paladin');
+            plan.needs.push({ item: 'Coins', count: 200, carry: 200 });
             break;
-        }
         case 'shrimps': case 'trout': case 'salmon': case 'lobster': case 'swordfish': case 'shark':
             plan = s.levels.cooking >= FISH.find(f => f.food.toLowerCase() === need.item.toLowerCase())!.cooking ? cookPlan(s, objective, need.item) : null;
             break;
         case 'raw shrimps': case 'raw trout': case 'raw salmon': case 'raw lobster': case 'raw swordfish': case 'raw shark': {
             const fish = FISH.find(f => `raw ${f.food.toLowerCase()}` === need.item.toLowerCase())!;
-            const eligible = objective === 'supplies' ? s.levels.fishing >= fish.level : isSupplyCatch(s.levels.fishing, fish);
-            plan = eligible ? fishPlan(s, objective, fish) : null;
+            plan = s.levels.fishing >= fish.level ? fishPlan(s, objective, fish) : null;
             break;
         }
         case 'logs': case 'oak logs': case 'willow logs': case 'maple logs': case 'yew logs':

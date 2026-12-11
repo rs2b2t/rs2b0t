@@ -129,3 +129,50 @@ test('replacing JiveRC defaults clears both namespaces without touching other sc
         expect(storage.getItem('rs2b0t:target:set:Global:runAuto')).toBe('false');
     }
 });
+
+test('an unloaded KBD profile keeps its mage gear, loot and supply settings in JiveDragons', () => {
+    const profile = 'alice';
+    writeProfileScript(profile, 'JiveKBD');
+    replaceScriptSettings(profile, 'JiveKBD', {
+        combatStyle: 'mage', staff: 'Air battlestaff', spell: 'Fire Bolt', runesWithdraw: '250', runeBuffer: '0',
+        safespot1: '1,2,0', safespot2: '3,4,0', bankTile: '5,6,0', dosesWithdraw: '3',
+        loot: 'Dragon bones', foodWithdraw: '24', teleStock: '0', bankCommonJunk: 'false'
+    });
+    sessionStorage.setItem('rs2b0t:alice:set:JiveKBD:spell', 'Fire Blast');
+    localStorage.setItem('rs2b0t:alice:set:JiveDragons:spell', 'Water Wave');
+    localStorage.setItem('rs2b0t:alice:set:JiveDragons:combatStyle', 'range');
+    localStorage.setItem('rs2b0t:alice:set:JiveDragons:loot', 'Blue dragonhide');
+
+    expect(readScriptSettings(profile, 'JiveDragons')).toEqual({
+        site: 'kbd-lair', kbd_combatStyle: 'mage', kbd_staff: 'Air battlestaff', kbd_spell: 'Fire Blast',
+        kbd_runesWithdraw: '250', kbd_runeBuffer: '0', kbd_safespot1: '1,2,0', kbd_safespot2: '3,4,0',
+        bankTile: '5,6,0', kbdAntipoison: '3', lootKbd: 'Dragon bones', foodWithdraw: '24', teleStock: '0',
+        bankCommonJunk: 'false', spell: 'Water Wave', combatStyle: 'range', loot: 'Blue dragonhide'
+    });
+    expect(readProfileScript(profile)).toBe('JiveDragons');
+    expect(storedScripts([profile])).toEqual(['JiveDragons']);
+    for (const store of [localStorage, sessionStorage]) expect(store.getItem('rs2b0t:alice:selectedScript')).toBe('JiveDragons');
+    replaceScriptSettings(profile, 'JiveDragons', { site: 'heroes-blue' });
+    expect(readScriptSettings(profile, 'JiveDragons')).toEqual({ site: 'heroes-blue' });
+});
+
+test('legacy KBD settings on a profile that switched scripts leave the current dragon site alone', () => {
+    localStorage.setItem('rs2b0t:bob:selectedScript', 'JiveKBD');
+    sessionStorage.setItem('rs2b0t:bob:selectedScript', 'Miner');
+    localStorage.setItem('rs2b0t:bob:set:JiveKBD:spell', 'Fire Strike');
+    localStorage.setItem('rs2b0t:bob:set:JiveDragons:site', 'heroes-blue');
+    expect(storedScripts(['bob'])).toEqual(['JiveDragons', 'Miner']);
+    expect(readProfileScript('bob')).toBe('Miner');
+    expect(readScriptSettings('bob', 'JiveDragons')).toEqual({ site: 'heroes-blue' });
+});
+
+test.each(['Green dragon', 'Red dragon'])('migrates a %s profile with Wilderness gear and routes', target => {
+    writeProfileScript('alice', 'GreenDragon');
+    replaceScriptSettings('alice', 'GreenDragon', { target, weapon: 'Dragon longsword', food: 'Shark', loot: 'Dragon bones', useCannon: 'true', anchorTile: '3011,3800,0' });
+    expect(readProfileScript('alice')).toBe('JiveDragons');
+    expect(readScriptSettings('alice', 'JiveDragons')).toMatchObject({
+        site: target === 'Green dragon' ? 'wilderness-green' : 'wilderness-red', wild_weapon: 'Dragon longsword',
+        food: 'Shark', wild_loot: 'Dragon bones', wild_useCannon: 'true', wild_anchorTile: '3011,3800,0'
+    });
+    expect(storedScripts(['alice'])).toEqual(['JiveDragons']);
+});

@@ -1,5 +1,6 @@
 import ShadesOfMortton from './ShadesOfMortton/ShadesOfMortton.js';
 import { SHADES_SETTINGS } from './ShadesOfMortton/settings.js';
+import AutoGatherer, { SETTINGS as AUTO_GATHERER_SETTINGS } from './AutoGatherer/AutoGatherer.js';
 import AccountLeveler, { SETTINGS as ACCOUNT_LEVELER_SETTINGS } from './AccountLeveler/AccountLeveler.js';
 import { AGILITY_SETTINGS } from './AgilityBot/AgilityBot.js';
 import { FISHING_LOCATION_OPTIONS } from '../data/fishingLocations.js';
@@ -36,12 +37,10 @@ import { FORGETFUL_BANK_SETTING, TOOL_ACQUIRE_SETTING } from '../api/acquisition
 import AIOQuester, { AIO_SETTINGS } from './AIOQuester/AIOQuester.js';
 import MossGiant, { SETTINGS as MOSSGIANT_SETTINGS } from './MossGiant/MossGiant.js';
 import BrimhavenMossGiants, { SETTINGS as BRIMHAVEN_MOSS_GIANTS_SETTINGS } from './BrimhavenMossGiants/BrimhavenMossGiants.js';
-import GreenDragon, { SETTINGS as GREENDRAGON_SETTINGS } from './GreenDragon/GreenDragon.js';
 import FireGiant, { SETTINGS as FIREGIANT_SETTINGS } from './FireGiant/FireGiant.js';
-import JiveDragons, { SETTINGS as JIVEDRAGONS_SETTINGS } from './JiveDragons/JiveDragons.js';
+import { createJiveDragons, SETTINGS as JIVEDRAGONS_SETTINGS } from './JiveDragons/JiveDragons.js';
 import JiveDemons, { SETTINGS as JIVEDEMONS_SETTINGS } from './JiveDemons/JiveDemons.js';
 import JiveEnchanter, { SETTINGS as JIVEENCHANTER_SETTINGS } from './JiveEnchanter/JiveEnchanter.js';
-import JiveKBD, { SETTINGS as JIVEKBD_SETTINGS } from './JiveKBD/JiveKBD.js';
 import JiveKQ, { SETTINGS as JIVEKQ_SETTINGS } from './JiveKQ/JiveKQ.js';
 import JiveCrafting, { SETTINGS as JIVECRAFTING_SETTINGS } from './JiveCrafting/JiveCrafting.js';
 import JiveChests, { SETTINGS as JIVECHESTS_SETTINGS } from './JiveChests/JiveChests.js';
@@ -214,15 +213,6 @@ ScriptRegistry.register({
 });
 
 ScriptRegistry.register({
-    name: 'GreenDragon',
-    description: 'Wilderness green dragons N of Edgeville: melee/mage w/ anti-dragon shield, banks bones + hides, sips super attack/strength mid-fight',
-    category: 'Combat',
-    tags: ['wilderness', 'dragons', 'hides', 'potions'],
-    settingsSchema: GREENDRAGON_SETTINGS,
-    create: () => new GreenDragon()
-});
-
-ScriptRegistry.register({
     name: 'FireGiant',
     description: 'Waterfall Dungeon fire giants: range/mage safespot or melee, enters by raft + rope + Glarial\'s amulet, rides the barrel out to bank',
     category: 'Combat',
@@ -233,11 +223,11 @@ ScriptRegistry.register({
 
 ScriptRegistry.register({
     name: 'JiveDragons',
-    description: "Taverley Dungeon blue or black dragons, or the Heroes' Guild dragon fought through its fence: mage or range from a derived safespot, or melee with the Dragonfire shield. Opens the dusty-key gate, fetching the key off Velrak when the bank has none.",
+    description: "Hunt the King Black Dragon in a group with melee or magic, swarm Wilderness red dragons with an optional cannon, hunt Wilderness green dragons, or hunt Taverley Dungeon blue or black dragons, or the Heroes' Guild dragon fought through its fence: mage or range from a derived safespot, or melee with the Dragonfire shield. Opens the dusty-key gate, fetching the key off Velrak when the bank has none.",
     category: 'Combat',
-    tags: ['taverley', 'heroes guild', 'dragons', 'safespot', 'members', 'banking', 'clues'],
+    tags: ['kbd', 'taverley', 'heroes guild', 'dragons', 'safespot', 'members', 'banking', 'clues'],
     settingsSchema: JIVEDRAGONS_SETTINGS,
-    create: () => new JiveDragons()
+    create: createJiveDragons
 });
 
 ScriptRegistry.register({
@@ -247,15 +237,6 @@ ScriptRegistry.register({
     tags: ['taverley', 'demons', 'safespot', 'members', 'banking'],
     settingsSchema: JIVEDEMONS_SETTINGS,
     create: () => new JiveDemons()
-});
-
-ScriptRegistry.register({
-    name: 'JiveKBD',
-    description: 'King Black Dragon with magic from the alcove beside the lair exit lever, wearing the Dragonfire shield against the far fire. Walks the wilderness from Edgeville to the Lava Maze ladder, drinks a Superantipoison before the lever spiders, and teleports to Varrock to bank.',
-    category: 'Combat',
-    tags: ['kbd', 'dragon', 'safespot', 'wilderness', 'members', 'banking'],
-    settingsSchema: JIVEKBD_SETTINGS,
-    create: () => new JiveKBD()
 });
 
 ScriptRegistry.register({
@@ -341,7 +322,7 @@ ScriptRegistry.register({
 
 ScriptRegistry.register({
     name: 'ArdyThiever',
-    description: 'Low-level East Ardougne pickpocket bot — steals cake for food, pickpockets Guard/Knight/Paladin/Hero, flees (kites) or fights the guard per the guardResponse setting, banks loot + junk, grabs ground coins, solves clue drops',
+    description: 'Pickpockets East Ardougne targets from men through heroes, steals cake for food from Thieving 5, flees or fights guards, banks loot, picks up ground coins and solves clue drops',
     category: 'Thieving',
     tags: ['ardougne', 'thieving', 'banking', 'clues', 'afk'],
     settingsSchema: ARDYTHIEVER_SETTINGS,
@@ -846,7 +827,7 @@ ScriptRegistry.register({
 
 ScriptRegistry.register({
     name: 'ClueSolver',
-    description: 'Solves the easy clue scroll (or opens the casket) in your pack — banks everything except clue/food/spade at the nearest bank, walks the trail, opens the reward. Idles until you hand it a clue.',
+    description: 'Solves the clue scroll or opens the casket in your pack. Buys missing trail supplies at W1 Seers Market and returns to the original world. Orders 50 superantipoison flasks when out.',
     category: 'Treasure Trails',
     tags: ['clues', 'banking', 'utility'],
     settingsSchema: CLUESOLVER_SETTINGS,
@@ -926,8 +907,17 @@ ScriptRegistry.register({
 });
 
 ScriptRegistry.register({
+    name: 'AutoGatherer',
+    description: 'Gather and bank resources with available skills and equipment. Optionally sell surplus at Seers Market on World 1.',
+    category: 'General',
+    tags: ['gathering', 'supplies', 'banking', 'market'],
+    settingsSchema: AUTO_GATHERER_SETTINGS,
+    create: () => new AutoGatherer()
+});
+
+ScriptRegistry.register({
     name: 'AccountLeveler',
-    description: 'Randomly rotates between unfinished combat and skilling tasks up to level 70 and completes their supply and quest prerequisites. Optional Hard clue farming repeatedly hunts hellhounds, solves trails, and prepares supported quest and skill requirements while retaining the clue. Buys or gathers supplies and recovers from death. Wilderness training and clue steps follow the Wilderness setting. The dedicated Seers Market supplier gathers and sells goods in lots of 1,000 on World 1.',
+    description: 'Randomly rotates between unfinished combat and skilling tasks up to level 70 and completes their supply and quest prerequisites. Optional Hard clue farming repeatedly hunts hellhounds, solves trails, and prepares supported quest and skill requirements while retaining the clue. Buys or gathers supplies and recovers from death. Wilderness training and clue steps follow the Wilderness setting.',
     category: 'General',
     tags: ['training', 'combat', 'skilling', 'quests', 'clues', 'banking', 'death-recovery'],
     settingsSchema: ACCOUNT_LEVELER_SETTINGS,

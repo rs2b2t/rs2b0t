@@ -18,6 +18,7 @@ class World implements QuestBankResetPort {
     worn: RecoveryItem[] = [item(1333, 'Rune scimitar'), item(882, 'Bronze arrow', 100)];
     bank: RecoveryItem[] = [];
     open = false;
+    visits = 0;
     deposits = 0;
     travel = 0;
     refuseDeposit = false;
@@ -30,7 +31,7 @@ class World implements QuestBankResetPort {
     equipment = () => this.worn;
     tile = () => this.position;
     inCombat = () => this.combat;
-    async openBank() { this.travel++; this.open = true; return true; }
+    async openBank() { this.travel++; if (!this.open) this.visits++; this.open = true; return true; }
     async closeBank() { this.open = false; return true; }
     async bankInventory() { return this.open && this.sideReady ? this.pack : null; }
     async depositAll() {
@@ -82,6 +83,36 @@ describe('QuestBankReset', () => {
         expect(world.pack).toEqual([item(779, 'Crest part'), item(780, 'Crest part'), item(605, 'Bone key')]);
         expect(world.worn).toEqual([item(1333, 'Rune scimitar'), item(882, 'Bronze arrow', 100)]);
         expect(reset.pending).toBe(false);
+    });
+
+    test('restores worn items in one batch and captures stock before closing the bank', async () => {
+        const world = new World();
+        world.worn.push(item(1189, 'Bronze kiteshield'), item(1129, 'Leather body'));
+        const reset = new QuestBankReset(null, world);
+        let observed = false;
+        expect(await reset.tick(moduleFor(), snapshot(), log, () => { observed = world.open; })).toBe(true);
+        expect(observed).toBe(true);
+        expect(world.visits).toBe(3);
+        expect(world.worn).toHaveLength(4);
+    });
+
+    test('retries a partial equipment batch without withdrawing the first item again', async () => {
+        const world = new World();
+        const reset = new QuestBankReset(null, world);
+        expect(await reset.prepare(moduleFor(), snapshot(), log)).toBe(true);
+        const original = world.withdraw.bind(world);
+        let refuseArrows = true;
+        const drawn: number[] = [];
+        world.withdraw = async (id, qty) => {
+            if (id === 882 && refuseArrows) return false;
+            drawn.push(id);
+            return original(id, qty);
+        };
+        expect(await reset.restore(log)).toBe(false);
+        refuseArrows = false;
+        expect(await reset.restore(log)).toBe(true);
+        expect(drawn.filter(id => id === 1333)).toEqual([1333]);
+        expect(world.worn).toEqual([item(1333, 'Rune scimitar'), item(882, 'Bronze arrow', 100)]);
     });
 
     test('Trio reset restores the current recipe and six mixed food portions', async () => {

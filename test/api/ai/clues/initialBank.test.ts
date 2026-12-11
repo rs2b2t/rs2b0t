@@ -11,6 +11,7 @@ import { Sustain } from '#/bot/api/sustain/Sustain.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import Tile from '#/bot/geometry/Tile.js';
 import { Input } from '#/bot/input/Input.js';
+import GreenDragon from '#/bot/scripts/JiveDragons/wildernessHunt.js';
 import AutoFighter from '#/bot/scripts/AutoFighter/AutoFighter.js';
 import { SettingsBag } from '#/bot/runtime/Settings.js';
 
@@ -332,4 +333,27 @@ test('retains prerequisite-blocked clues through gear restoration without spendi
     expect(task['retriedAbandonment']).toBe(false);
     expect(task.validate()).toBe(false);
     expect(Sustain.hook).toBe(upkeep);
+});
+
+test('a first Wilderness clue stocks the strongest food available for its capped trip', async () => {
+    const stock = [
+        { ...clue, name: 'Swordfish', id: 373, count: 10 },
+        { ...clue, name: 'Lobster', id: 379, count: 20 }
+    ];
+    spyOn(reader, 'bankItems').mockImplementation(() => open ? stock : []);
+    spyOn(reader, 'inventorySize').mockReturnValue(28);
+    spyOn(Game, 'autoRetaliateOn').mockReturnValue(true);
+    spyOn(Bank, 'withdraw').mockImplementation((name, op) => {
+        const fish = stock.find(i => i.name === name);
+        if (!fish || !fish.count) return false;
+        const count = Math.min(fish.count, Number(op?.split('-')[1]));
+        fish.count -= count;
+        for (let i = 0; i < count; i++) pack.push({ ...fish, count: 1, slot: pack.length });
+        return true;
+    });
+    const bot = new GreenDragon();
+    bot.bindLog(() => {});
+    await bot.onStart();
+    await bot['solveClue']!.execute();
+    expect(pack.filter(i => i.id === 373)).toHaveLength(10);
 });

@@ -1,3 +1,4 @@
+import { wildernessSettings } from '../JiveDragons/wildernessSettings.js';
 import { liveCatalog } from '../../api/market/catalog.js';
 import { utilityMagicPlan } from './utilityMagic.js';
 import { ECONOMY_SALE, ECONOMY_SALE_LOT, supplierStockForSale } from './economySupplies.js';
@@ -43,6 +44,7 @@ import { ScriptAborted } from '../../runtime/ScriptContext.js';
 import { ScriptActivity } from '../../runtime/ScriptActivity.js';
 import { ScriptRegistry, type ScriptMeta } from '../../runtime/ScriptRegistry.js';
 import { ScriptRunner } from '../../runtime/ScriptRunner.js';
+import { REFILL_BELOW, RECOVERY_GOAL, recoveryPlan, type ThievingRecovery } from './thievingRecovery.js';
 import type { SettingsSchema } from '../../runtime/Settings.js';
 import { dragonSwordSupply, emptyMemory, enabledSkills, planNext, readySupplierSaleItems, resolveActivity } from './planner.js';
 import { LevelerSession, usesActivityCooldown } from './session.js';
@@ -64,13 +66,21 @@ class ActivityTravelError extends Error {
 
 export const SETTINGS: SettingsSchema = {
     mode: { type: 'string', default: 'Train skills', options: ['Train skills', 'Hard clue farming'], label: 'Goal', help: 'Train every enabled skill to its target. Hard clue farming keeps farming and solving, training missing requirements and completing supported quests as needed.' },
-    supplierOnly: { type: 'boolean', default: false, label: 'Supply Seers Market only', help: 'Gather goods on World 1 and sell in lots of 1,000. Keep 1,000 per rune or arrow type and start selling it above 2,000 banked. Takes priority over the selected goal and target level.' },
+    supplierOnly: { type: 'boolean', default: false, showIf: { key: 'supplierOnly', anyOf: ['true'] }, label: 'Legacy Seers supplier', help: 'Gather goods on World 1 and sell in lots of 1,000. Keep 1,000 per rune or arrow type and start selling it above 2,000 banked. Takes priority over the selected goal and target level.' },
     supplySeers: { type: 'boolean', default: true, label: 'Supply Seers after target', help: 'Gather and sell surplus supplies on World 1 after every enabled skill reaches its target.' },
     targetLevel: { type: 'number', default: 70, min: 2, max: 70, label: 'Target level', help: 'Train every enabled skill to at least this level.' },
     wilderness: { type: 'boolean', default: true, label: 'Allow Wilderness', help: 'Allow Wilderness training, agility, clue steps and gathering planks for Dragon Slayer.' }
 };
 
 export default class AccountLeveler extends LoopingBot {
+    protected readonly gatherer: boolean = false;
+
+    private get supplierOnly(): boolean {
+        return this.gatherer || this.settings.bool('supplierOnly', false);
+    }
+
+    protected gathererMarketTrip?(snapshot: LevelerSnapshot, memory: SessionMemory): boolean;
+
     override loopDelay = 100;
     private session = new LevelerSession(emptyMemory());
     private readonly activity = new ScriptActivity(message => this.setDetail(message));
@@ -106,6 +116,7 @@ export default class AccountLeveler extends LoopingBot {
     private retry: ActivityPlan | null = null;
     private resetCount = 0;
     private waitingUntil = 0;
+    private thievingRecovery?: ThievingRecovery;
     private target = 70;
     private dragonStage?: number;
     private wilderness = true;
@@ -132,14 +143,14 @@ export default class AccountLeveler extends LoopingBot {
             this.activity.interrupt('player died');
             Scheduler.active?.abortWaiters();
         });
-        const goal = this.settings.bool('supplierOnly', false) ? 'Supply Seers Market only' : `${this.settings.str('mode', 'Train skills')}: training target ${this.target}`;
+        const goal = this.gatherer ? (this.settings.bool('sellSurplus') ? 'Gather resources and sell at Seers Market' : 'Gather and bank resources') : this.supplierOnly ? 'Supply Seers Market only' : `${this.settings.str('mode', 'Train skills')}: training target ${this.target}`;
         this.log(`${goal}; Wilderness ${this.wilderness ? 'enabled' : 'disabled'}`);
     }
 
     private sampleCrowd(now: number): void {
         this.nextCrowdSample = now + 1000;
         const plan = this.session.plan;
-        if (!plan || this.crowdedPlan === plan) return;
+        if (!plan || this.thievingRecovery || this.crowdedPlan === plan) return;
         const area = trainingArea(plan);
         if (!area) return;
         const child = this.activity.child;
@@ -236,7 +247,14 @@ export default class AccountLeveler extends LoopingBot {
                 return;
             }
             const snapshot = this.snapshot();
-            const outgrewNet = plan.script === 'Fisher' && plan.settings.fishMethod === FISH[0].method && snapshot.levels.fishing >= 40;
+            if (!this.thievingRecovery && Bank.ready() && snapshot.bankReady && bankedStockOf(snapshot, 'Coins') < REFILL_BELOW) {
+                this.beginThievingRecovery();
+                this.activity.stop();
+                this.session.resupply(Date.now());
+                this.phase = 'bank';
+                return;
+            }
+            const outgrewNet = plan.script === 'Fisher' && !plan.output && plan.settings.fishMethod === FISH[0].method && snapshot.levels.fishing >= 40;
             if (outgrewNet || plan.deathWalk && combatLevel(snapshot.levels) >= 15 && !Game.inCombat()) {
                 this.activity.stop();
                 this.session.resupply(Date.now());
@@ -265,11 +283,12 @@ export default class AccountLeveler extends LoopingBot {
                 this.activity.stop();
                 if (!reached && !meleeMilestone && (spellResupply || exhausted || depletedOnFinish)) {
                     this.session.resupply(Date.now());
-                    this.retry = ['Alcher', 'Superheater'].includes(plan.script) ? null : plan;
+                    const replanCooking = plan.script === 'CookBot' && plan.objective === 'cooking' && !plan.output;
+                    this.retry = replanCooking || ['Alcher', 'Superheater'].includes(plan.script) ? null : plan;
                     this.setStatus(`Supplies exhausted for ${plan.label}; checking bank before continuing`);
                 } else {
                     const checkpoint = meleeMilestone ? `Reached ${plan.settings.meleeStyle} ${plan.meleeMilestone}` : undefined;
-                    this.report({ id: 'train', message: saleResult ?? checkpoint ?? (reached && snapshot.supplierOnly ? 'Supply lot ready for Seers Market' : reached ? `Completed: ${describeActivity(plan)}` : `Training session finished: ${plan.label}`), state: 'done' });
+                    this.report({ id: 'train', message: saleResult ?? checkpoint ?? (reached && snapshot.supplierOnly ? 'Supply lot banked' : reached ? `Completed: ${describeActivity(plan)}` : `Training session finished: ${plan.label}`), state: 'done' });
                     this.session.complete(Date.now(), reached);
                     if (meleeMilestone) this.session.memory.objective = plan.objective;
                     if (!reached || meleeMilestone) this.pendingPlans = [];
@@ -370,7 +389,7 @@ export default class AccountLeveler extends LoopingBot {
         const snapshot = this.snapshot();
         const completed = enabledSkills.filter(skill => Skills.level(skill) >= this.target).length;
         paintLeveler(ctx, {
-            target: this.target, supplierOnly: snapshot.supplierOnly, levels: snapshot.levels, completed, total: enabledSkills.length,
+            target: this.target, supplierOnly: snapshot.supplierOnly, sellSurplus: snapshot.sellSurplus, levels: snapshot.levels, completed, total: enabledSkills.length,
             objective: this.session.memory.objective, plan: this.displayPlan ?? this.session.plan,
             status: this.status, detail: [this.activity.currentTask, this.detail].filter(Boolean).join(': '), queue: this.actions,
             remainingMs: this.session.remainingMs, deaths: this.session.memory.deaths, wilderness: this.wilderness,
@@ -392,7 +411,7 @@ export default class AccountLeveler extends LoopingBot {
         }
         const stock = this.stock.total([...Inventory.items(), ...Equipment.items()]);
         const seersWorld = marketWorld() === 1;
-        const supplierOnly = this.settings.bool('supplierOnly', false);
+        const supplierOnly = this.supplierOnly;
         const market = !supplierOnly && seersWorld && (stock.coins ?? 0) > SHOPPING_RESERVE;
         return {
             marketItem: market ? need => marketItemId(need, this.session.memory.cooldowns, now) : undefined,
@@ -403,7 +422,7 @@ export default class AccountLeveler extends LoopingBot {
             quests: Object.fromEntries(Quests.all().map(({ name, status }) => [name, status === 'complete'])),
             dragonStage: this.dragonStage,
             questPoints: Quests.points(),
-            accountName: Game.myName(), supplierOnly, seersWorld,
+            accountName: Game.myName(), supplierOnly, seersWorld, sellSurplus: this.gatherer ? this.settings.bool('sellSurplus') : undefined,
             supplySeers: seersWorld && this.settings.bool('supplySeers', true),
             target: this.target, mode: this.settings.str('mode', 'Train skills'), wilderness: this.wilderness, now, unavailableItems: [...unavailable]
         };
@@ -455,18 +474,44 @@ export default class AccountLeveler extends LoopingBot {
         this.save();
     }
 
+    private beginThievingRecovery(): void {
+        if (this.thievingRecovery) return;
+        this.thievingRecovery = { basis: 'bank', resume: this.session.memory.objective ?? this.displayPlan?.objective ?? null };
+        this.pendingPlans = [];
+        this.retry = null;
+        this.setStatus('Bank below 100,000 GP; starting Ardougne thieving to bank 1,000,000 GP');
+    }
+
     private async selectAndStart(): Promise<void> {
         this.actions.destination = undefined;
         this.shoppingBudget = 0;
         this.setStatus('checking supplies at the nearest bank');
-        if (!Bank.isOpen()) await BankTeleport.cast(String(this.displayPlan?.bankTeleport ?? this.displayPlan?.settings.bankTeleport ?? 'Off'), message => this.log(message), this.displayPlan?.script === 'GreenDragon');
+        if (!Bank.isOpen()) await BankTeleport.cast(String(this.displayPlan?.bankTeleport ?? this.displayPlan?.settings.bankTeleport ?? 'Off'), message => this.log(message), this.displayPlan?.script === 'JiveDragons' && !!this.displayPlan.wilderness);
         if (!(await this.supplies.bank())) throw new Error('Nearest bank could not be opened');
-        const supplierOnly = this.settings.bool('supplierOnly', false);
-        if (this.bankClueId !== undefined || Inventory.items().some(item => supplierOnly || item.noted && item.name === 'Rune essence')) {
+        let snapshot = this.snapshot();
+        if (snapshot.bankReady && snapshot.levels.thieving > 0 && bankedStockOf(snapshot, 'Coins') < REFILL_BELOW) this.beginThievingRecovery();
+        const supplierOnly = this.supplierOnly;
+        const needsDeposit = this.bankClueId !== undefined || Inventory.items().some(item => supplierOnly || item.noted && item.name === 'Rune essence');
+        const depositRefill = this.thievingRecovery && stockOf(snapshot, 'Coins') >= RECOVERY_GOAL && bankedStockOf(snapshot, 'Coins') < RECOVERY_GOAL;
+        if (needsDeposit || depositRefill) {
             await this.supplies.deposit();
             this.bankClueId = undefined;
+            if (depositRefill) await Execution.delayUntil(() => bankedStockOf(this.snapshot(), 'Coins') >= RECOVERY_GOAL, 4000);
+            snapshot = this.snapshot();
         }
-        let snapshot = this.snapshot();
+        if (this.thievingRecovery) {
+            if (!snapshot.bankReady || !(snapshot.levels.thieving > 0)) return;
+            const banked = bankedStockOf(snapshot, 'Coins');
+            if (banked < RECOVERY_GOAL) {
+                if (depositRefill) return;
+                return this.startPlannedActivity(recoveryPlan(snapshot, banked), snapshot);
+            }
+            this.session.memory.objective = this.thievingRecovery.resume;
+            this.thievingRecovery = undefined;
+            this.retry = null;
+            this.setStatus('Bank holds 1,000,000 GP. Resuming the original goal');
+        }
+        if (this.gathererMarketTrip?.(snapshot, this.session.memory)) return;
         if (snapshot.supplierOnly || snapshot.supplySeers && snapshot.bankReady && snapshot.mode !== 'Hard clue farming' && enabledSkills.every(skill => snapshot.levels[skill] >= snapshot.target)) {
             this.retry = null;
             this.pendingPlans = [];
@@ -684,7 +729,9 @@ export default class AccountLeveler extends LoopingBot {
             this.report({ id: 'travel', message: `Arrived at ${plan.label}`, state: 'done', destination: plan.travel });
         }
         this.report({ id: 'train', message: `${describeActivity(plan)} using ${plan.script}`, state: 'running', destination: plan.travel });
-        await this.activity.start(meta, plan.settings);
+        const settings = plan.script === 'JiveDragons' && plan.wilderness
+            ? wildernessSettings(plan.settings, String(plan.settings.site)) : plan.settings;
+        await this.activity.start(meta, settings);
         this.session.sampleWork(Date.now(), false);
         this.crowd.reset();
         this.crowdedPlan = null;
@@ -741,8 +788,12 @@ export default class AccountLeveler extends LoopingBot {
     }
 
     private reached(plan: ActivityPlan, snapshot: LevelerSnapshot): boolean {
+        if (this.thievingRecovery && plan.script === 'ArdyThiever') {
+            if (snapshot.bankReady && stockOf(snapshot, 'Coins') >= RECOVERY_GOAL) return true;
+            return !!plan.prerequisiteLevels && Object.entries(plan.prerequisiteLevels).every(([skill, level]) => snapshot.levels[skill] >= level);
+        }
         if (plan.script === 'EssMiner' && plan.output && (!Bank.isOpen() || !Bank.ready() || Inventory.count(plan.output.item) > 0)) return false;
-        if (snapshot.supplierOnly && plan.output && Bank.isOpen() && readySupplierSaleItems(snapshot, this.session.memory).length) return true;
+        if (snapshot.supplierOnly && snapshot.seersWorld && plan.output && Bank.isOpen() && readySupplierSaleItems(snapshot, this.session.memory).length) return true;
         if (plan.output && (snapshot.supplierOnly || banksGatheredResource(plan))) return snapshot.bankReady && bankedStockOf(snapshot, requirementKey(plan.output)) >= plan.output.count;
         if (plan.output) return stockOf(snapshot, plan.output.item) >= plan.output.count;
         if (plan.prerequisiteLevels) return Object.entries(plan.prerequisiteLevels).every(([skill, level]) => snapshot.levels[skill] >= level);
@@ -838,16 +889,20 @@ export default class AccountLeveler extends LoopingBot {
 
     private key(): string | null {
         const name = Game.myName();
-        return name ? `rs2b0t:account-leveler:${name.toLowerCase()}` : null;
+        return name ? `rs2b0t:${this.gatherer ? 'auto-gatherer' : 'account-leveler'}:${name.toLowerCase()}` : null;
     }
 
     private load(): void {
         const key = this.key();
         if (!key) return;
         try {
-            const saved = JSON.parse(this.storage()?.getItem(key) ?? '{}') as Partial<SessionMemory> & { diagnostics?: { history?: { at: number; message: string }[]; failure?: FailureDiagnostic } };
+            const saved = JSON.parse(this.storage()?.getItem(key) ?? '{}') as Partial<SessionMemory> & { thievingRecovery?: ThievingRecovery; diagnostics?: { history?: { at: number; message: string }[]; failure?: FailureDiagnostic } };
+            const recovery = saved.thievingRecovery;
+            const validResume = recovery && (recovery.resume === null || typeof recovery.resume === 'string');
+            this.thievingRecovery = validResume && recovery.basis === 'bank' ? recovery : undefined;
             const memory = emptyMemory();
             memory.objective = typeof saved.objective === 'string' && enabledSkills.includes(saved.objective) ? saved.objective : null;
+            if (validResume && !this.thievingRecovery) memory.objective = recovery.resume;
             memory.recent = Array.isArray(saved.recent) ? saved.recent.filter(v => typeof v === 'string').slice(-6) : [];
             for (const field of ['attempted', 'cooldowns'] as const) {
                 const values = saved[field];
@@ -868,7 +923,7 @@ export default class AccountLeveler extends LoopingBot {
         const key = this.key();
         if (!key) return;
         try {
-            this.storage()?.setItem(key, JSON.stringify({ ...this.session.memory, diagnostics: {
+            this.storage()?.setItem(key, JSON.stringify({ ...this.session.memory, thievingRecovery: this.thievingRecovery, diagnostics: {
                 action: this.status, detail: this.detail, plan: this.displayPlan?.label, failure: this.lastFailure,
                 tile: Game.tile(), destination: this.actions.destination,
                 queue: this.actions.items, history: this.actions.history.slice(-20)

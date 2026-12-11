@@ -2,7 +2,6 @@ import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { reader, type InvItemSnapshot, type ObjRecord } from '#/bot/adapter/ClientAdapter.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
 import { Banking } from '#/bot/api/bank/Banking.js';
-import { TaskBot } from '#/bot/api/bot/Bot.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
@@ -33,7 +32,8 @@ async function fixture(settings: Record<string, unknown> = {}, stock: [number, n
         pack: new Map([[995, 200_000]]),
         bank: new Map([[989, 24], [995, 200_000], ...stock]),
         bankOpen: false,
-        noteMode: false
+        noteMode: false,
+        players: ['Alice', 'Bob']
     };
     const snapshots = (items: Map<number, number>, bank = false): InvItemSnapshot[] => {
         const out: InvItemSnapshot[] = [];
@@ -58,6 +58,9 @@ async function fixture(settings: Record<string, unknown> = {}, stock: [number, n
     spyOn(Game, 'ingame').mockReturnValue(true);
     spyOn(Game, 'sceneReady').mockReturnValue(true);
     spyOn(Game, 'tile').mockReturnValue(new Tile(2725, 3491, 0));
+    spyOn(reader, 'players').mockImplementation(() => state.players.map((name, index) => ({
+        name, index, tile: new Tile(2725, 3491), distance: 0, faceEntity: -1, inCombat: false, combatLevel: 3
+    })));
     spyOn(Execution, 'delayUntil').mockImplementation(async predicate => predicate());
     spyOn(Execution, 'delayTicks').mockResolvedValue(undefined);
     spyOn(Trade, 'active').mockReturnValue(false);
@@ -106,9 +109,69 @@ async function fixture(settings: Record<string, unknown> = {}, stock: [number, n
     await Bank.close();
     bot['sortOwed'] = false;
     const order = () => bot.counter().remember({ customer: 'Alice', itemId: 989, maxQty: 24, askedAtMs: Date.now() });
-    const tick = () => TaskBot.prototype.loop.call(bot);
+    const tick = () => bot.loop();
     return { bot, state, order, tick };
 }
+
+test('skips absent buyers and trade requests before fetching stock or opening a window', async () => {
+    const { bot, state, order, tick } = await fixture();
+    order();
+    state.players = ['BOB'];
+    bot.requests().add('Carol');
+    bot.requests().add('Bob');
+
+    await tick();
+    expect(bot.counter().current()?.customer).toBe('Bob');
+    expect(bot.counter().intentCount()).toBe(0);
+    expect(bot.requests().size).toBe(0);
+    expect(state.bank.get(989)).toBe(24);
+});
+
+test('releases an invitation on the tick the customer disappears', async () => {
+    const { bot, state, tick } = await fixture();
+    bot.requests().add('Alice');
+    bot.requests().add('Bob');
+    await tick();
+    expect(bot.counter().current()?.customer).toBe('Alice');
+    state.players = ['Bob'];
+    await tick();
+    expect(bot.counter().current()?.customer).toBe('Bob');
+    expect(bot.counter().onCooldown('Alice', Date.now())).toBe(false);
+});
+
+test('a failed trade request leaves the desk available to the next customer', async () => {
+    const { bot, tick } = await fixture();
+    spyOn(Trade, 'request').mockResolvedValueOnce(false);
+    bot.requests().add('Alice');
+    bot.requests().add('Bob');
+    await tick();
+    await tick();
+    expect(bot.counter().current()?.customer).toBe('Bob');
+});
+
+test('holds a queued order while the stand scene is loading', async () => {
+    const { bot, state, order, tick } = await fixture();
+    order();
+    state.players = [];
+    spyOn(Game, 'sceneReady').mockReturnValue(false);
+    await tick();
+    expect(bot.counter().intentCount()).toBe(1);
+    state.players = ['Alice'];
+    spyOn(Game, 'sceneReady').mockReturnValue(true);
+    await tick();
+    expect(state.pack.get(989)).toBe(24);
+});
+
+test('keeps the open sale through a screen transition when the customer disappears', async () => {
+    const { bot, state, order, tick } = await fixture();
+    order();
+    const window = bot.counter().open('Alice', Date.now());
+    window.sawOpen = true;
+    state.players = [];
+    await tick();
+    expect(bot.counter().current()).toBe(window);
+    expect(bot.counter().intentCount()).toBe(1);
+});
 
 test('a chat order fetches and offers ten complete rune sets as notes', async () => {
     const { bot, state, tick } = await fixture({}, [[1163, 10], [1127, 10], [1079, 10]]);
@@ -334,6 +397,7 @@ test.each(['cancelled', 'completed', 'late'])('reconciles a %s confirmation', as
     const completed = outcome !== 'cancelled';
     const { bot, state, tick } = await fixture();
     for (let i = 0; i < 4; i++) failTrade(bot, 'Alice');
+    state.players = [];
     const window = bot.counter().open('Alice', Date.now());
     window.accepted = { give: new Map([[989, 1]]), get: new Map([[995, 100]]) };
     let active = true;

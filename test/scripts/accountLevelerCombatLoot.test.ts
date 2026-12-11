@@ -50,7 +50,7 @@ test.each(['Dragon longsword', 'Dragon dagger', 'Magic shortbow'])('%s enables s
 
 test.each([0, 0.999])('dragon session %s collects its secondary drops and enables specials', roll => {
     const plan = dragonPrayer(snapshot(), emptyMemory(), () => roll)!;
-    const target = plan.script === 'GreenDragon' ? 'Green dragon' : 'Blue dragon';
+    const target = String(plan.settings.target ?? 'Blue dragon');
     const loot = plan.settings.loot as string[];
     expect(loot).toContain('Herb');
     for (const rune of DROP_DB[target].filter(name => name.endsWith(' rune'))) expect(loot, rune).toContain(rune);

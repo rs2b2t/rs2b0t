@@ -1,6 +1,7 @@
 import { botFrameUrl, type WorldNumber } from '../../client/config/worlds.js';
 import { supportsWorldRouting } from '../../client/config/target.js';
 import type { Account, RenderMode, SlotHandle, SlotOps, SlotStatus } from './types.js';
+import type { ArmourTrip, ArmourTripStatus } from '../runtime/WorldSwitch.js';
 import type { LoginCoordination } from '../runtime/LoginCoordination.js';
 import type { RosterClient } from './RosterTypes.js';
 import { paintThumbnail } from './ThumbnailPainter.js';
@@ -108,7 +109,18 @@ class DomSlotHandle implements SlotHandle {
     private mode: RenderMode = 'background';
     private onResize = (): void => this.applyLayout();
 
-    constructor(private account: Account, private worldRouting: boolean, private startups: FrameStartupQueue) {
+    private trip?: {
+        home: WorldNumber;
+        script: string;
+        phase: ArmourTripStatus;
+        resume: boolean;
+        purchased?: boolean;
+        reason?: string;
+        overrides: [string, string][];
+    };
+
+    constructor(private account: Account, private worldRouting: boolean, private startups: FrameStartupQueue,
+        private switchWorld?: (world: WorldNumber) => Promise<void>) {
         this.el = document.createElement('div');
         this.el.className = 'mbx-slot';
         this.el.draggable = true;
@@ -190,6 +202,7 @@ class DomSlotHandle implements SlotHandle {
 
     reloadWorld(world: WorldNumber): void {
         if (this.destroyed || !this.worldRouting) return;
+        if (this.trip?.phase !== 'switching') this.trip = undefined;
         this.cancelStartup();
         const frame = this.createFrame();
         this.win = null;
@@ -204,7 +217,66 @@ class DomSlotHandle implements SlotHandle {
         const frame = document.createElement('iframe');
         frame.className = 'mbx-frame';
         frame.title = this.account.username;
+        if (this.worldRouting && this.switchWorld) {
+            const armourTrip: ArmourTrip = {
+                status: () => this.trip?.phase ?? 'home',
+                visit: () => frame === this.iframe && this.visitMarket(),
+                returnHome: (success, reason) => frame === this.iframe && this.returnFromMarket(success, reason),
+                failureReason: () => this.trip?.reason,
+                clearFailure: () => {
+                    if (frame === this.iframe && this.trip?.phase === 'failed') this.trip = undefined;
+                }
+            };
+            Object.assign(frame, { armourTrip });
+        }
         return frame;
+    }
+
+    private visitMarket(): boolean {
+        const { world, scriptName, scriptState } = this.status();
+        if (this.destroyed || this.trip || !world || world === 1 || scriptState !== 'running' ||
+            (scriptName !== 'JiveDragons' && scriptName !== 'ClueSolver' && scriptName !== 'AutoGatherer')) return false;
+        const scriptPrefix = scriptName.toLowerCase() + '.';
+        const overrides = [...new URLSearchParams(this.win?.location.search)].filter(([key]) =>
+            key.toLowerCase().startsWith(scriptPrefix) || key.toLowerCase().startsWith('global.'));
+        this.trip = { home: world, script: scriptName, phase: 'home', resume: true, overrides };
+        void this.switchForTrip(1, 'shopping');
+        return true;
+    }
+
+    private returnFromMarket(success: boolean, reason?: string): boolean {
+        const trip = this.trip;
+        const { world, scriptName, scriptState } = this.status();
+        if (!trip || this.destroyed || world !== 1 || scriptState !== 'running' || scriptName !== trip.script) return false;
+        if (trip.phase !== 'shopping' && trip.phase !== 'return-pending') return false;
+        if (trip.purchased === undefined) {
+            trip.purchased = success;
+            trip.reason = success ? undefined : reason;
+        }
+        void this.switchForTrip(trip.home, trip.purchased ? 'home' : 'failed');
+        return true;
+    }
+
+    private async switchForTrip(world: WorldNumber, next: ArmourTripStatus): Promise<void> {
+        const trip = this.trip!;
+        trip.phase = 'switching';
+        trip.resume = true;
+        try {
+            await this.switchWorld!(world);
+        } catch (error) {
+            if (this.trip === trip) {
+                trip.phase = world === 1 ? 'failed' : 'return-pending';
+                if (world === 1) trip.reason = error instanceof Error ? error.message : String(error);
+            }
+            return;
+        }
+        if (this.destroyed || this.trip !== trip) return;
+        trip.phase = next;
+        this.whenReady(l => {
+            if (this.trip !== trip) return;
+            if (next === 'home') this.trip = undefined;
+            if (trip.resume && l.roster?.selectedScript() === trip.script) l.startSelectedScript();
+        });
     }
 
     startFrame(switching = false): void {
@@ -213,6 +285,7 @@ class DomSlotHandle implements SlotHandle {
         if (!this.worldRouting) wall.searchParams.delete('world');
         const url = botFrameUrl(wall, this.account.username, this.worldRouting ? this.account.world : undefined);
         if (switching) url.searchParams.set('autologin', '0');
+        for (const [key, value] of this.trip?.overrides ?? []) url.searchParams.append(key, value);
         this.el.dataset.startup = 'Queued to load';
         let timeout: number;
         let pollTimer: number;
@@ -306,6 +379,7 @@ class DomSlotHandle implements SlotHandle {
     }
 
     stopScript(): void {
+        if (this.trip) this.trip.resume = false;
         this.whenReady(l => l.stopScript());
     }
 
@@ -401,8 +475,8 @@ export class DomSlotOps implements SlotOps {
         this.startups = new FrameStartupQueue(parallelism);
     }
 
-    spawn(account: Account): SlotHandle {
-        const handle = new DomSlotHandle(account, this.worldRouting, this.startups);
+    spawn(account: Account, switchWorld?: (world: WorldNumber) => Promise<void>): SlotHandle {
+        const handle = new DomSlotHandle(account, this.worldRouting, this.startups, switchWorld);
         this.railEl.insertBefore(handle.el, this.beforeEl);
         handle.startFrame();
         this.applyVisualOrder(orderedSlotElements(this.railEl));

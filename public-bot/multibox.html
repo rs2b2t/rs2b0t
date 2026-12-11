@@ -106,6 +106,10 @@
         .mbx-chooser-list { display: flex; flex-direction: column; gap: 4px; }
         .mbx-chooser-empty { color: #666; }
         #mbx-load-all, .mbx-load-group { background: #07330a; border: 1px solid #04A800; color: #5be05b; padding: 5px 7px; border-radius: 3px; cursor: pointer; font: inherit; }
+        .mbx-unlock-help { display: block; position: relative; }
+        .mbx-unlock-help button { font: inherit; cursor: pointer; }
+        .mbx-unlock-tip { display: none; position: absolute; bottom: 100%; left: 0; right: 0; z-index: 1; pointer-events: none; border: 1px solid #444; border-radius: 3px; background: #171717; color: #eee; padding: 8px; max-width: 34ch; line-height: 1.4; }
+        .mbx-unlock-help:not(.dismissed):is(:hover, :focus-within) .mbx-unlock-tip { display: block; }
         .mbx-vault-error { color: #e05b5b; min-height: 14px; }
         .mbx-vault-reset { color: #666; cursor: pointer; text-decoration: underline; }
         .mbx-vault-reset:hover { color: #e05b5b; }

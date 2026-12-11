@@ -266,7 +266,7 @@ if (args.includes('--emit')) {
         }
         seen.add(key);
         rows.push(`    { from: '${e.from}', to: '${e.to}', loc: ${e.seam.id}, op: '${e.seam.op}',`
-            + ` stand: new Tile(${e.seam.stand.x}, ${e.seam.stand.z}, 0),`
+            + ` at: new Tile(${e.seam.at.x}, ${e.seam.at.z}, 0), stand: new Tile(${e.seam.stand.x}, ${e.seam.stand.z}, 0),`
             + ` lands: new Tile(${e.seam.lands.x}, ${e.seam.lands.z}, 0) }`);
     }
     console.log(rows.join(',\n'));

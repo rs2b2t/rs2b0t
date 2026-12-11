@@ -20,6 +20,9 @@ afterEach(() => mock.restore());
 async function fixture(herb = 'Guam leaf', secondary = 'Eye of newt') {
     const state = { open: false, closeFails: 0, withdrawFails: 0, ready: true, stops: [] as string[], withdrawals: [] as number[] };
     const pack = new Map<number, number>();
+    const pending: (() => void)[] = [];
+    const bursts: number[] = [];
+    const limits: number[] = [];
     const stock = new Map([[VIAL, 28], [GUAM, 28], [EYE, 28]]);
     spyOn(Game, 'ingame').mockReturnValue(true);
     spyOn(Game, 'sceneReady').mockReturnValue(true);
@@ -38,9 +41,11 @@ async function fixture(herb = 'Guam leaf', secondary = 'Eye of newt') {
             [257, VIAL, 99], [231, 99, 139]
         ].find(([ingredient, solvent]) => ingredient === this.id && solvent === target.id)?.[2];
         if (!product) return false;
-        pack.set(this.id, pack.get(this.id)! - 1);
-        pack.set(target.id, pack.get(target.id)! - 1);
-        pack.set(product, (pack.get(product) ?? 0) + 1);
+        pending.push(() => {
+            pack.set(this.id, pack.get(this.id)! - 1);
+            pack.set(target.id, pack.get(target.id)! - 1);
+            pack.set(product, (pack.get(product) ?? 0) + 1);
+        });
         return true;
     });
     spyOn(Bank, 'isOpen').mockImplementation(() => state.open);
@@ -59,14 +64,21 @@ async function fixture(herb = 'Guam leaf', secondary = 'Eye of newt') {
         return count > 0;
     });
     spyOn(Bank, 'close').mockImplementation(async () => { if (state.closeFails-- > 0) return false; state.open = false; return true; });
-    spyOn(Execution, 'delayUntil').mockImplementation(async predicate => predicate());
+    spyOn(Execution, 'delayUntil').mockImplementation(async predicate => {
+        if (pending.length) {
+            bursts.push(pending.length);
+            const accepted = limits.shift() ?? pending.length;
+            for (const mix of pending.splice(0).slice(0, accepted)) mix();
+        }
+        return predicate();
+    });
     spyOn(Execution, 'delayTicks').mockResolvedValue(undefined);
     spyOn(ScriptRunner, 'stop').mockImplementation(reason => { state.stops.push(reason); });
     const bot = new PotionMaker();
     bot.settings = new SettingsBag({ herb, secondary });
     bot.bindLog(() => {});
     await bot.onStart();
-    return { bot, state, pack, stock, mix };
+    return { bot, state, pack, stock, mix, bursts, limits };
 }
 
 test('failed close after restocking is retried with a loaded pack', async () => {
@@ -262,7 +274,7 @@ test('a quest output target limits brewing to the remaining bottles', async () =
 });
 
 test('brews ten prayer potions from a loaded pack of ten waters and fourteen Ranarr', async () => {
-    const { bot, state, pack, stock, mix } = await fixture('Ranarr weed', 'Snape grass');
+    const { bot, state, pack, stock, mix, bursts } = await fixture('Ranarr weed', 'Snape grass');
     stock.clear();
     stock.set(231, 10);
     pack.set(257, 14);
@@ -272,6 +284,17 @@ test('brews ten prayer potions from a loaded pack of ten waters and fourteen Ran
     expect(stock.get(257)).toBe(4);
     expect(state.stops).toEqual(['no vials of water in the bank']);
     expect(mix).toHaveBeenCalledTimes(20);
+    expect(bursts).toEqual([5, 5, 5, 5]);
+});
+
+test('rechecks remaining pairs after a partially processed batch', async () => {
+    const { bot, pack, bursts, limits } = await fixture();
+    pack.set(GUAM, 14);
+    pack.set(VIAL, 14);
+    limits.push(2);
+    expect(await bot.mixBatch(GUAM, VIAL, 'guam and water')).toBe(true);
+    expect(bursts).toEqual([5, 5, 5, 2]);
+    expect(pack.get(UNFINISHED)).toBe(14);
 });
 
 test.each([false, true])('stops when a mix makes no inventory progress (finishing: %s)', async finishing => {
@@ -281,7 +304,7 @@ test.each([false, true])('stops when a mix makes no inventory progress (finishin
     const mix = spyOn(InvItem.prototype, 'useOn').mockReturnValue(true);
     for (let i = 0; i < 4 && !state.stops.length; i++) await bot.loop();
     expect(state.stops).toEqual([finishing ? 'could not mix Snape grass with unfinished potions' : 'could not mix Ranarr weed with vials of water']);
-    expect(mix).toHaveBeenCalledTimes(3);
+    expect(mix).toHaveBeenCalledTimes(15);
 });
 
 test.each([[1, 3], [3, 1]])('restocks a matched batch from %i water and %i Kwuarm', async (vials, herbs) => {

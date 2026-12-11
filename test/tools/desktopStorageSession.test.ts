@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 
-const require = createRequire(import.meta.url);
-const { sharedStorage } = require('../../desktop/shared-storage.cjs');
+const desktopRequire = createRequire(new URL('../../desktop/storage-session.cjs', import.meta.url));
+const { sharedStorage } = desktopRequire('./shared-storage.cjs');
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup(); });
 
@@ -38,7 +38,7 @@ async function fixture() {
     cleanups.push(() => rmSync(directory, { recursive: true, force: true }));
     const store = sharedStorage(join(directory, 'Shared Storage'));
     store.seed({});
-    const ipcMain = new EventEmitter();
+    const ipcMain = Object.assign(new EventEmitter(), { handle: () => {} });
     const app = Object.assign(new EventEmitter(), { getPath: () => directory, setPath: () => {} });
     const main = new Frame(), child = new Frame(), nested = new Frame(), plain = new Frame();
     main.framesInSubtree = [main, child, nested, plain];
@@ -50,7 +50,7 @@ async function fixture() {
         module, URL, process: { env: { B0T_PROFILE_DIR: directory, B0T_RUNTIME_DIR: directory } },
         require: (name: string) => name === 'electron' ? { ipcMain, webContents: { getAllWebContents: () => [contents] } }
             : name === 'node:fs' ? { ...fs, watch: (_dir: string, callback: typeof watch) => { watch = callback; return { close() {} }; } }
-                : name === './shared-storage.cjs' ? { sharedStorage } : require(name)
+                : desktopRequire(name)
     });
     await module.exports.prepareStorage(app).start('http://localhost:8081');
     cleanups.push(() => app.emit('quit'));

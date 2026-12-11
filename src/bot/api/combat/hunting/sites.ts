@@ -94,6 +94,7 @@ export interface DragonSite {
     // Why: metal dragons breathe from ten tiles by script, so no tile is fire-proof and the Dragonfire shield goes on whatever the style; the bow has no hand left for it.
     /** The target breathes at range, so every style wears the shield and range is refused. */
     fireAtRange?: boolean;
+    multiway?(origin: AreaPoint): boolean;
     /** The trip carries Antifire potions and sips one whenever the last dose lapses. */
     antifire?: boolean;
     /** Coins carried per trip, for the fee and the fares on the way. */
@@ -335,13 +336,41 @@ export const BRIMHAVEN_STEEL: DragonSite = {
     lootSetting: 'lootSteel'
 };
 
+const EDGEVILLE_BANK = new Tile(3094, 3493, 0);
+
+// Why: the alcove is walled on the south and open only north, and no five-wide footprint fits on the row beside it, so the dragon reaches row 9803 and never adjacency. The derivation's one other melee-proof tile, (2714, 9830), sits by the ice spiders and is left out.
+// Why: the dragon breathes at anything it can see within 15 tiles, capped at 15 by the shield, so rangedThreat keeps the ladder from reading each breath as a bad tile.
+
+export const KBD_LAIR: DragonSite = {
+    key: 'kbd-lair',
+    label: 'King Black Dragon lair',
+    target: 'King black dragon',
+    bones: 'Dragon bones',
+    keyItem: null,
+    gate: null,
+    approach: [],
+    safespots: [new Tile(2717, 9801, 0), new Tile(2716, 9801, 0)],
+    meleeAnchor: new Tile(2714, 9829, 0),
+    bank: EDGEVILLE_BANK,
+    escapeTeleportId: 'varrock',
+    walkOut: EDGEVILLE_BANK,
+    lootSetting: 'lootKbd',
+    antipoison: true,
+    antifire: true,
+    fireAtRange: true,
+    multiway: inBox({ minX: 2704, maxX: 2735, minZ: 9800, maxZ: 9831, level: 0 }),
+    rangedThreat: true,
+    inArea: inBox({ minX: 2688, maxX: 2751, minZ: 9792, maxZ: 9855, level: 0 })
+};
+
 export const DRAGON_SITES: Record<string, DragonSite> = {
     [TAVERLEY_BLUE.key]: TAVERLEY_BLUE,
     [TAVERLEY_BLACK.key]: TAVERLEY_BLACK,
     [HEROES_BLUE.key]: HEROES_BLUE,
     [GUTANOTH_BLUE.key]: GUTANOTH_BLUE,
     [BRIMHAVEN_IRON.key]: BRIMHAVEN_IRON,
-    [BRIMHAVEN_STEEL.key]: BRIMHAVEN_STEEL
+    [BRIMHAVEN_STEEL.key]: BRIMHAVEN_STEEL,
+    [KBD_LAIR.key]: KBD_LAIR
 };
 
 /** Every site whose stands are numbered, for the panel's stand picker. */

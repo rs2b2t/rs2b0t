@@ -63,7 +63,7 @@ test('HillGiant releases the fight task as soon as the tracked giant despawns', 
 for (const visibleAt of [0, 1, 3]) {
     test(`uses the cell door when it appears at tick ${visibleAt}`, async () => {
         const { leaveCell } = await import('#/bot/api/combat/hunting/supply.js');
-        const { default: JiveKBD } = await import('#/bot/scripts/JiveKBD/JiveKBD.js');
+        const { default: JiveDragons } = await import('#/bot/scripts/JiveDragons/JiveDragons.js');
         const { Input } = await import('#/bot/input/Input.js');
         let tick = 0;
         const clicks: number[] = [];
@@ -79,7 +79,7 @@ for (const visibleAt of [0, 1, 3]) {
             tile = { ...tile, z: 9690 };
             return true;
         });
-        const bot = new JiveKBD();
+        const bot = new JiveDragons();
         bot.bindLog(() => {});
         expect(await leaveCell(bot)).toBe(visibleAt <= 2);
         expect(clicks).toEqual(visibleAt <= 2 ? [visibleAt] : []);

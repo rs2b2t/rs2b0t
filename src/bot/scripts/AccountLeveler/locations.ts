@@ -2,7 +2,6 @@ import { RUNES } from '../../data/runeCraftLocations.js';
 import { bankTile } from '../../api/bank/BankLocations.js';
 import { FISH_RECIPES } from '../../data/fishingMethods.js';
 import { crowdBlocked } from './crowding.js';
-import { canStealChaos } from './runes.js';
 import { cookLocation } from '../../api/cooking/CookLocations.js';
 import { FIRE_SPOTS } from '../../api/firemaking/Firemaking.js';
 import { FISHING_LOCATIONS } from '../../data/fishingLocations.js';
@@ -12,7 +11,7 @@ import { WOODCUTTING_LOCATIONS } from '../../data/woodcuttingLocations.js';
 import Tile from '../../geometry/Tile.js';
 import { stockOf, type ActivityPlan, type LevelerSnapshot, type SessionMemory } from './types.js';
 
-interface Site { name: string; settings: Record<string, unknown>; travel: Tile; members?: boolean }
+interface Site { name: string; settings: Record<string, unknown>; travel: Tile; members?: boolean; fallback?: boolean }
 
 function travelFood(s: LevelerSnapshot): string | undefined {
     return ['Shark', 'Swordfish', 'Lobster', 'Salmon', 'Trout', 'Shrimps'].find(food => stockOf(s, food) >= 12);
@@ -38,7 +37,10 @@ function sites(plan: ActivityPlan, s: LevelerSnapshot): Site[] {
             if (plan.settings.treeName === 'Maple tree') return [gather('Seers Maples', WOODCUTTING_LOCATIONS, true)];
             if (plan.settings.treeName === 'Yew') return [gather('Edgeville Yews', WOODCUTTING_LOCATIONS)];
             const suffix = ({ Tree: '(trees)', Oak: 'Oaks', Willow: 'Willows' } as Record<string, string>)[String(plan.settings.treeName)];
-            return suffix ? [gather(`Seers ${suffix}`, WOODCUTTING_LOCATIONS, true), gather(`Draynor ${suffix}`, WOODCUTTING_LOCATIONS)] : [];
+            if (!suffix) return [];
+            const camps = [gather(`Seers ${suffix}`, WOODCUTTING_LOCATIONS, true), gather(`Draynor ${suffix}`, WOODCUTTING_LOCATIONS)];
+            if (plan.settings.treeName === 'Oak') camps.push({ ...gather('S Falador Oaks', WOODCUTTING_LOCATIONS), fallback: true });
+            return camps;
         }
         case 'Fisher': {
             if (String(plan.settings.fishMethod).startsWith('Fly fishing')) return [gather('Seers (fly fishing)', FISHING_LOCATIONS, true), gather('Barbarian Village', FISHING_LOCATIONS)];
@@ -63,15 +65,6 @@ function sites(plan: ActivityPlan, s: LevelerSnapshot): Site[] {
                 { name: 'Ardougne', settings: { bankStand: new Tile(2655, 3283, 0), furnaceStand: new Tile(2600, 3310, 0) }, travel: new Tile(2655, 3283, 0), members: true },
                 { name: 'Al Kharid', settings: { bankStand: new Tile(3269, 3167, 0), furnaceStand: new Tile(3275, 3185, 0) }, travel: new Tile(3269, 3167, 0) }
             ];
-        case 'Thiever':
-            if (plan.settings.target === 'Paladin') return [{ name: 'Ardougne paladins', settings: {}, travel: new Tile(2655, 3311, 0), members: true }];
-            if (plan.settings.target === 'Warrior woman') return [{ name: 'Ardougne warrior women', settings: {}, travel: new Tile(2629, 3295, 0), members: true }];
-            if (plan.settings.target === 'Farmer') return [
-                { name: 'Ardougne farm', settings: {}, travel: new Tile(2645, 3367, 0), members: true },
-                { name: 'Lumbridge farm', settings: {}, travel: new Tile(3227, 3290, 0) }
-            ];
-            return [{ name: 'Seers village', settings: {}, travel: new Tile(2694, 3497, 0), members: true },
-                { name: 'Lumbridge', settings: {}, travel: new Tile(3221, 3219, 0) }];
         case 'SmithingBot': return [{ name: 'Varrock West', settings: {}, travel: new Tile(3185, 3440, 0) }];
         case 'TannerBot': return [{ name: 'Al Kharid', settings: {}, travel: new Tile(3269, 3167, 0) }];
         case 'RuneCrafter': {
@@ -95,15 +88,13 @@ function transit(plan: ActivityPlan, food?: string): ActivityPlan {
         settings: { ...plan.settings, ...(food && typeof plan.settings.food === 'string' ? { food } : {}) } };
 }
 
-export function locateMethod(s: LevelerSnapshot, input: ActivityPlan, memory: SessionMemory, random: () => number, onBlocked?: (reason: string) => void): ActivityPlan | null {
-    if (input.script === 'GnomeCourse' || input.script === 'FlaxAIO') return {
-        ...input, travel: input.script === 'GnomeCourse' ? new Tile(2474, 3436, 0) : new Tile(2725, 3493, 0),
-        needs: [...input.needs, { item: 'Coins', count: 200, carry: 200 }]
+export function locateMethod(s: LevelerSnapshot, plan: ActivityPlan, memory: SessionMemory, random: () => number, onBlocked?: (reason: string) => void): ActivityPlan | null {
+    if (plan.script === 'GnomeCourse' || plan.script === 'FlaxAIO') return {
+        ...plan, travel: plan.script === 'GnomeCourse' ? new Tile(2474, 3436, 0) : new Tile(2725, 3493, 0),
+        needs: [...plan.needs, { item: 'Coins', count: 200, carry: 200 }]
     };
-    const coastalFishing = input.script === 'Fisher' && FISH_RECIPES.some(f => f.location === 'Catherby' && f.method === input.settings.fishMethod) && membersTravelReady(s);
-    const ready = input.settings.target === 'Paladin' ? canStealChaos(s) : membersReady(s) || coastalFishing;
-    const plan = input.script === 'Thiever' && input.settings.target !== 'Paladin' && s.levels.thieving >= 25 && ready
-        ? { ...input, id: 'pickpocket-warrior-women', label: 'pickpocket warrior women', settings: { ...input.settings, target: 'Warrior woman' } } : input;
+    const coastalFishing = plan.script === 'Fisher' && FISH_RECIPES.some(f => f.location === 'Catherby' && f.method === plan.settings.fishMethod) && membersTravelReady(s);
+    const ready = membersReady(s) || coastalFishing;
     const options = sites(plan, s);
     if (!options.length) return plan;
     const eligible = options.filter(site => !site.members || ready);
@@ -117,8 +108,10 @@ export function locateMethod(s: LevelerSnapshot, input: ActivityPlan, memory: Se
     }
     const active = candidates.filter(candidate => (memory.cooldowns[candidate.id] ?? 0) <= s.now);
     const available = active.length ? active : candidates;
-    const fresh = available.filter(candidate => !memory.recent.slice(-3).includes(candidate.id));
-    const choices = fresh.length ? fresh : available;
+    const preferred = available.filter(candidate => !candidate.site.fallback);
+    const pool = preferred.length ? preferred : available;
+    const fresh = pool.filter(candidate => !memory.recent.slice(-3).includes(candidate.id));
+    const choices = fresh.length ? fresh : pool;
     const chosen = choices[Math.min(choices.length - 1, Math.floor(Math.max(0, random()) * choices.length))];
     const located = { ...plan, id: chosen.id, label: `${plan.label} at ${chosen.site.name}`, travel: chosen.site.travel,
         settings: { ...plan.settings, ...chosen.site.settings } };

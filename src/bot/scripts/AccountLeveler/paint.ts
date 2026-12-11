@@ -9,6 +9,7 @@ import { combatLevel } from './combatProgression.js';
 export interface LevelerPaintView {
     target: number;
     supplierOnly?: boolean;
+    sellSurplus?: boolean;
     levels: Record<string, number>;
     completed: number;
     total: number;
@@ -46,7 +47,7 @@ export function levelerLines(v: LevelerPaintView, page: string, cols: number): {
             add(`   ${action.detail}`, COLORS[state]);
             if (action.destination) add(`   Destination: ${tileText(action.destination)}`, COLORS[state]);
         }
-        if (!lines.length) add(v.supplierOnly ? 'Check the bank for a lot of 1,000 to sell.' : 'Read the bank, audit supplies, then choose an unfinished skill.');
+        if (!lines.length) add(v.sellSurplus === false ? 'Check bank supplies and choose a resource.' : v.supplierOnly ? 'Check the bank for a lot of 1,000 to sell.' : 'Read the bank, audit supplies, then choose an unfinished skill.');
     } else if (page === 'Supplies') {
         add(`Coins carried: ${v.heldCoins.toLocaleString()}gp`);
         add(`Available bank + carried: ${(v.stock.coins ?? 0).toLocaleString()}gp${v.bankReady ? '' : ' (bank refresh pending)'}`);
@@ -68,7 +69,7 @@ export function levelerLines(v: LevelerPaintView, page: string, cols: number): {
             add(`Combat ${combat}: ${combat < 15 ? 'melee death walking until 15' : 'prepare food for stronger targets'}`);
         }
         if (v.queue.current && v.queue.current !== v.status) add(`Action: ${v.queue.current}`, COLORS.running);
-        add(v.supplierOnly ? 'Goal: supply Seers Market' : `Goal: ${v.objective ?? 'audit supplies'}${v.objective && v.levels[v.objective] ? ` ${v.levels[v.objective]} -> ${v.target}` : ''}`);
+        add(v.sellSurplus === false ? 'Goal: gather and bank resources' : v.supplierOnly ? 'Goal: supply Seers Market' : `Goal: ${v.objective ?? 'audit supplies'}${v.objective && v.levels[v.objective] ? ` ${v.levels[v.objective]} -> ${v.target}` : ''}`);
         if (v.plan) add(`Plan: ${describeActivity(v.plan)}`);
         add(`Position: ${tileText(v.tile)}`);
         if (v.queue.destination) add(`Destination: ${tileText(v.queue.destination)}`);
@@ -85,8 +86,9 @@ export function levelerLines(v: LevelerPaintView, page: string, cols: number): {
 export function paintLeveler(ctx: CanvasRenderingContext2D, v: LevelerPaintView): void {
     const expanded = paintState.get('leveler:expanded', '1') === '1';
     const p = Paint.begin(ctx, { dock: expanded ? { x: 8, y: 249, w: 506, h: 246 } : 'chatbox', accent: COLORS.running });
-    const page = p.strip('account-leveler', ['Now', 'Queue', 'Supplies', 'Skills', 'History'], v.supplierOnly ? 'Seers' : `${v.completed}/${v.total}`, 'Leveler');
-    if (v.supplierOnly) p.row('Supply Seers Market', 'Multiples of 1,000');
+    const page = p.strip('account-leveler', ['Now', 'Queue', 'Supplies', 'Skills', 'History'], v.sellSurplus === false ? 'Bank' : v.supplierOnly ? 'Seers' : `${v.completed}/${v.total}`, v.sellSurplus === undefined ? 'Leveler' : 'AutoGatherer');
+    if (v.sellSurplus === false) p.row('Gather resources', 'Bank all output');
+    else if (v.supplierOnly) p.row('Supply Seers Market', 'Multiples of 1,000');
     else p.row(`${v.objective ?? 'Supplies'} -> ${v.target}`, `${v.completed}/${v.total} skills done`);
     const content = levelerLines(v, page, p.cols() - 1);
     p.fill(`leveler:${page}`, content.lines, { reserve: 24, focus: content.focus });

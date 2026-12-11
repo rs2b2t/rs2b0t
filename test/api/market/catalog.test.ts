@@ -259,3 +259,14 @@ describe('clientName', () => {
         expect(displayName(ALIAS_CAT, 440)).toBe('Iron ore');
     });
 });
+
+test('saved item IDs retain their game names when the live catalog is empty or has a placeholder', () => {
+    const cat = buildCatalog([rec(4037, 'ITEM #4037'), rec(4277, 'Live custom item'), rec(4278, 'Item #4278')]);
+    expect(displayName(cat, 4037)).toBe('Saradomin banner');
+    expect(displayName(cat, 4040)).toBe('Zamorak banner (noted)');
+    expect(displayName(cat, 4049)).toBe('Bandages');
+    expect(displayName(cat, 2223)).toBe('Cheese+tom batta');
+    expect(displayName(cat, 4277)).toBe('Live custom item');
+    expect(displayName(cat, 4278, 'Another live item')).toBe('Another live item');
+    expect(displayName(CAT, 441)).toBe('Iron ore (noted)');
+});

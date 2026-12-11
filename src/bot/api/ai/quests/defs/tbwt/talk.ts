@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import type Tile from '../../../../../geometry/Tile.js';
@@ -88,7 +89,7 @@ export async function useOnNpc(
         const target = Npcs.query().name(npc).within(12).nearest();
         const item = Inventory.items().find(entry => entry.id === itemId);
         if (!target || !item) {
-            log(`no '${npc}' in reach, or no item ${itemId} in the pack`);
+            log(`no '${npc}' in reach, or no ${itemName(itemId)} in the pack`);
             return false;
         }
         if (!(await item.useOn(target))) {
@@ -99,6 +100,6 @@ export async function useOnNpc(
         }
         await Execution.delayTicks(3);
     }
-    log(`'${npc}' did not answer item ${itemId}`);
+    log(`'${npc}' did not answer ${itemName(itemId)}`);
     return false;
 }

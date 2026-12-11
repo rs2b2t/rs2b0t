@@ -17,6 +17,12 @@ const MAXRANGE: Record<string, number> = {
 };
 
 describe('targetSpot', () => {
+    test.each<[string, number, number]>([
+        ['Man', 2614, 3318], ['Farmer', 2645, 3367], ['Warrior woman', 2629, 3295]
+    ])('%s is available at its Ardougne pickpocket spot', (name, x, z) => {
+        expect(ARDOUGNE_PICKPOCKET_TARGETS).toContain(name);
+        expect(targetSpot(name).anchor).toMatchObject({ x, z, level: 0 });
+    });
     test('resolves a spot for every Ardougne dropdown target', () => {
         for (const name of ARDOUGNE_PICKPOCKET_TARGETS) {
             const spot = targetSpot(name);
@@ -57,8 +63,9 @@ describe('isHostileAttacker', () => {
     test('rejects a guard already fighting ANOTHER player (not us)', () => {
         expect(isHostileAttacker({ ...guard, targetsAnotherPlayer: true }, 5)).toBe(false);
     });
-    test('every fight-mode hostile is an Ardougne dropdown target and vice versa', () => {
-        expect([...HOSTILE_NAMES].sort()).toEqual([...ARDOUGNE_PICKPOCKET_TARGETS].sort());
+    test('fight mode only engages market defenders', () => {
+        expect(HOSTILE_NAMES).toEqual(['Guard', 'Knight of Ardougne', 'Paladin', 'Hero']);
+        expect(isHostileAttacker({ ...guard, name: 'Man' }, 5)).toBe(false);
     });
     test('rejects a bystander not in combat', () => {
         expect(isHostileAttacker({ ...guard, inCombat: false }, 5)).toBe(false);

@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { reader } from '../../../../../adapter/ClientAdapter.js';
 import { Execution } from '../../../../execution/Execution.js';
@@ -645,7 +646,7 @@ async function freeSlotForOre(log: (m: string) => void): Promise<void> {
         log('inventory full and nothing safe to drop for Elemental ore');
         return;
     }
-    log(`dropping ${junk.name ?? junk.id} to free a slot for ore`);
+    log(`dropping ${itemName(junk.id, junk.name)} to free a slot for ore`);
     await junk.interact('Drop');
     await Execution.delayUntil(() => !Inventory.isFull(), 3_000);
 }

@@ -70,7 +70,7 @@ async function launchProxy() {
 async function launchDesktop(port: number, profile: string) {
     const env: Record<string, string> = Object.fromEntries(Object.entries({ ...process.env, B0T_PROFILE_DIR: profile, B0T_RUNTIME_DIR: join(builds.get(port)!, 'electron') }).filter((entry): entry is [string, string] => entry[1] !== undefined));
     delete env.ELECTRON_RUN_AS_NODE;
-    const app = await _electron.launch({ ...ownedService(executablePath, env), args: [join(root, 'desktop'), `--server=http://localhost:${port}/multibox.html`] });
+    const app = await _electron.launch({ ...ownedService(executablePath, env), args: ['--use-mock-keychain', join(root, 'desktop'), `--server=http://localhost:${port}/multibox.html`] });
     apps.push(app);
     const paths = await app.evaluate(({ app }) => ({ userData: app.getPath('userData'), sessionData: app.getPath('sessionData') }));
     assert.notEqual(paths.userData, profile);
@@ -112,11 +112,8 @@ app.on('window-all-closed', () => app.quit());`
     await app.close();
 }
 
-async function unlock(page: import('playwright-core').Page, setup = false) {
+async function unlock(page: import('playwright-core').Page) {
     await page.locator('#mbx-add').click();
-    await page.locator('#mbx-vault-pass').fill('fixture-passphrase');
-    if (setup) await page.locator('#mbx-vault-confirm').fill('fixture-passphrase');
-    await page.locator('#mbx-vault-go').click();
     await page.locator('.mbx-chooser-overlay:not([hidden]) .mbx-chooser-list').waitFor();
     await page.keyboard.press('Escape');
 }
@@ -265,7 +262,7 @@ try {
     await seedLegacyProfile(join(profiles, 'shared'));
     const firstDesktop = await launchDesktop(first.port, join(profiles, 'shared'));
     assert.equal(await firstDesktop.page.evaluate(() => localStorage.getItem('rs2b0t:legacy-proof')), 'migrated');
-    await unlock(firstDesktop.page, true);
+    await unlock(firstDesktop.page);
     await firstDesktop.page.evaluate(() => localStorage.setItem('rs2b0t:instance-proof', 'first'));
     const secondDesktop = await launchDesktop(second.port, join(profiles, 'shared'));
     await unlock(secondDesktop.page);
@@ -361,6 +358,8 @@ try {
     assert.equal(await firstDesktop.page.evaluate(() => localStorage.getItem('rs2b0t:instance-proof')), 'second');
     const reopened = await launchDesktop(first.port, join(profiles, 'shared'));
     assert.equal(await reopened.page.evaluate(() => localStorage.getItem('rs2b0t:instance-proof')), 'second', 'profile did not persist across restarts');
+    await unlock(reopened.page);
+    assert.ok(await reopened.page.evaluate(() => (window as unknown as { multibox: { profiles(): string[] } }).multibox.profiles().includes('legacy-fixture')));
     await reopened.app.close();
     await firstDesktop.app.close();
     await stopProxy(first);

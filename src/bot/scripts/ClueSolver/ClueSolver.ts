@@ -1,3 +1,4 @@
+import { ClueMarket } from './ClueMarket.js';
 import { clueRequirements } from '../../api/ai/clues/requirements.js';
 import { openClueBank } from '../../api/ai/clues/bankAccess.js';
 import { foodHealAmount, shouldEatToUseFood } from '../../api/combat/food.js';
@@ -45,7 +46,12 @@ export default class ClueSolver extends TaskBot {
 
         const food = this.settings.str('food').trim() || scriptFood(this.settings, '');
         const foodPat = food.toLowerCase();
+        const market = new ClueMarket(food, this.settings.num('foodWithdraw', 8), message => {
+            this.setStatus(message);
+            this.log(`[clue] ${message}`);
+        });
         this.solveClue = new SolveClue({
+            restockClueSupplies: id => market.prepare(id),
             log: m => this.log(m),
             setStatus: s => {
                 if (this.delegated && (s === 'clue solved' || s === 'clue abandoned')) this.requestFinish(s);
@@ -120,8 +126,8 @@ export default class ClueSolver extends TaskBot {
             }
         };
 
-        this.log(`ClueSolver — watching the pack for easy clue scrolls/caskets${food ? `, food '${food}'` : ', foodless'}`);
-        this.add(new ContinueDialog(), this.solveClue, bankReturn);
+        this.log(`ClueSolver — watching the pack for clue scrolls/caskets${food ? `, food '${food}'` : ', foodless'}`);
+        this.add(new ContinueDialog(), market, this.solveClue, bankReturn);
     }
 
     setStatus(s: string): void {
