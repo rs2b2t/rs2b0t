@@ -1,4 +1,5 @@
 import { expect, mock, spyOn, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { Script } from 'node:vm';
 import { VaultPrompt } from '#/bot/multibox/VaultPrompt.js';
 import { ProfileVault, vault } from '#/bot/multibox/ProfileVault.js';
@@ -121,8 +122,8 @@ async function waitFor(done: () => boolean): Promise<void> {
 }
 
 test.each([30, 61])('settled rail tiles produce no mutations for %i clients', async count => {
-    const build = await Bun.build({ entrypoints: ['e2e/fixtures/roster-client.ts'], format: 'iife' });
-    const fixture = new Script('HTMLCanvasElement.prototype.getContext = () => ({ fillRect() {}, fillText() {} });\n' + await build.outputs[0].text());
+    const bundle = execFileSync(process.execPath, ['build', 'e2e/fixtures/roster-client.ts', '--format=iife'], { encoding: 'utf8' });
+    const fixture = new Script('HTMLCanvasElement.prototype.getContext = () => ({ fillRect() {}, fillText() {} });\n' + bundle);
     await withWall('proxy', async wall => {
         const profiles = Array.from({ length: count }, (_, i) => ({ username: `rail${i}`, password: '' }));
         wall.controller.addGroup(profiles);
