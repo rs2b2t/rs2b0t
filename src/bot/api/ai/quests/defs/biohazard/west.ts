@@ -63,7 +63,7 @@ export async function poisonTheStew(log: (m: string) => void): Promise<boolean> 
 
 /** The nurse's cupboard. It hands nothing over while a gown is already banked or worn. */
 export async function takeDoctorGown(log: (m: string) => void): Promise<boolean> {
-    if (!(await walkTo(BIO_TILE.NURSE_CUPBOARD, 1, log))) {
+    if (!(await walkTo(BIO_TILE.NURSE_CUPBOARD, 0, log))) {
         return false;
     }
     const open = await findSceneTarget(() => locById(BIO_LOC.NURSE_CUPBOARD_OPEN, 'Search', 6));

@@ -45,6 +45,9 @@ export const SS_TILE = {
 
 export const KHAZARD_SHOP = { npc: 'Shop keeper', anchor: SS_TILE.KHAZARD_SHOP };
 
+/** Jiminua's Jungle Store, Tai Bwo Wannai, which stocks unlit torches. */
+export const JIMINUA_SHOP = { npc: 'Jiminua', anchor: new Tile(2767, 3122, 0) };
+
 export const CAROLINE: NpcStop = {
     npc: 'Caroline',
     anchor: SS_TILE.CAROLINE,

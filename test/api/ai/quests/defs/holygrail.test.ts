@@ -14,6 +14,7 @@ interface Options {
     bank?: string[];
     bankKnown?: boolean;
     tile?: { x: number; z: number; level: number } | null;
+    freeSlots?: number;
 }
 
 const KIT = ['Rune chainbody', 'Rune platelegs', 'Rune full helm', 'Rune kiteshield'];
@@ -31,7 +32,7 @@ function snap(options: Options = {}): QuestSnapshot {
         bank: nameCounts(options.bank ?? ['Excalibur', 'Coins', ...KIT]),
         bankKnown: options.bankKnown ?? true,
         tile: options.tile === undefined ? { x: 3222, z: 3218, level: 0 } : options.tile,
-        freeSlots: 20
+        freeSlots: options.freeSlots ?? 20
     };
 }
 
@@ -107,6 +108,13 @@ describe('Holy Grail decide', () => {
         test('no napkin anywhere sends the bot to Galahad first', () => {
             const step = decide(snap({ stage: GRAIL_STAGE.SPOKEN_CRONE }));
             expect(step.kind === 'talk' && step.stop.npc).toBe('Galahad');
+        });
+
+        test('a full pack banks down before Galahad, whose napkin needs a free slot', () => {
+            const step = decide(snap({ stage: GRAIL_STAGE.SPOKEN_CRONE, freeSlots: 0 }), 'Lobster');
+            expect(step.kind).toBe('deposit');
+            expect(step.kind === 'deposit' && step.keep).toContain('holy table napkin');
+            expect(step.kind === 'deposit' && step.keep).toContain('lobster');
         });
 
         test('a banked napkin is withdrawn rather than begged for again', () => {

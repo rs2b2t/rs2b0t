@@ -1,6 +1,7 @@
-import { customStep, journalStep, talkTo } from '../engine/questSteps.js';
+import { customStep, journalStep, talkTo, waitStep } from '../engine/questSteps.js';
 import { findSceneTarget } from '../exec/prompts.js';
 import { Execution } from '../../../execution/Execution.js';
+import { GameMessages } from '../../../chatbox/gameMessages.js';
 import { Game } from '../../../game/Game.js';
 import { ChatDialog } from '../../../ui/dialogue/ChatDialog.js';
 import { Equipment } from '../../../equipment/Equipment.js';
@@ -55,6 +56,12 @@ const WIZ_L1_STAND = new Tile(3105, 3160, 1);
 const VARROCK_GENERAL = { npc: 'Shop keeper', anchor: new Tile(3218, 3414, 0) };
 
 const INCANTATION = 'Aber Camerinthum Purchai Gabindo';
+
+// Why: the stone circle is single-way combat and both bearded dark wizards (level 20) hunt combat 40 and under from every tile beside Delrith; while one casts, `player_in_combat_check` refuses the attack.
+// Why: 42 leaves a point for a combat level read one off the server's.
+const DEMON_MIN_COMBAT = 42;
+const UNDER_ATTACK = /I'm already under attack/i;
+const UNDER_ATTACK_LIMIT = 2;
 
 const BONES_NEEDED = 25;
 const BONES_ID = 526;
@@ -274,11 +281,20 @@ async function keyHunt(log: (m: string) => void): Promise<boolean> {
     return false;
 }
 
+/** Why the dark wizards would keep this account from Delrith; null when they skip it or the level is unread. */
+export function demonHuntShortfall(snap: QuestSnapshot): string | null {
+    const level = snap.combatLevel ?? 0;
+    return level > 0 && level < DEMON_MIN_COMBAT
+        ? `combat ${level} is under ${DEMON_MIN_COMBAT}: the stone circle's dark wizards hunt 40 and under, and single combat refuses Delrith while one casts`
+        : null;
+}
+
 async function fightDelrith(log: (m: string) => void): Promise<boolean> {
     if (!Equipment.contains('Silverlight')) {
         if (Inventory.contains('Silverlight')) { await Equipment.equip('Silverlight'); }
         return false;
     }
+    const mark = GameMessages.mark();
     if (!ChatDialog.canContinue() && ChatDialog.options().length === 0) {
         if (!(await Traversal.walkResilient(DELRITH_TILE, { radius: 4, attempts: 3, timeoutMs: 90_000, log }))) {
             return false;
@@ -291,12 +307,21 @@ async function fightDelrith(log: (m: string) => void): Promise<boolean> {
             return false;
         }
     }
-    return driveIncantation(log);
+    return driveIncantation(log, mark);
 }
 
-async function driveIncantation(_log: (m: string) => void): Promise<boolean> {
+async function driveIncantation(log: (m: string) => void, since: number): Promise<boolean> {
     const deadline = performance.now() + 60_000;
+    let mark = since;
+    let refused = 0;
     while (performance.now() < deadline) {
+        if (GameMessages.sawSince(mark, UNDER_ATTACK)) {
+            mark = GameMessages.mark();
+            if (++refused >= UNDER_ATTACK_LIMIT) {
+                log('fightDelrith: refused twice as already under attack; another monster holds the single-combat lock, leaving the circle');
+                return false;
+            }
+        }
         if (Quests.status('Demon Slayer') === 'complete') {
             return true;
         }
@@ -326,6 +351,8 @@ async function driveIncantation(_log: (m: string) => void): Promise<boolean> {
 export function decide(snap: QuestSnapshot): QuestStep {
     const journal = journalStep(snap.journal);
     if (journal) return journal;
+    const hunted = demonHuntShortfall(snap);
+    if (hunted && !(snap.tile && isUnderground(snap.tile))) { return waitStep(hunted); }
     if (snap.journal === 'notStarted') { return talkTo(GYPSY); }
 
     if (worn(snap, 'Silverlight')) { return customStep('fight Delrith', fightDelrith); }

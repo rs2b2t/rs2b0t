@@ -12,6 +12,8 @@ interface Options {
     stage?: number;
     ids?: number[];
     worn?: number[];
+    bankIds?: number[];
+    bankKnown?: boolean;
     tile?: WorldTile | null;
 }
 
@@ -32,8 +34,8 @@ function snap(options: Options = {}): QuestSnapshot {
         stage,
         progress: { stage, flags: new Set() },
         bank: new Map(),
-        bankIds: new Map(),
-        bankKnown: true,
+        bankIds: new Map((options.bankIds ?? []).map(id => [id, 1])),
+        bankKnown: options.bankKnown ?? true,
         tile: options.tile === undefined ? { x: 2928, z: 3456, level: 0 } : options.tile,
         freeSlots: 20
     };
@@ -96,6 +98,17 @@ describe('witchshouse unlocks the back door', () => {
     test('a magnet carried into stage 1 is dropped so the cupboard will hand one out', () => {
         const step = decide(snap({ stage: WH_STAGE.STARTED, worn: [WH_OBJ.GLOVES], ids: [WH_OBJ.DOOR_KEY, WH_OBJ.MAGNET] }));
         expect(named(step)).toContain('drop the magnet');
+    });
+
+    test('a banked magnet is withdrawn, since the cupboard gives none while one is owned anywhere', () => {
+        for (const stage of [WH_STAGE.STARTED, WH_STAGE.FOUND_MAGNET]) {
+            const step = decide(snap({ stage, ...DRESSED, bankIds: [WH_OBJ.MAGNET] }));
+            expect(step.kind === 'withdraw' && step.items[0]?.id).toBe(WH_OBJ.MAGNET);
+        }
+    });
+
+    test('an unread bank is scanned before the cupboard is searched', () => {
+        expect(decide(snap({ stage: WH_STAGE.FOUND_MAGNET, ...DRESSED, bankKnown: false })).kind).toBe('scanBank');
     });
 
     test('stage 2 with no magnet goes back to the cupboard', () => {

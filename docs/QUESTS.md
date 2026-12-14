@@ -11,9 +11,14 @@ provisioning, the queue, the watchdog and execution.
 |---|---|
 | [Module shape](reference/quest-module-shape.md) | what a quest def looks like |
 | [Quest engine](reference/quest-engine.md) | quest state, provisioning, the queue and watchdog |
+| [Kits and pack room](reference/quest-kits-and-room.md) | kits by id, room at the bank, banked draws, food redraw, the drop guard |
 | [Preparation and recovery](decisions/quest-preparation-recovery.md) | training, supply gathering, restart and abort behavior |
+| [Stranded walk-out](reference/quest-stranded.md) | leaving a place no bank walk leaves, before parking |
 | [Quest preparation audit](reference/quest-preparation-audit.md) | requirements and recovery caveats for all 63 quests |
 | [Exec primitives](reference/quest-primitives.md) | the shared step executors |
+| [Fight model](reference/quest-fight-model.md) | pricing a fight from content stats before it starts |
+| [Fight step](reference/quest-fight-step.md) | the shared fight loop, when it leaves a fight, and the prayer hold |
+| [Death guard](reference/quest-death-guard.md) | the escape teleport a fight carries, and the near-death caps that park a quest |
 | [Eligibility](reference/quest-eligibility.md) | requirement gating, official reqs vs bot-proven floors |
 | [Why quest state is not read from varps](decisions/quest-state-not-varps.md) | what the client cannot see, and what to read instead |
 | [Add a quest](how-to/add-a-quest.md) | the six steps, and which def to start from |

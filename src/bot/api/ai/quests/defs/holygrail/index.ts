@@ -94,12 +94,28 @@ function armStep(snap: QuestSnapshot): QuestStep | null {
     return { kind: 'withdraw', items: wanted.map(name => ({ name, qty: 1 })) };
 }
 
-function napkinStep(snap: QuestSnapshot): QuestStep | null {
+/** What a bank visit outside Entrana leaves in the pack. */
+const TOOLS = [
+    ITEM.EXCALIBUR.toLowerCase(),
+    ITEM.NAPKIN.toLowerCase(),
+    ITEM.WHISTLE.toLowerCase(),
+    ITEM.BELL.toLowerCase(),
+    ITEM.GRAIL.toLowerCase(),
+    'coins',
+    ...ARMOUR_KEEP
+];
+
+// Why: Galahad's napkin is an `inv_add` after his mesbox with no room check, so a full pack heard the line and got nothing.
+
+function napkinStep(snap: QuestSnapshot, food: string | null): QuestStep | null {
     if (held(snap, ITEM.NAPKIN) > 0) {
         return null;
     }
     if (banked(snap, ITEM.NAPKIN) > 0) {
         return { kind: 'withdraw', items: [{ name: ITEM.NAPKIN, qty: 1 }] };
+    }
+    if ((snap.freeSlots ?? 28) === 0) {
+        return { kind: 'deposit', keep: food ? [...TOOLS, food.toLowerCase()] : TOOLS };
     }
     return talkTo(GALAHAD);
 }
@@ -122,7 +138,7 @@ function whistleStep(snap: QuestSnapshot, want: number): QuestStep | null {
 }
 
 /** Stages 4 and 7 are the same errand: arm, fetch 2 whistles, cross, and see the Fisher King. */
-function crossingLeg(snap: QuestSnapshot): QuestStep {
+function crossingLeg(snap: QuestSnapshot, food: string | null): QuestStep {
     if (inBlightedRealm(snap.tile)) {
         // Excalibur is needed on the far side of the titan and cannot be fetched from in here.
         if (eastOfTitan(snap.tile) && !worn(snap, ITEM.EXCALIBUR)) {
@@ -136,7 +152,7 @@ function crossingLeg(snap: QuestSnapshot): QuestStep {
     if (inRenewedRealm(snap.tile)) {
         return custom('leave the renewed realm', whistleOut);
     }
-    const napkin = napkinStep(snap);
+    const napkin = napkinStep(snap, food);
     if (napkin) {
         return napkin;
     }
@@ -199,7 +215,7 @@ export function decide(snap: QuestSnapshot, food: string | null = selectedFood()
             return entranaLeg(snap, food);
         case GRAIL_STAGE.SPOKEN_CRONE:
         case GRAIL_STAGE.FAILED_TITAN:
-            return crossingLeg(snap);
+            return crossingLeg(snap, food);
         case GRAIL_STAGE.FINDING_PERCIVAL:
             return percivalLeg(snap);
         case GRAIL_STAGE.GIVEN_WHISTLE:
@@ -216,15 +232,7 @@ export const holygrail: QuestModule = {
     resumeAt: tile => tile.level >= 0 && tile.level <= 2 && inFisherRealm(tile),
     food: FOOD_FLOAT,
     grind: ['Black Knight Titan'],
-    tools: [
-        ITEM.EXCALIBUR.toLowerCase(),
-        ITEM.NAPKIN.toLowerCase(),
-        ITEM.WHISTLE.toLowerCase(),
-        ITEM.BELL.toLowerCase(),
-        ITEM.GRAIL.toLowerCase(),
-        'coins',
-        ...ARMOUR_KEEP
-    ],
+    tools: TOOLS,
     sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.5 },
     gather: { excalibur: excaliburPlan },
     readProgress: readHolyGrailProgress,

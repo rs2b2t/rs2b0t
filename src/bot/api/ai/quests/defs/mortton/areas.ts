@@ -135,8 +135,9 @@ export const SM_TILE = {
     SHELF: new Tile(3481, 3279, 0),
     TABLE: new Tile(3482, 3278, 0),
     VIALS: new Tile(3481, 3278, 0),
-    // Why: the sink stands on (3495,3288) and blocks it, so the anchor is the tile the walker can finish on.
-    SINK: new Tile(3495, 3289, 0),
+    // Why: the sink covers (3495-3496,3288), and Ulsquire's door opens onto the south edge of (3495,3289), walling the sink off from it.
+    // Why: so the vial is used from (3496,3289), north of the sink's east half, which no door edge touches.
+    SINK: new Tile(3496, 3289, 0),
     DEAD_TREE: new Tile(3491, 3289, 0),
     RAZMIRE: new Tile(3489, 3296, 0),
     ULSQUIRE: new Tile(3496, 3289, 0),
@@ -192,6 +193,27 @@ interface Pos {
     x: number;
     z: number;
     level: number;
+}
+
+/** The floor inside a villager's walls, and the first floor tile through its door. */
+export interface VillagerHouse {
+    inside: Tile;
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+}
+
+// Why: a walk that only comes within 2 of a villager can end outside his wall, where no path reaches him with the door shut.
+// Why: walls and doors (loc_1530 at 3488,3294 and 3494,3289) are from m54_51; the walker opens a door to reach its inside tile.
+export const SM_HOUSE = {
+    RAZMIRE: { inside: new Tile(3488, 3295, 0), minX: 3487, maxX: 3490, minZ: 3295, maxZ: 3297 },
+    ULSQUIRE: { inside: new Tile(3495, 3289, 0), minX: 3495, maxX: 3497, minZ: 3288, maxZ: 3291 }
+} as const satisfies Record<string, VillagerHouse>;
+
+/** Whether a tile is on the floor inside a villager's walls. */
+export function inHouse(house: VillagerHouse, t: Pos | null | undefined): boolean {
+    return !!t && t.level === 0 && t.x >= house.minX && t.x <= house.maxX && t.z >= house.minZ && t.z <= house.maxZ;
 }
 
 /** The Mort'ton map square, everything this quest does happens inside it. */

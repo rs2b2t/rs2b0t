@@ -2,6 +2,7 @@ import { afterDialogueAction } from '../../exec/primitives.js';
 import { actions, reader } from '../../../../../adapter/ClientAdapter.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
+import { Game } from '../../../../game/Game.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
@@ -11,7 +12,7 @@ import { Modals } from '../../../../ui/widgets/Modals.js';
 import { Reach } from '../../../../walking/Reach.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { findSceneTarget, promptLoc, settleScene } from '../../exec/prompts.js';
-import { SM_ID, SM_LOC, SM_LOC_ID, SM_NAME, SM_NPC, SM_TILE } from './areas.js';
+import { inHouse, SM_HOUSE, SM_ID, SM_LOC, SM_LOC_ID, SM_NAME, SM_NPC, SM_TILE, type VillagerHouse } from './areas.js';
 import { permSerumVialId, serumVialId } from './supplies.js';
 
 // Why: `book` is opened by `if_openmain`, and its forward-page arrow is a graphic with no label, so the component id is the only handle on it.
@@ -64,6 +65,25 @@ export async function driveOnce(script: readonly string[], log: (m: string) => v
     return !ChatDialog.isOpen();
 }
 
+const HOUSE_OF: Readonly<Record<string, VillagerHouse>> = {
+    [SM_NPC.RAZMIRE]: SM_HOUSE.RAZMIRE,
+    [SM_NPC.ULSQUIRE]: SM_HOUSE.ULSQUIRE
+};
+
+/** Walk onto the floor inside a villager's walls, through his door; false when the walk ended outside. */
+async function enterHouse(house: VillagerHouse, log: (m: string) => void): Promise<boolean> {
+    if (inHouse(house, Game.tile())) {
+        return true;
+    }
+    await Traversal.walkResilient(house.inside, { radius: 0, attempts: 3, timeoutMs: 180_000, log });
+    const here = Game.tile();
+    if (inHouse(house, here)) {
+        return true;
+    }
+    log(`the house behind (${house.inside.x},${house.inside.z}) was not entered from ${here ? `(${here.x},${here.z})` : 'nowhere'}`);
+    return false;
+}
+
 /** Either face of a villager: afflicted, or cured for a couple of minutes by a dose of serum. */
 export function villager(cured: string, afflicted: string): Npc | null {
     return Npcs.query().where(n => n.name === cured || n.name === afflicted).within(12).nearest();
@@ -81,7 +101,11 @@ export async function talkVillager(
     log: (m: string) => void
 ): Promise<boolean> {
     await Modals.closeIfOpen();
-    if (!(await Traversal.walkResilient(anchor, { radius: 2, attempts: 3, timeoutMs: 180_000, log }))) {
+    const house = HOUSE_OF[cured];
+    const arrived = house
+        ? await enterHouse(house, log)
+        : await Traversal.walkResilient(anchor, { radius: 2, attempts: 3, timeoutMs: 180_000, log });
+    if (!arrived) {
         return false;
     }
     await settleScene();
@@ -314,7 +338,7 @@ export function shopAtRazmire(order: ShopOrder): (log: (m: string) => void) => P
             return false;
         }
         await Modals.closeIfOpen();
-        if (!(await Traversal.walkResilient(SM_TILE.RAZMIRE, { radius: 2, attempts: 3, timeoutMs: 180_000, log }))) {
+        if (!(await enterHouse(SM_HOUSE.RAZMIRE, log))) {
             return false;
         }
         const counter = await findSceneTarget(() => Npcs.query().name(SM_NPC.RAZMIRE).action(order.op).within(12).nearest());
