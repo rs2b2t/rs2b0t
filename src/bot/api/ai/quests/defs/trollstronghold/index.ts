@@ -18,6 +18,7 @@ import { questFoodNames } from '../../food.js';
 import { QuestLoadout, questWornGear } from '../../gear.js';
 import { weaponOf } from '../../../../loadout/loadoutPlan.js';
 import {
+    ARENA_EXIT,
     BOOT_COST,
     COIN_FLOAT,
     COMBAT_FOODS,
@@ -32,8 +33,15 @@ import {
     TENZING_BOOTS,
     TENZING_DONE_RULES,
     TILE,
+    WALK_FOOD,
+    arenaExitCrossing,
     committed,
+    dosesIn,
+    keySlotFree,
+    opensPrisonDoorItself,
+    prisonSide,
     trollZone,
+    walkDosesShort,
     type TrollZone
 } from './areas.js';
 import { attackable, fight, protectedWalk } from './combat.js';
@@ -181,7 +189,7 @@ function withdraw(items: { name: string; qty: number }[]): QuestStep {
 // Why: a step that does not change the snapshot spins here forever.
 
 /** The loadout, in one pure pass; null when the pack is ready. */
-export function prepare(snap: QuestSnapshot, zone: TrollZone = 'mainland'): QuestStep | null {
+export function prepare(snap: QuestSnapshot, zone: TrollZone = 'mainland', prayerLevel = Skills.level('prayer')): QuestStep | null {
     const bootsReady = held(snap, ITEM.CLIMBING_BOOTS) || worn(snap, ITEM.CLIMBING_BOOTS);
     // Past the stile a bank trip means climbing back down the secret way; only a spent pack or missing boots is worth that.
     if (committed(zone) && bootsReady && foodHeld(snap) >= FOOD_FLOOR) {
@@ -230,17 +238,20 @@ export function prepare(snap: QuestSnapshot, zone: TrollZone = 'mainland'): Ques
             missing.push(name);
         }
     }
-    // Optional. The quest is winnable on food alone.
+    // Optional for the fights, which are winnable on food alone; the walk over the throwers takes the doses its Protect from Missiles needs.
     let wantPotions = PRAYER_POTION_TARGET - potionsHeld(snap);
+    let dosesShort = walkDosesShort(prayerLevel, snap.prayer ?? prayerLevel, dosesIn(snap.inv), false);
     for (const name of PRAYER_POTIONS) {
-        if (wantPotions <= 0) {
+        if (wantPotions <= 0 && dosesShort <= 0) {
             break;
         }
         const available = banked(snap, name);
         if (available > 0) {
-            const take = Math.min(wantPotions, available);
+            const per = dosesIn(new Map([[name, 1]]));
+            const take = Math.min(available, Math.max(wantPotions, Math.ceil(dosesShort / per)));
             fromBank.push({ name, qty: take });
             wantPotions -= take;
+            dosesShort -= take * per;
         }
     }
 
@@ -277,6 +288,14 @@ export function prepare(snap: QuestSnapshot, zone: TrollZone = 'mainland'): Ques
     if (foodHeld(snap) === 0) {
         return waitStep(`no combat food in the bank (tried ${foodNames().join(', ')})`);
     }
+    // Why: the Thrower Trolls below the first rocks and on the mountain open on sight, and a walk never fights back.
+    if (foodHeld(snap) < WALK_FOOD) {
+        return waitStep(`not walking under the Thrower Trolls on ${foodHeld(snap)} food: ${WALK_FOOD} wanted and the bank has no more`);
+    }
+    const short = walkDosesShort(prayerLevel, snap.prayer ?? prayerLevel, dosesIn(snap.inv), false);
+    if (short > 0) {
+        return waitStep(`not walking under the Thrower Trolls: Protect from Missiles there and back wants ${short} more prayer potion doses and the bank has none (or restore the bar at an altar)`);
+    }
     // Missing armour is survivable; a missing weapon is not worth walking up for.
     const weapon = weaponOf(QuestLoadout.current);
     if (weapon !== null && missing.some(name => name.toLowerCase() === weapon.toLowerCase())) {
@@ -309,8 +328,13 @@ const THROWER_RANGE = 11;
 // Why: prayer drains per tick, and held from Falador it empties the bar before the level-113 general is in sight.
 // Why: the crossing is its own leg with the prayer following the throwers: up while one is in range, down once the last is behind us, about 40 tiles before the door.
 
+const throwerNear = (): boolean => Npcs.query().name('Thrower Troll').within(THROWER_RANGE).nearest() !== null;
+
 /** Walk to the stronghold under a threat-tracking protection prayer. */
-async function walkToStronghold(tile: Tile, radius: number, log: (m: string) => void): Promise<boolean> {
+async function walkToStronghold(tile: Tile, radius: number, log: (m: string) => void, stage: number): Promise<boolean> {
+    if (!(await crossArenaExit(stage, true, log))) {
+        return false;
+    }
     const zone = trollZone(Game.tile());
     if (zone === 'stronghold') {
         return walkTo(tile, radius, log);
@@ -318,9 +342,94 @@ async function walkToStronghold(tile: Tile, radius: number, log: (m: string) => 
     if (zone !== 'mountain' && !(await walkTo(CAVE_MOUTH, 3, log))) {
         return false;
     }
-    const throwerNear = (): boolean =>
-        Npcs.query().name('Thrower Troll').within(THROWER_RANGE).nearest() !== null;
     return protectedWalk('missiles', throwerNear, () => walkTo(tile, radius, log), log);
+}
+
+// Why: below stage 20 the Arena Exit sets Dad on the player instead of opening, so walks plan it only for a finished quest; from 20 until then the quest crosses it here.
+
+/** Cross the Arena Exit by hand toward or away from the mountain when the walker cannot plan it; true once on the wanted side. */
+async function crossArenaExit(stage: number, toPastExit: boolean, log: (m: string) => void): Promise<boolean> {
+    const way = (): 'north' | 'south' | null => arenaExitCrossing(stage, Game.tile(), toPastExit);
+    const first = way();
+    if (first === null) {
+        return true;
+    }
+    const stand = first === 'north' ? ARENA_EXIT.SOUTH : ARENA_EXIT.NORTH;
+    const approach = (): Promise<boolean> => walkTo(stand, 1, log);
+    if (!(await (first === 'south' ? protectedWalk('missiles', throwerNear, approach, log) : approach()))) {
+        return false;
+    }
+    for (let attempt = 0; attempt < 3 && way() !== null; attempt++) {
+        const exit = Locs.query().name('Arena Exit').action('Open').within(3).nearest();
+        if (!exit) {
+            log('no Arena Exit to open within 3 tiles');
+            return false;
+        }
+        log(`opening the Arena Exit ${first}bound at stage ${stage}`);
+        if (await exit.interact('Open')) {
+            await Execution.delayUntil(() => way() === null, 5000);
+        }
+    }
+    return way() === null;
+}
+
+// Why: the first unlock spends the Prison key and sets stage 30; after that the door opens with no key, but walks plan it only for a finished quest.
+
+/** Unlock the Prison Door by hand from stage 30; true once on the cells' side. */
+async function throughPrisonDoor(stage: number, log: (m: string) => void): Promise<boolean> {
+    if (!opensPrisonDoorItself(stage) || prisonSide(Game.tile())) {
+        return true;
+    }
+    if (!(await walkToStronghold(TILE.PRISON_DOOR, 1, log, stage))) {
+        return false;
+    }
+    for (let attempt = 0; attempt < 3 && !prisonSide(Game.tile()); attempt++) {
+        const door = Locs.query().name('Prison Door').action('Unlock').within(3).nearest();
+        if (!door) {
+            log('no Prison Door to unlock within 3 tiles');
+            return false;
+        }
+        if (await door.interact('Unlock')) {
+            await Execution.delayUntil(() => prisonSide(Game.tile()), 6000);
+        }
+    }
+    if (!prisonSide(Game.tile())) {
+        log('the Prison Door did not let us through');
+    }
+    return prisonSide(Game.tile());
+}
+
+/** Free a slot for the prison key: the General drops it on the floor, and a full pack cannot take it. */
+async function makeKeyRoom(log: (m: string) => void): Promise<boolean> {
+    const inv = new Map<string, number>();
+    for (const item of Inventory.items()) {
+        const name = (item.name ?? '').toLowerCase();
+        if (name) {
+            inv.set(name, (inv.get(name) ?? 0) + item.count);
+        }
+    }
+    const plan = keySlotFree(inv, Inventory.free());
+    if (plan === null) {
+        log('no free slot for the prison key, and no food or empty vial to give up for one');
+        return false;
+    }
+    if (plan.op === 'none') {
+        return true;
+    }
+    const item = Inventory.first(plan.item);
+    if (!item || !(await item.interact(plan.op))) {
+        return false;
+    }
+    const ok = await Execution.delayUntil(() => Inventory.free() > 0, 3000);
+    log(`room for the prison key: ${plan.op} ${plan.item} (free slot ${ok})`);
+    return ok;
+}
+
+async function takePrisonKey(log: (m: string) => void): Promise<boolean> {
+    if (!Inventory.contains(ITEM.PRISON_KEY) && GroundItems.query().name(ITEM.PRISON_KEY).within(12).nearest() !== null) {
+        await makeKeyRoom(log);
+    }
+    return takeGround(ITEM.PRISON_KEY, log);
 }
 
 async function buyBoots(log: (m: string) => void): Promise<boolean> {
@@ -403,13 +512,14 @@ async function takeGround(name: string, log: (m: string) => void): Promise<boole
     return Execution.delayUntil(() => Inventory.contains(name), 8000);
 }
 
-async function huntGeneral(log: (m: string) => void): Promise<boolean> {
-    if (Inventory.contains(ITEM.PRISON_KEY) || (await takeGround(ITEM.PRISON_KEY, log))) {
+async function huntGeneral(stage: number, log: (m: string) => void): Promise<boolean> {
+    if (Inventory.contains(ITEM.PRISON_KEY) || (await takePrisonKey(log))) {
         return true;
     }
-    if (!(await walkToStronghold(TILE.GENERAL, 5, log))) {
+    if (!(await walkToStronghold(TILE.GENERAL, 5, log, stage))) {
         return false;
     }
+    await makeKeyRoom(log);
     const keyIsOurs = (): boolean =>
         Inventory.contains(ITEM.PRISON_KEY) || GroundItems.query().name(ITEM.PRISON_KEY).within(12).nearest() !== null;
     const ok = await fight(
@@ -418,7 +528,7 @@ async function huntGeneral(log: (m: string) => void): Promise<boolean> {
             target: () => attackable('Troll General', 12),
             won: keyIsOurs,
             // Cowardly hunt mode: they never open on us, so a missing general is a respawn wait.
-            onMissing: async () => walkToStronghold(TILE.GENERAL, 5, log),
+            onMissing: async () => walkToStronghold(TILE.GENERAL, 5, log, stage),
             protect: 'melee',
             guard: 900
         },
@@ -427,12 +537,12 @@ async function huntGeneral(log: (m: string) => void): Promise<boolean> {
     if (!ok) {
         return false;
     }
-    return takeGround(ITEM.PRISON_KEY, log);
+    return takePrisonKey(log);
 }
 
-/** The prison door is a baked crossing: walking to the cells unlocks it. */
-async function enterPrison(log: (m: string) => void): Promise<boolean> {
-    return walkToStronghold(TILE.PRISON_LANDING, 3, log);
+/** With the key in the pack the walker plans the Prison Door, and the unlock spends the key. */
+async function enterPrison(stage: number, log: (m: string) => void): Promise<boolean> {
+    return walkToStronghold(TILE.PRISON_LANDING, 3, log, stage);
 }
 
 // Why: cell keys sit on the belts of 2 sleeping guards, and pickpocketing is the quiet way.
@@ -508,8 +618,8 @@ const EADGAR_DOOR = new Tile(2832, 10082, 0);
 // Why: Eadgar is optional here and required for Eadgar's Ruse, which is worth one pickpocket while standing here.
 
 /** Free both prisoners, Eadgar before Godric. */
-async function freePrisoners(freedEadgar: boolean, log: (m: string) => void): Promise<boolean> {
-    if (!(await walkToStronghold(TILE.PRISON_LANDING, 4, log))) {
+async function freePrisoners(stage: number, freedEadgar: boolean, log: (m: string) => void): Promise<boolean> {
+    if (!(await throughPrisonDoor(stage, log)) || !(await walkToStronghold(TILE.PRISON_LANDING, 4, log, stage))) {
         return false;
     }
     if (!freedEadgar) {
@@ -528,6 +638,16 @@ async function freePrisoners(freedEadgar: boolean, log: (m: string) => void): Pr
 }
 
 // decide
+
+const MAINLAND_BOUND = new Set<QuestStep['kind']>(['scanBank', 'deposit', 'withdraw', 'talk']);
+
+/** A bank trip or a mainland talk from the mountain side first crosses the Arena Exit, which walks plan only for a finished quest. */
+function viaArenaExit(snap: QuestSnapshot, stage: number, step: QuestStep): QuestStep {
+    if (!MAINLAND_BOUND.has(step.kind) || arenaExitCrossing(stage, snap.tile, false) !== 'south') {
+        return step;
+    }
+    return custom('leave the mountain by the Arena Exit', log => crossArenaExit(stage, false, log));
+}
 
 export function decide(snap: QuestSnapshot): QuestStep {
     const stage = snap.progress?.stage ?? snap.stage;
@@ -555,26 +675,26 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (stage === TROLL_STAGE.DEFEATED_DAD) {
         const prep = prepare(snap, zone);
         if (prep) {
-            return prep;
+            return viaArenaExit(snap, stage, prep);
         }
         return held(snap, ITEM.PRISON_KEY)
-            ? custom('unlock the troll prison', enterPrison)
-            : custom('kill a Troll General for the Prison key', huntGeneral);
+            ? custom('unlock the troll prison', log => enterPrison(stage, log))
+            : custom('kill a Troll General for the Prison key', log => huntGeneral(stage, log));
     }
     if (stage === TROLL_STAGE.ENTERED_PRISON) {
         // A resume can land here from anywhere, a death sends you to Lumbridge, and the prison needs the boots on.
         const prep = prepare(snap, zone);
         if (prep) {
-            return prep;
+            return viaArenaExit(snap, stage, prep);
         }
         const freedEadgar = hasFlag(snap.progress, TROLL_FLAG.FREED_EADGAR);
         return custom(
             freedEadgar ? 'free Godric from his cell' : 'free Mad Eadgar and Godric from their cells',
-            log => freePrisoners(freedEadgar, log)
+            log => freePrisoners(stage, freedEadgar, log)
         );
     }
     if (stage === TROLL_STAGE.FREED_GODRIC) {
-        return talkTo(DUNSTAN_FINISH);
+        return viaArenaExit(snap, stage, talkTo(DUNSTAN_FINISH));
     }
     return waitStep(`unrecognized Troll Stronghold stage ${stage}`);
 }
