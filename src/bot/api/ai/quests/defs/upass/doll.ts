@@ -13,6 +13,7 @@ import type { QuestSnapshot } from '../../engine/types.js';
 import { UP_AMULETS, UP_ITEM, UP_LOC, UP_NPC, UP_TILE, countHeld, insideIbanTemple, type UpassItem } from './areas.js';
 import { locById, walkTo } from './bridge.js';
 import { BOW_IDS } from './supplies.js';
+import { throwIntoWell } from './well.js';
 
 /** Rub an element into the doll. */
 async function rubIntoDoll(element: UpassItem, log: (m: string) => void): Promise<boolean> {
@@ -341,6 +342,8 @@ export async function openIbanDoor(log: (m: string) => void): Promise<boolean> {
     return false;
 }
 
+// Why: Iban's bolts land on the floor between the doors' landing and the well, so a throw that waits there for a verdict loses hitpoints by the tick; the well leg is bounded and watched.
+
 /** The doll into the pit of the damned. */
 export async function throwDoll(log: (m: string) => void): Promise<boolean> {
     if (!insideIbanTemple(Game.tile())) {
@@ -348,22 +351,5 @@ export async function throwDoll(log: (m: string) => void): Promise<boolean> {
         log(`not in the temple to throw the doll — standing at (${at?.x},${at?.z})`);
         return false;
     }
-    // Why: no walk first. The temple floor isn't in the collision pack, so any radius approach reports unreachable from where you stand; a use-on-loc leaves the pathing to the server, which can see the floor.
-    const altar = await findSceneTarget(() => locById(UP_LOC.IBAN_ALTAR, null, 16));
-    const doll = Inventory.items().find(item => item.id === UP_ITEM.DOLL.id);
-    if (!altar || !doll) {
-        log(`missing ${altar ? 'the doll of Iban' : 'the well of the damned'}`);
-        return false;
-    }
-    const mark = GameMessages.mark();
-    if (!(await doll.useOn(altar))) {
-        log('the doll would not go on the well');
-        return false;
-    }
-    if (await driveUntil(() => heldId(UP_ITEM.DOLL.id) === 0, [], log, 30_000)) {
-        return true;
-    }
-    const said = GameMessages.since(mark).map(m => m.text).filter(t => !t.startsWith('get ')).slice(-3).join(' / ');
-    log(`the well kept the doll — said: ${said || 'nothing'}`);
-    return false;
+    return throwIntoWell(log);
 }
