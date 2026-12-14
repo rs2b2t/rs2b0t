@@ -436,3 +436,14 @@ describe("Eadgar's Ruse decide — the quest legs", () => {
         expect(talkedTo(decide(midScarecrow))).toBe('Eadgar');
     });
 });
+
+describe("Eadgar's Ruse walk food over the Thrower Trolls", () => {
+    test('does not set out on a pack the bank could not fill', () => {
+        const step = decide(ready({ food: 5 }));
+        expect(step.kind === 'wait' && step.reason).toContain('Thrower Trolls');
+    });
+
+    test('a full float sets out', () => {
+        expect(talkedTo(decide(ready()))).toBe('Eadgar');
+    });
+});
