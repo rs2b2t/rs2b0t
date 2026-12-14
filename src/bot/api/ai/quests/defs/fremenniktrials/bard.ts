@@ -1,4 +1,4 @@
-import { customStep, talkTo } from '../../engine/questSteps.js';
+import { customStep, talkTo, waitStep } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
@@ -21,6 +21,8 @@ import {
 import { combine, gatherAxe, gatherKnife, gatherShark, heldId, talkUntil, walkTo } from './supplies.js';
 
 const TRIAL_WON = /completed the Bard's Trial/i;
+const TINDERBOX = 590;
+const AXE_IDS = [1349, 1351, 1353, 1355, 1357, 1359, 1361];
 
 // Why: Askeladden only parts with a pet rock once Lalli has named him, and no journal line separates those 2 states.
 // Why: the latch is process state; a fresh session re-asks Lalli, which the content treats as a no-op.
@@ -64,6 +66,10 @@ export function bardStep(snap: QuestSnapshot): QuestStep | null {
 
 // Why: Lalli only trades the fleece for a bowl of stone soup, and the stone is Askeladden's pet rock.
 function fleeceStep(snap: QuestSnapshot): QuestStep {
+    const room = stewRoomStep(snap);
+    if (room) {
+        return room;
+    }
     if (heldId(snap, FT_ID.PET_ROCK) === 0) {
         if (!lalliAsked) {
             return customStep('ask Lalli who traded him the wool', askLalli);
@@ -76,6 +82,29 @@ function fleeceStep(snap: QuestSnapshot): QuestStep {
         }
     }
     return customStep('cook stone soup and take the golden fleece', stoneSoup);
+}
+
+/** Free slots Lalli's stew still wants: one per stone-soup part not yet held, and one for the fleece. */
+export function stewRoomNeed(snap: QuestSnapshot): number {
+    return 1 + [FT_ID.PET_ROCK, FT_ID.CABBAGE, FT_ID.POTATO, FT_ID.ONION].filter(id => heldId(snap, id) === 0).length;
+}
+
+/** The quest's own objects and tools, which the stew's room deposit leaves in the pack. */
+const STEW_KEEP_IDS: readonly number[] = [...Object.values(FT_ID), TINDERBOX, ...AXE_IDS];
+
+// Why: `pickables.rs2` answers a full pack "You don't have room for this potato." and picks nothing, so a full pack picked the same crop until the run parked.
+
+/** A Seers bank deposit that makes room for the stew; a wait when nothing in the pack may go. Null when the room is there. */
+export function stewRoomStep(snap: QuestSnapshot): QuestStep | null {
+    const need = stewRoomNeed(snap);
+    if (snap.freeSlots === undefined || snap.freeSlots >= need) {
+        return null;
+    }
+    const spare = [...(snap.invIds?.keys() ?? [])].some(id => !STEW_KEEP_IDS.includes(id));
+    if (!spare) {
+        return waitStep(`Lalli's stew wants ${need} free slots and the pack holds only the quest's own items`);
+    }
+    return { kind: 'deposit', keep: [], keepIds: STEW_KEEP_IDS, bank: FT_TILE.SEERS_BANK };
 }
 
 async function askLalli(log: (m: string) => void): Promise<boolean> {

@@ -2,11 +2,11 @@ import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { Locs, type Loc } from '../../../../locs/Locs.js';
-import { Npcs } from '../../../../npcs/Npcs.js';
+import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { findSceneTarget, driveUntil, heldId, settleScene, useOnLoc } from '../../exec/prompts.js';
-import { gotoNpc, openDialogue, type NpcStop } from '../../exec/primitives.js';
+import { gotoNpc, openDialogue, talkThrough, type NpcStop } from '../../exec/primitives.js';
 import {
     ANITA,
     CHARLIE,
@@ -92,6 +92,54 @@ export async function jailedByGlough(log: Log): Promise<boolean> {
         return false;
     }
     return driveUntil(released, stop.prefer, log, TALK_MS);
+}
+
+// Why: `~grandtree_spawn_charlie` adds Charlie for 500 ticks only on a climb up the middle ladder (ladders.rs2) or a login in the jail, so an account already on the top floor after he despawned finds nobody there.
+
+/** True when the account stands by the jail and Charlie is not there, so the middle ladder has to bring him back. */
+export function charlieGone(t: { x: number; z: number; level: number } | null, inView: boolean): boolean {
+    return t !== null && !inView && t.level === GT_TILE.charlie.level && GT_TILE.charlie.distanceTo(new Tile(t.x, t.z, t.level)) <= 8;
+}
+
+function charlie(): Npc | null {
+    return Npcs.query().name(CHARLIE.npc).within(8).nearest();
+}
+
+/** Climb down off the jail floor and back up the middle ladder, whose climb spawns Charlie. */
+async function respawnCharlie(log: Log): Promise<boolean> {
+    const top = here();
+    log('no Charlie in the jail: climbing down a floor and up the middle ladder to bring him back');
+    const down = await findSceneTarget(() => Locs.query().name('Ladder').action('Climb-down').within(6).nearest());
+    if (!top || !down || !(await down.interact('Climb-down'))) {
+        log('no ladder down beside the jail to bring Charlie back');
+        return false;
+    }
+    if (!(await Execution.delayUntil(() => (here()?.level ?? top.level) < top.level, 8000))) {
+        return false;
+    }
+    await settleScene();
+    const up = await findSceneTarget(() => Locs.query().name('Ladder').action('Climb-up').within(6).nearest());
+    if (!up || !(await up.interact('Climb-up'))) {
+        log('no middle ladder back up to the jail');
+        return false;
+    }
+    if (!(await Execution.delayUntil(() => here()?.level === top.level, 8000))) {
+        return false;
+    }
+    await settleScene();
+    return (await findSceneTarget(charlie, 4)) !== null;
+}
+
+/** Talk to Charlie in the jail, bringing him back first when he has despawned. */
+export async function talkToCharlie(log: Log): Promise<boolean> {
+    const seen = (await findSceneTarget(charlie)) !== null;
+    if (charlieGone(here(), seen) && !(await respawnCharlie(log))) {
+        return false;
+    }
+    if (!(await gotoNpc(CHARLIE, GT_HOPS, log))) {
+        return false;
+    }
+    return talkThrough(CHARLIE.npc, CHARLIE.prefer, log, CHARLIE.gapMs);
 }
 
 /** Open Glough's cupboard and search it for his journal. */

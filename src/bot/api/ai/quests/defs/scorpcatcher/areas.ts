@@ -46,8 +46,8 @@ export const SC_ITEM = { DUSTY_KEY: 'Dusty key', JAIL_KEY: 'Jail key', ANTIPOISO
 // Why: `poison_severity=27` is 6 damage every 18s for 8 minutes, and `%poison` is `scope=perm` with no transmit, so its opening chat line is the only reading.
 // Why: the Karamja general store is the one shop in the content that stocks the cure, so the leg pays a 30gp ferry each way for it.
 
-/** Every dose, newest first, a drink turns (3) into (2) and leaves the rest in the pack. */
-export const ANTIPOISON_DOSES: readonly string[] = ['Antipoison(3)', 'Antipoison(2)', 'Antipoison(1)'];
+/** Every dose, fullest first; a drink turns (4) into (3) and leaves the rest in the pack, and a bank is likelier to hold the brewed (4). */
+export const ANTIPOISON_DOSES: readonly string[] = ['Antipoison(4)', 'Antipoison(3)', 'Antipoison(2)', 'Antipoison(1)'];
 
 /** `generalshop7` in Musa Point, the only `3doseantipoison` stock on the map. */
 export const ANTIPOISON_SHOP = { npc: 'Shop keeper', anchor: new Tile(2902, 3146, 0) } as const;

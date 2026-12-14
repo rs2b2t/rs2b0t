@@ -388,6 +388,7 @@ describe('decide', () => {
             state.bankIds = new Map([[item.id, 1]]);
             expect(decide(state)).toMatchObject({ kind: 'withdraw', items: [{ ...item, qty: 1 }] });
             state.freeSlots = 0;
+            state.inv.set('lobster', 27);
             expect(decide(state).kind).toBe('deposit');
         });
     }
@@ -447,6 +448,7 @@ describe('decide', () => {
             bank: Array(10).fill('Bread') });
         expect(decide(state)).toMatchObject({ kind: 'withdraw', items: [{ ...DEATH_ITEM.BREAD, qty: 10 }] });
         state.invIds = new Map([[DEATH_ITEM.BREAD.id, 10], [DEATH_ITEM.TROUT.id, 10]]);
+        state.inv.set('lobster', 8);
         state.freeSlots = 0;
         expect(decide(state).kind).toBe('deposit');
         state.freeSlots = 1;

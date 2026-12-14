@@ -17,7 +17,7 @@ import { Locs } from '../../../locs/Locs.js';
 import { Npcs } from '../../../npcs/Npcs.js';
 import { Reachability } from '../../../../event/webwalk/geometry/Reachability.js';
 import { Sustain } from '../../../sustain/Sustain.js';
-import { Traversal } from '../../../walking/Traversal.js';
+import { NAV_PURE_WALK, Traversal } from '../../../walking/Traversal.js';
 import { GameMessages } from '../../../chatbox/gameMessages.js';
 import { questRecord } from '../data/quests.js';
 import { bankedName as banked, hasName as held, heldName as heldCount, wornName as worn } from '../engine/snapshotItems.js';
@@ -85,7 +85,16 @@ export function parseTouristTrapJournal(lines: readonly string[] | string): numb
     return undefined;
 }
 
+/** The last journal stage this module read; `resumeAt` is synchronous and holds the rescue leg on it. */
+let lastReadStage: number | undefined;
+
 async function readTouristTrapStage(): Promise<number | undefined> {
+    const stage = await readJournalStage();
+    if (stage !== undefined) lastReadStage = stage;
+    return stage;
+}
+
+async function readJournalStage(): Promise<number | undefined> {
     // The 2004 journal calls it "Tourist Trap"; some quest-list revisions add "The".
     const names = ['The Tourist Trap', 'Tourist Trap'];
     const statuses = names.map(name => ({ name, status: Quests.status(name) }));
@@ -100,7 +109,7 @@ async function readTouristTrapStage(): Promise<number | undefined> {
     return stage;
 }
 
-type TouristTrapArea =
+export type TouristTrapArea =
     | 'surfaceJail'
     | 'undergroundJail'
     | 'campUpper'
@@ -116,6 +125,25 @@ type TouristTrapArea =
     | 'mainland'
     | 'unknown';
 
+/** The four escape rocks' own tiles (ttcellclimbrock1..4, locs 2694-2697). */
+const JAIL_ROCK_TILES = new Set(['3280,3038', '3278,3039', '3276,3040', '3274,3039']);
+
+// Why: every climb starts with `agility_force_move` onto the rock's own tile, so a read mid-climb lands there; the camp's box holds them, and the camp's way out (the gate) is unreachable from the rocks.
+
+/** True on one of the escape rocks' own tiles, where the account stands mid-climb. */
+export function onJailRockTile(tile: QuestSnapshot['tile']): boolean {
+    return !!tile && tile.level === 0 && JAIL_ROCK_TILES.has(`${tile.x},${tile.z}`);
+}
+
+/** On a rock's own tile, wait out the climb in progress; true when it carried the account off, false to climb on from here. */
+async function waitOffJailRock(tile: NonNullable<QuestSnapshot['tile']>): Promise<boolean> {
+    if (!onJailRockTile(tile)) return false;
+    return Execution.delayUntil(() => {
+        const now = Game.tile();
+        return now !== null && (now.x !== tile.x || now.z !== tile.z);
+    }, 5000);
+}
+
 export function touristTrapArea(tile: QuestSnapshot['tile']): TouristTrapArea {
     if (!tile) return 'unknown';
 
@@ -123,7 +151,7 @@ export function touristTrapArea(tile: QuestSnapshot['tile']): TouristTrapArea {
     const inSurfaceCell = tile.level === 0 && tile.x >= 3284 && tile.x <= 3286 && tile.z >= 3032 && tile.z <= 3036;
     const escapeTiles = new Set(['3283,3032', '3282,3037', '3279,3038', '3277,3039', '3275,3040']);
     const onSurfaceEscapeRocks = tile.level === 0 && escapeTiles.has(`${tile.x},${tile.z}`);
-    if (inSurfaceCell || onSurfaceEscapeRocks) {
+    if (inSurfaceCell || onSurfaceEscapeRocks || onJailRockTile(tile)) {
         return 'surfaceJail';
     }
     if (tile.x >= 3274 && tile.x <= 3306 && tile.z >= 3011 && tile.z <= 3043) {
@@ -394,7 +422,9 @@ function talkAction(actionsList: string[]): string | null {
 async function walk(anchor: Tile, radius: number, log: (m: string) => void): Promise<boolean> {
     const here = Game.tile();
     if (here && here.level === anchor.level && anchor.distanceTo(here) <= radius) return true;
-    return Traversal.walkResilient(anchor, { radius, attempts: 4, timeoutMs: 180_000, log });
+    // Why: a teleport deletes Ana's barrel (`tele_checks` in teleport.rs2), so a walk carrying her never takes a teleport edge.
+    const pure = Inventory.contains(ITEM.ANA_BARREL) ? NAV_PURE_WALK : {};
+    return Traversal.walkResilient(anchor, { radius, attempts: 4, timeoutMs: 180_000, log, ...pure });
 }
 
 async function talkStrict(
@@ -999,6 +1029,7 @@ async function escapeSurfaceJail(log: (m: string) => void): Promise<boolean> {
         const tile = Game.tile();
         if (tile && tile.x < 3274) return true;
         if (!tile) return false;
+        if (await waitOffJailRock(tile)) continue;
         const rock = Locs.query()
             .where(loc => [2694, 2695, 2696].includes(loc.id) && loc.tile().x < tile.x)
             .action('Climb-to')
@@ -1862,9 +1893,23 @@ function survivalStep(snap: QuestSnapshot): QuestStep | null {
     return null;
 }
 
+// Why: past the captain the camp gate wants the Metal key, and he gives no second while one is banked, so a crossing without the banked key turns back for it.
+
+/** The banked Metal key drawn before a crossing south once the captain is dead and Ana is not yet home; null when none is due. */
+function metalKeyBeforeCrossing(snap: QuestSnapshot): QuestStep | null {
+    const stage = snap.stage ?? 0;
+    if (stage <= TOURIST_TRAP_STAGE.KILLED_CAPTAIN || stage >= TOURIST_TRAP_STAGE.REWARD) return null;
+    if (held(snap, ITEM.METAL_KEY) || held(snap, ITEM.ANA_BARREL)) return null;
+    if (!snap.bankKnown) return scanBank();
+    if (banked(snap, ITEM.METAL_KEY) <= 0) return null;
+    return makePreparationSpace(snap, 1) ?? bankStep([{ name: ITEM.METAL_KEY, qty: 1 }]);
+}
+
 function routeSouth(snap: QuestSnapshot): QuestStep | null {
     const area = touristTrapArea(snap.tile);
     if (area !== 'mainland' && area !== 'shantayNorth') return null;
+    const key = metalKeyBeforeCrossing(snap);
+    if (key) return key;
     if (!held(snap, ITEM.PASS)) {
         if (!snap.bankKnown) return scanBank();
         if (banked(snap, ITEM.PASS) > 0) return bankStep([{ name: ITEM.PASS, qty: 1 }]);
@@ -2375,7 +2420,8 @@ export function decide(snap: QuestSnapshot): QuestStep {
             return custom('resolve the surface winch/cart checkpoint', surfaceRescueCheckpoint);
         }
         if (area === 'campUpper') return custom('climb down to the surface rescue machinery', log => climbCampLadder(false, log));
-        if ((area === 'desert' || area === 'irena') && held(snap, ITEM.ANA_BARREL)) {
+        // Why: the camp route below can send a held barrel north through the Shantay pass, which runs Ana's rescue instead of the crossing, so she walks straight to Irena.
+        if ((area === 'desert' || area === 'irena' || area === 'bedabin') && held(snap, ITEM.ANA_BARREL)) {
             return custom('return Ana to Irena', returnAnaToIrena);
         }
         if (area === 'desert' || area === 'irena' || area === 'bedabin') {
@@ -2398,12 +2444,21 @@ export function decide(snap: QuestSnapshot): QuestStep {
     return waitStep(`unrecognized Tourist Trap journal stage ${stage}`);
 }
 
+// Why: the journal reads stage 19 from the cart ride to Irena, with Ana in the pack, the deep cart, the lower barrels or on the lift; another quest's bank walk or a bank restart mid-leg walks her to the Shantay pass or teleports her away.
+
+/** True while Ana's rescue holds the run south of the Shantay pass: Ana in the pack, or the journal at the rescue (hidden stages 19-26). */
+export function touristTrapRescueHoldsRun(stage: number | undefined, anaHeld: () => boolean, area: TouristTrapArea): boolean {
+    if (area === 'mainland' || area === 'shantayNorth' || area === 'unknown') return false;
+    return stage === TOURIST_TRAP_STAGE.RESCUE || anaHeld();
+}
+
 export const touristtrap: QuestModule = {
     record: questRecord('desertrescue'),
     bank: DRAYNOR_BANK,
     grind: ['Mercenary Captain'],
     tools: ['bronze pickaxe'],
     ownsInventory: true,
+    resumeAt: tile => touristTrapRescueHoldsRun(lastReadStage, () => Inventory.contains(ITEM.ANA_BARREL), touristTrapArea(tile)),
     sustain: { foods: [ITEM.KEBAB], eatBelowHp: 0.5 },
     readStage: readTouristTrapStage,
     observe: observeTouristTrap,

@@ -258,7 +258,7 @@ describe('stages 30 through 50 recover a lost disguise instead of parking', () =
 
     test('a lost rope at stage 50 buys another from Ned', () => {
         const step = decide(snap(S.TIED_KELI, [...PURSE, ...DISGUISE, [I.PRINCE_KEY.id, 1]]));
-        expect(step.kind === 'talk' && step.stop.npc).toBe('Ned');
+        expect(step.kind === 'custom' && step.name).toBe('ask Ned for a rope');
     });
 
     test('no clay is mined at stage 40 — Osman would refuse the print', () => {

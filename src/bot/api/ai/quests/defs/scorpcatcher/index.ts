@@ -2,6 +2,8 @@
 import { customStep, journalStep, talkTo, waitStep } from '../../engine/questSteps.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { questRecord } from '../../data/quests.js';
+import { questFoodNames } from '../../food.js';
+import { TAVERLEY_FOODS, taverleySupplies } from './supplies.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { BARCRAWL_CARD, BARCRAWL_GP } from '../../barcrawl/BarcrawlLogic.js';
 import {
@@ -59,6 +61,8 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (next === undefined) {
         return talkTo(THORMAC);
     }
+    const supply = next === 'a' ? taverleySupplies(snap, questFoodNames(TAVERLEY_FOODS)) : null;
+    if (supply) return supply;
     if (next === 'b' && (snap.inv.get(BARCRAWL_CARD.toLowerCase()) ?? 0) === 0) {
         if (!snap.bankKnown) return { kind: 'scanBank' };
         if ((snap.bank?.get(BARCRAWL_CARD.toLowerCase()) ?? 0) > 0) {
@@ -91,7 +95,7 @@ export const scorpcatcher: QuestModule = {
     // Why: the 10-bar barcrawl is the only way past the outpost gate and the Karamja antipoison is 2 ferry fares on top, both from the engine's coin float.
     coinFloat: Math.max(1000, BARCRAWL_GP * 2 + ANTIPOISON_GP),
     tools: [CAGE_NAME, SC_ITEM.DUSTY_KEY, SC_ITEM.JAIL_KEY, BARCRAWL_CARD, ...ANTIPOISON_DOSES],
-    sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.6 },
+    sustain: { foods: TAVERLEY_FOODS, eatBelowHp: 0.6 },
     readProgress: readScorpionProgress,
     warnReadiness,
     decide
