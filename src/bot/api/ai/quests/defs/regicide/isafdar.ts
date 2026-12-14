@@ -8,6 +8,7 @@ import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Reach } from '../../../../walking/Reach.js';
 import { Traversal } from '../../../../walking/Traversal.js';
+import type { QuestStatus } from '../../../../ui/questlog/Quests.js';
 import type Tile from '../../../../../geometry/Tile.js';
 import { talkStrict } from '../../exec/primitives.js';
 import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
@@ -53,6 +54,26 @@ function findMessenger(): Npc | null {
 }
 
 // Why: `start_king_messenger_timer` is armed at login and fires 400-1200 ticks later, so the messenger comes to you wherever you stand and there's nowhere to walk to. His `ai_opplayer2` opens the conversation and hands over the scroll before you click anything.
+// Why: login.rs2 arms that timer only at a login with Underground Pass complete, so a pass finished since the last login brings nobody until the next one.
+
+/** A little over the timer's longest gap of 1200 ticks. */
+export const MESSENGER_WINDOW_MS = 13 * 60_000;
+
+/** The messenger missed his whole window this session, so only a fresh login brings him. */
+export const MessengerState = {
+    missed: false
+};
+
+/** Why the messenger can't come yet, or null. An unread quest tab or skill (status `unknown`, level 0) isn't held against the start. */
+export function messengerGate(upass: QuestStatus, agility: number, crafting: number): string | null {
+    if (upass === 'notStarted' || upass === 'inProgress') {
+        return "Regicide's messenger comes only to an account that logs in with Underground Pass complete, and it is not complete";
+    }
+    if (agility > 0 && crafting > 0 && (agility < 56 || crafting < 10)) {
+        return `Regicide wants Agility 56 and Crafting 10 (have ${agility} and ${crafting})`;
+    }
+    return null;
+}
 
 /** Wait for the King's messenger and take his scroll. */
 export async function takeSummons(log: (m: string) => void): Promise<boolean> {
@@ -60,8 +81,10 @@ export async function takeSummons(log: (m: string) => void): Promise<boolean> {
         return true;
     }
     if (findMessenger() === null && !ChatDialog.isOpen() && !ChatDialog.canContinue()) {
-        log("waiting for the King's messenger");
-        if (!(await Execution.delayUntil(() => findMessenger() !== null || ChatDialog.isOpen() || ChatDialog.canContinue(), 180_000))) {
+        log(`waiting up to ${MESSENGER_WINDOW_MS / 60_000} minutes for the King's messenger (his timer fires 4 to 12 minutes after a login with Underground Pass complete)`);
+        if (!(await Execution.delayUntil(() => findMessenger() !== null || ChatDialog.isOpen() || ChatDialog.canContinue(), MESSENGER_WINDOW_MS))) {
+            MessengerState.missed = true;
+            log("the King's messenger did not come: his timer is armed only at a login with Underground Pass complete");
             return false;
         }
     }
