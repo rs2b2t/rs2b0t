@@ -31,6 +31,22 @@ function swordStep(snap: QuestSnapshot): QuestStep | null {
     return null;
 }
 
+// Why: `search_cupboard` gives nothing while the bank holds a portrait, so a banked one has to come out first; one account searched 60 times without it.
+
+/** Thurgo with a held portrait, a banked one withdrawn, else Sir Vyvin's cupboard. */
+function portraitStep(snap: QuestSnapshot): QuestStep {
+    if (heldId(snap, KS_ID.PORTRAIT) > 0) {
+        return talk(THURGO);
+    }
+    if (!snap.bankKnown) {
+        return { kind: 'scanBank' };
+    }
+    if (bankedId(snap, KS_ID.PORTRAIT) > 0) {
+        return { kind: 'withdraw', items: [{ name: KS_NAME.PORTRAIT, qty: 1, id: KS_ID.PORTRAIT }] };
+    }
+    return customStep('take the portrait', fetchPortrait);
+}
+
 function materials(snap: QuestSnapshot, miningLevel: number, smithingLevel: number): QuestStep {
     const sword = swordStep(snap);
     if (sword) {
@@ -88,9 +104,7 @@ export function decideAt(snap: QuestSnapshot, miningLevel: number, smithingLevel
         case KS_STAGE.SPOKEN_THURGO:
             return talk(SQUIRE);
         case KS_STAGE.LOOKING_PORTRAIT:
-            return heldId(snap, KS_ID.PORTRAIT) > 0
-                ? talk(THURGO)
-                : customStep('take the portrait', fetchPortrait);
+            return portraitStep(snap);
         case KS_STAGE.LOOKING_BLURITE:
             return materials(snap, miningLevel, smithingLevel);
         default:

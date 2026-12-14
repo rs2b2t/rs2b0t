@@ -14,6 +14,7 @@ import { Bank } from '../../../bank/Bank.js';
 import { driveDialog, gotoNpc, isUnderground, talkThrough, walkWithHops, type LadderHop, type NpcStop } from '../exec/primitives.js';
 import { executeStep, openBankLeg } from '../exec/steps.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
+import type { QuestStatus } from '../../../ui/questlog/Quests.js';
 import { questRecord } from '../data/quests.js';
 
 const GOLDEN_KEY_ID = 2944;
@@ -38,6 +39,7 @@ const COFFIN = new Tile(3413, 3486, 2);
 const AUBURY_TILE = new Tile(3253, 3402, 0);
 const VARROCK_EAST_BANK = new Tile(3253, 3420, 0);
 const VARROCK_GENERAL = { npc: 'Shop keeper', anchor: new Tile(3218, 3414, 0) };
+const BOB = { npc: 'Bob', anchor: new Tile(3232, 3203, 0) };
 
 const MONUMENTS: Tile[] = [
     new Tile(3428, 9890, 0),
@@ -460,8 +462,18 @@ async function essenceLeg(log: (m: string) => void): Promise<boolean> {
             return false;
         }
     }
+    // Why: Aubury's essence teleport refuses anyone short of `^runemysteries_complete`, so a dry bank waits on that quest.
+    if (!essenceMineOpen(Quests.status(questRecord('runemysteries').name))) {
+        log('priestperil: essence — bank dry and Aubury only teleports after Rune Mysteries; finish it or bank the essence');
+        return false;
+    }
     log('priestperil: essence — bank dry, mining the shortfall via Aubury');
     return mineEssence(log);
+}
+
+/** Whether Aubury will teleport to the essence mine; an unread quest log doesn't hold the leg back. */
+export function essenceMineOpen(runeMysteries: QuestStatus): boolean {
+    return runeMysteries !== 'notStarted' && runeMysteries !== 'inProgress';
 }
 
 async function mineEssence(log: (m: string) => void): Promise<boolean> {
@@ -477,8 +489,13 @@ async function mineEssence(log: (m: string) => void): Promise<boolean> {
                     break;
                 }
             }
+            // Why: Bob's Axes stocks 5 bronze pickaxes in Lumbridge, so an empty bank costs a short walk instead of the essence round.
             if (!Inventory.items().some(i => /pickaxe/i.test(i.name ?? ''))) {
-                log('priestperil: no pickaxe held or banked — cannot mine essence (park)');
+                log('priestperil: no pickaxe held or banked — buying a Bronze pickaxe from Bob');
+                await executeStep({ kind: 'buy', item: 'Bronze pickaxe', qty: 1, shop: BOB, estGp: 10 }, HOPS, log);
+            }
+            if (!Inventory.items().some(i => /pickaxe/i.test(i.name ?? ''))) {
+                log('priestperil: Bob sold no pickaxe — cannot mine essence yet');
                 return false;
             }
         }

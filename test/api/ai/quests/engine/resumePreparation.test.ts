@@ -46,6 +46,12 @@ describe('resumePreparation', () => {
             .toEqual({ keepIds, caps: [] });
     });
 
+    test('banks the quest items a module says it is done with', () => {
+        const spent = moduleFor('legends', { spent: () => [975] });
+        expect(resumePreparation(spent, snap(), [item(727, 'Hollow reed'), item(975, 'Machete'), item(1436, 'Rune essence')], null))
+            .toEqual({ keepIds: [727], caps: [] });
+    });
+
     test('keeps coins, spell runes, potions and normalized declared tools', () => {
         const inventory = [item(995, 'Coins', 300), item(556, 'Air rune', 500), item(560, 'Death rune', 50),
             item(177, 'Antipoison(2)'), item(139, 'Prayer potion(3)'), item(946, 'Knife'), item(1436, 'Rune essence')];

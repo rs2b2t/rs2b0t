@@ -2,7 +2,7 @@ import { customStep, journalStep, talkTo, waitForJournal, waitStep } from '../en
 import { Execution } from '../../../execution/Execution.js';
 import { Game } from '../../../game/Game.js';
 import { Inventory } from '../../../inventory/Inventory.js';
-import { Modals } from '../../../ui/widgets/Modals.js';
+import { Quests } from '../../../ui/questlog/Quests.js';
 import { ChatDialog } from '../../../ui/dialogue/ChatDialog.js';
 import { Locs } from '../../../locs/Locs.js';
 import { Npcs } from '../../../npcs/Npcs.js';
@@ -11,6 +11,7 @@ import { Traversal } from '../../../walking/Traversal.js';
 import Tile from '../../../../geometry/Tile.js';
 import type { NpcStop } from '../exec/primitives.js';
 import { gotoNpc, talkThrough } from '../exec/primitives.js';
+import { driveUntil } from '../exec/prompts.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { questRecord } from '../data/quests.js';
 
@@ -22,15 +23,25 @@ const HETTY: NpcStop = {
 };
 const CAULDRON = new Tile(2967, 3205, 0);
 const RANGE = new Tile(2970, 3209, 0);
-const RATS = new Tile(2955, 3204, 0);
+const RATS = new Tile(2956, 3203, 0);
+// Why: the rats spawn inside the house west of Hetty's, whose door swings shut behind a visit, and one picked through the wall answers "I can't reach that!" forever.
+const RAT_HOUSE = { minX: 2953, maxX: 2960, minZ: 3201, maxZ: 3205 };
 const ONION_FIELD = new Tile(2950, 3251, 0);
 const BETTY_SHOP = { npc: 'Betty', anchor: new Tile(3011, 3260, 0) };
 const WYDIN_SHOP = { npc: 'Wydin', anchor: new Tile(3014, 3204, 0) };
 const DRAYNOR_BANK = new Tile(3093, 3243, 0);
 // Why: Content @289 renamed the obj from "Rats tail" (274) to "Rat's tail"; name match is apostrophe-exact.
 const RATS_TAIL = "Rat's tail";
+const HETTY_QUEST = questRecord('hetty').name;
 
 const INGREDIENTS = [RATS_TAIL.toLowerCase(), 'onion', 'eye of newt', 'burnt meat'];
+
+/** Pure, so the rat pick and the walk share one box. */
+export function inRatHouse(tile: { x: number; z: number; level: number } | null | undefined): boolean {
+    return Boolean(tile) && tile!.level === 0
+        && tile!.x >= RAT_HOUSE.minX && tile!.x <= RAT_HOUSE.maxX
+        && tile!.z >= RAT_HOUSE.minZ && tile!.z <= RAT_HOUSE.maxZ;
+}
 
 function gpShort(snap: QuestSnapshot, estGp: number): number {
     return Math.max(0, estGp - (snap.inv.get('coins') ?? 0) - snap.bankCoins);
@@ -76,13 +87,17 @@ async function killRatGrabTail(log: (m: string) => void): Promise<boolean> {
         }
         return Execution.delayUntil(() => Inventory.contains(RATS_TAIL), 6000);
     }
-    log('walking to the Rimmington rats to get a tail');
-    if (!(await Traversal.walkResilient(RATS, { radius: 5, attempts: 3, timeoutMs: 120_000, log }))) {
-        return false;
+    if (!inRatHouse(Game.tile())) {
+        log('walking into the Rimmington rat house to get a tail');
+        if (!(await Traversal.walkResilient(RATS, { radius: 1, attempts: 3, timeoutMs: 120_000, log })) || !inRatHouse(Game.tile())) {
+            log('killRatGrabTail: could not get inside the rat house');
+            return false;
+        }
     }
-    const rat = Npcs.query().name('Rat').action('Attack').where(n => !n.inCombat).within(10).nearest();
+    const rat = Npcs.query().name('Rat').action('Attack').where(n => !n.inCombat && inRatHouse(n.tile())).within(10).nearest();
     if (!rat) {
-        log('killRatGrabTail: no free Rat near the anchor — LIVE-VERIFY the Rimmington spawn');
+        log('killRatGrabTail: no free Rat inside the rat house, waiting on the respawn');
+        await Execution.delayTicks(5);
         return false;
     }
     Game.setCombatStyle('strength');
@@ -154,7 +169,8 @@ async function handInAndDrink(log: (m: string) => void): Promise<boolean> {
     if (!(await cauldron.interact('Drink From'))) {
         return false;
     }
-    await Execution.delayUntilTicks(() => ChatDialog.canContinue() || ChatDialog.isOpen() || Modals.isOpen(), 3);
+    // Why: `hetty_quest_complete` is queued after the drink's `~mesbox` pause returns, so the box must be continued, not closed, for the quest to finish.
+    await driveUntil(() => Quests.status(HETTY_QUEST) === 'complete', [], log, 12_000);
     return true;
 }
 

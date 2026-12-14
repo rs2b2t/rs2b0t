@@ -10,8 +10,11 @@ import { Locs } from '../../../../locs/Locs.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { findSceneTarget, settleScene } from '../../exec/prompts.js';
 import { EC_ID, EC_NAME, EC_TILE } from './areas.js';
+import {
+    allLeverStates, beliefKey, DOOR_OPEN, flipLever, nextEscapeMove, observeDoor, observeLever, type LeverName, type Room
+} from './escape.js';
 
-type BasementRegion = 'entry' | 'r1r4' | 'r2' | 'r5' | 'r3' | 'r6' | 'r9' | 'outside';
+type BasementRegion = Room | 'outside';
 
 // Why: the 7 components the 9 puzzle doors cut the basement into, from a flood over the baked collision pack with the doors closed.
 // Why: the boxes are pairwise disjoint, so a tile alone names a room.
@@ -47,22 +50,8 @@ export function basementRegion(tile: { x: number; z: number; level: number } | n
     return 'outside';
 }
 
-const A = 1 << 0, B = 1 << 1, C = 1 << 2, D = 1 << 3, E = 1 << 4, F = 1 << 5;
+export { DOOR_OPEN };
 
-/** A set bit means the lever is down. Transcribed from [oploc1,_haunted_door]. */
-export const DOOR_OPEN: Record<string, (bits: number) => boolean> = {
-    '1to2': b => !(b & A) && !(b & B) && !!(b & D) && !!(b & E) && !!(b & F),
-    '2to3': b => !(b & B) && !!(b & D) && !!(b & F),
-    '4to5': b => !!(b & A) && !!(b & B) && !!(b & D),
-    '5to6': b => !!(b & D),
-    '8to9': b => !(b & E) && !!(b & F),
-    '2to5': b => !(b & A) && !(b & B) && !!(b & C) && !!(b & D) && !(b & E) && !!(b & F),
-    '3to6': b => !(b & B) && !!(b & D) && !(b & F),
-    '4to7': b => !!(b & A) && !!(b & B) && !(b & C) && !(b & D) && !(b & E) && !(b & F),
-    '5to8': b => (!(b & C) && !!(b & D)) || (!(b & A) && !(b & B) && !!(b & C) && !!(b & D) && !(b & E) && !!(b & F))
-};
-
-type LeverName = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
 
 /** Wall decorations; you operate them from your own tile. */
 const LEVER_TILE: Record<LeverName, Tile> = {
@@ -99,7 +88,7 @@ const cross = (door: string, from: 'near' | 'far'): ChainMove => ({
     arrive: from === 'near' ? DOOR_SIDE[door]!.far : DOOR_SIDE[door]!.near
 });
 
-/** tools/nav/ernest-basement-derive.ts. Levers are all up on every descent. */
+/** tools/nav/ernest-basement-derive.ts. Levers are all up after a climb out or a teleport. */
 export const CHAIN: readonly ChainMove[] = [
     pull('B', 'down'), pull('A', 'down'), cross('4to7', 'far'),
     pull('D', 'down'), cross('4to5', 'near'), cross('5to8', 'near'),
@@ -201,7 +190,7 @@ function invert(move: ChainMove): ChainMove {
     return { kind: 'door', door: move.door, stand: move.arrive, arrive: move.stand };
 }
 
-/** How far into CHAIN this process got. The lever bits are unreadable and only the ladder resets them, so this is the only record of what needs undoing. */
+/** How far into CHAIN this process got, the cheapest record of what needs undoing; `escapeToEntry` covers a lost one. */
 let executed = 0;
 
 /** Retrace the executed prefix, which lands back at the ladder with every lever up. */
@@ -236,22 +225,90 @@ async function enterBasement(log: (m: string) => void): Promise<boolean> {
     return status === 'done' && basementRegion(here()) !== 'outside';
 }
 
-// Why: only `entry` and `r9` can be left from here; everything else needs an unwind and only `fetchOilCan` knows how far the chain got.
-// Why: a process that starts stranded mid-maze can't know the lever bits, and the ladder that resets them is out of reach, so it says so and stops.
+const LEVER_STATE = /^the lever is (up|down)\.?$/i;
+const LEVER_DOWN = /^(the lever is|you pull lever [a-f]) down\.?$/i;
+
+/** Read a lever with Inspect, which moves nothing; null when no answer came. */
+async function inspectLever(lever: LeverName, log: (m: string) => void): Promise<boolean | null> {
+    if (!(await Traversal.walkResilient(LEVER_TILE[lever], { radius: 1, attempts: 4, timeoutMs: 90_000, log }))) {
+        return null;
+    }
+    const loc = await findSceneTarget(() => Locs.query().name(`Lever ${lever}`).action('Inspect').within(3).nearest());
+    const mark = GameMessages.mark();
+    if (!loc || !(await loc.interact('Inspect'))
+        || !(await Execution.delayUntil(() => GameMessages.sawSince(mark, LEVER_STATE), 6000))) {
+        return null;
+    }
+    return GameMessages.sawSince(mark, LEVER_DOWN);
+}
+
+/** Pull once; the answer is the lever's new state, or null when the message never came. */
+async function pullOnce(lever: LeverName, log: (m: string) => void): Promise<boolean | null> {
+    if (!(await Traversal.walkResilient(LEVER_TILE[lever], { radius: 1, attempts: 4, timeoutMs: 90_000, log }))) {
+        return null;
+    }
+    const loc = await findSceneTarget(() => Locs.query().name(`Lever ${lever}`).action('Pull').within(3).nearest());
+    const mark = GameMessages.mark();
+    if (!loc || !(await loc.interact('Pull')) || !(await Execution.delayUntil(() => GameMessages.sawSince(mark, PULLED), 6000))) {
+        return null;
+    }
+    return GameMessages.sawSince(mark, LEVER_DOWN);
+}
+
+function doorFrom(door: string, room: Room): Extract<ChainMove, { kind: 'door' }> {
+    const side = DOOR_SIDE[door]!;
+    return basementRegion(side.near) === room
+        ? { kind: 'door', door, stand: side.near, arrive: side.far }
+        : { kind: 'door', door, stand: side.far, arrive: side.near };
+}
+
+// Why: a pull whose message never came may or may not have moved the lever, so the belief keeps both and the next pass inspects it.
+
+/** Probe and move back to the ladder's room from any room and any lever state that has a way there. */
+async function escapeToEntry(log: (m: string) => void): Promise<boolean> {
+    let states = allLeverStates();
+    const seen = new Set<string>();
+    for (let n = 0; n < 60; n++) {
+        await Sustain.run();
+        const room = basementRegion(here());
+        if (room === 'outside' || room === 'entry') {
+            return room === 'entry';
+        }
+        seen.add(beliefKey(room, states));
+        const move = nextEscapeMove(room, states, seen);
+        if (move.kind === 'stuck' || move.kind === 'climb') {
+            log(`stranded in ${room}: ${move.kind === 'stuck' ? move.reason : 'no move'}`);
+            return false;
+        }
+        if (move.kind === 'inspect') {
+            const down = await inspectLever(move.lever, log);
+            if (down !== null) {
+                states = observeLever(states, move.lever, down);
+                log(`lever ${move.lever} is ${down ? 'down' : 'up'}; ${states.length} lever state(s) left`);
+            }
+        } else if (move.kind === 'pull') {
+            const down = await pullOnce(move.lever, log);
+            const flipped = flipLever(states, move.lever);
+            states = down === null ? [...new Set([...states, ...flipped])] : observeLever(flipped, move.lever, down);
+        } else {
+            const result = await crossDoor(doorFrom(move.door, room), log);
+            if (result !== 'failed') {
+                states = observeDoor(states, move.door, result === 'crossed');
+            }
+        }
+    }
+    log('sixty probes and still not back at the ladder');
+    return false;
+}
+
+// Why: the ladder room is the only way up, so any other room first finds its way there through the levers.
 
 /** Walk out of the basement, or report that the position is unrecoverable. */
 async function leaveBasement(log: (m: string) => void): Promise<boolean> {
     if (basementRegion(here()) === 'outside') {
         return true;
     }
-    if (basementRegion(here()) === 'r9') {
-        const back = invert(CHAIN[CHAIN.length - 1]!) as Extract<ChainMove, { kind: 'door' }>;
-        if ((await crossDoor(back, log)) !== 'crossed') {
-            return false;
-        }
-    }
-    if (basementRegion(here()) !== 'entry') {
-        log(`stranded in ${basementRegion(here())} with unknown lever state — cannot climb out`);
+    if (basementRegion(here()) !== 'entry' && !(await escapeToEntry(log))) {
         return false;
     }
     const status = await Reach.locOp({
@@ -319,20 +376,22 @@ async function takeOilCan(log: (m: string) => void): Promise<boolean> {
     return Execution.delayUntil(() => held(EC_ID.OIL_CAN) > 0, 8000);
 }
 
-/** Bookcase, ladder, the fixed chain, the can, and back out. Every descent resets `%ernestlever` (~reset_haunted_levers), so a pass always starts all-up. */
+// Why: `~reset_haunted_levers` runs on the climb up and on a teleport, not on the way down, so a pass that starts below without a fresh climb climbs out first.
+
+/** Bookcase, ladder, the fixed chain, the can, and back out. */
 export async function fetchOilCan(log: (m: string) => void): Promise<boolean> {
     if (held(EC_ID.OIL_CAN) > 0) {
         return leaveManorBasement(log);
     }
     for (let pass = 0; pass < 3; pass++) {
         await Sustain.run();
-        if (basementRegion(here()) !== 'entry' && !(await leaveBasement(log))) {
+        if (basementRegion(here()) !== 'outside' && !(await leaveBasement(log))) {
             return false;
         }
         if (!(await enterBasement(log))) {
             return false;
         }
-        // The descent ran ~reset_haunted_levers, so the chain starts from all-up.
+        // The climb out ran ~reset_haunted_levers, so the chain starts from all-up.
         executed = 0;
         let failed = false;
         for (const move of CHAIN) {

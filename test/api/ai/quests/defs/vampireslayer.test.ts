@@ -2,6 +2,8 @@ import { customName, nameCounts } from '../../../../lib/questSteps.js';
 import { describe, expect, test } from 'bun:test';
 import type { WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import {
+    countFloorShortfall,
+    countPrayerAction,
     decide,
     parseVampireSlayerJournal,
     vampireSlayerArea,
@@ -23,6 +25,8 @@ interface SnapshotOptions {
     bankKnown?: boolean;
     tile?: WorldTile | null;
     freeSlots?: number;
+    levels?: Pick<QuestSnapshot, 'defence' | 'hitpoints' | 'prayerLevel'>;
+    prayer?: number;
 }
 
 function snap(options: SnapshotOptions = {}): QuestSnapshot {
@@ -37,7 +41,9 @@ function snap(options: SnapshotOptions = {}): QuestSnapshot {
         bank,
         bankKnown: options.bankKnown ?? true,
         tile: options.tile === undefined ? MAINLAND : options.tile,
-        freeSlots: options.freeSlots ?? 28
+        freeSlots: options.freeSlots ?? 28,
+        prayer: options.prayer,
+        ...options.levels
     };
 }
 
@@ -209,5 +215,64 @@ describe('Vampire Slayer terminal and defensive states', () => {
         expect(decide(snap({ journal: 'unknown' })).kind).toBe('wait');
         expect(decide(snap({ stage: null })).kind).toBe('wait');
         expect(decide(snap({ stage: 2, tile: { x: 3200, z: 3200, level: 2 } })).kind).toBe('wait');
+    });
+});
+
+describe('Vampire Slayer Count floor', () => {
+    const WEAK = { defence: 1, hitpoints: 29, prayerLevel: 1 };
+    const READY = ['Stake', 'Garlic', 'Hammer'];
+
+    test('a weak account without Protect from Melee waits before Morgan and before the crypt', () => {
+        const start = decide(snap({ stage: 0, levels: WEAK }));
+        expect(start.kind).toBe('wait');
+        expect(start.kind === 'wait' && start.reason).toContain('Defence 20');
+        const fight = decide(snap({ stage: 2, inv: READY, worn: ['Iron sword'], levels: WEAK }));
+        expect(fight.kind).toBe('wait');
+    });
+
+    test('a weak account already in the crypt walks out instead of fighting', () => {
+        const step = decide(snap({ stage: 2, inv: READY, worn: ['Iron sword'], tile: CRYPT, levels: WEAK }));
+        expect(customName(step)).toBe('leave the crypt until the account can fight the Count');
+    });
+
+    test('Protect from Melee, or the floor itself, clears the gate', () => {
+        expect(countFloorShortfall(snap({ levels: { ...WEAK, prayerLevel: 43 } }))).toBeNull();
+        expect(countFloorShortfall(snap({ levels: { defence: 20, hitpoints: 30, prayerLevel: 1 } }))).toBeNull();
+        expect(countFloorShortfall(snap({ levels: { defence: 20, hitpoints: 29, prayerLevel: 1 } }))).not.toBeNull();
+    });
+
+    test('base Prayer 43 with no prayer points and no potion never opens the Coffin', () => {
+        const levels = { defence: 1, hitpoints: 10, prayerLevel: 43 };
+        expect(countFloorShortfall(snap({ levels }))).toBeNull();
+        expect(countPrayerAction(levels, 0, 0)).toBe('hold');
+
+        const mainland = decide(snap({ stage: 2, inv: READY, worn: ['Iron sword'], levels, prayer: 0 }));
+        expect(mainland.kind).toBe('wait');
+        expect(mainland.kind === 'wait' && mainland.reason).toContain('Protect from Melee');
+
+        const crypt = decide(snap({ stage: 2, inv: READY, worn: ['Iron sword'], tile: CRYPT, levels, prayer: 0 }));
+        expect(customName(crypt)).toBe('leave the crypt until Protect from Melee has prayer points');
+    });
+
+    test('base Prayer 43 with no prayer points drinks a held dose before the Coffin', () => {
+        const levels = { defence: 1, hitpoints: 10, prayerLevel: 43 };
+        expect(countPrayerAction(levels, 0, 1)).toBe('drink');
+
+        const inv = [...READY, 'Prayer potion(3)'];
+        expect(customName(decide(snap({ stage: 2, inv, worn: ['Iron sword'], levels, prayer: 0 })))).toBe('drink a prayer dose before opening the Coffin');
+        const step = decide(snap({ stage: 2, inv, worn: ['Iron sword'], tile: CRYPT, levels, prayer: 0 }));
+        expect(customName(step)).toBe('drink a prayer dose before opening the Coffin');
+
+        expect(customName(decide(snap({ stage: 2, inv, worn: ['Iron sword'], levels, prayer: 43 })))).toBe('enter the crypt and defeat Count Draynor');
+    });
+
+    test('accounts that clear the floor on their own levels ignore prayer points', () => {
+        expect(countPrayerAction({ defence: 20, hitpoints: 30, prayerLevel: 43 }, 0, 0)).toBe('fight');
+        expect(countPrayerAction({ defence: 1, hitpoints: 10, prayerLevel: 43 }, undefined, 0)).toBe('fight');
+    });
+
+    test('unread levels never hold the quest', () => {
+        expect(countFloorShortfall(snap())).toBeNull();
+        expect(customName(decide(snap({ stage: 2, inv: READY, worn: ['Iron sword'] })))).toBe('enter the crypt and defeat Count Draynor');
     });
 });

@@ -88,6 +88,7 @@ Two rules that are easy to get wrong:
 
 ## See also
 
+- [Kits and pack room](quest-kits-and-room.md)
 - [Quest combat](quest-combat.md)
 - [Quest engine](quest-engine.md)
 - [Quest eligibility](quest-eligibility.md)
