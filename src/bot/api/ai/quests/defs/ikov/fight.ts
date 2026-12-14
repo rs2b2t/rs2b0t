@@ -9,6 +9,7 @@ import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs } from '../../../../locs/Locs.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
+import { Players } from '../../../../players/Players.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
@@ -29,6 +30,9 @@ const ARROW_RADIUS = 12;
 const WALK_MS = 300_000;
 /** Ticks between progress lines while a fight is running. */
 const REPORT_TICKS = 40;
+// Why: one fight at him runs about five minutes, and the supervisor reads ten quiet minutes as a wedge.
+const OTHERS_WAIT_MS = 300_000;
+const RAISE_RECHECK_TICKS = 5;
 
 function hungry(): boolean {
     const max = Skills.level('hitpoints');
@@ -146,6 +150,108 @@ function warrior(): Npc | null {
     return Npcs.query().where(n => n.id === IKOV_NPC.FIRE_WARRIOR).action('Attack').within(15).nearest();
 }
 
+/** One Fire Warrior in view, read before the first shot. */
+export interface WarriorSighting {
+    index: number;
+    health: number;
+    totalHealth: number;
+    inCombat: boolean;
+    targetsAnother: boolean;
+    /** Other players in view whose face entity is this warrior. */
+    aimedAt: number;
+}
+
+export type WarriorMove = { kind: 'raise' } | { kind: 'shoot'; index: number } | { kind: 'wait'; why: string };
+
+// Why: his death moves only the player with the most hero points (`npc_findhero`) from stage 30 to 40, so a warrior someone else has hit is a kill that may not count.
+
+/** Why the warrior is another player's fight, or null when he is free to shoot. */
+export function warriorTaken(s: WarriorSighting): string | null {
+    if (s.aimedAt > 0) {
+        return `${s.aimedAt} other player(s) attacking him`;
+    }
+    if (s.targetsAnother && s.inCombat) {
+        return 'he is fighting another player';
+    }
+    if (s.totalHealth > 0 && s.health < s.totalHealth) {
+        return `he is hurt (${s.health}/${s.totalHealth}) by someone else's hits`;
+    }
+    return null;
+}
+
+/** Shoot our own warrior or a free one, raise one when none is up, else wait for the other fights to end. */
+export function pickWarrior(seen: readonly WarriorSighting[], ours: number): WarriorMove {
+    if (seen.length === 0) {
+        return { kind: 'raise' };
+    }
+    if (ours >= 0 && seen.some(s => s.index === ours)) {
+        return { kind: 'shoot', index: ours };
+    }
+    const whys: string[] = [];
+    for (const s of seen) {
+        const why = warriorTaken(s);
+        if (why === null) {
+            return { kind: 'shoot', index: s.index };
+        }
+        whys.push(why);
+    }
+    return { kind: 'wait', why: whys.join('; ') };
+}
+
+function sightings(): WarriorSighting[] {
+    const others = Players.query().results();
+    return Npcs.query().where(n => n.id === IKOV_NPC.FIRE_WARRIOR).within(15).results().map(n => ({
+        index: n.index,
+        health: n.health,
+        totalHealth: n.snap.totalHealth,
+        inCombat: n.inCombat,
+        targetsAnother: n.targetsAnotherPlayer(),
+        aimedAt: others.filter(p => p.snap.faceEntity === n.index).length
+    }));
+}
+
+function ownWarrior(index: number): Npc | null {
+    return Npcs.query().where(n => n.id === IKOV_NPC.FIRE_WARRIOR && n.index === index).action('Attack').within(15).nearest();
+}
+
+/** Stand back at the trap-lever door until no warrior in view is someone else's fight. */
+async function waitOutOthers(why: string, log: (m: string) => void): Promise<boolean> {
+    log(`ikov: the Fire Warrior is someone else's fight (${why}) — waiting by the trap-lever door`);
+    await Traversal.walkResilient(IKOV_TILE.TRAPLEVER_DOOR_SOUTH, { radius: 1, attempts: 2, timeoutMs: 30_000, avoidZones: [LAVA_BRIDGE_ZONE], log });
+    const free = await Execution.delayUntil(() => pickWarrior(sightings(), -1).kind !== 'wait', OTHERS_WAIT_MS);
+    if (!free) {
+        log(`ikov: the other fight at the Fire Warrior outlasted ${OTHERS_WAIT_MS / 60_000} minutes`);
+        return false;
+    }
+    return walkToFireDoor(log);
+}
+
+/** The index of a warrior this fight may shoot: a free one in view, or one it raised itself. */
+async function claimWarrior(log: (m: string) => void): Promise<number> {
+    for (let round = 0; round < 3; round++) {
+        let move = pickWarrior(sightings(), -1);
+        if (move.kind === 'wait') {
+            if (!(await waitOutOthers(move.why, log))) {
+                return -1;
+            }
+            move = pickWarrior(sightings(), -1);
+        }
+        if (move.kind === 'raise') {
+            if (!(await summonWarrior(log))) {
+                return -1;
+            }
+            // Why: another player who opened the door on the same tick aims at him a moment later, and two players on one warrior share the kill.
+            await Execution.delayTicks(RAISE_RECHECK_TICKS);
+            move = pickWarrior(sightings(), -1);
+        }
+        if (move.kind === 'shoot') {
+            return move.index;
+        }
+    }
+    log('ikov: no Fire Warrior of our own after 3 tries');
+    return -1;
+}
+
 // Why: opening the door below the stage summons the warrior on the near side and blasts you back a tile.
 async function summonWarrior(log: (m: string) => void): Promise<boolean> {
     if (warrior()) {
@@ -212,7 +318,8 @@ export async function fightFireWarrior(log: (m: string) => void, bowId: number):
             return false;
         }
     }
-    if (!(await summonWarrior(log))) {
+    const chosen = await claimWarrior(log);
+    if (chosen < 0) {
         return false;
     }
 
@@ -256,7 +363,7 @@ export async function fightFireWarrior(log: (m: string) => void, bowId: number):
             await Sustain.run();
             continue;
         }
-        const npc = warrior();
+        const npc = ownWarrior(chosen);
         if (!npc) {
             attacking = -1;
             missing++;

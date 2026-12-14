@@ -266,3 +266,18 @@ export function inGuardianTemple(t: { x: number; z: number }): boolean {
 export function inTemple(t: { x: number; z: number; level: number }): boolean {
     return t.level === 0 && t.x >= 2624 && t.x <= 2751 && t.z >= 9728 && t.z <= 9919;
 }
+
+/** The Fire Warrior's room, between the trap-lever door and his own. */
+export function inFireWarriorRoom(t: { x: number; z: number }): boolean {
+    return t.x >= 2640 && t.x <= 2650 && t.z >= 9856 && t.z <= 9870;
+}
+
+// Why: the far side wraps the ledge and the warrior's room, so it is what is left of the temple once the near-side boxes are taken out; everything south of z 9856 is the near side.
+
+/** Anywhere the lava still lies between the bot and the guardians: Winelda's ferry is the only way over. */
+export function nearSideOfLava(t: { x: number; z: number; level: number }): boolean {
+    if (!inTemple(t)) {
+        return true;
+    }
+    return t.z <= 9855 || onWineldaLedge(t) || inFireWarriorRoom(t);
+}
