@@ -51,9 +51,19 @@ const TO_EAST = custom('walk back to East Ardougne', goEast);
 const TO_WEST = custom('cross into West Ardougne', goWest);
 const TO_SEWER = custom('drop into the Ardougne sewer', goSewer);
 
+// Why: a pack of nothing but quest items banks nothing, and asking that deposit again only stalls the run until it is parked.
+
+/** True when the spillover deposit would bank something: an item that is not one of the quest's own. */
+export function tidyFrees(snap: QuestSnapshot): boolean {
+    if (!snap.invIds) {
+        return true;
+    }
+    return [...snap.invIds].some(([id, count]) => count > 0 && !KEEP_IDS.includes(id));
+}
+
 /** Bank spillover before a leg that has to pick something up. */
 function tidy(snap: QuestSnapshot, area: PlagueArea): QuestStep | null {
-    if (area !== 'east' || (snap.freeSlots ?? 28) >= TIDY_FLOOR) {
+    if (area !== 'east' || (snap.freeSlots ?? 28) >= TIDY_FLOOR || !tidyFrees(snap)) {
         return null;
     }
     return { kind: 'deposit', keep: [], keepIds: KEEP_IDS, bank: PC_TILE.BANK };
