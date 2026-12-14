@@ -1,4 +1,10 @@
+import { reader } from '../../../../../adapter/ClientAdapter.js';
+import Tile from '../../../../../geometry/Tile.js';
 import { waitStep } from '../../engine/questSteps.js';
+import { GameMessages } from '../../../../chatbox/gameMessages.js';
+import { Locs } from '../../../../locs/Locs.js';
+import type { GroundItem } from '../../../../model/GroundItem.js';
+import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
@@ -9,6 +15,7 @@ import { cachedBankId as bankedId, heldId } from '../../engine/snapshotItems.js'
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { findSceneTarget, settleScene, useOnLoc } from '../../exec/prompts.js';
 import { SM_ID, SM_LOC, SM_LOC_ID, SM_NAME, SM_STAGE, SM_TILE, VARROCK_GENERAL } from './areas.js';
+import { EVENT_HOLD_CAP_MS, EVENT_SQUARES, EventClock, HELD_GAP_MS, FIRE_LOC, burnVerdict, canLightHere, inEventSquare, nextBurnTile, same, type BurnOutcome, type Spot } from './burn.js';
 
 export { bankedId, heldId };
 
@@ -219,30 +226,99 @@ export function kit(snap: QuestSnapshot, stage: number): QuestStep | null {
     return null;
 }
 
-/** Light one held log and take the ashes the fire leaves behind. */
-async function burnOne(log: (m: string) => void): Promise<boolean> {
+// Why: the fire burns 100-200 ticks before `obj_addall` drops its ashes, so the wait is minutes.
+const ASHES_WAIT_MS = 180_000;
+// Why: the server rolls every four ticks until the log catches, and a second tinderbox use ends that loop with the log unlit on the floor.
+const CATCH_WAIT_MS = 20_000;
+const POLL_MS = 600;
+
+/** A random event holds the player: one is waiting for its solver, or the player stands in an event's own map square. */
+function eventHolds(): boolean {
+    if (EventSignal.pending()) {
+        return true;
+    }
+    const me = reader.worldTile();
+    return me !== null && inEventSquare(me, EVENT_SQUARES);
+}
+
+const tileKey = (t: Spot): string => `${t.x},${t.z},${t.level}`;
+
+function fireOn(t: Spot): boolean {
+    return Locs.query().where(l => l.id === FIRE_LOC && same(l.tile(), t)).first() !== null;
+}
+
+/** Light one held log on the open ground east of the log house, and take the ashes the fire leaves behind. */
+async function burnOne(refused: Set<string>, budget: EventClock, log: (m: string) => void): Promise<BurnOutcome> {
+    const blocked = (t: Spot): boolean => refused.has(tileKey(t)) || fireOn(t);
+    for (let walks = 0; walks < 3; walks++) {
+        const me = reader.worldTile();
+        if (me && canLightHere(me, blocked)) {
+            break;
+        }
+        const next = me ? nextBurnTile(me, blocked) : null;
+        if (!next) {
+            log('burnOne: every burn tile by the log house has a fire on it or refused one');
+            return 'failed';
+        }
+        await Traversal.walkResilient(next, { radius: 0, attempts: 2, timeoutMs: 30_000, log });
+    }
+    const at = reader.worldTile();
     const tinder = Inventory.items().find(i => i.id === SM_ID.TINDERBOX);
     const logs = Inventory.items().find(i => i.id === SM_ID.LOGS);
-    if (!tinder || !logs) {
+    if (!at || !tinder || !logs) {
         log('burnOne: no tinderbox or no logs in the pack');
-        return false;
+        return 'failed';
     }
+    const fire = Tile.from(at);
     const before = Inventory.countById(SM_ID.ASHES);
+    const logsBefore = Inventory.countById(SM_ID.LOGS);
+    const mark = GameMessages.mark();
     if (!(await tinder.useOn(logs))) {
-        return false;
+        return 'failed';
     }
-    // Why: the fire burns 100-200 ticks before `obj_addall` drops its ashes, so the wait is minutes.
-    const ashesNear = (): boolean =>
-        GroundItems.query().where(g => g.id === SM_ID.ASHES).within(3).nearest() !== null;
-    if (!(await Execution.delayUntil(ashesNear, 180_000))) {
+    const dropped = await Execution.delayUntil(
+        () => Inventory.countById(SM_ID.LOGS) < logsBefore || GameMessages.sawSince(mark, /can't light a fire/i),
+        4000
+    );
+    if (!dropped || GameMessages.sawSince(mark, /can't light a fire/i)) {
+        log(`burnOne: the logs would not light at ${fire.x},${fire.z}`);
+        refused.add(tileKey(fire));
+        return 'refused';
+    }
+    const caught = await Execution.delayUntil(() => {
+        const me = reader.worldTile();
+        return GameMessages.sawSince(mark, /fire catches/i) || (me !== null && !same(me, fire));
+    }, CATCH_WAIT_MS);
+    if (!caught) {
+        log(`burnOne: the logs at ${fire.x},${fire.z} did not catch in ${CATCH_WAIT_MS / 1000}s`);
+    }
+    const ashesAt = (): GroundItem | null => GroundItems.query().where(g => g.id === SM_ID.ASHES).withinOf(fire, 1).nearest();
+    const clock = new EventClock(performance.now(), HELD_GAP_MS);
+    let afterEvent = 0;
+    while (clock.spent < ASHES_WAIT_MS && clock.held < EVENT_HOLD_CAP_MS && ashesAt() === null) {
+        const holds = eventHolds();
+        clock.sample(performance.now(), holds);
+        if (!holds && clock.held > 0) {
+            afterEvent ||= performance.now();
+            // Why: after an event, a few seconds back on the burn's ground before the fire and the floor are read.
+            if (performance.now() - afterEvent > 5000 && !fireOn(fire)) {
+                break;
+            }
+        }
+        await Execution.delay(POLL_MS);
+    }
+    const ash = ashesAt();
+    const got = ash !== null && (await ash.interact('Take'))
+        && (await Execution.delayUntil(() => Inventory.countById(SM_ID.ASHES) > before, 8000));
+    budget.sample(performance.now(), false);
+    budget.credit(clock.held);
+    const outcome = burnVerdict(got, clock.held);
+    if (outcome === 'lost') {
+        log(`burnOne: a random event held the player ${Math.round(clock.held / 1000)}s and the fire's ashes were lost: burning again`);
+    } else if (outcome === 'failed') {
         log('burnOne: the fire never left any ashes');
-        return false;
     }
-    const ash = GroundItems.query().where(g => g.id === SM_ID.ASHES).within(3).nearest();
-    if (!ash || !(await ash.interact('Take'))) {
-        return false;
-    }
-    return Execution.delayUntil(() => Inventory.countById(SM_ID.ASHES) > before, 8000);
+    return outcome;
 }
 
 // Why: the spawn is 2 logs at a time on its own timer, so the loop burns whatever is spare as it goes.
@@ -257,18 +333,28 @@ export function makeAshes(want: { ashes: number; logs: number }): (log: (m: stri
             return false;
         }
         await settleScene();
-        const deadline = performance.now() + BURN_BUDGET_MS;
-        while (performance.now() < deadline) {
+        const refused = new Set<string>();
+        // Why: time a random event holds the player is not the burn's, or a maze run eats the budget the fires need.
+        const clock = new EventClock(performance.now());
+        while (clock.spent < BURN_BUDGET_MS && clock.held < EVENT_HOLD_CAP_MS) {
+            clock.sample(performance.now(), eventHolds());
             const burnsLeft = Math.max(0, want.ashes - Inventory.countById(SM_ID.ASHES));
             const held = Inventory.countById(SM_ID.LOGS);
             if (burnsLeft === 0 && held >= want.logs) {
                 return true;
             }
             if (burnsLeft > 0 && held > want.logs) {
-                if (!(await burnOne(log))) {
+                const outcome = await burnOne(refused, clock, log);
+                clock.sample(performance.now(), false);
+                if (outcome === 'failed') {
                     return false;
                 }
                 continue;
+            }
+            const me = reader.worldTile();
+            if (me && Math.max(Math.abs(me.x - SM_TILE.VARROCK_LOGS.x), Math.abs(me.z - SM_TILE.VARROCK_LOGS.z)) > 4
+                && !(await Traversal.walkResilient(SM_TILE.VARROCK_LOGS, { radius: 2, attempts: 3, timeoutMs: 60_000, log }))) {
+                return false;
             }
             const spawn = await findSceneTarget(() => GroundItems.query().where(g => g.id === SM_ID.LOGS).within(8).nearest(), 4);
             if (!spawn) {
