@@ -141,6 +141,8 @@ export const SM_TILE = {
     RAZMIRE: new Tile(3489, 3296, 0),
     ULSQUIRE: new Tile(3496, 3289, 0),
     TOWN: new Tile(3490, 3290, 0),
+    // Why: once anyone has put work into the temple, Razmire's timer walks every shade within 60 tiles here (`razmire_keelgan.rs2`), and the streets stay empty.
+    SHADE_GATHER: new Tile(3502, 3318, 0),
     /** The one gap in the temple shell, on the south face. */
     TEMPLE_DOOR: new Tile(3506, 3314, 0),
     /** Inside the shell, one tile south of the altar. */
