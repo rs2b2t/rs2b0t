@@ -1,4 +1,4 @@
-import { customStep } from '../../engine/questSteps.js';
+import { customStep, waitStep } from '../../engine/questSteps.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
@@ -6,6 +6,7 @@ import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs } from '../../../../locs/Locs.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
+import { Skills } from '../../../../skills/Skills.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { combineById, talkUntil } from '../../exec/legs.js';
@@ -25,6 +26,15 @@ const DRUID_MS = 600_000;
 const FISH_MS = 300_000;
 const RANGE_MS = 30_000;
 const JAILER_TICKS = 300;
+/** The Blamish oil's brew level (`brew_potion.struct`), which also covers identifying the herb at 20. */
+export const BLAMISH_HERBLORE = 25;
+
+/** Null when the brew can go ahead; 0 is an unread level and does not gate. */
+export function eelHerbloreGate(herblore: number): string | null {
+    return herblore > 0 && herblore < BLAMISH_HERBLORE
+        ? `the lava eel wants Herblore ${BLAMISH_HERBLORE} (have ${herblore})`
+        : null;
+}
 
 function withdraw(name: string, qty: number, id: number): QuestStep {
     return { kind: 'withdraw', items: [{ name, qty, id }] };
@@ -264,7 +274,7 @@ function keyStep(snap: QuestSnapshot): QuestStep | null {
  * Slime, rod, bait, vial, herb, oil, oiled rod, keys, eel, fire. Each branch is a function of what is
  * carried, so a restart anywhere in the chain picks it up where it stopped.
  */
-export function eelStep(snap: QuestSnapshot): QuestStep | null {
+export function eelStep(snap: QuestSnapshot, herblore = Skills.level('herblore')): QuestStep | null {
     if (anywhere(snap, HERO_ID.LAVA_EEL) > 0) {
         return null;
     }
@@ -301,6 +311,12 @@ export function eelStep(snap: QuestSnapshot): QuestStep | null {
     }
     if (bankedId(snap, HERO_ID.BLAMISH_OIL) > 0) {
         return withdraw(HERO_NAMED.BLAMISH_OIL, 1, HERO_ID.BLAMISH_OIL);
+    }
+
+    // Why: below 25 the slime, herb and vial errands end in a brew that refuses, and below 20 the herb's Identify fails, so the chain looped on that step.
+    const short = eelHerbloreGate(herblore);
+    if (short) {
+        return waitStep(short);
     }
 
     if (heldId(snap, HERO_ID.HARRALANDER_VIAL) > 0) {
