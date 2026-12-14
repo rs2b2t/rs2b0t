@@ -6,13 +6,16 @@ import { flagValue, hasFlag, type QuestModule, type QuestSnapshot, type QuestSte
 import { FOOD_FLOAT } from '../../food.js';
 import { SV_ITEM, SV_TILE, shiloArea, type ShiloArea, type ShiloItem } from './areas.js';
 import {
+    CrumpledMemo,
     buryZadimus,
     crossCaveIn,
+    crumpledMove,
     digMound,
     enterFissure,
     leaveAhZaRhoon,
     lightFissure,
     readScroll,
+    resetCrumpledMemo,
     ropeFissure,
     takeCrumpledScroll,
     takeTatteredScroll,
@@ -47,6 +50,7 @@ import {
     foodHeld,
     held,
     owned,
+    scanBank,
     sourceBones,
     sourceBronzeWire,
     sourceCoins,
@@ -246,7 +250,35 @@ function craftChain(snap: QuestSnapshot, area: ShiloArea, wantKey: boolean): Que
         return step('carve the ivory pommel into beads', craftBoneBeads);
     }
     const wire = sourceBronzeWire(snap);
-    return wire ? inTheOpen(area, wire) : step('thread the beads into the Beads of the Dead', craftDeadBeads);
+    if (wire) {
+        return inTheOpen(area, wire);
+    }
+    return crumpledStep(snap, area) ?? step('thread the beads into the Beads of the Dead', craftDeadBeads);
+}
+
+/** Read the crumpled scroll before the wire when no journal line still shows it was read. */
+function crumpledStep(snap: QuestSnapshot, area: ShiloArea): QuestStep | null {
+    const scroll = SV_ITEM.CRUMPLED_SCROLL;
+    switch (crumpledMove({
+        journalRead: hasFlag(snap.progress, 'read-crumpled'),
+        readThisRun: CrumpledMemo.read,
+        refused: CrumpledMemo.refused,
+        held: held(snap, scroll.id) > 0,
+        banked: banked(snap, scroll.id) > 0,
+        bankKnown: snap.bankKnown === true,
+        nearBank: !onKaramja(snap.tile)
+    })) {
+        case 'read':
+            return step('read the crumpled scroll', readScroll(scroll.id));
+        case 'withdraw':
+            return inTheOpen(area, withdrawFrom([{ name: scroll.name, id: scroll.id, qty: 1 }]));
+        case 'scanBank':
+            return inTheOpen(area, scanBank());
+        case 'sacks':
+            return step('search the old sacks for the crumpled scroll', takeCrumpledScroll);
+        default:
+            return null;
+    }
 }
 
 /** How many recesses are still empty, per the journal. */
@@ -394,7 +426,10 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
 export const shilo: QuestModule = {
     record: questRecord('zombiequeen'),
-    onStart: resetCombatGear,
+    onStart: () => {
+        resetCombatGear();
+        resetCrumpledMemo();
+    },
     exit: leaveBerviriusTomb,
     recover: tile => tile.level === 0 && Quests.status('Shilo Village') === 'complete' ? escapePocket(shiloArea(tile)) : null,
     resumeAt: tile => tile.level === 0 && ['ahZaRhoonNorth', 'ahZaRhoonSouth', 'berviriusTomb', 'rashEntry', 'rashLedge', 'rashInner'].includes(shiloArea(tile)),
