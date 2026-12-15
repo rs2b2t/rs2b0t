@@ -13,6 +13,7 @@ import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/pro
 import { RG_ITEM, RG_LOC, RG_NPC, RG_SULPHUR_LOCS, RG_TILE } from './areas.js';
 import { RG_STAGE } from './journal.js';
 import { walkTo } from './isafdar.js';
+import { rabbitSite } from './rabbit.js';
 
 const GRIND_MS = 12_000;
 
@@ -143,6 +144,11 @@ export function grindSulphur(log: (m: string) => void): Promise<boolean> {
 }
 
 export function grindQuicklime(log: (m: string) => void): Promise<boolean> {
+    // Why: `[opheldu,regicide_quicklime]` deletes the lump before it looks for an empty pot, and with none spills the dust, so the lump is lost.
+    if (heldId(RG_ITEM.POT.id) === 0) {
+        log('no empty pot to grind the quicklime into — the lump would be lost');
+        return Promise.resolve(false);
+    }
     return grind(RG_ITEM.QUICKLIME.id, RG_ITEM.QUICKLIME_DUST.id, log);
 }
 
@@ -191,8 +197,12 @@ export async function catchRabbit(log: (m: string) => void): Promise<boolean> {
     if (rabbitMeat() !== null) {
         return takeRabbitCorpse(log);
     }
-    if (!rabbitNear() && !(await walkTo(RG_TILE.RABBITS, 5, RG_STAGE.SPOKEN_IORWERTH2, log))) {
-        return false;
+    if (!rabbitNear()) {
+        const site = rabbitSite(Game.tile(), RG_STAGE.SPOKEN_IORWERTH2);
+        log(`no rabbit in sight, walking to the rabbits at (${site.x},${site.z})`);
+        if (!(await walkTo(site, 5, RG_STAGE.SPOKEN_IORWERTH2, log))) {
+            return false;
+        }
     }
     await settleScene();
     const deadline = performance.now() + RABBIT_MS;
@@ -243,6 +253,25 @@ export async function cookRabbit(log: (m: string) => void): Promise<boolean> {
     }
     const before = heldId(RG_ITEM.COOKED_RABBIT.id);
     return useHeldOnLoc(RG_ITEM.RAW_RABBIT.id, [RANGE_LOC], () => heldId(RG_ITEM.COOKED_RABBIT.id) > before, log);
+}
+
+/** Cooked on the elf camp's fire, for a guard who wants a rabbit again with the bomb already in Tirannwn. */
+export async function cookRabbitOnFire(log: (m: string) => void): Promise<boolean> {
+    if (heldId(RG_ITEM.RAW_RABBIT.id) === 0) {
+        return heldId(RG_ITEM.COOKED_RABBIT.id) > 0;
+    }
+    if (!(await walkTo(RG_TILE.CAMP_FIRE, 2, RG_STAGE.SPOKEN_IORWERTH2, log))) {
+        return false;
+    }
+    const before = heldId(RG_ITEM.COOKED_RABBIT.id);
+    if (await useHeldOnLoc(RG_ITEM.RAW_RABBIT.id, [RG_LOC.CAMP_FIRE], () => heldId(RG_ITEM.RAW_RABBIT.id) === 0, log)
+        && heldId(RG_ITEM.COOKED_RABBIT.id) > before) {
+        return true;
+    }
+    if (heldId(RG_ITEM.RAW_RABBIT.id) === 0) {
+        log("the rabbit burned on the elf camp's fire — another is caught");
+    }
+    return false;
 }
 
 /** The plain `range` loc; the nearest to the bank is a dozen tiles from it. */

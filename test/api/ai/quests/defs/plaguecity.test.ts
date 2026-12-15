@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { PC_ITEM } from '#/bot/api/ai/quests/defs/plaguecity/areas.js';
 import { PC_STAGE } from '#/bot/api/ai/quests/defs/plaguecity/journal.js';
-import { decide, plaguecity } from '#/bot/api/ai/quests/defs/plaguecity/index.js';
+import { decide, plaguecity, tidyFrees } from '#/bot/api/ai/quests/defs/plaguecity/index.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 import { ardougneSnapshot } from './ardougne-snapshot.fixture.js';
 
@@ -10,6 +10,7 @@ const WEST = { x: 2540, z: 3305, level: 0 };
 const SEWER = { x: 2530, z: 9703, level: 0 };
 
 const PURSE = new Map([[PC_ITEM.COINS.id, 100_000]]);
+const LOBSTER = 379;
 
 function snapshot(o: Partial<QuestSnapshot> = {}): QuestSnapshot {
     return ardougneSnapshot(o, PURSE, EAST, 0);
@@ -49,8 +50,20 @@ describe('plague city decide — terminal and guard cases', () => {
     });
 
     test('a nearly full pack banks spillover before the next pickup', () => {
-        const step = decide(snapshot({ stage: PC_STAGE.STARTED, freeSlots: 2 }));
+        const step = decide(snapshot({ stage: PC_STAGE.STARTED, freeSlots: 2, invIds: new Map([[LOBSTER, 20]]) }));
         expect(step.kind).toBe('deposit');
+    });
+
+    test('a nearly full pack of quest items alone skips the deposit that would bank nothing', () => {
+        const pack = carrying([PC_ITEM.SPADE, 1], [PC_ITEM.ROPE, 1], [PC_ITEM.BUCKET, 4], [PC_ITEM.PICTURE, 1]);
+        expect(tidyFrees(snapshot({ invIds: pack }))).toBe(false);
+        expect(decide(snapshot({ stage: PC_STAGE.STARTED, freeSlots: 1, invIds: pack })).kind).not.toBe('deposit');
+    });
+
+    test('food beside the quest items is spillover the deposit can bank', () => {
+        const pack = carrying([PC_ITEM.SPADE, 1], [PC_ITEM.ROPE, 1]);
+        pack.set(LOBSTER, 6);
+        expect(tidyFrees(snapshot({ invIds: pack }))).toBe(true);
     });
 });
 

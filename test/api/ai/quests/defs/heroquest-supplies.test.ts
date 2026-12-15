@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { Skills } from '#/bot/api/skills/Skills.js';
 
 import { Game } from '#/bot/api/game/Game.js';
@@ -6,7 +6,7 @@ import { Inventory } from '#/bot/api/inventory/Inventory.js';
 import { Shop } from '#/bot/api/shop/Shop.js';
 import { HERO_ID, HERO_NAMED, HERO_TILE } from '#/bot/api/ai/quests/defs/heroquest/areas.js';
 import { disguiseOwned, disguiseStep } from '#/bot/api/ai/quests/defs/heroquest/blackarm.js';
-import { eelStep } from '#/bot/api/ai/quests/defs/heroquest/eel.js';
+import { eelHerbloreGate, eelStep } from '#/bot/api/ai/quests/defs/heroquest/eel.js';
 import { combatKitStep, featherStep } from '#/bot/api/ai/quests/defs/heroquest/feather.js';
 import { snipeKitOwned, snipeKitStep } from '#/bot/api/ai/quests/defs/heroquest/phoenix.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
@@ -16,6 +16,10 @@ import { heroSnapshot as snap } from './heroquest-snapshot.fixture.js';
 function name(step: QuestStep | null): string {
     return JSON.stringify(step ?? {});
 }
+
+// Why: the food is one setting shared by every test file, and a file that runs later expects its default.
+const chosenFood = QuestFood.name;
+afterAll(() => { QuestFood.name = chosenFood; });
 
 describe('the Black Arm disguise', () => {
     test('an empty pack buys the platebody first', () => {
@@ -147,6 +151,31 @@ describe('the lava eel chain', () => {
     test('a fed pack farms chaos druids', () => {
         QuestFood.name = 'Lobster';
         expect(name(eelStep(snap({ inv: new Map([['lobster', 16]]) })))).toContain('chaos druids');
+    });
+});
+
+describe('the lava eel Herblore gate', () => {
+    test('below 25 the herb, vial and slime errands wait on the level', () => {
+        for (const herblore of [3, 19, 20, 24]) {
+            const step = eelStep(snap({ invIds: new Map([[HERO_ID.UNID_HARRALANDER, 1]]) }), herblore);
+            expect(step).toMatchObject({ kind: 'wait', reason: `the lava eel wants Herblore 25 (have ${herblore})` });
+        }
+        expect(eelStep(snap({ invIds: new Map([[HERO_ID.HARRALANDER_VIAL, 1]]) }), 10)).toMatchObject({ kind: 'wait' });
+        expect(eelStep(snap(), 10)).toMatchObject({ kind: 'wait' });
+    });
+
+    test('at 25 the unidentified herb is identified', () => {
+        expect(name(eelStep(snap({ invIds: new Map([[HERO_ID.UNID_HARRALANDER, 1]]) }), 25))).toContain('identify');
+    });
+
+    test('with the oil made the level no longer gates the rod', () => {
+        const step = eelStep(snap({ invIds: new Map([[HERO_ID.BLAMISH_OIL, 1], [HERO_ID.FISHING_ROD, 1]]) }), 10);
+        expect(name(step)).toContain('rub the blamish oil');
+    });
+
+    test('an unread level does not gate', () => {
+        expect(eelHerbloreGate(0)).toBeNull();
+        expect(eelHerbloreGate(25)).toBeNull();
     });
 });
 

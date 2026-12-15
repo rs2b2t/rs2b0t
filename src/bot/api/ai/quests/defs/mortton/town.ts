@@ -1,4 +1,5 @@
 import { afterDialogueAction } from '../../exec/primitives.js';
+import { FOOD_OPTIONS, foodForms, foodHealAmount } from '../../../../combat/food.js';
 import { actions, reader } from '../../../../../adapter/ClientAdapter.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
@@ -13,7 +14,7 @@ import { Reach } from '../../../../walking/Reach.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { findSceneTarget, promptLoc, settleScene } from '../../exec/prompts.js';
 import { inHouse, SM_HOUSE, SM_ID, SM_LOC, SM_LOC_ID, SM_NAME, SM_NPC, SM_TILE, type VillagerHouse } from './areas.js';
-import { permSerumVialId, serumVialId } from './supplies.js';
+import { FOOD_LOW, FOOD_TARGET, permSerumVialId, serumVialId } from './supplies.js';
 
 // Why: `book` is opened by `if_openmain`, and its forward-page arrow is a graphic with no label, so the component id is the only handle on it.
 /** `book` interface root and its right-arrow button, from interface.pack. */
@@ -419,6 +420,53 @@ export const PASTE_PER_SET = 6;
 /** Sets that fit, given the pack's free slots: a plank and a brick each, plus one for the paste stack. */
 export function setsThatFit(freeSlots: number): number {
     return Math.max(0, Math.min(BUILD_SETS, Math.floor((freeSlots - 1) / 2)));
+}
+
+/** A plank, a brick and the paste stack: the slots one set takes. */
+const SET_SLOTS = 3;
+
+const FOOD_NAMES: ReadonlySet<string> = new Set(FOOD_OPTIONS.flatMap(name => foodForms(name)));
+
+// Why: Mort'ton has no bank, so the food carried in beyond the temple loadout's is the only thing that can give the builders' store its slots.
+
+/** Food to drop, worst first, for the builders' store: room for every set from the spare food, else one set's slots; empty when even that won't fit. */
+export function foodToDropForMaterial(inv: ReadonlyMap<string, number>, freeSlots: number): { name: string; qty: number }[] {
+    const foods = [...inv]
+        .filter(([name, count]) => count > 0 && FOOD_NAMES.has(name.toLowerCase()))
+        .sort(([a], [b]) => foodHealAmount(a) - foodHealAmount(b));
+    const total = foods.reduce((sum, [, count]) => sum + count, 0);
+    let n = Math.min(2 * BUILD_SETS + 1 - freeSlots, Math.max(0, total - FOOD_TARGET));
+    if (freeSlots + n < SET_SLOTS) {
+        n = Math.min(SET_SLOTS - freeSlots, Math.max(0, total - FOOD_LOW));
+    }
+    if (n <= 0 || freeSlots + n < SET_SLOTS) {
+        return [];
+    }
+    const out: { name: string; qty: number }[] = [];
+    for (const [name, count] of foods) {
+        const qty = Math.min(count, n);
+        if (qty > 0) {
+            out.push({ name, qty });
+            n -= qty;
+        }
+    }
+    return out;
+}
+
+/** Drop the named food, a count of each, for the builders' store's slots. */
+export async function dropFood(wants: readonly { name: string; qty: number }[], log: (m: string) => void): Promise<boolean> {
+    for (const want of wants) {
+        for (let i = 0; i < want.qty; i++) {
+            const item = Inventory.items().find(it => (it.name ?? '').toLowerCase() === want.name.toLowerCase());
+            const before = Inventory.free();
+            if (!item || !(await item.interact('Drop')) || !(await Execution.delayUntil(() => Inventory.free() > before, 5000))) {
+                log(`${want.name} would not drop`);
+                return false;
+            }
+        }
+    }
+    log(`dropped food for the building material; ${Inventory.free()} free slots now`);
+    return true;
 }
 
 export const buildersOrder = (sets: number = BUILD_SETS): ShopOrder => ({
