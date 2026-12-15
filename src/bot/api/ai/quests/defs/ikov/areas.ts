@@ -227,6 +227,15 @@ export function westOfBridge(t: { x: number; z: number }): boolean {
     return t.x >= 2630 && t.x <= 2647 && t.z >= 9815 && t.z <= 9835;
 }
 
+// Why: the server carries the player over in two moves a tick apart, and a walk clicked from the middle tile cancels the second.
+
+/** Off the lava bridge on the side asked for; its own 3 tiles are neither side. */
+export function acrossBridge(t: { x: number; z: number }, west: boolean): boolean {
+    const { minX, maxX, minZ, maxZ } = LAVA_BRIDGE_ZONE;
+    const onBridge = t.x >= minX && t.x <= maxX && t.z >= minZ && t.z <= maxZ;
+    return !onBridge && westOfBridge(t) === west;
+}
+
 /** South of the mended-lever gate: the cavern that loops east to the six ice-arrow chests. */
 export function inIceCavern(t: { x: number; z: number }): boolean {
     return t.z <= 9802 || t.x >= 2688;

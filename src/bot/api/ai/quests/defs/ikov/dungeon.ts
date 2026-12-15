@@ -23,6 +23,7 @@ import {
     IKOV_OBJ,
     IKOV_TILE,
     LAVA_BRIDGE_ZONE,
+    acrossBridge,
     inDarkRoom,
     inTrapPit,
     pastSouthGate,
@@ -147,7 +148,7 @@ async function crossBridge(goWest: boolean, log: (m: string) => void): Promise<b
     const step = goWest ? IKOV_TILE.BRIDGE_ZONE_EAST : IKOV_TILE.BRIDGE_ZONE_WEST;
     const landed = (): boolean => {
         const t = Game.tile();
-        return t !== null && westOfBridge(t) === goWest;
+        return t !== null && acrossBridge(t, goWest);
     };
     if (landed()) {
         return true;
