@@ -1,9 +1,11 @@
 import { customStep as custom, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
+import { Game } from '../../../../game/Game.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { questRecord } from '../../data/quests.js';
-import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
+import type { QuestModule, QuestPocket, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { formatTile } from '../../engine/trace.js';
+import { WalkOut } from '../../exec/walkout.js';
 import { BOW_IDS, drawGear, meleeCarried, wearGear } from '../upass/supplies.js';
 import {
     RG_ITEM,
@@ -33,7 +35,7 @@ import {
 } from './bomb.js';
 import { feedLazyGuard, fireCatapult, meetArianwyn, reportToIorwerth, reportToLathas } from './finish.js';
 import { managePack, type PackPlan } from './pack.js';
-import { pocketAt } from './pockets.js';
+import { pocketAt, travelTirannwn } from './pockets.js';
 import {
     askIorwerth,
     askTracker,
@@ -313,10 +315,28 @@ export function decide(snap: QuestSnapshot): QuestStep {
     return stageStep(snap, area, snap.stage);
 }
 
+// Why: no bank walk leaves Tirannwn, and the Arandar palisade opens northbound at any stage, while some forests on the way to it want stage 8.
+
+/** Tirannwn and its spike pits, left by a teleport the pack pays for, else past the traps to the palisade. */
+const TIRANNWN: QuestPocket = {
+    name: 'Tirannwn',
+    contains: tile => pocketAt(tile) !== undefined || regicideArea(tile) === 'pit',
+    leave: async log => {
+        const from = Game.tile();
+        if (from && await WalkOut.teleportOut(from, TIRANNWN, log)) {
+            return true;
+        }
+        const progress = await readRegicideProgress();
+        await travelTirannwn(RG_TILE.ARANDAR_NORTH, 1, progress?.stage ?? RG_STAGE.NOT_STARTED, log);
+        return !TIRANNWN.contains(Game.tile() ?? RG_TILE.ARANDAR_SOUTH);
+    }
+};
+
 export const regicide: QuestModule = {
     record: questRecord('regicide'),
     bank: RG_TILE.ARDOUGNE_BANK,
     ownsInventory: true,
+    pockets: [TIRANNWN],
     readProgress: readRegicideProgress,
     // Why: the forest's traps are timer damage taken while crossing a chokepoint, a failed pitfall jump is a flat 15 and the tripwires poison, so the eat threshold is high.
     sustain: { foods: [RG_ITEM.SHARK.name], eatBelowHp: 0.7 },
