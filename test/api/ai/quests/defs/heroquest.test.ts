@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 
 import { QUESTS } from '#/bot/api/ai/quests/data/quests.js';
 import { QUEST_DEFS, defById } from '#/bot/api/ai/quests/defs/index.js';
-import { HERO_ID } from '#/bot/api/ai/quests/defs/heroquest/areas.js';
+import { HERO_ID, HERO_TILE } from '#/bot/api/ai/quests/defs/heroquest/areas.js';
 import { HeroConfig, resetHeroGangCache } from '#/bot/api/ai/quests/defs/heroquest/config.js';
 import { decide, heroquest, inSealedPocket } from '#/bot/api/ai/quests/defs/heroquest/index.js';
 import { HERO_STAGE } from '#/bot/api/ai/quests/defs/heroquest/journal.js';
@@ -307,6 +307,14 @@ describe("hero's quest sealed pockets", () => {
 });
 
 describe("hero's quest module", () => {
+    test('the rooms no walk leaves are declared, so any bank walk from inside can be taken out', () => {
+        const pocketOf = (x: number, z: number) => heroquest.pockets?.find(pocket => pocket.contains({ x, z, level: 0 }))?.name;
+        expect(pocketOf(HERO_TILE.CABINET_STAND.x, HERO_TILE.CABINET_STAND.z)).toContain('Brimhaven');
+        expect(pocketOf(HERO_TILE.ARROW_SLIT.x, HERO_TILE.ARROW_SLIT.z)).toContain('Brimhaven');
+        expect(pocketOf(HERO_TILE.LAVA_FISH.x, HERO_TILE.LAVA_FISH.z)).toContain('Taverley');
+        expect(pocketOf(HERO_TILE.RENDEZVOUS.x, HERO_TILE.RENDEZVOUS.z)).toBeUndefined();
+    });
+
     test('the record is the one in the quest data', () => {
         expect(heroquest.record).toBe(QUESTS.find(q => q.id === 'hero')!);
     });

@@ -2,7 +2,7 @@ import { customStep, decideJournalStage, waitStep } from '../../engine/questStep
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { questRecord } from '../../data/quests.js';
 import { talkAndClose, talkUntil } from '../../exec/legs.js';
-import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
+import type { QuestModule, QuestPocket, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import {
     ACHIETTIES,
     HERO_ID,
@@ -55,11 +55,22 @@ function handInStep(snap: QuestSnapshot): QuestStep {
     };
 }
 
+function sealedInBrimhaven(tile: QuestSnapshot['tile']): boolean {
+    return inBrimhavenHq(tile) || inMansion(tile) || inTreasureRoom(tile)
+        || inKitchen(tile) || inGarden(tile) || inYard(tile) || inSideRoom(tile);
+}
+
 /** The 6 Brimhaven pockets, none of which the navigator has an edge out of. */
 export function inSealedPocket(snap: QuestSnapshot): boolean {
-    return inBrimhavenHq(snap.tile) || inMansion(snap.tile) || inTreasureRoom(snap.tile)
-        || inKitchen(snap.tile) || inGarden(snap.tile) || inYard(snap.tile) || inSideRoom(snap.tile);
+    return sealedInBrimhaven(snap.tile);
 }
+
+// Why: `egress` only guards this quest's own steps. A bank walk the engine starts itself, or another quest after a restart, has no way out of these rooms unless they are declared.
+const POCKETS: readonly QuestPocket[] = [
+    { name: 'the sealed Brimhaven rooms', contains: sealedInBrimhaven, leave: returnToStreet },
+    { name: 'the deep Taverley dungeon', contains: inDeepDungeon, leave: leaveDeepDungeon },
+    { name: "Velrak's cell", contains: inVelrakCell, leave: freeVelrak }
+];
 
 // Why: a bank, shop or booth is a walk the navigator plans, and from inside a sealed pocket every such plan reads `unreachable`. The custom legs cross their own doors; these steps can't.
 const NEEDS_STREET = new Set(['buy', 'withdraw', 'deposit', 'scanBank', 'mineRock']);
@@ -175,6 +186,7 @@ export const heroquest: QuestModule = {
     bank: 'nearest',
     // Why: the disguise, the bow, the herb chain and the Entrana strip are bought or banked at the point of use, never provisioned up front.
     ownsInventory: true,
+    pockets: POCKETS,
     hops: [TAVERLEY_HOP_DOWN, TAVERLEY_HOP_UP],
     grind: ['Chaos druid', 'Grip', 'Ice Queen', 'Jailer'],
     tools: [
