@@ -17,7 +17,7 @@ import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.j
 import { questRecord } from '../../data/quests.js';
 import { QuestFood } from '../../food.js';
 import { steelBarsForNails } from '../../nails.js';
-import { afterDialogueAction, gotoNpc, openDialogue, talkThrough, type NpcStop } from '../../exec/primitives.js';
+import { afterDialogueAction, gotoNpc, openDialogue, talkStrict, talkThrough, type NpcStop } from '../../exec/primitives.js';
 import { DS_ID, DS_ITEM, DS_LOC, DS_NPC, SHIP_PRICE, SHIP_REPAIR, WORMBRAIN_PRICE } from './areas.js';
 import { DRAGON_STAGE, describeJournal, readDragonProgress } from './journal.js';
 import { MazeRun, heldById, inMaze, leaveMaze, lootChest, mazeSceneLoaded } from './maze.js';
@@ -53,6 +53,11 @@ const NED_HIRE: NpcStop = {
 const NED_ABOARD: NpcStop = {
     npc: 'Ned', anchor: DS_NPC.NED_ABOARD, leash: 8,
     prefer: ['Yep lets go!']
+};
+/** Hires Ned for a second voyage, once the first has sailed. */
+const NED_AGAIN: NpcStop = {
+    npc: 'Ned', anchor: DS_NPC.NED, leash: 6,
+    prefer: ['Can you take me to Crandor again?']
 };
 
 const ORACLE_DOOR_ITEMS = [DS_ID.MIND_BOMB, DS_ID.UNFIRED_BOWL, DS_ID.LOBSTER_POT, DS_ID.SILK];
@@ -377,15 +382,20 @@ const inElvargLair = (t: { x: number; z: number } | null | undefined): boolean =
 const inCrandorDungeon = (t: { x: number; z: number } | null | undefined): boolean =>
     !!t && t.x >= 2810 && t.x <= 2880 && t.z >= 9600 && t.z <= 9670;
 
+// Why: the north shore runs past z 3300 (a skeleton spawns at 2834,3305), and a box ending there sent an account standing at 2827,3301 off to the Karamja wall.
+
 /** The island itself. Ned lands the ship on (2851,3235); the rock opening is here. */
-const onCrandorSurface = (t: { x: number; z: number } | null | undefined): boolean =>
-    !!t && t.x >= 2810 && t.x <= 2880 && t.z >= 3225 && t.z <= 3300;
+export const onCrandorSurface = (t: { x: number; z: number } | null | undefined): boolean =>
+    !!t && t.x >= 2810 && t.x <= 2880 && t.z >= 3225 && t.z <= 3320;
 
 const onCrandor = (t: { x: number; z: number } | null | undefined): boolean =>
     inCrandorDungeon(t) || onCrandorSurface(t);
 
 /** Set once the wall has been through-and-back, in case the journal read lags. */
 let shortcutOpened = false;
+
+/** Set once Ned has agreed to a second voyage; nothing the client reads shows %dragon_ned_hired. */
+let nedRehired = false;
 
 // Why: one loc on the Crandor row serves both directions, matched by tile since every other wall down here is called "Wall" too.
 
@@ -463,6 +473,8 @@ async function descendCrandor(log: (m: string) => void): Promise<boolean> {
 async function unlockShortcut(log: (m: string) => void): Promise<boolean> {
     const wall = DS_LOC.CRANDOR_SECRET_DOOR;
     const here = Game.tile();
+    // Why: the sail that landed us here cleared %dragon_ned_hired (dragonslayer_ned.rs2), so a later voyage hires him again.
+    nedRehired = false;
     // Already through: walking back proves the shortcut is open, and it's the same walk a death makes later.
     if (here && here.z >= 9000 && !inCrandorDungeon(here)) {
         shortcutOpened = await crossSecretWall(log);
@@ -479,7 +491,10 @@ async function unlockShortcut(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     // Landing on the Karamja row proves %dragon_wall took. The next pass walks back in.
-    await Execution.delayUntil(() => (Game.tile()?.z ?? 9999) < wall.z, 8000);
+    // Why: noted here too, so a lagging journal read cannot send the bot from the Karamja row back to the ship.
+    if (await Execution.delayUntil(() => (Game.tile()?.z ?? 9999) < wall.z, 8000)) {
+        shortcutOpened = true;
+    }
     return false;
 }
 
@@ -574,6 +589,96 @@ async function leaveCrandor(log: (m: string) => void): Promise<boolean> {
     return Execution.delayUntil(() => !onCrandor(Game.tile()), 8000);
 }
 
+/** Ask Ned in Draynor for a second voyage; true once he agreed. */
+async function rehireNed(log: (m: string) => void): Promise<boolean> {
+    if (!(await gotoNpc(NED_AGAIN, [], log))) {
+        return false;
+    }
+    // Why: talkStrict fails on a menu without the voyage option, so true means "Can you take me to Crandor again?" was picked.
+    nedRehired = await talkStrict(NED_AGAIN.npc, NED_AGAIN.prefer, log);
+    return nedRehired;
+}
+
+// Why: lady_lumbridge.rs2 dragonshipladdertop leads to Ned's deck (level 3) only with the hull patched and Ned hired, and to the mended hold (level 2) otherwise.
+
+/** Down the deck ladder to Ned; landing in a hold instead means he is not hired. */
+async function climbToNedDeck(log: (m: string) => void): Promise<boolean> {
+    let here = Game.tile();
+    if (here && here.level >= 3) {
+        return true;
+    }
+    if (inShipHold(here)) {
+        // From the hold, leaveShip only climbs the ladder up to the deck.
+        if (!(await leaveShip(log))) {
+            return false;
+        }
+    }
+    if (!(await goBelowDecks(log))) {
+        return false;
+    }
+    here = Game.tile();
+    if (!here || here.level < 3) {
+        log('the ladder led to the hold, not to Ned: he is not hired for this voyage');
+        nedRehired = false;
+        return false;
+    }
+    return true;
+}
+
+/** One leg of the second voyage to Crandor. */
+export type SailAgainLeg = 'sail' | 'patch' | 'hull' | 'ashore' | 'rehire' | 'ned-deck';
+
+// Why: the first voyage sets %dragonquestvar back to 0 (dragonslayer_ned.rs2), so the hull wants patching again, and the journal's "repaired" line tracks it.
+
+/**
+ * The next leg of a second voyage, for stage 9 off Crandor with the secret wall still shut.
+ * `patched` is the journal's repaired-hull line, `kitHeld` whether the pack holds planks, nails and hammer, `rehired` whether Ned agreed again.
+ */
+export function sailAgainLeg(
+    tile: { x: number; z: number; level: number },
+    patched: boolean,
+    kitHeld: boolean,
+    rehired: boolean
+): SailAgainLeg {
+    if (aboard(tile)) {
+        if (tile.level >= 3) return 'sail';
+        if (!patched) return kitHeld ? 'patch' : 'ashore';
+        return rehired ? 'ned-deck' : 'ashore';
+    }
+    if (!rehired) return 'rehire';
+    if (!patched) return kitHeld ? 'patch' : 'hull';
+    return 'ned-deck';
+}
+
+// Why: crandor.rs2 opens the Karamja side of the wall only once %dragon_wall is set from Crandor, so without it the ship is the only way back.
+
+/** The step for the second voyage. */
+function sailAgain(snap: QuestSnapshot, tile: { x: number; z: number; level: number }): QuestStep {
+    const errand = hullErrand(snap);
+    const leg = sailAgainLeg(tile, hasFlag(snap.progress, 'ship-repaired'), errand === null, nedRehired);
+    // Crandor is one-way, so the shield and food go aboard with the bot.
+    if (!aboard(tile) && (leg === 'patch' || leg === 'ned-deck')) {
+        const gear = gearUp(snap);
+        if (gear) {
+            return gear;
+        }
+    }
+    switch (leg) {
+        case 'sail':
+            return talkTo(NED_ABOARD);
+        case 'patch':
+            return custom('patch the Lady Lumbridge again: the voyage opened the hull', repairShip);
+        case 'hull':
+            return errand ?? custom('patch the Lady Lumbridge again: the voyage opened the hull', repairShip);
+        case 'ashore':
+            return custom('go ashore', leaveShip);
+        case 'rehire':
+            return custom('hire Ned again: the secret wall opens only from Crandor', rehireNed);
+        case 'ned-deck':
+            return custom("down to Ned's deck for Crandor again", climbToNedDeck);
+    }
+}
+
 /** Where an item is, for logs that have to explain a decision. */
 function where(snap: QuestSnapshot, id: number): 'carried' | 'worn' | 'banked' | 'nowhere' {
     if (heldId(snap, id) > 0) return 'carried';
@@ -609,6 +714,63 @@ function bankedPieces(snap: QuestSnapshot): { name: string; qty: number; id: num
     return want.map(id => ({ name: id === DS_ID.MAP ? DS_ITEM.MAP : DS_ITEM.MAP_PART, qty: 1, id }));
 }
 
+/** The next leg toward the Crandor map while none is owned: Melzar's Maze, the Oracle's chest, Wormbrain, then the join. */
+function mapPieces(snap: QuestSnapshot): QuestStep {
+    if (!anywhere(snap, DS_ID.MAP_MELZAR)) {
+        return custom("Melzar's Maze", log => maze.step(log));
+    }
+    if (!anywhere(snap, DS_ID.MAP_ORACLE)) {
+        // Why: asking her sets dragon_oracle to 2, which is what prints the rhyme, and going through her door sets it to 3, which stops printing it.
+        // Why: the journal flag therefore goes out again the moment the door is used and cannot gate this on its own.
+        // Why: holding all four charms is the honest test, as the door eats them, and standing past it is the one place their absence proves nothing.
+        if (!inOracleChestRoom(snap.tile)) {
+            const charms = stock(snap, ORACLE_CHARMS);
+            if (charms) {
+                return charms;
+            }
+            if (!hasFlag(snap.progress, 'asked-oracle')) {
+                return talkTo(ORACLE);
+            }
+        }
+        return custom('the chest under Ice Mountain', oracleChest);
+    }
+    if (!anywhere(snap, DS_ID.MAP_WORMBRAIN)) {
+        const short = coinsShort(snap, WORMBRAIN_PRICE);
+        if (short) {
+            return short;
+        }
+        return custom('buy the map piece from Wormbrain', buyMapFromWormbrain);
+    }
+    return custom('join the map pieces', combineMap);
+}
+
+// Why: quest_dragon_getting_map_parts is true from stage 2 to 7, so the maze chest, the Oracle's chest and Wormbrain all hand their piece over again.
+// Why: Oziach gives the maze key again whenever neither pack nor bank holds one (oziach.rs2 oziach_first_piece).
+
+/** The map legs run again for a map lost after stage 2; the bank is known by the time this is asked. */
+function gatherMapAgain(snap: QuestSnapshot): QuestStep {
+    if (inOracleChestRoom(snap.tile) && heldId(snap, DS_ID.MAP_ORACLE) > 0) {
+        return custom('leave the oracle chest room', log => openOracleMagicDoor(log, false));
+    }
+    if (inMaze(snap.tile) && anywhere(snap, DS_ID.MAP_MELZAR)) {
+        return custom("walk out of Melzar's Maze", leaveMaze);
+    }
+    if (!anywhere(snap, DS_ID.MAP_MELZAR)) {
+        const key = where(snap, DS_ID.MAZE_KEY);
+        if (key === 'banked') {
+            return { kind: 'withdraw', items: [{ name: DS_ITEM.MAZE_KEY, qty: 1, id: DS_ID.MAZE_KEY }] };
+        }
+        if (key === 'nowhere') {
+            return custom(`Oziach for another maze key — ${describeJournal()}`, talkOziach);
+        }
+    }
+    const banked = bankedPieces(snap);
+    if (banked.length > 0) {
+        return { kind: 'withdraw', items: banked };
+    }
+    return mapPieces(snap);
+}
+
 function hireNed(snap: QuestSnapshot): QuestStep {
     if (aboard(snap.tile)) {
         return custom('go ashore', leaveShip);
@@ -617,6 +779,10 @@ function hireNed(snap: QuestSnapshot): QuestStep {
         if (!snap.bankKnown) return { kind: 'scanBank' };
         if (bankedId(snap, DS_ID.MAP) > 0) {
             return { kind: 'withdraw', items: [{ name: DS_ITEM.MAP, qty: 1, id: DS_ID.MAP }] };
+        }
+        // Why: ned.rs2 answers "Ok, show me the map and we'll set sail now." and returns while the pack holds no dragonmap, so with none owned the talk only loops.
+        if (!anywhere(snap, DS_ID.MAP)) {
+            return gatherMapAgain(snap);
         }
     }
     return talkTo(NED_HIRE);
@@ -780,32 +946,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
             return { kind: 'withdraw', items: banked };
         }
         if (!anywhere(snap, DS_ID.MAP)) {
-            if (!anywhere(snap, DS_ID.MAP_MELZAR)) {
-                return custom("Melzar's Maze", log => maze.step(log));
-            }
-            if (!anywhere(snap, DS_ID.MAP_ORACLE)) {
-                // Why: asking her sets dragon_oracle to 2, which is what prints the rhyme, and going through her door sets it to 3, which stops printing it.
-                // Why: the journal flag therefore goes out again the moment the door is used and cannot gate this on its own.
-                // Why: holding all four charms is the honest test, as the door eats them, and standing past it is the one place their absence proves nothing.
-                if (!inOracleChestRoom(snap.tile)) {
-                    const charms = stock(snap, ORACLE_CHARMS);
-                    if (charms) {
-                        return charms;
-                    }
-                    if (!hasFlag(snap.progress, 'asked-oracle')) {
-                        return talkTo(ORACLE);
-                    }
-                }
-                return custom('the chest under Ice Mountain', oracleChest);
-            }
-            if (!anywhere(snap, DS_ID.MAP_WORMBRAIN)) {
-                const short = coinsShort(snap, WORMBRAIN_PRICE);
-                if (short) {
-                    return short;
-                }
-                return custom('buy the map piece from Wormbrain', buyMapFromWormbrain);
-            }
-            return custom('join the map pieces', combineMap);
+            return mapPieces(snap);
         }
         // Then the shield, on the way past Lumbridge to the docks.
         if (!hasFlag(snap.progress, 'has-shield') && !anywhere(snap, DS_ID.SHIELD)) {
@@ -844,6 +985,11 @@ export function decide(snap: QuestSnapshot): QuestStep {
         }
         return custom('board the Lady Lumbridge', boardForCrandor);
     }
+    // Why: off the island with the wall never opened from Crandor, the passage leg could only walk to the shut Karamja side, so the ship sails again.
+    const passageOpen = hasFlag(snap.progress, 'secret-passage') || shortcutOpened;
+    if (snap.tile && !onCrandor(snap.tile) && !passageOpen) {
+        return sailAgain(snap, snap.tile);
+    }
     // Why: off the island at this stage means she killed us; the re-stock includes boat fare since the navigator prunes Pay-fare crossings it can't afford.
     if (!onCrandor(snap.tile)) {
         const gear = gearUp(snap);
@@ -856,7 +1002,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
         }
     }
     // Without the way back in, a death against Elvarg ends the run.
-    if (!hasFlag(snap.progress, 'secret-passage') && !shortcutOpened) {
+    if (!passageOpen) {
         return custom('open the secret passage out of Crandor', unlockShortcut);
     }
     return custom('kill Elvarg', killElvarg);

@@ -18,6 +18,7 @@ import { PICKAXES, bankedPickaxe, liveBestWeapon } from '../../weapons.js';
 import {
     ARCHERY_SHOP, GENERAL_SHOP, HD_ID, HD_ITEM, HD_LOC, HD_TILE, RUNE_SHOP, SWORD_SHOP
 } from './areas.js';
+import { countDoses, doseDraw, dosesFor, fightPrayerNeed, MAX_FIGHT_DOSES } from './prayer.js';
 
 export { bankedId, heldId };
 
@@ -241,6 +242,11 @@ function moltenGlass(snap: QuestSnapshot): QuestStep {
     if (banked) {
         return banked;
     }
+    // Why: a banked ash, seaweed or sand is the same rung as a gathered one, and gathering it again is a trip to the Rellekka shore or the Yanille pit.
+    const ingredient = bankedIngredient(snap);
+    if (ingredient) {
+        return ingredient;
+    }
     const ash = heldId(snap, HD_ID.SODA_ASH);
     const sand = heldId(snap, HD_ID.BUCKET_OF_SAND);
     if (ash > 0 && sand > 0) {
@@ -256,6 +262,25 @@ function moltenGlass(snap: QuestSnapshot): QuestStep {
         return source(snap, HD_ID.BUCKET, HD_ITEM.BUCKET, 1, GENERAL_SHOP, 100);
     }
     return customStep('fill a bucket with sand', fillSand);
+}
+
+/** The glass's banked sand and soda ash (or seaweed) the pack lacks, or null. */
+export function bankedIngredient(snap: QuestSnapshot): QuestStep | null {
+    if (!snap.bankKnown) {
+        return null;
+    }
+    const items: { name: string; qty: number; id: number }[] = [];
+    if (heldId(snap, HD_ID.BUCKET_OF_SAND) === 0 && bankedId(snap, HD_ID.BUCKET_OF_SAND) > 0) {
+        items.push({ name: HD_ITEM.BUCKET_OF_SAND, qty: 1, id: HD_ID.BUCKET_OF_SAND });
+    }
+    if (heldId(snap, HD_ID.SODA_ASH) === 0 && heldId(snap, HD_ID.SEAWEED) === 0) {
+        if (bankedId(snap, HD_ID.SODA_ASH) > 0) {
+            items.push({ name: HD_ITEM.SODA_ASH, qty: 1, id: HD_ID.SODA_ASH });
+        } else if (bankedId(snap, HD_ID.SEAWEED) > 0) {
+            items.push({ name: HD_ITEM.SEAWEED, qty: 1, id: HD_ID.SEAWEED });
+        }
+    }
+    return items.length > 0 ? withdraw(items) : null;
 }
 
 /** True while the glass still has to be made. */
@@ -329,6 +354,36 @@ export function dungeonKit(snap: QuestSnapshot, needLight: boolean): QuestStep |
         return moltenGlass(snap);
     }
     return null;
+}
+
+// Why: a fight's prayer potions were a fixed float that counted only (4)s, so an account met the mother a dose short or with an empty bar; this asks for exactly the doses the fights ahead take, every variant counted.
+
+/**
+ * The prayer potions the cavern fights ask for, as a required draw, or null when the bar and the pack hold them.
+ * At stage 4 `juniorFirst` adds the junior, whose death brings the mother at once.
+ */
+export function prayerKit(snap: QuestSnapshot, juniorFirst: boolean, prayerLevel = Skills.level('prayer')): QuestStep | null {
+    if (snap.prayer === undefined) {
+        return null;
+    }
+    const need = fightPrayerNeed(snap.magic ?? 0, prayerLevel, juniorFirst);
+    const want = dosesFor(need, snap.prayer, prayerLevel);
+    const short = want - countDoses(snap.invIds);
+    if (short <= 0) {
+        return null;
+    }
+    if (want > MAX_FIGHT_DOSES) {
+        return waitStep(`the cavern fights ask ${need} prayer points, ${want} doses over the ${snap.prayer} on the bar: more than the ${MAX_FIGHT_DOSES} the kit carries`);
+    }
+    if (!snap.bankKnown) {
+        return scanBank;
+    }
+    const draw = doseDraw(short, snap.bankIds ?? new Map<number, number>());
+    if (draw.missing > 0) {
+        // Why: nothing sells prayer potions, so a bank short of them is a park, not a shop trip.
+        return waitStep(`${draw.missing} prayer potion doses short for the cavern fights (${need} points asked, ${snap.prayer} on the bar)`);
+    }
+    return withdraw(draw.lines);
 }
 
 // Why: Zeke's Superior Scimitars stops at mithril, so the weapon is whatever the loadout holds; absent or unwieldable, the fights fall back to magic and pray through the melee form.
@@ -423,7 +478,7 @@ export const HORROR_TOOLS: readonly string[] = [
     'coins', 'hammer', 'plank', 'nails', 'tinderbox', 'swamp tar', 'molten glass',
     'soda ash', 'bucket', 'bucket of sand', 'seaweed', 'lighthouse key',
     'air rune', 'water rune', 'earth rune', 'fire rune', 'death rune', 'chaos rune',
-    'bronze dagger', 'bronze arrow', 'barcrawl card', 'rusty casket',
+    'bronze dagger', 'bronze arrow', 'barcrawl card', 'rusty casket', 'prayer potion',
     'pickaxe', 'iron ore', 'coal', 'steel bar'
 ];
 

@@ -30,6 +30,7 @@ import {
     ewArea
 } from './areas.js';
 import { COAL_NEED } from './supplies.js';
+import { dropProtected } from '../../engine/dropGuard.js';
 
 const EARTH_ELEMENTAL = 'Earth elemental';
 const BOOK_MODAL_MS = 8_000;
@@ -640,7 +641,8 @@ async function freeSlotForOre(log: (m: string) => void): Promise<void> {
             && i.actions().some(a => a.toLowerCase() === 'drop');
     });
     const junk = food ?? Inventory.items().find(i =>
-        i.id !== undefined && !keep.has(i.id) && i.actions().some(a => a.toLowerCase() === 'drop')
+        i.id !== undefined && !keep.has(i.id) && dropProtected(i.id, 'elemental_workshop') === null
+        && i.actions().some(a => a.toLowerCase() === 'drop')
     );
     if (!junk) {
         log('inventory full and nothing safe to drop for Elemental ore');

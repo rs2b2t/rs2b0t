@@ -2,11 +2,10 @@
 import { customStep as custom, journalStep, talkTo, waitStep } from '../../engine/questSteps.js';
 import { prepareStrikes, STRIKE_RUNES } from '../../strike.js';
 import { questRecord } from '../../data/quests.js';
-import { heldId as held } from '../../engine/snapshotItems.js';
+import { bankedId, heldId as held } from '../../engine/snapshotItems.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { FOOD_FLOAT, QuestFood } from '../../food.js';
 import {
-    CHARLIE,
     GLOUGH,
     GT_HOPS,
     GT_ITEMS,
@@ -31,11 +30,13 @@ import {
     leaveCaves,
     openChest,
     placeTwig,
+    rootRoundsSearched,
     searchCupboard,
     searchNextRoot,
     startQuest,
     giveRock,
-    flyToKaramja
+    flyToKaramja,
+    talkToCharlie
 } from './legs.js';
 
 /** Lobsters to have in the pack before dropping in on the demon. */
@@ -70,6 +71,26 @@ function demonKit(snap: QuestSnapshot): QuestStep | null {
     return qty > 0 ? { kind: 'withdraw', items: [{ name: food, qty }] } : null;
 }
 
+/** One ship's fare off Karamja, the only way back from where the glider crash-lands. */
+export const KARAMJA_FARE = 30;
+
+/** What a short purse draws: both ships home with a margin. */
+const FARE_DRAW = 60;
+
+// Why: `gnome_glider.rs2` sets the ride down in the Karamja jungle and the Gandius glider flies only a finished quest, so the way home is a 30-coin ship and a ride without it strands the account.
+
+/** Coins for the ship home before the glider ride, a wait when there are none to draw, or null once the pack holds the fare. */
+export function karamjaFare(snap: QuestSnapshot): QuestStep | null {
+    const coins = snap.inv.get('coins') ?? 0;
+    if (coins >= KARAMJA_FARE) return null;
+    if (!snap.bankKnown) return { kind: 'scanBank' };
+    if (coins + snap.bankCoins < KARAMJA_FARE) {
+        return waitStep(`the glider crash-lands on Karamja and only a ${KARAMJA_FARE}-coin ship comes back, but the pack holds ${coins} and the bank ${snap.bankCoins}`);
+    }
+    const draw: QuestStep = { kind: 'withdraw', items: [{ name: 'Coins', qty: Math.min(FARE_DRAW - coins, snap.bankCoins) }] };
+    return (coins === 0 ? roomFor(snap, 1) : null) ?? draw;
+}
+
 // Why: the King re-issues twigs whenever none is held, and one already on its pillar counts as neither held nor lost, so only ask with an empty pack at stage 120.
 
 /** The next twig to lay, or null when the pack holds none. */
@@ -87,7 +108,33 @@ function invasionPlans(snap: QuestSnapshot): QuestStep {
         : custom('ask Anita for the chest key', anitaKey);
 }
 
-export function decide(snap: QuestSnapshot): QuestStep {
+// Why: `_grandtree_root` gives the rock only while `~obj_gettotal` counts none, the bank included, and only into a free slot.
+
+/** Why the caves have to be left for the bank before another root, or null to keep searching. */
+function bankTripReason(snap: QuestSnapshot, banked: boolean, roundsSearched: number): string | null {
+    if (banked) return 'the banked Daconia rock';
+    if ((snap.freeSlots ?? 28) === 0) return 'a free slot for the rock';
+    if (!snap.bankKnown && roundsSearched > 0) return 'a bank read after a round of empty roots';
+    return null;
+}
+
+/** Bank work the root search needs first, or null to search (or drop back down) as before. */
+function daconiaPrep(snap: QuestSnapshot, roundsSearched: number): QuestStep | null {
+    if (held(snap, GT_OBJ.DACONIA) > 0) return null;
+    const banked = bankedId(snap, GT_OBJ.DACONIA) > 0;
+    if (inCaves(snap.tile)) {
+        const reason = bankTripReason(snap, banked, roundsSearched);
+        return reason ? custom(`climb out of the root caves for ${reason}`, leaveCaves) : null;
+    }
+    if (!snap.bankKnown) return { kind: 'scanBank' };
+    if (banked) {
+        return roomFor(snap, 1) ?? { kind: 'withdraw', items: [{ name: 'Daconia rock', qty: 1, id: GT_OBJ.DACONIA }] };
+    }
+    return roomFor(snap, 1);
+}
+
+/** `decide` with the count of full root rounds this run has searched. */
+export function decideAt(snap: QuestSnapshot, roundsSearched: number): QuestStep {
     const journal = journalStep(snap.journal);
     if (journal) return journal;
     const stage = snap.stage;
@@ -104,6 +151,10 @@ export function decide(snap: QuestSnapshot): QuestStep {
         }
     }
 
+    if (stage === GT_STAGE.SEARCHING_DACONIA) {
+        const prep = daconiaPrep(snap, roundsSearched);
+        if (prep) return prep;
+    }
     // Why: everything past the demon happens in the root caves, whose only mouth before the quest ends is Glough's trapdoor, so a death or a surface resume climbs back down first.
     if (stage >= GT_STAGE.DEFEATED_BLACK_DEMON && stage < GT_STAGE.COMPLETE && !inCaves(snap.tile)) {
         return custom('drop back into the root caves', descendTrapdoor);
@@ -124,7 +175,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
         case GT_STAGE.SPOKEN_GLOUGH:
             return talkTo(NARNODE);
         case GT_STAGE.FOUND_PRISONER:
-            return talkTo(CHARLIE);
+            return custom('talk to Charlie in the jail', talkToCharlie);
         case GT_STAGE.SPOKEN_PRISONER:
             return custom("search Glough's cupboard", searchCupboard);
         case GT_STAGE.FOUND_JOURNAL:
@@ -132,10 +183,10 @@ export function decide(snap: QuestSnapshot): QuestStep {
         case GT_STAGE.RELEASED_PRISON:
             return inKaramja(snap.tile)
                 ? custom('get the lumber order from the foreman', foremanOrder)
-                : custom('take the glider to Karamja', flyToKaramja);
+                : karamjaFare(snap) ?? custom('take the glider to Karamja', flyToKaramja);
         case GT_STAGE.OBTAINED_LUMBER_ORDER:
             return inStronghold(snap.tile)
-                ? talkTo(CHARLIE)
+                ? custom('talk to Charlie in the jail', talkToCharlie)
                 : custom("ride Femi's cart into the stronghold", femiCart);
         case GT_STAGE.CLUE_CHARLIE:
             return invasionPlans(snap);
@@ -162,6 +213,8 @@ export function decide(snap: QuestSnapshot): QuestStep {
             return waitStep(`unhandled Grand Tree stage ${stage}`);
     }
 }
+
+export const decide = (snap: QuestSnapshot): QuestStep => decideAt(snap, rootRoundsSearched());
 
 export const grandtree: QuestModule = {
     autoRetaliate: snap => !inCaves(snap.tile),

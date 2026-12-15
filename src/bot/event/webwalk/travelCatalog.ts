@@ -3,6 +3,7 @@
 
 import type { TransportEdgeData } from './PathFinder.js';
 import { lighthouseTravelEdges } from './lighthouseTravel.js';
+import { castleWarsExitEdges } from './castleWarsExit.js';
 import { iceQueenRockslideEdges } from './iceQueenRockslide.js';
 import { essenceExitEdges } from './essenceExit.js';
 import { parseLcCoord } from './geometry/lcCoord.js';
@@ -626,7 +627,8 @@ export function curatedTravelEdges(): TransportEdgeData[] {
         ...agilityShortcutEdges(),
         ...elkoyMazeEdges(),
         ...desertMiningCampEdges(),
-        ...iceQueenRockslideEdges()
+        ...iceQueenRockslideEdges(),
+        ...castleWarsExitEdges()
     ];
 }
 
@@ -647,5 +649,6 @@ export const TRAVEL_FAMILIES = [
     'handelmort_door',
     'agility_shortcut',
     'elkoy_maze',
-    'desert_mining_camp'
+    'desert_mining_camp',
+    'castle_wars_exit'
 ] as const;

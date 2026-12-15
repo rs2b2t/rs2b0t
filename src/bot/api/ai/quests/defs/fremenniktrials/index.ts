@@ -10,7 +10,7 @@ import { navigatorStep } from './navigator.js';
 import { revellerStep } from './reveller.js';
 import { seerStep } from './seer.js';
 import { FT_STAGE, readFremennikProgress } from './journal.js';
-import { PROTECT_MELEE_LEVEL, leaveLoftStep, warriorStep } from './warrior.js';
+import { PROTECT_MELEE_LEVEL, battlegroundStep, leaveLoftStep, warriorStep } from './warrior.js';
 
 export { parseFremennikJournal, readFremennikProgress, FT_STAGE } from './journal.js';
 export { riddleAnswer } from './seer.js';
@@ -21,6 +21,11 @@ const VOTES_NEEDED = 7;
 export function decide(snap: QuestSnapshot): QuestStep {
     const journal = journalStep(snap.journal);
     if (journal) return journal;
+    // Why: every Koschei hit runs `if_close` (`playerhit_n_melee_viking`), so the journal is not read down there, and the fight needs neither the stage nor the bank.
+    const arena = battlegroundStep(snap);
+    if (arena) {
+        return arena;
+    }
     const stage = snap.progress?.stage;
     if (stage === undefined) {
         return waitStep('quest stage not readable');

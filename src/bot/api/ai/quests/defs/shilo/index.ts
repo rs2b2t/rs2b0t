@@ -26,6 +26,7 @@ import {
     leaveBerviriusTomb,
     searchBerviriusDolmen
 } from './cairn.js';
+import { prepareFindsTrip } from './finds.js';
 import { SV_STAGE, readShiloProgress } from './journal.js';
 import {
     climbRashRocks,
@@ -162,6 +163,12 @@ function stageRope(snap: QuestSnapshot, area: ShiloArea): QuestStep {
     return kit ? inTheOpen(area, kit) : inTheOpen(area, step('tie the rope to the fissure', ropeFissure));
 }
 
+/** A step down into Ah Za Rhoon for a find, once the pack has room for every find and none of them is banked. */
+function findsTrip(snap: QuestSnapshot, area: ShiloArea, take: QuestStep): QuestStep {
+    const prep = prepareFindsTrip(snap, area === 'ahZaRhoonNorth' || area === 'ahZaRhoonSouth');
+    return prep ? inTheOpen(area, prep) : take;
+}
+
 // Why: stages 7 to 9 render the same journal block until the Bervirius dolmen is searched, so this branch runs on flags and what is carried.
 
 /** The next step for the stage 7-9 block. */
@@ -174,19 +181,19 @@ function stageMiddle(snap: QuestSnapshot, area: ShiloArea): QuestStep {
             if (held(snap, SV_ITEM.TATTERED_SCROLL.id) > 0) {
                 return step('read the tattered scroll', readScroll(SV_ITEM.TATTERED_SCROLL.id));
             }
-            return step('find the tattered scroll behind the loose rocks', takeTatteredScroll);
+            return findsTrip(snap, area, step('find the tattered scroll behind the loose rocks', takeTatteredScroll));
         }
         if (!hasFlag(snap.progress, 'read-crumpled')) {
             if (held(snap, SV_ITEM.CRUMPLED_SCROLL.id) > 0) {
                 return step('read the crumpled scroll', readScroll(SV_ITEM.CRUMPLED_SCROLL.id));
             }
-            return step('search the old sacks for the crumpled scroll', takeCrumpledScroll);
+            return findsTrip(snap, area, step('search the old sacks for the crumpled scroll', takeCrumpledScroll));
         }
         if (held(snap, SV_ITEM.BONE_SHARD.id) === 0 && held(snap, SV_ITEM.BONE_KEY.id) === 0) {
             if (held(snap, SV_ITEM.ZADIMUS_CORPSE.id) > 0) {
                 return inTheOpen(area, step("bury Zadimus on Tai Bwo Wannai's sacred ground", buryZadimus));
             }
-            return step('take the corpse from the ancient gallows', takeZadimusCorpse);
+            return findsTrip(snap, area, step('take the corpse from the ancient gallows', takeZadimusCorpse));
         }
         return inTheOpenOrIn(area, 'berviriusTomb', step("search the dolmen in Bervirius' tomb", searchBerviriusDolmen));
     }
@@ -200,7 +207,7 @@ function stageMiddle(snap: QuestSnapshot, area: ShiloArea): QuestStep {
         if (banked) return inTheOpen(area, banked);
         return held(snap, SV_ITEM.ZADIMUS_CORPSE.id) > 0
             ? inTheOpen(area, step("bury Zadimus on Tai Bwo Wannai's sacred ground", buryZadimus))
-            : step('take the corpse from the ancient gallows', takeZadimusCorpse);
+            : findsTrip(snap, area, step('take the corpse from the ancient gallows', takeZadimusCorpse));
     }
 
     if (inCaves) {
@@ -234,7 +241,7 @@ function craftChain(snap: QuestSnapshot, area: ShiloArea, wantKey: boolean): Que
     if (needKey) {
         if (held(snap, SV_ITEM.BONE_SHARD.id) === 0) {
             return recoverFromBank(snap, SV_ITEM.BONE_SHARD)
-                ?? step('take the corpse from the ancient gallows', takeZadimusCorpse);
+                ?? findsTrip(snap, area, step('take the corpse from the ancient gallows', takeZadimusCorpse));
         }
         return step('cut the bone shard into a key', craftBoneKey);
     }

@@ -13,6 +13,7 @@ interface Options {
     inv?: Record<number, number>;
     bank?: Record<number, number>;
     bankKnown?: boolean;
+    freeSlots?: number;
 }
 
 function idMap(counts: Record<number, number>): Map<number, number> {
@@ -42,7 +43,7 @@ function snap(options: Options = {}): QuestSnapshot {
         bank: new Map(),
         bankIds: idMap(options.bank ?? {}),
         bankKnown: options.bankKnown ?? true,
-        freeSlots: 26
+        freeSlots: options.freeSlots ?? 26
     };
 }
 
@@ -96,11 +97,22 @@ describe('Fishing Contest before the pass', () => {
 
         expect(customName(step)).toBe('ask the Mountain Dwarf for the competition pass');
     });
+
+    test('makes a slot before the dwarf, whose pass ignores a full pack', () => {
+        const step = decide(snap({ stage: FC_STAGE.NOT_STARTED, inv: { [FC_ID.GARLIC]: 1, [FC_ID.SPADE]: 1 }, freeSlots: 0 }));
+
+        expect(step.kind).toBe('deposit');
+        expect(step.kind === 'deposit' && step.keep).toContain('garlic');
+    });
 });
 
 describe('Fishing Contest supplies', () => {
     test('asks the dwarf for a replacement when the pass is in neither pack nor bank', () => {
         expect(customName(decide(snap({ inv: without(FC_ID.PASS) })))).toBe('ask the dwarf for another competition pass');
+    });
+
+    test('a full pack makes room before asking for a replacement pass', () => {
+        expect(decide(snap({ inv: without(FC_ID.PASS), freeSlots: 0 })).kind).toBe('deposit');
     });
 
     test('buys the rod from Harry when none is banked', () => {
@@ -112,6 +124,16 @@ describe('Fishing Contest supplies', () => {
 
     test('digs worms up to the target when the pack is short', () => {
         expect(customName(decide(snap({ inv: { ...READY, [FC_ID.RED_VINE_WORM]: 2 } }))))
+            .toBe(`dig ${WORM_TARGET - 2} red vine worm(s)`);
+    });
+
+    test('a full pack with no worm stack makes a slot before the dig', () => {
+        const pack = { ...READY, [FC_ID.RED_VINE_WORM]: 0 };
+        expect(decide(snap({ inv: pack, freeSlots: 0 })).kind).toBe('deposit');
+    });
+
+    test('a held worm stack takes the next worm, so a full pack still digs', () => {
+        expect(customName(decide(snap({ inv: { ...READY, [FC_ID.RED_VINE_WORM]: 2 }, freeSlots: 0 }))))
             .toBe(`dig ${WORM_TARGET - 2} red vine worm(s)`);
     });
 
