@@ -12,7 +12,9 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
+import Tile from '../../../../../geometry/Tile.js';
 import type { QuestSnapshot } from '../../engine/types.js';
+import { runFightStep } from '../../exec/fight.js';
 import { QuestFood } from '../../food.js';
 import { questDone, wieldable } from '../../weapons.js';
 import { WT_ITEM } from './areas.js';
@@ -126,4 +128,24 @@ export async function huntDragonBones(food: string, log: (message: string) => vo
         }
     }
     return bonesHeld() && !bankPending && !TAVERLEY_BLUE.inArea(Game.tile());
+}
+
+const BAT = { npc: 'Bat', npcId: 412 } as const;
+
+/** Amid the level 6 bats north of the Digsite, short of the Wilderness. */
+export const BAT_FIELD = new Tile(3365, 3484, 0);
+const BAT_RADIUS = 16;
+const BAT_KILLS = 3;
+
+/** Kill one of the Digsite's bats for the bones every bat drops. */
+export async function huntBatBones(log: (message: string) => void): Promise<boolean> {
+    const held = (): boolean => Inventory.countById(WT_ITEM.BAT_BONES.id) > 0;
+    const drop = () => GroundItems.query().where(item => item.id === WT_ITEM.BAT_BONES.id).within(BAT_RADIUS).nearest();
+    for (let kill = 0; kill < BAT_KILLS && !held(); kill++) {
+        if (!drop() && !(await runFightStep({ kind: 'fight', ...BAT, anchor: BAT_FIELD, radius: BAT_RADIUS }, log))) return false;
+        await Execution.delayUntilTicks(() => drop() !== null, 5);
+        const bones = drop();
+        if (bones && await bones.interact('Take')) await Execution.delayUntil(held, 10_000);
+    }
+    return held();
 }
