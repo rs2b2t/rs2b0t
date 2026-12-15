@@ -324,6 +324,31 @@ describe('Family Crest perfect-gold leg', () => {
         })))).toContain('climb out');
     });
 
+    test('perfect ore in the bank is drawn instead of mined again', () => {
+        const step = decide(snap({ stage: FC_STAGE.SPOKEN_BOOT, ...kitted, bankIds: [[FC_ID.PERFECT_GOLD_ORE, 5]] }));
+        expect(step.kind === 'withdraw' && step.items).toEqual([{ id: FC_ID.PERFECT_GOLD_ORE, name: "'perfect' gold ore", qty: 2 }]);
+    });
+
+    test('a banked ring and bar leave nothing to mine', () => {
+        const step = decide(snap({ stage: FC_STAGE.SPOKEN_BOOT, ...kitted, bankIds: [[FC_ID.PERFECT_RUBY_RING, 1], [FC_ID.PERFECT_GOLD_BAR, 3], [FC_ID.PERFECT_GOLD_ORE, 3]] }));
+        expect(step.kind === 'withdraw' && step.items.map(item => [item.id, item.qty])).toEqual([[FC_ID.PERFECT_RUBY_RING, 1], [FC_ID.PERFECT_GOLD_BAR, 1]]);
+    });
+
+    test('one banked ore is drawn, then the missing one is mined', () => {
+        const bankIds: [number, number][] = [[FC_ID.PERFECT_GOLD_ORE, 1]];
+        expect(decide(snap({ stage: FC_STAGE.SPOKEN_BOOT, ...kitted, bankIds })).kind).toBe('withdraw');
+        const held = snap({ stage: FC_STAGE.SPOKEN_BOOT, ...kitted, invIds: [...kitted.invIds, [FC_ID.PERFECT_GOLD_ORE, 1]] });
+        expect(customName(decide(held))).toContain('climb down');
+    });
+
+    test('the bank is read before the mine is entered', () => {
+        expect(decide(snap({ stage: FC_STAGE.SPOKEN_BOOT, ...kitted, bankKnown: false })).kind).toBe('scanBank');
+    });
+
+    test('a full pack makes room for the banked gold first', () => {
+        expect(decide(snap({ stage: FC_STAGE.SPOKEN_BOOT, ...kitted, freeSlots: 1, bankIds: [[FC_ID.PERFECT_GOLD_ORE, 2]] })).kind).toBe('deposit');
+    });
+
     test('a coin float is taken once so each purchase does not re-bank', () => {
         const step = decide(snap({
             stage: FC_STAGE.SPOKEN_BOOT,
