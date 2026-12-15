@@ -296,8 +296,8 @@ export function upassArea(tile: QuestSnapshot['tile']): UpassArea {
         if (z >= 9856 && z <= 9919) return 'kalrag';
         if (z >= 9792 && z <= 9855) return 'dwarves';
     }
-    if (z >= 9536 && z <= 9599) return 'gridpit';
-    if (z >= 9600 && z <= 9663) return 'area2';
+    if (z >= GRID_PIT.minZ && z <= GRID_PIT.maxZ) return 'gridpit';
+    if (z > GRID_PIT.maxZ && z <= 9663) return 'area2';
     if (z >= 9664 && z <= 9727) return 'area1';
     if (z >= 5000) {
         return 'unknown';
@@ -305,6 +305,11 @@ export function upassArea(tile: QuestSnapshot['tile']): UpassArea {
     // Why: West Ardougne is sealed behind the wall with the Plague City sewer pipe the only way in, so it's its own region.
     return inWestArdougne(tile) ? 'westardougne' : 'mainland';
 }
+
+// Why: the boulder and the unicorn stand on z 9586-9599, a strip of the second area that no walk joins to the pit south of it.
+
+/** Where a fall off the spiked grid lands. */
+export const GRID_PIT = { minZ: 9536, maxZ: 9585 } as const;
 
 /** The trapped rectangle of the spiked grid: `inzone(upass_grid_col5, upass_grid_col1 + (1,0,9))`. */
 export const GRID_ZONE = { minX: 2467, maxX: 2476, minZ: 9673, maxZ: 9682 } as const;
