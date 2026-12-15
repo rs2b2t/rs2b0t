@@ -33,6 +33,8 @@ import { lightCandle } from './supplies.js';
 const WALK_MS = 300_000;
 /** Circuits of the 6 chests per invocation, before the tick goes back to the engine. */
 const CHEST_ROUNDS = 3;
+/** A pulled lever is down for 6 ticks, the mended one for 20. */
+const LEVER_BACK_MS = 15_000;
 /** Empty-chest message, used to distinguish an empty chest from a pending find. */
 const CHEST_EMPTY = /search the chest, but find nothing/i;
 
@@ -59,6 +61,14 @@ export function templeWalk(dest: Tile, radius: number, log: (m: string) => void)
 
 function locById(id: number, within = 8): Loc | null {
     return Locs.query().where(l => l.id === id).within(within).nearest();
+}
+
+// Why: anyone's pull shows `ikov_leverdown` in the lever's place, and a look in those ticks finds no lever.
+
+/** The lever, waited for while a pull keeps it down. */
+async function leverUp(id: number): Promise<Loc | null> {
+    await Execution.delayUntil(() => locById(id, 6) !== null, LEVER_BACK_MS);
+    return locById(id, 6);
 }
 
 // Why: `~mesbox` blocks on `p_pausebutton`, so the script that raised it has not run its `inv_del` or its `setbit` yet, and the next op is swallowed while the box is up.
@@ -296,7 +306,7 @@ export async function pullTrapLever(log: (m: string) => void): Promise<boolean> 
     if (!(await templeWalk(IKOV_TILE.TRAP_LEVER, 1, log))) {
         return false;
     }
-    const lever = locById(IKOV_LOC.TRAP_LEVER, 6);
+    const lever = await leverUp(IKOV_LOC.TRAP_LEVER);
     if (!lever) {
         log(`ikov: no trap lever at (${IKOV_TILE.TRAP_LEVER.x},${IKOV_TILE.TRAP_LEVER.z})`);
         return false;
@@ -307,7 +317,7 @@ export async function pullTrapLever(log: (m: string) => void): Promise<boolean> 
     }
     await Execution.delayTicks(3);
     await clearBox();
-    const again = locById(IKOV_LOC.TRAP_LEVER, 6);
+    const again = await leverUp(IKOV_LOC.TRAP_LEVER);
     if (!again || !(await again.interact('Pull'))) {
         return false;
     }
@@ -391,7 +401,7 @@ async function mendAndPullLever(log: (m: string) => void): Promise<boolean> {
         }
         await settleScene();
     }
-    const mended = locById(IKOV_LOC.MENDED_LEVER, 6);
+    const mended = await leverUp(IKOV_LOC.MENDED_LEVER);
     if (!mended) {
         log('ikov: the bracket carries no lever to pull');
         return false;
