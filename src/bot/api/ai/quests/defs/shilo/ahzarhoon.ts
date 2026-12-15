@@ -10,6 +10,7 @@ import { SV_ITEM, SV_LOC, SV_TILE } from './areas.js';
 import { AH_ZA_RHOON_FINDS, type AhZaRhoonFind } from './finds.js';
 import { clearBoxes, driveUntil, heldId, here, locNear, promptLoc, settleScene, useOnLoc, type LocPrompt } from './scene.js';
 import { foodNames } from './supplies.js';
+import { promptPastUndead } from './undead.js';
 
 const YES_CRAWL = ["Yes, I'll give it a go!"];
 const YES_SEARCH = ["Yes, I'm quite sure."];
@@ -133,7 +134,7 @@ export async function crossCaveIn(to: 'ahZaRhoonNorth' | 'ahZaRhoonSouth', log: 
         return true;
     }
     const near = to === 'ahZaRhoonSouth' ? SV_TILE.CAVE_IN_NORTH : SV_TILE.CAVE_IN_SOUTH;
-    const ok = await promptLoc(
+    const ok = await promptPastUndead(
         { name: SV_LOC.CAVE_IN, op: 'Search', near, prefer: YES_WRIGGLE, expect: () => here() === to },
         log
     );
@@ -209,7 +210,7 @@ async function searchForFind(find: AhZaRhoonFind, spot: Omit<LocPrompt, 'expect'
     const mark = GameMessages.mark();
     let nothing = false;
     const found = (): boolean => heldId(find.item.id) > 0;
-    await promptLoc(
+    await promptPastUndead(
         {
             ...spot,
             expect: () => {
