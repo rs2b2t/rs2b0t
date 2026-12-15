@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 
 import { CB_ID, CB_STAGE, inBaitZone } from '#/bot/api/ai/quests/defs/chompybird/areas.js';
 import { decide } from '#/bot/api/ai/quests/defs/chompybird/index.js';
@@ -12,6 +12,7 @@ import {
 import { FOOD_TARGET, WOLF_FOOD_FLOOR } from '#/bot/api/ai/quests/defs/chompybird/supplies.js';
 import type { QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 
+import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { snap } from './chompybird.fixture.js';
 
 const at = (x: number, z: number) => ({ x, z, level: 0 });
@@ -66,6 +67,11 @@ describe('the own toad, bird and carcass in a shared clearing', () => {
 });
 
 describe('food before a Feldip wolf', () => {
+    // Why: the food is one setting shared by every test file, and the fixture's pack holds Trout.
+    const chosenFood = QuestFood.name;
+    beforeAll(() => { QuestFood.name = 'Trout'; });
+    afterAll(() => { QuestFood.name = chosenFood; });
+
     const wolfLeg = { stage: CB_STAGE.STARTED, invIds: [[CB_ID.KNIFE, 1], [CB_ID.CHISEL, 1], [CB_ID.FLIGHTED, 6]] as [number, number][], wornIds: [1333] };
 
     test('a pack under the floor tops its food up from the bank before the wolf', () => {

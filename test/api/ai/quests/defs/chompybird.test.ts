@@ -123,15 +123,6 @@ describe('big chompy bird hunting decide', () => {
         expect(named(s)).toBe('kill a wolf for bones');
     });
 
-    test('a pack short of food tops up before the wolf, and waits when there is none anywhere', () => {
-        const armed = { stage: CB_STAGE.STARTED, invIds: [...TOOLED, [CB_ID.FLIGHTED, 6]] as [number, number][], wornIds: [1333] };
-        const gear: [string, number][] = [['rune scimitar', 0]];
-        const top = step({ ...armed, inv: [...gear, ['trout', 2]], bank: [['coins', 2_000_000], ['trout', 50]] });
-        expect(top.kind === 'withdraw' && top.items).toEqual([{ name: 'Trout', qty: 4 }]);
-        const none = step({ ...armed, inv: [...gear, ['trout', 0]] });
-        expect(none.kind === 'wait' && none.reason).toContain('no Trout in the pack or the bank');
-    });
-
     test('flighted arrows and tips make ogre arrows', () => {
         const s = step({ stage: CB_STAGE.STARTED, invIds: [...TOOLED, [CB_ID.FLIGHTED, 6], [CB_ID.ARROWTIPS, 6]] });
         expect(s.kind).toBe('useOn');
