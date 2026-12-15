@@ -1,0 +1,78 @@
+import { describe, expect, test } from 'bun:test';
+
+import { ANTIPOISON_GP, CAGE_ID, SC_ITEM } from '#/bot/api/ai/quests/defs/scorpcatcher/areas.js';
+import { decide } from '#/bot/api/ai/quests/defs/scorpcatcher/index.js';
+import {
+    TAVERLEY_FOOD_HP, TAVERLEY_FOODS, foodHealHeld, taverleySupplies
+} from '#/bot/api/ai/quests/defs/scorpcatcher/supplies.js';
+import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
+
+import { snap } from './scorpcatcher-snapshot.fixture.js';
+
+function stocked(inv: [string, number][], bank: [string, number][] = [], bankKnown = true): QuestSnapshot {
+    const s = snap({ invIds: [CAGE_ID.B], bankKnown });
+    s.inv = new Map(inv);
+    s.bank = new Map(bank);
+    s.tile = { x: 2946, z: 3369, level: 0 };
+    return s;
+}
+
+const READY: [string, number][] = [['shark', 5], ['antipoison(4)', 1]];
+
+describe('Scorpion Catcher Taverley supplies', () => {
+    test('food heal counts only the foods the leg eats', () => {
+        expect(foodHealHeld(new Map([['shark', 2], ['lobster', 3], ['cabbage', 9]]), TAVERLEY_FOODS)).toBe(2 * 20 + 3 * 12);
+    });
+
+    test('five sharks and a dose let the leg run', () => {
+        expect(taverleySupplies(stocked(READY), TAVERLEY_FOODS)).toBeNull();
+    });
+
+    test('a short pack draws the best banked food up to the floor', () => {
+        const step = taverleySupplies(stocked([['lobster', 2], ['antipoison(2)', 1]], [['tuna', 50], ['swordfish', 50]]), TAVERLEY_FOODS);
+        // Why: 2 lobsters heal 24, so 76 more is 6 swordfish at 14.
+        expect(step).toEqual({ kind: 'withdraw', items: [{ name: 'Swordfish', qty: Math.ceil((TAVERLEY_FOOD_HP - 24) / 14) }] });
+    });
+
+    test('a bank with too little of the best food draws what it has', () => {
+        const step = taverleySupplies(stocked([['antipoison(1)', 1]], [['shark', 2]]), TAVERLEY_FOODS);
+        expect(step).toEqual({ kind: 'withdraw', items: [{ name: 'Shark', qty: 2 }] });
+    });
+
+    test('no food anywhere waits rather than run the leg hungry', () => {
+        expect(taverleySupplies(stocked([['antipoison(3)', 1]]), TAVERLEY_FOODS)?.kind).toBe('wait');
+    });
+
+    test('an unread bank is scanned before anything is called missing', () => {
+        expect(taverleySupplies(stocked([], [], false), TAVERLEY_FOODS)?.kind).toBe('scanBank');
+    });
+
+    test('a banked dose is withdrawn before the shop is tried', () => {
+        const step = taverleySupplies(stocked([['shark', 5]], [['antipoison(4)', 3]]), TAVERLEY_FOODS);
+        expect(step).toEqual({ kind: 'withdraw', items: [{ name: 'Antipoison(4)', qty: 1 }] });
+    });
+
+    test('no dose in the bank buys one at the Karamja store', () => {
+        const step = taverleySupplies(stocked([['shark', 5]]), TAVERLEY_FOODS);
+        expect(step?.kind).toBe('buy');
+        expect(step?.kind === 'buy' && step.item).toBe(SC_ITEM.ANTIPOISON);
+        expect(step?.kind === 'buy' && step.estGp).toBe(ANTIPOISON_GP);
+    });
+
+    test('a run restarted underground carries on without the check', () => {
+        const below = stocked([]);
+        below.tile = { x: 2930, z: 9690, level: 0 };
+        expect(taverleySupplies(below, TAVERLEY_FOODS)).toBeNull();
+    });
+
+    test('decide stocks up before the Taverley leg', () => {
+        expect(decide(stocked([['antipoison(3)', 1]], [['shark', 20]])).kind).toBe('withdraw');
+        expect(decide(stocked(READY)).kind).toBe('custom');
+    });
+
+    test('the other legs never wait on the Taverley supplies', () => {
+        const s = stocked([]);
+        s.invIds = new Map([[CAGE_ID.EMPTY, 1]]);
+        expect(decide(s).kind).toBe('custom');
+    });
+});

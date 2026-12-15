@@ -14,7 +14,7 @@ import {
     PASTE_PER_SET,
     setsThatFit
 } from '#/bot/api/ai/quests/defs/mortton/town.js';
-import { pickShade, SHADE_HUNT_ROUND } from '#/bot/api/ai/quests/defs/mortton/shades.js';
+import { SHADE_HUNT_ROUND } from '#/bot/api/ai/quests/defs/mortton/shades.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 
 const MORTTON = { x: 3490, z: 3290, level: 0 };
@@ -502,21 +502,8 @@ describe('room for the building material', () => {
 });
 
 describe('where the shades are hunted', () => {
-    const at = (x: number, z: number) => ({ x, z, level: 0 });
-
     test('a look that finds none walks first to where Razmire gathers the shades, then the streets', () => {
         expect(SHADE_HUNT_ROUND.map(t => [t.x, t.z])).toEqual([[3502, 3318], [3490, 3290]]);
-    });
-
-    test('the pick skips a shade another player fights and one the scene cannot path to', () => {
-        const candidates = [
-            { id: 1, tile: at(3500, 3310), distance: 2, contested: true },
-            { id: 2, tile: at(3495, 3306), distance: 3, contested: false },
-            { id: 3, tile: at(3502, 3318), distance: 6, contested: false }
-        ];
-        const swamp = (t: { x: number; z: number }) => !(t.x === 3495 && t.z === 3306);
-        expect(pickShade(candidates, swamp)?.id).toBe(3);
-        expect(pickShade(candidates, () => false)).toBeNull();
     });
 });
 

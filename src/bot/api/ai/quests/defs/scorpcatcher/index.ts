@@ -2,15 +2,18 @@
 import { customStep, journalStep, talkTo, waitStep } from '../../engine/questSteps.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { questRecord } from '../../data/quests.js';
+import { questFoodNames } from '../../food.js';
+import { TAVERLEY_FOODS, taverleySupplies } from './supplies.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { BARCRAWL_CARD, BARCRAWL_GP } from '../../barcrawl/BarcrawlLogic.js';
 import {
-    ANTIPOISON_DOSES, ANTIPOISON_GP, CAGE_ID, CAGE_NAME, EVERY_CAGE, EVERY_SCORPION, SC_ITEM,
+    ANTIPOISON_DOSES, ANTIPOISON_GP, CAGE_ID, CAGE_NAME, EVERY_CAGE, EVERY_SCORPION, SC_ID, SC_ITEM,
     SC_STAGE, SC_TILE, SCORPION_LABEL, THORMAC, caughtIn
 } from './areas.js';
 import { readScorpionProgress } from './journal.js';
 import { CATCH_LEG, askTheSeer } from './legs.js';
 import { FOOD_FLOAT } from '../../food.js';
+import { bankedId, heldId } from '../../engine/snapshotItems.js';
 
 function firstCage(counts: ReadonlyMap<number, number> | undefined): number | undefined {
     for (const id of EVERY_CAGE) {
@@ -59,11 +62,18 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (next === undefined) {
         return talkTo(THORMAC);
     }
+    const supply = next === 'a' ? taverleySupplies(snap, questFoodNames(TAVERLEY_FOODS)) : null;
+    if (supply) return supply;
     if (next === 'b' && (snap.inv.get(BARCRAWL_CARD.toLowerCase()) ?? 0) === 0) {
         if (!snap.bankKnown) return { kind: 'scanBank' };
         if ((snap.bank?.get(BARCRAWL_CARD.toLowerCase()) ?? 0) > 0) {
             return { kind: 'withdraw', items: [{ name: BARCRAWL_CARD, qty: 1 }] };
         }
+    }
+    // Why: the deep gate never uses the key up, so a banked one saves the Jailer fight and Velrak's cell; drawn only above ground, where the bank is a walk.
+    const aboveGround = snap.tile !== null && snap.tile !== undefined && snap.tile.z < 6400;
+    if (next === 'a' && aboveGround && heldId(snap, SC_ID.DUSTY_KEY) === 0 && bankedId(snap, SC_ID.DUSTY_KEY) > 0) {
+        return { kind: 'withdraw', items: [{ name: SC_ITEM.DUSTY_KEY, qty: 1, id: SC_ID.DUSTY_KEY }] };
     }
     return customStep(`catch the ${SCORPION_LABEL[next]} scorpion`, CATCH_LEG[next]);
 }
@@ -91,7 +101,7 @@ export const scorpcatcher: QuestModule = {
     // Why: the 10-bar barcrawl is the only way past the outpost gate and the Karamja antipoison is 2 ferry fares on top, both from the engine's coin float.
     coinFloat: Math.max(1000, BARCRAWL_GP * 2 + ANTIPOISON_GP),
     tools: [CAGE_NAME, SC_ITEM.DUSTY_KEY, SC_ITEM.JAIL_KEY, BARCRAWL_CARD, ...ANTIPOISON_DOSES],
-    sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.6 },
+    sustain: { foods: TAVERLEY_FOODS, eatBelowHp: 0.6 },
     readProgress: readScorpionProgress,
     warnReadiness,
     decide

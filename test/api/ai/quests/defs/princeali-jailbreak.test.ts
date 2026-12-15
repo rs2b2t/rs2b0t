@@ -59,7 +59,7 @@ describe('ropes', () => {
 
     test('bought from Ned by dialogue, not from a shop', () => {
         const step = sourceRopes(at(S.SPOKEN_OSMAN));
-        expect(step?.kind === 'talk' && step.stop.npc).toBe('Ned');
+        expect(step?.kind === 'custom' && step.name).toBe('ask Ned for a rope');
     });
 
     test('one spare kept at 40 and 50, for the re-tie', () => {

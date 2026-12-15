@@ -28,4 +28,5 @@ Watch Tower is also the reference for a quest whose map is **sealed pockets**. N
 
 - [Quest engine](../reference/quest-engine.md)
 - [Exec primitives](../reference/quest-primitives.md)
+- [Stranded walk-out](../reference/quest-stranded.md), for a quest with places no walk leaves
 - [Quest pitfalls](../decisions/quest-pitfalls.md), the lessons each quest paid for

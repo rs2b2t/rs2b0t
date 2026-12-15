@@ -20,6 +20,7 @@ const LOOT_RADIUS = 12;
 const EAT_AT_MISSING = 12;
 /** Ticks a single shade is given before the loop gives the step back. */
 const FIGHT_GUARD = 220;
+const REACH_STEPS = 4096;
 
 // Why: a Loar Shadow becomes a Loar Shade once attacked, keeping its index, so the pair is one target.
 const SHADE_IDS: readonly number[] = [SM_NPC_ID.SHADOW, SM_NPC_ID.SHADE];
@@ -29,34 +30,18 @@ function hungry(): boolean {
     return max > 0 && Skills.effective('hitpoints') <= max - EAT_AT_MISSING;
 }
 
-const REACH_STEPS = 20_000;
-
 /** Where a look that finds no shade walks, in turn: where Razmire gathers them, then the town's streets. */
 export const SHADE_HUNT_ROUND: readonly Tile[] = [SM_TILE.SHADE_GATHER, SM_TILE.TOWN];
 
-type Spot = { x: number; z: number; level: number };
-
-// Why: shades walking to the temple cross the swamp, and one standing on a tile with no walkable neighbour can never be reached to hit.
-
-/** The nearest free shade the scene can path to, or null. */
-export function pickShade<T extends { tile: Spot; distance: number; contested: boolean }>(
-    candidates: readonly T[],
-    reachable: (tile: Spot) => boolean
-): T | null {
-    return [...candidates]
-        .filter(c => !c.contested)
-        .sort((a, b) => a.distance - b.distance)
-        .find(c => reachable(c.tile)) ?? null;
-}
-
+// Why: a shade 15 tiles off can stand behind a house wall or on a swamp tile nothing walks to, and one seen from inside a shut house is out of reach, so only a reachable one counts.
 function target(): Npc | null {
-    const candidates = Npcs.query()
+    return Npcs.query()
         .where(n => SHADE_IDS.includes(n.id))
         .action('Attack')
+        .where(n => !n.targetsAnotherPlayer())
         .within(SEARCH_RADIUS)
-        .results()
-        .map(npc => ({ npc, tile: npc.tile(), distance: npc.distance(), contested: npc.targetsAnotherPlayer() }));
-    return pickShade(candidates, tile => Reachability.canReach(tile, { adjacentOk: true, maxSteps: REACH_STEPS }))?.npc ?? null;
+        .where(n => Reachability.canReach(n.tile(), { adjacentOk: true, maxSteps: REACH_STEPS }))
+        .nearest();
 }
 
 const remainsOnFloor = () =>

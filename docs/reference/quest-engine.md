@@ -134,9 +134,17 @@ unchanged steps count toward parking again.
 A step that keeps failing must eventually park. A failing step that never parks is
 the worst outcome available: the bot looks busy forever.
 
+A lost `fight` step parks at once, and a quest that keeps losing one fight is held out of the
+queue for hours: see the [death guard](quest-death-guard.md).
+
+A bank walk that fails because no route leaves the tile is handled before the
+watchdog sees it: the account leaves by the declared ways out or a teleport, and
+the quest parks only when nothing moves it. See [stranded walk-out](quest-stranded.md).
+
 ## See also
 
 - [Exec primitives](quest-primitives.md)
+- [Stranded walk-out](quest-stranded.md)
 - [Eligibility](quest-eligibility.md)
 - [Why not varps](../decisions/quest-state-not-varps.md)
 - [Add a quest](../how-to/add-a-quest.md)

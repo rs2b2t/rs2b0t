@@ -1,5 +1,5 @@
 import { expect, test, describe } from 'bun:test';
-import { decide } from '#/bot/api/ai/quests/defs/priestperil.js';
+import { decide, essenceMineOpen } from '#/bot/api/ai/quests/defs/priestperil.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 
 const snap = (journal: string, items: string[] = []): QuestSnapshot => ({
@@ -37,5 +37,17 @@ describe('priestperil decide', () => {
 
     test('empty-handed inProgress runs the stage-oracle spine', () => {
         expect(routed(decide(snap('inProgress')))).toBe('custom:locate phase');
+    });
+});
+
+describe('priestperil essence mine', () => {
+    test('Aubury teleports only once Rune Mysteries is complete', () => {
+        expect(essenceMineOpen('complete')).toBe(true);
+        expect(essenceMineOpen('notStarted')).toBe(false);
+        expect(essenceMineOpen('inProgress')).toBe(false);
+    });
+
+    test('an unread quest log does not hold the leg back', () => {
+        expect(essenceMineOpen('unknown')).toBe(true);
     });
 });

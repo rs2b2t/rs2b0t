@@ -9,7 +9,7 @@ import { findSceneTarget, driveUntil, settleScene } from '../../exec/prompts.js'
 import { gatherWool, type WoolSites } from '../../exec/wool.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { AGGIE_PASTE, NED_WIG, PA_ITEM, PA_LOC, PA_NPC, PA_SHOP, PA_TILE } from './areas.js';
-import { buyItem, fromBank, grabItem, held, heldItem, owned } from './supplies.js';
+import { buyItem, fromBank, grabItem, held, heldItem, nedStep, owned } from './supplies.js';
 
 const WOOL_SITES: WoolSites = {
     pen: PA_TILE.SHEEP_PEN,
@@ -116,10 +116,15 @@ export function makeBlondWig(snap: QuestSnapshot): QuestStep | null {
         return customStep('have Aggie make yellow dye', makeYellowDye);
     }
     if (held(snap, PA_ITEM.PLAIN_WIG.id) === 0) {
+        // Why: a banked plain wig counts as owned, so the wool leg skips it, and Ned may be hired out to Dragon Slayer with no wig talk at all.
+        const banked = fromBank(snap, PA_ITEM.PLAIN_WIG, 1);
+        if (banked) {
+            return banked;
+        }
         if (held(snap, PA_ITEM.BALL_OF_WOOL.id) < BALLS_FOR_WIG) {
             return null;
         }
-        return talkTo(NED_WIG);
+        return nedStep(NED_WIG, 'wig');
     }
     return customStep('dye the wig blond', dyeWig);
 }

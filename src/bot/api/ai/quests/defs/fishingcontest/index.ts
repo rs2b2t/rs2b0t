@@ -14,7 +14,18 @@ import {
     stashGarlic
 } from './contest.js';
 import { FC_STAGE, readFishingContestStage } from './journal.js';
-import { ITEM, sourceFee, sourceGarlic, sourcePass, sourceRod, sourceSpade, sourceWorms, WORM_TARGET } from './supplies.js';
+import {
+    ITEM,
+    roomForOne,
+    sourceFee,
+    sourceGarlic,
+    sourcePass,
+    sourceRod,
+    sourceSpade,
+    sourceWorms,
+    TOOLS,
+    WORM_TARGET
+} from './supplies.js';
 
 // Why: Outbound crossing opens dialogue that the generic door handler cannot continue.
 
@@ -39,6 +50,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
         case FC_STAGE.NOT_STARTED:
             return sourceGarlic(snap)
                 ?? sourceSpade(snap)
+                ?? roomForOne(snap)
                 ?? customStep('ask the Mountain Dwarf for the competition pass', startQuest);
 
         case FC_STAGE.STARTED:
@@ -86,7 +98,7 @@ export const fishingcontest: QuestModule = {
     // Why: the quest runs from Draynor to Kandarin, so no one booth is near more than a leg of it.
     bank: 'nearest',
     food: 8,
-    tools: ['fishing pass', 'garlic', 'fishing rod', 'spade', 'red vine worm', 'fishing trophy', 'raw giant carp', 'coins'],
+    tools: TOOLS,
     // Literals; this object is built at import, when QuestFood.name still holds its default.
     sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.5 },
     readStage: readFishingContestStage,

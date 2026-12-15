@@ -1,5 +1,5 @@
 // docs/reference/quest-engine.md#quest-state
-import { reader } from '../../../../adapter/ClientAdapter.js';
+import { reader, type WorldTile } from '../../../../adapter/ClientAdapter.js';
 import { type Task } from '../../../bot/Bot.js';
 import { EventSignal } from '../../../execution/EventSignal.js';
 import { Execution } from '../../../execution/Execution.js';
@@ -19,9 +19,16 @@ import { evaluate } from '../EligibilityEvaluator.js';
 import { QUESTS } from '../data/quests.js';
 import { QUEST_DEFS, defById } from '../defs/index.js';
 import { executeStep } from '../exec/steps.js';
+import { takeLostFight } from '../exec/fight.js';
+import { ESCAPE_DRAWS, escapeDraw } from './escapeKit.js';
+import { NearDeathLedger } from './nearDeaths.js';
+import { WalkOut } from '../exec/walkout.js';
 import { prepareQuestRetaliation } from './retaliation.js';
 import type { BankInventorySnapshot, PlayerState, QuestEligibility, QuestRecord } from '../types.js';
-import { COIN_FLOAT, coinFloatPlan, depositPlan, floatDrawPlan, planProvisioning, shouldFreshenPack } from './provisioning.js';
+import { COIN_FLOAT, FOOD_REDRAW_KIT, coinFloatPlan, depositPlan, floatDrawPlan, foodRedrawPlan, planProvisioning, shouldFreshenPack } from './provisioning.js';
+import { BANKED_DRAW_CAP, BANKED_DRAW_KIT, drawBankedQuestItems } from './bankedDraw.js';
+import { guardModules } from './dropGuard.js';
+import { RoomNotes } from './room.js';
 
 export { COIN_FLOAT };
 import { nextQuest, queueRows, type QueueRow } from './queue.js';
@@ -33,6 +40,7 @@ import { FAIL_WARN, StepTracker, formatDuration, formatTile, invDelta } from './
 import { GameMessages } from '../../../chatbox/gameMessages.js';
 import { QuestBankReset } from './recovery.js';
 import { questPreparationRequest } from './preparationPolicy.js';
+import { StrandLedger, pocketAt, pocketQuests, tileKey } from './stranded.js';
 import type { QuestPreparationRequest, QuestPreparationResult } from './preparationTypes.js';
 /** What the engine needs from whatever script is driving it. */
 export interface QuestHost {
@@ -68,7 +76,16 @@ const RETREAT_GIVE_UP = 4;
 /** Bank trips to try emptying the pack before a quest starts on whatever it is carrying. */
 const FRESH_GIVE_UP = 3;
 
+/** How long a tile whose banks the planner routed to is not asked again after another failed bank walk. */
+const ROUTABLE_RECHECK_MS = 60_000;
+
 export const PROVISION_BANK = new Tile(3093, 3243, 0);
+
+function packIds(): Map<number, number> {
+    const counts = new Map<number, number>();
+    for (const item of Inventory.items()) counts.set(item.id, (counts.get(item.id) ?? 0) + item.count);
+    return counts;
+}
 
 function equipmentCounts(): Map<string, number> {
     const counts = new Map<string, number>();
@@ -97,6 +114,10 @@ function isInteractiveQuestMainModal(mainId: number): boolean {
     return INTERACTIVE_QUEST_MAIN.has(mainId);
 }
 
+function walksToBank(step: QuestStep): boolean {
+    return step.kind === 'scanBank' || step.kind === 'withdraw' || step.kind === 'deposit' || step.kind === 'buy';
+}
+
 function advancesWorld(step: QuestStep): boolean {
     return step.kind !== 'wait' && step.kind !== 'done';
 }
@@ -112,9 +133,10 @@ function describeStep(step: QuestStep): string {
         case 'scanBank': return 'check the bank';
         case 'withdraw': return `withdraw ${step.items.map(i => `${i.name}×${i.qty}`).join(', ')}`;
         // Family Crest banks its coin float mid-quest, so this isn't always previous-quest spillover.
-        case 'deposit': return `bank all but ${step.keep.length} kept item type(s)`;
+        case 'deposit': return `bank all but ${step.keep.length} kept item type(s)${step.reason ? ` (${step.reason})` : ''}`;
         case 'mineRock': return `mine ${step.item}`;
         case 'buy': return `buy ${step.qty}× ${step.item} from ${step.shop.npc}`;
+        case 'fight': return `fight ${step.npc}`;
         case 'custom': return step.name;
         case 'wait': return step.reason;
         case 'done': return 'done';
@@ -149,6 +171,14 @@ export class QuestEngine implements Task {
     private readonly foodDrawn = new Set<string>();
     private readonly potionsDrawn = new Set<string>();
     private readonly coinsDrawn = new Set<string>();
+    private readonly foodRedrawn = new Set<string>();
+    private readonly bankedDraws = new Map<string, Map<number, number>>();
+    private readonly bankedDrawFailed = new Set<string>();
+    private readonly roomNotes = new RoomNotes();
+    private readonly escapeDraws = new Map<string, number>();
+    private readonly nearDeaths = new NearDeathLedger();
+    /** The fight step last run, so a death noticed after it returns still counts against that step. */
+    private lastFight: { id: string; desc: string } | null = null;
     private readonly blocked = new Map<string, string[]>();
     /** Modules that have already emitted {@link QuestModule.warnReadiness}. */
     private readonly readinessWarned = new Set<string>();
@@ -180,7 +210,14 @@ export class QuestEngine implements Task {
 
     private readonly coordination = new Map<string, { stage?: number }>();
 
-    constructor(private readonly host: QuestHost) {}
+    private readonly strands = new StrandLedger();
+    /** Quests a stranded tile parked, keyed to that tile; they lift once the account stands elsewhere. */
+    private readonly strandParks = new Map<string, string>();
+    private routableAt: { key: string; at: number } | null = null;
+
+    constructor(private readonly host: QuestHost) {
+        guardModules(QUEST_DEFS);
+    }
 
     coordinationProgress(): ReadonlyMap<string, { stage?: number }> { return this.coordination; }
 
@@ -259,16 +296,26 @@ export class QuestEngine implements Task {
         }
 
         if (await this.recoverArea(picked, elig)) return;
+        this.liftStaleStrandParks();
 
+        const tile = Game.tile();
+        const stranded = tile ? this.strands.held(tile, Date.now()) : null;
         if (this.runningId === null) {
-            const selectable = new Set([...picked].filter(id => !this.blocked.has(id)));
-            const tile = Game.tile();
+            // Why: every walk from a stranded tile fails alike, so only the quests whose legs go on from it may start.
+            const inside = tile && stranded !== null ? pocketQuests(QUEST_DEFS, tile) : null;
+            const selectable = new Set([...picked].filter(id => !this.blocked.has(id) && !this.nearDeaths.held(id, Date.now()) && (!inside || inside.has(id))));
             const owner = tile && QUEST_DEFS.find(module => module.resumeAt?.(tile) && Quests.status(module.record.name) === 'inProgress');
-            if (owner) {
+            if (owner && tile) {
                 const id = owner.record.id;
                 if (!selectable.has(id) || elig.get(id)?.status !== 'READY') {
                     const reasons = !picked.has(id) ? ['quest not selected'] : this.blocked.get(id) ?? elig.get(id)?.reasons ?? ['quest unavailable'];
-                    this.host.finish(`${owner.record.name}: cannot switch quests from this area: ${reasons.join('; ')}`);
+                    const why = `${owner.record.name}: cannot switch quests from this area: ${reasons.join('; ')}`;
+                    if (stranded === null && pocketAt(QUEST_DEFS, tile) !== null) {
+                        this.host.log(`${why}; leaving by its declared way out`);
+                        if (await this.walkOut(tile)) return;
+                        this.strands.note(tile, why, Date.now());
+                    }
+                    this.host.finish(why);
                     return;
                 }
                 this.runningId = id;
@@ -292,7 +339,9 @@ export class QuestEngine implements Task {
             for (const r of rows) {
                 this.host.log(`  ${r.name}: ${r.status}${r.reasons.length ? ' — ' + r.reasons.join('; ') : ''}`);
             }
-            this.host.finish('quest queue drained — nothing left to run (per-quest status logged above)');
+            this.host.finish(stranded !== null
+                ? `stranded at ${formatTile(tile)} (${stranded}): no selected quest goes on from here`
+                : 'quest queue drained — nothing left to run (per-quest status logged above)');
             return;
         }
 
@@ -389,7 +438,10 @@ export class QuestEngine implements Task {
             this.foodDrawn.delete(id);
             this.potionsDrawn.delete(id);
             this.coinsDrawn.delete(id);
+            this.clearEngineDraws(id);
+            this.escapeDraws.delete(id);
             this.blocked.delete(id);
+            this.strandParks.delete(id);
             this.resetWatchdog();
             this.runningId = null;
             const done = this.applyBlocked(queueRows(this.order, picked, elig, this.parked, null));
@@ -413,7 +465,7 @@ export class QuestEngine implements Task {
                 const banked = await executeStep({ kind: 'deposit', keep, bank: bankFor(module), leaveOpen: true }, module.hops ?? [], m => this.host.log(`  ${m}`));
                 if (banked) {
                     this.deposited.add(id);
-                } else {
+                } else if (!(await this.bankWalkFailed(id, module, 'could not bank the spillover'))) {
                     const tries = (this.freshenTries.get(id) ?? 0) + 1;
                     this.freshenTries.set(id, tries);
                     if (tries >= FRESH_GIVE_UP) {
@@ -514,6 +566,8 @@ export class QuestEngine implements Task {
             step = module.decide(snap);
         }
 
+        if (!inQuestArea) step = this.engineDraw(module, id, snap, step);
+
         if (!inQuestArea && await this.prepareResume(module, id, snap, rows, step)) return;
 
         const partnerWaiting = (step.kind === 'wait' || step.kind === 'custom') && step.cooperative === true
@@ -588,9 +642,26 @@ export class QuestEngine implements Task {
             this.waitCount = 0;
         }
 
-        const bankAwareStep: QuestStep = step.kind === 'withdraw' || step.kind === 'deposit'
-            ? { ...step, leaveOpen: true }
-            : step;
+        const roomRepeat = step.kind === 'deposit' ? this.roomNotes.repeat(step, packIds()) : null;
+        if (roomRepeat) {
+            this.host.log(`${module.record.name}: ${roomRepeat} — parking`);
+            this.parkOrGiveUp(id, module.record.name, [roomRepeat]);
+            this.resetWatchdog();
+            this.runningId = null;
+            return;
+        }
+
+        let runStep = step;
+        const draw = (this.escapeDraws.get(id) ?? 0) < ESCAPE_DRAWS ? escapeDraw(snap, step, bankFor(module)) : null;
+        if (draw?.kind === 'withdraw') {
+            this.escapeDraws.set(id, (this.escapeDraws.get(id) ?? 0) + 1);
+            this.host.log(`  drawing a ${draw.items[0].name} as the fight's way out`);
+            runStep = draw;
+        }
+        this.lastFight = runStep.kind === 'fight' ? { id, desc: stepDesc } : null;
+        const bankAwareStep: QuestStep = runStep.kind === 'withdraw' || runStep.kind === 'deposit'
+            ? { ...runStep, leaveOpen: true }
+            : runStep;
         const startedAt = Date.now();
         const ok = await prepareQuestRetaliation(module, snap) && await executeStep(bankAwareStep, module.hops ?? [], m => {
             // Verbose keeps the repeats: a sub-log that fires once per rock is the record of a mining leg.
@@ -604,9 +675,15 @@ export class QuestEngine implements Task {
             }
         });
         const took = Date.now() - startedAt;
+        this.noteEngineDraw(id, step, ok, snap);
 
         // Why: a cooperative step may have returned because death interrupted it.
         if (await this.recoverDeathIfPending()) {
+            return;
+        }
+        const lost = runStep.kind === 'fight' ? takeLostFight() : null;
+        if (lost) {
+            this.nearDeath(id, module, stepDesc, `lost a fight: ${lost}`);
             return;
         }
 
@@ -618,6 +695,11 @@ export class QuestEngine implements Task {
                     this.host.log(`  ${line}`);
                 }
             }
+        }
+
+        if (!ok && walksToBank(step) && await this.bankWalkFailed(id, module, `could not ${stepDesc}`)) {
+            await Modals.closeIfOpen();
+            return;
         }
 
         if (ok) {
@@ -700,7 +782,8 @@ export class QuestEngine implements Task {
                 this.preparationNote(task.id, 'banking before quest preparation');
                 if (!(await task.reset.prepare(module, this.buildSnapshot(module), log))) {
                     if (++task.tries >= FRESH_GIVE_UP) {
-                        this.host.finish(`cannot safely prepare ${module.record.name}: ${task.reset.reason || 'could not reach the bank'}`);
+                        if (await this.leaveStrand(`cannot prepare ${module.record.name}`) === 'out') task.tries = 0;
+                        else this.host.finish(`cannot safely prepare ${module.record.name}: ${task.reset.reason || 'could not reach the bank'}`);
                     }
                     return;
                 }
@@ -790,7 +873,8 @@ export class QuestEngine implements Task {
             } else {
                 if (!(await task.reset.tick(module, this.buildSnapshot(module), message => this.host.log(message)))) {
                     if (++task.tries >= FRESH_GIVE_UP) {
-                        this.host.finish(`cannot safely restart ${module.record.name}: ${task.reset.reason}`);
+                        if (await this.leaveStrand(`cannot restart ${module.record.name}`) === 'out') task.tries = 0;
+                        else this.host.finish(`cannot safely restart ${module.record.name}: ${task.reset.reason}`);
                     }
                     return;
                 }
@@ -870,17 +954,103 @@ export class QuestEngine implements Task {
                 this.host.log(`  ${line}`);
             }
         }
-        this.provisioned.delete(deadId);
-        this.deposited.delete(deadId);
-        this.foodDrawn.delete(deadId);
-        this.potionsDrawn.delete(deadId);
-        this.coinsDrawn.delete(deadId);
+        this.forgetProvisioning(deadId);
         this.resetWatchdog();
         this.stepSubLog.clear();
         this.lastStepLogged = '';
         this.waitKey = '';
         this.waitCount = 0;
+        const fight = this.lastFight;
+        if (fight?.id === deadId && !this.preparation && deadModule) {
+            this.nearDeath(deadId, deadModule, fight.desc, 'died in the fight');
+        }
         return true;
+    }
+
+    /** Puts the engine's own draws ahead of the decided step: the food float once more, or the quest's banked items. */
+    private engineDraw(module: QuestModule, id: string, snap: QuestSnapshot, step: QuestStep): QuestStep {
+        const foodItem = this.host.foodItem();
+        if (module.food && module.foodAgain && foodItem && this.bankKnown) {
+            const key = foodItem.toLowerCase();
+            const plan = foodRedrawPlan(snap.inv.get(key) ?? 0, this.lastBankCounts.get(key) ?? 0, module.food, {
+                drawn: this.foodDrawn.has(id), redrawn: this.foodRedrawn.has(id), wanted: module.foodAgain(snap)
+            });
+            if (plan.qty > 0) {
+                return { kind: 'withdraw', kit: FOOD_REDRAW_KIT, items: [{ name: foodItem, qty: plan.qty }], bank: bankFor(module) };
+            }
+        }
+        if (!module.toolIds || this.bankedDrawFailed.has(id)) return step;
+        const drawn = this.bankedDraws.get(id);
+        const draw = drawBankedQuestItems(module, snap, step, {
+            skip: item => (drawn?.get(item) ?? 0) >= BANKED_DRAW_CAP,
+            foods: foodItem ? [foodItem] : []
+        });
+        return draw ? { ...draw, bank: bankFor(module) } : step;
+    }
+
+    private noteEngineDraw(id: string, step: QuestStep, ok: boolean, before: QuestSnapshot): void {
+        if (step.kind === 'deposit' && step.room !== undefined) {
+            const names = new Map<string, number>();
+            for (const item of Inventory.items()) {
+                const name = item.name ?? `obj ${item.id}`;
+                names.set(name, (names.get(name) ?? 0) + item.count);
+            }
+            const why = this.roomNotes.note(step, Inventory.free(), packIds(), names);
+            if (why) this.host.log(`  ${why}`);
+            return;
+        }
+        if (step.kind !== 'withdraw') return;
+        if (step.kit === BANKED_DRAW_KIT) {
+            if (!ok) {
+                this.bankedDrawFailed.add(id);
+                return;
+            }
+            const drawn = this.bankedDraws.get(id) ?? new Map<number, number>();
+            for (const item of step.items) {
+                if (item.id !== undefined) drawn.set(item.id, (drawn.get(item.id) ?? 0) + 1);
+            }
+            this.bankedDraws.set(id, drawn);
+        } else if (step.kit === FOOD_REDRAW_KIT) {
+            const food = step.items[0]?.name ?? '';
+            // Why: a bank walk cut short leaves the chance unspent, but food that landed spends it.
+            if (ok || Inventory.count(food) > (before.inv.get(food.toLowerCase()) ?? 0)) this.foodRedrawn.add(id);
+        }
+    }
+
+    private clearEngineDraws(id: string): void {
+        this.foodRedrawn.delete(id);
+        this.bankedDraws.delete(id);
+        this.bankedDrawFailed.delete(id);
+        this.roomNotes.clear();
+    }
+
+    /** Why: a lost fight leaves the pack short of food, so the next run provisions again as it does after a death. */
+    private forgetProvisioning(id: string): void {
+        this.provisioned.delete(id);
+        this.deposited.delete(id);
+        this.foodDrawn.delete(id);
+        this.potionsDrawn.delete(id);
+        this.coinsDrawn.delete(id);
+        this.escapeDraws.delete(id);
+        this.foodRedrawn.delete(id);
+        this.bankedDrawFailed.delete(id);
+    }
+
+    /** Why: a quest that keeps losing one fight would be retried until the account dies, so each near-death parks it and the cap holds it out. */
+    private nearDeath(id: string, module: QuestModule, desc: string, why: string): void {
+        const now = Date.now();
+        const note = this.nearDeaths.note(id, desc, now, module.maxNearDeaths);
+        this.host.log(`${module.record.name}: near-death ${note.count}/${note.cap} on '${desc}' inside a day: ${why}`);
+        const reason = note.until === null
+            ? `near-death on '${desc}': ${why}`
+            : `${note.count} near-deaths on '${desc}' inside a day: held out for ${formatDuration(note.until - now)}`;
+        if (note.until !== null) this.host.log(`${module.record.name} held out of the queue for ${formatDuration(note.until - now)}`);
+        this.forgetProvisioning(id);
+        this.parked.add(id);
+        this.parkedReasons.set(id, [reason]);
+        this.lastFight = null;
+        this.resetWatchdog();
+        this.runningId = null;
     }
 
     /** Bank the pack to nothing before a quest opens; true when the loop should yield after the trip. */
@@ -902,6 +1072,7 @@ export class QuestEngine implements Task {
             m => this.host.log(`  ${m}`)
         );
         if (emptied) this.freshened.add(id);
+        else if (await this.bankWalkFailed(id, module, 'could not bank the pack')) this.freshenTries.set(id, tries - 1);
         else if (tries >= FRESH_GIVE_UP) {
             this.block(id, ['could not prepare inventory: bank unreachable or deposit refused']);
             this.runningId = null;
@@ -960,6 +1131,7 @@ export class QuestEngine implements Task {
         this.refreshBankCounts(true);
         await Modals.closeIfOpen();
         if (prepared) this.freshened.add(id);
+        else if (await this.bankWalkFailed(id, module, 'could not bank for the resumed quest')) this.freshenTries.set(id, tries - 1);
         else if (tries >= FRESH_GIVE_UP) {
             this.block(id, ['could not prepare inventory: bank unreachable or deposit refused']);
             this.runningId = null;
@@ -981,10 +1153,8 @@ export class QuestEngine implements Task {
         this.host.noteState(rows, id, 'walking back to a bank', this.noProgressCount, this.parked.size);
         this.host.log(`${module.record.name} finished — walking back to a bank (${tries}/${RETREAT_GIVE_UP})`);
         const log = (m: string): void => this.host.log(`  ${m}`);
-        if (module.exit && !(await module.exit(log))) {
-            return false;
-        }
-        if (!(await executeStep({ kind: 'scanBank', bank: bankFor(module) }, module.hops ?? [], log))) {
+        if ((module.exit && !(await module.exit(log))) || !(await executeStep({ kind: 'scanBank', bank: bankFor(module) }, module.hops ?? [], log))) {
+            if (await this.leaveStrand(`could not walk back from ${module.record.name}`) === 'out') this.retreatTries.delete(id);
             return false;
         }
         this.retreated.add(id);
@@ -995,9 +1165,10 @@ export class QuestEngine implements Task {
         const tile = Game.tile();
         if (!tile) return false;
         for (const module of QUEST_DEFS) {
+            const id = module.record.id;
+            if (this.strands.leaveHeld(`recover:${id}`, tile, Date.now())) continue;
             const step = module.recover?.(tile);
             if (!step) continue;
-            const id = module.record.id;
             const rows = this.applyBlocked(queueRows(this.order, picked, elig, this.parked, this.runningId));
             const description = describeStep(step);
             this.host.noteState(rows, id, description, this.noProgressCount, this.parked.size);
@@ -1008,12 +1179,89 @@ export class QuestEngine implements Task {
             } else {
                 const tries = (this.recoveryTries.get(id) ?? 0) + 1;
                 this.recoveryTries.set(id, tries);
-                if (tries >= RETREAT_GIVE_UP) this.host.finish(`could not recover from ${module.record.name}: ${description} after ${tries} attempts`);
+                if (tries >= RETREAT_GIVE_UP) {
+                    // Why: the run stopped here before; now the other ways out and a teleport get a turn first.
+                    // Why: failing those, the recovery is held only while a selected quest goes on from inside, and the run stops as before otherwise.
+                    const why = `could not recover from ${module.record.name}: ${description} after ${tries} attempts`;
+                    this.recoveryTries.delete(id);
+                    if (!(await this.walkOut(tile))) {
+                        const here = Game.tile() ?? tile;
+                        const inside = pocketQuests(QUEST_DEFS, here);
+                        if (![...picked].some(q => inside.has(q) && !this.blocked.has(q))) {
+                            this.host.finish(why);
+                            return true;
+                        }
+                        this.host.log(`${why}; holding it and running only the quests that go on from here`);
+                        this.strands.noteLeaveFailed(`recover:${id}`, here, Date.now());
+                        this.strands.note(here, why, Date.now());
+                    }
+                }
             }
             return true;
         }
         this.recoveryTries.clear();
         return false;
+    }
+
+    // Why: a bank walk the planner cannot route from here fails alike for every quest started from this tile.
+    // Why: so the account leaves by the declared ways out, then a teleport, and only a tile nothing moved it from is held.
+
+    /** After a failed bank walk: `out` once the account moved, `stranded` when nothing moved it, `routable` when the tile was not the cause. */
+    private async leaveStrand(why: string): Promise<'out' | 'stranded' | 'routable'> {
+        const tile = Game.tile();
+        if (!tile) return 'routable';
+        if (this.strands.held(tile, Date.now()) !== null) return 'stranded';
+        const key = tileKey(tile);
+        if (this.routableAt?.key === key && Date.now() - this.routableAt.at < ROUTABLE_RECHECK_MS) return 'routable';
+        if (await WalkOut.bankRoute(tile) !== 'stranded') {
+            this.routableAt = { key, at: Date.now() };
+            return 'routable';
+        }
+        this.host.log(`no walk from ${formatTile(tile)} reaches a bank (${why}): leaving by the ways out`);
+        if (await this.walkOut(tile)) return 'out';
+        this.strands.note(Game.tile() ?? tile, why, Date.now());
+        return 'stranded';
+    }
+
+    /** The declared pockets left in turn, then a teleport the pack pays for; true once the account stands off `from`. */
+    private async walkOut(from: WorldTile): Promise<boolean> {
+        const log = (m: string): void => this.host.log(`  ${m}`);
+        const here = await WalkOut.leavePockets(QUEST_DEFS, this.strands, from, log);
+        const pocket = pocketAt(QUEST_DEFS, here);
+        if (tileKey(here) !== tileKey(from) && pocket === null) return true;
+        if (await WalkOut.teleportOut(here, pocket, log)) return true;
+        return tileKey(Game.tile() ?? here) !== tileKey(from);
+    }
+
+    /** A bank walk failed; true when the tile was the cause and it is handled: the account moved, or the quest parked. */
+    private async bankWalkFailed(id: string, module: QuestModule, why: string): Promise<boolean> {
+        const outcome = await this.leaveStrand(why);
+        if (outcome === 'routable') return false;
+        this.resetWatchdog();
+        if (outcome === 'stranded') {
+            const tile = Game.tile();
+            const reason = `stranded at ${formatTile(tile)}: ${why}, and no way out or teleport left it`;
+            this.host.log(`${module.record.name} ${reason} — parking`);
+            this.parkOrGiveUp(id, module.record.name, [reason]);
+            if (tile) this.strandParks.set(id, tileKey(tile));
+            this.runningId = null;
+        }
+        return true;
+    }
+
+    /** Lifts the parks a stranded tile caused once the account stands elsewhere: the tile, not the quest, stopped them. */
+    private liftStaleStrandParks(): void {
+        const tile = Game.tile();
+        if (!tile || this.strandParks.size === 0) return;
+        const here = tileKey(tile);
+        for (const [id, key] of this.strandParks) {
+            if (key === here) continue;
+            this.strandParks.delete(id);
+            if (!this.parked.delete(id)) continue;
+            this.parkedReasons.delete(id);
+            this.parkCounts.set(id, Math.max(0, (this.parkCounts.get(id) ?? 1) - 1));
+            this.host.log(`${defById(id)?.record.name ?? id}: lifted its park, the account has left the tile it was stranded on`);
+        }
     }
 
     private resetWatchdog(): void {
@@ -1059,8 +1307,10 @@ export class QuestEngine implements Task {
         this.foodDrawn.delete(id);
         this.potionsDrawn.delete(id);
         this.coinsDrawn.delete(id);
+        this.clearEngineDraws(id);
         this.retreated.delete(id);
         this.retreatTries.delete(id);
+        this.strandParks.delete(id);
         this.waitKey = '';
         this.waitCount = 0;
         this.stepSubLog.clear();
@@ -1143,6 +1393,10 @@ export class QuestEngine implements Task {
             ranged: Skills.level('ranged'),
             magic: Skills.effective('magic'),
             mining: Skills.effective('mining'),
+            defence: Skills.level('defence'),
+            hitpoints: Skills.level('hitpoints'),
+            prayerLevel: Skills.level('prayer'),
+            combatLevel: reader.combatLevel(),
             freeSlots: Inventory.free(),
             combatXp: Skills.xp('attack') + Skills.xp('strength') + Skills.xp('defence') + Skills.xp('ranged') + Skills.xp('magic') + Skills.xp('hitpoints')
         };
