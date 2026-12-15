@@ -82,8 +82,23 @@ function sourceRanarrVial(snap: QuestSnapshot): QuestStep | null {
     };
 }
 
+// Why: the pick's `inv_add` drops the thistle on the ground when the pack is full, after saying it was picked.
+
+/** One free slot for the thistle, by eating a food when the pack is full. */
+async function makeThistleRoom(log: (m: string) => void): Promise<boolean> {
+    if (Inventory.free() > 0) {
+        return true;
+    }
+    const food = Inventory.items().find(item => item.actions().includes('Eat'));
+    if (!food || !(await food.interact('Eat'))) {
+        log('no free slot for the Troll Thistle, and no food to eat for one');
+        return false;
+    }
+    return Execution.delayUntil(() => Inventory.free() > 0, 5000);
+}
+
 /** Pick the Thistle npc, which hops to another of its 5 tiles after every pick. */
-async function pickThistle(log: (m: string) => void): Promise<boolean> {
+export async function pickThistle(log: (m: string) => void): Promise<boolean> {
     if (Inventory.countById(ER_ITEM.THISTLE.id) > 0) {
         return true;
     }
@@ -100,6 +115,9 @@ async function pickThistle(log: (m: string) => void): Promise<boolean> {
             log('no Troll Thistle in the scene — walking the patch');
             await Traversal.walkResilient(THISTLE_SPOTS[attempt % THISTLE_SPOTS.length]!, { radius: 2, attempts: 2, log });
             continue;
+        }
+        if (!(await makeThistleRoom(log))) {
+            return false;
         }
         if (await thistle.interact('Pick')) {
             if (await Execution.delayUntil(() => Inventory.countById(ER_ITEM.THISTLE.id) > 0, 15_000)) {
