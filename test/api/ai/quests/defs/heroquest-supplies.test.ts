@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { Skills } from '#/bot/api/skills/Skills.js';
 
 import { Game } from '#/bot/api/game/Game.js';
@@ -16,6 +16,10 @@ import { heroSnapshot as snap } from './heroquest-snapshot.fixture.js';
 function name(step: QuestStep | null): string {
     return JSON.stringify(step ?? {});
 }
+
+// Why: the food is one setting shared by every test file, and a file that runs later expects its default.
+const chosenFood = QuestFood.name;
+afterAll(() => { QuestFood.name = chosenFood; });
 
 describe('the Black Arm disguise', () => {
     test('an empty pack buys the platebody first', () => {

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import type { WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import { ER_ITEM, type EadgarItem } from '#/bot/api/ai/quests/defs/eadgar/areas.js';
 import { decide, eadgar } from '#/bot/api/ai/quests/defs/eadgar/index.js';
@@ -87,6 +87,10 @@ const talkedTo = (step: QuestStep): string | null => {
 };
 
 const realStatus = Quests.status;
+
+// Why: the food is one setting shared by every test file, and a file that runs later expects its default.
+const chosenFood = QuestFood.name;
+afterAll(() => { QuestFood.name = chosenFood; });
 
 beforeEach(() => {
     QuestFood.name = 'Lobster';
