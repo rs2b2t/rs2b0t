@@ -91,6 +91,8 @@ export interface HandoffSpec {
     /** Display name of that object, for the offer click. */
     name: string;
     giving: boolean;
+    /** Other objects a taker accepts in place of `id`, for a partner whose turn it is to give something else. */
+    orTake?: readonly number[];
     /** Log prefix, e.g. `give-key`. */
     label: string;
     log: (m: string) => void;
@@ -106,10 +108,12 @@ export async function runHandoff(spec: HandoffSpec): Promise<boolean> {
     // Why: an item moved into the offer is gone from the pack view, so a give is believed only once the window is shut and the pack reads back.
 
     // Why: the baseline is taken with no window open, because declining an open trade to grab one kills the partner's handshake.
-    const before = Trade.active() ? null : Inventory.countById(id);
+    const wanted = giving ? [id] : [id, ...spec.orTake ?? []];
+    const carried = (): number => wanted.reduce((sum, one) => sum + Inventory.countById(one), 0);
+    const before = Trade.active() ? null : carried();
     const packReadable = (): boolean => Inventory.used() > 0;
     const landed = (): boolean => {
-        const now = Inventory.countById(id);
+        const now = carried();
         if (!giving) {
             return before === null ? now > 0 : now > before;
         }
@@ -188,7 +192,7 @@ export async function runHandoff(spec: HandoffSpec): Promise<boolean> {
         }
 
         // Why: the taker must not accept an empty offer. The giver may still be walking to the window.
-        if (!giving && !Trade.theirOffer().some(o => o.id === id)) {
+        if (!giving && !Trade.theirOffer().some(o => wanted.includes(o.id))) {
             await Execution.delayTicks(1);
             continue;
         }

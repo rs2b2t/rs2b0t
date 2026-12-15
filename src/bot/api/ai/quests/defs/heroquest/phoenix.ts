@@ -24,6 +24,8 @@ import {
 } from './areas.js';
 import { crossSideDoorIn, enterKitchen, pushPanel, returnToStreet } from './doors.js';
 import { HERO_STAGE } from './journal.js';
+import { HeroConfig } from './config.js';
+import { settleSecondKill, wantsSecondKill } from './partner.js';
 import { kitOwned, kitStep, type Purchasable } from './shops.js';
 import { heldId } from './state.js';
 
@@ -148,6 +150,15 @@ export async function snipeGrip(log: (m: string) => void): Promise<boolean> {
     return false;
 }
 
+/** A further kill for a rival that never got the keyring, then back to the meeting whatever came of it. */
+async function snipeGripAgain(log: (m: string) => void): Promise<boolean> {
+    const down = await snipeGrip(log);
+    if (!EventSignal.pending()) {
+        settleSecondKill();
+    }
+    return down;
+}
+
 /** Straven is underground in the Varrock hideout, so the cellar ladder comes before the conversation. */
 export async function handInCandlestick(log: (m: string) => void): Promise<boolean> {
     if (!(await returnToStreet(log))) {
@@ -188,6 +199,10 @@ export function phoenixArmbandStep(snap: QuestSnapshot, stage: number): QuestSte
 
         case HERO_STAGE.PHOENIX_KILLED_GRIP:
             if (heldId(snap, HERO_ID.CANDLESTICK) === 0) {
+                if (wantsSecondKill({ hasKey: heldId(snap, HERO_ID.MISC_KEY) > 0, partnerStage: HeroConfig.partnerStage })) {
+                    return snipeKitStep(snap)
+                        ?? { kind: 'custom', cooperative: true, name: 'shoot Grip again for the rival', run: snipeGripAgain };
+                }
                 return { kind: 'wait', cooperative: true, reason: 'waiting on the rival to hand over a candlestick' };
             }
             return customStep('give Straven the candlestick', handInCandlestick);

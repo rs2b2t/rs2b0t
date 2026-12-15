@@ -1,4 +1,4 @@
-import { customStep, waitStep } from '../../engine/questSteps.js';
+import { customStep } from '../../engine/questSteps.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
@@ -244,6 +244,18 @@ export async function handInCandlestick(log: (m: string) => void): Promise<boole
         () => Inventory.countById(HERO_ID.ARMBAND) > 0, log, 60_000);
 }
 
+/** Grip's keyring, by way of the rival's shot, then the chest it opens. */
+function candlestickStep(snap: QuestSnapshot): QuestStep {
+    if (heldId(snap, HERO_ID.GRIP_KEYS) > 0) {
+        return customStep('open the treasure room and the chest', lootCandlesticks);
+    }
+    // Why: Grip re-issues the spare whenever the bot holds none, so a bot that fetches after every trade swaps keys with its rival forever and never lures him onto the slit.
+    if (heldId(snap, HERO_ID.MISC_KEY) === 0 && shouldFetchKey()) {
+        return customStep('ask Grip for a job, which hands over his spare key', askGripForKey);
+    }
+    return { kind: 'custom', cooperative: true, name: 'lure Grip to the arrow slit for the rival', run: lureGripAndTakeKeyring };
+}
+
 /** The Black Arm half of the armband, from Katrine's task to her reward. */
 export function blackarmArmbandStep(snap: QuestSnapshot, stage: number): QuestStep | null {
     switch (stage) {
@@ -281,18 +293,12 @@ export function blackarmArmbandStep(snap: QuestSnapshot, stage: number): QuestSt
             return customStep('report to Grip as his new deputy', askGripForKey);
 
         case HERO_STAGE.BLACKARM_PAPERS_GIVEN:
-            if (heldId(snap, HERO_ID.GRIP_KEYS) > 0) {
-                return customStep('open the treasure room and the chest', lootCandlesticks);
-            }
-            // Why: Grip re-issues the spare whenever the bot holds none, so a bot that fetches after every trade swaps keys with its rival forever and never lures him onto the slit.
-            if (heldId(snap, HERO_ID.MISC_KEY) === 0 && shouldFetchKey()) {
-                return customStep('ask Grip for a job, which hands over his spare key', askGripForKey);
-            }
-            return { kind: 'custom', cooperative: true, name: 'lure Grip to the arrow slit for the rival', run: lureGripAndTakeKeyring };
+            return candlestickStep(snap);
 
         case HERO_STAGE.BLACKARM_LOOTED:
+            // Why: the chest fills again whenever no candlestick is held or banked, so lost ones are looted anew.
             if (heldId(snap, HERO_ID.CANDLESTICK) === 0) {
-                return waitStep('the chest is looted but no candlestick is carried');
+                return candlestickStep(snap);
             }
             return customStep('give Katrine the candlestick', handInCandlestick);
 
