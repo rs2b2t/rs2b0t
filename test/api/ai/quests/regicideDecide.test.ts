@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
 import { QuestLoadout } from '#/bot/api/ai/quests/gear.js';
-import { RG_ITEM } from '#/bot/api/ai/quests/defs/regicide/areas.js';
+import { RG_ITEM, regicideArea } from '#/bot/api/ai/quests/defs/regicide/areas.js';
 import { decide } from '#/bot/api/ai/quests/defs/regicide/index.js';
 import { RG_FLAG, RG_STAGE } from '#/bot/api/ai/quests/defs/regicide/journal.js';
 import { ARROW_TARGET, COAL_TARGET, FOOD_TARGET, RETURN_KIT, ROPE_TARGET, STILL_FOOD, WOOL_TARGET } from '#/bot/api/ai/quests/defs/regicide/supplies.js';
@@ -78,6 +78,14 @@ describe('Regicide decide()', () => {
         const step = decide(snapshot({ stage: RG_STAGE.SPOKEN_LATHAS, tile: PASS, carried: [] }));
         expect(step.kind).toBe('wait');
         expect(step.kind === 'wait' && step.reason).toContain('not equipped for Tirannwn');
+    });
+
+    test('a dungeon outside the pass is the mainland, so the kit is fetched', () => {
+        const edgeville = { x: 3095, z: 9898, level: 0 };
+        expect(regicideArea(edgeville)).toBe('mainland');
+        expect(regicideArea(PASS)).toBe('pass');
+        expect(regicideArea({ x: 2014, z: 4711, level: 1 })).toBe('pass');
+        expect(decide(snapshot({ stage: RG_STAGE.SPOKEN_LATHAS, tile: edgeville, carried: [], banked: KIT })).kind).not.toBe('wait');
     });
 
     test('a kitted pack outside Tirannwn walks the pass', () => {
