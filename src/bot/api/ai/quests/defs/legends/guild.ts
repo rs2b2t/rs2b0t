@@ -1,5 +1,7 @@
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
+import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
+import { Modals } from '../../../../ui/widgets/Modals.js';
 import { Reach } from '../../../../walking/Reach.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { Quests } from '../../../../ui/questlog/Quests.js';
@@ -7,10 +9,18 @@ import { LEGENDS_QUEST, LQ_ID, LQ_LOC, LQ_LOC_ID, LQ_NPC, LQ_TILE } from './area
 import { LegendsConfig } from './config.js';
 import { driveUntil, heldId, locNear, modalText, promptLoc, settleScene } from './scene.js';
 
-/** Inside the guild wall: the gate sits on z=3349 and everything past it is the compound. */
+// Why: the ground beside the drive is outside the wall, and Seers' Village lies due north of the compound, so a box with no northern bound reads its bank as inside.
+
+/** Whether a tile is inside the guild wall: the drive north of the gate (z=3349), or the compound it opens into. */
+export function insideGuildWall(tile: { x: number; z: number; level: number }): boolean {
+    const within = (x1: number, x2: number, z1: number, z2: number): boolean => tile.x >= x1 && tile.x <= x2 && tile.z >= z1 && tile.z <= z2;
+    return tile.level === 0 && (within(2726, 2731, 3350, 3363) || within(2721, 2736, 3363, 3386)
+        || within(2720, 2737, 3364, 3386) || within(2719, 2738, 3364, 3385));
+}
+
 export function insideGuild(): boolean {
     const here = Game.tile();
-    return here !== null && here.level === 0 && here.z >= 3350 && here.x >= 2716 && here.x <= 2740 && here.z <= 3390;
+    return here !== null && insideGuildWall(here);
 }
 
 /** Inside the main hall, behind the Legends Guild doors. */
@@ -19,8 +29,8 @@ export function inMainHall(): boolean {
     return here !== null && here.level === 0 && here.x >= 2722 && here.x <= 2733 && here.z >= 3374 && here.z <= 3390;
 }
 
-// Why: At stage 0, Open starts the guard dialogue instead of crossing the gate.
-// Why: the guard's "Yes, I'd like to talk to Grand Vizier Erkle" branch opens the gate and teleports you through, the only way in before the quest starts.
+// Why: `open_legends_gate` looks for a guard within 14 tiles and swings the gate for anyone past `legends_not_started`; before that the guard talks first, and his "Yes, I'd like to talk to Grand Vizier Erkle" branch opens the same gate and takes you through.
+// Why: so the gate is what is clicked at every stage: the guards patrol both sides of it, and a walk after one inside runs at the shut gate and dismisses the talk it brings.
 
 const GUARD_PREFER = [
     "Yes, I'd like to talk to Grand Vizier Erkle",
@@ -30,82 +40,85 @@ const GUARD_PREFER = [
     'Which quests do I need to complete?'
 ];
 
-// Why: Failed eligibility can end without an entry option, so detect the closed gate instead of retrying the guard indefinitely.
-const GUARD_REFUSED = /complete more quests|107 quest points|quest point/i;
+const GUARD_REFUSED = /complete more quests|need to have 107 quest points/i;
+/** His answer to "Which quests do I need to complete?". */
+const GUARD_DETAIL = /complete the following quests|just one:/i;
 
-// Why: `legends_guard_start` only has a conversation before the quest starts; from stage 1 on he nods you past and says nothing, so `Reach.npcDialog` would wait out its budget on a chat that never comes.
-// Why: from then on the gate is the way in: `open_legends_gate` looks for a guard within 14 tiles, has him nod, and swings the doors for anyone past `legends_not_started`.
+/** What the guard said an account lacks, from the conversation's pages in order; null when he refused nothing. */
+export function guardRefusal(pages: readonly string[]): string | null {
+    const refused = pages.find(page => GUARD_REFUSED.test(page));
+    if (!refused) {
+        return null;
+    }
+    const detail = pages.find(page => GUARD_DETAIL.test(page));
+    return detail && detail !== refused ? `${refused} ${detail}` : refused;
+}
 
-/** The gate line; north of it is the guild side. */
-const GUILD_GATE_Z = 3349;
+/** Opens before the step is left to its retry: each lets you through, or brings a guard who talks. */
+const GATE_TRIES = 4;
+const GUARD_TALK_MS = 60_000;
+/** Looks with the chat gone before the guard's talk counts as over; the gate takes a few ticks to let you through after his last page. */
+const TALK_OVER_LOOKS = 8;
 
-const pastGuildGate = (): boolean => {
-    const here = Game.tile();
-    return here !== null && here.level === 0 && here.x >= 2722 && here.x <= 2733 && here.z > GUILD_GATE_Z;
-};
-
-/** Open the guild gate, which needs no conversation once the quest has begun. */
-async function walkThroughGate(log: (m: string) => void): Promise<boolean> {
-    for (const id of [LQ_LOC_ID.GUILD_GATE_L, LQ_LOC_ID.GUILD_GATE_R]) {
-        const opened = await promptLoc(
+/** Open the guild gate, and answer the guard it brings to an account that has not begun the quest. */
+async function askGate(log: (m: string) => void): Promise<boolean> {
+    for (let attempt = 0; attempt < GATE_TRIES; attempt++) {
+        const pages: string[] = [];
+        let quiet = 0;
+        // Why: his refusal is a page in the middle of the talk, so every page is noted as it shows, and the talk is run to its end for the quests he names.
+        const settled = (): boolean => {
+            if (insideGuild()) {
+                return true;
+            }
+            if (ChatDialog.isOpen() || ChatDialog.canContinue() || Modals.isOpen()) {
+                quiet = 0;
+                const page = modalText();
+                if (page !== '' && page !== pages.at(-1)) {
+                    pages.push(page);
+                }
+            } else if (pages.length > 0) {
+                quiet++;
+            }
+            return quiet >= TALK_OVER_LOOKS;
+        };
+        await promptLoc(
             {
                 name: LQ_LOC.GUILD_GATE,
                 op: 'Open',
                 near: LQ_TILE.GUARD,
                 within: 6,
-                id,
-                expect: pastGuildGate,
-                expectMs: 12_000
+                id: attempt % 2 === 0 ? LQ_LOC_ID.GUILD_GATE_L : LQ_LOC_ID.GUILD_GATE_R,
+                prefer: GUARD_PREFER,
+                expect: settled,
+                expectMs: GUARD_TALK_MS
             },
             log
         );
-        if (opened) {
+        if (insideGuild()) {
             await settleScene();
             return true;
         }
+        const refused = guardRefusal(pages);
+        if (refused) {
+            log(`the Legends guard refused entry: ${refused.slice(0, 300)}`);
+            return false;
+        }
+        await Execution.delayTicks(2);
     }
     log('the Legends Guild gate would not open');
     return false;
 }
 
-/** Talk the patrolling guard into opening the gate. */
+/** Through the guild gate, from wherever the account stands. */
 export async function enterGuild(log: (m: string) => void): Promise<boolean> {
-    if (insideGuild() || pastGuildGate()) {
+    if (insideGuild()) {
         return true;
     }
     if (!(await Traversal.walkResilient(LQ_TILE.GUARD, { radius: 3, attempts: 3, timeoutMs: 180_000, log }))) {
         return false;
     }
     await settleScene();
-    if (Quests.status(LEGENDS_QUEST) !== 'notStarted') {
-        return walkThroughGate(log);
-    }
-    // Why: the guard patrols, so the leash-limited `gotoNpc` loses him; `Reach` searches the scene and lets the server chase.
-    const status = await Reach.npcDialog({ name: LQ_NPC.GUARD, near: LQ_TILE.GUARD, log });
-    if (status !== 'done') {
-        log('the Legends guard never opened a dialogue');
-        return false;
-    }
-    // Why: the gate opens inside the conversation and teleports us through, so the goal is the tile.
-    // Why: the refusal is caught while the chat is still up, since it's gone from `modalText` once the conversation closes.
-    let refused = '';
-    const entered = await driveUntil(
-        () => {
-            if (refused === '' && GUARD_REFUSED.test(modalText())) {
-                refused = modalText();
-            }
-            return insideGuild();
-        },
-        GUARD_PREFER,
-        log,
-        60_000
-    );
-    if (!entered) {
-        log(refused === ''
-            ? 'the guard conversation ended with the gate still shut'
-            : `the Legends guard refused entry — ${refused.slice(0, 200)}`);
-    }
-    return entered;
+    return askGate(log);
 }
 
 const START_PREFER = [
