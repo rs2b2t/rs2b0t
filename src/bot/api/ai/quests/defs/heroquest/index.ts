@@ -28,6 +28,7 @@ import { featherStep } from './feather.js';
 import { HERO_STAGE, readHeroQuestProgress } from './journal.js';
 import { decideHeroHandoff, heroHandoffStep, shouldFetchKey } from './partner.js';
 import { phoenixArmbandStep, snipeKitStep } from './phoenix.js';
+import { roomStep } from './room.js';
 import { anywhere, bankedId, heldId } from './state.js';
 
 /** The 3 the quest is graded on, all taken from the pack by Achietties. */
@@ -136,7 +137,8 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         ready: gang !== 'phoenix' || snipeKitStep(snap) === null
     });
     if (handoff) {
-        return heroHandoffStep(handoff);
+        const room = handoff === 'take-key' || handoff === 'take-candlestick' ? roomStep(snap, 1, 'what the rival hands over') : null;
+        return room ? egress(snap, room) : heroHandoffStep(handoff);
     }
 
     if (anywhere(snap, HERO_ID.ARMBAND) === 0) {

@@ -11,6 +11,7 @@ import { Npcs } from '../../../../npcs/Npcs.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { openContainer, talkAndClose, talkUntil } from '../../exec/legs.js';
 import { driveChoice, promptLoc } from '../../exec/prompts.js';
+import { eatForRoom } from '../../exec/room.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import {
     GRIP,
@@ -30,6 +31,7 @@ import {
 import { crossTreasureDoorIn, crossTreasureDoorOut, enterBrimhavenHq, enterMansion, returnToStreet } from './doors.js';
 import { HERO_STAGE } from './journal.js';
 import { HeroHandoffState, shouldFetchKey } from './partner.js';
+import { roomStep } from './room.js';
 import { kitOwned, kitStep, type Purchasable } from './shops.js';
 import { heldId } from './state.js';
 
@@ -64,6 +66,8 @@ const LURE_HOLD_MS = 12_000;
 /** How long the cabinet takes to raise the guard's challenge. */
 const DIALOG_MS = 6_000;
 const GROUND_RANGE = 12;
+/** Pete's two candlesticks. Grip's keyring wants one more slot before them. */
+const CHEST_ROOM = 2;
 
 /** The disguise: bought, withdrawn, then worn. */
 export function disguiseStep(snap: QuestSnapshot): QuestStep | null {
@@ -114,7 +118,7 @@ async function takeKeyring(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     const before = Inventory.countById(HERO_ID.GRIP_KEYS);
-    if (!(await drop.interact('Take'))) {
+    if (!(await eatForRoom(1, "Grip's keyring", log)) || !(await drop.interact('Take'))) {
         return false;
     }
     const took = await Execution.delayUntil(() => Inventory.countById(HERO_ID.GRIP_KEYS) > before, 8_000);
@@ -217,6 +221,11 @@ export async function lootCandlesticks(log: (m: string) => void): Promise<boolea
         await crossTreasureDoorOut(log);
         return false;
     }
+    // Why: the search moves the journal on whether or not the candlesticks fit, and the server lays what does not fit on the floor.
+    if (Inventory.countById(HERO_ID.CANDLESTICK) === 0 && !(await eatForRoom(CHEST_ROOM, 'the two candlesticks', log))) {
+        await crossTreasureDoorOut(log);
+        return false;
+    }
     await promptLoc({
         name: 'Chest',
         op: 'Search',
@@ -244,8 +253,20 @@ export async function handInCandlestick(log: (m: string) => void): Promise<boole
         () => Inventory.countById(HERO_ID.ARMBAND) > 0, log, 60_000);
 }
 
+// Why: the spare key gives its slot back at the trade, and a bot in the hall without the keyring goes to no bank, since Grip may fall while it is away.
+function candlestickRoom(snap: QuestSnapshot): number {
+    if (heldId(snap, HERO_ID.GRIP_KEYS) > 0 || heldId(snap, HERO_ID.MISC_KEY) > 0) {
+        return CHEST_ROOM;
+    }
+    return inMansion(snap.tile) ? 1 : CHEST_ROOM + 1;
+}
+
 /** Grip's keyring, by way of the rival's shot, then the chest it opens. */
 function candlestickStep(snap: QuestSnapshot): QuestStep {
+    const room = roomStep(snap, candlestickRoom(snap), "Grip's keyring and the chest's two candlesticks");
+    if (room) {
+        return room;
+    }
     if (heldId(snap, HERO_ID.GRIP_KEYS) > 0) {
         return customStep('open the treasure room and the chest', lootCandlesticks);
     }

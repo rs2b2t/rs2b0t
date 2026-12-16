@@ -17,6 +17,7 @@ import {
     GERRANT, HERO_ID, HERO_LOC, HERO_NAMED, HERO_NPC, HERO_SHOP, HERO_TILE, VELRAK,
     inDeepDungeon, inVelrakCell
 } from './areas.js';
+import { roomStep } from './room.js';
 import { anywhere, bankedId, foodName, heldFood, heldId, liveItem } from './state.js';
 
 const BAIT_TARGET = 60;
@@ -329,7 +330,7 @@ export function eelStep(snap: QuestSnapshot, herblore = Skills.level('herblore')
         }
         return bankedId(snap, HERO_ID.SLIME) > 0
             ? withdraw(HERO_NAMED.SLIME, 1, HERO_ID.SLIME)
-            : customStep('ask Gerrant for a jar of blamish slime', askGerrantForSlime);
+            : roomStep(snap, 1, "Gerrant's jar of slime") ?? customStep('ask Gerrant for a jar of blamish slime', askGerrantForSlime);
     }
     if (bankedId(snap, HERO_ID.HARRALANDER_VIAL) > 0) {
         return withdraw(HERO_NAMED.HARRALANDER_VIAL, 1, HERO_ID.HARRALANDER_VIAL);
