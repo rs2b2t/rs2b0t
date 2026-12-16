@@ -8,7 +8,7 @@ import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { talkAndClose, talkUntil } from '../../exec/legs.js';
-import { enterHideout, talkInHideout } from '../shieldofarrav/hideout.js';
+import { enterStravenSide, talkInHideout } from '../shieldofarrav/hideout.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import {
     ALFONSE,
@@ -164,7 +164,7 @@ export async function handInCandlestick(log: (m: string) => void): Promise<boole
     if (!(await returnToStreet(log))) {
         return false;
     }
-    if (!(await enterHideout(log))) {
+    if (!(await enterStravenSide(log))) {
         return false;
     }
     return talkUntil(STRAVEN_ARMBAND, STRAVEN_ARMBAND.prefer,
