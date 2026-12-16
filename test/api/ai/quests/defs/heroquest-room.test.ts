@@ -40,8 +40,9 @@ test('a bank trip for room keeps the quest items and caps the food', () => {
 
 test("a full pack is banked before Gerrant's jar", () => {
     const full = pack([HERO_ID.HARRALANDER_VIAL, 1], [ROPE, 27]);
-    expect(eelStep(snap(full), 60)).toMatchObject({ kind: 'deposit', keepIds: [HERO_ID.HARRALANDER_VIAL] });
-    expect(eelStep(snap(pack([HERO_ID.HARRALANDER_VIAL, 1])), 60)).toMatchObject({ kind: 'custom' });
+    const levels = { herblore: 60, fishing: 60, cooking: 60 };
+    expect(eelStep(snap(full), levels)).toMatchObject({ kind: 'deposit', keepIds: [HERO_ID.HARRALANDER_VIAL] });
+    expect(eelStep(snap(pack([HERO_ID.HARRALANDER_VIAL, 1])), levels)).toMatchObject({ kind: 'custom' });
 });
 
 test('the chest is not searched without room for both candlesticks', async () => {

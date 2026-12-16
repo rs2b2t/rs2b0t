@@ -30,10 +30,32 @@ const JAILER_TICKS = 300;
 /** The Blamish oil's brew level (`brew_potion.struct`), which also covers identifying the herb at 20. */
 export const BLAMISH_HERBLORE = 25;
 
-/** Null when the brew can go ahead; 0 is an unread level and does not gate. */
-export function eelHerbloreGate(herblore: number): string | null {
-    return herblore > 0 && herblore < BLAMISH_HERBLORE
-        ? `the lava eel wants Herblore ${BLAMISH_HERBLORE} (have ${herblore})`
+/** The lava spot's Fishing level and the eel's Cooking level. */
+const EEL_FISHING = 53;
+const EEL_COOKING = 53;
+
+export interface EelLevels {
+    herblore: number;
+    fishing: number;
+    cooking: number;
+}
+
+function eelLevels(): EelLevels {
+    return { herblore: Skills.level('herblore'), fishing: Skills.level('fishing'), cooking: Skills.level('cooking') };
+}
+
+// Why: the oil, the oily rod and the eel are untradeable, so each is only ever made at its level and nothing the chain could fetch makes up for one.
+
+/** The levels short for what is left of the chain, or null when it can go ahead; 0 is an unread level and does not gate. */
+export function eelLevelGate(levels: EelLevels, ahead: { brew: boolean; fish: boolean }): string | null {
+    const wants = [
+        { skill: 'Herblore', need: BLAMISH_HERBLORE, have: levels.herblore, ahead: ahead.brew },
+        { skill: 'Fishing', need: EEL_FISHING, have: levels.fishing, ahead: ahead.fish },
+        { skill: 'Cooking', need: EEL_COOKING, have: levels.cooking, ahead: true }
+    ];
+    const short = wants.filter(want => want.ahead && want.have > 0 && want.have < want.need);
+    return short.length > 0
+        ? `the lava eel wants ${short.map(want => `${want.skill} ${want.need} (have ${want.have})`).join(', ')}`
         : null;
 }
 
@@ -275,9 +297,16 @@ function keyStep(snap: QuestSnapshot): QuestStep | null {
  * Slime, rod, bait, vial, herb, oil, oiled rod, keys, eel, fire. Each branch is a function of what is
  * carried, so a restart anywhere in the chain picks it up where it stopped.
  */
-export function eelStep(snap: QuestSnapshot, herblore = Skills.level('herblore')): QuestStep | null {
+export function eelStep(snap: QuestSnapshot, levels = eelLevels()): QuestStep | null {
     if (anywhere(snap, HERO_ID.LAVA_EEL) > 0) {
         return null;
+    }
+    // Why: every level is judged before the first errand, as the druids, the Jailer and Velrak are long walks to a brew, a spot or a range that refuses.
+    const fish = anywhere(snap, HERO_ID.RAW_LAVA_EEL) === 0;
+    const brew = fish && anywhere(snap, HERO_ID.OILY_ROD) === 0 && anywhere(snap, HERO_ID.BLAMISH_OIL) === 0;
+    const short = eelLevelGate(levels, { brew, fish });
+    if (short) {
+        return waitStep(short);
     }
     if (heldId(snap, HERO_ID.RAW_LAVA_EEL) > 0) {
         return customStep('cook the lava eel at Catherby', cookLavaEel);
@@ -312,12 +341,6 @@ export function eelStep(snap: QuestSnapshot, herblore = Skills.level('herblore')
     }
     if (bankedId(snap, HERO_ID.BLAMISH_OIL) > 0) {
         return withdraw(HERO_NAMED.BLAMISH_OIL, 1, HERO_ID.BLAMISH_OIL);
-    }
-
-    // Why: below 25 the slime, herb and vial errands end in a brew that refuses, and below 20 the herb's Identify fails, so the chain looped on that step.
-    const short = eelHerbloreGate(herblore);
-    if (short) {
-        return waitStep(short);
     }
 
     if (heldId(snap, HERO_ID.HARRALANDER_VIAL) > 0) {

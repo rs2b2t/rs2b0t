@@ -6,7 +6,7 @@ import { Inventory } from '#/bot/api/inventory/Inventory.js';
 import { Shop } from '#/bot/api/shop/Shop.js';
 import { HERO_ID, HERO_NAMED, HERO_TILE } from '#/bot/api/ai/quests/defs/heroquest/areas.js';
 import { disguiseOwned, disguiseStep } from '#/bot/api/ai/quests/defs/heroquest/blackarm.js';
-import { eelHerbloreGate, eelStep } from '#/bot/api/ai/quests/defs/heroquest/eel.js';
+import { eelLevelGate, eelStep } from '#/bot/api/ai/quests/defs/heroquest/eel.js';
 import { combatKitStep, featherStep } from '#/bot/api/ai/quests/defs/heroquest/feather.js';
 import { snipeKitOwned, snipeKitStep } from '#/bot/api/ai/quests/defs/heroquest/phoenix.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
@@ -154,28 +154,44 @@ describe('the lava eel chain', () => {
     });
 });
 
-describe('the lava eel Herblore gate', () => {
-    test('below 25 the herb, vial and slime errands wait on the level', () => {
+describe('the lava eel level gate', () => {
+    const levels = (over: Partial<{ herblore: number; fishing: number; cooking: number }> = {}) => ({ herblore: 25, fishing: 53, cooking: 53, ...over });
+
+    test('below Herblore 25 the herb, vial and slime errands wait on the level', () => {
         for (const herblore of [3, 19, 20, 24]) {
-            const step = eelStep(snap({ invIds: new Map([[HERO_ID.UNID_HARRALANDER, 1]]) }), herblore);
+            const step = eelStep(snap({ invIds: new Map([[HERO_ID.UNID_HARRALANDER, 1]]) }), levels({ herblore }));
             expect(step).toMatchObject({ kind: 'wait', reason: `the lava eel wants Herblore 25 (have ${herblore})` });
         }
-        expect(eelStep(snap({ invIds: new Map([[HERO_ID.HARRALANDER_VIAL, 1]]) }), 10)).toMatchObject({ kind: 'wait' });
-        expect(eelStep(snap(), 10)).toMatchObject({ kind: 'wait' });
+        expect(eelStep(snap({ invIds: new Map([[HERO_ID.HARRALANDER_VIAL, 1]]) }), levels({ herblore: 10 }))).toMatchObject({ kind: 'wait' });
+        expect(eelStep(snap(), levels({ herblore: 10 }))).toMatchObject({ kind: 'wait' });
     });
 
-    test('at 25 the unidentified herb is identified', () => {
-        expect(name(eelStep(snap({ invIds: new Map([[HERO_ID.UNID_HARRALANDER, 1]]) }), 25))).toContain('identify');
+    test('below Fishing 53 or Cooking 53 nothing is walked for, and every short level is named', () => {
+        const none = levels({ herblore: 10, fishing: 40, cooking: 52 });
+        expect(eelStep(snap(), none)).toMatchObject({
+            kind: 'wait', reason: 'the lava eel wants Herblore 25 (have 10), Fishing 53 (have 40), Cooking 53 (have 52)'
+        });
+        const rod = snap({ invIds: new Map([[HERO_ID.OILY_ROD, 1], [HERO_ID.FISHING_BAIT, 40]]) });
+        expect(eelStep(rod, levels({ fishing: 52 }))).toMatchObject({ kind: 'wait', reason: 'the lava eel wants Fishing 53 (have 52)' });
+        expect(eelStep(snap(), levels({ cooking: 52 }))).toMatchObject({ kind: 'wait', reason: 'the lava eel wants Cooking 53 (have 52)' });
     });
 
-    test('with the oil made the level no longer gates the rod', () => {
-        const step = eelStep(snap({ invIds: new Map([[HERO_ID.BLAMISH_OIL, 1], [HERO_ID.FISHING_ROD, 1]]) }), 10);
-        expect(name(step)).toContain('rub the blamish oil');
+    test('a level behind the chain no longer gates it', () => {
+        const oil = snap({ invIds: new Map([[HERO_ID.BLAMISH_OIL, 1], [HERO_ID.FISHING_ROD, 1]]) });
+        expect(name(eelStep(oil, levels({ herblore: 10 })))).toContain('rub the blamish oil');
+        const raw = snap({ bankIds: new Map([[HERO_ID.RAW_LAVA_EEL, 1]]) });
+        expect(eelStep(raw, levels({ herblore: 10, fishing: 10 }))).toMatchObject({ kind: 'withdraw' });
+        expect(eelStep(raw, levels({ cooking: 10 }))).toMatchObject({ kind: 'wait' });
+        expect(eelStep(snap({ bankIds: new Map([[HERO_ID.LAVA_EEL, 1]]) }), levels({ cooking: 10 }))).toBeNull();
+    });
+
+    test('at the levels the unidentified herb is identified', () => {
+        expect(name(eelStep(snap({ invIds: new Map([[HERO_ID.UNID_HARRALANDER, 1]]) }), levels()))).toContain('identify');
     });
 
     test('an unread level does not gate', () => {
-        expect(eelHerbloreGate(0)).toBeNull();
-        expect(eelHerbloreGate(25)).toBeNull();
+        expect(eelLevelGate({ herblore: 0, fishing: 0, cooking: 0 }, { brew: true, fish: true })).toBeNull();
+        expect(eelLevelGate(levels(), { brew: true, fish: true })).toBeNull();
     });
 });
 
