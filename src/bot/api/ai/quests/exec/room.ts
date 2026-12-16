@@ -2,7 +2,9 @@
 import { reader } from '../../../../adapter/ClientAdapter.js';
 import { Bank } from '../../../bank/Bank.js';
 import { Execution } from '../../../execution/Execution.js';
-import { Inventory } from '../../../inventory/Inventory.js';
+import { Inventory, type InvItem } from '../../../inventory/Inventory.js';
+import { isFoodItem } from '../../../combat/food.js';
+import { QuestFood } from '../food.js';
 import { describeTrims, packHoldings, planRoomTrims, withdrawSlots, type RoomKeep, type RoomTrim } from '../engine/room.js';
 import type { QuestStep } from '../engine/types.js';
 
@@ -84,11 +86,16 @@ export async function roomForWithdraw(step: Extract<QuestStep, { kind: 'withdraw
 
 // Why: most quest scripts hand an object over only with a free slot, or drop it on the floor without one, so the slot is made before the op.
 
-/** Eats food until the pack has `slots` free ones; false, naming what needed them, when no food is left to eat. */
-export async function eatForRoom(slots: number, what: string, log: (m: string) => void): Promise<boolean> {
+/** Eats food until the pack has `slots` free ones; false, naming what needed them, when no food `edible` allows is left to eat. */
+export async function eatForRoom(
+    slots: number,
+    what: string,
+    log: (m: string) => void,
+    edible: (item: InvItem) => boolean = () => true
+): Promise<boolean> {
     for (let bite = 0; bite < slots && Inventory.free() < slots; bite++) {
         const before = Inventory.free();
-        const food = Inventory.items().find(item => item.actions().includes('Eat'));
+        const food = Inventory.items().find(item => item.actions().includes('Eat') && edible(item));
         if (!food || !(await food.interact('Eat'))) {
             break;
         }
@@ -99,4 +106,19 @@ export async function eatForRoom(slots: number, what: string, log: (m: string) =
     }
     log(`${slots} free ${slots === 1 ? 'slot' : 'slots'} needed for ${what}, ${Inventory.free()} here, and no food left to eat for room`);
     return false;
+}
+
+// Why: a shop and a picked crop put nothing into a full pack, and the walk there was spent before either said so.
+// Why: a shared step does not know what its quest gathers, and cabbages, onions, bread and cheese are quest items that carry Eat, so only the food chosen for the quests makes room.
+
+/** Makes `slots` free ones for what a step is about to fetch, eating only the quests' food. */
+export function roomForFetch(slots: number, what: string, log: (m: string) => void): Promise<boolean> {
+    const food = QuestFood.name;
+    return eatForRoom(slots, what, log, item => food !== null && isFoodItem(item.name, food));
+}
+
+/** Slots one more `item` takes: none when it stacks on one already held. */
+export function slotsForOne(item: string): number {
+    const held = Inventory.first(item);
+    return held !== null && cacheStackable(held.id) ? 0 : 1;
 }

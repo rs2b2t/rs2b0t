@@ -20,7 +20,7 @@ import type { QuestStep } from '../engine/types.js';
 import { gotoNpc, talkThrough, type LadderHop } from './primitives.js';
 import { buyPurseTopUp } from '../engine/provisioning.js';
 import { NO_ROOM } from '../engine/room.js';
-import { depositForRoom, roomForWithdraw } from './room.js';
+import { depositForRoom, roomForFetch, roomForWithdraw, slotsForOne } from './room.js';
 import { runFightStep } from './fight.js';
 
 /** How deep into the straight-line shortlist to look before giving up. */
@@ -126,6 +126,9 @@ export async function executeStep(step: QuestStep, hops: LadderHop[], log: (m: s
         }
         case 'pickLoc': {
             const before = Inventory.count(step.item);
+            if (!(await roomForFetch(slotsForOne(step.item), step.item, log))) {
+                return false;
+            }
             const loc = Locs.query().name(step.loc).action(step.op).within(10).nearest();
             if (!loc) {
                 return ensureAt(step.anchor, 2, log);
@@ -277,6 +280,10 @@ export async function executeStep(step: QuestStep, hops: LadderHop[], log: (m: s
             const owned = () => Inventory.count(step.item) + (step.alternative ? Inventory.count(step.alternative) : 0);
             const before = owned();
             const purse = buyPurseTopUp(Inventory.count('Coins'), step.estGp);
+            const purseSlot = purse.need && Inventory.count('Coins') === 0 ? 1 : 0;
+            if (!(await roomForFetch(slotsForOne(step.item) + purseSlot, `${step.item} from ${step.shop.npc}`, log))) {
+                return false;
+            }
             if (purse.need) {
                 // Why: `reachableBank` picks by walking cost, and Shilo's teller has no booth behind its map icon, so `Banking.open` needs the npc access the location declares.
                 if (!(await openBankLeg('buy: no known bank for coins', step.bank, log))) {

@@ -337,6 +337,7 @@ describe('the firebird feather chain', () => {
         spyOn(Shop, 'close').mockResolvedValue(undefined);
         spyOn(Shop, 'stock').mockReturnValue([{ name: 'Rune plateskirt', count: 1, slot: 0 }]);
         const buy = spyOn(Shop, 'buy').mockResolvedValue(1);
+        spyOn(Inventory, 'free').mockReturnValue(10);
         spyOn(Inventory, 'count').mockImplementation(name => name === 'Coins' ? 100_000
             : name === 'Rune plateskirt' ? buy.mock.calls.length : 0);
         expect(await step.run(() => {})).toBe(true);
