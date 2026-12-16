@@ -654,7 +654,7 @@ describe('Legends Quest decide', () => {
 
     // Why: the outer gate shuts behind whoever picked it and the boulders drop back down, so a second descent is paid for in full.
     test('a re-descent fetches the lockpick and pickaxe again', () => {
-        const kit = [LQ_ID.RUNE_AXE, LQ_ID.MACHETE, LQ_ID.BULLROARER, LQ_ID.YOMMI_SEEDS_GERM, LQ_ID.UNPOWERED_ORB, LQ_ID.COSMIC_RUNE, LQ_ID.COSMIC_RUNE, LQ_ID.COSMIC_RUNE];
+        const kit = [LQ_ID.MAP_COMPLETE, LQ_ID.RUNE_AXE, LQ_ID.MACHETE, LQ_ID.BULLROARER, LQ_ID.YOMMI_SEEDS_GERM, LQ_ID.UNPOWERED_ORB, LQ_ID.COSMIC_RUNE, LQ_ID.COSMIC_RUNE, LQ_ID.COSMIC_RUNE];
         const lean = snap({
             stage: LQ_STAGE.SACRED_WATER,
             invIds: [...kit, ...Array.from({ length: 30 }, () => LQ_ID.WATER_RUNE)],

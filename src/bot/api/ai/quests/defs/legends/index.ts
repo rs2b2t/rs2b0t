@@ -299,6 +299,19 @@ function potsFor(snap: QuestSnapshot, stage: number): number {
 // Why: the trance takes 5 points a miss and misses about 3 times in 5, and a 42 bar is one dose back to full, so the doses are the throws and one potion buys 4.
 const BLESS_POTS = 2;
 
+// Why: the jungle refuses every chop ("You'll get lost in this jungle without a map") while neither copy of Radimus' notes is in the pack, and the walker never reads that box.
+// Why: Radimus counts the bank before he sells a copy, so a banked one can only be withdrawn.
+
+/** Radimus' notes back in the pack before a leg that chops into the jungle. */
+export function jungleNotes(snap: QuestSnapshot): QuestStep | null {
+    if (held(snap, LQ_ID.MAP) > 0 || held(snap, LQ_ID.MAP_COMPLETE) > 0) {
+        return null;
+    }
+    return fromBank(snap, { id: LQ_ID.MAP_COMPLETE, name: LQ_ITEM.MAP }, 1)
+        ?? fromBank(snap, { id: LQ_ID.MAP, name: LQ_ITEM.MAP }, 1)
+        ?? step('buy a replacement map from Radimus', replaceMap);
+}
+
 // Why: the shopping happens before Radimus is asked for the quest, because both counters are a sea crossing from everything the quest then does.
 
 function stageStart(snap: QuestSnapshot): QuestStep {
@@ -320,7 +333,7 @@ function stageMapping(snap: QuestSnapshot): QuestStep {
             ?? step("take the machete from Radimus' cupboard", takeMachete));
     }
     const kit = legendsArea(snap.tile) === 'mainland'
-        ? fromShop(snap, CHOP_KIT) ?? fromShop(snap, MAP_KIT)
+        ? jungleNotes(snap) ?? fromShop(snap, CHOP_KIT) ?? fromShop(snap, MAP_KIT)
         : null;
     if (kit) {
         return kit;
@@ -689,7 +702,7 @@ function choose(snap: QuestSnapshot): QuestStep {
         }
         // Why: the machete and the axe open the jungle band and every leg from the map onwards crosses it, so a death that drops them is a dead run unless they're replaced like food.
         // Why: stage 1 is left alone, since Radimus hands the first machete over for nothing.
-        const chop = stage >= LQ_STAGE.MAPPED_JUNGLE && stage < LQ_STAGE.RETURNED_TO_RADIMUS ? fromShop(snap, CHOP_KIT) : null;
+        const chop = stage >= LQ_STAGE.MAPPED_JUNGLE && stage < LQ_STAGE.RETURNED_TO_RADIMUS ? fromShop(snap, CHOP_KIT) ?? jungleNotes(snap) : null;
         if (chop) {
             return chop;
         }
