@@ -99,12 +99,14 @@ function bankOnly(snap: QuestSnapshot, ids: ReadonlySet<number>, caps: readonly 
     return { kind: 'deposit', keep: [], keepIds: [...keepIds, ...caps.map(cap => cap.id)], caps, bank: RG_TILE.ARDOUGNE_BANK };
 }
 
+// Why: coal and logs take a slot each and the forest burns neither; the still's leg draws its coal from the bank again.
+
 /**
  * Bank what the walk into Tirannwn no longer uses, before the kit is drawn; null when the pack holds none of it.
  * Why: a walk back in that kept the wool, the pestle and the spent papers filled the pack, and the bridge had no slot for Koftik's damp cloth.
  */
 export function spentStep(snap: QuestSnapshot, kit: readonly Supply[]): QuestStep | null {
-    const spent = spentItems(snap, kit).filter(item => held(snap, item) > 0);
+    const spent = [...spentItems(snap, kit), RG_ITEM.COAL, RG_ITEM.LOGS].filter(item => held(snap, item) > 0);
     return spent.length === 0 ? null : bankOnly(snap, new Set(spent.map(item => item.id)));
 }
 

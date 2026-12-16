@@ -60,6 +60,7 @@ import {
     briefFromLathas,
     enterCamp,
     followTracks,
+    forestGate,
     killSoldier,
     MESSENGER_WINDOW_MS,
     MessengerState,
@@ -87,7 +88,7 @@ function outfit(snap: QuestSnapshot, area: RegicideArea): QuestStep | null {
     if (junk && (snap.freeSlots ?? SLOTS_NEEDED) < SLOTS_NEEDED) {
         return { kind: 'deposit', keep: [RG_ITEM.SHARK.name], keepIds: KEEP_IDS, bank: RG_TILE.ARDOUGNE_BANK };
     }
-    return wearGear(snap, 'weapon') ?? sourceKit(snap);
+    return spentStep(snap, KIT) ?? wearGear(snap, 'weapon') ?? sourceKit(snap);
 }
 
 // Why: past the Arandar palisade there's one shop and no bank, and the way back in is the Underground Pass walked end to end, so a pack short of the kit stops on the mainland and says what's missing.
@@ -259,15 +260,19 @@ function bombLeg(snap: QuestSnapshot, area: RegicideArea): QuestStep {
 }
 
 function stageStep(snap: QuestSnapshot, area: RegicideArea, stage: number): QuestStep {
+    const gate = forestGate(stage, Skills.level('agility'));
+    if (gate) {
+        return waitStep(gate);
+    }
     const gear = drawGear(snap, 'weapon');
     if (gear) {
         return gear;
     }
     switch (stage) {
         case RG_STAGE.NOT_STARTED: {
-            const gate = messengerGate(Quests.status(UPASS), Skills.level('agility'), Skills.level('crafting'));
-            if (gate) {
-                return waitStep(gate);
+            const early = messengerGate(Quests.status(UPASS), Skills.level('agility'), Skills.level('crafting'));
+            if (early) {
+                return waitStep(early);
             }
             if (MessengerState.missed) {
                 return waitStep(`the King's messenger did not come in ${MESSENGER_WINDOW_MS / 60_000} minutes: his timer is armed only at a login with Underground Pass complete, so log out and back in to bring him`);

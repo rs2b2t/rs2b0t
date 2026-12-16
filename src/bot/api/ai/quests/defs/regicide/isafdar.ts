@@ -75,6 +75,16 @@ export function messengerGate(upass: QuestStatus, agility: number, crafting: num
     return null;
 }
 
+// Why: the messenger's check is on his scroll alone; a quest started under 56 goes on, and every Dense forest on the way to Iorwerth, the tracker and the catapult then refuses the account.
+
+/** Why an account in the forest stages can't walk the forest yet, or null. An unread skill (level 0) isn't held against it. */
+export function forestGate(stage: number, agility: number): string | null {
+    if (stage <= RG_STAGE.NOT_STARTED || stage >= RG_STAGE.REPORTED_IORWERTH || agility <= 0 || agility >= 56) {
+        return null;
+    }
+    return `Regicide wants Agility 56 for the Dense forests (have ${agility})`;
+}
+
 /** Wait for the King's messenger and take his scroll. */
 export async function takeSummons(log: (m: string) => void): Promise<boolean> {
     if (heldId(RG_ITEM.SUMMONS.id) > 0) {
