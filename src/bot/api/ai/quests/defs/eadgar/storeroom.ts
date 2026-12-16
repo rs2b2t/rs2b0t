@@ -1,3 +1,9 @@
+import { actions, reader } from '../../../../../adapter/ClientAdapter.js';
+import { DirectNavigator } from '../../../../../event/webwalk/DirectNavigator.js';
+import { EventSignal } from '../../../../execution/EventSignal.js';
+import { Game } from '../../../../game/Game.js';
+import { Npcs } from '../../../../npcs/Npcs.js';
+import { safeRun, storeroomLegs } from './patrols.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs } from '../../../../locs/Locs.js';
@@ -62,32 +68,52 @@ export async function unlockStoreroom(log: (m: string) => void): Promise<boolean
     );
 }
 
-// Why: 8 guards patrol the crate maze and each knock costs up to 6 hitpoints and a teleport back to the antechamber, so the walk in is expected to fail several times.
+function guardTiles(ids: number[]) {
+    return new Map(Npcs.all().filter(npc => ids.includes(npc.id)).map(npc => [npc.id, npc.networkTile()]));
+}
 
-/** Search the Goutweed Crate, riding out the patrol knockouts. */
 export async function takeGoutweed(log: (m: string) => void): Promise<boolean> {
-    for (let attempt = 0; attempt < 12; attempt++) {
-        if (heldId(ER_ITEM.GOUTWEED.id) > 0) {
-            return true;
-        }
-        const got = await promptLoc(
-            {
-                name: 'Goutweed Crate',
-                op: 'Search',
-                near: ER_TILE.GOUTWEED_CRATE,
-                id: ER_LOC.GOUTWEED_CRATE,
-                within: 6,
-                expect: () => heldId(ER_ITEM.GOUTWEED.id) > 0
-            },
-            log
-        );
-        if (got) {
-            return true;
-        }
-        log(`knocked back from the goutweed crate (attempt ${attempt + 1}/12)`);
-        await Execution.delayTicks(3);
+    if (heldId(ER_ITEM.GOUTWEED.id) > 0) return true;
+    const here = reader.serverTile();
+    if (!here) return false;
+
+    const crateStand = storeroomLegs[2].tiles.at(-1)!;
+    if (crateStand.equals(here)) {
+        const crate = Locs.query().where(loc => loc.id === ER_LOC.GOUTWEED_CRATE && ER_TILE.GOUTWEED_CRATE.equals(loc.tile())).action('Search').nearest();
+        return !!crate && await crate.interact('Search') && Execution.delayUntilTicks(() => heldId(ER_ITEM.GOUTWEED.id) > 0, 8);
     }
-    return false;
+
+    for (const leg of storeroomLegs) {
+        const offset = leg.tiles.findIndex(tile => tile.equals(here));
+        if (offset < 0 || offset === leg.tiles.length - 1) continue;
+        const remaining = leg.tiles.slice(offset);
+        const target = remaining.at(-1)!;
+        const ticks = Math.ceil((remaining.length - 1) / 2);
+        log(`waiting for a patrol window to ${target}`);
+        const ready = await Execution.delayUntilTicks(() => Game.energy() >= 2 * ticks || EventSignal.pending(), 180);
+        if (!ready || EventSignal.pending()) return false;
+        if (!Game.runEnabled() && (!actions.setRun(true) || !await Execution.delayUntilTicks(() => Game.runEnabled(), 5))) return false;
+
+        let previous = guardTiles(leg.guards);
+        for (let wait = 0; wait < 120; wait++) {
+            await Execution.delayTicks(1);
+            const at = reader.serverTile();
+            if (!at || !remaining[0].equals(at) || EventSignal.pending() || !Game.runEnabled()) return false;
+            const current = guardTiles(leg.guards);
+            if (safeRun(leg.guards, remaining, previous, current)) {
+                log(`running to ${target}`);
+                if (!await DirectNavigator.walk(target)) return false;
+                return Execution.delayUntilTicks(() => {
+                    const arrived = reader.serverTile();
+                    return !!arrived && target.equals(arrived);
+                }, ticks + 4);
+            }
+            previous = current;
+        }
+        log('no safe crossing observed during the patrol watch');
+        return false;
+    }
+    return Traversal.walkResilient(storeroomLegs[0].tiles[0], { radius: 0, attempts: 3, timeoutMs: 240_000, log });
 }
 
 /** Take the parrot back out from under the torture rack. */
