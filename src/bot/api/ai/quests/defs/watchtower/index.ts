@@ -309,13 +309,46 @@ function stagePotion(snap: QuestSnapshot, area: WatchtowerArea): QuestStep {
     return customStep('brew the ogre potion', brewOgrePotion);
 }
 
+// Why: dissolved shamans respawn, so any trip back in needs food, but only the steps that go back in.
+// Why: demanding it while carrying the crystals to the wizard parks the quest for no reason.
+
+/** `step`, or the food for the enclave when the pack is short of it outside. */
+function provisioned(snap: QuestSnapshot, area: WatchtowerArea, step: QuestStep): QuestStep {
+    const food = area === 'enclave' ? null : sourceFood(snap, ENCLAVE_FOOD);
+    return food ? at(area, 'yanille', food) : step;
+}
+
+// Why: the wizard leaves the crystals in the pack, and the lever does nothing unless it holds all four, so a pack banked between the two legs is filled again here.
+
+/** The next step towards the four crystals in the pack, or null once they are. */
+function gatherCrystals(snap: QuestSnapshot, area: WatchtowerArea): QuestStep | null {
+    if (held(snap, WT_ITEM.CRYSTAL4.id) === 0 && banked(snap, WT_ITEM.CRYSTAL4.id) === 0) {
+        // Why: no area guard here; standing in the enclave without a pickaxe is the case that has to walk back out for one, and at() does the leaving.
+        const pick = sourcePickaxe(snap);
+        if (pick) {
+            return at(area, 'yanille', pick);
+        }
+        if (area !== 'enclave' && held(snap, WT_ITEM.NIGHTSHADE.id) === 0) {
+            return needCaveKit(snap, area)
+                ?? provisioned(snap, area, customStep('take Nightshade for the enclave', takeNightshade));
+        }
+        return provisioned(snap, area, customStep('mine the Rock of Dalgroth', mineDalgroth));
+    }
+    if (held(snap, WT_ITEM.CRYSTAL3.id) === 0 && banked(snap, WT_ITEM.CRYSTAL3.id) === 0) {
+        if (area !== 'enclave' && held(snap, WT_ITEM.NIGHTSHADE.id) === 0) {
+            return needCaveKit(snap, area)
+                ?? provisioned(snap, area, customStep('take Nightshade for the enclave', takeNightshade));
+        }
+        return provisioned(snap, area, customStep('search a shaman robe for the third crystal', searchShamanRobe));
+    }
+    if (area === 'enclave') {
+        return customStep('leave the shaman enclave', leaveEnclave);
+    }
+    return recoverCrystals(snap, area);
+}
+
 function stageShamans(snap: QuestSnapshot, area: WatchtowerArea): QuestStep {
     const left = flagValue(snap.progress, 'shamans-left') ?? 6;
-
-    // Why: dissolved shamans respawn, so any trip back in needs food, but only the steps that go back in.
-    // Why: demanding it while carrying the crystals to the wizard parks the quest for no reason.
-    const enclaveFood = area === 'enclave' ? null : sourceFood(snap, ENCLAVE_FOOD);
-    const provisioned = (step: QuestStep): QuestStep => (enclaveFood ? at(area, 'yanille', enclaveFood) : step);
 
     if (left > 0) {
         if (held(snap, WT_ITEM.MAGIC_OGRE_POTION.id) === 0) {
@@ -326,43 +359,18 @@ function stageShamans(snap: QuestSnapshot, area: WatchtowerArea): QuestStep {
         }
         if (area !== 'enclave' && held(snap, WT_ITEM.NIGHTSHADE.id) === 0) {
             return needCaveKit(snap, area)
-                ?? provisioned(customStep('take Nightshade for the enclave', takeNightshade));
+                ?? provisioned(snap, area, customStep('take Nightshade for the enclave', takeNightshade));
         }
         // The mining follows in the same visit, so the pickaxe rides along and saves a second trip through the guard.
         const pick = area === 'enclave' ? null : sourcePickaxe(snap);
         if (pick) {
-            return provisioned(at(area, 'yanille', pick));
+            return provisioned(snap, area, at(area, 'yanille', pick));
         }
-        return provisioned(customStep('dissolve the ogre shamans', dissolveShamans));
+        return provisioned(snap, area, customStep('dissolve the ogre shamans', dissolveShamans));
     }
 
-    if (held(snap, WT_ITEM.CRYSTAL4.id) === 0 && banked(snap, WT_ITEM.CRYSTAL4.id) === 0) {
-        // Why: no area guard here; standing in the enclave without a pickaxe is the case that has to walk back out for one, and at() does the leaving.
-        const pick = sourcePickaxe(snap);
-        if (pick) {
-            return at(area, 'yanille', pick);
-        }
-        if (area !== 'enclave' && held(snap, WT_ITEM.NIGHTSHADE.id) === 0) {
-            return needCaveKit(snap, area)
-                ?? provisioned(customStep('take Nightshade for the enclave', takeNightshade));
-        }
-        return provisioned(customStep('mine the Rock of Dalgroth', mineDalgroth));
-    }
-    if (held(snap, WT_ITEM.CRYSTAL3.id) === 0 && banked(snap, WT_ITEM.CRYSTAL3.id) === 0) {
-        if (area !== 'enclave' && held(snap, WT_ITEM.NIGHTSHADE.id) === 0) {
-            return needCaveKit(snap, area)
-                ?? provisioned(customStep('take Nightshade for the enclave', takeNightshade));
-        }
-        return provisioned(customStep('search a shaman robe for the third crystal', searchShamanRobe));
-    }
-    if (area === 'enclave') {
-        return customStep('leave the shaman enclave', leaveEnclave);
-    }
-    const recovery = recoverCrystals(snap, area);
-    if (recovery) {
-        return recovery;
-    }
-    return at(area, 'towerFloor', customStep('take all four crystals to the wizard', showCrystalsToWizard));
+    return gatherCrystals(snap, area)
+        ?? at(area, 'towerFloor', customStep('take all four crystals to the wizard', showCrystalsToWizard));
 }
 
 const CRYSTAL_RECOVERY: Readonly<Record<number, { name: string; run: (log: (m: string) => void) => Promise<boolean> }>> = {
@@ -434,7 +442,7 @@ function decideNext(snap: QuestSnapshot): QuestStep {
         return at(area, 'yanille', clearSpace(snap));
     }
 
-    if (snap.stage > WATCHTOWER_STAGE.NOT_STARTED && snap.stage <= WATCHTOWER_STAGE.MADE_POTION) {
+    if (snap.stage > WATCHTOWER_STAGE.NOT_STARTED && snap.stage <= WATCHTOWER_STAGE.FOUND_ALL_CRYSTALS) {
         const kit = questKit(snap, ENCLAVE_FOOD);
         if (kit) {
             return at(area, 'yanille', kit);
@@ -484,7 +492,11 @@ function decideNext(snap: QuestSnapshot): QuestStep {
             return stageShamans(snap, area);
 
         case WATCHTOWER_STAGE.FOUND_ALL_CRYSTALS:
-            return at(area, 'towerFloor', customStep('pull the lever to activate the shield', pullLever));
+            if (!snap.bankKnown && CRYSTALS.some(crystal => held(snap, crystal.id) === 0)) {
+                return at(area, 'yanille', scanBank());
+            }
+            return gatherCrystals(snap, area)
+                ?? at(area, 'towerFloor', customStep('pull the lever to activate the shield', pullLever));
 
         default:
             return waitStep('Watch Tower stage ' + snap.stage + ' is not implemented yet');

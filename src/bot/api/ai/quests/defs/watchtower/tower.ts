@@ -1,3 +1,4 @@
+import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { reader } from '../../../../../adapter/ClientAdapter.js';
 import { Execution } from '../../../../execution/Execution.js';
@@ -9,7 +10,7 @@ import { Npcs } from '../../../../npcs/Npcs.js';
 import { Reach } from '../../../../walking/Reach.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { driveDialog, talkThrough } from '../../exec/primitives.js';
-import { WT_ITEM, WT_LOC, WT_NPC, WT_TILE, watchtowerArea } from './areas.js';
+import { CRYSTALS, WT_ITEM, WT_LOC, WT_NPC, WT_TILE, watchtowerArea } from './areas.js';
 import { WATCHTOWER_QUEST, WATCHTOWER_STAGE } from './journal.js';
 import { settleScene } from './scene.js';
 
@@ -190,6 +191,10 @@ export async function showCrystalsToWizard(log: (m: string) => void): Promise<bo
     return driveDialog(['This is the last one.', 'I have found another crystal!'], log);
 }
 
+const LEVER_PULLED = /^you pull the lever/i;
+const LEVER_REFUSED = /^it had no effect/i;
+const LEVER_TRIES = 3;
+
 export async function pullLever(log: (m: string) => void): Promise<boolean> {
     if (!(await climbToWizard(WATCHTOWER_STAGE.FOUND_ALL_CRYSTALS, log))) {
         return false;
@@ -197,12 +202,31 @@ export async function pullLever(log: (m: string) => void): Promise<boolean> {
     if (!(await Traversal.walkResilient(WT_TILE.LEVER_STAND, { radius: 1, attempts: 3, timeoutMs: 60_000, log }))) {
         return false;
     }
-    const lever = locNear(WT_LOC.LEVER, 'Pull', 6);
-    if (!lever || !(await lever.interact('Pull'))) {
-        log('no Watchtower lever in range');
+    const missing = CRYSTALS.filter(crystal => Inventory.countById(crystal.id) === 0);
+    if (missing.length > 0) {
+        log(`the lever does nothing without all four crystals, and the pack lacks ${missing.length}`);
         return false;
     }
-    return Execution.delayUntil(() => Quests.status(WATCHTOWER_QUEST) === 'complete', 40_000);
+    const done = (): boolean => Quests.status(WATCHTOWER_QUEST) === 'complete' || watchtowerArea(Game.tile()) === 'mirrorTower';
+    for (let attempt = 1; attempt <= LEVER_TRIES; attempt++) {
+        const lever = locNear(WT_LOC.LEVER, 'Pull', 6);
+        const mark = GameMessages.mark();
+        if (!lever || !(await lever.interact('Pull'))) {
+            log('no Watchtower lever in range');
+            return false;
+        }
+        // Why: a pull that reached the lever says so at once, so silence is a lost click, and only a pull that spoke is worth the wait for the quest's end.
+        if (!(await Execution.delayUntil(() => done() || GameMessages.sawSince(mark, LEVER_PULLED), 8_000))) {
+            log(`pull ${attempt} of ${LEVER_TRIES} did not reach the lever`);
+            continue;
+        }
+        await Execution.delayUntil(() => done() || GameMessages.sawSince(mark, LEVER_REFUSED), 40_000);
+        if (!done()) {
+            log(GameMessages.sawSince(mark, LEVER_REFUSED) ? "the lever: 'It had no effect.'" : 'the lever was pulled and the quest did not end');
+        }
+        return done();
+    }
+    return false;
 }
 
 export async function readSpellScroll(log: (m: string) => void): Promise<boolean> {

@@ -37,8 +37,8 @@ export function phaseItems(snap: QuestSnapshot): WatchtowerItem[] {
             ...(owned(I.GROUND_BAT_BONES) ? [I.GROUND_BAT_BONES] : [I.BAT_BONES, I.PESTLE])
         ];
     }
-    if (stage === 10) {
-        const left = flagValue(snap.progress, 'shamans-left') ?? 6;
+    if (stage === 10 || stage === 11) {
+        const left = stage === 11 ? 0 : flagValue(snap.progress, 'shamans-left') ?? 6;
         if (left > 0 || !owned(I.CRYSTAL3) || !owned(I.CRYSTAL4)) return [
             ...(left > 0 ? [I.MAGIC_OGRE_POTION] : []),
             ...(!owned(I.CRYSTAL4) ? [I.PICKAXE] : []),
@@ -63,7 +63,7 @@ export function retainWatchtowerLoadout(snap: QuestSnapshot, inventory: PackItem
     for (const item of [...CRYSTALS, I.WATCHTOWER_SPELL]) caps.set(item.id, 1);
     if (stage <= 3) for (const item of [...RELIC_PARTS, I.OGRE_RELIC, I.OGRE_TOOTH, I.TOBAN_KEY, I.STOLEN_GOLD, I.FINGERNAILS]) caps.set(item.id, 1);
     if (stage <= 9 && !ids.has(I.OGRE_POTION.id) && !ids.has(I.MAGIC_OGRE_POTION.id)) caps.set(I.JANGERBERRIES.id, 2);
-    if (stage === 9 || stage === 10) for (const item of [I.OGRE_POTION, I.MAGIC_OGRE_POTION, I.SHAMAN_ROBE]) caps.set(item.id, 1);
+    if (stage >= 9 && stage <= 11) for (const item of [I.OGRE_POTION, I.MAGIC_OGRE_POTION, I.SHAMAN_ROBE]) caps.set(item.id, 1);
     return retainGearAndFood(snap, inventory, ids, { caps, foods: new Set(edibleNames(configured)), foodLimit: 8, reserve });
 }
 
