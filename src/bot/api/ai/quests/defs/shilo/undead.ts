@@ -12,6 +12,8 @@ const TRIES = 4;
 /** Tries lost to one Undead One before it is killed, and how many one spot stops to kill. */
 const LOST_BEFORE_KILL = 2;
 const KILLS = 3;
+// Why: an Undead One has up to 59 hitpoints, and a fight stopped short is the spot's last and leaves it standing there nearly dead. One whose bar stops falling ends by itself well before this.
+const KILL_BUDGET_MS = 300_000;
 
 /** The zombies leave a green mist that hurts, and so closes the chat, for four puffs after the death. */
 const ZOMBIES: readonly number[] = [504, 505];
@@ -60,7 +62,7 @@ async function awaitSwing(aim: number): Promise<void> {
 
 async function killForChat(foe: Npc, what: string, log: (m: string) => void): Promise<boolean> {
     log(`an Undead One closes the chat of the ${what}: killing it first`);
-    if (!(await runFightStep({ kind: 'fight', npc: SV_NPC.UNDEAD_ONE, npcId: foe.id, anchor: foe.tile(), radius: 5, pray: 'melee', escape: 'unsafe' }, log))) {
+    if (!(await runFightStep({ kind: 'fight', npc: SV_NPC.UNDEAD_ONE, npcId: foe.id, anchor: foe.tile(), radius: 5, pray: 'melee', escape: 'unsafe', budgetMs: KILL_BUDGET_MS }, log))) {
         return false;
     }
     if (ZOMBIES.includes(foe.id)) {

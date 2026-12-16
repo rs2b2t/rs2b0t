@@ -77,7 +77,7 @@ describe('a chat in Ah Za Rhoon with an Undead One on the player', () => {
         state.undead = 502;
         expect(await promptPastUndead(GALLOWS, () => {}, RETRY)).toBe(true);
         expect(state.asked).toBe(3);
-        expect(fights).toEqual([expect.objectContaining({ npcId: 502, pray: 'melee' })]);
+        expect(fights).toEqual([expect.objectContaining({ npcId: 502, pray: 'melee', budgetMs: 300_000 })]);
         expect(state.waited).toBe(0);
     });
 
