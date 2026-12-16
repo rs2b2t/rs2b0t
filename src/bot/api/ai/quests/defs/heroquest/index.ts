@@ -27,7 +27,7 @@ import { eelStep, freeVelrak, leaveDeepDungeon } from './eel.js';
 import { featherStep } from './feather.js';
 import { HERO_STAGE, readHeroQuestProgress } from './journal.js';
 import { decideHeroHandoff, heroHandoffStep, shouldFetchKey } from './partner.js';
-import { phoenixArmbandStep, snipeKitStep } from './phoenix.js';
+import { arrowSlitKitStep, phoenixArmbandStep } from './phoenix.js';
 import { roomStep } from './room.js';
 import { anywhere, bankedId, heldId } from './state.js';
 
@@ -134,7 +134,7 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         partnerConfigured: partnerConfigured(),
         partnerStage: HeroConfig.partnerStage,
         partnerHasKey: HeroConfig.partnerHasKey,
-        ready: gang !== 'phoenix' || snipeKitStep(snap) === null
+        ready: gang !== 'phoenix' || arrowSlitKitStep(snap) === null
     });
     if (handoff) {
         const room = handoff === 'take-key' || handoff === 'take-candlestick' ? roomStep(snap, 1, 'what the rival hands over') : null;

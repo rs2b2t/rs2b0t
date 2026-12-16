@@ -1,4 +1,4 @@
-import { customStep } from '../../engine/questSteps.js';
+import { customStep, waitStep } from '../../engine/questSteps.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
@@ -20,14 +20,17 @@ import {
     HERO_TILE,
     STRAVEN_ARMBAND,
     STRAVEN_TASK,
-    inSideRoom
+    inGarden,
+    inSideRoom,
+    inYard
 } from './areas.js';
 import { crossSideDoorIn, enterKitchen, pushPanel, returnToStreet } from './doors.js';
 import { HERO_STAGE } from './journal.js';
 import { HeroConfig } from './config.js';
 import { settleSecondKill, wantsSecondKill } from './partner.js';
+import { roomStep } from './room.js';
 import { kitOwned, kitStep, type Purchasable } from './shops.js';
-import { heldId } from './state.js';
+import { foodName, heldFood, heldId } from './state.js';
 
 // Why: the side room is sealed from the mansion by a `snipable_wall`, which carries blockrange=no, so Grip is shootable through it and unreachable by anything else. This branch needs a bow.
 const SNIPE_KIT: readonly Purchasable[] = [
@@ -47,6 +50,38 @@ export function snipeKitStep(snap: QuestSnapshot): QuestStep | null {
 
 export function snipeKitOwned(snap: QuestSnapshot): boolean {
     return kitOwned(snap, SNIPE_KIT);
+}
+
+/** The garden is not entered on less food than the floor; a bank trip for it draws the target. */
+const GARDEN_FOOD_FLOOR = 4;
+const GARDEN_FOOD = 8;
+const GUARD_DOG_LEVEL = 44;
+
+// Why: three Guard dogs (49 hitpoints, hits to 5) wander between the kitchen's panel and the side door, and `huntmode=cowardly` spares only an account of more than twice their level.
+
+/** Food for the walk past the garden's Guard dogs; null with enough of it, past the panel already, or too strong for them to attack. */
+export function gardenFoodStep(snap: QuestSnapshot): QuestStep | null {
+    if ((snap.combatLevel ?? 0) > 2 * GUARD_DOG_LEVEL || inGarden(snap.tile) || inYard(snap.tile) || inSideRoom(snap.tile)) {
+        return null;
+    }
+    const held = heldFood(snap);
+    if (held >= GARDEN_FOOD_FLOOR) {
+        return null;
+    }
+    const banked = snap.bank?.get(foodName().toLowerCase()) ?? 0;
+    if (held + banked < GARDEN_FOOD_FLOOR) {
+        return waitStep(`${GARDEN_FOOD_FLOOR} ${foodName()} wanted for the Guard dogs behind the kitchen's panel, ${held + banked} in the pack and the bank`);
+    }
+    const least = GARDEN_FOOD_FLOOR - held;
+    return roomStep(snap, least, 'food for the Guard dogs') ?? {
+        kind: 'withdraw',
+        items: [{ name: foodName(), qty: Math.min(GARDEN_FOOD - held, banked, Math.max(snap.freeSlots ?? 28, least)) }]
+    };
+}
+
+/** The bow, the arrows and the food, in that order; null once the way to the arrow slit can be taken. */
+export function arrowSlitKitStep(snap: QuestSnapshot): QuestStep | null {
+    return snipeKitStep(snap) ?? gardenFoodStep(snap);
 }
 
 export function talkToStraven(log: (m: string) => void): Promise<boolean> {
@@ -190,7 +225,7 @@ export function phoenixArmbandStep(snap: QuestSnapshot, stage: number): QuestSte
             return customStep('ask Charlie about the secret door', talkToCharlie);
 
         case HERO_STAGE.PHOENIX_CHARLIE: {
-            const kit = snipeKitStep(snap);
+            const kit = arrowSlitKitStep(snap);
             if (kit) {
                 return kit;
             }
@@ -200,7 +235,7 @@ export function phoenixArmbandStep(snap: QuestSnapshot, stage: number): QuestSte
         case HERO_STAGE.PHOENIX_KILLED_GRIP:
             if (heldId(snap, HERO_ID.CANDLESTICK) === 0) {
                 if (wantsSecondKill({ hasKey: heldId(snap, HERO_ID.MISC_KEY) > 0, partnerStage: HeroConfig.partnerStage })) {
-                    return snipeKitStep(snap)
+                    return arrowSlitKitStep(snap)
                         ?? { kind: 'custom', cooperative: true, name: 'shoot Grip again for the rival', run: snipeGripAgain };
                 }
                 return { kind: 'wait', cooperative: true, reason: 'waiting on the rival to hand over a candlestick' };

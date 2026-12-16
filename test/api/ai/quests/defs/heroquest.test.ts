@@ -7,6 +7,7 @@ import { HeroConfig, resetHeroGangCache } from '#/bot/api/ai/quests/defs/heroque
 import { decide, heroquest, inSealedPocket } from '#/bot/api/ai/quests/defs/heroquest/index.js';
 import { HERO_STAGE } from '#/bot/api/ai/quests/defs/heroquest/journal.js';
 import { HeroHandoffState, MEETINGS_BEFORE_SECOND_KILL, resetHeroHandoffState } from '#/bot/api/ai/quests/defs/heroquest/partner.js';
+import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { ArravConfig } from '#/bot/api/ai/quests/defs/shieldofarrav/config.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { heroSnapshot } from './heroquest-snapshot.fixture.js';
@@ -18,6 +19,8 @@ function snap(over: Partial<QuestSnapshot> = {}): QuestSnapshot {
     return heroSnapshot({
         stage,
         progress: { stage, flags: new Set() },
+        // Why: twice the Guard dogs' level and over, so only a test that asks about their food owes any.
+        combatLevel: 100,
         ...over,
         invIds: new Map([[HERO_ID.COINS, 5_000], ...(over.invIds ?? [])])
     });
@@ -206,6 +209,21 @@ describe("hero's quest gang branches", () => {
             wornIds: new Set([HERO_ID.OAK_LONGBOW, HERO_ID.STEEL_ARROW])
         }));
         expect((step as { name: string }).name).toContain('arrow slit');
+    });
+
+    // Why: the rival follows him to the mansion once the key has moved, so the food is fetched before the trade.
+    test('food for the Guard dogs comes before the key and before the arrow slit', () => {
+        withGang('phoenix');
+        HeroConfig.partner = 'rival';
+        const weak = {
+            stage: HERO_STAGE.PHOENIX_CHARLIE,
+            combatLevel: 60,
+            bank: new Map([[(QuestFood.name ?? 'Lobster').toLowerCase(), 50]]),
+            wornIds: new Set([HERO_ID.OAK_LONGBOW, HERO_ID.STEEL_ARROW])
+        };
+        const draw = { kind: 'withdraw', items: [{ name: QuestFood.name ?? 'Lobster', qty: 8 }] };
+        expect(decide(snap(weak))).toMatchObject(draw);
+        expect(decide(snap({ ...weak, invIds: new Map([[HERO_ID.MISC_KEY, 1]]) }))).toMatchObject(draw);
     });
 
     // Why: the chest hands over two, one of which is the rival's payment.

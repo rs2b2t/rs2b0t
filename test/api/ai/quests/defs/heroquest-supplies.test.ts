@@ -8,7 +8,7 @@ import { HERO_ID, HERO_NAMED, HERO_TILE } from '#/bot/api/ai/quests/defs/heroque
 import { disguiseOwned, disguiseStep } from '#/bot/api/ai/quests/defs/heroquest/blackarm.js';
 import { eelLevelGate, eelStep } from '#/bot/api/ai/quests/defs/heroquest/eel.js';
 import { combatKitStep, featherStep } from '#/bot/api/ai/quests/defs/heroquest/feather.js';
-import { snipeKitOwned, snipeKitStep } from '#/bot/api/ai/quests/defs/heroquest/phoenix.js';
+import { gardenFoodStep, snipeKitOwned, snipeKitStep } from '#/bot/api/ai/quests/defs/heroquest/phoenix.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 import { heroSnapshot as snap } from './heroquest-snapshot.fixture.js';
@@ -151,6 +151,36 @@ describe('the lava eel chain', () => {
     test('a fed pack farms chaos druids', () => {
         QuestFood.name = 'Lobster';
         expect(name(eelStep(snap({ inv: new Map([['lobster', 16]]) })))).toContain('chaos druids');
+    });
+});
+
+describe("food for the garden's Guard dogs", () => {
+    const at = (x: number, z: number) => ({ x, z, level: 0 }) as QuestSnapshot['tile'];
+    const held = (n: number, banked: number, over: Partial<QuestSnapshot> = {}) => {
+        QuestFood.name = 'Lobster';
+        return gardenFoodStep(snap({ combatLevel: 60, inv: new Map([['lobster', n]]), bank: new Map([['lobster', banked]]), ...over }));
+    };
+
+    test('is drawn below four, and left alone from there', () => {
+        expect(held(1, 50)).toEqual({ kind: 'withdraw', items: [{ name: 'Lobster', qty: 7 }] });
+        expect(held(0, 5)).toEqual({ kind: 'withdraw', items: [{ name: 'Lobster', qty: 5 }] });
+        expect(held(4, 50)).toBeNull();
+    });
+
+    test('is asked for by name when neither the pack nor the bank has enough', () => {
+        expect(held(1, 2)).toMatchObject({ kind: 'wait', reason: expect.stringContaining('4 Lobster') });
+    });
+
+    test('is nothing the dogs make an account of more than twice their level carry', () => {
+        expect(held(0, 50, { combatLevel: 89 })).toBeNull();
+        expect(held(0, 50, { combatLevel: 88 })).not.toBeNull();
+        expect(held(0, 50, { combatLevel: undefined })).not.toBeNull();
+    });
+
+    test('never turns an account back that is past the panel', () => {
+        for (const [x, z] of [[2786, 3190], [2781, 3195], [2781, 3197]] as const) {
+            expect(held(0, 50, { tile: at(x, z) })).toBeNull();
+        }
     });
 });
 
