@@ -3,7 +3,6 @@ import { reader } from '../../../../../adapter/ClientAdapter.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Game } from '../../../../game/Game.js';
-import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
@@ -11,7 +10,7 @@ import { SV_ITEM, SV_LOC, SV_TILE } from './areas.js';
 import { AH_ZA_RHOON_FINDS, type AhZaRhoonFind } from './finds.js';
 import { clearBoxes, driveUntil, heldId, here, locNear, promptLoc, settleScene, useOnLoc, type LocPrompt } from './scene.js';
 import { foodNames } from './supplies.js';
-import { promptPastUndead } from './undead.js';
+import { promptPastUndead, type UndeadRetry } from './undead.js';
 
 const YES_CRAWL = ["Yes, I'll give it a go!"];
 const YES_SEARCH = ["Yes, I'm quite sure."];
@@ -19,6 +18,12 @@ const YES_CORPSE = ['Yes, I may find something else on the corpse.'];
 const YES_PATH = ["Yes, I'll follow the path."];
 const YES_READ = ['Yes please.'];
 const YES_WRIGGLE = ["Yes, I'll wriggle through."];
+
+/** How long a chat here may take from the click to what it gives; a swing that closed it leaves nothing to wait for. */
+const CHAT_MS = 8_000;
+// Why: the cave-in and the rocks open their first page at once, so a click sent 3 ticks after a swing runs on the next one's tick, behind it, with the 4 ticks to the one after for the answers.
+const CAVE_IN_RETRY: UndeadRetry = { aim: 3, tries: 6 };
+const SEARCH_RETRY: UndeadRetry = { aim: 3 };
 
 function inCaves(): boolean {
     const area = here();
@@ -136,8 +141,9 @@ export async function crossCaveIn(to: 'ahZaRhoonNorth' | 'ahZaRhoonSouth', log: 
     }
     const near = to === 'ahZaRhoonSouth' ? SV_TILE.CAVE_IN_NORTH : SV_TILE.CAVE_IN_SOUTH;
     const ok = await promptPastUndead(
-        { name: SV_LOC.CAVE_IN, op: 'Search', near, prefer: YES_WRIGGLE, expect: () => here() === to },
-        log
+        { name: SV_LOC.CAVE_IN, op: 'Search', near, prefer: YES_WRIGGLE, expect: () => here() === to, expectMs: CHAT_MS },
+        log,
+        CAVE_IN_RETRY
     );
     if (ok) {
         await settleScene();
@@ -170,8 +176,8 @@ export async function takeCrumpledScroll(log: (m: string) => void): Promise<bool
     return searchForFind(AH_ZA_RHOON_FINDS.CRUMPLED, { name: SV_LOC.OLD_SACKS, op: 'Search', near: SV_TILE.OLD_SACKS }, log);
 }
 
-// Why: an undead one's swing on either page of the gallows' chat closes it and gives nothing, and most corpses come on the fifth or sixth search.
-const GALLOWS_TRIES = 12;
+// Why: the gallows' first page opens 3 ticks after the search and wants three answers, so a click sent as the swing is seen has the next swing before the page and the one after it behind the corpse.
+const GALLOWS_RETRY: UndeadRetry = { aim: 0, tries: 12, alone: true };
 
 export async function takeZadimusCorpse(log: (m: string) => void): Promise<boolean> {
     if (heldId(SV_ITEM.ZADIMUS_CORPSE.id) > 0 || heldId(SV_ITEM.BONE_SHARD.id) > 0 || heldId(SV_ITEM.BONE_KEY.id) > 0) {
@@ -182,9 +188,9 @@ export async function takeZadimusCorpse(log: (m: string) => void): Promise<boole
     }
     return searchForFind(
         AH_ZA_RHOON_FINDS.CORPSE,
-        { name: SV_LOC.GALLOWS, op: 'Search', near: SV_TILE.GALLOWS, prefer: YES_CORPSE },
+        { name: SV_LOC.GALLOWS, op: 'Search', near: SV_TILE.GALLOWS, prefer: YES_CORPSE, expectMs: CHAT_MS },
         log,
-        GALLOWS_TRIES
+        GALLOWS_RETRY
     );
 }
 
@@ -207,38 +213,32 @@ async function roomForFind(find: AhZaRhoonFind, log: (m: string) => void): Promi
     return false;
 }
 
-/** Search a spot for its find, up to `tries` times; a spot that answers "nothing" is reported as a copy in the bank. */
-async function searchForFind(find: AhZaRhoonFind, spot: Omit<LocPrompt, 'expect'>, log: (m: string) => void, tries = 1): Promise<boolean> {
-    for (let attempt = 1; attempt <= tries; attempt++) {
-        if (!(await roomForFind(find, log))) {
-            return false;
-        }
-        const mark = GameMessages.mark();
-        let nothing = false;
-        const found = (): boolean => heldId(find.item.id) > 0;
-        await promptPastUndead(
-            {
-                ...spot,
-                expect: () => {
-                    nothing ||= GameMessages.sawSince(mark, find.nothing) || ChatDialog.texts().some(text => find.nothing.test(text));
-                    return found() || nothing;
-                }
-            },
-            log
-        );
-        if (found()) {
-            return true;
-        }
-        if (nothing) {
-            await clearBoxes();
-            const counted = find.counts.map(item => item.name).join(' or ');
-            log(`${find.spot} gave no ${find.item.name}: the spot gives none while a ${counted} is banked, so check the bank`);
-            return false;
-        }
-        if (attempt < tries) {
-            log(`${find.spot} gave no ${find.item.name} (try ${attempt} of ${tries})`);
-            await Sustain.run();
-        }
+/** Search a spot for its find; a spot that answers "nothing" is reported as a copy in the bank. */
+async function searchForFind(find: AhZaRhoonFind, spot: Omit<LocPrompt, 'expect'>, log: (m: string) => void, retry = SEARCH_RETRY): Promise<boolean> {
+    if (!(await roomForFind(find, log))) {
+        return false;
+    }
+    const mark = GameMessages.mark();
+    let nothing = false;
+    const found = (): boolean => heldId(find.item.id) > 0;
+    await promptPastUndead(
+        {
+            ...spot,
+            expect: () => {
+                nothing ||= GameMessages.sawSince(mark, find.nothing) || ChatDialog.texts().some(text => find.nothing.test(text));
+                return found() || nothing;
+            }
+        },
+        log,
+        retry
+    );
+    if (found()) {
+        return true;
+    }
+    if (nothing) {
+        await clearBoxes();
+        const counted = find.counts.map(item => item.name).join(' or ');
+        log(`${find.spot} gave no ${find.item.name}: the spot gives none while a ${counted} is banked, so check the bank`);
     }
     return false;
 }
