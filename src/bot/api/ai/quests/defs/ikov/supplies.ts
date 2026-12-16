@@ -39,6 +39,7 @@ const HOB_RADIUS = 20;
 const FLEE_HP = 0.45;
 const ROOT_RADIUS = 12;
 const REACH_STEPS = 20_000;
+const KNIFE_STEP: QuestStep = { kind: 'grabGround', item: IKOV_NAME.KNIFE, anchor: IKOV_TILE.KNIFE_SPAWN, waitIfMissing: true };
 
 // Why: a worn bow doesn't need fletching again, and the pack view can't see it.
 export function heldOrBanked(snap: QuestSnapshot, id: number): number {
@@ -368,6 +369,11 @@ export function suppliesStep(snap: QuestSnapshot, wants: SupplyWants, fletchingL
         }
     }
 
+    // Why: only the bow chain fetched a knife, so an account with a bow went down to the boots without one and the web held.
+    if (wants.candle && heldOrBanked(snap, IKOV_OBJ.KNIFE) === 0) {
+        return KNIFE_STEP;
+    }
+
     if (wants.roots && heldOrBanked(snap, IKOV_OBJ.LIMPWURT_ROOT) < ROOTS_WANTED) {
         return rootStep(snap);
     }
@@ -411,7 +417,7 @@ function bowChainStep(snap: QuestSnapshot): QuestStep | null {
     }
 
     if (heldOrBanked(snap, IKOV_OBJ.KNIFE) === 0) {
-        return { kind: 'grabGround', item: IKOV_NAME.KNIFE, anchor: IKOV_TILE.KNIFE_SPAWN, waitIfMissing: true };
+        return KNIFE_STEP;
     }
 
     if (string === 0) {
