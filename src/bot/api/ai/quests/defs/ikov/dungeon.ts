@@ -384,7 +384,10 @@ async function mendAndPullLever(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     await settleScene();
-    if (heldId(IKOV_OBJ.LEVER) > 0) {
+    // Why: another player's mended lever stands in the bracket's place and serves anyone, and its pull hides both until the bare bracket is back.
+    const stands = (): boolean => locById(IKOV_LOC.MENDED_LEVER, 6) !== null;
+    await Execution.delayUntil(() => stands() || locById(IKOV_LOC.LEVER_BRACKET, 6) !== null, LEVER_BACK_MS);
+    if (heldId(IKOV_OBJ.LEVER) > 0 && !stands()) {
         const bracket = locById(IKOV_LOC.LEVER_BRACKET, 6);
         const lever = Inventory.items().find(i => i.id === IKOV_OBJ.LEVER);
         if (!bracket || !lever) {
