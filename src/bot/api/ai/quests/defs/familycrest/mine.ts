@@ -15,6 +15,8 @@ const LEVER_UP = /^the lever is now up\.?$/i;
 const LEVER_DOWN = /^the lever is now down\.?$/i;
 const DOOR_LOCKED = /this door is locked/i;
 
+const DOOR_SHUT_TICKS = 6;
+
 /** Loc ids of the mine's 3 levers, down variant then up variant. */
 const LEVER_LOC = {
     north: { down: 2421, up: 2422 },
@@ -162,7 +164,8 @@ async function crossDoor(
         log(`could not reach the ${door.label} stand (${side.stand.x},${side.stand.z})`);
         return 'failed';
     }
-    const shut = await findSceneTarget(() => Locs.query().name('Door').action('Open').within(3).nearest());
+    // Why: for 3 ticks after a crossing, anyone's, another loc without the op stands in the door's place.
+    const shut = await findSceneTarget(() => Locs.query().name('Door').action('Open').within(3).nearest(), DOOR_SHUT_TICKS);
     if (!shut) {
         log(`no ${door.label} in the scene`);
         return 'failed';
