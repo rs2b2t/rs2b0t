@@ -5,7 +5,7 @@ import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs } from '../../../../locs/Locs.js';
-import { Npcs } from '../../../../npcs/Npcs.js';
+import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { findSceneTarget, settleScene } from '../../exec/prompts.js';
 import {
     ANY_BELLOWS,
@@ -20,6 +20,8 @@ import {
 } from './areas.js';
 import { walkTo } from './arrows.js';
 import { clearBox } from './dialogue.js';
+import { ownToadPresent, pickBaitTile, pickOwnBird, pickOwnCarcass, type ChompyView } from './own.js';
+import Tile from '../../../../../geometry/Tile.js';
 
 const held = (id: number): number => Inventory.countById(id);
 const heldBellows = (): number | null => ANY_BELLOWS.find(id => held(id) > 0) ?? null;
@@ -157,7 +159,11 @@ export async function catchToad(log: (m: string) => void): Promise<boolean> {
     return held(CB_ID.TOAD) > 0;
 }
 
-const baitPlaced = (): boolean => Npcs.query().name(CB_NAME.TOAD).within(16).exists();
+/** The tile this player last dropped a toad on; the bird and the shot belong to whoever placed the toad. */
+export const BaitState = { tile: null as { x: number; z: number; level: number } | null };
+
+const placedToads = () => Npcs.query().name(CB_NAME.TOAD).within(16).results().map(n => n.tile());
+const baitPlaced = (): boolean => ownToadPresent(placedToads(), BaitState.tile);
 
 /** Put a bloated toad down in the clearing Rantz pointed at. */
 async function dropBait(log: (m: string) => void): Promise<boolean> {
@@ -169,12 +175,22 @@ async function dropBait(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     await settleScene();
-    if (!inBaitZone(Game.tile())) {
+    const here = Game.tile();
+    if (!here || !inBaitZone(here)) {
         log('not standing inside the bait clearing — the toad would be refused');
         return false;
     }
+    const spot = pickBaitTile(here, placedToads(), inBaitZone);
+    if (!spot) {
+        log('every tile of the clearing near here already has a toad on it');
+        return false;
+    }
+    if ((spot.x !== here.x || spot.z !== here.z) && !(await walkTo(new Tile(spot.x, spot.z, spot.level), 0, log))) {
+        return false;
+    }
+    const at = Game.tile();
     const toad = Inventory.items().find(i => i.id === CB_ID.TOAD);
-    if (!toad) {
+    if (!toad || !at) {
         return false;
     }
     const before = held(CB_ID.TOAD);
@@ -183,6 +199,9 @@ async function dropBait(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     const placed = await Execution.delayUntil(() => held(CB_ID.TOAD) < before, 8000);
+    if (placed) {
+        BaitState.tile = { x: at.x, z: at.z, level: at.level };
+    }
     await clearBox();
     return placed;
 }
@@ -208,8 +227,17 @@ async function keepBaitDown(log: (m: string) => void): Promise<boolean> {
     return dropBait(log);
 }
 
-const chompyAlive = (): boolean => Npcs.query().name(CB_NPC.CHOMPY).action('Attack').within(16).exists();
-const chompyDead = (): boolean => Npcs.query().name(CB_NPC.CHOMPY).action('Pluck').within(16).exists();
+const NOT_YOURS = /not your chompy bird to shoot/i;
+
+/** Birds the game has called another player's this hunt, by npc index. */
+const refusedBirds = new Set<number>();
+
+const chompies = (op: 'Attack' | 'Pluck'): (ChompyView & { npc: Npc })[] =>
+    Npcs.query().name(CB_NPC.CHOMPY).action(op).within(16).results()
+        .map(npc => ({ npc, index: npc.index, tile: npc.tile(), distance: npc.distance() }));
+
+const ownBird = (): Npc | null => pickOwnBird(chompies('Attack'), BaitState.tile, refusedBirds)?.npc ?? null;
+const chompyAlive = (): boolean => ownBird() !== null;
 
 // Why: Rantz only fires while you're inside 20 tiles of him, so the wait happens beside the clearing.
 
@@ -280,36 +308,43 @@ async function armForChompy(log: (m: string) => void): Promise<boolean> {
     return true;
 }
 
-async function pluckChompy(log: (m: string) => void): Promise<boolean> {
-    const dead = Npcs.query().name(CB_NPC.CHOMPY).action('Pluck').within(16).nearest();
+type Pluck = 'taken' | 'lost' | 'failed';
+
+/** Pluck the carcass lying where this player's own bird fell, and take its raw chompy. */
+async function pluckChompy(lastSeen: { x: number; z: number; level: number }, log: (m: string) => void): Promise<Pluck> {
+    const dead = pickOwnCarcass(chompies('Pluck'), lastSeen)?.npc ?? null;
     if (!dead) {
-        return false;
+        log('the own chompy fell but its carcass was gone before the pluck');
+        return 'lost';
     }
     if (!(await dead.interact('Pluck'))) {
-        return false;
+        return 'failed';
     }
-    if (!(await Execution.delayUntil(() => GroundItems.query().name(CB_NAME.RAW_CHOMPY).within(12).exists(), 12_000))) {
-        log('the pluck left no raw chompy on the floor');
-        return false;
+    const near = () => GroundItems.query().name(CB_NAME.RAW_CHOMPY).within(12).results()
+        .filter(item => item.tile().distanceTo(new Tile(lastSeen.x, lastSeen.z, lastSeen.level)) <= 2);
+    if (!(await Execution.delayUntil(() => near().length > 0, 12_000))) {
+        log('the pluck left no raw chompy beside the own bird');
+        return 'lost';
     }
-    const carcass = GroundItems.query().name(CB_NAME.RAW_CHOMPY).within(12).nearest();
+    const before = held(CB_ID.RAW_CHOMPY);
+    const carcass = near()[0];
     if (!carcass || !(await carcass.interact('Take'))) {
-        return false;
+        return 'failed';
     }
-    return Execution.delayUntil(() => held(CB_ID.RAW_CHOMPY) > 0, 8000);
+    return (await Execution.delayUntil(() => held(CB_ID.RAW_CHOMPY) > before, 8000)) ? 'taken' : 'lost';
 }
 
 // Why: the chompy flees anything within 2 tiles of it, and its spawn only lasts 100 ticks, so the shot is taken from range as soon as one lands.
+// Why: before the first kill the stage moves only when a bird of this player's own dies, so `needKill` ignores a raw chompy already held.
 
-/** Bait, shoot and pluck one chompy bird. */
-export async function huntChompy(log: (m: string) => void): Promise<boolean> {
-    if (held(CB_ID.RAW_CHOMPY) > 0) {
+/** Bait, shoot and pluck one chompy bird of this player's own. */
+export async function huntChompy(log: (m: string) => void, needKill = false): Promise<boolean> {
+    if (!needKill && held(CB_ID.RAW_CHOMPY) > 0) {
         return true;
     }
+    refusedBirds.clear();
+    let lost = 0;
     for (let round = 0; round < 4; round++) {
-        if (chompyDead()) {
-            return pluckChompy(log);
-        }
         if (!Equipment.contains(CB_NAME.ARROW) && held(CB_ID.ARROW) === 0) {
             await recoverArrows();
         }
@@ -320,37 +355,68 @@ export async function huntChompy(log: (m: string) => void): Promise<boolean> {
             if (!(await keepBaitDown(log))) {
                 return false;
             }
-            if (!(await Execution.delayUntil(() => chompyAlive() || chompyDead() || !baitPlaced(), 60_000))) {
+            if (!(await Execution.delayUntil(() => chompyAlive() || !baitPlaced(), 60_000))) {
                 log('nothing came to the bait in a minute — re-baiting');
                 continue;
             }
-            if (!chompyAlive() && !chompyDead()) {
+            if (!chompyAlive()) {
                 continue;
             }
         }
-        const bird = Npcs.query().name(CB_NPC.CHOMPY).action('Attack').within(16).nearest();
-        if (bird && !(await bird.interact('Attack'))) {
+        const bird = ownBird();
+        if (!bird) {
+            continue;
+        }
+        const index = bird.index;
+        let lastSeen = bird.tile();
+        const mark = GameMessages.mark();
+        if (!(await bird.interact('Attack'))) {
             return false;
         }
+        const live = () => Npcs.query().name(CB_NPC.CHOMPY).action('Attack').within(16).results().find(n => n.index === index) ?? null;
         // Why: every shot spends an arrow and the quiver holds what the fletching leg could make, so a dry quiver mid-fight is answered by picking the spent arrows back up.
         const deadline = performance.now() + 60_000;
-        while (performance.now() < deadline && !chompyDead()) {
+        let refused = false;
+        while (performance.now() < deadline) {
+            const now = live();
+            if (!now) {
+                break;
+            }
+            lastSeen = now.tile();
+            if (GameMessages.sawSince(mark, NOT_YOURS)) {
+                refused = true;
+                break;
+            }
             if (!Equipment.contains(CB_NAME.ARROW)) {
                 await recoverArrows();
                 if (!(await armForChompy(log))) {
                     break;
                 }
-                const again = Npcs.query().name(CB_NPC.CHOMPY).action('Attack').within(16).nearest();
-                if (again) {
-                    await again.interact('Attack');
-                }
+                await live()?.interact('Attack');
             }
             await Execution.delayTicks(2);
         }
-        if (chompyDead()) {
-            return pluckChompy(log);
+        if (refused) {
+            log(`chompy ${index} is another player's bird — leaving it`);
+            refusedBirds.add(index);
+            continue;
         }
-        log('the chompy outlasted its shot window');
+        if (live()) {
+            log('the chompy outlasted its shot window');
+            continue;
+        }
+        const fell = lastSeen;
+        if (!(await Execution.delayUntil(() => pickOwnCarcass(chompies('Pluck'), fell) !== null, 3000))) {
+            log('the own chompy is gone with no carcass where it was last seen');
+            continue;
+        }
+        const pluck = await pluckChompy(lastSeen, log);
+        if (pluck === 'taken') {
+            return true;
+        }
+        if (pluck === 'failed' || ++lost > 1) {
+            return false;
+        }
     }
-    return held(CB_ID.RAW_CHOMPY) > 0;
+    return !needKill && held(CB_ID.RAW_CHOMPY) > 0;
 }

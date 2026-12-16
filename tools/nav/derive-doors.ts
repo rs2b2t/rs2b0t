@@ -91,7 +91,9 @@ function main(): void {
             // Why: Brimhaven doors check quest stage and gang before teleporting through; defs/heroquest/doors.ts handles them.
             'grubordoor', 'garvdoor', 'herokitchendoor', 'pete_sidedoor', 'pete_treasuredoor',
             // Why: Taverley doors need the jail or dusty key used on them; defs/heroquest/eel.ts handles both.
-            'dungeonjail', 'deepdungeondoor'
+            'dungeonjail', 'deepdungeondoor',
+            // Why: the troll arena exit sets Dad on anyone below Troll Stronghold stage 20; transports.json carries it gated on the quest.
+            'troll_stronghold_arena_exit_left', 'troll_stronghold_arena_exit_right'
         ]);
         const label = `${type.name ?? ''} ${type.debugname ?? ''}`.toLowerCase();
         if (label.includes('locked') || (type.debugname ?? '').startsWith('macro_') || SCRIPT_REFUSED.has(type.debugname ?? '')) {

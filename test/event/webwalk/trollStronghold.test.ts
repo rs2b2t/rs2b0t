@@ -14,6 +14,11 @@ function questReady(worn: Record<string, number> = { 'Climbing boots': 1 }): Wor
     return { ...emptyWorldStateData(true), skills: { agility: 70 }, worn };
 }
 
+/** The quest done: the Arena Exit opens, and the Prison Door no longer wants a key. */
+function questDone(): WorldStateData {
+    return { ...questReady(), quests: { 'troll stronghold': 'complete' } };
+}
+
 const FALADOR_BANK = { x: 2946, z: 3369, level: 0 };
 const DAD_ARENA = { x: 2911, z: 3612, level: 0 };
 const TROLL_GENERAL = { x: 2831, z: 10086, level: 2 };
@@ -34,7 +39,7 @@ describe.skipIf(!HAS_COLLISION_PACK)('Troll Stronghold route', () => {
 
     test('bank reaches a Troll General on the stronghold top floor', () => {
         const outcome = loadDefaultFinder(PACK_PATH).findPath(FALADOR_BANK, TROLL_GENERAL, {
-            state: questReady()
+            state: questDone()
         });
         expect(outcome.ok).toBe(true);
         const hops = outcome.ok ? outcome.hops.map(h => `${h.action} ${h.locName}`) : [];
@@ -43,9 +48,16 @@ describe.skipIf(!HAS_COLLISION_PACK)('Troll Stronghold route', () => {
         expect(hops).toContain('Enter Stronghold');
     });
 
+    test('no walk is planned through the Arena Exit while the quest is unfinished', () => {
+        const outcome = loadDefaultFinder(PACK_PATH).findPath(FALADOR_BANK, TROLL_GENERAL, {
+            state: questReady()
+        });
+        expect(outcome.ok).toBe(false);
+    });
+
     test('bank reaches the prison cells through the prison door and both staircases', () => {
         const outcome = loadDefaultFinder(PACK_PATH).findPath(FALADOR_BANK, GODRIC_CELL_DOOR, {
-            state: questReady()
+            state: questDone()
         });
         expect(outcome.ok).toBe(true);
         const hops = outcome.ok ? outcome.hops.map(h => `${h.action} ${h.locName}`) : [];

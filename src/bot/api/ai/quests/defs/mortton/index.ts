@@ -35,7 +35,9 @@ import {
     BUILD_SETS,
     buildersOrder,
     dropDown,
+    dropFood,
     dropJunk,
+    foodToDropForMaterial,
     generalOrder,
     handoverAndStock,
     identifyTarromin,
@@ -153,7 +155,11 @@ function shopLeg(snap: QuestSnapshot, want: { building: boolean; oil: boolean; m
     if (want.building && !buildReady(snap)) {
         const sets = setsThatFit(snap.freeSlots ?? 0);
         if (sets === 0) {
-            return waitStep('no pack room for building material');
+            const drop = foodToDropForMaterial(snap.inv, snap.freeSlots ?? 0);
+            if (drop.length > 0) {
+                return custom('drop food for the building material', log => dropFood(drop, log));
+            }
+            return waitStep("no pack room for building material: a set takes 3 slots, and no food beyond the temple's to drop");
         }
         return custom('buy temple materials from Razmire', shopAtRazmire(buildersOrder(sets)));
     }

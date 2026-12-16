@@ -2,6 +2,7 @@ import Tile from '../../../../../geometry/Tile.js';
 import type { QuestSnapshot } from '../../engine/types.js';
 import type { NpcStop } from '../../exec/primitives.js';
 import { FOOD_FLOAT } from '../../food.js';
+import { TROLL_STAGE } from './journal.js';
 
 /** Display names from the content obj configs. */
 export const ITEM = {
@@ -104,6 +105,101 @@ export function trollZone(tile: QuestSnapshot['tile']): TrollZone {
 /** True once you're past the stile: no more cheap bank trips. */
 export function committed(zone: TrollZone): boolean {
     return zone !== 'mainland' && zone !== 'unknown';
+}
+
+/** Either side of the Arena Exit pair (locs 3785/3786 at 2916-2917,3629); the wall is on the south edge of z 3629. */
+export const ARENA_EXIT = {
+    SOUTH: new Tile(2916, 3628, 0),
+    NORTH: new Tile(2916, 3629, 0)
+} as const;
+
+/** True on the mountain side of the Arena Exit: the mountain, the pass cave, the Stronghold, and the arena's ground north of its wall. */
+export function pastArenaExit(tile: QuestSnapshot['tile']): boolean {
+    const zone = trollZone(tile);
+    if (zone === 'mountain' || zone === 'trollPass' || zone === 'stronghold') {
+        return true;
+    }
+    return zone === 'arena' && tile!.x >= 2897 && tile!.z >= ARENA_EXIT.NORTH.z;
+}
+
+/** The cells' side of the Prison Door: the Stronghold's ground floor, and level 1 east of the door by the stairs down. */
+export function prisonSide(tile: QuestSnapshot['tile']): boolean {
+    if (!tile || trollZone(tile) !== 'stronghold') {
+        return false;
+    }
+    return tile.level === 0 || (tile.level === 1 && tile.x >= 2848 && tile.z >= 10101);
+}
+
+// Why: content opens the Arena Exit only from stage 20 (Dad defeated) and the walk state knows quest status, not stage, so walks gate it on the quest complete.
+// Why: between stage 20 and completion the quest crosses it itself.
+
+/** Which way the quest must cross the Arena Exit itself to get from `from` to the far side, or null when the walker can plan it. */
+export function arenaExitCrossing(stage: number, from: QuestSnapshot['tile'], toPastExit: boolean): 'north' | 'south' | null {
+    if (stage < TROLL_STAGE.DEFEATED_DAD || stage >= TROLL_STAGE.COMPLETE || !from) {
+        return null;
+    }
+    const past = pastArenaExit(from);
+    if (toPastExit && !past) {
+        return 'north';
+    }
+    // Why: the prison's back exit opens from inside at any stage, so the cells' side walks out without the arena.
+    if (!toPastExit && past && !prisonSide(from)) {
+        return 'south';
+    }
+    return null;
+}
+
+/** True when the quest must unlock the Prison Door itself: from stage 30 the key is spent and only the quest complete opens it to walks. */
+export function opensPrisonDoorItself(stage: number): boolean {
+    return stage >= TROLL_STAGE.ENTERED_PRISON && stage < TROLL_STAGE.COMPLETE;
+}
+
+/** Food the walk from the mainland over the Thrower Trolls' ground needs before it starts; past the first rocks {@link FOOD_FLOOR} is enough. */
+export const WALK_FOOD = 8;
+/** Prayer points one walk under the throwers takes with Protect from Missiles up. */
+export const WALK_PRAYER = 18;
+export const MISSILES_LEVEL = 40;
+
+/** Points one prayer potion dose restores. */
+export function dosePoints(prayerLevel: number): number {
+    return 7 + Math.floor(prayerLevel / 4);
+}
+
+/** Doses held in the pack across every prayer potion strength. */
+export function dosesIn(inv: ReadonlyMap<string, number>): number {
+    let doses = 0;
+    for (const [name, count] of inv) {
+        const match = /^prayer potion\((\d)\)$/i.exec(name);
+        if (match) {
+            doses += Number(match[1]) * count;
+        }
+    }
+    return doses;
+}
+
+// Why: from the mainland the walk goes there and back, so two walks of Protect from Missiles; past the first rocks only the one ahead.
+
+/** Doses still missing for the walk's Protect from Missiles, given the bar; 0 below the prayer's level, where it cannot go up. */
+export function walkDosesShort(prayerLevel: number, points: number, doses: number, pastRocks: boolean): number {
+    if (prayerLevel < MISSILES_LEVEL) {
+        return 0;
+    }
+    const want = pastRocks ? WALK_PRAYER : 2 * WALK_PRAYER;
+    const short = want - Math.min(Math.max(points, 0), prayerLevel) - doses * dosePoints(prayerLevel);
+    return short > 0 ? Math.ceil(short / dosePoints(prayerLevel)) : 0;
+}
+
+/** What a full pack gives up for the prison key's slot: the least-healing food, else an empty vial; null when nothing can go. */
+export function keySlotFree(inv: ReadonlyMap<string, number>, freeSlots: number): { op: 'none' } | { op: 'Eat' | 'Drop'; item: string } | null {
+    if (freeSlots > 0) {
+        return { op: 'none' };
+    }
+    for (const food of [...COMBAT_FOODS].reverse()) {
+        if ((inv.get(food.toLowerCase()) ?? 0) > 0) {
+            return { op: 'Eat', item: food };
+        }
+    }
+    return (inv.get('vial') ?? 0) > 0 ? { op: 'Drop', item: 'Vial' } : null;
 }
 
 export const DENULTH_START: NpcStop = {

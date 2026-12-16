@@ -19,8 +19,9 @@ import { settleScene } from '../../exec/prompts.js';
 import { CookState, askKids, cookChompy, seasoningStep } from './cook.js';
 import { type BoxDrive, talkBoxes } from './dialogue.js';
 import { ChestState, catchToad, huntChompy, openChest, watchRantzShoot } from './hunt.js';
+import { chompyKillNeeded } from './own.js';
 import { readChompyProgress } from './journal.js';
-import { bankedId, feathersStep, heldId, loadoutStep, scanBank, toolStep, toolsHeld, withdraw } from './supplies.js';
+import { bankedId, feathersStep, heldId, loadoutStep, scanBank, toolStep, toolsHeld, withdraw, wolfFoodStep } from './supplies.js';
 
 const TOADIES = 'How do we make the chompys come?';
 const STABBERS = ["Ok, I'll make you some 'stabbers'.", "Ok, I'll make the 'stabbers' for you."];
@@ -154,7 +155,7 @@ function fletchLeg(snap: QuestSnapshot): QuestStep | null {
     if (!next) {
         return null;
     }
-    return next.kind === 'custom' && next.name.includes('wolf') ? kitStep(snap) ?? next : next;
+    return next.kind === 'custom' && next.name.includes('wolf') ? kitStep(snap) ?? wolfFoodStep(snap) ?? next : next;
 }
 
 // Why: Bugs answers the sale with a doubleobjbox, which suspends his script on a main modal no chat driver can see.
@@ -271,8 +272,8 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
     if (stage < CB_STAGE.RANTZ_MISSED) {
         return bellowsStep(snap) ?? custom('bait the clearing and watch Rantz shoot', watchRantzShoot);
     }
-    if (stage < CB_STAGE.KILLED_CHOMPY) {
-        return shootingLeg(snap) ?? custom('shoot and pluck a chompy bird', huntChompy);
+    if (chompyKillNeeded(stage)) {
+        return shootingLeg(snap) ?? custom('shoot and pluck a chompy bird', log => huntChompy(log, true));
     }
     if (stage === CB_STAGE.KILLED_CHOMPY) {
         if (heldId(snap, CB_ID.RAW_CHOMPY) === 0) {

@@ -3,6 +3,7 @@ import { reader } from '../../../../../adapter/ClientAdapter.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Game } from '../../../../game/Game.js';
+import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
@@ -169,6 +170,9 @@ export async function takeCrumpledScroll(log: (m: string) => void): Promise<bool
     return searchForFind(AH_ZA_RHOON_FINDS.CRUMPLED, { name: SV_LOC.OLD_SACKS, op: 'Search', near: SV_TILE.OLD_SACKS }, log);
 }
 
+// Why: an undead one's swing on either page of the gallows' chat closes it and gives nothing, and most corpses come on the fifth or sixth search.
+const GALLOWS_TRIES = 12;
+
 export async function takeZadimusCorpse(log: (m: string) => void): Promise<boolean> {
     if (heldId(SV_ITEM.ZADIMUS_CORPSE.id) > 0 || heldId(SV_ITEM.BONE_SHARD.id) > 0 || heldId(SV_ITEM.BONE_KEY.id) > 0) {
         return true;
@@ -179,7 +183,8 @@ export async function takeZadimusCorpse(log: (m: string) => void): Promise<boole
     return searchForFind(
         AH_ZA_RHOON_FINDS.CORPSE,
         { name: SV_LOC.GALLOWS, op: 'Search', near: SV_TILE.GALLOWS, prefer: YES_CORPSE },
-        log
+        log,
+        GALLOWS_TRIES
     );
 }
 
@@ -202,31 +207,38 @@ async function roomForFind(find: AhZaRhoonFind, log: (m: string) => void): Promi
     return false;
 }
 
-/** Search a spot for its find; a spot that answers "nothing" is reported as a copy in the bank. */
-async function searchForFind(find: AhZaRhoonFind, spot: Omit<LocPrompt, 'expect'>, log: (m: string) => void): Promise<boolean> {
-    if (!(await roomForFind(find, log))) {
-        return false;
-    }
-    const mark = GameMessages.mark();
-    let nothing = false;
-    const found = (): boolean => heldId(find.item.id) > 0;
-    await promptPastUndead(
-        {
-            ...spot,
-            expect: () => {
-                nothing ||= GameMessages.sawSince(mark, find.nothing) || ChatDialog.texts().some(text => find.nothing.test(text));
-                return found() || nothing;
-            }
-        },
-        log
-    );
-    if (found()) {
-        return true;
-    }
-    if (nothing) {
-        await clearBoxes();
-        const counted = find.counts.map(item => item.name).join(' or ');
-        log(`${find.spot} gave no ${find.item.name}: the spot gives none while a ${counted} is banked, so check the bank`);
+/** Search a spot for its find, up to `tries` times; a spot that answers "nothing" is reported as a copy in the bank. */
+async function searchForFind(find: AhZaRhoonFind, spot: Omit<LocPrompt, 'expect'>, log: (m: string) => void, tries = 1): Promise<boolean> {
+    for (let attempt = 1; attempt <= tries; attempt++) {
+        if (!(await roomForFind(find, log))) {
+            return false;
+        }
+        const mark = GameMessages.mark();
+        let nothing = false;
+        const found = (): boolean => heldId(find.item.id) > 0;
+        await promptPastUndead(
+            {
+                ...spot,
+                expect: () => {
+                    nothing ||= GameMessages.sawSince(mark, find.nothing) || ChatDialog.texts().some(text => find.nothing.test(text));
+                    return found() || nothing;
+                }
+            },
+            log
+        );
+        if (found()) {
+            return true;
+        }
+        if (nothing) {
+            await clearBoxes();
+            const counted = find.counts.map(item => item.name).join(' or ');
+            log(`${find.spot} gave no ${find.item.name}: the spot gives none while a ${counted} is banked, so check the bank`);
+            return false;
+        }
+        if (attempt < tries) {
+            log(`${find.spot} gave no ${find.item.name} (try ${attempt} of ${tries})`);
+            await Sustain.run();
+        }
     }
     return false;
 }
@@ -249,8 +261,44 @@ export function readScroll(itemId: number): (log: (m: string) => void) => Promis
         }
         if (!opened) return false;
         if (!(await driveUntil(() => reader.modals().main !== -1, YES_READ, log, 10_000))) return false;
+        if (itemId === SV_ITEM.CRUMPLED_SCROLL.id) {
+            CrumpledMemo.read = true;
+        }
         return Modals.close();
     };
+}
+
+// Why: only the crumpled scroll's "Yes please." sets the bit the bronze wire wants, the varp is not sent, and the journal stops showing it once the dolmen notes are taken.
+
+/** What this run has learned about the crumpled scroll's bit. */
+export const CrumpledMemo = { read: false, refused: false };
+
+export function resetCrumpledMemo(): void {
+    CrumpledMemo.read = false;
+    CrumpledMemo.refused = false;
+}
+
+export type CrumpledMove = 'none' | 'read' | 'withdraw' | 'scanBank' | 'sacks';
+
+export interface CrumpledState {
+    journalRead: boolean;
+    readThisRun: boolean;
+    /** The wire said "Maybe Ah Za Rhoon has some instructions on this?". */
+    refused: boolean;
+    held: boolean;
+    banked: boolean;
+    bankKnown: boolean;
+    /** Off Karamja, where a bank trip costs no crossing. */
+    nearBank: boolean;
+}
+
+/** The crumpled scroll errand before wiring the bone beads. */
+export function crumpledMove(s: CrumpledState): CrumpledMove {
+    if (s.journalRead || s.readThisRun) return 'none';
+    if (s.held) return 'read';
+    if (s.banked && (s.refused || s.nearBank)) return 'withdraw';
+    if (!s.refused) return 'none';
+    return s.bankKnown ? 'sacks' : 'scanBank';
 }
 
 /** The waterfall path is the repeatable way out; the raft is a one-shot. */
