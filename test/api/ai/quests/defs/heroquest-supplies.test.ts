@@ -205,6 +205,21 @@ describe('the firebird feather chain', () => {
         expect(name(step)).toContain('Ice Queen');
     });
 
+    test('the Ice Queen gets ten food, and only the shortfall is drawn', () => {
+        QuestFood.name = 'Lobster';
+        const fed = (held: number, banked: number) => featherStep(snap({
+            wornIds: new Set([1113, 1079, 1303]),
+            invIds: new Map([[1265, 1]]),
+            inv: new Map([['lobster', held]]),
+            bank: new Map([['lobster', banked]])
+        }));
+        expect(fed(8, 50)).toEqual({ kind: 'withdraw', items: [{ name: 'Lobster', qty: 2 }] });
+        expect(fed(0, 50)).toEqual({ kind: 'withdraw', items: [{ name: 'Lobster', qty: 10 }] });
+        expect(name(fed(10, 50))).toContain('Ice Queen');
+        expect(name(fed(8, 0))).toContain('Ice Queen');
+        expect(fed(7, 0)).toMatchObject({ kind: 'withdraw' });
+    });
+
     // Why: Entrana's monks refuse every `armour_*` and `weapon_*` category; the gloves carry none.
     test('holding the gloves, a full pack is banked before the ferry', () => {
         expect(featherStep(snap({
