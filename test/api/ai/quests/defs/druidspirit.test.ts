@@ -1,10 +1,11 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 
 import { BLOOM_MAX_COST, NS_ID, NS_STAGE } from '#/bot/api/ai/quests/defs/druidspirit/areas.js';
 import { decide, druidspirit } from '#/bot/api/ai/quests/defs/druidspirit/index.js';
 import { NS_FLAG } from '#/bot/api/ai/quests/defs/druidspirit/journal.js';
 import { QUEST_DEFS } from '#/bot/api/ai/quests/defs/index.js';
 import type { QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import { QuestFood } from '#/bot/api/ai/quests/food.js';
 
 import { natureSpiritSnapshot, type NatureSpiritSnapshotOptions } from './druidspirit-snapshot.fixture.js';
 
@@ -256,5 +257,29 @@ describe('nature spirit decide', () => {
         expect(druidspirit.ownsInventory).toBe(true);
         expect(druidspirit.record.id).toBe('druidspirit');
         expect(druidspirit.record.name).toBe('Nature Spirit');
+    });
+});
+
+describe('food among the ghasts', () => {
+    const chosenFood = QuestFood.name;
+    beforeAll(() => { QuestFood.name = 'Lobster'; });
+    afterAll(() => { QuestFood.name = chosenFood; });
+
+    const among = (pouch: number, held: number, banked: number) => decide({
+        ...snap({ stage: NS_STAGE.ADDED_POUCH, wornIds: [NS_ID.GHOSTSPEAK], invIds: [[NS_ID.SICKLE_BLESSED, 1], [pouch, 1]] }),
+        inv: new Map(held > 0 ? [['lobster', held]] : []),
+        bank: new Map(banked > 0 ? [['lobster', banked]] : [])
+    });
+
+    test('a pack with too little food goes to the bank before a ghast or a harvest', () => {
+        const draw = { kind: 'withdraw' as const, items: [{ name: 'Lobster', qty: 8 }] };
+        expect(among(NS_ID.POUCH, 2, 50)).toEqual(draw);
+        expect(among(NS_ID.POUCH_EMPTY, 2, 50)).toEqual(draw);
+    });
+
+    test('a pack with food, or a bank without any, goes on', () => {
+        expect(named(among(NS_ID.POUCH, 3, 50))).toBe('kill a ghast');
+        expect(named(among(NS_ID.POUCH_EMPTY, 3, 50))).toBe('harvest natures bounty');
+        expect(named(among(NS_ID.POUCH, 0, 0))).toBe('kill a ghast');
     });
 });
