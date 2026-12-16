@@ -7,6 +7,7 @@ import { Npcs } from '../../../../npcs/Npcs.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { settleScene, useOnLoc } from '../../exec/prompts.js';
+import { eatForRoom } from '../../exec/room.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { ITEM as TROLL_ITEM, TILE as TROLL_TILE } from '../trollstronghold/areas.js';
 import { stealCellKey, unlockCell } from '../trollstronghold/index.js';
@@ -82,21 +83,6 @@ function sourceRanarrVial(snap: QuestSnapshot): QuestStep | null {
     };
 }
 
-// Why: the pick's `inv_add` drops the thistle on the ground when the pack is full, after saying it was picked.
-
-/** One free slot for the thistle, by eating a food when the pack is full. */
-async function makeThistleRoom(log: (m: string) => void): Promise<boolean> {
-    if (Inventory.free() > 0) {
-        return true;
-    }
-    const food = Inventory.items().find(item => item.actions().includes('Eat'));
-    if (!food || !(await food.interact('Eat'))) {
-        log('no free slot for the Troll Thistle, and no food to eat for one');
-        return false;
-    }
-    return Execution.delayUntil(() => Inventory.free() > 0, 5000);
-}
-
 /** Pick the Thistle npc, which hops to another of its 5 tiles after every pick. */
 export async function pickThistle(log: (m: string) => void): Promise<boolean> {
     if (Inventory.countById(ER_ITEM.THISTLE.id) > 0) {
@@ -116,7 +102,8 @@ export async function pickThistle(log: (m: string) => void): Promise<boolean> {
             await Traversal.walkResilient(THISTLE_SPOTS[attempt % THISTLE_SPOTS.length]!, { radius: 2, attempts: 2, log });
             continue;
         }
-        if (!(await makeThistleRoom(log))) {
+        // Why: the pick's `inv_add` drops the thistle on the ground when the pack is full, after saying it was picked.
+        if (!(await eatForRoom(1, 'the Troll Thistle', log))) {
             return false;
         }
         if (await thistle.interact('Pick')) {

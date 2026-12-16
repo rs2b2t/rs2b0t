@@ -3,6 +3,7 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs } from '../../../../locs/Locs.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { findSceneTarget, promptLoc } from '../../exec/prompts.js';
+import { eatForRoom } from '../../exec/room.js';
 import { ER_ITEM, ER_LOC, ER_TILE } from './areas.js';
 
 const heldId = (id: number): number => Inventory.countById(id);
@@ -24,6 +25,10 @@ export async function takeStoreroomKey(log: (m: string) => void): Promise<boolea
             () => Locs.query().where(loc => loc.id === ER_LOC.KITCHEN_DRAWERS_OPEN).within(6).nearest() !== null,
             8000
         );
+    }
+    // Why: with a full pack the search only shows the key, and every search after it says the same.
+    if (!(await eatForRoom(1, 'the Storeroom key', log))) {
+        return false;
     }
     return promptLoc(
         {

@@ -81,3 +81,22 @@ export async function roomForWithdraw(step: Extract<QuestStep, { kind: 'withdraw
     log(`banked what is kept beyond need for the kit: ${describeTrims(trims)}; ${Inventory.free()} free slots now`);
     return { trims, ok: true };
 }
+
+// Why: most quest scripts hand an object over only with a free slot, or drop it on the floor without one, so the slot is made before the op.
+
+/** Eats food until the pack has `slots` free ones; false, naming what needed them, when no food is left to eat. */
+export async function eatForRoom(slots: number, what: string, log: (m: string) => void): Promise<boolean> {
+    for (let bite = 0; bite < slots && Inventory.free() < slots; bite++) {
+        const before = Inventory.free();
+        const food = Inventory.items().find(item => item.actions().includes('Eat'));
+        if (!food || !(await food.interact('Eat'))) {
+            break;
+        }
+        await Execution.delayUntil(() => Inventory.free() > before, 5000);
+    }
+    if (Inventory.free() >= slots) {
+        return true;
+    }
+    log(`${slots} free ${slots === 1 ? 'slot' : 'slots'} needed for ${what}, ${Inventory.free()} here, and no food left to eat for room`);
+    return false;
+}
