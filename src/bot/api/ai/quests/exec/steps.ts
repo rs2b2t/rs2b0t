@@ -1,4 +1,4 @@
-import { findSceneTarget } from '../../../walking/Reach.js';
+import { findSceneTarget, Reach } from '../../../walking/Reach.js';
 import type { WorldTile } from '../../../../adapter/ClientAdapter.js';
 import { Execution } from '../../../execution/Execution.js';
 import { Game } from '../../../game/Game.js';
@@ -72,6 +72,26 @@ async function ensureAt(anchor: Tile, radius: number, log: (m: string) => void):
         return true;
     }
     return Traversal.walkResilient(anchor, { radius, attempts: 3, timeoutMs: 90_000, log });
+}
+
+// Why: `ensureAt` measures through walls, so a street a few tiles from the anchor reads as arrived, and `Shop.open` only clicks Trade: a keeper behind his wall, or behind a door another player shut, answered none of them.
+
+/** Opens the keeper's shop, walking round to his side and opening the door in front of him when the plain Trade gets no answer. */
+async function openShop(shop: { npc: string; anchor: Tile }, log: (m: string) => void): Promise<boolean> {
+    if (await Shop.open(shop.npc)) {
+        return true;
+    }
+    if (!(await Traversal.walkResilient(shop.anchor, { radius: 3, attempts: 3, timeoutMs: 90_000, log }))) {
+        return false;
+    }
+    return await Reach.entityOp({
+        find: () => Npcs.query().name(shop.npc).action('Trade').nearest(),
+        op: 'Trade',
+        expect: () => Shop.isOpen(),
+        openWhenUnreachable: true,
+        what: shop.npc,
+        log
+    }) === 'done';
 }
 
 export async function executeStep(step: QuestStep, hops: LadderHop[], log: (m: string) => void): Promise<boolean> {
@@ -273,7 +293,7 @@ export async function executeStep(step: QuestStep, hops: LadderHop[], log: (m: s
             if (!(await ensureAt(step.shop.anchor, 3, log))) {
                 return false;
             }
-            if (!(await Shop.open(step.shop.npc))) {
+            if (!(await openShop(step.shop, log))) {
                 log(`buy: could not open ${step.shop.npc}'s shop near the anchor`);
                 return false;
             }
