@@ -13,22 +13,22 @@
     8084
   ],
   "builds": [
-    "/var/folders/5c/93fx_qr91rb0n6zg7_chhvgc0000gn/T//rs2b0t.pcvlFQ",
-    "/var/folders/5c/93fx_qr91rb0n6zg7_chhvgc0000gn/T//rs2b0t.ZPxpZj"
+    "$TMPDIR/rs2b0t.pcvlFQ",
+    "$TMPDIR/rs2b0t.ZPxpZj"
   ],
   "electronPids": [
     91946,
     91979
   ],
-  "sharedSavedData": "/var/folders/5c/93fx_qr91rb0n6zg7_chhvgc0000gn/T/rs2b0t-desktop-e2e-Q96BVZ/shared/Shared Storage/storage.json",
+  "sharedSavedData": "$TMPDIR/rs2b0t-desktop-e2e-Q96BVZ/shared/Shared Storage/storage.json",
   "browserCaches": [
     {
-      "userData": "/var/folders/5c/93fx_qr91rb0n6zg7_chhvgc0000gn/T/rs2b0t.pcvlFQ/electron/rs2b0t-session-18WE8z",
-      "sessionData": "/var/folders/5c/93fx_qr91rb0n6zg7_chhvgc0000gn/T/rs2b0t.pcvlFQ/electron/rs2b0t-session-18WE8z"
+      "userData": "$TMPDIR/rs2b0t.pcvlFQ/electron/rs2b0t-session-18WE8z",
+      "sessionData": "$TMPDIR/rs2b0t.pcvlFQ/electron/rs2b0t-session-18WE8z"
     },
     {
-      "userData": "/var/folders/5c/93fx_qr91rb0n6zg7_chhvgc0000gn/T/rs2b0t.ZPxpZj/electron/rs2b0t-session-wyJYnf",
-      "sessionData": "/var/folders/5c/93fx_qr91rb0n6zg7_chhvgc0000gn/T/rs2b0t.ZPxpZj/electron/rs2b0t-session-wyJYnf"
+      "userData": "$TMPDIR/rs2b0t.ZPxpZj/electron/rs2b0t-session-wyJYnf",
+      "sessionData": "$TMPDIR/rs2b0t.ZPxpZj/electron/rs2b0t-session-wyJYnf"
     }
   ],
   "settingsPerformance": {

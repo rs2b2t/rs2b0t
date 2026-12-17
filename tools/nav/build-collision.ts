@@ -6,7 +6,7 @@ import { changeLandCollision, changeLocCollision, changeRoofCollision } from '#/
 import { CollisionFlag, CollisionType } from '#/bot/event/webwalk/rsmod/flags.js';
 import { canTravel } from '#/bot/event/webwalk/rsmod/StepValidator.js';
 
-import { BLOCK_MAP_SQUARE, LEVELS, MAP_X, MAP_Z, OPEN, REMOVE_ROOFS, Reader, bridgedLevel, forEachLoc, loadLocTypes, loadMapsquares, packCoord, parseLands, zoneIndex, type LocDef } from './lib.js';
+import { BLOCK_MAP_SQUARE, LEVELS, MAP_X, MAP_Z, OPEN, REMOVE_ROOFS, Reader, bridgedLevel, defaultEngineDir, forEachLoc, loadLocTypes, loadMapsquares, packCoord, parseLands, zoneIndex, type LocDef } from './lib.js';
 
 class CollisionBuilder {
     readonly collision = new CollisionEngine();
@@ -377,7 +377,7 @@ function verify(baked: BakedMapsquare[], collision: CollisionEngine, locs: { con
 
 function parseArgs(): { engine: string; members: boolean; out: string; verify: boolean } {
     const args = process.argv.slice(2);
-    let engine = '/Users/elliotninjaone/code/lostcity-dev/engine';
+    let engine = defaultEngineDir;
     let members = true;
     let out = 'out/collision.lcnav';
     let verifyFlag = true;

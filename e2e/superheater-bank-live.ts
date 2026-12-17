@@ -4,7 +4,7 @@
  * Runs the real script against a seeded Varrock West bank and reports bars/hour
  * from Smithing XP, plus trips, magic XP and whether the gauntlets stayed on.
  *
- *   ENGINE_DIR=/home/shonc/rs2bot/Server/engine SECONDS=150 bun e2e/superheater-bank-live.ts
+ *   ENGINE_DIR=../rs2b2t-engine SECONDS=150 bun e2e/superheater-bank-live.ts
  */
 import { cheatQuiet, deployIsolatedClient, fail, launchBrowser, positionalArgs, setSettings } from './lib/harness.js';
 import { clearChatDialogs, mainlandAccount, seedItemsToBank, teleTo } from './tutorial/harness.js';

@@ -11,7 +11,7 @@
   "elapsedSeconds": 379.28,
   "exitCode": 0,
   "verifiedSourceCommit": "bef82841aaff06f447e0924836a4fa6a9de302b8",
-  "command": "ENGINE_DIR=/Users/elliottriplett/code/rs2b2t-engine bun e2e/lostcity-strike-safespot-live.ts --base http://localhost:8890",
+  "command": "ENGINE_DIR=../rs2b2t-engine bun e2e/lostcity-strike-safespot-live.ts --base http://localhost:8890",
   "artifactSha256": {
     "docs/e2e/lostcity-strike-complete.json": "46aa029710c437871966c3853bb3a804d6113d23c04ccba897722a972a3c5fa8",
     "docs/e2e/lostcity-strike-complete.png": "fbd30618448f7729536e5bbf9856a6ecaf8a710866b75c6e66c0d65a2ee0133f",

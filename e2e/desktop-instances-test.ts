@@ -6,10 +6,10 @@ import type { SettingsStore } from '../src/bot/runtime/Settings.js';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { _electron, type ElectronApplication } from 'playwright-core';
 
 import { ownedService } from './lib/ownedService.mjs';
@@ -20,7 +20,9 @@ if (process.versions.bun) {
 }
 
 const root = resolve(import.meta.dirname, '..');
-const profiles = mkdtempSync(join(tmpdir(), 'rs2b0t-desktop-e2e-'));
+const tempRoot = tmpdir();
+const realTempRoot = realpathSync(tempRoot);
+const profiles = mkdtempSync(join(tempRoot, 'rs2b0t-desktop-e2e-'));
 const proofDir = join(root, 'out/e2e/desktop-instances');
 const require = createRequire(import.meta.url);
 const executablePath: string = require('../desktop/node_modules/electron');
@@ -35,6 +37,11 @@ const snapshotHash = () =>
             .digest('hex')
         : null;
 const originalHash = snapshotHash();
+
+function portablePaths(text: string): string {
+    return text.replaceAll(realTempRoot + sep, '$TMPDIR/').replaceAll(tempRoot + sep, '$TMPDIR/')
+        .replaceAll('$TMPDIR//', '$TMPDIR/').replaceAll(root + sep, './');
+}
 
 async function launchProxy() {
     const env: NodeJS.ProcessEnv = { ...process.env, B0T_VIEWER: 'none' };
@@ -393,8 +400,9 @@ try {
             'private builds and browser caches removed on shutdown'
         ]
     };
-    writeFileSync(join(proofDir, 'proof.json'), JSON.stringify(proof, null, 2) + '\n');
-    console.log(JSON.stringify(proof, null, 2));
+    const report = JSON.stringify(proof, (_, value) => typeof value === 'string' ? portablePaths(value) : value, 2);
+    writeFileSync(join(proofDir, 'proof.json'), report + '\n');
+    console.log(report);
 } finally {
     for (const app of apps.reverse()) await app.close().catch(() => {});
     for (const child of launchers) {
@@ -404,6 +412,6 @@ try {
             await exited;
         }
     }
-    for (const [index, log] of logs.entries()) writeFileSync(join(proofDir, `launcher-${index + 1}.log`), log);
+    for (const [index, log] of logs.entries()) writeFileSync(join(proofDir, `launcher-${index + 1}.log`), portablePaths(log));
     rmSync(profiles, { recursive: true, force: true });
 }
