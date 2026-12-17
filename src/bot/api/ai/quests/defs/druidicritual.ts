@@ -14,7 +14,9 @@ import { DirectNavigator } from '../../../../event/webwalk/DirectNavigator.js';
 import { questRecord } from '../data/quests.js';
 import { bankedName as banked, hasName as held } from '../engine/snapshotItems.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
+import { runFightStep } from '../exec/fight.js';
 import { walkWithHops, type LadderHop, type NpcStop } from '../exec/primitives.js';
+import { QuestFood } from '../food.js';
 
 export const DRUIDIC_RITUAL_STAGE = {
     NOT_STARTED: 0,
@@ -109,6 +111,10 @@ const RITUAL_MEATS: readonly RitualMeat[] = [
 
 const KEEP_ITEMS = RITUAL_MEATS.flatMap(meat => [meat.raw.toLowerCase(), meat.enchanted.toLowerCase()]);
 
+/** Food drawn for the cauldron trip, and the count under which the next trip goes back for more. */
+const CAULDRON_FOOD = 8;
+const CAULDRON_FOOD_LOW = 3;
+
 type DruidicRitualArea = 'dungeon' | 'mainland' | 'unknown';
 
 export function druidicRitualArea(tile: QuestSnapshot['tile']): DruidicRitualArea {
@@ -135,6 +141,25 @@ function acquisitionSpace(snap: QuestSnapshot, slots: number): QuestStep | null 
         bank: FALADOR_WEST_BANK,
         exactKeep: true
     };
+}
+
+// Why: the way to the cauldron and back runs through skeletons and two animated suits of armour, and nothing drew food for either.
+
+/** The food for the dungeon, or null when the pack holds it, has no room or the bank has none. */
+function cauldronFood(snap: QuestSnapshot): QuestStep | null {
+    const food = QuestFood.name;
+    if (!food) {
+        return null;
+    }
+    const carried = held(snap, food) ? snap.inv.get(food.toLowerCase()) ?? 0 : 0;
+    if (carried >= CAULDRON_FOOD_LOW) {
+        return null;
+    }
+    if (!snap.bankKnown) {
+        return { kind: 'scanBank', bank: FALADOR_WEST_BANK };
+    }
+    const qty = Math.min(CAULDRON_FOOD - carried, banked(snap, food), snap.freeSlots ?? 28);
+    return qty > 0 ? { kind: 'withdraw', items: [{ name: food, qty }], bank: FALADOR_WEST_BANK } : null;
 }
 
 async function takeMeatDrop(meat: RitualMeat): Promise<boolean> {
@@ -194,18 +219,9 @@ async function fightLivingSuit(log: (message: string) => void): Promise<boolean>
     if (!suit) {
         return false;
     }
-    if (!Game.inCombat()) {
-        if (!(await suit.interact('Attack'))) {
-            log('could not attack the animated Suit of armour — yielding safely');
-            return true;
-        }
-        if (!(await Execution.delayUntil(() => Game.inCombat() || !suit.valid(), 5000))) {
-            log('the animated Suit of armour did not engage — yielding safely');
-            return true;
-        }
-    }
     log('defeating the animated Suit of armour guarding the cauldron');
-    await Execution.delayUntil(() => !Game.inCombat() || !suit.valid(), 120_000);
+    // Why: a bare wait for the fight's end ate nothing; the shared fight eats and leaves a fight it is losing.
+    await runFightStep({ kind: 'fight', npc: 'Suit of armour', npcId: SUIT_OF_ARMOUR_ID, anchor: CAULDRON_DOOR_OUTSIDE, radius: 10 }, log);
     return true;
 }
 
@@ -337,7 +353,8 @@ function stageTwo(snap: QuestSnapshot): QuestStep {
     }
 
     if (rawHeld) {
-        return { kind: 'custom', name: `dip ${rawHeld.raw} in the Cauldron of Thunder`, run: log => dipMeat(rawHeld, log) };
+        return cauldronFood(snap)
+            ?? { kind: 'custom', name: `dip ${rawHeld.raw} in the Cauldron of Thunder`, run: log => dipMeat(rawHeld, log) };
     }
     return waitStep('ritual meat state is incomplete');
 }
