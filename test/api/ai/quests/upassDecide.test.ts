@@ -397,6 +397,21 @@ describe('Underground Pass decide()', () => {
         }
     });
 
+    test('stage seven replaces a lost spade before re-entering the pass', () => {
+        const progress = { stage: UP_STAGE.FOUND_DOLL, flags: [UP_FLAG.STARTED, UP_FLAG.DOLL_COMPLETE] };
+        expect(decide(snapshot({
+            ...progress, tile: { x: 3221, z: 3216, level: 0 }, carried: [1127, 1079, 1275], wornNames: [], bankKnown: false
+        })).kind).toBe('scanBank');
+
+        const restocked = { ...progress, carried: KIT.filter(item => item !== UP_ITEM.SPADE.id) };
+        expect(decide(snapshot({ ...restocked, banked: [952] }))).toMatchObject({
+            kind: 'withdraw', items: [{ id: 952, qty: 1 }]
+        });
+        const spawn = { x: 2574, z: 3331, level: 0 };
+        expect(decide(snapshot(restocked))).toMatchObject({ kind: 'grabGround', item: 'Spade', anchor: spawn, waitIfMissing: true });
+        expect(nameOf(decide(snapshot({ ...progress, tile: spawn, carried: KIT })))).toContain('cross the wall');
+    });
+
     test('draws a banked doll on the mainland and otherwise re-enters the pass', () => {
         const state = { stage: UP_STAGE.FOUND_DOLL, tile: ARDOUGNE, carried: KIT };
         expect(decide(snapshot({ ...state, banked: [UP_ITEM.DOLL.id] }))).toMatchObject({

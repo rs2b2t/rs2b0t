@@ -132,11 +132,23 @@
         #mbx-report-dialog header { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px; border-bottom: 1px solid #333; }
         #mbx-report-dialog h2 { margin: 0 auto 0 0; font-size: 16px; color: #9bd49b; }
         #mbx-report-dialog button { color: inherit; background: #1c231d; border: 1px solid #436344; border-radius: 3px; padding: 6px; font: inherit; cursor: pointer; }
+        #mbx-report-dialog [data-filters], #mbx-report-dialog [data-group-actions] { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+        #mbx-report-dialog [data-filters] { padding: 8px 12px; border-bottom: 1px solid #333; }
+        #mbx-report-dialog [data-filters] button[aria-pressed="true"] { color: #d0edd1; background: #243b28; border-color: #87b68a; }
+        #mbx-report-dialog [data-more] { position: relative; margin: 0; }
+        #mbx-report-more { z-index: 1; right: 0; display: grid; gap: 4px; min-width: 160px; position: absolute; margin: 4px 0; background: #171b18; color: #ddd; padding: 6px; border: 1px solid #555; }
+        #mbx-report-dialog button:disabled { opacity: .55; cursor: default; }
+        #mbx-report-dialog [role=status]:empty { display: none; }
+        #mbx-report-dialog [role=status]:not(:empty) { margin: 0; padding: 6px 12px; }
         #mbx-report-dialog [data-inbox]:not([hidden]) { display: grid; grid-template-columns: minmax(180px, 32%) minmax(0, 1fr); min-height: 0; height: min(580px, 65dvh); }
         #mbx-report-dialog [data-queue], #mbx-report-dialog [data-preview] { overflow: auto; padding: 12px; }
         #mbx-report-dialog [data-queue] { border-right: 1px solid #333; }
         #mbx-report-dialog [data-queue] button { display: block; text-align: left; width: 100%; margin-bottom: 6px; }
         #mbx-report-dialog [data-queue] small { display: block; margin-top: 4px; color: #bbb; }
+        #mbx-report-dialog [data-agent-review] { display: inline-block; padding: 2px 5px; border: 1px solid #555; border-radius: 3px; color: #ccc; font-size: 11px; }
+        #mbx-report-dialog [data-agent-review="reviewing"], #mbx-report-dialog [data-agent-review="verifying"] { color: #b5ddff; border-color: #487396; background: #172b3b; }
+        #mbx-report-dialog [data-agent-review="interrupted"] { color: #ffcf8b; border-color: #916936; }
+        #mbx-report-dialog [data-queue] [data-agent-review] { margin-left: 6px; }
         #mbx-report-dialog [aria-current="true"] { border-color: #66b06c; background: #172e1b; }
         #mbx-report-dialog h3 { margin-top: 0; }
         #mbx-report-dialog [data-empty] { padding: 0 12px; }
@@ -232,14 +244,28 @@
     <dialog id="mbx-report-dialog" aria-labelledby="mbx-report-title">
         <header>
             <h2 id="mbx-report-title">Failure reports</h2>
-            <span role="status"></span>
-            <button type="button" data-copy hidden>Copy group JSON</button>
-            <button type="button" data-download hidden>Download group JSON</button>
-            <button type="button" data-export-resolve hidden>Export and resolve all</button>
-            <button type="button" data-clear-inbox hidden>Clear inbox</button>
-            <button type="button" data-cleared hidden>View cleared</button>
+            <button type="button" data-export-unresolved>Export unresolved JSON</button>
+            <details data-more><summary>More actions</summary>
+            <div id="mbx-report-more">
+                <button type="button" data-copy hidden>Copy group JSON</button>
+                <button type="button" data-download hidden>Download group JSON</button>
+                <button type="button" data-export-resolve hidden>Export and resolve inbox</button>
+                <button type="button" data-clear-inbox hidden>Clear inbox in this browser</button>
+            </div>
+            </details>
             <button type="button" data-close autofocus>Close</button>
         </header>
+        <nav data-filters aria-label="Report views">
+            <button type="button" data-filter="inbox">Inbox</button>
+            <button type="button" data-filter="active">Active</button>
+            <button type="button" data-filter="in-progress">In progress</button>
+            <button type="button" data-filter="closed">Closed</button>
+            <button type="button" data-filter="archived">Archived</button>
+            <button type="button" data-cleared hidden>View cleared</button>
+            <button type="button" data-restore-cleared hidden>Restore all to active</button>
+            <button type="button" data-archive-closed hidden>Archive all closed</button>
+        </nav>
+        <p role="status" aria-live="polite"></p>
         <p data-empty>No failures recorded.</p>
         <section data-inbox hidden>
             <nav data-queue aria-label="Reported issues"></nav>

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
 import { QuestLoadout } from '#/bot/api/ai/quests/gear.js';
-import { RG_ITEM } from '#/bot/api/ai/quests/defs/regicide/areas.js';
+import { RG_ITEM, RG_TILE } from '#/bot/api/ai/quests/defs/regicide/areas.js';
 import { decide, regicide } from '#/bot/api/ai/quests/defs/regicide/index.js';
 import { RG_FLAG, RG_STAGE } from '#/bot/api/ai/quests/defs/regicide/journal.js';
 import { ARROW_TARGET, COAL_TARGET, FOOD_TARGET, RETURN_KIT, ROPE_TARGET, STILL_FOOD, WOOL_TARGET } from '#/bot/api/ai/quests/defs/regicide/supplies.js';
@@ -17,6 +17,7 @@ afterEach(() => { QuestLoadout.current = null; });
 const ARDOUGNE = { x: 2655, z: 3283, level: 0 };
 const ELF_CAMP = { x: 2205, z: 3252, level: 0 };
 const PASS = { x: 2450, z: 9716, level: 0 };
+const MAIN_CAVERN = { x: 2173, z: 4725, level: 1 };
 
 /** What the module refuses to cross the palisade without. */
 const KIT: Stack[] = [
@@ -82,6 +83,31 @@ describe('Regicide decide()', () => {
 
     test('a kitted pack outside Tirannwn walks the pass', () => {
         expect(name(decide(snapshot({ stage: RG_STAGE.SPOKEN_LATHAS, tile: PASS })))).toContain('Underground Pass');
+    });
+
+    test('stage 2 continues from the main cavern through the voyage exit after eating the last ration', () => {
+        const state = snapshot({
+            stage: RG_STAGE.SPOKEN_LATHAS, tile: MAIN_CAVERN,
+            bankKnown: false, bankCoins: 0, mining: 41, ranged: 40,
+            carried: [[78, 12], 857, [1759, 4], 1275, [995, 964], [954, 2], [882, 9], 590, 233, 952],
+            wornIds: new Set([87, 1305, 1059, 89]),
+            wornNames: ['armadyl pendant', 'dragon longsword', 'leather gloves', 'boots of lightness']
+        });
+        for (const tile of [state.tile, RG_TILE.IBAN_DOOR, RG_TILE.WELL_ROOM, RG_TILE.VOYAGE_TEMPLE]) {
+            expect(decide({ ...state, tile })).toMatchObject({ kind: 'custom', name: expect.stringContaining('Underground Pass') });
+        }
+        expect(name(decide({ ...state, tile: RG_TILE.ISAFDAR_ENTRY }))).toContain('elf scouts');
+    });
+
+    test.each([ARDOUGNE, PASS])('food is still required before the main cavern at %j', tile => {
+        const step = decide(snapshot({ stage: RG_STAGE.SPOKEN_LATHAS, tile, carried: KIT.slice(0, -1) }));
+        expect(step).toMatchObject({ kind: 'wait', reason: expect.stringContaining('1x food') });
+    });
+
+    test('a missing pestle still blocks in the main cavern without food', () => {
+        const carried = KIT.slice(0, -1).filter(s => s !== RG_ITEM.PESTLE.id);
+        const step = decide(snapshot({ stage: RG_STAGE.SPOKEN_LATHAS, tile: MAIN_CAVERN, carried }));
+        expect(step).toMatchObject({ kind: 'wait', reason: expect.stringContaining('Pestle and mortar') });
     });
 
     test('tops up mixed crossing rations with the strongest banked fish and accepts them in the pass', () => {

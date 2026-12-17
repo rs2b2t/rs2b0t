@@ -1,8 +1,8 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { QuestReport } from '../../src/bot/runtime/QuestReports';
+import type { AgentReview, QuestReport } from '../../src/bot/runtime/QuestReports';
 import { checkFailureRepairs, listQuestReports, recordQuestReport, getQuestReport } from '../../src/bot/runtime/QuestReports';
 import { openQuestInbox, questInboxResponse } from '../../tools/lib/QuestInbox';
 import { questInboxCommand } from '../../tools/quest-inbox';
@@ -206,4 +206,106 @@ test('a legacy review or failed regression cannot release a repair', async () =>
         db.close();
         rmSync(dir, { recursive: true });
     }
+});
+
+test('shared workflow transitions preserve evidence, reject stale edits, and export only outstanding occurrences', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wall-workflow-'));
+    const path = join(dir, 'reports.sqlite');
+    const db = openQuestInbox(path);
+    const peer = openQuestInbox(path);
+    async function move(action: string, row: QuestReport) {
+        const body = JSON.stringify([{ occurrence: row.occurrence, updatedAt: row.updatedAt, status: row.status, workflowVersion: row.workflowVersion }]);
+        const request = new Request('http://localhost/__rs2b0t/quest-reports?action=' + action, { method: 'POST', body });
+        Object.defineProperty(request, 'headers', { value: new Headers({
+            'x-wall-inbox': '1', 'content-type': 'application/json', 'content-length': String(body.length)
+        }) });
+        return (await questInboxResponse(request, () => peer)).json();
+    }
+    try {
+        db.save(event);
+        const recovered = { ...event, occurrence: 'recovered', status: 'recovered' as const };
+        db.save(recovered);
+        expect(await move('archive', event)).toBe(0);
+        expect(await move('start', event)).toBe(1);
+        expect(await move('resolve', event)).toBe(0);
+        expect(await move('archive', recovered)).toBe(1);
+        const next = () => db.get(event.occurrence)! as QuestReport;
+        const signature = JSON.stringify([event.build, event.quest, event.stage, event.step, event.reason]);
+        db.review(signature, 'Verified');
+        const exported = await questInboxCommand(['--export-unresolved'], path);
+        expect(exported).toEqual([{ ...next(), review: db.reviewed(signature)! }]);
+        const request = new Request('http://localhost/__rs2b0t/quest-reports?action=export-unresolved', { headers: { 'x-wall-inbox': '1' } });
+        expect(await (await questInboxResponse(request, () => peer)).json()).toEqual({ reports: exported });
+        expect(await move('resolve', next())).toBe(1);
+        expect(await move('archive', next())).toBe(1);
+        expect(await questInboxCommand(['--export-unresolved'], path)).toEqual([]);
+        expect(await move('reopen', db.get('recovered')! as QuestReport)).toBe(1);
+        db.save(recovered);
+        expect(db.pending(event.profile, 'AIOQuester')).toMatchObject([{ occurrence: 'recovered', workflow: 'active' }]);
+        expect(await questInboxCommand(['--export-unresolved'], path)).toMatchObject([{ occurrence: 'recovered', evidence: event.evidence, status: 'recovered' }]);
+        expect(next()).toMatchObject({ workflow: 'archived', evidence: event.evidence });
+    } finally { peer.close(); db.close(); rmSync(dir, { recursive: true }); }
+});
+
+test('WALL publishes the claimed issue during diagnosis and verification, including retries', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wall-pickup-'));
+    const path = join(dir, 'reports.sqlite');
+    const db = openQuestInbox(path);
+    const query = (etag = '') => questInboxResponse(new Request('http://localhost/__rs2b0t/quest-reports', {
+        headers: { 'x-wall-inbox': '1', 'if-none-match': etag }
+    }), () => db);
+    try {
+        db.save({ ...event, status: 'blocked' });
+        db.save({ ...event, occurrence: 'sibling', profile: 'Second', status: 'blocked' });
+        db.save({ ...event, occurrence: 'other', step: 'Another step', firstSeen: new Date().toISOString() });
+        const etag = (await query()).headers.get('etag')!;
+        const observe = async (phase: AgentReview['phase']) => {
+            const res = await query(etag);
+            expect(res.status).toBe(200);
+            const reports: QuestReport[] = await res.json();
+            expect(reports.find(r => r.occurrence === 'other')?.agentReview).toBeUndefined();
+            for (const r of reports.filter(r => r.occurrence !== 'other')) {
+                expect(r.agentReview?.phase).toBe(phase);
+                expect(Date.parse(r.agentReview!.at)).toBeGreaterThan(0);
+                expect(r.workflow).toBeUndefined();
+            }
+            return reports.find(r => r.occurrence === 'a')!.agentReview!.at;
+        };
+        await expect(questInboxCommand(['--monitor'], path, async () => {
+            await observe('reviewing');
+            expect(await questInboxCommand(['--monitor'], path)).toEqual([]);
+            throw Error('worker stopped');
+        })).rejects.toThrow('worker stopped');
+        await observe('interrupted');
+        let pickup = '';
+        await questInboxCommand(['--monitor'], path, async () => {
+            pickup = await observe('reviewing');
+            return { verified: true, result: 'Checked', tests: ['test/fixture.test.ts'] };
+        }, async () => {
+            expect(await observe('verifying')).toBe(pickup);
+            return true;
+        }, () => 'tested');
+        await observe('reviewed');
+    } finally { db.close(); rmSync(dir, { recursive: true }); }
+});
+
+test('an abandoned pickup expires even when the database has no further writes', () => {
+    const db = openQuestInbox(':memory:');
+    const clock = spyOn(Date, 'now');
+    let now = Date.now();
+    clock.mockImplementation(() => now);
+    try {
+        db.save(event);
+        const key = JSON.stringify([event.build, event.quest, event.stage, event.step, event.reason]);
+        expect(db.claim('worker', now)).toBe(true);
+        expect(db.startReview('worker', key, 'reviewing')).toBe(true);
+        now += 90000;
+        db.heartbeat('worker');
+        now += 90000;
+        expect(db.liveSummaries()[0].agentReview?.phase).toBe('reviewing');
+        const etag = db.revision();
+        now += 31000;
+        expect(db.revision()).not.toBe(etag);
+        expect(db.liveSummaries()[0].agentReview?.phase).toBe('interrupted');
+    } finally { clock.mockRestore(); db.close(); }
 });

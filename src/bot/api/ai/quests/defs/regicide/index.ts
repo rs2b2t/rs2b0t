@@ -49,7 +49,7 @@ import {
     takeSummons
 } from './isafdar.js';
 import { RG_FLAG, RG_STAGE, readRegicideProgress } from './journal.js';
-import { enterTirannwn, leaveTirannwn } from './pass.js';
+import { bridgeGearPending, enterTirannwn, leaveTirannwn } from './pass.js';
 import { COAL_TARGET, FOOD_TARGET, KEEP_IDS, KIT, RETURN_KIT, STILL_FOOD, bowCarried, kitShortfall, sourceCoal, sourceKit, type Supply } from './supplies.js';
 
 function flag(snap: QuestSnapshot, name: string): boolean {
@@ -97,14 +97,18 @@ const returnRun = (snap: QuestSnapshot): PackPlan => ({
 function crossIn(snap: QuestSnapshot): QuestStep {
     const carryingBomb = held(snap, RG_ITEM.BARREL_FUSED) > 0 || held(snap, RG_ITEM.BARREL_LID) > 0;
     const kit = carryingBomb ? RETURN_KIT : KIT;
+    const area = regicideArea(snap.tile);
     // Why: shaped only on the mainland: from inside the pass a bank step aims the walk at Ardougne, the wrong side of every crossing already made.
-    if (regicideArea(snap.tile) === 'mainland') {
+    if (area === 'mainland') {
         const shaped = (carryingBomb ? managePack(snap, returnRun(snap)) : null) ?? sourceKit(snap, kit);
         if (shaped) {
             return shaped;
         }
     }
-    return readyForTirannwn(snap, kit) ?? custom('walk the Underground Pass to the Well of Voyage', enterTirannwn);
+    const reachedMainCavern = area === 'voyage' || area === 'pit'
+        || ['main', 'witch', 'temple', 'dwarves', 'kalrag', 'voyage'].includes(upassArea(snap.tile));
+    const required = reachedMainCavern ? kit.filter(supply => supply.item !== RG_ITEM.SHARK) : kit;
+    return readyForTirannwn(snap, required) ?? custom('walk the Underground Pass to the Well of Voyage', enterTirannwn);
 }
 
 function inTirannwn(snap: QuestSnapshot, area: RegicideArea, step: QuestStep): QuestStep {
@@ -249,6 +253,7 @@ function bombLeg(snap: QuestSnapshot, area: RegicideArea): QuestStep {
 }
 
 function stageStep(snap: QuestSnapshot, area: RegicideArea, stage: number): QuestStep {
+    if (area === 'pass' && bridgeGearPending()) return custom('restore gear after the bridge shot', enterTirannwn);
     const gear = drawGear(snap, 'weapon');
     if (gear) {
         return gear;

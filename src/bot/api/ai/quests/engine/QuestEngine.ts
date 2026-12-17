@@ -26,7 +26,7 @@ import type { BankInventorySnapshot, PlayerState, QuestEligibility, QuestRecord 
 import { COIN_FLOAT, FOOD_REDRAW_KIT, coinFloatPlan, floatDrawPlan, foodRedrawPlan, planProvisioning, shouldFreshenPack, spilloverStep } from './provisioning.js';
 import { BANKED_DRAW_CAP, BANKED_DRAW_KIT, drawBankedQuestItems } from './bankedDraw.js';
 import { guardModules } from './dropGuard.js';
-import { RoomNotes } from './room.js';
+import { RoomNotes, UNBANKABLE_IDS } from './room.js';
 
 export { COIN_FLOAT };
 import { nextQuest, queueRows, type QueueRow } from './queue.js';
@@ -1164,7 +1164,7 @@ export class QuestEngine implements Task {
         this.host.noteState(rows, id, 'banking the pack to nothing', this.noProgressCount, this.parked.size);
         this.host.log(`${module.record.name} not started, banking ${carried} carried slot(s) so it provisions from empty (${tries}/${FRESH_GIVE_UP})`);
         const emptied = await executeStep(
-            { kind: 'deposit', keep: [], bank: bankFor(module), leaveOpen: true },
+            { kind: 'deposit', keep: [], keepIds: [...UNBANKABLE_IDS], bank: bankFor(module), leaveOpen: true },
             module.hops ?? [],
             m => this.host.log(`  ${m}`)
         );

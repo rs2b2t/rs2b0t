@@ -5,6 +5,7 @@ import { bankedName as bankedNamed, heldName as heldNamed } from '../../engine/s
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { ITEMS_BY_ID } from '../../../../../data/itemIndex.js';
 import { ITEM_DB } from '../../../../../data/itemdb.js';
+import { nearestSpade } from '../fishingcontest/areas.js';
 import { KHAZARD_SHOP } from '../seaslug/areas.js';
 import { PASS_ARROW_TARGET, UP_ITEM, UP_TILE, banked, carried, held, type UpassItem } from './areas.js';
 import { FOOD_FLOAT, QUEST_FOOD_ITEMS, carriedRations, drawQuestRations } from '../../food.js';
@@ -154,6 +155,9 @@ export function sourceKit(snap: QuestSnapshot): QuestStep | null {
         const step = fromBank(snap, item, qty);
         if (step) {
             return step;
+        }
+        if (item.id === UP_ITEM.SPADE.id && carried(snap, item) < qty) {
+            return { kind: 'grabGround', item: item.name, anchor: nearestSpade(snap.tile), waitIfMissing: true };
         }
         if (shop && unitGp !== undefined) {
             const bought = buyAt(snap, item, qty, shop, unitGp);

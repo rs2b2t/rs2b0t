@@ -172,6 +172,9 @@ export async function leavePothole(log: (m: string) => void): Promise<boolean> {
     if (!inCaves(Game.tile())) {
         return true;
     }
+    if (!(await Traversal.walkResilient(POTHOLE_EXIT.stand, { radius: 2, attempts: 4, timeoutMs: 90_000, log }))) {
+        return false;
+    }
     const ok = await promptLoc(
         {
             name: POTHOLE_EXIT.loc,

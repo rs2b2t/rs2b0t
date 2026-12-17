@@ -15,6 +15,7 @@ import { FOOD_FLOAT, questFoodNames } from '../../food.js';
 import { COMBAT_FOODS, TENZING_BOOTS, TENZING_DONE_RULES } from '../trollstronghold/areas.js';
 import { AXES, hasAxe } from '../treegnome/supplies.js';
 import { plannedGear, wearAll } from '../trollstronghold/index.js';
+import { guarded } from './travel.js';
 import {
     CHICKEN_NPC_ID,
     ER_ITEM,
@@ -224,8 +225,13 @@ export function prepare(snap: QuestSnapshot, zone: EadgarZone, foodWant = FOOD_T
         }
     }
     if (fromVault.length > 0) {
+        const bank = questBank(snap);
+        if (bank) {
+            return guarded('return to Falador for supplies', log =>
+                Traversal.walkResilient(bank, { radius: 2, timeoutMs: 120_000, log }));
+        }
         // Why: only the ranarr vial needs an exact id; food is matched by display name.
-        return { kind: 'withdraw', bank: questBank(snap), items: fromVault.map(item => (item.id < 0 ? { name: item.name, qty: item.qty } : item)) };
+        return { kind: 'withdraw', items: fromVault.map(item => (item.id < 0 ? { name: item.name, qty: item.qty } : item)) };
     }
 
     const toWear = plannedGear(snap).filter(name => hasName(snap, name));

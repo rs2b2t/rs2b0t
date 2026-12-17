@@ -81,6 +81,7 @@ const KIT = ['spade', 'sextant', 'watch', 'chart'];
 const COMBAT_SKILLS = ['attack', 'strength', 'defence', 'hitpoints', 'ranged', 'magic'];
 const STALL_REATTACK_MS = 12_000;
 export const SPELL_RESUPPLY = 'Insufficient runes for spell training';
+export const missingTravelSupply = (item: string): string => `Missing travel supply: ${item}`;
 // Why: a drop the server never lets us take would otherwise pin the loot task forever; only give up after the same item and tile have failed this long.
 const LOOT_STUCK_MS = 30_000;
 // Why: a cooldown lets the drop return later (another bot may have moved it) without spinning on it now.
@@ -617,7 +618,7 @@ export default class AutoFighter extends TaskBot {
         });
         if (!missing) { await BankTeleport.stock(BANK_TELEPORT); return true; }
         await Bank.close();
-        this.requestFinish(`Missing travel supply: ${missing}`);
+        this.requestFinish(missingTravelSupply(missing));
         return false;
     }
     supplyKnownEmpty(): boolean { return this.supplyEmpty; }

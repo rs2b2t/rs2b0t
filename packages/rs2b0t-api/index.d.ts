@@ -952,6 +952,7 @@ export abstract class AbstractBot {
     onPause?(): void;
     onResume?(): void;
     stallDetails?(): string;
+    failureEvidence?(): Record<string, unknown>;
     /** Draw on the overlay canvas; called every client redraw while running. */
     onPaint?(ctx: CanvasRenderingContext2D): void;
     /** Return the tile recovery should walk back to. Implement this when the script has a working location. */

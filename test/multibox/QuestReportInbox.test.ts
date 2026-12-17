@@ -37,7 +37,7 @@ test('exposes only aggregate counts until vault unlock and clears the preview on
     await Promise.resolve();
     expect(dialog.open).toBe(true);
     await Promise.resolve();
-    const details = dialog.querySelector('details')!;
+    const details = dialog.querySelector<HTMLDetailsElement>('[data-preview] details')!;
     expect(details.open).toBe(false);
     details.open = true;
     details.dispatchEvent(new Event('toggle'));
@@ -88,7 +88,7 @@ test('keeps large bank snapshots folded until requested and copies them from the
     unlock();
     trigger.click();
     await Promise.resolve();
-    const occurrence = dialog.querySelector('details')!;
+    const occurrence = dialog.querySelector<HTMLDetailsElement>('[data-preview] details')!;
     expect(occurrence.open).toBe(false);
     occurrence.open = true;
     occurrence.dispatchEvent(new Event('toggle'));
@@ -284,4 +284,88 @@ test('quests, clue legs and script crashes have distinct rows and source labels'
     expect(buttons[1].textContent).toContain('Clue 2713');
     buttons[2].click();
     expect(dialog.querySelector('[data-preview]')?.textContent).not.toContain('Stage');
+});
+
+test('exports all outstanding evidence across views and restores cleared and archived reports to active', async () => {
+    const { listQuestReports, recordQuestReport, getQuestReport, reportState } = await import('#/bot/runtime/QuestReports.js');
+    const ids = ['flow-open', 'flow-progress', 'flow-recovered'];
+    const list = () => listQuestReports().filter(r => ids.includes(r.occurrence));
+    const body = new DOMParser().parseFromString(html, 'text/html').body;
+    const trigger = body.querySelector<HTMLButtonElement>('#mbx-reports')!;
+    const dialog = body.querySelector<HTMLDialogElement>('#mbx-report-dialog')!;
+    document.body.append(trigger, dialog);
+    const panel = installQuestReportInbox(trigger, dialog, list, getQuestReport, async () => true, () => true);
+    const click = async (selector: string) => {
+        dialog.querySelector<HTMLButtonElement>(selector)!.click();
+        await Bun.sleep(0);
+    };
+    const action = async (label: string) => {
+        Array.from(dialog.querySelectorAll<HTMLButtonElement>('[data-group-actions] button')).find(b => b.textContent === label)!.click();
+        await Bun.sleep(0);
+    };
+    const state = async (id: string) => reportState((await getQuestReport(id))!);
+    const original = Object.getOwnPropertyDescriptor(window, 'showSaveFilePicker');
+    let payload = '';
+    try {
+        Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: async () => ({
+            createWritable: async () => ({ write: async (value: string) => { payload = value; }, close: async () => {} })
+        }) });
+        await recordQuestReport(report(ids[0]));
+        trigger.click();
+        await Bun.sleep(0);
+        await click('[data-clear-inbox]');
+        await recordQuestReport(report(ids[1], { status: 'blocked', reason: 'second issue' }));
+        await recordQuestReport(report(ids[2], { status: 'recovered' }));
+        panel.refresh();
+        await click('[data-filter="active"]');
+        await action('Start work');
+        await click('[data-filter="closed"]');
+        await click('[data-archive-closed]');
+        expect(await state(ids[2])).toBe('archived');
+        await click('[data-export-unresolved]');
+        const rows: FailureReport[] = JSON.parse(payload);
+        expect(rows.map(r => r.occurrence).sort()).toEqual(ids.slice(0, 2));
+        expect(rows.every(r => r.evidence.lastAction === 'Use key')).toBe(true);
+        expect(await state(ids[1])).toBe('in-progress');
+        await click('[data-cleared]');
+        await click('[data-restore-cleared]');
+        await click('[data-filter="active"]');
+        expect(dialog.querySelector('[data-preview]')!.textContent).toContain(ids[0]);
+        await click('[data-filter="in-progress"]');
+        await action('Close issue');
+        expect(await state(ids[1])).toBe('closed');
+        await click('[data-filter="archived"]');
+        await action('Return to active');
+        expect(await state(ids[2])).toBe('active');
+        expect((await getQuestReport(ids[2]))?.status).toBe('recovered');
+    } finally {
+        panel.close();
+        if (original) Object.defineProperty(window, 'showSaveFilePicker', original);
+        else Reflect.deleteProperty(window, 'showSaveFilePicker');
+        for (const id of ids) localStorage.removeItem('rs2b0t:quest-report:' + id);
+        localStorage.removeItem('rs2b0t:multibox:cleared-quest-reports');
+    }
+});
+
+test('pins the agent pickup and shows its time before evidence is expanded', async () => {
+    const manual = report('manual', { workflow: 'in-progress', reason: 'Manual work' });
+    const picked = report('picked', { agentReview: { phase: 'reviewing', at: '2026-12-01T11:00:00Z' } });
+    const { trigger, unlock, dialog, issues, panel } = setup([manual, picked]);
+    expect(trigger.textContent).toContain('Agent working');
+    unlock();
+    trigger.click();
+    await Promise.resolve();
+    expect(issues()[0].textContent).toContain('Codex reviewing');
+    expect(issues()[1].querySelector('[data-agent-review]')).toBeNull();
+    const preview = dialog.querySelector('[data-preview]')!;
+    expect(preview.textContent).toContain('Picked up');
+    expect(preview.querySelector('time')?.dateTime).toBe(picked.agentReview!.at);
+    expect(preview.querySelector('details')?.open).toBe(false);
+    picked.agentReview!.phase = 'verifying';
+    panel.refresh();
+    expect(issues()[0].textContent).toContain('Checking regression tests');
+    picked.agentReview!.phase = 'reviewed';
+    panel.refresh();
+    expect(trigger.textContent).not.toContain('Agent working');
+    expect(preview.textContent).toContain('Reviewed by Codex');
 });

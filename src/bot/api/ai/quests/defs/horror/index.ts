@@ -10,14 +10,16 @@ import { GUNNJORN, HD_ID, HD_ITEM, HD_QUEST, HD_STAGE, HD_TILE, LARRISSA } from 
 import { ensureBarcrawl } from '../../barcrawl/RunBarcrawl.js';
 import { barcrawlFunds } from './barcrawl.js';
 import { exitAfterQuest, inCavern, inLighthouse, inPostquestCavern, openWallAndDescend } from './dungeon.js';
-import { fightJunior, fightMother } from './fight.js';
+import { BOSS_FOOD } from './food.js';
+import { bossKit } from './bossKit.js';
+import { fightJunior, fightMother, cavernBossPresent } from './fight.js';
 import { HD_FLAG, readHorrorProgress } from './journal.js';
 import {
     climbToLight, descendToBasement, enterLighthouse, inBasement, inQuestLighthouse, repairBridge, repairLight
 } from './lighthouse.js';
 import {
     bankedId, dungeonKit, foodWant, hammer, heldId, HORROR_TOOLS, kit, NAILS_NEEDED, nails, PLANKS_NEEDED,
-    planks, prayerKit, runeKit, sealedArea, warnHorrorReadiness
+    planks, runeKit, sealedArea, warnHorrorReadiness
 } from './supplies.js';
 
 // Why: Gunnjorn is inside the Barbarian Outpost course behind the gate and the pipe, and the gate's guard intercepts anyone without the 10-bar barcrawl.
@@ -100,7 +102,7 @@ function beforeTheDoor(snap: QuestSnapshot): QuestStep {
     if (short) {
         return short;
     }
-    return talkTo(LARRISSA);
+    return bossKit(snap, true, false) ?? talkTo(LARRISSA);
 }
 
 // Why: the lighthouse, basement and cavern are sealed pockets linked by scripted teleports, and a death drops you on the mainland mid-stage, so every branch starts by locating the pocket.
@@ -112,13 +114,11 @@ function inside(
     atDepth: () => QuestStep,
     fight?: { juniorFirst: boolean }
 ): QuestStep {
-    if (!sealedArea(snap.tile)) {
-        const short = dungeonKit(snap, needLight) ?? (fight ? prayerKit(snap, fight.juniorFirst) : null);
-        if (short) {
-            return short;
-        }
-        return custom('enter the lighthouse', enterLighthouse);
-    }
+    const sealed = sealedArea(snap.tile);
+    if (inCavern(snap.tile ?? null) && cavernBossPresent()) return atDepth();
+    const short = (!sealed ? dungeonKit(snap, needLight) : null) ?? bossKit(snap, fight?.juniorFirst ?? true, sealed);
+    if (short) return short;
+    if (!sealed) return custom('enter the lighthouse', enterLighthouse);
     return atDepth();
 }
 
@@ -157,7 +157,8 @@ export function decide(snap: QuestSnapshot): QuestStep {
 function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
     // Why: upkeep never runs inside a sealed pocket, or a mid-fight top-up walks you back out of the cavern.
     if (!sealedArea(snap.tile)) {
-        const float = kit(snap, foodWant(snap, stage));
+        const travel = stage < HD_STAGE.ENTERED_LIGHTHOUSE && !(hasFlag(snap.progress, HD_FLAG.BRIDGE) && heldId(snap, HD_ID.KEY));
+        const float = kit(snap, travel ? foodWant(snap, stage) : null);
         if (float) {
             return float;
         }
@@ -191,7 +192,7 @@ export const horror: QuestModule = {
     tools: [...HORROR_TOOLS],
     ownsInventory: true,
     // This object is built at import, before QuestFood.name is set; the host merges the configured food in.
-    sustain: { foods: ['Shark', 'Swordfish', 'Lobster', 'Tuna'], eatBelowHp: 0.6 },
+    sustain: { foods: BOSS_FOOD.map(item => item.name), eatBelowHp: 0.6 },
     warnReadiness: warnHorrorReadiness,
     readProgress: readHorrorProgress,
     recover: tile => inPostquestCavern(tile) || (inLighthouse(tile) && Quests.status(HD_QUEST) === 'complete')

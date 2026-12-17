@@ -4,6 +4,7 @@ import type { QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 import { GT_STAGE } from '#/bot/api/ai/quests/defs/grandtree/areas.js';
 import { grandtree } from '#/bot/api/ai/quests/defs/grandtree/index.js';
 import { ikov } from '#/bot/api/ai/quests/defs/ikov/index.js';
+import { seaslug } from '#/bot/api/ai/quests/defs/seaslug/index.js';
 import { upass } from '#/bot/api/ai/quests/defs/upass/index.js';
 import { UP_ITEM } from '#/bot/api/ai/quests/defs/upass/areas.js';
 import { runemysteries } from '#/bot/api/ai/quests/defs/runemysteries.js';
@@ -177,16 +178,18 @@ test('Underground Pass preparation leaves the unbankable toad and deposits the i
     expect(reset.supplies).toEqual([]);
 });
 
-test.each(['ikov', 'grandtree'] as const)('%s banks the ingredients behind an unbankable toad when resuming at Yanille', async questId => {
-    const quest = questId === 'ikov' ? ikov : grandtree;
+test.each(['ikov', 'grandtree', 'seaslug'] as const)('%s banks the ingredients behind an unbankable toad at Yanille', async questId => {
+    const quest = {ikov, grandtree, seaslug}[questId];
+    const status = questId === 'seaslug' ? 'notStarted' : 'inProgress';
     const {engine, host, state} = fixture([
         item(2875, 'Bloated toad', 0), item(1942, 'Potato', 1), item(1965, 'Cabbage', 2),
         item(2128, 'Equa leaves', 3), item(1573, 'Doogle leaves', 4)
     ]);
     state.tile = new Tile(2613, 3091, 0);
     host.pickedIds = () => new Set([questId]);
-    spyOn(Quests, 'status').mockImplementation(name => name === quest.record.name ? 'inProgress' : 'complete');
+    spyOn(Quests, 'status').mockImplementation(name => name === quest.record.name ? status : 'complete');
     if (questId === 'ikov') spyOn(ikov, 'readProgress').mockImplementation(async () => ({stage: 10, flags: new Set<string>()}));
+    else if (questId === 'seaslug') spyOn(seaslug, 'readProgress').mockImplementation(async () => ({stage: 0, flags: new Set<string>()}));
     else spyOn(grandtree, 'readStage').mockReturnValue(GT_STAGE.DEFEATED_BLACK_DEMON);
     spyOn(Input, 'invButton').mockImplementation(id => {
         state.bank.deposits.push(id);

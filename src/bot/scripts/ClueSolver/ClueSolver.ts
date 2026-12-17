@@ -1,5 +1,6 @@
 import { ClueMarket } from './ClueMarket.js';
 import { clueRequirements } from '../../api/ai/clues/requirements.js';
+import { hasJungleMap, KHARAZI_CLUES } from '../../api/ai/clues/kharaziTravel.js';
 import { openClueBank } from '../../api/ai/clues/bankAccess.js';
 import { foodHealAmount, shouldEatToUseFood } from '../../api/combat/food.js';
 import { TaskBot } from '../../api/bot/Bot.js';
@@ -54,14 +55,17 @@ export default class ClueSolver extends TaskBot {
             restockClueSupplies: id => market.prepare(id),
             log: m => this.log(m),
             setStatus: s => {
-                if (this.delegated && (s === 'clue solved' || s === 'clue abandoned')) this.requestFinish(s);
+                if (this.delegated && (s === 'clue solved' || s === 'clue abandoned' || s === 'clue requirements needed')) this.requestFinish(s);
                 if (s === 'clue solved') {
                     this.solved++;
                     this.returnToBank = true;
                 }
                 this.setStatus(s);
             },
-            beforeStep: id => !this.settings.bool('allowClueWilderness', true) && clueRequirements(id).wilderness ? 'abandon' : undefined,
+            beforeStep: id => {
+                if (!this.settings.bool('allowClueWilderness', true) && clueRequirements(id).wilderness) return 'abandon';
+                if (this.delegated && KHARAZI_CLUES.has(id) && !hasJungleMap()) return 'prepare';
+            },
             wearBestArmour: true,
             retryAbandoned: this.delegated,
             discardAbandoned: this.delegated,

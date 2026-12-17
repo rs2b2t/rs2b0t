@@ -703,6 +703,10 @@ export class SolveClue implements Task {
             this.host.setStatus('clue: initial bank is not ready');
             return false;
         }
+        const jungleClue = scrollId !== null && KHARAZI_CLUES.has(scrollId);
+        if (jungleClue && !hasJungleMap() && Bank.count(RADIMUS_NOTES) < 1 && this.host.beforeStep?.(scrollId) === 'prepare') {
+            return Bank.close();
+        }
         if (scrollId !== null && this.host.restockClueSupplies && !await this.host.restockClueSupplies(scrollId)) return false;
         if (this.hardTrail && hardClueKit(hardKitSnapshot(true, this.host.rangedLoadout?.()), this.host.hardFoodTarget) !== 'ready') {
             this.status = `hard kit: ${hardClueKit(hardKitSnapshot(true, this.host.rangedLoadout?.()), this.host.hardFoodTarget)}`;
@@ -736,7 +740,6 @@ export class SolveClue implements Task {
         const SHANTAY_PASS = 'Shantay pass';
         const needsShantayPass = scrollId === 3552;
         // Why: `start_chop_jungle` checks for the machete, an axe and Radimus's notes, so they survive the deposit and get withdrawn below.
-        const jungleClue = scrollId !== null && KHARAZI_CLUES.has(scrollId);
         const jungleKeep = new Set(jungleClue ? jungleKeepNames().map(n => n.toLowerCase()) : []);
         const isKeep = (name: string): boolean => {
             const n = name.toLowerCase();

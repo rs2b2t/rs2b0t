@@ -2,8 +2,8 @@ import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { isQuestReport, mergeQuestReport, questReportSignature } from '../../src/bot/runtime/QuestReports';
-import type { FailureReport, ReportRevision } from '../../src/bot/runtime/QuestReports';
+import { isQuestReport, mergeQuestReport, questReportSignature, reportRevision, transitionReport, unresolved } from '../../src/bot/runtime/QuestReports';
+import type { AgentReview, FailureReport, ReportAction, ReportRevision } from '../../src/bot/runtime/QuestReports';
 
 export function questInboxPath() {
     const root = process.env.B0T_PROFILE_DIR || join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'rs2b0t');
@@ -19,54 +19,86 @@ export function openQuestInbox(path = questInboxPath(), readonly = false) {
         CREATE TABLE IF NOT EXISTS reports(id TEXT PRIMARY KEY, summary TEXT NOT NULL, evidence TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS triage(signature TEXT PRIMARY KEY, checkedAt TEXT NOT NULL, result TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS repairs(signature TEXT PRIMARY KEY, source TEXT NOT NULL, tests TEXT NOT NULL, verified INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS agent_reviews(signature TEXT PRIMARY KEY, owner TEXT NOT NULL, phase TEXT NOT NULL, startedAt TEXT NOT NULL, heartbeat INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS monitor(id INTEGER PRIMARY KEY, owner TEXT NOT NULL, expires INTEGER NOT NULL);`);
     const find = db.query<{ summary: string; evidence: string }, [string]>('SELECT summary,evidence FROM reports WHERE id=?');
     function get(id: string): FailureReport | undefined {
         const row = find.get(id);
         if (row) return { ...JSON.parse(row.summary), evidence: JSON.parse(row.evidence) };
     }
+    const summaries = db.query<{ summary: string }, []>('SELECT summary FROM reports ORDER BY rowid DESC');
+    const list = (): FailureReport[] => summaries.all().map(row => JSON.parse(row.summary));
+    const reviewed = (signature: string) => db.query<{ checkedAt: string; result: string }, [string]>(
+        'SELECT checkedAt,result FROM triage WHERE signature=?').get(signature);
     const epoch = crypto.randomUUID();
     const version = db.query<{ data_version: number }, []>('PRAGMA data_version');
     const writes = db.query<{ writes: number }, []>('SELECT total_changes() AS writes');
+    const liveReview = 'EXISTS (SELECT 1 FROM monitor m WHERE m.owner=a.owner AND m.expires > ?1) AND a.heartbeat > ?1 - 120000';
+    function liveSummaries(): FailureReport[] {
+        const activity = db.query<AgentReview & { signature: string }, [number]>(`
+            SELECT signature, 'reviewed' AS phase, checkedAt AS at FROM triage
+            UNION ALL
+            SELECT signature, CASE WHEN ${liveReview} THEN phase ELSE 'interrupted' END, startedAt FROM agent_reviews a
+        `).all(Date.now());
+        const bySignature = new Map<string, AgentReview>();
+        for (const { signature, phase, at } of activity) bySignature.set(signature, { phase, at });
+        return list().map(report => {
+            const agentReview = bySignature.get(questReportSignature(report));
+            return agentReview ? { ...report, agentReview } : report;
+        });
+    }
     const save = db.transaction((r: FailureReport) => {
         const first = get(r.occurrence);
         const merged = mergeQuestReport(first, r);
         if (first === merged) return;
-        const summary = JSON.stringify({ ...merged, evidence: {} });
+        const summary = JSON.stringify({ ...merged, agentReview: undefined, evidence: {} });
         if (first) db.run('UPDATE reports SET summary=?, evidence=? WHERE id=?', [summary, JSON.stringify(merged.evidence), r.occurrence]);
         else db.run('INSERT INTO reports VALUES(?,?,?)', [r.occurrence, summary, JSON.stringify(r.evidence)]);
     });
-    const resolve = db.transaction((reports: ReportRevision[]) => {
+    const summaryById = db.query<{ summary: string }, [string]>('SELECT summary FROM reports WHERE id=?');
+    const update = db.transaction((action: ReportAction, reports: ReportRevision[]) => {
         const now = new Date().toISOString();
         let count = 0;
-        for (const report of reports) {
-            count += db.run(`UPDATE reports SET summary=json_set(summary,'$.resolvedAt',?)
-                WHERE id=? AND json_extract(summary,'$.updatedAt')=? AND json_extract(summary,'$.status')=?
-                AND json_extract(summary,'$.resolvedAt') IS NULL AND json_extract(summary,'$.status') != 'recovered'`,
-            [now, report.occurrence, report.updatedAt, report.status]).changes;
+        for (const revision of reports) {
+            const row = summaryById.get(revision.occurrence);
+            const next = row && transitionReport(JSON.parse(row.summary), revision, action, now);
+            if (!next) continue;
+            db.run('UPDATE reports SET summary=? WHERE id=?', [JSON.stringify(next), revision.occurrence]);
+            count++;
         }
         return count;
     });
     return {
         get,
-        resolve: (reports: ReportRevision[]) => resolve.immediate(reports),
-        revision: () => '"' + [epoch, version.get()!.data_version, writes.get()!.writes].join('.') + '"',
-        list: (): FailureReport[] =>
-            db
-                .query<{ summary: string }, []>('SELECT summary FROM reports ORDER BY rowid DESC')
-                .all()
-                .map(r => JSON.parse(r.summary)),
+        update: (action: ReportAction, reports: ReportRevision[]) => update.immediate(action, reports),
+        revision: () => {
+            const live = db.query<{ live: number }, [number]>(`SELECT EXISTS(SELECT 1 FROM agent_reviews a WHERE ${liveReview}) AS live`).get(Date.now())!.live;
+            return '"' + [epoch, version.get()!.data_version, writes.get()!.writes, live].join('.') + '"';
+        },
+        liveSummaries,
+        list,
+        reviewed,
+        exportUnresolved: db.transaction(() => list().filter(unresolved).map(row => {
+            const report = get(row.occurrence)!;
+            const review = reviewed(questReportSignature(report));
+            return review ? { ...report, review } : report;
+        })),
         pending: (profile: string, script: string): FailureReport[] => db.query<{ summary: string }, [string, string]>(
             `SELECT summary FROM reports WHERE json_extract(summary,'$.profile')=? AND
-            COALESCE(json_extract(summary,'$.script'),'AIOQuester')=? AND json_extract(summary,'$.resolvedAt') IS NULL
-            AND json_extract(summary,'$.status') != 'recovered'`).all(profile, script).map(r => JSON.parse(r.summary)),
+            COALESCE(json_extract(summary,'$.script'),'AIOQuester')=?`).all(profile, script).map(r => JSON.parse(r.summary)).filter(unresolved),
         save: (r: FailureReport) => save.immediate(r),
         claim: (owner: string, now: number) => db.run('INSERT INTO monitor VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET owner=excluded.owner, expires=excluded.expires WHERE monitor.expires < ?', [owner, now + 2 * 60 * 60_000, now]).changes === 1,
         release: (owner: string) => db.run('DELETE FROM monitor WHERE id=1 AND owner=?', [owner]),
-        reviewed: (signature: string) => db.query<{ checkedAt: string; result: string }, [string]>('SELECT checkedAt,result FROM triage WHERE signature=?').get(signature),
         review: (signature: string, result: string) => db.run('INSERT OR REPLACE INTO triage VALUES (?,?,?)', [signature, new Date().toISOString(), result]),
         repair: (signature: string) => db.query<{ source: string; tests: string; verified: number }, [string]>('SELECT source,tests,verified FROM repairs WHERE signature=?').get(signature),
-        recordRepair: db.transaction((signature: string, result: string, source: string, tests: string[], verified: boolean) => {
+        startReview: (owner: string, signature: string, phase: 'reviewing' | 'verifying') => db.run(
+            'INSERT OR REPLACE INTO agent_reviews SELECT ?, owner, ?, ?, ? FROM monitor WHERE owner=? AND expires>?',
+            [signature, phase, new Date().toISOString(), Date.now(), owner, Date.now()]).changes === 1,
+        heartbeat: (owner: string) => db.run('UPDATE agent_reviews SET heartbeat=? WHERE owner=?', [Date.now(), owner]),
+        verifying: (signature: string, owner: string) => db.run("UPDATE agent_reviews SET phase='verifying' WHERE signature=? AND owner=?", [signature, owner]),
+        recordRepair: db.transaction((signature: string, owner: string, result: string, source: string, tests: string[], verified: boolean) => {
+            if (!db.run('DELETE FROM agent_reviews WHERE signature=? AND owner=? AND EXISTS(SELECT 1 FROM monitor WHERE owner=? AND expires>?)',
+                [signature, owner, owner, Date.now()]).changes) throw Error('Review lease expired');
             db.run('INSERT OR REPLACE INTO triage VALUES (?,?,?)', [signature, new Date().toISOString(), result]);
             db.run('INSERT OR REPLACE INTO repairs VALUES (?,?,?,?)', [signature, source, JSON.stringify(tests), Number(verified)]);
         }),
@@ -79,11 +111,13 @@ export async function questInboxResponse(req: Request, inbox: () => ReturnType<t
     if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || req.headers.get('x-wall-inbox') !== '1' || (req.headers.has('origin') && req.headers.get('origin') !== url.origin)) return new Response(null, { status: 403 });
     const options = { headers: { 'cache-control': 'no-store' } };
     if (req.method === 'GET') {
+        if (url.searchParams.get('action') === 'export-unresolved') return Response.json({ reports: inbox().exportUnresolved() }, options);
         if (url.searchParams.get('action') === 'repairs') {
             const db = inbox();
             const rows = db.pending(url.searchParams.get('profile') ?? '', url.searchParams.get('script') ?? '').flatMap(r => {
                 const repair = db.repair(questReportSignature(r));
-                return repair?.verified ? [{ occurrence: r.occurrence, updatedAt: r.updatedAt, status: r.status, build: r.build, runtime: r.runtime, source: repair.source }] : [];
+                const reviewed = r.reopenedAt && db.reviewed(questReportSignature(r));
+                return repair?.verified && (!r.reopenedAt || reviewed && reviewed.checkedAt > r.reopenedAt) ? [{ ...reportRevision(r), build: r.build, runtime: r.runtime, source: repair.source }] : [];
             });
             return Response.json(rows, options);
         }
@@ -92,7 +126,7 @@ export async function questInboxResponse(req: Request, inbox: () => ReturnType<t
             const db = inbox();
             const etag = db.revision();
             if (req.headers.get('if-none-match') === etag) return new Response(null, { status: 304 });
-            return Response.json(db.list(), { headers: { ...options.headers, etag } });
+            return Response.json(db.liveSummaries(), { headers: { ...options.headers, etag } });
         }
         const db = inbox();
         const report = db.get(id);
@@ -106,10 +140,13 @@ export async function questInboxResponse(req: Request, inbox: () => ReturnType<t
     const size = Number(req.headers.get('content-length') ?? NaN);
     if (!Number.isSafeInteger(size) || size < 0 || size > max) return new Response(null, { status: 413 });
     const data = await req.json().catch(() => null);
-    if (url.searchParams.get('action') === 'resolve') {
+    const action = url.searchParams.get('action');
+    if (action !== null) {
+        if (action !== 'start' && action !== 'resolve' && action !== 'archive' && action !== 'reopen') return new Response(null, { status: 400 });
         if (!Array.isArray(data) || data.length > 128 || !data.every(r => typeof r?.occurrence === 'string' && r.occurrence.length <= 240 &&
-            typeof r.updatedAt === 'string' && Number.isFinite(Date.parse(r.updatedAt)) && ['open', 'blocked'].includes(r.status))) return new Response(null, { status: 400 });
-        return Response.json(inbox().resolve(data), options);
+            typeof r.updatedAt === 'string' && Number.isFinite(Date.parse(r.updatedAt)) && ['open', 'blocked', 'recovered'].includes(r.status) &&
+            (r.workflowVersion === undefined || Number.isSafeInteger(r.workflowVersion) && r.workflowVersion >= 0))) return new Response(null, { status: 400 });
+        return Response.json(inbox().update(action, data), options);
     }
     if (!isQuestReport(data)) return new Response(null, { status: 400 });
     inbox().save(data);

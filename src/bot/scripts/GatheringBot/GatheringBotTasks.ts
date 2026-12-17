@@ -2485,11 +2485,10 @@ export class Gather implements Task {
         if (!best) {
             return null;
         }
-        if (Math.random() < 0.1) {
-            // Why: variety across the tied pads, never a lower tier.
+        if (Math.random() < 0.02) {
             const tier = rockTierById(best.id);
-            const tied = rocks.filter(l => rockTierById(l.id) === tier);
-            return tied[Math.floor(Math.random() * tied.length)] ?? best;
+            const nearby = rocks.filter(rock => rock !== best && rock.distance() <= 3 && rockTierById(rock.id) === tier);
+            if (nearby.length) return nearby[Math.floor(Math.random() * nearby.length)];
         }
         return best;
     }

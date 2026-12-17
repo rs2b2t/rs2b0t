@@ -9,7 +9,7 @@ import { runeReserveOrder } from './runes.js';
 import ReclaimLawTalisman from './reclaimLawTalisman.js';
 import HardClueAccess from './hardClueAccess.js';
 import { HARD_CLUE_FARM, ownedClueId } from './hardClues.js';
-import AutoFighter, { SPELL_RESUPPLY } from '../AutoFighter/AutoFighter.js';
+import AutoFighter, { missingTravelSupply, SPELL_RESUPPLY } from '../AutoFighter/AutoFighter.js';
 import { buyMarketItem, marketItemId, marketWorld, MARKET_COOLDOWN, MARKET_PREFIX, RUNE_AXE_ID, SEERS_MARKET_STAND } from './market.js';
 import { FISH, refreshConsumables } from './catalog.js';
 import { alternateCombatCamp, COMBAT_CAMPS } from './combat.js';
@@ -23,6 +23,8 @@ import { sortBank } from '../../api/bank/bankSort.js';
 import { findQuestJunk } from '../../api/bank/bankQuestJunk.js';
 import { questCategories } from '../BankSorter/BankSorterLogic.js';
 import { heldClueLikeId } from '../../api/ai/clues/SolveClue.js';
+import { KHARAZI_CLUES, RADIMUS_NOTES } from '../../api/ai/clues/kharaziTravel.js';
+import { LEGENDS_QUEST } from '../../api/ai/quests/defs/legends/areas.js';
 import { CLUE_DB, CASKET_IDS } from '../../api/ai/clues/data/cluedb.js';
 import { Bank } from '../../api/bank/Bank.js';
 import { BankTeleport } from '../../api/bank/BankTeleport.js';
@@ -53,7 +55,7 @@ import { cashDecision, cashSaleItem, dragonSwordSupply, emptyMemory, enabledSkil
 import { LevelerSession, usesActivityCooldown } from './session.js';
 import { LevelerStock } from './stock.js';
 import { nextShopRetry, SHOP_STOCK_PREFIX } from './offers.js';
-import { gameSupplyPort, provision, SupplyUnavailableError, SupplyStockError } from './supplies.js';
+import { BankShortageError, gameSupplyPort, provision, SupplyUnavailableError, SupplyStockError } from './supplies.js';
 import { auditSupplies, SHOPPING_RESERVE } from './shopping.js';
 import { ActionQueue, activityActions, describeActivity, type ActionEvent } from './actions.js';
 import { paintLeveler } from './paint.js';
@@ -314,11 +316,11 @@ export default class AccountLeveler extends LoopingBot {
                 || plan.script === 'LeatherCrafter' && finished === `no ${plan.settings.leatherType} left in the bank`
             );
             const depletedOnFinish = finished !== undefined && (childOutOfStock || plan.needs.some(need => remaining(need) < need.count));
-            const spellResupply = plan.script === 'AutoFighter' && this.activity.outcome?.kind === 'finished' && this.activity.outcome.reason === SPELL_RESUPPLY;
+            const fighterResupply = plan.script === 'AutoFighter' && (finished === SPELL_RESUPPLY || finished === missingTravelSupply('Coins'));
             const sessionExpired = this.session.remainingMs <= 0 && !(plan.output && banksGatheredResource(plan));
-            if (spellResupply || !Game.inCombat() && (reached || meleeMilestone || exhausted || depletedOnFinish || sessionExpired)) {
+            if (fighterResupply || !Game.inCombat() && (reached || meleeMilestone || exhausted || depletedOnFinish || sessionExpired)) {
                 this.activity.stop();
-                if (!reached && !meleeMilestone && (spellResupply || exhausted || depletedOnFinish)) {
+                if (!reached && !meleeMilestone && (fighterResupply || exhausted || depletedOnFinish)) {
                     this.session.resupply(Date.now());
                     const replanFromStock = !plan.output && (plan.script === 'CookBot' && plan.objective === 'cooking'
                         || ['GemCutter', 'JiveCrafting', 'LeatherCrafter'].includes(plan.script));
@@ -364,6 +366,15 @@ export default class AccountLeveler extends LoopingBot {
                 this.save();
                 return;
             }
+            if (error instanceof BankShortageError && this.session.plan?.script === 'BankFletcher'
+                && this.session.plan.settings.material === error.need.item) {
+                this.session.resupply(Date.now());
+                this.retry = null;
+                this.pendingPlans = [];
+                this.stock.invalidate();
+                this.setStatus(`Bank has ${error.available}/${error.need.count} ${error.need.item}. Replanning fletching supplies`);
+                return;
+            }
             if (error instanceof SupplyStockError) {
                 const now = Date.now();
                 for (const item of error.items) {
@@ -404,7 +415,7 @@ export default class AccountLeveler extends LoopingBot {
     }
 
     override onResume(): void {
-        this.session.observe(`resumed:${Date.now()}`, Date.now());
+        this.session.resetProgress(Date.now());
         this.session.sampleWork(Date.now(), false);
         this.activity.child?.onResume?.();
     }
@@ -415,6 +426,19 @@ export default class AccountLeveler extends LoopingBot {
         this.activity.stop();
         Sustain.set(null);
         this.save();
+    }
+
+    get activeTaskName(): string { return this.activity.currentTask ?? this.status; }
+
+    override failureEvidence(): Record<string, unknown> {
+        const plan = this.session.plan ?? this.displayPlan;
+        return {
+            phase: this.phase, action: this.status, detail: this.detail.slice(0, 1000),
+            planId: plan?.id, activity: plan?.label, objective: plan?.objective,
+            destination: this.actions.destination, childTask: this.activity.currentTask,
+            childDetail: this.activity.child?.stallDetails?.().slice(0, 1000),
+            inventory: Inventory.items().map(i => [i.id, i.count]), equipment: Equipment.items().map(i => [i.id, i.count])
+        };
     }
 
     override grindTargets(): string[] { return this.activity.child?.grindTargets() ?? []; }
@@ -471,6 +495,7 @@ export default class AccountLeveler extends LoopingBot {
     private async startBankClue(snapshot: LevelerSnapshot): Promise<boolean> {
         if (!snapshot.bankReady) return false;
         const id = ownedClueId(snapshot.stock, id => {
+            if (KHARAZI_CLUES.has(id) && !snapshot.quests[LEGENDS_QUEST] && stockOf(snapshot, RADIMUS_NOTES) < 1) return false;
             const hardFarm = snapshot.mode === 'Hard clue farming' && (CLUE_DB[id]?.obj ?? CASKET_IDS[id]).includes('_hard_');
             return !hardFarm && !(this.session.memory.cooldowns[`bank-clue-${id}`] > snapshot.now);
         });
@@ -488,7 +513,7 @@ export default class AccountLeveler extends LoopingBot {
         this.actions.reset([]);
         this.setStatus(`Solving banked clue #${id}`);
         await this.activity.start(meta, { loadout: '', food: food ?? '', allowClueWilderness: snapshot.wilderness });
-        this.session.observe(`starting clue ${id}`, Date.now());
+        this.session.resetProgress(Date.now());
         return true;
     }
 
@@ -903,7 +928,7 @@ export default class AccountLeveler extends LoopingBot {
             enabledSkills.map(skill => Skills.xp(skill)), tile,
             Inventory.items().map(i => [i.id, i.count]), Quests.points()
         ]);
-        this.session.observe(signature, Date.now());
+        if (this.session.observe(signature, Date.now())) Execution.noteProgress();
     }
 
     private recordFailure(reason: string): void {

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { COMBAT_CAMPS, combatPlan } from '#/bot/scripts/AccountLeveler/combat.js';
+import { alternateCombatCamp, COMBAT_CAMPS, combatPlan } from '#/bot/scripts/AccountLeveler/combat.js';
 import { emptyMemory, enabledSkills } from '#/bot/scripts/AccountLeveler/planner.js';
 import { methodFor } from '#/bot/scripts/AccountLeveler/methods.js';
 import type { LevelerSnapshot } from '#/bot/scripts/AccountLeveler/types.js';
@@ -206,4 +206,18 @@ test.each(['lava-maze-hill-giants', 'lava-maze-black-knights', 'lava-maze-lesser
     expect(combatPlan(s, 'magic', memory, () => 0)?.id).toBe(id);
     memory.cooldowns[id] = s.now + 1000;
     expect(combatPlan(s, 'attack', memory, () => 0)).toBeNull();
+});
+
+test('a crowded camp can redirect to Crandor with a round-trip fare in the pack', () => {
+    const s = snapshot();
+    s.quests['Dragon Slayer'] = true;
+    const mainland = 'ardougne-moss-giants', island = 'crandor-moss-giants';
+    function redirect(from: string, to: string, coins: number) {
+        const plan = combatPlan(s, 'attack', isolate(from), () => 0)!;
+        return alternateCombatCamp(s, plan, isolate(to), () => 0, item => item === 'Coins' ? coins : 8, () => 1)?.id;
+    }
+    for (const coins of [0, 29, 30, 59]) expect(redirect(mainland, island, coins)).toBeUndefined();
+    expect(redirect(mainland, island, 60)).toBe(island);
+    expect(redirect(island, mainland, 29)).toBeUndefined();
+    expect(redirect(island, mainland, 30)).toBe(mainland);
 });

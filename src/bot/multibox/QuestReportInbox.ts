@@ -1,4 +1,4 @@
-import { questReportSignature, resolveQuestReports, unresolved, type FailureReport } from '../runtime/QuestReports.js';
+import { exportUnresolvedReports, questReportSignature, reportRevision, reportState, resolveQuestReports, unresolved, updateQuestReports, type AgentReview, type FailureReport, type ReportAction, type ReportState } from '../runtime/QuestReports.js';
 
 function subject(report: FailureReport): string {
     if (report.kind === 'clue') return `Clue ${report.clueId ?? 'unknown'} · ${report.script}`;
@@ -6,9 +6,23 @@ function subject(report: FailureReport): string {
     return `${report.quest} · Stage ${report.stage ?? '?'}`;
 }
 
+const reviewLabels: Record<AgentReview['phase'], string> = {
+    reviewing: 'Codex reviewing', verifying: 'Checking regression tests', reviewed: 'Reviewed by Codex', interrupted: 'Review interrupted'
+};
+
+function underReview(report: FailureReport): boolean {
+    return report.agentReview?.phase === 'reviewing' || report.agentReview?.phase === 'verifying';
+}
+
+function reviewBadge(review: AgentReview): HTMLElement {
+    const badge = node('span', reviewLabels[review.phase]);
+    badge.dataset.agentReview = review.phase;
+    return badge;
+}
+
 const clearedKey = 'rs2b0t:multibox:cleared-quest-reports';
 function revision(report: FailureReport): string {
-    return JSON.stringify([report.occurrence, report.updatedAt, report.status]);
+    return JSON.stringify([report.occurrence, report.updatedAt, report.status, ...(report.workflowVersion ? [report.workflowVersion] : [])]);
 }
 
 function clearedRevisions(): Set<string> {
@@ -31,14 +45,19 @@ export function installQuestReportInbox(
     list: () => FailureReport[],
     get: (occurrence: string) => Promise<FailureReport | undefined>,
     unlock: () => Promise<boolean>,
-    unlocked: () => boolean
+    unlocked: () => boolean,
+    loadOutstanding: () => Promise<FailureReport[]> = exportUnresolvedReports
 ): { refresh(): void; close(): void } {
     const queue = dialog.querySelector<HTMLElement>('[data-queue]')!;
     const exportButtons = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[data-copy], [data-download]'));
     const bulk = dialog.querySelector<HTMLButtonElement>('[data-export-resolve]')!;
     const dismiss = dialog.querySelector<HTMLButtonElement>('[data-clear-inbox]')!;
     const history = dialog.querySelector<HTMLButtonElement>('[data-cleared]')!;
-    let showingCleared = false;
+    const filters = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[data-filter]'));
+    const outstanding = dialog.querySelector<HTMLButtonElement>('[data-export-unresolved]')!;
+    const restoreCleared = dialog.querySelector<HTMLButtonElement>('[data-restore-cleared]')!;
+    const archiveClosed = dialog.querySelector<HTMLButtonElement>('[data-archive-closed]')!;
+    let filter: 'inbox' | 'cleared' | ReportState = 'inbox';
     let exporting = false;
     let session = 0;
     let selectedKey = '';
@@ -73,6 +92,53 @@ export function installQuestReportInbox(
         return groups.get(selectedKey) ?? [];
     }
 
+    async function change(action: ReportAction, rows: FailureReport[], restoreCleared = false): Promise<void> {
+        if (exporting || !dialog.open || !unlocked() || !rows.length) return;
+        const started = session;
+        exporting = true;
+        refresh();
+        let message: string;
+        try {
+            const alreadyActive = restoreCleared ? rows.filter(r => reportState(r) === 'active') : [];
+            const revisions = rows.filter(r => !restoreCleared || reportState(r) !== 'active').map(reportRevision);
+            const count = revisions.length ? await updateQuestReports(action, revisions) : 0;
+            if (restoreCleared) {
+                const cleared = clearedRevisions();
+                for (const report of alreadyActive) cleared.delete(revision(report));
+                localStorage.setItem(clearedKey, JSON.stringify([...cleared]));
+            }
+            const changed = count + alreadyActive.length;
+            message = `Updated ${changed} of ${rows.length} reports.`;
+        } catch {
+            message = 'Could not finish updating reports. Refresh and try again.';
+        } finally {
+            exporting = false;
+            refresh();
+        }
+        if (started === session && dialog.open && unlocked()) status.textContent = message;
+    }
+
+    function actions(rows: FailureReport[]): HTMLElement {
+        const bar = document.createElement('div');
+        bar.dataset.groupActions = '';
+        function add(label: string, action: ReportAction, eligible: FailureReport[], restore = false) {
+            if (!eligible.length) return;
+            const button = node('button', label);
+            button.type = 'button';
+            button.disabled = exporting;
+            button.onclick = () => void change(action, eligible, restore);
+            bar.append(button);
+        }
+        if (filter === 'cleared') add('Restore to active', 'reopen', rows, true);
+        else {
+            add('Start work', 'start', rows.filter(r => reportState(r) === 'active'));
+            add('Close issue', 'resolve', rows.filter(unresolved));
+            add('Archive', 'archive', rows.filter(r => reportState(r) === 'closed'));
+            add('Return to active', 'reopen', rows.filter(r => reportState(r) !== 'active'));
+        }
+        return bar;
+    }
+
     function renderGroup(expanded?: Set<string>): void {
         const reports = selected();
         preview.replaceChildren();
@@ -80,14 +146,24 @@ export function installQuestReportInbox(
         if (!reports.length) return;
         const [report] = reports;
         preview.append(node('h3', report.reason), node('p', `${subject(report)} · ${report.step} · Build ${report.build}`));
+        if (report.agentReview) {
+            const line = node('p', '');
+            const when = new Date(report.agentReview.at);
+            const time = node('time', when.toLocaleString());
+            time.dateTime = report.agentReview.at;
+            line.append(reviewBadge(report.agentReview), report.agentReview.phase === 'reviewed' ? ' · Completed ' : ' · Picked up ', time);
+            preview.append(line);
+        }
         const profiles = [...new Set(reports.map(item => item.profile))];
         preview.append(node('p', `Profiles (${profiles.length}): ${profiles.join(', ')}`));
+        preview.append(actions(reports));
         for (const item of reports) {
             const details = document.createElement('details');
             details.dataset.occurrence = JSON.stringify([item.profile, item.occurrence]);
             details.open = expanded?.has(details.dataset.occurrence) ?? false;
-            details.append(node('summary', `${item.profile} · ${item.resolvedAt ? 'resolved' : item.status} · ${item.updatedAt} · Evidence`));
+            details.append(node('summary', `${item.profile} · ${item.workflow ?? (item.resolvedAt ? 'resolved' : item.status)} · ${item.updatedAt} · Evidence`));
             details.append(node('p', `First seen ${item.firstSeen} · Occurrence ${item.occurrence}`));
+            if (reports.length > 1) details.append(actions([item]));
             const evidence = node('pre', 'Loading evidence...');
             details.append(evidence);
             preview.append(details);
@@ -129,20 +205,38 @@ export function installQuestReportInbox(
     function refresh(): void {
         const all = list();
         const cleared = clearedRevisions();
-        const visible = all.filter(r => !cleared.has(revision(r)));
+        const visible = all.filter(r => reportState(r) !== 'archived' && !cleared.has(revision(r)));
         const active = visible.filter(unresolved).length;
-        trigger.textContent = `Failure reports (${visible.length})${active ? ` · ${active} unresolved` : ''}`;
+        trigger.textContent = `Failure reports (${visible.length})${active ? ` · ${active} unresolved` : ''}${visible.some(underReview) ? ' · Agent working' : ''}`;
         trigger.toggleAttribute('data-attention', active > 0);
         if (!dialog.open) return;
         if (!unlocked()) return close();
-        const reports = showingCleared ? all.filter(r => cleared.has(revision(r))) : visible;
-        const clearedCount = all.length - visible.length;
-        history.hidden = !showingCleared && !clearedCount;
-        history.textContent = showingCleared ? 'Back to inbox' : `View cleared (${clearedCount})`;
+        const clearedRows = all.filter(r => cleared.has(revision(r)));
+        const archived = all.filter(r => reportState(r) === 'archived');
+        const views = { inbox: visible, cleared: clearedRows, archived, active: visible.filter(r => reportState(r) === 'active'),
+            'in-progress': visible.filter(r => reportState(r) === 'in-progress'), closed: visible.filter(r => reportState(r) === 'closed') };
+        const labels = { inbox: 'Inbox', active: 'Active', 'in-progress': 'In progress', closed: 'Closed', archived: 'Archived' };
+        for (const button of filters) {
+            const key = button.dataset.filter as keyof typeof labels;
+            button.textContent = `${labels[key]} (${views[key].length})`;
+            button.setAttribute('aria-pressed', String(filter === key));
+            button.disabled = exporting;
+        }
+        const reports = views[filter];
+        history.hidden = filter !== 'cleared' && !clearedRows.length;
+        history.textContent = filter === 'cleared' ? 'Back to inbox' : `View cleared (${clearedRows.length})`;
+        history.setAttribute('aria-pressed', String(filter === 'cleared'));
         history.disabled = exporting;
-        dismiss.hidden = showingCleared || !visible.length;
+        dismiss.hidden = filter !== 'inbox' || !visible.length;
         dismiss.disabled = exporting;
-        empty.textContent = showingCleared ? 'No cleared reports.' : 'No reports in the inbox.';
+        outstanding.disabled = exporting || !all.some(unresolved);
+        archiveClosed.hidden = filter !== 'closed';
+        const closedCount = all.filter(r => reportState(r) === 'closed').length;
+        archiveClosed.textContent = `Archive all closed (${closedCount})`;
+        archiveClosed.disabled = exporting || !closedCount;
+        restoreCleared.hidden = filter !== 'cleared';
+        restoreCleared.disabled = exporting || !clearedRows.length;
+        empty.textContent = filter === 'inbox' ? 'No reports in the inbox.' : `No ${filter.replace('-', ' ')} reports.`;
         const previous = selectedKey;
         const focusedKey = queue.contains(document.activeElement) ? (document.activeElement as HTMLButtonElement).value : undefined;
         const scroll = preview.scrollTop;
@@ -155,16 +249,18 @@ export function installQuestReportInbox(
             if (group) group.push(report);
             else groups.set(key, [report]);
         }
-        const ordered = [...groups].sort(([,a], [,b]) => Number(b.some(unresolved)) - Number(a.some(unresolved)));
+        const ordered = [...groups].sort(([,a], [,b]) => Number(b.some(underReview)) - Number(a.some(underReview)) || Number(b.some(unresolved)) - Number(a.some(unresolved)));
         selectedKey = groups.has(previous) ? previous : ordered[0]?.[0] ?? '';
         for (const [key, group] of ordered) {
             const [report] = group;
             const issue = node('button', subject(report));
             issue.type = 'button';
             issue.value = key;
+            if (report.agentReview) issue.append(reviewBadge(report.agentReview));
             issue.append(node('small', report.step), node('small', report.reason));
             const open = group.filter(unresolved).length;
-            issue.append(node('small', [open ? open + ' unresolved' : group.some(r => r.resolvedAt) ? 'Resolved' : 'Recovered', report.build].join(' · ')));
+            const states = [...new Set(group.map(reportState))].map(state => labels[state]);
+            issue.append(node('small', [states.join(', '), ...(open ? [open + ' unresolved'] : []), report.build].join(' · ')));
             issue.setAttribute('aria-current', String(key === selectedKey));
             issue.onclick = () => {
                 if (selectedKey === key) return;
@@ -181,7 +277,7 @@ export function installQuestReportInbox(
         empty.hidden = reports.length > 0;
         inbox.hidden = !empty.hidden;
         for (const button of exportButtons) button.hidden = inbox.hidden;
-        bulk.hidden = inbox.hidden || showingCleared;
+        bulk.hidden = inbox.hidden || filter !== 'inbox';
         bulk.disabled = exporting || active === 0;
         renderGroup(previous === selectedKey ? expanded : undefined);
         preview.scrollTop = previous === selectedKey ? scroll : 0;
@@ -189,8 +285,9 @@ export function installQuestReportInbox(
 
     trigger.addEventListener('click', async () => {
         if (!await unlock() || !unlocked()) return;
-        showingCleared = false;
+        filter = 'inbox';
         session++;
+        dialog.querySelector<HTMLDetailsElement>('[data-more]')!.open = false;
         dialog.showModal();
         refresh();
     });
@@ -203,7 +300,7 @@ export function installQuestReportInbox(
     });
     dialog.querySelector('[data-close]')!.addEventListener('click', close);
     dismiss.addEventListener('click', () => {
-        if (exporting || showingCleared || !dialog.open || !unlocked()) return;
+        if (exporting || filter !== 'inbox' || !dialog.open || !unlocked()) return;
         const cleared = clearedRevisions();
         for (const group of groups.values()) for (const report of group) cleared.add(revision(report));
         try {
@@ -216,9 +313,20 @@ export function installQuestReportInbox(
         refresh();
         history.focus();
     });
+    for (const button of filters) button.onclick = () => {
+        if (exporting || !dialog.open || !unlocked()) return;
+        filter = button.dataset.filter as ReportState | 'inbox';
+        view++;
+        refresh();
+    };
+    restoreCleared.onclick = () => {
+        const cleared = clearedRevisions();
+        void change('reopen', list().filter(r => cleared.has(revision(r))), true);
+    };
+    archiveClosed.onclick = () => void change('archive', list().filter(r => reportState(r) === 'closed'));
     history.addEventListener('click', () => {
         if (exporting || !dialog.open || !unlocked()) return;
-        showingCleared = !showingCleared;
+        filter = filter === 'cleared' ? 'inbox' : 'cleared';
         view++;
         refresh();
     });
@@ -230,6 +338,14 @@ export function installQuestReportInbox(
         const rect = dialog.getBoundingClientRect();
         if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) close();
     });
+
+    function download(payload: string, filename: string): void {
+        const link = document.createElement('a');
+        link.download = filename;
+        link.href = URL.createObjectURL(new Blob([payload], { type: 'application/json' }));
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    }
 
     async function exportGroup(copy: boolean): Promise<void> {
         const reports = selected();
@@ -261,38 +377,38 @@ export function installQuestReportInbox(
             }
             return;
         }
-        const link = document.createElement('a');
-        link.download = 'failure-reports.json';
-        link.href = URL.createObjectURL(new Blob([payload], { type: 'application/json' }));
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        download(payload, 'failure-reports.json');
         status.textContent = 'Download started.';
     }
-    bulk.addEventListener('click', async () => {
-        if (exporting || showingCleared || !dialog.open || !unlocked()) return;
-        const cleared = clearedRevisions();
-        const snapshot = list().filter(r => !cleared.has(revision(r)));
-        if (!snapshot.some(unresolved)) return;
+    async function exportAll(resolve: boolean): Promise<void> {
+        if (exporting || !dialog.open || !unlocked()) return;
         const started = session;
         const current = () => started === session && dialog.open && unlocked();
         exporting = true;
-        bulk.disabled = true;
-        dismiss.disabled = true;
-        history.disabled = true;
+        refresh();
         status.textContent = 'Preparing inbox export...';
         let exported = false;
         let message = '';
         try {
             const browser = window as Window & { showSaveFilePicker?: (options: { suggestedName: string }) => Promise<FileSystemFileHandle> };
-            const handle = await browser.showSaveFilePicker?.({ suggestedName: 'failure-reports-all.json' });
-            const full: FailureReport[] = [];
-            for (const report of snapshot) {
-                if (!current()) return;
-                const item = await get(report.occurrence);
-                if (!item) throw Error('Missing evidence');
-                full.push(item);
-            }
+            const filename = resolve ? 'failure-reports-all.json' : 'unresolved-failure-reports.json';
+            const handle = await browser.showSaveFilePicker?.({ suggestedName: filename });
             if (!current()) return;
+            let full: FailureReport[];
+            if (resolve) {
+                full = [];
+                const cleared = clearedRevisions();
+                for (const report of list().filter(r => reportState(r) !== 'archived' && !cleared.has(revision(r)))) {
+                    const item = await get(report.occurrence);
+                    if (!current()) return;
+                    if (!item || revision(item) !== revision(report) || reportState(item) !== reportState(report)) throw Error('Report changed');
+                    full.push(item);
+                }
+            } else {
+                full = await loadOutstanding();
+                if (!current()) return;
+                if (!full.length) { message = 'No unresolved reports to export.'; return; }
+            }
             const payload = JSON.stringify(full, null, 2);
             if (handle) {
                 const stream = await handle.createWritable();
@@ -301,14 +417,19 @@ export function installQuestReportInbox(
                     return;
                 }
                 await stream.write(payload);
+                if (!current()) { await stream.abort(); return; }
                 await stream.close();
-            } else {
+            } else if (resolve) {
                 await navigator.clipboard.writeText(payload);
+            } else {
+                download(payload, filename);
             }
             exported = true;
             if (!current()) return;
-            const count = await resolveQuestReports(full.filter(unresolved).map(({ occurrence, updatedAt, status }) => ({ occurrence, updatedAt, status })));
-            message = `${handle ? 'Saved' : 'Copied'} ${full.length} reports. Resolved ${count}.`;
+            if (resolve) {
+                const count = await resolveQuestReports(full.filter(unresolved).map(reportRevision));
+                message = `${handle ? 'Saved' : 'Copied'} ${full.length} reports. Resolved ${count}.`;
+            } else message = `${handle ? 'Saved' : 'Started download of'} ${full.length} unresolved reports.`;
         } catch (error) {
             message = exported ? 'Export complete. Could not finish resolving reports. Try again.' :
                 error instanceof Error && error.name === 'AbortError' ? 'Export canceled.' : 'Export failed. Reports remain open.';
@@ -317,7 +438,9 @@ export function installQuestReportInbox(
             refresh();
             if (current()) status.textContent = message;
         }
-    });
+    }
+    bulk.onclick = () => void exportAll(true);
+    outstanding.onclick = () => void exportAll(false);
     dialog.querySelector('[data-copy]')!.addEventListener('click', () => void exportGroup(true));
     dialog.querySelector('[data-download]')!.addEventListener('click', () => void exportGroup(false));
     refresh();

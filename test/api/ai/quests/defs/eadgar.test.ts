@@ -1,12 +1,19 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
-import type { WorldTile } from '#/bot/adapter/ClientAdapter.js';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { reader, type WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import { ER_ITEM, type EadgarItem } from '#/bot/api/ai/quests/defs/eadgar/areas.js';
 import { decide, eadgar } from '#/bot/api/ai/quests/defs/eadgar/index.js';
 import { EADGAR_FLAG, EADGAR_STAGE } from '#/bot/api/ai/quests/defs/eadgar/journal.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import { executeStep } from '#/bot/api/ai/quests/exec/steps.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { QuestLoadout } from '#/bot/api/ai/quests/gear.js';
+import { Bank } from '#/bot/api/bank/Bank.js';
+import { Game } from '#/bot/api/game/Game.js';
+import { Prayer } from '#/bot/api/prayer/Prayer.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
+import { Sustain } from '#/bot/api/sustain/Sustain.js';
 import { Quests } from '#/bot/api/ui/questlog/Quests.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
 
 const FALADOR: WorldTile = { x: 2946, z: 3369, level: 0 };
 const ARDOUGNE: WorldTile = { x: 2616, z: 3332, level: 0 };
@@ -87,6 +94,8 @@ const talkedTo = (step: QuestStep): string | null => {
 };
 
 const realStatus = Quests.status;
+
+afterEach(() => mock.restore());
 
 beforeEach(() => {
     QuestFood.name = 'Lobster';
@@ -318,6 +327,43 @@ describe("Eadgar's Ruse decide — the quest legs", () => {
 
         const nothingLeft = decide(ready({ stage: EADGAR_STAGE.NEEDS_ITEMS }));
         expect(talkedTo(nothingLeft)).toBe('Eadgar');
+    });
+
+    test('stage 70 uses Protect from Missiles on the walk back for food', async () => {
+        const stage = EADGAR_STAGE.NEEDS_ITEMS;
+        const flags = [EADGAR_FLAG.EADGAR_FREED, EADGAR_FLAG.NEED_CLOTHES];
+        const pack = ready({ stage, flags, tile: CAVE, food: 0, bankFood: 20 });
+        spyOn(Game, 'tile').mockReturnValue(CAVE);
+        spyOn(Bank, 'isOpen').mockReturnValue(false);
+        spyOn(reader, 'locs').mockReturnValue([]);
+        spyOn(reader, 'npcs').mockReturnValue([{
+            id: 1101, index: 1, name: 'Thrower Troll', distance: 8, tile: { x: 2890, z: 3660, level: 0 },
+            level: 67, size: 1, anim: -1, ops: [], inCombat: true, health: 95, totalHealth: 95, faceEntity: -1
+        }]);
+        spyOn(Skills, 'level').mockReturnValue(40);
+        spyOn(Prayer, 'max').mockReturnValue(40);
+        spyOn(Prayer, 'points').mockReturnValue(40);
+        let active: string | null = null;
+        spyOn(Prayer, 'active').mockImplementation(name => active === name);
+        spyOn(Prayer, 'set').mockImplementation(async (name, on) => {
+            active = on ? name : null;
+            return true;
+        });
+        const walk = spyOn(Traversal, 'walkResilient').mockImplementation(async destination => {
+            expect(destination).toMatchObject(FALADOR);
+            await Sustain.run();
+            expect(active).toBe('protect from missiles');
+            return true;
+        });
+        const host = Sustain.hook;
+        expect(await executeStep(decide(pack), [], () => {})).toBe(true);
+        expect(walk).toHaveBeenCalledTimes(1);
+        expect(active).toBeNull();
+        expect(Sustain.hook).toBe(host);
+        expect(decide({ ...pack, tile: FALADOR })).toMatchObject({
+            kind: 'withdraw', items: [{ name: 'Lobster', qty: 8 }]
+        });
+        expect(talkedTo(decide(ready({ stage, flags, tile: FALADOR, food: 8, bankFood: 12 })))).toBe('Tegid');
     });
 
     test('stage 70 withdraws a banked robe rather than asking Tegid twice', () => {

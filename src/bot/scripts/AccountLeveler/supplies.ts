@@ -23,6 +23,12 @@ import { requirementKey, type ActivityPlan, type Requirement } from './types.js'
 import { fillSupplyVials, VIAL_FOUNTAIN } from './vials.js';
 import { cutTravelDiamond, enterDragonShop, gameZanarisPort, inDragonMarket, inZanaris, leaveZanaris, openZanarisBank } from './zanaris.js';
 
+export class BankShortageError extends Error {
+    constructor(readonly need: Requirement, readonly available: number, label: string) {
+        super(`Need ${need.count} ${need.item} in bank before ${label}`);
+    }
+}
+
 export class SupplyUnavailableError extends Error {
     readonly items: string[];
 
@@ -219,8 +225,9 @@ export async function provision(plan: ActivityPlan, port: SupplyPort, onProgress
     report('bank:start', 'Bank inventory checked', undefined, 'done');
     for (const need of plan.needs) {
         const key = requirementKey(need);
-        if ((port.stock()[key.toLowerCase()] ?? 0) < need.count && !supplyOffer(need.item)) {
-            if (!options.bestEffort) throw new Error(`Need ${need.count} ${need.item} in bank before ${plan.label}`);
+        const available = port.stock()[key.toLowerCase()] ?? 0;
+        if (available < need.count && !supplyOffer(need.item)) {
+            if (!options.bestEffort) throw new BankShortageError(need, available, plan.label);
             report('bank:start', `Skipping ${need.item}: no shop available`, undefined, 'done');
         }
     }

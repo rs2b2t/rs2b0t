@@ -32,12 +32,14 @@ async function diagnoseFailure(sample: unknown): Promise<Review> {
 }
 
 export async function questInboxCommand(args: string[], path = questInboxPath(), diagnose = diagnoseFailure, verify = verifyTests, fingerprint = repairSource) {
-    if (args.length > 1 || args.some(s => !['--monitor', '--reviews'].includes(s))) throw Error('Usage: bun run failure:inbox [--monitor | --reviews]');
+    if (args.length > 1 || args.some(s => !['--monitor', '--reviews', '--export-unresolved'].includes(s))) throw Error('Usage: bun run failure:inbox [--monitor | --reviews | --export-unresolved]');
     if (!existsSync(path)) return [];
     const monitor = args.includes('--monitor');
     const db = openQuestInbox(path, !monitor);
     const owner = crypto.randomUUID();
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
     try {
+        if (args.includes('--export-unresolved')) return db.exportUnresolved();
         if (monitor && !db.claim(owner, Date.now())) return [];
         const groups = new Map<string, FailureReport[]>();
         for (const report of db.list()) {
@@ -64,18 +66,23 @@ export async function questInboxCommand(args: string[], path = questInboxPath(),
             if (!unresolved.some(r => r.status === 'blocked' || Date.now() - Date.parse(r.firstSeen) >= 600_000)) continue;
             const previous = db.repair(key);
             if (previous && previous.source === (source ??= fingerprint())) continue;
-            const output = previous?.verified && review
+            const recheck = previous?.verified && review;
+            if (!db.startReview(owner, key, recheck ? 'verifying' : 'reviewing')) break;
+            heartbeat = setInterval(() => db.heartbeat(owner), 30000);
+            const output = recheck
                 ? { verified: true, tests: JSON.parse(previous.tests) as string[], result: review.result }
                 : await diagnose(sample);
             const before = fingerprint();
+            if (output.verified && !recheck) db.verifying(key, owner);
             const verified = output.verified && await verify(output.tests) && before === fingerprint();
             const note = (output.result + (output.verified && !verified ? '\nRegression verification failed. The report remains open.' : '')).trim().slice(-16000);
-            db.recordRepair(key, note, before, output.tests, verified);
+            db.recordRepair(key, owner, note, before, output.tests, verified);
             result.push({ signature: JSON.parse(key), review: note, verified });
             break;
         }
         return result;
     } finally {
+        clearInterval(heartbeat);
         if (monitor) db.release(owner);
         db.close();
     }

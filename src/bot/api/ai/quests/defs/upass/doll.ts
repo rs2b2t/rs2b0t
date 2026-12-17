@@ -11,7 +11,7 @@ import type { Npc } from '../../../../model/Npc.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
 import type { QuestSnapshot } from '../../engine/types.js';
-import { UP_AMULETS, UP_ITEM, UP_LOC, UP_NPC, UP_TILE, countHeld, insideIbanTemple, type UpassItem } from './areas.js';
+import { UP_AMULETS, UP_ITEM, UP_LOC, UP_NPC, UP_TILE, countHeld, insideIbanTemple, upassArea, type UpassItem } from './areas.js';
 import { locById, walkTo } from './bridge.js';
 import { BOW_IDS } from './supplies.js';
 
@@ -368,10 +368,12 @@ export async function throwDoll(log: (m: string) => void): Promise<boolean> {
         log('the doll would not go on the well');
         return false;
     }
-    if (await driveUntil(() => heldId(UP_ITEM.DOLL.id) === 0, [], log, 30_000)) {
-        return true;
-    }
+    const landed = await driveUntil(() => {
+        const area = upassArea(Game.tile());
+        return area === 'mainland' || (area === 'area2' && heldId(UP_ITEM.DOLL.id) === 0);
+    }, [], log, 30_000);
+    if (landed) return upassArea(Game.tile()) === 'area2';
     const said = GameMessages.since(mark).map(m => m.text).filter(t => !t.startsWith('get ')).slice(-3).join(' / ');
-    log(`the well kept the doll — said: ${said || 'nothing'}`);
+    log(`could not confirm the doll throw, heard ${said || 'nothing'}`);
     return false;
 }

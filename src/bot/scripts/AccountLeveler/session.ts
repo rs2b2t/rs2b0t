@@ -17,15 +17,21 @@ export class LevelerSession {
         this.memory.objective = plan.objective;
         this.memory.attempted[plan.objective] = now;
         this.remainingMs = 10 * 60 * 60_000;
-        this.progressAt = now;
-        this.progress = '';
+        this.resetProgress(now);
         this.sampledAt = null;
     }
 
-    observe(signature: string, now: number): void {
-        if (signature === this.progress) return;
+    resetProgress(now: number): void {
+        this.progressAt = now;
+        this.progress = '';
+    }
+
+    observe(signature: string, now: number): boolean {
+        if (signature === this.progress) return false;
+        const changed = this.progress !== '';
         this.progress = signature;
         this.progressAt = now;
+        return changed;
     }
 
     stalled(now: number): boolean { return now - this.progressAt > 180000; }

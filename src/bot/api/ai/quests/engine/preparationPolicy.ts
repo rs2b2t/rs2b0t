@@ -1,3 +1,4 @@
+import { isBossFood } from '../defs/horror/food.js';
 import { questPickaxes } from '../pickaxe.js';
 import { Skills } from '../../../skills/Skills.js';
 import { IKOV_BOWS, IKOV_OBJ } from '../defs/ikov/areas.js';
@@ -37,7 +38,7 @@ const FOOD_COUNTS: Readonly<Record<string, number>> = {
     regicide: 8, viking: 8, hero: 8, legends: 9
 };
 const PASS_FOOD: Readonly<Record<string, string>> = { upass: 'Lobster', regicide: 'Shark' };
-const MIXED_FOOD_KITS = new Set(['upass', 'regicide', 'legends', 'ikov', 'elemental_workshop', 'crest']);
+const MIXED_FOOD_KITS = new Set(['upass', 'regicide', 'legends', 'ikov', 'elemental_workshop', 'crest', 'horror']);
 const MATERIAL_FOOD: Readonly<Record<string, readonly string[]>> = {
     squire: ['redberry pie', 'half a redberry pie'], death: ['bread', 'trout'], crest: ['tuna', 'bass', 'salmon', 'shrimps', 'swordfish'],
     tbwt: ['banana', 'sliced banana', 'raw karambwan', 'karambwan', 'cooked karambwan', 'poorly cooked karambwan'],
@@ -55,6 +56,10 @@ function ordinaryItem(name: string): boolean {
     return matches.length === 1 && !UNTRADEABLE_IDS.includes(matches[0]!.id);
 }
 
+function allowedFood(id: string, name: string): boolean {
+    return !(MATERIAL_FOOD[id] ?? []).includes(name.toLowerCase()) && (id !== 'horror' || isBossFood(name));
+}
+
 export function questFoodRequest(module: QuestModule, configured: string | null, stock: ReadonlyMap<string, number> = new Map()): QuestPreparationRequest['food'] {
     const id = module.record.id;
     if (id === 'waterfall') return undefined;
@@ -62,10 +67,9 @@ export function questFoodRequest(module: QuestModule, configured: string | null,
     const count = id === 'desertrescue' ? TOURIST_TRAP_FOOD_TARGET : FOOD_COUNTS[id] ?? module.food ?? (module.sustain ? FOOD_FLOAT : 0);
     if (count <= 0) return undefined;
     const mixedKit = MIXED_FOOD_KITS.has(id);
-    const forbidden = MATERIAL_FOOD[id] ?? [];
     const preferred = configured?.trim();
     const candidates = mixedKit ? QUEST_RATIONS : [...FOOD_OPTIONS, ...(module.sustain?.foods ?? []), ...(preferred ? [preferred] : [])];
-    const allowed = candidates.filter(name => !forbidden.includes(name.toLowerCase()));
+    const allowed = candidates.filter(name => allowedFood(id, name));
     const fallback = PASS_FOOD[id] ?? allowed.find(name => name.toLowerCase() === preferred?.toLowerCase())
         ?? (mixedKit ? 'Lobster' : module.sustain?.foods.find(name => allowed.includes(name)) ?? 'Trout');
     const stocked = allowed.filter(name => (stock.get(name.toLowerCase()) ?? 0) > 0)
@@ -172,8 +176,7 @@ export function questPreparationRequest(
     }
     const food = questFoodRequest(module, foodName, stock);
     if (food && MIXED_FOOD_KITS.has(id) && count(food.item) < food.count) {
-        const forbidden = MATERIAL_FOOD[id] ?? [];
-        const portions = rationLoadout(food.count, item => forbidden.includes(item.name.toLowerCase()) ? 0 : count(item.name));
+        const portions = rationLoadout(food.count, item => allowedFood(id, item.name) ? count(item.name) : 0);
         const [best, ...rest] = portions;
         if (best && portions.reduce((total, portion) => total + portion.qty, 0) === food.count) {
             food.item = best.item.name;

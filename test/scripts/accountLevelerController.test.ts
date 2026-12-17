@@ -20,6 +20,7 @@ import { SettingsBag } from '#/bot/runtime/Settings.js';
 import { ScriptRegistry } from '#/bot/runtime/ScriptRegistry.js';
 import { ScriptAborted, ScriptContext } from '#/bot/runtime/ScriptContext.js';
 import { ScriptRunner } from '#/bot/runtime/ScriptRunner.js';
+import * as failures from '#/bot/runtime/captureFailure.js';
 
 test.each([false, true])('an expired combat session keeps its clue unless progress stalls: stalled=%s', async stalled => {
     const bot = new AccountLeveler();
@@ -491,6 +492,44 @@ test('empty shop stock retries without blacklisting the item or the activity', a
     } finally { bot.onStop(); for (const patch of patches) patch.mockRestore(); }
 });
 
+test.each([
+    { count: 0, supplier: 'Woodcutter' },
+    { count: 27, supplier: 'SeersMarket' }
+])('fletching queues $supplier when the reopened bank has $count yew logs', async ({ count, supplier }) => {
+    const bot = new AccountLeveler();
+    const yews = { ...fundedBank, id: 1515, name: 'Yew logs', count: 28, slot: 1 };
+    const items = [fundedBank, yews, { ...fundedBank, id: 946, name: 'Knife', count: 1, slot: 2 },
+        { ...fundedBank, id: 1351, name: 'Bronze axe', count: 1, slot: 3 }];
+    const snapshot = bot['snapshot'].bind(bot);
+    bot['snapshot'] = () => ({ ...snapshot(), marketItem: need => supplier === 'SeersMarket' && need.item === 'Yew logs' ? 1515 : undefined });
+    const patches = [
+        spyOn(Game, 'sceneReady').mockReturnValue(true), spyOn(Game, 'myName').mockReturnValue(null),
+        spyOn(Game, 'tile').mockReturnValue({ x: 2721, z: 3493, level: 0 }),
+        spyOn(Skills, 'level').mockImplementation(skill => skill === 'fletching' ? 65 : 70),
+        spyOn(Bank, 'isOpen').mockReturnValue(true), spyOn(Bank, 'ready').mockReturnValue(true),
+        spyOn(Bank, 'items').mockImplementation(() => items.filter(item => item.count > 0)),
+        spyOn(Inventory, 'items').mockReturnValue([]), spyOn(Equipment, 'items').mockReturnValue([]),
+        spyOn(bot['supplies'], 'bank').mockResolvedValue(true), spyOn(bot['supplies'], 'deposit').mockResolvedValue(),
+        spyOn(bot['supplies'], 'closeBank').mockImplementation(async () => { yews.count = count; return true; }),
+        spyOn(ScriptRegistry, 'get').mockImplementation(name => ({ name, description: '', create: () => bot }))
+    ];
+    try {
+        bot['shoppingChecked'] = true;
+        bot['session'].memory.cooldowns['rune-reserves'] = Date.now() + 60000;
+        await bot.loop();
+        expect(bot['lastFailure']?.reason).toBeUndefined();
+        expect(bot['session'].plan).toBeNull();
+        expect(bot['session'].memory.objective).toBe('fletching');
+        const decisions: Decision[] = [];
+        bot['enactDecision'] = async decision => { decisions.push(decision); };
+        await bot.loop();
+        expect(decisions).toMatchObject([{ kind: 'activity', queue: [
+            { script: supplier, output: { item: 'Yew logs', count: 1000 } },
+            { script: 'BankFletcher', settings: { material: 'Yew logs' } }
+        ] }]);
+    } finally { bot.onStop(); for (const patch of patches) patch.mockRestore(); }
+});
+
 test.each([false, true])('Cooking 65 chooses its next catch after running out of shrimp: explicit output=%s', async explicit => {
     const bot = new AccountLeveler();
     const levels = Object.fromEntries(enabledSkills.map(skill => [skill, 65]));
@@ -567,6 +606,50 @@ test.each([true, false])('the last arrow gets a pickup before resupply when reco
         expect(bot['session'].memory.cooldowns).toEqual({});
         if (recoverable) expect(bot['activity'].loop).toHaveBeenCalledTimes(1);
         else expect(bot['actions'].current).toContain('Supplies exhausted');
+    } finally { bot.onStop(); for (const patch of patches) patch.mockRestore(); }
+});
+
+test.each([{ inCombat: false }, { inCombat: true }])('a short Brimhaven fare rechecks the bank despite cached coins, in combat=$inCombat', async ({ inCombat }) => {
+    const bot = new AccountLeveler();
+    const fighter = new AutoFighter();
+    const plan = {
+        id: 'brimhaven-dungeon-fire-giants', label: 'Fire giant at brimhaven dungeon fire giants', objective: 'attack',
+        script: 'AutoFighter', combat: true, settings: { travelCoins: 1200, travelItems: ['Bronze axe'] },
+        needs: [{ item: 'Coins', count: 1200, carry: 1200 }, { item: 'Bronze axe', count: 1, carry: 1 }]
+    };
+    const axe = { ...fundedBank, name: 'Bronze axe', id: 1351, count: 1, slot: 1 };
+    let open = true;
+    const patches = [
+        spyOn(Game, 'sceneReady').mockReturnValue(true), spyOn(Game, 'inCombat').mockReturnValue(inCombat),
+        spyOn(Game, 'myName').mockReturnValue(null), spyOn(Game, 'tile').mockReturnValue({ x: 2655, z: 3283, level: 0 }),
+        spyOn(Skills, 'level').mockReturnValue(65), spyOn(Bank, 'items').mockReturnValue([]),
+        spyOn(Bank, 'ready').mockImplementation(() => open), spyOn(Bank, 'isOpen').mockImplementation(() => open),
+        spyOn(Bank, 'close').mockImplementation(async () => { open = false; return true; }),
+        spyOn(Bank, 'withdrawX').mockResolvedValue(false), spyOn(Bank, 'withdraw').mockReturnValue(false),
+        spyOn(Execution, 'delayUntil').mockImplementation(async check => check()),
+        spyOn(reader, 'inventory').mockReturnValue([{ ...fundedBank, count: 390 }, axe]),
+        spyOn(Equipment, 'items').mockReturnValue([]), spyOn(bot['supplies'], 'deposit').mockResolvedValue(),
+        spyOn(bot['supplies'], 'bank').mockImplementation(async () => { open = true; return true; })
+    ];
+    try {
+        bot['stock'].observe([fundedBank], true);
+        bot['session'].start(plan, Date.now());
+        bot['phase'] = 'train';
+        fighter.travelSupplies = plan.needs;
+        fighter.bindFinish(reason => { bot['activity'].outcome = { kind: 'finished', reason }; });
+        expect(await fighter.restockTravel()).toBe(false);
+        expect(bot['activity'].outcome).toEqual({ kind: 'finished', reason: 'Missing travel supply: Coins' });
+        await bot.loop();
+        expect(bot['lastFailure']?.reason).toBeUndefined();
+        expect(String(bot['phase'])).toBe('bank');
+        expect(bot['stock'].ready).toBe(false);
+        expect(bot['session'].plan).toBeNull();
+        expect(bot['retry']).toBe(plan);
+        bot['enactDecision'] = async () => {};
+        await bot.loop();
+        expect(bot['lastFailure']).toBeUndefined();
+        expect(bot['cashRecovery']?.resume).toBe('attack');
+        expect(bot['retry']).toBeNull();
     } finally { bot.onStop(); for (const patch of patches) patch.mockRestore(); }
 });
 
@@ -878,6 +961,29 @@ test('a crowded coal mine banks the haul and resumes the same smithing order at 
     } finally { bot.onStop(); for (const patch of patches) patch.mockRestore(); }
 });
 
+test.each([
+    { id: 3532, added: { 'radimus notes': 1 }, complete: false, expected: '#3532' },
+    { id: 3534, added: {}, complete: true, expected: '#3534' },
+    { id: 3536, added: { '#3538': 1 }, complete: false, expected: '#3538' }
+])('rechecks banked Kharazi access before selecting a clue %j', async ({ id, added, complete, expected }) => {
+    const bot = new AccountLeveler();
+    const withdraw = spyOn(bot['supplies'], 'withdraw').mockResolvedValue(true);
+    const patches = [withdraw, spyOn(Game, 'myName').mockReturnValue(null), spyOn(bot['supplies'], 'deposit').mockResolvedValue(),
+        spyOn(bot['supplies'], 'closeBank').mockResolvedValue(true), spyOn(bot['activity'], 'start').mockResolvedValue(),
+        spyOn(ScriptRegistry, 'get').mockImplementation(name => ({ name, description: '', create: () => bot }))];
+    const snapshot = { levels: {}, stock: { ['#' + id]: 1, machete: 1, 'bronze axe': 1 }, bankReady: true,
+        quests: { 'Legends Quest': false }, target: 70, wilderness: true, now: 1000 };
+    try {
+        expect(await bot['startBankClue'](snapshot)).toBe(false);
+        expect(withdraw).not.toHaveBeenCalled();
+        expect(bot['phase']).toBe('bank');
+        Object.assign(snapshot.stock, added);
+        snapshot.quests['Legends Quest'] = complete;
+        expect(await bot['startBankClue'](snapshot)).toBe(true);
+        expect(withdraw).toHaveBeenCalledWith(expected, 1);
+    } finally { bot.onStop(); for (const patch of patches) patch.mockRestore(); }
+});
+
 test('a banked clue gets the first activity even when shopping and training are pending', async () => {
     const bot = new AccountLeveler();
     const patches = [spyOn(Game, 'myName').mockReturnValue(null), spyOn(bot['supplies'], 'bank').mockResolvedValue(true),
@@ -913,4 +1019,53 @@ test('a routine bank check sorts the open bank before selecting work', async () 
         await bot['selectAndStart']();
         expect(sort).toHaveBeenCalledTimes(1);
     } finally { bot.onStop(); for (const patch of patches) patch.mockRestore(); }
+});
+
+test('a watchdog restart captures the current camp, fighter task and carried fare before shutdown', () => {
+    const bot = new AccountLeveler();
+    const fighter = new AutoFighter();
+    const capture = spyOn(failures, 'captureFailure').mockImplementation(() => {});
+    const patches = [
+        capture, spyOn(bot, 'onStart').mockResolvedValue(), spyOn(bot, 'onStop').mockImplementation(() => {}),
+        spyOn(reader, 'inventory').mockReturnValue([{ ...fundedBank, count: 30 }]),
+        spyOn(Equipment, 'items').mockReturnValue([]),
+        spyOn(fighter, 'stallDetails').mockReturnValue('Looking for Moss giant')
+    ];
+    try {
+        ScriptRunner.start({ name: 'AccountLeveler', description: '', create: () => bot });
+        bot['session'].start({ id: 'crandor-moss-giants', label: 'Crandor moss giants', objective: 'attack', script: 'AutoFighter', settings: {}, needs: [] }, Date.now());
+        bot['phase'] = 'train';
+        bot['activity'].child = fighter;
+        fighter.activeTaskName = 'Find target';
+        ScriptRunner.fail('watchdog: no progress for 10min');
+        expect(capture).toHaveBeenCalledTimes(1);
+        expect(capture.mock.calls[0][0]).toMatchObject({
+            script: 'AccountLeveler', kind: 'script', step: 'Find target', evidence: {
+                phase: 'train', planId: 'crandor-moss-giants', objective: 'attack',
+                childDetail: 'Looking for Moss giant', inventory: [[995, 30]], equipment: []
+            }
+        });
+    } finally {
+        ScriptRunner.stop('test cleanup');
+        for (const patch of patches) patch.mockRestore();
+    }
+});
+
+test('inventory changes at a stationary camp count as watchdog progress once', () => {
+    const bot = new AccountLeveler();
+    const progress = spyOn(Execution, 'noteProgress').mockImplementation(() => {});
+    const coins = { ...fundedBank, count: 30 };
+    const patches = [
+        progress, spyOn(reader, 'inventory').mockImplementation(() => [coins]),
+        spyOn(Game, 'tile').mockReturnValue({ x: 2832, z: 3243, level: 0 }), spyOn(Skills, 'xp').mockReturnValue(0)
+    ];
+    try {
+        bot['observe']();
+        bot['observe']();
+        expect(progress).not.toHaveBeenCalled();
+        coins.count++;
+        bot['observe']();
+        bot['observe']();
+        expect(progress).toHaveBeenCalledTimes(1);
+    } finally { for (const patch of patches) patch.mockRestore(); }
 });

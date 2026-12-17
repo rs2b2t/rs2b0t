@@ -182,6 +182,14 @@ export function combatPlan(s: LevelerSnapshot, objective: string, memory: Sessio
     };
 }
 
+const islandRegions = new Set(['crandor', 'karamja', 'brimhaven']);
+
+function transferFare(from: CombatCamp, to: CombatCamp): number {
+    if (islandRegions.has(from.region)) return 30;
+    if (islandRegions.has(to.region)) return 60;
+    return (to.x < 2840) !== (from.x < 2840) ? 60 : 0;
+}
+
 export function alternateCombatCamp(s: LevelerSnapshot, plan: ActivityPlan, memory: SessionMemory, random: () => number,
     held: (item: string) => number, worn: (item: string) => number): ActivityPlan | null {
     const original = COMBAT_CAMPS.find(camp => camp.id === plan.id);
@@ -191,7 +199,7 @@ export function alternateCombatCamp(s: LevelerSnapshot, plan: ActivityPlan, memo
     const rotateTarget = !!plan.starterCombatSkill && !plan.output && combatLevel(s.levels) < 15;
     const candidates = COMBAT_CAMPS.filter(camp => camp.id !== original.id
         && !!camp.wilderness === !!original.wilderness && (!camp.food || camp.food === plan.food || plan.food === 'Shark')
-        && coins >= Math.max(camp.coins ?? 0, (camp.x < 2840) !== (original.x < 2840) ? 60 : 0)
+        && coins >= Math.max(camp.coins ?? 0, transferFare(original, camp))
         && (camp.supplies ?? []).every(need => (need.equip ? worn : held)(requirementKey(need)) >= (need.carry ?? need.count)));
     const skill = plan.settings.combatStyle === 'mage' ? 'magic' : plan.settings.combatStyle === 'range' ? 'ranged' : plan.starterCombatSkill ?? plan.objective;
     const history = rotateTarget ? { ...memory, recent: [...memory.recent, original.id] } : memory;

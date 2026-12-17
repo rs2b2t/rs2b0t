@@ -311,11 +311,17 @@ class ScriptRunnerImpl {
     private reportFailure(failure: EventMap['activity.failure']): void {
         const { ctx, meta } = this;
         if (!ctx || !meta || (ctx.state !== 'running' && ctx.state !== 'paused')) return;
+        let evidence: Record<string, unknown> | undefined;
+        try {
+            evidence = this.bot?.failureEvidence?.();
+        } catch {
+            ctx.addLog('warn', 'could not read script failure evidence');
+        }
         captureFailure({
             ...failure, script: meta.name, status: failure.status ?? 'blocked',
             reason: failure.reason.slice(0, 1000), step: failure.step.slice(0, 500),
             occurrence: failure.occurrence ?? reportOccurrence(),
-            evidence: { loopCount: ctx.loopCount, activeEvent: ctx.activeEvent, ...failure.evidence }
+            evidence: { loopCount: ctx.loopCount, activeEvent: ctx.activeEvent, ...evidence, ...failure.evidence }
         }, ScriptRegistry.buildFile(meta) ?? import.meta.url);
     }
 

@@ -2,6 +2,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'fflate';
 import { expect, spyOn, test } from 'bun:test';
 import { reader, type InvItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
+import { Bank } from '#/bot/api/bank/Bank.js';
+import { Loc } from '#/bot/api/locs/Locs.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { InvItem } from '#/bot/api/inventory/Inventory.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Quests } from '#/bot/api/ui/questlog/Quests.js';
@@ -14,7 +17,8 @@ import { loadDefaultNavEdges } from '#/bot/event/webwalk/loadTransportGraph.js';
 import { emptyWorldStateData } from '#/bot/event/webwalk/worldStateData.js';
 import type { ActivityPlan } from '#/bot/scripts/AccountLeveler/types.js';
 import AccountLeveler from '#/bot/scripts/AccountLeveler/AccountLeveler.js';
-import { enabledSkills } from '#/bot/scripts/AccountLeveler/planner.js';
+import { emptyMemory, enabledSkills } from '#/bot/scripts/AccountLeveler/planner.js';
+import { methodFor } from '#/bot/scripts/AccountLeveler/methods.js';
 import { meleeEquipment } from '#/bot/scripts/AccountLeveler/equipment.js';
 import { supplyOffer, supplyOffers } from '#/bot/scripts/AccountLeveler/offers.js';
 
@@ -91,6 +95,50 @@ test('an unavailable bank snapshot cannot be treated as no weapon or no coins', 
     const f=fixture(); f.port.bank=async()=>false;
     await expect(provision(plan,f.port)).rejects.toThrow('bank');
     expect(f.purchases()).toBe(0);
+});
+
+test('cut emerald banks a purchased chisel when the distant Al Kharid booth leaves the scene on the way back', async () => {
+    const f = fixture();
+    f.bank['Uncut emerald'] = 1;
+    f.setPrice(1);
+    const cut = methodFor({
+        levels: { crafting: 27 }, stock: f.port.stock(), bankReady: true, quests: {}, target: 40, wilderness: false, now: 1
+    }, 'crafting', emptyMemory(), () => 0)!;
+    expect(cut.label).toBe('cut emerald');
+    const stand = { x: 3269, z: 3167, level: 0 };
+    const midway = { x: 3268, z: 3205, level: 0 };
+    let here = stand;
+    let open = true;
+    f.port.walk = async tile => { here = tile; open = false; return true; };
+    f.port.bank = gameSupplyPort(f.port.log).bank;
+    const patches = [
+        spyOn(reader, 'worldTile').mockImplementation(() => here),
+        spyOn(reader, 'locs').mockImplementation(() => here === midway ? [] : [{
+            id: 2213, typecode: 0, name: 'Bank booth', ops: ['Use-quickly'],
+            tile: { x: 3268, z: 3167, level: 0 }, distance: Math.max(1, here.z - stand.z)
+        }]),
+        spyOn(Loc.prototype, 'interact').mockImplementation(() => { open = here === stand; return open; }),
+        spyOn(Bank, 'isOpen').mockImplementation(() => open),
+        spyOn(Bank, 'snapshotReady').mockImplementation(() => open),
+        spyOn(Bank, 'setNoteMode').mockResolvedValue(undefined),
+        spyOn(Execution, 'delayUntil').mockImplementation(async condition => condition()),
+        spyOn(Traversal, 'walkTo').mockImplementation(async tile => {
+            if (here !== midway) {
+                here = midway;
+                return false;
+            }
+            expect(tile).toMatchObject(stand);
+            here = stand;
+            return true;
+        })
+    ];
+    try {
+        await provision(cut, f.port);
+        expect(f.pack.Chisel).toBe(1);
+        expect(f.bank['Uncut emerald']).toBe(1);
+    } finally {
+        for (const patch of patches) patch.mockRestore();
+    }
 });
 
 const bowPlan: ActivityPlan = { id: 'range', label: 'ranged combat', objective: 'ranged', script: 'AutoFighter', settings: {},

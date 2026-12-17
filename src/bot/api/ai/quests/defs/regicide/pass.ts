@@ -43,6 +43,10 @@ const BRIDGE_EAST_Z = 9710;
 const BRIDGE_EAST_X = 2446;
 let bridgeGear: string[] = [];
 
+export function bridgeGearPending(): boolean {
+    return bridgeGear.length > 0;
+}
+
 async function restoreBridgeGear(log: (m: string) => void): Promise<boolean> {
     for (const name of bridgeGear) {
         if (!Equipment.contains(name) && !(await Equipment.equip(name))) {
@@ -188,7 +192,7 @@ export async function climbUnicornTunnel(log: (m: string) => void): Promise<bool
  * Why: every leg is keyed on where you already are, because the pass teleports on failure (a pitfall, the well, Iban's door) and a remembered step would resume in the wrong pocket after any of them.
  */
 export async function enterTirannwn(log: (m: string) => void): Promise<boolean> {
-    if (bridgeGear.length > 0) return restoreBridgeGear(log);
+    if (bridgeGearPending()) return restoreBridgeGear(log);
     const here = Game.tile();
     const area = regicideArea(here);
     if (area === 'tirannwn') {

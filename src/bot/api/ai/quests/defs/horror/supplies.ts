@@ -3,20 +3,17 @@ import { Execution } from '../../../../execution/Execution.js';
 import { ITEMS_BY_NAME } from '../../../../../data/itemIndex.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { Traversal } from '../../../../walking/Traversal.js';
-import { Equipment } from '../../../../equipment/Equipment.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { Locs } from '../../../../locs/Locs.js';
+import { BOSS_FOOD, isBossFood } from './food.js';
 import { FOOD_FLOAT, QuestFood } from '../../food.js';
 import { steelBarsForNails } from '../../nails.js';
-import { QuestLoadout } from '../../gear.js';
-import { weaponOf } from '../../../../loadout/loadoutPlan.js';
 import { cachedBankId as bankedId, heldId } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { findSceneTarget, useOnLoc } from '../../exec/prompts.js';
 import { smithNails } from '../dragonslayer/supplies.js';
 import { questPickaxe } from '../../pickaxe.js';
-import { liveBestWeapon } from '../../weapons.js';
 import {
     ARCHERY_SHOP, GENERAL_SHOP, HD_ID, HD_ITEM, HD_LOC, HD_TILE, RUNE_SHOP, SWORD_SHOP
 } from './areas.js';
@@ -102,10 +99,12 @@ export interface FoodWant {
 
 /** How much food this stage wants, or null. */
 export function foodWant(snap: QuestSnapshot, stage: number): FoodWant | null {
-    const name = QuestFood.name?.trim();
-    if (!name) {
-        return null;
-    }
+    const configured = QuestFood.name?.trim();
+    if (!configured) return null;
+    const carried = (snap.inv.get(configured.toLowerCase()) ?? 0) > 0;
+    const present = BOSS_FOOD.find(item => (snap.inv.get(item.name.toLowerCase()) ?? 0) > 0);
+    const stocked = BOSS_FOOD.find(item => bankedId(snap, item.id) > 0);
+    const name = present?.name ?? (carried ? configured : undefined) ?? stocked?.name ?? (isBossFood(configured) ? configured : 'Lobster');
     const full = stage >= 2;
     return {
         name,
@@ -316,7 +315,9 @@ export function runeKit(snap: QuestSnapshot, teleports = Traversal.teleportsEnab
         const law = bankedRunes(snap, HD_ID.LAW_RUNE, HD_ITEM.LAW_RUNE, LAW_RUNES);
         if (law) return law;
     }
-    for (const rune of RUNES) {
+    const runes = snap.magic !== undefined && snap.magic < 35
+        ? [...RUNES, { id: 558, name: 'Mind rune', qty: 300 }] : RUNES;
+    for (const rune of runes) {
         // Half is the top-up mark: buying the last 100 after every splash would walk the bot back to Varrock mid-quest.
         if (heldId(snap, rune.id) < rune.qty / 2) {
             return bankedRunes(snap, rune.id, rune.name, rune.qty)
@@ -348,10 +349,6 @@ export function dungeonKit(snap: QuestSnapshot, needLight: boolean): QuestStep |
     if (runes) {
         return runes;
     }
-    const melee = meleeWeapon(snap);
-    if (melee) {
-        return melee;
-    }
     if (needLight && heldId(snap, HD_ID.SWAMP_TAR) === 0) {
         return swampTar(snap);
     }
@@ -372,7 +369,10 @@ export function prayerKit(snap: QuestSnapshot, juniorFirst: boolean, prayerLevel
         return null;
     }
     const need = fightPrayerNeed(snap.magic ?? 0, prayerLevel, juniorFirst);
-    const want = dosesFor(need, snap.prayer, prayerLevel);
+    if (!need) return null;
+    const mother = fightPrayerNeed(snap.magic ?? 0, prayerLevel, false);
+    const want = dosesFor(prayerLevel, snap.prayer, prayerLevel)
+        + dosesFor(need - mother, 0, prayerLevel) + dosesFor(mother, prayerLevel, prayerLevel);
     const short = want - countDoses(snap.invIds);
     if (short <= 0) {
         return null;
@@ -389,66 +389,6 @@ export function prayerKit(snap: QuestSnapshot, juniorFirst: boolean, prayerLevel
         return prepareItem('Prayer potion(3)', brewed + Math.ceil(draw.missing / 3));
     }
     return withdraw(draw.lines);
-}
-
-// Why: Zeke's Superior Scimitars stops at mithril, so the weapon is whatever the loadout holds; absent or unwieldable, the fights fall back to magic and pray through the melee form.
-let meleeGaveUp = false;
-
-/** Attempts before the weapon is written off, an unwieldable one never lands. */
-const WIELD_TRIES = 3;
-let wieldTries = 0;
-
-export function meleeWeaponName(): string | null {
-    // Why: no shop sells a rune scimitar, so the fallback is the best tier the account's Attack level reaches and already owns.
-    const name = (weaponOf(QuestLoadout.current) ?? liveBestWeapon()?.name)?.trim();
-    return name && name.length > 0 ? name : null;
-}
-
-/** True once the weapon is wielded. */
-export function meleeReady(): boolean {
-    const name = meleeWeaponName();
-    return name !== null && Equipment.contains(name);
-}
-
-async function wieldMelee(name: string, log: (m: string) => void): Promise<boolean> {
-    if (Equipment.contains(name)) {
-        return true;
-    }
-    if (await Equipment.equip(name)) {
-        log(`wielded the ${name}`);
-        wieldTries = 0;
-        return true;
-    }
-    // An attack level short of the weapon's requirement refuses silently.
-    if (++wieldTries >= WIELD_TRIES) {
-        meleeGaveUp = true;
-        log(`could not wield the ${name} after ${WIELD_TRIES} tries `
-            + `(attack ${Skills.level('attack')}), falling back to the magic-only fight`);
-    }
-    return false;
-}
-
-function meleeWeapon(snap: QuestSnapshot): QuestStep | null {
-    const name = meleeWeaponName();
-    if (!name || meleeGaveUp) {
-        return null;
-    }
-    const key = name.toLowerCase();
-    if (snap.worn.has(key)) {
-        return null;
-    }
-    if ((snap.inv.get(key) ?? 0) > 0) {
-        return { kind: 'custom', name: `wield the ${name}`, run: log => wieldMelee(name, log) };
-    }
-    if (!snap.bankKnown) {
-        return scanBank;
-    }
-    if ((snap.bank?.get(key) ?? 0) <= 0) {
-        // The magic loadout wins the quest on its own.
-        meleeGaveUp = true;
-        return null;
-    }
-    return withdraw([{ name, qty: 1 }]);
 }
 
 // Why: the server doesn't gate these but the quest needs them: `smithing` is the nails (2 to a steel bar at 34), `crafting` the glass, `magic` the mother fight's spell tier.
@@ -482,7 +422,7 @@ export function warnHorrorReadiness(): string | null {
 export const HORROR_TOOLS: readonly string[] = [
     'coins', 'hammer', 'plank', 'nails', 'tinderbox', 'swamp tar', 'molten glass',
     'soda ash', 'bucket', 'bucket of sand', 'seaweed', 'lighthouse key',
-    'air rune', 'water rune', 'earth rune', 'fire rune', 'death rune', 'chaos rune',
+    'mind rune', 'air rune', 'water rune', 'earth rune', 'fire rune', 'death rune', 'chaos rune',
     'bronze dagger', 'bronze arrow', 'barcrawl card', 'rusty casket', 'prayer potion',
     'pickaxe', 'iron ore', 'coal', 'steel bar'
 ];

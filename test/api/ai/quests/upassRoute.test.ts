@@ -3,7 +3,8 @@ import { describe, expect, test } from 'bun:test';
 import { reader } from '#/bot/adapter/ClientAdapter.js';
 import { Input } from '#/bot/input/Input.js';
 import { returnThroughUnicornTunnel } from '#/bot/api/ai/quests/defs/upass/area2.js';
-import { fillBrew } from '#/bot/api/ai/quests/defs/upass/doll.js';
+import { fillBrew, throwDoll } from '#/bot/api/ai/quests/defs/upass/doll.js';
+import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
 import { Game } from '#/bot/api/game/Game.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
@@ -87,6 +88,35 @@ test.each([true, false])('fills the bucket from inside the dwarf hut (reached ta
         expect(await fillBrew(() => {})).toBe(reached);
         if (reached) expect(await fillBrew(() => {})).toBe(true);
         expect(uses).toBe(reached ? 1 : 0);
+    } finally {
+        for (const undo of restore.reverse()) undo();
+    }
+});
+
+test.each([
+    { landing: new Tile(3221, 3216), success: false },
+    { landing: new Tile(2482, 9607), success: true }
+])('losing the doll counts as a throw only on landing in the second cavern ($success)', async ({ landing, success }) => {
+    let tile = new Tile(2140, 4647, 1);
+    let used = false;
+    const restore = [
+        stubProps(Game, { tile: () => tile }),
+        stubProps(reader, {
+            bankComId: () => -1,
+            inventory: () => used ? [] : [{ id: 1492, count: 1, name: null, ops: [], comId: 3214, slot: 0 }],
+            locs: () => [{ id: 3359, typecode: 3359 << 14, name: 'Well', ops: [], tile: UP_TILE.IBAN_ALTAR, distance: 4 }],
+            toLocal: () => ({ lx: 24, lz: 39 })
+        }),
+        stubProps(Input, { useItemOnLoc: () => { used = true; return true; } }),
+        stubProps(ChatDialog, { isOpen: () => false, canContinue: () => false }),
+        stubProps(Execution, { delayTicks: async () => {
+            if (tile === landing) throw new Error('still waiting after landing');
+            tile = landing;
+        } })
+    ];
+    try {
+        expect(await throwDoll(() => {})).toBe(success);
+        expect(tile).toEqual(landing);
     } finally {
         for (const undo of restore.reverse()) undo();
     }

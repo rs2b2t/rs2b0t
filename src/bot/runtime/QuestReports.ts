@@ -6,17 +6,49 @@ import type { QuestIncident } from '../api/ai/quests/engine/types.js';
 export type FailureIncident = (QuestIncident & { kind?: 'quest' }) | (ActivityFailure &
     Pick<QuestIncident, 'occurrence' | 'status'> & { script: string });
 type ReportIdentity = { profile: string; build: string; runtime?: string };
-type ReportDates = { firstSeen: string; updatedAt: string; resolvedAt?: string; review?: { checkedAt: string; result: string } };
+export type ReportState = 'active' | 'in-progress' | 'closed' | 'archived';
+export type ReportAction = 'start' | 'resolve' | 'archive' | 'reopen';
+export type AgentReview = { phase: 'reviewing' | 'verifying' | 'reviewed' | 'interrupted'; at: string };
+type ReportDates = { agentReview?: AgentReview; workflow?: ReportState; workflowVersion?: number; reopenedAt?: string; firstSeen: string; updatedAt: string; resolvedAt?: string; review?: { checkedAt: string; result: string } };
 export type QuestReport = QuestIncident & ReportIdentity & ReportDates;
 export type FailureReport = FailureIncident & ReportIdentity & ReportDates;
-export type ReportRevision = Pick<FailureReport, 'occurrence' | 'updatedAt' | 'status'>;
+export type ReportRevision = Pick<FailureReport, 'occurrence' | 'updatedAt' | 'status' | 'workflowVersion'>;
 
 export function reportOccurrence(): string {
     return Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0')).join('');
 }
 
+export function reportState(report: FailureReport): ReportState {
+    return report.workflow ?? (report.resolvedAt || report.status === 'recovered' ? 'closed' : 'active');
+}
+
 export function unresolved(report: FailureReport): boolean {
-    return !report.resolvedAt && report.status !== 'recovered';
+    const state = reportState(report);
+    return state === 'active' || state === 'in-progress';
+}
+
+export function reportRevision({ occurrence, updatedAt, status, workflowVersion }: FailureReport): ReportRevision {
+    return { occurrence, updatedAt, status, workflowVersion };
+}
+
+export function transitionReport(current: FailureReport, revision: ReportRevision, action: ReportAction, now: string): FailureReport | undefined {
+    if (current.occurrence !== revision.occurrence || current.updatedAt !== revision.updatedAt || current.status !== revision.status ||
+        (current.workflowVersion ?? 0) !== (revision.workflowVersion ?? 0)) return;
+    const state = reportState(current);
+    const next = { ...current, workflowVersion: (current.workflowVersion ?? 0) + 1 };
+    switch (action) {
+        case 'start':
+            if (state === 'active') return { ...next, workflow: 'in-progress' };
+            break;
+        case 'resolve':
+            if (unresolved(current)) return { ...next, workflow: 'closed', resolvedAt: now };
+            break;
+        case 'archive':
+            if (state === 'closed') return { ...next, workflow: 'archived' };
+            break;
+        case 'reopen':
+            if (state !== 'active') return { ...next, workflow: 'active', resolvedAt: undefined, reopenedAt: now };
+    }
 }
 
 export function questReportSignature(report: FailureReport): string {
@@ -48,6 +80,8 @@ export function isQuestReport(value: unknown): value is FailureReport {
     return (
         subject && [r.profile, r.build, r.step, r.reason, r.occurrence].every(s => typeof s === 'string' && s.length <= 4096) &&
         (r.runtime === undefined || text(r.runtime)) &&
+        (r.workflow === undefined || ['active', 'in-progress', 'closed', 'archived'].includes(r.workflow)) &&
+        (r.workflowVersion === undefined || (Number.isSafeInteger(r.workflowVersion) && r.workflowVersion >= 0)) &&
         !!r.occurrence &&
         r.occurrence.length <= 240 &&
         ['open', 'recovered', 'blocked'].includes(r.status) &&
@@ -84,7 +118,8 @@ export function mergeQuestReport(first: FailureReport | undefined, next: Failure
     if (next.status === 'open' || (first.status !== 'open' && next.updatedAt < first.updatedAt)) return first;
     const outcome = next.evidence.outcome;
     const evidence = typeof outcome === 'string' ? { ...first.evidence, outcome } : first.evidence;
-    return { ...first, status: next.status, updatedAt: next.updatedAt, evidence };
+    const recovered = next.status === 'recovered' && first.status !== 'recovered' && unresolved(first) && first.workflow;
+    return { ...first, ...(recovered ? { workflow: 'closed' as const, resolvedAt: next.updatedAt } : {}), status: next.status, updatedAt: next.updatedAt, evidence };
 }
 
 function notify() {
@@ -140,10 +175,14 @@ function refreshReports(): Promise<void> {
                 if (localStorage.getItem(key) === JSON.stringify(report)) localStorage.removeItem(key);
             }
             const res = await fetch(reportPath, { headers: { ...headers, 'if-none-match': revision }, cache: 'no-store' });
-            if (res.status === 304) return;
+            if (res.status === 304) {
+                if (!writable) { writable = true; notify(); }
+                return;
+            }
             if (!res.ok) throw Error(String(res.status));
             const next = ((await res.json()) as unknown[]).filter(isQuestReport);
-            const changed = !writable || next.length !== summaries.length || next.some((r, i) => r.occurrence !== summaries[i].occurrence || r.updatedAt !== summaries[i].updatedAt || r.status !== summaries[i].status || r.resolvedAt !== summaries[i].resolvedAt);
+            const changed = !writable || next.length !== summaries.length || next.some((r, i) => r.occurrence !== summaries[i].occurrence || r.updatedAt !== summaries[i].updatedAt || r.status !== summaries[i].status || r.resolvedAt !== summaries[i].resolvedAt || r.workflowVersion !== summaries[i].workflowVersion
+                || r.agentReview?.phase !== summaries[i].agentReview?.phase || r.agentReview?.at !== summaries[i].agentReview?.at);
             revision = res.headers.get('etag') ?? '';
             writable = true;
             summaries = next;
@@ -176,31 +215,52 @@ export async function getQuestReport(id: string): Promise<FailureReport | undefi
     if (isQuestReport(report)) return report;
 }
 
-export async function resolveQuestReports(reports: ReportRevision[]): Promise<number> {
-    let count = 0;
+async function syncQuestReports(): Promise<void> {
     if (usesProxy()) {
         await refreshReports();
         if (!writable || localReports().length) throw Error('Failure inbox unavailable');
+    }
+}
+
+export async function exportUnresolvedReports(): Promise<FailureReport[]> {
+    if (!usesProxy()) return localReports().filter(unresolved);
+    await syncQuestReports();
+    const res = await fetch(reportPath + '?action=export-unresolved', { headers, cache: 'no-store' });
+    if (!res.ok) throw Error('Could not export unresolved reports');
+    const { reports } = await res.json();
+    if (!Array.isArray(reports) || !reports.every(r => isQuestReport(r) && unresolved(r))) throw Error('Incomplete failure export');
+    return reports;
+}
+
+export function resolveQuestReports(reports: ReportRevision[]): Promise<number> {
+    return updateQuestReports('resolve', reports);
+}
+
+export async function updateQuestReports(action: ReportAction, reports: ReportRevision[]): Promise<number> {
+    let count = 0;
+    if (usesProxy()) {
+        await syncQuestReports();
         try {
             for (let i = 0; i < reports.length; i += 128) {
-                const res = await fetch(reportPath + '?action=resolve', {
+                const res = await fetch(reportPath + '?action=' + action, {
                     method: 'POST',
                     headers: { ...headers, 'content-type': 'application/json' },
                     body: JSON.stringify(reports.slice(i, i + 128))
                 });
-                if (!res.ok) throw Error('Could not resolve reports');
+                if (!res.ok) throw Error('Could not update reports');
                 count += Number(await res.json());
             }
         } finally {
             await refreshReports();
         }
     } else {
-        const resolvedAt = new Date().toISOString();
+        const now = new Date().toISOString();
         try {
             for (const revision of reports) {
                 const current = localReport(revision.occurrence);
-                if (!current || !unresolved(current) || current.updatedAt !== revision.updatedAt || current.status !== revision.status) continue;
-                localStorage.setItem(prefix + current.occurrence, JSON.stringify({ ...current, resolvedAt }));
+                const next = current && transitionReport(current, revision, action, now);
+                if (!next) continue;
+                localStorage.setItem(prefix + next.occurrence, JSON.stringify(next));
                 count++;
             }
         } finally {

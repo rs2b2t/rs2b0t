@@ -1,4 +1,6 @@
 import ClueSolver from '#/bot/scripts/ClueSolver/ClueSolver.js';
+import AutoFighter from '#/bot/scripts/AutoFighter/AutoFighter.js';
+import { bus, type ActivityFailure } from '#/bot/api/events/EventBus.js';
 import * as teleports from '#/bot/api/ai/clues/teleportKit.js';
 import * as tools from '#/bot/api/ai/clues/AcquireTools.js';
 import * as guild from '#/bot/api/ai/quests/defs/legends/guild.js';
@@ -831,6 +833,78 @@ test('a Kharazi leg banks for its tools after an earlier ordinary leg', async ()
     await task.execute();
     expect(pack.some(i => i.id === 3532)).toBe(true);
     expect(task.validate()).toBe(true);
+});
+
+test('a delegated trail that rolls #3532 without notes returns the scroll after restoring gear', async () => {
+    bank.push(item(975, 'Machete'), item(1351, 'Bronze axe'));
+    spyOn(Game, 'sceneReady').mockReturnValue(true);
+    spyOn(Bank, 'backpackReady').mockResolvedValue(true);
+    spyOn(dragonArmourTrip, 'world').mockReturnValue(null);
+    const solver = new ClueSolver();
+    const finished: string[] = [];
+    solver.bindFinish(reason => finished.push(reason));
+    solver.bindLog(() => {});
+    try {
+        await solver.onStart();
+        await solver.loop();
+        expect(worn.some(i => i.id === 1231)).toBe(true);
+        pack = pack.map(i => i.id === clue.id ? { ...i, id: 3532 } : i);
+        spyOn(ClueExecutor, 'solveHeldClue').mockRestore();
+        await solver.loop();
+        await solver.loop();
+        expect(finished).toEqual(['clue requirements needed']);
+        expect(pack.some(i => i.id === 3532)).toBe(true);
+        expect(worn.some(i => i.id === bow.id)).toBe(true);
+    } finally { solver.disposeSubscriptions(); }
+});
+
+test('hard clue farming retains an initial #3532 for Legends training before stocking jungle supplies', async () => {
+    pack[0] = { ...clue, id: 3532 };
+    pack.push(item(995, 'Coins', 1000), item(975, 'Machete'), item(1359, 'Rune axe'));
+    worn = [{ ...item(1231, 'Dragon dagger(p)'), slot: 3 }];
+    spyOn(Game, 'tile').mockReturnValue(new Tile(2655, 3283, 0));
+    spyOn(Quests, 'status').mockImplementation(name => name === 'Lost City' ? 'complete' : 'notStarted');
+    spyOn(Quests, 'all').mockReturnValue([{ name: 'Legends Quest', status: 'notStarted' }]);
+    spyOn(ClueExecutor, 'solveHeldClue').mockRestore();
+    const fighter = new AutoFighter();
+    fighter.settings = new SettingsBag({ solveClues: true, prepareClueRequirements: true });
+    const finished: string[] = [];
+    fighter.bindFinish(reason => finished.push(reason));
+    fighter.bindLog(() => {});
+    const failures: ActivityFailure[] = [];
+    const off = bus.on('activity.failure', event => failures.push(event));
+    try {
+        await fighter.onStart();
+        const task = fighter['solveClue']!;
+        await task.execute();
+        expect(failures).toEqual([]);
+        expect(task.validate()).toBe(true);
+        await task.execute();
+        expect(finished).toEqual(['Clue retained for prerequisite training']);
+        expect(pack.some(i => i.id === 3532)).toBe(true);
+        expect(open).toBe(false);
+    } finally {
+        off();
+        fighter.disposeSubscriptions();
+    }
+});
+
+test('a delegated first leg withdraws banked Radimus notes for #3532', async () => {
+    pack[0] = { ...clue, id: 3532 };
+    bank.push(item(975, 'Machete'), item(1359, 'Rune axe'), item(714, 'Radimus notes'));
+    spyOn(Quests, 'status').mockImplementation(name => name === 'Lost City' ? 'complete' : 'inProgress');
+    spyOn(Game, 'sceneReady').mockReturnValue(true);
+    spyOn(Bank, 'backpackReady').mockResolvedValue(true);
+    spyOn(dragonArmourTrip, 'world').mockReturnValue(null);
+    const solver = new ClueSolver();
+    solver.bindFinish(() => {});
+    solver.bindLog(() => {});
+    try {
+        await solver.onStart();
+        await solver.loop();
+        expect(pack.some(i => i.id === 714)).toBe(true);
+        expect(ClueExecutor.solveHeldClue).toHaveBeenCalledTimes(1);
+    } finally { solver.disposeSubscriptions(); }
 });
 
 test('missing jungle tools keep the clue and resume when the bank receives the tools', async () => {
