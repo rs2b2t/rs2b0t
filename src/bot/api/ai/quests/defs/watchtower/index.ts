@@ -23,7 +23,7 @@ import { dissolveShamans, enterEnclave, leaveEnclave, mineDalgroth, searchShaman
 import { brewOgrePotion, grindBatBones, infusePotion } from './potion.js';
 import {
     askWizardAboutShamans,
-    askWizardForRelic,
+    recoverRelic,
     giveRelicPart,
     handInFingernails,
     leaveWizardFloor,
@@ -108,6 +108,23 @@ function needRope(snap: QuestSnapshot, area: WatchtowerArea): QuestStep | null {
     return area === 'grewIsland' ? null : sourceRope(snap);
 }
 
+const submittedParts = new Set<number>();
+let wizardNeedsParts = false;
+
+function resetRelicRecovery(): void {
+    submittedParts.clear();
+    wizardNeedsParts = false;
+}
+
+function askAboutRelic(area: WatchtowerArea): QuestStep {
+    return at(area, 'towerFloor', customStep('ask the wizard for another relic', async log => {
+        const result = await recoverRelic(log);
+        if (result === 'parts') wizardNeedsParts = true;
+        if (result === 'relic') resetRelicRecovery();
+        return result !== null;
+    }));
+}
+
 function stageTribes(snap: QuestSnapshot, area: WatchtowerArea): QuestStep {
     const progress = snap.progress;
 
@@ -156,11 +173,15 @@ function stageTribes(snap: QuestSnapshot, area: WatchtowerArea): QuestStep {
     }
 
     for (const part of RELIC_PARTS) {
-        if (held(snap, part.id) > 0) {
+        if (held(snap, part.id) > 0 && !submittedParts.has(part.id)) {
             return at(area, 'towerFloor', {
                 kind: 'custom',
                 name: `give ${part.name} to the wizard`,
-                run: log => giveRelicPart(part.id, log)
+                run: async log => {
+                    if (!(await giveRelicPart(part.id, log))) return false;
+                    submittedParts.add(part.id);
+                    return true;
+                }
             });
         }
     }
@@ -170,8 +191,23 @@ function stageTribes(snap: QuestSnapshot, area: WatchtowerArea): QuestStep {
         return rope ? at(area, 'yanille', rope) : at(area, 'grewIsland', pickBerries);
     }
 
-    return escapePocket(area, 'yanille')
-        ?? waitStep('every tribe is helped but no relic part is in the pack');
+    if (!snap.bankKnown) return at(area, 'yanille', scanBank());
+    const bankParts = RELIC_PARTS.filter(part => banked(snap, part.id) > 0 && !submittedParts.has(part.id));
+    if (bankParts.length) {
+        return at(area, 'yanille', withdrawFrom(bankParts.map(part => ({ ...part, qty: 1 }))));
+    }
+    if (!wizardNeedsParts) return askAboutRelic(area);
+    if (!submittedParts.has(WT_ITEM.RELIC_PART1.id)) {
+        return at(area, 'yanille', customStep('ask Og for his missing relic part', talkToOg));
+    }
+    if (!submittedParts.has(WT_ITEM.RELIC_PART3.id)) {
+        return at(area, 'tobanCamp', customStep('ask Toban for his missing relic part', talkToToban));
+    }
+    if (!submittedParts.has(WT_ITEM.RELIC_PART2.id)) {
+        const rope = needRope(snap, area);
+        return rope ? at(area, 'yanille', rope) : at(area, 'grewIsland', customStep('ask Grew for his missing relic part', talkToGrew));
+    }
+    return askAboutRelic(area);
 }
 
 function stageRelicGate(snap: QuestSnapshot, area: WatchtowerArea): QuestStep {
@@ -185,7 +221,7 @@ function stageRelicGate(snap: QuestSnapshot, area: WatchtowerArea): QuestStep {
     if (banked(snap, WT_ITEM.OGRE_RELIC.id) > 0) {
         return at(area, 'yanille', withdrawFrom([{ name: WT_ITEM.OGRE_RELIC.name, id: WT_ITEM.OGRE_RELIC.id, qty: 1 }]));
     }
-    return at(area, 'towerFloor', customStep('ask the wizard for another relic', askWizardForRelic));
+    return askAboutRelic(area);
 }
 
 function stageCityEntry(snap: QuestSnapshot, area: WatchtowerArea): QuestStep {
@@ -455,9 +491,9 @@ function decideNext(snap: QuestSnapshot): QuestStep {
 
         // The journal renders one block for stages 2 through 5, so stage 3 reads back as stage 2; owning the assembled relic is the only visible difference.
         case WATCHTOWER_STAGE.GIVEN_FINGERNAILS:
-            return owned(snap, WT_ITEM.OGRE_RELIC.id) > 0
-                ? stageRelicGate(snap, area)
-                : stageTribes(snap, area);
+            if (!owned(snap, WT_ITEM.OGRE_RELIC.id)) return stageTribes(snap, area);
+            resetRelicRecovery();
+            return stageRelicGate(snap, area);
 
         case WATCHTOWER_STAGE.MADE_RELIC:
             return stageRelicGate(snap, area);
@@ -498,6 +534,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
 export const watchtower: QuestModule = {
     autoRetaliate: snap => !inDragonLair(snap.tile) && watchtowerArea(snap.tile) !== 'enclave',
     record: questRecord('itwatchtower'),
+    onStart: resetRelicRecovery,
     bank: WT_TILE.YANILLE_BANK,
     ownsInventory: true,
     resumeAt: tile => inDragonLair(tile) || escapePocket(watchtowerArea(tile), 'yanille') !== null,

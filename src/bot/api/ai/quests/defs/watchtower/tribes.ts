@@ -23,7 +23,7 @@ export async function talkToOg(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     // The unmatched option here is "I have come to kill you."
-    return talkStrict(WT_NPC.OG, ['I seek entrance to the city of ogres.', 'I have your gold.', 'I have lost the key!'], log);
+    return talkStrict(WT_NPC.OG, ['I seek entrance to the city of ogres.', 'I have your gold.', 'I have lost the key!', 'I have lost the relic part you gave me.'], log);
 }
 
 async function enterTobanCamp(log: (m: string) => void): Promise<boolean> {

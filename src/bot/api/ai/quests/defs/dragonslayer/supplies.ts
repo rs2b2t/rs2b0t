@@ -1,3 +1,4 @@
+import { VARROCK_ANVIL_STAND } from '../../../../acquisition/ToolAcquire.js';
 import { liveQuestPickaxe, questPickaxe } from '../../pickaxe.js';
 import { customStep as custom, waitStep } from '../../engine/questSteps.js';
 import { findSceneTarget } from '../../exec/prompts.js';
@@ -43,7 +44,6 @@ const SUPPLY_LOC = {
     CLAY_ROCKS: new Tile(3181, 3373, 0),
     IRON_ROCKS: new Tile(3040, 9773, 0),
     COAL_ROCKS: new Tile(3042, 9760, 0),
-    ANVIL: new Tile(3012, 9812, 0),
     FURNACE: new Tile(2974, 3369, 0),
     POTTERS_WHEEL: new Tile(3087, 3410, 0),
     /** The nearest free planks: wilderness, level 18-20, over open ground. */
@@ -303,7 +303,7 @@ async function makeUnfiredBowl(snap: QuestSnapshot, log: (m: string) => void): P
     return mineFor(CLAY_ROCK_IDS, SUPPLY_ITEM.CLAY, 1, SUPPLY_LOC.CLAY_ROCKS, log);
 }
 
-/** Nails are 2 to a steel bar and nothing sells bars: 1 iron and 2 coal per bar at the Falador furnace, then the Dwarven Mine anvil. */
+/** Nails are 2 to a steel bar and nothing sells bars: 1 iron and 2 coal per bar at the Falador furnace, then the Varrock west anvil. */
 export async function smithNails(need: number, log: (m: string) => void, snap: QuestSnapshot): Promise<boolean> {
     if (need <= 0) {
         return true;
@@ -390,7 +390,7 @@ export async function smithNails(need: number, log: (m: string) => void, snap: Q
         log('no hammer — an anvil will not answer without one');
         return false;
     }
-    if (!(await walk(SUPPLY_LOC.ANVIL, log, 1)) || !(await sceneLoaded())) {
+    if (!(await walk(VARROCK_ANVIL_STAND, log, 0)) || !(await sceneLoaded())) {
         return false;
     }
     const anvil = Locs.query().name('Anvil').within(5).nearest();
