@@ -116,26 +116,20 @@ export function hasPickaxe(snap: QuestSnapshot): boolean {
     return PICKAXES.some(p => held(snap, p.id) > 0 || (snap.wornIds?.has(p.id) ?? false));
 }
 
-function isSlashName(name: string): boolean {
+/** A knife or a blade. The quest's own food list holds Swordfish, which is neither. */
+export function isSlashName(name: string): boolean {
     const n = name.toLowerCase();
     return n === 'knife'
         || n.includes('scimitar')
-        || n.includes('sword')
-        || n.includes('longsword')
+        || (n.includes('sword') && !n.includes('swordfish'))
         || n.includes('dagger')
         || n.includes('battleaxe');
 }
 
 /** Melee weapons for the Earth elemental; a knife doesn't count (ensureMeleeWeapon ignores it). */
-function isCombatWeaponName(name: string): boolean {
+export function isCombatWeaponName(name: string): boolean {
     const n = name.toLowerCase();
-    return n.includes('scimitar')
-        || n.includes('sword')
-        || n.includes('longsword')
-        || n.includes('dagger')
-        || n.includes('battleaxe')
-        || n.includes('mace')
-        || n.includes('warhammer');
+    return (n !== 'knife' && isSlashName(n)) || n.includes('mace') || n.includes('warhammer');
 }
 
 // Why: the book spine accepts a knife or any slash weapon, as the server checks slashattack_anim.
@@ -253,16 +247,20 @@ export function surfaceLoadout(snap: QuestSnapshot, needBellowsFix: boolean, nee
     // Drop junk before packing so a full pack of misc loot cannot block withdraws.
     // Entry kit can need ~12 free slots (tools + coal + food).
     const keep = keepNamesForEntry();
-    const hasJunk = [...snap.inv.keys()].some(n => !keep.includes(n.toLowerCase()));
+    // Why: coal is kept by name, so a pack of it left by another script kept every slot; the furnace takes 4.
+    const spareCoal = held(snap, EW_ITEM.COAL.id) > COAL_NEED;
+    const hasJunk = spareCoal || [...snap.inv.keys()].some(n => !keep.includes(n.toLowerCase()));
     const free = snap.freeSlots ?? 28;
+    const bankJunk: QuestStep = {
+        kind: 'deposit',
+        keep,
+        keepIds: workshopKeepIds(snap),
+        ...(spareCoal ? { caps: [{ id: EW_ITEM.COAL.id, qty: COAL_NEED }] } : {}),
+        bank: SEERS_BANK,
+        exactKeep: true
+    };
     if (hasJunk && free < 12) {
-        return {
-            kind: 'deposit',
-            keep,
-            keepIds: workshopKeepIds(snap),
-            bank: SEERS_BANK,
-            exactKeep: true
-        };
+        return bankJunk;
     }
 
     const needed: { name: string; qty: number; id?: number }[] = [];
@@ -353,13 +351,7 @@ export function surfaceLoadout(snap: QuestSnapshot, needBellowsFix: boolean, nee
     if (needed.length > 0) {
         // If the batch cannot fit, deposit junk first even when freeSlots looked "ok".
         if (hasJunk && free < needed.length) {
-            return {
-                kind: 'deposit',
-                keep,
-                keepIds: workshopKeepIds(snap),
-                bank: SEERS_BANK,
-                exactKeep: true
-            };
+            return bankJunk;
         }
         return withdraw(needed);
     }
