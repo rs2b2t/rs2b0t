@@ -8,6 +8,7 @@ import { ChatDialog } from '../../../ui/dialogue/ChatDialog.js';
 import { Locs } from '../../../locs/Locs.js';
 import { Npcs, talkOp, type Npc } from '../../../npcs/Npcs.js';
 import { Traversal } from '../../../walking/Traversal.js';
+import { Reachability } from '../../../../event/webwalk/geometry/Reachability.js';
 import type { WorldTile } from '../../../../adapter/ClientAdapter.js';
 
 export { talkOp };
@@ -138,6 +139,12 @@ export async function walkWithHops(dest: Tile, radius: number, hops: LadderHop[]
     return true;
 }
 
+/** True with the npc on a neighbouring tile and no wall between. */
+function besideNpc(name: string): boolean {
+    const npc = Npcs.query().name(name).nearest();
+    return npc !== null && npc.distance() === 1 && Reachability.canReach(npc.tile(), { adjacentOk: true, maxSteps: 1 });
+}
+
 export async function gotoNpc(stop: NpcStop, hops: LadderHop[], log: (m: string) => void): Promise<boolean> {
     let here = Game.tile();
     if (!here) {
@@ -163,7 +170,8 @@ export async function gotoNpc(stop: NpcStop, hops: LadderHop[], log: (m: string)
             here = Game.tile() ?? here;
         }
     }
-    if (!approachFailed && stop.anchor.distanceTo(here) > 1) {
+    // Why: an npc that wandered out of his house is talked to from where the account stands; the walk to his anchor went in by the door and back out on every try.
+    if (!approachFailed && stop.anchor.distanceTo(here) > 1 && !besideNpc(stop.npc)) {
         await Traversal.walkResilient(stop.anchor, { radius: 1, attempts: 2, timeoutMs: 45_000, log });
         here = Game.tile() ?? here;
     }
