@@ -10,8 +10,7 @@ export interface TickManipHost {
     findTree(current: Tree | null): Tree | null;
     inReach(tree: Tree): boolean;
     clickTree(tree: Tree): void;
-    walkToTree(tree: Tree): Promise<unknown>;
-    dropExtra(): void;
+    dropExtra?(): void;
     sendBatch(tree: Tree, tick: number): boolean;
     log(message: string): void;
     setStatus(message: string): void;
@@ -35,13 +34,16 @@ export class TickManipController {
     private recoveryUntil = 0;
     private quietUntil = 0;
     private seen = -1;
-    private walking = false;
     private batches = 0;
     private fletches = 0;
     private batchGaps: number[] = [];
     private lastBatchTick = -1;
 
     constructor(private readonly host: TickManipHost) {}
+
+    get hasTarget(): boolean {
+        return this.tree !== null;
+    }
 
     tick(obs: Observation | null): void {
         if (!obs) {
@@ -83,13 +85,9 @@ export class TickManipController {
                 this.initialized = true;
                 this.nextBatch = Math.max(this.nextBatch, tick + 1);
             } else {
-                if (tick - this.approachTick >= 8 && !this.walking) {
+                if (tick - this.approachTick >= 8) {
                     this.approachTick = tick;
-                    this.walking = true;
-                    void this.host.walkToTree(target).finally(() => {
-                        this.walking = false;
-                        this.host.clickTree(target);
-                    });
+                    this.host.clickTree(target);
                 }
                 if (working || inReach) {
                     this.initialized = true;
@@ -138,7 +136,7 @@ export class TickManipController {
             }
         }
 
-        if (tick >= this.nextBatch && now >= this.quietUntil) {
+        if (inReach && tick >= this.nextBatch && now >= this.quietUntil) {
             this.batch(target, tick);
         }
     }
@@ -164,7 +162,7 @@ export class TickManipController {
     }
 
     private batch(tree: Tree, tick: number): void {
-        this.host.dropExtra();
+        this.host.dropExtra?.();
         if (!this.host.sendBatch(tree, tick)) {
             this.nextBatch = tick + 1;
             return;

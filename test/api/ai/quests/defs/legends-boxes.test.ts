@@ -1,5 +1,14 @@
 import { afterAll, beforeEach, expect, test } from 'bun:test';
 
+import { InvItem, Inventory } from '#/bot/api/inventory/Inventory.js';
+import { ARDRIGAL } from '#/bot/api/ai/quests/data/jungleHerbs.js';
+import { LQ_ID, LQ_TILE } from '#/bot/api/ai/quests/defs/legends/areas.js';
+import { askForSeeds, finishBraveryPotion } from '#/bot/api/ai/quests/defs/legends/shaman.js';
+import { actions, reader } from '#/bot/adapter/ClientAdapter.js';
+import { Game } from '#/bot/api/game/Game.js';
+import { Npc } from '#/bot/api/model/Npc.js';
+import { Reach } from '#/bot/api/walking/Reach.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Modals } from '#/bot/api/ui/widgets/Modals.js';
@@ -138,4 +147,126 @@ test('a prompt whose goal is an open panel leaves it open', async () => {
     expect(got).toBe(true);
     expect(panel).toBe(42);
     asPanel.forEach(fn => fn());
+});
+
+test.each([false, true])('bravery potion survives a pending journal close and clears the result (already mixing: %s)', async pending => {
+    chain = [];
+    let prompt = pending ? 'mix' : '';
+    const continued: string[] = [];
+    const item = (id: number, slot: number) => new InvItem({ id, slot, count: 1, name: '', comId: 3214, ops: [] });
+    const herb = item(ARDRIGAL.id, 0);
+    const mixture = item(LQ_ID.SNAKEWEED_MIXTURE, 1);
+    let pack = [herb, mixture];
+    let clicks = 0;
+    const undo = [
+        stubProps(Execution, { delayTicks: async n => { ticks += n; } }),
+        stubProps(performance, { now: () => ticks * 600 }),
+        stubProps(Inventory, { items: () => pack }),
+        stubProps(herb, { useOn: target => {
+            expect(target).toBe(mixture);
+            clicks++;
+            if (ticks >= 2) prompt = 'mix';
+            return true;
+        } }),
+        stubProps(ChatDialog, {
+            options: () => [],
+            canContinue: () => Boolean(prompt),
+            continue: async () => {
+                continued.push(prompt);
+                if (prompt === 'mix') {
+                    pack = [item(LQ_ID.BRAVERY_POTION, 0)];
+                    prompt = 'result';
+                } else prompt = '';
+                return true;
+            }
+        })
+    ];
+    try {
+        expect(await finishBraveryPotion(ARDRIGAL, mixture.id, () => {})).toBe(true);
+        expect(clicks).toBe(pending ? 0 : 1);
+        expect(continued).toEqual(['mix', 'result']);
+        expect(pack.map(i => i.id)).toEqual([LQ_ID.BRAVERY_POTION]);
+    } finally {
+        undo.forEach(fn => fn());
+    }
+});
+
+
+test('bravery potion resumes the main mix and result boxes when chat is empty', async () => {
+    chain = [];
+    const item = (id: number, slot: number) => new InvItem({ id, slot, count: 1, name: '', comId: 3214, ops: [] });
+    const herb = item(1528, 1);
+    const mixture = item(737, 0);
+    let pack = [mixture, herb];
+    const undo = [
+        stubProps(performance, { now: () => ticks * 600 }),
+        stubProps(Inventory, { items: () => pack }),
+        stubProps(herb, { useOn: target => {
+            if (target !== mixture) return false;
+            chain = ['mix', 'result'];
+            return true;
+        } }),
+        stubProps(Modals, { main: () => chain.length ? 42 : -1, close: async () => false }),
+        stubProps(reader, { modalButtons: root => root === 42 ? [
+            { comId: 43, label: 'Click here to continue', menu: 'Continue', hidden: true, pause: true },
+            { comId: 44, label: 'Click here to continue', menu: 'Continue', hidden: false, pause: true }
+        ] : [] }),
+        stubProps(actions, { pauseButton: id => {
+            if (id !== 44) return false;
+            if (chain.shift() === 'mix') pack = [item(739, 0)];
+            return true;
+        } })
+    ];
+    try {
+        expect(await finishBraveryPotion(ARDRIGAL, mixture.id, () => {})).toBe(true);
+        expect(pack.map(i => i.id)).toEqual([739]);
+        expect(chain).toBeEmpty();
+    } finally {
+        undo.forEach(fn => fn());
+    }
+});
+
+test('the freed shaman gives replacement seeds through the stage 25 box and menu', async () => {
+    chain = [];
+    let tile = LQ_TILE.CAVE_LANDING;
+    const events: string[] = [];
+    const option = 'I need more Yommi tree seeds.';
+    const item = (id: number) => new InvItem({ id, slot: 0, count: 1, name: '', comId: 3214, ops: [] });
+    const bowl = item(LQ_ID.GOLD_BOWL_BLESSED_PURE);
+    const pack = [bowl];
+    const undo = [
+        stubProps(Game, { tile: () => tile }),
+        stubProps(Traversal, { walkResilient: async () => true }),
+        stubProps(Inventory, { items: () => pack }),
+        stubProps(Reach, { locOp: async ({ op }) => {
+            events.push(op);
+            tile = LQ_TILE.OCTAGRAM_INSIDE;
+            return 'done';
+        } }),
+        stubProps(reader, { npcs: () => [{ id: 1, index: 1, name: 'Ungadulu', anim: -1, level: 0, size: 1, tile,
+            distance: 1, ops: ['Talk-to'], inCombat: false, health: 1, totalHealth: 1, faceEntity: -1 }] }),
+        stubProps(Npc.prototype, { interact: op => {
+            events.push(op);
+            chain = ['intro', 'menu'];
+            return true;
+        } }),
+        stubProps(ChatDialog, {
+            options: () => chain[0] === 'menu' ? ["Yes, I've got the water.", option] : [],
+            chooseOption: async selected => {
+                if (selected !== option) return false;
+                events.push(selected);
+                pack.push(item(LQ_ID.YOMMI_SEEDS));
+                chain = ['reward'];
+                return true;
+            }
+        })
+    ];
+    try {
+        expect(await askForSeeds(() => {})).toBe(true);
+        expect(events).toEqual(['Touch', 'Talk-to', option]);
+        expect(pack.map(i => i.id)).toEqual([LQ_ID.GOLD_BOWL_BLESSED_PURE, LQ_ID.YOMMI_SEEDS]);
+        expect(chain).toBeEmpty();
+    } finally {
+        undo.forEach(fn => fn());
+    }
 });

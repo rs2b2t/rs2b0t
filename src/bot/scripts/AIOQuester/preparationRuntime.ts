@@ -19,10 +19,12 @@ import { Scheduler } from '../../runtime/Scheduler.js';
 import { ScriptRegistry, type ScriptMeta } from '../../runtime/ScriptRegistry.js';
 import { enabledSkills, emptyMemory } from '../AccountLeveler/planner.js';
 import { LevelerStock } from '../AccountLeveler/stock.js';
-import { gameSupplyPort, provision } from '../AccountLeveler/supplies.js';
+import { gameSupplyPort, provision, SupplyStockError } from '../AccountLeveler/supplies.js';
 import { requirementKey, stockOf, type ActivityPlan, type LevelerSnapshot } from '../AccountLeveler/types.js';
 import { planPreparation } from './preparation.js';
 import { cakeSupplyActivity } from './cakeSupplyActivity.js';
+import { decantPrayerActivity } from './decantPrayerActivity.js';
+import { glassSupplyActivity } from './glassSupplyActivity.js';
 import { groundSupplyActivity } from './groundSupplyActivity.js';
 import { exitQuestArena, inQuestArena, ticketSupplyActivity, toadflaxSupplyActivity } from './agilitySupplyActivities.js';
 
@@ -55,6 +57,7 @@ export class QuestPreparation {
     private readonly memory = emptyMemory();
     private plan: ActivityPlan | null = null;
     private request = '';
+    private gatherVials = false;
     private signature = '';
     private progressAt = 0;
     private failures = 0;
@@ -75,6 +78,7 @@ export class QuestPreparation {
         if (key !== this.request) {
             this.reset();
             this.request = key;
+            this.gatherVials = false;
             this.failures = 0;
         }
         const generation = this.generation;
@@ -116,7 +120,8 @@ export class QuestPreparation {
             this.setStatus('Checking bank for quest preparation');
             await this.environment.bank();
             if (generation !== this.generation) return 'working';
-            const decision = planPreparation(this.environment.snapshot(), request, this.memory);
+            const snapshot = this.environment.snapshot();
+            const decision = planPreparation(this.gatherVials ? { ...snapshot, unavailableItems: [...snapshot.unavailableItems ?? [], 'vial of water'] } : snapshot, request, this.memory);
             if (decision.kind === 'blocked') throw new PreparationError(decision.reason);
             if (decision.kind === 'refresh') return this.fail('Bank contents did not load');
             if (decision.kind === 'complete') {
@@ -158,6 +163,12 @@ export class QuestPreparation {
                 }
                 this.reset();
                 throw error;
+            }
+            if (error instanceof SupplyStockError && error.items.includes('vial of water') && !this.gatherVials) {
+                this.gatherVials = true;
+                this.reset();
+                this.setStatus('Vial suppliers are out of stock; gathering empty vials to fill');
+                return 'working';
             }
             if (error instanceof PreparationError) { this.reset(); this.setStatus(error.message); throw error; }
             return this.fail(error instanceof Error ? error.message : String(error));
@@ -233,7 +244,7 @@ function gameEnvironment(log: (message: string) => void, wilderness: boolean): P
         },
         invalidate: () => stock.invalidate(),
         progress: plan => JSON.stringify([Object.fromEntries(Object.keys(plan.prerequisiteLevels ?? { [plan.objective]: 0 }).map(skill => [skill, Skills.xp(skill)])),
-            plan.output ? stockOf(snapshot(), plan.output.item) : null]),
+            plan.combat && plan.output ? Skills.xp('hitpoints') : null, plan.output ? stockOf(snapshot(), plan.output.item) : null]),
         canStop: () => !Game.inCombat() && !inQuestArena(),
         eat: async food => {
             if (!food || Skills.hpFraction() > 0.65 || Bank.isOpen()) return;
@@ -243,6 +254,8 @@ function gameEnvironment(log: (message: string) => void, wilderness: boolean): P
         now: Date.now,
         dispose: () => { unsubscribe?.(); unsubscribe = undefined; },
         meta: name => {
+            if (name === 'QuestDecantPrayer') return decantPrayerActivity;
+            if (name === 'QuestGlassSupply') return glassSupplyActivity;
             if (name === 'QuestGroundSupply') return groundSupplyActivity;
             if (name === 'QuestToadflax') return toadflaxSupplyActivity;
             if (name === 'QuestArenaTickets') return ticketSupplyActivity(() => stockOf(snapshot(), 'Agility arena ticket'));

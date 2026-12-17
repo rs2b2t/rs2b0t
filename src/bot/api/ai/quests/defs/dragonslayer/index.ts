@@ -884,7 +884,7 @@ function hullErrand(snap: QuestSnapshot): QuestStep | null {
             return custom(
                 `smith ${need} nails for ${planksWanted} plank${planksWanted === 1 ? '' : 's'}`
                     + ` (${heldId(s, DS_ID.NAILS)} carried / ${bankedId(s, DS_ID.NAILS)} banked)`,
-                log => smithNails(need, log)
+                log => smithNails(need, log, s)
             );
         }
     };

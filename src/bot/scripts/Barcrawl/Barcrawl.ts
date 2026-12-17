@@ -34,7 +34,7 @@ export default class Barcrawl extends LoopingBot {
         // Why: the tour crosses the map and the priciest bars are furthest from a booth, so the coins come before the walk.
         if (Inventory.count(COINS) < BARCRAWL_GP && !(await this.topUpCoins())) {
             this.status = 'out of coins';
-            ScriptRunner.stop('not enough coins for the tour and none in the bank');
+            ScriptRunner.fail('not enough coins for the tour and none in the bank');
             return;
         }
 
@@ -48,7 +48,7 @@ export default class Barcrawl extends LoopingBot {
         // Why: `ensureBarcrawl` returns false for a cut-short conversation as well as a broken tour, and a random event is enough to cause the first.
         if (++this.failures >= 3) {
             this.status = 'gave up';
-            ScriptRunner.stop('the barcrawl made no progress in three passes');
+            ScriptRunner.fail('the barcrawl made no progress in three passes');
             return;
         }
         this.log(`barcrawl pass failed (${this.failures}/3) — retrying`);

@@ -25,7 +25,7 @@ import { returnToStreet } from './doors.js';
 import { HeroConfig, heroGang, partnerConfigured } from './config.js';
 import { eelStep, freeVelrak, leaveDeepDungeon } from './eel.js';
 import { featherStep } from './feather.js';
-import { HERO_STAGE, readHeroQuestProgress } from './journal.js';
+import { HERO_STAGE, journalGang, readHeroQuestProgress } from './journal.js';
 import { decideHeroHandoff, heroHandoffStep } from './partner.js';
 import { phoenixArmbandStep, snipeKitStep } from './phoenix.js';
 import { anywhere, bankedId, heldId } from './state.js';
@@ -91,23 +91,26 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         };
     }
 
-    const gang = heroGang();
-    // Why: the trades outrank the gang legs: the rival is waiting at the rendezvous and every other leg on this side is blocked until the key or the candlestick has moved.
-    const handoff = decideHeroHandoff({
-        gang,
-        stage,
-        hasKey: heldId(snap, HERO_ID.MISC_KEY) > 0,
-        candlesticks: heldId(snap, HERO_ID.CANDLESTICK),
-        partnerConfigured: partnerConfigured(),
-        partnerStage: HeroConfig.partnerStage,
-        partnerHasKey: HeroConfig.partnerHasKey,
-        ready: gang !== 'phoenix' || snipeKitStep(snap) === null
-    });
-    if (handoff) {
-        return heroHandoffStep(handoff);
-    }
-
     if (anywhere(snap, HERO_ID.ARMBAND) === 0) {
+        const gang = journalGang(stage) ?? heroGang();
+        const held = heldId(snap, HERO_ID.CANDLESTICK);
+        if (stage === HERO_STAGE.PHOENIX_KILLED_GRIP || stage === HERO_STAGE.BLACKARM_LOOTED) {
+            const wanted = stage === HERO_STAGE.BLACKARM_LOOTED ? 2 : 1;
+            const draw = Math.min(wanted - held, bankedId(snap, HERO_ID.CANDLESTICK));
+            if (draw > 0) {
+                return egress(snap, { kind: 'withdraw', items: [{ id: HERO_ID.CANDLESTICK, name: HERO_NAMED.CANDLESTICK, qty: draw }] });
+            }
+        }
+        const handoff = decideHeroHandoff({
+            gang, stage,
+            hasKey: heldId(snap, HERO_ID.MISC_KEY) > 0,
+            candlesticks: held,
+            partnerConfigured: partnerConfigured(),
+            partnerStage: HeroConfig.partnerStage,
+            partnerHasKey: HeroConfig.partnerHasKey,
+            ready: stage !== HERO_STAGE.PHOENIX_CHARLIE || snipeKitStep(snap) === null
+        });
+        if (handoff) return heroHandoffStep(handoff);
         const armband = gang === 'phoenix'
             ? phoenixArmbandStep(snap, stage)
             : blackarmArmbandStep(snap, stage);

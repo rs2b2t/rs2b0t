@@ -1,5 +1,7 @@
 import { SUPERANTI } from '../../api/ai/clues/hardClueKit.js';
 import { Bank } from '../../api/bank/Bank.js';
+import type { PotionPlan } from '../../api/combat/boostPotions.js';
+import { ITEMS_BY_NAME } from '../../data/itemIndex.js';
 import { Equipment } from '../../api/equipment/Equipment.js';
 import { Execution } from '../../api/execution/Execution.js';
 import { Inventory } from '../../api/inventory/Inventory.js';
@@ -34,8 +36,9 @@ async function makeRoom(): Promise<void> {
 async function redeemNotes({ id, name }: Piece, note: number, all: boolean): Promise<void> {
     if (!Inventory.countById(note)) {
         await makeRoom();
+        const before = Inventory.countById(id);
         const withdrew = await Bank.withdrawXById(note, all ? Bank.countById(note) : 1);
-        if (Inventory.countById(id) > 0) return;
+        if (!Inventory.countById(note) && Inventory.countById(id) > before) return;
         if (!withdrew || !Inventory.countById(note)) throw new Error(`Could not withdraw the banked ${name} note`);
     }
     const count = all || Inventory.free() === 0 ? Inventory.countById(note) : 1;
@@ -58,17 +61,59 @@ export async function pickOwnedArmour<T extends Piece>(group: readonly T[]): Pro
     }
 }
 
-export async function hasBankedSuperantipoison(): Promise<boolean> {
+async function hasStockedFlask(flasks: readonly Piece[]): Promise<boolean> {
     const stock = new Set([...Bank.items(), ...Inventory.items()].filter(item => item.count > 0).map(item => item.id));
-    if (SUPERANTI.some(flask => stock.has(flask.id))) return true;
+    if (flasks.some(flask => stock.has(flask.id))) return true;
     const catalog = liveCatalog();
-    for (const flask of SUPERANTI) {
+    for (const flask of flasks) {
         const note = catalog.notedOf.get(flask.id);
         if (note === undefined || !stock.has(note)) continue;
         await redeemNotes(flask, note, true);
         return true;
     }
     return false;
+}
+
+export const hasBankedSuperantipoison = () => hasStockedFlask(SUPERANTI);
+
+const SHARK = { id: 385, name: 'Shark' };
+const DAGGER = { id: 1231, name: 'Dragon dagger(p)' };
+
+export interface HuntSupply {
+    name: string;
+    choices: Piece[];
+    quantity: number;
+    stocked(): Promise<boolean>;
+}
+
+async function sharksReady(minimum: number): Promise<boolean> {
+    const count = () => Bank.countById(SHARK.id) + Inventory.countById(SHARK.id);
+    if (count() >= minimum) return true;
+    const note = liveCatalog().notedOf.get(SHARK.id);
+    if (note === undefined) return false;
+    if (Inventory.countById(note)) await redeemNotes(SHARK, note, true);
+    if (count() < minimum && Bank.countById(note)) await redeemNotes(SHARK, note, true);
+    return count() >= minimum;
+}
+
+export function redHuntSupplies(plans: PotionPlan[], sharks: number, meleeWeapon: string): HuntSupply[] {
+    const supplies: HuntSupply[] = [];
+    if (meleeWeapon.toLowerCase() === DAGGER.name.toLowerCase()) {
+        supplies.push({ name: DAGGER.name, choices: [DAGGER], quantity: 1, stocked: async () => !!await pickOwnedArmour([DAGGER]) });
+    }
+    if (sharks > 0) supplies.push({ name: SHARK.name, choices: [SHARK], quantity: 1000, stocked: () => sharksReady(sharks) });
+    for (const plan of plans) {
+        if (plan.want <= 0) continue;
+        const flasks = plan.potion.doses.flatMap(name => ITEMS_BY_NAME.get(name.toLowerCase()) ?? []);
+        const choices = flasks.filter(flask => /\([34]\)$/.test(flask.name));
+        choices.sort((a, b) => Number(b.name === plan.flask) - Number(a.name === plan.flask));
+        supplies.push({ name: plan.flask, choices, quantity: 50, stocked: () => hasStockedFlask(flasks) });
+    }
+    return supplies;
+}
+
+export function shopHuntSupply(supply: HuntSupply, log?: Log): Promise<StockResult> {
+    return shopAtSeers(reserve => buyMissing(supply.choices, supply.stocked, supply.quantity, reserve, log), log);
 }
 
 const funds = () => Inventory.countById(COINS) + Bank.countById(COINS);

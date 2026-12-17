@@ -16,6 +16,7 @@ export interface Account {
 
 export interface SlotStatus {
     ready: boolean;
+    startupFailed?: boolean;
     ingame: boolean;
     world: WorldNumber | null;
     // Logged-in character shown on the rail tile once known.

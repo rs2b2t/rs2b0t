@@ -235,7 +235,7 @@ class DomSlotHandle implements SlotHandle {
     private visitMarket(): boolean {
         const { world, scriptName, scriptState } = this.status();
         if (this.destroyed || this.trip || !world || world === 1 || scriptState !== 'running' ||
-            (scriptName !== 'JiveDragons' && scriptName !== 'ClueSolver' && scriptName !== 'AutoGatherer')) return false;
+            (scriptName !== 'JiveDragons' && scriptName !== 'ClueSolver' && scriptName !== 'AutoGatherer' && scriptName !== 'AccountLeveler' && scriptName !== 'AIOQuester')) return false;
         const scriptPrefix = scriptName.toLowerCase() + '.';
         const overrides = [...new URLSearchParams(this.win?.location.search)].filter(([key]) =>
             key.toLowerCase().startsWith(scriptPrefix) || key.toLowerCase().startsWith('global.'));
@@ -402,7 +402,7 @@ class DomSlotHandle implements SlotHandle {
     status(): SlotStatus {
         const l = this.win?.rs2b0t;
         if (!l) {
-            return { ready: false, ingame: false, world: null, player: null, loopCycle: 0, drawn: 0, scriptState: 'idle', scriptName: null };
+            return { ready: false, startupFailed: this.pending === null || this.win !== null, ingame: false, world: null, player: null, loopCycle: 0, drawn: 0, scriptState: 'idle', scriptName: null };
         }
         const ingame = l.reader.ingame();
         const world = ingame && (l.world === 1 || l.world === 2 || l.world === 3) ? l.world : null;

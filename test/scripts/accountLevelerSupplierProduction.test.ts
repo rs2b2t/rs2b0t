@@ -27,11 +27,12 @@ test.each([
     [40, ['Raw lobster']],
     [75, ['Raw lobster']],
     [76, ['Raw lobster', 'Raw shark']]
-] satisfies [number, string[]][])('selects market catches at Fishing %i independently of Cooking', (level, expected) => {
+] satisfies [number, string[]][])('selects catches for bank-only gathering at Fishing %i', (level, expected) => {
     const s = snapshot({ coins: 200, 'small fishing net': 1, 'fly fishing rod': 1, feather: 1000, 'lobster pot': 1, harpoon: 1 });
     s.levels.fishing = level;
     s.levels.cooking = 1;
-    expect(plans(s).filter(plan => plan.script === 'Fisher').map(plan => plan.output?.item)).toEqual(expected);
+    expect(plans({ ...s, sellSurplus: false }).filter(plan => plan.script === 'Fisher').map(plan => plan.output?.item)).toEqual(expected);
+    expect(plans({ ...s, sellSurplus: true }).some(plan => plan.script === 'Fisher')).toBe(false);
 });
 
 test('gatherers bank toward the next full lot, using the tools they already own', () => {

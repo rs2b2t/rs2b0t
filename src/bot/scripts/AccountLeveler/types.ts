@@ -9,10 +9,12 @@ export interface LevelerSnapshot {
     quests: Record<string, boolean>;
     questPoints?: number;
     dragonStage?: number;
+    jungleStage?: number;
     target: number;
     mode?: string;
     wilderness: boolean;
     allowQuests?: boolean;
+    preferOwnedMelee?: boolean;
     supplySeers?: boolean;
     supplierOnly?: boolean;
     sellSurplus?: boolean;

@@ -147,7 +147,7 @@ const PACK_SEED: { debugName: string; qty: number; slots: number }[] = [
     // Why: the chasm before it is shot down with a fire arrow, and `upass_bridge` keeps no state, a seeded
     // start still builds the arrow on every westbound walk.
     { debugName: 'shortbow', qty: 1, slots: 1 },
-    { debugName: 'bronze_arrow', qty: 50, slots: 1 },
+    { debugName: 'bronze_arrow', qty: 10, slots: 1 },
     { debugName: 'tinderbox', qty: 1, slots: 1 },
     { debugName: 'spade', qty: 1, slots: 1 },
     // Why: ten rather than the module's float of twelve, because five worn pieces have to fit alongside the

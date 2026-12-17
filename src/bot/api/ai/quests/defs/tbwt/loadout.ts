@@ -1,15 +1,14 @@
 import { retainGearAndFood, unnotedCounts, type PackItem } from '../../engine/retainLoadout.js';
 import { foodForms } from '../../../../combat/food.js';
-import { QuestFood } from '../../food.js';
+import { QUEST_RATIONS, QuestFood, questFoodNames } from '../../food.js';
 import { flagValue, hasFlag, type QuestSnapshot } from '../../engine/types.js';
 import { FOOD_TARGET, KARAMBWAN_BAIT, TB_ID, TB_LUBUFU, TB_MAIN, TB_POTIONS, TB_SPEARS, TB_TAMAYU, TB_TIADECHE, TB_TINSAY } from './areas.js';
 import { TB_FLAG } from './journal.js';
 
-export const TB_FOODS = ['Lobster', 'Swordfish', 'Tuna', 'Trout', 'Salmon', 'Cake'];
+export const TB_FOODS = QUEST_RATIONS;
 export function foodNames(configured = QuestFood.name): string[] {
-    const forbidden = new Set(['banana', 'sliced banana', 'raw karambwan', 'karambwan', 'poorly cooked karambwan']);
-    return [...new Map([configured, ...TB_FOODS].filter((name): name is string => Boolean(name?.trim()) && !forbidden.has(name!.trim().toLowerCase()))
-        .map(name => [name.trim().toLowerCase(), name.trim()])).values()];
+    const forbidden = new Set(['banana', 'sliced banana', 'raw karambwan', 'karambwan', 'cooked karambwan', 'poorly cooked karambwan']);
+    return questFoodNames(TB_FOODS, configured).filter(name => !forbidden.has(name.toLowerCase()));
 }
 export const foodFormsForQuest = (configured = QuestFood.name): string[] => [...new Set(foodNames(configured).flatMap(foodForms))];
 

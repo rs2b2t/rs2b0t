@@ -89,6 +89,7 @@ export interface DragonSite {
     // Why: a stand is idle while its dragon respawns, and the Enclave puts a greater demon inside cast range of one, so the idle time goes on that rather than on nothing.
     /** Other npcs worth killing from the same stand, taken only when the target is not up. */
     alsoHunt?: string[];
+    targetPen?(t: AreaPoint): boolean;
     /** The way in costs coins at an npc before a loc op teleports inside. */
     feeGate?: DragonFeeGate;
     // Why: metal dragons breathe from ten tiles by script, so no tile is fire-proof and the Dragonfire shield goes on whatever the style; the bow has no hand left for it.
@@ -246,7 +247,6 @@ export const GUTANOTH_BLUE: DragonSite = {
     escapeTeleportId: 'watchtower',
     walkOut: new Tile(2540, 3054, 0),
     food: 'Shark',
-    // Why: the cave's greater demons cannot be camped at all, since the four in the east chamber wander into one shared body with no tile that sees one out of another's reach; the fifth stands within a cast of stand 1, so it is filler rather than a site of its own.
     alsoHunt: ['Greater demon'],
     lootSetting: 'lootEnclave',
     // Why: the stand is melee-proof but nothing in the cave is range-proof, and a live soak took 8 and 13 off it with one adult up, so a hit here is the room rather than the tile being wrong and the ladder must not rotate off it.

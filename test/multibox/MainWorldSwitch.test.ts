@@ -428,6 +428,31 @@ test('saving an omitted profile from its panel restores its live group', async (
     });
 });
 
+test('Manage bots loads a saved quester on its saved world and coordinates login before starting', async () => {
+    await withWall('proxy', async wall => {
+        document.getElementById('mbx-manage')!.click();
+        await waitFor(() => !document.getElementById('mbx-roster')!.hidden);
+        document.querySelector<HTMLInputElement>('[aria-label="Select bob"]')!.click();
+        document.querySelector<HTMLButtonElement>('[data-action="quest"]')!.click();
+        document.getElementById('mbx-roster-apply')!.click();
+        const frame = document.querySelector<HTMLIFrameElement>('iframe[title="bob"]')!;
+        expect(new URL(frame.src).searchParams.get('world')).toBe('2');
+        expect(wall.slots().map(slot => slot.username)).toEqual(['bob']);
+        const ready: string[] = [];
+        const configureScript = mock(async () => { ready.push('start'); });
+        Reflect.set(frame.contentWindow!, 'rs2b0t', {
+            reader: { ingame: () => false, localPlayerName: () => null },
+            client: { constructor: { loopCycle: 0 } }, renderGate: { drawn: 0 }, runner: { state: 'idle' },
+            setRenderMode() {}, setLoginCoordination(coordination: unknown) { if (coordination) ready.push('queue'); },
+            setCredentials(username: string) { ready.push(username); },
+            roster: { scripts: () => ['AIOQuester'], selectedScript: () => '', configureScript }
+        });
+        await waitFor(() => !!document.querySelector('[data-profile="bob"] .is-done'));
+        expect(ready).toEqual(['queue', 'bob', 'start']);
+        expect(configureScript).toHaveBeenCalledWith('AIOQuester', null, true);
+    });
+});
+
 test.each(['saved', 'omitted'])('Manage bots saves the selected tab when the edited profile is %s', async state => {
     await withWall('local', async wall => {
         const worker = { username: 'worker', password: 'fixture', tab: 'Work' };
@@ -1344,7 +1369,7 @@ function connectDragonFrame(frame: HTMLIFrameElement, world: WorldNumber, script
     return runner;
 }
 
-for (const [home, bought, script] of [[2, true, 'JiveDragons'], [3, false, 'JiveDragons'], [3, true, 'ClueSolver']] as const) {
+for (const [home, bought, script] of [[2, true, 'JiveDragons'], [3, false, 'JiveDragons'], [3, true, 'ClueSolver'], [2, true, 'AIOQuester'], [3, false, 'AIOQuester'], [2, true, 'AccountLeveler']] as const) {
     test(`a World ${home} armour trip returns home after a ${bought ? 'successful' : 'failed'} purchase and resumes ${script}`, async () => {
         await withWall('proxy', async wall => {
             await vault.setWorld('bob', home);

@@ -326,6 +326,7 @@ export default class AutoFighter extends TaskBot {
     potions = new FighterPotions([], message => this.log(message));
     private status = 'starting';
     private readonly fight = new Fight(this);
+    private readonly lootDrops = new LootDrops(this);
     private startedAt = Date.now();
     private lastBankAt = Date.now();
     private xpAtStart = 0;
@@ -478,7 +479,7 @@ export default class AutoFighter extends TaskBot {
             new PanicRetreat(this),
             new DrinkPotions(this),
             new BuryBones(this),
-            new LootDrops(this),
+            this.lootDrops,
             new ReequipGear(this),
             this.solveClue!,
             new BankRun(this),
@@ -586,6 +587,9 @@ export default class AutoFighter extends TaskBot {
         this.trips++;
         this.lastBankAt = Date.now();
     }
+    canRecoverAmmo(): boolean {
+        return STYLE === 'range' && !this.combatActive() && this.lootDrops.find(true) !== null;
+    }
     needsBankBeforeTravel(): boolean {
         return new BankRun(this).reason() !== null;
     }
@@ -661,14 +665,17 @@ class LootDrops implements Task {
     private key(drop: GroundItem): string {
         return `${drop.id}:${drop.tile()}`;
     }
-    private find() {
+    find(ammoOnly = false) {
+        const full = Inventory.isFull();
+        if (full && (STYLE !== 'range' || !Inventory.contains(AMMO))) return null;
+        const ammo = AMMO.toLowerCase();
         const now = Date.now();
         for (const [key, until] of this.skipped) {
             if (until <= now) this.skipped.delete(key);
         }
         return GroundItems.query()
             .action('Take')
-            .where(g => isLoot(g.name) && !isAvoidedHerb(g.id))
+            .where(g => (!(full || ammoOnly) || g.name?.toLowerCase() === ammo) && isLoot(g.name) && !isAvoidedHerb(g.id))
             .where(g => this.bot.canLoot(g.id, g.tile()))
             .where(g => g.tile().distanceTo(ANCHOR) <= LEASH + 4)
             .within(LEASH + 4)
@@ -677,7 +684,7 @@ class LootDrops implements Task {
             .nearest();
     }
     validate(): boolean {
-        return !this.bot.combatActive() && !Inventory.isFull() && this.find() !== null;
+        return !this.bot.combatActive() && this.find() !== null;
     }
     async execute(): Promise<void> {
         const drop = this.find();

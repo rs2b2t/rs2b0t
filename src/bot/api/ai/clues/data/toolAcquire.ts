@@ -1,3 +1,4 @@
+import { LQ_SHOP } from '../../quests/defs/legends/areas.js';
 import Tile from '#/bot/geometry/Tile.js';
 import { CLUE_DB } from '#/bot/api/ai/clues/data/cluedb.js';
 import type { NpcStop } from '#/bot/api/ai/quests/exec/primitives.js';
@@ -65,11 +66,11 @@ interface ShopSource {
     cost: number;
 }
 
-// Why: a trail that rolls an `items` row must not be abandoned for want of an 18gp purchase.
-// Why: only rows carrying `items` reach this, today `Rope` (2811, Baxtorian Falls), whose nearest stocked counter is Aemad's in East Ardougne, the same stand the Waterfall and Watch Tower quests use.
+const jungleShop = { npc: LQ_SHOP.JIMINUA.npc, stand: LQ_SHOP.JIMINUA.anchor };
 
-/** Shop counters for the extra items a clue row demands in `items`. */
 const EXTRA_ITEM_SHOPS: Record<string, ShopSource> = {
+    Machete: { ...jungleShop, cost: 60 },
+    'Bronze axe': { ...jungleShop, cost: 24 },
     Rope: { npc: 'Aemad', stand: new Tile(2613, 3294, 0), cost: 18 }
 };
 

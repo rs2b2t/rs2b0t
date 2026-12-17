@@ -147,7 +147,7 @@ export default class BankSorter extends TaskBot {
 
         this.status = 'walking to the bank';
         if (!(await Banking.open()) || !(await Bank.waitReady())) {
-            ScriptRunner.stop('BankSorter: could not open a bank');
+            ScriptRunner.fail('BankSorter: could not open a bank');
             return;
         }
 

@@ -95,8 +95,7 @@ export const IKOV_NAME = {
     LOBSTER: 'Lobster'
 } as const;
 
-/** Everything this quest will eat, best first. */
-export const IKOV_FOODS = ['lobster', 'swordfish', 'tuna'];
+export { QUEST_RATIONS as IKOV_FOODS } from '../../food.js';
 
 /** Roots Winelda wants, and the ferry across the lava is the only way past her. */
 export const ROOTS_WANTED = 20;

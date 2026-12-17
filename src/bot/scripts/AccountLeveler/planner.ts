@@ -1,17 +1,21 @@
-import { secondarySourceByName as secondaryByName } from '../../data/herbloreSecondarySources.js';
-import { clientName, displayName, liveCatalog } from '../../api/market/catalog.js';
+import { SECONDARY_SOURCES, secondarySourceByName as secondaryByName } from '../../data/herbloreSecondarySources.js';
+import { clientName, displayName, liveCatalog, tradeable } from '../../api/market/catalog.js';
 import { wildernessLevelAt } from '../../event/webwalk/wilderness.js';
 import { economyReserve, ECONOMY_SALE, ECONOMY_SALE_LOT, saleQuantity, supplierSaleItems } from './economySupplies.js';
-import { supplierProduction } from './economyProduction.js';
+import { ARROWS } from '../../api/combat/equipment.js';
+import { POTION_SECONDARIES } from '../../data/potionSecondaries.js';
+import { HERBS } from '../../data/herbs.js';
+import { SECONDARY_LOOT } from './loot.js';
+import { GATHER_WOODS } from './catalog.js';
+import { featherPlan, flaxPlan, supplierProduction } from './economyProduction.js';
 import { marketOrderQuantity } from './marketLots.js';
-import { crowdBlocked } from './crowding.js';
+import { crowdBlocked, gatheringFiremakingYews } from './crowding.js';
 import { trainingPotionPlans } from './trainingPotions.js';
 import { hardCluePlan } from './hardClues.js';
-import { earlyMeleeStep, isMeleeSkill } from './priority.js';
+import { canResumeObjective, earlyMeleeStep, enabledSkills, isMeleeSkill } from './priority.js';
 import JString from '../../../client/datastruct/JString.js';
-import Skill from '../../../client/shell/Skill.js';
 import { usesActivityCooldown } from './session.js';
-import { methodFor, producer, questPlan } from './methods.js';
+import { canTrainRoguesPurse, methodFor, producer, questPlan } from './methods.js';
 import { auditDragonWeapons, DRAGON_SHOP_COOLDOWN, zanarisExitNeeds } from './dragonWeapons.js';
 import { questRecord } from '../../api/ai/quests/data/quests.js';
 import { isRuneGearShop, purchaseBudget, supplyOffer } from './offers.js';
@@ -19,12 +23,12 @@ import { SHOPPING_RESERVE } from './shopping.js';
 import { bankedStockOf, requirementKey, stockOf, type ActivityPlan, type Decision, type LevelerSnapshot, type SessionMemory } from './types.js';
 
 export { scimitarFor } from './combat.js';
-export const enabledSkills = Skill.names.filter((name, index) => Skill.used[index] && name !== '-unused-');
+export { enabledSkills };
 export const emptyMemory = (): SessionMemory => ({ objective: null, recent: [], cooldowns: {}, attempted: {}, deaths: 0 });
 const LOST_CITY = questRecord('zanaris');
 
 export function resolveActivity(s: LevelerSnapshot, plan: ActivityPlan, memory: SessionMemory, random: () => number, chain: string[] = []): Decision {
-    if (crowdBlocked(plan, memory, s.now)) return { kind: 'blocked', reason: plan.label + ' is on cooldown because the area was crowded' };
+    if (!gatheringFiremakingYews(plan) && crowdBlocked(plan, memory, s.now)) return { kind: 'blocked', reason: plan.label + ' is on cooldown because the area was crowded' };
     if (chain.includes(plan.id)) return { kind: 'blocked', reason: `Supply dependency cycle: ${[...chain, plan.id].join(' -> ')}` };
     if (usesActivityCooldown(plan) && (memory.cooldowns[plan.id] ?? 0) > s.now) return { kind: 'blocked', reason: `${plan.label} is cooling down after a failed attempt` };
     let budget = 0;
@@ -38,7 +42,8 @@ export function resolveActivity(s: LevelerSnapshot, plan: ActivityPlan, memory: 
         const unavailable = s.unavailableItems?.includes(need.item.toLowerCase());
         const offer = supplyOffer(need.item);
         const accessible = offer && !(isRuneGearShop(offer.keeper) && !s.quests['Dragon Slayer']);
-        const alternative = need.item === 'Chaos rune' ? producer(s, plan.objective, need, memory, random) : null;
+        const preferGathering = need.item === 'Chaos rune' || plan.script === 'Firemaker' && need.item === 'Yew logs';
+        const alternative = preferGathering ? producer(s, plan.objective, need, memory, random) : null;
         if (accessible && !unavailable && !alternative) {
             budget += purchaseBudget(offer, missing);
             if (budget + reserve > stockOf(s, 'Coins')) return { kind: 'blocked', reason: `Not enough banked Coins to buy ${need.item} (budget ${budget + reserve}, including activity coin reserve)` };
@@ -150,12 +155,67 @@ function supplierSale(s: LevelerSnapshot, memory: SessionMemory, random: () => n
     const saleItems = readySupplierSaleItems(s, memory);
     if (!saleItems.length) return;
     const item = saleItems[Math.min(saleItems.length - 1, Math.floor(random() * saleItems.length))];
+    return lotSale(s, item);
+}
+
+function lotSale(s: LevelerSnapshot, item: string, limit = Infinity): Decision {
     const id = item.startsWith('#') ? Number(item.slice(1)) : undefined;
     const name = id === undefined ? item : displayName(liveCatalog(), id);
-    const quantity = saleQuantity(id === undefined ? item : clientName(liveCatalog(), id) ?? item, bankedStockOf(s, item), true);
+    const quantity = Math.min(limit, saleQuantity(id === undefined ? item : clientName(liveCatalog(), id) ?? item, bankedStockOf(s, item), true));
     const plan: ActivityPlan = { id: supplierSaleId(item), objective: 'economy', label: `Sell ${quantity.toLocaleString()} ${name} to Seers Market`,
         script: 'MarketSeller', settings: { supplierOnly: true, item, quantity }, needs: [], travel: { x: 2725, z: 3491, level: 0 } };
     return { kind: 'activity', plan, queue: [plan] };
+}
+
+const cashSupplies = new Set([
+    ...HERBS.filter(h => tradeable(h.id)).flatMap(h => [h.name, '#' + h.unidId]),
+    ...SECONDARY_SOURCES.map(source => source.name), ...POTION_SECONDARIES.map(secondary => secondary.name), 'Unicorn horn',
+    ...SECONDARY_LOOT.filter(name => name.endsWith(' rune')), ...ARROWS
+]);
+
+const cashResources = [
+    ...GATHER_WOODS,
+    { item: 'Runite ore', level: 85 }, { item: 'Adamantite ore', level: 70 }, { item: 'Mithril ore', level: 55 },
+    { item: 'Coal', level: 30 }, { item: 'Iron ore', level: 15 }, { item: 'Copper ore', level: 1 }, { item: 'Tin ore', level: 1 },
+    { item: 'Feather', level: 0 }, { item: 'Flax', level: 0 }
+].sort((a, b) => b.level - a.level);
+
+const cashSaleOrder = [...cashSupplies, ...cashResources.map(resource => resource.item)];
+
+export function cashSaleItem(s: LevelerSnapshot, memory: SessionMemory): string | undefined {
+    const ready = new Set(readySupplierSaleItems(s, memory));
+    return cashSaleOrder.find(item => ready.has(item.toLowerCase()));
+}
+
+export function cashDecision(s: LevelerSnapshot, memory: SessionMemory, random = Math.random): Decision {
+    if (!s.bankReady) return { kind: 'refresh' };
+    const lot = cashSaleItem(s, memory);
+    if (lot) return s.seersWorld ? lotSale(s, lot, ECONOMY_SALE_LOT) : { kind: 'blocked', reason: 'Waiting for a market trip to World 1' };
+    const local = { ...s, marketItem: undefined };
+    const supplies = supplierProduction(local, memory, random).flatMap(plan => {
+        if (!plan.output) return [];
+        const item = requirementKey(plan.output);
+        if (!cashSupplies.has(item) || memory.cooldowns[supplierSaleId(item)] > s.now) return [];
+        return [{ plan, remaining: plan.output.count - bankedStockOf(s, item), tie: random() }];
+    });
+    supplies.sort((a, b) => b.plan.supplyTier - a.plan.supplyTier || a.remaining - b.remaining || a.tie - b.tie);
+    const supply = supplies[0]?.plan;
+    if (supply) return { kind: 'activity', plan: supply, queue: [supply] };
+    for (const { item } of cashResources) {
+        if (memory.cooldowns[supplierSaleId(item)] > s.now) continue;
+        const output = { item, count: ECONOMY_SALE_LOT };
+        let plan: ActivityPlan | null;
+        if (item === 'Flax' || item === 'Feather') {
+            plan = item === 'Flax' ? flaxPlan() : featherPlan(local, memory, random);
+            if (plan) plan = { ...plan, output };
+        } else {
+            plan = producer(local, 'economy', output, memory, random);
+        }
+        if (!plan || plan.output?.item !== item || memory.cooldowns[plan.id] > s.now) continue;
+        const decision = resolveActivity(local, plan, memory, random);
+        if (decision.kind === 'activity' && decision.plan === plan) return decision;
+    }
+    return { kind: 'blocked', reason: 'No gathering method available for a Seers Market lot' };
 }
 
 function supplierWork(s: LevelerSnapshot, memory: SessionMemory, random: () => number): Decision {
@@ -189,7 +249,7 @@ export function planNext(s: LevelerSnapshot, memory: SessionMemory, random: () =
         const plan = hardCluePlan(s, memory, random);
         return 'script' in plan ? resolveActivity(s, plan, memory, random) : { kind: 'blocked', reason: plan.reason };
     }
-    const unfinished = enabledSkills.filter(skill => s.levels[skill] < s.target);
+    const unfinished = enabledSkills.filter(skill => canResumeObjective(s.levels, s.target, skill));
     if (!unfinished.length) return s.supplySeers ? economyPlan(s, memory, random) : { kind: 'complete' };
     const choices: (string | null)[] = [...unfinished];
     if (s.allowQuests !== false && !s.quests[LOST_CITY.name] && zanarisExitNeeds(s)
@@ -222,6 +282,8 @@ export function planNext(s: LevelerSnapshot, memory: SessionMemory, random: () =
         if (objective === 'herblore' && method.script === 'PotionMaker'
             || method.script === 'AutoFighter' && method.settings.combatStyle === 'melee' && !method.deathWalk && !method.output) {
             for (const batch of trainingPotionPlans(s, objective)) {
+                if (objective === 'herblore' && canTrainRoguesPurse(s, memory)
+                    && batch.needs.some(need => stockOf(s, requirementKey(need)) < need.count)) continue;
                 const supplies = resolveActivity(s, batch, memory, random);
                 if (supplies.kind === 'activity') return supplies;
             }

@@ -215,6 +215,28 @@ describe('Elemental Workshop decide()', () => {
         expect(step.kind).toBe('withdraw');
     });
 
+    test('requests missing Thread after slashing the book, then withdraws it and enters', () => {
+        const s = snap({
+            stage: EW_STAGE.SLASHED,
+            tile: { x: 2721, z: 3493, level: 0 },
+            invIds: [[995, 782], [379, 8], [1305, 1], [2886, 1], [946, 1], [2887, 1], [2347, 1], [453, 4]],
+            inv: [
+                'Coins', ...Array(8).fill('Lobster'), 'Dragon longsword', 'Battered book',
+                'Knife', 'Battered key', 'Hammer', ...Array(4).fill('Coal')
+            ],
+            wornIds: [BRONZE_PICK, 1844, 1845, 1846],
+            bankIds: [[995, 3585742], [1777, 376], [2887, 7], [379, 16]],
+            freeSlots: 10
+        });
+        expect(decide(s)).toMatchObject({ kind: 'wait', prepareItems: [{ item: 'Thread', count: 1 }] });
+
+        const stocked = { ...s, bankIds: new Map(s.bankIds).set(1734, 1) };
+        expect(decide(stocked)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Thread', id: 1734, qty: 1 }] });
+
+        const ready = { ...s, invIds: new Map(s.invIds).set(1734, 1), inv: new Map(s.inv).set('thread', 1), freeSlots: 9 };
+        expect(customName(decide(ready))).toBe('enter the Elemental Workshop');
+    });
+
     test('empty pack + bank kit scans bank when bank is unknown', () => {
         const step = decide(snap({
             stage: EW_STAGE.SLASHED,
@@ -224,7 +246,7 @@ describe('Elemental Workshop decide()', () => {
         expect(step.kind).toBe('scanBank');
     });
 
-    test('waits when bank is known empty of a pickaxe', () => {
+    test('collects a pickaxe when the bank is known empty', () => {
         const step = decide(snap({
             stage: EW_STAGE.SLASHED,
             invIds: [
@@ -240,8 +262,7 @@ describe('Elemental Workshop decide()', () => {
             bankIds: [],
             bank: []
         }));
-        expect(step.kind).toBe('wait');
-        expect(step.kind === 'wait' && step.reason).toMatch(/pickaxe/i);
+        expect(step).toMatchObject({ kind: 'grabGround', item: 'Bronze pickaxe' });
     });
 
     test('after death (ENTERED, no key on surface) still re-enters via Push when loadout is ready', () => {

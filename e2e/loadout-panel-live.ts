@@ -36,7 +36,7 @@ function deployBundle(): void {
     if (build.exitCode !== 0) {
         fail(`deploy: build:bot failed\n${build.stderr.toString()}`);
     }
-    const copy = Bun.spawnSync(['sh', '-c', `cp out/botclient.js out/botclient.js.map "${botDir}/"`]);
+    const copy = Bun.spawnSync(['sh', 'tools/copy-wall-client.sh', botDir]);
     if (copy.exitCode !== 0) {
         fail(`deploy: could not copy the bundle into ${botDir}`);
     }

@@ -1,11 +1,12 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { reader, type InvItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
+import { plannedPotions } from '#/bot/api/combat/boostPotions.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { resetLiveCatalog } from '#/bot/api/market/catalog.js';
 import { dragonArmourTrip } from '#/bot/runtime/WorldSwitch.js';
 import * as market from '#/bot/scripts/AccountLeveler/market.js';
-import { hasBankedSuperantipoison, pickOwnedArmour, shopKbdAntipoison, shopRedArmour } from '#/bot/scripts/JiveDragons/redArmourShop.js';
+import { hasBankedSuperantipoison, redHuntSupplies, pickOwnedArmour, shopKbdAntipoison, shopRedArmour, shopHuntSupply } from '#/bot/scripts/JiveDragons/redArmourShop.js';
 
 afterEach(() => { mock.restore(); resetLiveCatalog(); });
 
@@ -14,7 +15,9 @@ const legs = [{ id: 1079, name: 'Rune platelegs' }, { id: 1073, name: 'Adamant p
 const body = [{ id: 1127, name: 'Rune platebody' }, { id: 1123, name: 'Adamant platebody' }];
 const potions = [{ id: 2448, name: 'Superantipoison(4)' }, { id: 181, name: 'Superantipoison(3)' },
     { id: 183, name: 'Superantipoison(2)' }, { id: 185, name: 'Superantipoison(1)' }];
-const pieces = [...helm, ...legs, ...body, ...potions];
+const boosts = [{ id: 145, name: 'Super attack(3)' }, { id: 2436, name: 'Super attack(4)' }, { id: 147, name: 'Super attack(2)' },
+    { id: 157, name: 'Super strength(3)' }, { id: 2440, name: 'Super strength(4)' }, { id: 161, name: 'Super strength(1)' }];
+const pieces = [...helm, ...legs, ...body, ...potions, ...boosts, { id: 385, name: 'Shark' }, { id: 1231, name: 'Dragon dagger(p)' }];
 const names = new Map(pieces.flatMap(({ id, name }) => [[id, name], [id + 1, name]] as const));
 names.set(995, 'Coins');
 const rows = (items: Map<number, number>): InvItemSnapshot[] => [...items].filter(([, count]) => count > 0)
@@ -223,5 +226,71 @@ test('an unredeemable owned Superantipoison note prevents a purchase', async () 
     spyOn(Bank, 'depositXById').mockResolvedValue(false);
     const buy = spyOn(market, 'buyMarketItem').mockResolvedValue('unavailable');
     expect((await shopKbdAntipoison()).status).toBe('failed');
+    expect(buy).not.toHaveBeenCalled();
+});
+
+test('red melee uses partial doses and buys only the missing boost, trying another dose when sold out', async () => {
+    const state = bank();
+    state.open = true;
+    state.bank.set(147, 1);
+    const [attack, strength] = redHuntSupplies(plannedPotions([]), 0, '');
+    expect(await attack.stocked()).toBe(true);
+    expect(await strength.stocked()).toBe(false);
+    const buy = spyOn(market, 'buyMarketItem').mockImplementation(async order => {
+        expect(order).toMatchObject({ world: 1, quantity: 50, exactQuantity: true, reserve: 10000 });
+        if (order.id === 157) return 'unavailable';
+        state.pack.set(order.id + 1, order.quantity);
+        return 'bought';
+    });
+    expect(await shopHuntSupply(strength)).toEqual({ status: 'ready' });
+    expect(buy.mock.calls.map(([order]) => order.id)).toEqual([157, 2440]);
+    expect(state.bank.get(2440)).toBe(50);
+    state.open = true;
+    expect(await strength.stocked()).toBe(true);
+});
+
+test('buys 1,000 cooked sharks below one trip of food and one missing poisoned dagger', async () => {
+    const state = bank();
+    state.bank.set(385, 19);
+    const buy = spyOn(market, 'buyMarketItem').mockImplementation(async order => {
+        expect(order).toMatchObject({ world: 1, exactQuantity: true, reserve: 10000 });
+        state.pack.set(order.id + 1, order.quantity);
+        return 'bought';
+    });
+    const supplies = redHuntSupplies([], 20, 'Dragon dagger(p)');
+    for (const item of supplies) expect(await shopHuntSupply(item)).toEqual({ status: 'ready' });
+    for (const item of supplies) expect(await shopHuntSupply(item)).toEqual({ status: 'ready' });
+    expect(buy.mock.calls.map(([order]) => [order.id, order.quantity])).toEqual([[1231, 1], [385, 1000]]);
+    expect(state.bank.get(385)).toBe(1019);
+    expect(state.bank.get(1231)).toBe(1);
+});
+
+test.each(['bank', 'pack', 'worn'] as const)('skips an owned dagger in %s and counts carried and banked sharks together', async where => {
+    const state = bank();
+    state[where].set(1231, 1);
+    state.bank.set(385, 19);
+    state.pack.set(385, 1);
+    const buy = spyOn(market, 'buyMarketItem');
+    for (const item of redHuntSupplies([], 20, 'Dragon dagger(p)')) {
+        expect(await shopHuntSupply(item)).toEqual({ status: 'ready' });
+    }
+    expect(buy).not.toHaveBeenCalled();
+});
+
+test('redeems shark notes from both containers before placing a bulk order', async () => {
+    const state = bank();
+    state.pack.set(385, 3);
+    state.pack.set(386, 4);
+    state.bank.set(386, 13);
+    spyOn(Bank, 'withdrawXById').mockImplementation(async (id, count) => {
+        expect([id, count]).toEqual([386, 13]);
+        state.bank.delete(id);
+        state.pack.set(id, count);
+        return true;
+    });
+    const buy = spyOn(market, 'buyMarketItem');
+    const [sharks] = redHuntSupplies([], 20, '');
+    expect(await shopHuntSupply(sharks)).toEqual({ status: 'ready' });
+    expect(state.bank.get(385)).toBe(17);
     expect(buy).not.toHaveBeenCalled();
 });

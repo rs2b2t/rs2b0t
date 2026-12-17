@@ -1,3 +1,5 @@
+import { questInboxCommand } from './quest-inbox';
+import { openQuestInbox, questInboxResponse } from './lib/QuestInbox';
 import { existsSync } from 'fs';
 import { createHash } from 'node:crypto';
 import type { WorldNumber } from '../src/client/config/worlds.js';
@@ -47,6 +49,23 @@ export async function startLiveProxy(options: LiveProxyOptions = {}) {
     }
     if (!existsSync(join(OUT, 'collision.lcnav.gz'))) {
         throw new Error("No out/collision.lcnav.gz — the nav worker's collision pack is missing (a fresh checkout/worktree won't have it). Build it: bun tools/nav/build-collision.ts --engine ~/code/rs2b2t-engine");
+    }
+
+    let questInbox: ReturnType<typeof openQuestInbox> | undefined;
+    let scriptBuild: Promise<void> | undefined;
+    let lastScriptBuild = -Infinity;
+    async function rebuildScripts(): Promise<void> {
+        if (performance.now() - lastScriptBuild < 2000) return;
+        scriptBuild ??= (async () => {
+            const proc = Bun.spawn([process.execPath, 'run', 'build:bot', '--reload-scripts'], {
+                cwd: join(import.meta.dir, '..'),
+                env: { ...process.env, TARGET: 'proxy', B0T_OUT_DIR: OUT },
+                stdout: 'ignore', stderr: 'inherit'
+            });
+            if (await proc.exited !== 0) throw new Error('Script build failed');
+            lastScriptBuild = performance.now();
+        })().finally(() => { scriptBuild = undefined; });
+        await scriptBuild;
     }
 
     function localBotAsset(pathname: string): string | null {
@@ -134,6 +153,7 @@ export async function startLiveProxy(options: LiveProxyOptions = {}) {
             async fetch(req, srv) {
                 const url = new URL(req.url);
 
+                if (url.pathname === '/__rs2b0t/quest-reports') return questInboxResponse(req, () => questInbox ??= openQuestInbox());
                 const prefixed = /^\/__rs2b0t\/world\/([123])(?:(\/.*)|$)/.exec(url.pathname);
                 const world = prefixed ? (Number(prefixed[1]) as WorldNumber) : defaultWorld;
                 const gamePath = prefixed ? prefixed[2] || '/' : url.pathname;
@@ -152,8 +172,17 @@ export async function startLiveProxy(options: LiveProxyOptions = {}) {
                 if (path === '/__rs2b0t/resources') return resourceResponse();
                 if (path === '/multibox.html') return localFile(MULTIBOX_HTML, true);
                 if (path === '/bot.html') return localFile(BOT_HTML, true);
+                if (path === '/bot/scripts.json' && req.headers.get('x-wall-reload') === '1' &&
+                    process.env.B0T_INSTANCE_DIR && process.env.LIVE_RSAN) {
+                    if (req.headers.get('sec-fetch-site') !== 'same-origin') return new Response('Forbidden', { status: 403 });
+                    try { await rebuildScripts(); }
+                    catch { return new Response('Script build failed', { status: 503 }); }
+                }
                 if (path.startsWith('/bot/')) {
                     const f = localBotAsset(path);
+                    if (f && /^\/bot\/wall-(?:builtins|shared|host)-[\w-]+\.js$/.test(path)) {
+                        return new Response(Bun.file(f), { headers: { ...ISOLATION_HEADERS, 'cache-control': 'public, max-age=31536000, immutable' } });
+                    }
                     const executableAsset = /\.(?:js|wasm)(?:\.map)?$/.test(path);
                     return f ? localFile(f, executableAsset) : new Response('not found', { status: 404 });
                 }
@@ -258,4 +287,12 @@ if (import.meta.main) {
     if (process.env.B0T_PORT_FILE) await Bun.write(process.env.B0T_PORT_FILE, String(server.port));
     console.log(`live-proxy: http://localhost:${server.port}/multibox.html -> worlds 1, 2 and 3`);
     console.log('Log in with a REGISTERED rs2b2t account.');
+    if (process.env.B0T_INSTANCE_DIR && process.env.B0T_AUTO_REPAIR !== '0' && Bun.which('codex')) {
+        const monitor = async () => {
+            try { await questInboxCommand(['--monitor']); }
+            catch (error) { console.error('Failure review will retry', error); }
+            finally { setTimeout(monitor, 60_000); }
+        };
+        setTimeout(monitor, 60_000);
+    }
 }

@@ -63,6 +63,16 @@ async function routeTraffic() {
             assert.equal(reply, `${world}:${opcode}`);
         }
     }
+    process.env.B0T_PROFILE_DIR = fixtureRoot();
+    const inbox = origin + '/__rs2b0t/quest-reports';
+    const headers = { 'x-wall-inbox': '1', 'content-type': 'application/json', origin };
+    const report = { profile: 'test', build: 'test', quest: 'legends', stage: 25, step: 'map', reason: 'unmatched dialogue', occurrence: 'test', status: 'open', firstSeen: new Date().toISOString(), updatedAt: new Date().toISOString(), evidence: { options: ['I need another machete.'] } };
+    const requestCount = requests.length;
+    assert.equal((await fetch(inbox, {method:'POST', headers, body:JSON.stringify(report)})).status, 204);
+    assert.deepEqual(await (await fetch(inbox + '?id=test', {headers})).json(), report);
+    assert.deepEqual(await (await fetch(inbox, {headers})).json(), [{...report,evidence:{}}]);
+    assert.equal((await fetch(inbox, {headers:{...headers,origin:'https://unrelated.example'}})).status, 403);
+    assert.equal(requests.length, requestCount);
     const forwarded = requests.length;
     for (const path of [
         '/__rs2b0t/world/3',

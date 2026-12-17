@@ -1,3 +1,5 @@
+import { QUEST_RATIONS, carriedRations, rationLoadout } from '../../food.js';
+import { questPickaxes } from '../../pickaxe.js';
 import { customStep as custom, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { Skills } from '../../../../skills/Skills.js';
@@ -5,10 +7,12 @@ import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { formatTile } from '../../engine/trace.js';
 import { BOW_IDS, drawGear, meleeCarried, wearGear } from '../upass/supplies.js';
+import { upassArea } from '../upass/areas.js';
 import {
     RG_ITEM,
     RG_MIXES,
     RG_TILE,
+    banked,
     carried,
     countHeld,
     held,
@@ -46,7 +50,7 @@ import {
 } from './isafdar.js';
 import { RG_FLAG, RG_STAGE, readRegicideProgress } from './journal.js';
 import { enterTirannwn, leaveTirannwn } from './pass.js';
-import { COAL_TARGET, KEEP_IDS, KIT, RETURN_KIT, STILL_FOOD, bowCarried, kitShortfall, sourceCoal, sourceKit, type Supply } from './supplies.js';
+import { COAL_TARGET, FOOD_TARGET, KEEP_IDS, KIT, RETURN_KIT, STILL_FOOD, bowCarried, kitShortfall, sourceCoal, sourceKit, type Supply } from './supplies.js';
 
 function flag(snap: QuestSnapshot, name: string): boolean {
     return snap.progress?.flags.has(name) ?? false;
@@ -62,7 +66,7 @@ function outfit(snap: QuestSnapshot, area: RegicideArea): QuestStep | null {
     }
     const junk = [...(snap.invIds ?? [])].some(([id]) => !KEEP_IDS.includes(id));
     if (junk && (snap.freeSlots ?? SLOTS_NEEDED) < SLOTS_NEEDED) {
-        return { kind: 'deposit', keep: [RG_ITEM.SHARK.name], keepIds: KEEP_IDS, bank: RG_TILE.ARDOUGNE_BANK };
+        return { kind: 'deposit', keep: QUEST_RATIONS, keepIds: KEEP_IDS, bank: RG_TILE.ARDOUGNE_BANK };
     }
     return wearGear(snap, 'weapon') ?? sourceKit(snap);
 }
@@ -81,10 +85,11 @@ function readyForTirannwn(snap: QuestSnapshot, kit: readonly Supply[]): QuestSte
 const FIRE_ARROW_SLOTS = 3;
 
 // Why: the walk back is planned. `sourceKit` only adds, so a pack that finished the still crosses carrying leftover coal and food with no room for the fire arrow. The leftovers have to be banked on the way past, which a kit list can't say and a plan can.
-const returnRun = (): PackPlan => ({
+const returnRun = (snap: QuestSnapshot): PackPlan => ({
     what: 'the walk back through the pass',
     allow: [...BOW_IDS],
-    caps: RETURN_KIT.filter(supply => supply.item.id !== RG_ITEM.SHORTBOW.id).map(supply => ({ item: supply.item, qty: supply.qty })),
+    caps: [...RETURN_KIT.filter(supply => supply.item !== RG_ITEM.SHORTBOW && supply.item !== RG_ITEM.SHARK),
+        ...rationLoadout(FOOD_TARGET, item => carried(snap, item) + banked(snap, item))],
     freeNeeded: FIRE_ARROW_SLOTS
 });
 
@@ -94,7 +99,7 @@ function crossIn(snap: QuestSnapshot): QuestStep {
     const kit = carryingBomb ? RETURN_KIT : KIT;
     // Why: shaped only on the mainland: from inside the pass a bank step aims the walk at Ardougne, the wrong side of every crossing already made.
     if (regicideArea(snap.tile) === 'mainland') {
-        const shaped = (carryingBomb ? managePack(snap, returnRun()) : null) ?? sourceKit(snap, kit);
+        const shaped = (carryingBomb ? managePack(snap, returnRun(snap)) : null) ?? sourceKit(snap, kit);
         if (shaped) {
             return shaped;
         }
@@ -187,9 +192,9 @@ const coalRun = (snap: QuestSnapshot): PackPlan => ({
     allow: [
         RG_ITEM.BARREL_TAR.id, RG_ITEM.BARREL_NAPHTHA.id, RG_ITEM.CLOTH.id,
         RG_ITEM.SULPHUR_DUST.id, RG_ITEM.QUICKLIME_DUST.id, RG_ITEM.POT.id,
-        RG_ITEM.COOKED_RABBIT.id, RG_ITEM.PICKAXE.id, RG_ITEM.PESTLE.id, RG_ITEM.COAL.id
+        RG_ITEM.COOKED_RABBIT.id, ...questPickaxes.map(p => p.id), RG_ITEM.PESTLE.id, RG_ITEM.COAL.id
     ],
-    caps: [{ item: RG_ITEM.SHARK, qty: STILL_FOOD }],
+    caps: rationLoadout(STILL_FOOD, item => carried(snap, item) + banked(snap, item)),
     freeNeeded: Math.max(0, COAL_TARGET - carried(snap, RG_ITEM.COAL))
 });
 
@@ -314,12 +319,16 @@ export function decide(snap: QuestSnapshot): QuestStep {
 }
 
 export const regicide: QuestModule = {
+    travelArea: tile => {
+        const area = regicideArea(tile);
+        return area === 'pass' || area === 'mainland' ? upassArea(tile) : area;
+    },
     record: questRecord('regicide'),
     bank: RG_TILE.ARDOUGNE_BANK,
     ownsInventory: true,
     readProgress: readRegicideProgress,
     // Why: the forest's traps are timer damage taken while crossing a chokepoint, a failed pitfall jump is a flat 15 and the tripwires poison, so the eat threshold is high.
-    sustain: { foods: [RG_ITEM.SHARK.name], eatBelowHp: 0.7 },
+    sustain: { foods: QUEST_RATIONS, eatBelowHp: 0.7 },
     warnReadiness: () =>
         `Regicide needs Underground Pass complete, Agility 56 and Crafting 10, and burns about ${COAL_TARGET} coal at the still.`,
     // Why: `no inventory change` alone hid a ground-decor refusal and a missing letter, so a parked leg says where it is, what it carries that the step is keyed on, and what the server last said. The refusal is almost always already in the chat.
@@ -336,7 +345,7 @@ export const regicide: QuestModule = {
             `regicide: ${[kit('summons', RG_ITEM.SUMMONS), kit('letter', RG_ITEM.MESSAGE), kit('pendant', RG_ITEM.PENDANT),
                 kit('spade', RG_ITEM.SPADE), kit('rope', RG_ITEM.ROPE), kit('arrows', RG_ITEM.BRONZE_ARROW),
                 `bow=${Number(bowCarried(snap))}`, kit('tinderbox', RG_ITEM.TINDERBOX), kit('coal', RG_ITEM.COAL),
-                kit('rabbit', RG_ITEM.COOKED_RABBIT), kit('food', RG_ITEM.SHARK)].join(' ')}`
+                kit('rabbit', RG_ITEM.COOKED_RABBIT), `food=${carriedRations(snap)}`].join(' ')}`
                 + ` | bomb: ${[kit('empty', RG_ITEM.BARREL), kit('tar', RG_ITEM.BARREL_TAR), kit('naphtha', RG_ITEM.BARREL_NAPHTHA),
                     kit('lidded', RG_ITEM.BARREL_LID), kit('fused', RG_ITEM.BARREL_FUSED), kit('cloth', RG_ITEM.CLOTH),
                     kit('sulphur', RG_ITEM.SULPHUR_DUST), kit('quicklime', RG_ITEM.QUICKLIME_DUST)].join(' ')}`,

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { browserBundleArtifacts, browserBundles } from '../fixtures/browser-bundles.js';
+import { browserBundleArtifacts, browserBundles, writeWallEntries } from '../fixtures/browser-bundles.js';
 
 const artifacts = [...browserBundleArtifacts, 'tinymidipcm.wasm', 'version.json'];
 
@@ -16,7 +16,7 @@ function setupPackager(root: string) {
     for (const dir of ['tools', 'public-bot', 'out', 'engine/public']) {
         mkdirSync(join(root, dir), { recursive: true });
     }
-    for (const file of ['tools/pack-rs2b0t.sh', 'public-bot/bot.html', 'public-bot/multibox.html']) {
+    for (const file of ['tools/pack-rs2b0t.sh', 'tools/copy-wall-client.sh', 'public-bot/bot.html', 'public-bot/multibox.html']) {
         copyFileSync(join(repo, file), join(root, file));
     }
     for (const file of ['collision.lcnav.gz', 'worldmap-basemap.manifest.json']) {
@@ -91,6 +91,7 @@ for (const [changed, entry] of Object.entries(workers)) {
         const root = mkdtempSync(join(tmpdir(), 'pack-workers-'));
         try {
             setupPackager(root);
+            await writeWallEntries(root);
             symlinkSync(join(repo, 'bot.bundle.ts'), join(root, 'bot.bundle.ts'));
             await Bun.write(join(root, 'package.json'), JSON.stringify({ type: 'module', scripts: { 'build:bot': 'bun --no-install bot.bundle.ts' } }));
             await Bun.write(join(root, 'src/client/3rdparty/tinymidipcm/tinymidipcm.wasm'), '');

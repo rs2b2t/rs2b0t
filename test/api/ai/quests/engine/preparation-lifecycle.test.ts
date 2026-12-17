@@ -97,6 +97,17 @@ test('a mid-quest food request reaches preparation after the bank refresh', asyn
     expect(state.questActions).toBe(0);
 });
 
+test('a missing stage ingredient survives the preparation bank refresh', async () => {
+    const { engine, host } = fixture();
+    const items = [{ item: 'Bat bones', count: 1 }];
+    spyOn(runemysteries, 'decide').mockReturnValue({ kind: 'wait', reason: 'gather Bat bones', prepareItems: items });
+    spyOn(QuestBankReset.prototype, 'prepare').mockResolvedValue(true);
+    const prepare = mock(async () => 'working' as const);
+    host.prepare = prepare;
+    await engine.execute();
+    expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ items }));
+});
+
 test('another Restart during partial recovery preserves and restores the original loadout', async () => {
     const { engine, state } = fixture();
     let pack: RecoveryItem[] = [{ id: 1438, name: 'Air talisman', count: 1 }];
@@ -225,4 +236,20 @@ test('bank recovery uses the stock it just saw instead of triggering a second pr
     expect(bankingAgain).not.toHaveBeenCalled();
     expect(state.questActions).toBe(1);
     expect(state.withdrawals).toEqual(['Coins', 'Trout']);
+});
+
+test('a death during preparation retains the activity in the inbox and retries the loadout', async () => {
+    const { engine, host } = fixture();
+    pendingPreparation(engine);
+    engine['preparation']!.phase = 'work';
+    const report = mock();
+    host.reportQuest = report;
+    host.prepare = async () => {
+        host.consumeDeath = () => ({ preparationStep: 'Collect lockpicks' });
+        return 'working';
+    };
+    host.preparationStatus = () => 'Quest preparation attempt 1/3: player died';
+    await engine.execute();
+    expect(report).toHaveBeenCalledWith(expect.objectContaining({ reason: 'died during quest preparation', step: 'Collect lockpicks' }));
+    expect(engine['preparation']).toMatchObject({ phase: 'restore', retry: true });
 });

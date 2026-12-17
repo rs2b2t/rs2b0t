@@ -1,3 +1,4 @@
+import { QUEST_FOOD_ITEMS } from '../../food.js';
 import { itemName } from '#/bot/data/itemName.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { reader } from '../../../../../adapter/ClientAdapter.js';
@@ -635,14 +636,11 @@ async function freeSlotForOre(log: (m: string) => void): Promise<void> {
         EW_ITEM.LEATHER.id, EW_ITEM.COAL.id, EW_ITEM.COINS.id,
         1265, 1267, 1269, 1271, 1273, 1275 // pickaxes
     ]);
-    const food = Inventory.items().find(i => {
-        const n = i.name?.toLowerCase() ?? '';
-        return (n.includes('lobster') || n.includes('swordfish') || n.includes('salmon') || n.includes('trout'))
-            && i.actions().some(a => a.toLowerCase() === 'drop');
-    });
-    const junk = food ?? Inventory.items().find(i =>
+    const pack = Inventory.items();
+    const droppable = pack.filter(item => item.actions().some(action => action.toLowerCase() === 'drop'));
+    const food = [...QUEST_FOOD_ITEMS].reverse().find(food => droppable.some(item => item.id === food.id));
+    const junk = droppable.find(item => item.id === food?.id) ?? droppable.find(i =>
         i.id !== undefined && !keep.has(i.id) && dropProtected(i.id, 'elemental_workshop') === null
-        && i.actions().some(a => a.toLowerCase() === 'drop')
     );
     if (!junk) {
         log('inventory full and nothing safe to drop for Elemental ore');

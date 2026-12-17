@@ -5,7 +5,7 @@ import { Inventory } from '../../inventory/Inventory.js';
 import { scriptFood } from '../../loadout/loadoutPlan.js';
 import { FOOD_OPTIONS, foodCount, foodForms, foodHealAmount, isFoodItem } from '../food.js';
 
-const BEST_FOOD = 'Best available food';
+export const BEST_FOOD = 'Best available food';
 
 export const HUNT_FOOD_SETTING: SettingDef = {
     type: 'string', default: BEST_FOOD, options: [BEST_FOOD, '', ...FOOD_OPTIONS],

@@ -11,6 +11,8 @@ export {
     wornItem as worn
 } from '../../engine/snapshotItems.js';
 
+export const PASS_ARROW_TARGET = 10;
+
 export interface UpassItem {
     id: number;
     name: string;
@@ -160,6 +162,7 @@ export const UP_TILE = {
     BRIDGE_WEST: new Tile(2442, 9716, 0),
     BRIDGE_LEVER: new Tile(2436, 9716, 0),
 
+    ROCKSWING_ANCHOR: new Tile(2460, 9699, 0),
     ROCKSWING_WEST: new Tile(2462, 9699, 0),
     ROCKSWING_EAST: new Tile(2466, 9699, 0),
     GRID_PIT: new Tile(2395, 9559, 0),
@@ -276,6 +279,10 @@ export type UpassArea =
     | 'voyage'
     | 'unknown';
 
+export function inDwarvesCave(area: UpassArea): boolean {
+    return area === 'dwarves' || area === 'kalrag';
+}
+
 const passSquares = new Set(['0/37/149', '0/37/150', '0/37/151', '0/38/150', '0/38/151', '0/39/151',
     '0/36/153', '0/36/154', '1/33/71', '1/33/72', '1/33/73', '1/31/73']);
 
@@ -301,7 +308,7 @@ export function upassArea(tile: QuestSnapshot['tile']): UpassArea {
     if (level === 1 && x >= 1984 && x <= 2047 && z >= 4672 && z <= 4735) {
         return 'voyage';
     }
-    if (x >= 2304 && x <= 2367) {
+    if (level === 0 && x >= 2304 && x <= 2367) {
         if (z >= 9856 && z <= 9919) return 'kalrag';
         if (z >= 9792 && z <= 9855) return 'dwarves';
     }

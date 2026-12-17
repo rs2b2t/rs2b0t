@@ -1,3 +1,6 @@
+import { ITEMS_BY_NAME } from '../../../data/itemIndex.js';
+import { wearClueArmour } from './clueArmour.js';
+import { bus } from '../../events/EventBus.js';
 import type { PathPolicy } from '../../../event/webwalk/types.js';
 import { openClueBank } from './bankAccess.js';
 import { crossesClueDuel, walkAcrossClueDuel } from './duelTravel.js';
@@ -92,6 +95,7 @@ export interface SolveClueHost {
     weaponName?(): string;
     rangedLoadout?(): GuardianRangedLoadout | undefined;
     enabled?(): boolean;
+    wearBestArmour?: boolean;
     retryAbandoned?: boolean;
     discardAbandoned?: boolean;
     beforeStep?(id: number): 'prepare' | 'abandon' | undefined;
@@ -167,7 +171,18 @@ export class SolveClue implements Task {
             && !(Bank.ready() && this.blockedBankKit !== null && this.blockedBankKit !== this.preparationFingerprint(true));
     }
 
-    private blockHardKit(): void {
+    private reportBlocked(reason: string, step: string): void {
+        const leg = ClueExecutor.current;
+        const clueId = heldClueLikeId() ?? leg?.clueId ?? null;
+        bus.emit('activity.failure', {
+            kind: 'clue', clueId, step, reason,
+            evidence: { leg: leg?.clueId === clueId ? leg : undefined,
+                inventory: Inventory.items().map(i => [i.id, i.count]), equipment: Equipment.items().map(i => [i.id, i.count]) }
+        });
+    }
+
+    private blockHardKit(reason = 'guardian supplies unavailable'): void {
+        if (this.blockedKit === null) this.reportBlocked(reason, 'prepare hard clue supplies');
         this.blockedKit = this.preparationFingerprint();
         if (Bank.ready()) this.blockedBankKit = this.preparationFingerprint(true);
     }
@@ -239,6 +254,7 @@ export class SolveClue implements Task {
         this.bankedThisSolve = false;
         const id = heldClueScrollId();
         if (!this.hardTrail && !(id !== null && CLUE_DB[id]?.obj.includes('_hard_'))) return;
+        if (!this.deathBlocked) this.reportBlocked('player died', ClueExecutor.current?.step ?? 'solve hard clue');
         ClueExecutor.noteDeath();
         this.deathBlocked = true;
         this.retreatPending = false;
@@ -397,7 +413,7 @@ export class SolveClue implements Task {
         this.status = 'solving';
         this.host.setStatus('solving clue trail');
         let outcome = await ClueExecutor.solveHeldClue(m => this.host.log(`[clue] ${m}`),
-            () => this.entranaStripped && heldClueScrollId() !== null && !heldClueNeedsEntranaStrip(), this.host.rangedLoadout?.(), this.host.beforeStep);
+            () => this.entranaStripped && heldClueScrollId() !== null && !heldClueNeedsEntranaStrip(), this.host.rangedLoadout?.(), this.host.beforeStep, !this.host.retryAbandoned || this.retriedAbandonment);
         if (outcome === 'supplies-needed') {
             this.bankedThisSolve = false;
             this.retreatPending = Game.inCombat();
@@ -406,7 +422,7 @@ export class SolveClue implements Task {
                 this.retreatPending = false;
                 this.bankedThisSolve = true;
                 outcome = await ClueExecutor.solveHeldClue(m => this.host.log(`[clue] ${m}`),
-                    () => this.entranaStripped && heldClueScrollId() !== null && !heldClueNeedsEntranaStrip(), this.host.rangedLoadout?.(), this.host.beforeStep);
+                    () => this.entranaStripped && heldClueScrollId() !== null && !heldClueNeedsEntranaStrip(), this.host.rangedLoadout?.(), this.host.beforeStep, !this.host.retryAbandoned || this.retriedAbandonment);
             } else if (this.blockedKit === null) {
                 this.status = 'waiting for hard kit bank';
                 return;
@@ -632,14 +648,20 @@ export class SolveClue implements Task {
         const deposit = (): Promise<void> => Bank.depositAllMatching(name => !protectedNames.has(name.toLowerCase()));
         await deposit();
         const worn = Equipment.items();
-        if (worn.length > 0) this.entranaStripped = true;
+        if (worn.length > 0 || this.host.wearBestArmour) this.entranaStripped = true;
         if (!Bank.isOpen() || Inventory.free() < worn.length) return false;
         if (worn.length > 0) {
             if (!(await Bank.close()) || !(await Execution.delayUntil(() => !Bank.isOpen(), 3000))) return false;
             for (const item of worn) {
                 const name = item.name;
                 if (!name || EventSignal.pending()) return false;
-                if ((!this.hardTrail || !GUARDIAN_WEAPON_IDS.includes(item.id))
+                const slot = ITEMS_BY_NAME.get(name.toLowerCase())?.[0]?.slot;
+                const conflictsWithWeapon = slot === 'lefthand' && this.trailWeapon &&
+                    ITEMS_BY_NAME.get(this.trailWeapon.toLowerCase())?.some(piece => piece.twoHanded);
+                if (this.host.wearBestArmour && slot && slot !== 'righthand') {
+                    this.strippedGear = this.strippedGear.filter(old => ITEMS_BY_NAME.get(old.toLowerCase())?.[0]?.slot !== slot);
+                }
+                if (!conflictsWithWeapon && (!this.hardTrail || !GUARDIAN_WEAPON_IDS.includes(item.id))
                     && !this.strippedGear.some(n => n.toLowerCase() === name.toLowerCase())) {
                     this.strippedGear.push(name);
                 }
@@ -686,7 +708,7 @@ export class SolveClue implements Task {
             this.status = `hard kit: ${hardClueKit(hardKitSnapshot(true, this.host.rangedLoadout?.()), this.host.hardFoodTarget)}`;
             this.host.log(`[clue] ${this.status}`);
             this.host.setStatus(this.status);
-            this.blockHardKit();
+            this.blockHardKit(this.status);
             await Bank.close();
             return false;
         }
@@ -765,9 +787,11 @@ export class SolveClue implements Task {
         if (this.hardTrail && !(await stockHardWeapon(entranaStrip, name => {
             if (!this.strippedGear.includes(name)) this.strippedGear.push(name);
         }, this.host.weaponName?.(), this.host.hardFoodTarget, this.host.rangedLoadout?.()))) {
-            this.blockHardKit();
+            this.blockHardKit('could not stock guardian weapon');
             return false;
         }
+
+        if (this.host.wearBestArmour && !entranaStrip && !await wearClueArmour(isKeep, m => this.host.log(m))) return false;
 
         if (entranaStrip && (Equipment.items().length > 0 || namesHaveEntranaRestrictedGear([
             ...Inventory.items().map(i => i.name ?? ''),
@@ -795,7 +819,7 @@ export class SolveClue implements Task {
             const result = await this.stockJungleKit();
             if (result !== 'ready') {
                 this.host.setStatus(`[clue] needs ${jungleKitMissing().join(', ')}`);
-                if (result === 'missing') this.blockHardKit();
+                if (result === 'missing') this.blockHardKit(`missing ${jungleKitMissing().join(', ')}`);
                 return false;
             }
         }
@@ -803,7 +827,6 @@ export class SolveClue implements Task {
         const scrollIsCoord = scrollId !== null && CLUE_DB[scrollId]?.needsSextant === true;
         const fetchingCoordTools = scrollIsCoord && !hasAllTrio() && hasCoordClueHeld();
 
-        // Runes before food: both loops stop on a full pack and food is the bulky one.
         await this.stockTeleports(kit);
 
         const foodBudget = () => trailFoodTarget({
@@ -816,8 +839,12 @@ export class SolveClue implements Task {
         const food = this.host.foodName();
         const puzzleSlots = puzzleId !== undefined && Inventory.countById(puzzleId) === 0 ? 1 : 0;
         if (this.hardTrail) {
+            const reserved = (fetchingCoordTools ? COORD_TOOL_SLOTS : 0) + puzzleSlots;
             const bankable = [...this.strippedGear, ...(puzzleId !== undefined ? ['Sextant', 'Watch', 'Chart'] : [])];
-            if (!(await stockHardSupplies((fetchingCoordTools ? COORD_TOOL_SLOTS : 0) + puzzleSlots, bankable, this.host.hardFoodTarget))) {
+            const optionalRunes = kit.runes.map(rune => rune.name)
+                .sort((a, b) => Number(b === 'Law rune') - Number(a === 'Law rune')).reverse();
+            if (!(await stockHardSupplies(reserved, bankable, this.host.hardFoodTarget, optionalRunes))) {
+                this.host.log(`[clue] hard supplies did not fit or withdraw: ${Inventory.count('Shark')} Sharks packed, ${Inventory.free()} slots free, ${reserved} reserved`);
                 this.blockHardKit();
                 return false;
             }

@@ -1,9 +1,11 @@
+import { QUEST_RATIONS } from '../../food.js';
+import { questPickaxe } from '../../pickaxe.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { planItemFromBank } from '../../engine/provisioning.js';
 import { bankedName, cachedBankId as banked, heldId as held, heldName, wornId as worn } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
-import { ANTIPOISON_IDS, DUEL_RING_IDS, FC_BANK, FC_ID, FC_ITEM, FC_SHOP, PICKAXES } from './areas.js';
+import { ANTIPOISON_IDS, DUEL_RING_IDS, FC_BANK, FC_ID, FC_ITEM, FC_SHOP } from './areas.js';
 import type Tile from '../../../../../geometry/Tile.js';
 import { bestBanked, bestHeld, packWeapon, wieldedWeapon } from '../../weapons.js';
 
@@ -32,7 +34,7 @@ const FC_PROVEN_COMBAT_FLOOR = {
 } as const;
 
 /** Disjoint from Caleb's 5 fish, so Sustain can't eat the quest. */
-export const FC_FOODS = ['Shark', 'Lobster', 'Trout', 'Herring'] as const;
+export const FC_FOODS = QUEST_RATIONS.filter(name => !['Tuna', 'Bass', 'Salmon', 'Shrimps', 'Swordfish'].includes(name));
 export const FOOD_WITHDRAW = 10;
 
 /** One cast of each blast, with allowance for splashes on def 173. */
@@ -93,12 +95,10 @@ export function bankedAntipoison(snap: QuestSnapshot): FcItem | null {
 }
 
 export function hasPickaxe(snap: QuestSnapshot): boolean {
-    return PICKAXES.some(p => held(snap, p.id) > 0 || worn(snap, p.id));
+    return !!questPickaxe(snap, { carriedOnly: true });
 }
 
-export function bestBankPickaxe(snap: QuestSnapshot): FcItem | null {
-    return PICKAXES.find(p => banked(snap, p.id) > 0) ?? null;
-}
+
 
 export function hasWeapon(snap: QuestSnapshot): boolean {
     return bestHeld(snap) !== null;
@@ -219,13 +219,13 @@ export function buy(item: FcItem, qty: number, shop: { npc: string; anchor: Tile
     return { kind: 'buy', item: item.name, qty, shop, estGp };
 }
 
-/** Every deposit anywhere in this quest keeps the fragments; losing one costs a re-fetch. */
-export const CREST_KEEP_IDS: readonly number[] = [
+export const CREST_PART_IDS: readonly number[] = [
     FC_ID.CREST_FROM_CALEB,
     FC_ID.CREST_FROM_AVAN,
-    FC_ID.CREST_FROM_CHRONOZON,
-    FC_ID.FAMILY_CREST
+    FC_ID.CREST_FROM_CHRONOZON
 ];
+
+export const CREST_KEEP_IDS: readonly number[] = [...CREST_PART_IDS, FC_ID.FAMILY_CREST];
 
 export function deposit(keep: string[], bank?: Tile): QuestStep {
     return { kind: 'deposit', keep, keepIds: CREST_KEEP_IDS, bank };

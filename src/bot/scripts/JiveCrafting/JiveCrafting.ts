@@ -59,7 +59,7 @@ export default class JiveCrafting extends TaskBot {
             const pick = this.settings.str('amulet', 'Gold amulet');
             this.amulet = AMULETS.find(amulet => amulet.label.toLowerCase() === pick.trim().toLowerCase()) ?? null;
             if (!this.amulet) {
-                ScriptRunner.stop(`[crafting] unknown amulet '${pick}'`);
+                this.requestFinish(`[crafting] unknown amulet '${pick}'`);
                 return;
             }
             this.log(`[crafting] stringing ${this.amulet.label} with balls of wool at the nearest bank`);
@@ -70,14 +70,14 @@ export default class JiveCrafting extends TaskBot {
         const pick = this.settings.str('product', 'Sapphire ring');
         const jewel = jewelByName(pick);
         if (!jewel) {
-            ScriptRunner.stop(`[crafting] unknown product '${pick}'`);
+            this.requestFinish(`[crafting] unknown product '${pick}'`);
             return;
         }
         this.jewel = jewel;
 
         const level = Skills.level('crafting');
         if (level < jewel.level) {
-            ScriptRunner.stop(`[crafting] ${jewel.label} needs Crafting ${jewel.level}, this account has ${level}`);
+            this.requestFinish(`[crafting] ${jewel.label} needs Crafting ${jewel.level}, this account has ${level}`);
             return;
         }
         this.log(`[crafting] making ${jewel.label} from ${GOLD_BAR}${jewel.gem ? ` + ${jewel.gem}` : ''} with the ${jewel.mould}, bank ${BANK_STAND}, furnace ${FURNACE_STAND}`);
@@ -187,7 +187,7 @@ class BankTrip implements Task {
         if (!plan.ok) {
             await Bank.close();
             bot.setStatus('stopped');
-            ScriptRunner.stop(`[crafting] ${plan.reason}`);
+            bot.requestFinish(`[crafting] ${plan.reason}`);
             return;
         }
         const lines: [string, number][] = [];

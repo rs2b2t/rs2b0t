@@ -1,6 +1,6 @@
 import type { ActivityPlan, SessionMemory } from './types.js';
 
-export function usesActivityCooldown(plan: ActivityPlan): boolean { return plan.objective === 'economy' || plan.combat === true || !!plan.quest || plan.script === 'ReclaimLawTalisman' || plan.script === 'RangingGuild' || plan.id.startsWith('stock-super-'); }
+export function usesActivityCooldown(plan: ActivityPlan): boolean { return plan.objective === 'economy' || plan.combat === true || !!plan.quest || plan.script === 'ReclaimLawTalisman' || plan.script === 'RoguesPurse' || plan.script === 'RangingGuild' || plan.id.startsWith('stock-super-'); }
 
 export class LevelerSession {
     plan: ActivityPlan | null = null;
@@ -12,11 +12,11 @@ export class LevelerSession {
 
     constructor(readonly memory: SessionMemory) {}
 
-    start(plan: ActivityPlan, now: number, random: () => number): void {
+    start(plan: ActivityPlan, now: number): void {
         this.plan = plan;
         this.memory.objective = plan.objective;
         this.memory.attempted[plan.objective] = now;
-        this.remainingMs = (10 + Math.min(1, Math.max(0, random())) * 10) * 60000;
+        this.remainingMs = 10 * 60 * 60_000;
         this.progressAt = now;
         this.progress = '';
         this.sampledAt = null;

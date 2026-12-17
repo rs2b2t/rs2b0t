@@ -247,8 +247,6 @@ export function pasteBones(log: Log): Promise<boolean> {
     return combine(TB_ID.BURNT_JOGRE_BONES, TB_ID.KARAMBWANJI_PASTE, TB_ID.PASTY_JOGRE_BONES, log);
 }
 
-// Why: the monkey deflects every melee swing while the quest is live (`opnpc2,monkey`), so the bow is worn from the start.
-
 // Why: Jogre bones fall from every corpse but a spear falls 4 times in 129, so `kills` lets a hunt outlast one kill.
 
 /** Kill up to `kills` of one NPC, stopping as soon as one of `dropIds` is in the pack. */

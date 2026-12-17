@@ -1,3 +1,4 @@
+import { WoodcutCycle } from './WoodcutCycle.js';
 import { itemName } from '#/bot/data/itemName.js';
 import {
     createReturnToAnchorTask,
@@ -77,6 +78,7 @@ import {
 import {
     AXES,
     axeReq,
+    exactTool,
     bestHeldToolNames,
     bestPickaxe,
     canWieldTool,
@@ -538,6 +540,7 @@ export default class GatheringBot extends TaskBot {
      * Forced Off under power mode (Location None).
      */
     private tickManip: TickManipProfile = profileForSetting('mine', 'Off');
+    woodcutCycle: WoodcutCycle | null = null;
     private threeTickFly = false;
     private fourTickTarget: number | null = null;
     private fourTickState: 'native' | 'sent' | 'armed' = 'native';
@@ -805,7 +808,10 @@ export default class GatheringBot extends TaskBot {
             this.tickManip = this.threeTickFly
                 ? threeTickFlyProfile()
                 : skill ? profileForSetting(skill, rawLabel) : profileForSetting('mine', 'Off');
-            if (this.tickManip.method !== 'off' && this.powerMode && !this.threeTickFly) {
+            if (this.tickManip.method === 'three-tick-chop' && !this.isMuleNonGatherer()) {
+                this.toolReqs.push(exactTool(TICK_MANIP_KNIFE));
+                this.woodcutCycle = new WoodcutCycle(this);
+            } else if (this.tickManip.method !== 'off' && this.powerMode && !this.threeTickFly) {
                 this.log(`tick manip: '${this.tickManip.label}' disabled under Bank=false (power)`);
                 this.tickManip = profileForSetting(skill ?? 'mine', 'Off');
             } else if (this.tickManip.method !== 'off') {
@@ -1004,6 +1010,8 @@ export default class GatheringBot extends TaskBot {
             && !deferDesertPurge
         ) {
             const keep = new Set(this.gearKeep.map(n => n));
+            const carrier = this.woodcutCycle?.carrier();
+            if (carrier?.name) keep.add(carrier.name);
             for (const n of toolKeepNames(this.toolReqs)) {
                 keep.add(n);
             }
@@ -2001,6 +2009,7 @@ export default class GatheringBot extends TaskBot {
     }
 
     override onStop(): void {
+        this.woodcutCycle?.stop();
         this.stopFourTick?.();
         this.stopFourTick = null;
     }
@@ -2387,6 +2396,7 @@ export default class GatheringBot extends TaskBot {
 
     /** Prefer tree-matched log, else any fletchable log in pack. */
     delayLogItem() {
+        if (this.woodcutCycle) return this.woodcutCycle.carrier();
         if (this.chopping) {
             const want = logsForTree(this.target);
             const exact = Inventory.first(want);
@@ -3652,7 +3662,7 @@ export default class GatheringBot extends TaskBot {
     async dropProducts(): Promise<void> {
         this.setStatus('dropping');
         const droppable = () => {
-            const keep = this.tickManipProfile().useKnifeDelay
+            const keep = this.woodcutCycle ? this.woodcutCycle.carrier()?.slot : this.tickManipProfile().useKnifeDelay
                 ? Inventory.items().find(item => isFletchableLogName(item.name))?.slot
                 : undefined;
             return this.products().filter(item => item.slot !== keep);
@@ -4024,7 +4034,7 @@ export default class GatheringBot extends TaskBot {
         return this.heldCount(TINDERBOX) > 0;
     }
     logCount(): number {
-        return Inventory.count(this.burnLogs);
+        return Inventory.count(this.burnLogs) - (this.woodcutCycle?.carrier()?.name === this.burnLogs ? 1 : 0);
     }
 
     bankCatchBlockedByBurn(): boolean {

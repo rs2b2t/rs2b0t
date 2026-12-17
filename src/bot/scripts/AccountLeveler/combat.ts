@@ -174,10 +174,10 @@ export function combatPlan(s: LevelerSnapshot, objective: string, memory: Sessio
             travelCoins: coins, travelItems: (camp.supplies ?? []).filter(need => !need.equip).map(need => need.item),
             combatStyle: style, meleeStyle: dragonMeleeStyle(meleeStyle as MeleeCombatStyle, weapon, [camp.target]), rangeStyle: 'rapid', spell: magic?.spell ?? 'Wind Strike', runesWithdraw: magic?.casts ?? 150,
             ...(escape ? { bankTeleport: escape.name } : {}),
-            ammo: 'Bronze arrow', ammoWithdraw: ammo.carry, useSpecial: style !== 'mage', solveClues: camp.target === 'Guard',
+            ammo: ammo.item, ammoWithdraw: ammo.carry, useSpecial: style !== 'mage', solveClues: camp.target === 'Guard',
             banking: 'Auto', food: food ?? 'Shrimps', foodWithdraw: deathWalk ? 0 : 12, panicHp: deathWalk ? 0 : 15, buryBones: s.levels.prayer < LEVELER_REGULAR_BONE_LIMIT, buryBigBones: true,
             buryBabyDragonBones: babyDragon(camp.target),
-            loot: ['Air talisman', ...SECONDARY_LOOT, ...(camp.target === 'Guard' ? ['Clue scroll'] : []), ...(resource && !resource.startsWith('#') ? [resource] : [])], avoidHerbs: [], loadout: '', bankAtLootSlots: 27
+            loot: ['Air talisman', ...SECONDARY_LOOT, ...(style === 'range' ? [ammo.item] : []), ...(camp.target === 'Guard' ? ['Clue scroll'] : []), ...(resource && !resource.startsWith('#') ? [resource] : [])], avoidHerbs: [], loadout: '', bankAtLootSlots: 27
         }
     };
 }

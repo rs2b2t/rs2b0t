@@ -1,3 +1,4 @@
+import { foodHealAmount } from '../../../combat/food.js';
 import { ITEMS_BY_ID, ITEMS_BY_NAME } from '../../../../data/itemIndex.js';
 import type { Slot } from '../../../loadout/types.js';
 import type { QuestSnapshot } from './types.js';
@@ -12,6 +13,16 @@ export function unnotedCounts(inventory: readonly PackItem[]): Map<number, numbe
         if (!item.noted) ids.set(item.id, (ids.get(item.id) ?? 0) + item.count);
     }
     return ids;
+}
+
+export function foodAllowance(items: { id: number; name: string; count: number }[], limit: number): Map<number, number> {
+    const allowed = new Map<number, number>();
+    for (const item of items.sort((a, b) => foodHealAmount(b.name) - foodHealAmount(a.name))) {
+        const qty = Math.min(limit, item.count);
+        allowed.set(item.id, qty);
+        limit -= qty;
+    }
+    return allowed;
 }
 
 function occupiedSlots(snap: QuestSnapshot): Set<Slot> {
@@ -53,13 +64,14 @@ export function retainGearAndFood(snap: QuestSnapshot, inventory: readonly PackI
         if (slot) occupied.add(slot);
     }
 
-    let food = Math.min(policy.foodLimit, Math.max(0, 28 - slots - policy.reserve));
+    const food = foodAllowance([...ids].flatMap(([id, count]) => {
+        const name = names.get(id);
+        return name && policy.foods.has(name) ? [{ id, count, name }] : [];
+    }), Math.min(policy.foodLimit, Math.max(0, 28 - slots - policy.reserve)));
     const keepIds: number[] = [];
     const caps: { id: number; qty: number }[] = [];
     for (const [id, count] of ids) {
-        const edible = policy.foods.has(names.get(id) ?? '');
-        const qty = edible ? Math.min(count, food) : retained.get(id) ?? 0;
-        if (edible) food -= qty;
+        const qty = food.get(id) ?? retained.get(id) ?? 0;
         if (qty > 0) keepIds.push(id);
         if (qty > 0 && qty < count) caps.push({ id, qty });
     }

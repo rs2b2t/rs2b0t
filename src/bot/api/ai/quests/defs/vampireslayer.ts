@@ -1,4 +1,4 @@
-import { customStep, talkTo, waitForJournal, waitStep } from '../engine/questSteps.js';
+import { customStep, prepareItem, talkTo, waitForJournal, waitStep } from '../engine/questSteps.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
 import { findSceneTarget } from '../exec/prompts.js';
 import { Execution } from '../../../execution/Execution.js';
@@ -419,9 +419,9 @@ function stageTwo(snap: QuestSnapshot, area: VampireSlayerArea): QuestStep {
     const prayer = countPrayerAction(snap, snap.prayer, prayerDoses(snap));
     if (prayer === 'drink') return customStep('drink a prayer dose before opening the Coffin', drinkPrayerDose);
     if (prayer === 'hold') {
-        return area === 'crypt'
-            ? customStep('leave the crypt until Protect from Melee has prayer points', leaveCrypt)
-            : waitStep(`Count Draynor needs Protect from Melee above ${PRAYER_FLOOR} prayer points or a prayer potion (have ${snap.prayer})`);
+        if (area === 'crypt') return customStep('leave the crypt until Protect from Melee has prayer points', leaveCrypt);
+        const potion = PRAYER_DOSES.find(name => banked(snap, name) > 0);
+        return potion ? makeSpace(snap, 1) ?? withdraw([{ name: potion, qty: 1 }]) : prepareItem('Prayer potion(3)');
     }
     return customStep('enter the crypt and defeat Count Draynor', fightCount);
 }

@@ -1,10 +1,11 @@
+import { questPickaxe } from '../../pickaxe.js';
 import { customStep, talkTo } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { gotoNpc, talkStrict } from '../../exec/primitives.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { KELI_PRINT, LEELA_STOP, OSMAN_FORGE, PA_ITEM, PA_SHOP, PA_TILE } from './areas.js';
 import { PRINCE_STAGE } from './journal.js';
-import { banked, buyItem, fromBank, grabItem, hasAnyPickaxe, held, heldItem, owned, withdrawFrom } from './supplies.js';
+import { banked, buyItem, fromBank, grabItem, held, heldItem, owned, withdrawFrom } from './supplies.js';
 
 const BAR_GP = 40;
 const WATER_GP = 20;
@@ -51,9 +52,12 @@ export function sourceWater(snap: QuestSnapshot): QuestStep | null {
 }
 
 export function sourcePickaxe(snap: QuestSnapshot): QuestStep | null {
-    if (softClayDone(snap) || owned(snap, PA_ITEM.CLAY.id) > 0 || hasAnyPickaxe(snap)) {
+    if (softClayDone(snap) || owned(snap, PA_ITEM.CLAY.id) > 0) {
         return null;
     }
+    const pick = questPickaxe(snap);
+    if (pick?.carried) return null;
+    if (pick) return withdrawFrom([{ id: pick.id, name: pick.name, qty: 1 }]);
     return grabItem(snap, PA_ITEM.PICKAXE, PA_TILE.PICKAXE_SPAWN);
 }
 

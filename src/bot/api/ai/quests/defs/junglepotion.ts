@@ -72,7 +72,7 @@ const START_DIALOGUE = [
 const HAND_IN_DIALOGUE = ['Of course!'];
 
 export function inCaves(tile: QuestSnapshot['tile']): boolean {
-    return tile !== null && tile !== undefined && tile.z >= 9400;
+    return tile !== null && tile !== undefined && tile.level === 0 && (tile.x >> 6) === 44 && (tile.z >> 6) === 148;
 }
 
 // Why: `get_*` means Trufitus has named the herb and `found_*` means it's picked, the only state he accepts it in.
@@ -168,7 +168,7 @@ export async function enterPothole(log: (m: string) => void): Promise<boolean> {
     return ok;
 }
 
-async function leavePothole(log: (m: string) => void): Promise<boolean> {
+export async function leavePothole(log: (m: string) => void): Promise<boolean> {
     if (!inCaves(Game.tile())) {
         return true;
     }

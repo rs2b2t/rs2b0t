@@ -1,3 +1,4 @@
+import { QUEST_RATIONS } from '../../food.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
@@ -141,7 +142,7 @@ async function fightSoldier(log: (m: string) => void): Promise<boolean> {
         }
         await Sustain.run();
         // Why: an empty pack is the one thing this step has to notice for itself: carrying on from here ends the run at a Lumbridge grave with its kit on the far side of the palisade.
-        if (Skills.hpFraction() < BAIL_HP && Inventory.count(RG_ITEM.SHARK.name) === 0) {
+        if (Skills.hpFraction() < BAIL_HP && !QUEST_RATIONS.some(name => Inventory.count(name) > 0)) {
             log(`breaking off the fight at ${Math.round(Skills.hpFraction() * 100)}% with no food left`);
             return false;
         }

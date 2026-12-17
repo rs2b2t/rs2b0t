@@ -1,3 +1,4 @@
+import { questPickaxe } from '../../pickaxe.js';
 import { customStep, waitStep } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
@@ -5,7 +6,6 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { Locs } from '../../../../locs/Locs.js';
 import { Traversal } from '../../../../walking/Traversal.js';
-import { DORIC_PICKAXES } from '../doric.js';
 import { cachedBankId as bankedId, heldId } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { isUnderground } from '../../exec/primitives.js';
@@ -180,27 +180,11 @@ export function pie(snap: QuestSnapshot): QuestStep {
 // Why: 8 ore leaves a 9-in-256 chance of not clearing 2 bars, and a short batch is a no-op as the loop re-derives from the bar count.
 export const ORE_PER_TRIP = 8;
 
-type Pickaxe = (typeof DORIC_PICKAXES)[number];
-
-const pickHeld = (snap: QuestSnapshot, p: Pickaxe): boolean =>
-    heldId(snap, p.id) > 0 || (snap.wornIds?.has(p.id) ?? false);
-
-/** Best-first, so the strongest pickaxe the level allows wins. */
-function bestPick(level: number, has: (p: Pickaxe) => boolean): Pickaxe | null {
-    return DORIC_PICKAXES.find(p => level >= p.level && has(p)) ?? null;
-}
-
 export function pickaxeAt(snap: QuestSnapshot, miningLevel: number): QuestStep | null {
-    if (bestPick(miningLevel, p => pickHeld(snap, p))) {
-        return null;
-    }
-    if (!snap.bankKnown) {
-        return scanBank;
-    }
-    const banked = bestPick(miningLevel, p => bankedId(snap, p.id) > 0);
-    if (banked) {
-        return withdraw([{ name: banked.name, qty: 1, id: banked.id }]);
-    }
+    const pick = questPickaxe(snap, { mining: miningLevel });
+    if (pick?.carried) return null;
+    if (!snap.bankKnown) return scanBank;
+    if (pick) return withdraw([{ name: pick.name, qty: 1, id: pick.id }]);
     return { kind: 'grabGround', item: 'Bronze pickaxe', anchor: KS_TILE.PICKAXE_SPAWN, waitIfMissing: true };
 }
 

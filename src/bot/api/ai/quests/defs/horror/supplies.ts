@@ -1,5 +1,6 @@
-import { customStep, waitStep } from '../../engine/questSteps.js';
+import { customStep, prepareItem, waitStep } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
+import { ITEMS_BY_NAME } from '../../../../../data/itemIndex.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
@@ -14,7 +15,8 @@ import { cachedBankId as bankedId, heldId } from '../../engine/snapshotItems.js'
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { findSceneTarget, useOnLoc } from '../../exec/prompts.js';
 import { smithNails } from '../dragonslayer/supplies.js';
-import { PICKAXES, bankedPickaxe, liveBestWeapon } from '../../weapons.js';
+import { questPickaxe } from '../../pickaxe.js';
+import { liveBestWeapon } from '../../weapons.js';
 import {
     ARCHERY_SHOP, GENERAL_SHOP, HD_ID, HD_ITEM, HD_LOC, HD_TILE, RUNE_SHOP, SWORD_SHOP
 } from './areas.js';
@@ -165,13 +167,12 @@ export function nails(snap: QuestSnapshot): QuestStep {
         if (fromSteel) {
             return fromSteel;
         }
-        // Prefer the best owned pickaxe; the ground-spawn fallback is bronze.
-        const pick = bankedPickaxe(snap.bankIds, snap.attack ?? 0);
-        if (pick && !PICKAXES.some(p => heldId(snap, p.id) > 0 || (snap.wornIds?.has(p.id) ?? false))) {
+        const pick = questPickaxe(snap);
+        if (pick && !pick.carried) {
             return withdraw([{ name: pick.name, qty: 1, id: pick.id }]);
         }
     }
-    return { kind: 'custom', name: `smith ${need} nails`, run: log => smithNails(need, log) };
+    return { kind: 'custom', name: `smith ${need} nails`, run: log => smithNails(need, log, snap) };
 }
 
 // Why: both the Range and the Furnace are `forceapproach=east`, which rotates with placement: the Yanille range is angle 0 so east is east, the Ardougne furnace angle 2 so its "east" is west.
@@ -294,27 +295,31 @@ function swampTar(snap: QuestSnapshot): QuestStep {
         ?? { kind: 'grabGround', item: HD_ITEM.SWAMP_TAR, anchor: HD_TILE.SWAMP_TAR, waitIfMissing: true };
 }
 
+function bankedRunes(snap: QuestSnapshot, id: number, name: string, qty: number): QuestStep | null {
+    const step = fromBank(snap, id, name, qty);
+    if (step?.kind !== 'withdraw') return step;
+    const food = ITEMS_BY_NAME.get(QuestFood.name?.trim().toLowerCase() ?? '')?.find(item => item.consumable === 'eat');
+    if (!food) return step;
+    return {
+        ...step,
+        items: step.items.map(item => ({ ...item, stackable: true })),
+        room: { caps: [{ id: food.id, qty: FOOD_TARGET }] }
+    };
+}
+
 // Why: split out of {@link dungeonKit} because with nav teleports on it's worth a Varrock counter before the 10-bar barcrawl, and a hop is only planned when the live pack can pay for it.
 // Why: law isn't in {@link kit}, which runs every decide tick: `smithNails` banks the pack for ore and law isn't on its keep-list, so a per-tick top-up and the nails leg would deposit each other's work forever.
 
 /** The rune kit, law from the bank, the elements from Aubury. */
 export function runeKit(snap: QuestSnapshot, teleports = Traversal.teleportsEnabled()): QuestStep | null {
     if (teleports && heldId(snap, HD_ID.LAW_RUNE) < LAW_LOW) {
-        // Why: `bankIds` is blank until a booth has been opened, so an unread bank can't be called empty or the toggle does nothing.
-        if (!snap.bankKnown) {
-            return scanBank;
-        }
-        const banked = bankedId(snap, HD_ID.LAW_RUNE);
-        if (banked > 0) {
-            return withdraw([{
-                name: HD_ITEM.LAW_RUNE, qty: Math.min(LAW_RUNES, banked), id: HD_ID.LAW_RUNE
-            }]);
-        }
+        const law = bankedRunes(snap, HD_ID.LAW_RUNE, HD_ITEM.LAW_RUNE, LAW_RUNES);
+        if (law) return law;
     }
     for (const rune of RUNES) {
         // Half is the top-up mark: buying the last 100 after every splash would walk the bot back to Varrock mid-quest.
         if (heldId(snap, rune.id) < rune.qty / 2) {
-            return fromBank(snap, rune.id, rune.name, rune.qty)
+            return bankedRunes(snap, rune.id, rune.name, rune.qty)
                 ?? buy(rune.name, rune.qty - heldId(snap, rune.id), RUNE_SHOP, 20_000);
         }
     }
@@ -380,8 +385,8 @@ export function prayerKit(snap: QuestSnapshot, juniorFirst: boolean, prayerLevel
     }
     const draw = doseDraw(short, snap.bankIds ?? new Map<number, number>());
     if (draw.missing > 0) {
-        // Why: nothing sells prayer potions, so a bank short of them is a park, not a shop trip.
-        return waitStep(`${draw.missing} prayer potion doses short for the cavern fights (${need} points asked, ${snap.prayer} on the bar)`);
+        const brewed = heldId(snap, 139) + bankedId(snap, 139);
+        return prepareItem('Prayer potion(3)', brewed + Math.ceil(draw.missing / 3));
     }
     return withdraw(draw.lines);
 }

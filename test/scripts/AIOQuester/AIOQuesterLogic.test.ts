@@ -35,6 +35,13 @@ describe('selectSustainConsumable', () => {
         }
     });
 
+    test('chooses the strongest fitting bite even when it is later in the backpack', () => {
+        const pack = [food('Lobster'), food('Shark'), food('Manta ray')];
+        const policy = ['lobster', 'shark', 'manta ray'];
+        expect(selectSustainConsumable(pack, policy, 30, 52)?.item).toBe(pack[2]);
+        expect(selectSustainConsumable(pack, policy, 32, 52)?.item).toBe(pack[1]);
+    });
+
     test('uses the inclusive no-overheal boundary for the selected Cake form', () => {
         const lobster = food('Lobster');
         const cake = food('Cake');

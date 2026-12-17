@@ -1,4 +1,6 @@
-import { waitStep } from '../../engine/questSteps.js';
+import { QuestFood } from '../../food.js';
+import { questPickaxe } from '../../pickaxe.js';
+import { prepareItem, waitStep } from '../../engine/questSteps.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { cachedBankId as banked, heldId as held, inventoryAndBankCount as owned } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
@@ -54,7 +56,6 @@ export function source(
     return { kind: 'buy', item: item.name, qty: missing, shop, estGp: missing * unitGp };
 }
 
-/** Bank-only item; wait for the user when the bank has none. */
 export function bankOnly(snap: QuestSnapshot, item: WatchtowerItem, qty: number = 1): QuestStep | null {
     if (held(snap, item.id) >= qty) {
         return null;
@@ -66,7 +67,7 @@ export function bankOnly(snap: QuestSnapshot, item: WatchtowerItem, qty: number 
     if (inBank > 0) {
         return withdrawFrom([{ name: item.name, id: item.id, qty: Math.min(qty - held(snap, item.id), inBank) }]);
     }
-    return waitStep(`no ${item.name} in the bank — it is a drop-only item`);
+    return prepareItem(item.name, qty);
 }
 
 export function sourceCoins(snap: QuestSnapshot, want: number): QuestStep | null {
@@ -104,6 +105,9 @@ export function sourcePestle(snap: QuestSnapshot): QuestStep | null {
 
 /** Source a pickaxe, or null when one is held. */
 export function sourcePickaxe(snap: QuestSnapshot): QuestStep | null {
+    const pick = questPickaxe(snap);
+    if (pick?.carried) return null;
+    if (pick) return fitSupplies(snap, withdrawFrom([{ name: pick.name, id: pick.id, qty: 1 }]));
     return source(snap, WT_ITEM.PICKAXE, 1, ARDOUGNE_ADVENTURER, PICKAXE_PRICE);
 }
 
@@ -139,7 +143,7 @@ export function sourceFood(snap: QuestSnapshot, want: number): QuestStep | null 
             return { kind: 'withdraw', items: [{ name: food, qty: Math.min(want - carried, inBank, Math.max(0, (snap.freeSlots ?? 28) - 2)) }], bank: WT_TILE.YANILLE_BANK };
         }
     }
-    return waitStep('no food in the bank for the shaman enclave');
+    return { kind: 'wait', reason: 'restock food for the shaman enclave', prepareFood: { item: QuestFood.name || 'Lobster', count: want } };
 }
 
 // Why: the bank supplies the kit in one go; sourcing item by item costs a trip each from wherever the quest has got to.
@@ -153,6 +157,7 @@ export function questKit(snap: QuestSnapshot, foodWant: number): QuestStep | nul
     }
     const items: { name: string; id?: number; qty: number }[] = [];
     for (const item of phaseItems(snap)) {
+        if (snap.wornIds?.has(item.id) || snap.worn.has(item.name.toLowerCase())) continue;
         const missing = 1 - held(snap, item.id);
         if (missing > 0 && banked(snap, item.id) > 0) {
             items.push({ name: item.name, id: item.id, qty: missing });

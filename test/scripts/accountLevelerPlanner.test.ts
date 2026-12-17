@@ -220,3 +220,25 @@ test('uneven melee levels catch up to the next milestone and respect a lower pro
     s.levels.attack = 23;
     expect(planNext(s, memory, () => 0)).toMatchObject({ plan: { objective: 'defence' } });
 });
+
+test("Herblore uses Rogue's purse when the wall is unlocked and potion materials are missing", () => {
+    const s = trained();
+    s.levels.herblore = 3;
+    s.quests['Druidic Ritual'] = true;
+    const memory = { ...emptyMemory(), objective: 'herblore' };
+    const plan = () => planNext(s, memory, () => 0);
+    s.jungleStage = 8;
+    expect(plan()).not.toMatchObject({ plan: { script: 'RoguesPurse' } });
+    s.jungleStage = 9;
+    expect(plan()).toMatchObject({ kind: 'activity', queue: [{ script: 'RoguesPurse', needs: [{ item: 'Coins', carry: 100 }] }] });
+    s.jungleStage = undefined;
+    s.quests['Jungle Potion'] = true;
+    s.stock['#199'] = 10;
+    expect(plan()).toMatchObject({ plan: { script: 'HerbCleaner' } });
+    Object.assign(s.stock, { 'guam leaf': 14, 'eye of newt': 14, 'vial of water': 14 });
+    expect(plan()).toMatchObject({ plan: { script: 'PotionMaker' } });
+    delete s.stock['#199'];
+    delete s.stock['vial of water'];
+    memory.cooldowns['rogues-purse'] = s.now + 60000;
+    expect(plan()).not.toMatchObject({ plan: { script: 'RoguesPurse' } });
+});

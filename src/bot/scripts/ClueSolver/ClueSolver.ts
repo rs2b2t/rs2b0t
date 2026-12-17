@@ -62,6 +62,7 @@ export default class ClueSolver extends TaskBot {
                 this.setStatus(s);
             },
             beforeStep: id => !this.settings.bool('allowClueWilderness', true) && clueRequirements(id).wilderness ? 'abandon' : undefined,
+            wearBestArmour: true,
             retryAbandoned: this.delegated,
             discardAbandoned: this.delegated,
             isFood: name => foodPat !== '' && (name ?? '').toLowerCase().includes(foodPat),

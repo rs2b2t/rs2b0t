@@ -80,7 +80,7 @@ test('established combat supplies progress from catching to cooking to equipped 
         const next=planNext(s,session.memory,()=>0);
         expect(next.kind).toBe('activity');if(next.kind!=='activity')return;
         scripts.push(next.plan.script);validate(next.plan,s);
-        session.start(next.plan,s.now,()=>0);
+        session.start(next.plan,s.now);
         for(const need of next.plan.needs) if(supplyOffer(need.item))s.stock[need.item.toLowerCase()]=need.count;
         if(next.plan.output)s.stock[next.plan.output.item.toLowerCase()]=next.plan.output.count;
         session.complete(s.now+100,true);s.now+=1000;

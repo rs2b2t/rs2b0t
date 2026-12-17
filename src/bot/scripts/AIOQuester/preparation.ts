@@ -1,5 +1,6 @@
 import type { QuestPreparationRequest } from '../../api/ai/quests/engine/preparationTypes.js';
 import { questSupplyProducer } from './supplyProducers.js';
+import Tile from '../../geometry/Tile.js';
 import { FISH, WOODS } from '../AccountLeveler/catalog.js';
 import { membersReady } from '../AccountLeveler/locations.js';
 import { methodFor, producer } from '../AccountLeveler/methods.js';
@@ -22,13 +23,23 @@ export function planPreparation(snapshot: LevelerSnapshot, request: QuestPrepara
         if (chain.includes(plan.id) || chain.length >= 20) return blocked(`Preparation dependency cycle: ${[...chain, plan.id].join(' -> ')}`);
         let budget = 0;
         for (const need of plan.needs) {
-            const missing = need.count - stockOf(s, requirementKey(need));
+            const emptyVials = need.item === 'Vial of water' ? Math.max(0, stockOf(s, 'Vial') - (plan.needs.find(n => n.item === 'Vial')?.count ?? 0)) : 0;
+            const missing = need.count - stockOf(s, requirementKey(need)) - emptyVials;
             if (missing <= 0) continue;
-            if (s.unavailableItems?.includes(need.item.toLowerCase())) return blocked(`Supplier unavailable for ${need.item}`);
+            const unavailable = s.unavailableItems?.includes(need.item.toLowerCase());
             const offer = supplyOffer(need.item);
+            const travelFunds = Math.max(200, plan.needs.find(n => n.item === 'Coins')?.count ?? 0);
+            const canBuy = offer && budget + purchaseBudget(offer, missing) + travelFunds <= stockOf(s, 'Coins');
+            if (need.item === 'Vial of water' && (unavailable || !canBuy)) {
+                const vials: ActivityPlan = { id: 'quest-empty-vials', label: 'Collect empty vials on Entrana', objective: 'supplies',
+                    script: 'QuestGroundSupply', travel: new Tile(2808, 3343, 0), settings: { item: 'Vial' }, needs: [],
+                    output: { item: 'Vial', count: stockOf(s, 'Vial') + Math.min(27, missing) } };
+                return { kind: 'activity', plan: vials, queue: [vials, plan] };
+            }
+            if (unavailable) return blocked(`Supplier unavailable for ${need.item}`);
             if (offer) {
                 budget += purchaseBudget(offer, missing);
-                if (budget + Math.max(200, plan.needs.find(n => n.item === 'Coins')?.count ?? 0) > stockOf(s, 'Coins')) return blocked(`Not enough Coins to buy ${need.item} and keep travel funds`);
+                if (!canBuy) return blocked(`Not enough Coins to buy ${need.item} and keep travel funds`);
                 continue;
             }
             const fish = FISH.find(f => [f.food.toLowerCase(), `raw ${f.food.toLowerCase()}`].includes(need.item.toLowerCase()));
@@ -38,7 +49,8 @@ export function planPreparation(snapshot: LevelerSnapshot, request: QuestPrepara
                 ...(raw || stockOf(s, `Raw ${fish.food.toLowerCase()}`) === 0 ? { fishing: fish.level } : {}),
                 ...(!raw ? { cooking: fish.cooking } : {})
             } : wood ? { woodcutting: wood.level } : need.item === 'Iron ore' ? { mining: 30 } : need.item === 'Iron bar' ? { smithing: 15 } : need.item.toLowerCase() === 'cake' ? { thieving: 5 }
-                : need.item.toLowerCase() === 'agility potion(3)' ? { herblore: 34 } : {};
+                : need.item.toLowerCase() === 'unpowered orb' ? { crafting: 46 } : need.item === 'Lockpick' ? { agility: 57 } : need.item === 'Gold bar' ? { smithing: 40 } : need.item === 'Gold ore' ? { mining: 40 }
+                    : need.item.toLowerCase() === 'prayer potion(3)' ? { herblore: 38 } : need.item.toLowerCase() === 'agility potion(3)' ? { herblore: 34 } : {};
             const deficit = Object.entries(levels).find(([skill, level]) => s.levels[skill] < level);
             const dependency = deficit ? train(deficit[0], deficit[1], [...chain, plan.id]) : (() => {
                 if (raw && fish && ['Lobster', 'Shark'].includes(fish.food) && !membersReady(s)) {
@@ -48,7 +60,7 @@ export function planPreparation(snapshot: LevelerSnapshot, request: QuestPrepara
                     return resolve({ id: 'fishing-travel-food', label: 'Food for coastal fishing travel', objective: plan.objective,
                         script: '', settings: {}, needs: [{ item: 'Shrimps', count: 12, carry: 0 }] }, [...chain, plan.id]);
                 }
-                const producerPlan = questSupplyProducer(s, need, memory, random) ?? producer(s, plan.objective, need, memory, random);
+                const producerPlan = questSupplyProducer(s, need, memory, random, request.items ?? []) ?? producer(s, plan.objective, need, memory, random);
                 if (producerPlan?.script === 'CookBot' && fish && !raw) {
                     const rawItem = `Raw ${fish.food.toLowerCase()}`;
                     const banked = stockOf(s, rawItem);

@@ -1,3 +1,4 @@
+import { liveQuestPickaxe, questPickaxe, questPickaxes } from '../pickaxe.js';
 import { customStep, waitForJournal, waitStep } from '../engine/questSteps.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
 import { normalizeJournal as journalText } from '../journalText.js';
@@ -9,15 +10,12 @@ import { Reachability } from '../../../../event/webwalk/geometry/Reachability.js
 import Tile from '../../../../geometry/Tile.js';
 import { Traversal } from '../../../walking/Traversal.js';
 import { ChatDialog } from '../../../ui/dialogue/ChatDialog.js';
-import { Equipment } from '../../../equipment/Equipment.js';
 import { Inventory } from '../../../inventory/Inventory.js';
 import { Quests } from '../../../ui/questlog/Quests.js';
 import { Skills } from '../../../skills/Skills.js';
 import { GroundItems } from '../../../grounditems/GroundItems.js';
 import { Locs } from '../../../locs/Locs.js';
 import { ROCK_TYPES } from '../../../../data/miningRocks.js';
-import { createPickaxes } from '../../../../data/pickaxes.js';
-import { PICKAXES } from '../../../acquisition/Tools.js';
 import { questRecord } from '../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { gotoNpc, talkStrict, type NpcStop } from '../exec/primitives.js';
@@ -36,16 +34,7 @@ export const DORIC_ITEM = {
     BRONZE_PICKAXE: { name: 'Bronze pickaxe', id: 1265 }
 } as const;
 
-const PICKAXE_ID: Readonly<Record<string, number>> = Object.fromEntries(
-    createPickaxes().map(({ name, id }) => [name, id])
-);
-
-/** Best-first, matching the server's Mining-level gates. */
-export const DORIC_PICKAXES = PICKAXES.map(pickaxe => ({
-    name: pickaxe.name,
-    id: PICKAXE_ID[pickaxe.name],
-    level: pickaxe.level
-}));
+export const DORIC_PICKAXES = questPickaxes.map(({ name, id, level }) => ({ name, id, level }));
 
 type Material = typeof DORIC_ITEM.CLAY | typeof DORIC_ITEM.COPPER | typeof DORIC_ITEM.IRON;
 type Mineable = 'Clay' | 'Copper' | 'Iron';
@@ -110,23 +99,6 @@ function heldCount(snap: QuestSnapshot, item: Material): number {
 function bankedCount(snap: QuestSnapshot, item: Material): number {
     if (snap.bankIds !== undefined) return snap.bankIds.get(item.id) ?? 0;
     return snap.bank?.get(item.name.toLowerCase()) ?? 0;
-}
-
-function pickHeld(snap: QuestSnapshot, pickaxe: (typeof DORIC_PICKAXES)[number]): boolean {
-    if (snap.invIds !== undefined || snap.wornIds !== undefined) {
-        return (snap.invIds?.get(pickaxe.id) ?? 0) > 0 || (snap.wornIds?.has(pickaxe.id) ?? false);
-    }
-    const name = pickaxe.name.toLowerCase();
-    return (snap.inv.get(name) ?? 0) > 0 || snap.worn.has(name);
-}
-
-function pickBanked(snap: QuestSnapshot, pickaxe: (typeof DORIC_PICKAXES)[number]): boolean {
-    if (snap.bankIds !== undefined) return (snap.bankIds.get(pickaxe.id) ?? 0) > 0;
-    return (snap.bank?.get(pickaxe.name.toLowerCase()) ?? 0) > 0;
-}
-
-function bestUsablePickaxe(miningLevel: number, available: (pickaxe: (typeof DORIC_PICKAXES)[number]) => boolean): (typeof DORIC_PICKAXES)[number] | null {
-    return DORIC_PICKAXES.find(pickaxe => miningLevel >= pickaxe.level && available(pickaxe)) ?? null;
 }
 
 function nearestBank(snap: QuestSnapshot): Tile {
@@ -227,8 +199,7 @@ async function handInMaterials(log: (message: string) => void): Promise<boolean>
 }
 
 function liveUsablePickaxe(): string | null {
-    const level = Skills.level('mining');
-    return DORIC_PICKAXES.find(pickaxe => level >= pickaxe.level && (Inventory.countById(pickaxe.id) > 0 || Equipment.items().some(item => item.id === pickaxe.id)))?.name ?? null;
+    return liveQuestPickaxe({ carriedOnly: true })?.name ?? null;
 }
 
 function miningInterrupted(): boolean {
@@ -425,15 +396,14 @@ function stageTen(snap: QuestSnapshot, miningLevel: number, miningXp: number): Q
     }
 
     const missing = MATERIALS.filter(item => heldCount(snap, item) < item.qty);
-    const heldPickaxe = bestUsablePickaxe(miningLevel, pickaxe => pickHeld(snap, pickaxe));
-    if (!heldPickaxe) {
-        const bankPickaxe = bestUsablePickaxe(miningLevel, pickaxe => pickBanked(snap, pickaxe));
+    const pick = questPickaxe(snap, { mining: miningLevel });
+    if (!pick?.carried) {
         const space = makeSpace(snap, 1, bank);
         if (space) return space;
-        if (bankPickaxe) {
+        if (pick) {
             return {
                 kind: 'withdraw',
-                items: [{ name: bankPickaxe.name, id: bankPickaxe.id, qty: 1 }],
+                items: [{ name: pick.name, id: pick.id, qty: 1 }],
                 bank
             };
         }
@@ -479,7 +449,7 @@ export function decideForMiningLevel(snap: QuestSnapshot, miningLevel: number, m
 }
 
 export function decide(snap: QuestSnapshot): QuestStep {
-    return decideForMiningLevel(snap, Skills.level('mining'), Skills.xp('mining'));
+    return decideForMiningLevel(snap, snap.mining ?? Skills.effective('mining'), Skills.xp('mining'));
 }
 
 export const doric: QuestModule = {

@@ -1,3 +1,4 @@
+import { buildWallClient } from './tools/lib/buildWallClient.js';
 import fs from 'fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -71,6 +72,10 @@ const entrypoints: [entry: string, output: string, workerUrlDefine?: string][] =
 ];
 
 for (const [entry, output, workerUrlDefine] of entrypoints) {
+    if (output === 'botclient.js') {
+        if (!await buildWallClient(out, define, prod, args.includes('--reload-scripts'))) process.exit(0);
+        continue;
+    }
     const build = await Bun.build({
         entrypoints: [entry],
         naming: output,

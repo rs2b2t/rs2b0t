@@ -8,7 +8,7 @@ import { KNIFE } from '../../api/acquisition/Tools.js';
 import { Skills } from '../../api/skills/Skills.js';
 import Tile from '../../geometry/Tile.js';
 import { restockKit, withdrawCoins } from './banking.js';
-import { carrierName, dropExtraLogs, findCarrier, logForTreeName } from './carrier.js';
+import { carrierName, findCarrier, logForTreeName } from './carrier.js';
 import { AXE_NAMES, hasAxe, hasKnife, kitReady } from './kit.js';
 import { acquireAxeAtBob } from './tools.js';
 
@@ -87,8 +87,7 @@ async function chopCarrier(ctx: ProvisionContext, preferred: string): Promise<bo
     const treeNames = preferred === selectedLog ? [ctx.treeName] : ['Tree', 'Dead tree'];
     ctx.status(`chopping a carrier ${preferred}`);
     if (Inventory.isFull()) {
-        dropExtraLogs(1, preferred);
-        await Execution.delayTicks(1);
+        return false;
     }
     const trees = Locs.query()
         .name(...treeNames)

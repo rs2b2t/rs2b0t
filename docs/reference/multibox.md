@@ -146,3 +146,4 @@ use the [Electron shell](../../desktop/README.md).
 
 - [Telemetry never guesses](../decisions/multibox-telemetry-honesty.md)
 - [Diagnose a slow wall](../how-to/diagnose-multibox.md)
+- [Quest runs and failure reports](failure-reports.md)

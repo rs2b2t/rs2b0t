@@ -130,8 +130,11 @@ describe('prayerKit', () => {
         expect(qty(stage4)).toBeGreaterThan(qty(stage5));
     });
 
-    test('a bank without the doses waits instead of fighting short', () => {
-        expect(prayerKit(snap({ prayer: 0, bankIds: [[P1, 1]] }), true, 43)?.kind).toBe('wait');
+    test('a short fight kit requests the extra brews after counting loose doses', () => {
+        const want = dosesFor(fightPrayerNeed(66, 43, true), 0, 43);
+        expect(prayerKit(snap({ prayer: 0, bankIds: [[P1, 1], [P3, 1]] }), true, 43)).toMatchObject({
+            prepareItems: [{ item: 'Prayer potion(3)', count: 1 + Math.ceil((want - 4) / 3) }]
+        });
     });
 
     test('a fight asking more than the kit carries waits', () => {

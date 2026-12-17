@@ -1,5 +1,5 @@
 import type Tile from '../../geometry/Tile.js';
-import { DS_ID, DS_ITEM, DS_NPC } from '../ai/quests/defs/dragonslayer/areas.js';
+import { DS_ID, DS_NPC } from '../ai/quests/defs/dragonslayer/areas.js';
 import { talkStrict } from '../ai/quests/exec/primitives.js';
 import { Bank } from '../bank/Bank.js';
 import { isEdibleFood } from '../combat/food.js';
@@ -9,9 +9,12 @@ import { Execution } from '../execution/Execution.js';
 import { Inventory } from '../inventory/Inventory.js';
 import { Traversal } from '../walking/Traversal.js';
 
+export function dragonShieldWorn(): boolean {
+    return Equipment.items().some(item => item.slot === 5 && item.id === DS_ID.SHIELD);
+}
+
 export async function replaceMissingDragonShield(bank: Tile, food: string, log: (s: string) => void, stop: (s: string) => void): Promise<boolean> {
-    const shield = DS_ITEM.SHIELD;
-    if (Equipment.contains(shield) || Inventory.countById(DS_ID.SHIELD) > 0) return true;
+    if (dragonShieldWorn() || Inventory.countById(DS_ID.SHIELD) > 0) return true;
     if (!await Bank.waitReady()) return false;
     if (Bank.countById(DS_ID.SHIELD) > 0) return true;
     if (!await Bank.backpackReady(undefined, log)) return false;
@@ -36,7 +39,7 @@ export async function replaceMissingDragonShield(bank: Tile, food: string, log: 
         if (!EventSignal.pending()) stop('Duke Horacio did not give a Dragonfire shield. Check that Oziach has told this character about the shield in Dragon Slayer.');
         return false;
     }
-    if (!await Equipment.equip(shield) || !Equipment.contains(shield)) {
+    if (!await Equipment.equipById(DS_ID.SHIELD) || !dragonShieldWorn()) {
         stop('Could not equip the Dragonfire shield from Duke Horacio.');
         return false;
     }

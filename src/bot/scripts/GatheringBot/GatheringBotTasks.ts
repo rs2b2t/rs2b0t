@@ -1010,6 +1010,10 @@ export class BankCatch implements Task {
                 }
             });
             if (!banked) {
+                if (this.bot.woodcutCycle) {
+                    this.bot.setStatus('Bank unreachable, retrying with logs in pack');
+                    return;
+                }
                 this.bot.setStatus('bank: unreachable — dropping');
                 this.bot.log('bank: unreachable — dropping');
                 await this.bot.dropProducts();
@@ -1060,6 +1064,7 @@ export class BankCatch implements Task {
                 return;
             }
         }
+        await this.bot.woodcutCycle?.withdrawCarrier();
         if (!(await this.bot.healMinerAtBank(log))) return;
 
         const routePlan = this.bot.desertCampSupplyPlanAtOpenBank();
@@ -2677,6 +2682,7 @@ export class Gather implements Task {
             await this.executeFish();
             return;
         }
+        if (this.bot.woodcutCycle && await this.bot.woodcutCycle.chop()) return;
         await this.executeMine();
     }
 
@@ -2690,6 +2696,7 @@ export class Gather implements Task {
             return false;
         }
         this.bot.noteGatherRoll();
+        if (profile.method === 'three-tick-chop') return !!this.bot.woodcutCycle?.carrier();
 
         if (profile.threeTickFlyCycle) {
             // The event-driven TickCycle controller sends the batch on the fresh roll edge.

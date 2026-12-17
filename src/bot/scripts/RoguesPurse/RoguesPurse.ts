@@ -23,8 +23,8 @@ import {
     inCaves,
     readJungleProgress
 } from '../../api/ai/quests/defs/junglepotion.js';
-import { settleScene } from '../../api/ai/quests/exec/prompts.js';
 import { ScriptRunner } from '../../runtime/ScriptRunner.js';
+import { settleScene } from '../../api/ai/quests/exec/prompts.js';
 import {
     COINS,
     DROP_OP,
@@ -119,7 +119,7 @@ export default class RoguesPurse extends LoopingBot {
     override async loop(): Promise<void> {
         if (this.refusal) {
             this.status = 'refused';
-            ScriptRunner.stop(`RoguesPurse: ${this.refusal}`);
+            this.requestFinish(`RoguesPurse: ${this.refusal}`);
             return;
         }
 

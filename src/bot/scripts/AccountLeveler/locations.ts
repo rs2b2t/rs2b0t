@@ -1,17 +1,19 @@
 import { RUNES } from '../../data/runeCraftLocations.js';
 import { bankTile } from '../../api/bank/BankLocations.js';
 import { FISH_RECIPES } from '../../data/fishingMethods.js';
-import { crowdBlocked } from './crowding.js';
+import { crowdBlocked, gatheringFiremakingYews } from './crowding.js';
 import { cookLocation } from '../../api/cooking/CookLocations.js';
 import { FIRE_SPOTS } from '../../api/firemaking/Firemaking.js';
 import { FISHING_LOCATIONS } from '../../data/fishingLocations.js';
 import type { GatheringLocation } from '../../data/gatheringLocations.js';
 import { MINING_LOCATIONS } from '../../data/miningLocations.js';
+import { wildernessLevelAt } from '../../event/webwalk/wilderness.js';
+import { combatLevel } from './combatProgression.js';
 import { WOODCUTTING_LOCATIONS } from '../../data/woodcuttingLocations.js';
 import Tile from '../../geometry/Tile.js';
 import { stockOf, type ActivityPlan, type LevelerSnapshot, type SessionMemory } from './types.js';
 
-interface Site { name: string; settings: Record<string, unknown>; travel: Tile; members?: boolean; fallback?: boolean }
+interface Site { name: string; settings: Record<string, unknown>; travel: Tile; members?: boolean; fallback?: boolean; wilderness?: boolean }
 
 function travelFood(s: LevelerSnapshot): string | undefined {
     return ['Shark', 'Swordfish', 'Lobster', 'Salmon', 'Trout', 'Shrimps'].find(food => stockOf(s, food) >= 12);
@@ -31,11 +33,37 @@ function gather(name: string, locations: readonly GatheringLocation[], members =
     return { name, settings: { location: name }, travel: location.bankStand, members };
 }
 
+function miningSites(plan: ActivityPlan, s: LevelerSnapshot): Site[] {
+    const rocks = plan.settings.rocks;
+    if (!Array.isArray(rocks) || !rocks.length) return [];
+    const preferred = rocks.includes('Coal') ? [String(plan.settings.location)] :
+        [...(rocks.includes('Iron') ? ['Fight Arena Mine'] : []), 'Southeast Varrock Mine', 'Rimmington Mine'];
+    const food = travelFood(s);
+    const combat = combatLevel(s.levels);
+    const sites: Site[] = [];
+    for (const mine of MINING_LOCATIONS) {
+        if (!mine.verified || !rocks.every(ore => mine.resources?.includes(String(ore).toLowerCase()))) continue;
+        const wilderness = wildernessLevelAt(mine.spot) > 0;
+        const desert = mine.name.startsWith('Desert Mining Camp');
+        if (wilderness && !s.wilderness || mine.name === 'Mining Guild' && !(s.levels.mining >= 60)
+            || mine.name === 'Heroes Guild' && !s.quests["Hero's Quest"]
+            || mine.name === 'Grand Tree Mine' && !s.quests['The Grand Tree']
+            || desert && !(s.quests['The Tourist Trap'] || s.quests['Tourist Trap'])) continue;
+        const needsFood = desert || wilderness || combat < (mine.recommendedCombat ?? 0);
+        if (needsFood && !food) continue;
+        const members = desert || ['Fight Arena Mine', 'Heroes Guild', 'Coal Trucks'].includes(mine.name);
+        sites.push({ name: mine.name, travel: mine.bankStand, members, wilderness, fallback: !preferred.includes(mine.name),
+            settings: { location: mine.name, ...(needsFood ? { food, foodWithdraw: 12 } : {}) } });
+    }
+    return sites.sort((a, b) => preferred.indexOf(a.name) - preferred.indexOf(b.name));
+}
+
 function sites(plan: ActivityPlan, s: LevelerSnapshot): Site[] {
     switch (plan.script) {
         case 'Woodcutter': {
+            if (plan.settings.treeName === 'Magic tree') return [gather("Sorcerer's Tower", WOODCUTTING_LOCATIONS, true)];
             if (plan.settings.treeName === 'Maple tree') return [gather('Seers Maples', WOODCUTTING_LOCATIONS, true)];
-            if (plan.settings.treeName === 'Yew') return [gather('Edgeville Yews', WOODCUTTING_LOCATIONS)];
+            if (plan.settings.treeName === 'Yew') return [gather('Edgeville Yews', WOODCUTTING_LOCATIONS), gather('Seers Yews (cemetery)', WOODCUTTING_LOCATIONS, true)];
             const suffix = ({ Tree: '(trees)', Oak: 'Oaks', Willow: 'Willows' } as Record<string, string>)[String(plan.settings.treeName)];
             if (!suffix) return [];
             const camps = [gather(`Seers ${suffix}`, WOODCUTTING_LOCATIONS, true), gather(`Draynor ${suffix}`, WOODCUTTING_LOCATIONS)];
@@ -52,10 +80,7 @@ function sites(plan: ActivityPlan, s: LevelerSnapshot): Site[] {
             }
             return [gather('Draynor Village', FISHING_LOCATIONS)];
         }
-        case 'Miner':
-            if (Array.isArray(plan.settings.rocks) && plan.settings.rocks.includes('Coal')) return [gather(String(plan.settings.location), MINING_LOCATIONS)];
-            return [...(Array.isArray(plan.settings.rocks) && plan.settings.rocks.includes('Iron') ? [gather('Fight Arena Mine', MINING_LOCATIONS, true)] : []),
-                gather('Southeast Varrock Mine', MINING_LOCATIONS), gather('Rimmington Mine', MINING_LOCATIONS)];
+        case 'Miner': return miningSites(plan, s);
         case 'CookBot':
             return ['Catherby', 'Seers', 'Draynor'].map(name => ({ name, settings: { location: name }, travel: cookLocation(name)!.bank.tile, members: name !== 'Draynor' }));
         case 'Firemaker':
@@ -78,17 +103,20 @@ function sites(plan: ActivityPlan, s: LevelerSnapshot): Site[] {
     }
 }
 
-function transit(plan: ActivityPlan, food?: string): ActivityPlan {
+function transit(plan: ActivityPlan, food: string | undefined, carryFare: boolean): ActivityPlan {
     const coins = plan.needs.find(need => need.item === 'Coins');
     const meals = plan.needs.find(need => need.item === food || need.item === plan.food);
-    const needs = plan.needs.filter(need => need.item !== 'Coins' && (!food || (need.item !== food && need.item !== plan.food)));
+    const needs = plan.needs.filter(need => (!carryFare || need.item !== 'Coins') && (!food || (need.item !== food && need.item !== plan.food)));
     const carriedFood = food ? [{ item: food, count: Math.max(12, meals?.count ?? 0), carry: Math.max(12, meals?.carry ?? 0) }] : [];
     const fare = { item: 'Coins', count: Math.max(200, coins?.count ?? 0), carry: Math.max(200, coins?.carry ?? 0) };
-    return { ...plan, ...(food ? { food } : {}), needs: [...needs, ...carriedFood, fare],
+    return { ...plan, ...(food ? { food } : {}), needs: [...needs, ...carriedFood, ...(carryFare ? [fare] : [])],
         settings: { ...plan.settings, ...(food && typeof plan.settings.food === 'string' ? { food } : {}) } };
 }
 
 export function locateMethod(s: LevelerSnapshot, plan: ActivityPlan, memory: SessionMemory, random: () => number, onBlocked?: (reason: string) => void): ActivityPlan | null {
+    if (plan.script === 'JiveCrafting') return {
+        ...transit(plan, undefined, stockOf(s, 'Coins') >= 200), travel: new Tile(3269, 3167, 0)
+    };
     if (plan.script === 'GnomeCourse' || plan.script === 'FlaxAIO') return {
         ...plan, travel: plan.script === 'GnomeCourse' ? new Tile(2474, 3436, 0) : new Tile(2725, 3493, 0),
         needs: [...plan.needs, { item: 'Coins', count: 200, carry: 200 }]
@@ -96,12 +124,14 @@ export function locateMethod(s: LevelerSnapshot, plan: ActivityPlan, memory: Ses
     const coastalFishing = plan.script === 'Fisher' && FISH_RECIPES.some(f => f.location === 'Catherby' && f.method === plan.settings.fishMethod) && membersTravelReady(s);
     const ready = membersReady(s) || coastalFishing;
     const options = sites(plan, s);
-    if (!options.length) return plan;
+    if (!options.length) return plan.script === 'Miner' ? null : plan;
     const eligible = options.filter(site => !site.members || ready);
-    const candidates = eligible.map(site => {
+    const sitesWithIds = eligible.map(site => {
         const original = !site.members && (site.settings.location === plan.settings.location || plan.script === 'SmelterBot');
         return { site, id: original ? plan.id : `${plan.id}-${site.name.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-').replace(/-$/, '')}` };
-    }).filter(({ site }) => !crowdBlocked({ ...plan, travel: site.travel, settings: { ...plan.settings, ...site.settings } }, memory, s.now));
+    });
+    const quiet = sitesWithIds.filter(({ site }) => !crowdBlocked({ ...plan, travel: site.travel, settings: { ...plan.settings, ...site.settings } }, memory, s.now));
+    const candidates = !quiet.length && gatheringFiremakingYews(plan) ? sitesWithIds : quiet;
     if (!candidates.length) {
         if (eligible.length) onBlocked?.(`crowd cooldown at ${eligible.map(site => site.name).join(', ')}`);
         return null;
@@ -114,6 +144,9 @@ export function locateMethod(s: LevelerSnapshot, plan: ActivityPlan, memory: Ses
     const choices = fresh.length ? fresh : pool;
     const chosen = choices[Math.min(choices.length - 1, Math.floor(Math.max(0, random()) * choices.length))];
     const located = { ...plan, id: chosen.id, label: `${plan.label} at ${chosen.site.name}`, travel: chosen.site.travel,
+        ...(chosen.site.wilderness ? { wilderness: true } : {}),
         settings: { ...plan.settings, ...chosen.site.settings } };
-    return stockOf(s, 'Coins') >= 200 ? transit(located, plan.food ?? travelFood(s)) : located;
+    const carryFare = stockOf(s, 'Coins') >= 200;
+    const food = typeof chosen.site.settings.food === 'string' ? chosen.site.settings.food : plan.food ?? travelFood(s);
+    return carryFare || chosen.site.settings.food ? transit(located, food, carryFare) : located;
 }

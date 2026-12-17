@@ -19,13 +19,15 @@ export interface UpassCrossing {
     at: Tile;
     stand: Tile;
     lands: Tile;
+    minStage?: number;
+    maxStage?: number;
 }
 
 export const UPASS_AREAS: readonly UpassArea[] = [
     { area: '9402589', anchor: new Tile(2387, 9605, 0) },
     { area: '95a2585', anchor: new Tile(2394, 9605, 0) },
-    { area: '9592589', anchor: new Tile(2412, 9605, 0) },
     { area: '9642594', anchor: new Tile(2419, 9605, 0) },
+    { area: '9592589', anchor: new Tile(2412, 9605, 0) },
     { area: '9422597', anchor: new Tile(2380, 9619, 0) },
     { area: '94d2593', anchor: new Tile(2381, 9619, 0) },
     { area: '954259f', anchor: new Tile(2391, 9627, 0) },
@@ -56,10 +58,10 @@ export const UPASS_AREAS: readonly UpassArea[] = [
     { area: '9b025cb', anchor: new Tile(2482, 9678, 0) },
     { area: '9b225ca', anchor: new Tile(2483, 9679, 0) },
     { area: '9a225c9', anchor: new Tile(2481, 9679, 0) },
-    { area: '97f25fa', anchor: new Tile(2462, 9699, 0) },
-    { area: '9a025db', anchor: new Tile(2466, 9699, 0) },
+    { area: '9a025db', anchor: new Tile(2491, 9692, 0) },
     { area: '9bc25d8', anchor: new Tile(2492, 9691, 0) },
     { area: '9ba25da', anchor: new Tile(2490, 9691, 0) },
+    { area: '97f25fa', anchor: new Tile(2460, 9692, 0) },
     { area: '9a825e9', anchor: new Tile(2472, 9706, 0) },
     { area: '99a25ec', anchor: new Tile(2470, 9706, 0) },
     { area: '98e25f8', anchor: new Tile(2458, 9713, 0) },
@@ -75,9 +77,11 @@ export const UPASS_AREAS: readonly UpassArea[] = [
 ];
 
 export const UPASS_CROSSINGS: readonly UpassCrossing[] = [
-    { from: '9402589', to: '95a2585', loc: 3237, op: 'Squeeze-through', at: new Tile(2388, 9605, 0), stand: new Tile(2387, 9605, 0), lands: new Tile(2394, 9605, 0) },
-    { from: '9592589', to: '9642594', loc: 3237, op: 'Squeeze-through', at: new Tile(2413, 9605, 0), stand: new Tile(2412, 9605, 0), lands: new Tile(2419, 9605, 0) },
-    { from: '9642594', to: '9592589', loc: 3237, op: 'Squeeze-through', at: new Tile(2417, 9605, 0), stand: new Tile(2419, 9605, 0), lands: new Tile(2412, 9605, 0) },
+    { from: '9402589', to: '95a2585', loc: 3237, op: 'Squeeze-through', at: new Tile(2388, 9605, 0), stand: new Tile(2387, 9605, 0), lands: new Tile(2394, 9605, 0), maxStage: 3 },
+    { from: '9402589', to: '9642594', loc: 3237, op: 'Squeeze-through', at: new Tile(2388, 9605, 0), stand: new Tile(2387, 9605, 0), lands: new Tile(2419, 9605, 0), minStage: 4 },
+    { from: '9592589', to: '9642594', loc: 3237, op: 'Squeeze-through', at: new Tile(2413, 9605, 0), stand: new Tile(2412, 9605, 0), lands: new Tile(2419, 9605, 0), maxStage: 3 },
+    { from: '9642594', to: '9592589', loc: 3237, op: 'Squeeze-through', at: new Tile(2417, 9605, 0), stand: new Tile(2419, 9605, 0), lands: new Tile(2412, 9605, 0), maxStage: 3 },
+    { from: '9642594', to: '9402589', loc: 3237, op: 'Squeeze-through', at: new Tile(2417, 9605, 0), stand: new Tile(2419, 9605, 0), lands: new Tile(2387, 9605, 0), minStage: 4 },
     { from: '9422597', to: '94d2593', loc: 3268, op: 'Pick-lock', at: new Tile(2380, 9619, 0), stand: new Tile(2380, 9619, 0), lands: new Tile(2381, 9619, 0) },
     { from: '94d2593', to: '9422597', loc: 3268, op: 'Pick-lock', at: new Tile(2380, 9619, 0), stand: new Tile(2381, 9619, 0), lands: new Tile(2380, 9619, 0) },
     { from: '9642594', to: '94d2593', loc: 3268, op: 'Pick-lock', at: new Tile(2404, 9620, 0), stand: new Tile(2404, 9620, 0), lands: new Tile(2403, 9620, 0) },
@@ -133,7 +137,6 @@ export const UPASS_CROSSINGS: readonly UpassCrossing[] = [
     { from: '9b025cb', to: '9b125d0', loc: 3309, op: 'Climb-over', at: new Tile(2482, 9679, 0), stand: new Tile(2482, 9678, 0), lands: new Tile(2482, 9680, 0) },
     { from: '9b225ca', to: '9a225c9', loc: 3309, op: 'Climb-over', at: new Tile(2482, 9679, 0), stand: new Tile(2483, 9679, 0), lands: new Tile(2481, 9679, 0) },
     { from: '9a225c9', to: '9b225ca', loc: 3309, op: 'Climb-over', at: new Tile(2482, 9679, 0), stand: new Tile(2481, 9679, 0), lands: new Tile(2483, 9679, 0) },
-    { from: '97f25fa', to: '9a025db', loc: 2275, op: 'use rope', at: new Tile(2463, 9691, 0), stand: new Tile(2462, 9699, 0), lands: new Tile(2466, 9699, 0) },
     { from: '9a025db', to: '9b225ca', loc: 3309, op: 'Climb-over', at: new Tile(2491, 9691, 0), stand: new Tile(2491, 9692, 0), lands: new Tile(2491, 9690, 0) },
     { from: '9b225ca', to: '9a025db', loc: 3309, op: 'Climb-over', at: new Tile(2491, 9691, 0), stand: new Tile(2491, 9690, 0), lands: new Tile(2491, 9692, 0) },
     { from: '9bc25d8', to: '9ba25da', loc: 3309, op: 'Climb-over', at: new Tile(2491, 9691, 0), stand: new Tile(2492, 9691, 0), lands: new Tile(2490, 9691, 0) },

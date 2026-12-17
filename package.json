@@ -14,6 +14,8 @@
         "build:bot": "bun run bot.bundle.ts",
         "build:bot:dev": "bun run bot.bundle.ts dev",
         "b0t": "sh tools/b0t.sh",
+        "quest:inbox": "bun tools/quest-inbox.ts",
+        "failure:inbox": "bun tools/quest-inbox.ts",
         "test": "bun test",
         "lint": "eslint .",
         "lint:prose": "node_modules/@vvago/vale/bin/vale docs README.md src/bot tools e2e test bundle.ts bot.bundle.ts eslint.config.ts identifier.js",

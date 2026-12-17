@@ -13,6 +13,8 @@ import { indexByUsername, MultiBoxController, normalizeUsername } from './MultiB
 import { ProfileChooser } from './ProfileChooser.js';
 import { vault, type Profile, type TabReplacement } from './ProfileVault.js';
 import { renderRailTile, slotIsRunning } from './RailTile.js';
+import { getQuestReport, listQuestReports, subscribeQuestReports } from '../runtime/QuestReports.js';
+import { installQuestReportInbox } from './QuestReportInbox.js';
 import { ResourcePanel } from './ResourcePanel.js';
 import { SettingsPanel } from './SettingsPanel.js';
 import { RosterActions, type RosterProfile } from './RosterActions.js';
@@ -402,6 +404,12 @@ function boot(): void {
 
     const prompt = new VaultPrompt(vault);
     document.body.appendChild(prompt.el);
+    const reportButton = document.querySelector<HTMLButtonElement>('#mbx-reports');
+    const reportDialog = document.querySelector<HTMLDialogElement>('#mbx-report-dialog');
+    const reports = reportButton && reportDialog
+        ? installQuestReportInbox(reportButton, reportDialog, listQuestReports, getQuestReport, ensureUnlocked, () => vault.status() === 'unlocked')
+        : null;
+    const unsubscribeReports = reports && subscribeQuestReports(reports.refresh);
     window.addEventListener('storage', event => {
         if (event.key === 'rs2b0t:multibox:profiles') {
             const pendingWrites = orderWrite;
@@ -414,6 +422,7 @@ function boot(): void {
                 if (vault.status() !== 'unlocked') {
                     chooser.close();
                     roster?.close();
+                    reports?.close();
                     return;
                 }
                 if (tabsHydrated) syncSavedGroups();
@@ -559,6 +568,10 @@ function boot(): void {
     const rosterActions = new RosterActions({
         profiles: rosterProfiles,
         client: profile => profile.slot ? controller.rosterClient(profile.slot.id) : null,
+        load: profile => {
+            const saved = vault.list().find(p => p.username === profile.username);
+            return saved ? controller.add({ ...saved, tab: profile.tab }) : null;
+        },
         setWorld: async (profile, world) => {
             const saved = vault.list().find(p => normalizeUsername(p.username) === normalizeUsername(profile.username));
             if (saved) return changeProfileWorld(saved, world);
@@ -656,6 +669,8 @@ function boot(): void {
         () => {
             botTabMenu.close();
             roster?.close();
+            reports?.close();
+            unsubscribeReports?.();
             resources.stop();
             traffic.close();
         },

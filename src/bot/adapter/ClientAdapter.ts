@@ -263,6 +263,7 @@ export interface PlayerSnapshot {
 }
 
 export interface LocSnapshot {
+    width?: number;
     typecode: number;
     id: number;
     name: string | null;
@@ -1008,6 +1009,7 @@ export const reader = {
                         typecode,
                         id,
                         name: loc.name,
+                        width: loc.width,
                         ops: loc.op ?? [],
                         tile: { x, z, level },
                         distance: Math.max(Math.abs(x - px), Math.abs(z - pz))

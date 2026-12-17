@@ -1,3 +1,4 @@
+import { liveQuestPickaxe, questPickaxe } from '../../pickaxe.js';
 import { customStep as custom, waitStep } from '../../engine/questSteps.js';
 import { findSceneTarget } from '../../exec/prompts.js';
 import { Execution } from '../../../../execution/Execution.js';
@@ -125,7 +126,7 @@ async function mineFor(rockIds: readonly number[], item: string, want: number, a
     if (Inventory.count(item) >= want) {
         return true;
     }
-    if (!Inventory.items().some(i => i.name?.toLowerCase().includes('pickaxe'))) {
+    if (!liveQuestPickaxe({ carriedOnly: true })) {
         log('no pickaxe in the pack');
         return false;
     }
@@ -182,8 +183,16 @@ const PICKAXE_SPAWNS: readonly Tile[] = [
 
 const pickaxeTried = new Set<string>();
 
-async function ensurePickaxe(log: (m: string) => void): Promise<boolean> {
-    if (Inventory.items().some(i => i.name?.toLowerCase().includes('pickaxe'))) {
+async function ensurePickaxe(snap: QuestSnapshot, log: (m: string) => void): Promise<boolean> {
+    const pick = questPickaxe(snap);
+    if ((pick && !pick.carried) || (!snap.bankKnown && !liveQuestPickaxe({ carriedOnly: true }))) {
+        if (!(await openBankLeg('no bank for a mining pickaxe', undefined, log)) || !(await Bank.waitReady())) return false;
+        const best = liveQuestPickaxe();
+        const ready = !best || best.carried || await Bank.withdrawXById(best.id, 1);
+        await Bank.close();
+        if (!ready) return false;
+    }
+    if (liveQuestPickaxe({ carriedOnly: true })) {
         pickaxeTried.clear();
         return true;
     }
@@ -220,7 +229,7 @@ async function ensurePickaxe(log: (m: string) => void): Promise<boolean> {
 }
 
 /** Clay, water and a potter's wheel; the bowl is fired later or not at all. */
-async function makeUnfiredBowl(log: (m: string) => void): Promise<boolean> {
+async function makeUnfiredBowl(snap: QuestSnapshot, log: (m: string) => void): Promise<boolean> {
     if (Inventory.contains('Unfired bowl')) {
         return true;
     }
@@ -288,14 +297,14 @@ async function makeUnfiredBowl(log: (m: string) => void): Promise<boolean> {
         }
         return Execution.delayUntil(() => Inventory.contains(SUPPLY_ITEM.JUG_WATER), 8000);
     }
-    if (!(await ensurePickaxe(log))) {
+    if (!(await ensurePickaxe(snap, log))) {
         return false;
     }
     return mineFor(CLAY_ROCK_IDS, SUPPLY_ITEM.CLAY, 1, SUPPLY_LOC.CLAY_ROCKS, log);
 }
 
 /** Nails are 2 to a steel bar and nothing sells bars: 1 iron and 2 coal per bar at the Falador furnace, then the Dwarven Mine anvil. */
-export async function smithNails(need: number, log: (m: string) => void): Promise<boolean> {
+export async function smithNails(need: number, log: (m: string) => void, snap: QuestSnapshot): Promise<boolean> {
     if (need <= 0) {
         return true;
     }
@@ -305,26 +314,31 @@ export async function smithNails(need: number, log: (m: string) => void): Promis
     const KEEP = ['coins', 'pickaxe', 'hammer', 'maze key', 'crandor map', 'map part', 'dragonfire shield',
         'iron ore', 'coal', 'steel bar', 'nails',
         'shark', 'lobster', 'swordfish', 'tuna', 'salmon', 'trout'];
+    const food = QuestFood.name?.trim().toLowerCase();
+    const shouldBank = (name: string): boolean => {
+        const key = name.toLowerCase();
+        return key !== food && !KEEP.some(k => key.includes(k));
+    };
     const coal = (): number => Inventory.count(SUPPLY_ITEM.COAL);
     const steel = (): number => Inventory.count(SUPPLY_ITEM.STEEL_BAR);
 
     // Why: mine the load, smelt the load, hammer the load; per-bar it's 6 round trips between furnace and anvil.
     if (steel() === 0 && (ore() < bars || coal() < bars * 2)) {
         // Why: 6 bars is 18 slots of ore, so the shopping goes in the bank until the ship needs it.
-        if (Inventory.items().some(i => i.name !== null && !KEEP.some(k => i.name!.toLowerCase().includes(k)))) {
+        if (Inventory.items().some(i => i.name !== null && shouldBank(i.name))) {
             log('banking the shopping to make room for ore');
             if (!(await openBankLeg('no bank to clear the pack at', undefined, log))) {
                 return false;
             }
             const spare = Inventory.items()
-                .filter(i => i.name !== null && !KEEP.some(k => i.name!.toLowerCase().includes(k)))
+                .filter(i => i.name !== null && shouldBank(i.name))
                 .map(i => i.name);
-            await Bank.depositAllMatching((name) => !KEEP.some(k => name.toLowerCase().includes(k)));
+            await Bank.depositAllMatching(shouldBank);
             log(`banked ${spare.length} items for ore room: ${spare.join(', ')}`);
             // Why: the bank stays open since QuestEngine only re-reads it while the interface is up; a stale snapshot makes the deposit look lost and sends the bot back to Oziach for the maze key.
             return false;
         }
-        if (!(await ensurePickaxe(log))) {
+        if (!(await ensurePickaxe(snap, log))) {
             return false;
         }
         if (ore() < bars) {
@@ -478,7 +492,7 @@ export const SUPPLY_GATHERS: Record<string, (snap: QuestSnapshot, need: number) 
     // A jug, then water, then clay, then the bowl: one free slot carries the lot.
     'unfired bowl': snap => Skills.effective('crafting') < 8
         ? waitStep('Crafting 8 is required to make an unfired bowl; train Crafting or obtain and bank an Unfired bowl')
-        : makeRoom(snap) ?? custom('make an unfired bowl', makeUnfiredBowl),
+        : makeRoom(snap) ?? custom('make an unfired bowl', log => makeUnfiredBowl(snap, log)),
     plank: (snap, need) => !DragonSupplies.wildernessPlanks
         ? waitStep('Wilderness plank gathering is disabled; bank the remaining Planks to continue Dragon Slayer')
         : makeRoom(snap, need) ?? custom(`fetch ${need} plank${need === 1 ? '' : 's'}`, log => grabPlanks(need, log))

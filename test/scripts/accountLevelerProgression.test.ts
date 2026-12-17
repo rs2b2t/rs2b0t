@@ -84,7 +84,7 @@ test('Fishing 40 keeps the shrimp run for hitpoints until the cooking batch is r
     const work = spyOn(bot['activity'], 'loop').mockResolvedValue(undefined);
     try {
         bot['phase'] = 'train';
-        bot['session'].start(next.plan, Date.now(), () => 0);
+        bot['session'].start(next.plan, Date.now());
         bot['pendingPlans'] = next.queue.slice(1);
         for (const count of [0, 27]) {
             s.stock['raw shrimps'] = count;
@@ -116,7 +116,7 @@ test('hitpoints training finishes the current fight before switching from Streng
     spyOn(bot['activity'], 'loop').mockResolvedValue(undefined);
     try {
         bot['phase'] = 'train';
-        bot['session'].start(plan, Date.now(), () => 0);
+        bot['session'].start(plan, Date.now());
         bot['pendingPlans'] = [plan];
         s.levels.strength = 25;
         await bot.loop();
@@ -184,7 +184,7 @@ test.each([
     const work = spyOn(bot['activity'], 'loop').mockResolvedValue(undefined);
     try {
         bot['phase'] = 'train';
-        bot['session'].start(plan, Date.now(), () => 0);
+        bot['session'].start(plan, Date.now());
         bot['session'].remainingMs = 0;
         bot['pendingPlans'] = [craft];
         s.stock[item.toLowerCase()] = 54;

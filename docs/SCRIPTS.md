@@ -5,14 +5,14 @@
 
 # Bundled scripts
 
-- Scripts: 78. Categories: 22.
+- Scripts: 79. Categories: 22.
 - Source: [`src/bot/scripts/`](../src/bot/scripts/). API: [scripting API](API.md).
 - Settings are the parameters the panel exposes before a script starts.
 
 ## Contents
 
 - [Agility](#agility) — 4
-- [Combat](#combat) — 14
+- [Combat](#combat) — 15
 - [Cooking](#cooking) — 2
 - [Crafting](#crafting) — 8
 - [Firemaking](#firemaking) — 1
@@ -84,7 +84,7 @@ Runs the Wilderness Agility Course, eats while running, and on death banks (food
 | Setting | Type | Default | Notes |
 |---|---|---|---|
 | `loadout` | string | `""` | Loadout — one of:  |
-| `food` | string | `""` | Food (overrides loadout) — one of: Shark, Lobster, Swordfish, Tuna, Salmon, Trout, Pike, Bass, Herring, Sardine, Anchovies, Shrimps, Cooked meat, Cooked chicken, Bread, Stew, Cake, Chocolate cake, Plain pizza, Meat pizza, Anchovy pizza, Pineapple pizza, Redberry pie, Meat pie, Apple pie |
+| `food` | string | `""` | Food (overrides loadout) — one of: Manta ray, Sea turtle, Shark, Cod, Mackerel, Curry, Lobster, Swordfish, Tuna, Salmon, Trout, Pike, Bass, Herring, Sardine, Anchovies, Shrimps, Cooked meat, Cooked chicken, Bread, Stew, Cake, Chocolate cake, Plain pizza, Meat pizza, Anchovy pizza, Pineapple pizza, Redberry pie, Meat pie, Apple pie |
 | `foodWithdraw` | number (1–28) | `28` | Food to withdraw |
 | `minFood` | number (0–28) | `1` | Bank below food count |
 | `acquireFoodAtStart` | boolean | `true` | Acquire food at start |
@@ -183,7 +183,7 @@ Brimhaven moss giant island: range/mage/melee walk-and-fight (multicombat, safes
 | `customAmmo` | string | `""` | Custom ammunition |
 | `ammoWithdraw` | number (1–5000) | `500` | Projectiles per bank trip |
 | `lootAmmo` | boolean | `true` | Loot & re-equip ammo |
-| `food` | string | `"Lobster"` | Food — one of: Shark, Lobster, Swordfish, Tuna, Salmon, Trout, Pike, Bass, Herring, Sardine, Anchovies, Shrimps, Cooked meat, Cooked chicken, Bread, Stew, Cake, Chocolate cake, Plain pizza, Meat pizza, Anchovy pizza, Pineapple pizza, Redberry pie, Meat pie, Apple pie |
+| `food` | string | `"Lobster"` | Food — one of: Manta ray, Sea turtle, Shark, Cod, Mackerel, Curry, Lobster, Swordfish, Tuna, Salmon, Trout, Pike, Bass, Herring, Sardine, Anchovies, Shrimps, Cooked meat, Cooked chicken, Bread, Stew, Cake, Chocolate cake, Plain pizza, Meat pizza, Anchovy pizza, Pineapple pizza, Redberry pie, Meat pie, Apple pie |
 | `foodWithdraw` | number (1–27) | `20` | Food to withdraw per bank run |
 | `lootCake` | boolean | `false` | Loot & eat slice of cake |
 | `panicHp` | number (1–98) | `25` | Panic-to-bank below HP% |
@@ -192,6 +192,32 @@ Brimhaven moss giant island: range/mage/melee walk-and-fight (multicombat, safes
 | `buryBones` | boolean | `false` | Bury big bones |
 | `fieldTile` | tile | `{"x":2698,"z":3206,"level":0}` | Field / fight tile (Brimhaven island) |
 | `bankTile` | tile | `{"x":2655,"z":3283,"level":0}` | Bank stand tile (Ardougne S, by the pier) |
+
+### CagedGreaterDemons
+
+Train Ranged or Magic on the four caged greater demons in the Gu'Tanoth Ogre Enclave. Bank at Yanille for food, arrows or runes. Entry requires Watch Tower.
+
+- Tags: `gutanoth`, `demons`, `safespot`, `members`, `banking`
+
+| Setting | Type | Default | Notes |
+|---|---|---|---|
+| `combatStyle` | string | `"range"` | Combat style — one of: range, mage |
+| `bow` | string | `"Maple shortbow"` | Bow — one of: Shortbow, Longbow, Oak shortbow, Oak longbow, Willow shortbow, Willow longbow, Maple shortbow, Maple longbow, Yew shortbow, Yew longbow, Magic shortbow, Magic longbow |
+| `rangeStyle` | string | `"rapid"` | Ranged style — one of: accurate, rapid, longrange |
+| `ammo` | string | `"Iron arrow"` | Ammo — one of: Bronze arrow, Iron arrow, Steel arrow, Mithril arrow, Adamant arrow, Rune arrow, Dragon arrow |
+| `ammoWithdraw` | number (1–5000) | `500` | Ammo per bank trip |
+| `staff` | string | `"Staff of fire"` | Staff — one of: Staff, Magic staff, Staff of air, Staff of water, Staff of earth, Staff of fire, Battlestaff, Air battlestaff, Water battlestaff, Earth battlestaff, Fire battlestaff, Mystic air staff, Mystic water staff, Mystic earth staff, Mystic fire staff |
+| `spell` | string | `"Fire Strike"` | Autocast spell — one of: Wind Strike, Water Strike, Earth Strike, Fire Strike, Wind Bolt, Water Bolt, Earth Bolt, Fire Bolt, Wind Blast, Water Blast, Earth Blast, Fire Blast, Wind Wave, Water Wave, Earth Wave, Fire Wave |
+| `runesWithdraw` | number (1–2000) | `150` | Casts of runes per bank trip |
+| `loadout` | string | `""` | Loadout — one of:  |
+| `foodWithdraw` | number (1–27) | `20` | Food to withdraw per bank run |
+| `panicHp` | number (1–98) | `30` | Panic-to-bank below HP% |
+| `retreatHp` | number (0–99) | `50` | Retreat to a safespot below HP% |
+| `healTo` | number (10–100) | `90` | Heal to HP% before heading back |
+| `teleStock` | number (0–10) | `2` | Spare escape casts |
+| `runeBuffer` | number (0–2000) | `300` | Spare runes per type |
+| `leaveVia` | string | `"teleport"` | Leave the dungeon by — one of: Watchtower teleport, Walk out of the Enclave |
+| `logDetail` | string | `"Normal"` | Log detail — one of: Normal, Verbose |
 
 ### ChaosDruidKiller
 
@@ -284,6 +310,7 @@ Waterfall Dungeon fire giants: range/mage safespot or melee, enters by raft + ro
 | Setting | Type | Default | Notes |
 |---|---|---|---|
 | `combatStyle` | string | `"melee"` | Combat style — one of: melee, mage, range |
+| `useSpecial` | boolean | `true` | Use special attacks |
 | `meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence, minimum |
 | `staff` | string | `"Staff of air"` | Staff — one of: Staff, Magic staff, Staff of air, Staff of water, Staff of earth, Staff of fire, Battlestaff, Air battlestaff, Water battlestaff, Earth battlestaff, Fire battlestaff, Mystic air staff, Mystic water staff, Mystic earth staff, Mystic fire staff |
 | `spell` | string | `"Wind Strike"` | Autocast spell — one of: Wind Strike, Water Strike, Earth Strike, Fire Strike, Wind Bolt, Water Bolt, Earth Bolt, Fire Bolt, Wind Blast, Water Blast, Earth Blast, Fire Blast, Wind Wave, Water Wave, Earth Wave, Fire Wave |
@@ -383,7 +410,7 @@ Hunt the King Black Dragon in a group with melee or magic, swarm Wilderness red 
 | `usePotions` | boolean | `true` | Drink super sets |
 | `prayMelee` | boolean | `true` | Pray Protect from Melee on the metal dragons |
 | `loadout` | string | `""` | Loadout — one of:  |
-| `food` | string | `"Best available food"` | Food — one of: Best available food, Loadout or site default, Shark, Lobster, Swordfish, Tuna, Salmon, Trout, Pike, Bass, Herring, Sardine, Anchovies, Shrimps, Cooked meat, Cooked chicken, Bread, Stew, Cake, Chocolate cake, Plain pizza, Meat pizza, Anchovy pizza, Pineapple pizza, Redberry pie, Meat pie, Apple pie |
+| `food` | string | `"Best available food"` | Food — one of: Best available food, Loadout or site default, Manta ray, Sea turtle, Shark, Cod, Mackerel, Curry, Lobster, Swordfish, Tuna, Salmon, Trout, Pike, Bass, Herring, Sardine, Anchovies, Shrimps, Cooked meat, Cooked chicken, Bread, Stew, Cake, Chocolate cake, Plain pizza, Meat pizza, Anchovy pizza, Pineapple pizza, Redberry pie, Meat pie, Apple pie |
 | `foodWithdraw` | number (1–27) | `20` | Food to withdraw per bank run |
 | `panicHp` | number (1–98) | `30` | Panic-to-bank below HP% |
 | `retreatHp` | number (0–99) | `50` | Retreat to a safespot below HP% |
@@ -905,7 +932,7 @@ Mines the selected rock types, then banks the ore or drops the whole haul in a b
 | `customLocation` | tile | `{"x":3200,"z":3200,"level":0}` | Custom position (x,z) |
 | `bank` | boolean | `true` | Bank haul |
 | `bankLocation` | string | `"Auto"` | Bank location — one of: Auto, Nearest, Varrock East, Varrock West, Al Kharid, Draynor, Falador East, Falador West, Edgeville, Seers, Catherby, Yanille, Ardougne West, Ardougne East, Canifis, Shilo Village, Zanaris, Fishing Guild, Legends Guild, Shantay Pass, Mage Arena, Grand Tree, Duel Arena |
-| `food` | string | `"Lobster"` | Food — one of: Shark, Lobster, Swordfish, Tuna, Salmon, Trout, Pike, Bass, Herring, Sardine, Anchovies, Shrimps, Cooked meat, Cooked chicken, Bread, Stew, Cake, Chocolate cake, Plain pizza, Meat pizza, Anchovy pizza, Pineapple pizza, Redberry pie, Meat pie, Apple pie |
+| `food` | string | `"Lobster"` | Food — one of: Manta ray, Sea turtle, Shark, Cod, Mackerel, Curry, Lobster, Swordfish, Tuna, Salmon, Trout, Pike, Bass, Herring, Sardine, Anchovies, Shrimps, Cooked meat, Cooked chicken, Bread, Stew, Cake, Chocolate cake, Plain pizza, Meat pizza, Anchovy pizza, Pineapple pizza, Redberry pie, Meat pie, Apple pie |
 | `foodWithdraw` | number (0–27) | `0` | Food to withdraw |
 | `tickManip` | string | `"Off"` | Tick manip — one of: Off |
 | `muleMode` | string | `"Off"` | Mule mode — one of: Off, Gatherer, Mule, Cooker, Supplier |
@@ -1088,7 +1115,7 @@ All-in-one quest completer — queues the implemented quests (empty selection = 
 | `quests` | string[] | `[]` | Quest queue — one of: Big Chompy Bird Hunting, Biohazard, Black Knight's Fortress, Clock Tower, Cook's Assistant, Death Plateau, Demon Slayer, Digsite Quest, Doric's Quest, Dragon Slayer, Druidic Ritual, Dwarf Cannon, Eadgar's Ruse, Elemental Workshop, Ernest the Chicken, Family Crest, Fight Arena, Fishing Contest, Gertrude's Cat, Goblin Diplomacy, Hazeel Cult, Hero's Quest, Holy Grail, Horror from the Deep, Imp Catcher, Jungle Potion, Legends Quest, Lost City, Merlin's Crystal, Monk's Friend, Murder Mystery, Nature Spirit, Observatory Quest, Pirate's Treasure, Plague City, Priest in Peril, Prince Ali Rescue, Regicide, Romeo & Juliet, Rune Mysteries Quest, Scorpion Catcher, Sea Slug Quest, Shades of Mortton, Sheep Herder, Sheep Shearer, Shield of Arrav, Shilo Village, Tai Bwo Wannai Trio, Temple of Ikov, The Fremennik Trials, The Grand Tree, The Knight's Sword, The Restless Ghost, The Tourist Trap, Tree Gnome Village, Tribal Totem, Troll Stronghold, Underground Pass, Vampire Slayer, Watch Tower, Waterfall Quest, Witch's House, Witch's Potion |
 | `gatherWildernessPlanks` | boolean | `true` | Gather Wilderness planks |
 | `loadout` | string | `""` | Loadout — one of:  |
-| `food` | string | `"Lobster"` | Food — one of: Shark, Lobster, Swordfish, Tuna, Salmon, Trout, Pike, Bass, Herring, Sardine, Anchovies, Shrimps, Cooked meat, Cooked chicken, Bread, Stew, Cake, Chocolate cake, Plain pizza, Meat pizza, Anchovy pizza, Pineapple pizza, Redberry pie, Meat pie, Apple pie |
+| `food` | string | `"Lobster"` | Food — one of: Manta ray, Sea turtle, Shark, Cod, Mackerel, Curry, Lobster, Swordfish, Tuna, Salmon, Trout, Pike, Bass, Herring, Sardine, Anchovies, Shrimps, Cooked meat, Cooked chicken, Bread, Stew, Cake, Chocolate cake, Plain pizza, Meat pizza, Anchovy pizza, Pineapple pizza, Redberry pie, Meat pie, Apple pie |
 | `arravGang` | string | `"random"` | Shield of Arrav gang — one of: random, phoenix, blackarm |
 | `arravPartner` | string | `""` | Shield of Arrav partner |
 | `arravCerts` | number (1–50) | `2` | Shield of Arrav certificates |
@@ -1275,7 +1302,7 @@ Pickpockets an NPC (Man by default), eats after failed steals, and optionally ba
 
 ### ClueSolver
 
-Solves the clue scroll or opens the casket in your pack. Buys missing trail supplies at W1 Seers Market and returns to the original world. Orders 50 superantipoison flasks when out.
+Solves the clue scroll or opens the casket in your pack. Wears the best available defensive armour on trails that allow it. Buys missing trail supplies at W1 Seers Market and returns to the original world. Orders 50 superantipoison flasks when out.
 
 - Tags: `clues`, `banking`, `utility`
 
@@ -1368,7 +1395,7 @@ Chops the chosen tree type, then banks logs, drops them, or burns a full load (c
 | `customLocation` | tile | `{"x":3200,"z":3200,"level":0}` | Custom position (x,z) |
 | `bank` | boolean | `true` | Bank haul |
 | `bankLocation` | string | `"Auto"` | Bank location — one of: Auto, Nearest, Varrock East, Varrock West, Al Kharid, Draynor, Falador East, Falador West, Edgeville, Seers, Catherby, Yanille, Ardougne West, Ardougne East, Canifis, Shilo Village, Zanaris, Fishing Guild, Legends Guild, Shantay Pass, Mage Arena, Grand Tree, Duel Arena |
-| `tickManip` | string | `"Off"` | Tick manip — one of: Off |
+| `tickManip` | string | `"Off"` | Tick manip — one of: Off, 3-tick knife and log |
 | `burnMode` | string | `"Off"` | Burn mode — one of: Off, Chop then burn |
 | `fireSpot` | string | `"Auto"` | Fire spot — one of: Auto, Varrock East, Varrock West, Draynor, Seers |
 | `muleMode` | string | `"Off"` | Mule mode — one of: Off, Gatherer, Mule, Cooker, Supplier |

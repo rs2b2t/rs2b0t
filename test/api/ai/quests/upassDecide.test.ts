@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
 import { stubProps } from '../../../lib/stubSingletons.js';
-import { UP_ITEM } from '#/bot/api/ai/quests/defs/upass/areas.js';
+import { UP_ITEM, UP_TILE } from '#/bot/api/ai/quests/defs/upass/areas.js';
 import { decide, upass } from '#/bot/api/ai/quests/defs/upass/index.js';
 import { UP_FLAG, UP_STAGE } from '#/bot/api/ai/quests/defs/upass/journal.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
@@ -73,10 +73,22 @@ describe('Underground Pass decide()', () => {
         [2396, 9560, 0, 'climb out of the pit'],
         [2416, 9674, 0, 'climb the well'],
         [2371, 9666, 0, 'temple doors'],
-        [2173, 4725, 1, 'wall tunnel to the dwarves']
+        [2173, 4725, 1, 'wall tunnel to the dwarves'],
+        [2321, 9915, 0, 'ask Nilhoof']
     ] satisfies [number, number, number, string][])('stage five resumes at %i,%i,%i', (x, z, level, expected) => {
         const step = decide(snapshot({ stage: UP_STAGE.ENTERED_MAIN_AREA, carried: KIT, tile: { x, z, level } }));
         expect(nameOf(step)).toContain(expected);
+    });
+
+    test.each([
+        { x: 2321, z: 9915, level: 0 },
+        { x: 2341, z: 9916, level: 0 }
+    ])('stage six resumes on the basement floor at $x,$z', tile => {
+        const state = { stage: UP_STAGE.SPOKEN_NILHOOF, tile };
+        expect(nameOf(decide(snapshot(state)))).toContain('tinderbox from Klank');
+        const equipped = { ...state, carried: [UP_ITEM.TINDERBOX.id] };
+        expect(nameOf(decide(snapshot(equipped)))).toContain('climb back up');
+        expect(nameOf(decide(snapshot({ ...equipped, tile: UP_TILE.TUNNEL_TO_DWARVES })))).toContain('catch the witches cat');
     });
 
     test('an unloaded journal waits rather than guessing a stage', () => {
@@ -137,6 +149,43 @@ describe('Underground Pass decide()', () => {
     test('the kit is drawn before the quest is started', () => {
         const step = decide(snapshot({ banked: KIT }));
         expect(kindOf(step)).toBe('withdraw');
+    });
+
+    test('a stage zero resume buys the missing pass supplies before crossing the wall', () => {
+        const invIds = counts([[995, 925], [954, 3], [882, 5], 952, [379, 8], 2883, 2875, 1942, 1965, 2128, 1573]);
+        const snap = snapshot({
+            flags: [UP_FLAG.STARTED], invIds, wornNames: ['dragon longsword'],
+            banked: [[995, 3563410], [886, 232], [884, 2003], [379, 11]]
+        });
+        expect(decide(snap)).toMatchObject({ kind: 'buy', item: 'Bronze arrow', qty: 5, shop: { npc: 'Aemad' } });
+        invIds.set(882, 10);
+        expect(decide(snap)).toMatchObject({ kind: 'buy', item: 'Tinderbox', qty: 1, shop: { npc: 'Aemad' } });
+        invIds.set(590, 1);
+        expect(decide(snap)).toMatchObject({
+            kind: 'buy', item: 'Bucket', qty: 1, shop: { npc: 'Shop keeper', anchor: { x: 2641, z: 3171 } }
+        });
+        invIds.set(1925, 1);
+        expect(nameOf(decide(snap))).toContain('cross the wall');
+    });
+
+    test('a started pass with 24 bronze arrows buys only the missing bucket before crossing', () => {
+        const snap = snapshot({
+            flags: [UP_FLAG.STARTED], wornNames: ['rune longsword'],
+            carried: [[1891, 4], 2347, 1275, [995, 930], [954, 3], [882, 24], 590, 952, [379, 8], 845],
+            banked: [[995, 1765503], [886, 661], [884, 2782], [385, 949]]
+        });
+        expect(decide(snap)).toMatchObject({ kind: 'buy', item: 'Bucket', qty: 1 });
+        expect(nameOf(decide({ ...snap, invIds: new Map(snap.invIds).set(1925, 1) }))).toContain('cross the wall');
+    });
+
+    test('checks bank stock before buying arrows and waits if the shortfall is unaffordable', () => {
+        const carried: Stack[] = [[954, 3], [882, 5], 952, [379, 8], 2883];
+        const state = { flags: [UP_FLAG.STARTED], carried };
+        expect(decide(snapshot({ ...state, bankKnown: false }))).toMatchObject({ kind: 'scanBank' });
+        expect(decide(snapshot({ ...state, banked: [[882, 20], [995, 1000]] }))).toMatchObject({
+            kind: 'withdraw', items: [{ id: 882, qty: 5 }]
+        });
+        expect(reasonOf(decide(snapshot(state)))).toContain('Bronze arrow');
     });
 
     test('with the kit in the pack, an unstarted quest goes to King Lathas', () => {
@@ -317,6 +366,43 @@ describe('Underground Pass decide()', () => {
         ]) {
             expect(nameOf(decide(snapshot({ stage: UP_STAGE.PASSED_BRIDGE, tile })))).toContain('orbs');
         }
+    });
+
+    test('reclaims a lost doll before using elements or approaching Iban', () => {
+        for (const stage of [UP_STAGE.FOUND_DOLL, UP_STAGE.CONFRONTED_IBAN]) {
+            const flags = stage === UP_STAGE.FOUND_DOLL ? [UP_FLAG.ASHES_ON_DOLL] : [UP_FLAG.DOLL_COMPLETE];
+            const state = { stage, flags, carried: [UP_ITEM.SHADOW.id] };
+            expect(nameOf(decide(snapshot({ ...state, tile: UP_TILE.WITCH_CAT })))).toContain('down the wall tunnel');
+            for (const tile of [UP_TILE.NILHOOF, { x: 2353, z: 9890, level: 0 }]) {
+                expect(nameOf(decide(snapshot({ ...state, tile })))).toContain('reclaim the doll from Nilhoof');
+            }
+            const recovered = decide(snapshot({ ...state, tile: UP_TILE.NILHOOF,
+                carried: [UP_ITEM.DOLL.id, UP_ITEM.SHADOW.id] }));
+            expect(nameOf(recovered)).toContain(stage === UP_STAGE.FOUND_DOLL ? 'shadow over the doll' : 'climb back up');
+        }
+    });
+
+    test.each([
+        { x: 2328, z: 9853, level: 0 },
+        { x: 2353, z: 9842, level: 0 },
+        { x: 2333, z: 9866, level: 0 }
+    ])('climbs out before resuming the amulet hunt or opening the chest from $x,$z', tile => {
+        const flags = [UP_FLAG.ASHES_ON_DOLL, UP_FLAG.BLOOD_ON_DOLL, UP_FLAG.DOVE_ON_DOLL];
+        const amulets = [UP_ITEM.AMULET_DOOMION.id, UP_ITEM.AMULET_HOLTHION.id, UP_ITEM.AMULET_OTHAINIAN.id];
+        for (const count of [0, 1, 2, 3]) {
+            const state = { stage: UP_STAGE.FOUND_DOLL, flags, carried: [UP_ITEM.DOLL.id, ...amulets.slice(0, count)] };
+            expect(nameOf(decide(snapshot({ ...state, tile })))).toContain('climb back up');
+            expect(nameOf(decide(snapshot({ ...state, tile: UP_TILE.TUNNEL_TO_DWARVES }))))
+                .toContain(count === 3 ? 'sealed chest' : 'kill a demon');
+        }
+    });
+
+    test('draws a banked doll on the mainland and otherwise re-enters the pass', () => {
+        const state = { stage: UP_STAGE.FOUND_DOLL, tile: ARDOUGNE, carried: KIT };
+        expect(decide(snapshot({ ...state, banked: [UP_ITEM.DOLL.id] }))).toMatchObject({
+            kind: 'withdraw', items: [{ id: UP_ITEM.DOLL.id, qty: 1 }]
+        });
+        expect(nameOf(decide(snapshot(state)))).toContain('cross the wall');
     });
 
     test('a finished doll at the confronted stage is thrown into the pit', () => {

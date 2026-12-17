@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { Execution } from '#/bot/api/execution/Execution.js';
-import { Inventory, type InvItem } from '#/bot/api/inventory/Inventory.js';
+import { Inventory, InvItem } from '#/bot/api/inventory/Inventory.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import AIOQuester from '#/bot/scripts/AIOQuester/AIOQuester.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
@@ -18,6 +18,25 @@ test('quest food overrides reach the module and the sustain policy together', ()
         expect(QuestFood.name).toBe('Lobster');
     } finally {
         QuestFood.name = original;
+    }
+});
+
+test('Heroes Quest uses the stocked sharks throughout the trip', () => {
+    const original = QuestFood.name;
+    const items = Inventory.items;
+    const fish = (id: number, name: string, slot: number) => new InvItem({ id, slot, name, count: 1, comId: 3214, ops: ['Eat'] });
+    try {
+        const pack = Array.from({ length: 8 }, (_, slot) => fish(385, 'Shark', slot));
+        Inventory.items = () => pack;
+        const bot = new AIOQuester();
+        bot.noteState([], 'hero', 'resuming', 0, 0);
+        expect(QuestFood.name).toBe('Shark');
+        pack.splice(1);
+        expect(bot.foodItem()).toBe('Shark');
+        expect(bot.sustainPolicy().foods).toContain('shark');
+    } finally {
+        QuestFood.name = original;
+        Inventory.items = items;
     }
 });
 

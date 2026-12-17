@@ -43,15 +43,18 @@ type MineTickManip = 'off' | 'iron-cadence';
 
 // Woodcutting profiles.
 
+export const THREE_TICK_WOODCUT = '3-tick knife and log';
+
 export const WC_TICK_MANIP_OPTIONS = [
     'Off',
+    THREE_TICK_WOODCUT,
     'Knife delay (+2)',
     '2t retaliate oaks',
     '3t farmer willows',
     '3t willows shortbow rapid'
 ] as const;
 
-type WcTickManip = 'off' | 'knife-delay' | '2t-oaks' | '3t-farmer' | '3t-shortbow';
+type WcTickManip = 'three-tick-chop' | 'off' | 'knife-delay' | '2t-oaks' | '3t-farmer' | '3t-shortbow';
 
 type TickManipMethod = FishTickManip | MineTickManip | WcTickManip;
 
@@ -137,6 +140,7 @@ export function parseMineTickManip(label: string): MineTickManip {
 
 export function parseWcTickManip(label: string): WcTickManip {
     switch (label.trim().toLowerCase()) {
+        case THREE_TICK_WOODCUT: return 'three-tick-chop';
         case 'knife delay (+2)':
         case 'knife delay':
         case 'knife-delay':
@@ -224,6 +228,7 @@ function mineTickManipProfile(method: MineTickManip, label = methodLabel('mine',
 
 export function wcTickManipProfile(method: WcTickManip, label = methodLabel('wc', method)): TickManipProfile {
     switch (method) {
+        case 'three-tick-chop': return { ...OFF_PROFILE('wc'), method, label, nativeCycleTicks: 3 };
         case 'knife-delay':
             return {
                 ...OFF_PROFILE('wc'),
@@ -283,25 +288,24 @@ function methodLabel(skill: TickManipSkill, method: TickManipMethod): string {
     return WC_TICK_MANIP_OPTIONS.find(o => parseWcTickManip(o) === method) ?? method;
 }
 
-/** UI options for a skill; returns only Off until tick manipulation ships. */
 export function tickManipUiOptions(full: readonly string[]): string[] {
     if (TICK_MANIP_SHIPPED) {
         return [...full];
     }
-    return ['Off'];
+    return full.filter(label => label === 'Off' || label === THREE_TICK_WOODCUT);
 }
 
 export const TICK_MANIP_UNSHIPPED_HELP =
     'Tick methods are not shipped yet (WIP). Leave Off — AFK gather only. Non-Off values in saved settings are ignored.';
-
-// Why: while {@link TICK_MANIP_SHIPPED} is false this is always Off and the label is ignored.
-// Why: unit tests for methods should call the *Profile builders directly.
 
 /** Resolves a settings label to a runtime profile. */
 export function profileForSetting(
     skill: TickManipSkill,
     label: string
 ): TickManipProfile {
+    if (skill === 'wc' && parseWcTickManip(label) === 'three-tick-chop') {
+        return wcTickManipProfile('three-tick-chop');
+    }
     if (!TICK_MANIP_SHIPPED) {
         return OFF_PROFILE(skill);
     }

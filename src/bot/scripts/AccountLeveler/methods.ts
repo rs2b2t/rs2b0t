@@ -1,3 +1,8 @@
+import { THREE_TICK_WOODCUT } from '../GatheringBot/TickManipLogic.js';
+import { usableCarrierNames } from '../TickWoodcutter/carrier.js';
+import { GEMS } from '../../data/gems.js';
+import { GOLD_BAR, JEWELLERY } from '../JiveCrafting/logic.js';
+import { SHOPPING_RESERVE, purchaseBudget, supplyOffer } from './offers.js';
 import { pickpocketPlan } from './thievingRecovery.js';
 import { earlyMeleeStep, isMeleeSkill } from './priority.js';
 import { crowdBlocked } from './crowding.js';
@@ -7,6 +12,7 @@ import { RUNES, MIN_COIN_TARGET } from '../JiveRC/logic.js';
 import { DUNSTAN_FINISH } from '../../api/ai/quests/defs/trollstronghold/areas.js';
 import { HERBS } from '../../data/herbs.js';
 import { bankedPrayerPlan } from './prayer.js';
+import { FARE_FLOAT, IDENTIFY_LEVEL, WALL_STAGE } from '../RoguesPurse/RoguesPurseLogic.js';
 import { DRAGON_STAGE } from '../../api/ai/quests/defs/dragonslayer/journal.js';
 import { STRIKE_CASTS, strikeSpell } from '../../api/ai/quests/strike.js';
 import { runesPerCast } from '../../api/combat/CombatStyleLogic.js';
@@ -14,10 +20,10 @@ import { dragonFoodLevels, dragonPlanks, dragonPrayer, dragonReady, dragonSupply
 import { canStealChaos, RUNE_TARGETS } from './runes.js';
 import { combatPlan, foodFor } from './combat.js';
 import { rangingGuildPlan } from './rangingGuild.js';
-import { gatheringTool, meleeEquipment } from './equipment.js';
+import { equipmentPrice, gatheringTool, meleeEquipment } from './equipment.js';
 import { zanarisExitNeeds } from './dragonWeapons.js';
 import { locateMethod } from './locations.js';
-import { FISH, FLETCHING, WOODS, POTIONS, canSourceWood, isSupplyCatch, canCatch, consumableBatch, nextMilestone, smithProduct } from './catalog.js';
+import { FISH, FLETCHING, GATHER_WOODS, WOODS, POTIONS, canSourceWood, isSupplyCatch, canCatch, consumableBatch, nextMilestone, smithProduct } from './catalog.js';
 import { bankedStockOf, banksGatheredResource, stockOf, type ActivityPlan, type LevelerSnapshot, type Requirement, type SessionMemory } from './types.js';
 
 const banked = (item: string, count = 28): Requirement => ({ item, count });
@@ -27,6 +33,35 @@ const gatherSettings = { bank: true, toolAcquire: 'Off', bankTeleport: 'Off', ti
 
 function activity(objective: string, id: string, script: string, settings: Record<string, unknown>, needs: Requirement[] = []): ActivityPlan {
     return { objective, id, label: id.replaceAll('-', ' '), script, settings, needs };
+}
+
+const gemsByXp = [...GEMS].sort((a, b) => b.xp - a.xp);
+const jewelleryByXp = [...JEWELLERY].sort((a, b) => b.xp - a.xp);
+
+function craftingToolAvailable(s: LevelerSnapshot, name: string): boolean {
+    if (stockOf(s, name) > 0) return true;
+    const offer = supplyOffer(name);
+    return !!offer && !s.unavailableItems?.includes(name.toLowerCase())
+        && stockOf(s, 'Coins') >= SHOPPING_RESERVE + purchaseBudget(offer, 1);
+}
+
+function stockedCrafting(s: LevelerSnapshot, objective: string): ActivityPlan | null {
+    const level = s.levels.crafting;
+    const gem = gemsByXp.find(g => g.level <= level && stockOf(s, 'Uncut ' + g.name) > 0);
+    if (gem && craftingToolAvailable(s, 'Chisel')) {
+        return activity(objective, 'cut-' + gem.key, 'GemCutter', { gems: [gem.name] },
+            [tool('Chisel'), banked('Uncut ' + gem.name.toLowerCase(), 1)]);
+    }
+    if (!stockOf(s, GOLD_BAR)) return null;
+    const jewel = jewelleryByXp.find(j => j.level <= level && (!j.gem || stockOf(s, j.gem) > 0) && craftingToolAvailable(s, j.mould));
+    if (!jewel) return null;
+    return activity(objective, 'craft-' + jewel.label.toLowerCase().replaceAll(' ', '-'), 'JiveCrafting', { product: jewel.label },
+        [tool(jewel.mould), banked(GOLD_BAR, 1), ...(jewel.gem ? [banked(jewel.gem, 1)] : [])]);
+}
+
+export function canTrainRoguesPurse(s: LevelerSnapshot, memory: SessionMemory): boolean {
+    return s.levels.herblore >= IDENTIFY_LEVEL && !!(s.quests['Jungle Potion'] || (s.jungleStage ?? 0) >= WALL_STAGE)
+        && stockOf(s, 'Coins') >= FARE_FLOAT && !(memory.cooldowns['rogues-purse'] > s.now);
 }
 
 export function questPlan(s: LevelerSnapshot, objective: string, id: string, name: string, combat = false): ActivityPlan {
@@ -115,13 +150,16 @@ function selectMethod(s: LevelerSnapshot, objective: string, memory: SessionMemo
                 : smeltPlan(objective, metal);
         }
         case 'crafting': {
+            const stocked = stockedCrafting(s, objective);
+            if (stocked) return stocked;
             const thread = consumableBatch(s, [{ item: 'Thread', count: 1 }], 100)[0];
+            const canTan = stockOf(s, 'Cow hide') >= 26 && stockOf(s, 'Coins') >= 100;
             const hide = s.levels.crafting >= 63 && stockOf(s, 'Green dragon leather') >= 24 ? 'Green dragon leather'
-                : s.levels.crafting >= 60 && (stockOf(s, 'Hard leather') >= 26 || stockOf(s, 'Cow hide') >= 26) ? 'Hard leather' : null;
+                : s.levels.crafting >= 28 && (stockOf(s, 'Hard leather') >= 26 || canTan) ? 'Hard leather' : null;
             if (hide) return activity(objective, 'craft-' + hide.toLowerCase().replaceAll(' ', '-'), 'LeatherCrafter',
                 { leatherType: hide, threadPerTrip: thread.carry }, [tool('Needle'), thread, banked(hide, hide === 'Hard leather' ? 26 : 24)]);
-            if (s.levels.crafting < 10 || stockOf(s, 'Leather') >= 26) return { ...activity(objective, 'craft-soft-leather', 'LeatherCrafter', { leatherType: 'Leather', threadPerTrip: thread.carry }, [tool('Needle'), thread, banked('Leather', 26)]), ...(s.levels.crafting < 10 ? { prerequisiteLevels: { crafting: Math.min(10, s.target) } } : {}) };
-            return withFood(s, activity(objective, 'pick-and-spin-flax', 'FlaxAIO', { picking: true, spinning: true }));
+            if (s.levels.crafting < 10 || stockOf(s, 'Leather') >= 26 || canTan) return { ...activity(objective, 'craft-soft-leather', 'LeatherCrafter', { leatherType: 'Leather', threadPerTrip: thread.carry }, [tool('Needle'), thread, banked('Leather', 26)]), ...(s.levels.crafting < 10 ? { prerequisiteLevels: { crafting: Math.min(10, s.target) } } : {}) };
+            return activity(objective, 'pick-and-spin-flax', 'FlaxAIO', { picking: true, spinning: true });
         }
         case 'agility':
             if (s.levels.agility >= 15 && s.wilderness) {
@@ -141,7 +179,24 @@ function selectMethod(s: LevelerSnapshot, objective: string, memory: SessionMemo
                 return questPlan(s, objective, 'druid', 'Druidic Ritual');
             }
             {
-                const recipe = [...POTIONS].reverse().find(p => s.levels.herblore >= p.level && stockOf(s, p.herb) >= 14 && stockOf(s, p.secondary) >= 14) ?? POTIONS[0];
+                const stocked = [...POTIONS].reverse().find(p => s.levels.herblore >= p.level && stockOf(s, p.herb) >= 14 && stockOf(s, p.secondary) >= 14);
+                if ((!stocked || stockOf(s, 'Vial of water') < 14) && canTrainRoguesPurse(s, memory)) {
+                    const herb = HERBS.find(h => h.level <= s.levels.herblore && stockOf(s, '#' + h.unidId) > 0);
+                    if (herb) {
+                        const raw = '#' + herb.unidId;
+                        const count = stockOf(s, raw);
+                        return { ...activity(objective, 'clean-' + herb.key, 'HerbCleaner', { herbs: [herb.name] }, [banked(raw, count)]),
+                            output: { item: herb.name, count: stockOf(s, herb.name) + count } };
+                    }
+                    const food = ['Shark', 'Swordfish', 'Lobster', 'Salmon', 'Trout', 'Shrimps'].find(item => stockOf(s, item) >= 5);
+                    const plan = activity(objective, 'rogues-purse', 'RoguesPurse', {}, [{ item: 'Coins', count: FARE_FLOAT, carry: FARE_FLOAT }]);
+                    if (food) {
+                        plan.food = food;
+                        plan.needs.push({ item: food, count: 5, carry: 5 });
+                    }
+                    return plan;
+                }
+                const recipe = stocked ?? POTIONS[0];
                 return activity(objective, `make-${recipe.herb.toLowerCase().replaceAll(' ', '-')}-potions`, 'PotionMaker', { herb: recipe.herb, secondary: recipe.secondary }, [banked(recipe.herb, 14), banked('Vial of water', 14), banked(recipe.secondary, 14)]);
             }
         case 'runecraft': {
@@ -211,7 +266,7 @@ function withFood(s: LevelerSnapshot, plan: ActivityPlan): ActivityPlan {
 export function methodFor(s: LevelerSnapshot, objective: string, memory: SessionMemory, random: () => number): ActivityPlan | null {
     const selected = (objective === 'prayer' ? bankedPrayerPlan(s) : null) ?? selectMethod(s, objective, memory, random);
     const plan = selected && locateMethod(s, selected, memory, random);
-    let next = nextMilestone(s, objective);
+    let next = plan?.script === 'RoguesPurse' ? s.target : nextMilestone(s, objective);
     if (plan?.meleeMilestone !== undefined && plan.settings.meleeStyle === objective) {
         next = Math.min(plan.meleeMilestone, next ?? plan.meleeMilestone);
     }
@@ -239,11 +294,21 @@ function gatherToStock(s: LevelerSnapshot, plan: ActivityPlan, item: string): Ac
 }
 
 function logsPlan(s: LevelerSnapshot, objective: string, requested?: string): ActivityPlan {
-    const wood = requested ? WOODS.find(w => w.item.toLowerCase() === requested.toLowerCase())!
+    const wood = requested ? GATHER_WOODS.find(w => w.item.toLowerCase() === requested.toLowerCase())!
         : [...WOODS].reverse().find(w => w.level <= 30 && s.levels.woodcutting >= w.level)!;
+    const axe = gatheringTool(s, 'axe');
+    const knife = tool('Knife');
+    const canBuyKit = stockOf(s, 'Coins') >= SHOPPING_RESERVE + equipmentPrice(s, axe) + equipmentPrice(s, knife);
+    const tickChop = stockOf(s, knife.item) > 0 || canBuyKit;
+    const needs = [axe];
+    if (tickChop) {
+        needs.push(knife);
+        const carrier = usableCarrierNames(wood.tree, s.levels.fletching ?? 1).find(name => stockOf(s, name) > 0);
+        if (carrier) needs.push(tool(carrier));
+    }
     const plan = activity(objective, `gather-${wood.item.toLowerCase().replaceAll(' ', '-')}`, 'Woodcutter', {
-        ...gatherSettings, treeName: wood.tree, location: wood.location, burnMode: 'Off'
-    }, [gatheringTool(s, 'axe')]);
+        ...gatherSettings, treeName: wood.tree, location: wood.location, burnMode: 'Off', tickManip: tickChop ? THREE_TICK_WOODCUT : 'Off'
+    }, needs);
     return gatherToStock(s, plan, wood.item);
 }
 
@@ -251,6 +316,14 @@ function orePlan(s: LevelerSnapshot, objective: string, ore: string): ActivityPl
     const location = ore === 'Coal' ? s.levels.mining >= 60 ? 'Mining Guild' : 'Barbarian Village' : 'Southeast Varrock Mine';
     const plan = activity(objective, `mine-${ore.toLowerCase()}`, 'Miner', { ...gatherSettings, rocks: [ore], location }, [gatheringTool(s, 'pickaxe')]);
     return gatherToStock(s, plan, ore === 'Coal' ? ore : ore + ' ore');
+}
+
+export function alternateMine(s: LevelerSnapshot, plan: ActivityPlan, memory: SessionMemory, random: () => number): ActivityPlan | null {
+    const rocks = plan.settings.rocks;
+    if (plan.script !== 'Miner' || !Array.isArray(rocks) || rocks.length !== 1) return null;
+    const next = locateMethod(s, orePlan(s, plan.objective, rocks[0]), memory, random);
+    return next && next.settings.location !== plan.settings.location
+        ? { ...next, output: plan.output, prerequisiteLevels: plan.prerequisiteLevels } : null;
 }
 
 function smeltPlan(objective: string, metal = 'Bronze'): ActivityPlan {
@@ -285,13 +358,16 @@ export function producer(s: LevelerSnapshot, objective: string, need: Requiremen
             plan = s.levels.fishing >= fish.level ? fishPlan(s, objective, fish) : null;
             break;
         }
-        case 'logs': case 'oak logs': case 'willow logs': case 'maple logs': case 'yew logs':
-            plan = s.levels.woodcutting >= WOODS.find(w => w.item.toLowerCase() === need.item.toLowerCase())!.level ? logsPlan(s, objective, need.item) : null;
+        case 'logs': case 'oak logs': case 'willow logs': case 'maple logs': case 'yew logs': case 'magic logs':
+            plan = s.levels.woodcutting >= GATHER_WOODS.find(w => w.item.toLowerCase() === need.item.toLowerCase())!.level ? logsPlan(s, objective, need.item) : null;
             break;
         case 'copper ore': plan = orePlan(s, objective, 'Copper'); break;
         case 'tin ore': plan = orePlan(s, objective, 'Tin'); break;
         case 'iron ore': plan = s.levels.mining >= 30 ? orePlan(s, objective, 'Iron') : null; break;
         case 'coal': plan = s.levels.mining >= 30 ? orePlan(s, objective, 'Coal') : null; break;
+        case 'mithril ore': plan = s.levels.mining >= 55 ? orePlan(s, objective, 'Mithril') : null; break;
+        case 'adamantite ore': plan = s.levels.mining >= 70 ? orePlan(s, objective, 'Adamantite') : null; break;
+        case 'runite ore': plan = s.levels.mining >= 85 ? orePlan(s, objective, 'Runite') : null; break;
         case 'iron bar': plan = s.levels.smithing >= 15 ? smeltPlan(objective, 'Iron') : null; break;
         case 'steel bar': plan = s.levels.smithing >= 30 ? smeltPlan(objective, 'Steel') : null; break;
         case 'bronze bar': plan = smeltPlan(objective); break;

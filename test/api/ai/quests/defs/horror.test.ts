@@ -1,5 +1,6 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
 
+import { reader } from '#/bot/adapter/ClientAdapter.js';
 import { HD_ID, HD_STAGE } from '#/bot/api/ai/quests/defs/horror/areas.js';
 import { decide, horror } from '#/bot/api/ai/quests/defs/horror/index.js';
 import { FORM_ELEMENT, IMMUNE_FORMS, MOTHER_IDS, spellTier } from '#/bot/api/ai/quests/defs/horror/fight.js';
@@ -7,7 +8,13 @@ import { HD_FLAG } from '#/bot/api/ai/quests/defs/horror/journal.js';
 import { kit, NAILS_NEEDED, PLANKS_NEEDED, runeKit } from '#/bot/api/ai/quests/defs/horror/supplies.js';
 import { QUEST_DEFS } from '#/bot/api/ai/quests/defs/index.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
+import { unnotedCounts } from '#/bot/api/ai/quests/engine/retainLoadout.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import * as steps from '#/bot/api/ai/quests/exec/steps.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { item, mockStartupBank } from '../startup-bank.fixture.js';
 
 // QuestFood is a live module-level object several quest defs read, so restore it
 // or this file silently changes whichever test file bun runs next.
@@ -123,6 +130,37 @@ describe('Horror from the Deep — the bridge', () => {
         // for ore, and a plank banked mid-leg is a plank fetched twice.
         const s = step(started);
         expect(customName(s)).toContain('nails');
+    });
+
+    test('keeps the configured cakes through ore cleanup and heads to the mine', async () => {
+        const food = QuestFood.name;
+        try {
+            QuestFood.name = 'Cake';
+            const bank = mockStartupBank([
+                { ...item(995, 'Coins', 0), count: 20_000 }, item(2347, 'Hammer', 1), item(1275, 'Rune pickaxe', 2),
+                ...Array.from({ length: 4 }, (_, i) => item(1891, 'Cake', i + 3)), item(1887, 'Cake tin', 7)
+            ]);
+            bank.open = true;
+            spyOn(steps, 'openBankLeg').mockResolvedValue(true);
+            spyOn(Execution, 'delayUntil').mockImplementation(async condition => condition());
+            spyOn(Skills, 'effective').mockReturnValue(60);
+            spyOn(reader, 'locs').mockReturnValue([]);
+            const walk = spyOn(Traversal, 'walkResilient').mockResolvedValue(false);
+            for (let pass = 0; pass < 2; pass++) {
+                const invIds = unnotedCounts(bank.pack);
+                const next = decide({
+                    ...snap({ bankIds: [[1891, 731]] }), invIds,
+                    inv: new Map([['cake', invIds.get(1891) ?? 0]]), freeSlots: 28 - bank.pack.length
+                });
+                expect(next).toMatchObject({ kind: 'custom', name: 'smith 8 nails' });
+                if (next.kind === 'custom') await next.run(() => {});
+            }
+            expect(bank.deposits).toEqual([1887]);
+            expect(walk).toHaveBeenCalledTimes(1);
+        } finally {
+            QuestFood.name = food;
+            mock.restore();
+        }
     });
 
     test('fetches planks once the nails are in', () => {

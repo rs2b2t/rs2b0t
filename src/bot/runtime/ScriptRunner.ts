@@ -1,5 +1,5 @@
 import { reader } from '../adapter/ClientAdapter.js';
-import { bus } from '../api/events/EventBus.js';
+import { bus, type EventMap } from '../api/events/EventBus.js';
 import { resolveLoopCadence, type AbstractBot, type LoopCadence } from '../api/bot/Bot.js';
 import { Execution } from '../api/execution/Execution.js';
 import { RandomEvents } from './randomevents/RandomEvents.js';
@@ -10,7 +10,9 @@ import { BotHost } from './BotHost.js';
 import { RecoveryHints } from './RecoveryHints.js';
 import { Scheduler } from './Scheduler.js';
 import { ScriptAborted, ScriptContext } from './ScriptContext.js';
-import type { ScriptMeta } from './ScriptRegistry.js';
+import { captureFailure } from './captureFailure.js';
+import { reportOccurrence } from './QuestReports.js';
+import { ScriptRegistry, type ScriptMeta } from './ScriptRegistry.js';
 import { RunManager } from './RunManager.js';
 import { SettingsBag, SettingsStore } from './Settings.js';
 import { Supervisor } from './Supervisor.js';
@@ -111,10 +113,12 @@ class ScriptRunnerImpl {
 
     private changeListeners = new Set<() => void>();
     /** Wall-clock start of the current loop hold (logout / scene load / no tile). */
+    private startOnResume: (() => void) | null = null;
     private holdSince = 0;
     private holdReason: LoopHoldReason | null = null;
 
     constructor() {
+        bus.on('activity.failure', event => this.reportFailure(event));
         bus.on('script.finish', ({ reason }) => this.stop(reason));
         Scheduler.launchLoop = ctx => this.launchIteration(ctx);
     }
@@ -152,7 +156,7 @@ class ScriptRunnerImpl {
         return this.bot;
     }
 
-    start(meta: ScriptMeta): void {
+    start(meta: ScriptMeta, paused = false): void {
         if (this.ctx && (this.ctx.state === 'running' || this.ctx.state === 'paused' || this.ctx.state === 'stopping')) {
             throw new Error(`'${this.meta?.name}' is still ${this.ctx.state}`);
         }
@@ -168,6 +172,7 @@ class ScriptRunnerImpl {
         bot.bindLog(msg => ctx.addLog('info', msg));
         if (settings) bot.settings = settings;
 
+        if (paused) ctx.pause();
         this.ctx = ctx;
         this.bot = bot;
         this.meta = meta;
@@ -183,8 +188,7 @@ class ScriptRunnerImpl {
 
         this.holdSince = 0;
         this.holdReason = null;
-        ctx.loopInFlight = true;
-        (async () => {
+        const startup = async () => {
             if (!loopReadyOrDetached()) {
                 const reason = loopHoldReason() ?? 'logged-out';
                 if (reason === 'logged-out') {
@@ -206,26 +210,32 @@ class ScriptRunnerImpl {
                 );
             }
             await bot.onStart?.();
-        })()
-            .then(() => {
-                ctx.loopInFlight = false;
-                if (ctx.state === 'stopping') {
-                    this.finishStop(ctx);
-                    return;
-                }
+        };
+        const launch = () => {
+            ctx.loopInFlight = true;
+            startup()
+                .then(() => {
+                    ctx.loopInFlight = false;
+                    if (ctx.state === 'stopping') {
+                        this.finishStop(ctx);
+                        return;
+                    }
 
-                RandomEvents.setGrindTargets(bot.grindTargets());
-                RandomEvents.setIgnoredRandoms(() => bot.ignoredRandoms());
-                RandomEvents.setLampSkill(SettingsStore.globalBag().str('lampSkill', 'strength'));
-                Supervisor.resetProgress();
-                if (RecoveryHints.pendingRecovery) {
-                    RecoveryHints.clear();
-                }
-                ctx.startupComplete = true;
-                ctx.nextLoopAt = 0;
-                ctx.progress();
-            })
-            .catch(err => this.settleFailure(ctx, err));
+                    RandomEvents.setGrindTargets(bot.grindTargets());
+                    RandomEvents.setIgnoredRandoms(() => bot.ignoredRandoms());
+                    RandomEvents.setLampSkill(SettingsStore.globalBag().str('lampSkill', 'strength'));
+                    Supervisor.resetProgress();
+                    if (RecoveryHints.pendingRecovery) {
+                        RecoveryHints.clear();
+                    }
+                    ctx.startupComplete = true;
+                    ctx.nextLoopAt = 0;
+                    ctx.progress();
+                })
+                .catch(err => this.settleFailure(ctx, err));
+        };
+        if (paused) this.startOnResume = launch;
+        else launch();
     }
 
     pause(): void {
@@ -259,7 +269,13 @@ class ScriptRunnerImpl {
         }
 
         try {
-            bot?.onResume?.();
+            const launch = this.startOnResume;
+            if (launch) {
+                this.startOnResume = null;
+                launch();
+            } else {
+                bot?.onResume?.();
+            }
         } catch (err) {
             ctx.addLog('warn', `onResume threw: ${err}`);
         }
@@ -290,6 +306,27 @@ class ScriptRunnerImpl {
         if (!ctx.loopInFlight) {
             this.finishStop(ctx);
         }
+    }
+
+    private reportFailure(failure: EventMap['activity.failure']): void {
+        const { ctx, meta } = this;
+        if (!ctx || !meta || (ctx.state !== 'running' && ctx.state !== 'paused')) return;
+        captureFailure({
+            ...failure, script: meta.name, status: failure.status ?? 'blocked',
+            reason: failure.reason.slice(0, 1000), step: failure.step.slice(0, 500),
+            occurrence: failure.occurrence ?? reportOccurrence(),
+            evidence: { loopCount: ctx.loopCount, activeEvent: ctx.activeEvent, ...failure.evidence }
+        }, ScriptRegistry.buildFile(meta) ?? import.meta.url);
+    }
+
+    fail(reason: string): void {
+        this.reportFailure({ kind: 'script', step: this.failureStep(), reason, evidence: {} });
+        this.stop(reason);
+    }
+
+    private failureStep(): string {
+        const task = this.bot && 'activeTaskName' in this.bot ? this.bot.activeTaskName : null;
+        return typeof task === 'string' && task ? task : this.ctx?.startupComplete ? 'script loop' : 'script startup';
     }
 
     onChange(cb: () => void): () => void {
@@ -369,6 +406,8 @@ class ScriptRunnerImpl {
         }
 
         const error = err instanceof Error ? err : new Error(String(err));
+        this.reportFailure({ kind: 'script', step: this.failureStep(), reason: error.message || error.name,
+            evidence: { stack: error.stack?.slice(0, 8000) } });
         ctx.crashError = error;
         ctx.state = 'crashed';
         ctx.abortWaiters();
@@ -387,6 +426,7 @@ class ScriptRunnerImpl {
     }
 
     private teardown(ctx: ScriptContext): void {
+        this.startOnResume = null;
         try {
             this.bot?.onStop?.();
         } catch (err) {

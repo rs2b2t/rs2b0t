@@ -570,6 +570,12 @@ export const CASES: readonly Case[] = [
         status: 'unvetted'
     },
     {
+        id: 'clue-jungle-bank-live',
+        harness: 'clue-jungle-bank-live.ts',
+        covers: { scripts: ['ClueSolver'], subsystems: ['clues', 'nav'] },
+        status: 'unvetted'
+    },
+    {
         id: 'clue-shantay-pass-live',
         harness: 'clue-shantay-pass-live.ts',
         covers: { subsystems: ['clues', 'nav'] },

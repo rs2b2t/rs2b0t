@@ -13,8 +13,34 @@ export interface ScriptMeta {
 }
 
 class ScriptRegistryImpl {
+    runtime?: string;
     private metas = new Map<string, ScriptMeta>();
     private changeListeners = new Set<() => void>();
+
+    private builtins = new Map<string, ScriptMeta>();
+
+    ownsBuiltin(name: string): boolean {
+        return this.builtins.has(name) && this.builtins.get(name) === this.get(name);
+    }
+
+    private readonly files = new WeakMap<ScriptMeta, string>();
+
+    buildFile(meta: ScriptMeta): string | undefined {
+        return this.files.get(meta);
+    }
+
+    installBuiltins(catalog: ScriptMeta[], file?: string): void {
+        if (file) for (const meta of catalog) this.files.set(meta, file);
+        const next = new Map(catalog.map(meta => [meta.name, meta]));
+        for (const name of this.builtins.keys()) {
+            if (!next.has(name) && this.ownsBuiltin(name)) this.metas.delete(name);
+        }
+        for (const [name, meta] of next) {
+            if (!this.metas.has(name) || this.ownsBuiltin(name)) this.metas.set(name, meta);
+        }
+        this.builtins = next;
+        this.notify();
+    }
 
     register(meta: ScriptMeta): void {
         this.metas.set(meta.name, meta);

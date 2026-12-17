@@ -1,7 +1,7 @@
 import type { SettingsSchema } from '../../runtime/Settings.js';
 import GatheringBot, { GATHERING_SETTINGS } from './GatheringBot.js';
 import { BURN_MODE_OPTIONS, FIRE_SPOT_OPTIONS } from '../../api/firemaking/Firemaking.js';
-import { TICK_MANIP_UNSHIPPED_HELP, WC_TICK_MANIP_OPTIONS, tickManipUiOptions } from './TickManipLogic.js';
+import { WC_TICK_MANIP_OPTIONS, tickManipUiOptions } from './TickManipLogic.js';
 import { FORGETFUL_BANK_SETTING, TOOL_ACQUIRE_SETTING } from '../../api/acquisition/ToolAcquire.js';
 import { WOODCUTTING_LOCATION_OPTIONS } from '../../data/woodcuttingLocations.js';
 
@@ -35,7 +35,7 @@ export const WOODCUTTER_SETTINGS: SettingsSchema = {
         options: tickManipUiOptions(WC_TICK_MANIP_OPTIONS),
         label: 'Tick manip',
         group: 'Tick manip',
-        help: TICK_MANIP_UNSHIPPED_HELP
+        help: 'Use a knife and one log you can fletch to chop every three server ticks.'
     },
     burnMode: {
         type: 'string',

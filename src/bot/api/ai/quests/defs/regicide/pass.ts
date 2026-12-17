@@ -20,6 +20,7 @@ import {
 import { crossGrid } from '../upass/grid.js';
 import { OUT_OF_CAGES, outstandingCrossing, takeNextCrossing } from '../upass/railings.js';
 import { travelTo } from '../upass/pass.js';
+import { UP_STAGE } from '../upass/journal.js';
 import { RG_LOC, RG_TILE, regicideArea } from './areas.js';
 import { climbOutOfPit, travelTirannwn } from './pockets.js';
 import { usableBows } from './supplies.js';
@@ -159,7 +160,7 @@ async function leaveVoyageTemple(log: (m: string) => void): Promise<boolean> {
  * Why: by the door's own tile: 4 of these doors stand in the cavern and only the pair at z 9611 lands on the shelf, the others send the leg back to the loose railings it came from.
  */
 export async function climbUnicornTunnel(log: (m: string) => void): Promise<boolean> {
-    if (!(await travelTo(UNICORN_TUNNEL_STAND, 1, log))) {
+    if (!(await travelTo(UNICORN_TUNNEL_STAND, 1, log, UP_STAGE.COMPLETE))) {
         log(`could not stand at (${UNICORN_TUNNEL_STAND.x},${UNICORN_TUNNEL_STAND.z}) for the unicorn tunnel`);
         return false;
     }

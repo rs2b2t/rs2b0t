@@ -80,7 +80,7 @@ export const HEROES_BLUE: Target = { squares: ['m45_154'], adult: { id: 55, size
 export const GUTANOTH_BLUE: Target = { squares: ['m40_147'], adult: { id: 55, size: 4 }, baby: null, maxrange: 6, inside: { x: 2588, z: 9410 }, outside: LADDER_BOTTOM };
 
 // Why: the same cave as GUTANOTH_BLUE, read for its five greater demons instead: size 3 against the dragons' 4, and `maxrange` 8 against their 6.
-export const GUTANOTH_DEMON: Target = { squares: ['m40_147'], adult: { id: 83, size: 3 }, baby: null, maxrange: 8, inside: { x: 2588, z: 9410 }, outside: LADDER_BOTTOM, meleeOptional: true };
+export const GUTANOTH_DEMON: Target = { squares: ['m40_147'], adult: { id: 83, size: 3 }, baby: null, maxrange: 8, inside: { x: 2588, z: 9410 }, outside: LADDER_BOTTOM, meleeOptional: true, projectile: true };
 
 // Why: the Brimhaven Dungeon has no gate, only Saniboch's teleport in and the exit loc out, so the region floods from a tile south of the pipe and the landing at (2713,9564) is the sealed other side. wanderrange 5, maxrange 20 and attackrange 10, so a stand is melee-proof rather than fire-proof.
 // Why: the other kind shares the room, so it rides in the baby slot at its own wanderrange and a camp keeps out of its idle reach as well.

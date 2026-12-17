@@ -94,6 +94,10 @@ export function crowdBlocked(plan: ActivityPlan, memory: SessionMemory, now: num
     return !!area && spotCrowded(area.spot, memory, now);
 }
 
+export function gatheringFiremakingYews(plan: ActivityPlan): boolean {
+    return plan.script === 'Woodcutter' && plan.objective === 'firemaking' && plan.settings.treeName === 'Yew';
+}
+
 function near(a: WorldTile, b: WorldTile, radius: number): boolean {
     return a.level === b.level && Math.max(Math.abs(a.x - b.x), Math.abs(a.z - b.z)) <= radius;
 }

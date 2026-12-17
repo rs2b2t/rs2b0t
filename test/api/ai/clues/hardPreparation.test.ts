@@ -1,4 +1,8 @@
 import ClueSolver from '#/bot/scripts/ClueSolver/ClueSolver.js';
+import * as teleports from '#/bot/api/ai/clues/teleportKit.js';
+import * as tools from '#/bot/api/ai/clues/AcquireTools.js';
+import * as guild from '#/bot/api/ai/quests/defs/legends/guild.js';
+import { Shop } from '#/bot/api/shop/Shop.js';
 import * as market from '#/bot/scripts/AccountLeveler/market.js';
 import { dragonArmourTrip } from '#/bot/runtime/WorldSwitch.js';
 import { resetLiveCatalog } from '#/bot/api/market/catalog.js';
@@ -178,7 +182,12 @@ test('ranged clue preparation banks bow and arrows for Entrana and restores them
     pack[0] = { ...clue, id: 3579 };
     worn.push({ ...item(892, 'Rune arrow', 500), slot: 13 });
     const task = rangedTask();
+    task['host'].wearBestArmour = true;
+    bank.push(item(1163, 'Rune full helm'));
+    const armour = spyOn(Equipment, 'equipById').mockResolvedValue(false);
     await task.execute();
+    expect(armour).not.toHaveBeenCalled();
+    bank = bank.filter(i => i.id !== 1163);
     expect(worn).toEqual([]);
     expect(pack.some(i => [861, 892, 1231].includes(i.id))).toBe(false);
     expect(ClueExecutor.solveHeldClue).toHaveBeenCalledTimes(1);
@@ -204,7 +213,7 @@ test('JiveDragons ranged clues keep the configured bow and ammunition instead of
         expect(ClueExecutor.solveHeldClue).toHaveBeenCalledTimes(1);
         expect(ClueExecutor.solveHeldClue).toHaveBeenCalledWith(expect.any(Function), expect.any(Function), {
             weapon: 'Magic shortbow', ammo: 'Rune arrow', quantity: 500, mode: 1
-        }, undefined);
+        }, undefined, true);
         expect(worn.find(i => i.slot === 3)?.id).toBe(861);
         expect(worn.find(i => i.slot === 13)?.count).toBe(500);
         expect(bank.find(i => i.id === 1231)?.count).toBe(1);
@@ -841,6 +850,40 @@ test('missing jungle tools keep the clue and resume when the bank receives the t
     expect(ClueExecutor.solveHeldClue).toHaveBeenCalledTimes(1);
 });
 
+test.each([false, true])('jungle clue reserves its food before optional runes, already carried: %s', carried => {
+    spyOn(Quests, 'status').mockReturnValue('complete');
+    pack[0] = { ...clue, id: 3536 };
+    const runes = ['Air rune', 'Earth rune', 'Fire rune', 'Law rune', 'Water rune'];
+    const runeIds = [556, 557, 554, 563, 555];
+    bank.push(item(975, 'Machete'), item(1359, 'Rune axe'), item(995, 'Coins', 5000));
+    bank.push(...runes.map((name, index) => item(runeIds[index], name, 1000)));
+    if (carried) pack.push(...runes.map((name, index) => item(runeIds[index], name, 100)));
+    spyOn(teleports, 'teleportKitFor').mockReturnValue({
+        runes: runes.map(name => ({ name, perCast: 1 })), jewelleryPrefixes: [], usable: ['varrock', 'camelot']
+    });
+    spyOn(Bank, 'withdrawX').mockImplementation(async (name, count) => {
+        const source = bank.find(i => i.name === name && i.count > 0);
+        const held = pack.find(i => i.name === name);
+        if (!source || (!held && pack.length >= 28)) return false;
+        const take = Math.min(count, source.count);
+        source.count -= take;
+        if (held) held.count += take;
+        else pack.push({ ...source, count: take });
+        return true;
+    });
+    return new SolveClue({ ...host, useTeleports: () => true }).execute().then(() => {
+        expect(ClueExecutor.solveHeldClue).toHaveBeenCalledTimes(1);
+        expect(pack.filter(i => i.id === 385)).toHaveLength(15);
+        expect(pack.some(i => i.id === 2448)).toBe(true);
+        expect(pack.some(i => i.id === 975)).toBe(true);
+        expect(pack.some(i => i.id === 1359)).toBe(true);
+        expect(pack.length).toBeLessThanOrEqual(28);
+        expect(pack.filter(i => runes.includes(i.name!))).toHaveLength(4);
+        expect(pack.some(i => i.name === 'Law rune')).toBe(true);
+        expect(pack.some(i => i.name === 'Water rune')).toBe(false);
+    });
+});
+
 test.each([false, true])('retries a stocked jungle-tool withdrawal after interruption=%s', async interrupt => {
     spyOn(Quests, 'status').mockReturnValue('complete');
     pack[0] = { ...clue, id: 3532 };
@@ -1040,4 +1083,121 @@ test('standalone ClueSolver uses a partial flask and orders only the missing Sha
         resetLiveCatalog();
         bot.disposeSubscriptions();
     }
+});
+
+test.each(['shop', 'cupboard', 'sold out'] as const)('ClueSolver sources tools for #3534 on its home world: %s', async source => {
+    const spade = item(952, 'Spade');
+    const machete = item(975, 'Machete');
+    const axe = item(1351, 'Bronze axe');
+    pack = [{ ...clue, id: 3534 }, ...pack.filter(i => i.id !== clue.id && i.id !== spade.id)];
+    bank.push(item(995, 'Coins', 5000));
+    if (source !== 'shop') bank.push(axe);
+    resetLiveCatalog();
+    spyOn(reader, 'objCatalog').mockReturnValue([spade, machete, axe].map(({ id, name }) => ({
+        id, name: name!, cost: 16, stackable: false, members: true, equippable: false, certlink: -1, certtemplate: -1
+    })));
+    spyOn(Quests, 'status').mockReturnValue('complete');
+    spyOn(Game, 'sceneReady').mockReturnValue(true);
+    spyOn(Bank, 'backpackReady').mockResolvedValue(true);
+    spyOn(dragonArmourTrip, 'world').mockReturnValue(3);
+    const visit = spyOn(dragonArmourTrip, 'visit').mockReturnValue(true);
+    const buy = spyOn(market, 'buyMarketItem').mockResolvedValue('unavailable');
+    spyOn(Bank, 'withdrawXById').mockImplementation(async (id, count) => {
+        expect(open).toBe(true);
+        expect(id).toBe(995);
+        bank.find(i => i.id === id)!.count -= count;
+        pack.push(item(id, 'Coins', count));
+        return true;
+    });
+    spyOn(tools, 'ensureSpade').mockImplementation(async () => {
+        expect(open).toBe(false);
+        pack.push(spade);
+        return true;
+    });
+    const cupboard = spyOn(guild, 'takeMachete').mockImplementation(async () => {
+        if (source === 'cupboard') pack.push(machete);
+        return source === 'cupboard';
+    });
+    const counter = spyOn(Shop, 'open').mockResolvedValue(true);
+    spyOn(Shop, 'close').mockResolvedValue();
+    spyOn(Shop, 'buy').mockImplementation(async name => {
+        if (source === 'sold out') return 0;
+        pack.push(name === 'Machete' ? machete : axe);
+        return 1;
+    });
+    const bot = new ClueSolver();
+    bot.bindLog(() => {});
+    try {
+        await bot.onStart();
+        await bot.loop();
+        expect(pack.some(i => i.id === 3534)).toBe(true);
+        expect(pack.some(i => i.id === spade.id)).toBe(true);
+        expect(cupboard.mock.calls.length).toBe(source === 'shop' ? 0 : 1);
+        expect(counter.mock.calls.map(([npc]) => npc)).toEqual(source === 'shop' ? ['Jiminua', 'Jiminua'] : source === 'sold out' ? ['Jiminua'] : []);
+        expect(buy).not.toHaveBeenCalled();
+        if (source === 'sold out') {
+            expect(visit).toHaveBeenCalledTimes(1);
+            expect(ClueExecutor.solveHeldClue).not.toHaveBeenCalled();
+        } else {
+            expect(visit).not.toHaveBeenCalled();
+            expect(pack.some(i => i.id === machete.id)).toBe(true);
+            expect(pack.some(i => i.id === axe.id)).toBe(true);
+            expect(ClueExecutor.solveHeldClue).toHaveBeenCalledTimes(1);
+        }
+    } finally {
+        resetLiveCatalog();
+        bot.disposeSubscriptions();
+    }
+});
+
+test('standalone clue solving wears the strongest accepted armour before the first leg', async () => {
+    const old = { ...item(1139, 'Bronze med helm'), slot: 0 };
+    const best = item(1163, 'Rune full helm');
+    const next = item(1161, 'Adamant full helm');
+    const legs = item(1079, 'Rune platelegs');
+    const shield = item(1201, 'Rune kiteshield');
+    worn.push(old);
+    bank.push(best, next, legs, shield);
+    const withdraw = spyOn(Bank, 'withdrawById').mockImplementation(id => {
+        const piece = bank.find(i => i.id === id && i.count > 0);
+        if (!piece || !open) return false;
+        piece.count--;
+        pack.push({ ...piece, count: 1 });
+        return true;
+    });
+    const wear = spyOn(Equipment, 'equipById').mockImplementation(async id => {
+        open = false;
+        if (id === best.id) return false;
+        const piece = pack.find(i => i.id === id)!;
+        const slot = id === legs.id ? 7 : id === shield.id ? 5 : 0;
+        pack = pack.filter(i => i !== piece).concat(worn.filter(i => i.slot === slot));
+        worn = worn.filter(i => i.slot !== slot).concat({ ...piece, slot });
+        return true;
+    });
+    spyOn(Bank, 'depositXById').mockImplementation(async id => {
+        pack = pack.filter(i => i.id !== id);
+        return true;
+    });
+    spyOn(Bank, 'backpackReady').mockResolvedValue(true);
+    const bot = new ClueSolver();
+    try {
+        await bot.onStart();
+        const task = bot['solveClue']!;
+        task['host'].restockClueSupplies = async () => true;
+        await task.execute();
+        expect(wear.mock.calls.flat()).toEqual([best.id, next.id, legs.id, shield.id]);
+        expect(withdraw.mock.calls.flat()).toContain(shield.id);
+        expect(worn.map(i => i.id)).toEqual(expect.arrayContaining([next.id, legs.id]));
+        expect(ClueExecutor.solveHeldClue).toHaveBeenCalled();
+    } finally { bot.disposeSubscriptions(); }
+});
+
+test('a two-handed guardian bow keeps its offhand clear during armour selection', async () => {
+    const task = rangedTask();
+    task['host'].wearBestArmour = true;
+    bank.push(item(1201, 'Rune kiteshield'), item(892, 'Rune arrow', 500));
+    await task.execute();
+    expect(Equipment.items().some(i => i.id === 861)).toBe(true);
+    expect(Bank.withdrawById).not.toHaveBeenCalledWith(1201);
+    expect(ClueExecutor.solveHeldClue).toHaveBeenCalled();
 });

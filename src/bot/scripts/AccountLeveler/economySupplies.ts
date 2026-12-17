@@ -5,6 +5,7 @@ import { ITEM_DB } from '../../data/itemdb.js';
 import { NAME_COLLISIONS } from '../../data/nameCollisions.js';
 import { SECONDARY_SOURCES } from '../../data/herbloreSecondarySources.js';
 import { dumpables, type Dumpable } from '../JiveMarketDumper/logic.js';
+import { isCookedFishName } from '../GatheringBot/FishCookLogic.js';
 import { marketLotSize } from './marketLots.js';
 import { RUNE_TARGETS } from './runes.js';
 
@@ -34,6 +35,7 @@ export function supplierStockForSale(item: string, quantity: number): number {
 export function economyReserve(item: string, supplierOnly = false): number | undefined {
     const name = item.toLowerCase();
     if (!supplierOnly) return reserves.get(name);
+    if (name.startsWith('raw ') && (isCookedFishName(name.slice(4)) || ['raw giant carp', 'raw lava eel', 'raw karambwanji'].includes(name))) return;
     if (questHerbs.has(name) || !worthStocking(name)) return;
     if (reserves.has(name) || gear.has(name) || marketLotSize(name, ECONOMY_SALE_LOT) === ECONOMY_SALE_LOT
         || categoryOf({ name, equippable: false }) !== 'Other') return supplierReserve(name);

@@ -8,7 +8,9 @@ import { Execution } from '../../../execution/Execution.js';
 import { Game } from '../../../game/Game.js';
 import { Inventory } from '../../../inventory/Inventory.js';
 import { executeStep, openBankLeg } from '../exec/steps.js';
+import { IKOV_OBJ } from '../defs/ikov/areas.js';
 import { resumePreparation } from './resumePreparation.js';
+import { UNBANKABLE_IDS } from './room.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from './types.js';
 
 type Log = (message: string) => void;
@@ -24,8 +26,12 @@ export interface QuestBankResetPort {
     depositAll(): Promise<void>;
     unequip(id: number): Promise<boolean>;
     withdraw(id: number, qty: number): Promise<boolean>;
-    equip(id: number): Promise<boolean>;
+    equip(id: number, qty: number, wornId: number): Promise<boolean>;
     runStep(step: QuestStep, module: QuestModule, log: Log): Promise<boolean>;
+}
+
+function backpackId(wornId: number): number {
+    return wornId === IKOV_OBJ.BOOTS_WORN ? IKOV_OBJ.BOOTS : wornId;
 }
 
 const livePort: QuestBankResetPort = {
@@ -37,9 +43,9 @@ const livePort: QuestBankResetPort = {
     inCombat: () => Game.inCombat(),
     openBank: async (module, log) => Bank.isOpen() ? Bank.waitReady(4000, log)
         : openBankLeg('recovery: no reachable bank', module.bank === 'nearest' ? undefined : module.bank, log),
-    closeBank: () => Bank.close(),
+    closeBank: () => Bank.close(10_000),
     bankInventory: async () => await Bank.backpackReady() ? Inventory.items() : null,
-    depositAll: () => Bank.depositInventory(),
+    depositAll: () => Bank.depositAllMatching((_, id) => !UNBANKABLE_IDS.has(id)),
     unequip: async id => {
         const worn = reader.equipment().find(item => item.id === id);
         if (!worn) return true;
@@ -51,12 +57,17 @@ const livePort: QuestBankResetPort = {
         await Bank.setNoteMode(false);
         return Bank.withdrawXById(id, qty);
     },
-    equip: async id => {
-        const item = Inventory.items().find(item => item.id === id);
+    equip: async (id, qty, wornId) => {
+        const worn = () => count(Equipment.items(), wornId) >= qty;
+        const wearable = () => {
+            if (!reader.inventorySnapshotReady() || Bank.isOpen()) return undefined;
+            return Inventory.items().find(item => item.id === id && item.actions().some(op => /^(wield|wear|equip)$/i.test(op)));
+        };
+        await Execution.delayUntil(() => worn() || !!wearable(), 10_000);
+        if (worn()) return true;
+        const item = wearable();
         const op = item?.actions().find(op => /^(wield|wear|equip)$/i.test(op));
-        const before = Equipment.items().filter(item => item.id === id).reduce((sum, item) => sum + item.count, 0);
-        if (!item || !op || !(await item.interact(op))) return false;
-        return Execution.delayUntil(() => Equipment.items().some(item => item.id === id && item.count > before), 3000);
+        return !!item && !!op && await item.interact(op) && Execution.delayUntil(worn, 10_000);
     },
     runStep: (step, module, log) => executeStep(step, module.hops ?? [], log)
 };
@@ -73,6 +84,7 @@ function totals(items: RecoveryItem[]): RecoveryItem[] {
 }
 
 const count = (items: RecoveryItem[], id: number): number => items.reduce((sum, item) => sum + (item.id === id ? item.count : 0), 0);
+const bankable = (item: RecoveryItem): boolean => item.count > 0 && !UNBANKABLE_IDS.has(item.id);
 
 export class QuestBankReset {
     private saved: { module: QuestModule; inventory: RecoveryItem[]; equipment: RecoveryItem[] } | null = null;
@@ -85,7 +97,7 @@ export class QuestBankReset {
     get pending(): boolean { return this.saved !== null; }
     get banked(): boolean { return this.prepared; }
     get supplies(): { item: string; id: number; count: number }[] {
-        return this.saved ? totals([...this.saved.inventory, ...this.saved.equipment])
+        return this.saved ? totals([...this.saved.inventory, ...this.saved.equipment.map(item => ({ ...item, id: backpackId(item.id) }))])
             .map(item => ({ item: item.name ?? `#${item.id}`, id: item.id, count: item.count })) : [];
     }
 
@@ -118,7 +130,7 @@ export class QuestBankReset {
             const caps = new Map(plan?.caps.map(item => [item.id, item.qty]));
             this.saved = {
                 module,
-                inventory: totals(inventory).filter(item => item.id !== 995 && (!keep || keep.has(item.id)))
+                inventory: totals(inventory).filter(item => bankable(item) && item.id !== 995 && (!keep || keep.has(item.id)))
                     .map(item => ({ ...item, count: Math.min(item.count, caps.get(item.id) ?? item.count) })).filter(item => item.count > 0),
                 equipment: totals(this.port.equipment())
             };
@@ -139,16 +151,18 @@ export class QuestBankReset {
         }
         const toEquip = saved.equipment.filter(item => count(this.port.equipment(), item.id) < item.count);
         if (toEquip.length) {
-            if (!(await this.port.openBank(saved.module, log))) return this.fail('cannot reopen the bank to restore equipment', log);
-            for (const item of toEquip) {
+            const pack = this.port.inventory();
+            const toDraw = toEquip.filter(item => !pack || count(pack, backpackId(item.id)) + count(this.port.equipment(), item.id) < item.count);
+            if (toDraw.length && !(await this.port.openBank(saved.module, log))) return this.fail('cannot reopen the bank to restore equipment', log);
+            for (const item of toDraw) {
                 const inventory = await this.port.bankInventory();
                 if (!inventory) return this.fail('waiting for the bank backpack before restoring equipment', log);
-                const draw = item.count - count(this.port.equipment(), item.id) - count(inventory, item.id);
-                if (draw > 0 && !(await this.port.withdraw(item.id, draw))) return this.fail(`cannot restore equipped ${itemName(item.id, item.name)}; keep this quest selected and check the bank`, log);
+                const draw = item.count - count(this.port.equipment(), item.id) - count(inventory, backpackId(item.id));
+                if (draw > 0 && !(await this.port.withdraw(backpackId(item.id), draw))) return this.fail(`cannot restore equipped ${itemName(item.id, item.name)}; keep this quest selected and check the bank`, log);
             }
             if (!(await this.port.closeBank())) return this.fail('could not close the bank to equip the loadout', log);
             for (const item of toEquip) {
-                if (!(await this.port.equip(item.id)) || count(this.port.equipment(), item.id) < item.count) {
+                if (!(await this.port.equip(backpackId(item.id), item.count, item.id)) || count(this.port.equipment(), item.id) < item.count) {
                     return this.fail(`could not re-equip ${itemName(item.id, item.name)}`, log);
                 }
             }
@@ -177,7 +191,7 @@ export class QuestBankReset {
         if (!(await this.port.bankInventory())) return this.fail('waiting for the bank backpack before depositing', log);
         await this.port.depositAll();
         let inventory = await this.port.bankInventory();
-        if (!inventory || inventory.some(item => item.count > 0)) return this.fail('the bank backpack still contains items after depositing', log);
+        if (!inventory || inventory.some(bankable)) return this.fail('the bank backpack still contains items after depositing', log);
         if (!this.port.equipment().length) return true;
         if (!(await this.port.closeBank())) return this.fail('could not close the bank to remove equipment', log);
         for (const item of this.port.equipment()) {
@@ -187,7 +201,7 @@ export class QuestBankReset {
         if (!(await this.port.openBank(module, log)) || !(await this.port.bankInventory())) return this.fail('cannot reopen the bank to deposit equipment', log);
         await this.port.depositAll();
         inventory = await this.port.bankInventory();
-        if (!inventory || inventory.some(item => item.count > 0)) return this.fail('the bank backpack still contains removed equipment', log);
+        if (!inventory || inventory.some(bankable)) return this.fail('the bank backpack still contains removed equipment', log);
         return true;
     }
 

@@ -1,8 +1,12 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
+import { decantPrayerActivity } from '#/bot/scripts/AIOQuester/decantPrayerActivity.js';
+import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { InvItem } from '#/bot/api/inventory/Inventory.js';
 import { LoopingBot } from '#/bot/api/bot/Bot.js';
 import { enabledSkills } from '#/bot/scripts/AccountLeveler/planner.js';
 import type { ActivityPlan, LevelerSnapshot } from '#/bot/scripts/AccountLeveler/types.js';
 import { QuestPreparation, PreparationError, type PreparationEnvironment } from '#/bot/scripts/AIOQuester/preparationRuntime.js';
+import { SupplyStockError } from '#/bot/scripts/AccountLeveler/supplies.js';
 import { Scheduler } from '#/bot/runtime/Scheduler.js';
 import { ScriptAborted, ScriptContext } from '#/bot/runtime/ScriptContext.js';
 import { Sustain } from '#/bot/api/sustain/Sustain.js';
@@ -191,4 +195,50 @@ test('quest potion preparation leaves the arena before banking and consumes the 
     expect(f.s.stock['agility arena ticket']).toBe(0);
     expect(f.s.stock.toadflax).toBe(0);
     expect(f.s.stock["toad's legs"]).toBe(0);
+});
+
+test('empty vial shops trigger a gathering trip and the prayer brew resumes', async () => {
+    const f = fixture((plan, s) => {
+        if (plan.output) s.stock[plan.output.item.toLowerCase()] = plan.output.count;
+    });
+    Object.assign(f.s.stock, { 'ranarr weed': 1, 'snape grass': 1 });
+    const request = { items: [{ item: 'Prayer potion(3)', count: 1 }] };
+    const scripts: string[] = [];
+    const prepare = f.environment.prepare;
+    f.environment.prepare = async plan => {
+        scripts.push(plan.script);
+        if (plan.script === 'PotionMaker' && !f.s.stock.vial) throw new SupplyStockError('Sold out', ['Vial of water']);
+        await prepare(plan);
+    };
+    let result = await f.runtime.tick(request);
+    for (let i = 0; i < 12 && result !== 'ready'; i++) result = await f.runtime.tick(request);
+    expect(result).toBe('ready');
+    expect(scripts).toEqual(['PotionMaker', 'QuestGroundSupply', 'PotionMaker']);
+});
+
+test('decanting uses separate partial slots and preserves surplus doses', async () => {
+    const slots = [2434, 139, 139];
+    const inventory = spyOn(reader, 'inventory').mockImplementation(() => slots.map((id, slot) => ({ id, slot, count: 1, name: 'Prayer potion', comId: 3214, ops: [] })));
+    const use = spyOn(InvItem.prototype, 'useOn').mockImplementation(function (this: InvItem, other) {
+        expect(this.slot).toBe(1);
+        expect(other).toBeInstanceOf(InvItem);
+        if (!(other instanceof InvItem)) return false;
+        expect(other.slot).toBe(2);
+        slots[this.slot] = 2434;
+        slots[other.slot] = 141;
+        return true;
+    });
+    const wait = spyOn(Execution, 'delayUntil').mockImplementation(async predicate => predicate());
+    try {
+        const child = decantPrayerActivity.create();
+        if (!(child instanceof LoopingBot)) throw new Error('Expected a looping activity');
+        await child.loop();
+        expect(use).toHaveBeenCalledTimes(1);
+        expect(wait).toHaveBeenCalledTimes(1);
+        expect(slots).toEqual([2434, 2434, 141]);
+    } finally {
+        wait.mockRestore();
+        use.mockRestore();
+        inventory.mockRestore();
+    }
 });

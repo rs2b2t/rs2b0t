@@ -1,4 +1,5 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
+import Tile from '#/bot/geometry/Tile.js';
 import { reader } from '#/bot/adapter/ClientAdapter.js';
 import { QuestEngine, type QuestHost } from '#/bot/api/ai/quests/engine/QuestEngine.js';
 import type { QueueRow } from '#/bot/api/ai/quests/engine/queue.js';
@@ -63,6 +64,26 @@ test('automatic recovery catches travel loops without journal or inventory progr
     }
     expect(journal).toHaveBeenCalled();
     expect(engine['parked'].has('runemysteries')).toBe(false);
+});
+
+test('first arrival in a new quest area credits travel once per area', async () => {
+    const { engine, state, host } = fixture();
+    host.automaticRecovery = () => true;
+    state.picked = new Set(['runemysteries']);
+    state.ok = true;
+    const original = runemysteries.travelArea;
+    let area = 'forest';
+    runemysteries.travelArea = () => area;
+    restores.push(() => { runemysteries.travelArea = original; });
+    await engine.execute();
+    state.now += 565_220;
+    area = 'mainland';
+    await engine.execute();
+    expect(engine['recovery']).toBeNull();
+    state.now += 300_001;
+    area = 'forest';
+    await engine.execute();
+    expect(engine['recovery']?.mode).toBe('refresh');
 });
 
 function fixture() {
@@ -600,6 +621,23 @@ for (const kind of ['wait', 'custom'] as const) {
     });
 }
 
+test('parks a stalled handoff at the rendezvous without banking the trade items', async () => {
+    const { engine, state, host } = fixture();
+    host.automaticRecovery = () => true;
+    host.waitingForPartner = () => false;
+    state.picked = new Set(['runemysteries']);
+    const decide = spyOn(runemysteries, 'decide').mockReturnValue({ kind: 'custom', name: 'take-key with Kansas', cooperative: true, handoffAt: new Tile(3094,3243), run: async () => false });
+    restores.push(() => decide.mockRestore());
+    await engine.execute();
+    for (let i = 0; i < 4; i++) {
+        state.now += 90_000;
+        await engine.execute();
+    }
+    expect(engine['parkedReasons'].get('runemysteries')).toEqual(['partner handoff stalled at the meeting point: take-key with Kansas']);
+    expect(engine['recovery']).toBeNull();
+    expect(engine['restartCounts'].size).toBe(0);
+});
+
 test('a live partner does not hide an unrelated stuck quest step', async () => {
     const { engine, state, host } = fixture();
     host.waitingForPartner = () => true;
@@ -681,4 +719,86 @@ test('a saved quest excluded from the current queue cannot override the selectio
     state.picked.delete('doric');
     await new QuestEngine(host, 'doric').execute();
     expect(state.running).toBe('runemysteries');
+});
+
+test('reports a confirmed stall before refresh and closes it only after quest progression', async () => {
+    const { engine, state, host } = fixture();
+    host.automaticRecovery = () => true;
+    let stage = 2;
+    let line = 'Which route did you take?';
+    runemysteries.readStage = () => {
+        if (state.attempts >= 8) line = '';
+        return stage;
+    };
+    const dialogue = spyOn(reader, 'chatModalTexts').mockImplementation(() => line ? [line] : []);
+    restores.push(() => dialogue.mockRestore());
+    state.ore = 4;
+    const events: Parameters<NonNullable<QuestHost['reportQuest']>>[0][] = [];
+    host.reportQuest = event => { events.push(event); };
+    const journal = spyOn(Quests, 'journal').mockImplementation(async () => {
+        expect(events).toHaveLength(1);
+        state.ore = 0;
+        return [];
+    });
+    restores.push(() => journal.mockRestore());
+    await execute(engine, 8);
+    expect(events).toHaveLength(0);
+    await execute(engine, 2);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+        quest: 'runemysteries', step: 'gather ore', stage: 2, status: 'open',
+        evidence: { inventory: [[436, 4]], dialogue: ['Which route did you take?'], tile: { x: 3093, z: 3243, level: 0 } }
+    });
+    expect(events[0].evidence.trace).toHaveLength(8);
+    expect(journal).toHaveBeenCalledTimes(1);
+    await engine.execute();
+    expect(events).toHaveLength(1);
+    stage++;
+    await engine.execute();
+    expect(events).toHaveLength(2);
+    expect(events[1]).toMatchObject({ status: 'recovered', occurrence: events[0].occurrence, stage: 2, step: 'gather ore' });
+});
+
+test('death limit updates the first occurrence with the terminal cause', async () => {
+    const { engine, state, host } = fixture();
+    host.automaticRecovery = () => true;
+    const events: Parameters<NonNullable<QuestHost['reportQuest']>>[0][] = [];
+    host.reportQuest = event => { events.push(event); };
+    await engine.execute();
+    for (let death = 0; death < 3; death++) {
+        state.death = true;
+        await engine.execute();
+    }
+    expect(events.map(event => event.status)).toEqual(['open', 'blocked']);
+    expect(events[1].occurrence).toBe(events[0].occurrence);
+    expect(events[1].evidence.outcome).toContain('3 deaths');
+});
+
+test('skipping a quest does not produce a failure report', async () => {
+    const { engine, state, host } = fixture();
+    host.reportQuest = () => { throw new Error('unexpected report'); };
+    const log = spyOn(host, 'reportQuest');
+    await engine.execute();
+    state.skip = true;
+    await engine.execute();
+    expect(log).not.toHaveBeenCalled();
+});
+
+test('keeps a dialogue mismatch from the failed quest step after the menu closes', async () => {
+    const { engine, host } = fixture();
+    const mismatch = "no preferred option in [I've completed the quest. | Goodbye.]";
+    const events: Parameters<NonNullable<QuestHost['reportQuest']>>[0][] = [];
+    host.reportQuest = event => { events.push(event); };
+    const decide = spyOn(runemysteries, 'decide').mockReturnValue({
+        kind: 'custom', name: 'talk to Radimus', run: async log => {
+            log('unrelated raw sublog');
+            log(mismatch);
+            return false;
+        }
+    });
+    restores.push(() => decide.mockRestore());
+    await execute(engine, 8);
+    expect(events).toHaveLength(1);
+    expect(events[0].evidence.trace).toContainEqual({ step: 'talk to Radimus', ok: false, ms: 0, dialogueMismatch: mismatch });
+    expect(JSON.stringify(events)).not.toContain('unrelated raw sublog');
 });

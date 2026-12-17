@@ -55,7 +55,7 @@ test.each([['Sold a Seers supply lot', false], ['Maker declined', true]])('finis
     spyOn(Game, 'inCombat').mockReturnValue(false);
     bot['snapshot'] = snapshot;
     bot['phase'] = 'train';
-    bot['session'].start(plan, Date.now(), () => 0);
+    bot['session'].start(plan, Date.now());
     bot['activity'].outcome = { kind: 'finished', reason };
     await bot.loop();
     expect(bot['session'].memory.cooldowns[plan.id] > Date.now()).toBe(cooldown);

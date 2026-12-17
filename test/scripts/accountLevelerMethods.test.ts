@@ -101,6 +101,35 @@ test('magic upgrades spells and provisions every rune while respecting the shopp
     expect(method(s, 'magic').settings.spell).toBe('Wind Strike');
 });
 
+test('crafting uses eligible gems, then jewellery, then flax as materials run out', () => {
+    const s = snapshot(34);
+    s.stock = { coins: 500, shark: 100, 'uncut ruby': 4, 'uncut diamond': 12, emerald: 2, 'gold bar': 6 };
+    const cut = method(s, 'crafting');
+    expect(cut.script).toBe('GemCutter');
+    expect(cut.settings.gems).toEqual(['Ruby']);
+    expect(cut.needs).toContainEqual({ item: 'Chisel', count: 1, carry: 1 });
+    delete s.stock['uncut ruby'];
+    const jewel = method(s, 'crafting');
+    expect(jewel.script).toBe('JiveCrafting');
+    expect(jewel.settings.product).toBe('Emerald amulet');
+    expect(jewel.travel).toMatchObject({ x: 3269, z: 3167 });
+    expect(jewel.needs.map(n => n.item)).toEqual(['Amulet mould', 'Gold bar', 'Emerald', 'Coins']);
+    delete s.stock.emerald;
+    expect(method(s, 'crafting').settings.product).toBe('Gold amulet');
+    delete s.stock['gold bar'];
+    expect(method(s, 'crafting').script).toBe('FlaxAIO');
+});
+
+test('crafting skips unavailable tools and uses banked hides at the hardleather unlock', () => {
+    const s = snapshot(28);
+    s.stock = { coins: 200, 'cow hide': 52, 'uncut sapphire': 3, 'gold bar': 2 };
+    expect(method(s, 'crafting').settings.leatherType).toBe('Hard leather');
+    s.levels.crafting = 27;
+    expect(method(s, 'crafting').settings.leatherType).toBe('Leather');
+    s.stock['ring mould'] = 1;
+    expect(method(s, 'crafting').settings.product).toBe('Gold ring');
+});
+
 test('banked supplies unlock better smithing, crafting and herblore recipes', () => {
     const s = snapshot(); s.stock['iron bar'] = 28; s.stock.leather = 26;
     s.stock['ranarr weed'] = 14; s.stock['snape grass'] = 14;

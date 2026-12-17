@@ -13,7 +13,7 @@ import {
     TB_TIADECHE,
     TB_TINSAY
 } from '#/bot/api/ai/quests/defs/tbwt/areas.js';
-import { decide, tbwt } from '#/bot/api/ai/quests/defs/tbwt/index.js';
+import { TamayuMarket, decide, tbwt } from '#/bot/api/ai/quests/defs/tbwt/index.js';
 import { QUEST_DEFS } from '#/bot/api/ai/quests/defs/index.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 import { progressFlags, type ProgressOptions } from './tbwt-progress.fixture.js';
@@ -239,6 +239,17 @@ describe('tai bwo wannai trio decide', () => {
                 .toBe('hunt Jogres for a spear');
         });
 
+        test('tries the market before hunting and skips shopping with a quest spear or Karamjan rum', () => {
+            const opts = { ...past, tamayu: TB_TAMAYU.WATCHED_CUTSCENE, agility: true };
+            const pack: [number, number][] = [[IRON.id, 0], [TB_ID.KARAMBWAN_POISON_PASTE, 1]];
+            TamayuMarket.offer = () => ({ kind: 'custom', name: 'market trip', run: async () => true });
+            try {
+                expect(named(step({ ...opts, invIds: pack }))).toBe('market trip');
+                expect(named(step({ ...opts, invIds: [...pack, [TB_ID.RUM, 1]] }))).toBe('hunt Jogres for a spear');
+                expect(named(step({ ...opts, invIds: [...pack, [STEEL.id, 1]] }))).toContain('steel spear');
+            } finally { TamayuMarket.offer = undefined; }
+        });
+
         // Why: the shoal is 160 tiles from the bait, and three Karambwan in ten burn on the fire.
         test('spare bait is carried to the shoal so a burn is re-cooked from the same trip', () => {
             spyOn(Skills, 'level').mockReturnValue(70);
@@ -283,6 +294,15 @@ describe('tai bwo wannai trio decide', () => {
         test('a handed-over item is followed by asking what he wants next', () => {
             expect(named(step({ ...past, tinsay: TB_TINSAY.GIVEN_RUM }))).toBe('ask Tinsay what he needs next');
             expect(named(step({ ...past, tinsay: TB_TINSAY.GIVEN_SANDWICH }))).toBe('ask Tinsay what he needs next');
+        });
+
+        test('the sandwich requests one seaweed only after checking the bank', () => {
+            const missing = snap({ ...past, tinsay: TB_TINSAY.FETCH_SANDWICH, invIds: [[TB_ID.SEAWEED, 0]] });
+            expect(decide({ ...missing, bankKnown: false }).kind).toBe('scanBank');
+            expect(decide({ ...missing, bankIds: new Map([[TB_ID.SEAWEED, 2]]) })).toMatchObject({
+                kind: 'withdraw', items: [{ id: TB_ID.SEAWEED, qty: 1 }]
+            });
+            expect(decide(missing)).toMatchObject({ kind: 'wait', prepareItems: [{ item: 'Seaweed', count: 1 }] });
         });
 
         // Why: nobody else on Karamja skins a monkey, and Tamayu only does it once his own hunt is over.

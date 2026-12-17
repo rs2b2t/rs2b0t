@@ -10,14 +10,14 @@ import { Navigator } from '../../../../../event/webwalk/Navigator.js';
 import { Reachability } from '../../../../../event/webwalk/geometry/Reachability.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import Tile from '../../../../../geometry/Tile.js';
-import { settleScene } from '../../exec/prompts.js';
+import { driveUntil, findSceneTarget, settleScene } from '../../exec/prompts.js';
 import { type SpentSides, type Stand, spendFrom, spentHere, spentStateHere } from './spent.js';
 import { MUD_CAGE, doorStands, mudCellDoor } from './doors.js';
 import { orderSeams } from './rank.js';
 import { crossOnce } from './cross.js';
 import { bySideThatLands } from './stand.js';
 import { verdictSince } from './verdict.js';
-import { CAVERN_LINKS, PLATFORM_LINKS, inPassCavern, type PlatformLink, UP_ITEM, UP_LOC, type UpassItem } from './areas.js';
+import { CAVERN_LINKS, PLATFORM_LINKS, inDwarvesCave, inPassCavern, upassArea, type PlatformLink, UP_ITEM, UP_LOC, UP_TILE, type UpassItem } from './areas.js';
 
 // Why: every seam is a scripted obstacle on a tile the collision pack marks blocked, so `walkResilient` past one reports "unreachable" (a component report over the seam endpoints fails 10 of 14 anchors). Movement here is walk the pocket, cross one obstacle, repeat.
 // Why: The pass has 16 measured pockets separated by scripted crossings; only the main level-1 landing reaches both wall tunnels on foot.
@@ -173,7 +173,7 @@ function seamsInScene(within = HOP_SEARCH): Loc[] {
         found.push(...Locs.query().where(loc => loc.id === kind.loc).action(kind.op).within(within).results());
     }
     for (const seam of USE_SEAMS) {
-        found.push(...Locs.query().where(loc => seam.locs.includes(loc.id)).within(within).results());
+        found.push(...Locs.query().where(loc => matchesUseSeam(seam, loc)).within(within).results());
     }
     return found;
 }
@@ -398,6 +398,7 @@ async function tryHops(
         // Why: one line per attempt: the harness surfaces a bounded number of log lines per tick, so 4 tries plus walks would arrive as the last one.
         const trace: string[] = [];
         let stood = false;
+        let operated = false;
         // Why: the tile the op was sent from is the side the seam is spent on, and the one the far side can't walk to.
         let stand: { x: number; z: number; level: number } | null = null;
         // Why: an op sent from range walks you before its script runs and the approach alone clears any distance test, so measure the crossing from where that walk stopped.
@@ -431,6 +432,7 @@ async function tryHops(
                 trace.push('the op would not send');
                 break;
             }
+            operated = true;
             // Why: the chatbox beats the tile: the script speaks in the tick the op resolves, then moves you. Waiting on the tile alone cost a refused obstacle 6 ticks plus the crossing timeout.
             now = (await settleWalk(() => verdictSince(mark) !== null)) ?? now;
             const said = verdictSince(mark);
@@ -483,7 +485,7 @@ async function tryHops(
         // Why: 2 tiles because the op-click walks you before the script resolves, and a 1-tile drift toward the obstacle is the approach.
         // Why: a failed roll can move you without crossing: the ledge's failure is `p_exactmove(coord, coord + (-1,0))` into the rat pit, 1 tile west into a pocket the stand can't walk back to, which clears both tests. The script's verdict outranks anything measured after.
         const verdict = verdictSince(mark);
-        if (verdict === 'failed' || verdict === 'refused' || chebyshev(now, origin) < moved || !left) {
+        if (!operated || stand === null || verdict === 'failed' || verdict === 'refused' || chebyshev(now, origin) < moved || !left) {
             // Why: a seam you couldn't stand beside is one you were in the wrong pocket for; spending it there blocks the crossing once the route gets you 3 tiles from it.
             if (stood && stand) {
                 spendFrom(spent, key, stand);
@@ -546,7 +548,8 @@ async function hopToward(dest: Tile, log: (m: string) => void, spent: SpentSides
 /** A seam crossed by using an item on a loc. */
 interface UseSeam {
     item: UpassItem;
-    locs: readonly number[];
+    loc: number;
+    at?: Tile;
     /** The script deletes the item before it rolls, so it leaving the pack is the signal. */
     consumes: boolean;
     /** Where the crossing lands you, when that's nowhere near the loc. */
@@ -561,15 +564,20 @@ const USE_SEAMS: readonly UseSeam[] = [
     // Why: `@upass_rock_ropeswing` sets `$start_pos = 0_38_151_30_35`, (2462,9699), `~forcemove`s you there before it rolls, then swings you 4 east to (2466,9699). The forcemove is a server walk that never arrives from a pocket that can't reach the tile, so stand there first.
     {
         item: UP_ITEM.ROPE,
-        locs: [UP_LOC.ROCKSWING, UP_LOC.ROCKSWING_ANCHOR],
+        loc: UP_LOC.ROCKSWING_ANCHOR,
+        at: UP_TILE.ROCKSWING_ANCHOR,
         consumes: true,
-        stand: new Tile(2462, 9699, 0),
-        landing: new Tile(2466, 9699, 0),
+        stand: UP_TILE.ROCKSWING_WEST,
+        landing: UP_TILE.ROCKSWING_EAST,
         label: 'rope swing'
     },
     // Why: `[oplocu,upass_mud]` ends in `p_teleport(0_37_150_24_46)`, so the dig lands at (2392,9646), 40 tiles nearer the boulder than the mud pile. Scored by the loc's tile it's 1 tile of progress, under the gain threshold.
-    { item: UP_ITEM.SPADE, locs: [UP_LOC.MUD_DIG], consumes: false, landing: new Tile(2392, 9646, 0), label: 'mud dig' }
+    { item: UP_ITEM.SPADE, loc: UP_LOC.MUD_DIG, consumes: false, landing: new Tile(2392, 9646, 0), label: 'mud dig' }
 ];
+
+function matchesUseSeam(seam: UseSeam, loc: Loc): boolean {
+    return loc.id === seam.loc && (!seam.at || seam.at.equals(loc.tile()));
+}
 
 async function useSeamToward(dest: Tile, log: (m: string) => void): Promise<boolean> {
     const from = here();
@@ -584,7 +592,7 @@ async function useSeamToward(dest: Tile, log: (m: string) => void): Promise<bool
             continue;
         }
         const target = Locs.query()
-            .where(loc => seam.locs.includes(loc.id))
+            .where(loc => matchesUseSeam(seam, loc))
             .within(HOP_SEARCH)
             .nearest();
         if (!target) {
@@ -619,6 +627,18 @@ async function useSeamToward(dest: Tile, log: (m: string) => void): Promise<bool
             log(`pass: the ${seam.label} refused — ${GameMessages.since(mark).map(m => m.text).slice(-3).join(' / ')}`);
             continue;
         }
+        if (seam.loc === UP_LOC.ROCKSWING_ANCHOR) {
+            const landed = () => {
+                const tile = here();
+                return tile !== null && UP_TILE.ROCKSWING_EAST.distanceTo(tile) <= 1;
+            };
+            await Execution.delayUntil(() => landed() || verdictSince(mark) === 'failed', CROSS_TIMEOUT_MS);
+            if (landed()) {
+                log('pass: crossed the rope swing to the grid shelf');
+                return true;
+            }
+            continue;
+        }
         const staged = (await settleWalk(() => verdictSince(mark) !== null)) ?? from;
         if (chebyshev(staged, dest) + MIN_GAIN > chebyshev(from, dest)) {
             await Execution.delayUntil(() => chebyshev(here() ?? from, from) >= 2,
@@ -626,7 +646,6 @@ async function useSeamToward(dest: Tile, log: (m: string) => void): Promise<bool
         }
         await settleScene();
         const now = here() ?? from;
-        // Why: a failed swing spends the rope and drops you in the swamp below, which is no progress.
         if (chebyshev(now, from) < 2) {
             log(`pass: the ${seam.label} did not cross toward (${dest.x},${dest.z}) — now at (${now.x},${now.z})`);
             continue;
@@ -728,7 +747,7 @@ async function crossByRoute(
     from: { x: number; z: number; level: number },
     dest: Tile,
     log: (m: string) => void
-): Promise<boolean> {
+): Promise<boolean | 'fell'> {
     const stand = await platformStep(from, dest, log);
     if (!stand) {
         return false;
@@ -765,6 +784,10 @@ async function crossByRoute(
     }, CROSS_TIMEOUT_MS);
     await settleScene();
     const now = here() ?? after;
+    if (onPlatforms && now.level !== before.level) {
+        log(`pass: fell from the bridge to (${now.x},${now.z}); returning to the quest route`);
+        return 'fell';
+    }
     if (chebyshev(now, before) < 2) {
         log(`pass: the routed bridge at (${bridge.tile().x},${bridge.tile().z}) did not carry anyone`);
         return false;
@@ -833,6 +856,19 @@ async function sweepPocket(dest: Tile, log: (m: string) => void, spent: SpentSid
     return false;
 }
 
+export async function ascendFromDwarves(log: (m: string) => void): Promise<boolean> {
+    const entrance = UP_TILE.TUNNEL_FROM_DWARVES;
+    if (!(await Traversal.walkResilient(entrance, { radius: 3, attempts: 2, log, ...Traversal.pureWalk }))) return false;
+    const tunnel = await findSceneTarget(() => Locs.query()
+        .where(loc => loc.id === UP_LOC.TUNNEL_UP && entrance.equals(loc.tile())).nearest());
+    const op = tunnel?.actions()[0];
+    if (!tunnel || !op || !(await tunnel.interact(op))) {
+        log('could not enter the wall tunnel up from the dwarf camp');
+        return false;
+    }
+    return driveUntil(() => upassArea(Game.tile()) === 'witch', [], log, 15_000);
+}
+
 /**
  * Walk to `dest`, crossing whatever obstacles stand between its pocket and this one.
  * Why: a plain `walkResilient` goes first every round because inside a pocket it's the right tool; the obstacle search only runs once the navigator says there's no route.
@@ -841,7 +877,7 @@ async function sweepPocket(dest: Tile, log: (m: string) => void, spent: SpentSid
 // Why: `spent` outlives one call: each decide cycle starts a fresh `travelTo` and a seam that led nowhere last cycle is nearest again this cycle. Dropped once the destination is reached or changes.
 const spentByDest = new Map<string, SpentSides>();
 
-export async function travelTo(dest: Tile, radius: number, log: (m: string) => void): Promise<boolean> {
+export async function travelTo(dest: Tile, radius: number, log: (m: string) => void, stage = 3): Promise<boolean> {
     const start = here();
     if (!start) return false;
     if (!inPassCavern(start)) {
@@ -864,6 +900,11 @@ export async function travelTo(dest: Tile, radius: number, log: (m: string) => v
         if (EventSignal.pending()) return false;
         let at = here();
         if (!at || !inPassCavern(at)) return false;
+        if (dest.level === 1 && inPassCavern(dest) && inDwarvesCave(upassArea(at))) {
+            if (!(await ascendFromDwarves(log))) return false;
+            navWorthTrying = true;
+            continue;
+        }
         if (at.level === dest.level && dest.distanceTo(at) <= radius) {
             spentByDest.delete(destKey);
             log(`pass: arrived at (${at.x},${at.z}), within ${radius} of (${dest.x},${dest.z}) after ${hop} crossing(s)`);
@@ -883,8 +924,8 @@ export async function travelTo(dest: Tile, radius: number, log: (m: string) => v
             navWorthTrying = false;
         }
         // Why: the derived route first. Every crossing has a fixed stand and landing that `tools/nav/upass-areas.ts` reads off the map and scripts, so the area you stand in names the action. The free search below stays for legs that aren't loc ops: the fire arrow, the spiked grid, the orb corridor.
-        if (at && at.level === dest.level) {
-            const took = await crossOnce(dest, log);
+        if (at.level === dest.level) {
+            const took = await crossOnce(dest, log, stage);
             if (took === 'refused' || EventSignal.pending()) return false;
             if (took === 'crossed') {
                 navWorthTrying = await packRoute(here() ?? at, dest);
@@ -893,11 +934,12 @@ export async function travelTo(dest: Tile, radius: number, log: (m: string) => v
             if (took === 'same') {
                 continue;
             }
-        }
-        // Why: the platforms first because their route is solved.
-        if (at && at.level === dest.level && (await crossByRoute(at, dest, log))) {
-            navWorthTrying = await packRoute(here() ?? at, dest);
-            continue;
+            const crossing = await crossByRoute(at, dest, log);
+            if (crossing === 'fell') return false;
+            if (crossing) {
+                navWorthTrying = await packRoute(here() ?? at, dest);
+                continue;
+            }
         }
         const crossed = await hopToward(dest, log, spent) || await sweepPocket(dest, log, spent);
         if (crossed === 'interrupted') {

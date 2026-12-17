@@ -56,6 +56,7 @@ test('the Wilderness hunter targets adult reds and walks back to Red Dragon Isle
     spyOn(Execution, 'delayUntil').mockResolvedValue(true);
     spyOn(Game, 'autoRetaliateOn').mockReturnValue(true);
     spyOn(Game, 'tile').mockReturnValue({ x: 3216, z: 3820, level: 0 });
+    spyOn(reader, 'equipment').mockReturnValue([{ id: 1540, slot: 5, count: 1, name: 'Dragonfire shield', comId: 1688, ops: ['Remove'] }]);
     const walk = spyOn(Traversal, 'walkTo').mockResolvedValue(true);
     const bot = new GreenDragon();
     bot.bindLog(() => {});

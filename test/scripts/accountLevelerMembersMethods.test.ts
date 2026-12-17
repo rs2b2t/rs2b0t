@@ -126,15 +126,23 @@ test('every selected members plan uses installed script settings and preserves r
     expect(logs.output).toEqual({ item: 'Logs', count: 1000 });
 });
 
-test('existing members-only agility and flax plans prepare food and boat fares before explicit travel', () => {
-    for (const skill of ['agility', 'crafting']) {
-        const s = snapshot();
-        s.stock.shrimps = 0;
-        const plan = method(s, skill);
-        expect(plan.travel?.x).toBeLessThan(2800);
-        expect(plan.needs.find(need => need.item === 'Coins')).toMatchObject({ count: 200, carry: 200 });
-        expect(plan.needs.find(need => need.item === plan.food)?.carry).toBe(12);
-    }
+test('gnome agility prepares food and boat fare before travel', () => {
+    const s = snapshot();
+    s.stock.shrimps = 0;
+    const plan = method(s, 'agility');
+    expect(plan.travel?.x).toBeLessThan(2800);
+    expect(plan.needs.find(need => need.item === 'Coins')).toMatchObject({ count: 200, carry: 200 });
+    expect(plan.needs.find(need => need.item === plan.food)?.carry).toBe(12);
+});
+
+test.each([100, 0])('flax picking and spinning needs only the fare with %i sharks banked', sharks => {
+    const s = snapshot();
+    s.stock = { coins: 200, shark: sharks };
+    const plan = method(s, 'crafting');
+    expect(plan.script).toBe('FlaxAIO');
+    expect(plan.travel).toMatchObject({ x: 2725, z: 3493, level: 0 });
+    expect(plan.needs).toEqual([{ item: 'Coins', count: 200, carry: 200 }]);
+    expect(plan.food).toBeUndefined();
 });
 
 test('an eastbound fallback also carries available food and fares for the return around White Wolf Mountain', () => {

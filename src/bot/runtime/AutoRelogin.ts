@@ -28,8 +28,11 @@ export class AutoReloginImpl {
     private rateLimitedAttempt = 0;
     private coordination: LoginCoordination | null = null;
 
-    enable(autoLogin = false): void {
+    private reconnectOnce = false;
+
+    enable(autoLogin = false, reconnectOnce = false): void {
         if (this.shuttingDown) return;
+        this.reconnectOnce ||= reconnectOnce;
         // Notify UI even when already enabled, Multibox / URL may arm after the panel paints (#215).
         if (autoLogin && !this.autoLogin) {
             this.setAutoLogin(true);
@@ -62,6 +65,7 @@ export class AutoReloginImpl {
 
     setAutoLogin(on: boolean): void {
         if (on && this.shuttingDown) return;
+        if (!on) this.reconnectOnce = false;
         const was = this.autoLogin;
         this.autoLogin = on;
         // Title checkbox off stops title-only reconnects; a running or paused script still reconnects via scriptActive(), so don't clear that mid-flight (#215).
@@ -157,6 +161,7 @@ export class AutoReloginImpl {
     private onFrame(): void {
         if (this.shuttingDown) return;
         if (reader.ingame()) {
+            this.reconnectOnce = false;
             this.cancelQueuedLogin();
             const live = actions.loginCredentials();
             if (live.username.length > 0) {
@@ -182,7 +187,7 @@ export class AutoReloginImpl {
         const c = Credentials.get();
         // Why: title-screen auto-login is checkbox-only, and a running or paused script still reconnects after a disconnect so unattended scripts survive a DC (#215).
         // Why: mid-reconnect must not keep logging in once the script is stopped and the checkbox is off, which read as "cannot turn off autologin" in Multibox.
-        const wantLogin = c !== null && (this.autoLogin || this.scriptActive());
+        const wantLogin = c !== null && (this.reconnectOnce || this.autoLogin || this.scriptActive());
 
         if (this.wasIngame) {
             this.wasIngame = false;

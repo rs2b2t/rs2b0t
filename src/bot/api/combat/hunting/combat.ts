@@ -496,6 +496,12 @@ export class Fight implements Task {
             return adultsNear(this.site, this.engaged, Math.min(radius, engageRangeFor('range')), this.anchor())
                 .filter(n => (this.engaged === null || n.index === this.engaged) && (this.skip.get(n.index) ?? 0) < performance.now());
         }
+        if (this.site.targetPen) {
+            const spot = this.anchor();
+            const pen = this.site.targetPen;
+            return adultsNear(this.site, this.engaged, Math.min(radius, engageRangeFor(this.host.style())), spot)
+                .filter(n => pen(n.networkTile()));
+        }
         const searchScene = this.host.rotateSpawns?.() === true || (this.site.key === KBD_LAIR.key && this.host.style() === 'melee');
         const adults = adultsNear(this.site, this.engaged, searchScene ? Infinity : radius, usesSafespot(this.host.style()) ? this.anchor() : null);
         if (this.host.style() === 'melee') {

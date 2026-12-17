@@ -1,3 +1,4 @@
+import { questPickaxes } from '../../pickaxe.js';
 // docs/reference/quest-provisioning.md
 import { planItemFromBank } from '../../engine/provisioning.js';
 import { customStep, waitStep } from '../../engine/questSteps.js';
@@ -16,14 +17,8 @@ export { banked, held, owned };
 export const PURSE_FLOOR = 150;
 export const PURSE_TOP = 1000;
 
-const PICKAXE_IDS = [1265, 1267, 1269, 1271, 1273, 1275] as const;
-
 export function heldItem(id: number): InvItem | null {
     return Inventory.items().find(item => item.id === id) ?? null;
-}
-
-export function hasAnyPickaxe(snap: QuestSnapshot): boolean {
-    return PICKAXE_IDS.some(id => held(snap, id) > 0 || (snap.wornIds?.has(id) ?? false));
 }
 
 export function scanBank(): QuestStep {
@@ -123,4 +118,8 @@ export function nedStep(stop: NpcStop, what: string): QuestStep {
         return waitStep(`Ned is hired for the Dragon Slayer voyage to Crandor and makes no ${what} until that ship sails; sail to Crandor in Dragon Slayer first, or bank a ${what}`);
     }
     return customStep(`ask Ned for a ${what}`, log => askNed(stop, log));
+}
+
+export function hasAnyPickaxe(snap: QuestSnapshot): boolean {
+    return questPickaxes.some(p => held(snap, p.id) > 0 || !!snap.wornIds?.has(p.id));
 }

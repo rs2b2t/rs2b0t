@@ -11,6 +11,8 @@ import { SettingsBag } from '#/bot/runtime/Settings.js';
 import { Sustain } from '#/bot/api/sustain/Sustain.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { CollisionFlag } from '#/client/dash3d/CollisionFlag.js';
+import { combatPlan } from '#/bot/scripts/AccountLeveler/combat.js';
+import { emptyMemory, enabledSkills } from '#/bot/scripts/AccountLeveler/planner.js';
 import { SECONDARY_LOOT } from '#/bot/scripts/AccountLeveler/loot.js';
 
 const bone = (x = 3111): GroundItemSnapshot => ({ id: 532, name: 'Big bones', count: 1, ops: ['Take'], tile: { x, z: 9832, level: 0 }, distance: x - 3110 });
@@ -19,7 +21,7 @@ const held = (id: number, count = 1): InvItemSnapshot => ({ id, name: id === 995
 let active: AutoFighter | undefined;
 afterEach(() => { active?.disposeSubscriptions(); mock.restore(); });
 
-async function scenario(leashRadius = 12, lootNames = ['Bones', 'Coins']) {
+async function scenario(leashRadius = 12, lootNames = ['Bones', 'Coins'], combatStyle = 'melee') {
     const world = { ground: [bone()], pack: [] as InvItemSnapshot[], now: 1000, blocked: false };
     spyOn(Game, 'ingame').mockReturnValue(true);
     spyOn(Game, 'tile').mockReturnValue({ x: 3110, z: 9832, level: 0 });
@@ -44,7 +46,7 @@ async function scenario(leashRadius = 12, lootNames = ['Bones', 'Coins']) {
     const bot = new AutoFighter();
     active = bot;
     bot.bindFinish(() => {});
-    bot.settings = new SettingsBag({ target: 'Giant', loot: lootNames, buryBones: true, buryBigBones: true, solveClues: false, foodWithdraw: 0, panicHp: 0, leashRadius });
+    bot.settings = new SettingsBag({ target: 'Giant', combatStyle, loot: lootNames, buryBones: true, buryBigBones: true, solveClues: false, foodWithdraw: 0, panicHp: 0, leashRadius });
     bot.bindLog(() => {});
     await bot.onStart();
     const loot = bot['tasks'].find(task => task.constructor.name === 'LootDrops');
@@ -141,6 +143,33 @@ test.each([{ id: 225, name: 'Limpwurt root' }, { id: 199, name: 'Herb' }, { id: 
     expect(loot.validate()).toBe(false);
 });
 
+
+test('leveler ranged training picks up its ammo between kills', async () => {
+    const plan = combatPlan({ levels: Object.fromEntries(enabledSkills.map(skill => [skill, 30])),
+        stock: { coins: 100000 }, bankReady: true, quests: {}, target: 70, wilderness: false, now: 1000 }, 'ranged', emptyMemory(), () => 0)!;
+    const { world, bot, loot, take, counted } = await scenario(12, plan.settings.loot as string[], String(plan.settings.combatStyle));
+    const name = String(plan.settings.ammo);
+    world.ground = [{ ...bone(), id: 882, name, count: 4 }, { ...bone(), id: 884, name: 'Iron arrow' }];
+    spyOn(Game, 'inCombat').mockReturnValue(true);
+    expect(loot.validate()).toBe(false);
+    expect(bot.canRecoverAmmo()).toBe(false);
+    spyOn(Game, 'inCombat').mockReturnValue(false);
+    expect(bot.canRecoverAmmo()).toBe(true);
+    take.mockImplementation(() => {
+        world.pack.push({ ...held(882, 4), name });
+        world.ground.shift();
+        return true;
+    });
+    expect(loot.validate()).toBe(true);
+    await loot.execute();
+    expect(counted).toHaveBeenCalledTimes(1);
+    expect(world.pack[0]).toMatchObject({ id: 882, count: 4 });
+    expect(bot.canRecoverAmmo()).toBe(false);
+    expect(loot.validate()).toBe(false);
+    spyOn(Inventory, 'isFull').mockReturnValue(true);
+    world.ground.push({ ...bone(), id: 882, name, count: 2 });
+    expect(loot.validate()).toBe(true);
+});
 
 test('reachable loot at the configured maximum radius remains eligible', async () => {
     const { world, loot } = await scenario(30);

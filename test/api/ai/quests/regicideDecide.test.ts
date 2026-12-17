@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 
 import { QuestLoadout } from '#/bot/api/ai/quests/gear.js';
 import { RG_ITEM } from '#/bot/api/ai/quests/defs/regicide/areas.js';
-import { decide } from '#/bot/api/ai/quests/defs/regicide/index.js';
+import { decide, regicide } from '#/bot/api/ai/quests/defs/regicide/index.js';
 import { RG_FLAG, RG_STAGE } from '#/bot/api/ai/quests/defs/regicide/journal.js';
 import { ARROW_TARGET, COAL_TARGET, FOOD_TARGET, RETURN_KIT, ROPE_TARGET, STILL_FOOD, WOOL_TARGET } from '#/bot/api/ai/quests/defs/regicide/supplies.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
@@ -82,6 +82,44 @@ describe('Regicide decide()', () => {
 
     test('a kitted pack outside Tirannwn walks the pass', () => {
         expect(name(decide(snapshot({ stage: RG_STAGE.SPOKEN_LATHAS, tile: PASS })))).toContain('Underground Pass');
+    });
+
+    test('tops up mixed crossing rations with the strongest banked fish and accepts them in the pass', () => {
+        const state = { stage: RG_STAGE.SPOKEN_LATHAS };
+        const carried = [...KIT.slice(0, -1), [379, 4] as Stack];
+        expect(decide(snapshot({ ...state, tile: ARDOUGNE, carried, banked: [[373, 50], [391, 2]] })))
+            .toMatchObject({ kind: 'withdraw', items: [{ id: 391, qty: 2 }] });
+        expect(name(decide(snapshot({ ...state, tile: PASS, carried, bankKnown: false })))).toContain('Underground Pass');
+    });
+
+    test('withdraws a banked rune pickaxe over bronze and accepts it at the pass', () => {
+        const state = { stage: RG_STAGE.SPOKEN_LATHAS, mining: 41, attack: 1 };
+        expect(decide(snapshot({ ...state, tile: ARDOUGNE, banked: [1275] })))
+            .toMatchObject({ kind: 'withdraw', items: [{ name: 'Rune pickaxe', id: 1275, qty: 1 }] });
+        const carried = KIT.map(item => item === RG_ITEM.PICKAXE.id ? 1275 : item);
+        expect(name(decide(snapshot({ ...state, carried, tile: PASS, bankKnown: false })))).toContain('Underground Pass');
+    });
+
+    test('crossing the Ardougne gate counts as travel progress before entering the cave', () => {
+        expect(regicide.travelArea?.(ARDOUGNE)).toBe('mainland');
+        expect(regicide.travelArea?.({ x: 2556, z: 3299, level: 0 })).toBe('westardougne');
+        expect(regicide.travelArea?.(PASS)).toBe('area1');
+    });
+
+    test('resuming in Edgeville collects the Falador spade and continues to the pass', () => {
+        const carried = KIT.filter(item => item !== RG_ITEM.SPADE.id);
+        const state = { stage: RG_STAGE.SPOKEN_LATHAS, tile: { x: 3094, z: 3489, level: 0 }, carried };
+        const spawn = { x: 2981, z: 3369, level: 0 };
+        expect(decide(snapshot({ ...state, bankKnown: false })).kind).toBe('scanBank');
+        expect(decide(snapshot(state))).toMatchObject({ kind: 'grabGround', item: 'Spade', anchor: spawn, waitIfMissing: true });
+        expect(name(decide(snapshot({ ...state, tile: spawn, carried: [...carried, RG_ITEM.SPADE.id] })))).toContain('Underground Pass');
+    });
+
+    test('collects the Ardougne spade before leaving for Tirannwn when the bank is empty', () => {
+        const carried = KIT.filter(item => item !== RG_ITEM.SPADE.id);
+        const state = { stage: RG_STAGE.SPOKEN_LATHAS, tile: { x: 2577, z: 3293, level: 1 }, carried };
+        expect(decide(snapshot(state))).toMatchObject({ kind: 'grabGround', item: 'Spade', anchor: { x: 2574, z: 3331, level: 0 } });
+        expect(decide(snapshot({ ...state, banked: [RG_ITEM.SPADE.id] }))).toMatchObject({ kind: 'withdraw', items: [{ id: RG_ITEM.SPADE.id, qty: 1 }] });
     });
 
     // Why: `upass_bridge` writes no permanent state and its lever only sends the player east, so a finished Underground Pass still owes a fire arrow on every westbound walk, a pack without one crosses nothing.

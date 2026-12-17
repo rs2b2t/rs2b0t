@@ -157,3 +157,44 @@ test('a late rejection from an abandoned loop leaves the next run resumable', as
     expect(current.entries).toBe(2);
     expect(current.stops).toBe(0);
 });
+
+test('a reloaded paused script waits for Resume before its first action', async () => {
+    stubIngame();
+    const calls: string[] = [];
+    class Probe extends LoopingBot {
+        override onStart() { calls.push('start'); }
+        override onResume() { calls.push('resume'); }
+        override async loop() { calls.push('loop'); }
+    }
+    ScriptRunner.start({ name: 'Pause probe', description: '', create: () => new Probe() }, true);
+    await frame();
+    expect(ScriptRunner.state).toBe('paused');
+    expect(calls).toEqual([]);
+    ScriptRunner.resume();
+    await frame();
+    expect(calls).toEqual(['start']);
+});
+
+test('startup crashes reach the failure inbox and a normal stop produces no incident', async () => {
+    const { listQuestReports } = await import('#/bot/runtime/QuestReports.js');
+    const name = 'Startup failure probe';
+    const reports = () => listQuestReports().filter(r => r.kind === 'script' && r.script === name);
+    const bot = new ParkedLoopBot();
+    const meta = { name, description: '', create: () => bot };
+    stubIngame();
+    try {
+        ScriptRunner.start(meta);
+        await settle();
+        ScriptRunner.stop('manual stop');
+        await Bun.sleep(0);
+        expect(reports()).toHaveLength(0);
+        Object.assign(bot, { onStart() { throw new Error('could not open bank'); } });
+        ScriptRunner.start(meta);
+        await Bun.sleep(0);
+        expect(reports()).toHaveLength(1);
+        expect(reports()[0]).toMatchObject({ status: 'blocked', step: 'script startup', reason: 'could not open bank',
+            evidence: { tile: { x: 3200, z: 3200, level: 0 } } });
+    } finally {
+        for (const row of reports()) localStorage.removeItem('rs2b0t:quest-report:' + row.occurrence);
+    }
+});

@@ -1,8 +1,10 @@
 import { configuredLootNames } from '../../api/bank/bankRules.js';
-import { replaceMissingDragonShield } from '../../api/acquisition/DragonShield.js';
+import { DS_ID } from '../../api/ai/quests/defs/dragonslayer/areas.js';
+import { dragonShieldWorn, replaceMissingDragonShield } from '../../api/acquisition/DragonShield.js';
 import { reader } from '../../adapter/ClientAdapter.js';
 import { BotHost } from '../../runtime/BotHost.js';
 import { TaskBot, type Task } from '../../api/bot/Bot.js';
+import { Sustain } from '../../api/sustain/Sustain.js';
 import { EventSignal } from '../../api/execution/EventSignal.js';
 import { Execution } from '../../api/execution/Execution.js';
 import { Game, waitForPlayerTile } from '../../api/game/Game.js';
@@ -13,6 +15,9 @@ import { withdrawTo } from '../../api/bank/withdrawTo.js';
 import { Bank } from '../../api/bank/Bank.js';
 import { BankTeleport } from '../../api/bank/BankTeleport.js';
 import { ChatDialog } from '../../api/ui/dialogue/ChatDialog.js';
+import { attackRangeFor, bodyOrigin, gapTo, PROTECT_FROM_MELEE } from '../../api/combat/hunting/logic.js';
+import { Prayer } from '../../api/prayer/Prayer.js';
+import { Input } from '../../input/Input.js';
 import { Equipment } from '../../api/equipment/Equipment.js';
 import { Inventory } from '../../api/inventory/Inventory.js';
 import { Skills } from '../../api/skills/Skills.js';
@@ -46,15 +51,19 @@ import { resolveWorldNumber } from '../../../client/config/worlds.js';
 import { liveReds, redRetreatTile, redTarget, safeRedWalk } from './redDragons.js';
 import type { RedArmourGroup } from './redArmour.js';
 import { huntArmourChoices, prepareHuntArmour, wearingHuntArmour } from './huntArmour.js';
-import { shopRedArmour } from './redArmourShop.js';
+import { redHuntSupplies, shopRedArmour, shopHuntSupply, type HuntSupply } from './redArmourShop.js';
+import { ScriptAborted } from '../../runtime/ScriptContext.js';
+import { desktopStorage } from '../../runtime/desktopStorage.js';
 import { dragonArmourTrip } from '../../runtime/WorldSwitch.js';
 import { isSlashWeaponName, WEB_SLASH_KNIFE_NAME } from '../../event/webwalk/slashTool.js';
-import { RED_DRAGON_ROUTE, walkToDragonField } from './fieldRoute.js';
+import { FIELD_ARRIVAL_RADIUS, RED_DRAGON_ROUTE, walkToDragonField } from './fieldRoute.js';
 import { SPELL_MAX_WILDERNESS, wildernessLevelAt } from '../../event/webwalk/wilderness.js';
+import { isArrived } from '../../event/webwalk/geometry/arrival.js';
+import { Reachability } from '../../event/webwalk/geometry/Reachability.js';
 import { DirectNavigator } from '../../event/webwalk/DirectNavigator.js';
 import { ScriptRunner } from '../../runtime/ScriptRunner.js';
 import type { SettingsSchema } from '../../runtime/Settings.js';
-import { HUNT_FOOD_SETTING, huntFood, pickBankFood, withdrawHuntFood } from '../../api/combat/hunting/food.js';
+import { BEST_FOOD, HUNT_FOOD_SETTING, huntFood, pickBankFood, withdrawHuntFood } from '../../api/combat/hunting/food.js';
 import { suppliesOf } from '../../api/loadout/loadoutPlan.js';
 import { LOADOUT_SETTING, selectedLoadout } from '../../api/loadout/loadoutSetting.js';
 
@@ -89,7 +98,7 @@ export const SETTINGS: SettingsSchema = {
     spell: { type: 'string', default: 'Fire Strike', options: Object.keys(SPELL_DB), label: 'Autocast spell', group: 'Combat', showIf: SHOW_MAGE },
     runesWithdraw: { type: 'number', default: 150, min: 1, max: 1000, label: 'Casts of runes per bank trip', group: 'Combat', showIf: SHOW_MAGE },
     shield: { type: 'string', default: SHIELD, options: [SHIELD], label: 'Anti-dragon shield', group: 'Combat', help: 'worn to absorb the dragonfire — required' },
-    usePotions: { type: 'boolean', default: true, label: 'Drink super attack / strength', group: 'Combat', showIf: SHOW_MELEE, help: 'sips a dose mid-fight once the boost decays to within a tenth of the base level; the loadout\'s carry list sets the dose form and how many flasks per trip, otherwise one Super attack(3) and one Super strength(3)' },
+    usePotions: { type: 'boolean', default: true, label: 'Drink super attack / strength', group: 'Combat', showIf: SHOW_MELEE, help: 'sips a dose mid-fight once the boost decays to within a tenth of the base level; the loadout\'s carry list sets the dose form and how many flasks per trip, otherwise one Super attack(3) and one Super strength(3). Red dragon hunts try World 1 Seers Market for 50 flasks when a potion runs out' },
 
     loadout: { ...LOADOUT_SETTING, group: 'Food & healing' },
     food: HUNT_FOOD_SETTING,
@@ -184,7 +193,19 @@ function inField(tile: Tile): boolean {
     return ANCHOR.distanceTo(tile) <= FIELD_RADIUS;
 }
 function fieldDragons(reds?: Npc[]): Npc[] {
-    if (TARGET === 'Red dragon') return (reds ?? liveReds()).filter(n => inField(n.networkTile()));
+    if (TARGET === 'Red dragon') {
+        const here = Game.tile();
+        if (!here || !inField(Tile.from(here))) return [];
+        const candidates = (reds ?? liveReds()).filter(n => inField(n.networkTile()));
+        if (!candidates.length) return [];
+        const reachable = Reachability.routeProbe(here, 1200);
+        return candidates.filter(n => {
+            const tile = n.networkTile();
+            if (reachable(tile)) return true;
+            return STYLE === 'mage' && gapTo(here, tile, n.size) <= attackRangeFor('mage')
+                && Reachability.lineOfSight(here, { ...bodyOrigin(tile, n.size), level: tile.level }, n.size);
+        });
+    }
     return Npcs.query().name(TARGET).where(n => inField(n.tile()) && !n.targetsAnotherPlayer()).results();
 }
 // Why: players standing nearby are almost all bots, so proximity alone is no signal.
@@ -192,7 +213,7 @@ function fieldDragons(reds?: Npc[]): Npc[] {
 
 /** True when a player is attacking us. */
 function underAttack(): boolean {
-    return underPlayerAttack(Game.tile()?.z ?? null, Game.attackedByPlayer());
+    return underPlayerAttack(Game.tile()?.z ?? null, Game.attackedByPlayer()) && (TARGET !== 'Red dragon' || Game.inCombat());
 }
 
 /** No retaliate, no signal. The bot would never notice a PKer. */
@@ -213,7 +234,7 @@ function hasVarrockRunes(): boolean {
     return VARROCK_TELE_RUNES.every(r => Inventory.count(r.rune) >= r.count);
 }
 function cannonKitReady(): boolean {
-    return !!cannon && !cannon.needsBank() && Equipment.contains(SHIELD) && hpFrac() > PANIC_HP && hasFood();
+    return !!cannon && !cannon.needsBank() && dragonShieldWorn() && hpFrac() > PANIC_HP && hasFood();
 }
 
 function groupedReds(): boolean {
@@ -224,10 +245,11 @@ function findLoot() {
     const reds = TARGET === 'Red dragon' ? liveReds() : null;
     const here = reds ? Game.tile() : null;
     const grouped = reds && groupedReds();
+    const reachable = here && Reachability.routeProbe(here, 1200);
     const drops = GroundItems.query()
         .where(g => wantsGroundItem({ id: g.id, name: g.name ?? null }, lootFilter()))
         .within(FIELD_RADIUS)
-        .where(g => !reds || grouped === true || (here !== null && safeRedWalk(here, g.tile(), reds)))
+        .where(g => !reds || (!!here && !!reachable && reachable(g.tile()) && (grouped === true || safeRedWalk(here, g.tile(), reds))))
         .results()
         .sort((a, b) => a.distance() - b.distance());
     return drops.find(drop => drop.name === BONE_NAME || drop.name === HIDE_NAME) ?? drops[0] ?? null;
@@ -291,9 +313,22 @@ function keepNames(): string[] {
 /** Shared by the Eat task and slot-freeing so both respect the swing. */
 const attackClock = new AttackClock();
 
-function eatOnce(bot: WildernessDragonHunt): Promise<boolean> {
+function eatOnce(bot: WildernessDragonHunt, confirm: 'heal' | 'bite' = 'heal'): Promise<boolean> {
     const food = Inventory.items().find(i => isEdibleFood(i, FOOD_NAME));
-    return eatSelectedFood(bot, food, 'heal');
+    return eatSelectedFood(bot, food, confirm);
+}
+
+async function walkBackToField(bot: WildernessDragonHunt): Promise<void> {
+    const previous = Sustain.hook;
+    const eatWhileWalking = async () => {
+        if (!EventSignal.pending() && !Bank.isOpen() && needEat()) await eatOnce(bot, 'bite');
+    };
+    Sustain.set(eatWhileWalking);
+    try {
+        await walkToDragonField(ANCHOR, TARGET, m => bot.log(`  ${m}`));
+    } finally {
+        if (Sustain.hook === eatWhileWalking) Sustain.set(previous);
+    }
 }
 
 /**
@@ -491,20 +526,96 @@ function atBank(): boolean {
     return here !== null && BANK_TILE.distanceTo(here) <= AT_BANK_RADIUS;
 }
 
+const DEFENCE_PRAYERS = ['Steel Skin', 'Rock Skin', 'Thick Skin'];
+const MELEE_PRAYERS = [
+    ['Ultimate Strength', 'Superhuman Strength', 'Burst of Strength'],
+    ['Incredible Reflexes', 'Improved Reflexes', 'Clarity of Thought']
+];
+
+function attackingPlayer() {
+    const here = Game.tile();
+    if (!here || !wildernessLevelAt(here) || !Game.inCombat()) return undefined;
+    const self = reader.selfSlot();
+    const opponent = reader.selfFaceEntity() - 32768;
+    if (self < 0 || opponent < 0 || opponent === self) return undefined;
+    return reader.players().find(p => p.index === opponent && p.faceEntity === 32768 + self
+        && p.tile.level === here.level && p.distance <= 10 && wildernessLevelAt(p.tile) > 0);
+}
+
+class FightPlayer implements Task {
+    private enabled = new Set<string>();
+    private lastTarget = '';
+    private nextAttack = 0;
+    constructor(private bot: WildernessDragonHunt) {}
+
+    validate(): boolean {
+        if (attackingPlayer() && dragonShieldWorn() && (hasFood() || hpFrac() >= PANIC_HP)) return true;
+        return !underAttack() && (this.enabled.size > 0 || this.lastTarget !== '');
+    }
+
+    private async activate(name: string): Promise<void> {
+        if (!Prayer.active(name) && Prayer.available(name) && await Prayer.set(name, true)) this.enabled.add(name);
+    }
+
+    async standDown(): Promise<void> {
+        this.lastTarget = '';
+        for (const name of this.enabled) {
+            if (!Prayer.active(name) || await Prayer.set(name, false)) this.enabled.delete(name);
+        }
+    }
+
+    async execute(): Promise<void> {
+        const foe = attackingPlayer();
+        if (!foe) { await this.standDown(); return; }
+        if (!dragonShieldWorn()) return;
+        this.bot.setStatus(`fighting back against ${foe.name ?? 'player'}`);
+        await this.activate(PROTECT_FROM_MELEE);
+        if (needEat()) {
+            await eatOnce(this.bot);
+            return;
+        }
+        const current = attackingPlayer();
+        if (!current || current.index !== foe.index || current.name !== foe.name || !dragonShieldWorn()) return;
+        const key = `${foe.index}:${foe.name}`;
+        if (key !== this.lastTarget || Game.tick() >= this.nextAttack) {
+            Input.interactPlayer(foe.index, 2);
+            this.lastTarget = key;
+            this.nextAttack = Game.tick() + 5;
+        }
+        const groups = STYLE === 'melee' ? [...MELEE_PRAYERS, DEFENCE_PRAYERS] : [DEFENCE_PRAYERS];
+        for (const group of groups) {
+            const best = group.find(name => Prayer.available(name));
+            if (best && !Prayer.active(best)) {
+                await this.activate(best);
+                break;
+            }
+        }
+    }
+}
+
 class Escape implements Task {
     constructor(private bot: WildernessDragonHunt) {}
+    private exposed(): boolean {
+        const here = Game.tile();
+        return TARGET === 'Red dragon' && here !== null && inField(Tile.from(here)) && !dragonShieldWorn();
+    }
     validate(): boolean {
-        return escapeNeeded({ threat: underAttack(), hpFraction: hpFrac(), panicHp: PANIC_HP, hasFood: hasFood(), atBank: atBank() });
+        return this.exposed() || escapeNeeded({ threat: underAttack(), hpFraction: hpFrac(), panicHp: PANIC_HP, hasFood: hasFood(), atBank: atBank() });
     }
     async execute(): Promise<void> {
-        if (underAttack()) {
-            this.bot.holdReturn(RETURN_HOLD_MS);
+        const threat = underAttack();
+        const exposed = this.exposed();
+        if (threat) this.bot.holdReturn(RETURN_HOLD_MS);
+        if (exposed && Inventory.countById(DS_ID.SHIELD) > 0) {
+            await Equipment.equipById(DS_ID.SHIELD);
+            if (dragonShieldWorn()) return;
         }
+        const reason = threat ? 'under attack' : exposed ? 'no equipped Dragonfire shield' : 'low hp';
         if (TELE_ESCAPE && hasVarrockRunes()) {
             const me = Game.tile();
             if (me && me.z > TELE_SAFE_Z) {
                 this.bot.setStatus('escaping — running south to teleport range');
-                this.bot.log(`escaping (${underAttack() ? 'under attack' : 'low hp'}) — running to <=lvl20`);
+                this.bot.log(`escaping (${reason}) — running to <=lvl20`);
                 await Traversal.walkResilient(new Tile(ANCHOR.x, TELE_SAFE_Z - 5, 0), { radius: 4, attempts: 3, timeoutMs: 60_000, policy: huntRoutePolicy(), log: m => this.bot.log(`  ${m}`) });
                 return;
             }
@@ -516,7 +627,7 @@ class Escape implements Task {
             this.bot.log('Varrock teleport did not fire — fleeing on foot');
         }
         this.bot.setStatus('escaping — fleeing to the bank');
-        this.bot.log(`escaping (${underAttack() ? 'under attack' : 'low hp'}) — fleeing to ${BANK_TILE}`);
+        this.bot.log(`escaping (${reason}) — fleeing to ${BANK_TILE}`);
         await Traversal.walkResilient(BANK_TILE, { radius: 3, attempts: 6, timeoutMs: 240_000, policy: huntRoutePolicy(), log: m => this.bot.log(`  ${m}`) });
     }
 }
@@ -551,6 +662,37 @@ function huntRoutePolicy() {
     return TARGET === 'Red dragon' ? RED_DRAGON_ROUTE : undefined;
 }
 
+async function prepareShield(bot: WildernessDragonHunt): Promise<boolean> {
+    if (dragonShieldWorn()) return true;
+    const log = (message: string) => bot.log(message);
+    if (!await Bank.waitReady() || !await Bank.backpackReady(undefined, log)) return false;
+    let spare;
+    if (!Inventory.countById(DS_ID.SHIELD)) {
+        if (!Bank.countById(DS_ID.SHIELD)) {
+            return await replaceMissingDragonShield(BANK_TILE, FOOD_NAME, log, reason => bot.requestFinish(reason)) && dragonShieldWorn();
+        }
+        if (Inventory.isFull()) {
+            spare = Inventory.items().find(i => isEdibleFood(i, FOOD_NAME)) ?? Inventory.items()[0];
+            if (!spare || !await Bank.depositXById(spare.id, spare.count)) return false;
+        }
+        await Bank.setNoteMode(false);
+        if (!await Bank.withdrawXById(DS_ID.SHIELD, 1)) {
+            bot.log('Dragonfire shield withdrawal unconfirmed. Retrying at the bank.');
+            return false;
+        }
+    }
+    if (!await Equipment.equipById(DS_ID.SHIELD) || !dragonShieldWorn()) {
+        bot.requestFinish('Could not equip the Dragonfire shield. Stopping at the bank.');
+        return false;
+    }
+    if (!await Bank.openNearest('Bank booth', 'Use-quickly', log) || !await Bank.waitReady()) return false;
+    if (spare && !isEdibleFood(spare, FOOD_NAME) && !await Bank.withdrawXById(spare.id, spare.count)) {
+        bot.requestFinish(`Could not repack ${spare.name} after equipping the Dragonfire shield.`);
+        return false;
+    }
+    return true;
+}
+
 async function bankRoutine(bot: WildernessDragonHunt): Promise<void> {
     if (TELE_ESCAPE && !atBank()) await BankTeleport.cast('Varrock', message => bot.log(message), true);
     if (!(await Traversal.walkResilient(BANK_TILE, { radius: 3, attempts: 6, timeoutMs: 300_000, policy: huntRoutePolicy(), log: m => bot.log(`  ${m}`) }))) {
@@ -565,6 +707,7 @@ async function bankRoutine(bot: WildernessDragonHunt): Promise<void> {
     const notes = new Set(Inventory.items().filter(i => i.noted).map(i => i.id));
     await Bank.depositAllMatching((name, id) => notes.has(id) || deposit(name), m => bot.log(`  ${m}`));
 
+    if (!await prepareShield(bot)) return;
     if (TARGET === 'Red dragon' && !await bot.prepareRedArmour()) return;
     await pickBankFood(bot);
     if (cannon) {
@@ -573,19 +716,6 @@ async function bankRoutine(bot: WildernessDragonHunt): Promise<void> {
             if (!await cannon.stock(ballTarget, withdrawTo)) return;
         } catch (error) {
             bot.requestFinish(String(error));
-            return;
-        }
-    }
-    if (!await replaceMissingDragonShield(BANK_TILE, FOOD_NAME, m => bot.log(m), reason => bot.requestFinish(reason))) return;
-    if (!Equipment.contains(SHIELD) && !Inventory.contains(SHIELD)) {
-        if (Inventory.isFull() && Bank.count(SHIELD) > 0) {
-            const food = Inventory.items().find(item => isEdibleFood(item, FOOD_NAME));
-            if (food?.name && await Bank.deposit(food.name, 'Deposit-1')) {
-                await Execution.delayUntil(() => !Inventory.isFull(), 2500);
-            }
-        }
-        if (await withdrawTo(SHIELD, 1) === 0) {
-            bot.requestFinish(`Could not withdraw a ${SHIELD} at the bank. Check stock and pack space.`);
             return;
         }
     }
@@ -613,8 +743,8 @@ async function bankRoutine(bot: WildernessDragonHunt): Promise<void> {
     bot.noteBankEmpty(foodCount() === 0);
     if (WEAPON && Inventory.contains(WEAPON) && !Equipment.contains(WEAPON)) await Equipment.equip(WEAPON);
     if (STYLE === 'mage') bot.noteSupplyEmpty(castsLeft() < 1);
-    if (!Equipment.contains(SHIELD)) await Equipment.equip(SHIELD);
-    if (!Equipment.contains(SHIELD)) {
+    if (!dragonShieldWorn()) await Equipment.equipById(DS_ID.SHIELD);
+    if (!dragonShieldWorn()) {
         bot.requestFinish(`Could not equip the ${SHIELD}. Stopping at the bank.`);
         return;
     }
@@ -626,7 +756,7 @@ async function bankRoutine(bot: WildernessDragonHunt): Promise<void> {
     if (cannon && bot.returnHoldRemaining() > 0) return;
     bot.countBankTrip();
     bot.setStatus('restocked — walking back to the dragons');
-    await walkToDragonField(ANCHOR, TARGET, m => bot.log(`  ${m}`));
+    await walkBackToField(bot);
 }
 
 /**
@@ -702,14 +832,16 @@ async function withdrawPotions(bot: WildernessDragonHunt): Promise<void> {
         const start = potionsHeld(plan);
         for (let guard = 0; guard < 12 && potionsHeld(plan) < plan.want && !Inventory.isFull(); guard++) {
             const before = potionsHeld(plan);
-            await Bank.withdraw(plan.flask, 'Withdraw-1');
+            const flask = [plan.flask, ...plan.potion.doses].find(name => Bank.count(name) > 0);
+            if (!flask) break;
+            await Bank.withdraw(flask, 'Withdraw-1');
             if (!(await Execution.delayUntil(() => potionsHeld(plan) > before, 2500))) {
                 break;
             }
         }
         const got = potionsHeld(plan) - start;
         if (got > 0) {
-            bot.log(`withdrew ${got} ${plan.flask}`);
+            bot.log(`withdrew ${got} super ${plan.potion.skill} flask(s)`);
         } else if (potionsHeld(plan) === 0 && Bank.count(plan.flask) === 0) {
             bot.warnPotionEmpty(plan.flask);
         } else if (potionsHeld(plan) < plan.want) {
@@ -806,9 +938,18 @@ class ReturnToField implements Task {
     constructor(private bot: WildernessDragonHunt) {}
     validate(): boolean {
         const here = Game.tile();
-        if (!this.bot.huntGearReady() || here === null || Game.inCombat() || ANCHOR.distanceTo(here) <= FIELD_RADIUS + (TARGET === 'Red dragon' ? 0 : 6)) {
-            return false;
-        }
+        if (!this.bot.huntGearReady() || here === null) return false;
+        if (TARGET === 'Red dragon') {
+            if (underAttack() || isArrived(here, ANCHOR, FIELD_ARRIVAL_RADIUS, Reachability.arrivalProbe())) return false;
+            if (inField(Tile.from(here))) {
+                const reds = liveReds();
+                const candidates = fieldDragons(reds);
+                if (Game.inCombat() && candidates.some(n => n.index === reader.selfFaceEntity())) return false;
+                const target = groupedReds() ? candidates[0] : redTarget(here, candidates, reds);
+                if (target || (!Inventory.isFull() && findLoot())) return false;
+                if (cannon?.needsService() && Reachability.canReach(ANCHOR)) return false;
+            }
+        } else if (Game.inCombat() || ANCHOR.distanceTo(here) <= FIELD_RADIUS + 6) return false;
         const hold = this.bot.returnHoldRemaining();
         if (hold > 0) {
             this.bot.vlog(`away from the field but holding ${Math.ceil(hold / 1000)}s after an escape`);
@@ -819,7 +960,7 @@ class ReturnToField implements Task {
     async execute(): Promise<void> {
         this.bot.setStatus('returning to the dragon field');
         this.bot.log(`returning to the field at ${ANCHOR}`);
-        await walkToDragonField(ANCHOR, TARGET, m => this.bot.log(`  ${m}`));
+        await walkBackToField(this.bot);
     }
 }
 
@@ -949,7 +1090,7 @@ class Fight implements Task {
             const dragon = reds && !groupedReds()
                 ? here && redTarget(here, dragons, reds)
                 : dragons.sort((a, b) => a.distance() - b.distance())[0];
-            if (!dragon) {
+            if (!dragon || !dragonShieldWorn()) {
                 return;
             }
             this.bot.vlog(`attacking ${TARGET.toLowerCase()} #${dragon.index} at ${dragon.distance()} tiles`);
@@ -993,6 +1134,8 @@ export default class WildernessDragonHunt extends TaskBot {
     private holdReturnUntil = 0;
     private solveClue: SolveClue | undefined;
     private armourBankDue = false;
+    private supplyRetries = new Map<string, number>();
+    private readonly fightPlayer = new FightPlayer(this);
 
     died = false;
 
@@ -1092,6 +1235,7 @@ export default class WildernessDragonHunt extends TaskBot {
                     void assertAutoRetaliate(this);
                 }
             })),
+            ...(redHunt ? [traced('FightPlayer', this.fightPlayer)] : []),
             traced('Escape', new Escape(this)),
             traced('Eat', new Eat(this)),
             traced('SeparateRedDragons', retreat),
@@ -1117,6 +1261,7 @@ export default class WildernessDragonHunt extends TaskBot {
             }),
             traced('FreeSlot', new FreeSlot(this)),
             traced('BankRun', new BankRun(this)),
+            ...(redHunt ? [traced('ReturnToField', new ReturnToField(this))] : []),
             traced('ServiceCannon', {
                 validate: () => !!cannon?.needsService() && this.huntGearReady() && !underAttack() && !needEat() && hpFrac() >= PANIC_HP,
                 execute: async () => {
@@ -1127,8 +1272,12 @@ export default class WildernessDragonHunt extends TaskBot {
             }),
             traced('LootCorpse', new LootCorpse(this)),
             traced('Fight', new Fight(this, retreat)),
-            traced('ReturnToField', new ReturnToField(this))
+            ...(!redHunt ? [traced('ReturnToField', new ReturnToField(this))] : [])
         );
+    }
+
+    override onStop(): void {
+        void this.fightPlayer.standDown();
     }
 
     clueOwnsEquipment(): boolean {
@@ -1136,14 +1285,21 @@ export default class WildernessDragonHunt extends TaskBot {
     }
 
     huntGearReady(): boolean {
-        if (!Equipment.contains(SHIELD)) return false;
+        if (!dragonShieldWorn()) return false;
         if (TARGET !== 'Red dragon') return true;
         return !this.armourBankDue && wearingHuntArmour();
     }
 
-    private async buyMissingArmour(groups: RedArmourGroup[], away: boolean): Promise<void> {
-        this.setStatus('buying missing armour at Seers Market');
-        const result = await shopRedArmour(groups.map(group => group.candidates), m => this.log(m));
+    private async buyHuntSupplies(groups: RedArmourGroup[], supplies: HuntSupply[], away: boolean): Promise<void> {
+        this.setStatus('buying red dragon supplies at Seers Market');
+        const log = (message: string) => this.log(message);
+        const result = groups.length ? await shopRedArmour(groups.map(group => group.candidates), log) : { status: 'ready' } as const;
+        if (result.status === 'ready') {
+            for (const supply of supplies) {
+                const purchase = await shopHuntSupply(supply, log);
+                if (purchase.status === 'failed') log(`${supply.name}: ${purchase.reason}`);
+            }
+        }
         this.armourBankDue = true;
         const failure = result.status === 'failed' ? result.reason : undefined;
         if (failure) this.log(failure);
@@ -1157,7 +1313,7 @@ export default class WildernessDragonHunt extends TaskBot {
     private async resumeArmourTrip(): Promise<void> {
         const phase = dragonArmourTrip.status();
         if (phase === 'shopping') {
-            await this.buyMissingArmour(await huntArmourChoices(), true);
+            await this.buyHuntSupplies(await huntArmourChoices(), this.huntSupplies(), true);
         } else if (phase === 'return-pending') {
             this.setStatus('returning to the original world after armour shopping');
             if (!dragonArmourTrip.returnHome(false)) this.requestFinish('Could not resume the return to the original world after armour shopping.');
@@ -1168,6 +1324,41 @@ export default class WildernessDragonHunt extends TaskBot {
         }
     }
 
+    private huntSupplies(): HuntSupply[] {
+        const food = this.settings.str('food', BEST_FOOD).trim();
+        const sharks = food === BEST_FOOD || FOOD_NAME.toLowerCase() === 'shark' ? FOOD_WITHDRAW : 0;
+        return redHuntSupplies(POTIONS, sharks, STYLE === 'melee' ? WEAPON : '');
+    }
+
+    private async suppliesToShop(log: (message: string) => void): Promise<HuntSupply[]> {
+        const store = desktopStorage ?? globalThis.localStorage;
+        const name = Game.myName()?.toLowerCase();
+        const missing: HuntSupply[] = [];
+        for (const supply of this.huntSupplies()) {
+            const key = `rs2b0t:red-supply-shopping:${name}:${supply.name}`;
+            const retryAt = (name && Number(store?.getItem(key))) || this.supplyRetries.get(key) || 0;
+            try {
+                if (await supply.stocked()) {
+                    if (retryAt) {
+                        this.supplyRetries.delete(key);
+                        if (name) store?.removeItem(key);
+                    }
+                    continue;
+                }
+            } catch (error) {
+                if (error instanceof ScriptAborted) throw error;
+                log(String(error));
+                continue;
+            }
+            if (Date.now() < retryAt) continue;
+            const next = Date.now() + 30 * 60_000;
+            this.supplyRetries.set(key, next);
+            if (name) store?.setItem(key, String(next));
+            missing.push(supply);
+        }
+        return missing;
+    }
+
     async prepareRedArmour(): Promise<boolean> {
         this.armourBankDue = true;
         const log = (m: string) => this.log(m);
@@ -1176,16 +1367,21 @@ export default class WildernessDragonHunt extends TaskBot {
             if (result.reason) this.requestFinish(result.reason);
             return false;
         }
-        if (result.status === 'missing') {
+        if (result.status === 'ready' && result.changed) await Bank.depositAllMatching(depositAllExcept(keepNames()), log);
+        const supplies = await this.suppliesToShop(log);
+        if (result.status === 'missing' || supplies.length) {
             const world = dragonArmourTrip.world();
             if (world === 1) {
-                await this.buyMissingArmour(result.groups, false);
-            } else if (!world || !dragonArmourTrip.visit()) {
-                this.requestFinish('Could not switch to World 1 to buy the missing red dragon armour.');
+                await this.buyHuntSupplies(result.status === 'missing' ? result.groups : [], supplies, false);
+                return false;
             }
-            return false;
+            if (world && dragonArmourTrip.visit()) return false;
+            if (result.status === 'missing') {
+                this.requestFinish('Could not switch to World 1 to buy the missing red dragon armour.');
+                return false;
+            }
+            log('Could not visit World 1 for red dragon supplies. Continuing the hunt.');
         }
-        if (result.changed) await Bank.depositAllMatching(depositAllExcept(keepNames()), log);
         this.armourBankDue = false;
         return true;
     }
@@ -1302,7 +1498,7 @@ export default class WildernessDragonHunt extends TaskBot {
             const kph = mins > 0.5 ? Math.round((this.killsTotal / mins) * 60) : 0;
             p.row(`Runtime: ${fmtDuration(mins)}`, `Kills: ${this.killsTotal}`, `Kills/hr: ${mins > 0.5 ? kph : '—'}`);
             p.row(`Style: ${STYLE}`, `${FOOD_NAME}: ${foodCount()}`, `Trips: ${this.bankTrips}`);
-            p.row(`Shield: ${Equipment.contains(SHIELD) ? 'on' : 'OFF!'}`, `Spec: ${USE_SPECIAL ? `${Math.round(Special.energy() / 10)}% (${this.specials})` : 'off'}`, `Freed: ${this.slotsFreed}`);
+            p.row(`Shield: ${dragonShieldWorn() ? 'on' : 'OFF!'}`, `Spec: ${USE_SPECIAL ? `${Math.round(Special.energy() / 10)}% (${this.specials})` : 'off'}`, `Freed: ${this.slotsFreed}`);
             if (POTIONS.length > 0) {
                 const boost = (plan: PotionPlan): string => {
                     const sk = plan.potion.skill;

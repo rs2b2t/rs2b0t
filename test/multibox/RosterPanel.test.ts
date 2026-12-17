@@ -350,3 +350,15 @@ test('copy and start uses the selected source and script from the copy pane', as
     expect(profiles[0].slot!.scriptState).toBe('running');
     expect(get('[data-action="copy"]').getAttribute('aria-pressed')).toBe('true');
 });
+
+test('Start AIOQuester submits selected profiles without a script dropdown', async () => {
+    const { profiles } = fixture();
+    profiles[0].slot!.scriptState = 'idle';
+    select('alice');
+    get('[data-action="quest"]').click();
+    expect(get('#mbx-roster-script').closest('label')!.hidden).toBe(true);
+    get('#mbx-roster-apply').click();
+    await settle();
+    expect(get('[data-profile="alice"] .is-done').textContent).toBe('AIOQuester started.');
+    expect(get('[data-profile="bob"]').querySelector('.is-done')).toBeNull();
+});

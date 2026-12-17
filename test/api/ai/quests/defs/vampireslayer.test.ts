@@ -247,8 +247,9 @@ describe('Vampire Slayer Count floor', () => {
         expect(countPrayerAction(levels, 0, 0)).toBe('hold');
 
         const mainland = decide(snap({ stage: 2, inv: READY, worn: ['Iron sword'], levels, prayer: 0 }));
-        expect(mainland.kind).toBe('wait');
-        expect(mainland.kind === 'wait' && mainland.reason).toContain('Protect from Melee');
+        expect(mainland).toMatchObject({ prepareItems: [{ item: 'Prayer potion(3)', count: 1 }] });
+        const stocked = decide(snap({ stage: 2, inv: READY, bank: ['Prayer potion(1)'], worn: ['Iron sword'], levels, prayer: 0 }));
+        expect(stocked).toMatchObject({ kind: 'withdraw', items: [{ name: 'Prayer potion(1)', qty: 1 }] });
 
         const crypt = decide(snap({ stage: 2, inv: READY, worn: ['Iron sword'], tile: CRYPT, levels, prayer: 0 }));
         expect(customName(crypt)).toBe('leave the crypt until Protect from Melee has prayer points');

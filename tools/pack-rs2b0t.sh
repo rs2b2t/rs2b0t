@@ -24,9 +24,10 @@ TARGET=prod PROD_RSAN="$PROD_RSAN" B0T_OUT_DIR=out bun run build:bot
 
 DEST="$ENGINE/public/rs2b0t"
 mkdir -p "$DEST/bot"
-cp out/botclient.js out/botclient.js.map out/ondemandworker.js out/ondemandworker.js.map \
+cp out/ondemandworker.js out/ondemandworker.js.map \
    out/navworker.js out/navworker.js.map out/multibox.js out/multibox.js.map \
    out/collision.lcnav.gz out/tinymidipcm.wasm "$DEST/bot/"
+sh tools/copy-wall-client.sh "$DEST/bot"
 # deploy fingerprint: curl /rs2b0t/version.json (also under /rs2b0t/bot/)
 if [ -f out/version.json ]; then
     cp out/version.json "$DEST/version.json"

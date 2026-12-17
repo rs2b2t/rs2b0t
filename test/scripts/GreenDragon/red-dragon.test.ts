@@ -1,9 +1,11 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { attach, detach, reader, type NpcSnapshot } from '#/bot/adapter/ClientAdapter.js';
+import { Sustain } from '#/bot/api/sustain/Sustain.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { Quests } from '#/bot/api/ui/questlog/Quests.js';
+import { Prayer } from '#/bot/api/prayer/Prayer.js';
 import { Equipment } from '#/bot/api/equipment/Equipment.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
 import * as dialogue from '#/bot/api/ai/quests/exec/primitives.js';
@@ -44,19 +46,22 @@ const armour = [
     { id: 1073, name: 'Adamant platelegs', slot: 7 }
 ].map(item => ({ ...item, count: 1, comId: 1688, ops: ['Remove'] }));
 
-async function hunt(dragons: NpcSnapshot[], useCannon = false, combatStyle = 'melee') {
+const wornShield = { ...armour[0], id: 1540, slot: 5, name: 'Dragonfire shield' };
+
+async function hunt(dragons: NpcSnapshot[], useCannon = false, combatStyle = 'melee', usePotions = false, food = 'Lobster', weapon = 'Rune scimitar') {
     spyOn(Game, 'tile').mockReturnValue(here);
+    spyOn(Reachability, 'routeProbe').mockReturnValue(() => true);
     spyOn(Game, 'autoRetaliateOn').mockReturnValue(true);
     spyOn(Execution, 'delayUntil').mockResolvedValue(true);
     spyOn(reader, 'selfSlot').mockReturnValue(9);
     spyOn(reader, 'npcs').mockImplementation(() => dragons);
     spyOn(Equipment, 'contains').mockImplementation(name => name === 'Dragonfire shield');
-    spyOn(reader, 'equipment').mockReturnValue(armour);
+    spyOn(reader, 'equipment').mockReturnValue([...armour, wornShield]);
     const level = Skills.level.bind(Skills);
     spyOn(Skills, 'level').mockImplementation(name => name === 'defence' ? 50 : level(name));
     const bot = new GreenDragon();
     bot.bindLog(() => {});
-    bot.settings = new SettingsBag({ target: 'Red dragon', combatStyle, useCannon, useSpecial: false, usePotions: false, solveClues: false });
+    bot.settings = new SettingsBag({ target: 'Red dragon', combatStyle, useCannon, useSpecial: false, usePotions, food, weapon, solveClues: false });
     await bot.onStart();
     bot.noteBankEmpty(true);
     const attack = spyOn(Input, 'interactNpc').mockReturnValue(true);
@@ -68,13 +73,27 @@ async function hunt(dragons: NpcSnapshot[], useCannon = false, combatStyle = 'me
 
 test('an unequipped Wilderness hunter banks before returning or attacking', async () => {
     const { task, attack } = await hunt([red(1, 8, 0)]);
-    spyOn(Equipment, 'contains').mockReturnValue(false);
+    spyOn(reader, 'equipment').mockReturnValue([...armour, { ...wornShield, id: 1201 }]);
     expect(await task('BankRun')!.validate()).toBe(true);
     expect(await task('Fight')!.validate()).toBe(false);
     await task('Fight')!.execute();
     expect(attack).not.toHaveBeenCalled();
     spyOn(Game, 'tile').mockReturnValue({ x: 3094, z: 3493, level: 0 });
     expect(await task('ReturnToField')!.validate()).toBe(false);
+});
+
+test.each([true, false])('a red hunter that loses its shield in the field equips or retreats (carrying shield: %s)', async held => {
+    const { task } = await hunt([red(1, 2, 0, me)]);
+    let worn = false;
+    spyOn(reader, 'equipment').mockImplementation(() => worn ? [...armour, wornShield] : armour);
+    spyOn(reader, 'inventory').mockReturnValue(held ? [{ ...wornShield, slot: 0 }] : []);
+    const equip = spyOn(Equipment, 'equipById').mockImplementation(async id => worn = held && id === 1540);
+    const flee = spyOn(Traversal, 'walkResilient').mockResolvedValue(true);
+    expect(await task('Escape')!.validate()).toBe(true);
+    await task('Escape')!.execute();
+    expect(equip).toHaveBeenCalledTimes(held ? 1 : 0);
+    expect(flee).toHaveBeenCalledTimes(held ? 0 : 1);
+    expect(await task('Fight')!.validate()).toBe(held);
 });
 
 test.each(['missing', 'from duke', 'wear refused', 'wear unconfirmed', 'already in backpack', 'worn after withdrawal'])('bank departure with a dragonfire shield %s', async state => {
@@ -97,15 +116,16 @@ test.each(['missing', 'from duke', 'wear refused', 'wear unconfirmed', 'already 
         if (state === 'from duke') held = true;
         return held;
     });
-    spyOn(Bank, 'withdraw').mockImplementation(name => {
-        if (name === shield && state !== 'missing' && state !== 'from duke') held = true;
+    const withdraw = spyOn(Bank, 'withdrawXById').mockImplementation(async (id, count) => {
+        if (id === 1540 && count === 1) held = true;
         return held;
     });
-    spyOn(reader, 'inventory').mockImplementation(() => held ? [{ id: 1540, name: shield, slot: 0, count: 1, comId: 1, ops: ['Wear'] }] : []);
+    spyOn(reader, 'inventory').mockImplementation(() => held ? [{ ...wornShield, name: null, slot: 0, ops: ['Wear'] }] : []);
+    spyOn(reader, 'equipment').mockImplementation(() => worn ? [...armour, { ...wornShield, name: null }] : armour);
     spyOn(Execution, 'delayUntil').mockImplementation(async check => !!check());
-    spyOn(Equipment, 'contains').mockImplementation(name => name === shield ? worn : true);
-    spyOn(Equipment, 'equip').mockImplementation(async name => {
-        if (name === shield && held && shouldLeave) worn = true;
+    spyOn(Equipment, 'contains').mockImplementation(name => name !== shield);
+    spyOn(Equipment, 'equipById').mockImplementation(async id => {
+        if (id === 1540 && held && shouldLeave) worn = true;
         return worn || state === 'wear unconfirmed';
     });
     const finish = mock((_reason: string) => {});
@@ -113,6 +133,7 @@ test.each(['missing', 'from duke', 'wear refused', 'wear unconfirmed', 'already 
     await task('BankRun')!.execute();
     expect(walk.mock.calls[0]?.[1].policy?.denyTransportNames).toContain('Spirit Tree');
     const destinations = walk.mock.calls.map(([tile]) => [tile.x, tile.z]);
+    expect(withdraw).toHaveBeenCalledTimes(['wear refused', 'wear unconfirmed', 'worn after withdrawal'].includes(state) ? 1 : 0);
     expect(duke).toHaveBeenCalledTimes(state === 'from duke' || state === 'missing' ? 1 : 0);
     if (state === 'from duke') {
         expect(destinations.slice(0, 3)).toEqual([[bank.x, bank.z], [DS_NPC.DUKE.x, DS_NPC.DUKE.z], [bank.x, bank.z]]);
@@ -159,7 +180,7 @@ test('an otherwise supplied red hunter banks for a missing chest before travelli
 
 test('restock equips banked rune over worn adamant and keeps adamant in the other slots', async () => {
     const { task } = await hunt([]);
-    const worn = [...armour];
+    const worn = [...armour, wornShield];
     const helm = { ...armour[0], id: 1163, name: 'Rune full helm' };
     let held = false;
     spyOn(reader, 'equipment').mockImplementation(() => worn);
@@ -181,7 +202,7 @@ test('restock equips banked rune over worn adamant and keeps adamant in the othe
     spyOn(Traversal, 'walkResilient').mockResolvedValue(true);
     const field = spyOn(Traversal, 'walkTo').mockResolvedValue(true);
     await task('BankRun')!.execute();
-    expect(worn.map(item => item.id)).toEqual([1163, 1123, 1073]);
+    expect(worn.map(item => item.id)).toEqual([1163, 1123, 1073, 1540]);
     expect(field).toHaveBeenCalled();
 });
 
@@ -229,7 +250,7 @@ test('a successful wear click with no equipment change cannot release the hunter
 
 test.each([true, false])('only shops on W1, then requests the original world after the purchase result %s', async success => {
     const { task } = await hunt([]);
-    const pack = armour.filter(item => item.slot !== 4);
+    const pack = [...armour, wornShield].filter(item => item.slot !== 4);
     spyOn(reader, 'equipment').mockReturnValue(pack);
     spyOn(Traversal, 'walkResilient').mockResolvedValue(true);
     const field = spyOn(Traversal, 'walkTo').mockResolvedValue(true);
@@ -253,6 +274,52 @@ test.each([true, false])('only shops on W1, then requests the original world aft
     expect(buy).toHaveBeenCalledTimes(1);
     expect(back).toHaveBeenCalledWith(success, success ? undefined : 'No stock');
     expect(field).not.toHaveBeenCalled();
+});
+
+test('a potion-only trip tries both boosts on W1 and can resume hunting at home after a stockout', async () => {
+    const { bot, task } = await hunt([], false, 'melee', true);
+    spyOn(Game, 'myName').mockReturnValue('boost-test');
+    const keys = ['Super attack(3)', 'Super strength(3)'].map(item => 'rs2b0t:red-supply-shopping:boost-test:' + item);
+    for (const key of keys) localStorage.removeItem(key);
+    try {
+        spyOn(Bank, 'waitReady').mockResolvedValue(true);
+        spyOn(Bank, 'backpackReady').mockResolvedValue(true);
+        const world = spyOn(dragonArmourTrip, 'world').mockReturnValue(2);
+        const visit = spyOn(dragonArmourTrip, 'visit').mockReturnValue(true);
+        const back = spyOn(dragonArmourTrip, 'returnHome').mockReturnValue(true);
+        spyOn(armourShop, 'shopRedArmour').mockResolvedValue({ status: 'ready' });
+        const buy = spyOn(armourShop, 'shopHuntSupply').mockResolvedValue({ status: 'failed', reason: 'No stock' });
+        expect(await bot.prepareRedArmour()).toBe(false);
+        expect(visit).toHaveBeenCalledTimes(1);
+        expect(buy).not.toHaveBeenCalled();
+        world.mockReturnValue(1);
+        spyOn(dragonArmourTrip, 'status').mockReturnValue('shopping');
+        await task('ArmourMarketTrip')!.execute();
+        expect(buy.mock.calls.map(([supply]) => supply.name)).toEqual(['Super attack(3)', 'Super strength(3)']);
+        expect(back).toHaveBeenCalledWith(true, undefined);
+        world.mockReturnValue(2);
+        spyOn(dragonArmourTrip, 'status').mockReturnValue('home');
+        const resumed = await hunt([], false, 'melee', true);
+        expect(await resumed.bot.prepareRedArmour()).toBe(true);
+        expect(visit).toHaveBeenCalledTimes(1);
+    } finally {
+        for (const key of keys) localStorage.removeItem(key);
+    }
+});
+
+test.each([
+    { style: 'melee', food: 'Best available food', weapon: 'Dragon dagger(p)', expected: ['Dragon dagger(p)', 'Shark'] },
+    { style: 'mage', food: 'Shark', weapon: 'Dragon dagger(p)', expected: ['Shark'] },
+    { style: 'melee', food: 'Lobster', weapon: 'Rune scimitar', expected: [] }
+])('red restock follows the selected food and weapon with potions disabled (%o)', async ({ style, food, weapon, expected }) => {
+    const { bot } = await hunt([], false, style, false, food, weapon);
+    spyOn(Game, 'myName').mockReturnValue(null);
+    spyOn(Bank, 'waitReady').mockResolvedValue(true);
+    spyOn(Bank, 'backpackReady').mockResolvedValue(true);
+    spyOn(dragonArmourTrip, 'world').mockReturnValue(1);
+    const buy = spyOn(armourShop, 'shopHuntSupply').mockResolvedValue({ status: 'ready' });
+    expect(await bot.prepareRedArmour()).toBe(!expected.length);
+    expect(buy.mock.calls.map(([supply]) => supply.name)).toEqual([...expected]);
 });
 
 test('restocks the hunting kit after the clue task finishes', async () => {
@@ -334,6 +401,7 @@ test('a supplied cannon account holds its ground against two reds and still yiel
         spyOn(Inventory, 'count').mockImplementation(n => n === 'Cannonball' ? 100 : 0);
         expect(await task('SeparateRedDragons')!.validate()).toBe(false);
         spyOn(Game, 'attackedByPlayer').mockReturnValue(true);
+        spyOn(Game, 'inCombat').mockReturnValue(true);
         expect(await task('Escape')!.validate()).toBe(true);
         expect(await task('ServiceCannon')!.validate()).toBe(false);
         expect(await task('Fight')!.validate()).toBe(false);
@@ -341,6 +409,65 @@ test('a supplied cannon account holds its ground against two reds and still yiel
         localStorage.removeItem(key);
         browser.setURL(previous);
     }
+});
+
+test('retaliates against the PKer before escaping, then releases only prayers it enabled', async () => {
+    const { bot, task } = await hunt([]);
+    const foe = { index: 14, name: 'PKer', tile: here, distance: 1, combatLevel: 99, inCombat: true, faceEntity: me };
+    spyOn(Game, 'inCombat').mockReturnValue(true);
+    spyOn(reader, 'selfFaceEntity').mockReturnValue(32768 + foe.index);
+    const players = spyOn(reader, 'players').mockReturnValue([{ ...foe, index: 15, name: 'Bystander' }, foe]);
+    const active = new Set(['Steel Skin']);
+    spyOn(Prayer, 'available').mockReturnValue(true);
+    spyOn(Prayer, 'active').mockImplementation(name => active.has(name));
+    spyOn(Prayer, 'set').mockImplementation(async (name, on) => {
+        if (on) active.add(name); else active.delete(name);
+        return true;
+    });
+    spyOn(Skills, 'effective').mockReturnValue(80);
+    spyOn(Skills, 'level').mockReturnValue(80);
+    const attack = spyOn(Input, 'interactPlayer').mockReturnValue(true);
+    const fight = task('FightPlayer')!;
+    expect(bot['tasks'].indexOf(fight)).toBeLessThan(bot['tasks'].indexOf(task('Escape')!));
+    expect(await fight.validate()).toBe(true);
+    await fight.execute();
+    await fight.execute();
+    expect(attack.mock.calls).toEqual([[14, 2]]);
+    expect(active).toEqual(new Set(['Steel Skin', 'Protect from Melee', 'Ultimate Strength', 'Incredible Reflexes']));
+    players.mockReturnValue([]);
+    spyOn(Game, 'inCombat').mockReturnValue(false);
+    expect(await fight.validate()).toBe(true);
+    await fight.execute();
+    expect(active).toEqual(new Set(['Steel Skin']));
+    expect(await fight.validate()).toBe(false);
+});
+
+test('a hunter below protection level uses unlocked boosts and still fights with empty prayer', async () => {
+    const { task } = await hunt([]);
+    spyOn(Game, 'inCombat').mockReturnValue(true);
+    spyOn(reader, 'selfFaceEntity').mockReturnValue(32782);
+    spyOn(reader, 'players').mockReturnValue([{ index: 14, name: 'PKer', tile: here, distance: 1,
+        combatLevel: 30, inCombat: true, faceEntity: me }]);
+    const available = spyOn(Prayer, 'available').mockImplementation(name => name === 'Burst of Strength');
+    spyOn(Prayer, 'active').mockReturnValue(false);
+    const toggle = spyOn(Prayer, 'set').mockResolvedValue(true);
+    const attack = spyOn(Input, 'interactPlayer').mockReturnValue(true);
+    await task('FightPlayer')!.execute();
+    expect(toggle.mock.calls).toEqual([['Burst of Strength', true]]);
+    available.mockReturnValue(false);
+    spyOn(Game, 'tick').mockReturnValue(10);
+    await task('FightPlayer')!.execute();
+    expect(toggle).toHaveBeenCalledTimes(1);
+    expect(attack.mock.calls).toEqual([[14, 2], [14, 2]]);
+});
+
+test('a player looking at another hunter does not trigger retaliation', async () => {
+    const { task } = await hunt([]);
+    spyOn(Game, 'inCombat').mockReturnValue(true);
+    spyOn(reader, 'selfFaceEntity').mockReturnValue(32782);
+    spyOn(reader, 'players').mockReturnValue([{ index: 14, name: 'Other', tile: here, distance: 1,
+        combatLevel: 70, inCombat: true, faceEntity: 32783 }]);
+    expect(await task('FightPlayer')!.validate()).toBe(false);
 });
 
 test('attacks a red already fighting an unknown player when it is the only target', async () => {
@@ -430,6 +557,66 @@ test.each([undefined, new Tile(2725, 3491)])('the JiveDragons Wilderness site ba
         bot.disposeSubscriptions();
     }
     expect(meta.create(new SettingsBag({ site: 'brimhaven-iron' }))).not.toBeInstanceOf(GreenDragon);
+});
+
+test.each(['no spawn', 'across lava', 'NPC combat'])('resumes the isle route inside the hunt radius when there is no reachable red (%s)', async condition => {
+    const { bot, task } = await hunt(condition === 'no spawn' ? [] : [red(7, 4, 0)]);
+    const shore = { ...here, z: here.z - 18 };
+    const tile = spyOn(Game, 'tile').mockReturnValue(shore);
+    spyOn(Game, 'inCombat').mockReturnValue(condition === 'NPC combat');
+    spyOn(Reachability, 'routeProbe').mockReturnValue(() => false);
+    const walk = spyOn(Traversal, 'walkTo').mockImplementation(async () => { tile.mockReturnValue(here); return true; });
+    const tasks = bot['tasks'].map(task => Reflect.get(task, 'name'));
+    expect(tasks.indexOf('ReturnToField')).toBeLessThan(tasks.indexOf('ServiceCannon'));
+    expect(await task('Fight')!.validate()).toBe(false);
+    expect(await task('ReturnToField')!.validate()).toBe(true);
+    await task('ReturnToField')!.execute();
+    expect(walk).toHaveBeenCalledTimes(1);
+    expect(walk.mock.calls[0][0]).toMatchObject(here);
+    expect(await task('ReturnToField')!.validate()).toBe(false);
+});
+
+test('keeps hunting a reachable red near the edge and skips a closer red across the lava', async () => {
+    const { task, attack } = await hunt([red(1, -18, -9), red(2, -7, 0)]);
+    spyOn(Game, 'tile').mockReturnValue({ ...here, x: here.x - 18 });
+    spyOn(Reachability, 'routeProbe').mockReturnValue(tile => tile.x === here.x - 7);
+    expect(await task('ReturnToField')!.validate()).toBe(false);
+    await task('Fight')!.execute();
+    expect(attack.mock.calls.map(([index]) => index)).toEqual([2]);
+});
+
+test('eats a carried shark when hit during the return walk and resumes the same route', async () => {
+    const { task } = await hunt([], false, 'melee', false, 'Shark');
+    const previous = Sustain.hook;
+    const saved = mock(async () => {});
+    Sustain.set(saved);
+    let hp = 70;
+    let sharks = 2;
+    spyOn(Skills, 'level').mockReturnValue(70);
+    spyOn(Skills, 'effective').mockImplementation(() => hp);
+    spyOn(Bank, 'isOpen').mockReturnValue(false);
+    spyOn(reader, 'inventory').mockImplementation(() => Array.from({ length: sharks }, (_, slot) => ({
+        id: 385, name: 'Shark', count: 1, slot, comId: 3214, ops: ['Eat']
+    })));
+    const eat = spyOn(Input, 'heldOp').mockImplementation(() => { sharks--; return true; });
+    const walk = spyOn(Traversal, 'walkTo').mockImplementation(async () => {
+        await Sustain.run();
+        expect(eat).not.toHaveBeenCalled();
+        hp = 49;
+        await Sustain.run();
+        expect(eat).toHaveBeenCalledWith(385, 0, 3214, 1);
+        hp = 68;
+        await Sustain.run();
+        return true;
+    });
+    try {
+        await task('ReturnToField')!.execute();
+        expect(walk).toHaveBeenCalledTimes(1);
+        expect(eat).toHaveBeenCalledTimes(1);
+        expect(Sustain.hook).toBe(saved);
+    } finally {
+        Sustain.set(previous);
+    }
 });
 
 test.each(['arrived', 'interrupted', 'failed', 'closest', 'threw'])('guards red clue-return clicks until the baked walk %s', async result => {

@@ -1,23 +1,48 @@
+import { OBS_TILE } from '../../api/ai/quests/defs/observatory/areas.js';
+import { FC_TILE } from '../../api/ai/quests/defs/fishingcontest/areas.js';
+import { decantPrayerPlan } from './decantPrayerActivity.js';
 import { STAND } from '../../api/thieving/cakeStallData.js';
 import Tile from '../../geometry/Tile.js';
-import { combatPlan } from '../AccountLeveler/combat.js';
+import { gatheringTool } from '../AccountLeveler/equipment.js';
+import { combatPlan, foodFor } from '../AccountLeveler/combat.js';
 import { stockOf, type ActivityPlan, type LevelerSnapshot, type Requirement, type SessionMemory } from '../AccountLeveler/types.js';
 import { ARENA_ENTRANCE, TICKET_NAME, TRIP_COINS } from '../BrimhavenAgility/BrimhavenAgilityLogic.js';
 
-export function questSupplyProducer(s: LevelerSnapshot, need: Requirement, memory: SessionMemory, random: () => number): ActivityPlan | null {
+const GLASS_RECIPES = new Map<string, string[]>([
+    ['unpowered orb', ['Glassblowing pipe', 'Molten glass']],
+    ['molten glass', ['Bucket of sand', 'Soda ash']],
+    ['soda ash', ['Seaweed']]
+]);
+
+export function questSupplyProducer(s: LevelerSnapshot, need: Requirement, memory: SessionMemory, random: () => number, reserved: readonly Requirement[]): ActivityPlan | null {
+    const ingredients = GLASS_RECIPES.get(need.item.toLowerCase());
+    if (ingredients) {
+        return { id: `quest-glass-${need.item.toLowerCase()}`, label: `Make ${need.item}`, objective: 'supplies', script: 'QuestGlassSupply',
+            settings: { item: need.item }, output: { item: need.item, count: stockOf(s, need.item) + 1 },
+            needs: ingredients.map(item => ({ item, count: 1, carry: 1 })) };
+    }
     switch (need.item.toLowerCase()) {
+        case 'prayer potion(4)': return decantPrayerPlan(s, need, reserved);
+        case 'prayer potion(3)':
         case 'agility potion(3)': {
+            const prayer = need.item.toLowerCase() === 'prayer potion(3)';
+            const herb = prayer ? 'Ranarr weed' : 'Toadflax';
+            const secondary = prayer ? 'Snape grass' : "Toad's legs";
+            const unfinishedId = prayer ? 99 : 3002;
             const missing = need.count - stockOf(s, need.item);
-            const unfinished = Math.min(missing, stockOf(s, '#3002'));
+            const unfinished = Math.min(missing, stockOf(s, `#${unfinishedId}`));
             const herbs = missing - unfinished;
-            return { id: 'quest-agility-potions', label: 'Brew Agility potions', objective: 'herblore', script: 'PotionMaker',
-                settings: { herb: 'Toadflax', secondary: "Toad's legs", outputId: 3034, outputCount: need.count }, output: { item: need.item, count: need.count },
+            return { id: prayer ? 'quest-prayer-potions' : 'quest-agility-potions', label: `Brew ${need.item}`, objective: 'herblore', script: 'PotionMaker',
+                settings: { herb, secondary, outputId: prayer ? 139 : 3034, outputCount: need.count }, output: { item: need.item, count: need.count },
                 needs: [
-                    ...herbs > 0 ? [{ item: 'Toadflax', count: herbs, carry: 0 }, { item: 'Vial of water', count: herbs, carry: 0 }] : [],
-                    ...unfinished > 0 ? [{ item: 'Unfinished potion', id: 3002, count: unfinished, carry: 0 }] : [],
-                    { item: "Toad's legs", count: missing, carry: 0 }
+                    ...herbs > 0 ? [{ item: herb, count: herbs, carry: 0 }, { item: 'Vial of water', count: herbs, carry: 0 }] : [],
+                    ...unfinished > 0 ? [{ item: 'Unfinished potion', id: unfinishedId, count: unfinished, carry: 0 }] : [],
+                    { item: secondary, count: missing, carry: 0 }
                 ] };
         }
+        case 'snape grass':
+            return { id: 'quest-snape-grass', label: 'Gather snape grass', objective: 'supplies', script: 'HerbloreSecondaries',
+                settings: { secondary: 'Snape grass', foodWithdraw: 0 }, needs: [], output: { item: 'Snape grass', count: need.count } };
         case 'toadflax': {
             const tickets = (need.count - stockOf(s, 'Toadflax')) * 3;
             return { id: 'quest-toadflax', label: 'Trade Brimhaven tickets for Toadflax', objective: 'supplies', script: 'QuestToadflax',
@@ -35,11 +60,34 @@ export function questSupplyProducer(s: LevelerSnapshot, need: Requirement, memor
         case 'cake':
             return { id: 'quest-cakes', label: 'Steal quest cakes', objective: 'thieving', script: 'QuestCakeSupply',
                 settings: { count: need.count }, needs: [], travel: STAND, output: { item: 'Cake', count: need.count } };
+        case 'lockpick': {
+            const food = foodFor(s, 6);
+            return { id: 'quest-lockpick', label: 'Collect a lockpick in Yanille Agility Dungeon', objective: 'supplies', script: 'QuestGroundSupply',
+                travel: new Tile(2615, 9571, 0), food, settings: { item: 'Lockpick' }, output: { item: 'Lockpick', count: need.count },
+                needs: [{ item: 'Knife', count: 1, carry: 1 }, { item: food, count: 6, carry: 6 }] };
+        }
+        case 'gold bar':
+            return { id: 'quest-gold-bar', label: 'Smelt quest gold', objective: 'smithing', script: 'SmelterBot', travel: new Tile(3269, 3167, 0), settings: { bar: 'Gold' },
+                output: { item: 'Gold bar', count: need.count }, needs: [{ item: 'Gold ore', count: need.count - stockOf(s, need.item), carry: 0 }] };
+        case 'gold ore':
+            return { id: 'quest-gold-ore', label: 'Mine quest gold at North Brimhaven', objective: 'mining', script: 'Miner',
+                settings: { rocks: ['Gold'], location: 'North Brimhaven Mine', withdrawCoins: 60, bank: true, toolAcquire: 'Off', forgetfulBank: false },
+                output: { item: 'Gold ore', count: need.count }, needs: [gatheringTool(s, 'pickaxe'), { item: 'Coins', count: 60, carry: 60 }] };
+        case 'glassblowing pipe':
+        case 'bucket of sand': {
+            const pipe = need.item.toLowerCase() === 'glassblowing pipe';
+            const item = pipe ? 'Glassblowing pipe' : 'Bucket of sand';
+            return { id: pipe ? 'quest-glass-pipe' : 'quest-sand', label: `Collect ${item}`, objective: 'supplies', script: 'QuestGroundSupply',
+                travel: pipe ? new Tile(2652, 3454, 0) : OBS_TILE.SAND_SPAWN, settings: { item }, needs: [], output: { item, count: need.count } };
+        }
+        case 'spade':
+            return { id: 'quest-spade', label: 'Collect a spade in Ardougne', objective: 'supplies', script: 'QuestGroundSupply',
+                settings: { item: 'Spade' }, needs: [], travel: FC_TILE.SPADE_ARDOUGNE, output: { item: 'Spade', count: need.count } };
         case 'seaweed':
             return { id: 'quest-seaweed', label: 'Gather coastal seaweed', objective: 'supplies', script: 'QuestGroundSupply',
-                settings: { item: 'Seaweed' }, needs: [], travel: new Tile(2708, 3728, 0), output: { item: 'Seaweed', count: need.count } };
+                settings: { item: 'Seaweed' }, needs: [], travel: OBS_TILE.SEAWEED_SPAWN, output: { item: 'Seaweed', count: need.count } };
         case 'bat bones': {
-            const plan = combatPlan(s, 'attack', memory, random);
+            const plan = combatPlan({ ...s, preferOwnedMelee: true }, 'attack', memory, random);
             if (!plan) return null;
             const tile = new Tile(2589, 3478, 0);
             return { ...plan, id: 'quest-bat-bones', label: 'Gather Giant bat bones', travel: tile,

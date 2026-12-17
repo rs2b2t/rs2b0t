@@ -124,6 +124,7 @@ for (const kind of ['dragons', 'kbd'] as const) {
 test('restocks one missing shield from Duke Horacio and finishes the trip at the site bank', async () => {
     const { bot, state, site } = await safetyScenario('dragons');
     state.bank = [];
+    spyOn(Equipment, 'equipById').mockImplementation(async id => id === 1540 && Equipment.equip(SHIELD));
     const duke = spyOn(dialogue, 'talkStrict').mockImplementation(async (name, choices) => {
         expect(state.tile).toEqual(DS_NPC.DUKE);
         expect(name).toBe('Duke Horacio');
@@ -162,7 +163,7 @@ test('shield recovery makes a free slot and verifies the Duke shield before cont
         state.pack.push(shield());
         return true;
     });
-    spyOn(Equipment, 'equip').mockResolvedValue(true);
+    spyOn(Equipment, 'equipById').mockResolvedValue(true);
     await bankRoutine(bot, site, { withdrawFood: true, healTo: 0, leave: async () => true });
     expect(deposit).toHaveBeenCalledWith(state.pack[0].id, 1);
     expect(bot.bankTrips).toBe(0);

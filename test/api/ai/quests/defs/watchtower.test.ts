@@ -665,6 +665,14 @@ describe('parseWatchtowerJournal — colour tags leave a space before punctuatio
     });
 });
 
+test('stage 9 gathers missing bat bones and grinds them when they arrive', () => {
+    const invIds = new Map<number, number>([WT_ITEM.GUAM_JANGER_VIAL, WT_ITEM.PESTLE].map(i => [i.id, 1]));
+    const snap = snapshot({ stage: 9, invIds });
+    expect(decide(snap)).toMatchObject({ prepareItems: [{ item: 'Bat bones', count: 1 }] });
+    invIds.set(WT_ITEM.BAT_BONES.id, 1);
+    expect(decide(snap)).toMatchObject({ kind: 'custom', name: 'grind the bat bones' });
+});
+
 describe('watchtower decide — a cave trip needs the map and a light', () => {
     test('stage 10 fetching nightshade without the map re-asks the city guard', () => {
         const step = decide(snapshot({

@@ -5,6 +5,7 @@ import { Game } from '../../../../game/Game.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
+import { Traversal } from '../../../../walking/Traversal.js';
 import { Reachability } from '../../../../../event/webwalk/geometry/Reachability.js';
 import type { Npc } from '../../../../model/Npc.js';
 import Tile from '../../../../../geometry/Tile.js';
@@ -37,10 +38,17 @@ export async function fillBrew(log: (m: string) => void): Promise<boolean> {
     if (heldId(UP_ITEM.DWARF_BREW.id) > 0) {
         return true;
     }
-    if (!(await walkTo(UP_TILE.BREW_BARREL, 3, log))) {
+    // Why: the barrel's south approach rotates west inside the hut.
+    const tap = UP_TILE.BREW_BARREL.translate(-1, 0);
+    if (!(await Traversal.walkResilient(tap, { radius: 0, sceneRadius: 0, attempts: 2, ...Traversal.pureWalk, log }))) {
         return false;
     }
-    const barrel = await findSceneTarget(() => locById(UP_LOC.BREW_BARREL, null, 8));
+    const here = Game.tile();
+    if (!here || !tap.equals(here)) {
+        log('could not reach the tap inside the dwarf hut');
+        return false;
+    }
+    const barrel = await findSceneTarget(() => locById(UP_LOC.BREW_BARREL, null, 1));
     const bucket = Inventory.items().find(item => item.id === UP_ITEM.BUCKET.id);
     if (!barrel || !bucket) {
         log(`missing ${barrel ? 'an empty bucket' : 'the brew barrel'}`);

@@ -209,14 +209,11 @@ describe("Eadgar's Ruse decide — the quest legs", () => {
         expect(talkedTo(decide(ready({ stage: EADGAR_STAGE.SPOKE_BURNTMEAT_FIRST })))).toBe('Eadgar');
     });
 
-    // Why: the axe is sold one ladder above the fruit and the vodka, and the parrot leg ends four
-    // hundred tiles away in Ardougne, so the axe is bought first, on the trip that is happening anyway.
-    test('stage 30 buys the axe, then the fruit, then the liquor, then catches the parrot', () => {
-        const empty = decide(ready({ stage: EADGAR_STAGE.NEEDS_PARROT, tile: ARDOUGNE }));
-        expect(empty.kind === 'buy' && empty.item).toBe(ER_ITEM.AXE.name);
-
-        const kit = (...inv: readonly Stack[]): QuestStep =>
-            decide(ready({ stage: EADGAR_STAGE.NEEDS_PARROT, tile: ARDOUGNE, inv: [[ER_ITEM.AXE, 1], ...inv] }));
+    test('stage 30 sources the parrot supplies from the reported Edgeville state', () => {
+        const kit = (...inv: readonly Stack[]): QuestStep => decide(ready({
+            stage: EADGAR_STAGE.NEEDS_PARROT, tile: { x: 3109, z: 3507, level: 0 },
+            bank: [[{ id: 1359, name: 'Rune axe' }, 1]], inv
+        }));
 
         const noFruit = kit();
         expect(noFruit.kind === 'buy' && noFruit.item).toBe(ER_ITEM.KNIFE.name);
@@ -250,6 +247,16 @@ describe("Eadgar's Ruse decide — the quest legs", () => {
 
         const lost = decide(ready({ stage: EADGAR_STAGE.EXPLAINED_PLAN }));
         expect(talkedTo(lost)).toBe('Eadgar');
+    });
+
+    test('withdraws a banked axe for logs and keeps it through the next decision', () => {
+        const axe = { id: 1359, name: 'Rune axe' };
+        const stage = EADGAR_STAGE.HID_PARROT;
+        expect(decide(ready({ stage, bank: [[axe, 1]] }))).toMatchObject({
+            kind: 'withdraw', items: [{ ...axe, qty: 1 }]
+        });
+        expect(customName(decide(ready({ stage, inv: [[axe, 1]] })))).toBe('chop 1 logs');
+        expect(customName(decide(ready({ stage, worn: [ER_ITEM.CLIMBING_BOOTS, axe] })))).toBe('chop 1 logs');
     });
 
     test('stage 60 gathers the whole scarecrow before it walks up the mountain', () => {

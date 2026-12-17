@@ -1,6 +1,9 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { QuestEngine, type QuestHost } from '#/bot/api/ai/quests/engine/QuestEngine.js';
 import type { QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import { GT_STAGE } from '#/bot/api/ai/quests/defs/grandtree/areas.js';
+import { grandtree } from '#/bot/api/ai/quests/defs/grandtree/index.js';
+import { ikov } from '#/bot/api/ai/quests/defs/ikov/index.js';
 import { upass } from '#/bot/api/ai/quests/defs/upass/index.js';
 import { UP_ITEM } from '#/bot/api/ai/quests/defs/upass/areas.js';
 import { runemysteries } from '#/bot/api/ai/quests/defs/runemysteries.js';
@@ -14,6 +17,7 @@ import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { Navigator } from '#/bot/event/webwalk/Navigator.js';
 import { QuestBankReset } from '#/bot/api/ai/quests/engine/recovery.js';
 import Tile from '#/bot/geometry/Tile.js';
+import { Input } from '#/bot/input/Input.js';
 import { essencePack, item, mockStartupBank } from '../startup-bank.fixture.js';
 
 let owned = runemysteries.ownsInventory;
@@ -159,6 +163,43 @@ for (const status of ['notStarted', 'inProgress'] as const) {
         expect(state.bank.pack).toHaveLength(28);
     });
 }
+
+test('Underground Pass preparation leaves the unbankable toad and deposits the ingredients behind it', async () => {
+    const {state, host} = fixture([item(2875, 'Bloated toad', 0), item(1942, 'Potato', 1), item(1965, 'Cabbage', 2)]);
+    state.tile = new Tile(2655, 3283, 0);
+    state.bank.open = true;
+    const reset = new QuestBankReset();
+    expect(await reset.prepare(upass, {
+        journal: 'inProgress', stage: 0, inv: new Map(), worn: new Set(), noProgress: 0, bankCoins: 0, tile: state.tile
+    }, host.log)).toBe(true);
+    expect(state.bank.deposits).toEqual([1942, 1965]);
+    expect(state.bank.pack.map(entry => entry.id)).toEqual([2875]);
+    expect(reset.supplies).toEqual([]);
+});
+
+test.each(['ikov', 'grandtree'] as const)('%s banks the ingredients behind an unbankable toad when resuming at Yanille', async questId => {
+    const quest = questId === 'ikov' ? ikov : grandtree;
+    const {engine, host, state} = fixture([
+        item(2875, 'Bloated toad', 0), item(1942, 'Potato', 1), item(1965, 'Cabbage', 2),
+        item(2128, 'Equa leaves', 3), item(1573, 'Doogle leaves', 4)
+    ]);
+    state.tile = new Tile(2613, 3091, 0);
+    host.pickedIds = () => new Set([questId]);
+    spyOn(Quests, 'status').mockImplementation(name => name === quest.record.name ? 'inProgress' : 'complete');
+    if (questId === 'ikov') spyOn(ikov, 'readProgress').mockImplementation(async () => ({stage: 10, flags: new Set<string>()}));
+    else spyOn(grandtree, 'readStage').mockReturnValue(GT_STAGE.DEFEATED_BLACK_DEMON);
+    spyOn(Input, 'invButton').mockImplementation(id => {
+        state.bank.deposits.push(id);
+        if (id !== 2875) state.bank.pack = state.bank.pack.filter(entry => entry.id !== id);
+        return true;
+    });
+    const decide = spyOn(quest, 'decide').mockReturnValue({kind: 'wait', reason: 'ready'});
+    for (let i = 0; i < 3 && !decide.mock.calls.length; i++) await engine.execute();
+    expect(engine['blocked'].get(questId)).toBeUndefined();
+    expect(state.bank.deposits).toEqual([1942, 1965, 2128, 1573]);
+    expect(state.bank.pack.map(entry => entry.id)).toEqual([2875]);
+    expect(decide).toHaveBeenCalled();
+});
 
 test('refused generic spillover deposits have a bounded retry count', async () => {
     const {engine, state} = fixture([item(1436, 'Rune essence', 0)]);

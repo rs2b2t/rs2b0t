@@ -13,6 +13,7 @@ import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { talkChoosingBy } from '../../exec/primitives.js';
 import { FOOD_FLOAT, questFoodNames } from '../../food.js';
 import { COMBAT_FOODS, TENZING_BOOTS, TENZING_DONE_RULES } from '../trollstronghold/areas.js';
+import { AXES, hasAxe } from '../treegnome/supplies.js';
 import { plannedGear, wearAll } from '../trollstronghold/index.js';
 import {
     CHICKEN_NPC_ID,
@@ -114,9 +115,12 @@ export const sourceTinderbox = (snap: QuestSnapshot): QuestStep | null =>
 export const sourceKnife = (snap: QuestSnapshot): QuestStep | null =>
     source(snap, ER_ITEM.KNIFE, 1, HECKEL, PRICE.KNIFE);
 
-// Why: Gulluck is one ladder above Heckel Funch, so the axe rides the trip the fruit and the vodka already pay for.
-export const sourceAxe = (snap: QuestSnapshot): QuestStep | null =>
-    source(snap, ER_ITEM.AXE, 1, GULLUCK, PRICE.AXE);
+function sourceAxe(snap: QuestSnapshot): QuestStep | null {
+    if (hasAxe(snap)) return null;
+    if (!snap.bankKnown) return scanBank(snap);
+    const stocked = AXES.find(axe => banked(snap, axe) > 0);
+    return stocked ? take(snap, stocked) : buy(ER_ITEM.AXE, 1, GULLUCK, PRICE.AXE);
+}
 
 /** Any of the 4 liquors the aviary accepts, bank first. */
 export function sourceLiquor(snap: QuestSnapshot): QuestStep | null {
@@ -145,6 +149,7 @@ function keepNames(snap: QuestSnapshot): string[] {
     return [
         ...Object.values(ER_ITEM).map(item => item.name),
         ...LIQUORS.map(liquor => liquor.name),
+        ...AXES.map(axe => axe.name),
         ...foodNames(),
         ...plannedGear(snap)
     ].map(name => name.toLowerCase());

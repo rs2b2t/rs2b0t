@@ -347,7 +347,8 @@ export function inKitchen(t: WorldTile | null | undefined): boolean {
 
 /** Mr Olbors' garden, reached only by pushing the kitchen wall panel. */
 export function inGarden(t: WorldTile | null | undefined): boolean {
-    return within(t, 2783, 2788, 3188, 3199, 0) && !inKitchen(t);
+    return within(t, 2783, 2784, 3188, 3189, 0)
+        || (within(t, 2783, 2788, 3190, 3199, 0) && !inKitchen(t));
 }
 
 /** The 9-tile yard between the garden door and the side door. */

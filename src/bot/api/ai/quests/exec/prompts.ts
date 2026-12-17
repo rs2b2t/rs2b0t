@@ -1,6 +1,6 @@
 import { itemName } from '#/bot/data/itemName.js';
 // docs/reference/quest-primitives.md
-import { reader } from '../../../../adapter/ClientAdapter.js';
+import { actions, reader } from '../../../../adapter/ClientAdapter.js';
 import { Execution } from '../../../execution/Execution.js';
 import { GameMessages } from '../../../chatbox/gameMessages.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
@@ -92,6 +92,14 @@ export async function driveUntil(
     return expect();
 }
 
+async function advanceMainBox(): Promise<boolean> {
+    const buttons = reader.modalButtons(Modals.main()).filter(button => !button.hidden);
+    if (buttons.length !== 1 || !buttons[0].pause) return Modals.close();
+    if (!actions.pauseButton(buttons[0].comId)) return false;
+    await Execution.delayTicks(1);
+    return true;
+}
+
 // Why: `driveChoice` only clicks the chat modal and a loc script's `~mesbox` chain lands in the main one, so `driveUntil` would never click it away.
 // Why: the goal is tested before each dismissal so the box carrying the answer is still readable, and it eats between boxes since `Sustain` is call-driven.
 
@@ -131,7 +139,7 @@ export async function driveBoxes(
         }
         if (Modals.isOpen()) {
             // Why: a modal root with no close button returns without changing anything, so a bare retry would spin without yielding a tick.
-            if (!(await Modals.close())) {
+            if (!(await advanceMainBox())) {
                 await Execution.delayTicks(1);
             }
             continue;
@@ -152,7 +160,7 @@ export async function clearBoxes(max = 8): Promise<void> {
             continue;
         }
         if (Modals.isOpen()) {
-            if (!(await Modals.close())) {
+            if (!(await advanceMainBox())) {
                 return;
             }
             continue;
