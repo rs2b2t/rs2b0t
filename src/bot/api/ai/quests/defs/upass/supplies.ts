@@ -49,10 +49,14 @@ export function bowCarried(snap: QuestSnapshot): boolean {
 
 const AEMAD = { npc: 'Aemad', anchor: UP_TILE.AEMAD };
 const LOWE = { npc: 'Lowe', anchor: UP_TILE.LOWE };
+const SWORD_SHOP = { npc: 'Shop keeper', anchor: UP_TILE.VARROCK_SWORDSHOP };
 
 /** Rope is 18 base against Aemad's 1300 multiplier, a shortbow is 50 flat at Lowe's. Both carry headroom. */
 const ROPE_GP = 40;
 const BOW_GP = 100;
+/** A Mithril sword is 845 at Varrock's sword shop and takes Attack 20. */
+const SWORD_GP = 1_000;
+const SWORD_ATTACK = 20;
 
 /** What a bank with no bow is sent to buy. */
 const BOW_TO_BUY = UP_ITEM.SHORTBOW;
@@ -283,6 +287,22 @@ const WEAPON_KINDS = GEAR_SLOTS[0]!.kinds;
 /** True once a melee weapon is on; the bow doesn't count. */
 export function meleeArmed(snap: QuestSnapshot): boolean {
     return wearingSlot(snap, WEAPON_KINDS);
+}
+
+// Why: an account with no weapon in the bank stopped at the cave mouth for good, though Varrock's sword shop sells one the pass can be fought with.
+
+/** Buy a sword for an account that owns no melee weapon, or null when it has one, can't wield it or can't pay. */
+export function buyWeapon(snap: QuestSnapshot): QuestStep | null {
+    if (meleeCarried(snap) || (snap.attack ?? 0) < SWORD_ATTACK) {
+        return null;
+    }
+    if (!snap.bankKnown) {
+        return scanBank();
+    }
+    if (bestInBank(snap, WEAPON_KINDS) !== null || !canAfford(snap, SWORD_GP)) {
+        return null;
+    }
+    return { kind: 'buy', item: 'Mithril sword', qty: 1, shop: SWORD_SHOP, estGp: SWORD_GP, bank: UP_TILE.ARDOUGNE_BANK };
 }
 
 /** True once a melee weapon is on or in the pack, which is what the cave mouth waits for. */
