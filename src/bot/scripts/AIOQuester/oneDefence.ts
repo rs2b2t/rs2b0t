@@ -1,0 +1,120 @@
+import { tryParseCombatStyle } from '../../api/combat/CombatStyle.js';
+import type { QuestRecord } from '../../api/ai/quests/types.js';
+import type { ActivityPlan } from '../AccountLeveler/types.js';
+
+/** `safe`: nothing in the quest pays Defence; `skipStep`: safe only while the noted step is skipped; `never`: the quest itself pays Defence. */
+export type OneDefenceVerdict = 'safe' | 'skipStep' | 'never';
+
+export interface OneDefenceNote {
+    verdict: OneDefenceVerdict;
+    note: string;
+}
+
+// Why: every verdict was read off the LostCity 289 content: only quest_dragon, quest_druidspirit, quest_grail, quest_hero, quest_viking and quest_itgronigen call stat_advance(defence), and no quest script checks the Defence level, so a Defence floor in a def is the bot's own advisory.
+// Why: in-quest fights stay at 1 Defence because DefenceLock keeps the combat tab off Defensive, Controlled and Longrange, the three modes the server pays Defence for, including spells cast with Defensive selected.
+
+const safe = (note: string): OneDefenceNote => ({ verdict: 'safe', note });
+const never = (note: string): OneDefenceNote => ({ verdict: 'never', note });
+
+export const ONE_DEFENCE: Readonly<Record<string, OneDefenceNote>> = {
+    runemysteries: safe('No xp reward.'),
+    doric: safe('Mining reward only.'),
+    squire: safe('Smithing reward only.'),
+    sheep: safe('Crafting reward only.'),
+    priest: safe('Prayer reward only; the level 13 skeleton by the skull is fought off Defensive.'),
+    cook: safe('Cooking reward only.'),
+    imp: safe('Magic reward only.'),
+    haunted: safe('No xp reward.'),
+    hetty: safe('Magic reward only; the rat for its tail is fought in Aggressive.'),
+    romeojuliet: safe('No xp reward.'),
+    prince: safe('No xp reward.'),
+    hunt: safe('No xp reward; the gardener is fought in Aggressive.'),
+    blackarmgang: safe('No xp reward; the partner and certificate paths are unchanged.'),
+    fluffs: safe('Cooking reward only.'),
+    waterfall: safe('Attack and Strength rewards only.'),
+    gobdip: safe('Crafting reward only.'),
+    demon: safe('No xp reward; Delrith is fought with Silverlight, off Defensive.'),
+    ball: safe('Hitpoints reward only.'),
+    mcannon: safe('Crafting reward only.'),
+    cog: safe('No xp reward.'),
+    itgronigen: never('Each telescope look rolls random(12); Virgo (telescope model 3050) pays 875 Defence, and the def does not read the sign before the reward.'),
+    drunkmonk: safe('Woodcutting reward only.'),
+    arthur: safe('No xp reward; Sir Mordred is fought in Aggressive.'),
+    grail: never('Pays 15,300 Defence xp (and Prayer) on completion.'),
+    priestperil: safe('Prayer reward only.'),
+    druidspirit: never('Pays 2,000 Defence xp (with Crafting and Hitpoints) on completion.'),
+    mortton: safe('Crafting and Herblore rewards only; the walker only starts Nature Spirit to open the Mort Myre gate, and only finishing it pays Defence.'),
+    blackknight: safe('No xp reward.'),
+    druid: safe('Herblore reward only.'),
+    zanaris: safe('No xp reward; the tree spirit takes strike spells, cast with the tab kept off Defensive.'),
+    desertrescue: safe("Irena's xp choice is Fletching, Agility, Smithing or Thieving; Defence is not offered."),
+    itwatchtower: safe('Magic reward only.'),
+    vampire: safe('Attack reward only; at 1 Defence the Count waits for the Prayer 43 Protect from Melee route that preparation trains, never Defence 20.'),
+    fishingcompo: safe('Fishing reward only.'),
+    junglepotion: safe('Herblore reward only.'),
+    tbwt: safe('Fishing, Cooking, Firemaking and Magic rewards only.'),
+    zombiequeen: safe('Crafting and Agility rewards only.'),
+    elemental_workshop: safe('Crafting and Smithing rewards only; the advisory quotes a Defence 40 floor, untested at 1 Defence and never trained.'),
+    death: safe('Attack reward only.'),
+    troll: safe('Agility xp from the climb only; the advisory reads min(Attack, Strength, Defence) so it always warns here, and Prayer 43 is the route.'),
+    eadgar: safe('Herblore reward only; its combat advisory always warns at 1 Defence and trains nothing.'),
+    elena: safe('Mining reward only.'),
+    biohazard: safe('Thieving reward only.'),
+    hazeelcult: safe('Thieving reward only.'),
+    totem: safe('Thieving reward only.'),
+    sheepherder: safe('No xp reward.'),
+    crest: safe('No xp reward; a blast cast at Chronozon with Defensive selected would pay Defence, which the lock prevents.'),
+    horror: safe('Magic, Strength and Ranged rewards only.'),
+    scorpcatcher: safe('Strength reward only; its advisory reads min(Attack, Strength, Defence) and always warns at 1 Defence.'),
+    arena: safe('Attack and Thieving rewards only.'),
+    chompybird: safe('Ranged, Fletching and Cooking rewards only; the lock keeps the ogre bow off Longrange.'),
+    seaslug: safe('No xp reward.'),
+    murder: safe('Crafting reward only.'),
+    tree: safe('Attack reward only.'),
+    grandtree: safe('Attack, Agility and Magic rewards only.'),
+    ikov: safe('Ranged and Fletching rewards only; the fight uses Rapid.'),
+    itexam: safe('Mining and Herblore rewards only.'),
+    upass: safe('Agility and Attack rewards only; the lock keeps the bow off Longrange for the arrow shots.'),
+    regicide: safe('Agility reward only.'),
+    viking: never('Pays 2,812 xp in each of ten skills, Defence among them, on completion.'),
+    dragon: never('Pays 18,650 Defence xp (and Strength) on completion.'),
+    hero: never('Pays 3,075 Defence xp among its rewards, and needs Dragon Slayer.'),
+    legends: never("Needs Hero's Quest, which pays Defence; Radimus also offers Defence, which the reward setting never picks under 1 Defence.")
+};
+
+export function oneDefenceNote(id: string): OneDefenceNote | undefined {
+    return ONE_DEFENCE[id];
+}
+
+/** Maps each quest a 1 Defence account must not start to why: its own never verdict, or a prerequisite that has one. */
+export function oneDefenceExclusions(records: readonly QuestRecord[], completed: ReadonlySet<string>): Map<string, string> {
+    const byId = new Map(records.map(record => [record.id, record]));
+    const reasonFor = (id: string, seen: Set<string>): string | null => {
+        if (completed.has(id) || seen.has(id)) return null;
+        seen.add(id);
+        if (ONE_DEFENCE[id]?.verdict === 'never') return ONE_DEFENCE[id]!.note;
+        for (const prerequisite of byId.get(id)?.requirements.quests ?? []) {
+            if (reasonFor(prerequisite, seen)) return `Needs ${byId.get(prerequisite)?.name ?? prerequisite}, which pays Defence xp.`;
+        }
+        return null;
+    };
+    const reasons = new Map<string, string>();
+    for (const record of records) {
+        const reason = reasonFor(record.id, new Set());
+        if (reason) reasons.set(record.id, reason);
+    }
+    return reasons;
+}
+
+/** Why a preparation activity would pay Defence xp, or null when it would not. */
+export function defencePayingPlan(plan: ActivityPlan): string | null {
+    if (plan.objective === 'defence' || plan.prerequisiteLevels?.defence !== undefined) return 'would train Defence';
+    for (const key of ['meleeStyle', 'combatStyle'] as const) {
+        const raw = plan.settings[key];
+        const style = typeof raw === 'string' ? tryParseCombatStyle(raw) : null;
+        if (style === 'defence' || style === 'controlled') return `fights in the ${style} style, which pays Defence xp`;
+    }
+    const range = plan.settings.rangeStyle;
+    if (typeof range === 'string' && /^long[\s-]?range$/i.test(range.trim())) return 'fires in Longrange, which pays Defence xp';
+    return null;
+}
