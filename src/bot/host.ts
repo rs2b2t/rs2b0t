@@ -112,7 +112,7 @@ export function startWall(builtins: ScriptMeta[], file: string, runtime: string)
 
     if (panelRoot) {
         if (window.top === window.self && supportsWorldRouting()) {
-            panelRoot.querySelector('.rs2b0t-title')?.after(worldSelector({
+            panelRoot.querySelector('.rs2b0t-meta')?.after(worldSelector({
                 mode: 'single', location: new URL(window.location.href), prepare: prepareWorldSwitch, cancel: cancelWorldSwitch,
                 navigate: url => {
                     const destination = new URL(url);
