@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 import { reader } from '../../../../../adapter/ClientAdapter.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
@@ -18,7 +19,7 @@ export { findSceneTarget, clearBoxes, driveBoxes, driveChoice, driveUntil, heldI
 export async function offerTo(itemId: number, npc: Npc, log: (m: string) => void): Promise<boolean> {
     const item = Inventory.items().find(i => i.id === itemId);
     if (!item) {
-        log(`nothing with id ${itemId} in the pack to offer`);
+        log(`no ${itemName(itemId)} in the pack to offer`);
         return false;
     }
     if (!(await Traversal.walkResilient(npc.tile(), { radius: 1, attempts: 2, timeoutMs: 30_000, log }))) {

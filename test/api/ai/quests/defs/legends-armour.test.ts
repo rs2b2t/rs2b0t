@@ -23,10 +23,10 @@ test('skips banked Rune when Defence is insufficient', () => {
     expect(step).toMatchObject({ kind: 'withdraw', items: [{ id: 1111, qty: 1 }] });
 });
 
-test('keeps already worn lower armor rather than withdrawing Rune', () => {
+test('upgrades worn adamant armour to banked rune armour', () => {
     spyOn(Skills, 'level').mockReturnValue(70);
     const step = dressForCombat(snap({ wornIds: new Set([1333, 1111, 1073, 1161, 1199]), bankIds: new Map([[1113, 1]]) }));
-    expect(step).toBeNull();
+    expect(step).toMatchObject({ kind: 'withdraw', items: [{ id: 1113, name: 'Rune chainbody', qty: 1 }] });
 });
 
 test('equips carried lower armor without scanning the bank', () => {

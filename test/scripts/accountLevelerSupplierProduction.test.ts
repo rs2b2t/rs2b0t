@@ -27,11 +27,12 @@ test.each([
     [40, ['Raw lobster']],
     [75, ['Raw lobster']],
     [76, ['Raw lobster', 'Raw shark']]
-] satisfies [number, string[]][])('selects market catches at Fishing %i independently of Cooking', (level, expected) => {
+] satisfies [number, string[]][])('selects catches for bank-only gathering at Fishing %i', (level, expected) => {
     const s = snapshot({ coins: 200, 'small fishing net': 1, 'fly fishing rod': 1, feather: 1000, 'lobster pot': 1, harpoon: 1 });
     s.levels.fishing = level;
     s.levels.cooking = 1;
-    expect(plans(s).filter(plan => plan.script === 'Fisher').map(plan => plan.output?.item)).toEqual(expected);
+    expect(plans({ ...s, sellSurplus: false }).filter(plan => plan.script === 'Fisher').map(plan => plan.output?.item)).toEqual(expected);
+    expect(plans({ ...s, sellSurplus: true }).some(plan => plan.script === 'Fisher')).toBe(false);
 });
 
 test('gatherers bank toward the next full lot, using the tools they already own', () => {
@@ -58,7 +59,7 @@ test('equipped suppliers keep dragon hides, bones, individual herbs, gems, and e
     expect(choices).toContainEqual(expect.objectContaining({ script: 'AutoFighter', output: { item: 'Big bones', count: 1000 },
         settings: expect.objectContaining({ target: 'Giant', buryBones: false, buryBigBones: false, loot: expect.arrayContaining(['Big bones', 'Iron full helm']) }) }));
     expect(choices).toContainEqual(expect.objectContaining({ script: 'AutoFighter', output: expect.objectContaining({ item: 'Herb', id: 199 }),
-        settings: expect.objectContaining({ target: 'Chaos druid', loot: expect.arrayContaining(['Herb', 'Vial of water']) }) }));
+        settings: expect.objectContaining({ target: expect.stringMatching(/^(Giant|Moss giant|Hobgoblin)$/), loot: expect.arrayContaining(['Herb']) }) }));
     expect(choices.some(plan => plan.wilderness)).toBe(false);
     delete s.stock['dragonfire shield'];
     expect(plans(s).some(p => p.script === 'JiveDragons')).toBe(false);

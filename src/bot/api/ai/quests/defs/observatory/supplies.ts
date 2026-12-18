@@ -1,3 +1,4 @@
+import { questPickaxe } from '../../pickaxe.js';
 import { customStep } from '../../engine/questSteps.js';
 import { findSceneTarget } from '../../exec/prompts.js';
 import { Execution } from '../../../../execution/Execution.js';
@@ -57,7 +58,9 @@ export function planks(snap: QuestSnapshot): QuestStep {
 
 /** The pickaxe, then one copper and one tin, everything the bar needs before the furnace. */
 export function ore(snap: QuestSnapshot): QuestStep {
-    if (![...snap.inv.keys()].some(name => name.includes('pickaxe'))) {
+    const pick = questPickaxe(snap);
+    if (pick && !pick.carried) return withdraw([{ name: pick.name, id: pick.id, qty: 1 }]);
+    if (!pick) {
         return fromBank(snap, OBS_ID.BRONZE_PICKAXE, OBS_ITEM.BRONZE_PICKAXE, 1)
             ?? { kind: 'buy', item: OBS_ITEM.BRONZE_PICKAXE, qty: 1, shop: KHAZARD_SHOP, estGp: SHOP_GP };
     }
@@ -119,7 +122,7 @@ export function sand(snap: QuestSnapshot): QuestStep {
 }
 
 /** `cooking_generic_seaweed` always succeeds and burns to the same ash, so one weed is one soda ash. */
-const cookSeaweed = (log: (m: string) => void): Promise<boolean> => useOnLocFrom(
+export const cookSeaweed = (log: (m: string) => void): Promise<boolean> => useOnLocFrom(
     OBS_TILE.RANGE_STAND,
     OBS_ID.SEAWEED,
     OBS_LOC_NAME.RANGE,
@@ -140,7 +143,7 @@ export function sodaAsh(snap: QuestSnapshot): QuestStep {
 }
 
 /** Sand and soda ash used on a furnace run `smelt_glass`. */
-const smeltGlassRun = (log: (m: string) => void): Promise<boolean> => useOnLocFrom(
+export const smeltGlassRun = (log: (m: string) => void): Promise<boolean> => useOnLocFrom(
     OBS_TILE.FURNACE,
     OBS_ID.BUCKET_OF_SAND,
     OBS_LOC_NAME.FURNACE,

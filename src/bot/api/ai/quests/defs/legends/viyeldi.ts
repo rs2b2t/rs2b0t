@@ -58,17 +58,21 @@ const LEDGES: readonly Ledge[] = [
 
 const CLIMB_ATTEMPTS = 8;
 
+const DESCENT_ORDER: readonly LegendsPocket[] = [
+    'viyeldiLedge', 'descentOne', 'descentTwo', 'descentThree', 'descentFour', 'descentFive', 'viyeldiMain', 'viyeldiSource'
+];
+
+function reachedDescent(at: LegendsPocket | null, target: LegendsPocket): boolean {
+    return at !== null && DESCENT_ORDER.indexOf(at) >= DESCENT_ORDER.indexOf(target);
+}
+
 async function climb(ledge: Ledge, dir: 'down' | 'up', log: (m: string) => void): Promise<boolean> {
     const leg = ledge[dir];
-    if (pocket() === leg.to) {
-        return true;
-    }
-    // Why: a climb that overshoots lands on the cave floor, and from there the stand above is behind the rock already climbed.
-    const at = pocket();
-    if (dir === 'down' && (at === 'viyeldiMain' || at === 'viyeldiSource')) {
-        return true;
-    }
-    if (dir === 'up' && at === 'viyeldiLedge') {
+    const reached = (): boolean => {
+        const at = pocket();
+        return dir === 'down' ? reachedDescent(at, leg.to) : at === leg.to || at === 'viyeldiLedge';
+    };
+    if (reached()) {
         return true;
     }
     if (!(await Traversal.walkResilient(leg.stand, { radius: 1, attempts: 4, timeoutMs: 60_000, log }))) {
@@ -76,7 +80,7 @@ async function climb(ledge: Ledge, dir: 'down' | 'up', log: (m: string) => void)
     }
     await settleScene();
     for (let i = 0; i < CLIMB_ATTEMPTS; i++) {
-        if (pocket() === leg.to) {
+        if (reached()) {
             await settleScene();
             return true;
         }
@@ -88,12 +92,12 @@ async function climb(ledge: Ledge, dir: 'down' | 'up', log: (m: string) => void)
                 within: 6,
                 id: ledge.id,
                 prefer: ['Yes, I can think of nothing more exciting!', 'Yes, I want to climb over the rocks.'],
-                expect: () => pocket() === leg.to,
+                expect: reached,
                 expectMs: 25_000
             },
             log
         );
-        if (ok) {
+        if (ok || reached()) {
             await settleScene();
             return true;
         }
@@ -102,12 +106,6 @@ async function climb(ledge: Ledge, dir: 'down' | 'up', log: (m: string) => void)
     log(`eight tries and ledge ${ledge.id} would not let us ${dir}`);
     return false;
 }
-
-// Why: every climb rolls `stat_random(agility, 110, 250)` and a miss drops you down the rock, so a descent lands anywhere from the next pocket to the cave floor.
-/** The pockets the 6 climbs pass through, in the order they are met. */
-const DESCENT_ORDER: readonly LegendsPocket[] = [
-    'viyeldiLedge', 'descentOne', 'descentTwo', 'descentThree', 'descentFour', 'descentFive', 'viyeldiMain'
-];
 
 /** Work down the 6 ledges from the rope landing to the cave floor. */
 export async function descendLedges(log: (m: string) => void): Promise<boolean> {
@@ -121,7 +119,7 @@ export async function descendLedges(log: (m: string) => void): Promise<boolean> 
             return true;
         }
         // Why: a fall past a ledge leaves its stand one-way behind us, so walking the list from the top sends you at a tile this pocket can't reach: `no path to (2386,4727,0): unreachable` for as long as the leg is given.
-        if (at !== null && DESCENT_ORDER.indexOf(at) >= DESCENT_ORDER.indexOf(ledge.down.to)) {
+        if (reachedDescent(at, ledge.down.to)) {
             continue;
         }
         if (!(await climb(ledge, 'down', log))) {
@@ -134,7 +132,7 @@ export async function descendLedges(log: (m: string) => void): Promise<boolean> 
             return false;
         }
     }
-    return pocket() === 'viyeldiMain';
+    return reachedDescent(pocket(), 'viyeldiMain');
 }
 
 /** Work back up the 6 ledges to the rope landing. */
@@ -295,6 +293,9 @@ export async function crossBarrier(log: (m: string) => void): Promise<boolean> {
     }
     // Why: the rope drops us on the top ledge and the barrier is 6 climbs below it, so a leg that starts at the landing has to fall the rest of the way first.
     if (!(await descendLedges(log))) {
+        return false;
+    }
+    if (!(await Traversal.walkResilient(LQ_TILE.BARRIER_NORTH, { radius: 1, attempts: 4, timeoutMs: 90_000, log }))) {
         return false;
     }
     const ok = await promptLoc(

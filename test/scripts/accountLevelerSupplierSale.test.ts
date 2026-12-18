@@ -7,6 +7,7 @@ import { resetLiveCatalog } from '#/bot/api/market/catalog.js';
 import { Trade } from '#/bot/api/trade/Trade.js';
 import * as supplies from '#/bot/scripts/AccountLeveler/economySupplies.js';
 import { SEERS_MARKET_STAND } from '#/bot/scripts/AccountLeveler/market.js';
+import { cashDecision, cashSaleItem, emptyMemory } from '#/bot/scripts/AccountLeveler/planner.js';
 import { MarketSeller } from '#/bot/scripts/AccountLeveler/marketSeller.js';
 
 const initialLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
@@ -25,19 +26,21 @@ function catalog() {
         row(1749, 'Dragonhide'), row(1750, 'Dragonhide', true, 1749),
         row(1751, 'Dragonhide'), row(1752, 'Dragonhide', true, 1751),
         row(1753, 'Dragonhide'), row(1754, 'Dragonhide', true, 1753),
+        row(199, 'Herb'), row(200, 'Herb', true, 199), row(207, 'Herb'), row(208, 'Herb', true, 207),
+        row(383, 'Raw shark'), row(384, 'Raw shark', true, 383),
         row(536, 'Dragon bones'), row(537, 'Dragon bones', true, 536),
         row(556, 'Air rune', true), row(886, 'Steel arrow', true), row(995, 'Coins', true), row(1526, 'Snake weed'), row(526, 'Bones')
     ]);
 }
 
-async function seller(item?: string) {
+async function seller(item?: string, limit?: number) {
     catalog();
     Object.defineProperty(globalThis, 'location', { configurable: true, value: { host: 'localhost', search: '?world=1' } });
     spyOn(Game, 'ingame').mockReturnValue(true);
     spyOn(Game, 'tile').mockReturnValue(SEERS_MARKET_STAND);
     spyOn(Inventory, 'used').mockReturnValue(0);
     spyOn(Execution, 'delayUntil').mockImplementation(async check => Boolean(await check()));
-    const bot = new MarketSeller(true, item);
+    const bot = new MarketSeller(true, item, limit);
     bot.bindLog(() => {});
     await bot.onStart();
     return bot;
@@ -61,6 +64,17 @@ test('a sale requires 1000 banked units of the same tradeable item in a stackabl
     expect(supplies.supplierSaleItems(bank).sort()).toEqual(['#1751', 'air rune']);
 });
 
+test('cash sales ignore raw fish and keep unidentified herbs separate by item ID', async () => {
+    const bot = await seller('#207', 1000);
+    const bank = { '#383': 6000, 'raw shark': 6000, herb: 1500, '#199': 600, '#207': 900 };
+    const s = { bankReady: true, stock: bank, bankStock: bank, seersWorld: true, levels: {}, quests: {}, target: 70, wilderness: false, now: 1000 };
+    expect(cashSaleItem(s, emptyMemory())).toBeUndefined();
+    bank['#207'] += 100;
+    bank.herb += 100;
+    expect(cashDecision(s, emptyMemory())).toMatchObject({ plan: { script: 'MarketSeller', settings: { item: '#207', quantity: 1000 } } });
+    expect(bot.dumpable([{ id: 383, count: 6000 }, { id: 199, count: 600 }, { id: 207, count: 1000 }], true)).toMatchObject([{ id: 207, count: 1000 }]);
+});
+
 test.each(['#1749', '#1753'])('sells hide %s and dragon bones independently in whole thousands', hide => {
     catalog();
     const bank = { [hide]: 2012, dragonhide: 2012, '#536': 1004, 'dragon bones': 1004 };
@@ -77,6 +91,13 @@ test.each([{ id: 556, name: 'air rune' }, { id: 886, name: 'steel arrow' }])('re
         expect(supplies.supplierSaleItems({ [name]: count, ['#' + id]: count })).toEqual(expected);
         expect(bot.dumpable([{ id, count }], true).map(row => row.count)).toEqual(offer ? [offer] : []);
     }
+});
+
+test('a capped sale withdraws only the planned lot', async () => {
+    const bot = await seller('#1751', 1000);
+    expect(bot.dumpable([{ id: 1751, count: 3250 }], true)).toMatchObject([{ count: 1000 }]);
+    expect(bot.dumpable([{ id: 1752, count: 3000 }])).toEqual([]);
+    expect(bot.dumpable([{ id: 1752, count: 1000 }])).toMatchObject([{ count: 1000 }]);
 });
 
 test('all whole thousands of the selected bank row enter the same trade', async () => {

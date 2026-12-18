@@ -1,6 +1,7 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { reader } from '#/bot/adapter/ClientAdapter.js';
 import { decide } from '#/bot/api/ai/quests/defs/watchtower/index.js';
+import * as dialogue from '#/bot/api/ai/quests/exec/primitives.js';
 import { Fight, Retreat } from '#/bot/api/combat/hunting/combat.js';
 import * as supply from '#/bot/api/combat/hunting/supply.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
@@ -18,7 +19,7 @@ import Tile from '#/bot/geometry/Tile.js';
 
 afterEach(() => mock.restore());
 
-function fixture() {
+function fixture({ mockBank = true } = {}) {
     const state = { bones: 0, food: 12, shield: true, key: true, drop: false, kills: 0, left: false, cancelled: false,
         tile: new Tile(2946, 3369, 0), prepared: false, bankOpen: false };
     spyOn(Banking, 'open').mockImplementation(async () => { state.bankOpen = true; return true; });
@@ -35,7 +36,10 @@ function fixture() {
     spyOn(Inventory, 'countById').mockImplementation(id => id === 536 ? state.bones : id === 1590 && state.key ? 1 : 0);
     spyOn(Inventory, 'count').mockImplementation(name => name === 'Lobster' ? state.food : 0);
     spyOn(Inventory, 'isFull').mockReturnValue(false);
-    spyOn(Equipment, 'contains').mockImplementation(name => name === 'Dragonfire shield' ? state.shield : name === 'Rune scimitar');
+    spyOn(reader, 'equipment').mockImplementation(() => [
+        { id: 1303, name: 'Rune longsword', slot: 3, count: 1, ops: [], comId: 3214 },
+        { id: state.shield ? 1540 : 1197, name: state.shield ? 'Dragonfire shield' : 'Mithril kiteshield', slot: 5, count: 1, ops: [], comId: 3214 }
+    ]);
     spyOn(Skills, 'level').mockReturnValue(60);
     spyOn(Skills, 'effective').mockReturnValue(60);
     spyOn(Game, 'tile').mockImplementation(() => state.tile);
@@ -45,9 +49,9 @@ function fixture() {
     spyOn(Execution, 'delayTicks').mockResolvedValue(undefined);
     spyOn(Execution, 'delayUntil').mockImplementation(async predicate => predicate());
     spyOn(Sustain, 'run').mockResolvedValue(undefined);
-    spyOn(supply, 'bankRoutine').mockImplementation(async host => {
+    if (mockBank) spyOn(supply, 'bankRoutine').mockImplementation(async host => {
         state.prepared = true;
-        host.pickWeapon?.(['Rune scimitar']);
+        host.pickWeapon?.(['Rune longsword']);
     });
     spyOn(supply, 'acquireKey').mockImplementation(async () => state.key ? 'held' : 'fetch');
     spyOn(supply, 'enterLair').mockImplementation(async () => { state.tile = new Tile(2900, 9808, 0); return true; });
@@ -87,6 +91,43 @@ test('kills one adult dragon, takes its bones and leaves the lair', async () => 
     const state = fixture();
     expect(await hunt()).toBe(true);
     expect(state).toMatchObject({ prepared: true, kills: 1, bones: 1, left: true, bankOpen: true });
+});
+
+test('replaces a missing Dragonfire shield before fetching the Dusty key and hunting', async () => {
+    const state = fixture({ mockBank: false });
+    state.shield = state.key = false;
+    state.food = 0;
+    state.tile = new Tile(2945, 3368, 0);
+    spyOn(reader, 'bankItems').mockReturnValue([{ id: 379, name: 'Lobster', count: 15979, slot: 0, ops: [], comId: 5382 }]);
+    spyOn(Bank, 'isOpen').mockImplementation(() => state.bankOpen);
+    spyOn(Bank, 'openNearest').mockImplementation(async () => { state.bankOpen = true; return true; });
+    spyOn(Bank, 'close').mockImplementation(async () => { state.bankOpen = false; return true; });
+    spyOn(Bank, 'backpackReady').mockResolvedValue(true);
+    spyOn(Bank, 'withdraw').mockImplementation((name, op) => {
+        if (!state.bankOpen || name !== 'Lobster') return false;
+        state.food += op === 'Withdraw-10' ? 10 : 1;
+        return true;
+    });
+    let collected = false;
+    const duke = spyOn(dialogue, 'talkStrict').mockImplementation(async name => {
+        collected = name === 'Duke Horacio';
+        return collected;
+    });
+    spyOn(Inventory, 'countById').mockImplementation(id => id === 1540 && collected ? 1 : id === 536 ? state.bones : 0);
+    spyOn(Equipment, 'equipById').mockImplementation(async id => {
+        state.shield = collected && id === 1540;
+        collected = false;
+        return state.shield;
+    });
+    spyOn(supply, 'acquireKey').mockImplementation(async () => {
+        expect(state.shield).toBe(true);
+        expect(state.tile).toEqual(new Tile(2946, 3369, 0));
+        return 'held';
+    });
+    const ok = await hunt();
+    expect(duke).toHaveBeenCalledTimes(1);
+    expect(ok).toBe(true);
+    expect(state).toMatchObject({ shield: true, kills: 1, bones: 1, bankOpen: true });
 });
 
 test('takes existing dragon bones before attacking another dragon', async () => {

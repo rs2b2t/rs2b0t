@@ -15,6 +15,30 @@ function passInput(id: string, placeholder: string): HTMLInputElement {
     return i;
 }
 
+export function profileUnlockHelp(id: string): HTMLElement {
+    const help = document.createElement('span');
+    help.className = 'mbx-unlock-help';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = 'About profile unlock';
+    button.setAttribute('aria-describedby', id);
+    const tip = div('mbx-unlock-tip', 'Anyone using this device account or browser profile can open remembered WALL profiles. Choose “Ask every time” on a shared device. Your WALL passphrase is separate from your game password.');
+    tip.id = id;
+    tip.setAttribute('role', 'tooltip');
+    button.addEventListener('click', () => button.focus());
+    button.addEventListener('keydown', event => {
+        if (event.key === 'Escape') {
+            event.stopPropagation();
+            button.blur();
+            help.classList.add('dismissed');
+        }
+    });
+    help.addEventListener('pointerenter', () => help.classList.remove('dismissed'));
+    button.addEventListener('focus', () => help.classList.remove('dismissed'));
+    help.append(button, tip);
+    return help;
+}
+
 export class VaultPrompt {
     readonly el: HTMLDivElement;
 
@@ -44,16 +68,55 @@ export class VaultPrompt {
         if (this.pendingPromise) {
             return this.pendingPromise;
         }
-        this.pendingPromise = new Promise<boolean>(resolve => {
-            this.resolvePending = resolve;
+        const pending = this.waitForInput();
+        this.tryDevice(pending);
+        return pending;
+    }
+
+    private tryDevice(pending: Promise<boolean>): void {
+        void this.vault.openOnDevice().then(opened => {
+            if (this.pendingPromise !== pending) return;
+            if (opened) this.finish(true);
+            else this.show();
+        }).catch(error => {
+            if (this.pendingPromise !== pending) return;
+            this.show();
+            this.error(error);
         });
-        this.render();
+    }
+
+    async askEveryTime(): Promise<boolean> {
+        if (this.pendingPromise) return false;
+        if (this.vault.status() === 'locked' && !await this.ensureUnlocked()) return false;
+        if (this.vault.status() === 'unlocked' && !this.vault.deviceOnly) {
+            await this.vault.forgetKey();
+            return true;
+        }
+        const pending = this.waitForInput();
+        this.box.textContent = '';
         this.el.hidden = false;
+        this.renderSet(true);
+        return pending;
+    }
+
+    private waitForInput(): Promise<boolean> {
+        this.pendingPromise = new Promise<boolean>(resolve => { this.resolvePending = resolve; });
         return this.pendingPromise;
+    }
+
+    private error(error: unknown): void {
+        const message = this.box.querySelector('.mbx-vault-error');
+        if (message) message.textContent = error instanceof Error ? error.message : String(error);
+    }
+
+    private show(): void {
+        this.el.hidden = false;
+        this.render();
     }
 
     private finish(ok: boolean): void {
         this.el.hidden = true;
+        this.box.textContent = '';
         const resolve = this.resolvePending;
         this.resolvePending = null;
         this.pendingPromise = null;
@@ -69,9 +132,9 @@ export class VaultPrompt {
         }
     }
 
-    private renderSet(): void {
-        const legacy = this.vault.status() === 'plaintext-legacy';
-        const title = div('mbx-chooser-title', legacy ? 'set a passphrase to encrypt your saved profiles' : 'set a profiles passphrase');
+    private renderSet(requested = false): void {
+        const title = div('mbx-chooser-title', 'Set a WALL passphrase');
+        const reason = div('mbx-unlock-note', requested ? 'Enter this passphrase each time you reopen profiles.' : 'This device could not remember an unlock key. Set a WALL passphrase to keep your profiles accessible.');
         const form = document.createElement('form');
         form.className = 'mbx-chooser-form';
         const pass = passInput('mbx-vault-pass', 'passphrase');
@@ -93,21 +156,20 @@ export class VaultPrompt {
                 return;
             }
             go.disabled = true;
-            void this.vault
-                .setup(pass.value)
+            void (this.vault.status() === 'unlocked' ? this.vault.requirePassphrase(pass.value) : this.vault.setup(pass.value, requested))
                 .then(() => this.finish(true))
                 .catch(error => {
-                    this.render();
-                    const message = this.box.querySelector('.mbx-vault-error');
-                    if (message) message.textContent = error instanceof Error ? error.message : String(error);
+                    go.disabled = false;
+                    this.error(error);
                 });
         });
-        this.box.append(title, form, err);
+        this.box.append(title, reason, form, err, profileUnlockHelp('mbx-setup-tip'));
         pass.focus();
     }
 
     private renderUnlock(): void {
-        const title = div('mbx-chooser-title', 'unlock saved profiles');
+        const title = div('mbx-chooser-title', 'Open saved profiles');
+        const reason = div('mbx-unlock-note', this.vault.askEveryTime ? 'Enter your WALL passphrase to open profiles.' : 'Enter your existing WALL passphrase once to open profiles automatically on this device.');
         const form = document.createElement('form');
         form.className = 'mbx-chooser-form';
         const pass = passInput('mbx-vault-pass', 'passphrase');
@@ -115,19 +177,33 @@ export class VaultPrompt {
         go.id = 'mbx-vault-go';
         go.type = 'submit';
         go.textContent = 'unlock';
-        form.append(pass, go);
+        const label = document.createElement('label');
+        const ask = document.createElement('input');
+        ask.type = 'checkbox';
+        ask.checked = this.vault.askEveryTime;
+        label.append(ask, ' Ask every time');
+        form.append(pass, label, go);
         const err = div('mbx-vault-error', '');
         form.addEventListener('submit', ev => {
             ev.preventDefault();
-            void this.vault.unlock(pass.value).then(ok => {
-                if (ok) {
+            go.disabled = true;
+            void this.vault.unlock(pass.value, !ask.checked).then(ok => {
+                if (ok && !ask.checked && !this.vault.openedAutomatically) {
+                    reason.textContent = 'Profiles are open for this session. This device could not remember the unlock key, so keep your WALL passphrase for next time.';
+                    const next = document.createElement('button');
+                    next.type = 'button';
+                    next.textContent = 'Continue';
+                    next.addEventListener('click', () => this.finish(true));
+                    this.box.replaceChildren(title, reason, next);
+                    next.focus();
+                } else if (ok) {
                     this.finish(true);
                 } else {
                     err.textContent = 'wrong passphrase';
                     pass.value = '';
                     pass.focus();
                 }
-            });
+            }).catch(error => this.error(error)).finally(() => { go.disabled = false; });
         });
         const reset = div('mbx-vault-reset', 'forgot? start over');
         reset.id = 'mbx-vault-reset';
@@ -139,9 +215,16 @@ export class VaultPrompt {
                 return;
             }
             this.vault.reset();
-            this.render();
+            this.el.hidden = true;
+            this.box.textContent = '';
+            this.tryDevice(this.pendingPromise!);
         });
-        this.box.append(title, form, err, reset);
-        pass.focus();
+        if (this.vault.deviceOnly) {
+            reason.textContent = 'The saved device key is unavailable. Restore access to your device key store and reopen profiles. If you have a profile export, you can start over and import it.';
+            this.box.append(title, reason, reset);
+        } else {
+            this.box.append(title, reason, form, err, profileUnlockHelp('mbx-migration-tip'), reset);
+            pass.focus();
+        }
     }
 }

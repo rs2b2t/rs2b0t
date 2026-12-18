@@ -35,9 +35,10 @@ cp out/client.js out/client.js.map out/ondemandworker.js out/ondemandworker.js.m
    out/tinymidipcm.wasm "$ENGINE/public/client/"
 
 mkdir -p "$ENGINE/public/bot"
-cp out/botclient.js out/botclient.js.map out/ondemandworker.js out/ondemandworker.js.map \
+cp out/ondemandworker.js out/ondemandworker.js.map \
    out/navworker.js out/navworker.js.map out/collision.lcnav.gz \
    out/tinymidipcm.wasm "$ENGINE/public/bot/"
+sh tools/copy-wall-client.sh "$ENGINE/public/bot"
 # basemap + pre-baked overlays (fingerprinted names from the manifest)
 if [ -f out/worldmap-basemap.manifest.json ]; then
     cp out/worldmap-basemap.manifest.json "$ENGINE/public/bot/"

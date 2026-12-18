@@ -57,6 +57,8 @@ export const USE_ZANARIS_BANK = 'useZanarisBank';
  * Every known bank. Some stands are sealed collision islands, so reaching one is a data problem.
  * @see docs/reference/nav-walker.md#arrival
  */
+export const ARDOUGNE_WEST: BankLocation = { name: 'Ardougne West', tile: new Tile(...BANK_STAND_COORDINATES.ardougneWest) };
+
 export const BANK_LOCATIONS: BankLocation[] = [
     { name: 'Varrock East', tile: new Tile(...BANK_STAND_COORDINATES.varrockEast) },
     { name: 'Varrock West', tile: new Tile(...BANK_STAND_COORDINATES.varrockWest) },
@@ -68,7 +70,7 @@ export const BANK_LOCATIONS: BankLocation[] = [
     { name: 'Seers', tile: new Tile(...BANK_STAND_COORDINATES.seers) },
     { name: 'Catherby', tile: new Tile(...BANK_STAND_COORDINATES.catherby) },
     { name: 'Yanille', tile: new Tile(...BANK_STAND_COORDINATES.yanille) },
-    { name: 'Ardougne West', tile: new Tile(...BANK_STAND_COORDINATES.ardougneWest) },
+    ARDOUGNE_WEST,
     { name: 'Ardougne East', tile: new Tile(...BANK_STAND_COORDINATES.ardougneEast) },
     { name: 'Canifis', tile: new Tile(...BANK_STAND_COORDINATES.canifis), requires: { quest: 'Priest in Peril' } },
     // Why: Shilo has no booth: `bank_store_icon` is the only bank loc in the mapsquare and the teller is `shilobanker` (npc 499), whose `op3=Bank` runs `@openbank`. Without npcAccess the booth query finds nothing and the bank never opens.

@@ -1,6 +1,9 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 
-import { HERO_STAGE, parseHeroQuestJournal } from '#/bot/api/ai/quests/defs/heroquest/journal.js';
+import { Game } from '#/bot/api/game/Game.js';
+import { Quests } from '#/bot/api/ui/questlog/Quests.js';
+import { Modals } from '#/bot/api/ui/widgets/Modals.js';
+import { HERO_STAGE, parseHeroQuestJournal, readHeroQuestProgress, resetHeroQuestProgress } from '#/bot/api/ai/quests/defs/heroquest/journal.js';
 
 /** Lines as hero_journal.rs2 appends them: colour tags intact, pipes as breaks. */
 const NOT_STARTED = [
@@ -231,4 +234,35 @@ describe('parseHeroQuestJournal — items and completion', () => {
         expect(parseHeroQuestJournal([])).toBeUndefined();
         expect(parseHeroQuestJournal(['@dbl@something else entirely'])).toBeUndefined();
     });
+});
+
+test('recognizes candlestick progress when the last journal instruction is missing', () => {
+    expect(parseHeroQuestJournal(page(PHOENIX_INTRO, CHARLIE_DOOR, RIVAL_COLLECTED))?.stage).toBe(HERO_STAGE.PHOENIX_KILLED_GRIP);
+    expect(parseHeroQuestJournal(page(PRESENTED_TO_GRIP, HELPED_BY_PHOENIX))?.stage).toBe(HERO_STAGE.BLACKARM_LOOTED);
+    expect(parseHeroQuestJournal(page(RIVAL_COLLECTED, ["@str@I gave Straven Scarface Pete's candlestick, and in reward|"]))?.stage).toBe(HERO_STAGE.PHOENIX_ARMBAND);
+    expect(parseHeroQuestJournal(page(HELPED_BY_PHOENIX, ["@str@I gave Scarface Pete's candlestick to Katrine, and in|"]))?.stage).toBe(HERO_STAGE.BLACKARM_ARMBAND);
+});
+
+test('a stale page cannot undo verified progress or carry it over to another character', async () => {
+    let player = 'first';
+    let lines = page(PHOENIX_INTRO, RIVAL_COLLECTED);
+    const name = spyOn(Game, 'myName').mockImplementation(() => player);
+    const status = spyOn(Quests, 'status').mockReturnValue('inProgress');
+    const journal = spyOn(Quests, 'journal').mockImplementation(async () => lines);
+    const close = spyOn(Modals, 'closeIfOpen').mockResolvedValue();
+    try {
+        expect((await readHeroQuestProgress())?.stage).toBe(HERO_STAGE.PHOENIX_KILLED_GRIP);
+        lines = page(PHOENIX_INTRO, ['Maybe another player can help me get through this door?']);
+        expect((await readHeroQuestProgress())?.stage).toBe(HERO_STAGE.PHOENIX_KILLED_GRIP);
+        player = 'second';
+        expect((await readHeroQuestProgress())?.stage).toBe(HERO_STAGE.PHOENIX_CHARLIE);
+        status.mockReturnValue('notStarted');
+        expect((await readHeroQuestProgress())?.stage).toBe(HERO_STAGE.NOT_STARTED);
+        lines = [];
+        status.mockReturnValue('inProgress');
+        expect(await readHeroQuestProgress()).toBeUndefined();
+    } finally {
+        resetHeroQuestProgress();
+        for (const stub of [name, status, journal, close]) stub.mockRestore();
+    }
 });

@@ -8,6 +8,8 @@ import { Locs, type Loc } from '../../../../locs/Locs.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
 import { Reach } from '../../../../walking/Reach.js';
 import { Traversal } from '../../../../walking/Traversal.js';
+import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
+import { driveBoxes, clearBoxes } from '../../exec/prompts.js';
 import { driveDialog, talkThrough } from '../../exec/primitives.js';
 import { WT_ITEM, WT_LOC, WT_NPC, WT_TILE, watchtowerArea } from './areas.js';
 import { WATCHTOWER_QUEST, WATCHTOWER_STAGE } from './journal.js';
@@ -158,17 +160,22 @@ export async function giveRelicPart(id: number, log: (m: string) => void): Promi
     if (!wizard || !(await part.useOn(wizard))) {
         return false;
     }
-    if (!(await Execution.delayUntil(() => Inventory.items().every(item => item.id !== id), 8000))) {
-        return false;
-    }
-    return driveDialog([], log);
+    const confirmed = await driveBoxes(() => Inventory.countById(id) === 0
+        || /I already have that part/i.test(ChatDialog.texts().join(' ')), 20_000, [], log);
+    if (confirmed) await clearBoxes();
+    return confirmed;
 }
 
-export async function askWizardForRelic(log: (m: string) => void): Promise<boolean> {
-    if (!(await climbToWizard(WATCHTOWER_STAGE.MADE_RELIC, log))) {
-        return false;
-    }
-    return talkToWizard(['I have lost the relic you gave me.'], log);
+export async function recoverRelic(log: (m: string) => void): Promise<'relic' | 'parts' | null> {
+    if (!(await climbToWizard(WATCHTOWER_STAGE.MADE_RELIC, log))
+        || (await Reach.npcDialog({ name: WT_NPC.WIZARD, near: WT_TILE.WIZARD_FLOOR, log })) !== 'done') return null;
+    const found = await driveBoxes(() => Inventory.countById(WT_ITEM.OGRE_RELIC.id) > 0
+        || /have to go back to them/i.test(ChatDialog.texts().join(' ')),
+    25_000, ['I have lost the relic you gave me.', 'I have lost something the ogres gave to me.'], log);
+    if (!found) return null;
+    const result = Inventory.countById(WT_ITEM.OGRE_RELIC.id) > 0 ? 'relic' : 'parts';
+    await clearBoxes();
+    return result;
 }
 
 export async function askWizardAboutShamans(log: (m: string) => void): Promise<boolean> {

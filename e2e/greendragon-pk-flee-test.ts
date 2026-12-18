@@ -1,4 +1,4 @@
-/** GreenDragon PK-threat behaviour, two accounts: a bystander idling 3 tiles away must not scatter the bot, and the same account attacking must produce `escaping (under attack)`.
+/** JiveDragons PK-threat behaviour, two accounts: a bystander idling 3 tiles away must not scatter the bot, and the same account attacking must produce `escaping (under attack)`.
  *  Why: phase 2 runs at empty low wilderness. The zone is single-way, so while any npc is on the bot the engine refuses the PvP attack outright ("Someone else is already fighting your opponent."). */
 
 //   HEADED=1 bun e2e/greendragon-pk-flee-test.ts
@@ -117,9 +117,9 @@ async function equip(page: Page, id: number, op: string, wornName: string): Prom
 async function startBot(page: Page): Promise<void> {
     await page.evaluate(() => {
         const g = globalThis as never as Api;
-        const meta = g.rs2b0t.registry.get('GreenDragon');
+        const meta = g.rs2b0t.registry.get('JiveDragons');
         if (!meta) {
-            throw new Error('GreenDragon is not registered — redeploy the bot client');
+            throw new Error('JiveDragons is not registered — redeploy the bot client');
         }
         g.rs2b0t.runner.start(meta);
     });
@@ -169,12 +169,13 @@ try {
     const foe = await (await browser.newContext()).newPage();
 
     await prepare(bot, BOT_USER, DRAGON_FIELD);
-    await setSettings(bot, 'GreenDragon', {
+    await setSettings(bot, 'JiveDragons', {
+        site: 'wilderness-green',
         solveClues: false,
         logDetail: 'Verbose',
         food: 'Tuna',
         foodReserve: 4,
-        anchorTile: `${DRAGON_FIELD.x},${DRAGON_FIELD.z},0`
+        wild_anchorTile: `${DRAGON_FIELD.x},${DRAGON_FIELD.z},0`
     });
     await give(bot, 'rune_scimitar', SCIMITAR, 1);
     await give(bot, 'antidragonbreathshield', SHIELD, 1);
@@ -190,7 +191,7 @@ try {
 
     // --- 1: bystander must not scare the bot -------------------------------
     await startBot(bot);
-    console.log(`GreenDragon started; ${FOE_USER} idling nearby for ${BYSTANDER_MS / 1000}s`);
+    console.log(`JiveDragons started; ${FOE_USER} idling nearby for ${BYSTANDER_MS / 1000}s`);
     await bot.waitForTimeout(BYSTANDER_MS);
 
     const idleLog = await logLines(bot);
@@ -207,12 +208,13 @@ try {
 
     // --- 2: an actual attack must make it flee ------------------------------
     await stopBot(bot);
-    await setSettings(bot, 'GreenDragon', {
+    await setSettings(bot, 'JiveDragons', {
+        site: 'wilderness-green',
         solveClues: false,
         logDetail: 'Verbose',
         food: 'Tuna',
         foodReserve: 4,
-        anchorTile: `${LOW_WILDY.x},${LOW_WILDY.z},0`
+        wild_anchorTile: `${LOW_WILDY.x},${LOW_WILDY.z},0`
     });
     // Why: ~maxme pushes the bot's combat level far above the foe's and low wilderness refuses attacks across a level gap ("Your level difference is too great!"); re-setting hp heals without it.
     await cheatQuiet(bot, 'setstat hitpoints 99', 1200);

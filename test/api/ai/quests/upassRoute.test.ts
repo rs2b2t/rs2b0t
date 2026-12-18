@@ -1,5 +1,23 @@
 import { describe, expect, test } from 'bun:test';
 
+import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { Input } from '#/bot/input/Input.js';
+import { returnThroughUnicornTunnel } from '#/bot/api/ai/quests/defs/upass/area2.js';
+import { fillBrew, throwDoll } from '#/bot/api/ai/quests/defs/upass/doll.js';
+import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
+import { Game } from '#/bot/api/game/Game.js';
+import { EventSignal } from '#/bot/api/execution/EventSignal.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { Reach } from '#/bot/api/walking/Reach.js';
+import { getDampCloth } from '#/bot/api/ai/quests/defs/upass/bridge.js';
+import { Inventory } from '#/bot/api/inventory/Inventory.js';
+import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
+import { WalkExecutor } from '#/bot/event/webwalk/WalkExecutor.js';
+import { Navigator } from '#/bot/event/webwalk/Navigator.js';
+import { travelTo } from '#/bot/api/ai/quests/defs/upass/pass.js';
+import { PLATFORM_LINKS, UP_LOC, UP_TILE } from '#/bot/api/ai/quests/defs/upass/areas.js';
+import { stubProps } from '../../../lib/stubSingletons.js';
 import { chainFrom } from '#/bot/api/ai/quests/defs/upass/cross.js';
 import { UPASS_AREAS, UPASS_CROSSINGS } from '#/bot/api/ai/quests/defs/upass/route.js';
 import Tile from '#/bot/geometry/Tile.js';
@@ -34,11 +52,111 @@ describe('the route table', () => {
     });
 });
 
+test('the route from the bridge shelf to the grid uses the west rope anchor', () => {
+    const edge = chainFrom('97f25fa', '9a225c9');
+    expect(edge).toMatchObject({
+        loc: 2276, at: new Tile(2460, 9699), stand: new Tile(2462, 9699), lands: new Tile(2466, 9699)
+    });
+});
+
+test.each([false, true])('Koftik dialogue requires the cloth to arrive (received %p)', async received => {
+    let open = false;
+    let talked = false;
+    const restore = [
+        stubProps(Game, { tile: () => new Tile(2448, 9716) }),
+        stubProps(reader, {
+            bankComId: () => -1,
+            inventory: () => talked && received ? [{ id: 1485, count: 1, name: 'Damp cloth', ops: [], comId: 3214, slot: 26 }] : [],
+            npcs: () => [{ index: 1, id: 973, name: 'Koftik', tile: UP_TILE.KOFTIK_BRIDGE, distance: 1,
+                ops: ['Talk-to'], health: 0, totalHealth: 0, size: 1, level: 0, anim: -1, faceEntity: -1, inCombat: false }]
+        }),
+        stubProps(Reach, { npcDialog: async () => { open = true; return 'done'; } }),
+        stubProps(EventSignal, { pending: () => false }),
+        stubProps(ChatDialog, {
+            isOpen: () => open, canContinue: () => open, texts: () => [], options: () => [],
+            continue: async () => { open = false; talked = true; return true; }
+        }),
+        stubProps(Execution, { delayTicks: async () => {}, delayUntilTicks: async pred => pred() })
+    ];
+    try {
+        expect(await getDampCloth(() => {})).toBe(received);
+        expect(talked).toBe(true);
+    } finally {
+        for (const undo of restore.reverse()) undo();
+    }
+});
+
+test.each([true, false])('fills the bucket from inside the dwarf hut (reached tap %p)', async reached => {
+    let tile = new Tile(2328, 9801);
+    const tap = new Tile(2326, 9799);
+    let itemId = 1925;
+    let uses = 0;
+    const restore = [
+        stubProps(Game, { tile: () => tile }),
+        stubProps(reader, {
+            bankComId: () => -1,
+            inventory: () => [{ id: itemId, count: 1, name: null, ops: [], comId: 3214, slot: 10 }],
+            locs: () => [{ id: 3344, typecode: 3344 << 14, name: 'Barrel', ops: [], tile: new Tile(2327, 9799), distance: 1 }],
+            toLocal: () => ({ lx: 23, lz: 7 })
+        }),
+        stubProps(Traversal, { walkResilient: async (dest, opts) => {
+            expect(dest).toEqual(tap);
+            expect(opts.radius).toBe(0);
+            if (reached) tile = tap;
+            return true;
+        } }),
+        stubProps(Input, { useItemOnLoc: (id, _slot, _com, _lx, _lz, loc) => {
+            expect(tile).toEqual(tap);
+            expect([id, loc]).toEqual([1925, 3344 << 14]);
+            uses++;
+            itemId = 1501;
+            return true;
+        } })
+    ];
+    try {
+        expect(await fillBrew(() => {})).toBe(reached);
+        if (reached) expect(await fillBrew(() => {})).toBe(true);
+        expect(uses).toBe(reached ? 1 : 0);
+    } finally {
+        for (const undo of restore.reverse()) undo();
+    }
+});
+
+test.each([
+    { landing: new Tile(3221, 3216), success: false },
+    { landing: new Tile(2482, 9607), success: true }
+])('losing the doll counts as a throw only on landing in the second cavern ($success)', async ({ landing, success }) => {
+    let tile = new Tile(2140, 4647, 1);
+    let used = false;
+    const restore = [
+        stubProps(Game, { tile: () => tile }),
+        stubProps(reader, {
+            bankComId: () => -1,
+            inventory: () => used ? [] : [{ id: 1492, count: 1, name: null, ops: [], comId: 3214, slot: 0 }],
+            locs: () => [{ id: 3359, typecode: 3359 << 14, name: 'Well', ops: [], tile: UP_TILE.IBAN_ALTAR, distance: 4 }],
+            toLocal: () => ({ lx: 24, lz: 39 })
+        }),
+        stubProps(Input, { useItemOnLoc: () => { used = true; return true; } }),
+        stubProps(ChatDialog, { isOpen: () => false, canContinue: () => false }),
+        stubProps(Execution, { delayTicks: async () => {
+            if (tile === landing) throw new Error('still waiting after landing');
+            tile = landing;
+        } })
+    ];
+    try {
+        expect(await throwDoll(() => {})).toBe(success);
+        expect(tile).toEqual(landing);
+    } finally {
+        for (const undo of restore.reverse()) undo();
+    }
+});
+
 describe('leaving the mud pocket', () => {
     test('takes the northernmost ledge, from the tile beside it', () => {
         const first = chainFrom(MUD_POCKET, RAILINGS);
         expect(first?.loc).toBe(3238);
         expect(first?.op).toBe('Cross');
+        expect(first?.at).toEqual(new Tile(2374, 9644, 0));
         expect(first?.stand).toEqual(new Tile(2375, 9644, 0));
         expect(first?.lands).toEqual(new Tile(2374, 9638, 0));
     });
@@ -74,4 +192,145 @@ describe('the cage corridor', () => {
         expect(cage?.op).toBe('Pick-lock');
         expect(cage?.lands).toEqual(new Tile(2393, 9654, 0));
     });
+});
+
+test('an interrupted walk to the horn yields before searching for a tunnel', async () => {
+    const dest = new Tile(2375, 9604, 0);
+    const restore = [
+        stubProps(Game, { tile: () => new Tile(2382, 9598, 0) }),
+        stubProps(EventSignal, { pending: () => false }),
+        stubProps(WalkExecutor, { lastOutcome: 'failed' }),
+        stubProps(Traversal, { walkResilient: async () => { WalkExecutor.lastOutcome = 'interrupted'; return false; } }),
+        stubProps(Navigator, { findPath: async () => { throw new Error('searched for a crossing after interruption'); } })
+    ];
+    try {
+        expect(await travelTo(dest, 3, () => {})).toBe(false);
+    } finally {
+        for (const undo of restore.reverse()) undo();
+    }
+});
+
+test('a fall from a routed platform bridge ends the walk on the cavern floor', async () => {
+    const { a, b, bridge } = PLATFORM_LINKS[0]!;
+    let tile = a.tile;
+    const floor = new Tile(2335, 9821);
+    const restore = [
+        stubProps(Game, { tile: () => tile }),
+        stubProps(EventSignal, { pending: () => false }),
+        stubProps(WalkExecutor, { lastOutcome: 'failed' }),
+        stubProps(Traversal, { walkResilient: async to => tile.equals(to) }),
+        stubProps(Navigator, { findPath: async (from, to) => {
+            expect(from.level).toBe(1);
+            return Tile.from(from).equals(to)
+                ? { ok: true, waypoints: [to], cost: 0, expanded: 0, hops: [] }
+                : { ok: false, reason: 'unreachable', expanded: 0 };
+        } }),
+        stubProps(reader, {
+            toLocal: () => ({ lx: 1, lz: 1 }),
+            locs: () => [{ id: UP_LOC.COLLAPSED_A, typecode: UP_LOC.COLLAPSED_A << 14, name: 'Bridge',
+                ops: ['Cross'], tile: bridge, distance: 1 }]
+        }),
+        stubProps(Input, { interactLoc: () => { tile = floor; return true; } }),
+        stubProps(Execution, { delayTicks: async () => {}, delayUntilTicks: async pred => pred(),
+            delayUntil: async pred => pred() })
+    ];
+    try {
+        expect(await travelTo(b.tile, 0, () => {})).toBe(false);
+        expect(tile).toEqual(floor);
+    } finally {
+        for (const undo of restore.reverse()) undo();
+    }
+});
+
+test('uses the tunnel on the shelf to return to the smashed cage', async () => {
+    let tile = new Tile(2371, 9666);
+    const restore = [
+        stubProps(Game, { tile: () => tile }),
+        stubProps(reader, {
+            toLocal: (x, z) => ({ lx: x - 2368, lz: z - 9664 }),
+            locs: () => [3218, 3219].map((id, i) => ({
+                id, typecode: id << 14, name: 'Tunnel', ops: ['Pass-through'],
+                tile: new Tile(2370 + i, 9665), distance: 1
+            }))
+        }),
+        stubProps(Traversal, { walkResilient: async stand => tile.equals(stand) }),
+        stubProps(Input, { interactLoc: (lx, lz, code, op) => {
+            expect([lx, lz, code, op]).toEqual([3, 1, 3219 << 14, 1]);
+            tile = new Tile(2376, 9610);
+            return true;
+        } })
+    ];
+    try {
+        expect(await returnThroughUnicornTunnel(() => {})).toBe(true);
+    } finally {
+        for (const undo of restore.reverse()) undo();
+    }
+});
+
+test.each([true, false])('basement travel to the cat uses the wall tunnel first (entered %p)', async entered => {
+    let tile = new Tile(2321, 9915);
+    const walks: Tile[] = [];
+    const tunnel = UP_TILE.TUNNEL_FROM_DWARVES;
+    const restore = [
+        stubProps(Game, { tile: () => tile }),
+        stubProps(EventSignal, { pending: () => false }),
+        stubProps(Traversal, { walkResilient: async target => {
+            expect(target.level).toBe(tile.level);
+            walks.push(Tile.from(target));
+            tile = Tile.from(target);
+            return true;
+        } }),
+        stubProps(reader, {
+            toLocal: () => ({ lx: 32, lz: 1 }),
+            locs: () => [{ id: UP_LOC.TUNNEL_UP, typecode: UP_LOC.TUNNEL_UP << 14, name: 'Tunnel',
+                ops: ['Enter'], tile: tunnel, distance: 1 }]
+        }),
+        stubProps(Input, { interactLoc: () => {
+            if (entered) tile = new Tile(2150, 4546, 1);
+            return entered;
+        } })
+    ];
+    try {
+        expect(await travelTo(UP_TILE.WITCH_CAT, 2, () => {})).toBe(entered);
+        expect(walks).toEqual(entered ? [tunnel, UP_TILE.WITCH_CAT] : [tunnel]);
+    } finally {
+        for (const undo of restore.reverse()) undo();
+    }
+});
+
+test('the cavern walker yields on the surface before searching for the dwarf tunnel', async () => {
+    const undo = stubProps(Game, { tile: () => new Tile(2501, 3381, 0) });
+    const walking = stubProps(Traversal, { walkResilient: async () => { throw new Error('searched on the surface'); } });
+    try {
+        expect(await travelTo(new Tile(2150, 4545, 1), 3, () => {})).toBe(false);
+    } finally {
+        walking();
+        undo();
+    }
+});
+
+test.each([false, true])('discards remaining pocket probes after relocation (walk returned %p)', async arrived => {
+    const dest = new Tile(2150, 4545, 1);
+    let tile = new Tile(2486, 9716, 0);
+    let probes = 0;
+    const restore = [
+        stubProps(Game, { tile: () => tile }),
+        stubProps(EventSignal, { pending: () => false }),
+        stubProps(WalkExecutor, { lastOutcome: 'failed' }),
+        stubProps(reader, { locs: () => [] }),
+        stubProps(Inventory, { items: () => [] }),
+        stubProps(Reachability, { canReach: () => true }),
+        stubProps(Traversal, { walkResilient: async target => {
+            if (dest.equals(target)) return false;
+            probes++;
+            tile = new Tile(2655, 3283, 0);
+            return arrived;
+        } })
+    ];
+    try {
+        expect(await travelTo(dest, 3, () => {})).toBe(false);
+        expect(probes).toBe(1);
+    } finally {
+        for (const undo of restore.reverse()) undo();
+    }
 });

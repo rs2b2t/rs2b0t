@@ -4,12 +4,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { browserBundles } from '../fixtures/browser-bundles.js';
+import { browserBundles, writeWallEntries } from '../fixtures/browser-bundles.js';
 
 for (const mode of ['dev', 'prod']) {
     test(`${mode} bot bundles link to their sibling source maps`, async () => {
         const dir = mkdtempSync(join(tmpdir(), 'bot-bundle-'));
         try {
+            await writeWallEntries(dir);
             for (const entry of Object.values(browserBundles)) {
                 await Bun.write(join(dir, entry), `export const entry: string = '${entry}';\n`);
             }

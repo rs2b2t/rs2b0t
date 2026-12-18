@@ -65,11 +65,11 @@ describe('resumePreparation', () => {
             .toEqual({ keepIds: [333], caps: [{ id: 333, qty: 8 }] });
     });
 
-    test('limits mixed survival food to a shared allowance', () => {
+    test('keeps the strongest mixed survival food within the shared allowance', () => {
         const inventory = [item(333, 'Trout', 8), item(379, 'Lobster', 20)];
         const module = moduleFor('imp', { sustain: { foods: ['Lobster'], eatBelowHp: 0.5 } });
         expect(resumePreparation(module, snap(), inventory, 'Trout'))
-            .toEqual({ keepIds: [333, 379], caps: [{ id: 379, qty: 0 }] });
+            .toEqual({ keepIds: [333, 379], caps: [{ id: 333, qty: 0 }, { id: 379, qty: 8 }] });
     });
 
     test('deposits noted food in bulk without consuming the unnoted food allowance', () => {

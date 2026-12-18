@@ -26,6 +26,7 @@ class Crafter extends JiveRC {
 const BANK = new Tile(3152, 9575, 0);
 const RUINS = new Tile(3173, 9501, 0);
 const MEET = new Tile(2142, 4830, 0);
+const ALTAR = new Tile(2141, 4832, 0);
 let bot: Crafter;
 let tile: Tile;
 let pack: InvItemSnapshot[];
@@ -60,7 +61,7 @@ beforeEach(() => {
     spyOn(reader, 'players').mockReturnValue([]);
     spyOn(reader, 'toLocal').mockImplementation((x, z) => ({ lx: x, lz: z }));
     spyOn(reader, 'locs').mockImplementation(() => tile.z < 5000 ? [
-        { typecode: 2, id: 2487, name: 'Altar', ops: ['Craft-rune'], tile: new Tile(2141, 4832, 0), distance: 1 },
+        { typecode: 2, id: 2487, name: 'Altar', ops: ['Craft-rune'], tile: ALTAR, distance: tile.distanceTo(ALTAR) },
         { typecode: 3, id: 2473, name: 'Portal', ops: ['Use'], tile: new Tile(2142, 4812, 0), distance: 18 }
     ] : [
         { typecode: 1, id: 2461, name: 'Mysterious ruins', ops: [], tile: new Tile(3176, 9497, 0), distance: 1 }
@@ -323,6 +324,56 @@ async function step(): Promise<string> {
     await next!.execute();
     return next!.constructor.name;
 }
+
+test('solo gives a walking cosmic crafter time to reach the altar from the entry pad', async () => {
+    tile = new Tile(2142, 4813, 0);
+    pack = essence(25);
+    await startSolo();
+    spyOn(Input, 'interactLoc').mockReturnValueOnce(true);
+    spyOn(Execution, 'delayUntil').mockImplementationOnce(async (check, timeout) => {
+        if ((timeout ?? 0) >= 12_000) pack = [item(564, 'Cosmic rune', 50)];
+        return check();
+    });
+    expect(await step()).toBe('CraftRunes');
+    expect(Inventory.count('Cosmic rune')).toBe(50);
+    expect(tile).toEqual(RUINS);
+});
+
+test('solo retries an unconfirmed cosmic craft inside the temple before using the portal', async () => {
+    tile = ALTAR.translate(1, -1);
+    pack = essence(25);
+    await startSolo();
+    const click = spyOn(Input, 'interactLoc').mockReturnValueOnce(true);
+    const count = spyOn(bot, 'countCraft');
+    const wait = spyOn(Execution, 'delayUntil');
+    expect(await step()).toBe('CraftRunes');
+    expect(wait.mock.calls.at(-1)![1]).toBeLessThanOrEqual(1200);
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(count).not.toHaveBeenCalled();
+    expect(Inventory.countById(1436)).toBe(25);
+    expect(tile).toEqual(ALTAR.translate(1, -1));
+    expect(await step()).toBe('CraftRunes');
+    expect(count).toHaveBeenCalledWith(25);
+    expect(tile).toEqual(RUINS);
+});
+
+test.each([[1, -1], [3, 1], [1, 3], [-1, 1]])('solo clicks Craft-rune on arrival at altar edge %i,%i and leaves on confirmation', async (dx, dz) => {
+    tile = new Tile(2142, 4813, 0);
+    pack = essence(25);
+    await startSolo();
+    const click = spyOn(Input, 'interactLoc').mockReturnValueOnce(true);
+    spyOn(Execution, 'delayUntil').mockImplementationOnce(async check => {
+        expect(check()).toBe(false);
+        tile = ALTAR.translate(-1, -1);
+        expect(check()).toBe(false);
+        tile = ALTAR.translate(dx, dz);
+        return check();
+    });
+    expect(await step()).toBe('CraftRunes');
+    expect(click.mock.calls.map(call => call[2])).toEqual([2, 2, 3]);
+    expect(Inventory.count('Cosmic rune')).toBe(25);
+    expect(tile).toEqual(RUINS);
+});
 
 test('solo crafts two full loads without partners and banks the product between loads', async () => {
     pack = [item(1454, 'Cosmic talisman')];

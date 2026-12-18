@@ -6,13 +6,28 @@ import { Npcs } from '../../../../npcs/Npcs.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { Skills } from '../../../../skills/Skills.js';
-import { Reach } from '../../../../walking/Reach.js';
+import { Banking } from '../../../../bank/Banking.js';
 import { Traversal } from '../../../../walking/Traversal.js';
-import { LQ_ID, LQ_LOC, LQ_LOC_ID, LQ_NPC, LQ_TILE, inOctagram } from './areas.js';
+import { LQ_BANK, LQ_ID, LQ_LOC, LQ_LOC_ID, LQ_NPC, LQ_TILE, inOctagram } from './areas.js';
+import { leaveCaves } from './viyeldi.js';
 import { drinkPrayer } from './fight.js';
 import { enterJungle, leaveJungle, summonGujuo, talkGujuoStatus, type GujuoTalk } from './jungle.js';
 import { climbOutOfTrials, leaveOctagram } from './trials.js';
-import { findSceneTarget, driveBoxes, driveToEnd, driveUntil, heldId, here, locNear, modalText, offerTo, promptLoc, settleScene, useOnLoc } from './scene.js';
+import type { JungleHerb } from '../../data/jungleHerbs.js';
+import { clearBoxes, findSceneTarget, driveBoxes, driveToEnd, driveUntil, heldId, here, locNear, modalText, offerTo, promptLoc, settleScene, useOnLoc } from './scene.js';
+
+export async function finishBraveryPotion(herb: JungleHerb, mixtureId: number, log: (m: string) => void): Promise<boolean> {
+    await Execution.delayTicks(2);
+    await clearBoxes();
+    if (heldId(LQ_ID.BRAVERY_POTION) > 0) return true;
+    const items = Inventory.items();
+    const ingredient = items.find(item => item.id === herb.id);
+    const mixture = items.find(item => item.id === mixtureId);
+    if (!ingredient || !mixture || !(await ingredient.useOn(mixture))) return false;
+    if (!(await driveBoxes(() => heldId(LQ_ID.BRAVERY_POTION) > 0, 10_000, [], log))) return false;
+    await clearBoxes();
+    return true;
+}
 
 const CRAWL_ATTEMPTS = 6;
 
@@ -318,7 +333,7 @@ export async function fillBowlFromPool(log: (m: string) => void): Promise<boolea
     if (heldId(LQ_ID.GOLD_BOWL_BLESSED_PURE) > 0) {
         return true;
     }
-    if (!(await cutReed(log))) {
+    if (!(await enterJungle(log)) || !(await cutReed(log))) {
         return false;
     }
     return useOnLoc(
@@ -350,7 +365,7 @@ export async function findPoolDried(log: (m: string) => void): Promise<boolean> 
 // Why: Use the west wall from its own tile; a nearby diagonal section crosses on the wrong axis.
 
 /** Douse the flames with pure water and step into the octagram. */
-export async function enterOctagram(log: (m: string) => void): Promise<boolean> {
+export async function enterOctagram(log: (m: string) => void, entry: 'water' | 'touch' = 'water'): Promise<boolean> {
     if (inOctagram(Game.tile())) {
         return true;
     }
@@ -365,7 +380,7 @@ export async function enterOctagram(log: (m: string) => void): Promise<boolean> 
         return false;
     }
     await settleScene();
-    if (heldId(LQ_ID.GOLD_BOWL_BLESSED_PURE) > 0) {
+    if (entry === 'water' && heldId(LQ_ID.GOLD_BOWL_BLESSED_PURE) > 0) {
         const splashed = await useOnLoc(
             LQ_ID.GOLD_BOWL_BLESSED_PURE,
             { name: LQ_LOC.FIRE_WALL, near: LQ_TILE.FIRE_WALL_WEST, within: 2 },
@@ -379,7 +394,7 @@ export async function enterOctagram(log: (m: string) => void): Promise<boolean> 
         }
     }
     // Why: Chopping through the dense jungle empties the bowl, so fill it after the last crossing.
-    if (heldId(LQ_ID.GOLD_BOWL_BLESSED_PURE) === 0) {
+    if (entry === 'water' && heldId(LQ_ID.GOLD_BOWL_BLESSED_PURE) === 0) {
         log('no pure water in the bowl at the flames — the fill has to be the last thing before the cave, as crossing the band boils it off');
     }
     // Why: After the demon dies, Touch crosses the flames without water; keep the attempt bounded because it cannot work earlier.
@@ -432,15 +447,19 @@ export async function askForSeeds(log: (m: string) => void): Promise<boolean> {
     if (heldId(LQ_ID.YOMMI_SEEDS) > 0 || heldId(LQ_ID.YOMMI_SEEDS_GERM) > 0) {
         return true;
     }
-    if (!(await enterOctagram(log))) {
+    if (!(await enterOctagram(log, 'touch'))) {
         return false;
     }
-    const status = await Reach.npcDialog({ name: LQ_NPC.UNGADULU, near: LQ_TILE.OCTAGRAM_INSIDE, log });
-    if (status !== 'done') {
-        log('Ungadulu never opened a dialogue');
-        return false;
-    }
-    return driveUntil(() => heldId(LQ_ID.YOMMI_SEEDS) > 0, SEEDS_PREFER, log, 90_000);
+    if (!(await Traversal.walkResilient(LQ_TILE.OCTAGRAM_INSIDE, { radius: 1, log }))) return false;
+    const shaman = await findSceneTarget(() => Npcs.query().name(LQ_NPC.UNGADULU).action('Talk-to').within(12).nearest());
+    if (!shaman || !(await shaman.interact('Talk-to'))) return false;
+    const received = () => heldId(LQ_ID.YOMMI_SEEDS) > 0;
+    const alreadyOwned = () => modalText().includes('you already have some yommi tree seeds');
+    if (!(await driveBoxes(() => received() || alreadyOwned(), 90_000, SEEDS_PREFER, log))) return false;
+    await clearBoxes();
+    if (received()) return true;
+    log('Ungadulu confirmed existing Yommi seeds. Checking the bank.');
+    return await leaveCaves(log) && await leaveJungle(log) && await Banking.open({ stand: LQ_BANK.SHILO, log });
 }
 
 const GERMINATE_ATTEMPTS = 4;

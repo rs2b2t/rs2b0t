@@ -1,11 +1,22 @@
 import type Tile from '../../../../geometry/Tile.js';
 import type { WorldTile } from '../../../../adapter/ClientAdapter.js';
 import type { QuestStatus } from '#/bot/api/ui/questlog/Quests.js';
+import type { QuestPreparationRequest } from './preparationTypes.js';
 import type { QuestRecord } from '../types.js';
 import type { NpcStop, LadderHop } from '../exec/primitives.js';
 import type { RoomKeep } from './room.js';
 import type { FightReading } from '../fight/decide.js';
 import type { EscapePlan } from '../fight/escape.js';
+
+export interface QuestIncident {
+    quest: string;
+    stage: number | null;
+    step: string;
+    reason: string;
+    occurrence: string;
+    status: 'open' | 'recovered' | 'blocked';
+    evidence: Record<string, unknown>;
+}
 
 export interface QuestProgress {
     stage: number;
@@ -105,9 +116,9 @@ export type QuestStep =
     | { kind: 'deposit'; keep: string[]; caps?: readonly { id: number; qty: number }[]; keepIds?: readonly number[]; bank?: Tile; leaveOpen?: boolean; exactKeep?: boolean; shed?: readonly number[]; room?: number; roomKeep?: RoomKeep; reason?: string }
     | { kind: 'mineRock'; rock: string; item: string; qty: number; anchor: Tile }
     | { kind: 'buy'; item: string; alternative?: string; qty: number; shop: { npc: string; anchor: Tile }; estGp: number; bank?: Tile }
-    | { kind: 'custom'; name: string; cooperative?: boolean; needIds?: readonly number[]; run: (log: (m: string) => void) => Promise<boolean> }
+    | { kind: 'custom'; name: string; cooperative?: boolean; handoffAt?: Tile; needIds?: readonly number[]; run: (log: (m: string) => void) => Promise<boolean> }
     | FightStep
-    | { kind: 'wait'; reason: string; cooperative?: boolean }
+    | { kind: 'wait'; reason: string; cooperative?: boolean; prepareFood?: QuestPreparationRequest['food']; prepareItems?: QuestPreparationRequest['items'] }
     | { kind: 'done' };
 
 export type ProtectionKind = 'melee' | 'magic' | 'missiles';
@@ -138,6 +149,7 @@ export interface QuestPocket {
 }
 
 export interface QuestModule {
+    travelArea?: (tile: NonNullable<QuestSnapshot['tile']>) => string;
     record: QuestRecord;
     autoRetaliate?: boolean | ((snap: QuestSnapshot) => boolean);
     onStart?: () => void;

@@ -21,7 +21,7 @@ class StallGuardImpl {
             return;
         }
         this.restartPending = true;
-        ScriptRunner.stop(`stall guard is restarting the script — ${reason}`);
+        ScriptRunner.fail(`stall guard is restarting the script — ${reason}`);
     }
 
     private onFrame(): void {

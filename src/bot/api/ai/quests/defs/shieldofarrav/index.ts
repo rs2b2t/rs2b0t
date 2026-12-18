@@ -47,6 +47,11 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         return curator;
     }
 
+    if (mine === 'blackarm' && stage === SOA_STAGE.KATRINE_TASK
+        && (bankedId(snap, SOA_ID.STORE_KEY) > 0 || heldId(snap, SOA_ID.CROSSBOW) >= 2)) {
+        return blackarmStep(snap);
+    }
+
     if (mine === 'phoenix' && stage === SOA_STAGE.PHOENIX_JOINED
         && ArravConfig.partner.trim() && ArravConfig.partnerStage === SOA_STAGE.KATRINE_TASK && ArravConfig.partnerHasKey !== true
         && heldId(snap, SOA_ID.STORE_KEY) === 0) {

@@ -90,6 +90,15 @@ describe('shield of arrav decide', () => {
         expect(decide(s)).toMatchObject({ kind: 'custom' });
     });
 
+    test('stage 22 uses available supplies before requesting the key from Kansas', () => {
+        withGang('blackarm');
+        ArravConfig.partner = 'Kansas';
+        const stage = SOA_STAGE.KATRINE_TASK;
+        expect(decide(snap({ stage, bankIds: new Map([[SOA_ID.STORE_KEY, 1]]) }))).toMatchObject({ kind: 'withdraw', items: [{ id: SOA_ID.STORE_KEY }] });
+        expect(decide(snap({ stage, invIds: new Map([[SOA_ID.CROSSBOW, 2]]) }))).toMatchObject({ name: 'hand the crossbows to Katrine' });
+        expect(decide(snap({ stage }))).toMatchObject({ name: 'take-key with Kansas', handoffAt: { x: 3253, z: 3420 } });
+    });
+
     test('a handoff outranks the gang leg', () => {
         withGang('phoenix');
         ArravConfig.partner = 'Someone';

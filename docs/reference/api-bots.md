@@ -140,7 +140,7 @@ function registerScript(manifest: BotManifestInput, origin?: string): void; // i
 
 Default-export `defineBot({...})` from your entry module. The URL loader calls
 `registerScript` for you; in-tree scripts are registered from
-`src/bot/scripts/index.ts`.
+`src/bot/scripts/builtins.ts`.
 
 ---
 

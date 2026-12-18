@@ -24,7 +24,6 @@ import {
     foodNames,
     prepare,
     scanBank,
-    sourceAxe,
     sourceChickens,
     sourceGrain,
     sourceLogs,
@@ -139,10 +138,8 @@ export function decide(snap: QuestSnapshot): QuestStep {
         case EADGAR_STAGE.SPOKE_BURNTMEAT_FIRST:
         case EADGAR_STAGE.SPOKE_BURNTMEAT:
             return prep() ?? guardedTalk(EADGAR_TALK);
-        // Why: the knife, the pineapple, the vodka and the axe all sit in the Tree Gnome Stronghold, so the axe the scarecrow's logs need at stage 60 is bought on this trip.
-        // Why: the axe goes first, as the parrot leg ends 400 tiles away in Ardougne and this ordering avoids coming back for one.
         case EADGAR_STAGE.NEEDS_PARROT:
-            return prep() ?? sourceAxe(snap) ?? sourceParrot(snap) ?? guardedTalk(EADGAR_TALK);
+            return prep() ?? sourceParrot(snap) ?? guardedTalk(EADGAR_TALK);
         case EADGAR_STAGE.EXPLAINED_PLAN:
             return prep()
                 ?? replacementItemInHand(snap, ER_ITEM.DRUNK_PARROT)
@@ -216,6 +213,7 @@ export const eadgar: QuestModule = {
     ],
     ownsInventory: true,
     readProgress: readEadgarProgress,
+    travelArea: eadgarZone,
     // Why: the mountain is a ranged gauntlet with nothing to fight back at, so the margin is food and the only lever is eating sooner.
     sustain: { foods: foodNames(), eatBelowHp: 0.7 },
     warnReadiness: warnEadgarReadiness,

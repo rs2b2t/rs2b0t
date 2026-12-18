@@ -64,13 +64,13 @@ describe('parseMineTickManip / parseWcTickManip', () => {
 });
 
 describe('product gate (TICK_MANIP_SHIPPED)', () => {
-    test('UI options are Off-only until shipped', () => {
+    test('only shipped methods appear in the UI', () => {
         if (TICK_MANIP_SHIPPED) {
             expect(tickManipUiOptions(FISH_TICK_MANIP_OPTIONS).length).toBeGreaterThan(1);
         } else {
             expect(tickManipUiOptions(FISH_TICK_MANIP_OPTIONS)).toEqual(['Off']);
             expect(tickManipUiOptions(MINE_TICK_MANIP_OPTIONS)).toEqual(['Off']);
-            expect(tickManipUiOptions(WC_TICK_MANIP_OPTIONS)).toEqual(['Off']);
+            expect(tickManipUiOptions(WC_TICK_MANIP_OPTIONS)).toEqual(['Off', '3-tick knife and log']);
         }
     });
 

@@ -23,19 +23,20 @@ export function groupSchema(schema: SettingsSchema): SettingGroup[] {
 }
 
 export function isVisible(def: SettingDef, valueOf: (key: string) => string): boolean {
-    if (!def.showIf) {
-        return true;
-    }
-    const ticked = new Set(valueOf(def.showIf.key).split(',').map(v => v.trim().toLowerCase()));
-    return def.showIf.anyOf.some(v => ticked.has(v.toLowerCase()));
+    return conditions(def).every(test => {
+        const ticked = new Set(valueOf(test.key).split(',').map(v => v.trim().toLowerCase()));
+        return test.anyOf.some(v => ticked.has(v.toLowerCase()));
+    });
+}
+
+function conditions(def: SettingDef) {
+    return def.showIf ? [def.showIf, ...(def.showIfAll ?? [])] : def.showIfAll ?? [];
 }
 
 export function visibilityDeps(schema: SettingsSchema): Set<string> {
     const deps = new Set<string>();
     for (const def of Object.values(schema)) {
-        if (def.showIf) {
-            deps.add(def.showIf.key);
-        }
+        for (const test of conditions(def)) deps.add(test.key);
     }
     return deps;
 }
@@ -269,14 +270,17 @@ const CONTROLS: Record<ControlKind, ParamControl> = {
         edit(def, current, onChange, { disabled }) {
             const sel = el('select', 'rs2b0t-param-select');
             sel.disabled = disabled;
-            for (const opt of def.options ?? []) {
+            const options = [...(def.options ?? [])];
+            const value = current.trim();
+            const match = options.find(o => o.toLowerCase() === value.toLowerCase());
+            if (def.allowCustomOption && match === undefined) options.push(value);
+            for (const opt of options) {
                 const o = document.createElement('option');
                 o.value = opt;
                 o.textContent = settingOptionLabel(def, opt);
                 sel.appendChild(o);
             }
-            const match = (def.options ?? []).find(o => o.toLowerCase() === current.trim().toLowerCase());
-            sel.value = match ?? String(def.default);
+            sel.value = match ?? (def.allowCustomOption ? value : String(def.default));
             sel.addEventListener('change', () => onChange(sel.value));
             const wrap = el('div', 'rs2b0t-ctl-dropdown');
             wrap.appendChild(sel);

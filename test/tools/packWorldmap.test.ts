@@ -49,6 +49,7 @@ for (const sources of ['engine and cache', 'engine', 'cache']) {
                 mkdirSync(join(root, dir), { recursive: true });
             }
             copyFileSync(join(tools, 'pack-rs2b0t.sh'), join(root, 'tools/pack-rs2b0t.sh'));
+            copyFileSync(join(tools, 'copy-wall-client.sh'), join(root, 'tools/copy-wall-client.sh'));
             symlinkSync(join(tools, 'map'), join(root, 'tools/map'));
             const bun = '#!/bin/sh\n[ "$1" = run ] && exit 0\nexec "$REAL_BUN" --no-install "$@" --fetch-url data:,\n';
             writeFileSync(join(root, 'tools/bun'), bun, { mode: 0o755 });

@@ -254,8 +254,26 @@ describe('tbwt ranged kit', () => {
         expect(arrowChoice(snap())).toBeNull();
     });
 
-    test('an empty quiver rack parks with a reason naming the level', () => {
-        const step = prepare(snap({ ranged: 20, bank: [['Magic shortbow', 1]], inv: [['lobster', 6], ['coins', 500]] }));
+    const sandwich = { lubufu: TB_LUBUFU.COMPLETE, tiadeche: TB_TIADECHE.REQUEST_MANUAL, tamayu: TB_TAMAYU.COMPLETE, tinsay: TB_TINSAY.FETCH_SANDWICH };
+
+    test('only requests a bow and arrows when a monkey corpse is still needed', () => {
+        const opts = { ...DRESSED, worn: [...TB_ARMOUR], invIds: [[TB_ID.NET, 1], [TB_ID.SEAWEED, 1]] as [number, number][] };
+        expect(prepare(snap(opts))).toBeNull();
+        expect(prepare(snap({ ...opts, ...sandwich, invIds: [...opts.invIds, [TB_ID.MONKEY_CORPSE, 1]] }))).toBeNull();
+        expect(prepare(snap({ ...opts, ...sandwich, bank: bows.concat([['Steel arrow', 200]]) }))).toMatchObject({
+            kind: 'withdraw', items: [{ name: 'Magic shortbow', qty: 1 }, { name: 'Steel arrow', qty: 200 }]
+        });
+    });
+
+    test('uses an owned melee weapon for the Jogre bones after the monkey hunt', () => {
+        const state = snap({ ...DRESSED, ...sandwich, tinsay: TB_TINSAY.FETCH_BONES,
+            invIds: [[TB_ID.PESTLE, 1], [TB_ID.TINDERBOX, 1], [TB_ID.RAW_KARAMBWANJI, 1], [1333, 1]],
+            inv: [...DRESSED.inv!, ['rune scimitar', 1]] });
+        expect(prepare({ ...state, attack: 40 })).toMatchObject({ kind: 'custom', name: 'wear Rune scimitar' });
+    });
+
+    test('the monkey hunt names the missing ranged requirement', () => {
+        const step = prepare(snap({ ...sandwich, ranged: 20, bank: [['Magic shortbow', 1]], inv: [['lobster', 6], ['coins', 500]] }));
         expect(step?.kind).toBe('wait');
         expect(step?.kind === 'wait' && step.reason).toContain('Ranged 20');
     });
@@ -381,7 +399,8 @@ describe('tbwt prepare', () => {
 
     test('gear already in the pack is worn without a bank trip', () => {
         const carried = KIT.map(n => [n.toLowerCase(), 1] as [string, number]);
-        const step = prepare(snap({ ...DRESSED, worn: [], inv: [...(DRESSED.inv ?? []), ...carried] }));
+        const step = prepare(snap({ ...DRESSED, worn: [...TB_ARMOUR], inv: [...(DRESSED.inv ?? []), ...carried],
+            lubufu: TB_LUBUFU.COMPLETE, tiadeche: TB_TIADECHE.REQUEST_MANUAL, tamayu: TB_TAMAYU.COMPLETE, tinsay: TB_TINSAY.FETCH_SANDWICH }));
         expect(step?.kind).toBe('custom');
         expect(step?.kind === 'custom' && step.name).toContain('wear');
     });
@@ -398,14 +417,20 @@ describe('tbwt prepare', () => {
         expect(step?.kind === 'buy' && step.item).toBe(TB_NAME.KNIFE);
     });
 
-    // Why: nothing else stocks a small fishing net on Karamja, so a bank without one is a dead end that has to say so.
-    test('a bank with none of it parks with a reason rather than looping', () => {
-        const shopBought: [number, number][] = [
-            [TB_ID.KNIFE, 1], [TB_ID.PESTLE, 1], [TB_ID.TINDERBOX, 1], [IRON.id, 1], [DOSE4.id, 1]
-        ];
-        const step = prepare(snap({ ...DRESSED, invIds: shopBought }));
-        expect(step?.kind).toBe('wait');
-        expect(step?.kind === 'wait' && step.reason).toContain(TB_NAME.NET);
+    test('buys one missing net from the nearer fishing shop and resumes once it is held', () => {
+        const state = snap({ ...DRESSED, lubufu: TB_LUBUFU.FETCH_KARAMBWANJI });
+        const purchase = { kind: 'buy', item: TB_NAME.NET, qty: 1, estGp: 5 };
+        expect(prepare(state)).toMatchObject({ ...purchase, shop: { npc: 'Gerrant' } });
+        expect(prepare({ ...state, tile: { x: 2833, z: 3443, level: 0 } })).toMatchObject({ ...purchase, shop: { npc: 'Harry' } });
+        expect(prepare({ ...state, invIds: new Map([[TB_ID.NET, 1]]) })).toBeNull();
+    });
+
+    test('draws Lubufu\'s outstanding catch before shopping for a net', () => {
+        const state = snap({ ...DRESSED, lubufu: TB_LUBUFU.FETCH_KARAMBWANJI,
+            bankIds: [[TB_ID.RAW_KARAMBWANJI, 134]], freeSlots: 21 });
+        expect(prepare(state)).toMatchObject({ kind: 'withdraw', items: [{ id: TB_ID.RAW_KARAMBWANJI, qty: 20 }] });
+        expect(prepare({ ...state, freeSlots: 15 })).toMatchObject({ kind: 'withdraw', items: [{ id: TB_ID.RAW_KARAMBWANJI, qty: 15 }] });
+        expect(prepare({ ...state, invIds: new Map([[TB_ID.RAW_KARAMBWANJI, 20]]), freeSlots: 1 })).toBeNull();
     });
 
     test('nothing is outstanding once the pack is right', () => {

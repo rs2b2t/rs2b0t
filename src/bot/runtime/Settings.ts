@@ -15,12 +15,14 @@ export interface SettingDef {
     step?: number;
     help?: string;
     options?: string[];
+    allowCustomOption?: boolean;
     /** Optional display labels keyed by the persisted option value. */
     optionLabels?: Record<string, string>;
     selectionMode?: 'includeExclude';
     optionStatuses?: () => Record<string, 'complete' | 'incomplete' | 'unknown'>;
     group?: string;
     showIf?: { key: string; anyOf: string[] };
+    showIfAll?: { key: string; anyOf: string[] }[];
     /** Render a freeform string as an HTML colour picker + hex field. */
     color?: boolean;
     /** Player data, so ParamsModal refreshes them from the named source at open. */
@@ -86,7 +88,7 @@ function parseValue(def: SettingDef, raw: string): unknown {
         case 'string': {
             if (def.options && def.options.length > 0) {
                 const wanted = raw.trim().toLowerCase();
-                return def.options.find(o => o.toLowerCase() === wanted) ?? def.default;
+                return def.options.find(o => o.toLowerCase() === wanted) ?? (def.allowCustomOption ? raw.trim() : def.default);
             }
             return raw.trim();
         }

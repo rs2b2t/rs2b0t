@@ -3,10 +3,12 @@ import { readCollisionPack } from '../lib/readCollisionPack.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { UP_LOC, UP_TILE } from '#/bot/api/ai/quests/defs/upass/areas.js';
 import { PathFinder, type NavPoint } from '#/bot/event/webwalk/PathFinder.js';
 
 const args = process.argv.slice(2);
-const stage = Number(args[args.indexOf('--stage') + 1] ?? 3);
+const stageIndex = args.indexOf('--stage');
+const stage = stageIndex < 0 ? 3 : Number(args[stageIndex + 1]);
 
 const finder = new PathFinder(readCollisionPack('out/collision.lcnav.gz'));
 const T = (x: number, z: number): NavPoint => ({ x, z, level: 0 });
@@ -25,12 +27,14 @@ interface Seam {
     at: NavPoint;
     stand: NavPoint;
     lands: NavPoint;
+    minStage?: number;
+    maxStage?: number;
 }
 
 const OPS: Record<number, string> = {
     3309: 'Climb-over', 3276: 'Cross', 3238: 'Cross', 3235: 'Squeeze-through', 3237: 'Squeeze-through',
     3254: 'Cross', 3255: 'Cross', 3266: 'Pick-lock', 3268: 'Pick-lock', 3218: 'Pass-through',
-    3219: 'Pass-through', 2274: 'Swing-on', 2275: 'use rope', 2276: 'use rope', 3216: 'use spade',
+    3219: 'Pass-through', 2274: 'Swing-on', [UP_LOC.ROCKSWING_ANCHOR]: 'use rope', 3216: 'use spade',
     3264: 'Climb-into', 3307: 'Climb-up'
 };
 
@@ -61,16 +65,18 @@ function seamsOf(id: number, at: NavPoint, angle: number): Seam[] {
     if (id === 3237) {
         const mod = at.x < 2415 ? 1 : -1;
         const start = at.x < 2415 ? T(at.x - 1, at.z) : T(at.x + 2, at.z);
-        const jump = stage >= 4 ? 26 : 1;
-        return [mk(start, T(start.x + mod * (3 + jump + 3), start.z))];
+        return [
+            { ...mk(start, T(start.x + mod * 7, start.z)), maxStage: 3 },
+            { ...mk(start, T(start.x + mod * 32, start.z)), minStage: 4 }
+        ];
     }
     // [oploc1,upass_pipe4] crawls 3 tiles north from where it is used.
     if (id === 3235) {
         return [mk(T(at.x, at.z - 1), T(at.x, at.z + 3))];
     }
     // @upass_rock_ropeswing forcemoves to a fixed start and swings 4 east.
-    if (id === 2275 || id === 2276) {
-        return [mk(T(2462, 9699), T(2466, 9699))];
+    if (id === UP_LOC.ROCKSWING_ANCHOR && UP_TILE.ROCKSWING_ANCHOR.equals(at)) {
+        return [mk(UP_TILE.ROCKSWING_WEST, UP_TILE.ROCKSWING_EAST)];
     }
     // [oploc1,loc_2274] walks to loc+4 and swings 5 west.
     if (id === 2274) {
@@ -226,7 +232,8 @@ function chain(from: NavPoint, to: NavPoint): string {
         const next: { area: string; path: string[] }[] = [];
         for (const f of frontier) {
             for (const e of edges) {
-                if (e.from === f.area && !seen.has(e.to)) {
+                if (e.from === f.area && !seen.has(e.to)
+                    && stage >= (e.seam.minStage ?? 0) && stage <= (e.seam.maxStage ?? Infinity)) {
                     seen.add(e.to);
                     next.push({ area: e.to, path: [...f.path, `${e.seam.op} ${e.seam.id}@(${e.seam.at.x},${e.seam.at.z}) from (${e.seam.stand.x},${e.seam.stand.z})`] });
                 }
@@ -260,14 +267,16 @@ if (args.includes('--emit')) {
     console.log('export const UPASS_CROSSINGS: readonly UpassCrossing[] = [');
     const rows: string[] = [];
     for (const e of edges) {
-        const key = `${e.from}>${e.to}>${e.seam.id}`;
+        const key = `${e.from}>${e.to}>${e.seam.id}>${e.seam.minStage ?? ''}>${e.seam.maxStage ?? ''}`;
         if (seen.has(key)) {
             continue;
         }
         seen.add(key);
         rows.push(`    { from: '${e.from}', to: '${e.to}', loc: ${e.seam.id}, op: '${e.seam.op}',`
-            + ` stand: new Tile(${e.seam.stand.x}, ${e.seam.stand.z}, 0),`
-            + ` lands: new Tile(${e.seam.lands.x}, ${e.seam.lands.z}, 0) }`);
+            + ` at: new Tile(${e.seam.at.x}, ${e.seam.at.z}, 0), stand: new Tile(${e.seam.stand.x}, ${e.seam.stand.z}, 0),`
+            + ` lands: new Tile(${e.seam.lands.x}, ${e.seam.lands.z}, 0)`
+            + (e.seam.minStage === undefined ? '' : `, minStage: ${e.seam.minStage}`)
+            + (e.seam.maxStage === undefined ? '' : `, maxStage: ${e.seam.maxStage}`) + ' }');
     }
     console.log(rows.join(',\n'));
     console.log('];');

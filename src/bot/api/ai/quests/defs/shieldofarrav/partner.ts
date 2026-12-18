@@ -115,6 +115,7 @@ export function handoffStep(handoff: ArravHandoff, gang: ArravGang): QuestStep {
     return {
         kind: 'custom',
         cooperative: true,
+        handoffAt: SOA_TILE.RENDEZVOUS,
         name: `${handoff} with ${ArravConfig.partner}`,
         run: log => runHandoff(handoff, gang, log)
     };

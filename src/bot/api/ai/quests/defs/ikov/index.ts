@@ -1,5 +1,6 @@
 // docs/QUESTS.md
 import { customStep, talkTo, waitForJournal, waitStep } from '../../engine/questSteps.js';
+import { spilloverStep } from '../../engine/provisioning.js';
 import { Game } from '../../../../game/Game.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
 import { Skills } from '../../../../skills/Skills.js';
@@ -63,12 +64,12 @@ const WARRIOR_FOOD = 8;
 const WARRIOR_FOOD_FLOOR = 2;
 
 // Why: the lava bridge weighs the pack, and stackables are free, so the trim is about the non-stackables the surface legs leave behind, the yew shortbow (3lb) and the iron axe most of all.
-const BRIDGE_KEEP = ['coins', 'candle', 'tinderbox', 'knife', 'pendant', 'boots of lightness', 'ice arrows', 'lever', ...IKOV_FOODS];
+const BRIDGE_KEEP = ['coins', 'candle', 'tinderbox', 'knife', 'pendant', 'boots of lightness', 'ice arrows', 'lever', ...IKOV_FOODS.map(name => name.toLowerCase())];
 const BRIDGE_WORN = new Set(['boots of lightness', 'pendant of lucien']);
 
 /** Bank whatever the crossing cannot afford to carry, before the bot is underground with no booth. */
 function bridgeTrimStep(snap: QuestSnapshot): QuestStep | null {
-    const trim = trimStep(snap, BRIDGE_KEEP);
+    const trim = spilloverStep(snap, BRIDGE_KEEP);
     if (trim) return trim;
     if ([...snap.worn].some(name => !BRIDGE_WORN.has(name))) {
         return { kind: 'custom', name: 'remove equipment for the lava bridge', run: async () => {
@@ -82,23 +83,11 @@ function bridgeTrimStep(snap: QuestSnapshot): QuestStep | null {
 }
 
 /** Winelda's 20 roots are 20 slots; only coins, food and the pendant ride with them. */
-const ROOTS_KEEP = ['coins', 'pendant', 'limpwurt root', ...IKOV_FOODS];
+const ROOTS_KEEP = ['coins', 'pendant', 'limpwurt root', ...IKOV_FOODS.map(name => name.toLowerCase())];
 
 // Why: keeping the farm's food leaves 19 slots for a 20-root withdraw, which retries until the watchdog fires.
 /** Nothing rides to Winelda but her roots and the pendant. */
 const FERRY_KEEP = ['coins', 'pendant', 'limpwurt root'];
-
-function rootsTrimStep(snap: QuestSnapshot, keep: readonly string[] = ROOTS_KEEP): QuestStep | null {
-    return trimStep(snap, keep);
-}
-
-function trimStep(snap: QuestSnapshot, keep: readonly string[]): QuestStep | null {
-    const spare = [...snap.inv.keys()].filter(name => !keep.some(k => name.includes(k)));
-    if (spare.length === 0) {
-        return null;
-    }
-    return { kind: 'deposit', keep: [...keep] };
-}
 
 /** Withdraw anything the next leg needs that the pack does not already hold. */
 function withdrawFor(snap: QuestSnapshot, wanted: { name: string; id: number; qty: number }[]): QuestStep | null {
@@ -117,15 +106,25 @@ function withdrawFor(snap: QuestSnapshot, wanted: { name: string; id: number; qt
 }
 
 // Why: the lava bridge fails at any non-negative weight, so the bow and the arrows stay in the bank until the ice-arrow leg is done.
-function dungeonKitStep(snap: QuestSnapshot): QuestStep | null {
+function bootsKitStep(snap: QuestSnapshot): QuestStep | null {
     const wanted: { name: string; id: number; qty: number }[] = [{ name: IKOV_NAME.KNIFE, id: IKOV_OBJ.KNIFE, qty: 1 }];
-    if (held(snap, IKOV_OBJ.LIT_CANDLE) === 0) {
-        wanted.push(
-            { name: IKOV_NAME.CANDLE, id: IKOV_OBJ.UNLIT_CANDLE, qty: 1 },
-            { name: IKOV_NAME.TINDERBOX, id: IKOV_OBJ.TINDERBOX, qty: 1 }
-        );
+    const canLight = held(snap, IKOV_OBJ.UNLIT_CANDLE) > 0 && held(snap, IKOV_OBJ.TINDERBOX) > 0;
+    if (!held(snap, IKOV_OBJ.LIT_CANDLE) && !canLight) {
+        if (heldOrBanked(snap, IKOV_OBJ.LIT_CANDLE) > 0) {
+            wanted.push({ name: IKOV_NAME.LIT_CANDLE, id: IKOV_OBJ.LIT_CANDLE, qty: 1 });
+        } else {
+            wanted.push(
+                { name: IKOV_NAME.CANDLE, id: IKOV_OBJ.UNLIT_CANDLE, qty: 1 },
+                { name: IKOV_NAME.TINDERBOX, id: IKOV_OBJ.TINDERBOX, qty: 1 }
+            );
+        }
     }
-    return withdrawFor(snap, wanted);
+    const withdraw = withdrawFor(snap, wanted);
+    if (withdraw) return withdraw;
+    if (!held(snap, IKOV_OBJ.KNIFE)) {
+        return { kind: 'grabGround', item: IKOV_NAME.KNIFE, anchor: IKOV_TILE.KNIFE_SPAWN, waitIfMissing: true };
+    }
+    return null;
 }
 
 function warriorStep(snap: QuestSnapshot): QuestStep {
@@ -194,16 +193,16 @@ export function decide(snap: QuestSnapshot, fletchingLevel?: number): QuestStep 
     if (stage === IKOV_STAGE.NOT_STARTED) {
         return talkTo(LUCIEN_START);
     }
-    if (!snap.bankKnown) {
-        return { kind: 'scanBank' };
-    }
-
     if (stage >= IKOV_STAGE.HELPING_ARMADYL) {
         return customStep('leave the temple and banish Lucien', finishForArmadyl);
     }
 
     if (stage >= IKOV_STAGE.PAID_WINELDA) {
         return customStep('join the Guardians of Armadyl', joinTheGuardians);
+    }
+
+    if (!snap.bankKnown) {
+        return { kind: 'scanBank' };
     }
 
     // Why: Lucien re-issues the pendant and the Door of Fear is shut without it; this sits below the stage-60 return so it can't fire on the far side of the lava, which has no walk back.
@@ -224,7 +223,7 @@ export function decide(snap: QuestSnapshot, fletchingLevel?: number): QuestStep 
         }
         // Why: 20 unstackable roots plus coins and food fill the pack, so anything else has to go before the withdraw can land.
         const gathered = heldOrBanked(snap, IKOV_OBJ.LIMPWURT_ROOT) >= ROOTS_WANTED;
-        const room = rootsTrimStep(snap, gathered ? FERRY_KEEP : ROOTS_KEEP);
+        const room = spilloverStep(snap, gathered ? FERRY_KEEP : ROOTS_KEEP);
         if (room) {
             return room;
         }
@@ -253,7 +252,7 @@ export function decide(snap: QuestSnapshot, fletchingLevel?: number): QuestStep 
             if (trim) {
                 return trim;
             }
-            const kit = dungeonKitStep(snap);
+            const kit = needBoots ? bootsKitStep(snap) : null;
             if (kit) {
                 return kit;
             }
@@ -288,7 +287,7 @@ export const ikov: QuestModule = {
     grind: ['Hobgoblin', 'Fire Warrior of Lesarkus', 'Lucien'],
     tools: IKOV_TOOLS,
     // Why: the ice cavern and the hobgoblin camp are crowds the bank may not dress for; 0.55 left 38 hp against 3 level-42 attackers and the bot died at 12 roots.
-    sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.75 },
+    sustain: { foods: IKOV_FOODS, eatBelowHp: 0.75 },
     readProgress: async () => {
         const stage = await readIkovStage();
         return stage === undefined ? undefined : { stage, flags: new Set<string>() };

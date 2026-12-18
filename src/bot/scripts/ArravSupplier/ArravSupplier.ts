@@ -106,7 +106,7 @@ export default class ArravSupplier extends LoopingBot {
         const ok = await this.runPhase(this.phase);
         this.failures = ok ? 0 : this.failures + 1;
         if (this.failures >= 8) {
-            ScriptRunner.stop(`'${this.phase}' failed 8 times in a row — stopping rather than looping`);
+            ScriptRunner.fail(`'${this.phase}' failed 8 times in a row — stopping rather than looping`);
             return;
         }
         return ok ? 600 : 2400;

@@ -1,3 +1,4 @@
+import pickaxes from './pickaxes.json';
 
 import { restockQuantity } from '../../data/restockQuantity.js';
 
@@ -31,14 +32,7 @@ export type ToolReq =
           equip?: boolean;
       };
 
-export const PICKAXES: readonly ToolTier[] = [
-    { name: 'Rune pickaxe', level: 41, attackLevel: 40 },
-    { name: 'Adamant pickaxe', level: 31, attackLevel: 30 },
-    { name: 'Mithril pickaxe', level: 21, attackLevel: 20 },
-    { name: 'Steel pickaxe', level: 6, attackLevel: 5 },
-    { name: 'Iron pickaxe', level: 1, attackLevel: 1 },
-    { name: 'Bronze pickaxe', level: 1, attackLevel: 1 }
-];
+export const PICKAXES: readonly ToolTier[] = pickaxes;
 
 // Why: This revision gates axe wielding on Attack, with no Woodcutting requirement.
 export const AXES: readonly ToolTier[] = [

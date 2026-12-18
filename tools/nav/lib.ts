@@ -1,9 +1,12 @@
 import fs from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 
 import { unzipSync } from 'fflate';
 
 import { bunzip2 } from '#/client/io/BZip2.js';
+
+export const defaultEngineDir = process.env.ENGINE_DIR ?? path.join(homedir(), 'code', 'rs2b2t-engine');
 
 export class Reader {
     readonly data: Uint8Array;

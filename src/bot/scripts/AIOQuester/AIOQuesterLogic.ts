@@ -56,6 +56,7 @@ export function selectSustainConsumable<T extends SustainInventoryItem>(
         candidates.push({ item, action, heal: foodHealAmount(name), policyFood });
     }
 
+    candidates.sort((a, b) => b.heal - a.heal);
     const fitting = hp > 0 && maxHp > 0
         ? candidates.find(candidate => hp + candidate.heal <= maxHp)
         : undefined;

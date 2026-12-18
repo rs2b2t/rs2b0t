@@ -4,11 +4,20 @@ import { SPELL_TELEPORTS } from '#/bot/event/webwalk/teleportCatalog.js';
 import { BLACK_DRAGON, GUTANOTH_BLUE, HEROES_BLUE, IRON_DRAGON, STEEL_DRAGON, derive, inputsPresent } from '../../../tools/nav/jive-safespots.js';
 
 describe('DRAGON_SITES', () => {
-    test('the two Taverley sites, the Heroes\' Guild pen, the Enclave and the two Brimhaven rooms are the entries, and every option resolves', () => {
-        expect(SITE_OPTIONS).toEqual(['taverley-blue', 'taverley-black', 'heroes-blue', 'gutanoth-blue', 'brimhaven-iron', 'brimhaven-steel']);
+    test('each hunting site is selectable and resolves to its definition', () => {
+        expect(SITE_OPTIONS).toEqual(['taverley-blue', 'taverley-black', 'heroes-blue', 'gutanoth-blue', 'brimhaven-iron', 'brimhaven-steel', 'kbd-lair']);
         for (const key of SITE_OPTIONS) {
             expect(siteFor(key).key).toBe(key);
         }
+    });
+
+    test('the KBD trip takes both potions and wears the shield for mage and melee', () => {
+        const site = siteFor('kbd-lair');
+        expect(site.target).toBe('King black dragon');
+        expect(site.antifire).toBe(true);
+        expect(site.antipoison).toBe(true);
+        expect(needsShield(site, 'mage')).toBe(true);
+        expect(needsShield(site, 'melee')).toBe(true);
     });
 
     test('an unknown key falls back to Taverley rather than throwing', () => {

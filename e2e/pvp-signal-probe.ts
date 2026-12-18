@@ -3,13 +3,14 @@
 
 //   HEADED=1 bun e2e/pvp-signal-probe.ts
 //   BASE=http://localhost:8888 bun e2e/pvp-signal-probe.ts
-import { appendFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { Page } from 'playwright-core';
 import { fail, launchBrowser, parseArgs } from './lib/harness.js';
 import { cheatQuiet, clearChatDialogs, mainlandAccount, maxmeAndClearDialogs, teleTo } from './tutorial/harness.js';
 
 const { base } = parseArgs(process.argv.slice(2), { base: process.env.BASE ?? 'http://localhost:8888' });
-const OUT = process.env.OUT ?? '/private/tmp/claude-501/-Users-elliottriplett-code-rs2b0t/cc2acb14-438d-4a98-8272-fd65bec50360/scratchpad/pvp-probe.jsonl';
+const OUT = process.env.OUT ?? join(import.meta.dir, '../out/pvp-probe.jsonl');
 const stamp = Date.now().toString(36).slice(-6);
 const VICTIM = process.env.VICTIM_NAME || `pvv${stamp}`;
 const ATTACKER = process.env.ATTACKER_NAME || `pva${stamp}`;
@@ -421,6 +422,7 @@ try {
     });
 
     await installSampler(victim, RETALIATE_VARP);
+    mkdirSync(dirname(OUT), { recursive: true });
     writeFileSync(OUT, '');
 
     /** Both parties in place and able to see each other before any attack. */

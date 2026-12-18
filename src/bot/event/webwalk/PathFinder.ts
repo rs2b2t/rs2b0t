@@ -747,6 +747,7 @@ export class PathFinder {
 
     /** Requires check with the path-local essence return, which can differ from the snapshot after an entry hop. */
     private edgeAllowedOnPath(edge: CompiledEdge, ctx: SearchContext, pathEssenceIdx: number): boolean {
+        if (ctx.policy?.denyTransportNames?.includes(edge.transport.locName)) return false;
         if (edge.kind && !kindAllowedByPolicy(edge.kind as TransportKind, ctx.policy)) return false;
         const { requires } = edge;
         const baseState = ctx.state;

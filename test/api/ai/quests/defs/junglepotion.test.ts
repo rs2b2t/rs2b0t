@@ -1,10 +1,17 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
+import Tile from '#/bot/geometry/Tile.js';
+import { Input } from '#/bot/input/Input.js';
 import {
     JP_STAGE,
     JUNGLE_HERBS,
     decide,
     herbForStage,
     junglepotion,
+    leavePothole,
     parseJungleJournal
 } from '#/bot/api/ai/quests/defs/junglepotion.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
@@ -43,6 +50,45 @@ describe('jungle potion herbs', () => {
     test('only the rogues purse is underground', () => {
         expect(JUNGLE_HERBS.filter(h => h.underground).map(h => h.key)).toEqual(['rogues purse']);
     });
+});
+
+test('leaves the Pothole from the rogues purse wall in one bank preparation call', async () => {
+    let here = new Tile(2850, 9477);
+    const approach = new Tile(2831, 9519);
+    const holds = new Tile(2830, 9522);
+    const surface = new Tile(2823, 3120);
+    let prompt = false;
+    const logs: string[] = [];
+    const patches = [
+        spyOn(reader, 'worldTile').mockImplementation(() => here),
+        spyOn(reader, 'locs').mockImplementation(() => [{
+            id: 2585, typecode: 2585 << 14, name: 'Hand holds', ops: ['Climb'], tile: holds, distance: here.distanceTo(holds)
+        }]),
+        spyOn(reader, 'toLocal').mockImplementation((x, z) => ({ lx: x - 2784, lz: z - 9472 })),
+        spyOn(Traversal, 'walkResilient').mockImplementation(async (dest, { radius }) => {
+            here = approach.distanceTo(dest) <= radius ? approach : Tile.from(dest);
+            return true;
+        }),
+        spyOn(Input, 'interactLoc').mockImplementation(() => {
+            prompt = true;
+            return true;
+        }),
+        spyOn(ChatDialog, 'canContinue').mockImplementation(() => prompt),
+        spyOn(ChatDialog, 'continue').mockImplementation(async () => {
+            prompt = false;
+            here = surface;
+            return true;
+        }),
+        spyOn(Execution, 'delayUntil').mockImplementation(async condition => condition()),
+        spyOn(Execution, 'delayTicks').mockResolvedValue(undefined)
+    ];
+    try {
+        const left = await leavePothole(line => logs.push(line));
+        expect(left, `${here} ${logs.join(' ')}`).toBe(true);
+        expect(here).toEqual(surface);
+    } finally {
+        for (const patch of patches) patch.mockRestore();
+    }
 });
 
 describe('parseJungleJournal', () => {

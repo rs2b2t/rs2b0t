@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 
-import { UP_ITEM } from '#/bot/api/ai/quests/defs/upass/areas.js';
-import { decide } from '#/bot/api/ai/quests/defs/upass/index.js';
+import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
+import { Equipment } from '#/bot/api/equipment/Equipment.js';
+import { stubProps } from '../../../lib/stubSingletons.js';
+import { UP_ITEM, UP_TILE } from '#/bot/api/ai/quests/defs/upass/areas.js';
+import { decide, upass } from '#/bot/api/ai/quests/defs/upass/index.js';
 import { UP_FLAG, UP_STAGE } from '#/bot/api/ai/quests/defs/upass/journal.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 
@@ -53,6 +56,42 @@ const kindOf = (step: unknown): string => (step as { kind: string }).kind;
 const reasonOf = (step: unknown): string => (step as { reason?: string }).reason ?? '';
 
 describe('Underground Pass decide()', () => {
+    test('claims the cavern on a cold start, including the cage, platforms and dwarf camp', () => {
+        for (const [x, z, level] of [[2382, 9598, 0], [2371, 9666, 0], [2173, 4725, 1], [2315, 9806, 0]]) {
+            expect(upass.resumeAt?.({ x, z, level })).toBe(true);
+        }
+        expect(upass.resumeAt?.({ x: 3103, z: 9572, level: 0 })).toBe(false);
+        expect(upass.resumeAt?.({ x: 2436, z: 3315, level: 0 })).toBe(false);
+    });
+
+    test.each([
+        [2501, 3381, 0, 'cross the wall into West Ardougne'],
+        [2655, 3283, 0, 'cross the wall into West Ardougne'],
+        [2500, 3300, 0, 'enter the underground pass'],
+        [2494, 9716, 0, 'take the damp cloth'],
+        [2486, 9716, 0, 'take the damp cloth'],
+        [2442, 9716, 0, 'cross the spiked grid'],
+        [2396, 9560, 0, 'climb out of the pit'],
+        [2416, 9674, 0, 'climb the well'],
+        [2371, 9666, 0, 'temple doors'],
+        [2173, 4725, 1, 'wall tunnel to the dwarves'],
+        [2321, 9915, 0, 'ask Nilhoof']
+    ] satisfies [number, number, number, string][])('stage five resumes at %i,%i,%i', (x, z, level, expected) => {
+        const step = decide(snapshot({ stage: UP_STAGE.ENTERED_MAIN_AREA, carried: KIT, tile: { x, z, level } }));
+        expect(nameOf(step)).toContain(expected);
+    });
+
+    test.each([
+        { x: 2321, z: 9915, level: 0 },
+        { x: 2341, z: 9916, level: 0 }
+    ])('stage six resumes on the basement floor at $x,$z', tile => {
+        const state = { stage: UP_STAGE.SPOKEN_NILHOOF, tile };
+        expect(nameOf(decide(snapshot(state)))).toContain('tinderbox from Klank');
+        const equipped = { ...state, carried: [UP_ITEM.TINDERBOX.id] };
+        expect(nameOf(decide(snapshot(equipped)))).toContain('climb back up');
+        expect(nameOf(decide(snapshot({ ...equipped, tile: UP_TILE.TUNNEL_TO_DWARVES })))).toContain('catch the witches cat');
+    });
+
     test('an unloaded journal waits rather than guessing a stage', () => {
         expect(kindOf(decide(snapshot({ journal: 'unknown' })))).toBe('wait');
     });
@@ -79,6 +118,24 @@ describe('Underground Pass decide()', () => {
         }
     });
 
+    test.each([[2373, 9595], [2382, 9598], [2376, 9610]])('resumes horn pickup from (%i,%i)', (x, z) => {
+        const undo = stubProps(Reachability, { canReach: tile => tile.x === 2375 && tile.z === 9604 });
+        try {
+            const step = decide(snapshot({ stage: 3, tile: { x, z, level: 0 }, carried: [UP_ITEM.RAILING.id] }));
+            expect(nameOf(step)).toContain('search the crushed cage');
+        } finally {
+            undo();
+        }
+    });
+
+    test('returns through the unicorn tunnel when interrupted before taking the horn', () => {
+        const tile = { x: 2371, z: 9666, level: 0 };
+        const step = decide(snapshot({ stage: 3, tile, carried: [UP_ITEM.RAILING.id] }));
+        expect(nameOf(step)).toContain('return through the unicorn tunnel');
+        const withHorn = decide(snapshot({ stage: 3, tile, carried: [UP_ITEM.RAILING.id, UP_ITEM.UNICORN_HORN.id] }));
+        expect(nameOf(withHorn)).toContain('crests');
+    });
+
     // Why: firing the arrow swaps the bow in and leaves the scimitar packed.
     test('the weapon goes back on before the paladins', () => {
         const step = decide(snapshot({
@@ -93,6 +150,43 @@ describe('Underground Pass decide()', () => {
     test('the kit is drawn before the quest is started', () => {
         const step = decide(snapshot({ banked: KIT }));
         expect(kindOf(step)).toBe('withdraw');
+    });
+
+    test('a stage zero resume buys the missing pass supplies before crossing the wall', () => {
+        const invIds = counts([[995, 925], [954, 3], [882, 5], 952, [379, 8], 2883, 2875, 1942, 1965, 2128, 1573]);
+        const snap = snapshot({
+            flags: [UP_FLAG.STARTED], invIds, wornNames: ['dragon longsword'],
+            banked: [[995, 3563410], [886, 232], [884, 2003], [379, 11]]
+        });
+        expect(decide(snap)).toMatchObject({ kind: 'buy', item: 'Bronze arrow', qty: 5, shop: { npc: 'Aemad' } });
+        invIds.set(882, 10);
+        expect(decide(snap)).toMatchObject({ kind: 'buy', item: 'Tinderbox', qty: 1, shop: { npc: 'Aemad' } });
+        invIds.set(590, 1);
+        expect(decide(snap)).toMatchObject({
+            kind: 'buy', item: 'Bucket', qty: 1, shop: { npc: 'Shop keeper', anchor: { x: 2641, z: 3171 } }
+        });
+        invIds.set(1925, 1);
+        expect(nameOf(decide(snap))).toContain('cross the wall');
+    });
+
+    test('a started pass with 24 bronze arrows buys only the missing bucket before crossing', () => {
+        const snap = snapshot({
+            flags: [UP_FLAG.STARTED], wornNames: ['rune longsword'],
+            carried: [[1891, 4], 2347, 1275, [995, 930], [954, 3], [882, 24], 590, 952, [379, 8], 845],
+            banked: [[995, 1765503], [886, 661], [884, 2782], [385, 949]]
+        });
+        expect(decide(snap)).toMatchObject({ kind: 'buy', item: 'Bucket', qty: 1 });
+        expect(nameOf(decide({ ...snap, invIds: new Map(snap.invIds).set(1925, 1) }))).toContain('cross the wall');
+    });
+
+    test('checks bank stock before buying arrows and waits if the shortfall is unaffordable', () => {
+        const carried: Stack[] = [[954, 3], [882, 5], 952, [379, 8], 2883];
+        const state = { flags: [UP_FLAG.STARTED], carried };
+        expect(decide(snapshot({ ...state, bankKnown: false }))).toMatchObject({ kind: 'scanBank' });
+        expect(decide(snapshot({ ...state, banked: [[882, 20], [995, 1000]] }))).toMatchObject({
+            kind: 'withdraw', items: [{ id: 882, qty: 5 }]
+        });
+        expect(reasonOf(decide(snapshot(state)))).toContain('Bronze arrow');
     });
 
     test('with the kit in the pack, an unstarted quest goes to King Lathas', () => {
@@ -209,6 +303,65 @@ describe('Underground Pass decide()', () => {
         expect(nameOf(step)).toContain('damp cloth');
     });
 
+    test('stage seven re-entry frees room for both the damp cloth and the wrapped arrow', async () => {
+        const invIds = counts([229, 1275, 2376, 233, 2396, [385, 8], [882, 10], 1971, 33, [995, 6953],
+            1917, [954, 3], 590, 952, 1925, 857, 1305, 1127, 1079]);
+        const freeSlots = () => 28 - [...invIds].reduce((used, [id, qty]) => used + (id === 882 || id === 995 ? 1 : qty), 0);
+        expect(freeSlots()).toBe(0);
+        const wornIds = new Set([1731, 1393]);
+        const snap = snapshot({
+            stage: UP_STAGE.FOUND_DOLL, flags: [UP_FLAG.ARROW_PARTS, UP_FLAG.DOLL_COMPLETE],
+            tile: { x: 2448, z: 9716, level: 0 }, invIds, freeSlots: freeSlots(),
+            wornNames: ['amulet of power', 'fire battlestaff'], wornIds,
+            carriedNames: ['yew shortbow', 'dragon longsword', 'rune platebody', 'rune platelegs']
+        });
+        const armour = new Map([['rune platebody', 1127], ['rune platelegs', 1079]]);
+        const undo = stubProps(Equipment, {
+            contains: name => snap.worn.has(name),
+            equip: async name => {
+                const id = armour.get(name);
+                if (!id || !invIds.delete(id)) throw new Error(`Unexpected equip: ${name}`);
+                snap.inv.delete(name);
+                snap.worn.add(name);
+                wornIds.add(id);
+                snap.freeSlots = freeSlots();
+                return true;
+            }
+        });
+        try {
+            for (const free of [1, 2]) {
+                const step = decide(snap);
+                if (step.kind !== 'custom' || !step.name.startsWith('wear ')) throw new Error(JSON.stringify(step));
+                expect(await step.run(() => {})).toBe(true);
+                expect(snap.freeSlots).toBe(free);
+            }
+        } finally {
+            undo();
+        }
+        expect(nameOf(decide(snap))).toContain('take the damp cloth');
+        invIds.set(UP_ITEM.DAMP_CLOTH.id, 1);
+        snap.freeSlots = freeSlots();
+        expect(nameOf(decide(snap))).toContain('wrap and light');
+    });
+
+    test('a full pack needs room to wrap a stack of arrows but can wrap the last arrow', () => {
+        const snap = snapshot({
+            stage: UP_STAGE.SPOKEN_KOFTIK, tile: AREA1, freeSlots: 0,
+            carried: [UP_ITEM.DAMP_CLOTH.id, [882, 2]], carriedNames: ['rune platelegs']
+        });
+        expect(nameOf(decide(snap))).toBe('wear rune platelegs');
+        expect(nameOf(decide({ ...snap, invIds: counts([UP_ITEM.DAMP_CLOTH.id, 882]) }))).toContain('wrap and light');
+    });
+
+    test('a full pack without spare armour stops before asking Koftik for cloth', () => {
+        const step = decide(snapshot({
+            stage: UP_STAGE.SPOKEN_KOFTIK, tile: AREA1, freeSlots: 0, carried: [882],
+            wornNames: ['shortbow'], carriedNames: [WEAPON, 'rune kiteshield']
+        }));
+        expect(step.kind).toBe('wait');
+        expect(reasonOf(step)).toContain('free slot');
+    });
+
     test('with the cloth it builds the fire arrow', () => {
         const step = decide(snapshot({
             stage: UP_STAGE.SPOKEN_KOFTIK,
@@ -273,6 +426,58 @@ describe('Underground Pass decide()', () => {
         ]) {
             expect(nameOf(decide(snapshot({ stage: UP_STAGE.PASSED_BRIDGE, tile })))).toContain('orbs');
         }
+    });
+
+    test('reclaims a lost doll before using elements or approaching Iban', () => {
+        for (const stage of [UP_STAGE.FOUND_DOLL, UP_STAGE.CONFRONTED_IBAN]) {
+            const flags = stage === UP_STAGE.FOUND_DOLL ? [UP_FLAG.ASHES_ON_DOLL] : [UP_FLAG.DOLL_COMPLETE];
+            const state = { stage, flags, carried: [UP_ITEM.SHADOW.id] };
+            expect(nameOf(decide(snapshot({ ...state, tile: UP_TILE.WITCH_CAT })))).toContain('down the wall tunnel');
+            for (const tile of [UP_TILE.NILHOOF, { x: 2353, z: 9890, level: 0 }]) {
+                expect(nameOf(decide(snapshot({ ...state, tile })))).toContain('reclaim the doll from Nilhoof');
+            }
+            const recovered = decide(snapshot({ ...state, tile: UP_TILE.NILHOOF,
+                carried: [UP_ITEM.DOLL.id, UP_ITEM.SHADOW.id] }));
+            expect(nameOf(recovered)).toContain(stage === UP_STAGE.FOUND_DOLL ? 'shadow over the doll' : 'climb back up');
+        }
+    });
+
+    test.each([
+        { x: 2328, z: 9853, level: 0 },
+        { x: 2353, z: 9842, level: 0 },
+        { x: 2333, z: 9866, level: 0 }
+    ])('climbs out before resuming the amulet hunt or opening the chest from $x,$z', tile => {
+        const flags = [UP_FLAG.ASHES_ON_DOLL, UP_FLAG.BLOOD_ON_DOLL, UP_FLAG.DOVE_ON_DOLL];
+        const amulets = [UP_ITEM.AMULET_DOOMION.id, UP_ITEM.AMULET_HOLTHION.id, UP_ITEM.AMULET_OTHAINIAN.id];
+        for (const count of [0, 1, 2, 3]) {
+            const state = { stage: UP_STAGE.FOUND_DOLL, flags, carried: [UP_ITEM.DOLL.id, ...amulets.slice(0, count)] };
+            expect(nameOf(decide(snapshot({ ...state, tile })))).toContain('climb back up');
+            expect(nameOf(decide(snapshot({ ...state, tile: UP_TILE.TUNNEL_TO_DWARVES }))))
+                .toContain(count === 3 ? 'sealed chest' : 'kill a demon');
+        }
+    });
+
+    test('stage seven replaces a lost spade before re-entering the pass', () => {
+        const progress = { stage: UP_STAGE.FOUND_DOLL, flags: [UP_FLAG.STARTED, UP_FLAG.DOLL_COMPLETE] };
+        expect(decide(snapshot({
+            ...progress, tile: { x: 3221, z: 3216, level: 0 }, carried: [1127, 1079, 1275], wornNames: [], bankKnown: false
+        })).kind).toBe('scanBank');
+
+        const restocked = { ...progress, carried: KIT.filter(item => item !== UP_ITEM.SPADE.id) };
+        expect(decide(snapshot({ ...restocked, banked: [952] }))).toMatchObject({
+            kind: 'withdraw', items: [{ id: 952, qty: 1 }]
+        });
+        const spawn = { x: 2574, z: 3331, level: 0 };
+        expect(decide(snapshot(restocked))).toMatchObject({ kind: 'grabGround', item: 'Spade', anchor: spawn, waitIfMissing: true });
+        expect(nameOf(decide(snapshot({ ...progress, tile: spawn, carried: KIT })))).toContain('cross the wall');
+    });
+
+    test('draws a banked doll on the mainland and otherwise re-enters the pass', () => {
+        const state = { stage: UP_STAGE.FOUND_DOLL, tile: ARDOUGNE, carried: KIT };
+        expect(decide(snapshot({ ...state, banked: [UP_ITEM.DOLL.id] }))).toMatchObject({
+            kind: 'withdraw', items: [{ id: UP_ITEM.DOLL.id, qty: 1 }]
+        });
+        expect(nameOf(decide(snapshot(state)))).toContain('cross the wall');
     });
 
     test('a finished doll at the confronted stage is thrown into the pit', () => {

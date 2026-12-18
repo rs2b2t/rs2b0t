@@ -50,6 +50,10 @@ export function gatheringTool(s: LevelerSnapshot, kind: 'axe' | 'pickaxe'): Requ
 
 export function meleeEquipment(s: LevelerSnapshot): Requirement[] {
     let coins = s.stock.coins ?? 0;
+    const ranked = (choices: Choice[], level: number) => {
+        const owned = s.preferOwnedMelee && choices.find(c => stockOf(s, c.item) > 0 && cost(s, level, c) === 0);
+        return owned ? [owned, ...choices] : choices;
+    };
     const dragons = DRAGON_WEAPONS.filter(item => (s.stock[item.toLowerCase()] ?? 0) > 0)
         .map(item => ({ item, level: 60, quest: 'Lost City' }));
     const slots: { level: number; choices: Choice[]; fallback: Choice }[] = [
@@ -71,16 +75,17 @@ export function meleeEquipment(s: LevelerSnapshot): Requirement[] {
             const minimum = Math.min(...next.choices.map(choice => cost(s, next.level, choice)));
             return sum + (Number.isFinite(minimum) ? minimum : 0);
         }, 0);
-        const need = choose(s, slot.level, slot.choices, slot.fallback, coins - remaining);
+        const need = choose(s, slot.level, ranked(slot.choices, slot.level), slot.fallback, coins - remaining);
         if (!(s.stock[requirementKey(need).toLowerCase()] > 0)) {
             const offer = supplyOffer(need.item);
             if (offer) coins -= purchaseBudget(offer, 1);
         }
         return { ...need, equip: true };
     });
-    const helmet = metals.flatMap(metal => [
+    const helmets = metals.flatMap(metal => [
         { ...metal, item: `${metal.item} full helm` }, { ...metal, item: `${metal.item} med helm` }
-    ]).find(choice => {
+    ]);
+    const helmet = ranked(helmets, s.levels.defence).find(choice => {
         const price = cost(s, s.levels.defence, choice);
         return price === 0 || price <= coins - 200;
     });

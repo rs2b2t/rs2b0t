@@ -7,7 +7,8 @@ import { Locs } from '../../../../locs/Locs.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { findSceneTarget, driveUntil, settleScene } from '../../exec/prompts.js';
 import { HD_ID, HD_ITEM, HD_LOC, HD_TILE } from './areas.js';
-import { inBasement } from './lighthouse.js';
+import { Reach } from '../../../../walking/Reach.js';
+import { inBasement, inQuestLighthouse } from './lighthouse.js';
 
 /** The 6 slots of the strange wall, in the order they are loaded. */
 const SLOTS: readonly { id: number; item: string }[] = [
@@ -176,6 +177,28 @@ export async function openWallAndDescend(log: (m: string) => void): Promise<bool
     }
     await settleScene();
     return true;
+}
+
+export async function leaveForSupplies(log: (m: string) => void): Promise<boolean> {
+    const here = Game.tile();
+    if (!here) return false;
+    const cross = async (name: string, op: string, near: Tile, expect: () => boolean, id?: number) =>
+        await Reach.locOp({ name, op, near, expect, id, log }) === 'done' && expect();
+    if (inCavern(here)) return cross(HD_LOC.LADDER, 'Climb', HD_TILE.CAVERN_LANDING.translate(0, -2), () => inBasement(Game.tile()), 4413);
+    if (inBasement(here)) {
+        if (here.z >= 4627) return cross(HD_LOC.WALL, 'Open', HD_TILE.WALL_NORTH.translate(-2, 0), () => (Game.tile()?.z ?? Infinity) < 4627, 4546);
+        return cross(HD_LOC.LADDER, 'Climb', HD_TILE.BASEMENT_LADDER, () => inQuestLighthouse(Game.tile()), 4412);
+    }
+    if (here.level > 0) {
+        const stand = here.level === 1 ? HD_TILE.QUEST_STAIRS_L1 : inQuestLighthouse(here) ? HD_TILE.QUEST_STAIRS_L2 : HD_TILE.REAL_STAIRS_L2;
+        return cross(HD_LOC.STAIRS, 'Climb-down', stand, () => (Game.tile()?.level ?? Infinity) < here.level);
+    }
+    const door = HD_TILE.QUEST_LIGHTHOUSE_L0.translate(0, -1);
+    if (!(await Traversal.walkResilient(door, { radius: 0, attempts: 3, timeoutMs: 30_000, log }))) return false;
+    return cross(HD_LOC.DOORWAY, 'Walk-through', door, () => {
+        const tile = Game.tile();
+        return tile !== null && HD_TILE.LIGHTHOUSE_DOOR.equals(tile);
+    });
 }
 
 // Why: completing teleports you into the post-quest cavern, a level-1 pocket of mapsquare 39_156 whose only exit is its iron ladder to the lighthouse ground floor.

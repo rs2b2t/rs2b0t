@@ -146,16 +146,46 @@ test('cake stealing first trains its required thieving level', () => {
 });
 
 test('Watchtower bat bones are looted from Giant bats without burying the output', () => {
-    const result = plan(snapshot(), { items: [{ item: 'Bat bones', count: 1 }] });
+    const s = snapshot();
+    Object.assign(s.stock, { 'black full helm': 1, coins: 14846888 });
+    const result = plan(s, { items: [{ item: 'Bat bones', count: 1 }] });
     expect(result.kind).toBe('activity');
     if (result.kind !== 'activity') return;
     expect(result.plan.script).toBe('AutoFighter');
     expect(result.plan.settings.target).toBe('Giant bat');
+    expect(result.plan.needs.filter(n => n.item.endsWith('helm')).map(n => n.item)).toEqual(['Black full helm']);
     expect(result.plan.settings.loot).toEqual(['Bat bones']);
     expect(result.plan.settings.buryBones).toBe(false);
     expect(result.plan.settings.buryBigBones).toBe(false);
     expect(result.plan.output).toEqual({ item: 'Bat bones', count: 1 });
     expect(result.plan.travel).toMatchObject({ x: 2589, z: 3478, level: 0 });
+});
+
+test('sources a missing spade from the Ardougne spawn during quest preparation', () => {
+    expect(plan(snapshot(), { items: [{ item: 'Spade', count: 1 }] })).toMatchObject({ kind: 'activity',
+        plan: { script: 'QuestGroundSupply', travel: { x: 2574, z: 3331 }, output: { item: 'Spade', count: 1 } } });
+});
+
+test('Legends uses a banked lockpick or prepares for the Yanille ground spawn', () => {
+    const s = snapshot();
+    const request = { items: [{ item: 'Lockpick', count: 1 }] };
+    s.stock.lockpick = 1;
+    expect(plan(s, request).kind).toBe('complete');
+    delete s.stock.lockpick;
+    expect(plan(s, request)).toMatchObject({ plan: { prerequisiteLevels: { agility: 57 } } });
+    s.levels.agility = 57;
+    expect(plan(s, request)).toMatchObject({ plan: { script: 'QuestGroundSupply', settings: { item: 'Lockpick' },
+        travel: { x: 2615, z: 9571, level: 0 }, needs: expect.arrayContaining([{ item: 'Knife', count: 1, carry: 1 }]) } });
+});
+
+test('Watch Tower mines gold and then smelts only the bars still needed', () => {
+    const s = snapshot();
+    const request = { items: [{ item: 'Gold bar', count: 1 }] };
+    expect(plan(s, request)).toMatchObject({ plan: { script: 'Miner', settings: { location: 'North Brimhaven Mine' } } });
+    s.stock['gold ore'] = 1;
+    expect(plan(s, request)).toMatchObject({ plan: { script: 'SmelterBot', settings: { bar: 'Gold' } } });
+    s.stock['gold bar'] = 1;
+    expect(plan(s, request).kind).toBe('complete');
 });
 
 test('Tai Bwo Wannai Trio seaweed is picked from the known coast spawn', () => {
@@ -213,4 +243,88 @@ test('agility potion preparation trains Herblore to 34 only when brewing is need
     expect(final.kind === 'activity' && final.queue.some(step => step.prerequisiteLevels?.herblore === 34)).toBe(true);
     s.stock['agility potion(3)'] = 2;
     expect(plan(s, request).kind).toBe('complete');
+});
+
+test('Legends makes an unpowered orb from available supplies or gathers them from scratch', () => {
+    const s = snapshot();
+    s.levels.crafting = 46;
+    const request = { items: [{ item: 'Unpowered orb', count: 1 }] };
+    for (const [output, script] of [
+        ['Glassblowing pipe', 'QuestGroundSupply'], ['Bucket of sand', 'QuestGroundSupply'],
+        ['Seaweed', 'QuestGroundSupply'], ['Soda ash', 'QuestGlassSupply'],
+        ['Molten glass', 'QuestGlassSupply'], ['Unpowered orb', 'QuestGlassSupply']
+    ] as const) {
+        expect(plan(s, request)).toMatchObject({ kind: 'activity', plan: { script, output: { item: output, count: 1 } } });
+        s.stock[output.toLowerCase()] = 1;
+    }
+    expect(plan(s, request).kind).toBe('complete');
+});
+
+test('a banked orb skips the glassblowing level requirement', () => {
+    const s = snapshot();
+    const request = { items: [{ item: 'Unpowered orb', count: 1 }] };
+    s.stock['unpowered orb'] = 1;
+    expect(plan(s, request).kind).toBe('complete');
+    delete s.stock['unpowered orb'];
+    s.stock.leather = 100;
+    s.stock.needle = 1;
+    s.stock.thread = 100;
+    expect(plan(s, request)).toMatchObject({ kind: 'activity', plan: { prerequisiteLevels: { crafting: 43 } } });
+    s.levels.crafting = 43;
+    expect(plan(s, request)).toMatchObject({ kind: 'activity', queue: expect.arrayContaining([
+        expect.objectContaining({ prerequisiteLevels: { crafting: 46 } })
+    ]) });
+});
+
+test('Legends sources each missing ingredient for twelve prayer doses', () => {
+    const s = snapshot();
+    const request = { items: [{ item: 'Prayer potion(4)', count: 3 }] };
+    s.stock['rune scimitar'] = 1;
+    s.stock['#99'] = 1;
+    expect(plan(s, request)).toMatchObject({ plan: { script: 'AutoFighter', output: { item: '#207', count: 3 } } });
+    s.stock['#207'] = 3;
+    expect(plan(s, request)).toMatchObject({ plan: { script: 'HerbCleaner', output: { item: 'Ranarr weed', count: 3 } } });
+    s.stock['ranarr weed'] = 3;
+    expect(plan(s, request)).toMatchObject({ plan: { script: 'HerbloreSecondaries', settings: { secondary: 'Snape grass' } } });
+    s.stock['snape grass'] = 4;
+    s.stock.coins = 0;
+    expect(plan(s, request)).toMatchObject({ plan: { script: 'QuestGroundSupply', output: { item: 'Vial', count: 3 } } });
+    s.stock.vial = 3;
+    expect(plan(s, request)).toMatchObject({ plan: { script: 'PotionMaker', settings: { outputId: 139, outputCount: 4 },
+        needs: expect.arrayContaining([{ item: 'Vial of water', count: 3, carry: 0 }]) } });
+    s.stock['prayer potion(3)'] = 4;
+    expect(plan(s, request)).toMatchObject({ plan: { script: 'QuestDecantPrayer', needs: [{ item: 'Prayer potion(3)', count: 2, carry: 2 }] } });
+    s.stock['prayer potion(4)'] = 3;
+    expect(plan(s, request).kind).toBe('complete');
+});
+
+test('partial prayer bottles can be combined without training Herblore', () => {
+    const s = snapshot();
+    s.levels.herblore = 1;
+    s.stock['prayer potion(1)'] = 2;
+    s.stock['prayer potion(2)'] = 1;
+    expect(plan(s, { items: [{ item: 'Prayer potion(4)', count: 1 }] })).toMatchObject({
+        plan: { script: 'QuestDecantPrayer', needs: [
+            { item: 'Prayer potion(1)', count: 2, carry: 2 }, { item: 'Prayer potion(2)', count: 1, carry: 1 }
+        ] }
+    });
+});
+
+test('decanting preserves partial bottles requested for the original quest pack', () => {
+    const s = snapshot();
+    const request = { items: [{ item: 'Prayer potion(4)', count: 1 }, { item: 'Prayer potion(1)', id: 143, count: 1 }] };
+    Object.assign(s.stock, { 'prayer potion(1)': 1, '#143': 1, 'prayer potion(3)': 1, '#99': 1, 'snape grass': 1 });
+    expect(plan(s, request)).toMatchObject({ plan: { script: 'PotionMaker', settings: { outputId: 139, outputCount: 2 } } });
+    s.stock['prayer potion(3)'] = 2;
+    expect(plan(s, request)).toMatchObject({ plan: { script: 'QuestDecantPrayer', needs: [{ item: 'Prayer potion(3)', count: 2, carry: 2 }] } });
+});
+
+test('a missing prayer brew trains Herblore to 38', () => {
+    const s = snapshot();
+    s.levels.herblore = 37;
+    s.quests['Druidic Ritual'] = true;
+    Object.assign(s.stock, { 'guam leaf': 14, 'eye of newt': 14, 'vial of water': 14 });
+    expect(plan(s, { items: [{ item: 'Prayer potion(4)', count: 1 }] })).toMatchObject({
+        plan: { script: 'PotionMaker', prerequisiteLevels: { herblore: 38 } }
+    });
 });

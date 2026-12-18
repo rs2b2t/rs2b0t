@@ -1,12 +1,10 @@
 import { expect, test } from 'bun:test';
 import JiveDemons from '#/bot/scripts/JiveDemons/JiveDemons.js';
 import JiveDragons from '#/bot/scripts/JiveDragons/JiveDragons.js';
-import JiveKBD from '#/bot/scripts/JiveKBD/JiveKBD.js';
 
 for (const [Script, route] of [
     [JiveDemons, 'walk back to the demons'],
-    [JiveDragons, 'walk back to the dragons'],
-    [JiveKBD, 'walk the wilderness']
+    [JiveDragons, 'walk back to the dragons']
 ] as const) {
     test(`${Script.name} keeps hunt counters and safespots per instance`, () => {
         const bot = new Script();

@@ -18,7 +18,7 @@ class Runner implements PanelRunner {
     starts: string[] = [];
     stops = 0;
     private listeners = new Set<() => void>();
-    start(meta: ScriptMeta): void { this.starts.push(meta.name); this.meta = meta; this.setState('running'); }
+    start(meta: ScriptMeta, paused = false): void { this.starts.push(meta.name); this.meta = meta; this.setState(paused ? 'paused' : 'running'); }
     stop(): void { this.stops++; if (['running', 'paused'].includes(this.state)) this.setState('stopping'); }
     pause(): void { this.setState('paused'); }
     resume(): void { this.setState('running'); }
@@ -496,4 +496,67 @@ test('configuration times out without writing or starting and later changes stil
     expect(runner.starts).toEqual([]);
     await client.configureScript('RosterOther', null, false);
     expect(client.selectedScript()).toBe('RosterOther');
+});
+
+
+test('reload drains the selected script and preserves its paused state', async () => {
+    const current = ScriptRegistry.get('RosterDemo')!;
+    const next = { ...current, version: '2' };
+    const owns = spyOn(ScriptRegistry, 'ownsBuiltin').mockReturnValue(true);
+    try {
+        panel = new BotPanel(root, BotHost, undefined, runner, { prepare: async () => () => ScriptRegistry.register(next) });
+        expect(root.querySelector('.rs2b0t-title button')?.textContent).toBe('Reload script');
+        const stop = Array.from(root.querySelectorAll('button')).find(button => button.textContent === 'Stop')!;
+        expect(Array.from(stop.parentElement!.children, el => el.textContent)).toEqual(['Start', 'Pause', 'Stop']);
+        panel.startRosterScript();
+        runner.pause();
+        const loading = panel.reloadScript();
+        await Promise.resolve();
+        expect(runner.stops).toBe(1);
+        expect(runner.starts).toHaveLength(1);
+        runner.setState('stopped');
+        expect(await loading).toContain('Still paused');
+        expect(runner.meta).toBe(next);
+        expect(runner.state).toBe('paused');
+    } finally { owns.mockRestore(); }
+});
+
+test('operator stop during a download cancels the reload', async () => {
+    const download = Promise.withResolvers<() => void>();
+    panel = new BotPanel(root, BotHost, undefined, runner, { prepare: () => download.promise });
+    panel.startRosterScript();
+    const loading = panel.reloadScript();
+    panel.stopScript();
+    download.resolve(() => { throw new Error('unexpected install'); });
+    await expect(loading).rejects.toThrow('changed while checking');
+    expect(runner.starts).toHaveLength(1);
+});
+
+test('a failed download leaves the existing script running', async () => {
+    panel = new BotPanel(root, BotHost, undefined, runner, { prepare: async () => { throw new Error('offline'); } });
+    panel.startRosterScript();
+    await expect(panel.reloadScript()).rejects.toThrow('offline');
+    expect(runner.stops).toBe(0);
+    expect(runner.state).toBe('running');
+});
+
+test.each(['idle', 'running', 'paused'] as const)('shared update reloads only the selected %s profile after draining', async state => {
+    const release = { host: 'wall-host-next.js', file: 'wall-builtins-next.js', runtime: 'next' };
+    const owns = spyOn(ScriptRegistry, 'ownsBuiltin').mockReturnValue(true);
+    const requests: unknown[][] = [];
+    try {
+        panel = new BotPanel(root, BotHost, undefined, runner, { prepare: async () => release },
+            (...args) => { requests.push(args); });
+        if (state !== 'idle') panel.startRosterScript();
+        if (state === 'paused') runner.pause();
+        const reload = panel.reloadScript();
+        await Promise.resolve();
+        if (state !== 'idle') {
+            expect(requests).toBeEmpty();
+            expect(runner.state).toBe('stopping');
+            runner.setState('stopped');
+        }
+        expect(await reload).toContain('Reloading this profile');
+        expect(requests).toEqual([[release, 'RosterDemo', state]]);
+    } finally { owns.mockRestore(); }
 });

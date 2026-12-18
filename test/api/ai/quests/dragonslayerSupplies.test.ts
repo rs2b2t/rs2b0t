@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 
 import { dragonslayer } from '#/bot/api/ai/quests/defs/dragonslayer/index.js';
-import { SUPPLY_GATHERS } from '#/bot/api/ai/quests/defs/dragonslayer/supplies.js';
+import { Inventory } from '#/bot/api/inventory/Inventory.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { smithNails, SUPPLY_GATHERS } from '#/bot/api/ai/quests/defs/dragonslayer/supplies.js';
 import { planProvisioning } from '#/bot/api/ai/quests/engine/provisioning.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
@@ -32,6 +34,20 @@ const ORE_LOAD = new Map([
 ]);
 
 describe('Dragon Slayer supply gathers', () => {
+    test('smiths nails at the west Varrock surface anvils', async () => {
+        const counts = spyOn(Inventory, 'count').mockImplementation(name => name === 'Steel bar' ? 1 : 0);
+        const hammer = spyOn(Inventory, 'contains').mockReturnValue(true);
+        const walk = spyOn(Traversal, 'walkResilient').mockResolvedValue(false);
+        try {
+            await smithNails(2, () => {}, snapshot());
+            expect(walk.mock.calls[0]).toMatchObject([{ x: 3188, z: 3425, level: 0 }, { radius: 0 }]);
+        } finally {
+            counts.mockRestore();
+            hammer.mockRestore();
+            walk.mockRestore();
+        }
+    });
+
     test('waits before acquiring bowl materials when Crafting is 7', () => {
         levels.mockReturnValue(7);
         const given = snapshot({ inv: ORE_LOAD, freeSlots: 0 });

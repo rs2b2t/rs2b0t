@@ -68,7 +68,7 @@ const STATS = [
     'smithing', 'mining', 'herblore', 'agility', 'thieving', 'runecraft'
 ];
 
-const DEPLOYED = ['botclient.js', 'botclient.js.map', 'navworker.js', 'navworker.js.map'];
+const DEPLOYED = ['navworker.js', 'navworker.js.map'];
 
 function deployBundle(): void {
     const engine = process.env.ENGINE_DIR ?? `${homedir()}/code/rs2b2t-engine`;
@@ -80,7 +80,7 @@ function deployBundle(): void {
     if (build.exitCode !== 0) {
         fail(`deploy: build:bot failed\n${build.stderr.toString()}`);
     }
-    const copy = Bun.spawnSync(['sh', '-c', `cp ${DEPLOYED.map(f => `out/${f}`).join(' ')} "${botDir}/"`]);
+    const copy = Bun.spawnSync(['sh', 'tools/copy-wall-client.sh', botDir, ...DEPLOYED.map(file => `out/${file}`)]);
     if (copy.exitCode !== 0) {
         fail(`deploy: could not copy the bundles into ${botDir}`);
     }

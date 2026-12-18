@@ -45,9 +45,6 @@ try {
     await page.waitForFunction(() => Boolean(Reflect.get(globalThis, 'multibox')));
     console.log('wall booted');
     await page.click('#mbx-manage');
-    await page.fill('#mbx-vault-pass', 'roster-fixture');
-    await page.fill('#mbx-vault-confirm', 'roster-fixture');
-    await page.click('#mbx-vault-go');
     await page.locator('#mbx-roster').waitFor({ state: 'visible' });
     console.log('vault unlocked; modal opened');
     await page.keyboard.press('Escape');
@@ -215,8 +212,6 @@ try {
     await apply();
     await page.goto(`http://localhost:${server.port}/local.html`);
     await page.click('#mbx-manage');
-    await page.fill('#mbx-vault-pass', 'roster-fixture');
-    await page.click('#mbx-vault-go');
     await modal.waitFor({ state: 'visible' });
     if (await action('world').isVisible()) throw new Error('Local engine offers world switching');
     if (errors.length) throw new Error(errors.join('\n'));

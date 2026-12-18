@@ -9,7 +9,7 @@ const supplies = new Set([
     ...POTION_SECONDARIES.map(item => item.name.toLowerCase()),
     'herb', 'unfinished potion', 'coal', 'clay', 'soft clay', 'limestone', 'limestone brick', 'plank',
     'thread', 'feather', 'fishing bait', 'flax', 'bow string', 'wool', 'ball of wool', 'arrow shaft', 'headless arrow',
-    'cannonball', 'cow hide', 'leather', 'hard leather', 'dragonhide', 'vial', 'vial of water', 'unicorn horn',
+    'cannonball', 'cowhide', 'leather', 'hard leather', 'dragonhide', 'vial', 'vial of water', 'unicorn horn',
     'blue dragon scale', 'chocolate dust', 'swamp tar', 'swamp paste', 'ashes', 'soda ash', 'seaweed',
     'bucket of sand', 'molten glass', 'pot of flour', 'nails', 'silver dust', 'pure essence', 'rune essence'
 ]);

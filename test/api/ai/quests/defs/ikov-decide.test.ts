@@ -1,5 +1,6 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 
+import { reader } from '#/bot/adapter/ClientAdapter.js';
 import { ARROWS_WANTED, IKOV_NAME, IKOV_OBJ, ROOTS_WANTED } from '#/bot/api/ai/quests/defs/ikov/areas.js';
 import { decide } from '#/bot/api/ai/quests/defs/ikov/index.js';
 import { IKOV_STAGE } from '#/bot/api/ai/quests/defs/ikov/journal.js';
@@ -157,6 +158,32 @@ describe('Temple of Ikov decide', () => {
         expect(label(step)).toBe('custom:string the yew shortbow');
     });
 
+    test('stage 10 at Edgeville withdraws the banked lit candle before fetching the boots', () => {
+        const state = snap(IKOV_STAGE.STARTED, {
+            tile: { x: 3094, z: 3491, level: 0 },
+            inv: [[IKOV_OBJ.PENDANT_LUCIEN, 1], [IKOV_OBJ.KNIFE, 1], [IKOV_OBJ.TINDERBOX, 1]],
+            invNames: [['coins', 1000], ['tinderbox', 1], ['knife', 1], ['pendant of lucien', 1]],
+            bank: [[IKOV_OBJ.LIT_CANDLE, 1], [IKOV_OBJ.YEW_SHORTBOW, 1]]
+        });
+        expect(decide(state)).toEqual({ kind: 'withdraw', items: [{ name: IKOV_NAME.LIT_CANDLE, id: IKOV_OBJ.LIT_CANDLE, qty: 1 }] });
+        state.invIds = new Map([...state.invIds!, [IKOV_OBJ.LIT_CANDLE, 1]]);
+        expect(label(decide(state))).toBe('custom:fetch the boots of lightness');
+    });
+
+    test('a banked unlit candle needs a tinderbox in the dungeon pack', () => {
+        const state = snap(IKOV_STAGE.STARTED, {
+            inv: [[IKOV_OBJ.PENDANT_LUCIEN, 1], [IKOV_OBJ.KNIFE, 1]],
+            bank: [[IKOV_OBJ.UNLIT_CANDLE, 1], [IKOV_OBJ.TINDERBOX, 1], [IKOV_OBJ.YEW_SHORTBOW, 1]]
+        });
+        const step = decide(state);
+        expect(step.kind === 'withdraw' && step.items.map(item => item.id)).toEqual([IKOV_OBJ.UNLIT_CANDLE, IKOV_OBJ.TINDERBOX]);
+    });
+
+    test('a character who already owns a bow still sources a missing knife for the boots web', () => {
+        const state = snap(IKOV_STAGE.STARTED, { inv: KIT.filter(([id]) => id !== IKOV_OBJ.KNIFE) });
+        expect(decide(state)).toMatchObject({ kind: 'grabGround', item: IKOV_NAME.KNIFE });
+    });
+
     test('the whole kit banked sends the bot down for the boots', () => {
         const step = decide(snap(IKOV_STAGE.STARTED, { inv: [[IKOV_OBJ.PENDANT_LUCIEN, 1]], bank: KIT }));
         // Why: the pack is empty, so the candle and the knife are withdrawn before the descent.
@@ -179,6 +206,20 @@ describe('Temple of Ikov decide', () => {
         expect(step.kind).toBe('deposit');
         expect(step.kind === 'deposit' && step.keep).toContain('lobster');
         expect(step.kind === 'deposit' && step.keep).toContain('boots of lightness');
+    });
+
+    test('the bridge trim banks the axe once and leaves the unbankable toad alone', () => {
+        const kit = KIT.filter(([id]) => id !== IKOV_OBJ.YEW_SHORTBOW);
+        const state = snap(IKOV_STAGE.STARTED, {
+            inv: [...kit, [2875, 1], [IKOV_OBJ.IRON_AXE, 1]],
+            invNames: [['bloated toad', 1], ['iron axe', 1], ['pendant of lucien', 1], ['lit candle', 1], ['knife', 1], ['tinderbox', 1]],
+            bank: [[IKOV_OBJ.YEW_SHORTBOW, 1]]
+        });
+        const step = decide(state);
+        expect(step.kind === 'deposit' && step.keepIds).toContain(2875);
+        state.inv.delete('iron axe');
+        state.invIds = new Map([...kit, [2875, 1]]);
+        expect(label(decide(state))).toBe('custom:fetch the boots of lightness');
     });
 
     test('a pack of nothing but the crossing kit is not trimmed', () => {
@@ -351,9 +392,30 @@ describe('Temple of Ikov decide', () => {
     test('no food anywhere leaves the camp rather than fighting on', () => {
         const step = decide(snap(IKOV_STAGE.SPOKEN_WINELDA, {
             inv: [[IKOV_OBJ.PENDANT_LUCIEN, 1]],
+            tile: { x: 2911, z: 3284, level: 0 },
             bankCoins: 0
         }));
         expect(label(step)).toBe('custom:leave the hobgoblin camp');
+    });
+
+    test('at the retreat Kansas draws banked sharks and resumes farming with its four roots', () => {
+        const state = snap(IKOV_STAGE.SPOKEN_WINELDA, {
+            tile: { x: 2933, z: 3320, level: 0 },
+            inv: [[IKOV_OBJ.LIMPWURT_ROOT, 4]], bank: [[IKOV_OBJ.LIMPWURT_ROOT, 1]],
+            worn: ['pendant of lucien', 'rune longsword', 'boots of lightness', 'dragon vambraces'],
+            bankNames: [['shark', 949], ['swordfish', 707]], bankCoins: 1765506
+        });
+        state.wornIds = new Set([86, 1303, 1065, 89]);
+        const worn = spyOn(reader, 'equipment').mockReturnValue([
+            { id: 1303, slot: 3, name: 'Rune longsword', count: 1, comId: 0, ops: ['Remove'] }
+        ]);
+        try {
+            expect(decide(state)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Shark', qty: 10 }] });
+            expect(label(decide({ ...state, inv: new Map([['shark', 3], ['swordfish', 2]]) }))).toBe('custom:farm limpwurt roots (5/20)');
+            expect(decide({ ...state, bank: new Map() })).toMatchObject({ kind: 'wait', prepareItems: [{ item: 'Lobster', count: 10 }] });
+        } finally {
+            worn.mockRestore();
+        }
     });
 
     // Why: twenty unstackable roots plus coins and food fill the pack, so the withdraw cannot land on a pack still holding the dungeon kit.
@@ -365,6 +427,17 @@ describe('Temple of Ikov decide', () => {
         }));
         expect(step.kind).toBe('deposit');
         expect(step.kind === 'deposit' && step.keep).toContain('limpwurt root');
+    });
+
+    test('banking a batch of roots keeps the unbankable toad', () => {
+        const state = snap(IKOV_STAGE.SPOKEN_WINELDA, {
+            inv: [[IKOV_OBJ.PENDANT_LUCIEN, 1], [2875, 1], [379, 8], [IKOV_OBJ.LIMPWURT_ROOT, 16]],
+            invNames: [['bloated toad', 1], ['lobster', 8], ['limpwurt root', 16], ['pendant of lucien', 1]],
+            bankCoins: 0
+        });
+        state.freeSlots = 2;
+        const step = decide(state);
+        expect(step.kind === 'deposit' && step.keepIds).toContain(2875);
     });
 
     test('roots banked are withdrawn before the hand-over', () => {
@@ -399,6 +472,11 @@ describe('Temple of Ikov decide', () => {
     test('the spent roots never re-open the farm', () => {
         const step = decide(snap(IKOV_STAGE.PAID_WINELDA, { inv: [] }));
         expect(label(step)).toBe('custom:join the Guardians of Armadyl');
+    });
+
+    test('resuming past the ferry with an unread bank continues on the far side', () => {
+        expect(label(decide(snap(IKOV_STAGE.PAID_WINELDA, { bankKnown: false })))).toBe('custom:join the Guardians of Armadyl');
+        expect(label(decide(snap(IKOV_STAGE.HELPING_ARMADYL, { bankKnown: false })))).toBe('custom:leave the temple and banish Lucien');
     });
 
     test('the guardians joined ends in Lucien', () => {

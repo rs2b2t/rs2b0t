@@ -1,8 +1,13 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
+import Tile from '#/bot/geometry/Tile.js';
 import { reader } from '#/bot/adapter/ClientAdapter.js';
 import { QuestEngine, type QuestHost } from '#/bot/api/ai/quests/engine/QuestEngine.js';
 import type { QueueRow } from '#/bot/api/ai/quests/engine/queue.js';
 import { runemysteries } from '#/bot/api/ai/quests/defs/runemysteries.js';
+import { RG_TILE } from '#/bot/api/ai/quests/defs/regicide/areas.js';
+import { REGICIDE, RG_STAGE } from '#/bot/api/ai/quests/defs/regicide/journal.js';
+import { decide as decidePass, upass } from '#/bot/api/ai/quests/defs/upass/index.js';
+import { UP_TILE } from '#/bot/api/ai/quests/defs/upass/areas.js';
 import { doric } from '#/bot/api/ai/quests/defs/doric.js';
 import { goblinMailGatherStep } from '#/bot/api/ai/quests/defs/goblindiplomacy.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
@@ -63,6 +68,93 @@ test('automatic recovery catches travel loops without journal or inventory progr
     }
     expect(journal).toHaveBeenCalled();
     expect(engine['parked'].has('runemysteries')).toBe(false);
+});
+
+test('Regicide recovers repeated soldier failures across unreadable journal pages at the camp retreat', async () => {
+    const { engine, state, host } = fixture();
+    state.picked = new Set(['regicide']);
+    host.automaticRecovery = () => true;
+    const events: Parameters<NonNullable<QuestHost['reportQuest']>>[0][] = [];
+    host.reportQuest = event => { events.push(event); };
+    let reads = 0;
+    const spies = [
+        spyOn(Quests, 'status').mockImplementation(name => name === REGICIDE ? 'inProgress' : 'complete'),
+        spyOn(Quests, 'journal').mockImplementation(async () => ++reads % 2 ? ['I asked the tracker about the tracks.'] : []),
+        spyOn(Game, 'tile').mockReturnValue(RG_TILE.CAMP_RETREAT),
+        spyOn(Game, 'autoRetaliateOn').mockReturnValue(false),
+        spyOn(Skills, 'hpFraction').mockReturnValue(0.35),
+        spyOn(reader, 'inventory').mockReturnValue([]),
+        spyOn(reader, 'npcs').mockReturnValue([])
+    ];
+    restores.push(...spies.map(spy => () => spy.mockRestore()));
+
+    await execute(engine, 2);
+    expect(engine['traces'].get('regicide')).toMatchObject([
+        { step: 'kill the soldier in the dense wood', ok: false },
+        { step: 'Regicide journal stage unavailable', ok: true }
+    ]);
+    for (let i = 2; i < 158 && !events.length; i++) {
+        state.now += 4250;
+        await engine.execute();
+    }
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+        quest: 'regicide', stage: RG_STAGE.SPOKEN_TRACKER2, step: 'kill the soldier in the dense wood',
+        evidence: { tile: { x: 2217, z: 3166, level: 0 }, noProgress: 8 }
+    });
+    expect(reads).toBe(17);
+    expect(engine['recovery']?.mode).toBe('refresh');
+});
+
+test('first arrival in a new quest area credits travel once per area', async () => {
+    const { engine, state, host } = fixture();
+    host.automaticRecovery = () => true;
+    state.picked = new Set(['runemysteries']);
+    state.ok = true;
+    const original = runemysteries.travelArea;
+    let area = 'forest';
+    runemysteries.travelArea = () => area;
+    restores.push(() => { runemysteries.travelArea = original; });
+    await engine.execute();
+    state.now += 565_220;
+    area = 'mainland';
+    await engine.execute();
+    expect(engine['recovery']).toBeNull();
+    state.now += 300_001;
+    area = 'forest';
+    await engine.execute();
+    expect(engine['recovery']?.mode).toBe('refresh');
+});
+
+test('the first unicorn tunnel crossing gives the unlocked temple doors their own progress window', async () => {
+    const { engine, state, host } = fixture();
+    host.automaticRecovery = () => true;
+    state.picked = new Set(['upass']);
+    const status = spyOn(Quests, 'status').mockImplementation(name => name === upass.record.name ? 'inProgress' : 'complete');
+    restores.push(() => status.mockRestore());
+    let here = UP_TILE.WELL;
+    const steps: string[] = [];
+    const tile = spyOn(Game, 'tile').mockImplementation(() => here);
+    const journal = upass.readProgress;
+    upass.readProgress = async () => ({ stage: 7, flags: new Set(['dollComplete']) });
+    const decide = spyOn(upass, 'decide').mockImplementation(snap => {
+        const step = decidePass(snap);
+        return step.kind !== 'custom' ? step : { ...step, run: async () => { steps.push(step.name); return true; } };
+    });
+    restores.push(() => tile.mockRestore(), () => { upass.readProgress = journal; }, () => decide.mockRestore());
+    await engine.execute();
+    here = new Tile(2376, 9610);
+    state.now += 17_209;
+    await engine.execute();
+    here = UP_TILE.UNICORN_TUNNEL_RETURN;
+    state.now += 386_891;
+    await engine.execute();
+    expect(steps).toEqual(['climb the well into the second cavern', 'take the unicorn tunnel to the temple shelf', 'pass the unlocked temple doors']);
+    expect(engine['recovery']).toBeNull();
+    here = UP_TILE.TEMPLE_DOOR;
+    state.now += 300_001;
+    await engine.execute();
+    expect(engine['recovery']?.mode).toBe('refresh');
 });
 
 function fixture() {
@@ -177,6 +269,41 @@ for (const oracle of ['flags', 'stage'] as const) {
         expect(reads).toBe(9);
     });
 }
+
+test('an unreadable confirmation page still allows the next stage to clear a pending failure', async () => {
+    const { engine, state, host } = fixture();
+    host.automaticRecovery = () => true;
+    const original = runemysteries.readStage;
+    restores.push(() => { runemysteries.readStage = original; });
+    let stage: number | undefined = 1;
+    runemysteries.readStage = async () => stage;
+    await execute(engine, 8);
+    stage = undefined;
+    state.wait = true;
+    await engine.execute();
+    expect(engine['recovery']).toBeNull();
+    stage = 2;
+    state.wait = false;
+    await engine.execute();
+    expect(engine['recovery']).toBeNull();
+    expect(state.attempts).toBe(9);
+    expect(engine['noProgressCount']).toBe(1);
+});
+
+test('a successful action during a journal gap clears a pending failure', async () => {
+    const { engine, state, host } = fixture();
+    host.automaticRecovery = () => true;
+    const original = runemysteries.readStage;
+    restores.push(() => { runemysteries.readStage = original; });
+    runemysteries.readStage = () => state.ok ? undefined : 1;
+    await execute(engine, 8);
+    state.ok = true;
+    await engine.execute();
+    state.ok = false;
+    await engine.execute();
+    expect(engine['recovery']).toBeNull();
+    expect(state.attempts).toBe(10);
+});
 
 test('parks eight unchanged failures and runs the next quest', async () => {
     const { engine, state } = fixture();
@@ -600,6 +727,23 @@ for (const kind of ['wait', 'custom'] as const) {
     });
 }
 
+test('parks a stalled handoff at the rendezvous without banking the trade items', async () => {
+    const { engine, state, host } = fixture();
+    host.automaticRecovery = () => true;
+    host.waitingForPartner = () => false;
+    state.picked = new Set(['runemysteries']);
+    const decide = spyOn(runemysteries, 'decide').mockReturnValue({ kind: 'custom', name: 'take-key with Kansas', cooperative: true, handoffAt: new Tile(3094,3243), run: async () => false });
+    restores.push(() => decide.mockRestore());
+    await engine.execute();
+    for (let i = 0; i < 4; i++) {
+        state.now += 90_000;
+        await engine.execute();
+    }
+    expect(engine['parkedReasons'].get('runemysteries')).toEqual(['partner handoff stalled at the meeting point: take-key with Kansas']);
+    expect(engine['recovery']).toBeNull();
+    expect(engine['restartCounts'].size).toBe(0);
+});
+
 test('a live partner does not hide an unrelated stuck quest step', async () => {
     const { engine, state, host } = fixture();
     host.waitingForPartner = () => true;
@@ -647,4 +791,120 @@ test('a completed quest step returns to the tick-paced runner immediately', asyn
     await engine.execute();
     expect(state.attempts).toBe(1);
     expect(Execution.delayTicks).not.toHaveBeenCalled();
+});
+
+test('a new session resumes a selected journal quest before starting another', async () => {
+    const {engine, state} = fixture();
+    const journal = spyOn(Quests, 'status').mockImplementation(name => name === doric.record.name ? 'inProgress' : 'notStarted');
+    restores.push(() => journal.mockRestore());
+    await engine.execute();
+    expect(state.running).toBe('doric');
+});
+
+test('when two quests are in progress a new session resumes the saved quest', async () => {
+    const {host, state} = fixture();
+    await new QuestEngine(host, 'doric').execute();
+    expect(state.running).toBe('doric');
+});
+
+test('a restart waits for the saved quest journal before selecting another ready quest', async () => {
+    const {host, state} = fixture();
+    const journal = spyOn(Quests, 'status').mockImplementation(name => name === doric.record.name ? 'unknown' : 'notStarted');
+    restores.push(() => journal.mockRestore());
+    const engine = new QuestEngine(host, 'doric');
+    await engine.execute();
+    expect(state.running).toBeNull();
+    expect(state.bankActions).toEqual([]);
+    journal.mockReturnValue('inProgress');
+    await engine.execute();
+    expect(state.running).toBe('doric');
+});
+
+test('a saved quest excluded from the current queue cannot override the selection', async () => {
+    const {host, state} = fixture();
+    state.picked.delete('doric');
+    await new QuestEngine(host, 'doric').execute();
+    expect(state.running).toBe('runemysteries');
+});
+
+test('reports a confirmed stall before refresh and closes it only after quest progression', async () => {
+    const { engine, state, host } = fixture();
+    host.automaticRecovery = () => true;
+    let stage = 2;
+    let line = 'Which route did you take?';
+    runemysteries.readStage = () => {
+        if (state.attempts >= 8) line = '';
+        return stage;
+    };
+    const dialogue = spyOn(reader, 'chatModalTexts').mockImplementation(() => line ? [line] : []);
+    restores.push(() => dialogue.mockRestore());
+    state.ore = 4;
+    const events: Parameters<NonNullable<QuestHost['reportQuest']>>[0][] = [];
+    host.reportQuest = event => { events.push(event); };
+    const journal = spyOn(Quests, 'journal').mockImplementation(async () => {
+        expect(events).toHaveLength(1);
+        state.ore = 0;
+        return [];
+    });
+    restores.push(() => journal.mockRestore());
+    await execute(engine, 8);
+    expect(events).toHaveLength(0);
+    await execute(engine, 2);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+        quest: 'runemysteries', step: 'gather ore', stage: 2, status: 'open',
+        evidence: { inventory: [[436, 4]], dialogue: ['Which route did you take?'], tile: { x: 3093, z: 3243, level: 0 } }
+    });
+    expect(events[0].evidence.trace).toHaveLength(8);
+    expect(journal).toHaveBeenCalledTimes(1);
+    await engine.execute();
+    expect(events).toHaveLength(1);
+    stage++;
+    await engine.execute();
+    expect(events).toHaveLength(2);
+    expect(events[1]).toMatchObject({ status: 'recovered', occurrence: events[0].occurrence, stage: 2, step: 'gather ore' });
+});
+
+test('death limit updates the first occurrence with the terminal cause', async () => {
+    const { engine, state, host } = fixture();
+    host.automaticRecovery = () => true;
+    const events: Parameters<NonNullable<QuestHost['reportQuest']>>[0][] = [];
+    host.reportQuest = event => { events.push(event); };
+    await engine.execute();
+    for (let death = 0; death < 3; death++) {
+        state.death = true;
+        await engine.execute();
+    }
+    expect(events.map(event => event.status)).toEqual(['open', 'blocked']);
+    expect(events[1].occurrence).toBe(events[0].occurrence);
+    expect(events[1].evidence.outcome).toContain('3 deaths');
+});
+
+test('skipping a quest does not produce a failure report', async () => {
+    const { engine, state, host } = fixture();
+    host.reportQuest = () => { throw new Error('unexpected report'); };
+    const log = spyOn(host, 'reportQuest');
+    await engine.execute();
+    state.skip = true;
+    await engine.execute();
+    expect(log).not.toHaveBeenCalled();
+});
+
+test('keeps a dialogue mismatch from the failed quest step after the menu closes', async () => {
+    const { engine, host } = fixture();
+    const mismatch = "no preferred option in [I've completed the quest. | Goodbye.]";
+    const events: Parameters<NonNullable<QuestHost['reportQuest']>>[0][] = [];
+    host.reportQuest = event => { events.push(event); };
+    const decide = spyOn(runemysteries, 'decide').mockReturnValue({
+        kind: 'custom', name: 'talk to Radimus', run: async log => {
+            log('unrelated raw sublog');
+            log(mismatch);
+            return false;
+        }
+    });
+    restores.push(() => decide.mockRestore());
+    await execute(engine, 8);
+    expect(events).toHaveLength(1);
+    expect(events[0].evidence.trace).toContainEqual({ step: 'talk to Radimus', ok: false, ms: 0, dialogueMismatch: mismatch });
+    expect(JSON.stringify(events)).not.toContain('unrelated raw sublog');
 });

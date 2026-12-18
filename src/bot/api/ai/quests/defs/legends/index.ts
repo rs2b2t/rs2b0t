@@ -1,10 +1,10 @@
-import { customStep as step, waitForJournal, waitStep } from '../../engine/questSteps.js';
+import { customStep as step, prepareItem, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
-import { LQ_ID, LQ_ITEM, LQ_NPC, LQ_STAGE, legendsArea, type LegendsArea } from './areas.js';
+import { LQ_ID, LQ_ITEM, LQ_NPC, LQ_STAGE, inOctagram, legendsArea, type LegendsArea } from './areas.js';
 import {
     askGujuoForWater,
     askForSeeds,
@@ -14,6 +14,7 @@ import {
     enterShamanCave,
     fillBowlFromPool,
     findPoolDried,
+    finishBraveryPotion,
     germinateSeeds,
     makeGoldenBowl,
     speakToUngadulu,
@@ -23,8 +24,8 @@ import { enterGuild, handInTotem, replaceMap, startQuest, takeMachete, takeTrain
 import { fight } from './fight.js';
 import { enterJungle, getBullroarer, leaveJungle, mapJungle, talkGujuo } from './jungle.js';
 import { legendsPocket, type LegendsPocket } from './pockets.js';
-import { climbDownWinch, climbOutOfTrials, descendToGemRoom, descendToWinch, takeBookOfBinding } from './trials.js';
-import { askForMoreSeeds, growTotemPole, replaceEvilTotem, takeGildedTotem } from './totem.js';
+import { climbDownWinch, descendToGemRoom, descendToWinch, dropTrialRocks, takeBookOfBinding } from './trials.js';
+import { growTotemPole, replaceEvilTotem, takeGildedTotem } from './totem.js';
 import {
     banishSourceDemon,
     chargeHeartCrystal,
@@ -45,6 +46,7 @@ import {
     ORB_RUNE_KIT,
     RUNE_KIT,
     SHOP_GP,
+    banked,
     coinTopUp,
     deposit,
     dressForCombat,
@@ -58,9 +60,8 @@ import {
     owned,
     PRAYER_POTIONS,
     potionTopUp,
-    potsBanked,
-    provision,
     potsHeld,
+    provision,
     sourceBankOnly,
     sourceFrom,
     sourceGems,
@@ -69,7 +70,8 @@ import {
     warnLegendsReadiness
 } from './supplies.js';
 import { LQ_SHOP } from './areas.js';
-import { BRAVERY_HERBS, identifyHerb, pickHerb } from './gather.js';
+import { ARDRIGAL, SNAKE_WEED } from '../../data/jungleHerbs.js';
+import { identifyHerb, pickHerb } from './gather.js';
 import { readLegendsProgress } from './journal.js';
 import { driveUntil } from './scene.js';
 
@@ -143,8 +145,8 @@ const BOWLS: readonly number[] = [
 
 /** What the quest is done with, given where it has got to. */
 function spentNow(snap: QuestSnapshot): number[] {
-    const spent: number[] = [LQ_ID.SWAMP_ROCK, LQ_ID.VIAL];
-    if (held(snap, LQ_ID.MAP_COMPLETE) > 0 || (snap.stage ?? 0) >= LQ_STAGE.MAPPED_JUNGLE) {
+    const spent: number[] = [LQ_ID.VIAL];
+    if (held(snap, LQ_ID.MAP_COMPLETE) > 0 || (!held(snap, LQ_ID.MAP) && (snap.stage ?? 0) >= LQ_STAGE.MAPPED_JUNGLE)) {
         spent.push(LQ_ID.PAPYRUS, LQ_ID.CHARCOAL);
     }
     // Why: The hammer is done after forging, and the machete can cut the reed without the knife.
@@ -268,8 +270,8 @@ async function eatOne(log: (m: string) => void): Promise<boolean> {
         log('no food left to eat for the slot');
         return false;
     }
-    await food.interact('Eat');
-    return Execution.delayUntilTicks(() => Inventory.free() > 0, 2);
+    if (!(await food.interact('Eat'))) return false;
+    return Execution.delayUntilTicks(() => Inventory.items().every(item => item.slot !== food.slot || item.id !== food.id), 2);
 }
 
 // Why: the pack is tightest through the trials and the fights want the most food, so the float is chosen by where the quest is.
@@ -282,6 +284,10 @@ function foodFor(snap: QuestSnapshot, stage: number): number {
     // Why: everything from the winch down is a fight, 3 aggressive guardians then the demon at the source, so the trials float ends where the trials do.
     if (held(snap, LQ_ID.BOOK_OF_BINDING) > 0 || stage >= LQ_STAGE.ENTER_LOWER_DUNGEON) {
         return FOOD.fight;
+    }
+    if (stage === LQ_STAGE.ASKED_GUJUO_WATER && held(snap, LQ_ID.GOLD_BOWL_BLESSED) && !held(snap, LQ_ID.HOLLOW_REED)) {
+        const foodSlots = heldFood(snap) + (snap.freeSlots ?? 28) - 1;
+        return Math.max(0, Math.min(FOOD.trials, foodSlots));
     }
     return stage >= LQ_STAGE.ASKED_GUJUO_WATER ? FOOD.trials : FOOD.jungle;
 }
@@ -339,20 +345,23 @@ const GUJUO_RESCUE_PREFER = [
 
 const acceptRescue = talkGujuo(GUJUO_RESCUE_PREFER, undefined, 150_000, 'I will release Ungadulu...');
 
-/** Gujuo is still wanted, so the roarer is still kit. */
-function needsGujuo(stage: number): boolean {
-    return stage >= LQ_STAGE.MAPPED_JUNGLE && stage < LQ_STAGE.RETURNED_TO_RADIMUS;
-}
-
-// Why: the forester wants a map to copy and the map goes the same way the roarer does; Radimus sells a replacement for 30 coins, but only while neither is held.
-
-/** Get a roarer back: buy a map if that went too, redraw it, then trade it. */
-function regainRoarer(snap: QuestSnapshot): QuestStep | null {
-    if (held(snap, LQ_ID.MAP_COMPLETE) > 0) {
-        return step('trade a copy of the map for the bull roarer', getBullroarer);
+function recoverJungleKit(snap: QuestSnapshot, stage: number): QuestStep | null {
+    const needsRoarer = stage < LQ_STAGE.GOT_GILDED_TOTEM && !held(snap, LQ_ID.GILDED_TOTEM) && !held(snap, LQ_ID.BULLROARER);
+    if (needsRoarer) {
+        const roarer = fromBank(snap, { id: LQ_ID.BULLROARER, name: LQ_ITEM.BULLROARER }, 1);
+        if (roarer) return roarer;
     }
-    if (held(snap, LQ_ID.MAP) === 0) {
-        return step('buy a replacement map from Radimus', replaceMap);
+    if (held(snap, LQ_ID.MAP_COMPLETE)) {
+        return needsRoarer ? step('trade a copy of the map for the bull roarer', getBullroarer) : null;
+    }
+    const hasNotes = held(snap, LQ_ID.MAP) > 0;
+    if (hasNotes && !needsRoarer && !held(snap, LQ_ID.GILDED_TOTEM)) return null;
+
+    const finished = fromBank(snap, { id: LQ_ID.MAP_COMPLETE, name: LQ_ITEM.MAP_COMPLETE }, 1);
+    if (finished) return finished;
+    if (!hasNotes) {
+        return fromBank(snap, { id: LQ_ID.MAP, name: LQ_ITEM.MAP }, 1)
+            ?? step('buy a replacement map from Radimus', replaceMap);
     }
     return fromShop(snap, MAP_KIT) ?? step('redraw the map of the Kharazi Jungle', mapJungle);
 }
@@ -402,11 +411,8 @@ function stageBowl(snap: QuestSnapshot): QuestStep {
     if (off) {
         return off;
     }
-    // Why: `stat_sub(prayer, 0, 90)` runs as the book opens, so the fight starts with 90% of the prayer bar gone and Protect from Melee lapses within the minute. `potionTopUp` answers null when the bank holds no flask, which walks into a level-187 demon and says nothing.
-    // Why: this is the last branch that still has a bank behind it. The fill is next and `jungle_tree` boils the bowl off on any chop back across the band.
-    const flask = held(snap, LQ_ID.BOOK_OF_BINDING) > 0 && potsHeld(snap) === 0 && potsBanked(snap) === 0;
-    if (flask) {
-        return waitStep('no prayer potion in the pack or the bank, and opening the book drains nine tenths of the prayer bar before the demon lands a blow');
+    if (held(snap, LQ_ID.BOOK_OF_BINDING) > 0 && potsHeld(snap) === 0) {
+        return inTheOpen(snap, prepareItem('Prayer potion(4)', FIGHT_POTS));
     }
     if (held(snap, LQ_ID.HOLLOW_REED) === 0) {
         return step('cut a hollow reed at the sacred pool', cutReed);
@@ -446,8 +452,8 @@ function stageBook(snap: QuestSnapshot): QuestStep {
     if (fightKit) {
         return fightKit;
     }
-    if (potsHeld(snap) === 0 && potsBanked(snap) === 0) {
-        return waitStep('no prayer potion in the pack or the bank, and opening the book drains nine tenths of the prayer bar before the demon lands a blow');
+    if (potsHeld(snap) === 0) {
+        return inTheOpen(snap, prepareItem('Prayer potion(4)', FIGHT_POTS));
     }
     return step('open the Book of Binding on Ungadulu', summonAndFight);
 }
@@ -478,19 +484,19 @@ const GUJUO_POTION_PREFER = [
 
 const askForRecipe = talkGujuo(GUJUO_POTION_PREFER, undefined, 150_000);
 
+const BRAVERY_MIXTURES = [
+    { id: LQ_ID.SNAKEWEED_MIXTURE, herb: ARDRIGAL },
+    { id: LQ_ID.ARDRIGAL_MIXTURE, herb: SNAKE_WEED }
+];
+
 function stagePotion(snap: QuestSnapshot): QuestStep {
     if (held(snap, LQ_ID.BRAVERY_POTION) > 0) {
         return descentKit(snap) ?? step('climb down the winch into the Viyeldi caves', descendLeg);
     }
-    if (held(snap, LQ_ID.SNAKEWEED_MIXTURE) > 0 && held(snap, LQ_ID.ARDRIGAL) > 0) {
-        return {
-            kind: 'useOn',
-            item: LQ_ITEM.ARDRIGAL,
-            targetKind: 'item',
-            target: LQ_ITEM.SNAKEWEED_MIXTURE,
-            anchor: LEG_BANK.karamja,
-            product: LQ_ITEM.BRAVERY_POTION
-        };
+    const mixtures = BRAVERY_MIXTURES.filter(mix => held(snap, mix.id) > 0);
+    const ready = mixtures.find(mix => held(snap, mix.herb.id) > 0);
+    if (ready) {
+        return step(`finish the bravery potion with ${ready.herb.name}`, log => finishBraveryPotion(ready.herb, ready.id, log));
     }
     const open = escapePocket(snap);
     if (open) {
@@ -499,7 +505,7 @@ function stagePotion(snap: QuestSnapshot): QuestStep {
     if (legendsArea(snap.tile) === 'jungle') {
         return step('cut back out of the Kharazi Jungle', leaveJungle);
     }
-    for (const herb of BRAVERY_HERBS) {
+    for (const herb of mixtures.length ? mixtures.map(mix => mix.herb) : [SNAKE_WEED, ARDRIGAL]) {
         if (held(snap, herb.id) > 0) {
             continue;
         }
@@ -584,21 +590,12 @@ function stageSpirit(snap: QuestSnapshot): QuestStep {
     return viyeldiStep(snap, 'push the boulder and hear Echned Zekin out', takeBlackDagger);
 }
 
+async function returnToUngadulu(log: (m: string) => void): Promise<boolean> {
+    return await climbLedges(log) && await enterOctagram(log, 'touch');
+}
+
 async function daggerToUngadulu(log: (m: string) => void): Promise<boolean> {
-    if (!(await climbLedges(log))) {
-        return false;
-    }
-    if (!(await climbOutOfTrials(log))) {
-        return false;
-    }
-    if (!(await enterShamanCave(log))) {
-        return false;
-    }
-    // Why: the flames block a use-on as surely as a step, so the dagger is handed over from inside the octagram.
-    if (!(await enterOctagram(log))) {
-        return false;
-    }
-    return tradeDaggerForSpell(log);
+    return await returnToUngadulu(log) && await tradeDaggerForSpell(log);
 }
 
 function stageSacredWater(snap: QuestSnapshot): QuestStep {
@@ -611,8 +608,6 @@ function stageSacredWater(snap: QuestSnapshot): QuestStep {
     return viyeldiStep(snap, 'shift the boulder and fill the bowl at the source', collectSacredWater);
 }
 
-// Why: the sapling is watered from the bowl and the walk back into the jungle boils it dry, so a bowl that arrives empty is a trip back to the source.
-
 function stageGrow(snap: QuestSnapshot): QuestStep {
     // Why: the carve moves the varp only when the pole is lifted, so for one tick the tree is done and the stage still says it is not.
     if (held(snap, LQ_ID.TOTEM_POLE) > 0) {
@@ -623,11 +618,30 @@ function stageGrow(snap: QuestSnapshot): QuestStep {
             return step('germinate the seeds in the bowl of sacred water', germinateSeeds);
         }
         if (held(snap, LQ_ID.YOMMI_SEEDS) === 0) {
-            return step('ask Ungadulu for another set of seeds', askForMoreSeeds);
+            for (const id of [LQ_ID.YOMMI_SEEDS_GERM, LQ_ID.YOMMI_SEEDS]) {
+                const count = banked(snap, id);
+                if (count > 0) {
+                    const take = fromBank(snap, { id, name: LQ_ITEM.YOMMI_SEEDS }, count);
+                    if (take) return inTheOpen(snap, take);
+                }
+            }
+            return inOctagram(snap.tile)
+                ? step('ask Ungadulu for another set of seeds', askForSeeds)
+                : step('return to Ungadulu for replacement Yommi seeds', returnToUngadulu);
         }
     }
     if (held(snap, LQ_ID.GOLD_BOWL_BLESSED_PURE) === 0) {
-        return viyeldiStep(snap, 'fill the bowl again at the source', collectSacredWater);
+        if (held(snap, LQ_ID.GOLD_BOWL_BLESSED) === 0) {
+            const bowl = fromBank(snap, { id: LQ_ID.GOLD_BOWL_BLESSED, name: LQ_ITEM.GOLD_BOWL_BLESSED }, 1);
+            return bowl ? inTheOpen(snap, bowl) : stageBowl(snap);
+        }
+        if (legendsArea(snap.tile) === 'viyeldiCaves') {
+            return step('fill the bowl again at the source', collectSacredWater);
+        }
+        if (legendsArea(snap.tile) === 'shamanCaves') {
+            return step('climb back out of the caves', leaveCaves);
+        }
+        return step('refill the blessed bowl at the restored jungle pool', fillBowlFromPool);
     }
     return step('grow a Yommi tree and carve a totem pole', growTotemPole);
 }
@@ -642,9 +656,8 @@ function stageReplace(snap: QuestSnapshot): QuestStep {
         if (kit) {
             return kit;
         }
-        // Why: same silence as the octagram: `potionTopUp` answers null when the bank has no flask, and Protect from Melee can't be raised on an empty prayer bar.
-        if (potsHeld(snap) === 0 && potsBanked(snap) === 0) {
-            return waitStep('no prayer potion in the pack or the bank, and replacing the totem spawns Nezikchened on the spot');
+        if (potsHeld(snap) === 0) {
+            return inTheOpen(snap, prepareItem('Prayer potion(4)', FIGHT_POTS));
         }
         return step('replace the evil totem and kill what comes out', replaceEvilTotem);
     }
@@ -652,6 +665,9 @@ function stageReplace(snap: QuestSnapshot): QuestStep {
 }
 
 export function decide(snap: QuestSnapshot): QuestStep {
+    if (snap.journal === 'inProgress' && (snap.stage ?? 0) < LQ_STAGE.COMPLETE && held(snap, LQ_ID.SWAMP_ROCK) > 0) {
+        return step('drop the trial rocks', dropTrialRocks);
+    }
     return makeRoom(snap, choose(snap));
 }
 
@@ -693,11 +709,9 @@ function choose(snap: QuestSnapshot): QuestStep {
         if (chop) {
             return chop;
         }
-        // Why: the roarer is the only way to summon Gujuo, wanted at the bowl, the recipe and the gilded totem, but the branch that trades for one only runs at stage 3.
-        // Why: a Jungle Savage takes a dislike to the noise, and the death that follows drops the roarer and the map together at stage 14.
-        const roarer = needsGujuo(stage) && held(snap, LQ_ID.BULLROARER) === 0 ? regainRoarer(snap) : null;
-        if (roarer) {
-            return roarer;
+        if (stage >= LQ_STAGE.MAPPED_JUNGLE && stage < LQ_STAGE.RETURNED_TO_RADIMUS) {
+            const missing = recoverJungleKit(snap, stage);
+            if (missing) return missing;
         }
     }
 

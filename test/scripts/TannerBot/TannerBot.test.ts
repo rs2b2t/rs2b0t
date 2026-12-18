@@ -70,7 +70,7 @@ describe('TannerBot bank withdrawal failures', () => {
     test('a transient withdrawal failure retries without stopping', async () => {
         const { bot, logs, stops } = setupBankLeg([{
             id: 1739,
-            name: 'Cow hide',
+            name: 'Cowhide',
             count: 100,
             slot: 4,
             comId: 5382,
@@ -82,8 +82,8 @@ describe('TannerBot bank withdrawal failures', () => {
 
         expect(continued).toBe(false);
         expect(stops()).toBe(0);
-        expect(logs.some(message => /100.*Cow hide.*retrying/i.test(message))).toBe(true);
-        expect(logs.some(message => /no Cow hide left/i.test(message))).toBe(false);
+        expect(logs.some(message => /100.*Cowhide.*retrying/i.test(message))).toBe(true);
+        expect(logs.some(message => /no Cowhide left/i.test(message))).toBe(false);
     });
 
     test('no visible hides waits without stopping the script', async () => {
@@ -93,6 +93,6 @@ describe('TannerBot bank withdrawal failures', () => {
 
         expect(continued).toBe(false);
         expect(stops()).toBe(0);
-        expect(logs).toContain('Cow hide not currently visible in the bank — waiting.');
+        expect(logs).toContain('Cowhide not currently visible in the bank — waiting.');
     });
 });

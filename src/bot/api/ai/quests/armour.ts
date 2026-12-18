@@ -1,4 +1,5 @@
 import { selectRuneLegs } from '../../../data/runeLegs.js';
+import { ITEM_BONUS_DB } from '../../../data/itembonusdb.js';
 import { ITEMS_BY_OBJ } from '../../../data/itemIndex.js';
 import { ITEM_DB } from '../../../data/itemdb.js';
 import { Skills } from '../../skills/Skills.js';
@@ -21,8 +22,8 @@ export type ArmourSlot = keyof typeof SHAPES;
 
 const METAL_ARMOUR = TIERS.flatMap(([tier, defence]) =>
     Object.values(SHAPES).flatMap(shapes => shapes.flatMap(shape => {
-        const item = ITEM_DB.find(record => record.name === `${tier} ${shape}`);
-        return item ? [{ id: item.id, name: item.name, slot: item.slot, defence, ranged: 0 }] : [];
+        const item = ITEMS_BY_OBJ.get(`${tier.toLowerCase()}_${shape.replace(' ', '_')}`);
+        return item ? [{ ...item, defence, ranged: 0 }] : [];
     })));
 
 const RANGED_ARMOUR = [
@@ -67,3 +68,38 @@ export function armourChoice(snap: QuestSnapshot, slot: ArmourSlot | 'front') {
             (snap.bankIds?.get(item.id) ?? snap.bank?.get(item.name.toLowerCase()) ?? 0) > 0) : undefined)
         ?? null;
 }
+
+function protection(id: number): number {
+    const bonus = ITEM_BONUS_DB[id];
+    return bonus ? bonus.stabDefence + bonus.slashDefence + bonus.crushDefence : 0;
+}
+
+const MELEE_PIECES = ITEM_DB.flatMap(item => {
+    const base = METAL_ARMOUR.find(piece => item.obj === piece.obj || item.obj.startsWith(piece.obj + '_'));
+    const dragon = ['dragon_chainbody', 'dragon_platelegs', 'dragon_med_helm', 'dragon_sq_shield'].includes(item.obj);
+    if (!item.slot || (!base && !dragon)) return [];
+    const quest = base?.obj === 'rune_platebody' ? 'Dragon Slayer' : item.obj === 'dragon_sq_shield' ? 'Legends Quest' : undefined;
+    return [{ ...item, defence: base?.defence ?? 60, quest }];
+});
+
+export function meleeArmourChoice(snap: QuestSnapshot, slot: ArmourSlot) {
+    const defence = snap.defence ?? Skills.level('defence');
+    let best = ITEM_DB.find(item => item.slot === slot && armourWorn(snap, item));
+    let score = best ? protection(best.id) : -1;
+    let priority = best ? 3 : 0;
+    for (const item of MELEE_PIECES) {
+        if (item.slot !== slot || item.defence > defence) continue;
+        const carried = armourHeld(snap, item);
+        const banked = snap.bankKnown && (snap.bankIds?.get(item.id) ?? snap.bank?.get(item.name.toLowerCase()) ?? 0) > 0;
+        if (!carried && !banked) continue;
+        const value = protection(item.id);
+        const location = carried ? 2 : 1;
+        if (value < score || (value === score && location <= priority) || (item.quest && !questDone(item.quest))) continue;
+        best = item;
+        score = value;
+        priority = location;
+    }
+    return best ?? null;
+}
+
+export const MELEE_ARMOUR_IDS = MELEE_PIECES.map(item => item.id);

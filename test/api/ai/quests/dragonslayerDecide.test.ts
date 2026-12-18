@@ -150,7 +150,7 @@ describe('Dragon Slayer decide()', () => {
     });
 
     test('the map is finished before anything else is fetched', () => {
-        // Why: the Duke's floor and the Dwarven Mine anvil both read as "the maze", so a run resumed at either errand routed to the wrong dungeon.
+        // Why: the Duke's floor and the Dwarven Mine both read as "the maze", so a run resumed at either errand routed to the wrong dungeon.
         const cases = [
             { carried: [DS_ID.MAZE_KEY] },
             { carried: [DS_ID.MAZE_KEY], flags: ['has-shield'] },

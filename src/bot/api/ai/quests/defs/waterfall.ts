@@ -17,6 +17,9 @@ import { Traversal } from '../../../walking/Traversal.js';
 import Tile from '../../../../geometry/Tile.js';
 import { GameMessages } from '../../../chatbox/gameMessages.js';
 import { questRecord } from '../data/quests.js';
+import { ITEM_DB } from '../../../../data/itemdb.js';
+import { foodForms } from '../../../combat/food.js';
+import { FOOD_FLOAT as FOOD_TARGET, QuestFood } from '../food.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { afterDialogueAction, talkThrough, walkWithHops, type LadderHop, type NpcStop } from '../exec/primitives.js';
 import { executeStep } from '../exec/steps.js';
@@ -57,14 +60,18 @@ const ITEM = {
 } as const satisfies Record<string, WaterfallItem>;
 
 const RUNES = [ITEM.AIR_RUNE, ITEM.EARTH_RUNE, ITEM.WATER_RUNE] as const;
-const FOODS: readonly WaterfallItem[] = [
-    { id: 1891, name: 'Cake' },
-    { id: 1893, name: '2/3 cake' },
-    { id: 1895, name: 'Slice of cake' },
-    { id: 2309, name: 'Bread' },
-    { id: 1901, name: 'Chocolate slice' }
-];
-const FOOD_TARGET = 8;
+const edibleByName = new Map(ITEM_DB.filter(item => item.consumable === 'eat')
+    .map(item => [item.name.toLowerCase().replaceAll(' ', ''), item]));
+
+function travelFoods() {
+    const forms = foodForms(QuestFood.name?.trim() || 'Cake');
+    const foods = forms.flatMap((name, index) => {
+        const item = edibleByName.get(name.replaceAll(' ', ''));
+        return item ? [{ id: item.id, name: item.name, bites: forms.length - index }] : [];
+    });
+    if (forms[0] === 'cake') foods.push({ id: 2309, name: 'Bread', bites: 1 }, { id: 1901, name: 'Chocolate slice', bites: 1 });
+    return foods;
+}
 
 // Why: refilling on any shortfall walked back to Ardougne for 1 fish mid-route.
 /** Food left before a bank trip is worth it, under the float it refills to. */
@@ -503,7 +510,7 @@ function sourceRope(snap: QuestSnapshot, bank: Tile = ARDOUGNE_BANK): QuestStep 
 }
 
 function foodCount(snap: QuestSnapshot): number {
-    return FOODS.reduce((total, food) => total + heldCount(snap, food), 0);
+    return travelFoods().reduce((total, food) => total + heldCount(snap, food), 0);
 }
 
 function needsFood(snap: QuestSnapshot): boolean {
@@ -514,7 +521,7 @@ function needsFood(snap: QuestSnapshot): boolean {
 }
 
 function withFood(ids: readonly number[]): readonly number[] {
-    return [...ids, ...FOODS.map(food => food.id)];
+    return [...ids, ...travelFoods().map(food => food.id)];
 }
 
 async function stealWaterfallCakes(log: (message: string) => void): Promise<boolean> {
@@ -538,7 +545,7 @@ async function stealWaterfallCakes(log: (message: string) => void): Promise<bool
         await Sustain.run();
         return !Game.inCombat();
     }
-    return result === 'stocked' && FOODS.reduce((total, food) => total + liveCount(food), 0) > FOOD_LOW;
+    return result === 'stocked' && travelFoods().reduce((total, food) => total + liveCount(food), 0) > FOOD_LOW;
 }
 
 export function sourceFood(snap: QuestSnapshot, bank: Tile = ARDOUGNE_BANK): QuestStep | null {
@@ -547,16 +554,18 @@ export function sourceFood(snap: QuestSnapshot, bank: Tile = ARDOUGNE_BANK): Que
     if (!snap.bankKnown) return scanBank(bank);
     let missing = FOOD_TARGET - held;
     if (snap.freeSlots !== undefined && snap.freeSlots < missing) {
-        return waitStep(`need ${missing} free slots for Waterfall cakes`);
+        return waitStep(`need ${missing} free slots for Waterfall food`);
     }
     const items: WithdrawItem[] = [];
-    for (const food of FOODS) {
+    for (const food of travelFoods()) {
         const qty = Math.min(missing, banked(snap, food));
-        if (qty > 0) items.push({ ...food, qty });
+        if (qty > 0) items.push({ name: food.name, id: food.id, qty });
         missing -= qty;
     }
-    return items.length > 0 ? withdraw(items, bank)
-        : customStep('steal Waterfall cakes', stealWaterfallCakes);
+    if (items.length) return withdraw(items, bank);
+    const chosen = QuestFood.name?.trim();
+    if (!chosen || chosen.toLowerCase() === 'cake') return customStep('steal Waterfall cakes', stealWaterfallCakes);
+    return { kind: 'wait', reason: `restock ${chosen} for Waterfall Quest`, prepareFood: { item: chosen, count: FOOD_TARGET } };
 }
 
 function nearBetty(snap: QuestSnapshot): boolean {
@@ -599,7 +608,7 @@ function inventoryHasOutsideIds(snap: QuestSnapshot, keepIds: readonly number[])
         return [...snap.invIds.keys()].some(id => !keepIds.includes(id));
     }
     const keepNames = new Set(
-        [...Object.values(ITEM), ...FOODS]
+        [...Object.values(ITEM), ...travelFoods()]
             .filter(item => keepIds.includes(item.id))
             .map(item => item.name.toLowerCase())
     );
@@ -621,7 +630,7 @@ const MAX_LOADOUT_COUNT = new Map<number, number>([
 ]);
 
 function maxLoadoutCount(id: number): number | undefined {
-    return FOODS.some(food => food.id === id) ? FOOD_TARGET : MAX_LOADOUT_COUNT.get(id);
+    return travelFoods().some(food => food.id === id) ? FOOD_TARGET : MAX_LOADOUT_COUNT.get(id);
 }
 
 function inventoryHasExcessKeptIds(snap: QuestSnapshot, keepIds: readonly number[]): boolean {
@@ -874,19 +883,21 @@ async function exitWaterfallDungeon(log: (message: string) => void): Promise<boo
 }
 
 function liveFoodBites(): number {
+    const foods = travelFoods();
     return Inventory.items().reduce((total, item) => {
-        if (item.noted || !FOODS.some(food => food.id === item.id)) return total;
-        return total + item.count * (item.id === 1891 ? 3 : item.id === 1893 ? 2 : 1);
+        const food = !item.noted && foods.find(food => food.id === item.id);
+        return food ? total + item.count * food.bites : total;
     }, 0);
 }
 
 async function healToHp(log: (message: string) => void, context: string, target: number, limit: number): Promise<boolean> {
+    const foods = travelFoods();
     let consumed = 0;
     let stalled = 0;
     for (let attempt = 0; attempt < limit + 3 && consumed < limit && stalled < 3; attempt++) {
         if (EventSignal.pending()) return false;
         if (Skills.effective('hitpoints') >= target) return true;
-        const food = Inventory.items().find(item => !item.noted && FOODS.some(food => food.id === item.id));
+        const food = Inventory.items().find(item => !item.noted && foods.some(food => food.id === item.id));
         if (!food) break;
         const hp = Skills.effective('hitpoints');
         const before = liveFoodBites();
