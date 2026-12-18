@@ -81,6 +81,7 @@ const KIT = ['spade', 'sextant', 'watch', 'chart'];
 const COMBAT_SKILLS = ['attack', 'strength', 'defence', 'hitpoints', 'ranged', 'magic'];
 const STALL_REATTACK_MS = 12_000;
 export const SPELL_RESUPPLY = 'Insufficient runes for spell training';
+export const AMMO_RESUPPLY = 'Out of ammunition for ranged training';
 export const missingTravelSupply = (item: string): string => `Missing travel supply: ${item}`;
 // Why: a drop the server never lets us take would otherwise pin the loot task forever; only give up after the same item and tile have failed this long.
 const LOOT_STUCK_MS = 30_000;
@@ -328,6 +329,7 @@ export default class AutoFighter extends TaskBot {
     private status = 'starting';
     private readonly fight = new Fight(this);
     private readonly lootDrops = new LootDrops(this);
+    readonly gear = new ReequipGear(this);
     private startedAt = Date.now();
     private lastBankAt = Date.now();
     private xpAtStart = 0;
@@ -481,7 +483,7 @@ export default class AutoFighter extends TaskBot {
             new DrinkPotions(this),
             new BuryBones(this),
             this.lootDrops,
-            new ReequipGear(this),
+            this.gear,
             this.solveClue!,
             new BankRun(this),
             new SetAttackStyle(this),
@@ -512,7 +514,7 @@ export default class AutoFighter extends TaskBot {
     }
 
     override stallDetails(): string {
-        return `${this.status}, camp ${ANCHOR} r${LEASH}, ${this.fight.targetDetails()}`;
+        return `${this.status}, camp ${ANCHOR} r${LEASH}, ${STYLE}, combat=${Game.inCombat()}, facing=${reader.selfFaceEntity()}, resume=${this.resumeAttack}, ${this.fight.targetDetails()}`;
     }
 
     override onPaint(ctx: CanvasRenderingContext2D): void {
@@ -875,7 +877,7 @@ class BankRun implements Task {
 
     reason(): string | null {
         if (this.bot.bankAfterSolve) return 'clue finished';
-        if (STYLE === 'mage' && fullyOutOfSupplies()) return `no casts left for ${SPELL}`;
+        if (fullyOutOfSupplies()) return STYLE === 'mage' ? `no casts left for ${SPELL}` : `out of ${AMMO}`;
         if (foodCount() === 0 && FOOD_WITHDRAW > 0 && !this.bot.bankFoodEmpty) return 'out of food';
         if (STYLE !== 'melee' && needStyleSupplies() && !this.bot.supplyKnownEmpty()) return `supplies below threshold (${supplyMetric()} < ${restockThreshold()})`;
         if (!AUTO_BANK) return null;
@@ -922,9 +924,10 @@ class BankRun implements Task {
         await this.restockStyleSupplies();
         this.bot.bankAfterSolve = false;
         this.bot.countTrip();
-        if (STYLE === 'mage' && needStyleSupplies() && (this.bot.delegated || fullyOutOfSupplies())) {
-            this.bot.setStatus(SPELL_RESUPPLY);
-            this.bot.requestFinish(SPELL_RESUPPLY);
+        if (fullyOutOfSupplies() || STYLE === 'mage' && this.bot.delegated && needStyleSupplies()) {
+            const resupply = STYLE === 'mage' ? SPELL_RESUPPLY : AMMO_RESUPPLY;
+            this.bot.setStatus(resupply);
+            this.bot.requestFinish(resupply);
             return;
         }
         this.bot.setStatus('heading back to the spot');
@@ -972,7 +975,7 @@ class BankRun implements Task {
         const after = totalAmmo();
         if (after < restockThreshold()) {
             this.bot.noteSupplyEmpty(true);
-            this.bot.log(`WARNING: bank can't supply ${AMMO} up to ${restockThreshold()} — pausing ammo bank runs (have ${after})`);
+            this.bot.log(`Have ${after} ${AMMO} after banking, below the refill threshold of ${restockThreshold()}`);
         } else {
             this.bot.noteSupplyEmpty(false);
             this.bot.log(`ammo ready: ${after} total (${wieldedAmmo()} quiver, ${Inventory.count(AMMO)} inventory)`);
@@ -1055,7 +1058,21 @@ class ArmSpecial implements Task {
 class ReequipGear implements Task {
     readonly label = 'Reequip gear';
     private lastFailLogAt = 0;
+    private retryReloadAt = 0;
     constructor(private bot: AutoFighter) {}
+    reloadDue(): boolean {
+        if (STYLE !== 'range') return false;
+        const worn = wieldedAmmo();
+        return worn < restockThreshold() && (worn === 0 || Date.now() >= this.retryReloadAt) && Inventory.count(AMMO) > 0;
+    }
+    private async reload(): Promise<boolean> {
+        if (Bank.isOpen() && !(await Bank.close())) return false;
+        const stack = Inventory.first(AMMO);
+        const op = stack?.actions().find(action => /wield|wear|equip/i.test(action));
+        const before = wieldedAmmo();
+        if (!stack || !op || !(await stack.interact(op))) return false;
+        return Execution.delayUntil(() => wieldedAmmo() > before, 3000);
+    }
     private candidates(): string[] {
         const gear = [...TRACKED_GEAR];
         if (STYLE === 'range' && !gear.some(g => g.toLowerCase() === AMMO.toLowerCase())) {
@@ -1065,9 +1082,14 @@ class ReequipGear implements Task {
     }
     validate(): boolean {
         if (this.bot.clueInProgress()) return false;
-        return this.candidates().some(g => !Equipment.contains(g) && Inventory.first(g) !== null);
+        return this.reloadDue() || this.candidates().some(g => !Equipment.contains(g) && Inventory.first(g) !== null);
     }
     async execute(): Promise<void> {
+        if (this.reloadDue() && Equipment.contains(AMMO)) {
+            this.bot.setStatus(`reloading ${AMMO}`);
+            if (await this.reload()) this.bot.resumeAttack = true;
+            else this.retryReloadAt = Date.now() + STALL_REATTACK_MS;
+        }
         for (const item of this.candidates()) {
             if (Equipment.contains(item)) {
                 continue;
@@ -1091,6 +1113,7 @@ class Fight implements Task {
     readonly label = 'Fight';
     private skipped = new Map<string, number>();
     private lastAttackAt = -Infinity;
+    private lastSkip?: { at: number; detail: string };
     constructor(private bot: AutoFighter) {}
     private stalled(): boolean {
         return this.bot.combatStalled(STALL_REATTACK_MS) && Date.now() - this.lastAttackAt >= STALL_REATTACK_MS;
@@ -1104,15 +1127,16 @@ class Fight implements Task {
         return null;
     }
     targetDetails(): string {
+        const skip = this.lastSkip ? `, last skip ${Math.floor((Date.now() - this.lastSkip.at) / 1000)}s ago: ${this.lastSkip.detail}` : '';
         const query = Npcs.query();
         const names = targetNames();
         if (names.length) query.name(...names);
         const nearest = query.nearest();
-        if (!nearest) return `no matching NPC loaded (${TARGET})`;
+        if (!nearest) return `no matching NPC loaded (${TARGET})${skip}`;
         let reason = this.blocked(nearest) ?? 'eligible';
         if (!nearest.actions().some(op => op.toLowerCase() === 'attack')) reason = 'no Attack action';
         else if (reason === 'eligible' && !nearest.targetsMe() && (this.skipped.get(this.key(nearest)) ?? 0) > Date.now()) reason = 'temporarily skipped';
-        return `nearest ${nearest.name} at ${nearest.tile()} (${reason})`;
+        return `nearest ${nearest.name} at ${nearest.tile()} (${reason}), index=${nearest.index}, combat=${nearest.inCombat}, targetsMe=${nearest.targetsMe()}${skip}`;
     }
     private reachable(npc: Npc): boolean {
         const tile = npc.tile(), here = Game.tile();
@@ -1124,6 +1148,7 @@ class Fight implements Task {
         return Reachability.canReach(tile, { maxSteps: 2048, adjacentOk: true });
     }
     private skip(npc: Npc, reason: string): void {
+        this.lastSkip = { at: Date.now(), detail: `${npc.name} at ${npc.tile()} (${reason})` };
         this.skipped.set(this.key(npc), Date.now() + 30_000);
         this.bot.log(`skipping ${npc.name} at ${npc.tile()} for 30s (${reason})`);
     }
@@ -1146,7 +1171,7 @@ class Fight implements Task {
         return Npcs.all().find(n => n.index === engaged.index && n.id === engaged.id && names.some(name => matchesEntityName(n.name, name))) ?? null;
     }
     validate(): boolean {
-        if (needEat() || Skills.hpFraction() < PANIC_AT || STYLE === 'mage' && fullyOutOfSupplies()) {
+        if (needEat() || Skills.hpFraction() < PANIC_AT || fullyOutOfSupplies()) {
             return false;
         }
         const target = this.findTarget();
@@ -1185,16 +1210,18 @@ class Fight implements Task {
             this.bot.resumeAttack = false;
             if (stalled) this.bot.log(`combat XP stalled; re-sent Attack to ${target.name}`);
         }
+        let retryReason = 'no attack dispatched';
         const status = await Reach.entityOp({
             find: () => {
                 const current = this.track(target);
                 return current && !this.blocked(current) ? current : null;
             },
             op: 'Attack',
+            onDispatch: sent => { retryReason = sent ? 'attack unconfirmed' : 'attack dispatch failed'; },
             expect: () => {
                 const current = this.track(target);
                 return ChatDialog.canContinue() || !current || current.targetsMe() && current.inCombat || current.health === 0 && current.snap.totalHealth > 0
-                    || STYLE === 'mage' && fullyOutOfSupplies();
+                    || fullyOutOfSupplies();
             },
             // a wandering target postpones the server's can't-reach verdict forever,
             // so probe the scene and open the blocking door ourselves (#293)
@@ -1204,7 +1231,9 @@ class Fight implements Task {
             log: message => this.bot.log(message)
         });
         if (status !== 'done' || ChatDialog.canContinue()) {
-            if (status !== 'done' && !EventSignal.pending() && !ChatDialog.canContinue() && !this.bot.died) this.skip(target, status);
+            if (status !== 'done' && !EventSignal.pending() && !ChatDialog.canContinue() && !this.bot.died) {
+                this.skip(target, status === 'retry' ? retryReason : status);
+            }
             return;
         }
         this.bot.resumeAttack = false;
@@ -1232,7 +1261,7 @@ class Fight implements Task {
                 if (here && gapTo(here, cur.networkTile(), cur.size) <= attackRangeFor(STYLE)) await cur.interact('Attack');
             }
             if (await this.bot.sipPotions()) return;
-            if (STYLE === 'range' && wieldedAmmo() < restockThreshold() && Inventory.count(AMMO) > 0) {
+            if (this.bot.gear.reloadDue()) {
                 this.bot.log(`ammo in quiver below ${restockThreshold()} — reloading from inventory`);
                 return;
             }

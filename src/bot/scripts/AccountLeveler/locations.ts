@@ -43,6 +43,7 @@ function miningSites(plan: ActivityPlan, s: LevelerSnapshot): Site[] {
     const sites: Site[] = [];
     for (const mine of MINING_LOCATIONS) {
         if (!mine.verified || !rocks.every(ore => mine.resources?.includes(String(ore).toLowerCase()))) continue;
+        if (mine.name === 'Crafting Guild') continue;
         const wilderness = wildernessLevelAt(mine.spot) > 0;
         const desert = mine.name.startsWith('Desert Mining Camp');
         if (wilderness && !s.wilderness || mine.name === 'Mining Guild' && !(s.levels.mining >= 60)
@@ -53,7 +54,8 @@ function miningSites(plan: ActivityPlan, s: LevelerSnapshot): Site[] {
         if (needsFood && !food) continue;
         const members = desert || ['Fight Arena Mine', 'Heroes Guild', 'Coal Trucks'].includes(mine.name);
         sites.push({ name: mine.name, travel: mine.bankStand, members, wilderness, fallback: !preferred.includes(mine.name),
-            settings: { location: mine.name, ...(needsFood ? { food, foodWithdraw: 12 } : {}) } });
+            settings: { location: mine.name, ...(mine.name === 'North Brimhaven Mine' ? { withdrawCoins: 200 } : {}),
+                ...(needsFood ? { food, foodWithdraw: 12 } : {}) } });
     }
     return sites.sort((a, b) => preferred.indexOf(a.name) - preferred.indexOf(b.name));
 }

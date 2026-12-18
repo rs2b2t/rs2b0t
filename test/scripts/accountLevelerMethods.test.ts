@@ -101,7 +101,7 @@ test('magic upgrades spells and provisions every rune while respecting the shopp
     expect(method(s, 'magic').settings.spell).toBe('Wind Strike');
 });
 
-test('crafting uses eligible gems, then jewellery, then flax as materials run out', () => {
+test('crafting uses eligible gems, then jewellery, then hard leather as materials run out', () => {
     const s = snapshot(34);
     s.stock = { coins: 500, shark: 100, 'uncut ruby': 4, 'uncut diamond': 12, emerald: 2, 'gold bar': 6 };
     const cut = method(s, 'crafting');
@@ -117,12 +117,21 @@ test('crafting uses eligible gems, then jewellery, then flax as materials run ou
     delete s.stock.emerald;
     expect(method(s, 'crafting').settings.product).toBe('Gold amulet');
     delete s.stock['gold bar'];
-    expect(method(s, 'crafting').script).toBe('FlaxAIO');
+    expect(method(s, 'crafting').settings.leatherType).toBe('Hard leather');
+});
+
+test('flax training stops at the hardleather unlock even without hides in the bank', () => {
+    const s = snapshot(27);
+    expect(method(s, 'crafting')).toMatchObject({ script: 'FlaxAIO', prerequisiteLevels: { crafting: 28 } });
+    s.levels.crafting = 28;
+    expect(method(s, 'crafting').settings.leatherType).toBe('Hard leather');
+    s.stock.leather = 26;
+    expect(method(s, 'crafting').settings.leatherType).toBe('Leather');
 });
 
 test('crafting skips unavailable tools and uses banked hides at the hardleather unlock', () => {
     const s = snapshot(28);
-    s.stock = { coins: 200, 'cow hide': 52, 'uncut sapphire': 3, 'gold bar': 2 };
+    s.stock = { coins: 200, 'cowhide': 52, 'uncut sapphire': 3, 'gold bar': 2 };
     expect(method(s, 'crafting').settings.leatherType).toBe('Hard leather');
     s.levels.crafting = 27;
     expect(method(s, 'crafting').settings.leatherType).toBe('Leather');

@@ -158,8 +158,7 @@ export class QuestEngine implements Task {
 
     private readonly watchdog = new ProgressWatchdog();
     private readonly failedWatchdog = new ProgressWatchdog();
-    private pendingEvidence?: Record<string, unknown>;
-    private pendingFailedSignature: string | null = null;
+    private pendingFailure?: { signature: string; stage?: number; step: string; evidence?: Record<string, unknown> };
     private noProgressCount = 0;
     private combatIdleSince: number | null = null;
     private combatXp = 0;
@@ -447,17 +446,18 @@ export class QuestEngine implements Task {
         }
         const combatActive = this.combatAdvancing(snap);
 
-        if (this.pendingFailedSignature !== null) {
-            if (!combatActive && progressSignature(snap) === this.pendingFailedSignature) {
+        const pending = this.pendingFailure;
+        if (pending && (pending.stage === undefined || stage !== undefined || combatActive)) {
+            this.pendingFailure = undefined;
+            if (!combatActive && progressSignature(snap) === pending.signature) {
                 this.host.log(`no progress after ${this.noProgressCount} steps on ${module.record.name}`);
-                if (this.beginRecovery(id, 'no progress after failed step')) return;
+                this.steps.set(id, pending.step);
+                if (this.beginRecovery(id, 'no progress after failed step', false, pending.evidence)) return;
                 this.parkOrGiveUp(id, module.record.name);
                 this.resetWatchdog();
                 this.runningId = null;
                 return;
             }
-            this.pendingEvidence = undefined;
-            this.pendingFailedSignature = null;
             this.failedWatchdog.reset();
             this.noProgressCount = 0;
             snap.noProgress = 0;
@@ -643,6 +643,8 @@ export class QuestEngine implements Task {
         this.steps.set(id, stepDesc);
         const partnerWaiting = (step.kind === 'wait' || step.kind === 'custom') && step.cooperative === true
             && this.host.waitingForPartner?.(id) === true;
+        const journalWait = !partnerWaiting && step.kind === 'wait' && stage === undefined && !!(module.readProgress || module.readStage);
+        if (!journalWait) this.pendingFailure = undefined;
         if (partnerWaiting) {
             const progress = `${id}|${progressSignature({ ...snap, tile: undefined })}|${this.host.partnerProgressKey?.(id) ?? ''}`;
             if (progress !== this.partnerProgress) {
@@ -792,7 +794,7 @@ export class QuestEngine implements Task {
 
         if (ok) {
             this.failStreak = 0;
-            this.failedWatchdog.reset();
+            if (!journalWait) this.failedWatchdog.reset();
         } else if (++this.failStreak % FAIL_WARN === 0) {
             this.host.log(`WARN: '${stepDesc}' has failed ${this.failStreak}x in a row `
                 + `over ${formatDuration(this.tracker.elapsed(Date.now()))}`);
@@ -820,8 +822,10 @@ export class QuestEngine implements Task {
                 this.host.log(`WARN: ${count} steps with no progress on ${module.record.name} — check the decide()/prefer lists`);
             } else if (count >= NO_PROGRESS_PARK && !ok && (module.readProgress || module.readStage)) {
                 // Why: journal oracles can open/close modals; confirm on the next normal read, not with an extra post-step action.
-                if (this.host.reportQuest && !this.incidents.has(id)) this.pendingEvidence = this.evidence(id);
-                this.pendingFailedSignature = signature;
+                this.pendingFailure = {
+                    signature, stage, step: stepDesc,
+                    evidence: this.host.reportQuest && !this.incidents.has(id) ? this.evidence(id) : undefined
+                };
             } else if (count >= NO_PROGRESS_PARK) {
                 this.host.log(`no progress after ${count} steps on ${module.record.name}`);
                 if (this.beginRecovery(id, `no progress on ${stepDesc}`)) return;
@@ -929,8 +933,8 @@ export class QuestEngine implements Task {
         }
     }
 
-    private beginRecovery(id: string, reason: string, forceBank = false): boolean {
-        if (!forceBank) this.report(id, reason, 'open', this.steps.get(id), this.pendingFailedSignature ? this.pendingEvidence : undefined);
+    private beginRecovery(id: string, reason: string, forceBank = false, evidence?: Record<string, unknown>): boolean {
+        if (!forceBank) this.report(id, reason, 'open', this.steps.get(id), evidence);
         if (!this.host.automaticRecovery?.()) return false;
         const count = (this.restartCounts.get(id) ?? 0) + 1;
         this.restartCounts.set(id, count);
@@ -1357,8 +1361,7 @@ export class QuestEngine implements Task {
     private resetWatchdog(): void {
         this.watchdog.reset();
         this.failedWatchdog.reset();
-        this.pendingEvidence = undefined;
-        this.pendingFailedSignature = null;
+        this.pendingFailure = undefined;
         this.noProgressCount = 0;
         this.tracker.reset();
         this.failStreak = 0;

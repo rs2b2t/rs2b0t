@@ -9,6 +9,8 @@ import { Game } from '#/bot/api/game/Game.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { Reach } from '#/bot/api/walking/Reach.js';
+import { getDampCloth } from '#/bot/api/ai/quests/defs/upass/bridge.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
 import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
 import { WalkExecutor } from '#/bot/event/webwalk/WalkExecutor.js';
@@ -55,6 +57,33 @@ test('the route from the bridge shelf to the grid uses the west rope anchor', ()
     expect(edge).toMatchObject({
         loc: 2276, at: new Tile(2460, 9699), stand: new Tile(2462, 9699), lands: new Tile(2466, 9699)
     });
+});
+
+test.each([false, true])('Koftik dialogue requires the cloth to arrive (received %p)', async received => {
+    let open = false;
+    let talked = false;
+    const restore = [
+        stubProps(Game, { tile: () => new Tile(2448, 9716) }),
+        stubProps(reader, {
+            bankComId: () => -1,
+            inventory: () => talked && received ? [{ id: 1485, count: 1, name: 'Damp cloth', ops: [], comId: 3214, slot: 26 }] : [],
+            npcs: () => [{ index: 1, id: 973, name: 'Koftik', tile: UP_TILE.KOFTIK_BRIDGE, distance: 1,
+                ops: ['Talk-to'], health: 0, totalHealth: 0, size: 1, level: 0, anim: -1, faceEntity: -1, inCombat: false }]
+        }),
+        stubProps(Reach, { npcDialog: async () => { open = true; return 'done'; } }),
+        stubProps(EventSignal, { pending: () => false }),
+        stubProps(ChatDialog, {
+            isOpen: () => open, canContinue: () => open, texts: () => [], options: () => [],
+            continue: async () => { open = false; talked = true; return true; }
+        }),
+        stubProps(Execution, { delayTicks: async () => {}, delayUntilTicks: async pred => pred() })
+    ];
+    try {
+        expect(await getDampCloth(() => {})).toBe(received);
+        expect(talked).toBe(true);
+    } finally {
+        for (const undo of restore.reverse()) undo();
+    }
 });
 
 test.each([true, false])('fills the bucket from inside the dwarf hut (reached tap %p)', async reached => {

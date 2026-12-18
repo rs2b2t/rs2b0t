@@ -4,6 +4,10 @@ import { reader } from '#/bot/adapter/ClientAdapter.js';
 import { QuestEngine, type QuestHost } from '#/bot/api/ai/quests/engine/QuestEngine.js';
 import type { QueueRow } from '#/bot/api/ai/quests/engine/queue.js';
 import { runemysteries } from '#/bot/api/ai/quests/defs/runemysteries.js';
+import { RG_TILE } from '#/bot/api/ai/quests/defs/regicide/areas.js';
+import { REGICIDE, RG_STAGE } from '#/bot/api/ai/quests/defs/regicide/journal.js';
+import { decide as decidePass, upass } from '#/bot/api/ai/quests/defs/upass/index.js';
+import { UP_TILE } from '#/bot/api/ai/quests/defs/upass/areas.js';
 import { doric } from '#/bot/api/ai/quests/defs/doric.js';
 import { goblinMailGatherStep } from '#/bot/api/ai/quests/defs/goblindiplomacy.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
@@ -66,6 +70,42 @@ test('automatic recovery catches travel loops without journal or inventory progr
     expect(engine['parked'].has('runemysteries')).toBe(false);
 });
 
+test('Regicide recovers repeated soldier failures across unreadable journal pages at the camp retreat', async () => {
+    const { engine, state, host } = fixture();
+    state.picked = new Set(['regicide']);
+    host.automaticRecovery = () => true;
+    const events: Parameters<NonNullable<QuestHost['reportQuest']>>[0][] = [];
+    host.reportQuest = event => { events.push(event); };
+    let reads = 0;
+    const spies = [
+        spyOn(Quests, 'status').mockImplementation(name => name === REGICIDE ? 'inProgress' : 'complete'),
+        spyOn(Quests, 'journal').mockImplementation(async () => ++reads % 2 ? ['I asked the tracker about the tracks.'] : []),
+        spyOn(Game, 'tile').mockReturnValue(RG_TILE.CAMP_RETREAT),
+        spyOn(Game, 'autoRetaliateOn').mockReturnValue(false),
+        spyOn(Skills, 'hpFraction').mockReturnValue(0.35),
+        spyOn(reader, 'inventory').mockReturnValue([]),
+        spyOn(reader, 'npcs').mockReturnValue([])
+    ];
+    restores.push(...spies.map(spy => () => spy.mockRestore()));
+
+    await execute(engine, 2);
+    expect(engine['traces'].get('regicide')).toMatchObject([
+        { step: 'kill the soldier in the dense wood', ok: false },
+        { step: 'Regicide journal stage unavailable', ok: true }
+    ]);
+    for (let i = 2; i < 158 && !events.length; i++) {
+        state.now += 4250;
+        await engine.execute();
+    }
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+        quest: 'regicide', stage: RG_STAGE.SPOKEN_TRACKER2, step: 'kill the soldier in the dense wood',
+        evidence: { tile: { x: 2217, z: 3166, level: 0 }, noProgress: 8 }
+    });
+    expect(reads).toBe(17);
+    expect(engine['recovery']?.mode).toBe('refresh');
+});
+
 test('first arrival in a new quest area credits travel once per area', async () => {
     const { engine, state, host } = fixture();
     host.automaticRecovery = () => true;
@@ -82,6 +122,37 @@ test('first arrival in a new quest area credits travel once per area', async () 
     expect(engine['recovery']).toBeNull();
     state.now += 300_001;
     area = 'forest';
+    await engine.execute();
+    expect(engine['recovery']?.mode).toBe('refresh');
+});
+
+test('the first unicorn tunnel crossing gives the unlocked temple doors their own progress window', async () => {
+    const { engine, state, host } = fixture();
+    host.automaticRecovery = () => true;
+    state.picked = new Set(['upass']);
+    const status = spyOn(Quests, 'status').mockImplementation(name => name === upass.record.name ? 'inProgress' : 'complete');
+    restores.push(() => status.mockRestore());
+    let here = UP_TILE.WELL;
+    const steps: string[] = [];
+    const tile = spyOn(Game, 'tile').mockImplementation(() => here);
+    const journal = upass.readProgress;
+    upass.readProgress = async () => ({ stage: 7, flags: new Set(['dollComplete']) });
+    const decide = spyOn(upass, 'decide').mockImplementation(snap => {
+        const step = decidePass(snap);
+        return step.kind !== 'custom' ? step : { ...step, run: async () => { steps.push(step.name); return true; } };
+    });
+    restores.push(() => tile.mockRestore(), () => { upass.readProgress = journal; }, () => decide.mockRestore());
+    await engine.execute();
+    here = new Tile(2376, 9610);
+    state.now += 17_209;
+    await engine.execute();
+    here = UP_TILE.UNICORN_TUNNEL_RETURN;
+    state.now += 386_891;
+    await engine.execute();
+    expect(steps).toEqual(['climb the well into the second cavern', 'take the unicorn tunnel to the temple shelf', 'pass the unlocked temple doors']);
+    expect(engine['recovery']).toBeNull();
+    here = UP_TILE.TEMPLE_DOOR;
+    state.now += 300_001;
     await engine.execute();
     expect(engine['recovery']?.mode).toBe('refresh');
 });
@@ -198,6 +269,41 @@ for (const oracle of ['flags', 'stage'] as const) {
         expect(reads).toBe(9);
     });
 }
+
+test('an unreadable confirmation page still allows the next stage to clear a pending failure', async () => {
+    const { engine, state, host } = fixture();
+    host.automaticRecovery = () => true;
+    const original = runemysteries.readStage;
+    restores.push(() => { runemysteries.readStage = original; });
+    let stage: number | undefined = 1;
+    runemysteries.readStage = async () => stage;
+    await execute(engine, 8);
+    stage = undefined;
+    state.wait = true;
+    await engine.execute();
+    expect(engine['recovery']).toBeNull();
+    stage = 2;
+    state.wait = false;
+    await engine.execute();
+    expect(engine['recovery']).toBeNull();
+    expect(state.attempts).toBe(9);
+    expect(engine['noProgressCount']).toBe(1);
+});
+
+test('a successful action during a journal gap clears a pending failure', async () => {
+    const { engine, state, host } = fixture();
+    host.automaticRecovery = () => true;
+    const original = runemysteries.readStage;
+    restores.push(() => { runemysteries.readStage = original; });
+    runemysteries.readStage = () => state.ok ? undefined : 1;
+    await execute(engine, 8);
+    state.ok = true;
+    await engine.execute();
+    state.ok = false;
+    await engine.execute();
+    expect(engine['recovery']).toBeNull();
+    expect(state.attempts).toBe(10);
+});
 
 test('parks eight unchanged failures and runs the next quest', async () => {
     const { engine, state } = fixture();

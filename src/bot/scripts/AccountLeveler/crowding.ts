@@ -30,7 +30,6 @@ function templeArea(mapX: number): TrainingArea {
 
 const fixed: Record<string, TrainingArea | undefined> = {
     EssMiner: templeArea(45),
-    FlaxAIO: { spot: { x: 2741, z: 3444, level: 0 }, radius: 8 },
     EdgevilleMonkeyBars: { spot: { x: 3121, z: 9964, level: 0 }, radius: 10 },
     GnomeCourse: { spot: { x: 2474, z: 3436, level: 0 }, radius: 20 },
     WildyAgility: { spot: COURSE_CENTRE, radius: 20 },

@@ -1,4 +1,5 @@
 import { QUEST_RATIONS } from '../../food.js';
+import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
@@ -127,6 +128,10 @@ function soldierNear(): Npc | null {
         .nearest();
 }
 
+export function shouldRetreat(): boolean {
+    return Skills.hpFraction() < BAIL_HP && !QUEST_RATIONS.some(name => Inventory.count(name) > 0);
+}
+
 // Why: the soldier is level 110 with 110 hitpoints, 95 strength and a halberd, against an account this quest only asks 56 Agility of. `Sustain.run()` is not a background task: `Traversal` calls it on every walk and a step that stands still fighting never does, so the fight runs start to finish without eating.
 // Why: one `Attack` click isn't enough either. A halberd out-ranges you, so the walk in and every knockback break the interaction off, and an un-renewed fight is a character being hit for free.
 
@@ -141,9 +146,13 @@ async function fightSoldier(log: (m: string) => void): Promise<boolean> {
             return true;
         }
         await Sustain.run();
-        // Why: an empty pack is the one thing this step has to notice for itself: carrying on from here ends the run at a Lumbridge grave with its kit on the far side of the palisade.
-        if (Skills.hpFraction() < BAIL_HP && !QUEST_RATIONS.some(name => Inventory.count(name) > 0)) {
+        if (EventSignal.pending()) return false;
+        if (shouldRetreat()) {
             log(`breaking off the fight at ${Math.round(Skills.hpFraction() * 100)}% with no food left`);
+            if (Game.autoRetaliateOn()) Game.setAutoRetaliate(false);
+            const pocket = pocketAt(Game.tile());
+            if (pocket === 'old-camp-west') await walkTo(RG_TILE.TRACKER, 3, RG_STAGE.SPOKEN_TRACKER2, log);
+            if (pocket === 'catapult') await walkTo(RG_TILE.CAMP_RETREAT, 1, RG_STAGE.SPOKEN_TRACKER2, log);
             return false;
         }
         if (performance.now() >= renewAt) {
@@ -164,6 +173,7 @@ export async function killSoldier(log: (m: string) => void): Promise<boolean> {
     if (soldierNear()) {
         return fightSoldier(log);
     }
+    if (shouldRetreat()) return false;
     const stage = RG_STAGE.SPOKEN_TRACKER2;
     if (pocketAt(Game.tile()) !== 'old-camp-west') {
         if (!(await walkTo(RG_TILE.OLD_CAMP_WEST, 1, stage, log))) {

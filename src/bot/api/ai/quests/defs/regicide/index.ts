@@ -46,6 +46,7 @@ import {
     followTracks,
     killSoldier,
     meetScouts,
+    shouldRetreat,
     takeSummons
 } from './isafdar.js';
 import { RG_FLAG, RG_STAGE, readRegicideProgress } from './journal.js';
@@ -332,6 +333,9 @@ export const regicide: QuestModule = {
     bank: RG_TILE.ARDOUGNE_BANK,
     ownsInventory: true,
     readProgress: readRegicideProgress,
+    autoRetaliate: snap => regicideArea(snap.tile) !== 'tirannwn'
+        || (snap.stage !== undefined && snap.stage !== RG_STAGE.SPOKEN_TRACKER2)
+        || !shouldRetreat(),
     // Why: the forest's traps are timer damage taken while crossing a chokepoint, a failed pitfall jump is a flat 15 and the tripwires poison, so the eat threshold is high.
     sustain: { foods: QUEST_RATIONS, eatBelowHp: 0.7 },
     warnReadiness: () =>

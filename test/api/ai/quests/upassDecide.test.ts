@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
+import { Equipment } from '#/bot/api/equipment/Equipment.js';
 import { stubProps } from '../../../lib/stubSingletons.js';
 import { UP_ITEM, UP_TILE } from '#/bot/api/ai/quests/defs/upass/areas.js';
 import { decide, upass } from '#/bot/api/ai/quests/defs/upass/index.js';
@@ -300,6 +301,65 @@ describe('Underground Pass decide()', () => {
     test('in the first cavern with no cloth, it asks Koftik for one', () => {
         const step = decide(snapshot({ stage: UP_STAGE.SPOKEN_KOFTIK, tile: AREA1, carried: KIT }));
         expect(nameOf(step)).toContain('damp cloth');
+    });
+
+    test('stage seven re-entry frees room for both the damp cloth and the wrapped arrow', async () => {
+        const invIds = counts([229, 1275, 2376, 233, 2396, [385, 8], [882, 10], 1971, 33, [995, 6953],
+            1917, [954, 3], 590, 952, 1925, 857, 1305, 1127, 1079]);
+        const freeSlots = () => 28 - [...invIds].reduce((used, [id, qty]) => used + (id === 882 || id === 995 ? 1 : qty), 0);
+        expect(freeSlots()).toBe(0);
+        const wornIds = new Set([1731, 1393]);
+        const snap = snapshot({
+            stage: UP_STAGE.FOUND_DOLL, flags: [UP_FLAG.ARROW_PARTS, UP_FLAG.DOLL_COMPLETE],
+            tile: { x: 2448, z: 9716, level: 0 }, invIds, freeSlots: freeSlots(),
+            wornNames: ['amulet of power', 'fire battlestaff'], wornIds,
+            carriedNames: ['yew shortbow', 'dragon longsword', 'rune platebody', 'rune platelegs']
+        });
+        const armour = new Map([['rune platebody', 1127], ['rune platelegs', 1079]]);
+        const undo = stubProps(Equipment, {
+            contains: name => snap.worn.has(name),
+            equip: async name => {
+                const id = armour.get(name);
+                if (!id || !invIds.delete(id)) throw new Error(`Unexpected equip: ${name}`);
+                snap.inv.delete(name);
+                snap.worn.add(name);
+                wornIds.add(id);
+                snap.freeSlots = freeSlots();
+                return true;
+            }
+        });
+        try {
+            for (const free of [1, 2]) {
+                const step = decide(snap);
+                if (step.kind !== 'custom' || !step.name.startsWith('wear ')) throw new Error(JSON.stringify(step));
+                expect(await step.run(() => {})).toBe(true);
+                expect(snap.freeSlots).toBe(free);
+            }
+        } finally {
+            undo();
+        }
+        expect(nameOf(decide(snap))).toContain('take the damp cloth');
+        invIds.set(UP_ITEM.DAMP_CLOTH.id, 1);
+        snap.freeSlots = freeSlots();
+        expect(nameOf(decide(snap))).toContain('wrap and light');
+    });
+
+    test('a full pack needs room to wrap a stack of arrows but can wrap the last arrow', () => {
+        const snap = snapshot({
+            stage: UP_STAGE.SPOKEN_KOFTIK, tile: AREA1, freeSlots: 0,
+            carried: [UP_ITEM.DAMP_CLOTH.id, [882, 2]], carriedNames: ['rune platelegs']
+        });
+        expect(nameOf(decide(snap))).toBe('wear rune platelegs');
+        expect(nameOf(decide({ ...snap, invIds: counts([UP_ITEM.DAMP_CLOTH.id, 882]) }))).toContain('wrap and light');
+    });
+
+    test('a full pack without spare armour stops before asking Koftik for cloth', () => {
+        const step = decide(snapshot({
+            stage: UP_STAGE.SPOKEN_KOFTIK, tile: AREA1, freeSlots: 0, carried: [882],
+            wornNames: ['shortbow'], carriedNames: [WEAPON, 'rune kiteshield']
+        }));
+        expect(step.kind).toBe('wait');
+        expect(reasonOf(step)).toContain('free slot');
     });
 
     test('with the cloth it builds the fire arrow', () => {

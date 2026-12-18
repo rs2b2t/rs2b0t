@@ -2094,6 +2094,9 @@ export default class GatheringBot extends TaskBot {
     setStatus(s: string): void {
         this.status = s;
     }
+    override stallDetails(): string {
+        return this.woodcutCycle ? `${this.status}, ${this.woodcutCycle.stallDetails()}` : this.status;
+    }
     getAnchor(): Tile {
         return this.anchor!;
     }

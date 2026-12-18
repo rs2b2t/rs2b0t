@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { CrowdWatch, crowdKey, spotCrowded, trainingArea } from '#/bot/scripts/AccountLeveler/crowding.js';
+import { flaxPlan } from '#/bot/scripts/AccountLeveler/economyProduction.js';
 import { alternateMine, methodFor, producer } from '#/bot/scripts/AccountLeveler/methods.js';
 import { emptyMemory, enabledSkills, planNext, resolveActivity } from '#/bot/scripts/AccountLeveler/planner.js';
 import type { LevelerSnapshot } from '#/bot/scripts/AccountLeveler/types.js';
@@ -22,6 +23,18 @@ test('requires two individual peers to stay ten seconds, excluding self, other f
 
 test('the crowd watcher skips fishing', () => {
     expect(trainingArea({ id: 'fish', label: 'Fish', script: 'Fisher', objective: 'fishing', needs: [], settings: { location: 'Catherby' } })).toBeUndefined();
+});
+
+test('flax picking and spinning ignore crowds and existing field cooldowns', () => {
+    const s: LevelerSnapshot = { levels: { crafting: 20 }, stock: { coins: 1000 }, bankReady: true, quests: {}, target: 70, wilderness: false, now: 1000 };
+    const memory = emptyMemory();
+    memory.cooldowns[crowdKey({ x: 2741, z: 3444 })] = 2000;
+    const crafting = methodFor(s, 'crafting', memory, () => 0)!;
+    expect(crafting.settings).toMatchObject({ picking: true, spinning: true });
+    for (const plan of [crafting, flaxPlan()]) {
+        expect(resolveActivity(s, plan, memory, () => 0).kind).toBe('activity');
+        expect(trainingArea(plan)).toBeUndefined();
+    }
 });
 
 test('woodcutting rotates to another available site until its crowd cooldown expires', () => {

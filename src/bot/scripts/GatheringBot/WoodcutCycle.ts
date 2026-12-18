@@ -40,9 +40,15 @@ export class WoodcutCycle {
         return usableCarrierNames(this.bot.targetName(), Skills.level('fletching'));
     }
 
+    stallDetails(): string {
+        return JSON.stringify({ observation: this.observation, carrier: this.carrier()?.name, ...this.controller.debug() });
+    }
+
     carrier() {
+        const pack = Inventory.items();
         for (const name of this.names()) {
-            const item = Inventory.first(name);
+            const wanted = name.toLowerCase();
+            const item = pack.find(candidate => !candidate.noted && candidate.name?.toLowerCase() === wanted);
             if (item) return item;
         }
         return null;

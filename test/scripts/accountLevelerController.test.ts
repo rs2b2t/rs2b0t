@@ -10,11 +10,13 @@ import type { Decision } from '#/bot/scripts/AccountLeveler/types.js';
 import { LoopingBot } from '#/bot/api/bot/Bot.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
 import { Equipment } from '#/bot/api/equipment/Equipment.js';
+import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
 import { Inventory, InvItem } from '#/bot/api/inventory/Inventory.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { WalkExecutor } from '#/bot/event/webwalk/WalkExecutor.js';
 import { BotHost } from '#/bot/runtime/BotHost.js';
 import { SettingsBag } from '#/bot/runtime/Settings.js';
 import { ScriptRegistry } from '#/bot/runtime/ScriptRegistry.js';
@@ -341,6 +343,73 @@ test.each([0, 200])('parent travel hands crossings to the safe route planner wit
         expect(start).toHaveBeenCalledTimes(1);
         expect(String(bot['phase'])).toBe('train');
     } finally { bot.onStop(); for (const patch of patches) patch.mockRestore(); }
+});
+
+test.each([
+    {
+        label: 'smelt steel at Ardougne', id: 'smelt-steel-ardougne', script: 'SmelterBot', settings: { bar: 'Steel' },
+        from: { x: 2654, z: 3290, level: 0 }, travel: { x: 2655, z: 3283, level: 0 }, level: 35, pending: true
+    },
+    {
+        label: 'smith steel platebodies at Varrock West', id: 'smith-steel-platebodies', script: 'SmithingBot', settings: { bar: 'Steel', product: 'Platebody' },
+        from: { x: 3182, z: 3436, level: 0 }, travel: { x: 3185, z: 3440, level: 0 }, level: 60, pending: false
+    }
+])('interrupted travel to $label resumes without reporting a failure or banking again', async ({ from, level, pending, ...activity }) => {
+    const bot = new AccountLeveler();
+    const plan = { ...activity, objective: 'smithing', needs: [] };
+    const reports: EventMap['activity.failure'][] = [];
+    const off = bus.on('activity.failure', event => reports.push(event));
+    const outcome = WalkExecutor.lastOutcome;
+    const bank = spyOn(bot['supplies'], 'bank').mockResolvedValue(true);
+    const start = spyOn(bot['activity'], 'start').mockResolvedValue();
+    let here = from;
+    const walk = spyOn(WalkExecutor, 'walkTo').mockImplementation(async () => {
+        WalkExecutor.lastOutcome = 'arrived';
+        here = plan.travel;
+        return true;
+    });
+    if (!pending) walk.mockImplementationOnce(async () => {
+        WalkExecutor.lastOutcome = 'interrupted';
+        return false;
+    });
+    const patches = [
+        bank, start, walk,
+        spyOn(EventSignal, 'pending').mockReturnValueOnce(pending).mockReturnValue(false),
+        spyOn(reader, 'worldTile').mockImplementation(() => here),
+        spyOn(Game, 'sceneReady').mockReturnValue(true),
+        spyOn(Game, 'myName').mockReturnValue(null),
+        spyOn(Skills, 'level').mockImplementation(skill => skill === 'smithing' ? level : 70),
+        spyOn(Skills, 'xp').mockReturnValue(0),
+        spyOn(Bank, 'ready').mockReturnValue(true),
+        spyOn(Bank, 'items').mockReturnValue([fundedBank]),
+        spyOn(Inventory, 'items').mockReturnValue([]),
+        spyOn(Equipment, 'items').mockReturnValue([]),
+        spyOn(bot['supplies'], 'deposit').mockResolvedValue(),
+        spyOn(bot['supplies'], 'closeBank').mockResolvedValue(true),
+        spyOn(ScriptRegistry, 'get').mockReturnValue({ name: plan.script, description: '', create: () => bot })
+    ];
+    try {
+        bot['shoppingChecked'] = true;
+        bot['resetCount'] = 2;
+        bot['retry'] = plan;
+        await bot.loop();
+        expect(WalkExecutor.lastOutcome).toBe('interrupted');
+        expect(reports).toEqual([]);
+        expect(bot['resetCount']).toBe(2);
+        expect(start).not.toHaveBeenCalled();
+        bank.mockClear();
+        walk.mockClear();
+        await bot.loop();
+        expect(walk.mock.calls[0][0]).toEqual(plan.travel);
+        expect(bank).not.toHaveBeenCalled();
+        expect(start).toHaveBeenCalledTimes(1);
+        expect(bot['phase']).toBe('train');
+    } finally {
+        bot.onStop();
+        off();
+        WalkExecutor.lastOutcome = outcome;
+        for (const patch of patches) patch.mockRestore();
+    }
 });
 
 test.each([true, false])('exhausted route replans without stopping and cools down only combat camps: %s', async combat => {

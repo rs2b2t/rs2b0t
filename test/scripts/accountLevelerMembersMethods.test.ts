@@ -136,7 +136,7 @@ test('gnome agility prepares food and boat fare before travel', () => {
 });
 
 test.each([100, 0])('flax picking and spinning needs only the fare with %i sharks banked', sharks => {
-    const s = snapshot();
+    const s = snapshot({ crafting: 20 });
     s.stock = { coins: 200, shark: sharks };
     const plan = method(s, 'crafting');
     expect(plan.script).toBe('FlaxAIO');

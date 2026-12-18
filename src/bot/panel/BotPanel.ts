@@ -94,7 +94,10 @@ export default class BotPanel {
         const buildLine = el('div', 'rs2b0t-build');
         buildLine.textContent = BUILD_INFO.label;
         buildLine.title = `commit ${BUILD_INFO.commit}${BUILD_INFO.dirty ? ' (dirty tree)' : ''}\nbuilt ${BUILD_INFO.builtAt || '—'}`;
-        root.appendChild(buildLine);
+        const meta = el('div', 'rs2b0t-meta');
+        this.playerCell = el('span', 'rs2b0t-player');
+        meta.append(buildLine, this.playerCell);
+        root.appendChild(meta);
 
         this.banner = el('div', 'rs2b0t-banner');
         root.appendChild(this.banner);
@@ -205,7 +208,6 @@ export default class BotPanel {
         this.stateCell = row(status, 'state');
         this.worldCell = row(status, 'world');
         this.worldCell.dataset.status = 'world';
-        this.playerCell = row(status, 'player');
         this.tileCell = row(status, 'tile');
         this.modalsCell = row(status, 'modals');
         root.appendChild(status);
@@ -753,7 +755,7 @@ export default class BotPanel {
                 ? 'ready (scene 2)'
                 : `ingame · scene ${scene} (wait)`;
 
-        this.playerCell.textContent = reader.localPlayerName() ?? '-';
+        this.playerCell.textContent = 'player: ' + (reader.localPlayerName() ?? '-');
 
         const tile = reader.worldTile();
         this.tileCell.textContent = tile ? `${tile.x}, ${tile.z}, ${tile.level}` : '-';

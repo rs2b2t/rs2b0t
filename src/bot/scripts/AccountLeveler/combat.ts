@@ -72,7 +72,7 @@ function selectCamp(s: LevelerSnapshot, objective: string, memory: SessionMemory
     let camps = candidates.filter(c => s.levels.hitpoints >= c.hp && offence >= c.offence && s.levels.defence >= c.defence
         && level >= (c.minCombat ?? 0)
         && (!c.styles || c.styles.includes(style))
-        && (style !== 'range' || tier(c) <= 2 || c.target === preferredTarget
+        && (style !== 'range' || tier(c) <= 2
             || c.ranged && offence >= c.ranged.level && s.levels.defence >= c.ranged.defence && s.levels.hitpoints >= c.ranged.hp)
         && (c.quests ?? []).every(quest => s.quests[quest])
         && Object.entries(c.skills ?? {}).every(([skill, required]) => (s.levels[skill] ?? 1) >= required)
@@ -83,7 +83,7 @@ function selectCamp(s: LevelerSnapshot, objective: string, memory: SessionMemory
         && (!deathWalk || c.offence <= 15 && c.defence <= 15 && c.x >= 2840 && c.z < 3520 && !c.wilderness)
         && (!c.wilderness || s.wilderness) && (memory.cooldowns[c.id] ?? 0) <= s.now && !spotCrowded(c, memory, s.now)
         && (!resource?.startsWith('#') || c.herbs && DROP_DB[c.target]?.includes('Herb')) && (resource !== 'Air talisman' || c.talisman)
-        && (resource !== 'Cow hide' || c.target === 'Cow') && (resource !== 'Unicorn horn' || c.target === 'Unicorn')
+        && (resource !== 'Cowhide' || c.target === 'Cow') && (resource !== 'Unicorn horn' || c.target === 'Unicorn')
         && (resource !== 'Uncut diamond' || DROP_DB[c.target]?.includes('Uncut diamond')));
     if (resource?.startsWith('#') && !preferredTarget && camps.length) {
         const best = Math.max(...camps.map(c => c.herbPriority ?? 0));

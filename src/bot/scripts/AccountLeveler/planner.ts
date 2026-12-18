@@ -42,7 +42,8 @@ export function resolveActivity(s: LevelerSnapshot, plan: ActivityPlan, memory: 
         const unavailable = s.unavailableItems?.includes(need.item.toLowerCase());
         const offer = supplyOffer(need.item);
         const accessible = offer && !(isRuneGearShop(offer.keeper) && !s.quests['Dragon Slayer']);
-        const preferGathering = need.item === 'Chaos rune' || plan.script === 'Firemaker' && need.item === 'Yew logs';
+        const preferGathering = need.item === 'Chaos rune' || plan.script === 'Firemaker' && need.item === 'Yew logs'
+            || need.item === 'Gold bar' && stockOf(s, 'Gold ore') >= missing;
         const alternative = preferGathering ? producer(s, plan.objective, need, memory, random) : null;
         if (accessible && !unavailable && !alternative) {
             budget += purchaseBudget(offer, missing);
@@ -92,7 +93,7 @@ export function dragonSwordSupply(s: LevelerSnapshot, memory: SessionMemory, ran
     let plan: ActivityPlan | null;
     if (s.levels.crafting < 43) {
         plan = methodFor({ ...available, target: 43 }, 'crafting', memory, random);
-        if (plan) plan = { ...plan, prerequisiteLevels: { crafting: 43 } };
+        if (plan && !plan.prerequisiteLevels) plan = { ...plan, prerequisiteLevels: { crafting: 43 } };
     } else {
         if (!canCut) return null;
         available.stock.coins -= chiselCost;

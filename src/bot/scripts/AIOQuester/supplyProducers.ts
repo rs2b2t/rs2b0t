@@ -4,6 +4,8 @@ import { decantPrayerPlan } from './decantPrayerActivity.js';
 import { STAND } from '../../api/thieving/cakeStallData.js';
 import Tile from '../../geometry/Tile.js';
 import { gatheringTool } from '../AccountLeveler/equipment.js';
+import { RUNE_AXE_ID, SEERS_MARKET_STAND } from '../AccountLeveler/market.js';
+import { SHOPPING_RESERVE } from '../AccountLeveler/offers.js';
 import { combatPlan, foodFor } from '../AccountLeveler/combat.js';
 import { stockOf, type ActivityPlan, type LevelerSnapshot, type Requirement, type SessionMemory } from '../AccountLeveler/types.js';
 import { ARENA_ENTRANCE, TICKET_NAME, TRIP_COINS } from '../BrimhavenAgility/BrimhavenAgilityLogic.js';
@@ -22,6 +24,10 @@ export function questSupplyProducer(s: LevelerSnapshot, need: Requirement, memor
             needs: ingredients.map(item => ({ item, count: 1, carry: 1 })) };
     }
     switch (need.item.toLowerCase()) {
+        case 'rune axe':
+            if (!s.seersWorld || need.count !== 1 || stockOf(s, 'Coins') <= SHOPPING_RESERVE) return null;
+            return { id: 'quest-rune-axe', label: 'Buy a Rune axe at Seers Market', objective: 'supplies', script: '',
+                settings: {}, travel: SEERS_MARKET_STAND, needs: [], output: { item: 'Rune axe', id: RUNE_AXE_ID, count: 1 } };
         case 'prayer potion(4)': return decantPrayerPlan(s, need, reserved);
         case 'prayer potion(3)':
         case 'agility potion(3)': {

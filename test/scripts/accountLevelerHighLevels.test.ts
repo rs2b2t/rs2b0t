@@ -78,8 +78,39 @@ test('stocked gold and gauntlets do not replace steel platebodies', () => {
     const plan = planFor(s, 'smithing');
     expect(plan.settings).toMatchObject({ bar: 'Steel', product: 'Platebody' });
     expect(plan.needs).toContainEqual({ item: 'Steel bar', count: 25, minimum: 5 });
+});
+
+test('combat 109 with crafting 56 sources gold after the leather market misses', () => {
+    const s = snapshot();
+    Object.assign(s.levels, { attack: 90, strength: 90, defence: 85, hitpoints: 90, prayer: 56, crafting: 56 });
     delete s.stock['hard leather'];
-    expect(planFor(s, 'crafting').script).toBe('FlaxAIO');
+    const resolve = () => resolveActivity(s, planFor(s, 'crafting'), emptyMemory(), () => 0);
+    s.marketItem = need => need.item === 'Hard leather' ? 1743 : undefined;
+    expect(resolve()).toMatchObject({ plan: { script: 'SeersMarket', output: { item: 'Hard leather' } } });
+    s.marketItem = () => undefined;
+    expect(resolve()).toMatchObject({ kind: 'activity', queue: [
+        { script: 'Miner', settings: { rocks: ['Gold'], location: 'North Brimhaven Mine', withdrawCoins: 200 }, output: { item: 'Gold ore', count: 27 } },
+        { script: 'SmelterBot', settings: { bar: 'Gold' } },
+        { script: 'JiveCrafting', settings: { product: 'Gold amulet' } }
+    ] });
+    s.stock['gold ore'] = 8;
+    s.marketItem = need => need.item === 'Gold bar' ? 2357 : undefined;
+    expect(resolve()).toMatchObject({ plan: { script: 'SmelterBot', output: { item: 'Gold bar', count: 8 } } });
+    delete s.stock['gold ore'];
+    expect(resolve()).toMatchObject({ plan: { script: 'SeersMarket', output: { item: 'Gold bar' } } });
+    s.stock['cowhide'] = 26;
+    expect(resolve()).toMatchObject({ plan: { script: 'TannerBot', settings: { hideType: 'Hard leather' } } });
+});
+
+test('cowhide collection stops at combat 60 even when gold cannot be sourced', () => {
+    const s = snapshot();
+    Object.assign(s.levels, { attack: 50, strength: 50, defence: 50, hitpoints: 50, prayer: 20, mining: 39, smithing: 39 });
+    delete s.stock['hard leather'];
+    const hides = () => producer(s, 'crafting', { item: 'Cowhide', count: 26 }, emptyMemory(), () => 0);
+    expect(hides()).toBeNull();
+    expect(resolveActivity(s, planFor(s, 'crafting'), emptyMemory(), () => 0).kind).toBe('blocked');
+    s.levels.defence = 49;
+    expect(hides()).toMatchObject({ script: 'AutoFighter', settings: { target: 'Cow' } });
 });
 
 test('gathering dependencies bank the requested resource', () => {

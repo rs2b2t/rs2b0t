@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { supplierProduction } from '#/bot/scripts/AccountLeveler/economyProduction.js';
 import { emptyMemory, enabledSkills, planNext } from '#/bot/scripts/AccountLeveler/planner.js';
 import type { LevelerSnapshot } from '#/bot/scripts/AccountLeveler/types.js';
 
@@ -80,8 +81,16 @@ test('an experienced woodcutter gathers yews ahead of a nearly complete lot of o
     expect(planNext(s, emptyMemory(), () => 0)).toMatchObject({ plan: { script: 'Woodcutter', output: { item: 'Yew logs' } } });
 });
 
+test('a cow supplier loots the same cowhide it counts for sale', () => {
+    const s = snapshot({ coins: 200, lobster: 70, cowhide: 999, 'steel scimitar': 1, 'iron chainbody': 1, 'iron platelegs': 1 });
+    Object.assign(s.levels, { hitpoints: 20, attack: 20, strength: 20, defence: 20 });
+    const cow = supplierProduction(s, emptyMemory(), () => 0).find(plan => plan.settings.target === 'Cow');
+    expect(cow?.output).toEqual({ item: 'Cowhide', count: 1000 });
+    expect(cow?.settings.loot).toContain('Cowhide');
+});
+
 test('equipped high-combat suppliers hunt dragons ahead of nearly finished starter lots', () => {
-    const s = snapshot({ coins: 200, lobster: 70, feather: 999, 'cow hide': 999, 'big bones': 999,
+    const s = snapshot({ coins: 200, lobster: 70, feather: 999, 'cowhide': 999, 'big bones': 999,
         'rune scimitar': 1, 'iron chainbody': 1, 'iron platelegs': 1, 'dragonfire shield': 1 });
     s.accountName = 'Supplier3';
     Object.assign(s.levels, { hitpoints: 70, attack: 70, strength: 70, defence: 70, prayer: 60 });

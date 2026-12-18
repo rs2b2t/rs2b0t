@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test';
 import { planNext, scimitarFor, enabledSkills, emptyMemory } from '#/bot/scripts/AccountLeveler/planner.js';
 import type { LevelerSnapshot } from '#/bot/scripts/AccountLeveler/types.js';
-import { combatPlan } from '#/bot/scripts/AccountLeveler/combat.js';
+import { configuredLootNames } from '#/bot/api/bank/bankRules.js';
+import { itemName } from '#/bot/data/itemName.js';
+import { LevelerStock } from '#/bot/scripts/AccountLeveler/stock.js';
+import { wantsAutoFighterLoot } from '#/bot/scripts/AutoFighter/AutoFighterData.js';
 
 const fresh = (): LevelerSnapshot => ({ levels: Object.fromEntries(enabledSkills.map(s => [s, s === 'hitpoints' ? 10 : 1])), stock: { coins: 100000 }, bankReady: true, quests: {}, target: 40, wilderness: true, now: 1000 });
 const trained = () => ({ ...fresh(), levels: Object.fromEntries(enabledSkills.map(s => [s, 40])) });
@@ -77,7 +80,7 @@ test('fletching can gather oaks outside Draynor with no supplies for Seers trave
 test('crafting can tan banked cow hides while other players use the tanner', () => {
     const s = trained();
     s.levels.crafting = 1;
-    s.stock['cow hide'] = 26;
+    s.stock['cowhide'] = 26;
     const memory = emptyMemory();
     memory.cooldowns['crowd:3277,3191,0'] = s.now + 1800000;
     const result = planNext(s, memory, () => 0);
@@ -128,10 +131,23 @@ test.each([{ level: 1, unstrung: 50, strung: 841, name: 'Shortbow' }, { level: 5
     }
 );
 
-test('cowhide gathering selects cows and loots their hides', () => {
-    const plan = combatPlan(trained(), 'crafting', emptyMemory(), () => 0, 'Cow hide');
-    expect(plan?.settings.target).toBe('Cow');
-    expect(plan?.settings.loot).toContain('Cow hide');
+test('crafting loots item 1739 and counts the last carried cowhide toward tanning', () => {
+    const s = trained();
+    s.levels.crafting = 28;
+    const name = itemName(1739);
+    const stock = new LevelerStock();
+    stock.observe([{ id: 1739, name, count: 25 }], true);
+    Object.assign(s.stock, { shark: 100 }, stock.total([]));
+    const result = planNext(s, emptyMemory(), () => 0);
+    expect(result.kind).toBe('activity');
+    if (result.kind !== 'activity') return;
+    const { plan } = result;
+    expect(plan).toMatchObject({ script: 'AutoFighter', settings: { target: 'Cow' }, output: { item: name, count: 26 } });
+    const loot = configuredLootNames(plan.settings.loot as string[]);
+    expect(wantsAutoFighterLoot(name, loot, false)).toBe(true);
+    expect(wantsAutoFighterLoot('Raw beef', loot, false)).toBe(false);
+    Object.assign(s.stock, stock.total([{ id: 1739, name, count: 1 }]));
+    expect(planNext(s, emptyMemory(), () => 0)).toMatchObject({ plan: { script: 'TannerBot', settings: { hideType: 'Hard leather' } } });
 });
 
 test('a shopping dependency accounts for travel money before selecting an unaffordable activity', () => {

@@ -96,8 +96,14 @@ function bridgeLeg(snap: QuestSnapshot, area: UpassArea): QuestStep {
         return waitStep(`bridge leg reached from ${area}`);
     }
     if (carried(snap, UP_ITEM.LIT_ARROW) === 0) {
-        if (held(snap, UP_ITEM.DAMP_CLOTH) === 0 && held(snap, UP_ITEM.UNLIT_ARROW) === 0) {
-            return custom('take the damp cloth from Koftik', getDampCloth);
+        if (held(snap, UP_ITEM.UNLIT_ARROW) === 0) {
+            const needsCloth = held(snap, UP_ITEM.DAMP_CLOTH) === 0;
+            // Why: make_clotharrow checks for space before consuming the cloth unless this is the last arrow.
+            const slots = Number(needsCloth) + Number(held(snap, UP_ITEM.BRONZE_ARROW) > 1);
+            if (snap.freeSlots !== undefined && snap.freeSlots < slots) {
+                return drawGear(snap, 'armour') ?? waitStep(`need ${slots} free slot(s) for the bridge fire arrow`);
+            }
+            if (needsCloth) return custom('take the damp cloth from Koftik', getDampCloth);
         }
         return custom('wrap and light a fire arrow', makeFireArrow);
     }
@@ -345,6 +351,11 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
 export const upass: QuestModule = {
     resumeAt: inPassCavern,
+    travelArea: tile => {
+        const area = upassArea(tile);
+        if (area !== 'area1' || !pastGridTile(tile)) return area;
+        return onShelf(tile) ? 'temple-shelf' : 'orb-corridor';
+    },
     record: questRecord('upass'),
     pray: { protect: 'melee', potions: 2 },
     bank: UP_TILE.ARDOUGNE_BANK,

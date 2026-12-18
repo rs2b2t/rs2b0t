@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { COMBAT_CAMPS, combatPlan } from '#/bot/scripts/AccountLeveler/combat.js';
+import { alternateCombatCamp, COMBAT_CAMPS, combatPlan } from '#/bot/scripts/AccountLeveler/combat.js';
 import { methodFor } from '#/bot/scripts/AccountLeveler/methods.js';
 import { emptyMemory, enabledSkills } from '#/bot/scripts/AccountLeveler/planner.js';
 import type { LevelerSnapshot } from '#/bot/scripts/AccountLeveler/types.js';
@@ -23,6 +23,18 @@ test.each([
     expect(combatPlan(s, 'attack', memory, () => 0)?.id).toBe(id);
     expect(combatPlan(s, 'magic', memory, () => 0)?.id).toBe(id);
     expect(combatPlan(s, 'ranged', memory, () => 0)).toBeNull();
+});
+
+test('leaving a crowded ranged Guard camp keeps Burthorpe excluded', () => {
+    const s = snapshot();
+    s.levels.ranged = 55;
+    s.stock['#861'] = 1;
+    const plan = combatPlan(s, 'ranged', isolate('falador-west-guards'), () => 0)!;
+    expect(plan.needs.some(need => need.item === 'Magic shortbow' && need.equip)).toBe(true);
+    const move = (id: string) => alternateCombatCamp(s, plan, isolate(id), () => 0,
+        item => item === 'Coins' ? 200 : 12, item => item === 'Bronze arrow' ? 300 : 1);
+    expect(move('varrock-west-guards')?.id).toBe('varrock-west-guards');
+    expect(move('burthorpe-guards')).toBeNull();
 });
 
 test('a combat 99 ranger upgrades from bears and falls back to the next eligible camp', () => {

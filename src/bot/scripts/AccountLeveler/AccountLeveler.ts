@@ -9,7 +9,7 @@ import { runeReserveOrder } from './runes.js';
 import ReclaimLawTalisman from './reclaimLawTalisman.js';
 import HardClueAccess from './hardClueAccess.js';
 import { HARD_CLUE_FARM, ownedClueId } from './hardClues.js';
-import AutoFighter, { missingTravelSupply, SPELL_RESUPPLY } from '../AutoFighter/AutoFighter.js';
+import AutoFighter, { AMMO_RESUPPLY, missingTravelSupply, SPELL_RESUPPLY } from '../AutoFighter/AutoFighter.js';
 import { buyMarketItem, marketItemId, marketWorld, MARKET_COOLDOWN, MARKET_PREFIX, RUNE_AXE_ID, SEERS_MARKET_STAND } from './market.js';
 import { FISH, refreshConsumables } from './catalog.js';
 import { alternateCombatCamp, COMBAT_CAMPS } from './combat.js';
@@ -40,6 +40,7 @@ import { inCaves, JP_STAGE, leavePothole, readJungleProgress } from '../../api/a
 import { DRAGON_CAMPS, dragonReady } from './dragons.js';
 import { Quests } from '../../api/ui/questlog/Quests.js';
 import { Traversal } from '../../api/walking/Traversal.js';
+import { WalkExecutor } from '../../event/webwalk/WalkExecutor.js';
 import { levelerTravelZones } from './travel.js';
 import Tile from '../../geometry/Tile.js';
 import { desktopStorage } from '../../runtime/desktopStorage.js';
@@ -95,8 +96,13 @@ export default class AccountLeveler extends LoopingBot {
     private readonly activity = new ScriptActivity(message => this.setDetail(message));
     private readonly supplies = {
         ...gameSupplyPort(message => this.setDetail(message)),
-        walk: async (tile: WorldTile) => (inZanaris(tile) || await leaveZanaris(gameZanarisPort(message => this.setDetail(message))))
-            && await Traversal.walkResilient(Tile.from(tile), { radius: 3, attempts: 4, timeoutMs: 120000, avoidZones: levelerTravelZones(tile, this.wilderness), log: message => this.setDetail(message) })
+        walk: async (tile: WorldTile, onInterrupted?: () => void) => {
+            const log = (message: string) => this.setDetail(message);
+            if (!inZanaris(tile) && !(await leaveZanaris(gameZanarisPort(log)))) return false;
+            const arrived = await Traversal.walkResilient(Tile.from(tile), { radius: 3, attempts: 4, timeoutMs: 120000, avoidZones: levelerTravelZones(tile, this.wilderness), log });
+            if (!arrived && WalkExecutor.lastOutcome === 'interrupted') onInterrupted?.();
+            return arrived;
+        }
     };
     private readonly actions = new ActionQueue();
     private pendingPlans: ActivityPlan[] = [];
@@ -123,6 +129,7 @@ export default class AccountLeveler extends LoopingBot {
     private lastTile: WorldTile | null = null;
     private deathTile: WorldTile | null = null;
     private retry: ActivityPlan | null = null;
+    private interruptedTravel?: { plan: ActivityPlan; meta: ScriptMeta };
     private resetCount = 0;
     private waitingUntil = 0;
     private cashRecovery?: CashRecovery;
@@ -202,6 +209,7 @@ export default class AccountLeveler extends LoopingBot {
             }
             if (this.died) {
                 this.died = false;
+                this.interruptedTravel = undefined;
                 if (this.phase === 'bank') {
                     this.session.memory.deaths++;
                     this.fail('Player died while preparing supplies');
@@ -218,6 +226,12 @@ export default class AccountLeveler extends LoopingBot {
                 this.stock.invalidate();
                 this.setStatus('recovering from death at the nearest bank');
                 this.save();
+            }
+            if (this.interruptedTravel) {
+                const { plan, meta } = this.interruptedTravel;
+                this.interruptedTravel = undefined;
+                await this.travelAndTrain(plan, meta);
+                return;
             }
             if (this.phase === 'bank') {
                 await this.selectAndStart();
@@ -316,7 +330,7 @@ export default class AccountLeveler extends LoopingBot {
                 || plan.script === 'LeatherCrafter' && finished === `no ${plan.settings.leatherType} left in the bank`
             );
             const depletedOnFinish = finished !== undefined && (childOutOfStock || plan.needs.some(need => remaining(need) < need.count));
-            const fighterResupply = plan.script === 'AutoFighter' && (finished === SPELL_RESUPPLY || finished === missingTravelSupply('Coins'));
+            const fighterResupply = plan.script === 'AutoFighter' && (finished === SPELL_RESUPPLY || finished === AMMO_RESUPPLY || finished === missingTravelSupply('Coins'));
             const sessionExpired = this.session.remainingMs <= 0 && !(plan.output && banksGatheredResource(plan));
             if (fighterResupply || !Game.inCombat() && (reached || meleeMilestone || exhausted || depletedOnFinish || sessionExpired)) {
                 this.activity.stop();
@@ -843,7 +857,9 @@ export default class AccountLeveler extends LoopingBot {
             this.report({ id: 'travel', message: `Travelling to ${plan.label}`, state: 'running', destination: plan.travel });
             if (plan.script === 'JiveRC' && plan.settings.rune === 'Cosmic runes'
                 && !(await enterZanaris(gameZanarisPort(message => this.setDetail(message))))) throw new ActivityTravelError(plan);
-            if (!(await this.supplies.walk(plan.travel))) throw new ActivityTravelError(plan);
+            const arrived = await this.supplies.walk(plan.travel, () => { this.interruptedTravel = { plan, meta }; });
+            if (this.interruptedTravel) return;
+            if (!arrived) throw new ActivityTravelError(plan);
             this.report({ id: 'travel', message: `Arrived at ${plan.label}`, state: 'done', destination: plan.travel });
         }
         this.report({ id: 'train', message: `${describeActivity(plan)} using ${plan.script}`, state: 'running', destination: plan.travel });
@@ -901,7 +917,7 @@ export default class AccountLeveler extends LoopingBot {
             this.save();
         }
         if (!(await this.supplies.bank())) throw new Error('Could not bank after checking Seers Market');
-        await this.supplies.deposit();
+        await this.supplies.deposit({ retryClosedBank: result === 'bought' });
         return result === 'bought';
     }
 

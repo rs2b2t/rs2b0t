@@ -54,6 +54,11 @@ test('the sword budget survives sourcing a missing gate diamond', () => {
     expect(Number(supply()?.settings.reserve)).toBeGreaterThanOrEqual(100200);
     s.marketItem = undefined;
     s.stock.shark = 100;
+    s.levels.crafting = 27;
+    expect(supply()).toMatchObject({ script: 'FlaxAIO', prerequisiteLevels: { crafting: 28 } });
+    s.levels.crafting = 42;
+    expect(supply()).toMatchObject({ script: 'Miner', output: { item: 'Gold ore' } });
+    s.stock['hard leather'] = 26;
     expect(supply()).toMatchObject({ prerequisiteLevels: { crafting: 43 } });
     s.levels.crafting = 43;
     expect(supply()).toMatchObject({ script: 'AutoFighter', output: { item: 'Uncut diamond', count: 1 } });

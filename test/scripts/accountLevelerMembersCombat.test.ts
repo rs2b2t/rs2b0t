@@ -162,7 +162,7 @@ test('random selection retires starter camps while skipping recent or cooling st
     }
 }, 30000);
 
-test.each(['#199', 'Air talisman', 'Cow hide'])('region rotation keeps %s production on matching camps', resource => {
+test.each(['#199', 'Air talisman', 'Cowhide'])('region rotation keeps %s production on matching camps', resource => {
     for (let i = 0; i < 100; i++) {
         const plan = combatPlan(snapshot(), 'crafting', emptyMemory(), () => i / 100, resource)!;
         const camp = COMBAT_CAMPS.find(camp => camp.id === plan.id)!;

@@ -119,13 +119,27 @@
             padding: 4px 8px;
         }
 
+        .rs2b0t-meta {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 8px;
+            margin-bottom: 8px;
+        }
+
         .rs2b0t-build {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
             font-size: 10px;
             color: #666;
-            margin-bottom: 8px;
             font-family: ui-monospace, Menlo, Consolas, monospace;
             user-select: all;
             cursor: default;
+        }
+
+        .rs2b0t-player {
+            flex: none;
         }
 
         .rs2b0t-wall-link {

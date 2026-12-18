@@ -1,7 +1,8 @@
 import { THREE_TICK_WOODCUT } from '../GatheringBot/TickManipLogic.js';
 import { usableCarrierNames } from '../TickWoodcutter/carrier.js';
 import { GEMS } from '../../data/gems.js';
-import { GOLD_BAR, JEWELLERY } from '../JiveCrafting/logic.js';
+import { GOLD_BAR, JEWELLERY, setsPerTrip } from '../JiveCrafting/logic.js';
+import { combatLevel } from './combatProgression.js';
 import { SHOPPING_RESERVE, purchaseBudget, supplyOffer } from './offers.js';
 import { pickpocketPlan } from './thievingRecovery.js';
 import { earlyMeleeStep, isMeleeSkill } from './priority.js';
@@ -45,6 +46,8 @@ function craftingToolAvailable(s: LevelerSnapshot, name: string): boolean {
         && stockOf(s, 'Coins') >= SHOPPING_RESERVE + purchaseBudget(offer, 1);
 }
 
+const farmCowHides = (s: LevelerSnapshot) => combatLevel(s.levels) < 60;
+
 function stockedCrafting(s: LevelerSnapshot, objective: string): ActivityPlan | null {
     const level = s.levels.crafting;
     const gem = gemsByXp.find(g => g.level <= level && stockOf(s, 'Uncut ' + g.name) > 0);
@@ -52,11 +55,15 @@ function stockedCrafting(s: LevelerSnapshot, objective: string): ActivityPlan | 
         return activity(objective, 'cut-' + gem.key, 'GemCutter', { gems: [gem.name] },
             [tool('Chisel'), banked('Uncut ' + gem.name.toLowerCase(), 1)]);
     }
-    if (!stockOf(s, GOLD_BAR)) return null;
-    const jewel = jewelleryByXp.find(j => j.level <= level && (!j.gem || stockOf(s, j.gem) > 0) && craftingToolAvailable(s, j.mould));
+    return stockOf(s, GOLD_BAR) ? jewelleryPlan(s, objective) : null;
+}
+
+function jewelleryPlan(s: LevelerSnapshot, objective: string): ActivityPlan | null {
+    const jewel = jewelleryByXp.find(j => j.level <= s.levels.crafting && (!j.gem || stockOf(s, j.gem) > 0) && craftingToolAvailable(s, j.mould));
     if (!jewel) return null;
+    const bars = stockOf(s, GOLD_BAR) ? 1 : Math.min(setsPerTrip(jewel), stockOf(s, 'Gold ore') || Infinity);
     return activity(objective, 'craft-' + jewel.label.toLowerCase().replaceAll(' ', '-'), 'JiveCrafting', { product: jewel.label },
-        [tool(jewel.mould), banked(GOLD_BAR, 1), ...(jewel.gem ? [banked(jewel.gem, 1)] : [])]);
+        [tool(jewel.mould), banked(GOLD_BAR, bars), ...(jewel.gem ? [banked(jewel.gem, 1)] : [])]);
 }
 
 export function canTrainRoguesPurse(s: LevelerSnapshot, memory: SessionMemory): boolean {
@@ -152,14 +159,24 @@ function selectMethod(s: LevelerSnapshot, objective: string, memory: SessionMemo
         case 'crafting': {
             const stocked = stockedCrafting(s, objective);
             if (stocked) return stocked;
+            const level = s.levels.crafting;
+            const canTan = stockOf(s, 'Cowhide') >= 26 && stockOf(s, 'Coins') >= 100;
+            const softReady = stockOf(s, 'Leather') >= 26;
+            if (level >= 10 && level < 28 && !softReady && !canTan) {
+                return activity(objective, 'pick-and-spin-flax', 'FlaxAIO', { picking: true, spinning: true });
+            }
             const thread = consumableBatch(s, [{ item: 'Thread', count: 1 }], 100)[0];
-            const canTan = stockOf(s, 'Cow hide') >= 26 && stockOf(s, 'Coins') >= 100;
-            const hide = s.levels.crafting >= 63 && stockOf(s, 'Green dragon leather') >= 24 ? 'Green dragon leather'
-                : s.levels.crafting >= 28 && (stockOf(s, 'Hard leather') >= 26 || canTan) ? 'Hard leather' : null;
-            if (hide) return activity(objective, 'craft-' + hide.toLowerCase().replaceAll(' ', '-'), 'LeatherCrafter',
-                { leatherType: hide, threadPerTrip: thread.carry }, [tool('Needle'), thread, banked(hide, hide === 'Hard leather' ? 26 : 24)]);
-            if (s.levels.crafting < 10 || stockOf(s, 'Leather') >= 26 || canTan) return { ...activity(objective, 'craft-soft-leather', 'LeatherCrafter', { leatherType: 'Leather', threadPerTrip: thread.carry }, [tool('Needle'), thread, banked('Leather', 26)]), ...(s.levels.crafting < 10 ? { prerequisiteLevels: { crafting: Math.min(10, s.target) } } : {}) };
-            return activity(objective, 'pick-and-spin-flax', 'FlaxAIO', { picking: true, spinning: true });
+            const hide = level >= 63 && stockOf(s, 'Green dragon leather') >= 24 ? 'Green dragon leather'
+                : level >= 28 && (stockOf(s, 'Hard leather') >= 26 || canTan || !softReady) ? 'Hard leather' : 'Leather';
+            if (!farmCowHides(s) && !canTan && hide !== 'Green dragon leather' && stockOf(s, hide) < 26
+                && s.marketItem?.(banked(hide, 26)) === undefined) {
+                const jewellery = jewelleryPlan(s, objective);
+                if (jewellery) return jewellery;
+            }
+            const id = hide === 'Leather' ? 'craft-soft-leather' : 'craft-' + hide.toLowerCase().replaceAll(' ', '-');
+            const plan = activity(objective, id, 'LeatherCrafter', { leatherType: hide, threadPerTrip: thread.carry },
+                [tool('Needle'), thread, banked(hide, hide === 'Green dragon leather' ? 24 : 26)]);
+            return level < 10 ? { ...plan, prerequisiteLevels: { crafting: Math.min(10, s.target) } } : plan;
         }
         case 'agility':
             if (s.levels.agility >= 15 && s.wilderness) {
@@ -364,6 +381,14 @@ export function producer(s: LevelerSnapshot, objective: string, need: Requiremen
         case 'copper ore': plan = orePlan(s, objective, 'Copper'); break;
         case 'tin ore': plan = orePlan(s, objective, 'Tin'); break;
         case 'iron ore': plan = s.levels.mining >= 30 ? orePlan(s, objective, 'Iron') : null; break;
+        case 'gold ore':
+            if (s.levels.mining < 40 || stockOf(s, 'Coins') < 200) return null;
+            plan = orePlan(s, objective, 'Gold');
+            break;
+        case 'gold bar':
+            if (s.levels.smithing < 40) return null;
+            plan = activity(objective, 'smelt-gold', 'SmelterBot', { bar: 'Gold' }, [banked('Gold ore', need.count - stockOf(s, GOLD_BAR))]);
+            break;
         case 'coal': plan = s.levels.mining >= 30 ? orePlan(s, objective, 'Coal') : null; break;
         case 'mithril ore': plan = s.levels.mining >= 55 ? orePlan(s, objective, 'Mithril') : null; break;
         case 'adamantite ore': plan = s.levels.mining >= 70 ? orePlan(s, objective, 'Adamantite') : null; break;
@@ -391,16 +416,17 @@ export function producer(s: LevelerSnapshot, objective: string, need: Requiremen
                 [banked('Irit leaf', 14), banked('Unicorn horn dust', 14), banked('Vial of water', 14)]) : null;
             break;
         case 'hard leather':
-            plan = activity(objective, 'tan-hard-leather', 'TannerBot', { hideType: 'Hard leather', buyThread: false, coinsPerTrip: 100 }, [banked('Cow hide', 26), { item: 'Coins', count: 100, carry: 100 }]);
+            plan = activity(objective, 'tan-hard-leather', 'TannerBot', { hideType: 'Hard leather', buyThread: false, coinsPerTrip: 100 }, [banked('Cowhide', 26), { item: 'Coins', count: 100, carry: 100 }]);
             break;
         case 'leather':
-            plan = activity(objective, 'tan-cow-hides', 'TannerBot', { hideType: 'Soft leather', buyThread: false, coinsPerTrip: 100 }, [banked('Cow hide', 26), { item: 'Coins', count: 100, carry: 100 }]);
+            plan = activity(objective, 'tan-cow-hides', 'TannerBot', { hideType: 'Soft leather', buyThread: false, coinsPerTrip: 100 }, [banked('Cowhide', 26), { item: 'Coins', count: 100, carry: 100 }]);
             break;
-        case 'cow hide': {
+        case 'cowhide': {
+            if (!farmCowHides(s)) return null;
             const levels = { attack: 5, strength: 5, defence: 5, hitpoints: 12 };
             plan = Object.entries(levels).some(([skill, level]) => s.levels[skill] < level)
                 ? prerequisiteCombat(s, objective, memory, random, levels)
-                : combatPlan(s, objective, memory, random, 'Cow hide');
+                : combatPlan(s, objective, memory, random, 'Cowhide');
             break;
         }
         case 'guam leaf':
@@ -414,6 +440,6 @@ export function producer(s: LevelerSnapshot, objective: string, need: Requiremen
     }
     plan = plan ? locateMethod(s, plan, memory, random, onBlocked) : null;
     if (!plan || plan.prerequisiteLevels) return plan;
-    const count = banksGatheredResource(plan) ? Math.max(GATHERING_STOCK, need.count) : need.count;
+    const count = banksGatheredResource(plan) && need.item !== 'Gold ore' ? Math.max(GATHERING_STOCK, need.count) : need.count;
     return { ...plan, output: { item: need.item, count } };
 }

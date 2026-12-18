@@ -17,6 +17,8 @@ import { ScriptActivity } from '../../runtime/ScriptActivity.js';
 import { ScriptAborted } from '../../runtime/ScriptContext.js';
 import { Scheduler } from '../../runtime/Scheduler.js';
 import { ScriptRegistry, type ScriptMeta } from '../../runtime/ScriptRegistry.js';
+import { dragonArmourTrip } from '../../runtime/WorldSwitch.js';
+import { pickOwnedArmour, shopHuntSupply } from '../JiveDragons/redArmourShop.js';
 import { enabledSkills, emptyMemory } from '../AccountLeveler/planner.js';
 import { LevelerStock } from '../AccountLeveler/stock.js';
 import { gameSupplyPort, provision, SupplyStockError } from '../AccountLeveler/supplies.js';
@@ -141,7 +143,8 @@ export class QuestPreparation {
                 await this.environment.bank();
                 if (generation !== this.generation) return 'working';
                 const supplied = this.environment.snapshot();
-                const missing = decision.plan.needs.filter(need => stockOf(supplied, requirementKey(need)) < need.count);
+                const { needs, output } = decision.plan;
+                const missing = (output ? [...needs, output] : needs).filter(need => stockOf(supplied, requirementKey(need)) < need.count);
                 if (missing.length) return this.fail(`Supplies still missing: ${missing.map(need => `${need.count} ${need.item}`).join(', ')}`);
                 this.reset();
                 return 'working';
@@ -228,7 +231,7 @@ function gameEnvironment(log: (message: string) => void, wilderness: boolean): P
         return { levels: Object.fromEntries(enabledSkills.map(skill => [skill, Skills.level(skill)])),
             stock: stock.total([...Inventory.items(), ...Equipment.items()]), bankReady: stock.ready,
             quests: Object.fromEntries(Quests.all().map(quest => [quest.name, quest.status === 'complete'])),
-            target: 99, wilderness, now: Date.now() };
+            target: 99, wilderness, seersWorld: dragonArmourTrip.world() === 1, now: Date.now() };
     };
     return {
         snapshot,
@@ -241,6 +244,12 @@ function gameEnvironment(log: (message: string) => void, wilderness: boolean): P
         prepare: async plan => {
             await provision(plan, supplies, event => log(event.message));
             if (plan.travel && !(await supplies.walk(plan.travel))) throw new Error(`Cannot reach ${plan.label}`);
+            if (plan.id === 'quest-rune-axe' && plan.output?.id !== undefined) {
+                const axe = { id: plan.output.id, name: plan.output.item };
+                const result = await shopHuntSupply({ name: axe.name, choices: [axe], quantity: 1,
+                    stocked: async () => !!await pickOwnedArmour([axe]) }, log);
+                if (result.status === 'failed') throw new PreparationError(result.reason);
+            }
         },
         invalidate: () => stock.invalidate(),
         progress: plan => JSON.stringify([Object.fromEntries(Object.keys(plan.prerequisiteLevels ?? { [plan.objective]: 0 }).map(skill => [skill, Skills.xp(skill)])),

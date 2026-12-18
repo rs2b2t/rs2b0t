@@ -1,6 +1,7 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { actions, reader, type ChatLine } from '#/bot/adapter/ClientAdapter.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
+import { Banking } from '#/bot/api/bank/Banking.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { Equipment } from '#/bot/api/equipment/Equipment.js';
 import { SettingsBag } from '#/bot/runtime/Settings.js';
@@ -13,6 +14,7 @@ import { resetLiveCatalog } from '#/bot/api/market/catalog.js';
 import { Trade, type TradeItem } from '#/bot/api/trade/Trade.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import Tile from '#/bot/geometry/Tile.js';
+import { Input } from '#/bot/input/Input.js';
 import AccountLeveler from '#/bot/scripts/AccountLeveler/AccountLeveler.js';
 import { marketOrderQuantity } from '#/bot/scripts/AccountLeveler/marketLots.js';
 import { gatheringTool, rangedArmour, rangedBow } from '#/bot/scripts/AccountLeveler/equipment.js';
@@ -261,6 +263,45 @@ test('market shopping leaves the queued activity funds available even above the 
     expect(state.offers).toEqual([500000]);
 });
 
+test.each(['recovered', 'closed again', 'event pending', 'backpack unavailable'])('Seers bank closes while depositing purchased steel notes: %s', async outcome => {
+    const { state } = scenario();
+    const bot = new AccountLeveler();
+    const bar = { id: 2353, name: 'Steel bar', cost: 100, stackable: false, members: true, equippable: false, certlink: -1, certtemplate: -1 };
+    const notes = { id: 2354, name: bar.name, count: 1000, noted: true, slot: 0, comId: 5064, ops: ['Deposit-1', null, null, 'Deposit-All'] };
+    state.bankOpen = true;
+    state.price = 20000;
+    state.response = '1,000 x Steel bar = 20,000gp (20ea). Trade me.';
+    state.theirs = [notes];
+    const pack = () => state.axes ? [notes] : [];
+    spyOn(reader, 'objCatalog').mockReturnValue([bar, { ...bar, id: notes.id, stackable: true, certlink: bar.id, certtemplate: 799 }]);
+    spyOn(Inventory, 'countById').mockRestore();
+    spyOn(reader, 'inventory').mockImplementation(() => state.purse ? [{ id: 995, name: 'Coins', count: state.purse, slot: 0, comId: 3214, ops: [] }] : pack());
+    let attempts = 0;
+    spyOn(EventSignal, 'pending').mockImplementation(() => attempts > 0 && outcome === 'event pending');
+    spyOn(reader, 'bankComId').mockImplementation(() => state.bankOpen ? 5382 : -1);
+    spyOn(reader, 'modals').mockImplementation(() => ({ main: 5292, side: state.bankOpen ? 5063 : -1, chat: -1 }));
+    spyOn(reader, 'bankSideSnapshotReady').mockImplementation(() => state.bankOpen && !(attempts && outcome === 'backpack unavailable'));
+    spyOn(reader, 'bankSideItems').mockImplementation(() => reader.bankSideSnapshotReady() ? pack() : []);
+    spyOn(bot['supplies'], 'closeBank').mockImplementation(() => Bank.close());
+    const open = spyOn(Banking, 'open').mockImplementation(async () => { state.bankOpen = true; return true; });
+    spyOn(Bank, 'waitReady').mockResolvedValue(true);
+    spyOn(Bank, 'setNoteMode').mockResolvedValue();
+    spyOn(Input, 'invButton').mockImplementation((id, slot, com, op) => {
+        expect([id, slot, com, op]).toEqual([2354, 0, 5064, 4]);
+        if (++attempts === 1 || outcome === 'closed again') state.bankOpen = false;
+        else state.axes = 0;
+        return true;
+    });
+    const snapshot: LevelerSnapshot = { levels: {}, stock: { coins: state.coins }, bankReady: true, quests: {}, target: 70, wilderness: false, now: 1000 };
+    const purchase = bot['buyMarketSupply'](snapshot, { item: bar.name, id: bar.id, count: 1000 }, 200);
+    if (outcome === 'recovered') expect(await purchase).toBe(true);
+    else await expect(purchase).rejects.toThrow('Inventory did not empty at the bank');
+    expect(pack()).toEqual(outcome === 'recovered' ? [] : [notes]);
+    expect(open).toHaveBeenCalledTimes(outcome === 'event pending' ? 1 : 2);
+    expect(attempts).toBe(outcome === 'recovered' || outcome === 'closed again' ? 2 : 1);
+    expect(state.offers).toEqual([20000]);
+});
+
 test.each(['sold out', 'busy'])('a market %s deadline survives a leveler restart', async reason => {
     const { state, snapshot } = gearMarket();
     state.response = reason === 'sold out' ? 'I have no Magic shortbow right now.' : '1 x Magic shortbow = 5,000gp (5,000ea). Give me a moment.';
@@ -506,6 +547,7 @@ test.each(['initial quote', 'bank fetch'])('a 1,500-essence %s gets a new quote 
 });
 
 test('Seers keeps exact resource lots and buys individual access items and equipment', () => {
+    expect(marketOrderQuantity('Cowhide', 26)).toBe(1000);
     for (const count of [1000, 2000]) expect(marketOrderQuantity('Rune essence', count)).toBe(count);
     for (const item of ['Nature talisman', 'Rune pickaxe', 'Amulet of glory(4)', 'Dragonhide body', 'Diamond', 'Uncut diamond']) {
         expect(marketOrderQuantity(item, 1)).toBe(1);

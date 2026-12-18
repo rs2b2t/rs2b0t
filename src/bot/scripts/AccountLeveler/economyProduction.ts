@@ -147,7 +147,7 @@ export function supplierProduction(snapshot: LevelerSnapshot, memory: SessionMem
     const combatTier = trainingTier(s.levels);
     if (combatTier === 0) add(featherPlan(s, memory, random), 'Feather', 0);
     const camps = [
-        ['Cow', 'Cow hide', 0, combatTier < 3],
+        ['Cow', 'Cowhide', 0, combatTier < 3],
         ['Giant', 'Big bones', 1, true]
     ] as const;
     for (const [target, item, tier, eligible] of camps) {

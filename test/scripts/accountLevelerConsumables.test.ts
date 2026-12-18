@@ -97,13 +97,13 @@ test('empty feathers require a refill and a missing unavailable net is not a val
 
 test('an exhausted eight-arrow retry restores the policy refill while preserving its camp and output', () => {
     const plan = method(snapshot({ '#843': 1, 'bronze arrow': 8, coins: 0 }), 'ranged');
-    plan.output = { item: 'Cow hide', count: 26 };
+    plan.output = { item: 'Cowhide', count: 26 };
     const refreshed = refreshConsumables(snapshot({ '#843': 1, coins: 500000 }), plan);
     expect(refreshed.needs.find(need => need.item === 'Bronze arrow')).toEqual({ item: 'Bronze arrow', count: 300, carry: 300, minimum: 1, equip: true });
     expect(refreshed.settings.ammoWithdraw).toBe(300);
     expect(refreshed.id).toBe(plan.id);
     expect(refreshed.travel).toEqual(plan.travel);
-    expect(refreshed.output).toEqual({ item: 'Cow hide', count: 26 });
+    expect(refreshed.output).toEqual({ item: 'Cowhide', count: 26 });
     expect(refreshed.needs.filter(need => !need.minimum)).toEqual(plan.needs.filter(need => !need.minimum));
     expect(plan.settings.ammoWithdraw).toBe(8);
 });
@@ -137,7 +137,7 @@ for (const [magic, spell] of [[17, 'Wind Bolt'], [23, 'Water Bolt'], [29, 'Earth
     const s = snapshot({ coins: 200, 'staff of air': 1, 'mind rune': 200, 'fire rune': 800 }, { magic: 13, thieving: 70 });
     const plan = method(s, 'magic');
     expect(plan.settings.spell).toBe('Fire Strike');
-    plan.output = { item: 'Cow hide', count: 26 };
+    plan.output = { item: 'Cowhide', count: 26 };
     s.levels.magic = magic;
     Object.assign(s.stock, { 'chaos rune': 200, 'water rune': 600, 'earth rune': 600 });
     const refreshed = refreshConsumables(s, plan);

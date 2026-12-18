@@ -37,8 +37,8 @@ interface TanMode {
 
 // Dragonhides share a display name, so behavior keys on ids and logs use names.
 const TAN_MODES: Record<string, TanMode> = {
-    'Soft leather': { hideId: 1739, hideLabel: 'Cow hide', productId: TANNED_LEATHER_IDS.soft, productLabel: 'Leather', tanAllComId: 8686 },
-    'Hard leather': { hideId: 1739, hideLabel: 'Cow hide', productId: TANNED_LEATHER_IDS.hard, productLabel: 'Hard leather', tanAllComId: 8690 },
+    'Soft leather': { hideId: 1739, hideLabel: 'Cowhide', productId: TANNED_LEATHER_IDS.soft, productLabel: 'Leather', tanAllComId: 8686 },
+    'Hard leather': { hideId: 1739, hideLabel: 'Cowhide', productId: TANNED_LEATHER_IDS.hard, productLabel: 'Hard leather', tanAllComId: 8690 },
     'Green dragonhide': { hideId: 1753, hideLabel: 'Green dragonhide', productId: TANNED_LEATHER_IDS.green, productLabel: 'Green d-leather', tanAllComId: 8695 },
     'Blue dragonhide': { hideId: 1751, hideLabel: 'Blue dragonhide', productId: TANNED_LEATHER_IDS.blue, productLabel: 'Blue d-leather', tanAllComId: 8700 },
     'Red dragonhide': { hideId: 1749, hideLabel: 'Red dragonhide', productId: TANNED_LEATHER_IDS.red, productLabel: 'Red d-leather', tanAllComId: 8705 },

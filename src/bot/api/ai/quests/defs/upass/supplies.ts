@@ -289,6 +289,7 @@ export function wearGear(snap: QuestSnapshot, slots: 'all' | 'weapon' = 'all'): 
 }
 
 const WEAPON_KINDS = GEAR_SLOTS[0]!.kinds;
+const ARMOUR_SLOTS = GEAR_SLOTS.filter(({ slot }) => slot !== 'weapon' && slot !== 'shield');
 
 /** True once a melee weapon is on; the bow doesn't count. */
 export function meleeArmed(snap: QuestSnapshot): boolean {
@@ -322,9 +323,8 @@ function packGear(snap: QuestSnapshot, slots: readonly { kinds: readonly string[
 
 // Why: a rune platebody wants Dragon Slayer, and `equip` answers a refusal and a miss the same way, false, so a plain equip step would retry forever. The piece is written off and the step still succeeds.
 
-/** Wear the next piece of melee kit the pack is still carrying, once the bow has had its turn. */
-export function drawGear(snap: QuestSnapshot, slots: 'all' | 'weapon' = 'all'): QuestStep | null {
-    const name = slots === 'weapon' ? packWeapon(snap) : packGear(snap, GEAR_SLOTS);
+export function drawGear(snap: QuestSnapshot, slots: 'all' | 'weapon' | 'armour' = 'all'): QuestStep | null {
+    const name = slots === 'weapon' ? packWeapon(snap) : packGear(snap, slots === 'armour' ? ARMOUR_SLOTS : GEAR_SLOTS);
     if (name === null) {
         return null;
     }

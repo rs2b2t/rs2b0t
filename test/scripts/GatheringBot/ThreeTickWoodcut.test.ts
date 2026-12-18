@@ -12,6 +12,7 @@ import { emptyMemory } from '#/bot/scripts/AccountLeveler/planner.js';
 import type { LevelerSnapshot } from '#/bot/scripts/AccountLeveler/types.js';
 import { BankCatch, Gather } from '#/bot/scripts/GatheringBot/GatheringBotTasks.js';
 import { THREE_TICK_WOODCUT } from '#/bot/scripts/GatheringBot/TickManipLogic.js';
+import { WoodcutCycle } from '#/bot/scripts/GatheringBot/WoodcutCycle.js';
 import Woodcutter from '#/bot/scripts/GatheringBot/Woodcutter.js';
 
 afterEach(() => mock.restore());
@@ -30,6 +31,24 @@ test('the leveler budgets a knife and packs a usable carrier for training and lo
     expect(order.output).toEqual({ item: 'Yew logs', count: 1500 });
     const starter = { ...snapshot, stock: { 'bronze axe': 1 } };
     expect(methodFor(starter, 'woodcutting', emptyMemory(), () => 0)?.settings.tickManip).toBe('Off');
+});
+
+test('a noted log does not prevent Woodcutter from sourcing a usable carrier', () => {
+    const bot = new Woodcutter();
+    spyOn(bot, 'targetName').mockReturnValue('Yew');
+    spyOn(Skills, 'level').mockReturnValue(1);
+    spyOn(BotHost, 'addTickListener').mockReturnValue(() => {});
+    const pack = [{ name: 'Logs', id: 1512, noted: true, count: 1, slot: 0, comId: 3214, ops: ['Drop'] }];
+    spyOn(reader, 'inventory').mockReturnValue(pack);
+    const cycle = new WoodcutCycle(bot);
+    try {
+        expect(cycle.carrier()).toBeNull();
+        pack.push({ ...pack[0], id: 1511, noted: false, slot: 1 });
+        expect(cycle.carrier()?.id).toBe(1511);
+    } finally {
+        cycle.stop();
+        bot.disposeSubscriptions();
+    }
 });
 
 test.each([true, false])('Woodcutter sends one acknowledged knife/log chop every three ticks with bank=%s', async bank => {
@@ -65,6 +84,9 @@ test.each([true, false])('Woodcutter sends one acknowledged knife/log chop every
         const cycle = async () => { tick++; at += 600; onTick(); await gather.execute(); };
         for (let i = 0; i < 5; i++) await cycle();
         expect(batch).toHaveBeenCalledTimes(2);
+        expect(bot.stallDetails()).toContain('"anim":1248');
+        expect(bot.stallDetails()).toContain('"batches":2');
+        expect(bot.stallDetails()).toContain('"treeKey":"1309:3090:3470"');
         expect(batch).toHaveBeenCalledWith({ id: 946, slot: 1, comId: 3214 }, { id: 1511, slot: 3, comId: 3214 },
             { id: 1309, x: tree.x, z: tree.z, ops }, 'Chop down', 8889);
         await gather.execute();

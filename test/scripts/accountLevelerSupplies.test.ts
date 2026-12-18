@@ -6,7 +6,9 @@ import { Bank } from '#/bot/api/bank/Bank.js';
 import { Loc } from '#/bot/api/locs/Locs.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { InvItem } from '#/bot/api/inventory/Inventory.js';
+import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
+import { Input } from '#/bot/input/Input.js';
 import { Quests } from '#/bot/api/ui/questlog/Quests.js';
 import { Shop } from '#/bot/api/shop/Shop.js';
 import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
@@ -17,8 +19,9 @@ import { loadDefaultNavEdges } from '#/bot/event/webwalk/loadTransportGraph.js';
 import { emptyWorldStateData } from '#/bot/event/webwalk/worldStateData.js';
 import type { ActivityPlan } from '#/bot/scripts/AccountLeveler/types.js';
 import AccountLeveler from '#/bot/scripts/AccountLeveler/AccountLeveler.js';
-import { emptyMemory, enabledSkills } from '#/bot/scripts/AccountLeveler/planner.js';
-import { methodFor } from '#/bot/scripts/AccountLeveler/methods.js';
+import { emptyMemory, enabledSkills, resolveActivity } from '#/bot/scripts/AccountLeveler/planner.js';
+import { methodFor, producer } from '#/bot/scripts/AccountLeveler/methods.js';
+import { THREE_TICK_WOODCUT } from '#/bot/scripts/GatheringBot/TickManipLogic.js';
 import { meleeEquipment } from '#/bot/scripts/AccountLeveler/equipment.js';
 import { supplyOffer, supplyOffers } from '#/bot/scripts/AccountLeveler/offers.js';
 
@@ -68,6 +71,31 @@ test('banked weapons prevent unnecessary purchases', async () => {
     expect(f.worn['Iron scimitar']).toBe(1);
 });
 
+test.each(['miss', 'late', 'blocked'])('removing Dragon vambraces during a loadout change (%s)', async outcome => {
+    const f = fixture();
+    const gloves = 'Dragon vambraces';
+    f.worn[gloves] = 1;
+    const remove = f.port.unequip;
+    let attempts = 0;
+    f.port.unequip = async name => {
+        if (name !== gloves) return remove(name);
+        attempts++;
+        if (outcome === 'blocked' || outcome === 'miss' && attempts === 1) return false;
+        await remove(name);
+        return outcome !== 'late';
+    };
+    if (outcome === 'blocked') {
+        await expect(provision(plan, f.port)).rejects.toThrow('Could not remove Dragon vambraces');
+        expect(f.worn[gloves]).toBe(1);
+        expect(f.purchases()).toBe(0);
+    } else {
+        await provision(plan, f.port);
+        expect(f.bank[gloves]).toBe(1);
+        expect(f.worn).toEqual({ 'Iron scimitar': 1 });
+    }
+    expect(attempts).toBe(outcome === 'late' ? 1 : 2);
+});
+
 test('a purchase with no inventory delta is rejected even when shop reports success', async () => {
     const f=fixture(); f.port.buy=async()=>1;
     await expect(provision(plan,f.port)).rejects.toThrow('Iron scimitar');
@@ -95,6 +123,145 @@ test('an unavailable bank snapshot cannot be treated as no weapon or no coins', 
     const f=fixture(); f.port.bank=async()=>false;
     await expect(provision(plan,f.port)).rejects.toThrow('bank');
     expect(f.purchases()).toBe(0);
+});
+
+function steelPlatebodies(bars: number) {
+    const f = fixture();
+    Object.assign(f.bank, { Hammer: 1, 'Steel bar': 25 });
+    const snapshot = { levels: { smithing: 60 }, stock: f.port.stock(), bankReady: true, quests: {}, target: 70, wilderness: false, now: 1 };
+    const order = methodFor(snapshot, 'smithing', emptyMemory(), () => 0)!;
+    expect(resolveActivity(snapshot, order, emptyMemory(), () => 0)).toMatchObject({ kind: 'activity', plan: { script: 'SmithingBot' } });
+    f.bank['Steel bar'] = bars;
+    return { ...f, order };
+}
+
+test.each([[5, 5], [24, 20], [25, 25]])('steel platebodies use complete batches with %i bars left at provisioning', async (bars, count) => {
+    const { order, port, pack, bank } = steelPlatebodies(bars);
+    await provision(order, port);
+    expect(order.needs).toContainEqual({ item: 'Steel bar', count, minimum: 5 });
+    expect(pack.Hammer).toBe(1);
+    expect(bank['Steel bar']).toBe(bars);
+});
+
+test('steel platebodies still require enough bars for one platebody', async () => {
+    const { order, port } = steelPlatebodies(4);
+    await expect(provision(order, port)).rejects.toThrow('Need 5 Steel bar in bank');
+});
+
+test.each(['inventory', 'equipment'])('Ardougne steel prep recovers when Varrock West closes during the %s deposit', async stage => {
+    const { port, bank, pack, worn } = fixture();
+    Object.assign(bank, { 'Iron ore': 9, Coal: 18 });
+    const order = producer({
+        levels: { attack: 20, strength: 20, defence: 20, hitpoints: 25, smithing: 60 },
+        stock: port.stock(), bankReady: true, quests: {}, target: 70, wilderness: false, now: 1
+    }, 'smithing', { item: 'Steel bar', count: 25 }, emptyMemory(), () => 0)!;
+    expect(order.label).toBe('smelt steel at Ardougne');
+    if (stage === 'inventory') {
+        delete worn['Bronze sword'];
+        pack['Bronze sword'] = 1;
+    }
+    const game = gameSupplyPort(port.log);
+    port.bank = game.bank;
+    port.deposit = game.deposit;
+    let open = false;
+    port.closeBank = async () => { open = false; return true; };
+    const sword = { id: 1277, name: 'Bronze sword', count: 1, slot: 0, comId: 5064, ops: ['Deposit-1', null, null, 'Deposit-All'] };
+    const items = () => pack[sword.name] ? [sword] : [];
+    let attempts = 0;
+    const walk = spyOn(Traversal, 'walkTo').mockResolvedValue(false);
+    const patches = [
+        walk,
+        spyOn(reader, 'worldTile').mockReturnValue({ x: 3185, z: 3436, level: 0 }),
+        spyOn(reader, 'locs').mockReturnValue([{
+            id: 2213, typecode: 0, name: 'Bank booth', ops: ['Use-quickly'], tile: { x: 3186, z: 3438, level: 0 }, distance: 2
+        }]),
+        spyOn(Loc.prototype, 'interact').mockReturnValueOnce(false).mockImplementation(() => { open = true; return true; }),
+        spyOn(reader, 'bankComId').mockImplementation(() => open ? 5382 : -1),
+        spyOn(reader, 'bankSnapshotReady').mockImplementation(() => open),
+        spyOn(reader, 'modals').mockImplementation(() => ({ main: open ? 5292 : -1, side: open ? 5063 : -1, chat: -1 })),
+        spyOn(reader, 'bankSideSnapshotReady').mockImplementation(() => open),
+        spyOn(reader, 'bankSideItems').mockImplementation(() => open ? items() : []),
+        spyOn(reader, 'inventory').mockImplementation(items),
+        spyOn(Bank, 'setNoteMode').mockResolvedValue(),
+        spyOn(EventSignal, 'pending').mockReturnValue(false),
+        spyOn(Execution, 'delayUntil').mockImplementation(async condition => condition()),
+        spyOn(Input, 'invButton').mockImplementation((id, slot, com, op) => {
+            expect([id, slot, com, op]).toEqual([1277, 0, 5064, 4]);
+            if (++attempts === 1) open = false;
+            else { bank[sword.name] = 1; delete pack[sword.name]; }
+            return true;
+        })
+    ];
+    try {
+        await provision(order, port);
+        expect(walk.mock.calls[0][1]?.timeoutMs).toBe(15000);
+        expect(attempts).toBe(2);
+        expect(bank[sword.name]).toBe(1);
+        expect(pack).toEqual({ Shrimps: 12, Coins: 200 });
+    } finally { for (const patch of patches) patch.mockRestore(); }
+});
+
+test('pick and spin flax skips the fare at Seers bank but requires it when travelling', async () => {
+    const f = fixture();
+    delete f.worn['Bronze sword'];
+    const order = methodFor({
+        levels: { crafting: 10 }, stock: f.port.stock(), bankReady: true, quests: {}, target: 40, wilderness: false, now: 1
+    }, 'crafting', emptyMemory(), () => 0)!;
+    expect(order.id).toBe('pick-and-spin-flax');
+    f.port.atDestination = gameSupplyPort(f.port.log).atDestination;
+    const withdraw = spyOn(f.port, 'withdraw').mockResolvedValue(false);
+    const tile = spyOn(reader, 'worldTile').mockReturnValue({ x: 2724, z: 3493, level: 0 });
+    try {
+        await provision(order, f.port);
+        expect(withdraw).not.toHaveBeenCalled();
+        expect(f.pack).toEqual({});
+
+        for (const away of [{ x: 3185, z: 3440, level: 0 }, { x: 2724, z: 3493, level: 1 }, null]) {
+            tile.mockReturnValue(away);
+            await expect(provision(order, f.port)).rejects.toThrow('Could not withdraw 200 usable Coins');
+        }
+        expect(withdraw).toHaveBeenCalledWith('Coins', 200);
+    } finally {
+        tile.mockRestore();
+        withdraw.mockRestore();
+    }
+});
+
+function seersYews() {
+    const f = fixture();
+    Object.assign(f.bank, { 'Rune axe': 1, Knife: 1, Logs: 1 });
+    const order = producer({
+        levels: { attack: 20, strength: 20, defence: 20, hitpoints: 25, woodcutting: 60, fletching: 1 },
+        stock: f.port.stock(), bankReady: true, quests: {}, target: 70, wilderness: false, now: 1
+    }, 'firemaking', { item: 'Yew logs', count: 1000 }, emptyMemory(), () => 0.75)!;
+    return { ...f, order };
+}
+
+test.each(['rejected', 'acknowledged', 'out of stock'])('Seers yews leave the carrier to Woodcutter when no usable log lands (%s)', async outcome => {
+    const { order, port, pack, bank } = seersYews();
+    expect(order.label).toBe('gather yew logs at Seers Yews (cemetery)');
+    expect(order.needs).toContainEqual({ item: 'Logs', count: 1, carry: 1 });
+    const withdraw = port.withdraw;
+    if (outcome === 'out of stock') delete bank.Logs;
+    else port.withdraw = (name, count) => name === 'Logs' ? Promise.resolve(outcome === 'acknowledged') : withdraw(name, count);
+    await provision(order, port);
+    expect(pack).toEqual({ 'Rune axe': 1, Knife: 1, Shrimps: 12, Coins: 200 });
+    expect(order.needs.some(need => need.item === 'Logs')).toBe(false);
+    expect(order.settings.tickManip).toBe(THREE_TICK_WOODCUT);
+    expect(order.output).toEqual({ item: 'Yew logs', count: 1000 });
+});
+
+test('Seers yews still pack the carrier when available', async () => {
+    const { order, port, pack } = seersYews();
+    await provision(order, port);
+    expect(pack.Logs).toBe(1);
+});
+
+test.each(['Rune axe', 'Knife'])('Seers yews still require the %s', async tool => {
+    const { order, port } = seersYews();
+    const withdraw = port.withdraw;
+    port.withdraw = (name, count) => name === tool ? Promise.resolve(false) : withdraw(name, count);
+    await expect(provision(order, port)).rejects.toThrow(`Could not withdraw 1 usable ${tool}`);
 });
 
 test('cut emerald banks a purchased chisel when the distant Al Kharid booth leaves the scene on the way back', async () => {
@@ -190,6 +357,49 @@ test('verifies the equipped bow id even when equip reports success', async () =>
     const f = bowFixture(1);
     f.port.equip = async () => { f.worn['#50'] = 1; return true; };
     await expect(provision(bowPlan, f.port)).rejects.toThrow('Failed to equip');
+});
+
+test.each(['miss', 'blocked', 'interrupted'])('Ranging Guild handles an unconfirmed Dragonhide chaps equip (%s)', async outcome => {
+    const f = fixture();
+    Object.assign(f.bank, { '#861': 1, '#1135': 1, '#1099': 1, '#1065': 1 });
+    const guild = methodFor({
+        levels: { ranged: 50, defence: 40 }, stock: f.port.stock(), bankReady: true,
+        quests: { 'Dragon Slayer': true }, target: 60, wilderness: false, now: 0
+    }, 'ranged', emptyMemory(), () => 0)!;
+    expect(guild.id).toBe('ranging-guild');
+    const items = (stock: Record<string, number>) => guild.needs.flatMap(({ item, id }, slot) =>
+        id && stock[`#${id}`] ? [{ id, name: item, count: 1, slot, comId: 3214, ops: [id === 861 ? 'Wield' : 'Wear'] }] : []);
+    const actions: number[] = [];
+    const patches = [
+        spyOn(reader, 'inventory').mockImplementation(() => items(f.pack)),
+        spyOn(reader, 'equipment').mockImplementation(() => items(f.worn)),
+        spyOn(Execution, 'delayUntil').mockImplementation(async condition => condition()),
+        spyOn(EventSignal, 'pending').mockImplementation(() => outcome === 'interrupted' && actions.includes(1099)),
+        spyOn(Input, 'heldOp').mockImplementation(id => {
+            const first = !actions.includes(id);
+            actions.push(id);
+            if (id === 1099 && (first || outcome === 'blocked')) return true;
+            delete f.pack[`#${id}`];
+            f.worn[`#${id}`] = 1;
+            return true;
+        })
+    ];
+    try {
+        f.port.equip = gameSupplyPort(f.port.log).equip;
+        if (outcome !== 'miss') {
+            await expect(provision(guild, f.port)).rejects.toThrow('Failed to equip Dragonhide chaps');
+            expect(f.worn).toEqual({ '#861': 1, '#1135': 1 });
+            expect(f.pack).toEqual({ Coins: 10000, '#1099': 1, '#1065': 1 });
+            expect(actions).toEqual(outcome === 'blocked' ? [861, 1135, 1099, 1099] : [861, 1135, 1099]);
+        } else {
+            await provision(guild, f.port);
+            expect(f.worn).toEqual({ '#861': 1, '#1135': 1, '#1099': 1, '#1065': 1 });
+            expect(f.pack).toEqual({ Coins: 10000 });
+            expect(actions).toEqual([861, 1135, 1099, 1099, 1065]);
+        }
+    } finally {
+        for (const patch of patches) patch.mockRestore();
+    }
 });
 
 test('game adapter equips the strung bow even when an unstrung bow precedes it', async () => {
