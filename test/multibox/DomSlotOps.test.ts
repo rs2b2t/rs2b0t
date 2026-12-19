@@ -121,6 +121,8 @@ describe('DomSlotOps', () => {
         unreadable = bridge === 'unreadable';
         clock.advanceTimersByTime(1);
         expect(nextFrame.hasAttribute('src')).toBe(true);
+        expect(first.status().startupFailed).toBe(true);
+        expect(second.status().startupFailed).toBe(false);
         const atDeadline = checks;
         clock.advanceTimersByTime(1000);
         renderRailTile(tile, {

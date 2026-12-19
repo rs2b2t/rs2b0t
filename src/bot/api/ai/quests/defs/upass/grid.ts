@@ -80,7 +80,7 @@ async function walkToApproach(log: (m: string) => void): Promise<boolean> {
         return true;
     }
     // Why: the rope swing is in travelTo's vocabulary, so the approach is one call and the caller doesn't pick seams.
-    return travelTo(UP_TILE.GRID_APPROACH, 1, log, inPit);
+    return travelTo(UP_TILE.GRID_APPROACH, 1, log, undefined, inPit);
 }
 
 // Why: a walk that stalls on the grid leaves the player on trapped columns, so the fall can come after the look for the pit, with the walk to the lip already planned; the pit joins no route, so that walk only fails.

@@ -1,10 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { Skills } from '#/bot/api/skills/Skills.js';
 
-import { Game } from '#/bot/api/game/Game.js';
-import { Inventory } from '#/bot/api/inventory/Inventory.js';
-import { Shop } from '#/bot/api/shop/Shop.js';
-import { HERO_ID, HERO_NAMED, HERO_TILE } from '#/bot/api/ai/quests/defs/heroquest/areas.js';
+import { HERO_ID, HERO_NAMED } from '#/bot/api/ai/quests/defs/heroquest/areas.js';
 import { disguiseOwned, disguiseStep } from '#/bot/api/ai/quests/defs/heroquest/blackarm.js';
 import { eelLevelGate, eelStep } from '#/bot/api/ai/quests/defs/heroquest/eel.js';
 import { combatKitStep, featherStep } from '#/bot/api/ai/quests/defs/heroquest/feather.js';
@@ -232,8 +229,8 @@ describe('the firebird feather chain', () => {
         expect(featherStep(snap({ bankIds: new Map([[HERO_ID.FEATHER, 1]]) }))).toBeNull();
     });
 
-    test('without gloves it buys the Ice Queen kit first', () => {
-        expect(name(featherStep(snap()))).toContain('Rune chainbody');
+    test('without gloves it equips owned armour for the Ice Queen', () => {
+        expect(featherStep(snap({ invIds: new Map([[1123, 1]]) }))).toEqual({ kind: 'equip', item: 'Adamant platebody' });
     });
 
     test('banked gloves are withdrawn rather than fought for', () => {
@@ -329,23 +326,16 @@ describe('the firebird feather chain', () => {
         expect(combatKitStep(snap({ wornIds: new Set([1113, 1303, 1093]), bankIds: new Map([[1079, 1]]) }))).toBeNull();
     });
 
-    test('buys the skirt when Scavvo is out of platelegs', async () => {
-        const step = combatKitStep(snap({ wornIds: new Set([1113, 1303]) }));
-        if (step?.kind !== 'custom') throw Error('expected a shop trip');
-        spyOn(Game, 'tile').mockReturnValue(HERO_TILE.SCAVVO);
-        spyOn(Shop, 'open').mockResolvedValue(true);
-        spyOn(Shop, 'close').mockResolvedValue(undefined);
-        spyOn(Shop, 'stock').mockReturnValue([{ name: 'Rune plateskirt', count: 1, slot: 0 }]);
-        const buy = spyOn(Shop, 'buy').mockResolvedValue(1);
-        spyOn(Inventory, 'free').mockReturnValue(10);
-        spyOn(Inventory, 'count').mockImplementation(name => name === 'Coins' ? 100_000
-            : name === 'Rune plateskirt' ? buy.mock.calls.length : 0);
-        expect(await step.run(() => {})).toBe(true);
-        expect(buy).toHaveBeenCalledWith('Rune plateskirt', 1);
+    test('withdraws a stronger wearable body from the bank and skips missing armour slots', () => {
+        const kit = { wornIds: new Set([1113, 1303]), bankIds: new Map([[3140, 1]]) };
+        expect(combatKitStep(snap({ ...kit, defence: 60 }))).toMatchObject({ kind: 'withdraw', items: [{ id: 3140 }] });
+        expect(combatKitStep(snap({ ...kit, defence: 59 }))).toBeNull();
     });
 
-    test('the combat kit is bought once and worn after', () => {
-        expect(name(combatKitStep(snap()))).toContain('buy');
+    test('only buys a weapon when no usable weapon is owned', () => {
+        expect(name(combatKitStep(snap()))).toContain('buy 1× Rune longsword');
+        expect(name(combatKitStep(snap({ attack: 15 })))).toContain('buy 1× Iron scimitar');
+        expect(combatKitStep(snap({ bankIds: new Map([[1333, 1]]) }))).toMatchObject({ kind: 'withdraw', items: [{ id: 1333 }] });
         expect(combatKitStep(snap({ wornIds: new Set([1113, 1079, 1303]) }))).toBeNull();
     });
 });

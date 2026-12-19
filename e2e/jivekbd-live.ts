@@ -110,7 +110,7 @@ const LOOT = ['Dragon bones', 'Dragonhide', 'Coins', 'Rune longsword', 'Adamant 
 const PACK: readonly (readonly [string, string, number])[] = [
     ['staff_of_fire', STAFF, 1],
     ['airrune', 'Air rune', 1200], ['deathrune', 'Death rune', 300], ['chaosrune', 'Chaos rune', 300], ['firerune', 'Fire rune', 20],
-    ['4dose2antipoison', 'Superantipoison(4)', 1], [FOOD.debug, FOOD.name, PACK_FOOD],
+    ['4dose2antipoison', 'Superantipoison(4)', 1], ['4dose1antidragon', 'Antifire potion(4)', 1], [FOOD.debug, FOOD.name, PACK_FOOD],
     ...(args.walkout ? [] : [['lawrune', 'Law rune', 6] as const])
 ];
 
@@ -120,6 +120,7 @@ const BANK_SEED: BankSeedItem[] = [
     { debugName: 'deathrune', displayName: 'Death rune', qty: 5000 },
     { debugName: 'chaosrune', displayName: 'Chaos rune', qty: 5000 },
     { debugName: 'firerune', displayName: 'Fire rune', qty: 500 },
+    { debugName: '4dose1antidragon', displayName: 'Antifire potion(4)', qty: 20 },
     { debugName: '4dose2antipoison', displayName: 'Superantipoison(4)', qty: 20 },
     { debugName: 'staff_of_fire', displayName: STAFF, qty: 1 },
     { debugName: 'antidragonbreathshield', displayName: SHIELD, qty: 1 },
@@ -127,9 +128,9 @@ const BANK_SEED: BankSeedItem[] = [
 ];
 
 const SETTINGS: Record<string, string | number | boolean> = {
-    staff: STAFF, spell: args.spell, runesWithdraw: 150, runeBuffer: 300,
-    foodWithdraw: PACK_FOOD, dosesWithdraw: 1, panicHp: PANIC_PCT, foodReserve: 4, healTo: 90,
-    site: 'kbd-lair', teleStock: 2, bankCommonJunk: false, loot: LOOT.join(', '), logDetail: 'Verbose'
+    kbd_combatStyle: 'mage', kbd_staff: STAFF, kbd_spell: args.spell, kbd_runesWithdraw: 150, kbd_runeBuffer: 300,
+    foodWithdraw: PACK_FOOD, kbdAntipoison: 1, antifireDoses: 1, solveClues: false, panicHp: PANIC_PCT, foodReserve: 4, healTo: 90,
+    site: 'kbd-lair', teleStock: 2, bankCommonJunk: false, lootKbd: LOOT.join(', '), logDetail: 'Verbose'
 };
 
 function inBox(t: Point | null, b: Box): boolean {
@@ -357,10 +358,10 @@ try {
     await clearChatDialogs(page, 'seed dialog(s)');
     if (!(await teleTo(page, BANK, 6, 30_000))) { fail(`could not stand at the Edgeville bank (${BANK.x},${BANK.z})`); }
 
-    await setSettings(page, 'JiveKBD', SETTINGS);
-    await startScript(page, 'JiveKBD');
+    await setSettings(page, 'JiveDragons', SETTINGS);
+    await startScript(page, 'JiveDragons');
     await page.evaluate(installKbdDoseTrace, undefined);
-    console.log(`JiveKBD started; watching the dose, the ladder, the lever, the alcove at ${SAFESPOTS[0].x},${SAFESPOTS[0].z}, a kill, a pickup and the trip home`);
+    console.log(`JiveDragons KBD started; watching the dose, the ladder, the lever, the alcove at ${SAFESPOTS[0].x},${SAFESPOTS[0].z}, a kill, a pickup and the trip home`);
 
     const probe: Probe = { food: FOOD.name, law: 'Law rune', doses: DOSE_FORMS, target: TARGET, poison: POISON_CHAT.source };
     const chain: [string, number][] = [['dose', DOSE_MS], ['dungeon', DUNGEON_MS], ['lair', LAIR_MS], ['safespot', SPOT_MS], ['kill', KILL_MS], ['loot', LOOT_MS], ['banktrip', BANK_MS]];

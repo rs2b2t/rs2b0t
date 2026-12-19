@@ -1,0 +1,10 @@
+[
+    {"id": "lumbridge-men", "region": "lumbridge", "target": "Man", "x": 3221, "z": 3219, "hp": 10, "offence": 1, "defence": 1, "herbPriority": 0, "npcIds": [1, 2, 3]},
+    {"id": "edgeville-men", "region": "edgeville", "target": "Man", "x": 3097, "z": 3508, "hp": 10, "offence": 1, "defence": 1, "herbPriority": 0, "npcIds": [1, 2, 3]},
+    {"id": "ardougne-farmer", "region": "ardougne", "target": "Farmer", "x": 2645, "z": 3367, "hp": 15, "offence": 10, "defence": 10, "herbPriority": 1, "npcIds": [7]},
+    {"id": "taverley-surface-druids", "region": "taverley", "target": "Druid", "x": 2895, "z": 3438, "hp": 35, "offence": 30, "defence": 30, "herbPriority": 1, "npcIds": [14]},
+    {"id": "varrock-square-women", "region": "varrock", "target": "Woman", "x": 3223, "z": 3401, "hp": 10, "offence": 1, "defence": 1, "herbPriority": 0, "npcIds": [4, 5, 6]},
+    {"id": "rimmington-hobgoblins", "region": "rimmington", "target": "Hobgoblin", "x": 2917, "z": 3268, "hp": 27, "offence": 20, "defence": 20, "minCombat": 35, "trainingTier": 3, "herbPriority": 2, "npcIds": [122], "ranged": {"level": 40, "defence": 35, "hp": 40}},
+    {"id": "yanille-giants", "region": "yanille", "target": "Giant", "x": 2547, "z": 3146, "hp": 28, "offence": 20, "defence": 20, "minCombat": 35, "trainingTier": 3, "herbPriority": 2, "npcIds": [117]},
+    {"id": "ardougne-moss-giants", "region": "ardougne", "target": "Moss giant", "x": 2553, "z": 3405, "hp": 35, "offence": 30, "defence": 30, "minCombat": 40, "trainingTier": 3, "herbPriority": 2, "npcIds": [112], "ranged": {"level": 50, "defence": 45, "hp": 50}}
+]

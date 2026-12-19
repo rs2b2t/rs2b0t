@@ -133,8 +133,9 @@ async function take(step: Crossing, log: (m: string) => void): Promise<boolean> 
     }
     await Execution.delayUntil(() => {
         const t = Game.tile();
-        return t !== null && t.x === step.lands.x && t.z === step.lands.z;
-    }, said === 'crossing' ? CROSS_MS : QUIET_MS);
+        return verdictSince(mark) === 'failed' || verdictSince(mark) === 'refused'
+            || (t !== null && t.x === step.lands.x && t.z === step.lands.z && t.level === step.lands.level);
+    }, step.loc === UP_LOC.LEDGE || step.loc === UP_LOC.PIPE_AREA2 ? 30_000 : said === 'crossing' ? CROSS_MS : QUIET_MS);
     await settleScene();
     const now = Game.tile();
     const done = await canWalkTo(step.lands);

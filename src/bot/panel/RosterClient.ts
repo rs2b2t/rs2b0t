@@ -22,6 +22,7 @@ export function createRosterClient(panel: BotPanel): RosterClient {
         copySettings: (script, values) => { requireScript(script); panel.copyScriptSettings(script, values); },
         configureScript: async (script, values, start) => { requireScript(script); await panel.configureScript(script, values, start); },
         startScript: () => panel.startRosterScript(),
+        reloadScript: () => panel.reloadScript(),
         stopScript: () => panel.stopScript(),
         travelTo: destination => panel.travelTo(destination),
         editSettings: () => panel.editRosterSettings()

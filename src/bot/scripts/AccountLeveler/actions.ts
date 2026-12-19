@@ -18,7 +18,7 @@ export interface ActionEvent {
 }
 
 export function describeActivity(plan: ActivityPlan): string {
-    if (plan.script === 'MarketSeller') return plan.label;
+    if (plan.script === 'MarketSeller' || plan.script === 'ArdyThiever' && !plan.output) return plan.label;
     if (plan.output) return `Collect ${plan.output.count} ${plan.output.item} for ${plan.objective}`;
     if (plan.quest) return `Complete ${plan.quest} to unlock ${plan.objective}`;
     if (plan.prerequisiteLevels) return `Reach ${Object.entries(plan.prerequisiteLevels).map(([skill, level]) => `${skill} ${level}`).join(', ')} for ${plan.objective}`;

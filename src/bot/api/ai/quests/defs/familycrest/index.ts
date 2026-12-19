@@ -1,4 +1,6 @@
+import { questPickaxe } from '../../pickaxe.js';
 import { customStep as custom, decideJournalStage, talkTo, waitStep } from '../../engine/questSteps.js';
+import { bankedId } from '../../engine/snapshotItems.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Reach } from '../../../../walking/Reach.js';
 import { Traversal } from '../../../../walking/Traversal.js';
@@ -34,10 +36,10 @@ import {
     ANTIPOISON_GP,
     banked,
     bankedAntipoison,
-    bestBankPickaxe,
     BLAST_RUNES,
     CALEB_FISH,
     coinTopUp,
+    CREST_PART_IDS,
     deposit,
     FC_FOODS,
     foodTopUp,
@@ -103,7 +105,6 @@ const BOOT: NpcStop = {
     prefer: ["Hello. I'm in search of very high quality gold."]
 };
 
-// Why: both brothers re-issue their fragment only while neither pack nor bank holds it, so nothing here banks one; Avan calls it a "fragment", Caleb a "piece".
 const CALEB_LOST: NpcStop = {
     npc: 'Caleb',
     anchor: FC_NPC.CALEB,
@@ -165,9 +166,9 @@ async function cureJohnathon(log: (m: string) => void): Promise<boolean> {
     return driveChoice(['Where can I find Chronozon?', 'I will be on my way now.'], log);
 }
 
-function crestParts(snap: QuestSnapshot): number {
-    return [FC_ID.CREST_FROM_CALEB, FC_ID.CREST_FROM_AVAN, FC_ID.CREST_FROM_CHRONOZON]
-        .filter(id => held(snap, id) > 0).length;
+function collectCrest(snap: QuestSnapshot, ids: readonly number[], name: string): QuestStep {
+    if ((snap.freeSlots ?? 28) < ids.length) return deposit([]);
+    return { kind: 'withdraw', items: ids.map(id => ({ id, name, qty: 1 })) };
 }
 
 function missingFish(snap: QuestSnapshot): FcItem[] {
@@ -317,16 +318,32 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
     if (held(snap, FC_ID.FAMILY_CREST) > 0) {
         return talkTo(DIMINTHEIS_FINISH);
     }
-    if (crestParts(snap) === 3) {
+    const missing = CREST_PART_IDS.filter(id => held(snap, id) === 0);
+    if (missing.length === 0) {
         return custom('combine the three crest parts', combineCrest);
     }
+    if (bankedId(snap, FC_ID.FAMILY_CREST) > 0) {
+        return collectCrest(snap, [FC_ID.FAMILY_CREST], FC_ITEM.FAMILY_CREST);
+    }
+    const unaccounted = missing.filter(id => bankedId(snap, id) === 0);
+    if (unaccounted.length === 0) {
+        return collectCrest(snap, missing, FC_ITEM.CREST_PART);
+    }
 
-    // Why: a missing fragment was lost to a death or banked; both brothers hand theirs over again and Chronozon drops his again.
-    if (stage >= FC_STAGE.CALEB_WHERE && held(snap, FC_ID.CREST_FROM_CALEB) === 0) {
+    const needCaleb = stage >= FC_STAGE.CALEB_WHERE && unaccounted.includes(FC_ID.CREST_FROM_CALEB);
+    const needAvan = stage >= FC_STAGE.SPOKEN_JOHNATHON && unaccounted.includes(FC_ID.CREST_FROM_AVAN);
+    const fightPending = stage === FC_STAGE.CURED_JOHNATHON && unaccounted.includes(FC_ID.CREST_FROM_CHRONOZON);
+    if (fightPending && inChronozonLair(snap.tile)) {
+        return custom('kill Chronozon with the four blasts', fightChronozon);
+    }
+    if (!snap.bankKnown && (needCaleb || needAvan || fightPending)) {
+        return { kind: 'scanBank' };
+    }
+    if (needCaleb) {
         return talkTo(CALEB_LOST);
     }
     // Why: at stage 8 `switch_int(%crestquest)` sends `crest_avan_piece` to `avan_where`, which has no "I have lost the fragment" branch; that lives in `avan_pieces` from stage 9 on.
-    if (stage >= FC_STAGE.SPOKEN_JOHNATHON && held(snap, FC_ID.CREST_FROM_AVAN) === 0) {
+    if (needAvan) {
         return custom('ask Avan to replace the fragment', log =>
             talkToAvan(['I have lost the fragment you gave me.'], log));
     }
@@ -337,8 +354,6 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
 
     // Why: one bank trip before the first long leg when nav teleports are on, since A* won't plan a hop the live inventory can't pay for and nothing else here carries law.
     // Why: skipped while Chronozon stands, since the wilderness deposit banks the kit on purpose and re-fetching walks 30 law and a ring of dueling back into the fight.
-    const fightPending = stage === FC_STAGE.CURED_JOHNATHON
-        && held(snap, FC_ID.CREST_FROM_CHRONOZON) === 0;
     if (!fightPending) {
         const teleKit = teleportKitTopUp(snap, LEG_BANK.start);
         if (teleKit) {
@@ -419,11 +434,9 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
             if (!snap.bankKnown && (!hasPickaxe(snap) || !hasWeapon(snap) || heldFood(snap) === 0)) {
                 return { kind: 'scanBank', bank: LEG_BANK.mine };
             }
-            const pickaxe = hasPickaxe(snap)
-                ? null
-                : (bestBankPickaxe(snap)
-                    ? fromBank(snap, bestBankPickaxe(snap)!, 1, LEG_BANK.mine)
-                    : { kind: 'buy' as const, item: 'Steel pickaxe', qty: 1, shop: SHOP.NURMOF, estGp: 2000 });
+            const pick = questPickaxe(snap);
+            const pickaxe = pick?.carried ? null : pick ? fromBank(snap, pick, 1, LEG_BANK.mine)
+                : { kind: 'buy' as const, item: 'Steel pickaxe', qty: 1, shop: SHOP.NURMOF, estGp: 2000 };
             if (pickaxe) {
                 return pickaxe;
             }
@@ -506,11 +519,7 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
     }
 
     // Chronozon
-    if (stage === FC_STAGE.CURED_JOHNATHON) {
-        // Why: preparation re-runs every tick, and inside the lair eating 3 sharks or drinking a dose would drop the pack under a threshold and walk the bot out mid-fight.
-        if (inChronozonLair(snap.tile)) {
-            return custom('kill Chronozon with the four blasts', fightChronozon);
-        }
+    if (fightPending) {
         // Normally all fetched at stage 8; re-running the list re-provisions after a death.
         const load = endgameLoadout(snap);
         if (load) {

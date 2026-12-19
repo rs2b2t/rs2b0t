@@ -3,7 +3,7 @@ import path from 'node:path';
 
 import { LocLayer, LocShape, locShapeLayer } from '#/bot/event/webwalk/rsmod/flags.js';
 
-import { Reader, bridgedLevel, forEachLoc, loadLocTypes, loadMapsquares, parseLands } from './lib.js';
+import { Reader, bridgedLevel, defaultEngineDir, forEachLoc, loadLocTypes, loadMapsquares, parseLands } from './lib.js';
 
 interface DoorEdge {
     x: number;
@@ -18,7 +18,7 @@ const ANGLE_DIR: ('W' | 'N' | 'E' | 'S')[] = ['W', 'N', 'E', 'S'];
 
 function parseArgs(): { engine: string; out: string } {
     const args = process.argv.slice(2);
-    let engine = '/Users/elliotninjaone/code/lostcity-dev/engine';
+    let engine = defaultEngineDir;
     let out = 'src/bot/event/webwalk/data/doors.json';
     for (let i = 0; i < args.length; i++) {
         if (args[i] === '--engine') {

@@ -25,7 +25,7 @@ import { returnToStreet } from './doors.js';
 import { HeroConfig, heroGang, partnerConfigured, type HeroGang } from './config.js';
 import { eelStep, freeVelrak, leaveDeepDungeon } from './eel.js';
 import { featherStep } from './feather.js';
-import { HERO_STAGE, readHeroQuestProgress } from './journal.js';
+import { HERO_STAGE, journalGang, readHeroQuestProgress } from './journal.js';
 import { decideHeroHandoff, heroHandoffStep, shouldFetchKey } from './partner.js';
 import { arrowSlitKitStep, phoenixArmbandStep } from './phoenix.js';
 import { roomStep } from './room.js';
@@ -80,20 +80,17 @@ const NEEDS_STREET = new Set(['buy', 'withdraw', 'deposit', 'scanBank', 'mineRoc
 const LOW_COINS = 200;
 const COIN_TOP_UP = 10_000;
 
-// Why: Grip's spare and the chest's candlesticks count the bank as well as the pack, so a banked one is refused at every later ask.
+// Why: Grip's spare counts the bank as well as the pack, so a banked one is refused at every later ask; the candlesticks are drawn in `decideStage`.
 
-/** The pair's items this stage needs that an earlier bank visit put away, or null. */
-function pairItemsFromBank(snap: QuestSnapshot, gang: HeroGang, stage: number): QuestStep | null {
-    const key = { id: HERO_ID.MISC_KEY, name: HERO_NAMED.MISC_KEY, qty: 1 };
-    const candlesticks = { id: HERO_ID.CANDLESTICK, name: HERO_NAMED.CANDLESTICK, qty: gang === 'blackarm' ? 2 : 1 };
-    const needs = gang === 'phoenix'
-        ? stage === HERO_STAGE.PHOENIX_CHARLIE ? [key] : stage === HERO_STAGE.PHOENIX_KILLED_GRIP ? [candlesticks] : []
-        : stage === HERO_STAGE.BLACKARM_PAPERS_GIVEN && heldId(snap, HERO_ID.GRIP_KEYS) === 0 && shouldFetchKey() ? [key]
-            : stage === HERO_STAGE.BLACKARM_LOOTED ? [candlesticks] : [];
-    const items = needs
-        .filter(item => heldId(snap, item.id) === 0 && bankedId(snap, item.id) > 0)
-        .map(item => ({ ...item, qty: Math.min(item.qty, bankedId(snap, item.id)) }));
-    return items.length > 0 ? { kind: 'withdraw', items } : null;
+/** Grip's spare key when this stage needs it and an earlier bank visit put it away, or null. */
+function keyFromBank(snap: QuestSnapshot, gang: HeroGang, stage: number): QuestStep | null {
+    const wanted = gang === 'phoenix'
+        ? stage === HERO_STAGE.PHOENIX_CHARLIE
+        : stage === HERO_STAGE.BLACKARM_PAPERS_GIVEN && heldId(snap, HERO_ID.GRIP_KEYS) === 0 && shouldFetchKey();
+    if (!wanted || heldId(snap, HERO_ID.MISC_KEY) > 0 || bankedId(snap, HERO_ID.MISC_KEY) === 0) {
+        return null;
+    }
+    return { kind: 'withdraw', items: [{ id: HERO_ID.MISC_KEY, name: HERO_NAMED.MISC_KEY, qty: 1 }] };
 }
 
 export function decide(snap: QuestSnapshot): QuestStep {
@@ -119,29 +116,35 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         };
     }
 
-    const gang = heroGang();
-    const bankedPairItems = anywhere(snap, HERO_ID.ARMBAND) === 0 ? pairItemsFromBank(snap, gang, stage) : null;
-    if (bankedPairItems) {
-        return egress(snap, bankedPairItems);
-    }
-    // Why: the trades outrank the gang legs: the rival is waiting at the rendezvous and every other leg on this side is blocked until the key or the candlestick has moved.
-    const handoff = decideHeroHandoff({
-        gang,
-        stage,
-        hasKey: heldId(snap, HERO_ID.MISC_KEY) > 0,
-        candlesticks: heldId(snap, HERO_ID.CANDLESTICK),
-        hasKeyring: heldId(snap, HERO_ID.GRIP_KEYS) > 0,
-        partnerConfigured: partnerConfigured(),
-        partnerStage: HeroConfig.partnerStage,
-        partnerHasKey: HeroConfig.partnerHasKey,
-        ready: gang !== 'phoenix' || arrowSlitKitStep(snap) === null
-    });
-    if (handoff) {
-        const room = handoff === 'take-key' || handoff === 'take-candlestick' ? roomStep(snap, 1, 'what the rival hands over') : null;
-        return room ? egress(snap, room) : heroHandoffStep(handoff);
-    }
-
     if (anywhere(snap, HERO_ID.ARMBAND) === 0) {
+        const gang = journalGang(stage) ?? heroGang();
+        const held = heldId(snap, HERO_ID.CANDLESTICK);
+        if (stage === HERO_STAGE.PHOENIX_KILLED_GRIP || stage === HERO_STAGE.BLACKARM_LOOTED) {
+            const wanted = stage === HERO_STAGE.BLACKARM_LOOTED ? 2 : 1;
+            const draw = Math.min(wanted - held, bankedId(snap, HERO_ID.CANDLESTICK));
+            if (draw > 0) {
+                return egress(snap, { kind: 'withdraw', items: [{ id: HERO_ID.CANDLESTICK, name: HERO_NAMED.CANDLESTICK, qty: draw }] });
+            }
+        }
+        const bankedKey = keyFromBank(snap, gang, stage);
+        if (bankedKey) {
+            return egress(snap, bankedKey);
+        }
+        // Why: the trades outrank the gang legs: the rival is waiting at the rendezvous and every other leg on this side is blocked until the key or the candlestick has moved.
+        const handoff = decideHeroHandoff({
+            gang, stage,
+            hasKey: heldId(snap, HERO_ID.MISC_KEY) > 0,
+            candlesticks: held,
+            hasKeyring: heldId(snap, HERO_ID.GRIP_KEYS) > 0,
+            partnerConfigured: partnerConfigured(),
+            partnerStage: HeroConfig.partnerStage,
+            partnerHasKey: HeroConfig.partnerHasKey,
+            ready: stage !== HERO_STAGE.PHOENIX_CHARLIE || arrowSlitKitStep(snap) === null
+        });
+        if (handoff) {
+            const room = handoff === 'take-key' || handoff === 'take-candlestick' ? roomStep(snap, 1, 'what the rival hands over') : null;
+            return room ? egress(snap, room) : heroHandoffStep(handoff);
+        }
         const armband = gang === 'phoenix'
             ? phoenixArmbandStep(snap, stage)
             : blackarmArmbandStep(snap, stage);

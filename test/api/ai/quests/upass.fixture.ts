@@ -8,7 +8,7 @@ export const counts = (stacks: Stack[]): Map<number, number> =>
 export const KIT: Stack[] = [
     [UP_ITEM.ROPE.id, 3],
     UP_ITEM.SHORTBOW.id,
-    [UP_ITEM.BRONZE_ARROW.id, 50],
+    [UP_ITEM.BRONZE_ARROW.id, 10],
     UP_ITEM.TINDERBOX.id,
     UP_ITEM.SPADE.id,
     UP_ITEM.BUCKET.id,

@@ -1,7 +1,7 @@
 {
   "issue": 771,
   "testedCommit": "2707b229c279f1b99018ce520f6428e9c184090e",
-  "command": "ENGINE_DIR=/Users/elliottriplett/code/rs2b2t-engine bun e2e/donovan-door-771-live.ts --base http://localhost:8890 --minutes 5",
+  "command": "ENGINE_DIR=../rs2b2t-engine bun e2e/donovan-door-771-live.ts --base http://localhost:8890 --minutes 5",
   "result": "PASS",
   "observations": {
     "PREPARED": {

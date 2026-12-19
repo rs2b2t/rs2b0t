@@ -1,19 +1,16 @@
-import { actions, reader } from '../../adapter/ClientAdapter.js';
+import { findChopTree, inChopReach, observeWoodcutTicks, sendWoodcutBatch } from './chopping.js';
+import { reader } from '../../adapter/ClientAdapter.js';
 import { LoopingBot } from '../../api/bot/Bot.js';
 import { Bank } from '../../api/bank/Bank.js';
 import { ChatDialog } from '../../api/ui/dialogue/ChatDialog.js';
 import { Execution } from '../../api/execution/Execution.js';
 import { Game } from '../../api/game/Game.js';
 import { Inventory } from '../../api/inventory/Inventory.js';
-import { Locs } from '../../api/locs/Locs.js';
-import { Npcs } from '../../api/npcs/Npcs.js';
 import { Skills } from '../../api/skills/Skills.js';
 import { Traversal } from '../../api/walking/Traversal.js';
-import { KNIFE } from '../../api/acquisition/Tools.js';
 import Tile from '../../geometry/Tile.js';
 import { XpTracker } from '../../paint/jive.js';
-import { BotHost } from '../../runtime/BotHost.js';
-import { carrierName, dropExtraLogs, findCarrier, makeOneForCarrier } from './carrier.js';
+import { carrierName, countLogs, dropExtraLogs, findCarrier } from './carrier.js';
 import { restockKit } from './banking.js';
 import { paintTickWoodcutter, type HudState } from './hud.js';
 import { hasAxe, hasKnife, kitReady } from './kit.js';
@@ -66,16 +63,9 @@ export default class TickWoodcutter extends LoopingBot implements TickManipHost 
         this.startXp = Skills.xp('woodcutting');
         this.startedAt = Date.now();
         this.xp.begin();
-        this.stopTick = BotHost.addTickListener(() => {
-            const now = performance.now();
-            const tick = Game.tick();
-            this.obs = {
-                tick,
-                at: now,
-                anim: reader.selfAnim() ?? -1,
-                gapMs: this.obs ? now - this.obs.at : 600
-            };
-            this.controller.ackFromTick(this.obs);
+        this.stopTick = observeWoodcutTicks(obs => {
+            this.obs = obs;
+            this.controller.ackFromTick(obs);
         });
         this.log(`TickWoodcutter: ${this.treeName} @ ${this.anchor.x},${this.anchor.z} | ${this.bankMode ? 'bank' : 'drop'}`);
     }
@@ -110,6 +100,10 @@ export default class TickWoodcutter extends LoopingBot implements TickManipHost 
                 this.carrierLogName = carrierName(this.treeName, Skills.level('fletching'));
             }
         }
+        if (this.bankMode && Inventory.isFull()) {
+            await this.bankHaul();
+            return;
+        }
         if (!kitReady(this.activeCarrier)) {
             await ensureKit(this.provisionContext());
             return;
@@ -124,11 +118,7 @@ export default class TickWoodcutter extends LoopingBot implements TickManipHost 
             return;
         }
         if (Inventory.isFull()) {
-            if (this.bankMode && this.bankStand) {
-                await this.bankHaul();
-            } else {
-                dropExtraLogs(5, this.activeCarrier);
-            }
+            this.dropExtra(5);
             return;
         }
         this.controller.tick(this.obs);
@@ -145,80 +135,25 @@ export default class TickWoodcutter extends LoopingBot implements TickManipHost 
     }
 
     findTree(current: Tree | null): Tree | null {
-        const ents = Npcs.query().where(npc => npc.id >= 444 && npc.id <= 452).results();
-        const trees = Locs.query()
-            .name(this.treeName)
-            .action('Chop down')
-            .results()
-            .filter(tree => this.anchor.distanceTo(tree.tile()) <= this.radius)
-            .filter(tree => !ents.some(npc => {
-                const t = npc.tile();
-                return Math.max(Math.abs(t.x - tree.tile().x), Math.abs(t.z - tree.tile().z)) <= 1;
-            }));
-        if (trees.length === 0) {
-            return null;
-        }
-        if (current) {
-            const tile = current.tile();
-            const live = trees.find(tree => tree.id === current.id
-                && tree.tile().x === tile.x
-                && tree.tile().z === tile.z);
-            if (live) {
-                return live as Tree;
-            }
-        }
-        const ready = trees
-            .filter(tree => this.inReach(tree as Tree))
-            .sort((a, b) => a.distance() - b.distance());
-        return (ready[0] ?? trees.sort((a, b) => a.distance() - b.distance())[0]) as Tree;
+        return findChopTree(this.treeName, this.anchor, this.radius, current);
     }
 
     inReach(tree: Tree): boolean {
-        const here = Game.tile();
-        if (!here) {
-            return false;
-        }
-        const tile = tree.tile();
-        if (this.treeName.toLowerCase().includes('willow')) {
-            const dx = Math.max(tile.x - here.x, 0, here.x - (tile.x + 1));
-            const dz = Math.max(tile.z - here.z, 0, here.z - (tile.z + 1));
-            return dx + dz === 1 && reader.locReachable(tile.x, tile.z, 2);
-        }
-        return Tile.from(here).distanceTo(tile) <= 1;
+        return inChopReach(this.treeName, tree);
     }
 
     clickTree(tree: Tree): void {
         void tree.interact('Chop down');
     }
 
-    async walkToTree(tree: Tree): Promise<unknown> {
-        // Reference behavior: click the tree and let the client path to it.
-        this.clickTree(tree);
-        return true;
-    }
-
-    dropExtra(): void {
-        dropExtraLogs(1, this.activeCarrier);
+    dropExtra(limit = 1): void {
+        if (!this.bankMode) dropExtraLogs(limit, this.activeCarrier);
     }
 
     sendBatch(tree: Tree, _tick: number): boolean {
-        const knife = Inventory.first(KNIFE);
         const carrier = Inventory.first(this.activeCarrier) ?? findCarrier(this.activeCarrier);
-        if (!carrier) {
-            return false;
-        }
-        this.activeCarrier = carrier.name ?? this.activeCarrier;
-        if (!knife || !carrier) {
-            return false;
-        }
-        actions.flushOut();
-        const ok = actions.woodcutBatchRaw(
-            { id: knife.id, slot: knife.slot, comId: knife.snap.comId },
-            { id: carrier.id, slot: carrier.slot, comId: carrier.snap.comId },
-            { id: tree.id, x: tree.tile().x, z: tree.tile().z, ops: tree.snap.ops },
-            'Chop down',
-            makeOneForCarrier(carrier.name)
-        );
+        if (carrier?.name) this.activeCarrier = carrier.name;
+        const ok = sendWoodcutBatch(tree, carrier);
         if (ok) {
             this.logsCut++;
         }
@@ -247,10 +182,15 @@ export default class TickWoodcutter extends LoopingBot implements TickManipHost 
 
     private async bankHaul(): Promise<void> {
         if (!this.bankStand) {
+            this.requestFinish('No bank found for this camp. Pack is full.');
+            return;
+        }
+        if (countLogs() <= 1) {
+            this.requestFinish('Pack is full and there are no surplus logs to bank.');
             return;
         }
         this.setStatus('banking');
-        await restockKit(this.bankStand, m => this.log(`  ${m}`));
+        await restockKit(this.bankStand, m => this.log(`  ${m}`), this.activeCarrier);
     }
 
     private hudState(): HudState {

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import {
     WATERFALL_STAGE,
@@ -20,9 +20,12 @@ interface ItemSpec {
     stackable?: boolean;
 }
 
+let previousFood: string | null;
 beforeEach(() => {
-    QuestFood.name = 'Trout';
+    previousFood = QuestFood.name;
+    QuestFood.name = 'Cake';
 });
+afterEach(() => { QuestFood.name = previousFood; });
 
 const ITEM = {
     BOOK: { id: 292, name: 'Book on baxtorian' },
@@ -357,11 +360,20 @@ describe('food is refilled at a low mark, not on every bite', () => {
         expect(customName(sourceFood(dry)!)).toBe('steal Waterfall cakes');
     });
 
-    test('scans the bank before stealing even when Lobster is configured', () => {
+    test('a funded account withdraws its selected lobsters and keeps them for the raft', () => {
         QuestFood.name = 'Lobster';
-        expect(sourceFood(snapshot({ bankKnown: false }))?.kind).toBe('scanBank');
-        expect(withdrawal(sourceFood(snapshot({ bank: [[ITEM.FOOD, 20]] }))!).items)
-            .toEqual([{ name: 'Cake', id: 1891, qty: 8 }]);
+        const lobster = { id: 379, name: 'Lobster' };
+        const inv: ItemQty[] = [[ITEM.COINS, 5000], [ITEM.ROPE, 1], [lobster, 2]];
+        expect(sourceFood(snapshot({ bankKnown: false, inv }))?.kind).toBe('scanBank');
+        const step = decide(snapshot({ stage: 0, inv, bank: [[ITEM.FOOD, 20], [lobster, 12]] }));
+        expect(withdrawal(step).items).toEqual([{ id: 379, name: 'Lobster', qty: 6 }]);
+        expect(decide(snapshot({ stage: 0, inv: [[ITEM.COINS, 5000], [ITEM.ROPE, 1], [lobster, 8]] })).kind).toBe('talk');
+    });
+
+    test('a missing selected food requests that food from quest preparation', () => {
+        QuestFood.name = 'Lobster';
+        const step = sourceFood(snapshot({ inv: [[ITEM.COINS, 5000]], bank: [[ITEM.FOOD, 20]] }));
+        expect(step).toMatchObject({ kind: 'wait', prepareFood: { item: 'Lobster', count: 8 } });
     });
 
     test('withdraws exact partial cake IDs before resorting to the stall', () => {

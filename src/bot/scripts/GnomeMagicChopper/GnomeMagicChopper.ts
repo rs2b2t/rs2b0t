@@ -889,7 +889,7 @@ export default class GnomeMagicChopper extends LoopingBot {
             `${context}: no Knife in inventory or gnome bank, stopping ` +
                 '(withdraw a Knife, then restart)'
         );
-        ScriptRunner.stop(`${context}: no Knife in inventory or gnome bank`);
+        ScriptRunner.fail(`${context}: no Knife in inventory or gnome bank`);
     }
 
     stopNoAxe(context: string): void {
@@ -898,7 +898,7 @@ export default class GnomeMagicChopper extends LoopingBot {
             `${context}: no usable axe in pack or gnome bank, stopping ` +
                 '(withdraw an axe your Woodcutting can use, then restart)'
         );
-        ScriptRunner.stop(`${context}: no usable axe in pack or gnome bank`);
+        ScriptRunner.fail(`${context}: no usable axe in pack or gnome bank`);
     }
 
     /** @returns {Promise<boolean>} true if this loop spent time on gear prep */

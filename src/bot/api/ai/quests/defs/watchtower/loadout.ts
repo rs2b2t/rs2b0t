@@ -1,14 +1,14 @@
+import { questPickaxe } from '../../pickaxe.js';
 import { retainGearAndFood, unnotedCounts, type PackItem } from '../../engine/retainLoadout.js';
 import { waitStep } from '../../engine/questSteps.js';
 import { ITEMS_BY_ID } from '../../../../../data/itemIndex.js';
 import { foodForms } from '../../../../combat/food.js';
 import { flagValue, hasFlag, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
-import { QuestFood } from '../../food.js';
+import { QUEST_RATIONS, QuestFood, questFoodNames } from '../../food.js';
 import { CRYSTALS, RELIC_PARTS, WT_ITEM as I, WT_TILE, watchtowerArea, type WatchtowerItem } from './areas.js';
 
-export const WATCHTOWER_FOODS = ['Lobster', 'Swordfish', 'Tuna', 'Trout', 'Salmon', 'Cake'];
-export const foodNames = (configured = QuestFood.name): string[] => [...new Map([configured, ...WATCHTOWER_FOODS]
-    .filter((name): name is string => Boolean(name?.trim())).map(name => [name.toLowerCase(), name])).values()];
+export const WATCHTOWER_FOODS = QUEST_RATIONS;
+export const foodNames = (configured = QuestFood.name): string[] => questFoodNames(WATCHTOWER_FOODS, configured);
 export const edibleNames = (configured = QuestFood.name): string[] => [...new Set(foodNames(configured).flatMap(foodForms))];
 export const foodCount = (snap: QuestSnapshot): number => edibleNames().reduce((n, name) => n + (snap.inv.get(name) ?? 0), 0);
 
@@ -41,7 +41,7 @@ export function phaseItems(snap: QuestSnapshot): WatchtowerItem[] {
         const left = stage === 11 ? 0 : flagValue(snap.progress, 'shamans-left') ?? 6;
         if (left > 0 || !owned(I.CRYSTAL3) || !owned(I.CRYSTAL4)) return [
             ...(left > 0 ? [I.MAGIC_OGRE_POTION] : []),
-            ...(!owned(I.CRYSTAL4) ? [I.PICKAXE] : []),
+            ...(!owned(I.CRYSTAL4) ? [questPickaxe(snap) ?? I.PICKAXE] : []),
             ...(area === 'enclave' ? [] : [...(held(I.NIGHTSHADE) ? [] : caveKit), I.NIGHTSHADE])
         ];
         if (!owned(I.CRYSTAL1)) return [I.ROPE];

@@ -19,4 +19,4 @@ export const PICKPOCKET_TARGETS: PickpocketTarget[] = [
 
 export const PICKPOCKET_TARGET_NAMES: string[] = PICKPOCKET_TARGETS.map(t => t.name);
 
-export const ARDOUGNE_PICKPOCKET_TARGETS: string[] = ['Guard', 'Knight of Ardougne', 'Paladin', 'Hero'];
+export const ARDOUGNE_PICKPOCKET_TARGETS: string[] = ['Man', 'Farmer', 'Warrior woman', 'Guard', 'Knight of Ardougne', 'Paladin', 'Hero'];

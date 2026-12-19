@@ -190,6 +190,21 @@ describe("hero's quest gang branches", () => {
         expect(step).toMatchObject({ kind: 'equip' });
     });
 
+    test('leaves the kitchen once and then withdraws arrows from the restaurant side', () => {
+        withGang('phoenix');
+        HeroConfig.partner = 'rival';
+        const state = {
+            stage: HERO_STAGE.PHOENIX_CHARLIE, wornIds: new Set([HERO_ID.OAK_LONGBOW]),
+            bankIds: new Map([[HERO_ID.STEEL_ARROW, 200]])
+        };
+        expect(decide(snap({ ...state, tile: { x: 2788, z: 3190, level: 0 } }))).toMatchObject({
+            kind: 'custom', name: 'leave the sealed Brimhaven pocket'
+        });
+        expect(decide(snap({ ...state, tile: { x: 2788, z: 3189, level: 0 } }))).toMatchObject({
+            kind: 'withdraw', items: [{ id: HERO_ID.STEEL_ARROW }]
+        });
+    });
+
     test('a kitted Phoenix bot waits for that key before it walks to the slit', () => {
         withGang('phoenix');
         HeroConfig.partner = 'rival';
@@ -281,6 +296,46 @@ describe("hero's quest gang branches", () => {
             invIds: new Map([[HERO_ID.CANDLESTICK, 1]])
         }));
         expect((step as { name: string }).name).toContain('Katrine');
+    });
+});
+
+describe("Hero's Quest after the candlestick trade", () => {
+    test.each([
+        { setting: 'phoenix', stage: HERO_STAGE.BLACKARM_LOOTED, name: 'give Katrine the candlestick' },
+        { setting: 'blackarm', stage: HERO_STAGE.PHOENIX_KILLED_GRIP, name: 'give Straven the candlestick' }
+    ] as const)('overrides the $setting setting at stage $stage to $name', ({ setting, stage, name }) => {
+        withGang(setting);
+        HeroConfig.partner = 'rival';
+        const step = decide(snap({ stage, invIds: new Map([[HERO_ID.CANDLESTICK, 1], [HERO_ID.MISC_KEY, 1]]) }));
+        expect(step).toMatchObject({ kind: 'custom', name });
+    });
+
+    test.each([
+        { stage: HERO_STAGE.PHOENIX_KILLED_GRIP, held: 0, banked: 1, qty: 1 },
+        { stage: HERO_STAGE.BLACKARM_LOOTED, held: 0, banked: 2, qty: 2 },
+        { stage: HERO_STAGE.BLACKARM_LOOTED, held: 1, banked: 1, qty: 1 }
+    ])('withdraws the missing candlesticks at stage $stage with $held carried and $banked banked', ({ stage, held, banked, qty }) => {
+        HeroConfig.partner = 'rival';
+        const step = decide(snap({ stage, invIds: new Map([[HERO_ID.CANDLESTICK, held]]), bankIds: new Map([[HERO_ID.CANDLESTICK, banked]]) }));
+        expect(step).toMatchObject({ kind: 'withdraw', items: [{ id: HERO_ID.CANDLESTICK, qty }] });
+    });
+
+    test('a banked armband advances to final hand-in even when the journal still describes the trade', () => {
+        HeroConfig.partner = 'rival';
+        const step = decide(snap({
+            stage: HERO_STAGE.PHOENIX_KILLED_GRIP,
+            bankIds: new Map([[HERO_ID.ARMBAND, 1]]),
+            invIds: new Map([[HERO_ID.FEATHER, 1], [HERO_ID.LAVA_EEL, 1]])
+        }));
+        expect(step).toMatchObject({ kind: 'withdraw', items: [{ id: HERO_ID.ARMBAND, qty: 1 }] });
+    });
+
+    test('Black Arm offers the second candlestick even with a spare key and no partner stage', () => {
+        HeroConfig.partner = 'rival';
+        const step = decide(snap({
+            stage: HERO_STAGE.BLACKARM_LOOTED, invIds: new Map([[HERO_ID.CANDLESTICK, 2], [HERO_ID.MISC_KEY, 1]])
+        }));
+        expect(step).toMatchObject({ kind: 'custom', name: 'give-candlestick with rival' });
     });
 });
 

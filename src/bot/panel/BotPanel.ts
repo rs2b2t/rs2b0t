@@ -9,6 +9,7 @@ import { boxId, boxKey, boxKeyTail, profileStorageKeys, wallLinkHref } from '../
 import { Credentials } from '../runtime/Credentials.js';
 import { ScriptRegistry, type ScriptMeta } from '../runtime/ScriptRegistry.js';
 import { resolveDestination } from '../api/map/WalkDestinations.js';
+import type { ClientRelease, ScriptUpdates } from '../runtime/ScriptUpdates.js';
 import { ScriptRunner } from '../runtime/ScriptRunner.js';
 import { GLOBAL_SETTINGS_CORE, NAV_SETTINGS, SettingsStore } from '../runtime/Settings.js';
 import ScriptLibrary from './ScriptLibrary.js';
@@ -17,7 +18,7 @@ import { PriceBookPanel } from './PriceBookPanel.js';
 import { LoadoutPanel } from './LoadoutPanel.js';
 import { isVisible, summarize } from './paramControls.js';
 import { el } from './dom.js';
-import { desktopStorage } from '../runtime/desktopStorage.js';
+import { readProfileScript } from '../multibox/RosterStorage.js';
 
 // Why: boxId() reads the live URL, so freezing this at module load pins the key to whatever box was current when BotPanel was first imported.
 const selectedScriptKey = (): string => boxKey('selectedScript');
@@ -66,7 +67,11 @@ export default class BotPanel {
     private scriptChangePending = false;
     private scriptControlVersion = 0;
 
-    constructor(root: HTMLElement, host: BotHostImpl, renderer?: RendererControl, private runner: PanelRunner = ScriptRunner) {
+    private checkingUpdate = false;
+
+    constructor(root: HTMLElement, host: BotHostImpl, renderer?: RendererControl, private runner: PanelRunner = ScriptRunner,
+        private readonly updates?: Pick<ScriptUpdates, 'prepare'>,
+        private readonly reloadProfile?: (release: ClientRelease, name: string, state: 'running' | 'paused' | 'idle') => void) {
         this.host = host;
 
         root.replaceChildren();
@@ -89,7 +94,10 @@ export default class BotPanel {
         const buildLine = el('div', 'rs2b0t-build');
         buildLine.textContent = BUILD_INFO.label;
         buildLine.title = `commit ${BUILD_INFO.commit}${BUILD_INFO.dirty ? ' (dirty tree)' : ''}\nbuilt ${BUILD_INFO.builtAt || '—'}`;
-        root.appendChild(buildLine);
+        const meta = el('div', 'rs2b0t-meta');
+        this.playerCell = el('span', 'rs2b0t-player');
+        meta.append(buildLine, this.playerCell);
+        root.appendChild(meta);
 
         this.banner = el('div', 'rs2b0t-banner');
         root.appendChild(this.banner);
@@ -98,8 +106,7 @@ export default class BotPanel {
         script.appendChild(sectionTitle('script'));
 
         this.library = new ScriptLibrary(name => this.selectScript(name));
-        const durable = typeof localStorage !== 'undefined' ? localStorage.getItem(selectedScriptKey()) : null;
-        const remembered = desktopStorage ? durable : (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(selectedScriptKey()) : null) ?? durable;
+        const remembered = readProfileScript(boxId());
         this.selectedScript = (remembered ? ScriptRegistry.get(remembered)?.name : undefined) ?? ScriptRegistry.list()[0]?.name ?? '';
 
         const pick = el('div', 'rs2b0t-buttons');
@@ -113,6 +120,18 @@ export default class BotPanel {
         this.pauseBtn = button(buttons, 'Pause', () => this.handlePause());
         this.stopBtn = button(buttons, 'Stop', () => this.stopScript());
         script.appendChild(buttons);
+        if (updates) {
+            const status = el('small', 'rs2b0t-script-update');
+            status.setAttribute('role', 'status');
+            const reload = button(title, 'Reload script', async () => {
+                reload.disabled = true;
+                status.textContent = 'Checking for a script update…';
+                try { status.textContent = await this.reloadScript(); }
+                catch (err) { status.textContent = err instanceof Error ? err.message : String(err); }
+                finally { reload.disabled = false; }
+            });
+            script.appendChild(status);
+        }
 
         this.scriptStatus = row(script, 'status');
         root.appendChild(script);
@@ -189,7 +208,6 @@ export default class BotPanel {
         this.stateCell = row(status, 'state');
         this.worldCell = row(status, 'world');
         this.worldCell.dataset.status = 'world';
-        this.playerCell = row(status, 'player');
         this.tileCell = row(status, 'tile');
         this.modalsCell = row(status, 'modals');
         root.appendChild(status);
@@ -334,7 +352,47 @@ export default class BotPanel {
         });
     }
 
-    private async changeScript(apply: () => void): Promise<void> {
+    async reloadScript(verifiedSources?: ReadonlySet<string>): Promise<string> {
+        if (!this.updates) throw new Error('Reload this profile to enable script updates.');
+        if (this.checkingUpdate || this.worldSwitchPending || this.scriptChangePending || this.runner.state === 'stopping') {
+            throw new Error('Script controls are busy.');
+        }
+        this.checkingUpdate = true;
+        const version = this.scriptControlVersion;
+        const ctx = this.runner.ctx;
+        const active = isActiveState(this.runner.state);
+        const name = active ? this.runner.meta!.name : this.selectedScript;
+        const selected = this.selectedScript;
+        try {
+            const install = await this.updates.prepare(name, verifiedSources);
+            if (version !== this.scriptControlVersion || this.runner.ctx !== ctx || selected !== this.selectedScript ||
+                this.scriptChangePending || this.worldSwitchPending || active !== isActiveState(this.runner.state) ||
+                this.runner.ctx?.state === 'stopping' ||
+                !ScriptRegistry.ownsBuiltin(name)) throw new Error('Script changed while checking for updates. Try again.');
+            if (!install) return 'Scripts are up to date.';
+            if (typeof install !== 'function') {
+                const reload = this.reloadProfile;
+                if (!reload) throw new Error('Client reload is unavailable.');
+                const state = active ? this.runner.state === 'paused' ? 'paused' : 'running' : 'idle';
+                await this.changeScript(() => reload(install, name, state), 'Reload client');
+                return 'Reloading this profile with the updated client.';
+            }
+            if (!active) {
+                install();
+                return 'Updated scripts for the next start.';
+            }
+            const paused = this.runner.state === 'paused';
+            await this.changeScript(() => {
+                install();
+                this.runner.start(this.requireScript(name), paused);
+            }, 'Reload script');
+            return paused ? 'Updated script. Still paused.' : 'Running the updated script.';
+        } finally {
+            this.checkingUpdate = false;
+        }
+    }
+
+    private async changeScript(apply: () => void, reason = 'MultiBox configuration change'): Promise<void> {
         if (this.worldSwitchPending || this.scriptChangePending) throw new Error('Script controls are busy');
         const version = this.scriptControlVersion;
         this.scriptChangePending = true;
@@ -342,7 +400,7 @@ export default class BotPanel {
         this.renderScriptControls();
         this.renderSettings();
         try {
-            if (isActiveState(this.runner.state)) this.runner.stop('MultiBox configuration change');
+            if (isActiveState(this.runner.state)) this.runner.stop(reason);
             const deadline = Date.now() + 10_000;
             while (this.runner.state === 'stopping') {
                 if (version !== this.scriptControlVersion || this.worldSwitchPending) throw new Error('Script change cancelled');
@@ -697,7 +755,7 @@ export default class BotPanel {
                 ? 'ready (scene 2)'
                 : `ingame · scene ${scene} (wait)`;
 
-        this.playerCell.textContent = reader.localPlayerName() ?? '-';
+        this.playerCell.textContent = 'player: ' + (reader.localPlayerName() ?? '-');
 
         const tile = reader.worldTile();
         this.tileCell.textContent = tile ? `${tile.x}, ${tile.z}, ${tile.level}` : '-';

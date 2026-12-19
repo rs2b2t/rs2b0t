@@ -9,7 +9,7 @@ import { dungeonTravelEdges, withDungeonTools } from './dungeonTravel.js';
 
 /** Door rows replaced by directed transports whose handlers move the player. */
 export function allDoorRows(): DoorEdgeData[] {
-    return (doorsJson as DoorEdgeData[]).filter(door => !DESERT_MINING_CAMP_REPLACED_DOOR_IDS.has(door.locId));
+    return (doorsJson as DoorEdgeData[]).filter(door => door.locId !== 2559 && !DESERT_MINING_CAMP_REPLACED_DOOR_IDS.has(door.locId));
 }
 
 export function allTransportRows(): TransportEdgeData[] {

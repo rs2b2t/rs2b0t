@@ -8,7 +8,7 @@ interface Options {
     journal?: QuestSnapshot['journal'];
     stage?: number;
     inv?: Record<number, number>;
-    invNames?: string[];
+    hasPickaxe?: boolean;
     bank?: Record<number, number>;
     bankKnown?: boolean;
     freeSlots?: number;
@@ -19,8 +19,8 @@ function snap(o: Options = {}): QuestSnapshot {
     return {
         journal: o.journal ?? 'inProgress',
         stage: o.stage,
-        inv: new Map((o.invNames ?? []).map(n => [n.toLowerCase(), 1])),
-        invIds: new Map(Object.entries(o.inv ?? {}).map(([id, n]) => [Number(id), n])),
+        inv: new Map(o.hasPickaxe ? [['bronze pickaxe', 1]] : []),
+        invIds: new Map(Object.entries({ ...o.inv, ...(o.hasPickaxe ? { [OBS_ID.BRONZE_PICKAXE]: 1 } : {}) }).map(([id, n]) => [Number(id), n])),
         worn: new Set(),
         noProgress: 0,
         bankCoins: 100_000,
@@ -31,7 +31,7 @@ function snap(o: Options = {}): QuestSnapshot {
     };
 }
 
-const PICKAXE = { invNames: ['bronze pickaxe'] };
+const PICKAXE = { hasPickaxe: true };
 
 const READY = {
     [OBS_ID.PLANK]: 3,

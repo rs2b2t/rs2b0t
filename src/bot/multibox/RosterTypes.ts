@@ -6,6 +6,7 @@ export interface RosterClient {
     copySettings(script: string, values: Record<string, string>): void;
     configureScript(script: string, values: Record<string, string> | null, start: boolean): Promise<void>;
     startScript(): void;
+    reloadScript?(): Promise<string>;
     stopScript(): void;
     travelTo(destination: string): Promise<void>;
     editSettings(): Promise<void>;

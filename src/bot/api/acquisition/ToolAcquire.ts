@@ -1,3 +1,4 @@
+import pickaxes from './pickaxes.json';
 import Tile from '../../geometry/Tile.js';
 import type { FishingGearPiece, FishingMethod } from '../../data/fishingMethods.js';
 import { BROKEN_PICKAXE } from '../../data/miningRocks.js';
@@ -111,14 +112,9 @@ export const VARROCK_ANVIL_STAND = new Tile(3188, 3425, 0);
 export const VARROCK_ANVIL_BANK = new Tile(3185, 3440, 0);
 
 /** Shop list prices (from shopdb baselines). */
-export const PICKAXE_SHOP_COSTS: Readonly<Record<string, number>> = {
-    'Bronze pickaxe': 1,
-    'Iron pickaxe': 140,
-    'Steel pickaxe': 500,
-    'Mithril pickaxe': 1300,
-    'Adamant pickaxe': 3200,
-    'Rune pickaxe': 32000
-};
+export const PICKAXE_SHOP_COSTS: Readonly<Record<string, number>> = Object.fromEntries(
+    [...pickaxes].reverse().map(({ name, cost }) => [name, cost])
+);
 
 export const AXE_SHOP_COSTS: Readonly<Record<string, number>> = {
     'Bronze axe': 16,

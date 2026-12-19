@@ -1,5 +1,5 @@
 import Tile from '../../geometry/Tile.js';
-import { TAVERLEY_BLUE, inBox, type DragonSite } from '../../api/combat/hunting/sites.js';
+import { GUTANOTH_BLUE, TAVERLEY_BLUE, inBox, type DragonSite } from '../../api/combat/hunting/sites.js';
 
 // Why: the pocket sits behind the dusty-key gate on the far side of the blue lair, so the gate, the key, the bank, the escape and the walk-out are the blue site's, and only the tiles past the passage are its own.
 // Why: the entrance corridor at x 2881..2887 runs between the blue lair and the pocket on the ladder side of the gate, so the area is three boxes that meet around it rather than one box that would swallow it.
@@ -26,3 +26,24 @@ export const SITE_OPTIONS: string[] = Object.keys(DEMON_SITES);
 export function siteFor(key: string): DragonSite {
     return DEMON_SITES[key] ?? TAVERLEY_BLACK_DEMON;
 }
+
+const cageStand = new Tile(2612, 9429, 0);
+
+export const CAGED_GREATER_DEMONS: DragonSite = {
+    key: 'gutanoth-caged-demons',
+    label: "Gu'Tanoth caged greater demons",
+    target: 'Greater demon',
+    bones: '',
+    keyItem: null,
+    gate: null,
+    talkGate: GUTANOTH_BLUE.talkGate,
+    exit: GUTANOTH_BLUE.exit,
+    walkOut: GUTANOTH_BLUE.walkOut,
+    bank: GUTANOTH_BLUE.bank,
+    escapeTeleportId: GUTANOTH_BLUE.escapeTeleportId,
+    inArea: GUTANOTH_BLUE.inArea,
+    targetPen: inBox({ minX: 2610, maxX: 2621, minZ: 9415, maxZ: 9429, level: 0 }),
+    approach: [cageStand],
+    safespots: [cageStand, new Tile(2612, 9430, 0), new Tile(2613, 9430, 0)],
+    meleeAnchor: cageStand
+};

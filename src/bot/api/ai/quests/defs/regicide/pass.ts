@@ -20,6 +20,7 @@ import {
 import { crossGrid } from '../upass/grid.js';
 import { OUT_OF_CAGES, outstandingCrossing, takeNextCrossing } from '../upass/railings.js';
 import { travelTo } from '../upass/pass.js';
+import { UP_STAGE } from '../upass/journal.js';
 import { RG_LOC, RG_TILE, regicideArea } from './areas.js';
 import { climbOutOfPit, travelTirannwn } from './pockets.js';
 import { usableBows } from './supplies.js';
@@ -41,6 +42,10 @@ export function onShelf(tile: { x: number; z: number } | null): boolean {
 const BRIDGE_EAST_Z = 9710;
 const BRIDGE_EAST_X = 2446;
 let bridgeGear: string[] = [];
+
+export function bridgeGearPending(): boolean {
+    return bridgeGear.length > 0;
+}
 
 async function restoreBridgeGear(log: (m: string) => void): Promise<boolean> {
     for (const name of bridgeGear) {
@@ -88,7 +93,7 @@ function locById(id: number, op: string | null, within = 12): Loc | null {
     return (op === null ? base : base.action(op)).within(within).nearest();
 }
 
-async function climbWell(log: (m: string) => void): Promise<boolean> {
+export async function climbWell(log: (m: string) => void): Promise<boolean> {
     if (!(await travelTo(UP_TILE.WELL, 3, log))) {
         return false;
     }
@@ -158,8 +163,8 @@ async function leaveVoyageTemple(log: (m: string) => void): Promise<boolean> {
  * Up the unicorn tunnel from the second cavern onto the paladins' shelf.
  * Why: by the door's own tile: 4 of these doors stand in the cavern and only the pair at z 9611 lands on the shelf, the others send the leg back to the loose railings it came from.
  */
-async function climbUnicornTunnel(log: (m: string) => void): Promise<boolean> {
-    if (!(await travelTo(UNICORN_TUNNEL_STAND, 1, log))) {
+export async function climbUnicornTunnel(log: (m: string) => void): Promise<boolean> {
+    if (!(await travelTo(UNICORN_TUNNEL_STAND, 1, log, UP_STAGE.COMPLETE))) {
         log(`could not stand at (${UNICORN_TUNNEL_STAND.x},${UNICORN_TUNNEL_STAND.z}) for the unicorn tunnel`);
         return false;
     }
@@ -187,7 +192,7 @@ async function climbUnicornTunnel(log: (m: string) => void): Promise<boolean> {
  * Why: every leg is keyed on where you already are, because the pass teleports on failure (a pitfall, the well, Iban's door) and a remembered step would resume in the wrong pocket after any of them.
  */
 export async function enterTirannwn(log: (m: string) => void): Promise<boolean> {
-    if (bridgeGear.length > 0) return restoreBridgeGear(log);
+    if (bridgeGearPending()) return restoreBridgeGear(log);
     const here = Game.tile();
     const area = regicideArea(here);
     if (area === 'tirannwn') {

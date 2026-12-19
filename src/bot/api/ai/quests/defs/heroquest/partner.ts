@@ -79,8 +79,7 @@ export function decideHeroHandoff(input: HeroHandoffInput): HeroHandoff | null {
             return 'give-key';
         }
         // Why: The chest gives two candlesticks and refuses while one is held or banked; one is reserved for the partner.
-        if (input.stage >= HERO_STAGE.BLACKARM_LOOTED
-            && input.stage < HERO_STAGE.BLACKARM_ARMBAND
+        if (input.stage === HERO_STAGE.BLACKARM_LOOTED
             && input.candlesticks >= 2) {
             return 'give-candlestick';
         }
@@ -142,6 +141,7 @@ export function heroHandoffStep(handoff: HeroHandoff): QuestStep {
     return {
         kind: 'custom',
         cooperative: true,
+        handoffAt: HERO_TILE.RENDEZVOUS,
         name: `${handoff} with ${HeroConfig.partner}`,
         run: log => runHeroHandoff(handoff, log)
     };

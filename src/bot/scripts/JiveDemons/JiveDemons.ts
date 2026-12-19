@@ -33,7 +33,8 @@ import { keyStatus, lootHalts, siteTileOf, wantsDrop, type Style } from '../../a
 import type { DragonSite } from '../../api/combat/hunting/sites.js';
 import { acquireKey, bankRoutine, enterLair, escapeRunesFor, inCell, leaveCell, type BankOpts, type KeyState } from '../../api/combat/hunting/supply.js';
 import { LOOT_GUARD, guarded } from '../../api/combat/hunting/guarded.js';
-import { SITE_OPTIONS, TAVERLEY_BLACK_DEMON, siteFor } from './sites.js';
+import { Quests } from '../../api/ui/questlog/Quests.js';
+import { CAGED_GREATER_DEMONS, SITE_OPTIONS, TAVERLEY_BLACK_DEMON, siteFor } from './sites.js';
 
 const LOOT_RADIUS = 10;
 const LOOT_BURST_MAX = 8;
@@ -140,6 +141,9 @@ function ammoLeft(): number {
     return quiverCount() + Inventory.count(AMMO);
 }
 function needStyleSupplies(): boolean {
+    if (SITE === CAGED_GREATER_DEMONS && !Equipment.contains(WEAPON) && Inventory.first(WEAPON) === null) {
+        return true;
+    }
     if (STYLE === 'mage') {
         return castsLeft() < 1;
     }
@@ -430,23 +434,31 @@ class EnterLair implements Task {
         return SITE.keyItem === null || Inventory.countById(SITE.keyItem.id) > 0;
     }
     async execute(): Promise<void> {
+        if (SITE === CAGED_GREATER_DEMONS) {
+            const quest = Quests.status('Watch Tower');
+            if (quest === 'notStarted' || quest === 'inProgress') {
+                this.bot.parkFor("Complete Watch Tower to enter the Gu'Tanoth Enclave.");
+                return;
+            }
+        }
         await enterLair(this.bot, SITE);
     }
 }
 
 export default class JiveDemons extends HuntingBot implements CombatHost {
+    protected readonly caged: boolean = false;
     keyState: KeyState = 'fetch';
 
     override async onStart(): Promise<void> {
         await waitForPlayerTile();
 
         const base = siteFor(this.settings.str('site', 'taverley-black-demon'));
-        SITE = {
+        SITE = this.caged ? CAGED_GREATER_DEMONS : {
             ...base,
             safespots: base.safespots.map((spot, i) => siteTile(this.settings, SPOT_KEYS[i], spot)),
             bank: siteTile(this.settings, 'bankTile', base.bank)
         };
-        STYLE = this.settings.str('combatStyle', 'range') as Style;
+        STYLE = this.settings.str('combatStyle', 'range') === 'mage' ? 'mage' : 'range';
         RANGE_MODE = parseRangeStyle(this.settings.str('rangeStyle', 'rapid'));
         SPELL = this.settings.str('spell', 'Fire Strike');
         AMMO = this.settings.str('ammo', 'Iron arrow');
@@ -472,12 +484,13 @@ export default class JiveDemons extends HuntingBot implements CombatHost {
         BANK_COMMON = this.settings.bool('bankCommonJunk', true);
         VERBOSE = this.settings.str('logDetail', 'Normal') === 'Verbose';
 
+        if (this.caged && Game.autoRetaliateOn()) Game.setAutoRetaliate(false);
         this.beginHunt();
         lootSkip.clear();
         this.keyState = SITE.keyItem === null ? 'held' : keyStatus(Inventory.countById(SITE.keyItem.id), Bank.countById(SITE.keyItem.id));
 
-        this.log(`JiveDemons: ${SITE.label}, style ${STYLE} w/ ${WEAPON}${STYLE === 'mage' ? ` (${SPELL})` : ''}, food '${FOOD_NAME}' (retreat<${Math.round(RETREAT_HP * 100)}%, panic<${Math.round(PANIC_HP * 100)}%), escape ${ESCAPE_LABEL}, bank ${SITE.bank}`);
-        this.vlog(`safespots [${SITE.safespots.join(' ')}], loot [${[...LOOT_SET].join(', ')}]`);
+        this.log(`${this.scriptName}: ${SITE.label}, style ${STYLE} w/ ${WEAPON}${STYLE === 'mage' ? ` (${SPELL})` : ''}, food '${FOOD_NAME}' (retreat<${Math.round(RETREAT_HP * 100)}%, panic<${Math.round(PANIC_HP * 100)}%), escape ${ESCAPE_LABEL}, bank ${SITE.bank}`);
+        this.vlog(`safespots [${SITE.safespots.join(' ')}]${this.caged ? '' : `, loot [${[...LOOT_SET].join(', ')}]`}`);
 
         // Why: waitFed, Fight.idle and every walkResilient in the shared engine pump Sustain, and with no hook set all of them stand in the fight without taking a bite.
         Sustain.set(async () => {
@@ -512,9 +525,9 @@ export default class JiveDemons extends HuntingBot implements CombatHost {
                 staff: () => WEAPON
             }),
             new PanicBank(this),
-            new FreeSlot(this),
+            ...(this.caged ? [] : [new FreeSlot(this)]),
             new BankRun(this),
-            new LootCorpse(this),
+            ...(this.caged ? [] : [new LootCorpse(this)]),
             new AcquireKey(this),
             new EnterLair(this),
             new WalkToSpot(this, SITE),
@@ -523,11 +536,15 @@ export default class JiveDemons extends HuntingBot implements CombatHost {
         );
     }
 
+    private get scriptName(): string {
+        return this.caged ? 'CagedGreaterDemons' : 'JiveDemons';
+    }
+
     override recoveryAnchor(): Tile | null {
         return SITE.bank;
     }
     override grindTargets(): string[] {
-        return [SITE.target.toLowerCase()];
+        return [(this.caged ? CAGED_GREATER_DEMONS : TAVERLEY_BLACK_DEMON).target.toLowerCase()];
     }
 
     /** Suppressed unless logDetail is Verbose, so the log ring keeps what matters. */
@@ -590,15 +607,18 @@ export default class JiveDemons extends HuntingBot implements CombatHost {
     /** What the last bank trip came back with. */
     noteTrip(food: boolean, supplies: boolean): void {
         this.recordTrip(food, supplies, FOOD_NAME, 'walk back to the demons');
+        if (this.caged && !supplies) {
+            this.parkFor(`Restock ${WEAPON} and ${STYLE === 'mage' ? 'runes for ' + SPELL : AMMO} at the bank before restarting.`);
+        }
     }
 
     override onPaint(ctx: CanvasRenderingContext2D): void {
         this.outlineTarget(ctx);
         const { frame: p, page, section } = jiveFrame(ctx, {
-            script: 'JiveDemons',
+            script: this.scriptName,
             status: this.status,
             pages: ['Statistics', 'Options'],
-            sections: ['Overview', 'Combat', 'Levels', 'Loot']
+            sections: this.caged ? ['Overview', 'Combat', 'Levels'] : ['Overview', 'Combat', 'Levels', 'Loot']
         });
         const mins = (Date.now() - this.startedAt) / 60_000;
 
@@ -613,7 +633,7 @@ export default class JiveDemons extends HuntingBot implements CombatHost {
             p.statGrid([
                 [{ text: `Runtime: ${fmtDuration(mins)}` }, { text: `Kills: ${this.killsTotal}` }],
                 [{ text: `Kills/hr: ${mins > 0.5 ? Math.round((this.killsTotal / mins) * 60) : 'n/a'}` }, { text: `Trips: ${this.bankTrips}` }],
-                [{ text: `Spot: ${anchorFor(SITE, STYLE, this.safespotIdx)}` }, { text: `Key: ${this.keyState}` }]
+                [{ text: `Spot: ${anchorFor(SITE, STYLE, this.safespotIdx)}` }, ...(SITE.keyItem ? [{ text: `Key: ${this.keyState}` }] : [])]
             ]);
             p.bar('HP', this.hpFraction());
         } else if (section === 'Combat') {

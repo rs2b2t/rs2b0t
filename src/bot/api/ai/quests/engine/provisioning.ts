@@ -1,7 +1,9 @@
 // docs/reference/quest-provisioning.md
+import { itemName } from '../../../../data/itemName.js';
 import type { QuestStatus } from '../../../ui/questlog/Quests.js';
 import type { QuestItem } from '../types.js';
 import { waitStep } from './questSteps.js';
+import { UNBANKABLE_IDS } from './room.js';
 import { cachedBankId, heldId } from './snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from './types.js';
 
@@ -105,8 +107,19 @@ export function floatDrawPlan(
     return { qty: Math.max(0, Math.min(target - held, banked)), drawn: false };
 }
 
-export function depositPlan(inv: Map<string, number>, keep: string[]): string[] {
+export function depositPlan(inv: Map<string, number>, keep: readonly string[]): string[] {
     return [...inv.keys()].filter(name => !keep.some(k => name.includes(k)));
+}
+
+export function spilloverStep(snap: QuestSnapshot, keep: readonly string[]): Extract<QuestStep, { kind: 'deposit' }> | null {
+    const spare = new Set(depositPlan(snap.inv, keep));
+    for (const id of UNBANKABLE_IDS) {
+        const count = heldId(snap, id);
+        if (!count) continue;
+        const name = itemName(id).toLowerCase();
+        if (snap.inv.get(name) === count) spare.delete(name);
+    }
+    return spare.size ? { kind: 'deposit', keep: [...keep], keepIds: [...UNBANKABLE_IDS] } : null;
 }
 
 export function gpShort(snap: { inv: Map<string, number>; bankCoins: number }, estGp: number): number {

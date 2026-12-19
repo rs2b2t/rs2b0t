@@ -4,6 +4,7 @@ import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { Reach } from '../../../../walking/Reach.js';
 import { Traversal } from '../../../../walking/Traversal.js';
+import { openBankLeg } from '../../exec/steps.js';
 import { Quests } from '../../../../ui/questlog/Quests.js';
 import { LEGENDS_QUEST, LQ_ID, LQ_LOC, LQ_LOC_ID, LQ_NPC, LQ_TILE } from './areas.js';
 import { LegendsConfig } from './config.js';
@@ -171,7 +172,10 @@ export async function replaceMap(log: (m: string) => void): Promise<boolean> {
         log('Radimus Erkle never opened a dialogue for the replacement map');
         return false;
     }
-    return driveUntil(() => heldId(LQ_ID.MAP) > 0, LOST_MAP_PREFER, log, 60_000);
+    if (await driveUntil(() => heldId(LQ_ID.MAP) > 0, LOST_MAP_PREFER, log, 60_000)) return true;
+    if (!ChatDialog.options().includes("I've completed the quest.")) return false;
+    log('Radimus says you already own the notes. Checking the bank.');
+    return openBankLeg('cannot reach a bank to check for Radimus notes', undefined, log);
 }
 
 // Why: the cupboard is a shut loc that becomes an open one, and only the open half carries Search.

@@ -1,9 +1,16 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
+import { Game } from '#/bot/api/game/Game.js';
+import { Inventory } from '#/bot/api/inventory/Inventory.js';
+import { Modals } from '#/bot/api/ui/widgets/Modals.js';
+import { Reach } from '#/bot/api/walking/Reach.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { CRYSTALS, WT_ITEM, WT_NPC, watchtowerArea } from '#/bot/api/ai/quests/defs/watchtower/areas.js';
 import { WATCHTOWER_STAGE, parseWatchtowerJournal } from '#/bot/api/ai/quests/defs/watchtower/journal.js';
 import { flagValue, hasFlag } from '#/bot/api/ai/quests/engine/types.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
+import * as tower from '#/bot/api/ai/quests/defs/watchtower/tower.js';
 import { decide, watchtower } from '#/bot/api/ai/quests/defs/watchtower/index.js';
 import { decisionSnapshot } from './decision-snapshot.fixture.js';
 
@@ -368,16 +375,60 @@ describe('watchtower decide — the tribes', () => {
         expect(step.kind === 'custom' && step.name).toMatch(/relic part/i);
     });
 
-    test('with the tribes done and no parts left it parks rather than looping', () => {
-        const step = decide(snapshot({
-            progress: P(2, 'helped-og', 'helped-toban', 'helped-grew'),
-            invIds: new Map([[WT_ITEM.JANGERBERRIES.id, 2]])
-        }));
-        expect(step.kind).toBe('wait');
+    test('recovers missing parts after the wizard refers the player back to the ogres', async () => {
+        const report = snapshot({
+            progress: P(2, 'helped-og', 'helped-toban', 'helped-grew', 'spoken-og', 'spoken-toban', 'spoken-grew'),
+            tile: at(2655, 3283),
+            bankIds: new Map([[WT_ITEM.JANGERBERRIES.id, 2]]),
+            invIds: new Map([[WT_ITEM.ROPE.id, 3]])
+        });
+        const wizard = spyOn(tower, 'recoverRelic').mockResolvedValue('parts');
+        const submit = spyOn(tower, 'giveRelicPart').mockResolvedValue(true);
+        async function run(snap: QuestSnapshot, name: string) {
+            const step = decide(snap);
+            expect(step).toMatchObject({ kind: 'custom', name });
+            if (step.kind === 'custom') expect(await step.run(() => {})).toBe(true);
+        }
+        try {
+            await run(report, 'ask the wizard for another relic');
+            for (const [ogre, part] of [['Og', WT_ITEM.RELIC_PART1], ['Toban', WT_ITEM.RELIC_PART3], ['Grew', WT_ITEM.RELIC_PART2]] as const) {
+                expect(decide(report)).toMatchObject({ kind: 'custom', name: `ask ${ogre} for his missing relic part` });
+                await run({ ...report, invIds: new Map([[part.id, 1]]) }, `give ${part.name} to the wizard`);
+            }
+            expect(wizard).toHaveBeenCalledTimes(1);
+            expect(submit).toHaveBeenCalledTimes(3);
+            expect(decide({ ...report, invIds: new Map([[WT_ITEM.OGRE_RELIC.id, 1]]) })).toMatchObject({ name: 'show the relic to the north-west ogre guard' });
+        } finally {
+            wizard.mockRestore();
+            submit.mockRestore();
+            watchtower.onStart?.();
+        }
     });
 });
 
 describe('watchtower decide — the relic gate', () => {
+    test.each(['parts', 'relic'] as const)('follows the wizard dialogue for missing %s', async outcome => {
+        const option = outcome === 'parts' ? 'I have lost something the ogres gave to me.' : 'I have lost the relic you gave me.';
+        let chosen = false;
+        const spies = [
+            spyOn(Game, 'tile').mockReturnValue(at(2544, 3112, 2)),
+            spyOn(Reach, 'npcDialog').mockResolvedValue('done'),
+            spyOn(ChatDialog, 'options').mockImplementation(() => chosen ? [] : [option]),
+            spyOn(ChatDialog, 'chooseOption').mockImplementation(async value => chosen = value === option),
+            spyOn(ChatDialog, 'texts').mockImplementation(() => chosen && outcome === 'parts' ? ["You will have to go back to them, I'm afraid."] : []),
+            spyOn(ChatDialog, 'canContinue').mockReturnValue(false),
+            spyOn(Modals, 'isOpen').mockReturnValue(false),
+            spyOn(Execution, 'delayTicks').mockResolvedValue(),
+            spyOn(Inventory, 'countById').mockImplementation(id => Number(chosen && outcome === 'relic' && id === WT_ITEM.OGRE_RELIC.id))
+        ];
+        try {
+            expect(await tower.recoverRelic(() => {})).toBe(outcome);
+            expect(chosen).toBe(true);
+        } finally {
+            for (const spy of spies) spy.mockRestore();
+        }
+    });
+
     test('stage 3 holding the relic shows it to the north-west guard', () => {
         const step = decide(snapshot({
             progress: P(3),
@@ -664,6 +715,14 @@ describe('parseWatchtowerJournal — colour tags leave a space before punctuatio
         ]);
         expect(p?.stage).toBe(WATCHTOWER_STAGE.FED_NIGHTSHADE);
     });
+});
+
+test('stage 9 gathers missing bat bones and grinds them when they arrive', () => {
+    const invIds = new Map<number, number>([WT_ITEM.GUAM_JANGER_VIAL, WT_ITEM.PESTLE].map(i => [i.id, 1]));
+    const snap = snapshot({ stage: 9, invIds });
+    expect(decide(snap)).toMatchObject({ prepareItems: [{ item: 'Bat bones', count: 1 }] });
+    invIds.set(WT_ITEM.BAT_BONES.id, 1);
+    expect(decide(snap)).toMatchObject({ kind: 'custom', name: 'grind the bat bones' });
 });
 
 describe('watchtower decide — a cave trip needs the map and a light', () => {

@@ -1,8 +1,10 @@
-import { waitStep } from '../../engine/questSteps.js';
+import { prepareItem, waitStep } from '../../engine/questSteps.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
+import { fishingVendorFor, FISHING_SHOP_COSTS } from '../../../../acquisition/ToolAcquire.js';
 import { foodForms } from '../../../../combat/food.js';
 import { ITEMS_BY_ID, ITEMS_BY_NAME } from '../../../../../data/itemIndex.js';
 import { armourChoice, armourWorn } from '../../armour.js';
+import { bestBanked, bestHeld } from '../../weapons.js';
 import { QuestFood } from '../../food.js';
 import { bankedName as banked, cachedBankId as bankedId, heldId, heldName as held, wornName as worn } from '../../engine/snapshotItems.js';
 import { flagValue, hasFlag, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
@@ -193,9 +195,15 @@ export function prepare(snap: QuestSnapshot): QuestStep | null {
     const plan = loadout(snap);
     if (plan.deliverCatch || plan.compact) return null;
     const missing = outstandingSupplies(snap).filter(s => heldId(snap, s.id) < s.qty);
-    const bow = bowChoice(snap);
-    const arrows = arrowChoice(snap);
-    const kit = [bow, arrows].filter((n): n is string => Boolean(n));
+    const monkey = plan.phase === 'sandwich' && tinsayStage(snap) === TB_TINSAY.FETCH_SANDWICH && ![TB_ID.MONKEY_CORPSE, TB_ID.MONKEY_SKIN, TB_ID.SANDWICH].some(id => heldId(snap, id));
+    const jogre = (plan.phase === 'bones' && ![TB_ID.JOGRE_BONES, TB_ID.BURNT_JOGRE_BONES, TB_ID.PASTY_JOGRE_BONES, TB_ID.MARINATED_JOGRE_BONES].some(id => heldId(snap, id)))
+        || (plan.spear && spearWanted(snap) && !spearInBank(snap) && heldId(snap, TB_ID.KARAMBWAN_POISON_PASTE) > 0);
+    const melee = jogre ? bestHeld(snap) ?? bestBanked(snap) : null;
+    const bow = monkey ? bowChoice(snap) : null;
+    const equippedBow = jogre && !melee ? TB_BOWS.find(b => worn(snap, b.name)) : undefined;
+    const arrows = monkey || equippedBow ? arrowChoice(snap) : null;
+    const kit = [melee?.name, bow, arrows].filter((name): name is string => Boolean(name));
+    const rangedReady = !monkey || Boolean(bow && arrows);
     const armour = TB_ARMOUR_SLOTS.map(slot => ({ slot, piece: armourChoice(snap, slot) }));
     const armourMissing = armour.filter(entry => !entry.piece);
     const gearMissing = [...kit.filter(name => !worn(snap, name)),
@@ -207,6 +215,11 @@ export function prepare(snap: QuestSnapshot): QuestStep | null {
     const wantSpear = plan.spear && spearWanted(snap);
     const wantDoses = plan.potions && dosesWanted(snap);
 
+    const wornSpear = wantSpear && TB_SPEARS.flatMap(s => [s.kpName, s.name]).find(name => worn(snap, name));
+    if (wornSpear && (snap.freeSlots ?? 28) > 0) return { kind: 'custom', name: 'remove ' + wornSpear + ' for Tamayu', run: () => Equipment.unequip(wornSpear) };
+    if (equippedBow && !arrows && snap.bankKnown && (snap.freeSlots ?? 28) > 0) {
+        return { kind: 'custom', name: 'remove the empty bow for the Jogre hunt', run: () => Equipment.unequip(equippedBow.name) };
+    }
     const carried = gearMissing.filter(name => held(snap, name) > 0);
     if (carried.length > 0) return wearAll(carried);
     const food = foodHeld(snap);
@@ -216,7 +229,7 @@ export function prepare(snap: QuestSnapshot): QuestStep | null {
         return waitStep(`${plan.phase} needs ${plan.minFree} free inventory slots`);
     }
 
-    if (missing.length === 0 && gearMissing.length === 0 && armourMissing.length === 0 && kit.length === 2 && !coinsLow && !starving
+    if (missing.length === 0 && gearMissing.length === 0 && armourMissing.length === 0 && rangedReady && !coinsLow && !starving
         && !wantSpear && !wantDoses) {
         return null;
     }
@@ -225,9 +238,16 @@ export function prepare(snap: QuestSnapshot): QuestStep | null {
         return scanBank;
     }
 
+    if (plan.phase === 'lubufu' && lubufuStage(snap) >= TB_LUBUFU.FETCH_KARAMBWANJI && missing.includes(NET)) {
+        const id = TB_ID.RAW_KARAMBWANJI;
+        const owed = TB_LUBUFU.GIVEN_KARAMBWANJI - lubufuStage(snap) - heldId(snap, id);
+        const qty = Math.min(owed, bankedId(snap, id), snap.freeSlots ?? 28);
+        if (qty > 0) return { kind: 'withdraw', items: [{ name: TB_NAME.RAW_KARAMBWANJI, id, qty }], bank: TB_TILE.ARDOUGNE_BANK };
+    }
+
     // Jiminua's counter is inside the quest area; only the ferry is worth avoiding.
     if (onKaramja(snap.tile) && !coinsLow && !starving && gearMissing.length === 0
-        && armourMissing.length === 0 && kit.length === 2) {
+        && armourMissing.length === 0 && rangedReady) {
         const shopped = missing.find(s => s.fromJiminua && bankedId(snap, s.id) === 0);
         if (shopped) {
             return buyAtJiminua(shopped.name, shopped.qty);
@@ -244,10 +264,10 @@ export function prepare(snap: QuestSnapshot): QuestStep | null {
             unavailable.push(s.name);
         }
     }
-    if (!bow) {
+    if (monkey && !bow) {
         unavailable.push(`any bow this account can draw at Ranged ${snap.ranged ?? '?'}`);
     }
-    if (!arrows) {
+    if (monkey && !arrows) {
         unavailable.push('any arrows');
     }
     for (const name of gearMissing) {
@@ -296,6 +316,13 @@ export function prepare(snap: QuestSnapshot): QuestStep | null {
     }
     if (fromBank.length > 0) {
         return { kind: 'withdraw', items: fromBank, bank: TB_TILE.ARDOUGNE_BANK };
+    }
+    if (unavailable.includes(NET.name)) {
+        const vendor = fishingVendorFor(NET.name, snap.tile);
+        return { kind: 'buy', item: NET.name, qty: NET.qty, shop: { npc: vendor.keeper, anchor: vendor.stand }, estGp: FISHING_SHOP_COSTS[NET.name] };
+    }
+    if (unavailable.length === 1 && unavailable[0] === SEAWEED.name) {
+        return prepareItem(SEAWEED.name, SEAWEED.qty);
     }
     if (unavailable.length > 0) {
         return waitStep(`bank has none of: ${unavailable.join(', ')}`);

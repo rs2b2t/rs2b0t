@@ -1,5 +1,6 @@
 // docs/QUESTS.md
-import { customStep, waitStep } from '../../engine/questSteps.js';
+import { customStep, prepareItem, waitStep } from '../../engine/questSteps.js';
+import { UNBANKABLE_IDS } from '../../engine/room.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
@@ -23,9 +24,7 @@ import { meleeWeaponStep, rangedArmourStep } from './gear.js';
 const WEAPON_SLOT = 3;
 /** Worn quiver: the slot arrows occupy. */
 const AMMO_SLOT = 13;
-/** Lobsters kept in the pack while grinding hobgoblins. */
 const FARM_FOOD = 10;
-/** Lobsters left in the pack before the farm walks back for more. */
 const FARM_FOOD_FLOOR = 5;
 /** Quiver below which the bow is not worth farming with; the warrior fight leaves single digits. */
 const FARM_ARROWS = 20;
@@ -291,47 +290,34 @@ function armForTheFarm(snap: QuestSnapshot): QuestStep | null {
 }
 
 // Why: the engine's food float is a one-shot at provisioning and both fights outlast it.
-/** Walk to a booth for more lobsters once the pack is down to `floor`, or null when it is stocked. */
+function heldFood(snap: QuestSnapshot): number {
+    return IKOV_FOODS.reduce((total, food) => total + (snap.inv.get(food.toLowerCase()) ?? 0), 0);
+}
+
 export function restockStep(snap: QuestSnapshot, want: number, floor: number): QuestStep | null {
-    const food = IKOV_NAME.LOBSTER.toLowerCase();
-    const held = snap.inv.get(food) ?? 0;
-    if (held >= floor) {
-        return null;
+    const held = heldFood(snap);
+    if (held >= floor) return null;
+    for (const name of IKOV_FOODS) {
+        const qty = Math.min(want - held, snap.freeSlots ?? 28, snap.bank?.get(name.toLowerCase()) ?? 0);
+        if (qty > 0) return { kind: 'withdraw', items: [{ name, qty }] };
     }
-    const qty = Math.min(want - held, snap.bank?.get(food) ?? 0);
-    if (qty <= 0) {
-        return null;
-    }
-    return { kind: 'withdraw', items: [{ name: IKOV_NAME.LOBSTER, qty }] };
+    return null;
 }
 
-// Why: hobgoblins are aggressive, so the retreat has to clear their radius; standing still in the camp with no food dies before the watchdog fires.
-/** Walk out of the camp when there is no food left anywhere to farm it with. */
-async function leaveTheCamp(log: (m: string) => void): Promise<boolean> {
-    log('ikov: no food in the pack or the bank — leaving the hobgoblin camp');
-    await Traversal.walkResilient(IKOV_TILE.HOBGOBLIN_RETREAT, { radius: 3, attempts: 2, timeoutMs: 180_000, log });
-    return false;
-}
-
-function foodless(snap: QuestSnapshot): boolean {
-    const food = IKOV_NAME.LOBSTER.toLowerCase();
-    return (snap.inv.get(food) ?? 0) === 0 && (snap.bank?.get(food) ?? 0) === 0;
-}
-
-// Why: 20 unstackable roots plus food fill the pack, so the farm banks in batches.
-// Why: the camp is 3 level-42 attackers at once and a resumed run never walked the leg that put armour on, so it's checked here too.
 function rootStep(snap: QuestSnapshot): QuestStep {
-    const arm = rangedArmourStep(snap) ?? armForTheFarm(snap) ?? restockStep(snap, FARM_FOOD, FARM_FOOD_FLOOR);
-    if (arm) {
-        return arm;
-    }
     const held = snap.invIds?.get(IKOV_OBJ.LIMPWURT_ROOT) ?? 0;
     const banked = snap.bankIds?.get(IKOV_OBJ.LIMPWURT_ROOT) ?? 0;
     if (held > 0 && (banked + held >= ROOTS_WANTED || (snap.freeSlots ?? 28) <= 2)) {
-        return { kind: 'deposit', keep: [IKOV_NAME.LOBSTER, 'coins'], exactKeep: true };
+        return { kind: 'deposit', keep: [...IKOV_FOODS, 'coins'], keepIds: [...UNBANKABLE_IDS], exactKeep: true };
     }
-    if (foodless(snap)) {
-        return customStep('leave the hobgoblin camp', leaveTheCamp);
+    const arm = rangedArmourStep(snap) ?? armForTheFarm(snap) ?? restockStep(snap, FARM_FOOD, FARM_FOOD_FLOOR);
+    if (arm) return arm;
+    if (!heldFood(snap)) {
+        if (snap.tile && IKOV_TILE.HOBGOBLINS.distanceTo(snap.tile) <= HOB_RADIUS) {
+            return customStep('leave the hobgoblin camp', log =>
+                Traversal.walkResilient(IKOV_TILE.HOBGOBLIN_RETREAT, { radius: 3, attempts: 2, timeoutMs: 180_000, log }));
+        }
+        return prepareItem(IKOV_NAME.LOBSTER, FARM_FOOD);
     }
     return customStep(`farm limpwurt roots (${banked + held}/${ROOTS_WANTED})`, farmRoots);
 }

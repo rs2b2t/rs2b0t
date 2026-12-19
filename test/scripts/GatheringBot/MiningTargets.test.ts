@@ -160,9 +160,9 @@ describe('Miner target lifecycle', () => {
 });
 
 describe('Miner target choice', () => {
-    test('chooses randomly below 10%, then chooses nearest at the boundary', async () => {
+    test('can choose a nearby alternative below 2%, then chooses nearest at the boundary', async () => {
         const { state, near, far, random, task } = fixture();
-        random.mockReturnValueOnce(0.099).mockReturnValueOnce(0.99).mockReturnValue(0.1);
+        random.mockReturnValueOnce(0.0199).mockReturnValueOnce(0.99).mockReturnValueOnce(0.02).mockReturnValue(0.99);
 
         expect(task.validate()).toBe(true);
         await task.execute();
@@ -170,6 +170,27 @@ describe('Miner target choice', () => {
         await task.execute();
 
         expect(state.clicks).toEqual([far.tile, near.tile]);
+    });
+
+    test('a variety roll stays within three tiles even with iron available across the Dwarven Mine', async () => {
+        const { bot, state, random, task } = fixture();
+        spyOn(Game, 'inCombat').mockReturnValue(false);
+        bot['anchor'] = new Tile(3021, 9800, 0);
+        state.here = bot.getAnchor();
+        bot['rockIds'] = resolveRockIds(['Iron']);
+        const nearest = rock(3022, 9800, 2092);
+        const nearby = rock(3024, 9800, 2093);
+        const distant = rock(3032, 9800, 2092);
+        state.locs = [nearest, nearby, distant];
+        random.mockReturnValueOnce(0).mockReturnValue(0.99);
+        await task.execute();
+        expect(state.clicks).toEqual([nearby.tile]);
+
+        state.here = bot['anchor'];
+        state.locs = [nearest, distant];
+        random.mockReturnValueOnce(0);
+        await task.execute();
+        expect(state.clicks.at(-1)).toEqual(nearest.tile);
     });
 
     test('random selection excludes depleted, wrong-ore, gas, rejected and out-of-camp rocks', async () => {
@@ -187,7 +208,7 @@ describe('Miner target choice', () => {
 
     test('keeps a randomly selected rock through the approach walk', async () => {
         const { state, near, far, random, task } = fixture();
-        far.tile = new Tile(3025, 3590, 0);
+        far.tile = new Tile(3021, 3590, 0);
         random.mockReturnValueOnce(0).mockReturnValueOnce(0.99).mockReturnValue(0.5);
         spyOn(Traversal, 'walkTo').mockImplementation(async () => {
             state.here = new Tile(3023, 3590, 0);
@@ -202,7 +223,7 @@ describe('Miner target choice', () => {
 
     test('does not click a randomly selected rock that depletes during the walk', async () => {
         const { state, near, far, random, task } = fixture();
-        far.tile = new Tile(3025, 3590, 0);
+        far.tile = new Tile(3021, 3590, 0);
         random.mockReturnValueOnce(0).mockReturnValueOnce(0.99).mockReturnValue(0.5);
         spyOn(Traversal, 'walkTo').mockImplementation(async () => {
             state.here = new Tile(3023, 3590, 0);
@@ -224,7 +245,7 @@ describe('Miner target choice', () => {
         bot['tickManip'] = { ...bot.tickManipProfile(), method: 'iron-cadence', timedReclick: true };
         spyOn(bot, 'gatherCycleTicks').mockReturnValue(1);
         spyOn(Game, 'tick').mockImplementation(() => state.ticks);
-        far.tile = new Tile(3025, 3590, 0);
+        far.tile = new Tile(3021, 3590, 0);
         state.locs = [near, rock(3020, 3590), far];
         random.mockReturnValueOnce(0.5).mockReturnValueOnce(0).mockReturnValueOnce(0.99).mockReturnValue(0.5);
         spyOn(Input, 'interactLoc').mockImplementation((x, z) => {

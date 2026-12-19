@@ -5,12 +5,16 @@ import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Special } from '#/bot/api/combat/Special.js';
 import { Input } from '#/bot/input/Input.js';
 import { Game } from '#/bot/api/game/Game.js';
+import { Npc } from '#/bot/api/model/Npc.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { Sustain } from '#/bot/api/sustain/Sustain.js';
 import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
 import { Reach } from '#/bot/api/walking/Reach.js';
 import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
 import { SettingsBag } from '#/bot/runtime/Settings.js';
+import Tile from '#/bot/geometry/Tile.js';
+import AccountLeveler from '#/bot/scripts/AccountLeveler/AccountLeveler.js';
+import { BotHost } from '#/bot/runtime/BotHost.js';
 import AutoFighter from '#/bot/scripts/AutoFighter/AutoFighter.js';
 
 let bot: AutoFighter;
@@ -18,7 +22,7 @@ afterEach(() => { bot?.disposeSubscriptions(); mock.restore(); });
 const guard = (index = 2): NpcSnapshot => ({ index, faceEntity: -1, inCombat: false, anim: -1, id: 9, name: 'Guard', level: 21, size: 1,
     tile: { x: 3201, z: 3200, level: 0 }, distance: 1, ops: ['Attack'], health: 10, totalHealth: 20 });
 
-async function scenario(useSpecial = false) {
+function combatScene() {
     const state = { npcs: [guard()], ground: [] as GroundItemSnapshot[], combat: false, now: 10000, event: false, health: 100 };
     spyOn(Game, 'ingame').mockReturnValue(true);
     spyOn(Game, 'sceneReady').mockReturnValue(true);
@@ -54,9 +58,15 @@ async function scenario(useSpecial = false) {
         state.ground = [{ id: 995, name: 'Coins', count: 10, ops: ['Take'], tile: guard().tile, distance: 1 }];
         return 'done';
     });
+    return { state, attack, delay, delays };
+}
+
+async function scenario(useSpecial = false, combatStyle = 'melee') {
+    const { state, attack, delay, delays } = combatScene();
     bot = new AutoFighter();
     bot.bindLog(() => {});
-    bot.settings = new SettingsBag({ target: 'Guard', loot: ['Coins'], foodWithdraw: 0, solveClues: false, useSpecial });
+    if (combatStyle === 'range') bot.bindFinish(() => {});
+    bot.settings = new SettingsBag({ target: 'Guard', loot: ['Coins'], foodWithdraw: 0, solveClues: false, useSpecial, combatStyle, ammoWithdraw: 300 });
     await bot.onStart();
     const fight = bot['tasks'].find(task => task.constructor.name === 'Fight')!;
     const loot = bot['tasks'].find(task => task.constructor.name === 'LootDrops')!;
@@ -71,6 +81,20 @@ test('an occupied target is visible in the diagnostics while the fighter waits',
     expect(bot.stallDetails()).toContain('targets another player');
     state.npcs = [];
     expect(bot.stallDetails()).toContain('no matching NPC loaded');
+});
+
+test.each([true, false])('a skipped attack records whether it was dispatched (%p)', async dispatched => {
+    const { fight, attack, state } = await scenario();
+    attack.mockRestore();
+    spyOn(Execution, 'delayUntil').mockResolvedValue(false);
+    spyOn(Reachability, 'canReach').mockReturnValue(true);
+    spyOn(Npc.prototype, 'interact').mockReturnValue(dispatched);
+    await fight.execute();
+    expect(fight.validate()).toBe(false);
+    expect(bot.stallDetails()).toContain('temporarily skipped');
+    expect(bot.stallDetails()).toContain(dispatched ? 'attack unconfirmed' : 'attack dispatch failed');
+    state.now += 31000;
+    expect(fight.validate()).toBe(true);
 });
 
 test('a confirmed kill releases available loot without waiting for the lingering combat indicator', async () => {
@@ -133,6 +157,104 @@ test('despawn during attack confirmation releases the next target on the same up
     }
     expect(click.mock.calls.map(([index]) => index)).toEqual([2, 3]);
     expect(bot['kills']).toBe(2);
+});
+
+async function rangedGuard(arrows: number) {
+    const { state, attack } = await scenario(false, 'range');
+    bot.noteSupplyEmpty(true);
+    state.npcs[0].health = 0;
+    return { state, attack, ...rangedGear(arrows) };
+}
+
+function rangedGear(arrows: number) {
+    const quiver = { id: 882, name: 'Bronze arrow', slot: 13, count: arrows, comId: 1, ops: [] };
+    const pack = [{ ...quiver, slot: 0, count: 30, comId: 3214, ops: ['Wield'] }];
+    spyOn(reader, 'equipment').mockReturnValue([quiver]);
+    spyOn(reader, 'inventory').mockReturnValue(pack);
+    spyOn(reader, 'bankComId').mockReturnValue(-1);
+    spyOn(Game, 'autoRetaliateOn').mockReturnValue(true);
+    spyOn(Game, 'combatMode').mockReturnValue(1);
+    const wield = spyOn(Input, 'heldOp').mockImplementation(() => {
+        quiver.count += pack.pop()!.count;
+        return true;
+    });
+    return { wield, quiver };
+}
+
+test('the leveler resumes attacking a Brimhaven pirate after a shot drops the quiver below 75', async () => {
+    const { state, attack, delay } = combatScene();
+    const { quiver, wield } = rangedGear(75);
+    const leveler = new AccountLeveler();
+    leveler.bindLog(() => {});
+    bot = new AutoFighter();
+    const plan = {
+        id: 'brimhaven-pirates', label: 'Pirate at brimhaven pirates', objective: 'ranged', script: 'AutoFighter', combat: true,
+        settings: { target: 'Pirate', spot: 'Custom coordinates', coordinates: new Tile(2795, 3163), leashRadius: 12,
+            combatStyle: 'range', ammo: 'Bronze arrow', ammoWithdraw: 300, foodWithdraw: 0, solveClues: false },
+        needs: [{ item: 'Bronze arrow', count: 300, minimum: 1, equip: true }]
+    };
+    spyOn(Skills, 'level').mockReturnValue(60);
+    spyOn(Game, 'tile').mockReturnValue({ x: 2804, z: 3164, level: 0 });
+    const pirate = { ...guard(), id: 183, name: 'Pirate', tile: { x: 2803, z: 3164, level: 0 } };
+    state.npcs = [pirate];
+    attack.mockImplementation(async () => {
+        if (!state.combat) quiver.count--;
+        state.combat = true;
+        pirate.inCombat = true;
+        pirate.faceEntity = 32769;
+        return 'done';
+    });
+    const resume = spyOn(Input, 'interactNpc').mockReturnValue(true);
+    delay.mockImplementation(async () => { pirate.health = 0; });
+    const tick = BotHost.tickCount;
+    try {
+        leveler['session'].start(plan, state.now);
+        leveler['phase'] = 'train';
+        await leveler['activity'].start({ name: plan.script, description: '', create: () => bot }, plan.settings);
+        const deadline = state.now + 181000;
+        while (state.now < deadline && pirate.health > 0 && leveler['phase'] === 'train') {
+            await leveler.loop();
+            state.now += 600;
+            BotHost.tickCount++;
+        }
+        expect(leveler['lastFailure']).toBeUndefined();
+        expect(wield).toHaveBeenCalledTimes(1);
+        expect(quiver.count).toBe(104);
+        expect(resume.mock.calls.map(([index]) => index)).toEqual([pirate.index]);
+        expect(bot['kills']).toBe(1);
+    } finally {
+        BotHost.tickCount = tick;
+        leveler.onStop();
+    }
+});
+
+test('a partial quiver takes recovered arrows while waiting for the next Guard', async () => {
+    const { state, attack, wield, quiver } = await rangedGuard(21);
+    await bot.loop();
+    expect(wield.mock.calls).toEqual([[882, 0, 3214, 1]]);
+    expect(quiver.count).toBe(51);
+    expect(attack).not.toHaveBeenCalled();
+    state.npcs = [guard(3)];
+    await bot.loop();
+    expect(bot['kills']).toBe(1);
+});
+
+test.each([false, true])('a failed top-up lets the next Guard fight proceed (dispatched: %p)', async sent => {
+    const { state, wield } = await rangedGuard(21);
+    wield.mockReturnValue(sent);
+    spyOn(Execution, 'delayUntil').mockImplementation(async check => check());
+    await bot.loop();
+    state.now += 600;
+    state.npcs = [guard(3)];
+    await bot.loop();
+    expect(wield).toHaveBeenCalledTimes(1);
+    expect(bot['kills']).toBe(1);
+});
+
+test('a quiver at the refill threshold leaves recovered arrows in the pack', async () => {
+    const { wield } = await rangedGuard(75);
+    await bot.loop();
+    expect(wield).not.toHaveBeenCalled();
 });
 
 test('a dead NPC still on screen cannot be selected for another attack', async () => {

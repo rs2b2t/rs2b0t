@@ -22,6 +22,7 @@ import {
 } from './PotionMakerLogic.js';
 
 const BOOTH = { name: 'Bank booth', op: 'Use-quickly' };
+const MIXES_PER_TICK = 5;
 
 export const POTION_MAKER_SETTINGS: SettingsSchema = {
     herb: {
@@ -126,17 +127,23 @@ export default class PotionMaker extends TaskBot {
         for (;;) {
             const items = Inventory.items();
             const ingredients = items.filter(item => item.id === ingredientId);
-            const ingredient = ingredients.at(-1);
-            const solvent = items.findLast(item => item.id === solventId);
-            if (!ingredient || !solvent) {
+            const solvents = items.filter(item => item.id === solventId);
+            const pairs = Math.min(MIXES_PER_TICK, ingredients.length, solvents.length);
+            if (!pairs) {
                 if (mixed) this.log(`Mixed ${mixed} pairs of ${description}`);
                 return true;
             }
 
-            await ingredient.useOn(solvent);
-            if (await Execution.delayUntil(() => Inventory.countById(ingredientId) < ingredients.length, 3000)) {
+            let sent = 0;
+            for (let i = 0; i < pairs; i++) {
+                if (await ingredients[i].useOn(solvents[i])) sent++;
+            }
+            if (sent) await Execution.delayUntil(() => Inventory.countById(ingredientId) <= ingredients.length - sent, 3000);
+            else await Execution.delayTicks(1);
+            const made = ingredients.length - Inventory.countById(ingredientId);
+            if (made > 0) {
                 Execution.noteProgress();
-                mixed++;
+                mixed += made;
                 failures = 0;
                 continue;
             }

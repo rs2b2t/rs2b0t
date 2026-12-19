@@ -33,7 +33,12 @@ interface TickEvent {
     tick: number;
 }
 
+export type ActivityFailure = { step: string; reason: string; evidence: Record<string, unknown> } & (
+    { kind: 'script' } | { kind: 'clue'; clueId: number | null }
+);
+
 export interface EventMap {
+    'activity.failure': ActivityFailure & { occurrence?: string; status?: 'open' | 'recovered' | 'blocked' };
     'script.finish': { reason: string };
     tick: TickEvent;
     'chat.message': ChatLine;

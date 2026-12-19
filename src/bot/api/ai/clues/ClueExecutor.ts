@@ -21,6 +21,7 @@ import type { Loc } from '#/bot/api/model/Loc.js';
 import type { Npc } from '#/bot/api/model/Npc.js';
 import { GameMessages } from '#/bot/api/chatbox/gameMessages.js';
 import { identifyStep } from '#/bot/api/ai/clues/ClueLogic.js';
+import { bus } from '../../events/EventBus.js';
 import { ClueTrace, pushTraceRing } from '#/bot/api/ai/clues/ClueTrace.js';
 import { CASKET_IDS, CLUE_DB } from '#/bot/api/ai/clues/data/cluedb.js';
 import { challengeAnswer } from '#/bot/api/ai/clues/data/challengeAnswers.js';
@@ -652,16 +653,16 @@ export const ClueExecutor = {
         postKillClue = null;
     },
 
-    async solveHeldClue(log: (m: string) => void, needsBank?: () => boolean, ranged?: GuardianRangedLoadout, beforeStep?: (id: number) => 'prepare' | 'abandon' | undefined): Promise<ClueOutcome> {
+    async solveHeldClue(log: (m: string) => void, needsBank?: () => boolean, ranged?: GuardianRangedLoadout, beforeStep?: (id: number) => 'prepare' | 'abandon' | undefined, reportAbandonment = true): Promise<ClueOutcome> {
         if (guardianHalt !== null) return guardianHalt;
         const tlog = (m: string): void => {
             trace.note(m);
             log(m);
         };
-        const end = (outcome: 'done' | 'abandon', reason?: string): 'done' | 'abandon' => {
+        const end = (outcome: 'done' | 'abandon', reason?: string, report = reportAbandonment): 'done' | 'abandon' => {
             resetClueDuelSearch();
             if (outcome === 'abandon') {
-                dumpFailure(reason ?? 'unknown', log);
+                dumpFailure(reason ?? 'unknown', log, report);
             }
             sessionActive = false;
             rewardCollection = null;
@@ -694,7 +695,7 @@ export const ClueExecutor = {
             if (step.type !== 'open-casket') {
                 const action = beforeStep?.(step.id);
                 if (action === 'prepare') return 'requirements-needed';
-                if (action === 'abandon') return end('abandon', 'clue requirements cannot be completed under the current settings');
+                if (action === 'abandon') return end('abandon', 'clue requirements cannot be completed under the current settings', false);
             }
             if (needsBank?.()) return 'supplies-needed';
 
@@ -799,8 +800,14 @@ export const ClueExecutor = {
     }
 };
 
-function dumpFailure(reason: string, log: (m: string) => void): void {
+function dumpFailure(reason: string, log: (m: string) => void, report: boolean): void {
     const dump = trace.dump(reason, sessionLegs);
+    const leg = ClueExecutor.current;
+    if (report) bus.emit('activity.failure', {
+        kind: 'clue', clueId: leg?.clueId ?? dump.clueId, step: leg?.step ?? 'solve clue trail', reason,
+        evidence: { ...leg, trailStart: dump.clueId, legsSolved: dump.legs,
+            trace: dump.lines.slice(-60).map(line => ({ ...line, m: line.m.slice(0, 400) })) }
+    });
     log(`==== clue trace (abandon: ${reason}) — ${dump.name} [${dump.clueId ?? '?'}], ${dump.legs} leg${dump.legs === 1 ? '' : 's'} solved ====`);
     const t0 = dump.lines[0]?.t ?? dump.startedAt;
     for (let i = 0; i < dump.lines.length; i++) {

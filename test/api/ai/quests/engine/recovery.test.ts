@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { tbwt } from '#/bot/api/ai/quests/defs/tbwt/index.js';
+import { upass } from '#/bot/api/ai/quests/defs/upass/index.js';
 import { QuestBankReset, type QuestBankResetPort, type RecoveryItem } from '#/bot/api/ai/quests/engine/recovery.js';
 import type { QuestModule, QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 
@@ -18,6 +19,7 @@ class World implements QuestBankResetPort {
     worn: RecoveryItem[] = [item(1333, 'Rune scimitar'), item(882, 'Bronze arrow', 100)];
     bank: RecoveryItem[] = [];
     open = false;
+    visits = 0;
     deposits = 0;
     travel = 0;
     refuseDeposit = false;
@@ -30,7 +32,7 @@ class World implements QuestBankResetPort {
     equipment = () => this.worn;
     tile = () => this.position;
     inCombat = () => this.combat;
-    async openBank() { this.travel++; this.open = true; return true; }
+    async openBank() { this.travel++; if (!this.open) this.visits++; this.open = true; return true; }
     async closeBank() { this.open = false; return true; }
     async bankInventory() { return this.open && this.sideReady ? this.pack : null; }
     async depositAll() {
@@ -71,6 +73,26 @@ class World implements QuestBankResetPort {
 const log = () => {};
 
 describe('QuestBankReset', () => {
+    test('Underground Pass restores the spade without a toad that disappeared before banking', async () => {
+        const world = new World();
+        world.position = { x: 2655, z: 3283, level: 0 };
+        world.pack = [item(2875, 'Bloated toad'), item(952, 'Spade')];
+        world.worn = [];
+        const open = world.openBank.bind(world);
+        world.openBank = async () => {
+            world.pack = world.pack.filter(entry => entry.id !== 2875);
+            return open();
+        };
+        const reset = new QuestBankReset(null, world);
+        const snap = { ...snapshot(), tile: world.position, stage: 0, progress: { stage: 0, flags: new Set(['started']) } };
+        expect(await reset.prepare(upass, snap, log)).toBe(true);
+        const supplies = reset.supplies;
+        const restored = await reset.restore(log);
+        expect(restored, reset.reason).toBe(true);
+        expect(supplies).toEqual([{ item: 'Spade', id: 952, count: 1 }]);
+        expect(world.pack).toEqual([item(952, 'Spade')]);
+    });
+
     test('banks the entire loadout and restores exact quest IDs and equipped stack quantities', async () => {
         const world = new World();
         const reset = new QuestBankReset(null, world);
@@ -82,6 +104,78 @@ describe('QuestBankReset', () => {
         expect(world.pack).toEqual([item(779, 'Crest part'), item(780, 'Crest part'), item(605, 'Bone key')]);
         expect(world.worn).toEqual([item(1333, 'Rune scimitar'), item(882, 'Bronze arrow', 100)]);
         expect(reset.pending).toBe(false);
+    });
+
+    test('restores Boots of lightness through their bank and worn forms', async () => {
+        const world = new World();
+        world.worn = [item(89, 'Boots of lightness')];
+        const unequip = world.unequip.bind(world);
+        world.unequip = async id => {
+            if (!(await unequip(id))) return false;
+            world.pack.find(row => row.id === 89)!.id = 88;
+            return true;
+        };
+        const equip = world.equip.bind(world);
+        world.equip = async id => {
+            if (!(await equip(id))) return false;
+            world.worn.find(row => row.id === 88)!.id = 89;
+            return true;
+        };
+        const reset = new QuestBankReset(null, world);
+        expect(await reset.prepare(moduleFor(), snapshot(), log)).toBe(true);
+        expect(reset.supplies).toContainEqual({ item: 'Boots of lightness', id: 88, count: 1 });
+        expect(await reset.restore(log)).toBe(true);
+        expect(world.worn).toEqual([item(89, 'Boots of lightness')]);
+    });
+
+    test('restores worn items in one batch and captures stock before closing the bank', async () => {
+        const world = new World();
+        world.worn.push(item(1189, 'Bronze kiteshield'), item(1129, 'Leather body'));
+        const reset = new QuestBankReset(null, world);
+        let observed = false;
+        expect(await reset.tick(moduleFor(), snapshot(), log, () => { observed = world.open; })).toBe(true);
+        expect(observed).toBe(true);
+        expect(world.visits).toBe(3);
+        expect(world.worn).toHaveLength(4);
+    });
+
+    test('retries a partial equipment batch without withdrawing the first item again', async () => {
+        const world = new World();
+        const reset = new QuestBankReset(null, world);
+        expect(await reset.prepare(moduleFor(), snapshot(), log)).toBe(true);
+        const original = world.withdraw.bind(world);
+        let refuseArrows = true;
+        const drawn: number[] = [];
+        world.withdraw = async (id, qty) => {
+            if (id === 882 && refuseArrows) return false;
+            drawn.push(id);
+            return original(id, qty);
+        };
+        expect(await reset.restore(log)).toBe(false);
+        refuseArrows = false;
+        expect(await reset.restore(log)).toBe(true);
+        expect(drawn.filter(id => id === 1333)).toEqual([1333]);
+        expect(world.worn).toEqual([item(1333, 'Rune scimitar'), item(882, 'Bronze arrow', 100)]);
+    });
+
+    test('retries a shield from the backpack before reopening the bank for supplies', async () => {
+        const world = new World();
+        world.worn.push(item(1197, 'Mithril kiteshield'));
+        const reset = new QuestBankReset(null, world);
+        const equip = world.equip.bind(world);
+        const visits: number[] = [];
+        world.equip = async id => {
+            if (id === 1197) {
+                visits.push(world.visits);
+                if (visits.length === 1) return false;
+            }
+            return equip(id);
+        };
+        expect(await reset.tick(moduleFor(), snapshot(), log)).toBe(false);
+        expect(world.pack).toContainEqual(item(1197, 'Mithril kiteshield'));
+        expect(await reset.restore(log)).toBe(true);
+        expect(visits).toEqual([2, 2]);
+        expect(world.worn).toContainEqual(item(1197, 'Mithril kiteshield'));
     });
 
     test('Trio reset restores the current recipe and six mixed food portions', async () => {

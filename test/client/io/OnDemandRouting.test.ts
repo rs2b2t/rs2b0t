@@ -80,10 +80,15 @@ test('cache workers transfer their wall port in init and release it on terminati
             const loader = loaderFixture();
             const port = workerPort!;
             port.postMessage(message);
-            loader.stop();
-            port.postMessage(message);
-            await new Promise<void>(resolve => setImmediate(resolve));
+            const deadline = performance.now() + 1000;
+            while (performance.now() < deadline) {
+                const total = collector.snapshot();
+                if (total.status === 'available' && total.sentBytes >= 3 * i) break;
+                await Bun.sleep(1);
+            }
             expect(collector.snapshot()).toEqual({ status: 'available', receivedBytes: 0, sentBytes: 3 * i });
+            loader.stop();
+            throws(() => structuredClone(port, { transfer: [port] }), { name: 'DataCloneError' });
         }
         const remaining = loaderFixture();
         collector.close();

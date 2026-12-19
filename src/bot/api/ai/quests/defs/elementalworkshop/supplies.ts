@@ -1,5 +1,7 @@
+import { QUEST_RATIONS } from '../../food.js';
+import { questPickaxe } from '../../pickaxe.js';
 import { planItemFromBank } from '../../engine/provisioning.js';
-import { waitStep } from '../../engine/questSteps.js';
+import { prepareItem, waitStep } from '../../engine/questSteps.js';
 import {
     bankedName as bankCountByName,
     cachedBankId as banked,
@@ -10,7 +12,6 @@ import {
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { EW_ITEM, COAL_ROCKS, PICKAXES, PICKAXE_SPAWN, SEERS_BANK, type EwItem } from './areas.js';
-import { PICKAXES as MINING_PICKS } from '../../../../acquisition/Tools.js';
 import { MELEE_WEAPONS, bestBanked, bestHeld, packWeapon, wieldedWeapon } from '../../weapons.js';
 
 export { banked, held, heldName, owned };
@@ -113,7 +114,7 @@ export function warnElementalWorkshopReadiness(): string | null {
 }
 
 export function hasPickaxe(snap: QuestSnapshot): boolean {
-    return PICKAXES.some(p => held(snap, p.id) > 0 || (snap.wornIds?.has(p.id) ?? false));
+    return !!bestHeldPickaxe(snap);
 }
 
 /** A knife or a blade. The quest's own food list holds Swordfish, which is neither. */
@@ -175,11 +176,12 @@ export function hasWeapon(snap: QuestSnapshot): boolean {
 }
 
 export function bestHeldPickaxe(snap: QuestSnapshot): EwItem | null {
-    return PICKAXES.find(p => held(snap, p.id) > 0 || (snap.wornIds?.has(p.id) ?? false)) ?? null;
+    return questPickaxe(snap, { carriedOnly: true });
 }
 
 export function bestBankPickaxe(snap: QuestSnapshot): EwItem | null {
-    return PICKAXES.find(p => banked(snap, p.id) > 0) ?? null;
+    const pick = questPickaxe(snap);
+    return pick?.carried ? null : pick;
 }
 
 export function bestBankWeapon(snap: QuestSnapshot): EwItem | null {
@@ -205,7 +207,7 @@ function keepNamesForEntry(): string[] {
         'battered book', 'battered key', 'knife', 'hammer', 'needle', 'thread', 'leather',
         'coal', 'bronze pickaxe', 'iron pickaxe', 'steel pickaxe', 'mithril pickaxe',
         'adamant pickaxe', 'rune pickaxe', 'elemental ore', 'elemental metal', 'elemental shield',
-        'a stone bowl', 'coins', 'lobster', 'swordfish', 'salmon', 'trout',
+        'a stone bowl', 'coins', ...QUEST_RATIONS.map(name => name.toLowerCase()),
         ...MELEE_WEAPONS.map(w => w.name.toLowerCase())
     ];
 }
@@ -216,19 +218,18 @@ function gatherCoal(snap: QuestSnapshot): QuestStep | null {
     if (short <= inBank) return null;
 
     const mining = snap.mining ?? 1;
-    const picks = PICKAXES.filter(p => MINING_PICKS.some(tool => tool.name === p.name && mining >= tool.level));
-    const pick = picks.find(p => held(snap, p.id) > 0 || snap.wornIds?.has(p.id));
-    if ((snap.freeSlots ?? 28) < short + (pick ? 0 : 1)) {
+    const best = questPickaxe(snap, { mining });
+
+    if ((snap.freeSlots ?? 28) < short + (best?.carried ? 0 : 1)) {
         const keep = [EW_ITEM.BATTERED_BOOK, EW_ITEM.BATTERED_KEY, EW_ITEM.ELEMENTAL_ORE,
-            EW_ITEM.ELEMENTAL_METAL, EW_ITEM.ELEMENTAL_SHIELD, EW_ITEM.COAL, ...(pick ? [pick] : [])];
+            EW_ITEM.ELEMENTAL_METAL, EW_ITEM.ELEMENTAL_SHIELD, EW_ITEM.COAL, ...(best?.carried ? [best] : [])];
         return { kind: 'deposit', keep: keep.map(item => item.name), keepIds: keep.map(item => item.id), bank: SEERS_BANK, exactKeep: true };
     }
     if (inBank > 0) return withdraw([{ ...EW_ITEM.COAL, qty: Math.min(short, inBank) }]);
     if (mining < 30) return waitStep(`need Mining 30 to mine Coal, or ${short} Coal in the bank`);
-    if (!pick) {
-        const bankPick = picks.find(p => banked(snap, p.id) > 0);
-        return bankPick
-            ? withdraw([{ ...bankPick, qty: 1 }])
+    if (!best?.carried) {
+        return best
+            ? withdraw([{ name: best.name, id: best.id, qty: 1 }])
             : { kind: 'grabGround', item: 'Bronze pickaxe', anchor: PICKAXE_SPAWN, waitIfMissing: true };
     }
     return { kind: 'mineRock', rock: 'Coal', item: EW_ITEM.COAL.name, qty: short, anchor: COAL_ROCKS };
@@ -293,7 +294,7 @@ export function surfaceLoadout(snap: QuestSnapshot, needBellowsFix: boolean, nee
         }
     }
 
-    if (needSmelt && !hasPickaxe(snap)) {
+    if (needSmelt) {
         const pick = bestBankPickaxe(snap);
         if (pick) {
             needed.push({ name: pick.name, id: pick.id, qty: 1 });
@@ -322,22 +323,10 @@ export function surfaceLoadout(snap: QuestSnapshot, needBellowsFix: boolean, nee
     }
 
     // Combat food for the Earth elemental + traversal sustain.
-    const foodHeld = heldName(snap, 'lobster') + heldName(snap, 'swordfish')
-        + heldName(snap, 'salmon') + heldName(snap, 'trout');
+    const foodHeld = QUEST_RATIONS.reduce((total, name) => total + heldName(snap, name), 0);
     if (foodHeld < 3) {
-        const foods: { name: string; bankKey: string }[] = [
-            { name: 'Lobster', bankKey: 'lobster' },
-            { name: 'Swordfish', bankKey: 'swordfish' },
-            { name: 'Salmon', bankKey: 'salmon' },
-            { name: 'Trout', bankKey: 'trout' }
-        ];
-        for (const f of foods) {
-            const n = bankCountByName(snap, f.bankKey);
-            if (n > 0) {
-                needed.push({ name: f.name, qty: Math.min(FOOD_WITHDRAW, n) });
-                break;
-            }
-        }
+        const name = QUEST_RATIONS.find(food => bankCountByName(snap, food) > 0);
+        if (name) needed.push({ name, qty: Math.min(FOOD_WITHDRAW - foodHeld, bankCountByName(snap, name)) });
     }
 
     // Weapon for the elemental if we only have a knife for the book.
@@ -358,13 +347,13 @@ export function surfaceLoadout(snap: QuestSnapshot, needBellowsFix: boolean, nee
 
     // Hard waits when bank is known empty of critical tools.
     if (needSmelt && !hasPickaxe(snap) && !bestBankPickaxe(snap)) {
-        return waitStep('need a pickaxe in the bank for Elemental ore');
+        return { kind: 'grabGround', item: 'Bronze pickaxe', anchor: PICKAXE_SPAWN, waitIfMissing: true };
     }
     if (held(snap, EW_ITEM.HAMMER.id) === 0 && banked(snap, EW_ITEM.HAMMER.id) === 0) {
         return waitStep('need a Hammer in the bank to smith the Elemental shield');
     }
     if (needBellowsFix && held(snap, EW_ITEM.THREAD.id) < THREAD_NEED && banked(snap, EW_ITEM.THREAD.id) === 0) {
-        return waitStep('need Thread in the bank to fix the bellows');
+        return prepareItem(EW_ITEM.THREAD.name, THREAD_NEED);
     }
     if (needSmelt && !hasWeapon(snap) && !bestBankWeapon(snap)) {
         return waitStep('need a melee weapon in the bank for the Earth elemental');

@@ -1,6 +1,6 @@
 import { customStep, waitStep } from '../../engine/questSteps.js';
-import { RUNE_LEGS } from '../../../../../data/runeLegs.js';
-import { questRuneLegs } from '../../armour.js';
+import { armourHeld, armourWorn, meleeArmourChoice } from '../../armour.js';
+import { bestBanked, bestHeld } from '../../weapons.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { pickaxeAt } from '../knightssword/supplies.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
@@ -22,9 +22,7 @@ import { purchaseStep, type Purchasable } from './shops.js';
 import { anywhere, bankedId, foodName, heldFood, heldId, wornId } from './state.js';
 import { FOOD_FLOAT } from '../../food.js';
 
-// Why: the Ice Queen is level 111 with 104 hitpoints and the kit is Scavvo's on the Champions' Guild upper floor. Each float clears the asking price of a shop below base stock, which buys at more.
-const BODY: Purchasable = { id: 1113, name: 'Rune chainbody', qty: 1, sources: [{ ...HERO_SHOP.SCAVVO, gp: 80_000 }] };
-const WEAPON: Purchasable = { id: 1303, name: 'Rune longsword', qty: 1, sources: [{ ...HERO_SHOP.SCAVVO, gp: 55_000 }] };
+const RUNE_WEAPON: Purchasable = { id: 1303, name: 'Rune longsword', qty: 1, sources: [{ ...HERO_SHOP.SCAVVO, gp: 55_000 }] };
 
 // Why: she has 104 hitpoints, and a fight begun on the usual float or less was left with two bites in the pack and no gloves.
 /** Food for the Ice Queen, above the float most quests carry. */
@@ -62,10 +60,23 @@ async function unequipAll(_log: (m: string) => void): Promise<boolean> {
 }
 
 export function combatKitStep(snap: QuestSnapshot): QuestStep | null {
-    const legs = questRuneLegs(snap, RUNE_LEGS[0].name) ?? RUNE_LEGS[0];
-    return purchaseStep(snap, BODY)
-        ?? purchaseStep(snap, { ...legs, qty: 1, sources: [{ ...HERO_SHOP.SCAVVO, gp: 100_000 }], alternative: RUNE_LEGS[1].name })
-        ?? purchaseStep(snap, WEAPON);
+    for (const slot of ['torso', 'legs', 'hat', 'lefthand'] as const) {
+        const piece = meleeArmourChoice(snap, slot);
+        if (!piece || armourWorn(snap, piece)) continue;
+        if (armourHeld(snap, piece)) return { kind: 'equip', item: piece.name };
+        return { kind: 'withdraw', items: [{ name: piece.name, id: piece.id, qty: 1 }] };
+    }
+    const owned = bestHeld(snap) ?? bestBanked(snap);
+    if (owned) {
+        if (armourWorn(snap, owned)) return null;
+        if (armourHeld(snap, owned)) return { kind: 'equip', item: owned.name };
+        return { kind: 'withdraw', items: [{ name: owned.name, id: owned.id, qty: 1 }] };
+    }
+    if ((snap.attack ?? Skills.level('attack')) < 40) {
+        return purchaseStep(snap, { id: 1323, name: 'Iron scimitar', qty: 1,
+            sources: [{ npc: 'Zeke', anchor: new Tile(3288, 3190, 0), gp: 250 }] });
+    }
+    return purchaseStep(snap, RUNE_WEAPON);
 }
 
 function iceQueen(): Npc | null {

@@ -1,0 +1,10 @@
+{
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["verified", "result", "tests"],
+    "properties": {
+        "verified": { "type": "boolean" },
+        "result": { "type": "string" },
+        "tests": { "type": "array", "items": { "type": "string" } }
+    }
+}

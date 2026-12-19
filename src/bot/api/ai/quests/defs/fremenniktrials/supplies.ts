@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 import { waitStep } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
@@ -253,7 +254,7 @@ export function combine(itemId: number, targetId: number, productId: number, lab
             const item = Inventory.items().find(i => i.id === itemId);
             const target = Inventory.items().find(i => i.id === targetId);
             if (!item || !target) {
-                log(`${label}: missing ${!item ? itemId : targetId} in the pack`);
+                log(`${label}: missing ${itemName(!item ? itemId : targetId)} in the pack`);
                 return false;
             }
             const before = Inventory.countById(productId);

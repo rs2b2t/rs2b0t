@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 import { TaskBot, type Task } from '../../api/bot/Bot.js';
 import { Execution } from '../../api/execution/Execution.js';
 import { Game, waitForPlayerTile } from '../../api/game/Game.js';
@@ -123,7 +124,7 @@ async function cleanPack(bot: RuneCrafter, keep: string[]): Promise<boolean> {
     }
     const left = packJunk(keep);
     if (left.length > 0) {
-        bot.requestFinish(`RuneCrafter: ${left.length} item(s) would not deposit (${left.map(i => `${i.name ?? 'unnamed'}#${i.id}`).join(', ')}) — the pack must hold only ${keep.join(' + ')}`);
+        bot.requestFinish(`RuneCrafter: ${left.length} item(s) would not deposit (${left.map(i => itemName(i.id, i.name)).join(', ')}) — the pack must hold only ${keep.join(' + ')}`);
         return false;
     }
     return true;
@@ -552,7 +553,7 @@ class MuleDropJunk implements Task {
         for (let guard = 0; guard < 28; guard++) {
             const item = this.junk()[0];
             if (!item) { break; }
-            this.bot.log(`dropping ${item.name ?? `item#${item.id}`} — it blocks a full essence delivery`);
+            this.bot.log(`dropping ${itemName(item.id, item.name)} — it blocks a full essence delivery`);
             const before = Inventory.used();
             if (!(await item.interact('Drop'))) { await Execution.delayTicks(1); return; }
             await Execution.delayUntil(() => Inventory.used() < before, 3000);
@@ -560,7 +561,7 @@ class MuleDropJunk implements Task {
         const left = this.junk();
         if (left.length > 0) {
         // Undroppable junk would loop here while runners pile up outside.
-            this.bot.requestFinish(`RuneCrafter: could not drop ${left.map(i => `${i.name ?? 'unnamed'}#${i.id}`).join(', ')} — it keeps blocking essence deliveries`);
+            this.bot.requestFinish(`RuneCrafter: could not drop ${left.map(i => itemName(i.id, i.name)).join(', ')} — it keeps blocking essence deliveries`);
         }
     }
 }

@@ -1,4 +1,4 @@
-import JString from '../../../client/datastruct/JString.js';
+import { ARDOUGNE_WEST } from '../../api/bank/BankLocations.js';
 import { TAVERLEY_BLUE } from '../../api/combat/hunting/sites.js';
 import { spotCrowded } from './crowding.js';
 import { DRAGON_STAGE } from '../../api/ai/quests/defs/dragonslayer/journal.js';
@@ -15,10 +15,10 @@ import { dragonMeleeStyle } from '../../api/combat/dragonStyle.js';
 import { SECONDARY_LOOT } from './loot.js';
 import { stockOf, type ActivityPlan, type LevelerSnapshot, type SessionMemory } from './types.js';
 
-const GREEN = { id: 'prayer-green-dragons', target: 'Green dragon', hide: 1753 };
-const RED = { id: 'prayer-red-dragons', target: 'Red dragon', hide: 1749 };
-const BLUE = { id: 'prayer-blue-dragons', target: 'Blue dragon', hide: 1751 };
-export const ADULT_DRAGONS = [GREEN, RED, BLUE];
+const GREEN = { id: 'prayer-green-dragons', target: 'Green dragon', site: 'wilderness-green', hide: 1753, bank: new Tile(3094, 3493), supplyTier: -1 };
+const RED = { id: 'prayer-red-dragons', target: 'Red dragon', site: 'wilderness-red', hide: 1749, bank: ARDOUGNE_WEST.tile, supplyTier: 3 };
+const BLUE = { id: 'prayer-blue-dragons', target: 'Blue dragon', site: 'taverley-blue', hide: 1751, bank: new Tile(2946, 3368), supplyTier: 2 };
+export const ADULT_DRAGONS = [RED, BLUE, GREEN];
 export const DRAGON_CAMPS = ADULT_DRAGONS.map(camp => camp.id);
 
 export function dragonReady(s: LevelerSnapshot, minimum = 40): boolean {
@@ -52,23 +52,15 @@ export function dragonSupplyLevels(s: LevelerSnapshot): Record<string, number> {
     };
 }
 
-export function dragonPrayer(s: LevelerSnapshot, memory: SessionMemory, random: () => number, purpose: 'prayer' | 'supply' = 'prayer'): ActivityPlan | null {
+export function dragonPrayer(s: LevelerSnapshot, memory: SessionMemory, random: () => number, purpose: 'prayer' | 'supply' = 'prayer', campId?: string): ActivityPlan | null {
     const baby = purpose === 'prayer' ? babyDragonPrayerPlan(s, memory, random) : null;
     if (!dragonReady(s) || stockOf(s, 'Dragonfire shield') < 1) return baby;
     if (baby && DRAGON_CAMPS.includes(memory.recent.at(-1) ?? '')) return baby;
-    const candidates = ADULT_DRAGONS.filter(camp => (memory.cooldowns[camp.id] ?? 0) <= s.now
+    const camp = ADULT_DRAGONS.find(camp => (!campId || camp.id === campId) && (memory.cooldowns[camp.id] ?? 0) <= s.now
         && (camp === BLUE ? !spotCrowded(TAVERLEY_BLUE.meleeAnchor, memory, s.now) : s.wilderness)
+        && (camp !== GREEN || !spotCrowded({ x: 3096, z: 3814 }, memory, s.now))
         && (camp !== RED || dragonReady(s, 70)));
-    const fresh = candidates.filter(camp => !memory.recent.slice(-3).includes(camp.id));
-    const choices = fresh.length ? fresh : candidates;
-    if (!choices.length) return baby;
-    let camp;
-    if (purpose === 'supply') {
-        const prefersRed = JString.toUserhash(s.accountName ?? '') / 5n % 4n === 1n;
-        camp = candidates.find(site => site === (prefersRed ? RED : GREEN)) ?? candidates[0];
-    } else {
-        camp = choices[Math.min(choices.length - 1, Math.floor(Math.max(0, random()) * choices.length))];
-    }
+    if (!camp) return baby;
     const wild = camp !== BLUE;
     const { id, target } = camp;
     const gear = meleeEquipment(s);
@@ -78,12 +70,12 @@ export function dragonPrayer(s: LevelerSnapshot, memory: SessionMemory, random: 
     const reservedSlots = gear.length + 2 + escape.needs.length;
     const foodWithdraw = Math.min(20, 28 - reservedSlots);
     return {
-        id, objective: 'prayer', label: purpose === 'supply' ? `Bank ${target.toLowerCase()} hides and bones` : `${target}s for Prayer`, script: wild ? 'GreenDragon' : 'JiveDragons',
-        combat: true, wilderness: wild, food, bankTeleport: escape.name, travel: wild ? new Tile(3094, 3493, 0) : new Tile(2946, 3368, 0),
+        id, objective: 'prayer', label: purpose === 'supply' ? `Bank ${target.toLowerCase()} hides and bones` : `${target}s for Prayer`, script: 'JiveDragons',
+        combat: true, wilderness: wild, food, bankTeleport: escape.name, travel: camp.bank,
         needs: [...gear, { item: 'Dragonfire shield', count: 1, carry: 1, equip: true }, { item: food, count: 40, carry: foodWithdraw }, { item: 'Coins', count: 200, carry: 200 }, ...escape.needs],
-        settings: { combatStyle: 'melee', meleeStyle: dragonMeleeStyle('strength', weapon, [target]), weapon, loadout: '', food, foodWithdraw,
+        settings: { site: camp.site, combatStyle: 'melee', meleeStyle: dragonMeleeStyle('strength', weapon, [target]), weapon, loadout: '', food, foodWithdraw,
             usePotions: false, useSpecial: true, buryBones: true, solveClues: false, bankCommonJunk: false,
             loot: ['Dragon bones', 'Dragonhide', ...DROP_DB[target].filter(item => SECONDARY_LOOT.includes(item))],
-            ...(wild ? { target, escape: escape.name === 'Off' ? 'Flee to bank' : 'Teleport to Varrock' } : { site: 'taverley-blue', leaveVia: escape.name === 'Off' ? 'walk' : 'teleport' }) }
+            ...(wild ? { target, escape: escape.name === 'Off' ? 'Flee to bank' : 'Teleport to Varrock' } : { leaveVia: escape.name === 'Off' ? 'walk' : 'teleport' }) }
     };
 }

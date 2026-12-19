@@ -1,6 +1,7 @@
+import { dragonShieldWorn, replaceMissingDragonShield } from '../../../../acquisition/DragonShield.js';
 import { Fight, Retreat, type CombatHost } from '../../../../combat/hunting/combat.js';
 import { TAVERLEY_BLUE } from '../../../../combat/hunting/sites.js';
-import { acquireKey, bankRoutine, inCell, leaveCell, enterLair, leaveLair, SHIELD } from '../../../../combat/hunting/supply.js';
+import { acquireKey, bankRoutine, inCell, leaveCell, enterLair, leaveLair } from '../../../../combat/hunting/supply.js';
 import { Banking } from '../../../../bank/Banking.js';
 import { Bank } from '../../../../bank/Bank.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
@@ -65,7 +66,8 @@ function dragonHost(food: string, log: (message: string) => void): CombatHost {
             return !!item && await item.interact('Eat')
                 && await Execution.delayUntil(() => Inventory.count(food) < before, 3000);
         },
-        shieldReady: () => Equipment.contains(SHIELD),
+        replaceMissingShield: () => replaceMissingDragonShield(TAVERLEY_BLUE.bank, food, log, log),
+        shieldReady: dragonShieldWorn,
         buryBones: () => false, boneName: () => WT_ITEM.DRAGON_BONES.name,
         safespotIndex: () => spot, setSafespotIndex: index => { spot = index; }
     };

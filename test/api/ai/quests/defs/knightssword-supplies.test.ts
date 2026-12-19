@@ -184,6 +184,13 @@ describe('pickaxe sourcing', () => {
         expect(withdrawn(step!)).toContain(RUNE_PICKAXE);
     });
 
+    test('upgrades a carried bronze pickaxe by Mining level even at Attack 1', () => {
+        const state = { ...snap([[BRONZE_PICKAXE, 1]], { bankIds: [[1269, 1], [RUNE_PICKAXE, 1]] }), attack: 1 };
+        expect(pickaxeAt(state, 41)).toMatchObject({ kind: 'withdraw', items: [{ id: RUNE_PICKAXE }] });
+        expect(pickaxeAt(state, 40)).toMatchObject({ kind: 'withdraw', items: [{ id: 1269 }] });
+        expect(pickaxeAt({ ...state, wornIds: new Set([RUNE_PICKAXE]) }, 41)).toBeNull();
+    });
+
     test('ignores a banked pickaxe the level cannot swing', () => {
         // Rune needs 41 mining; withdrawing it at the quest floor of 10 is a
         // wasted bank trip and an unusable tool.

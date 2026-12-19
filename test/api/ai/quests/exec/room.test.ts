@@ -5,6 +5,8 @@ import { Bank } from '#/bot/api/bank/Bank.js';
 import { Banking } from '#/bot/api/bank/Banking.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Inventory, InvItem } from '#/bot/api/inventory/Inventory.js';
+import { decide as decideHorror } from '#/bot/api/ai/quests/defs/horror/index.js';
+import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { executeStep } from '#/bot/api/ai/quests/exec/steps.js';
 import { depositForRoom } from '#/bot/api/ai/quests/exec/room.js';
 
@@ -19,7 +21,7 @@ const GOLD_BAR = 2357;
 const VIAL = 227;
 const PESTLE = 233;
 const LOBSTER = 379;
-const STACKS = new Set([COINS, 554, 555, 556, 563]);
+const STACKS = new Set([COINS, 554, 555, 556, 557, 560, 562, 563, 882]);
 const NAMES = new Map([[COINS, 'Coins'], [SHARK, 'Shark'], [BAR, 'Bronze bar'], [ONION, 'Onion'], [ROPE, 'Rope'],
     [GOLD_BAR, 'Gold bar'], [VIAL, 'Vial of water'], [PESTLE, 'Pestle and mortar'], [LOBSTER, 'Lobster'], [1265, 'Bronze pickaxe'], [1267, 'Iron pickaxe']]);
 
@@ -104,6 +106,36 @@ describe('depositForRoom', () => {
 
 describe('room rules on the bank steps', () => {
     const bank = new Tile(2614, 3093, 0);
+
+    test.each([
+        { held: 0, sharks: 15, kept: 8, free: 6 },
+        { held: 5, sharks: 14, kept: 14, free: 0 }
+    ])('Horror only banks surplus food for a new rune stack (held $held)', async ({ held, sharks, kept, free }) => {
+        const original = QuestFood.name;
+        restores.push(() => { QuestFood.name = original; });
+        QuestFood.name = 'Shark';
+        const invIds = new Map([
+            [778, 1], [COINS, 19958], [556, 572], [555, 197], [557, 196], [554, 230], [560, 52],
+            [3848, 1], [177, 1], [SHARK, sharks], [590, 1], [1925, 1], [1205, 1], [882, 5]
+        ]);
+        if (held) invIds.set(562, held);
+        const pack = [...invIds].flatMap(([id, count]) => STACKS.has(id) ? [{ id, count }] : ones(id, count));
+        const { state, countById } = fakeBank(pack, { 562: 868, [SHARK]: 2 });
+        expect(Inventory.free()).toBe(0);
+        const step = decideHorror({
+            journal: 'inProgress', stage: 1, progress: { stage: 1, flags: new Set(['bridge', 'key']) },
+            inv: new Map([['shark', sharks]]), invIds, freeSlots: Inventory.free(), worn: new Set(), wornIds: new Set([1305]),
+            bankKnown: true, bankIds: state.bank, bankCoins: 3564502, noProgress: 0, tile: { x: 3252, z: 3420, level: 0 }
+        });
+        if (step.kind !== 'withdraw') throw new Error(`expected a withdrawal, got ${step.kind}`);
+        expect(await executeStep({ ...step, bank, leaveOpen: true }, [], keepLog)).toBe(true);
+        expect(countById(562)).toBe(held + 80);
+        expect(countById(SHARK)).toBe(kept);
+        expect(Inventory.free()).toBe(free);
+        for (const [id, count] of invIds) {
+            if (id !== SHARK && id !== 562) expect(countById(id)).toBe(count);
+        }
+    });
 
     test('a kit withdrawal into a full pack banks the gold bars past the one kept, then draws', async () => {
         const { countById } = fakeBank([{ id: 594, count: 1 }, ...ones(GOLD_BAR, 9), { id: 2376, count: 1 }, { id: 556, count: 95 },

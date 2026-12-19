@@ -24,7 +24,7 @@ export default defineBot({ name: 'MyBot', create: () => new MyBot() });
 ```
 
 Load an out-of-tree build via the panel's **Load URL**, or register in-tree
-scripts from `src/bot/scripts/index.ts`.
+scripts from `src/bot/scripts/builtins.ts`.
 
 ---
 

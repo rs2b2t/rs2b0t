@@ -237,11 +237,10 @@ export const MINING_LOCATIONS: MiningLocation[] = [
     ),
     mine(
         'Heroes Guild',
-        // Rune rocks ~2919,9917 / 2925,9909, another +10 east of 2920 stand.
         new Tile(2930, 9911, 0),
         BANK.seers,
-        ['runite'],
-        "Requires Heroes' Quest; basement rune rocks east of ladder"
+        ['coal', 'runite'],
+        "Requires Hero's Quest; basement rocks east of ladder"
     ),
     mine(
         'South-east Ardougne Mine',

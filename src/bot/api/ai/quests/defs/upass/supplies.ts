@@ -5,11 +5,12 @@ import { bankedName as bankedNamed, heldName as heldNamed } from '../../engine/s
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { ITEMS_BY_ID } from '../../../../../data/itemIndex.js';
 import { ITEM_DB } from '../../../../../data/itemdb.js';
-import { UP_ITEM, UP_TILE, banked, carried, held, type UpassItem } from './areas.js';
-import { FOOD_FLOAT } from '../../food.js';
+import { nearestSpade } from '../fishingcontest/areas.js';
+import { KHAZARD_SHOP } from '../seaslug/areas.js';
+import { PASS_ARROW_TARGET, UP_ITEM, UP_TILE, banked, carried, held, type UpassItem } from './areas.js';
+import { FOOD_FLOAT, QUEST_FOOD_ITEMS, carriedRations, drawQuestRations } from '../../food.js';
 
-/** The fire arrow is built from bronze arrows; a stack covers every missed shot. */
-export const ARROW_TARGET = 50;
+export { PASS_ARROW_TARGET as ARROW_TARGET } from './areas.js';
 // Why: the grid crossing and the orb corridor alone cost 8 lobsters, and the traps below are timer damage you walk into. Koftik, the paladins and Nilhoof give a dozen food between them, but as separate stacks that each take a slot, so the float covers the trapped stretches.
 export const FOOD_TARGET = FOOD_FLOAT;
 
@@ -44,8 +45,6 @@ export function bowWorn(snap: QuestSnapshot): boolean {
 export function bowCarried(snap: QuestSnapshot): boolean {
     return bowWorn(snap) || firstBow(snap.invIds) !== null;
 }
-
-// Why: Aemad's counter is 40 tiles from the booth this quest banks at, and Lowe is the only bow counter with a walked stand. Nothing else in the kit has a shop worth the trip.
 
 const AEMAD = { npc: 'Aemad', anchor: UP_TILE.AEMAD };
 const LOWE = { npc: 'Lowe', anchor: UP_TILE.LOWE };
@@ -98,17 +97,17 @@ export const KIT: readonly {
 }[] = [
     // Why: `upass_rock_ropeswing` deletes the rope before it rolls agility, so a failed swing costs one and drops you in the swamp.
     { item: UP_ITEM.ROPE, qty: 3, reason: 'the rock swing east, which eats one per attempt', shop: AEMAD, unitGp: ROPE_GP },
-    { item: UP_ITEM.BRONZE_ARROW, qty: ARROW_TARGET, reason: 'the fire arrow' },
-    { item: UP_ITEM.TINDERBOX, qty: 1, reason: 'lighting the cloth arrow and burning the tomb' },
+    { item: UP_ITEM.BRONZE_ARROW, qty: PASS_ARROW_TARGET, reason: 'the fire arrow', shop: AEMAD, unitGp: 6 },
+    { item: UP_ITEM.TINDERBOX, qty: 1, reason: 'lighting the cloth arrow and burning the tomb', shop: AEMAD, unitGp: 2 },
     // Why: from inside the slave cages the only reachable thing is the mud, `upass_mud` takes a spade and nothing else, and every route south to the unicorn is behind it.
     { item: UP_ITEM.SPADE, qty: 1, reason: 'the filled-in tunnel out of the slave cages' },
-    { item: UP_ITEM.BUCKET, qty: 1, reason: "the dwarf brew for Iban's tomb" },
+    { item: UP_ITEM.BUCKET, qty: 1, reason: "the dwarf brew for Iban's tomb", shop: KHAZARD_SHOP, unitGp: 5 },
     { item: UP_ITEM.LOBSTER, qty: FOOD_TARGET, reason: 'the demons, Kalrag and the trap falls' }
 ];
 
 export const KEEP_IDS: readonly number[] = [
     ...Object.values(UP_ITEM).map(item => item.id),
-    ...BOW_IDS
+    ...QUEST_FOOD_ITEMS.map(item => item.id), ...BOW_IDS
 ];
 
 // Why: the buy step tops the purse up itself, so a buy emitted with no coins walks to a counter it can't pay and retries there; falling through reaches the shortfall stop.
@@ -152,9 +151,17 @@ function sourceBow(snap: QuestSnapshot): QuestStep | null {
 /** The next missing piece of kit, or null once the pack is ready to go underground. */
 export function sourceKit(snap: QuestSnapshot): QuestStep | null {
     for (const { item, qty, shop, unitGp } of KIT) {
+        if (item.id === UP_ITEM.LOBSTER.id) {
+            const food = drawQuestRations(snap, qty, UP_TILE.ARDOUGNE_BANK);
+            if (food) return food;
+            continue;
+        }
         const step = fromBank(snap, item, qty);
         if (step) {
             return step;
+        }
+        if (item.id === UP_ITEM.SPADE.id && carried(snap, item) < qty) {
+            return { kind: 'grabGround', item: item.name, anchor: nearestSpade(snap.tile), waitIfMissing: true };
         }
         if (shop && unitGp !== undefined) {
             const bought = buyAt(snap, item, qty, shop, unitGp);
@@ -167,9 +174,12 @@ export function sourceKit(snap: QuestSnapshot): QuestStep | null {
 }
 
 /** What the kit is still short of, for the stop message. */
-export function kitShortfall(snap: QuestSnapshot): string[] {
-    const short = KIT.filter(({ item, qty }) => carried(snap, item) < qty)
-        .map(({ item, qty, reason }) => `${qty}x ${item.name} (${reason}), have ${carried(snap, item)}`);
+export function kitShortfall(snap: QuestSnapshot, reentry = false): string[] {
+    const kit = reentry ? KIT.map(supply => supply.item === UP_ITEM.BRONZE_ARROW || supply.item === UP_ITEM.ROPE
+        ? { ...supply, qty: 1 } : supply) : KIT;
+    const have = (item: UpassItem) => item.id === UP_ITEM.LOBSTER.id ? carriedRations(snap) : carried(snap, item);
+    const short = kit.filter(({ item, qty }) => have(item) < qty)
+        .map(({ item, qty, reason }) => `${qty}x ${item.id === UP_ITEM.LOBSTER.id ? 'food' : item.name} (${reason}), have ${have(item)}`);
     if (!bowCarried(snap)) {
         short.push('a bow (firing the bridge stay rope), have none');
     }
@@ -283,6 +293,7 @@ export function wearGear(snap: QuestSnapshot, slots: 'all' | 'weapon' = 'all'): 
 }
 
 const WEAPON_KINDS = GEAR_SLOTS[0]!.kinds;
+const ARMOUR_SLOTS = GEAR_SLOTS.filter(({ slot }) => slot !== 'weapon' && slot !== 'shield');
 
 /** True once a melee weapon is on; the bow doesn't count. */
 export function meleeArmed(snap: QuestSnapshot): boolean {
@@ -332,9 +343,8 @@ function packGear(snap: QuestSnapshot, slots: readonly { kinds: readonly string[
 
 // Why: a rune platebody wants Dragon Slayer, and `equip` answers a refusal and a miss the same way, false, so a plain equip step would retry forever. The piece is written off and the step still succeeds.
 
-/** Wear the next piece of melee kit the pack is still carrying, once the bow has had its turn. */
-export function drawGear(snap: QuestSnapshot, slots: 'all' | 'weapon' = 'all'): QuestStep | null {
-    const name = slots === 'weapon' ? packWeapon(snap) : packGear(snap, GEAR_SLOTS);
+export function drawGear(snap: QuestSnapshot, slots: 'all' | 'weapon' | 'armour' = 'all'): QuestStep | null {
+    const name = slots === 'weapon' ? packWeapon(snap) : packGear(snap, slots === 'armour' ? ARMOUR_SLOTS : GEAR_SLOTS);
     if (name === null) {
         return null;
     }

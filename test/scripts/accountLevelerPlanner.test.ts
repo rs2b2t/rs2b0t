@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test';
 import { planNext, scimitarFor, enabledSkills, emptyMemory } from '#/bot/scripts/AccountLeveler/planner.js';
 import type { LevelerSnapshot } from '#/bot/scripts/AccountLeveler/types.js';
-import { combatPlan } from '#/bot/scripts/AccountLeveler/combat.js';
+import { configuredLootNames } from '#/bot/api/bank/bankRules.js';
+import { itemName } from '#/bot/data/itemName.js';
+import { LevelerStock } from '#/bot/scripts/AccountLeveler/stock.js';
+import { wantsAutoFighterLoot } from '#/bot/scripts/AutoFighter/AutoFighterData.js';
 
 const fresh = (): LevelerSnapshot => ({ levels: Object.fromEntries(enabledSkills.map(s => [s, s === 'hitpoints' ? 10 : 1])), stock: { coins: 100000 }, bankReady: true, quests: {}, target: 40, wilderness: true, now: 1000 });
 const trained = () => ({ ...fresh(), levels: Object.fromEntries(enabledSkills.map(s => [s, 40])) });
@@ -38,6 +41,53 @@ test('fletching still gathers logs when woodcutting already reached 40', () => {
     const snapshot = trained(); snapshot.levels.fletching = 1;
     const result = planNext(snapshot, { ...emptyMemory(), objective: 'fletching' }, () => 0);
     expect(result.kind === 'activity' && result.plan.script).toBe('Woodcutter');
+});
+
+test('a high-level fisher can net the shrimps needed for level 1 Cooking', () => {
+    const s = trained();
+    s.levels.cooking = 1;
+    s.stock = { 'small fishing net': 1 };
+    const result = planNext(s, emptyMemory(), () => 0);
+    expect(result).toMatchObject({ kind: 'activity', queue: [
+        { script: 'Fisher', output: { item: 'Raw shrimps', count: 28 } },
+        { script: 'CookBot', settings: { fish: 'Raw shrimps' } }
+    ] });
+});
+
+test('cooking can source trout when the only fishing kit is a fly rod and feathers', () => {
+    const s = trained();
+    s.levels.cooking = 15;
+    s.stock = { 'fly fishing rod': 1, feather: 200 };
+    const result = planNext(s, emptyMemory(), () => 0);
+    expect(result).toMatchObject({ kind: 'activity', queue: [
+        { script: 'Fisher', settings: { location: 'Barbarian Village' }, output: { item: 'Raw trout' } },
+        { script: 'CookBot', settings: { fish: 'Raw trout' } }
+    ] });
+});
+
+test('fletching can gather oaks outside Draynor with no supplies for Seers travel', () => {
+    const s = trained();
+    s.levels.fletching = 25;
+    const memory = emptyMemory();
+    memory.cooldowns['crowd:3105,3245,0'] = s.now + 1800000;
+    const result = planNext(s, memory, () => 0);
+    expect(result).toMatchObject({ kind: 'activity', queue: [
+        { script: 'Woodcutter', settings: { location: 'S Falador Oaks', treeName: 'Oak' } },
+        { script: 'BankFletcher', settings: { material: 'Oak logs' } }
+    ] });
+});
+
+test('crafting can tan banked cow hides while other players use the tanner', () => {
+    const s = trained();
+    s.levels.crafting = 1;
+    s.stock['cowhide'] = 26;
+    const memory = emptyMemory();
+    memory.cooldowns['crowd:3277,3191,0'] = s.now + 1800000;
+    const result = planNext(s, memory, () => 0);
+    expect(result).toMatchObject({ kind: 'activity', queue: [
+        { script: 'TannerBot', output: { item: 'Leather', count: 26 } },
+        { script: 'LeatherCrafter' }
+    ] });
 });
 
 test('herblore schedules only its required quest', () => {
@@ -81,10 +131,23 @@ test.each([{ level: 1, unstrung: 50, strung: 841, name: 'Shortbow' }, { level: 5
     }
 );
 
-test('cowhide gathering selects cows and loots their hides', () => {
-    const plan = combatPlan(trained(), 'crafting', emptyMemory(), () => 0, 'Cow hide');
-    expect(plan?.settings.target).toBe('Cow');
-    expect(plan?.settings.loot).toContain('Cow hide');
+test('crafting loots item 1739 and counts the last carried cowhide toward tanning', () => {
+    const s = trained();
+    s.levels.crafting = 28;
+    const name = itemName(1739);
+    const stock = new LevelerStock();
+    stock.observe([{ id: 1739, name, count: 25 }], true);
+    Object.assign(s.stock, { shark: 100 }, stock.total([]));
+    const result = planNext(s, emptyMemory(), () => 0);
+    expect(result.kind).toBe('activity');
+    if (result.kind !== 'activity') return;
+    const { plan } = result;
+    expect(plan).toMatchObject({ script: 'AutoFighter', settings: { target: 'Cow' }, output: { item: name, count: 26 } });
+    const loot = configuredLootNames(plan.settings.loot as string[]);
+    expect(wantsAutoFighterLoot(name, loot, false)).toBe(true);
+    expect(wantsAutoFighterLoot('Raw beef', loot, false)).toBe(false);
+    Object.assign(s.stock, stock.total([{ id: 1739, name, count: 1 }]));
+    expect(planNext(s, emptyMemory(), () => 0)).toMatchObject({ plan: { script: 'TannerBot', settings: { hideType: 'Hard leather' } } });
 });
 
 test('a shopping dependency accounts for travel money before selecting an unaffordable activity', () => {
@@ -172,4 +235,26 @@ test('uneven melee levels catch up to the next milestone and respect a lower pro
     expect(planNext(s, memory, () => 0)).toMatchObject({ plan: { objective: 'attack', prerequisiteLevels: { attack: 23 } } });
     s.levels.attack = 23;
     expect(planNext(s, memory, () => 0)).toMatchObject({ plan: { objective: 'defence' } });
+});
+
+test("Herblore uses Rogue's purse when the wall is unlocked and potion materials are missing", () => {
+    const s = trained();
+    s.levels.herblore = 3;
+    s.quests['Druidic Ritual'] = true;
+    const memory = { ...emptyMemory(), objective: 'herblore' };
+    const plan = () => planNext(s, memory, () => 0);
+    s.jungleStage = 8;
+    expect(plan()).not.toMatchObject({ plan: { script: 'RoguesPurse' } });
+    s.jungleStage = 9;
+    expect(plan()).toMatchObject({ kind: 'activity', queue: [{ script: 'RoguesPurse', needs: [{ item: 'Coins', carry: 100 }] }] });
+    s.jungleStage = undefined;
+    s.quests['Jungle Potion'] = true;
+    s.stock['#199'] = 10;
+    expect(plan()).toMatchObject({ plan: { script: 'HerbCleaner' } });
+    Object.assign(s.stock, { 'guam leaf': 14, 'eye of newt': 14, 'vial of water': 14 });
+    expect(plan()).toMatchObject({ plan: { script: 'PotionMaker' } });
+    delete s.stock['#199'];
+    delete s.stock['vial of water'];
+    memory.cooldowns['rogues-purse'] = s.now + 60000;
+    expect(plan()).not.toMatchObject({ plan: { script: 'RoguesPurse' } });
 });

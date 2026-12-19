@@ -59,7 +59,7 @@ test('higher ranged or magic combat levels also end melee death walking', () => 
 test('resource gathering can still choose low-tier cows despite combat progression', () => {
     const s = snapshot(40);
     Object.assign(s.levels, { attack: 40, strength: 40, defence: 40 });
-    const plan = combatPlan(s, 'crafting', emptyMemory(), () => 0, 'Cow hide');
+    const plan = combatPlan(s, 'crafting', emptyMemory(), () => 0, 'Cowhide');
     expect(plan?.settings.target).toBe('Cow');
 });
 

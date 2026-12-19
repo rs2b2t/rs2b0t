@@ -7,7 +7,7 @@ import { DirectNavigator } from '../../../../../event/webwalk/DirectNavigator.js
 import Tile from '../../../../../geometry/Tile.js';
 import { driveUntil, findSceneTarget, heldId } from '../../exec/prompts.js';
 import type { QuestSnapshot } from '../../engine/types.js';
-import { UP_ITEM, UP_LOC, UP_TILE, insideIbanTemple } from './areas.js';
+import { UP_ITEM, UP_LOC, UP_TILE, insideIbanTemple, upassArea } from './areas.js';
 import { locById } from './bridge.js';
 
 type At = QuestSnapshot['tile'];
@@ -195,9 +195,18 @@ export async function throwIntoWell(log: (m: string) => void): Promise<boolean> 
         const out = await watchThrow(mark);
         const at = Game.tile();
         if (out === 'thrown') {
-            log(`the doll went into the Well of the Damned (throw ${throwNo})`);
-            await driveUntil(() => !insideIbanTemple(Game.tile()), [], log, 15_000);
-            return true;
+            // Why: a doll that left the pack counts only on landing in the second cavern; a death on the bolts' floor also empties the pack and lands on the mainland.
+            const landed = await driveUntil(() => {
+                const area = upassArea(Game.tile());
+                return area === 'mainland' || (area === 'area2' && heldId(UP_ITEM.DOLL.id) === 0);
+            }, [], log, 30_000);
+            if (landed && upassArea(Game.tile()) === 'area2') {
+                log(`the doll went into the Well of the Damned (throw ${throwNo})`);
+                return true;
+            }
+            const said = GameMessages.since(mark).map(m => m.text).filter(t => !t.startsWith('get ')).slice(-3).join(' / ');
+            log(`could not confirm the doll throw, heard ${said || 'nothing'}`);
+            return false;
         }
         if (out === 'cut short') {
             log(`throw ${throwNo} of ${WELL_THROWS}: the walk stopped at (${at?.x},${at?.z})`);

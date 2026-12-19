@@ -289,23 +289,25 @@ export const Banking = {
             return Bank.openBooth(stand, boothName, boothOp, log);
         }
 
-        // nearest-fallback (no stand): scene booth anywhere, else web-walk the cheapest reachable bank
         let destination: BankDestination | null = null;
-        if (!sceneBooth) {
-            // Why: nearestBank is air-ranked and in a dungeon every bank floats ~the same distance, so rank real routes instead; the air-nearest bank remains the no-route fallback.
-            const chosen = opts.destination ?? (here ? await nearestBankReachable(here, Navigator) : nearest);
-            destination = chosen
-                ? { name: chosen.name, tile: chosen.tile, access: chosen.access, npcAccess: chosen.npcAccess }
-                : null;
-            if (destination) {
-                log(`no booth in scene — web-walking to the ${destination.name} bank at ${destination.tile}`);
-                if (!(await Traversal.walkResilient(asTile(destination.tile), { radius: 4, timeoutMs: 120_000, avoidZones: opts.avoidZones, log }))) {
-                    log(`bank: could not reach ${destination.name}`);
-                    return false;
-                }
+        if (sceneBooth) {
+            const tile = sceneBooth.tile();
+            const bank = boothName === 'Bank booth' && sceneBooth.distance() > nearbyRadius ? nearestBank(tile) : null;
+            if (bank && bank.tile.distanceTo(tile) <= NEARBY_BANK_RADIUS) {
+                destination = bank;
+            } else {
+                log(`bank: opening visible '${boothName}' at ${tile}`);
             }
         } else {
-            log(`bank: opening visible '${boothName}' at ${sceneBooth.tile()}`);
+            // Why: nearestBank is air-ranked and in a dungeon every bank floats ~the same distance, so rank real routes instead; the air-nearest bank remains the no-route fallback.
+            destination = opts.destination ?? (here ? await nearestBankReachable(here, Navigator) : nearest);
+        }
+        if (destination) {
+            log(`bank: web-walking to the ${destination.name} bank at ${destination.tile}`);
+            if (!(await Traversal.walkResilient(asTile(destination.tile), { radius: 4, timeoutMs: 120_000, avoidZones: opts.avoidZones, log }))) {
+                log(`bank: could not reach ${destination.name}`);
+                return false;
+            }
         }
 
         return openBankAccess(destination, { name: boothName, op: boothOp }, log);

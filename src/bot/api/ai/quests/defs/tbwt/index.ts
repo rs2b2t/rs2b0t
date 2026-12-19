@@ -121,6 +121,8 @@ function tiadecheCatchLeg(snap: QuestSnapshot, stage: number): QuestStep {
 
 // Why: the paste is ground first and the shaft found second, so the hunt is a last resort.
 
+export const TamayuMarket: { offer?: () => QuestStep | null } = {};
+
 function karambwanSpear(snap: QuestSnapshot): QuestStep | null {
     if (kpSpearHeld(snap) > 0) {
         return null;
@@ -128,7 +130,8 @@ function karambwanSpear(snap: QuestSnapshot): QuestStep | null {
     if (heldId(snap, TB_ID.KARAMBWAN_POISON_PASTE) > 0) {
         const spear = bareSpearHeld(snap);
         if (!spear) {
-            return custom('hunt Jogres for a spear', killFor(TB_NPC.JOGRE, TB_TILE.JOGRES, TB_SPEAR_DROPS, 'a spear', SPEAR_HUNT_KILLS));
+            const market = heldId(snap, TB_ID.RUM) ? null : TamayuMarket.offer?.();
+            return market ?? custom('hunt Jogres for a spear', killFor(TB_NPC.JOGRE, TB_TILE.JOGRES, TB_SPEAR_DROPS, 'a spear', SPEAR_HUNT_KILLS));
         }
         return custom(`smear the Karambwan paste over the ${spear.name.toLowerCase()}`, poisonSpear(spear));
     }

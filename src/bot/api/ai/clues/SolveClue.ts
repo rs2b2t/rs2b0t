@@ -1,10 +1,14 @@
+import { ITEMS_BY_NAME } from '../../../data/itemIndex.js';
+import { wearClueArmour } from './clueArmour.js';
+import { bus } from '../../events/EventBus.js';
+import type { PathPolicy } from '../../../event/webwalk/types.js';
 import { openClueBank } from './bankAccess.js';
 import { crossesClueDuel, walkAcrossClueDuel } from './duelTravel.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
 import { nearestAltar } from '#/bot/api/altar/Altars.js';
-import { nearestBank } from '#/bot/api/bank/BankLocations.js';
+import { nearestBank, type BankLocation } from '#/bot/api/bank/BankLocations.js';
 import type { Task } from '#/bot/api/bot/Bot.js';
 import { Prayer } from '#/bot/api/prayer/Prayer.js';
 import { Sustain } from '#/bot/api/sustain/Sustain.js';
@@ -23,7 +27,8 @@ import {
     walkAcrossKharazi
 } from '#/bot/api/ai/clues/kharaziTravel.js';
 import type { NavPoint } from '#/bot/event/webwalk/PathFinder.js';
-import { foodHealAmount, shouldEatToUseFood } from '#/bot/api/combat/food.js';
+import { withdrawHuntFood } from '#/bot/api/combat/hunting/food.js';
+import { foodCount, foodHealAmount, shouldEatToUseFood } from '#/bot/api/combat/food.js';
 import { Locs } from '#/bot/api/locs/Locs.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
 import { Equipment } from '#/bot/api/equipment/Equipment.js';
@@ -83,17 +88,22 @@ export interface SolveClueHost {
     log(m: string): void;
     setStatus(s: string): void;
     isFood(name: string): boolean;
+    pickFood?(target: number): void;
     foodName(): string;
     foodWithdraw(): number;
     hardFoodTarget?: number;
     weaponName?(): string;
     rangedLoadout?(): GuardianRangedLoadout | undefined;
     enabled?(): boolean;
+    wearBestArmour?: boolean;
     retryAbandoned?: boolean;
     discardAbandoned?: boolean;
     beforeStep?(id: number): 'prepare' | 'abandon' | undefined;
     /** Travel to the initial bank with host upkeep intact; false blocks the trail. */
     prepareInitialBank?(): Promise<boolean>;
+    restockClueSupplies?(scrollId: number): Promise<boolean>;
+    bankWalkPolicy?: PathPolicy;
+    preferredBank?(here: WorldTile): BankLocation | undefined;
     /** Hard-clue dig guardians are fought under Protect from Magic. */
     restorePrayer?(): boolean;
     /** Route trail legs through the teleport catalog and stock the runes. */
@@ -101,16 +111,18 @@ export interface SolveClueHost {
 }
 
 // Why: The nearest bank from the elf camp routes across unsupported Isafdar terrain, so leave Tirannwn first.
-export function walkToBank(tile: NavPoint, log: (m: string) => void): Promise<boolean> {
+export function walkToBank(tile: NavPoint, log: (m: string) => void, policy?: PathPolicy): Promise<boolean> {
+    const opts = trailWalkOpts(log, 3);
+    if (policy) opts.policy = { ...opts.policy, ...policy };
     if (crossesClueDuel(tile)) return walkAcrossClueDuel(tile, 3, log);
     if (crossesTirannwn(tile)) {
-        return walkAcrossTirannwn(tile, 3, log, trailWalkOpts(log, 3));
+        return walkAcrossTirannwn(tile, 3, log, opts);
     }
     // Why: a trail that dug in the Kharazi Jungle has to cut back out before any bank is on the graph.
     if (crossesKharazi(tile)) {
         return walkAcrossKharazi(tile, 3, log);
     }
-    return Traversal.walkResilient(tile, { ...trailWalkOpts(log, 3), attempts: 6, timeoutMs: 300_000 });
+    return Traversal.walkResilient(tile, { ...opts, attempts: 6, timeoutMs: 300_000 });
 }
 
 export class SolveClue implements Task {
@@ -129,10 +141,14 @@ export class SolveClue implements Task {
     private requirementsPending = false;
     private discarded = new Map<string, number>();
 
-    private async retreatFromGuardian(): Promise<boolean> {
+    private bankForTrail(): BankLocation | null {
         const here = Game.tile();
-        const bank = here ? nearestBank(here) : null;
-        if (!bank || !(await walkToBank(bank.tile, m => this.host.log(`[clue] ${m}`)))
+        return here ? this.host.preferredBank?.(here) ?? nearestBank(here) : null;
+    }
+
+    private async retreatFromGuardian(): Promise<boolean> {
+        const bank = this.bankForTrail();
+        if (!bank || !(await walkToBank(bank.tile, m => this.host.log(`[clue] ${m}`), this.host.bankWalkPolicy))
             || !(await sustainUntil(() => !Game.inCombat(), 6000))) {
             this.status = 'guardian retreat blocked';
             this.host.log('[clue] no safe bank route completed; guardian retry and host handoff remain blocked');
@@ -155,7 +171,18 @@ export class SolveClue implements Task {
             && !(Bank.ready() && this.blockedBankKit !== null && this.blockedBankKit !== this.preparationFingerprint(true));
     }
 
-    private blockHardKit(): void {
+    private reportBlocked(reason: string, step: string): void {
+        const leg = ClueExecutor.current;
+        const clueId = heldClueLikeId() ?? leg?.clueId ?? null;
+        bus.emit('activity.failure', {
+            kind: 'clue', clueId, step, reason,
+            evidence: { leg: leg?.clueId === clueId ? leg : undefined,
+                inventory: Inventory.items().map(i => [i.id, i.count]), equipment: Equipment.items().map(i => [i.id, i.count]) }
+        });
+    }
+
+    private blockHardKit(reason = 'guardian supplies unavailable'): void {
+        if (this.blockedKit === null) this.reportBlocked(reason, 'prepare hard clue supplies');
         this.blockedKit = this.preparationFingerprint();
         if (Bank.ready()) this.blockedBankKit = this.preparationFingerprint(true);
     }
@@ -227,6 +254,7 @@ export class SolveClue implements Task {
         this.bankedThisSolve = false;
         const id = heldClueScrollId();
         if (!this.hardTrail && !(id !== null && CLUE_DB[id]?.obj.includes('_hard_'))) return;
+        if (!this.deathBlocked) this.reportBlocked('player died', ClueExecutor.current?.step ?? 'solve hard clue');
         ClueExecutor.noteDeath();
         this.deathBlocked = true;
         this.retreatPending = false;
@@ -385,7 +413,7 @@ export class SolveClue implements Task {
         this.status = 'solving';
         this.host.setStatus('solving clue trail');
         let outcome = await ClueExecutor.solveHeldClue(m => this.host.log(`[clue] ${m}`),
-            () => this.entranaStripped && heldClueScrollId() !== null && !heldClueNeedsEntranaStrip(), this.host.rangedLoadout?.(), this.host.beforeStep);
+            () => this.entranaStripped && heldClueScrollId() !== null && !heldClueNeedsEntranaStrip(), this.host.rangedLoadout?.(), this.host.beforeStep, !this.host.retryAbandoned || this.retriedAbandonment);
         if (outcome === 'supplies-needed') {
             this.bankedThisSolve = false;
             this.retreatPending = Game.inCombat();
@@ -394,7 +422,7 @@ export class SolveClue implements Task {
                 this.retreatPending = false;
                 this.bankedThisSolve = true;
                 outcome = await ClueExecutor.solveHeldClue(m => this.host.log(`[clue] ${m}`),
-                    () => this.entranaStripped && heldClueScrollId() !== null && !heldClueNeedsEntranaStrip(), this.host.rangedLoadout?.(), this.host.beforeStep);
+                    () => this.entranaStripped && heldClueScrollId() !== null && !heldClueNeedsEntranaStrip(), this.host.rangedLoadout?.(), this.host.beforeStep, !this.host.retryAbandoned || this.retriedAbandonment);
             } else if (this.blockedKit === null) {
                 this.status = 'waiting for hard kit bank';
                 return;
@@ -522,8 +550,7 @@ export class SolveClue implements Task {
             return true;
         }
 
-        const here = Game.tile();
-        const bank = here ? nearestBank(here) : null;
+        const bank = this.bankForTrail();
         if (!bank) {
             this.host.log(`[clue] no bank nearby to reclaim ${want.join(', ')} — will retry after the next trail`);
             return false;
@@ -533,7 +560,7 @@ export class SolveClue implements Task {
         this.host.setStatus('clue: reclaiming stripped gear');
         this.host.log(`[clue] reclaiming trail gear: ${want.join(', ')}`);
 
-        if (!(await walkToBank(bank.tile, m => this.host.log(`  ${m}`)))) {
+        if (!(await walkToBank(bank.tile, m => this.host.log(`  ${m}`), this.host.bankWalkPolicy))) {
             this.host.log('[clue] walk to the bank failed — gear stays banked, will retry');
             return false;
         }
@@ -621,14 +648,20 @@ export class SolveClue implements Task {
         const deposit = (): Promise<void> => Bank.depositAllMatching(name => !protectedNames.has(name.toLowerCase()));
         await deposit();
         const worn = Equipment.items();
-        if (worn.length > 0) this.entranaStripped = true;
+        if (worn.length > 0 || this.host.wearBestArmour) this.entranaStripped = true;
         if (!Bank.isOpen() || Inventory.free() < worn.length) return false;
         if (worn.length > 0) {
             if (!(await Bank.close()) || !(await Execution.delayUntil(() => !Bank.isOpen(), 3000))) return false;
             for (const item of worn) {
                 const name = item.name;
                 if (!name || EventSignal.pending()) return false;
-                if ((!this.hardTrail || !GUARDIAN_WEAPON_IDS.includes(item.id))
+                const slot = ITEMS_BY_NAME.get(name.toLowerCase())?.[0]?.slot;
+                const conflictsWithWeapon = slot === 'lefthand' && this.trailWeapon &&
+                    ITEMS_BY_NAME.get(this.trailWeapon.toLowerCase())?.some(piece => piece.twoHanded);
+                if (this.host.wearBestArmour && slot && slot !== 'righthand') {
+                    this.strippedGear = this.strippedGear.filter(old => ITEMS_BY_NAME.get(old.toLowerCase())?.[0]?.slot !== slot);
+                }
+                if (!conflictsWithWeapon && (!this.hardTrail || !GUARDIAN_WEAPON_IDS.includes(item.id))
                     && !this.strippedGear.some(n => n.toLowerCase() === name.toLowerCase())) {
                     this.strippedGear.push(name);
                 }
@@ -646,14 +679,13 @@ export class SolveClue implements Task {
         this.status = 'banking';
         this.host.setStatus('clue: banking loot before the trail');
         if (!initialBankPrepared) {
-            const here = Game.tile();
-            const bank = here ? nearestBank(here) : null;
+            const bank = this.bankForTrail();
             if (!bank) {
                 this.host.log(this.hardTrail ? '[clue] no known bank; hard kit preparation blocked' : '[clue] no known bank to prep at — solving with the pack as-is');
                 return !this.hardTrail && !rebuild;
             }
             this.host.log(`[clue] banking loot at the ${bank.name} bank (${bank.tile}) before solving`);
-            if (!(await walkToBank(bank.tile, m => this.host.log(`  ${m}`)))) {
+            if (!(await walkToBank(bank.tile, m => this.host.log(`  ${m}`), this.host.bankWalkPolicy))) {
                 this.host.log('[clue] walk to the bank failed — will retry');
                 return false;
             }
@@ -671,9 +703,16 @@ export class SolveClue implements Task {
             this.host.setStatus('clue: initial bank is not ready');
             return false;
         }
+        const jungleClue = scrollId !== null && KHARAZI_CLUES.has(scrollId);
+        if (jungleClue && !hasJungleMap() && Bank.count(RADIMUS_NOTES) < 1 && this.host.beforeStep?.(scrollId) === 'prepare') {
+            return Bank.close();
+        }
+        if (scrollId !== null && this.host.restockClueSupplies && !await this.host.restockClueSupplies(scrollId)) return false;
         if (this.hardTrail && hardClueKit(hardKitSnapshot(true, this.host.rangedLoadout?.()), this.host.hardFoodTarget) !== 'ready') {
             this.status = `hard kit: ${hardClueKit(hardKitSnapshot(true, this.host.rangedLoadout?.()), this.host.hardFoodTarget)}`;
-            this.blockHardKit();
+            this.host.log(`[clue] ${this.status}`);
+            this.host.setStatus(this.status);
+            this.blockHardKit(this.status);
             await Bank.close();
             return false;
         }
@@ -701,7 +740,6 @@ export class SolveClue implements Task {
         const SHANTAY_PASS = 'Shantay pass';
         const needsShantayPass = scrollId === 3552;
         // Why: `start_chop_jungle` checks for the machete, an axe and Radimus's notes, so they survive the deposit and get withdrawn below.
-        const jungleClue = scrollId !== null && KHARAZI_CLUES.has(scrollId);
         const jungleKeep = new Set(jungleClue ? jungleKeepNames().map(n => n.toLowerCase()) : []);
         const isKeep = (name: string): boolean => {
             const n = name.toLowerCase();
@@ -752,9 +790,11 @@ export class SolveClue implements Task {
         if (this.hardTrail && !(await stockHardWeapon(entranaStrip, name => {
             if (!this.strippedGear.includes(name)) this.strippedGear.push(name);
         }, this.host.weaponName?.(), this.host.hardFoodTarget, this.host.rangedLoadout?.()))) {
-            this.blockHardKit();
+            this.blockHardKit('could not stock guardian weapon');
             return false;
         }
+
+        if (this.host.wearBestArmour && !entranaStrip && !await wearClueArmour(isKeep, m => this.host.log(m))) return false;
 
         if (entranaStrip && (Equipment.items().length > 0 || namesHaveEntranaRestrictedGear([
             ...Inventory.items().map(i => i.name ?? ''),
@@ -782,7 +822,7 @@ export class SolveClue implements Task {
             const result = await this.stockJungleKit();
             if (result !== 'ready') {
                 this.host.setStatus(`[clue] needs ${jungleKitMissing().join(', ')}`);
-                if (result === 'missing') this.blockHardKit();
+                if (result === 'missing') this.blockHardKit(`missing ${jungleKitMissing().join(', ')}`);
                 return false;
             }
         }
@@ -790,40 +830,36 @@ export class SolveClue implements Task {
         const scrollIsCoord = scrollId !== null && CLUE_DB[scrollId]?.needsSextant === true;
         const fetchingCoordTools = scrollIsCoord && !hasAllTrio() && hasCoordClueHeld();
 
-        // Runes before food: both loops stop on a full pack and food is the bulky one.
         await this.stockTeleports(kit);
 
+        const foodBudget = () => trailFoodTarget({
+            hostWant: this.host.foodWithdraw(),
+            heldFood: foodCount(Inventory.items(), this.host.foodName()),
+            freeSlots: Inventory.free(),
+            reserveSlots: fetchingCoordTools ? COORD_TOOL_SLOTS : 0
+        });
+        if (!this.hardTrail) this.host.pickFood?.(foodBudget());
         const food = this.host.foodName();
         const puzzleSlots = puzzleId !== undefined && Inventory.countById(puzzleId) === 0 ? 1 : 0;
         if (this.hardTrail) {
+            const reserved = (fetchingCoordTools ? COORD_TOOL_SLOTS : 0) + puzzleSlots;
             const bankable = [...this.strippedGear, ...(puzzleId !== undefined ? ['Sextant', 'Watch', 'Chart'] : [])];
-            if (!(await stockHardSupplies((fetchingCoordTools ? COORD_TOOL_SLOTS : 0) + puzzleSlots, bankable, this.host.hardFoodTarget))) {
+            const optionalRunes = kit.runes.map(rune => rune.name)
+                .sort((a, b) => Number(b === 'Law rune') - Number(a === 'Law rune')).reverse();
+            if (!(await stockHardSupplies(reserved, bankable, this.host.hardFoodTarget, optionalRunes))) {
+                this.host.log(`[clue] hard supplies did not fit or withdraw: ${Inventory.count('Shark')} Sharks packed, ${Inventory.free()} slots free, ${reserved} reserved`);
                 this.blockHardKit();
                 return false;
             }
         } else if (food !== '') {
-            const target = trailFoodTarget({
-                hostWant: this.host.foodWithdraw(),
-                heldFood: Inventory.count(food),
-                freeSlots: Inventory.free(),
-                reserveSlots: fetchingCoordTools ? COORD_TOOL_SLOTS : 0
-            });
+            const target = foodBudget();
             this.host.setStatus(`clue: withdrawing ${food}`);
             this.host.log(`[clue] taking ${target} ${food} for the trail (a grind load is ${this.host.foodWithdraw()})`);
-            for (let guard = 0; guard < 12 && Inventory.count(food) < target && !Inventory.isFull(); guard++) {
-                const need = target - Inventory.count(food);
-                const op = need >= 10 ? 'Withdraw-10' : need >= 5 ? 'Withdraw-5' : 'Withdraw-1';
-                const before = Inventory.count(food);
-                await Bank.withdraw(food, op);
-                if (!(await Execution.delayUntil(() => Inventory.count(food) > before, 2500))) {
-                    break;
-                }
-            }
-            if (Inventory.count(food) === 0 && target > 0) {
+            if (await withdrawHuntFood(food, target) === 0 && target > 0) {
                 this.host.log(`[clue] WARNING: no '${food}' came back out of the bank — running the trail without food`);
             }
         }
-        this.host.log(`[clue] trail pack: ${Inventory.count(food)} ${food}, ${this.describeTeleports(kit)}, ${Inventory.free()} slots free`);
+        this.host.log(`[clue] trail pack: ${foodCount(Inventory.items(), food)} ${food}, ${this.describeTeleports(kit)}, ${Inventory.free()} slots free`);
 
         if (fetchingCoordTools) {
             this.host.setStatus('clue: acquiring coordinate tools');

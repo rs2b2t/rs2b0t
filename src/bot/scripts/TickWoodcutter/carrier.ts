@@ -1,5 +1,5 @@
 import { Inventory } from '../../api/inventory/Inventory.js';
-import { fletchingLevelForLog, isFletchableLogName } from '../GatheringBot/TickManipLogic.js';
+import { FLETCHABLE_LOG_NAMES, fletchingLevelForLog, isFletchableLogName } from '../GatheringBot/TickManipLogic.js';
 
 const TREE_FOR_LOG: Readonly<Record<string, string>> = {
     'Logs': 'Tree',
@@ -36,6 +36,11 @@ export function treeForLog(logName: string): string {
 export function carrierName(treeName: string, fletchingLevel: number): string {
     const log = logForTreeName(treeName);
     return fletchingLevel >= fletchingLevelForLog(log) ? log : 'Logs';
+}
+
+export function usableCarrierNames(treeName: string, fletchingLevel: number): string[] {
+    const preferred = carrierName(treeName, fletchingLevel);
+    return [preferred, ...FLETCHABLE_LOG_NAMES.filter(name => name !== preferred && fletchingLevel >= fletchingLevelForLog(name))];
 }
 
 /** Make-1 component: normal Logs opens skill_multi3 (8889); other logs open skill_multi2 (8874). */

@@ -13,8 +13,11 @@ const method = (s: LevelerSnapshot, skill = 'prayer', roll = 0, memory = emptyMe
 
 test('prayer chooses green and blue dragons with burial, supplied gear and no clue detours', () => {
     const s = snapshot();
-    const plans = [method(s), method(s, 'prayer', 0.999)];
-    expect(plans.map(p => p.script).sort()).toEqual(['GreenDragon', 'JiveDragons']);
+    const memory = emptyMemory();
+    memory.cooldowns['prayer-blue-dragons'] = s.now + 60000;
+    const plans = [method(s), method(s, 'prayer', 0, memory)];
+    expect(plans.map(p => p.settings.site)).toEqual(['taverley-blue', 'wilderness-green']);
+    expect(plans.every(p => p.script === 'JiveDragons')).toBe(true);
     for (const plan of plans) {
         expect(plan.settings).toMatchObject({ buryBones: true, solveClues: false, usePotions: false, combatStyle: 'melee', weapon: 'Rune longsword' });
         expect(plan.needs).toContainEqual({ item: 'Dragonfire shield', count: 1, carry: 1, equip: true });
@@ -28,7 +31,7 @@ test('Wilderness preference, cooldowns and missing protection keep unsuitable dr
     expect(method(s).script).toBe('JiveDragons');
     s.wilderness = true;
     const memory = emptyMemory();
-    for (const roll of [0, 0.999]) memory.cooldowns[method(s, 'prayer', roll).id] = s.now + 60000;
+    for (const id of ['prayer-blue-dragons', 'prayer-green-dragons']) memory.cooldowns[id] = s.now + 60000;
     expect(method(s, 'prayer', 0, memory).script).toBe('AutoFighter');
     delete s.stock['dragonfire shield'];
     expect(method(s).script).toBe('AutoFighter');
@@ -78,8 +81,8 @@ test('eligible magic accounts gather chaos runes in Ardougne before returning to
     const decision = resolveActivity(s, plan, emptyMemory(), () => 0);
     expect(decision.kind).toBe('activity');
     if (decision.kind !== 'activity') return;
-    expect(decision.plan.script).toBe('Thiever');
-    expect(decision.plan.settings).toMatchObject({ target: 'Paladin', banking: 'Auto', suicide: false });
+    expect(decision.plan.script).toBe('ArdyThiever');
+    expect(decision.plan.settings).toMatchObject({ thieveTarget: 'Paladin' });
     expect(decision.plan.travel).toMatchObject({ x: 2655, z: 3311 });
     expect(decision.plan.output).toEqual({ item: 'Chaos rune', count: 200 });
     expect(decision.plan.objective).toBe('magic');
@@ -108,7 +111,7 @@ test('resuming Dragon Slayer after ship repair does not require consumed planks,
     expect(plan.prerequisiteLevels).toBeUndefined();
 });
 
-test('paladin supply trips can prepare food before travelling instead of treating low food as ineligible', () => {
+test('paladin supply trips start without a food dependency', () => {
     const s = snapshot(); s.levels.thieving = 70; delete s.stock.lobster;
     s.unavailableItems = ['chaos rune']; s.stock['staff of air'] = 1; s.stock['fire rune'] = 1000;
     const paladin = producer(s, 'magic', { item: 'Chaos rune', count: 200 }, emptyMemory(), () => 0);
@@ -116,8 +119,8 @@ test('paladin supply trips can prepare food before travelling instead of treatin
     const decision = resolveActivity(s, paladin!, emptyMemory(), () => 0);
     expect(decision.kind).toBe('activity');
     if (decision.kind !== 'activity') return;
-    expect(['Fisher', 'CookBot']).toContain(decision.plan.script);
-    expect(decision.queue.some(p => p.settings.target === 'Paladin')).toBe(true);
+    expect(decision.queue).toEqual([paladin!]);
+    expect(decision.plan.settings.thieveTarget).toBe('Paladin');
 });
 
 test('Dragon Slayer point quests carry combat gear and proper food for their fights', () => {

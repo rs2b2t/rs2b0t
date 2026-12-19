@@ -51,10 +51,13 @@ async function openTrade(partner: string, log: (m: string) => void): Promise<boo
     const deadline = performance.now() + MEET_MS;
     let nextRequestAt = 0;
     let waitedFor = false;
+    let seen = false;
     for (;;) {
+        const near = partnerNear(partner);
+        seen ||= near;
         const action = decideOpenTrade({
             tradeActive: Trade.active(),
-            partnerNear: partnerNear(partner),
+            partnerNear: near,
             nowMs: performance.now(),
             deadlineMs: deadline,
             nextRequestAtMs: nextRequestAt
@@ -63,7 +66,7 @@ async function openTrade(partner: string, log: (m: string) => void): Promise<boo
             return true;
         }
         if (action === 'give-up') {
-            log(`trade with '${partner}' never opened within ${Math.round(MEET_MS / 1000)}s`);
+            log(`Trade timed out: '${partner}' ${seen ? 'was in range but the trade did not open' : 'was never in trade range'} within ${MEET_MS / 1000}s`);
             return false;
         }
         if (action === 'request') {
@@ -72,7 +75,7 @@ async function openTrade(partner: string, log: (m: string) => void): Promise<boo
                 return false;
             }
             nextRequestAt = performance.now() + OPEN_REQUEST_EVERY_MS;
-        } else if (!waitedFor && !partnerNear(partner)) {
+        } else if (!waitedFor && !near) {
             // Why: the giver leaves as soon as its own item lands, so the taker's partner is en route.
             log(`waiting for '${partner}' to come back into trade range`);
             waitedFor = true;
@@ -133,10 +136,10 @@ export async function runHandoff(spec: HandoffSpec): Promise<boolean> {
     }
 
     // Why: a main modal left over from the last conversation swallows the Trade-with click, and the window then never opens for either side.
-    if (reader.modals().main !== -1) {
+    if (!Trade.active() && reader.modals().main !== -1) {
         await Modals.close();
     }
-    if (!(await Traversal.walkResilient(spec.rendezvous, { radius: 2, attempts: 3, timeoutMs: MEET_MS, log }))) {
+    if (!Trade.active() && !(await Traversal.walkResilient(spec.rendezvous, { radius: 2, attempts: 3, timeoutMs: MEET_MS, log }))) {
         return false;
     }
     // Why: a wait step would park the quest after 15 identical passes, so openTrade owns both the wait for a partner and the clicking.

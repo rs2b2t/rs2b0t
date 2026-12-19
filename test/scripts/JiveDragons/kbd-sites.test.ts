@@ -1,18 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { SPELL_TELEPORTS } from '#/bot/event/webwalk/teleportCatalog.js';
-import { KBD_LAIR, KBD_ROUTE, KBD_SITES, SITE_OPTIONS, siteFor } from '#/bot/scripts/JiveKBD/sites.js';
+import { KBD_LAIR } from '#/bot/scripts/JiveDragons/sites.js';
+import { KBD_ROUTE } from '#/bot/scripts/JiveDragons/kbdRoute.js';
 import { KING_BLACK_DRAGON, derive, inputsPresent } from '../../../tools/nav/jive-safespots.js';
 
-describe('KBD_SITES', () => {
-    test('the lair is the only entry and every option resolves', () => {
-        expect(SITE_OPTIONS).toEqual(['kbd-lair']);
-        for (const key of SITE_OPTIONS) {
-            expect(siteFor(key).key).toBe(key);
-        }
-        expect(siteFor('nope').key).toBe('kbd-lair');
-        expect(KBD_SITES['kbd-lair']).toBe(KBD_LAIR);
-    });
-
+describe('King Black Dragon lair', () => {
     test('the target is the client display name, lower-case black', () => {
         expect(KBD_LAIR.target).toBe('King black dragon');
     });

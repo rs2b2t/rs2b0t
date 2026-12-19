@@ -1,10 +1,10 @@
 import { LocShape, locShapeLayer } from '#/bot/event/webwalk/rsmod/flags.js';
 
-import { Reader, bridgedLevel, forEachLoc, loadLocTypes, loadMapsquares, parseLands } from './lib.js';
+import { Reader, bridgedLevel, defaultEngineDir, forEachLoc, loadLocTypes, loadMapsquares, parseLands } from './lib.js';
 
 const args = process.argv.slice(2);
 const positional: number[] = [];
-let engine = '/Users/elliotninjaone/code/lostcity-dev/engine';
+let engine = defaultEngineDir;
 let opsOnly = false;
 for (let i = 0; i < args.length; i++) {
     if (args[i] === '--engine') {

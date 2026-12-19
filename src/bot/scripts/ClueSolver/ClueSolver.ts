@@ -1,4 +1,6 @@
+import { ClueMarket } from './ClueMarket.js';
 import { clueRequirements } from '../../api/ai/clues/requirements.js';
+import { hasJungleMap, KHARAZI_CLUES } from '../../api/ai/clues/kharaziTravel.js';
 import { openClueBank } from '../../api/ai/clues/bankAccess.js';
 import { foodHealAmount, shouldEatToUseFood } from '../../api/combat/food.js';
 import { TaskBot } from '../../api/bot/Bot.js';
@@ -45,17 +47,26 @@ export default class ClueSolver extends TaskBot {
 
         const food = this.settings.str('food').trim() || scriptFood(this.settings, '');
         const foodPat = food.toLowerCase();
+        const market = new ClueMarket(food, this.settings.num('foodWithdraw', 8), message => {
+            this.setStatus(message);
+            this.log(`[clue] ${message}`);
+        });
         this.solveClue = new SolveClue({
+            restockClueSupplies: id => market.prepare(id),
             log: m => this.log(m),
             setStatus: s => {
-                if (this.delegated && (s === 'clue solved' || s === 'clue abandoned')) this.requestFinish(s);
+                if (this.delegated && (s === 'clue solved' || s === 'clue abandoned' || s === 'clue requirements needed')) this.requestFinish(s);
                 if (s === 'clue solved') {
                     this.solved++;
                     this.returnToBank = true;
                 }
                 this.setStatus(s);
             },
-            beforeStep: id => !this.settings.bool('allowClueWilderness', true) && clueRequirements(id).wilderness ? 'abandon' : undefined,
+            beforeStep: id => {
+                if (!this.settings.bool('allowClueWilderness', true) && clueRequirements(id).wilderness) return 'abandon';
+                if (this.delegated && KHARAZI_CLUES.has(id) && !hasJungleMap()) return 'prepare';
+            },
+            wearBestArmour: true,
             retryAbandoned: this.delegated,
             discardAbandoned: this.delegated,
             isFood: name => foodPat !== '' && (name ?? '').toLowerCase().includes(foodPat),
@@ -120,8 +131,8 @@ export default class ClueSolver extends TaskBot {
             }
         };
 
-        this.log(`ClueSolver — watching the pack for easy clue scrolls/caskets${food ? `, food '${food}'` : ', foodless'}`);
-        this.add(new ContinueDialog(), this.solveClue, bankReturn);
+        this.log(`ClueSolver — watching the pack for clue scrolls/caskets${food ? `, food '${food}'` : ', foodless'}`);
+        this.add(new ContinueDialog(), market, this.solveClue, bankReturn);
     }
 
     setStatus(s: string): void {

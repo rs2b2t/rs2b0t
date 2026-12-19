@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import AutoFighter from '#/bot/scripts/AutoFighter/AutoFighter.js';
+import AccountLeveler from '#/bot/scripts/AccountLeveler/AccountLeveler.js';
 import { reader } from '#/bot/adapter/ClientAdapter.js';
 import type { Task } from '#/bot/api/bot/Bot.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
@@ -7,6 +8,7 @@ import { BankTeleport } from '#/bot/api/bank/BankTeleport.js';
 import { Equipment } from '#/bot/api/equipment/Equipment.js';
 import { Inventory, InvItem } from '#/bot/api/inventory/Inventory.js';
 import { Game } from '#/bot/api/game/Game.js';
+import { Npc } from '#/bot/api/model/Npc.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { Quests } from '#/bot/api/ui/questlog/Quests.js';
 import { Sustain } from '#/bot/api/sustain/Sustain.js';
@@ -99,6 +101,58 @@ test.each([0, 1, 6])('a mage under continuous attack leaves on its last cast and
     expect(walked).toEqual(casts < 6 ? [GUILD_BANK] : [GUILD_BANK, BASEMENT]);
     if (casts < 6) expect(finished).toBe('Insufficient runes for spell training');
     else expect(finished).toBe('');
+});
+
+test('Crandor ranged training leaves combat when the last arrow runs out after a short refill', async () => {
+    const leveler = new AccountLeveler();
+    const fighter = new AutoFighter();
+    const camp = new Tile(2831, 3244);
+    const plan = {
+        id: 'crandor-moss-giants', label: 'Crandor moss giants', objective: 'ranged', script: 'AutoFighter', combat: true, travel: camp,
+        settings: { target: 'Moss giant', spot: 'Custom coordinates', coordinates: camp, leashRadius: 12, combatStyle: 'range',
+            ammo: 'Bronze arrow', ammoWithdraw: 300, food: 'Shark', foodWithdraw: 12, solveClues: false },
+        needs: [{ item: 'Bronze arrow', count: 300, minimum: 1, equip: true }]
+    };
+    const item = (name: string, id: number, slot: number, count = 1) => new InvItem({ name, id, slot, count, comId: 1, ops: [] });
+    const worn = [item('Magic shortbow', 861, 3), item("Green d'hide body", 1135, 4), item("Green d'hide chaps", 1099, 7), item("Green d'hide vambraces", 1065, 9)];
+    const pack = [...Array.from({ length: 10 }, (_, slot) => item('Shark', 385, slot)), item('Coins', 995, 10, 170)];
+    let now = 1000000;
+    let fighting = false;
+    const attacks: string[] = [];
+    restores.push(
+        stubProps(Date, { now: () => now }),
+        stubProps(Game, { sceneReady: () => true, myName: () => null, tile: () => new Tile(2833, 3243),
+            inCombat: () => fighting, autoRetaliateOn: () => true, combatMode: () => 1 }),
+        stubProps(Skills, { level: () => 60, effective: () => 60 }),
+        stubProps(reader, { selfSlot: () => 1, npcs: () => [{ index: 2, id: 112, name: 'Moss giant', faceEntity: -1,
+            inCombat: false, anim: -1, level: 42, size: 2, tile: new Tile(2832, 3243), distance: 1, ops: ['Attack'], health: 60, totalHealth: 60 }] }),
+        stubProps(Inventory, { items: () => pack, count: name => pack.reduce((sum, i) => sum + (i.name === name ? i.count : 0), 0) }),
+        stubProps(Equipment, { items: () => fighting ? worn : [...worn, item('Bronze arrow', 882, 13)] }),
+        stubProps(Bank, { ready: () => false, items: () => [], withdrawX: async () => false, withdraw: async () => false }),
+        stubProps(Npc.prototype, { interact: op => { attacks.push(op); return true; } })
+    );
+    try {
+        leveler['session'].start(plan, now);
+        leveler['phase'] = 'train';
+        await leveler['activity'].start({ name: plan.script, description: '', create: () => fighter }, plan.settings);
+        const bank = fighter['tasks'].find(task => task.label === 'Bank run')!;
+        const fight = fighter['tasks'].find(task => task.label === 'Fight')!;
+        expect(bank.validate()).toBe(true);
+        await bank.execute();
+        expect(walked).toEqual([GUILD_BANK, camp]);
+        expect(bank.validate()).toBe(false);
+        expect(fight.validate()).toBe(true);
+        fighting = true;
+        now += 13000;
+        await leveler.loop();
+        now += 180001;
+        await leveler.loop();
+        expect(leveler['lastFailure']?.reason).toBeUndefined();
+        expect(attacks).toEqual([]);
+        expect(walked).toEqual([GUILD_BANK, camp, GUILD_BANK]);
+        expect(String(leveler['phase'])).toBe('bank');
+        expect(leveler['retry']).toBe(plan);
+    } finally { leveler.onStop(); }
 });
 
 test.each(['BankRun', 'PanicRetreat'])('%s attempts the configured escape before walking to the bank', async taskName => {

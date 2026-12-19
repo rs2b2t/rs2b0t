@@ -48,7 +48,7 @@ export const SETTINGS: SettingsSchema = {
     fightHpGate: { type: 'number', default: 45, min: 0, max: 100, label: 'Stop fighting below HP%' },
     restUntilHp: { type: 'number', default: 70, min: 0, max: 100, label: 'Rest until HP%' },
     targetName: { type: 'string', default: 'Chicken', label: 'Target NPC name' },
-    lootMatch: { type: 'string', default: 'bones', label: 'Loot name match (| = OR)', help: 'e.g. "cow hide|bones"' },
+    lootMatch: { type: 'string', default: 'bones', label: 'Loot name match (| = OR)', help: 'e.g. "cowhide|bones"' },
     buryBones: { type: 'boolean', default: true, label: 'Bury bones?' },
     combatStyle: {
         type: 'string',
