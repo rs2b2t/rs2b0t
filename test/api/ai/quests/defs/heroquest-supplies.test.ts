@@ -1,11 +1,11 @@
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { Skills } from '#/bot/api/skills/Skills.js';
 
 import { HERO_ID, HERO_NAMED } from '#/bot/api/ai/quests/defs/heroquest/areas.js';
 import { disguiseOwned, disguiseStep } from '#/bot/api/ai/quests/defs/heroquest/blackarm.js';
-import { eelStep } from '#/bot/api/ai/quests/defs/heroquest/eel.js';
+import { eelLevelGate, eelStep } from '#/bot/api/ai/quests/defs/heroquest/eel.js';
 import { combatKitStep, featherStep } from '#/bot/api/ai/quests/defs/heroquest/feather.js';
-import { snipeKitOwned, snipeKitStep } from '#/bot/api/ai/quests/defs/heroquest/phoenix.js';
+import { gardenFoodStep, snipeKitOwned, snipeKitStep } from '#/bot/api/ai/quests/defs/heroquest/phoenix.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 import { heroSnapshot as snap } from './heroquest-snapshot.fixture.js';
@@ -13,6 +13,10 @@ import { heroSnapshot as snap } from './heroquest-snapshot.fixture.js';
 function name(step: QuestStep | null): string {
     return JSON.stringify(step ?? {});
 }
+
+// Why: the food is one setting shared by every test file, and a file that runs later expects its default.
+const chosenFood = QuestFood.name;
+afterAll(() => { QuestFood.name = chosenFood; });
 
 describe('the Black Arm disguise', () => {
     test('an empty pack buys the platebody first', () => {
@@ -147,6 +151,77 @@ describe('the lava eel chain', () => {
     });
 });
 
+describe("food for the garden's Guard dogs", () => {
+    const at = (x: number, z: number) => ({ x, z, level: 0 }) as QuestSnapshot['tile'];
+    const held = (n: number, banked: number, over: Partial<QuestSnapshot> = {}) => {
+        QuestFood.name = 'Lobster';
+        return gardenFoodStep(snap({ combatLevel: 60, inv: new Map([['lobster', n]]), bank: new Map([['lobster', banked]]), ...over }));
+    };
+
+    test('is drawn below four, and left alone from there', () => {
+        expect(held(1, 50)).toEqual({ kind: 'withdraw', items: [{ name: 'Lobster', qty: 7 }] });
+        expect(held(0, 5)).toEqual({ kind: 'withdraw', items: [{ name: 'Lobster', qty: 5 }] });
+        expect(held(4, 50)).toBeNull();
+    });
+
+    test('is asked for by name when neither the pack nor the bank has enough', () => {
+        expect(held(1, 2)).toMatchObject({ kind: 'wait', reason: expect.stringContaining('4 Lobster') });
+    });
+
+    test('is nothing the dogs make an account of more than twice their level carry', () => {
+        expect(held(0, 50, { combatLevel: 89 })).toBeNull();
+        expect(held(0, 50, { combatLevel: 88 })).not.toBeNull();
+        expect(held(0, 50, { combatLevel: undefined })).not.toBeNull();
+    });
+
+    test('never turns an account back that is past the panel', () => {
+        for (const [x, z] of [[2786, 3190], [2781, 3195], [2781, 3197]] as const) {
+            expect(held(0, 50, { tile: at(x, z) })).toBeNull();
+        }
+    });
+});
+
+describe('the lava eel level gate', () => {
+    const levels = (over: Partial<{ herblore: number; fishing: number; cooking: number }> = {}) => ({ herblore: 25, fishing: 53, cooking: 53, ...over });
+
+    test('below Herblore 25 the herb, vial and slime errands wait on the level', () => {
+        for (const herblore of [3, 19, 20, 24]) {
+            const step = eelStep(snap({ invIds: new Map([[HERO_ID.UNID_HARRALANDER, 1]]) }), levels({ herblore }));
+            expect(step).toMatchObject({ kind: 'wait', reason: `the lava eel wants Herblore 25 (have ${herblore})` });
+        }
+        expect(eelStep(snap({ invIds: new Map([[HERO_ID.HARRALANDER_VIAL, 1]]) }), levels({ herblore: 10 }))).toMatchObject({ kind: 'wait' });
+        expect(eelStep(snap(), levels({ herblore: 10 }))).toMatchObject({ kind: 'wait' });
+    });
+
+    test('below Fishing 53 or Cooking 53 nothing is walked for, and every short level is named', () => {
+        const none = levels({ herblore: 10, fishing: 40, cooking: 52 });
+        expect(eelStep(snap(), none)).toMatchObject({
+            kind: 'wait', reason: 'the lava eel wants Herblore 25 (have 10), Fishing 53 (have 40), Cooking 53 (have 52)'
+        });
+        const rod = snap({ invIds: new Map([[HERO_ID.OILY_ROD, 1], [HERO_ID.FISHING_BAIT, 40]]) });
+        expect(eelStep(rod, levels({ fishing: 52 }))).toMatchObject({ kind: 'wait', reason: 'the lava eel wants Fishing 53 (have 52)' });
+        expect(eelStep(snap(), levels({ cooking: 52 }))).toMatchObject({ kind: 'wait', reason: 'the lava eel wants Cooking 53 (have 52)' });
+    });
+
+    test('a level behind the chain no longer gates it', () => {
+        const oil = snap({ invIds: new Map([[HERO_ID.BLAMISH_OIL, 1], [HERO_ID.FISHING_ROD, 1]]) });
+        expect(name(eelStep(oil, levels({ herblore: 10 })))).toContain('rub the blamish oil');
+        const raw = snap({ bankIds: new Map([[HERO_ID.RAW_LAVA_EEL, 1]]) });
+        expect(eelStep(raw, levels({ herblore: 10, fishing: 10 }))).toMatchObject({ kind: 'withdraw' });
+        expect(eelStep(raw, levels({ cooking: 10 }))).toMatchObject({ kind: 'wait' });
+        expect(eelStep(snap({ bankIds: new Map([[HERO_ID.LAVA_EEL, 1]]) }), levels({ cooking: 10 }))).toBeNull();
+    });
+
+    test('at the levels the unidentified herb is identified', () => {
+        expect(name(eelStep(snap({ invIds: new Map([[HERO_ID.UNID_HARRALANDER, 1]]) }), levels()))).toContain('identify');
+    });
+
+    test('an unread level does not gate', () => {
+        expect(eelLevelGate({ herblore: 0, fishing: 0, cooking: 0 }, { brew: true, fish: true })).toBeNull();
+        expect(eelLevelGate(levels(), { brew: true, fish: true })).toBeNull();
+    });
+});
+
 describe('the firebird feather chain', () => {
     beforeEach(() => { spyOn(Skills, 'level').mockReturnValue(50); });
     afterEach(() => mock.restore());
@@ -171,6 +246,21 @@ describe('the firebird feather chain', () => {
             inv: new Map([['lobster', 12]])
         }));
         expect(name(step)).toContain('Ice Queen');
+    });
+
+    test('the Ice Queen gets ten food, and only the shortfall is drawn', () => {
+        QuestFood.name = 'Lobster';
+        const fed = (held: number, banked: number) => featherStep(snap({
+            wornIds: new Set([1113, 1079, 1303]),
+            invIds: new Map([[1265, 1]]),
+            inv: new Map([['lobster', held]]),
+            bank: new Map([['lobster', banked]])
+        }));
+        expect(fed(8, 50)).toEqual({ kind: 'withdraw', items: [{ name: 'Lobster', qty: 2 }] });
+        expect(fed(0, 50)).toEqual({ kind: 'withdraw', items: [{ name: 'Lobster', qty: 10 }] });
+        expect(name(fed(10, 50))).toContain('Ice Queen');
+        expect(name(fed(8, 0))).toContain('Ice Queen');
+        expect(fed(7, 0)).toMatchObject({ kind: 'withdraw' });
     });
 
     // Why: Entrana's monks refuse every `armour_*` and `weapon_*` category; the gloves carry none.

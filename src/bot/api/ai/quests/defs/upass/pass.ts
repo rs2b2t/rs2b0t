@@ -870,14 +870,14 @@ export async function ascendFromDwarves(log: (m: string) => void): Promise<boole
 }
 
 /**
- * Walk to `dest`, crossing whatever obstacles stand between its pocket and this one.
+ * Walk to `dest`, crossing whatever obstacles stand between its pocket and this one; `thrown` ends the leg when a trap took the player off it.
  * Why: a plain `walkResilient` goes first every round because inside a pocket it's the right tool; the obstacle search only runs once the navigator says there's no route.
  */
 
 // Why: `spent` outlives one call: each decide cycle starts a fresh `travelTo` and a seam that led nowhere last cycle is nearest again this cycle. Dropped once the destination is reached or changes.
 const spentByDest = new Map<string, SpentSides>();
 
-export async function travelTo(dest: Tile, radius: number, log: (m: string) => void, stage = 3): Promise<boolean> {
+export async function travelTo(dest: Tile, radius: number, log: (m: string) => void, stage = 3, thrown?: () => boolean): Promise<boolean> {
     const start = here();
     if (!start) return false;
     if (!inPassCavern(start)) {
@@ -917,6 +917,11 @@ export async function travelTo(dest: Tile, radius: number, log: (m: string) => v
             if (await Traversal.walkResilient(dest, { radius, attempts: 1, timeoutMs: 60_000, log })) {
                 log(`pass: walked the rest of the way to (${dest.x},${dest.z})`);
                 return true;
+            }
+            if (thrown?.()) {
+                const landed = here();
+                log(`pass: thrown off the leg to (${landed?.x},${landed?.z})`);
+                return false;
             }
             if (WalkExecutor.lastOutcome === 'interrupted' || EventSignal.pending()) return false;
             at = here();

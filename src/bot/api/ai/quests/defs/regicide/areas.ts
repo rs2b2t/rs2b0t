@@ -87,7 +87,9 @@ export const RG_LOC = {
     LIMESTONE2: 4028,
     LIMESTONE3: 4027,
     GATE_LEFT: 3945,
-    GATE_RIGHT: 3944
+    GATE_RIGHT: 3944,
+    /** The plain fire the elf camp keeps burning; a raw rabbit cooks on it. */
+    CAMP_FIRE: 2732
 } as const;
 
 export const RG_SULPHUR_LOCS: readonly number[] = [RG_LOC.SULPHUR1, RG_LOC.SULPHUR2, RG_LOC.SULPHUR3];
@@ -130,7 +132,8 @@ export const RG_TILE = {
     FURNACE: new Tile(2193, 3147, 0),
     QUARTERMASTER: new Tile(2190, 3155, 0),
     QUARRY: new Tile(2323, 3269, 0),
-    RABBITS: new Tile(2230, 3238, 0),
+    /** The elf camp's fire beside Lord Iorwerth. */
+    CAMP_FIRE: new Tile(2204, 3250, 0),
 
     ARANDAR_SOUTH: new Tile(2384, 3331, 0),
     ARANDAR_NORTH: new Tile(2384, 3337, 0),
@@ -138,11 +141,24 @@ export const RG_TILE = {
     CHEMIST: new Tile(2934, 3210, 0)
 } as const;
 
+// Why: the rabbit spawns at (2230,3238) sit in a sealed grove no pocket holds, so a walk there routes out through the palisade. These clusters each sit inside a pocket, most spawns first.
+export const RG_RABBIT_SITES: readonly Tile[] = [
+    new Tile(2189, 3223, 0),
+    new Tile(2207, 3196, 0),
+    new Tile(2241, 3163, 0),
+    new Tile(2185, 3278, 0),
+    new Tile(2295, 3176, 0),
+    new Tile(2279, 3219, 0)
+];
+
 /** Where you are, at the coarse grain the module's legs branch on. */
 export type RegicideArea = 'mainland' | 'pass' | 'voyage' | 'tirannwn' | 'pit' | 'unknown';
 
 // Why: the pitfalls drop you into mapsquare 36_150 alongside the voyage temple, so z tells them apart: the temple sits at 9620-9635 and every spike pit below it at 9640-9660.
 const VOYAGE_MAX_Z = 9635;
+
+// Why: the Underground Pass ends before this column, so a dungeon east of it (Edgeville at 3095,9898) is mainland. Read as the pass, it skips the bank and the quest waits for a kit nothing will fetch.
+const PASS_MAX_X = 2560;
 
 export function regicideArea(tile: QuestSnapshot['tile']): RegicideArea {
     if (!tile) {
@@ -152,7 +168,7 @@ export function regicideArea(tile: QuestSnapshot['tile']): RegicideArea {
     if (x >= 2304 && x <= 2367 && z >= 9600 && z <= 9663) {
         return z <= VOYAGE_MAX_Z ? 'voyage' : 'pit';
     }
-    if (z >= 4500) {
+    if (z >= 4500 && x < PASS_MAX_X) {
         return 'pass';
     }
     // Why: Tirannwn is everything west and south of the Arandar palisade, the only join to the rest of the map, so the box is the 2 mapsquare columns the forest occupies plus the Arandar pass.

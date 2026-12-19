@@ -1,16 +1,18 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 
 import { actions, reader } from '#/bot/adapter/ClientAdapter.js';
-import { crossGrid } from '#/bot/api/ai/quests/defs/upass/grid.js';
-import { pastGridTile } from '#/bot/api/ai/quests/defs/upass/areas.js';
+import { crossGrid, inPit } from '#/bot/api/ai/quests/defs/upass/grid.js';
+import { pastGridTile, upassArea } from '#/bot/api/ai/quests/defs/upass/areas.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
 import { Locs } from '#/bot/api/locs/Locs.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { stalledApproach, stalledJourney } from '#/bot/api/ai/quests/defs/upass/stall.js';
 
 // Why: the journal blocks the lever op that moves the player through the portcullis.
 
 const GRID_APPROACH = { x: 2479, z: 9679, level: 0 };
+const PIT_LANDING = { x: 2396, z: 9559, level: 0 };
 const LEVER_STAND = { x: 2466, z: 9673, level: 0 };
 
 const sim = {
@@ -20,6 +22,8 @@ const sim = {
     pendingOp: false,
     ticks: 0,
     pulls: 0,
+    /** The tick the lever offers its Pull again. */
+    leverUpAt: 0,
     onIdleTick: null as null | (() => void)
 };
 
@@ -30,6 +34,7 @@ function reset(at: { x: number; z: number; level: number }): void {
     sim.pendingOp = false;
     sim.ticks = 0;
     sim.pulls = 0;
+    sim.leverUpAt = 0;
     sim.onIdleTick = null;
 }
 
@@ -107,14 +112,22 @@ Locs.query = (() => {
         where: () => q,
         action: () => q,
         within: () => q,
+        results: () => [],
         // Why: the client sees the walk to the lever before the pending op runs.
-        nearest: () => ({
-            interact: async (): Promise<boolean> => {
-                sim.walkingTo = { x: LEVER_STAND.x, z: LEVER_STAND.z };
-                sim.pendingOp = true;
-                return true;
+        nearest: () => inPit()
+            ? {
+                interact: async (): Promise<boolean> => {
+                    sim.tile = { ...GRID_APPROACH };
+                    return true;
+                }
             }
-        })
+            : sim.ticks < sim.leverUpAt ? null : {
+                interact: async (): Promise<boolean> => {
+                    sim.walkingTo = { x: LEVER_STAND.x, z: LEVER_STAND.z };
+                    sim.pendingOp = true;
+                    return true;
+                }
+            }
     };
     return q;
 }) as unknown as typeof Locs.query;
@@ -208,4 +221,62 @@ describe('the spiked grid crossing', () => {
         expect(lines.filter(l => l.includes('recovering'))).toEqual([]);
         expect(sim.ticks).toBeLessThan(40);
     }, 60_000);
+
+    test('waits on the lip while the lever is down after a pull, spending no attempt', async () => {
+        reset(GRID_APPROACH);
+        sim.leverUpAt = 15;
+        const lines: string[] = [];
+
+        expect(await crossGrid(m => lines.push(m))).toBe(true);
+        expect(sim.pulls).toBe(1);
+        expect(lines.filter(l => l.includes('waiting on the lip'))).toHaveLength(1);
+        expect(lines.filter(l => l.includes('would not send') || l.includes('recovering'))).toEqual([]);
+    }, 60_000);
+
+    test('says so when the lever never comes back', async () => {
+        reset(GRID_APPROACH);
+        sim.leverUpAt = TICK_CAP;
+        const lines: string[] = [];
+
+        expect(await crossGrid(m => lines.push(m))).toBe(false);
+        expect(sim.tile).toEqual(GRID_APPROACH);
+        expect(lines.at(-1)).toContain('no portcullis lever offered Pull');
+    }, 60_000);
+
+    test('the last pull beside the lever gets its wait too', async () => {
+        reset(LEVER_STAND);
+        sim.leverUpAt = 45;
+
+        expect(await crossGrid(() => {})).toBe(true);
+        expect(sim.pulls).toBe(1);
+    }, 60_000);
+
+    test('a fall on the walk back to the lip is climbed out of, not given up', async () => {
+        reset(GRID_APPROACH);
+        const walk = Traversal.walkResilient;
+        let walks = 0;
+        // Why: the trap fires after the look for the pit, so the walk to the lip is the call that finds the player below.
+        Traversal.walkResilient = (async () => {
+            walks++;
+            sim.tile = { ...PIT_LANDING };
+            return false;
+        }) as typeof Traversal.walkResilient;
+        try {
+            sim.tile = { x: 2472, z: 9679, level: 0 };
+            expect(await crossGrid(() => {})).toBe(true);
+        } finally {
+            Traversal.walkResilient = walk;
+        }
+        expect(walks).toBe(1);
+        expect(pastGridTile(sim.tile)).toBe(true);
+    }, 60_000);
+});
+
+describe('the pit under the grid', () => {
+    test('is not the boulder strip of the second area', () => {
+        expect(upassArea(PIT_LANDING)).toBe('gridpit');
+        expect(upassArea({ x: 2398, z: 9596, level: 0 })).toBe('area2');
+        expect(upassArea({ x: 2387, z: 9587, level: 0 })).toBe('area2');
+        expect(upassArea({ x: 2400, z: 9620, level: 0 })).toBe('area2');
+    });
 });

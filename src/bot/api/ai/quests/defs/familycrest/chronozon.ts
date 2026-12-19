@@ -14,6 +14,7 @@ import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { heldId } from '../../exec/prompts.js';
+import { eatForRoom } from '../../exec/room.js';
 import { ANTIPOISON_IDS, FC_ID, FC_NPC, inChronozonLair } from './areas.js';
 
 const WEAKENS = /chronozon weakens/i;
@@ -73,6 +74,21 @@ async function wearBack(shed: readonly number[], log: (m: string) => void): Prom
         if (Inventory.countById(id) > 0 && await Equipment.equipById(id)) worn++;
     }
     if (worn) log(`put ${worn} armour piece(s) back on`);
+}
+
+// Why: the armour taken off for the blasts can fill the pack, and the server refuses a ground item a full pack has no slot for.
+
+/** A slot for Johnathon's crest part: a food eaten, or an antipoison dropped now that the fight is won. */
+export async function roomForCrestPart(log: (m: string) => void): Promise<boolean> {
+    if (await eatForRoom(1, 'the crest part', log)) {
+        return true;
+    }
+    const antipoison = Inventory.items().find(item => ANTIPOISON_IDS.some(dose => dose === item.id));
+    if (!antipoison || !(await antipoison.interact('Drop'))) {
+        return false;
+    }
+    log('dropped an antipoison for the crest part');
+    return Execution.delayUntilTicks(() => Inventory.free() > 0, 5);
 }
 
 function spiders(): Tile[] {
@@ -184,6 +200,7 @@ async function runFight(shed: number[], log: (m: string) => void): Promise<boole
             const tile = drop.tile();
             const at = Game.tile();
             if (!at || (!tile.equals(at) && !(await walkClear(tile, log)))) return false;
+            await roomForCrestPart(log);
             if (clearance(tile, spiders()) > 2 && await drop.interact('Take')) {
                 await Execution.delayUntilTicks(() => heldId(FC_ID.CREST_FROM_CHRONOZON) > 0, 5);
             }

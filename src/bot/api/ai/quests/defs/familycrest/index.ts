@@ -34,6 +34,7 @@ import {
 } from './mine.js';
 import {
     ANTIPOISON_GP,
+    banked,
     bankedAntipoison,
     BLAST_RUNES,
     CALEB_FISH,
@@ -57,6 +58,7 @@ import {
     teleportKitTopUp,
     warnFamilyCrestReadiness,
     wieldWeapon,
+    withdraw,
     type FcItem
 } from './supplies.js';
 
@@ -269,6 +271,37 @@ const WILDERNESS_KEEP = [
     'scimitar'
 ];
 
+const GOLD_KEEP = [
+    'coins', "'perfect' gold ore", "'perfect' gold bar", "'perfect' ring", "'perfect' necklace",
+    'ring mould', 'necklace mould', 'ruby', 'chisel', 'law rune', 'air rune', 'fire rune', 'earth rune', 'water rune'
+];
+
+// Why: any bank visit between the mine and the furnace puts the perfect gold away, and a leg that reads the pack alone goes back past the hellhounds for ore the account owns.
+
+/** Draw the perfect gold already banked: the products, then the bars, then the ore; null when the bank adds nothing. */
+function bankedPerfectGold(snap: QuestSnapshot, missing: FcItem[]): QuestStep | null {
+    const bars = { id: FC_ID.PERFECT_GOLD_BAR, name: FC_ITEM.PERFECT_GOLD_BAR };
+    const ore = { id: FC_ID.PERFECT_GOLD_ORE, name: FC_ITEM.PERFECT_GOLD_ORE };
+    const draw = missing.filter(product => banked(snap, product.id) > 0).map(product => ({ ...product, qty: 1 }));
+    let need = missing.length - draw.length - held(snap, bars.id) - held(snap, ore.id);
+    if (!snap.bankKnown) {
+        return need > 0 ? { kind: 'scanBank', bank: LEG_BANK.mine } : null;
+    }
+    for (const gold of [bars, ore]) {
+        const qty = Math.min(need, banked(snap, gold.id));
+        if (qty > 0) {
+            draw.push({ ...gold, qty });
+            need -= qty;
+        }
+    }
+    if (draw.length === 0) {
+        return null;
+    }
+    const bank = need > 0 ? LEG_BANK.mine : LEG_BANK.gold;
+    const slots = draw.reduce((sum, item) => sum + item.qty, 0);
+    return (snap.freeSlots ?? 28) < slots ? deposit(GOLD_KEEP, bank) : withdraw(draw, bank);
+}
+
 // Why: `%crestquest` isn't transmitted, so the journal is the only state read.
 
 /** Pure decide over journal stage plus held items. */
@@ -386,6 +419,14 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
             return custom('climb out of the gold mine', leaveGoldMine);
         }
 
+        const fromTheBank = bankedPerfectGold(snap, [
+            ...(haveRing ? [] : [{ id: FC_ID.PERFECT_RUBY_RING, name: FC_ITEM.PERFECT_RUBY_RING }]),
+            ...(haveNecklace ? [] : [{ id: FC_ID.PERFECT_RUBY_NECKLACE, name: FC_ITEM.PERFECT_RUBY_NECKLACE }])
+        ]);
+        if (fromTheBank) {
+            return fromTheBank;
+        }
+
         if (supply < outstanding) {
             // Why: the walk back out costs the lever chain, so everything is sourced before entering.
             // Why: the bank is pinned to Ardougne because the next stop is Witchaven; from Boot, Falador is closer but the Falador-then-Witchaven walk is about 90 tiles longer.
@@ -413,10 +454,7 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         // Why: moulds, rubies, furnace and Avan are all in Al Kharid, so moulds and rubies are sourced before the smelt to keep it one trip.
         // Why: coins first, since a `buy` step withdraws its own `estGp` and buying the ring mould leaves the pack under it for the next purchase.
         if ((snap.freeSlots ?? 28) < 5) {
-            return deposit([
-                'coins', "'perfect' gold ore", "'perfect' gold bar", "'perfect' ring", "'perfect' necklace",
-                'ring mould', 'necklace mould', 'ruby', 'chisel', 'law rune', 'air rune', 'fire rune', 'earth rune', 'water rune'
-            ], LEG_BANK.gold);
+            return deposit(GOLD_KEEP, LEG_BANK.gold);
         }
         const legCoins = coinTopUp(snap, 50_000, LEG_BANK.gold);
         if (legCoins) {

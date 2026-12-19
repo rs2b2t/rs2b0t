@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 
 import { CB_ID, CB_STAGE } from '#/bot/api/ai/quests/defs/chompybird/areas.js';
 import { CookState } from '#/bot/api/ai/quests/defs/chompybird/cook.js';
@@ -7,6 +7,7 @@ import { chompybird, decide } from '#/bot/api/ai/quests/defs/chompybird/index.js
 import { ARROW_TARGET } from '#/bot/api/ai/quests/defs/chompybird/supplies.js';
 import { QUEST_DEFS } from '#/bot/api/ai/quests/defs/index.js';
 import type { QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import { QuestFood } from '#/bot/api/ai/quests/food.js';
 
 import { snap, type SnapshotOptions } from './chompybird.fixture.js';
 
@@ -21,8 +22,13 @@ const named = (s: QuestStep): string => (s.kind === 'custom' ? s.name : s.kind);
 /** Tools bought from Bugs, so the arrow leg is past its shopping. */
 const TOOLED: [number, number][] = [[CB_ID.KNIFE, 1], [CB_ID.CHISEL, 1]];
 
+// Why: the food is one setting shared by every test file, and the fixture's pack holds Trout.
+const chosenFood = QuestFood.name;
+afterAll(() => { QuestFood.name = chosenFood; });
+
 describe('big chompy bird hunting decide', () => {
     beforeEach(() => {
+        QuestFood.name = 'Trout';
         CookState.kidsAsked = false;
         ChestState.refused = false;
     });

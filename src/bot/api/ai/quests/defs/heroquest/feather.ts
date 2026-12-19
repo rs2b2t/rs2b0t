@@ -24,7 +24,9 @@ import { FOOD_FLOAT } from '../../food.js';
 
 const RUNE_WEAPON: Purchasable = { id: 1303, name: 'Rune longsword', qty: 1, sources: [{ ...HERO_SHOP.SCAVVO, gp: 55_000 }] };
 
-const FOOD_TARGET = FOOD_FLOAT;
+// Why: she has 104 hitpoints, and a fight begun on the usual float or less was left with two bites in the pack and no gloves.
+/** Food for the Ice Queen, above the float most quests carry. */
+const ICE_QUEEN_FOOD = 10;
 const FIREBIRD_MS = 90_000;
 const ICE_QUEEN_TICKS = 600;
 const PLANK_TRIES = 6;
@@ -238,8 +240,11 @@ export function featherStep(snap: QuestSnapshot): QuestStep | null {
         }
         const pickaxe = pickaxeAt(snap, mining);
         if (pickaxe) return pickaxe;
-        if (heldFood(snap) < FOOD_TARGET) {
-            return { kind: 'withdraw', items: [{ name: foodName(), qty: FOOD_TARGET }] };
+        const food = heldFood(snap);
+        const banked = snap.bank?.get(foodName().toLowerCase()) ?? 0;
+        // Why: a withdrawal adds to what the pack holds, so only the shortfall is asked for, and a bank with none left does not hold back a pack that has the usual float.
+        if (food < FOOD_FLOAT || food < ICE_QUEEN_FOOD && banked > 0) {
+            return { kind: 'withdraw', items: [{ name: foodName(), qty: ICE_QUEEN_FOOD - food }] };
         }
         return customStep('kill the Ice Queen for her gloves', killIceQueen);
     }

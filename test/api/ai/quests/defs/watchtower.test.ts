@@ -601,6 +601,7 @@ describe('watchtower decide — wizard steps stay on the wizard floor', () => {
     test('the lever is pulled from the wizard floor, not after a climb down', () => {
         const step = decide(snapshot({
             progress: P(11),
+            invIds: new Map([WT_ITEM.CRYSTAL1, WT_ITEM.CRYSTAL2, WT_ITEM.CRYSTAL3, WT_ITEM.CRYSTAL4].map(crystal => [crystal.id, 1])),
             tile: { x: 2544, z: 3112, level: 2 }
         }));
         expect(step.kind === 'custom' && step.name).toMatch(/lever/i);

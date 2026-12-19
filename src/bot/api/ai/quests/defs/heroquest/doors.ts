@@ -138,9 +138,11 @@ export async function leaveKitchen(log: (m: string) => void): Promise<boolean> {
     });
 }
 
+// Why: the yard lies behind the garden, so an account broken off there by a Guard dog is past the panel and has no way round to the kitchen to push it again.
+
 /** The kitchen's secret panel is a Wall with a Push, never a Door, so no derivation ever bakes it. */
 export async function pushPanel(log: (m: string) => void): Promise<boolean> {
-    if (inGarden(Game.tile())) {
+    if (inGarden(Game.tile()) || inYard(Game.tile())) {
         return true;
     }
     if (!(await enterKitchen(log))) {

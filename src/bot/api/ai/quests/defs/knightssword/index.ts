@@ -47,12 +47,15 @@ function portraitStep(snap: QuestSnapshot): QuestStep {
     return customStep('take the portrait', fetchPortrait);
 }
 
+/** Iron bars Thurgo takes for the sword. */
+const BARS_NEEDED = 2;
+
 function materials(snap: QuestSnapshot, miningLevel: number, smithingLevel: number): QuestStep {
     const sword = swordStep(snap);
     if (sword) {
         return sword;
     }
-    if (heldId(snap, KS_ID.IRON_BAR) < 2) {
+    if (heldId(snap, KS_ID.IRON_BAR) < BARS_NEEDED) {
         return ironBarsAt(snap, miningLevel, smithingLevel);
     }
     if (heldId(snap, KS_ID.BLURITE_ORE) === 0) {
@@ -77,9 +80,11 @@ export function decideAt(snap: QuestSnapshot, miningLevel: number, smithingLevel
     const heldFood = food ? (snap.inv.get(food.toLowerCase()) ?? 0) : 0;
     const bankedFood = food ? (snap.bank?.get(food.toLowerCase()) ?? 0) : 0;
     const keep = [...(knightssword.tools ?? []), ...(food && heldFood <= FOOD_FLOAT ? [food] : [])];
+    // Why: iron bars are kept by name, so a pack of them left by a Smithing script kept every slot; Thurgo takes 2.
+    const spareBars = heldId(snap, KS_ID.IRON_BAR) > BARS_NEEDED;
     if ((snap.freeSlots ?? 28) < 8 && !(snap.tile && isUnderground(snap.tile))
-        && [...snap.inv.keys()].some(name => !keep.some(item => name.toLowerCase().includes(item.toLowerCase())))) {
-        return { kind: 'deposit', keep };
+        && (spareBars || [...snap.inv.keys()].some(name => !keep.some(item => name.toLowerCase().includes(item.toLowerCase()))))) {
+        return { kind: 'deposit', keep, ...(spareBars ? { caps: [{ id: KS_ID.IRON_BAR, qty: BARS_NEEDED }] } : {}) };
     }
     const float = kit(snap, food && bankedFood > 0 ? {
         name: food, held: heldFood, target: Math.min(FOOD_FLOAT, heldFood + bankedFood), low: 4
