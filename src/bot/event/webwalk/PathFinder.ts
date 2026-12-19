@@ -2,7 +2,7 @@
 import type { PathHop, PathPolicy, TransportKind, TransportRequires, WorldState } from './types.js';
 import type { WorldStateData } from './worldStateData.js';
 import { worldStateFromData } from './worldStateData.js';
-import { meetsRequires } from './requires.js';
+import { meetsRequires, paidFare } from './requires.js';
 import { kindAllowedByPolicy, routeSpanChebyshev, teleportAllowedByPolicy } from './policy.js';
 import { hopsFromWaypoints } from './hops.js';
 import {
@@ -63,7 +63,8 @@ export interface Waypoint extends NavPoint {
 }
 
 export type PathOutcome =
-    | { ok: true; waypoints: Waypoint[]; cost: number; expanded: number; hops: PathHop[] }
+    // `fares` is what the route's tolls and fares cost in all, by currency name; present only on a route that pays one.
+    | { ok: true; waypoints: Waypoint[]; cost: number; expanded: number; hops: PathHop[]; fares?: Record<string, number> }
     | { ok: false; reason: string; expanded: number };
 
 /** Options object for findPath (preferred over positional avoid/max). */
@@ -612,6 +613,27 @@ export class PathFinder {
             avoidDoorsOrOpts instanceof Set || avoidDoorsOrOpts === undefined
                 ? { avoidDoors: avoidDoorsOrOpts, maxExpansions: maxExpansionsArg }
                 : avoidDoorsOrOpts;
+        // Why: each fare edge is checked on its own against the coins held, so a pack that pays one 30-coin ship passed a route over two
+        // (Port Sarim -> Musa Point, then Brimhaven -> Ardougne) and the player was set down on Karamja with nothing for the second.
+        // So a route whose fares together cost more than the pack holds is planned again without paid crossings; with none, it is no route.
+        const first = this.findPathOnce(fromRaw, toRaw, opts, false);
+        if (!first.ok || !first.fares || !opts.state) {
+            return first;
+        }
+        const state = worldStateFromData(opts.state);
+        for (const [name, need] of Object.entries(first.fares)) {
+            const have = state.itemCount(name);
+            if (have < need) {
+                const free = this.findPathOnce(fromRaw, toRaw, opts, true);
+                return free.ok
+                    ? free
+                    : { ok: false, reason: `the route's fares need ${need}× ${name} in all (have ${have})`, expanded: first.expanded };
+            }
+        }
+        return first;
+    }
+
+    private findPathOnce(fromRaw: NavPoint, toRaw: NavPoint, opts: FindPathCallOptions, noFares: boolean): PathOutcome {
         const avoidDoors = opts.avoidDoors;
         const maxExpansions = opts.maxExpansions ?? MAX_EXPANSIONS;
 
@@ -625,6 +647,7 @@ export class PathFinder {
         }
 
         const ctx = this.buildSearchContext(from, toRaw, opts);
+        ctx.noFares = noFares;
 
         const cardinal = this.cardinalGoals(toRaw);
         if (cardinal.size > 0) {
@@ -754,6 +777,9 @@ export class PathFinder {
         if (!requires) {
             return true;
         }
+        if (ctx.noFares && paidFare(requires, baseState)) {
+            return false;
+        }
         const pathReturn = essenceReturnIdFromStateIndex(pathEssenceIdx);
         // Essence exit: path return (from entry hop or start session) gates the edge.
         if (requires.essenceExitReturn !== undefined) {
@@ -874,7 +900,7 @@ export class PathFinder {
         const gScore = new Map<number, number>();
         const cameFrom = new Map<number, number>();
         /** Arrival search-key to transport metadata + edge cost for hop reconstruct. */
-        const viaEdge = new Map<number, { transport: TransportInfo; cost: number; kind?: string }>();
+        const viaEdge = new Map<number, ViaEdge>();
         const closed = new Set<number>();
         const open = new MinHeap();
         const heuristic = this.buildHeuristic(goals, ctx);
@@ -981,7 +1007,7 @@ export class PathFinder {
                 }
                 gScore.set(neighbor, tentative);
                 cameFrom.set(neighbor, current);
-                viaEdge.set(neighbor, { transport: edge.transport, cost: edge.cost, kind: edge.kind });
+                viaEdge.set(neighbor, { transport: edge.transport, cost: edge.cost, kind: edge.kind, fare: paidFare(edge.requires, ctx.state) });
                 open.push((tentative + heuristic(nodeX(edge.to), nodeZ(edge.to), edge.to)) * 1048576 - tentative, neighbor);
             }
         }
@@ -995,7 +1021,7 @@ export class PathFinder {
         cost: number,
         expanded: number,
         cameFrom: Map<number, number>,
-        viaEdge: Map<number, { transport: TransportInfo; cost: number }>
+        viaEdge: Map<number, ViaEdge>
     ): PathOutcome {
         const chain: number[] = [];
         for (let node = goal; ; ) {
@@ -1024,9 +1050,14 @@ export class PathFinder {
             return (dx + 1) * 3 + (dz + 1);
         };
 
+        let fares: Record<string, number> | undefined;
         waypoints.push(point(chain[0]!));
         for (let i = 1; i < chain.length; i++) {
             const via = viaEdge.get(chain[i]!);
+            if (via?.fare) {
+                fares ??= {};
+                fares[via.fare.name] = (fares[via.fare.name] ?? 0) + via.fare.amount;
+            }
             const viaNext = i + 1 < chain.length ? viaEdge.get(chain[i + 1]!) : undefined;
             const last = i === chain.length - 1;
             const turn =
@@ -1041,7 +1072,8 @@ export class PathFinder {
             }
         }
 
-        return { ok: true, waypoints, cost, expanded, hops: hopsFromWaypoints(waypoints) };
+        const hops = hopsFromWaypoints(waypoints);
+        return fares ? { ok: true, waypoints, cost, expanded, hops, fares } : { ok: true, waypoints, cost, expanded, hops };
     }
 }
 
@@ -1061,6 +1093,14 @@ function hasOtherGates(requires: TransportRequires): boolean {
     );
 }
 
+/** How the search arrived at a key by a transport: what reconstruct needs for the hop and the route's fares. */
+interface ViaEdge {
+    transport: TransportInfo;
+    cost: number;
+    kind?: string;
+    fare?: { name: string; amount: number };
+}
+
 interface SearchContext {
     state: ReturnType<typeof worldStateFromData> | undefined;
     policy: PathPolicy | undefined;
@@ -1070,4 +1110,6 @@ interface SearchContext {
     /** Path-state essence return at search start (0 = unknown). */
     startEssenceIdx: number;
     avoidZones: readonly DangerZoneRect[] | undefined;
+    /** Leave out every edge that takes a toll or fare (findPath's second plan, when the pack cannot pay all of the first's). */
+    noFares?: boolean;
 }
