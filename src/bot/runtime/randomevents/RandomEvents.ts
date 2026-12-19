@@ -19,6 +19,7 @@ import { MIME_SQUARE, performMimeStage } from './solvers/Mime.js';
 import { rubLamp, solveAllBoxes } from './solvers/StrangeBox.js';
 import { MAZE_SQUARE, solveMaze } from './maze/solveMaze.js';
 import { SettingsStore } from '../Settings.js';
+import { lampSkillUnderLock } from '../../api/combat/defenceLock.js';
 
 const DIALOG_EVENT_NPCS = ['genie', 'drunken dwarf', 'mysterious old man', 'sandwich lady', 'frog'];
 const PICK_EVENT_NPCS = ['strange plant'];
@@ -257,9 +258,9 @@ class RandomEventsImpl {
         this.lampSkill = skill;
     }
 
-    /** Live Global setting, with setLampSkill / default as fallback for tests. */
+    /** Live Global setting, with setLampSkill / default as fallback for tests; never Defence while DefenceLock is on. */
     private resolveLampSkill(): string {
-        return SettingsStore.globalBag().str('lampSkill', this.lampSkill);
+        return lampSkillUnderLock(SettingsStore.globalBag().str('lampSkill', this.lampSkill));
     }
 
     private cooledDown(sig: string): boolean {

@@ -1,13 +1,14 @@
 import type { QuestRecord } from '../../api/ai/quests/types.js';
 
+/** `barred` quests (a 1 Defence account's) leave the queue even when chosen, and are never added as prerequisites or for quest points. */
 export function planQuestSelection(
     selected: ReadonlySet<string>, excluded: ReadonlySet<string>, records: readonly QuestRecord[],
-    completed: ReadonlySet<string>, points: number
+    completed: ReadonlySet<string>, points: number, barred: ReadonlySet<string> = new Set()
 ): Set<string> {
-    const picked = new Set(selected);
+    const picked = new Set([...selected].filter(id => !barred.has(id)));
     const byId = new Map(records.map(record => [record.id, record]));
     const add = (id: string): void => {
-        if (picked.has(id) || excluded.has(id) || completed.has(id) || !byId.has(id)) return;
+        if (picked.has(id) || excluded.has(id) || barred.has(id) || completed.has(id) || !byId.has(id)) return;
         picked.add(id);
         for (const prerequisite of byId.get(id)!.requirements.quests ?? []) add(prerequisite);
     };

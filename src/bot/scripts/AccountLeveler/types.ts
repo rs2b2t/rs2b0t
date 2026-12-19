@@ -22,6 +22,8 @@ export interface LevelerSnapshot {
     now: number;
     unavailableItems?: readonly string[];
     marketItem?: (need: Requirement) => number | undefined;
+    /** A "1 Defence" account: no plan may train Defence, and Defence floors that guard travel are waived. */
+    oneDefence?: boolean;
 }
 
 export interface Requirement {

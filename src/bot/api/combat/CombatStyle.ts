@@ -1,4 +1,5 @@
 import { Skills } from '../skills/Skills.js';
+import { DefenceLock } from './defenceLock.js';
 
 /**
  * A melee training style. `minimum` is a choice rather than a real style: it resolves to the lowest of
@@ -85,6 +86,7 @@ export function resolveSplitCombatSettings(
 // Why: follows the interface's Accurate/Aggressive/Controlled/Defensive labels, because button count and position don't imply a style and duplicate styles are valid.
 // Why: an unavailable requested style falls to the last defensive option, which covers the controlled-on-3-mode case and stays deterministic for spears and polearms.
 // Why: an incomplete interface with neither an exact match nor a defensive option fails closed.
+// Why: with `noDefence` Defensive and Controlled are never chosen; the fallback is Aggressive then Accurate, and a spear, which offers neither, resolves to null.
 
 export interface MeleeLevels {
     attack: number;
@@ -121,7 +123,8 @@ function currentMeleeLevels(): MeleeLevels {
 export function resolveCombatStyle(
     style: MeleeCombatStyle,
     offeredModes: readonly CombatModeLabel[],
-    levels?: MeleeLevels
+    levels?: MeleeLevels,
+    options: { noDefence?: boolean } = {}
 ): CombatStyleResolution | null {
     const seenModes = new Set<number>();
     const modes = offeredModes.flatMap(option => {
@@ -140,7 +143,14 @@ export function resolveCombatStyle(
     let wanted = style;
     if (style === 'minimum') {
         const { attack, strength, defence } = levels ?? currentMeleeLevels();
-        wanted = minimumMeleeStyle(attack, strength, defence);
+        wanted = options.noDefence ? (strength < attack ? 'strength' : 'attack') : minimumMeleeStyle(attack, strength, defence);
+    }
+    if (options.noDefence) {
+        const safe = modes.filter(option => !STYLES_PAYING_DEFENCE.has(option.style));
+        const chosen = safe.find(option => option.style === wanted)
+            ?? safe.find(option => option.style === 'strength')
+            ?? safe.find(option => option.style === 'attack');
+        return chosen ? { requested: style, effective: chosen.style, mode: chosen.mode } : null;
     }
     const selected = modes.find(option => option.style === wanted)
         ?? (style === 'minimum' ? modes.find(option => option.style === 'controlled') : undefined)
@@ -171,13 +181,40 @@ export function parseInterfaceCombatStyle(label: string): MeleeCombatStyle | nul
     }
 }
 
+/** The melee styles the server pays Defence xp for: Defensive, and Controlled's three-way split. */
+const STYLES_PAYING_DEFENCE: ReadonlySet<MeleeCombatStyle> = new Set(['defence', 'controlled']);
+
+// Why: only melee buttons carry a readable "(Style)" label, so an unlabelled mode is a ranged tab's Accurate 0, Rapid 1 or Longrange 2, and Longrange pays Defence.
+
+/**
+ * Whether a combat-tab mode pays Defence xp, judged from the labelled buttons the tab offers; null while the tab is unread.
+ * A spell cast with the Defensive mode selected pays Defence too, so the same answer covers magic.
+ */
+export function modePaysDefence(mode: number, offered: readonly CombatModeLabel[] | null): boolean | null {
+    if (offered === null) return null;
+    const labelled = offered.find(option => option.mode === mode);
+    if (labelled) {
+        const style = parseInterfaceCombatStyle(labelled.label);
+        return style === null || STYLES_PAYING_DEFENCE.has(style);
+    }
+    return mode !== 0 && mode !== 1;
+}
+
+/** A mode that pays no Defence xp on the wielded weapon: Aggressive, then Accurate, then a ranged tab's Rapid; null when there is none, as on a spear. */
+export function defenceFreeMode(offered: readonly CombatModeLabel[]): number | null {
+    const labelled = (style: MeleeCombatStyle) => offered.find(option => parseInterfaceCombatStyle(option.label) === style)?.mode;
+    const melee = labelled('strength') ?? labelled('attack');
+    if (melee !== undefined) return melee;
+    return offered.some(option => parseInterfaceCombatStyle(option.label) !== null) ? null : 1;
+}
+
 /** Keeps resolve, set, and assertion on the same weapon-aware mapping. */
 export class CombatStyleController {
     constructor(private readonly backend: CombatStyleBackend) {}
 
     resolution(style: MeleeCombatStyle): CombatStyleResolution | null {
         const modes = this.backend.offeredModes();
-        return modes === null ? null : resolveCombatStyle(style, modes);
+        return modes === null ? null : resolveCombatStyle(style, modes, undefined, { noDefence: DefenceLock.on });
     }
 
     mode(style: MeleeCombatStyle): number | null {
