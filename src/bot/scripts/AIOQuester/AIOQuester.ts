@@ -23,7 +23,7 @@ import { DragonSupplies } from '../../api/ai/quests/defs/dragonslayer/supplies.j
 import { QuestFood } from '../../api/ai/quests/food.js';
 import { prayerUpkeep, setQuestPrayer } from '../../api/ai/quests/prayer.js';
 import { QuestLoadout } from '../../api/ai/quests/gear.js';
-import { FOOD_OPTIONS } from '../../api/combat/food.js';
+import { FOOD_OPTIONS, foodCount } from '../../api/combat/food.js';
 import { LOADOUT_SETTING, selectedLoadout } from '../../api/loadout/loadoutSetting.js';
 import type { QuestIncident } from '../../api/ai/quests/engine/types.js';
 import type { QueueRow } from '../../api/ai/quests/engine/queue.js';
@@ -45,7 +45,7 @@ import {
 } from './AIOQuesterLogic.js';
 import { QUEUE_COLOUR, blockedLines, defenceBarredRows, focusRow, queueEntry, queueSummary, questClockRestarts } from './AIOQuesterPaint.js';
 import { DefenceLock } from '../../api/combat/defenceLock.js';
-import { oneDefenceExclusions, oneDefenceNote } from './oneDefence.js';
+import { oneDefenceExclusions, oneDefenceNote, oneDefenceReadiness } from './oneDefence.js';
 import { defenceStyleNeedsFix, keepDefenceFreeStyle } from './defenceFreeStyle.js';
 import { QuestPreparation } from './preparationRuntime.js';
 import { exitQuestArena } from './agilitySupplyActivities.js';
@@ -202,6 +202,11 @@ export default class AIOQuester extends TaskBot {
         this.defenceBarred = this.oneDefence ? oneDefenceExclusions(records, completed) : new Map();
         this.picked = planQuestSelection(new Set(selectedOptions(choices, all)), excluded, records, completed, Quests.points(), new Set(this.defenceBarred.keys()));
         for (const [id, reason] of this.defenceBarred) this.log(`1 Defence: leaving out ${QUEST_OPTION_LABELS[id] ?? id}: ${reason}`);
+        if (this.oneDefence) {
+            const items = Inventory.items();
+            const warning = oneDefenceReadiness(Skills.level('hitpoints'), FOOD_OPTIONS.reduce((n, food) => n + foodCount(items, food), 0));
+            if (warning) this.log(`1 Defence: ${warning}`);
+        }
 
         this.on('chat.message', e => {
             if (DEATH_RE.test(e.text)) {

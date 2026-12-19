@@ -17,22 +17,22 @@ const safe = (note: string): OneDefenceNote => ({ verdict: 'safe', note });
 const never = (note: string): OneDefenceNote => ({ verdict: 'never', note });
 
 export const ONE_DEFENCE: Readonly<Record<string, OneDefenceNote>> = {
-    runemysteries: safe('No xp reward.'),
+    runemysteries: safe('No xp reward; live at 10 Hitpoints with no food it was left twice at 7 hitpoints against hits of up to 3, which holds the quest out for a day: carry food.'),
     doric: safe('Mining reward only.'),
     squire: safe('Smithing reward only.'),
     sheep: safe('Crafting reward only.'),
-    priest: safe('Prayer reward only; the level 13 skeleton by the skull is fought off Defensive.'),
+    priest: safe('Prayer reward only; the level 13 skeleton by the skull is fought off Defensive. Live at 10 Hitpoints with no food it was left twice at 7-8 hitpoints (hits of up to 3), which holds the quest out for a day: carry food.'),
     cook: safe('Cooking reward only.'),
-    imp: safe('Magic reward only.'),
-    haunted: safe('No xp reward.'),
+    imp: safe('Magic reward only; the bead drops are the slow part at low levels, and the imp strip south of Ardougne needs a ship fare each way.'),
+    haunted: safe('No xp reward; the closet skeleton was the most-lost fight live: with no food at 12-15 Hitpoints, six of ten accounts left it, most at 12 hitpoints or more. Carry food.'),
     hetty: safe('Magic reward only; the rat for its tail is fought in Aggressive.'),
     romeojuliet: safe('No xp reward.'),
     prince: safe('No xp reward.'),
-    hunt: safe('No xp reward; the gardener is fought in Aggressive.'),
+    hunt: safe('No xp reward; the gardener is fought in Aggressive, and was left live at 9 Hitpoints with no food.'),
     blackarmgang: safe('No xp reward; the partner and certificate paths are unchanged.'),
     fluffs: safe('Cooking reward only.'),
     waterfall: safe('Attack and Strength rewards only.'),
-    gobdip: safe('Crafting reward only.'),
+    gobdip: safe('Crafting reward only; killing goblins for the mail was left two or three times by five accounts at 8-14 Hitpoints with no food, which holds the quest out for a day.'),
     demon: safe('No xp reward; Delrith is fought with Silverlight, off Defensive.'),
     ball: safe('Hitpoints reward only.'),
     mcannon: safe('Crafting reward only.'),
@@ -81,6 +81,20 @@ export const ONE_DEFENCE: Readonly<Record<string, OneDefenceNote>> = {
     hero: never('Pays 3,075 Defence xp among its rewards, and needs Dragon Slayer.'),
     legends: never("Needs Hero's Quest, which pays Defence; Radimus also offers Defence, which the reward setting never picks under 1 Defence.")
 };
+
+// Why: a fresh 1 Defence account starts at 10 Hitpoints and quests before it trains; live (18-19 Dec 2026, ten accounts) every early quest with a fight was left at the eat line with no food, and two such near-deaths hold a quest out for a day.
+
+/** Hitpoints under which a 1 Defence account with no food should not start a quest with a fight. */
+export const ONE_DEFENCE_LOW_HP = 20;
+
+/** The quests whose early fights the live accounts lost with no food. */
+export const ONE_DEFENCE_FOOD_QUESTS: readonly string[] = ['priest', 'haunted', 'gobdip', 'hunt', 'runemysteries'];
+
+/** A one-shot warning for a 1 Defence account too frail to fight its early quests without food; null when it is fine. */
+export function oneDefenceReadiness(hitpoints: number, food: number): string | null {
+    if (hitpoints <= 0 || hitpoints >= ONE_DEFENCE_LOW_HP || food > 0) return null;
+    return `Hitpoints ${hitpoints} and no food: the early fights (${ONE_DEFENCE_FOOD_QUESTS.join(', ')}) are left at the eat line, and two near-deaths hold a quest out for a day. Bank some food or train Hitpoints to ${ONE_DEFENCE_LOW_HP} first.`;
+}
 
 export function oneDefenceNote(id: string): OneDefenceNote | undefined {
     return ONE_DEFENCE[id];

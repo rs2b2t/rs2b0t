@@ -11,7 +11,7 @@ import type { ActivityPlan, LevelerSnapshot } from '#/bot/scripts/AccountLeveler
 import AIOQuester, { AIO_SETTINGS } from '#/bot/scripts/AIOQuester/AIOQuester.js';
 import { applyLegendsSettings } from '#/bot/scripts/AIOQuester/AIOQuesterLogic.js';
 import { defenceBarredRows } from '#/bot/scripts/AIOQuester/AIOQuesterPaint.js';
-import { ONE_DEFENCE, defencePayingPlan, oneDefenceExclusions, oneDefenceNote } from '#/bot/scripts/AIOQuester/oneDefence.js';
+import { ONE_DEFENCE, ONE_DEFENCE_FOOD_QUESTS, ONE_DEFENCE_LOW_HP, defencePayingPlan, oneDefenceExclusions, oneDefenceNote, oneDefenceReadiness } from '#/bot/scripts/AIOQuester/oneDefence.js';
 import { planPreparation } from '#/bot/scripts/AIOQuester/preparation.js';
 import { planQuestSelection } from '#/bot/scripts/AIOQuester/questSelection.js';
 import { snapshotQuestConfig } from './questConfig.fixture.js';
@@ -184,5 +184,26 @@ describe('AIOQuester 1 Defence setting', () => {
             restore();
         }
         expect(DefenceLock.on).toBe(false);
+    });
+});
+
+describe('oneDefenceReadiness', () => {
+    test('warns a fresh account with no food, and names the early fights', () => {
+        const warning = oneDefenceReadiness(10, 0);
+        expect(warning).not.toBeNull();
+        for (const id of ONE_DEFENCE_FOOD_QUESTS) expect(warning).toContain(id);
+    });
+
+    test('is quiet with food, at the Hitpoints floor, or before the level is read', () => {
+        expect(oneDefenceReadiness(10, 3)).toBeNull();
+        expect(oneDefenceReadiness(ONE_DEFENCE_LOW_HP, 0)).toBeNull();
+        expect(oneDefenceReadiness(0, 0)).toBeNull();
+    });
+
+    test('every quest it names has a safe note that says to carry food or names the lost fight', () => {
+        for (const id of ONE_DEFENCE_FOOD_QUESTS) {
+            expect(ONE_DEFENCE[id]?.verdict).toBe('safe');
+            expect(ONE_DEFENCE[id]!.note).toMatch(/no food/);
+        }
     });
 });
