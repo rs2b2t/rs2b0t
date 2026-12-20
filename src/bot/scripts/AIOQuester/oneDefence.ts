@@ -11,6 +11,7 @@ export interface OneDefenceNote {
 }
 
 // Why: every verdict was read off the LostCity 289 content: only quest_dragon, quest_druidspirit, quest_grail, quest_hero, quest_viking and quest_itgronigen call stat_advance(defence), and no quest script checks the Defence level, so a Defence floor in a def is the bot's own advisory.
+// Why: 101 combat is the most a 1 Defence account reaches (99 Attack, Strength and Hitpoints with Prayer 94, 7.2M Prayer xp), and only two quests pay Prayer without Defence: The Restless Ghost (1,125) and Priest in Peril (1,406). Holy Grail and Legends' Quest (via Heroes' Quest) pay Defence too, so the rest is bones: the giants' big bones while training, then burying at a bank.
 // Why: in-quest fights stay at 1 Defence because DefenceLock keeps the combat tab off Defensive, Controlled and Longrange, the three modes the server pays Defence for, including spells cast with Defensive selected.
 
 const safe = (note: string): OneDefenceNote => ({ verdict: 'safe', note });
