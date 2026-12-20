@@ -586,6 +586,19 @@ const records = [
         items: []
     },
     {
+        id: 'trollromance',
+        name: 'Troll Romance',
+        questPoints: 2,
+        requirements: {
+            skills: [
+                { skill: 'agility', level: 28 }
+            ],
+            quests: ['death', 'troll']
+        },
+        // Why: the sled materials, wax, swamp tar and cake tin are sourced by the module from the bank, Arhein and the ground spawns, so none is listed as a gate.
+        items: []
+    },
+    {
         id: 'upass',
         name: 'Underground Pass',
         questPoints: 5,

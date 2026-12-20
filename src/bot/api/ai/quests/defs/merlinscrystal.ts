@@ -454,7 +454,7 @@ async function killGiantBat(log: (m: string) => void): Promise<boolean> {
     return false;
 }
 
-async function getWax(log: (m: string) => void): Promise<boolean> {
+export async function getWax(log: (m: string) => void): Promise<boolean> {
     if (Inventory.contains(WAX)) {
         return true;
     }
