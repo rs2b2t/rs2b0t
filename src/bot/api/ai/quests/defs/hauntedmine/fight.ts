@@ -58,7 +58,7 @@ function wornMagicBonus(): number {
  * A caster's gear before the key: a held staff with a magic bonus wielded when none is, then every worn piece with a negative bonus taken
  * off into the free slots. Reports the worn bonus after.
  */
-// TODO: the Go module also wears held robes, hats and amulets with a magic bonus; this wields a staff only.
+// TODO: wear held robes, hats and amulets with a magic bonus too; this wields a staff only.
 async function magicGear(log: Log): Promise<number> {
     if (!wielded().some(n => n.toLowerCase().includes('staff'))) {
         const staff = Inventory.items().find(i => (i.name ?? '').toLowerCase().includes('staff') && (ITEM_BONUS_DB[i.id]?.magicAttack ?? 0) > 0);
@@ -195,7 +195,7 @@ async function stepIn(to: Tile, log: Log, eatLine: number): Promise<boolean> {
     return !!end && end.x === to.x && end.z === to.z;
 }
 
-// TODO: the Go module plans each stand on the room's ground with the carts' and crates' sight blockers and the corners he floats to; this takes the nearest reachable tile the client's sight line clears.
+// TODO: plan each stand on the room's ground with the carts' sight blockers and the corners he floats to; this takes the nearest reachable tile the client's sight line clears.
 
 /** A tile to cast from: in the room, in range of him and in sight, off the carts' rows and the cranes, never under him; null for none. */
 function castStand(ghost: Npc, bad: ReadonlySet<string>): Tile | null {
