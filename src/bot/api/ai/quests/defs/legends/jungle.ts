@@ -82,11 +82,36 @@ function sidePlant(me: { x: number; z: number; level: number }): Loc | null {
     return candidates.sort((a, b) => Math.abs(a.tile().x - me.x) - Math.abs(b.tile().x - me.x))[0] ?? null;
 }
 
+// Why: the band's rows are not all plants: (2775,2937) is open jungle floor, ten tiles from the nearest plant either side, joined by walkable
+// ground to the tiles just inside the mouth, so a player there has no plant ahead or beside and the walk to the crossing column is its way out.
+
+/** Walk a player in the band with nothing to chop to the crossing column's own side of the band: true when it moved there. */
+async function walkToCrossing(dz: number, log: (m: string) => void): Promise<boolean> {
+    const me = Game.tile();
+    if (!me || !inJungleBand(me)) {
+        return false;
+    }
+    // Why: the crossing's start is the side the player came from: just inside the mouth when leaving northwards, the mouth itself when entering.
+    const side = dz > 0 ? LQ_TILE.JUNGLE_INSIDE : LQ_TILE.JUNGLE_MOUTH;
+    if (Math.max(Math.abs(me.x - side.x), Math.abs(me.z - side.z)) <= 1) {
+        return false;
+    }
+    log(`no jungle plant ahead or beside (${me.x},${me.z}): walking to (${side.x},${side.z}) to cross at the mouth's column`);
+    if (!(await Traversal.walkResilient(side, { radius: 1, attempts: 4, timeoutMs: 240_000, log }))) {
+        return false;
+    }
+    await settleScene();
+    return true;
+}
+
 async function chopThroughBand(dz: number, done: () => boolean, log: (m: string) => void): Promise<boolean> {
     const deadline = performance.now() + CHOP_MS;
     // Why: the crossing that succeeds leaves through this condition, so the drop below has to be on its way out too.
     for (let i = 0; i < CHOP_ATTEMPTS && performance.now() < deadline && !done(); i++) {
         const plant = await findSceneTarget(() => pickPlant(dz), 6);
+        if (!plant && (await walkToCrossing(dz, log))) {
+            continue;
+        }
         if (!plant) {
             log(`no choppable jungle plant ${dz > 0 ? 'north' : 'south'} of (${Game.tile()?.x},${Game.tile()?.z}) — waiting for a respawn`);
             continue;
