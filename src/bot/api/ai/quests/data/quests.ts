@@ -378,6 +378,11 @@ const records = [
         items: []
     },
     {
+        id: 'hauntedmine', name: 'Haunted Mine', questPoints: 2,
+        requirements: { skills: [{ skill: 'agility', level: 15 }, { skill: 'crafting', level: 35 }], quests: ['priestperil'] },
+        items: []
+    },
+    {
         id: 'hazeelcult', name: 'Hazeel Cult', questPoints: 1,
         requirements: {},
         items: []

@@ -1544,6 +1544,20 @@ export const reader = {
         return com && com.model1Type === 4 ? com.model1Id : null;
     },
 
+    // Why: `if_setmodel` lands on `model1Type = 1` and `model1Id`, so a panel that draws its state as models (Haunted Mine's points) is read here.
+
+    /** The model an `if_setmodel` put on a component, or null when it shows no plain model. */
+    ifModelId(comId: number): number | null {
+        const com = IfType.list[comId];
+        return com && com.model1Type === 1 ? com.model1Id : null;
+    },
+
+    /** Whether `if_sethide` has hidden a component; null for an unknown id. */
+    ifHidden(comId: number): boolean | null {
+        const com = IfType.list[comId];
+        return com ? com.hide : null;
+    },
+
     // Why: `if_sethide` arrives as a packet and lands on `IfType.hide`, so the client already knows which buttons a script has armed, and a press on a hidden one is dropped by `Player.runScript` with no message.
     // Why: the caller picks a button by what it says rather than by an id, because a root's children are not numbered from `root + 1` and counting entries in the `.if` file gives the wrong one.
 
