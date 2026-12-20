@@ -64,6 +64,7 @@ import { fremenniktrials } from './fremenniktrials/index.js';
 import { regicide } from './regicide/index.js';
 import { legends } from './legends/index.js';
 import { trollromance } from './trollromance/index.js';
+import { miscellania } from './miscellania/index.js';
 
 // Why: Hero's Quest follows Dragon Slayer; it's gated at 55 quest points and on Lost City, Merlin's Crystal, Dragon Slayer and Shield of Arrav.
 // Why: Dragon Slayer is gated at 32 quest points, so the queue earns them first.
@@ -88,8 +89,9 @@ import { trollromance } from './trollromance/index.js';
 // Why: Underground Pass follows Biohazard, which it requires complete, and sits second to last as the longest single run in the queue.
 // Why: Regicide comes straight after Underground Pass, which it requires complete, and which is also the only way back into Tirannwn until its own catapult has fired.
 // Why: The Fremennik Trials wants Woodcutting and Crafting 40, so it runs after the skilling quests.
+// Why: Throne of Miscellania follows Hero's Quest and The Fremennik Trials, which it requires complete.
 // Why: Legends is last, gated at 107 quest points and 4 other quests.
-export const QUEST_DEFS: QuestModule[] = [runemysteries, doric, knightssword, sheepshearer, restlessghost, cooksassistant, impcatcher, ernest, hetty, romeojuliet, princeali, piratestreasure, shieldofarrav, gertrudescat, waterfall, goblindiplomacy, demonslayer, witchshouse, dwarfcannon, clocktower, observatory, monksfriend, merlinscrystal, holygrail, priestperil, druidspirit, mortton, blackknight, druidicritual, lostcity, touristtrap, watchtower, vampireslayer, fishingcontest, junglepotion, tbwt, shilo, elementalworkshop, deathplateau, trollstronghold, eadgar, trollromance, plaguecity, biohazard, hazeelcult, tribaltotem, sheepherder, familycrest, horror, scorpcatcher, fightarena, chompybird, seaslug, murder, treegnome, grandtree, ikov, digsite, upass, regicide, fremenniktrials, dragonslayer, heroquest, legends];
+export const QUEST_DEFS: QuestModule[] = [runemysteries, doric, knightssword, sheepshearer, restlessghost, cooksassistant, impcatcher, ernest, hetty, romeojuliet, princeali, piratestreasure, shieldofarrav, gertrudescat, waterfall, goblindiplomacy, demonslayer, witchshouse, dwarfcannon, clocktower, observatory, monksfriend, merlinscrystal, holygrail, priestperil, druidspirit, mortton, blackknight, druidicritual, lostcity, touristtrap, watchtower, vampireslayer, fishingcontest, junglepotion, tbwt, shilo, elementalworkshop, deathplateau, trollstronghold, eadgar, trollromance, plaguecity, biohazard, hazeelcult, tribaltotem, sheepherder, familycrest, horror, scorpcatcher, fightarena, chompybird, seaslug, murder, treegnome, grandtree, ikov, digsite, upass, regicide, fremenniktrials, dragonslayer, heroquest, miscellania, legends];
 
 export function defById(id: string): QuestModule | undefined {
     return QUEST_DEFS.find(d => d.record.id === id);

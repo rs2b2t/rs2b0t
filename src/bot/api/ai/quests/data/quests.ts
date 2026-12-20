@@ -488,6 +488,12 @@ const records = [
         items: []
     },
     {
+        id: 'misc', name: 'Throne of Miscellania', questPoints: 1,
+        requirements: { quests: ['hero', 'viking'] },
+        // Why: the iron bar, log, gifts and posy coins are drawn or bought by the module before each crossing, so none is listed as a gate.
+        items: []
+    },
+    {
         id: 'murder',
         name: 'Murder Mystery',
         questPoints: 3,
