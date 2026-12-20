@@ -66,7 +66,7 @@ export const ONE_DEFENCE: Readonly<Record<string, OneDefenceNote>> = {
     crest: safe('No xp reward; a blast cast at Chronozon with Defensive selected would pay Defence, which the lock prevents.'),
     horror: safe('Magic, Strength and Ranged rewards only.'),
     scorpcatcher: safe('Strength reward only; its advisory reads min(Attack, Strength, Defence) and always warns at 1 Defence.'),
-    arena: safe('Attack and Thieving rewards only; Bouncer (level 137, 116 hitpoints, hits up to 13) killed every low-hitpoint account that went in live, and the arena has no way out before he dies. At 1 Defence nearly every hit lands, so leave it until about 50 Hitpoints.'),
+    arena: safe('Attack and Thieving rewards only; every beast, Bouncer (level 137, 116 hitpoints, hits up to 13) included, is fought with Strike spells from the cover behind the rock at 2594,3167, which they cannot reach once lured round it, so a 1 Defence account needs Strike runes for about 216 hitpoints of beasts, not Hitpoints. Melee there is what killed low-hitpoint accounts live.'),
     chompybird: safe('Ranged, Fletching and Cooking rewards only; the lock keeps the ogre bow off Longrange.'),
     seaslug: safe('No xp reward.'),
     murder: safe('Crafting reward only.'),
