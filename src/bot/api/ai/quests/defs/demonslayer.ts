@@ -76,6 +76,21 @@ const CAST_REACH = 10;
 const CAST_GATE = new Tile(3244, 3358, 0);
 const CAST_NORTH_WAY = [new Tile(3253, 3420, 0), new Tile(3270, 3360, 0), CAST_GATE];
 const CAST_IDLE_MS = 30_000;
+// Why: the server measures a cast between the closest tiles of the two footprints (CoordGrid.distanceTo), and Delrith is 2x2; measured
+// to his south-west tile, a stand east of the circle read him a tile further than the server does.
+const DELRITH_SIZE = 2;
+// Why: a cast from beyond his reach sends Delrith into player escape (npc_combat.rs2 npc_default_retaliate, npc_inrange false), and he
+// runs diagonally away to the far corner of his leash, 13 tiles from the stands. At maxrange both ways the stuck reset never fires,
+// so he holds there while the caster is within 25 tiles (Npc.playerEscapeMode); live, he sat at 3225,3365 for five minutes after one
+// cast. Once he has fled, walk out to this tile, 29 from every tile of his leash on the road the way in uses, and back.
+export const DEMON_CAST_RESET = new Tile(3262, 3360, 0);
+const CAST_FLEE_MS = 4000;
+const CAST_RESETS = 8;
+
+export function delrithCastDistance(delrith: { x: number; z: number }, stand: { x: number; z: number }): number {
+    const closest = (lo: number, at: number): number => Math.min(Math.max(at, lo), lo + DELRITH_SIZE - 1);
+    return Math.max(Math.abs(closest(delrith.x, stand.x) - stand.x), Math.abs(closest(delrith.z, stand.z) - stand.z));
+}
 const CANT_REACH = /can't reach that/i;
 const DEMON_TOOLS = ['key', 'silverlight', 'bucket', 'bones', 'coins', ...STRIKE_RUNES];
 
@@ -330,7 +345,10 @@ async function castAtDelrith(log: (m: string) => void): Promise<boolean> {
     let at = 0;
     let since = performance.now();
     let mark = GameMessages.mark();
-    const deadline = performance.now() + 6 * 60_000;
+    let deadline = performance.now() + 6 * 60_000;
+    let castSinceReset = false;
+    let fledAt: number | null = null;
+    let resets = 0;
     const next = (why: string): boolean => {
         if (++at >= CAST_STANDS.length * 2) {
             log(`castAtDelrith: ${why}, and every stand has been tried twice: leaving the circle`);
@@ -362,14 +380,42 @@ async function castAtDelrith(log: (m: string) => void): Promise<boolean> {
             }
             continue;
         }
-        const delrith = Npcs.query().name('Delrith').action('Attack').within(CAST_REACH).nearest();
-        if (!delrith) {
-            if (performance.now() - since > CAST_IDLE_MS && !next('Delrith has not come within a cast')) {
+        const delrith = Npcs.query().name('Delrith').action('Attack').within(16).nearest();
+        const there = delrith?.tile();
+        if (!delrith || !there || delrithCastDistance(there, stand) > CAST_REACH) {
+            if (castSinceReset && there) {
+                fledAt ??= performance.now();
+                if (performance.now() - fledAt < CAST_FLEE_MS) {
+                    await Execution.delayTicks(1);
+                    continue;
+                }
+                if (++resets > CAST_RESETS) {
+                    log(`castAtDelrith: Delrith has fled the cast stand ${CAST_RESETS} times without being weakened: leaving the circle`);
+                    return false;
+                }
+                log(`castAtDelrith: Delrith fled the cast to ${there}: walking out to ${DEMON_CAST_RESET} so he stops running, then back (walk ${resets} of ${CAST_RESETS})`);
+                const out = performance.now();
+                for (const leg of [CAST_GATE, DEMON_CAST_RESET, CAST_GATE]) {
+                    if (!(await Traversal.walkResilient(leg, { radius: 2, attempts: 3, timeoutMs: 120_000, log }))) {
+                        return false;
+                    }
+                    if (leg === DEMON_CAST_RESET) {
+                        await Execution.delayTicks(4);
+                    }
+                }
+                deadline += performance.now() - out;
+                castSinceReset = false;
+                fledAt = null;
+                since = performance.now();
+                continue;
+            }
+            if (performance.now() - since > CAST_IDLE_MS && !next(there ? `Delrith has not come within a cast (at ${there})` : 'Delrith has not come within a cast')) {
                 return false;
             }
             await Execution.delayTicks(2);
             continue;
         }
+        fledAt = null;
         const spell = strikeSpell(Skills.effective('magic'), rune => Inventory.count(rune));
         if (!spell) {
             log('castAtDelrith: no Strike left to cast');
@@ -381,6 +427,7 @@ async function castAtDelrith(log: (m: string) => void): Promise<boolean> {
             await Execution.delayTicks(2);
             continue;
         }
+        castSinceReset = true;
         await Execution.delayUntil(() => Inventory.count('Mind rune') < before || GameMessages.sawSince(mark, CANT_REACH)
             || ChatDialog.canContinue() || ChatDialog.options().length > 0, 5000);
         if (GameMessages.sawSince(mark, CANT_REACH) && !next('no line of sight from this stand')) {
