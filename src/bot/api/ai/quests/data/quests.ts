@@ -517,6 +517,18 @@ const records = [
         items: []
     },
     {
+        id: 'routequest',
+        name: 'In Search of the Myreque',
+        questPoints: 2,
+        requirements: {
+            // Why: Agility 25 is the stalagmite's own gate into the hideout.
+            skills: [{ skill: 'agility', level: 25 }],
+            quests: ['druidspirit']
+        },
+        // Why: the six steel weapons, the planks, the fare and the druid pouch are sourced by the module, from the bank, shops, spawns and the swamp.
+        items: []
+    },
+    {
         id: 'scorpcatcher',
         name: 'Scorpion Catcher',
         questPoints: 1,
