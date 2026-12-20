@@ -1,5 +1,8 @@
-import { customStep, journalStep, talkTo, waitStep } from '../engine/questSteps.js';
+import { customStep, journalStep, talkTo } from '../engine/questSteps.js';
 import { findSceneTarget } from '../exec/prompts.js';
+import { DirectNavigator } from '../../../../event/webwalk/DirectNavigator.js';
+import { Skills } from '../../../skills/Skills.js';
+import { prepareStrikes, strikeSpell, STRIKE_RUNES } from '../strike.js';
 import { Execution } from '../../../execution/Execution.js';
 import { GameMessages } from '../../../chatbox/gameMessages.js';
 import { Game } from '../../../game/Game.js';
@@ -62,6 +65,19 @@ const INCANTATION = 'Aber Camerinthum Purchai Gabindo';
 const DEMON_MIN_COMBAT = 42;
 const UNDER_ATTACK = /I'm already under attack/i;
 const UNDER_ATTACK_LIMIT = 2;
+
+// Why: a hunted account cannot start a melee fight, but Silverlight worn lets magic hurt Delrith (delrith.rs2). These stands are
+// outside every dark wizard's huntrange (wander 3 plus hunt 3 or 5) and past Delrith's leash (maxrange 4 from 3229,3369), so nothing
+// at the circle reaches them; 15 of his wander tiles are within a Strike's 10 on the collision pack.
+const CAST_STANDS = [new Tile(3239, 3371, 0), new Tile(3239, 3369, 0), new Tile(3239, 3372, 0), new Tile(3239, 3368, 0), new Tile(3239, 3373, 0)];
+const CAST_REACH = 10;
+// Why: the field is fenced on the north-east, and the shortest walk from Varrock comes out of the south gate along z=3380, inside the
+// bearded wizard's hunt at 3225,3374; from Varrock the way round is the east bank and the east road, then the south-east gate.
+const CAST_GATE = new Tile(3244, 3358, 0);
+const CAST_NORTH_WAY = [new Tile(3253, 3420, 0), new Tile(3270, 3360, 0), CAST_GATE];
+const CAST_IDLE_MS = 30_000;
+const CANT_REACH = /can't reach that/i;
+const DEMON_TOOLS = ['key', 'silverlight', 'bucket', 'bones', 'coins', ...STRIKE_RUNES];
 
 const BONES_NEEDED = 25;
 const BONES_ID = 526;
@@ -281,12 +297,98 @@ async function keyHunt(log: (m: string) => void): Promise<boolean> {
     return false;
 }
 
-/** Why the dark wizards would keep this account from Delrith; null when they skip it or the level is unread. */
+/** Why the dark wizards would keep this account from meleeing Delrith; null when they skip it or the level is unread. */
 export function demonHuntShortfall(snap: QuestSnapshot): string | null {
     const level = snap.combatLevel ?? 0;
     return level > 0 && level < DEMON_MIN_COMBAT
         ? `combat ${level} is under ${DEMON_MIN_COMBAT}: the stone circle's dark wizards hunt 40 and under, and single combat refuses Delrith while one casts`
         : null;
+}
+
+/** The walk to the cast stands: round by the east road from Varrock, straight to the gate from the south and west. */
+export function demonCastWay(from: { z: number } | null | undefined): Tile[] {
+    return from && from.z >= 3383 ? CAST_NORTH_WAY : [CAST_GATE];
+}
+
+function onTile(tile: Tile): boolean {
+    const here = Game.tile();
+    return here !== null && tile.equals(here);
+}
+
+async function castAtDelrith(log: (m: string) => void): Promise<boolean> {
+    if (!Equipment.contains('Silverlight')) {
+        if (Inventory.contains('Silverlight')) { await Equipment.equip('Silverlight'); }
+        return false;
+    }
+    if (!ChatDialog.canContinue() && ChatDialog.options().length === 0 && !CAST_STANDS.some(onTile)) {
+        for (const leg of demonCastWay(Game.tile())) {
+            if (!(await Traversal.walkResilient(leg, { radius: 2, attempts: 3, timeoutMs: 120_000, log }))) {
+                return false;
+            }
+        }
+    }
+    let at = 0;
+    let since = performance.now();
+    let mark = GameMessages.mark();
+    const deadline = performance.now() + 6 * 60_000;
+    const next = (why: string): boolean => {
+        if (++at >= CAST_STANDS.length * 2) {
+            log(`castAtDelrith: ${why}, and every stand has been tried twice: leaving the circle`);
+            return false;
+        }
+        since = performance.now();
+        log(`castAtDelrith: ${why}: trying ${CAST_STANDS[at % CAST_STANDS.length]}`);
+        return true;
+    };
+    while (performance.now() < deadline) {
+        if (Quests.status('Demon Slayer') === 'complete') {
+            return true;
+        }
+        const opts = ChatDialog.options();
+        if (opts.length > 0) {
+            const inc = opts.find(o => o.toLowerCase().includes(INCANTATION.toLowerCase()));
+            await afterDialogueAction(await ChatDialog.chooseOption(inc ?? opts[opts.length - 1]), 1);
+            continue;
+        }
+        if (ChatDialog.canContinue()) {
+            await afterDialogueAction(await ChatDialog.continue(), 1);
+            continue;
+        }
+        const stand = CAST_STANDS[at % CAST_STANDS.length]!;
+        if (!onTile(stand)) {
+            await DirectNavigator.walk(stand);
+            if (!(await Execution.delayUntil(() => onTile(stand), 6000)) && !next(`${stand} was not reached`)) {
+                return false;
+            }
+            continue;
+        }
+        const delrith = Npcs.query().name('Delrith').action('Attack').within(CAST_REACH).nearest();
+        if (!delrith) {
+            if (performance.now() - since > CAST_IDLE_MS && !next('Delrith has not come within a cast')) {
+                return false;
+            }
+            await Execution.delayTicks(2);
+            continue;
+        }
+        const spell = strikeSpell(Skills.effective('magic'), rune => Inventory.count(rune));
+        if (!spell) {
+            log('castAtDelrith: no Strike left to cast');
+            return false;
+        }
+        mark = GameMessages.mark();
+        const before = Inventory.count('Mind rune');
+        if (!(await Game.castOnNpc(spell, delrith))) {
+            await Execution.delayTicks(2);
+            continue;
+        }
+        await Execution.delayUntil(() => Inventory.count('Mind rune') < before || GameMessages.sawSince(mark, CANT_REACH)
+            || ChatDialog.canContinue() || ChatDialog.options().length > 0, 5000);
+        if (GameMessages.sawSince(mark, CANT_REACH) && !next('no line of sight from this stand')) {
+            return false;
+        }
+        since = performance.now();
+    }
+    return Quests.status('Demon Slayer') === 'complete';
 }
 
 async function fightDelrith(log: (m: string) => void): Promise<boolean> {
@@ -351,11 +453,15 @@ async function driveIncantation(log: (m: string) => void, since: number): Promis
 export function decide(snap: QuestSnapshot): QuestStep {
     const journal = journalStep(snap.journal);
     if (journal) return journal;
-    const hunted = demonHuntShortfall(snap);
-    if (hunted && !(snap.tile && isUnderground(snap.tile))) { return waitStep(hunted); }
     if (snap.journal === 'notStarted') { return talkTo(GYPSY); }
 
-    if (worn(snap, 'Silverlight')) { return customStep('fight Delrith', fightDelrith); }
+    if (worn(snap, 'Silverlight')) {
+        // Why: an account the dark wizards hunt casts from outside their reach instead of waiting for combat 42.
+        if (demonHuntShortfall(snap) && !(snap.tile && isUnderground(snap.tile))) {
+            return prepareStrikes(snap, DEMON_TOOLS) ?? customStep('cast at Delrith from outside the dark wizards\' hunt', castAtDelrith);
+        }
+        return customStep('fight Delrith', fightDelrith);
+    }
     if (has(snap, 'Silverlight')) { return { kind: 'equip', item: 'Silverlight' }; }
 
     if ((snap.invIds?.get(ROVIN_KEY_ID) ?? 0) > 0 && (snap.invIds?.get(TRAIBORN_KEY_ID) ?? 0) === 0) {
@@ -380,6 +486,6 @@ export const demonslayer: QuestModule = {
         'bucket of water': fillBucket,
         'bones': () => customStep('grind bones', grindGoblins)
     },
-    tools: ['key', 'silverlight', 'bucket', 'bones', 'coins'],
+    tools: DEMON_TOOLS,
     decide
 };
