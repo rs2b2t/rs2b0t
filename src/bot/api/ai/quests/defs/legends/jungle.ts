@@ -53,10 +53,33 @@ function pickPlant(dz: number): Loc | null {
             return t.level === me.level && Math.sign(t.z - me.z) === dz && Math.abs(t.z - me.z) <= 2 && Math.abs(t.x - me.x) <= 1;
         })
         .results();
+    if (candidates.length === 0) {
+        return sidePlant(me);
+    }
     // Why: Diagonal chops move onto blocked ground, so approach jungle plants cardinally.
     return candidates.sort((a, b) =>
         Math.abs(a.tile().x - me.x) - Math.abs(b.tile().x - me.x)
         || Math.abs(a.tile().z - me.z) - Math.abs(b.tile().z - me.z))[0] ?? null;
+}
+
+// Why: a player in the band off the mouth's column has no plant ahead, and waiting for a respawn never ends; `chop_jungle` moves the chopper 2 tiles
+// towards the plant it fells, so a plant beside it on its own row, on the mouth's side, walks it back to the column with the unbroken crossing.
+
+/** The plant beside the player on its own row, on the side of the mouth's column. */
+function sidePlant(me: { x: number; z: number; level: number }): Loc | null {
+    const dx = Math.sign(LQ_TILE.JUNGLE_MOUTH.x - me.x);
+    if (dx === 0) {
+        return null;
+    }
+    const candidates = Locs.query()
+        .name(LQ_LOC.JUNGLE_BUSH, LQ_LOC.JUNGLE_TREE)
+        .action('Chop-down')
+        .where(l => {
+            const t = l.tile();
+            return t.level === me.level && t.z === me.z && Math.sign(t.x - me.x) === dx && Math.abs(t.x - me.x) <= 2;
+        })
+        .results();
+    return candidates.sort((a, b) => Math.abs(a.tile().x - me.x) - Math.abs(b.tile().x - me.x))[0] ?? null;
 }
 
 async function chopThroughBand(dz: number, done: () => boolean, log: (m: string) => void): Promise<boolean> {
@@ -72,7 +95,11 @@ async function chopThroughBand(dz: number, done: () => boolean, log: (m: string)
         if (!(await plant.interact('Chop-down'))) {
             continue;
         }
-        await Execution.delayUntil(() => done() || (Game.tile()?.z ?? before?.z ?? 0) !== (before?.z ?? 0), 20_000);
+        // Why: a side chop moves the player along its row, not across the band, so any move ends the wait.
+        await Execution.delayUntil(() => {
+            const now = Game.tile();
+            return done() || (!!now && !!before && (now.x !== before.x || now.z !== before.z));
+        }, 20_000);
     }
     await dropLogs();
     return done();
