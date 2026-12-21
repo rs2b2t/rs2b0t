@@ -85,7 +85,9 @@ const DELRITH_SIZE = 2;
 // cast. Once he has fled, walk out to this tile, 29 from every tile of his leash on the road the way in uses, and back.
 export const DEMON_CAST_RESET = new Tile(3262, 3360, 0);
 const CAST_FLEE_MS = 4000;
-const CAST_RESETS = 8;
+// Why: each walk buys one cast and takes about 45 s, while Delrith heals a hitpoint every 100 ticks (his regenrate) of his 7. Live, six
+// casters weakened him in 2 to 8 casts, and one at Magic 24 gave up after 8 walks and 10 casts, so a visit allows many walks.
+const CAST_RESETS = 20;
 
 export function delrithCastDistance(delrith: { x: number; z: number }, stand: { x: number; z: number }): number {
     const closest = (lo: number, at: number): number => Math.min(Math.max(at, lo), lo + DELRITH_SIZE - 1);
