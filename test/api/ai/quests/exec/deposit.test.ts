@@ -1,5 +1,5 @@
 import { decide as watchtowerStep } from '#/bot/api/ai/quests/defs/watchtower/index.js';
-import { afterEach, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { reader, type InvItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
 import { executeStep } from '#/bot/api/ai/quests/exec/steps.js';
 import type { QuestStep } from '#/bot/api/ai/quests/engine/types.js';
@@ -123,6 +123,31 @@ test('a refused food cap fails instead of reporting a prepared pack', async () =
     expect(state.pack).toHaveLength(8);
 });
 
+
+describe('an item the bank refuses', () => {
+    const TOAD = 2875;
+    function refusing(id: number): ReturnType<typeof fixture> {
+        const state = fixture([item(TOAD, 'Bloated toad'), item(1511, 'Logs', 1), item(526, 'Bones', 2)]);
+        spyOn(Input, 'invButton').mockImplementation(clicked => {
+            if (clicked !== id) state.pack = state.pack.filter(entry => entry.id !== clicked);
+            return true;
+        });
+        return state;
+    }
+
+    test('fails the step it was junk to, after the rest is banked', async () => {
+        const state = refusing(TOAD);
+        expect(await deposit()).toBe(false);
+        expect(state.pack.map(entry => entry.id)).toEqual([TOAD]);
+        expect(state.elapsed).toBeLessThanOrEqual(6000);
+    });
+
+    test('does not fail a step that keeps it', async () => {
+        const state = refusing(TOAD);
+        expect(await deposit({ keepIds: [TOAD] })).toBe(true);
+        expect(state.pack.map(entry => entry.id)).toEqual([TOAD]);
+    });
+});
 
 test('Watchtower cleanup executes its phase caps and preserves the active potion', async () => {
     const state = fixture([

@@ -25,6 +25,7 @@ import {
     spearWanted
 } from '#/bot/api/ai/quests/defs/tbwt/supplies.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
+import { packFields, runDeposit, slots, type PackSlot } from '../deposit-step.fixture.js';
 import { progressFlags, type ProgressOptions } from './tbwt-progress.fixture.js';
 
 const KARAMJA = { x: 2780, z: 3087, level: 0 };
@@ -276,6 +277,38 @@ describe('tbwt ranged kit', () => {
         const step = prepare(snap({ ...sandwich, ranged: 20, bank: [['Magic shortbow', 1]], inv: [['lobster', 6], ['coins', 500]] }));
         expect(step?.kind).toBe('wait');
         expect(step?.kind === 'wait' && step.reason).toContain('Ranged 20');
+    });
+});
+
+describe('tbwt room in a full pack', () => {
+    const TAMAYU: Options = { worn: KIT, lubufu: TB_LUBUFU.COMPLETE, tiadeche: TB_TIADECHE.REQUEST_MANUAL };
+    const LEG: PackSlot[] = [{ id: TB_ID.COINS, name: TB_NAME.COINS, count: 500 }, { id: TB_ID.PESTLE, name: TB_NAME.PESTLE }, IRON, { id: DOSE4.id, name: DOSE4.name }];
+    // Why: these names cover more than one item, and the one held is not the first the item table lists.
+    const KARAMBWAN: PackSlot = { id: TB_ID.POORLY_COOKED_KARAMBWAN, name: 'Cooked karambwan' };
+    const VAMBRACES: PackSlot = { id: 1065, name: 'Dragon vambraces' };
+    const full = (pack: readonly PackSlot[]): QuestSnapshot => ({ ...snap(TAMAYU), ...packFields(pack), freeSlots: 0 });
+
+    test.each([KARAMBWAN, VAMBRACES])('a pack of needed items and $name says it is full instead of banking nothing', item => {
+        expect(prepare(full([...LEG, item]))?.kind).toBe('wait');
+    });
+
+    test.each([KARAMBWAN, VAMBRACES])('the food leaves a pack that is otherwise needed items and $name', async item => {
+        const pack = [...LEG, item, ...slots(379, 'Lobster', 6)];
+        const after = await runDeposit(prepare(full(pack))!, pack);
+
+        expect(after.ok).toBe(true);
+        expect(after.held).toEqual(packFields([...LEG, item]).invIds);
+    });
+
+    test('everything the leg has no use for leaves the pack', async () => {
+        const kept = [...LEG, KARAMBWAN, VAMBRACES, ...slots(379, 'Lobster', 6)];
+        const junk = [...slots(3144, 'Cooked karambwan', 2), { id: 2491, name: 'Dragon vambraces' }, ...slots(377, 'Raw lobster', 2),
+            { id: 380, name: 'Lobster', count: 40 }, { id: 1511, name: 'Logs' }];
+        const pack = [...kept, ...junk, ...slots(526, 'Bones', 28 - kept.length - junk.length)];
+        const after = await runDeposit(prepare(full(pack))!, pack);
+
+        expect(after.ok).toBe(true);
+        expect(after.held).toEqual(packFields(kept).invIds);
     });
 });
 

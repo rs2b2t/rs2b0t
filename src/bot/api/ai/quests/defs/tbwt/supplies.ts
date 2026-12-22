@@ -173,9 +173,11 @@ function supplyName(id: number): string | undefined {
 function clearSpace(snap: QuestSnapshot, removeFood = false): QuestStep | null {
     if (heldId(snap, TB_ID.RUM) > 0) return waitStep('make and deliver the Karamjan rum before leaving the island to bank');
     const inventory = [...snap.invIds ?? []].map(([id, count]) => ({ id, count, name: supplyName(id) ?? null }));
+    // Why: "Cooked karambwan" names two items, so a name the ids already account for is not looked up again.
+    const read = new Set(inventory.map(item => item.name?.toLowerCase()));
     for (const [name, count] of snap.inv) {
         const id = ITEMS_BY_NAME.get(name)?.[0]?.id;
-        if (id !== undefined && !inventory.some(item => item.id === id)) inventory.push({ id, count, name });
+        if (id !== undefined && !read.has(name)) inventory.push({ id, count, name });
     }
     const retained = retainLoadout(snap, inventory, QuestFood.name);
     const foods = new Set(foodNames().flatMap(foodForms));

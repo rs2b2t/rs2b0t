@@ -4,7 +4,7 @@ import { prepareStrikes, STRIKE_RUNES } from '../../strike.js';
 import { questRecord } from '../../data/quests.js';
 import { bankedId, heldId as held } from '../../engine/snapshotItems.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
-import { FOOD_FLOAT, QuestFood } from '../../food.js';
+import { FOOD_FLOAT, QUEST_FOOD_ITEMS, QuestFood } from '../../food.js';
 import {
     GLOUGH,
     GT_HOPS,
@@ -52,13 +52,16 @@ function keepList(): string[] {
 }
 
 // Why: The King requires two free slots at the start and four at stage 110.
+// Why: the names are matched whole, as "trout" would hold raw trout too.
 
-/** Bank junk when the next dialogue needs more free slots. */
+/** Bank junk and any food past what the demon needs, when the next step needs more free slots. */
 function roomFor(snap: QuestSnapshot, slots: number): QuestStep | null {
     if ((snap.freeSlots ?? 28) >= slots) {
         return null;
     }
-    return { kind: 'deposit', keep: keepList() };
+    const food = foodName()?.toLowerCase();
+    const caps = QUEST_FOOD_ITEMS.filter(item => item.name.toLowerCase() === food).map(item => ({ id: item.id, qty: DEMON_FOOD }));
+    return { kind: 'deposit', keep: keepList(), exactKeep: true, caps, room: slots, reason: `${slots} free for the next step` };
 }
 
 function demonKit(snap: QuestSnapshot): QuestStep | null {

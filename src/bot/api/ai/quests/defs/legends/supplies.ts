@@ -130,8 +130,9 @@ export function ditchIds(snap: QuestSnapshot): number[] {
     return [...junkIds(snap), ...spare];
 }
 
+// Why: kept by id, as a food's name also holds raw and noted food and the junk check counts those.
 export function deposit(bank?: Tile): QuestStep {
-    return { kind: 'deposit', keep: [...LQ_FOODS], keepIds: KEEP_IDS, bank };
+    return { kind: 'deposit', keep: [], keepIds: [...KEEP_IDS, ...FOOD_IDS], bank };
 }
 
 // `null` means either the item is already owned or the bank cannot provide it; callers choose the next source.
@@ -435,7 +436,7 @@ const PROVISION_GIVE_UP = 3;
 
 /** Coins and food ride along; everything a counter sold goes into the bank. */
 function provisionDeposit(bank: Tile): QuestStep {
-    return { kind: 'deposit', keep: [...LQ_FOODS], keepIds: [LQ_ID.COINS], bank };
+    return { kind: 'deposit', keep: [], keepIds: [LQ_ID.COINS, ...FOOD_IDS], bank };
 }
 
 /** Stock the bank from every counter before the quest touches the field, or null once it is stocked. */

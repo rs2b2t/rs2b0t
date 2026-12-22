@@ -67,7 +67,7 @@ function outfit(snap: QuestSnapshot, area: RegicideArea): QuestStep | null {
     }
     const junk = [...(snap.invIds ?? [])].some(([id]) => !KEEP_IDS.includes(id));
     if (junk && (snap.freeSlots ?? SLOTS_NEEDED) < SLOTS_NEEDED) {
-        return { kind: 'deposit', keep: QUEST_RATIONS, keepIds: KEEP_IDS, bank: RG_TILE.ARDOUGNE_BANK };
+        return { kind: 'deposit', keep: [], keepIds: KEEP_IDS, bank: RG_TILE.ARDOUGNE_BANK };
     }
     return wearGear(snap, 'weapon') ?? sourceKit(snap);
 }
