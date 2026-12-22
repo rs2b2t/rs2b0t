@@ -51,6 +51,7 @@ const CUTS: Cut[] = [
     { name: 'observatory keep', level: 0, x: [2386, 2410], z: [9448, 9466] },
     { name: 'elemental mine', level: 0, x: [2688, 2722], z: [9884, 9918] },
     { name: 'karamja jogres', level: 0, x: [2902, 2944], z: [3036, 3074] },
+    { name: 'hazeel hideout', level: 0, x: [2600, 2614], z: [9664, 9694] },
     { name: 'tyras camp crossing', level: 0, x: [2174, 2204], z: [3162, 3190] }
 ];
 

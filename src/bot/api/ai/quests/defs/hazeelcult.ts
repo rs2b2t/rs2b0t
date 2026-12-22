@@ -7,16 +7,20 @@ import { Execution } from '../../../execution/Execution.js';
 import { Game } from '../../../game/Game.js';
 import { GroundItems, type GroundItem } from '../../../grounditems/GroundItems.js';
 import { Locs, type Loc } from '../../../locs/Locs.js';
-import { Npcs } from '../../../npcs/Npcs.js';
-import { Sustain } from '../../../sustain/Sustain.js';
 import { ChatDialog } from '../../../ui/dialogue/ChatDialog.js';
 import { Quests } from '../../../ui/questlog/Quests.js';
 import { Reach } from '../../../walking/Reach.js';
 import { Traversal } from '../../../walking/Traversal.js';
+import { followFoe } from '../coverFight.js';
 import { questRecord } from '../data/quests.js';
 import { hasFlag, type QuestModule, type QuestProgress, type QuestSnapshot, type QuestStep } from '../engine/types.js';
+import { runOpenFight, takeDrop, type FightGround } from '../exec/openFight.js';
 import { gotoNpc, isUnderground, talkStrict, walkWithHops, type LadderHop, type NpcStop } from '../exec/primitives.js';
-import { driveChoice, driveUntil, heldId, settleScene } from '../exec/prompts.js';
+import { driveChoice, driveUntil, findSceneTarget, heldId, settleScene } from '../exec/prompts.js';
+import { COVERS } from '../fight/covers.js';
+import { foeByNpc } from '../fight/melee.js';
+import { armedSupplies, styleNow, type FightStyle, type OpenFight } from '../fight/style.js';
+import { QUEST_RATIONS } from '../food.js';
 
 const QUEST = 'Hazeel Cult';
 
@@ -45,8 +49,19 @@ const SEWER_LANDING = new Tile(2570, 9682, 0);
 const FOREST_TOP = new Tile(2587, 3237, 0);
 const RAFT_IN = new Tile(2567, 9680, 0);
 const RAFT_OUT = new Tile(2606, 9692, 0);
-const ALOMONE_TILE = new Tile(2609, 9669, 0);
 const CUPBOARD = new Tile(2573, 3267, 1);
+
+const ALOMONE_NPC = 891;
+/** Alomone, level 13, who holds the armour. */
+const ALOMONE: OpenFight = {
+    melee: { foe: foeByNpc(ALOMONE_NPC)!, flick: true },
+    cast: [{ npc: ALOMONE_NPC, castTicks: 8 }],
+    cover: COVERS.alomone
+};
+const ALOMONE_ROOM: FightGround = { anchor: new Tile(2609, 9669, 0), guard: 1200 };
+const [ALOMONE_STAND] = COVERS.alomone.stands;
+/** Ticks Alomone may be gone for after somebody else's kill. */
+const ALOMONE_BACK = 110;
 
 // Why: the cave mouth is a teleport and the hideout has no walking exit, so these 2 are the only crossings the walker may pick itself.
 const HOPS: LadderHop[] = [
@@ -229,7 +244,7 @@ async function toHideout(log: (m: string) => void): Promise<boolean> {
         return true;
     }
     if (isUnderground(here) && !atCaveMouth(here)) {
-        log('hazeelcult: stranded on a sewer island — riding back to the cave mouth');
+        log('hazeelcult: stranded on a sewer island, riding back to the cave mouth');
         valvesTurned = false;
         await boardRaft(10, log);
         return false;
@@ -290,71 +305,33 @@ async function toSurface(log: (m: string) => void): Promise<boolean> {
     return walkWithHops(FOREST_TOP, 3, HOPS, log);
 }
 
-function armourOnFloor(): GroundItem | null {
-    return GroundItems.query().where(g => g.id === ARMOUR_OBJ).within(16).nearest();
-}
-
-async function takeArmour(log: (m: string) => void): Promise<boolean> {
-    if (heldId(ARMOUR_OBJ) > 0) {
-        return true;
-    }
-    const drop = armourOnFloor();
-    if (!drop) {
-        log('hazeelcult: no Carnillean armour on the hideout floor');
-        return false;
-    }
-    if (!(await drop.interact('Take'))) {
-        return false;
-    }
-    return Execution.delayUntil(() => heldId(ARMOUR_OBJ) > 0, 8000);
-}
+const armourOnFloor = (): GroundItem | null => GroundItems.query().where(g => g.id === ARMOUR_OBJ).within(16).nearest();
 
 // Why: `defeat_alomone_hazeel_cultist` drops the armour on every kill while no copy exists, so a despawned drop is recovered by fighting him again.
-async function slayAlomone(log: (m: string) => void): Promise<boolean> {
-    if (!(await Traversal.walkResilient(ALOMONE_TILE, { radius: 4, attempts: 3, timeoutMs: 90_000, log }))) {
+async function slayAlomone(style: FightStyle, log: (m: string) => void): Promise<boolean> {
+    if (!(await Traversal.walkResilient(ALOMONE_STAND, { radius: 2, attempts: 3, timeoutMs: 90_000, log }))) {
         return false;
     }
-    const alomone = Npcs.query().name('Alomone').action('Attack').within(12).nearest();
-    if (!alomone) {
-        log(`hazeelcult: no Alomone to attack near (${ALOMONE_TILE.x},${ALOMONE_TILE.z})`);
+    if (!(await findSceneTarget(followFoe(COVERS.alomone.ids), ALOMONE_BACK))) {
+        log('hazeelcult: no Alomone in the hideout');
         return false;
     }
-    const index = alomone.index;
-    Game.setCombatStyle('strength');
-    if (!(await alomone.interact('Attack'))) {
-        return false;
-    }
-    log('hazeelcult: fighting Alomone for the Carnillean armour');
-    const deadline = performance.now() + 90_000;
-    while (performance.now() < deadline) {
-        if (!Npcs.all().some(n => n.index === index && n.name === 'Alomone')) {
-            return true;
-        }
-        // Why: `Sustain.run` pumps the host's eat hook, so a fight held inside one custom step never eats without this.
-        await Sustain.run();
-        await Execution.delayTicks(1);
-    }
-    log('hazeelcult: Alomone outlasted the fight budget');
-    return false;
+    if (style === 'melee') Game.setCombatStyle('strength');
+    return runOpenFight(ALOMONE, style, ALOMONE_ROOM, log);
 }
 
-async function fetchArmour(log: (m: string) => void): Promise<boolean> {
+const fetchArmour = (snap: QuestSnapshot) => async (log: (m: string) => void): Promise<boolean> => {
     if (heldId(ARMOUR_OBJ) > 0) {
         return true;
     }
     if (!(await toHideout(log))) {
         return false;
     }
-    if (await takeArmour(log)) {
-        return true;
-    }
-    if (!(await slayAlomone(log))) {
+    if (!armourOnFloor() && !(await slayAlomone(styleNow(snap, ALOMONE), log))) {
         return false;
     }
-    // Why: `ai_queue3` adds the drop a few ticks after the corpse leaves the scene, so the first look at the floor is too early.
-    await Execution.delayUntil(() => armourOnFloor() !== null, 8000);
-    return takeArmour(log);
-}
+    return takeDrop(ARMOUR_OBJ, log);
+};
 
 function chat(stop: NpcStop): (log: (m: string) => void) => Promise<boolean> {
     return async log => {
@@ -458,6 +435,15 @@ function holdsArmour(snap: QuestSnapshot): boolean {
     return (snap.invIds?.get(ARMOUR_OBJ) ?? 0) > 0 || (snap.wornIds?.has(ARMOUR_OBJ) ?? false);
 }
 
+const KEEP = [ARMOUR_NAME, 'Coins', ...QUEST_RATIONS].map(name => name.toLowerCase());
+
+// Why: the hideout and the sewer islands have no way out but the raft, so nothing is fetched from there.
+/** The step that packs for Alomone while a bank is in reach; null when the pack beats him. */
+function packForAlomone(snap: QuestSnapshot): QuestStep | null {
+    const { tile } = snap;
+    return tile && isUnderground(tile) && !atCaveMouth(tile) ? null : armedSupplies(snap, ALOMONE, undefined, KEEP);
+}
+
 // Why: `~obj_gettotal` counts the bank too, so a banked suit stops Alomone dropping another and withdrawing is the only way on.
 function armourLeg(snap: QuestSnapshot): QuestStep {
     if (holdsArmour(snap)) {
@@ -465,7 +451,7 @@ function armourLeg(snap: QuestSnapshot): QuestStep {
     }
     // Why: no bank is reachable from the pocket, so the drop on the floor beside us comes before any bank question.
     if (snap.tile && inHideout(snap.tile)) {
-        return custom('take the Carnillean armour from the cult hideout', fetchArmour);
+        return fetchLeg(snap);
     }
     if (snap.bankKnown !== true) {
         return { kind: 'scanBank' };
@@ -473,8 +459,10 @@ function armourLeg(snap: QuestSnapshot): QuestStep {
     if ((snap.bankIds?.get(ARMOUR_OBJ) ?? 0) > 0) {
         return { kind: 'withdraw', items: [{ name: ARMOUR_NAME, id: ARMOUR_OBJ, qty: 1 }] };
     }
-    return custom('take the Carnillean armour from the cult hideout', fetchArmour);
+    return packForAlomone(snap) ?? fetchLeg(snap);
 }
+
+const fetchLeg = (snap: QuestSnapshot): QuestStep => custom('take the Carnillean armour from the cult hideout', fetchArmour(snap));
 
 export function decide(snap: QuestSnapshot): QuestStep {
     const journal = journalStep(snap.journal);
@@ -487,13 +475,14 @@ export function decide(snap: QuestSnapshot): QuestStep {
         return waitStep('this character joined the cult; the module runs the Carnillean side only');
     }
     switch (progress.stage) {
+        // Why: the bank is a walk east of everything the quest visits, so the one fight is packed for before the first of it.
         case HC_STAGE.NOT_STARTED:
-            return custom('ask Ceril Carnillean about the stolen armour', askCeril);
+            return packForAlomone(snap) ?? custom('ask Ceril Carnillean about the stolen armour', askCeril);
         case HC_STAGE.STARTED:
         case HC_STAGE.SPOKEN_CLIVET:
-            return custom('refuse Clivet at the cult cave', refuseClivet);
+            return packForAlomone(snap) ?? custom('refuse Clivet at the cult cave', refuseClivet);
         case HC_STAGE.REFUSED_CULT:
-            return custom('take the Carnillean armour from the cult hideout', fetchArmour);
+            return packForAlomone(snap) ?? fetchLeg(snap);
         case HC_STAGE.KILLED_ALOMONE:
             return armourLeg(snap);
         case HC_STAGE.RETURNED_ARMOUR:

@@ -49,6 +49,8 @@ export const COVERS = {
     rockElemental: { ids: [1023], stands: at(0, [2698, 9909]), beyond: true },
     /** The Jogres on Karamja's jungle edge, from the river bank west of them; it lies past the leash of all eight. */
     jogre: { ids: [113], stands: at(0, [2909, 3059]), beyond: true },
+    /** Alomone, from the west end of his room; he follows no further than three tiles. */
+    alomone: { ids: [891], stands: at(0, [2605, 9669]), beyond: true },
     /** The Tyras guard who steps out at the crossing into the king's camp, from the clearing north of it; the wood behind him leaves him nowhere to run. */
     tyrasGuard: { ids: [1203], stands: at(0, [2188, 3181]), beyond: true, stays: true },
     /** The Khazard Warlord, from south and west of the yard he keeps to. */
