@@ -1,4 +1,4 @@
-import { customStep as custom, waitStep as wait } from '../../engine/questSteps.js';
+import { customStep as custom, fightStep, waitStep as wait } from '../../engine/questSteps.js';
 import { TB_FOODS } from './loadout.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { questRecord } from '../../data/quests.js';
@@ -224,7 +224,7 @@ function bonesLeg(snap: QuestSnapshot): QuestStep {
         return custom('grind the Karambwanji into paste', grind(TB_ID.RAW_KARAMBWANJI, TB_ID.KARAMBWANJI_PASTE));
     }
     if (heldId(snap, TB_ID.JOGRE_BONES) === 0) {
-        return custom('kill a Jogre for its bones', killFor(TB_NPC.JOGRE, TB_TILE.JOGRES, [TB_ID.JOGRE_BONES], 'Jogre bones'));
+        return fightStep('kill a Jogre for its bones', killFor(TB_NPC.JOGRE, TB_TILE.JOGRES, [TB_ID.JOGRE_BONES], 'Jogre bones'));
     }
     return custom('burn the Jogre bones', burnJogreBones);
 }

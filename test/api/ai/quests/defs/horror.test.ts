@@ -297,7 +297,12 @@ describe('Dagannoth boss kit', () => {
             .toMatchObject({ kind: 'custom', name: 'restore full prayer at an altar' });
         expect(decide({ ...snap({ stage, tile: CAVERN, invIds: [[2434, 0]] }), prayer: 0 }))
             .toMatchObject({ kind: 'custom', name: 'leave the lighthouse to prepare for the cavern fight' });
-        expect(decide({ ...snap({ stage, tile: CAVERN }), prayerLevel: 39 })).toMatchObject({ kind: 'wait', reason: 'the cavern fight requires Prayer 40' });
+        expect(decide({ ...snap({ stage, tile: CAVERN }), prayerLevel: 39 }))
+            .toMatchObject({ kind: 'custom', name: 'leave the lighthouse to prepare for the cavern fight' });
+    });
+
+    test('trains the Prayer the cavern fight asks for', () => {
+        expect(decide({ ...snap({ stage }), prayerLevel: 39 })).toMatchObject({ kind: 'wait', prepareSkills: [{ skill: 'prayer', level: 40 }] });
     });
 
     test('gets basic casting gear when the bank has none', () => {

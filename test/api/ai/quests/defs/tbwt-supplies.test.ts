@@ -127,10 +127,10 @@ describe('tbwt flexible armour', () => {
         expect(step).toBeNull();
     });
 
-    test('waits rather than departing with empty armor slots', () => {
+    test('buys the missing armour rather than departing with empty slots', () => {
         spyOn(Skills, 'level').mockReturnValue(30);
         const step = prepare(snap({ ...ready, worn: ['Maple shortbow', 'Adamant arrow'] }));
-        expect(step?.kind).toBe('wait');
+        expect(step).toMatchObject({ kind: 'buy', qty: 1 });
     });
 });
 
@@ -272,10 +272,9 @@ describe('tbwt ranged kit', () => {
         expect(prepare({ ...state, attack: 40 })).toMatchObject({ kind: 'custom', name: 'wear Rune scimitar' });
     });
 
-    test('the monkey hunt names the missing ranged requirement', () => {
-        const step = prepare(snap({ ...sandwich, ranged: 20, bank: [['Magic shortbow', 1]], inv: [['lobster', 6], ['coins', 500]] }));
-        expect(step?.kind).toBe('wait');
-        expect(step?.kind === 'wait' && step.reason).toContain('Ranged 20');
+    test('the monkey hunt buys a bow the level allows when the banked one is too good', () => {
+        const step = prepare(snap({ ...sandwich, ranged: 20, worn: [...TB_ARMOUR], bank: [['Magic shortbow', 1]], inv: [['lobster', 6], ['coins', 500]] }));
+        expect(step).toMatchObject({ kind: 'buy', item: 'Oak shortbow' });
     });
 });
 

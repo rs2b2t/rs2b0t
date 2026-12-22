@@ -58,6 +58,7 @@ import {
     throwDoll
 } from './doll.js';
 import { OUT_OF_CAGES, outstandingCrossing, takeNextCrossing } from './railings.js';
+import { armAgain } from '../../shopGear.js';
 import { bowWorn, drawGear, fromBank, kitShortfall, meleeCarried, sourceKit, wearGear } from './supplies.js';
 
 function flag(snap: QuestSnapshot, name: string): boolean {
@@ -66,7 +67,8 @@ function flag(snap: QuestSnapshot, name: string): boolean {
 
 /** Everything the pass needs, drawn and worn while a bank is still reachable. */
 function outfit(snap: QuestSnapshot, area: UpassArea): QuestStep | null {
-    return area === 'mainland' ? sourceKit(snap) ?? wearGear(snap) : null;
+    if (area !== 'mainland') return null;
+    return sourceKit(snap) ?? wearGear(snap) ?? (meleeCarried(snap) ? null : armAgain(snap, UP_TILE.ARDOUGNE_BANK));
 }
 
 // Why: Koftik and the cave mouth are inside West Ardougne, which the navigator has no edge into; the wall is only crossed through the Plague City sewer with the kit already packed.

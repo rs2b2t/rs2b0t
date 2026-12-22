@@ -1,4 +1,4 @@
-import { customStep as custom, talkTo, waitForJournal, waitStep } from '../../engine/questSteps.js';
+import { customStep as custom, needCoins, talkTo, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { questRecord } from '../../data/quests.js';
 import { FOOD_FLOAT, QuestFood } from '../../food.js';
 import { gpShort } from '../../engine/provisioning.js';
@@ -46,7 +46,7 @@ export function excaliburPlan(snap: QuestSnapshot): QuestStep {
         return talkTo(LADY_OF_THE_LAKE);
     }
     if (gpShort(snap, EXCALIBUR_PRICE) > 0) {
-        return waitStep(`need ${EXCALIBUR_PRICE} gp to buy Excalibur back from the Lady of the Lake`);
+        return needCoins(EXCALIBUR_PRICE, `need ${EXCALIBUR_PRICE} gp to buy Excalibur back from the Lady of the Lake`);
     }
     return { kind: 'withdraw', items: [{ name: ITEM.COINS, qty: EXCALIBUR_PRICE }] };
 }

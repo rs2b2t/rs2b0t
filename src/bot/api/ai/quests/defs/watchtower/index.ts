@@ -1,4 +1,4 @@
-import { customStep, waitForJournal, waitStep } from '../../engine/questSteps.js';
+import { customStep, fightStep, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { Game } from '../../../../game/Game.js';
 import { clearSpace, fitSupplies, foodCount, WATCHTOWER_FOODS } from './loadout.js';
 import { QuestFood } from '../../food.js';
@@ -147,7 +147,7 @@ function stageTribes(snap: QuestSnapshot, area: WatchtowerArea): QuestStep {
             const food = [QuestFood.name || 'Lobster', 'Lobster', 'Swordfish', 'Tuna']
                 .find(name => (snap.inv.get(name.toLowerCase()) ?? 0) + (snap.bank?.get(name.toLowerCase()) ?? 0) >= 12)
                 ?? (QuestFood.name || 'Lobster');
-            bones = { kind: 'custom', name: 'kill a blue dragon for Dragon bones', run: log => huntDragonBones(food, log) };
+            bones = fightStep('kill a blue dragon for Dragon bones', log => huntDragonBones(food, log));
         }
         return bones
             ? at(area, 'yanille', bones)

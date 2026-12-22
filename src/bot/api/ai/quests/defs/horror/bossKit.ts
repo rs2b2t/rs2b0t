@@ -6,7 +6,8 @@ import { Equipment } from '../../../../equipment/Equipment.js';
 import { Game } from '../../../../game/Game.js';
 import { Prayer } from '../../../../prayer/Prayer.js';
 import { Reach } from '../../../../walking/Reach.js';
-import { customStep, waitStep } from '../../engine/questSteps.js';
+import { customStep, needLevels, waitStep } from '../../engine/questSteps.js';
+import { deadEnd } from '../../engine/sourcing.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { BOSS_FOOD, fightFood } from './food.js';
 import { ZAFF } from '../witchshouse/areas.js';
@@ -39,6 +40,8 @@ function makeRoom(snap: QuestSnapshot, inside: boolean): QuestStep {
 }
 
 const exitForKit = () => customStep('leave the lighthouse to prepare for the cavern fight', leaveForSupplies);
+
+const train = (levels: Record<string, number>, reason: string, inside: boolean): QuestStep => inside ? exitForKit() : needLevels(levels, reason);
 
 function castingGear(snap: QuestSnapshot, inside: boolean): QuestStep | null {
     const level = Math.min(snap.attack ?? 0, snap.magic ?? 0);
@@ -78,17 +81,17 @@ async function restorePrayer(log: (message: string) => void): Promise<boolean> {
 }
 
 export function bossKit(snap: QuestSnapshot, junior: boolean, inside: boolean): QuestStep | null {
-    if ((snap.magic ?? 0) < 13) return waitStep('the cavern fight requires Magic 13 for Fire Strike');
+    if ((snap.magic ?? 0) < 13) return train({ magic: 13 }, 'the cavern fight requires Magic 13 for Fire Strike', inside);
     const level = snap.prayerLevel ?? 0;
     const required = junior ? MELEE_PRAYER_LEVEL : MISSILES_PRAYER_LEVEL;
-    if (level < required) return waitStep(`the cavern fight requires Prayer ${required}`);
+    if (level < required) return train({ prayer: required }, `the cavern fight requires Prayer ${required}`, inside);
     if (snap.prayer === undefined) return waitStep('waiting for prayer points');
     if (!inside && !snap.bankKnown) return { kind: 'scanBank' };
     const refill = dosesFor(level, snap.prayer, level);
     if (refill && !inside) return customStep('restore full prayer at an altar', restorePrayer);
     if (inside && countDoses(snap.invIds) < refill) return exitForKit();
     const step = fightFood(snap, inside) ?? castingGear(snap, inside) ?? prayerKit(snap, junior, level);
-    if (inside && step && step.kind !== 'custom' && !(step.kind === 'wait' && !step.prepareItems && !step.prepareFood)) return exitForKit();
+    if (inside && step && step.kind !== 'custom' && deadEnd(step) === null) return exitForKit();
     const slots = step?.kind === 'withdraw' ? step.items.reduce((n, item) => n + item.qty, 0) : Number(step?.kind === 'buy');
     if (slots > (snap.freeSlots ?? 28)) return makeRoom(snap, inside);
     return step;

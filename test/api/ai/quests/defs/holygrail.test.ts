@@ -252,11 +252,12 @@ describe('Excalibur sourcing', () => {
         expect(step).toEqual({ kind: 'withdraw', items: [{ name: 'Coins', qty: 500 }] });
     });
 
-    test('with no coin anywhere it waits and says why', () => {
+    test('with no coin anywhere it asks for them and says why', () => {
         const bare = { ...snap({ bank: [] }), bankCoins: 0 };
         expect(excaliburPlan(bare)).toEqual({
             kind: 'wait',
-            reason: 'need 500 gp to buy Excalibur back from the Lady of the Lake'
+            reason: 'need 500 gp to buy Excalibur back from the Lady of the Lake',
+            prepareItems: [{ item: 'Coins', count: 500 }]
         });
     });
 });

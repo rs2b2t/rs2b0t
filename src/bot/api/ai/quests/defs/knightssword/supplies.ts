@@ -1,5 +1,5 @@
 import { questPickaxe } from '../../pickaxe.js';
-import { customStep, waitStep } from '../../engine/questSteps.js';
+import { customStep, needLevels, waitStep } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
@@ -226,7 +226,7 @@ export function ironBarsAt(snap: QuestSnapshot, miningLevel: number, smithingLev
         return withdraw([{ name: KS_NAME.IRON_BAR, qty: Math.min(2 - held, banked), id: KS_ID.IRON_BAR }]);
     }
     if (smithingLevel < 15) {
-        return waitStep('Smithing 15 is required to smelt iron bars; train Smithing or obtain and bank two Iron bars');
+        return needLevels({ smithing: 15 }, 'Smithing 15 is required to smelt iron bars; train Smithing or obtain and bank two Iron bars');
     }
     // Why: `mineRock` ignores its qty and mines one ore per invocation, so the batch is counted here.
     // Why: smelting on the first ore would walk the 130 tiles between Rimmington and the furnace 8 times.
@@ -234,7 +234,7 @@ export function ironBarsAt(snap: QuestSnapshot, miningLevel: number, smithingLev
         return customStep('smelt iron bars', smeltIron);
     }
     if (miningLevel < 15) {
-        return waitStep('Mining 15 is required to mine iron ore; train Mining or obtain and bank two Iron bars');
+        return needLevels({ mining: 15 }, 'Mining 15 is required to mine iron ore; train Mining or obtain and bank two Iron bars');
     }
     return pickaxeAt(snap, miningLevel)
         ?? { kind: 'mineRock', rock: 'Iron', item: KS_NAME.IRON_ORE, qty: ORE_PER_TRIP, anchor: KS_TILE.IRON_ROCKS };

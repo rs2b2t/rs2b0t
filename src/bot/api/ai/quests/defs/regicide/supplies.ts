@@ -3,7 +3,7 @@ import Tile from '../../../../../geometry/Tile.js';
 import { buyOrWait } from '../../engine/provisioning.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { RG_ITEM, RG_TILE, banked, carried, type RegicideItem } from './areas.js';
-import { FOOD_FLOAT, QUEST_FOOD_ITEMS, carriedRations, drawQuestRations } from '../../food.js';
+import { FOOD_FLOAT, QUEST_FOOD_ITEMS, carriedRations, drawQuestRations, needRations } from '../../food.js';
 import { PASS_ARROW_TARGET } from '../upass/areas.js';
 import { BOW_IDS, bowWorn } from '../upass/supplies.js';
 import { ITEM_DB } from '../../../../../data/itemdb.js';
@@ -160,6 +160,7 @@ export function sourceKit(snap: QuestSnapshot, kit: readonly Supply[] = KIT): Qu
         if (supply.item.id === RG_ITEM.SHARK.id) {
             const food = drawQuestRations(snap, supply.qty, RG_TILE.ARDOUGNE_BANK);
             if (food) return food;
+            if (carriedRations(snap) < (supply.min ?? supply.qty)) return needRations(supply.qty, `need food for ${supply.reason}`);
             continue;
         }
         if (supply.item.id === RG_ITEM.PICKAXE.id) {

@@ -1,4 +1,4 @@
-import { customStep as custom, talkTo, waitForJournal, waitStep } from '../../engine/questSteps.js';
+import { customStep as custom, fightStep, talkTo, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { prepareStrikes, STRIKE_CASTS, STRIKE_RUNES } from '../../strike.js';
 import { questRecord } from '../../data/quests.js';
 import { bankedId, heldId, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
@@ -101,7 +101,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
     }
 
     if (heldId(snap, WH_OBJ.SHED_KEY) > 0 || inShed(snap.tile)) {
-        return custom('unlock the shed and kill the experiment', killExperiment);
+        return fightStep('unlock the shed and kill the experiment', killExperiment);
     }
     if (!snap.bankKnown || bankedId(snap, WH_OBJ.SHED_KEY) > 0) {
         if (inGarden(snap.tile)) return custom('leave the garden safely to recover the shed key', leaveGarden);

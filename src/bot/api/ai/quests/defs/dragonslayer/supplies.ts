@@ -1,6 +1,6 @@
 import { VARROCK_ANVIL_STAND } from '../../../../acquisition/ToolAcquire.js';
 import { liveQuestPickaxe, questPickaxe } from '../../pickaxe.js';
-import { customStep as custom, waitStep } from '../../engine/questSteps.js';
+import { customStep as custom, needLevels, waitStep } from '../../engine/questSteps.js';
 import { findSceneTarget } from '../../exec/prompts.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
@@ -491,7 +491,7 @@ export const SUPPLY_GATHERS: Record<string, (snap: QuestSnapshot, need: number) 
     "wizard's mind bomb": snap => makeRoom(snap) ?? custom('buy a mind bomb at the Rising Sun', buyMindBomb),
     // A jug, then water, then clay, then the bowl: one free slot carries the lot.
     'unfired bowl': snap => Skills.effective('crafting') < 8
-        ? waitStep('Crafting 8 is required to make an unfired bowl; train Crafting or obtain and bank an Unfired bowl')
+        ? needLevels({ crafting: 8 }, 'Crafting 8 is required to make an unfired bowl; train Crafting or obtain and bank an Unfired bowl')
         : makeRoom(snap) ?? custom('make an unfired bowl', log => makeUnfiredBowl(snap, log)),
     plank: (snap, need) => !DragonSupplies.wildernessPlanks
         ? waitStep('Wilderness plank gathering is disabled; bank the remaining Planks to continue Dragon Slayer')

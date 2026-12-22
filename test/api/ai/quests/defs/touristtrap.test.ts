@@ -1129,7 +1129,7 @@ describe('Tourist Trap survival accounting', () => {
         expect(step.kind === 'withdraw' && step.items).toEqual([{ name: 'Trout', qty: 5 }]);
     });
 
-    test('fails explicitly when the configured food target is unavailable', () => {
+    test('asks for the configured food by name when it is unavailable', () => {
         const step = decide(snap({
             stage: TOURIST_TRAP_STAGE.STARTED,
             tile: MAINLAND,
@@ -1140,7 +1140,8 @@ describe('Tourist Trap survival accounting', () => {
         }));
         expect(step).toEqual({
             kind: 'wait',
-            reason: "configured Tourist Trap food 'Trout' unavailable: need 8, carried 0, banked 7"
+            reason: "configured Tourist Trap food 'Trout' unavailable: need 8, carried 0, banked 7",
+            prepareFood: { item: 'Trout', count: 8 }
         });
     });
 

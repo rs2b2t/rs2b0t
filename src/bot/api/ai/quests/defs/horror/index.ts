@@ -1,4 +1,4 @@
-import { customStep as custom, decideJournalStage, talkTo } from '../../engine/questSteps.js';
+import { customStep as custom, decideJournalStage, fightStep, talkTo } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
@@ -174,9 +174,9 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         case HD_STAGE.FIXING_LIGHTHOUSE:
             return repairTheLight(snap);
         case HD_STAGE.REPAIRED_LIGHTHOUSE:
-            return reachTheCavern(snap, custom('kill the dagannoth junior', fightJunior), true);
+            return reachTheCavern(snap, fightStep('kill the dagannoth junior', fightJunior), true);
         case HD_STAGE.DEFEATED_DAGJR:
-            return reachTheCavern(snap, custom('kill the Dagannoth mother', fightMother), false);
+            return reachTheCavern(snap, fightStep('kill the Dagannoth mother', fightMother), false);
         default:
             return { kind: 'done' };
     }

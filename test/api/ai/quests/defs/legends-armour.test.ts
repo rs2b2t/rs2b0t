@@ -40,9 +40,9 @@ test('keeps withdrawn lower armor through the junk deposit', () => {
     expect(junk).toEqual([]);
 });
 
-test('waits when no protective body is owned', () => {
+test('buys a body when none is owned', () => {
     spyOn(Skills, 'level').mockReturnValue(70);
-    expect(dressForCombat(snap())?.kind).toBe('wait');
+    expect(dressForCombat(snap())).toMatchObject({ kind: 'buy', qty: 1 });
 });
 
 test('still withdraws wearable Rune', () => {

@@ -1,5 +1,5 @@
 // docs/QUESTS.md
-import { customStep as custom, journalStep, talkTo, waitStep } from '../../engine/questSteps.js';
+import { customStep as custom, fightStep, journalStep, needCoins, talkTo, waitStep } from '../../engine/questSteps.js';
 import { prepareStrikes, STRIKE_RUNES } from '../../strike.js';
 import { questRecord } from '../../data/quests.js';
 import { bankedId, heldId as held } from '../../engine/snapshotItems.js';
@@ -85,7 +85,7 @@ export function karamjaFare(snap: QuestSnapshot): QuestStep | null {
     if (coins >= KARAMJA_FARE) return null;
     if (!snap.bankKnown) return { kind: 'scanBank' };
     if (coins + snap.bankCoins < KARAMJA_FARE) {
-        return waitStep(`the glider crash-lands on Karamja and only a ${KARAMJA_FARE}-coin ship comes back, but the pack holds ${coins} and the bank ${snap.bankCoins}`);
+        return needCoins(KARAMJA_FARE, `the glider crash-lands on Karamja and only a ${KARAMJA_FARE}-coin ship comes back, but the pack holds ${coins} and the bank ${snap.bankCoins}`);
     }
     const draw: QuestStep = { kind: 'withdraw', items: [{ name: 'Coins', qty: Math.min(FARE_DRAW - coins, snap.bankCoins) }] };
     return (coins === 0 ? roomFor(snap, 1) : null) ?? draw;
@@ -202,7 +202,7 @@ export function decideAt(snap: QuestSnapshot, roundsSearched: number): QuestStep
                 : custom(`lay twig ${twig + 1} of 4 on its pillar`, placeTwig(twig));
         }
         case GT_STAGE.UNLOCKED_TRAPDOOR:
-            return custom('take the trapdoor and kill the Black Demon', fightBlackDemon);
+            return fightStep('take the trapdoor and kill the Black Demon', fightBlackDemon);
         case GT_STAGE.DEFEATED_BLACK_DEMON:
             return talkTo(NARNODE_UNDER);
         case GT_STAGE.SEARCHING_DACONIA:

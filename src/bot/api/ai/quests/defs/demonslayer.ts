@@ -1,4 +1,4 @@
-import { customStep, journalStep, talkTo, waitStep } from '../engine/questSteps.js';
+import { customStep, fightStep, journalStep, talkTo, waitStep } from '../engine/questSteps.js';
 import { findSceneTarget } from '../exec/prompts.js';
 import { Execution } from '../../../execution/Execution.js';
 import { GameMessages } from '../../../chatbox/gameMessages.js';
@@ -357,7 +357,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (hunted && !(snap.tile && isUnderground(snap.tile))) { return waitStep(hunted); }
     if (snap.journal === 'notStarted') { return talkTo(GYPSY); }
 
-    if (worn(snap, 'Silverlight')) { return customStep('fight Delrith', fightDelrith); }
+    if (worn(snap, 'Silverlight')) { return fightStep('fight Delrith', fightDelrith); }
     if (has(snap, 'Silverlight')) { return { kind: 'equip', item: 'Silverlight' }; }
 
     if ((snap.invIds?.get(ROVIN_KEY_ID) ?? 0) > 0 && (snap.invIds?.get(TRAIBORN_KEY_ID) ?? 0) === 0) {

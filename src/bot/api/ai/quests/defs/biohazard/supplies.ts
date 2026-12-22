@@ -1,4 +1,4 @@
-import { waitStep } from '../../engine/questSteps.js';
+import { needCoins } from '../../engine/questSteps.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { BIO_ITEM, BIO_TILE, banked, held, owned, type BioItem } from './areas.js';
 
@@ -46,7 +46,7 @@ export function reclaim(snap: QuestSnapshot, item: BioItem, qty = 1): QuestStep 
 /** What a draw takes out; the suit itself is 10. */
 const PURSE = 1000;
 
-/** Coins for Thessalia. `blocking` waits when the bank has none; otherwise it lets the leg run on. */
+/** Coins for Thessalia. `blocking` asks for them when the bank has none; otherwise it lets the leg run on. */
 export function sourceCoins(snap: QuestSnapshot, floor: number, blocking = true): QuestStep | null {
     if (held(snap, BIO_ITEM.COINS) >= floor) {
         return null;
@@ -56,7 +56,7 @@ export function sourceCoins(snap: QuestSnapshot, floor: number, blocking = true)
     }
     const available = banked(snap, BIO_ITEM.COINS);
     if (available <= 0) {
-        return blocking ? waitStep('no coins banked for the priest gown') : null;
+        return blocking ? needCoins(floor, 'no coins banked for the priest gown') : null;
     }
     return withdraw([{ name: BIO_ITEM.COINS.name, id: BIO_ITEM.COINS.id, qty: Math.min(PURSE, available) }]);
 }

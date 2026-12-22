@@ -1,4 +1,4 @@
-import { customStep, waitStep } from '../../engine/questSteps.js';
+import { customStep, needCoins } from '../../engine/questSteps.js';
 import { findSceneTarget } from '../../exec/prompts.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
@@ -11,7 +11,7 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import { bankedName, hasName, heldName } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { talkChoosingBy } from '../../exec/primitives.js';
-import { FOOD_FLOAT, questFoodNames } from '../../food.js';
+import { FOOD_FLOAT, needRations, questFoodNames } from '../../food.js';
 import { COMBAT_FOODS, TENZING_BOOTS, TENZING_DONE_RULES } from '../trollstronghold/areas.js';
 import { AXES, hasAxe } from '../treegnome/supplies.js';
 import { plannedGear, wearAll } from '../trollstronghold/index.js';
@@ -240,7 +240,7 @@ export function prepare(snap: QuestSnapshot, zone: EadgarZone, foodWant = FOOD_T
     }
     if (!bootsReady) {
         if (held(snap, ER_ITEM.COINS) < BOOT_COST) {
-            return waitStep(`need ${BOOT_COST} gp for Climbing boots, the bank has none`);
+            return needCoins(BOOT_COST, `need ${BOOT_COST} gp for Climbing boots, the bank has none`);
         }
         return customStep('buy Climbing boots from Tenzing (12gp)', buyBoots);
     }
@@ -248,7 +248,7 @@ export function prepare(snap: QuestSnapshot, zone: EadgarZone, foodWant = FOOD_T
         return wearAll([ER_ITEM.CLIMBING_BOOTS.name]);
     }
     if (foodHeld(snap) === 0) {
-        return waitStep(`no food in the bank (tried ${foodNames().join(', ')})`);
+        return needRations(foodWant, `no food in the bank (tried ${foodNames().join(', ')})`);
     }
     return null;
 }

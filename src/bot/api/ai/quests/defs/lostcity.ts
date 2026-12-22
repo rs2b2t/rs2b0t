@@ -1,4 +1,4 @@
-import { customStep, talkTo, waitForJournal, waitStep } from '../engine/questSteps.js';
+import { blockedStep, customStep, needCoins, talkTo, waitForJournal, waitStep } from '../engine/questSteps.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
 import { findSceneTarget } from '../exec/prompts.js';
 import { Execution } from '../../../execution/Execution.js';
@@ -17,7 +17,7 @@ import { questRecord } from '../data/quests.js';
 import { bankedName as banked, hasName as held, heldName as heldCount, wornName as worn } from '../engine/snapshotItems.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { talkThrough, type NpcStop } from '../exec/primitives.js';
-import { FOOD_FLOAT, QuestFood } from '../food.js';
+import { FOOD_FLOAT, QuestFood, needRations } from '../food.js';
 import { prepareStrikes, STRIKE_CASTS } from '../strike.js';
 import { defeatTreeSpirit } from './lostcityCombat.js';
 import { dropProtected } from '../engine/dropGuard.js';
@@ -204,7 +204,7 @@ function sourceMainlandAxe(snap: QuestSnapshot): QuestStep | null {
         if (banked(snap, 'Coins') > 0) {
             return withdraw([{ name: 'Coins', qty: Math.min(1000, banked(snap, 'Coins')) }]);
         }
-        return waitStep('need coins for an axe from Bob');
+        return needCoins(100, 'need coins for an axe from Bob');
     }
     return { kind: 'buy', item: 'Bronze axe', qty: 1, shop: BOB_AXES, estGp: 100 };
 }
@@ -231,7 +231,7 @@ async function unequipAll(_log: (m: string) => void): Promise<boolean> {
 function sourceCombatFood(snap: QuestSnapshot): QuestStep | null {
     const food = selectedFood();
     if (!food) {
-        return waitStep('select a food item for the Lost City fights');
+        return blockedStep('select a food item for the Lost City fights');
     }
     const missing = LOST_CITY_FOOD_TARGET - heldCount(snap, food);
     if (missing <= 0) {
@@ -242,7 +242,7 @@ function sourceCombatFood(snap: QuestSnapshot): QuestStep | null {
     }
     const inBank = banked(snap, food);
     if (inBank < missing) {
-        return waitStep(`need ${missing - inBank} more ${food} in the bank (${LOST_CITY_FOOD_TARGET} combat food total)`);
+        return needRations(LOST_CITY_FOOD_TARGET, `need ${missing - inBank} more ${food} in the bank (${LOST_CITY_FOOD_TARGET} combat food total)`);
     }
     const space = makeAcquisitionSpace(snap, missing);
     if (space) {

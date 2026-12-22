@@ -1,4 +1,4 @@
-import { customStep as custom, journalStep, waitStep } from '../engine/questSteps.js';
+import { blockedStep, customStep as custom, journalStep, waitStep } from '../engine/questSteps.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
 import { normalizeJournal as normalize } from '../journalText.js';
 // docs/QUESTS.md
@@ -484,7 +484,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
         return waitStep('Hazeel Cult journal stage unavailable');
     }
     if (hasFlag(progress, EVIL)) {
-        return waitStep('this character joined the cult; the module runs the Carnillean side only');
+        return blockedStep('this character joined the cult; the module runs the Carnillean side only');
     }
     switch (progress.stage) {
         case HC_STAGE.NOT_STARTED:

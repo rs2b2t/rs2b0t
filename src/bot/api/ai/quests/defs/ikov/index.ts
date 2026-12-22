@@ -1,5 +1,5 @@
 // docs/QUESTS.md
-import { customStep, talkTo, waitForJournal, waitStep } from '../../engine/questSteps.js';
+import { customStep, needLevels, talkTo, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { spilloverStep } from '../../engine/provisioning.js';
 import { Game } from '../../../../game/Game.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
@@ -134,7 +134,7 @@ function warriorStep(snap: QuestSnapshot): QuestStep {
         ?? usable.find(bow => held(snap, bow.id) > 0) ?? usable[0];
     if (!bow) {
         const first = owned[0];
-        return waitStep(first ? `need Ranged ${first.ranged} to wield ${first.name}` : 'need a strung yew or magic bow');
+        return first ? needLevels({ ranged: first.ranged }, `need Ranged ${first.ranged} to wield ${first.name}`) : waitStep('need a strung yew or magic bow');
     }
     if (!snap.wornIds?.has(bow.id)) {
         const withdraw = withdrawFor(snap, [{ ...bow, qty: 1 }]);

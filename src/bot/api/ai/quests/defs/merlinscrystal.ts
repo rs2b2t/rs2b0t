@@ -1,4 +1,4 @@
-import { customStep, talkTo, waitForJournal, waitStep } from '../engine/questSteps.js';
+import { customStep, fightStep, talkTo, waitForJournal, waitStep } from '../engine/questSteps.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
 import { Quests } from '../../../ui/questlog/Quests.js';
 import { EventSignal } from '../../../execution/EventSignal.js';
@@ -731,7 +731,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
     const hasWax = has(snap, WAX);
 
     if (!hasBones) {
-        return customStep('kill a Giant bat for bones', killGiantBat);
+        return fightStep('kill a Giant bat for bones', killGiantBat);
     }
     if (!hasUnlit && !hasLit && !hasWax) {
         return refetch(snap, BUCKET) ?? customStep('gather wax for the black candle', getWax);

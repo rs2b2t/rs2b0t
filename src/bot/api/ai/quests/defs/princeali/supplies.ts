@@ -1,7 +1,7 @@
 import { questPickaxes } from '../../pickaxe.js';
 // docs/reference/quest-provisioning.md
 import { planItemFromBank } from '../../engine/provisioning.js';
-import { customStep, waitStep } from '../../engine/questSteps.js';
+import { blockedStep, customStep, needCoins } from '../../engine/questSteps.js';
 import { driveDialog, gotoNpc, talkStrict, type NpcStop } from '../../exec/primitives.js';
 import type Tile from '../../../../../geometry/Tile.js';
 import { Inventory, type InvItem } from '../../../../inventory/Inventory.js';
@@ -74,7 +74,7 @@ export function sourceCoins(snap: QuestSnapshot, floor: number, top: number): Qu
         if (purse >= TOLL_GP) {
             return null;
         }
-        return waitStep('no coins in the bank for shops, dialogue purchases and the toll gate');
+        return needCoins(floor, 'no coins in the bank for shops, dialogue purchases and the toll gate');
     }
     return withdrawFrom([{ name: PA_ITEM.COINS.name, id: PA_ITEM.COINS.id, qty: Math.min(top - purse, available) }]);
 }
@@ -121,7 +121,7 @@ async function askNed(stop: NpcStop, log: (m: string) => void): Promise<boolean>
 /** Ned's rope or wig talk, held back while Dragon Slayer has him hired for its voyage. */
 export function nedStep(stop: NpcStop, what: string): QuestStep {
     if (nedOnVoyage(nedVoyageSeenAt, Date.now(), Quests.status('Dragon Slayer'))) {
-        return waitStep(`Ned is hired for the Dragon Slayer voyage to Crandor and makes no ${what} until that ship sails; sail to Crandor in Dragon Slayer first, or bank a ${what}`);
+        return blockedStep(`Ned is hired for the Dragon Slayer voyage to Crandor and makes no ${what} until that ship sails; sail to Crandor in Dragon Slayer first, or bank a ${what}`);
     }
     return customStep(`ask Ned for a ${what}`, log => askNed(stop, log));
 }

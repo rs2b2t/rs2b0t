@@ -1,5 +1,5 @@
 // docs/QUESTS.md
-import { customStep, prepareItem, waitStep } from '../../engine/questSteps.js';
+import { customStep, needLevels, prepareItem } from '../../engine/questSteps.js';
 import { UNBANKABLE_IDS } from '../../engine/room.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
@@ -334,7 +334,7 @@ interface SupplyWants {
 export function suppliesStep(snap: QuestSnapshot, wants: SupplyWants, fletchingLevel?: number): QuestStep | null {
     const needBow = wants.bow && !IKOV_BOWS.some(bow => heldOrBanked(snap, bow.id) > 0);
     if (needBow && fletchingLevel !== undefined && fletchingLevel < 65) {
-        return waitStep('need Fletching 65 to make a Yew shortbow, or a strung yew or magic bow');
+        return needLevels({ fletching: 65 }, 'need Fletching 65 to make a Yew shortbow, or a strung yew or magic bow');
     }
     // Why: Aemad's is in East Ardougne and the rest of the kit is a Catherby-Seers loop, so the axe is bought on the way out.
     if (needBow && axeOutstanding(snap)) {

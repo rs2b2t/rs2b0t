@@ -1,4 +1,4 @@
-import { customStep, talkTo, waitStep } from '../../engine/questSteps.js';
+import { customStep, needLevels, talkTo } from '../../engine/questSteps.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
@@ -143,7 +143,7 @@ export function sickleStep(snap: QuestSnapshot, miningLevel?: number, smithingLe
         return withdraw(NS_NAME.SILVER_BAR, NS_ID.SILVER_BAR);
     }
     if ((smithingLevel ?? Skills.level('smithing')) < 20) {
-        return waitStep('need 20 Smithing to smelt silver, or a Silver bar or Silver sickle in the bank');
+        return needLevels({ smithing: 20 }, 'need 20 Smithing to smelt silver, or a Silver bar or Silver sickle in the bank');
     }
     if (heldId(snap, NS_ID.SILVER_ORE) > 0) {
         return customStep('smelt a silver bar', smeltSilver);

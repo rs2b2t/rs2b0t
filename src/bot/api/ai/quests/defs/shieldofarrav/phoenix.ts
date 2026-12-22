@@ -1,4 +1,4 @@
-import { customStep, waitStep } from '../../engine/questSteps.js';
+import { customStep, fightStep, waitStep } from '../../engine/questSteps.js';
 import { CANT_REACH, GameMessages } from '../../../../chatbox/gameMessages.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
@@ -223,7 +223,7 @@ export function phoenixStep(snap: QuestSnapshot): QuestStep {
             if (heldId(snap, SOA_ID.REPORT) > 0 || flags.has('report-held')) {
                 return customStep('hand the report to Straven', handInReport);
             }
-            return customStep('kill Jonny the beard for the report', killJonny);
+            return fightStep('kill Jonny the beard for the report', killJonny);
 
         case SOA_STAGE.PHOENIX_JOINED: {
             // Why: `[oploc1,phoenixopenchest]` and `~obj_gettotal` both count the bank, so a banked half or key is never re-issued and only a withdraw gets it back.

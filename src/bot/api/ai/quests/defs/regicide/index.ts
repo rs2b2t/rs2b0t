@@ -6,6 +6,7 @@ import { Skills } from '../../../../skills/Skills.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { formatTile } from '../../engine/trace.js';
+import { armAgain } from '../../shopGear.js';
 import { BOW_IDS, drawGear, meleeCarried, wearGear } from '../upass/supplies.js';
 import { upassArea } from '../upass/areas.js';
 import {
@@ -60,6 +61,11 @@ function flag(snap: QuestSnapshot, name: string): boolean {
 // Why: Distillation and forest pickups need free slots; deposit only when removable items exist or the planner repeats a no-op bank step.
 const SLOTS_NEEDED = 6;
 
+/** A melee weapon from the pack, the bank or a shop, or null once one is carried. */
+function rearm(snap: QuestSnapshot): QuestStep | null {
+    return wearGear(snap, 'weapon') ?? (meleeCarried(snap) ? null : armAgain(snap, RG_TILE.ARDOUGNE_BANK));
+}
+
 /** Everything Tirannwn consumes, drawn and worn while a bank is still reachable. */
 function outfit(snap: QuestSnapshot, area: RegicideArea): QuestStep | null {
     if (area !== 'mainland') {
@@ -69,7 +75,7 @@ function outfit(snap: QuestSnapshot, area: RegicideArea): QuestStep | null {
     if (junk && (snap.freeSlots ?? SLOTS_NEEDED) < SLOTS_NEEDED) {
         return { kind: 'deposit', keep: QUEST_RATIONS, keepIds: KEEP_IDS, bank: RG_TILE.ARDOUGNE_BANK };
     }
-    return wearGear(snap, 'weapon') ?? sourceKit(snap);
+    return rearm(snap) ?? sourceKit(snap);
 }
 
 // Why: past the Arandar palisade there's one shop and no bank, and the way back in is the Underground Pass walked end to end, so a pack short of the kit stops on the mainland and says what's missing.
@@ -101,7 +107,7 @@ function crossIn(snap: QuestSnapshot): QuestStep {
     const area = regicideArea(snap.tile);
     // Why: shaped only on the mainland: from inside the pass a bank step aims the walk at Ardougne, the wrong side of every crossing already made.
     if (area === 'mainland') {
-        const shaped = (carryingBomb ? managePack(snap, returnRun(snap)) : null) ?? sourceKit(snap, kit);
+        const shaped = (carryingBomb ? managePack(snap, returnRun(snap)) : null) ?? sourceKit(snap, kit) ?? rearm(snap);
         if (shaped) {
             return shaped;
         }

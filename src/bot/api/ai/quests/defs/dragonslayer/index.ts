@@ -1,4 +1,4 @@
-import { customStep as custom, talkTo, waitForJournal, waitStep } from '../../engine/questSteps.js';
+import { customStep as custom, fightStep, needLevels, talkTo, waitForJournal } from '../../engine/questSteps.js';
 import { findSceneTarget } from '../../exec/prompts.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
@@ -870,15 +870,15 @@ function hullErrand(snap: QuestSnapshot): QuestStep | null {
         qty: planksWanted * SHIP_REPAIR.nailsPerPlank,
         source: (s, need) => {
             if (Skills.effective('smithing') < 34) {
-                return waitStep('Smithing 34 is required to make nails; train Smithing or obtain and bank Nails');
+                return needLevels({ smithing: 34 }, 'Smithing 34 is required to make nails; train Smithing or obtain and bank Nails');
             }
             if ((s.inv.get('steel bar') ?? 0) === 0) {
                 const bars = steelBarsForNails(need);
                 if ((s.inv.get('iron ore') ?? 0) < bars && Skills.effective('mining') < 15) {
-                    return waitStep('Mining 15 is required for iron ore; train Mining or obtain iron ore, steel bars or Nails');
+                    return needLevels({ mining: 15 }, 'Mining 15 is required for iron ore; train Mining or obtain iron ore, steel bars or Nails');
                 }
                 if ((s.inv.get('coal') ?? 0) < bars * 2 && Skills.effective('mining') < 30) {
-                    return waitStep('Mining 30 is required for coal; train Mining or obtain coal, steel bars or Nails');
+                    return needLevels({ mining: 30 }, 'Mining 30 is required for coal; train Mining or obtain coal, steel bars or Nails');
                 }
             }
             return custom(
@@ -1005,7 +1005,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (!passageOpen) {
         return custom('open the secret passage out of Crandor', unlockShortcut);
     }
-    return custom('kill Elvarg', killElvarg);
+    return fightStep('kill Elvarg', killElvarg);
 }
 
 export const dragonslayer: QuestModule = {
