@@ -31,8 +31,10 @@ const HALF_PACK = PACK / 2;
 /** Magic levels tried for the one from which Strikes win: where a better one is learnt, then every tenth. */
 const MAGIC_STEPS = [5, 9, 13, 20, 30, 40, 50, 60, 70, 80, 90, 99];
 
+// Why: an altar fills the bar on the way to the fight, so a low one does not send the account for runes.
+/** The fewest bites that win a fight on a full prayer bar; null when `most` do not. */
 const least = (snap: QuestSnapshot, plan: PlannedFight, most: number): number | null =>
-    leastFood(snap, [plan], foodHealAmount(QuestFood.name ?? 'Trout'), most);
+    leastFood({ ...snap, prayer: snap.prayerLevel }, [plan], foodHealAmount(QuestFood.name ?? 'Trout'), most);
 
 // Why: a random event ends the step with some of the runes spent, and the trip to the bank to make them up costs more than the casts the pack still holds.
 /** Whether the account is by one of a cover's stands with a Strike left to cast. */

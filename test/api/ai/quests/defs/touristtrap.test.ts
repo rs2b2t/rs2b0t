@@ -287,9 +287,9 @@ describe('Tourist Trap visible-stage decision matrix', () => {
             action: 'start Tourist Trap with Irena'
         },
         {
-            name: 'stage 1 challenges the captain from the desert',
+            name: 'stage 1 taunts the captain and fights him in one leg',
             snapshot: snap({ stage: 1, tile: CAPTAIN, worn: DESERT_WORN }),
-            action: 'provoke the Mercenary Captain'
+            action: 'provoke and defeat the Mercenary Captain'
         },
         {
             name: 'stage 3 resumes through the dialogue-provoked solo fight',
@@ -671,7 +671,7 @@ describe('Tourist Trap disguise and rescue restart matrix', () => {
         expect(decide(state)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Steel pickaxe', qty: 1 }] });
         expect(decide({ ...state, attack: 40 })).toMatchObject({ kind: 'withdraw', items: [{ name: 'Rune pickaxe', qty: 1 }] });
         const equipped = snap({ stage: 1, tile: CAPTAIN, worn: [...DESERT_OUTFIT, 'Rune pickaxe'] });
-        expect(customName(decide({ ...equipped, mining: 41, attack: 40 }))).toBe('provoke the Mercenary Captain');
+        expect(customName(decide({ ...equipped, mining: 41, attack: 40 }))).toBe('provoke and defeat the Mercenary Captain');
     });
 
     test('stage 19 replaces a missing pickaxe before spending another Shantay pass', () => {
@@ -710,7 +710,7 @@ describe('Tourist Trap disguise and rescue restart matrix', () => {
             const wornPieces = DESERT_OUTFIT.filter((_, index) => (mask & (1 << index)) !== 0);
             const heldPieces = DESERT_OUTFIT.filter((_, index) => (mask & (1 << index)) === 0).map(name => [name, 1] as const);
             const step = decide(snap({ stage: 1, tile: CAPTAIN, inv: heldPieces, worn: [...wornPieces, 'Bronze pickaxe'] }));
-            expect(customName(step)).toBe(mask === 7 ? 'provoke the Mercenary Captain' : 'wear the camp-safe desert loadout');
+            expect(customName(step)).toBe(mask === 7 ? 'provoke and defeat the Mercenary Captain' : 'wear the camp-safe desert loadout');
         }
     });
 
@@ -1154,7 +1154,7 @@ describe('Tourist Trap survival accounting', () => {
             food: 0,
             kebabs: 0
         }));
-        expect(customName(step)).toBe('provoke the Mercenary Captain');
+        expect(customName(step)).toBe('provoke and defeat the Mercenary Captain');
     });
 
     test('quest-ration mode tops up to eight on the mainland and accepts eight in the desert', () => {

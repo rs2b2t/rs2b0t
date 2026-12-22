@@ -154,6 +154,12 @@ function drawRations(snap: QuestSnapshot, bouts: readonly Bout[], foods: readonl
     return null;
 }
 
+/** The step that fills a bar too low to flick on; null when it is not, or the account has no Protect from Melee. */
+export function altarStep(snap: QuestSnapshot): QuestStep | null {
+    const dry = (snap.prayerLevel ?? 0) >= PROTECT_LEVEL.melee && (snap.prayer ?? 0) < FLICK_POINTS;
+    return dry ? { kind: 'custom', name: 'restore prayer at an altar', run: restorePrayer } : null;
+}
+
 /** The step that packs the food a planned fight takes, or a row of them met on one pack: a bank draw, an altar for one that is flicked, an order for the host, or a wait that names why no food wins. Null when the pack wins or a level is unread. */
 export function rationStep(snap: QuestSnapshot, plans: PlannedFight | readonly PlannedFight[], foods: readonly string[], bank?: Tile, worn?: Iterable<number>): QuestStep | null {
     const bouts = boutsOf(snap, [plans].flat(), [...worn ?? snap.wornIds ?? []]);
@@ -161,8 +167,8 @@ export function rationStep(snap: QuestSnapshot, plans: PlannedFight | readonly P
     const verdict = planBouts(bouts, held);
     if (verdict.ok) return null;
     const flicks = bouts.some(({ plan }) => plan.flick);
-    const praysMelee = (snap.prayerLevel ?? 0) >= PROTECT_LEVEL.melee;
-    if (flicks && praysMelee && (snap.prayer ?? 0) < FLICK_POINTS) return { kind: 'custom', name: 'restore prayer at an altar', run: restorePrayer };
+    const altar = flicks ? altarStep(snap) : null;
+    if (altar) return altar;
     if (!snap.bankKnown) return { kind: 'scanBank', bank };
     const room = snap.freeSlots ?? PACK;
     const items = drawRations(snap, bouts, foods, held, room);
@@ -171,7 +177,8 @@ export function rationStep(snap: QuestSnapshot, plans: PlannedFight | readonly P
         const count = fewest(bouts, foodHealAmount(item), room + held.length);
         if (count !== null) return { kind: 'wait', reason: `restock ${count} ${item} to fight ${[...new Set(bouts.map(({ plan }) => plan.foe.name))].join(', ')}`, prepareFood: { item, count } };
     }
-    return { kind: 'wait', reason: flicks && !praysMelee ? `${verdict.why}; Protect from Melee, Prayer ${PROTECT_LEVEL.melee}, spares most of the food` : verdict.why };
+    const unprotected = flicks && (snap.prayerLevel ?? 0) < PROTECT_LEVEL.melee;
+    return { kind: 'wait', reason: unprotected ? `${verdict.why}; Protect from Melee, Prayer ${PROTECT_LEVEL.melee}, spares most of the food` : verdict.why };
 }
 
 /** The same for fights with a way back to the bank between them: it leaves the last ones for another trip where one pack does not win them all. */
