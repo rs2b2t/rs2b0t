@@ -1,4 +1,5 @@
 import { QUEST_RATIONS } from '../../food.js';
+import { sparedFrom } from '../../prayer.js';
 import { Reachability } from '../../../../../event/webwalk/geometry/Reachability.js';
 import { customStep as custom, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { questRecord } from '../../data/quests.js';
@@ -57,7 +58,7 @@ import {
     searchCages,
     throwDoll
 } from './doll.js';
-import { passStyle, passSupplies, winsWithoutPrayer } from './fights.js';
+import { KALRAG_BY_FOOD, passStyle, passSupplies } from './fights.js';
 import { OUT_OF_CAGES, outstandingCrossing, takeNextCrossing } from './railings.js';
 import { bowWorn, drawGear, fromBank, kitShortfall, meleeCarried, sourceKit, wearGear } from './supplies.js';
 
@@ -358,7 +359,7 @@ export const upass: QuestModule = {
         return onShelf(tile) ? 'temple-shelf' : 'orb-corridor';
     },
     record: questRecord('upass'),
-    pray: { protect: 'melee', potions: 2, optional: winsWithoutPrayer },
+    pray: { protect: 'melee', potions: 2, optional: sparedFrom(KALRAG_BY_FOOD) },
     bank: UP_TILE.ARDOUGNE_BANK,
     ownsInventory: true,
     readProgress: readUpassProgress,

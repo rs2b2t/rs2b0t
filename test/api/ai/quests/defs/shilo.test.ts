@@ -14,6 +14,7 @@ import { evaluate } from '#/bot/api/ai/quests/EligibilityEvaluator.js';
 import { flagValue, hasFlag } from '#/bot/api/ai/quests/engine/types.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { QuestLoadout } from '#/bot/api/ai/quests/gear.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
 import type { QuestProgress, QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { decisionSnapshot } from './decision-snapshot.fixture.js';
 
@@ -48,6 +49,9 @@ const PROVISIONED = new Map<number, number>([
     [SV_ITEM.COINS.id, 5000],
     [SV_ITEM.BONES.id, 3]
 ]);
+
+/** Scimitar, chainbody, platelegs, full helm and kiteshield. */
+const RUNE = [1333, 1113, 1079, 1163, 1201];
 
 /** The configured food is Trout by default, so a Lobster bank proves the fallback. */
 const FOOD_BANK = new Map<string, number>([['lobster', 20]]);
@@ -491,6 +495,12 @@ describe('shilo decide — Ah Za Rhoon and the crafts', () => {
     });
 });
 
+/** An account of one level in rune, with the beads on. */
+const fighter = (level: number, prayer = 1): Partial<QuestSnapshot> => ({
+    attack: level, strength: level, defence: level, hitpoints: level + 3, prayerLevel: prayer, prayer,
+    wornIds: new Set([SV_ITEM.DEAD_BEADS.id, ...RUNE])
+});
+
 describe('shilo decide — the tomb', () => {
     const tomb = (ids: [number, number][], tile = KARAMJA, wornIds: number[] = [], flags: string[] = []) =>
         decide(snapshot({
@@ -507,20 +517,8 @@ describe('shilo decide — the tomb', () => {
         expect(step.kind === 'equip' && step.item).toBe('Beads of the dead');
     });
 
-    test('wearing them, it draws the float and enters', () => {
-        const food = tomb([[SV_ITEM.BONE_KEY.id, 1]], KARAMJA, [SV_ITEM.DEAD_BEADS.id]);
-        expect(withdrawn(food)).toEqual([{ name: 'Lobster', qty: 8 }]);
-
-        const inv = new Map([...PROVISIONED, [SV_ITEM.BONE_KEY.id, 1]]);
-        const step = decide(snapshot({
-            progress: progress(SV_STAGE.UNLOCKED_RASH_TOMB),
-            invIds: inv,
-            inv: new Map([['lobster', 8]]),
-            bank: FOOD_BANK,
-            wornIds: new Set([SV_ITEM.DEAD_BEADS.id]),
-            tile: KARAMJA
-        }));
-        expect(name(step)).toContain("enter Rashiliyia's tomb");
+    test('wearing them, it enters', () => {
+        expect(name(tomb([[SV_ITEM.BONE_KEY.id, 1]], KARAMJA, [SV_ITEM.DEAD_BEADS.id]))).toContain("enter Rashiliyia's tomb");
     });
 
     test('in the entry corridor it opens the ancient gate', () => {
@@ -708,42 +706,99 @@ describe('shilo decide — pockets a step enters itself', () => {
 });
 
 describe('shilo decide — the tomb larder', () => {
-    const readyForTomb = (food: number, bank = FOOD_BANK) => decide(snapshot({
-        progress: progress(SV_STAGE.UNLOCKED_RASH_TOMB),
-        invIds: carrying([SV_ITEM.BONE_KEY.id, 1]),
+    const readyForTomb = (o: Partial<QuestSnapshot>, food = 0) => decide(snapshot({
+        progress: progress(SV_STAGE.UNLOCKED_TOMBDOOR),
+        invIds: carrying(),
         inv: new Map([['lobster', food]]),
-        bank,
-        wornIds: new Set([SV_ITEM.DEAD_BEADS.id]),
-        tile: KARAMJA
+        bank: FOOD_BANK,
+        tile: KARAMJA,
+        ...o
     }));
+    const drawn = (o: Partial<QuestSnapshot>, food = 0) => withdrawn(readyForTomb(o, food))?.[0]?.qty ?? 0;
 
-    test('an empty pack draws food before the tomb', () => {
-        expect(withdrawn(readyForTomb(0))).toEqual([{ name: 'Lobster', qty: 8 }]);
+    test('the food is what the three bodies and an Undead One take', () => {
+        expect(drawn(fighter(45))).toBeGreaterThan(drawn(fighter(60)));
+        expect(drawn(fighter(60))).toBeGreaterThan(0);
+        expect(name(readyForTomb(fighter(60), drawn(fighter(60))))).toContain("enter Rashiliyia's tomb");
     });
 
-    test('four is enough to go in, a top-up is a return crossing', () => {
-        expect(name(readyForTomb(4))).toContain("enter Rashiliyia's tomb");
+    test('a strong account goes in on an empty pack', () => {
+        expect(name(readyForTomb(fighter(85)))).toContain("enter Rashiliyia's tomb");
+    });
+
+    test('Protect from Melee takes them all without food from the thirties', () => {
+        expect(name(readyForTomb(fighter(30, 43)))).toContain("enter Rashiliyia's tomb");
+    });
+
+    test('a bar run dry is filled at an altar first', () => {
+        expect(name(readyForTomb({ ...fighter(30, 43), prayer: 2 }))).toBe('restore prayer at an altar');
+    });
+
+    test('the bodies already down are not packed for', () => {
+        const ghost = { ...fighter(45), progress: progress(SV_STAGE.UNLOCKED_TOMBDOOR, ['naza:2']) };
+        expect(drawn(ghost)).toBeLessThan(drawn(fighter(45)));
+    });
+
+    test('lost remains bring all three back, whatever the journal says', () => {
+        const again = { ...fighter(45), progress: progress(SV_STAGE.UNLOCKED_TOMBDOOR, ['naza:3']) };
+        expect(drawn(again)).toBe(drawn(fighter(45)));
+    });
+
+    test('an account no pack brings through all three takes one a trip', () => {
+        const weak = fighter(38);
+        const food = drawn(weak);
+        expect(food).toBeGreaterThan(10);
+        expect(food).toBeLessThan(20);
+        const inside = { ...weak, tile: at(2892, 9487) };
+        expect(name(readyForTomb(inside, food))).toContain('tomb dolmen');
+        const zombieDown = { ...inside, progress: progress(SV_STAGE.UNLOCKED_TOMBDOOR, ['naza:1']) };
+        expect(name(readyForTomb(zombieDown, 1))).toContain('leave the tomb chamber');
+        expect(name(readyForTomb({ ...zombieDown, tile: at(2929, 9515) }, 1))).toContain('ancient gate back out');
+    });
+
+    test('with all three down it takes the remains, food or none', () => {
+        const step = readyForTomb({ ...fighter(38), tile: at(2892, 9487), progress: progress(SV_STAGE.UNLOCKED_TOMBDOOR, ['naza:3']) });
+        expect(name(step)).toContain('tomb dolmen');
+    });
+
+    test('what the tomb has no use for is banked before the food is drawn', () => {
+        const step = readyForTomb({ ...fighter(45), inv: new Map([['hammer', 1], ['chisel', 1], ['bones', 3]]) });
+        expect(step).toMatchObject({ kind: 'deposit', exactKeep: true });
+        expect(step.kind === 'deposit' && step.keep).toContain('bones');
+        expect(step.kind === 'deposit' && step.keep).not.toContain('hammer');
     });
 
     test('the food the script was given wins over the fallbacks', () => {
         const chosen = QuestFood.name;
         QuestFood.name = 'Shark';
         try {
-            const step = readyForTomb(0, new Map([['lobster', 20], ['shark', 20]]));
-            expect(withdrawn(step)).toEqual([{ name: 'Shark', qty: 8 }]);
+            expect(withdrawn(readyForTomb({ ...fighter(45), bank: new Map([['lobster', 20], ['shark', 20]]) }))?.[0]?.name).toBe('Shark');
         } finally {
             QuestFood.name = chosen;
         }
     });
 
-    test('a bank with none of it waits at the door rather than entering', () => {
-        const step = readyForTomb(0, new Map());
-        expect(step.kind).toBe('wait');
-        expect(step.kind === 'wait' && step.reason).toContain('no food');
+    test('an empty larder asks for the food, and a hopeless fight names the prayer that wins it', () => {
+        const bare = readyForTomb({ ...fighter(45), bank: new Map() });
+        expect(bare.kind === 'wait' && bare.prepareFood?.count).toBeGreaterThan(5);
+        const hopeless = readyForTomb({ ...fighter(20), bank: new Map() });
+        expect(hopeless.kind === 'wait' && hopeless.reason).toContain('Prayer 43');
     });
+});
 
-    test('it draws what the bank has when that is short of the float', () => {
-        expect(withdrawn(readyForTomb(0, new Map([['tuna', 3]])))).toEqual([{ name: 'Tuna', qty: 3 }]);
+describe('shilo prayer', () => {
+    test('Prayer 43 is trained for an account the food does not carry', () => {
+        const spared = shilo.pray?.optional;
+        const at40 = (level: number): boolean => {
+            const restore = stubProps(Skills, { level: () => level });
+            try {
+                return typeof spared === 'function' && spared();
+            } finally {
+                restore();
+            }
+        };
+        expect(at40(39)).toBe(false);
+        expect(at40(40)).toBe(true);
     });
 });
 

@@ -4,6 +4,7 @@ import { Game } from '../../game/Game.js';
 import { Inventory } from '../../inventory/Inventory.js';
 import { Prayer, pressPrayer } from '../../prayer/Prayer.js';
 import { PrayerFlick } from '../../prayer/PrayerFlick.js';
+import { Skills } from '../../skills/Skills.js';
 import type { QuestPrayer, ProtectionKind } from './engine/types.js';
 
 /** Points at which a dose is worth more than the swing it costs. */
@@ -29,6 +30,9 @@ export const PRAYER_POTION = 'Prayer potion(4)';
 
 /** Every dose form, so a half-used flask still counts as a dose in the pack. */
 export const PRAYER_POTION_IDS: readonly number[] = [2434, 139, 141, 143];
+
+/** The `optional` of a quest whose fights an account of this Attack, Strength and Defence wins on food alone. */
+export const sparedFrom = (level: number) => (): boolean => ['attack', 'strength', 'defence'].every(skill => Skills.level(skill) >= level);
 
 export type PrayerAction = 'none' | 'protect' | 'drink' | 'drop';
 

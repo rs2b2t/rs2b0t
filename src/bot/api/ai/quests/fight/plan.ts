@@ -3,7 +3,9 @@ import type Tile from '../../../../geometry/Tile.js';
 import { ITEMS_BY_ID, ITEMS_BY_NAME } from '../../../../data/itemIndex.js';
 import { foodHealAmount } from '../../../combat/food.js';
 import type { QuestSnapshot, QuestStep } from '../engine/types.js';
+import { restorePrayer } from '../exec/altar.js';
 import { QuestFood } from '../food.js';
+import { PROTECT_LEVEL } from '../prayer.js';
 import { fightEatLine } from './decide.js';
 import { archerVs, fighterVs, foePeakHit, ourHitChance, wornBonuses, type Fighter, type Foe } from './melee.js';
 import { foodBites, judgeFight, meleePhase, simulateFight, type PrayerSupply } from './model.js';
@@ -35,12 +37,15 @@ export interface FightAccount {
 /** Food the host can be asked for when a full pack of the configured one does not win. */
 const STRONGER_FOODS = ['Lobster', 'Swordfish', 'Shark'];
 const PACK = 28;
+/** Points under which a flicked fight is planned as one without prayer: it spends one every five ticks that go into a walk or a bite. */
+export const FLICK_POINTS = 10;
 
 /** The account in a snapshot as this foe meets it; null while a level is unread. */
 export function fightAccount(snap: QuestSnapshot, foe: Foe, worn: Iterable<number> = snap.wornIds ?? [], arrows?: number): FightAccount | null {
     const { attack, strength, ranged, defence, magic = 1, hitpoints } = snap;
     if (!attack || !strength || !defence || !hitpoints) return null;
-    const prayer = snap.prayerLevel ? { points: snap.prayer ?? 0, level: snap.prayerLevel, doses: 0, flicked: true } : undefined;
+    const { prayer: points = 0, prayerLevel } = snap;
+    const prayer = prayerLevel && points >= FLICK_POINTS ? { points, level: prayerLevel, doses: 0, flicked: true } : undefined;
     const bonuses = wornBonuses(worn);
     const fighter = arrows === undefined
         ? fighterVs({ attack, strength, defence, magic }, bonuses, foe)
@@ -144,19 +149,22 @@ function drawRations(snap: QuestSnapshot, bouts: readonly Bout[], foods: readonl
     return null;
 }
 
-/** The step that packs the food a planned fight takes, or a row of them met on one pack: a bank draw, an order for the host, or a wait that names why no food wins. Null when the pack wins or a level is unread. */
+/** The step that packs the food a planned fight takes, or a row of them met on one pack: a bank draw, an altar for one that is flicked, an order for the host, or a wait that names why no food wins. Null when the pack wins or a level is unread. */
 export function rationStep(snap: QuestSnapshot, plans: PlannedFight | readonly PlannedFight[], foods: readonly string[], bank?: Tile, worn?: Iterable<number>): QuestStep | null {
     const bouts = boutsOf(snap, [plans].flat(), [...worn ?? snap.wornIds ?? []]);
     const held = foodBites(snap.inv, foods);
     const verdict = planBouts(bouts, held);
     if (verdict.ok) return null;
+    const flicks = bouts.some(({ plan }) => plan.flick);
+    const praysMelee = (snap.prayerLevel ?? 0) >= PROTECT_LEVEL.melee;
+    if (flicks && praysMelee && (snap.prayer ?? 0) < FLICK_POINTS) return { kind: 'custom', name: 'restore prayer at an altar', run: restorePrayer };
     if (!snap.bankKnown) return { kind: 'scanBank', bank };
     const room = snap.freeSlots ?? PACK;
     const items = drawRations(snap, bouts, foods, held, room);
     if (items) return { kind: 'withdraw', items, bank };
     for (const item of [QuestFood.name ?? 'Trout', ...STRONGER_FOODS]) {
         const count = fewest(bouts, foodHealAmount(item), room + held.length);
-        if (count !== null) return { kind: 'wait', reason: `restock ${count} ${item} to fight ${bouts.map(({ plan }) => plan.foe.name).join(', ')}`, prepareFood: { item, count } };
+        if (count !== null) return { kind: 'wait', reason: `restock ${count} ${item} to fight ${[...new Set(bouts.map(({ plan }) => plan.foe.name))].join(', ')}`, prepareFood: { item, count } };
     }
-    return { kind: 'wait', reason: verdict.why };
+    return { kind: 'wait', reason: flicks && !praysMelee ? `${verdict.why}; Protect from Melee, Prayer ${PROTECT_LEVEL.melee}, spares most of the food` : verdict.why };
 }

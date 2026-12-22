@@ -1,13 +1,10 @@
 import { ITEM_BONUS_DB } from '../../../../../data/itembonusdb.js';
 import { ITEMS_BY_ID } from '../../../../../data/itemIndex.js';
 import Tile from '../../../../../geometry/Tile.js';
-import { nearestAltar } from '../../../../altar/Altars.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
-import { Game } from '../../../../game/Game.js';
-import { Prayer } from '../../../../prayer/Prayer.js';
-import { Reach } from '../../../../walking/Reach.js';
 import { customStep, waitStep } from '../../engine/questSteps.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
+import { restorePrayer } from '../../exec/altar.js';
 import { PRAYER_POTION_IDS } from '../../prayer.js';
 import { BOSS_FOOD, fightFood } from './food.js';
 import { ZAFF } from '../witchshouse/areas.js';
@@ -71,11 +68,6 @@ function castingGear(snap: QuestSnapshot, inside: boolean): QuestStep | null {
     return null;
 }
 
-async function restorePrayer(log: (message: string) => void): Promise<boolean> {
-    const here = Game.tile();
-    const altar = here && await nearestAltar(here);
-    return !!altar && await Reach.locOp({ name: altar.loc, near: altar.tile, op: 'Pray-at', expect: () => Prayer.full(), log }) === 'done';
-}
 
 /** What the fights in the cavern take besides runes: the levels, a full bar from outside, food and casting gear. */
 export function bossKit(snap: QuestSnapshot, inside: boolean): QuestStep | null {

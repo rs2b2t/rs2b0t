@@ -77,9 +77,10 @@ long it stays, what the quest adds to the account's hits, whether Protect from M
 and returns the step that packs the fewest bites `judgeFight` accepts:
 
 1. null when the pack already wins, or while a level is unread;
-2. a bank draw, the food that heals most without overheal first;
-3. a `wait` with `prepareFood`, for the configured food or a stronger one;
-4. a `wait` that names why no pack of food wins.
+2. a prayer at an altar, for a flicked fight with the level and under ten points;
+3. a bank draw, the food that heals most without overheal first;
+4. a `wait` with `prepareFood`, for the configured food or a stronger one;
+5. a `wait` that names why no pack of food wins.
 
 An account that wins without a bite and keeps half its hitpoints is asked for no food. A list of
 fights is planned as one row on one pack, each starting on the hitpoints and food the last one left.

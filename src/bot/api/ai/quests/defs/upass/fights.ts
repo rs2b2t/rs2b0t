@@ -3,7 +3,7 @@ import { ITEMS_BY_ID } from '../../../../../data/itemIndex.js';
 import type Tile from '../../../../../geometry/Tile.js';
 import { foodHealAmount } from '../../../../combat/food.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
-import { Skills } from '../../../../skills/Skills.js';
+
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { fightByHand, runOpenFight, takeDrop } from '../../exec/openFight.js';
 import { findSceneTarget, settleScene } from '../../exec/prompts.js';
@@ -48,7 +48,7 @@ export const DEMONS: readonly PassFight[] = [
 const KALRAG: PlannedFight = { foe: foeByNpc(UP_NPC.KALRAG)!, flick: true };
 
 /** Attack, Strength and Defence at which Kalrag falls to a sword and the food the pack has room for. */
-const KALRAG_BY_FOOD = 50;
+export const KALRAG_BY_FOOD = 50;
 /** Rations that leave the pack room for the orbs and what else the quest hands out. */
 const MOST_FOOD = 14;
 
@@ -58,8 +58,6 @@ const CAST_TICKS = 3000;
 const RESPAWN_TICKS = 110;
 const SIGHT = 20;
 
-/** Whether the account needs no protection prayer to win the pass's fights. */
-export const winsWithoutPrayer = (): boolean => ['attack', 'strength', 'defence'].every(skill => Skills.level(skill) >= KALRAG_BY_FOOD);
 
 interface Ahead {
     shot: PassFight[];
@@ -81,9 +79,7 @@ const plansOf = ({ shot, kalrag }: Ahead): PlannedFight[] => [...shot.map(({ mel
 function rations(snap: QuestSnapshot, plans: readonly PlannedFight[]): QuestStep | null {
     if (plans.length === 0) return null;
     const room = Math.max(0, Math.min(snap.freeSlots ?? MOST_FOOD, MOST_FOOD - carriedRations(snap)));
-    const step = rationStep({ ...snap, freeSlots: room }, plans, QUEST_RATIONS, UP_TILE.ARDOUGNE_BANK);
-    if (step?.kind !== 'wait' || step.prepareFood) return step;
-    return { ...step, reason: `${step.reason}; Protect from Melee, Prayer 43, spares most of that food` };
+    return rationStep({ ...snap, freeSlots: room }, plans, QUEST_RATIONS, UP_TILE.ARDOUGNE_BANK);
 }
 
 /** The step that packs what the fights ahead take: food where the account wins them all by hand, else food for Kalrag and Strikes for the rest. */

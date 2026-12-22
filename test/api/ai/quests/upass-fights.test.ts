@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 
 import { UP_ITEM, UP_NPC, UP_TILE } from '#/bot/api/ai/quests/defs/upass/areas.js';
 import * as bridge from '#/bot/api/ai/quests/defs/upass/bridge.js';
-import { DEMONS, fightKalrag, PALADINS, passStyle, passSupplies, winDrop, winsWithoutPrayer } from '#/bot/api/ai/quests/defs/upass/fights.js';
+import { DEMONS, fightKalrag, PALADINS, passStyle, passSupplies, winDrop } from '#/bot/api/ai/quests/defs/upass/fights.js';
 import { upass } from '#/bot/api/ai/quests/defs/upass/index.js';
 import { UP_FLAG, UP_STAGE } from '#/bot/api/ai/quests/defs/upass/journal.js';
 import { questPreparationRequest } from '#/bot/api/ai/quests/engine/preparationPolicy.js';
@@ -83,9 +83,9 @@ test('Prayer 43 is trained only by an account that Kalrag beats on food', () => 
     const trains = () => questPreparationRequest(upass, 'Lobster', 'notStarted')?.skills?.some(({ skill }) => skill === 'prayer');
     try {
         levels(49);
-        expect([winsWithoutPrayer(), trains()]).toEqual([false, true]);
+        expect(trains()).toBe(true);
         levels(50);
-        expect([winsWithoutPrayer(), trains()]).toEqual([true, false]);
+        expect(trains()).toBe(false);
     } finally {
         mock.restore();
     }

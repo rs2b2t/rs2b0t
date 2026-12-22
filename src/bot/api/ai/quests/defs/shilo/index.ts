@@ -4,6 +4,7 @@ import { Quests } from '../../../../ui/questlog/Quests.js';
 import { questRecord } from '../../data/quests.js';
 import { flagValue, hasFlag, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
 import { FOOD_FLOAT } from '../../food.js';
+import { sparedFrom } from '../../prayer.js';
 import { SV_ITEM, SV_TILE, shiloArea, type ShiloArea, type ShiloItem } from './areas.js';
 import {
     buryZadimus,
@@ -28,6 +29,7 @@ import {
 } from './cairn.js';
 import { prepareFindsTrip } from './finds.js';
 import { SV_STAGE, readShiloProgress } from './journal.js';
+import { BODIES_BY_FOOD, readyForDolmen, tombRations } from './nazastarool.js';
 import {
     climbRashRocks,
     enterRashTomb,
@@ -45,7 +47,6 @@ import {
     FOOD_FALLBACKS,
     KARAMJA_PURSE,
     banked,
-    foodHeld,
     held,
     owned,
     sourceBones,
@@ -61,11 +62,6 @@ import {
 /** 3 recesses in the tomb door, one bone each. */
 const TOMB_BONES = 3;
 
-/** Enough to survive a Nazastarool phase and the Undead Ones between them. */
-const TOMB_FOOD = FOOD_FLOAT;
-
-// Why: a top-up is a return crossing to Ardougne, so a pack a few short still goes in; below this the tomb isn't worth entering.
-const TOMB_FOOD_MIN = 4;
 
 // Why: only coins, bones and food come from off the island, and there's no bank here until the quest opens Shilo's, so provisioning only runs on the mainland.
 
@@ -115,7 +111,7 @@ function provision(snap: QuestSnapshot, area: ShiloArea): QuestStep | null {
     if (area !== 'karamja' || onKaramja(snap.tile)) {
         return null;
     }
-    const food = sourceFood(snap, TOMB_FOOD);
+    const food = sourceFood(snap, FOOD_FLOAT);
     // Why: an empty larder is only fatal at the tomb door, so it waits there.
     return sourceCoins(snap, KARAMJA_PURSE) ?? sourceBones(snap, TOMB_BONES) ?? (food?.kind === 'wait' ? null : food);
 }
@@ -263,8 +259,7 @@ function bonesWanted(snap: QuestSnapshot): number {
 
 /** Nothing can be fetched from inside, so the bones and the food go in with us. */
 function tombSupplies(snap: QuestSnapshot, bones: number): QuestStep | null {
-    const food = foodHeld(snap) < TOMB_FOOD_MIN ? sourceFood(snap, TOMB_FOOD) : null;
-    return (bones > 0 ? sourceBones(snap, bones) : null) ?? food;
+    return (bones > 0 ? sourceBones(snap, bones) : null) ?? tombRations(snap);
 }
 
 /** Beads on before anything else: the gate summons Rashiliyia for anyone without them. */
@@ -321,6 +316,10 @@ function stageBoss(snap: QuestSnapshot, area: ShiloArea): QuestStep {
             return recoverFromBank(snap, SV_ITEM.RASH_CORPSE) ?? waitStep('the remains are unreachable');
         }
         return inTheOpenOrIn(area, 'berviriusTomb', step("lay the remains on Bervirius' dolmen", deliverCorpse));
+    }
+    const wayOut = area.startsWith('rash') && !readyForDolmen(snap) ? escapePocket(area) : null;
+    if (wayOut) {
+        return wayOut;
     }
     if (area === 'rashInner') {
         return step('search the tomb dolmen', workTheDolmen);
@@ -410,6 +409,7 @@ export const shilo: QuestModule = {
     readProgress: readShiloProgress,
     // This object is built at import, before the food setting is read; the host merges the configured food in.
     sustain: { foods: [...FOOD_FALLBACKS], eatBelowHp: 0.6 },
+    pray: { protect: 'melee', optional: sparedFrom(BODIES_BY_FOOD) },
     decide
 };
 

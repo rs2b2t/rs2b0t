@@ -62,7 +62,7 @@ in three shapes and `prayerUpkeep()` is called from each:
 |---|---|---|
 | a loop that already runs `Sustain` | the quester's `Sustain` hook | Horror from the Deep, Troll Stronghold |
 | a loop that owns the bot for minutes | the loop itself | Fremennik Trials, Vampire Slayer |
-| a [`fight` step](quest-fight-step.md) with `pray` | the quester's `Sustain` hook, for as long as the step holds it | Tree Gnome Village, Hero's Quest, Dragon Slayer, Legends' Quest, Underground Pass, Fight Arena without runes |
+| a [`fight` step](quest-fight-step.md) with `pray` | the quester's `Sustain` hook, for as long as the step holds it | Tree Gnome Village, Hero's Quest, Dragon Slayer, Legends' Quest, Underground Pass, Shilo Village, Fight Arena without runes |
 | a leg run by `underProtection` | the same, until the leg ends | Family Crest's gold room |
 
 | Situation | Action |
