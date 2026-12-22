@@ -38,6 +38,17 @@ export function drawQuestRations(snap: QuestSnapshot, target: number, bank?: Til
     return null;
 }
 
+/** Hitpoints under which the foes along a road can kill an account that only walks past them. */
+const SMALL_BAR = 35;
+/** Bites one way past them takes from such an account. */
+const ONE_WAY = 3;
+
+/** The food an account with a small bar takes past the foes along a road; null for a larger bar, for a pack that holds enough, and when the bank has none. */
+export function roadRations(snap: QuestSnapshot, bank?: Tile): QuestStep | null {
+    const small = (snap.hitpoints ?? SMALL_BAR) < SMALL_BAR;
+    return small && carriedRations(snap) < ONE_WAY ? drawQuestRations(snap, FOOD_FLOAT, bank) : null;
+}
+
 export const QuestFood = { name: 'Trout' as string | null };
 
 export function questFoodNames(fallbacks: readonly string[], configured = QuestFood.name): string[] {

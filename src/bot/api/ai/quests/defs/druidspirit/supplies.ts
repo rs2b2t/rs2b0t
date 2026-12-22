@@ -8,7 +8,7 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import { cachedBankId as bankedId, heldId } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { findSceneTarget } from '../../exec/prompts.js';
-import { carriedRations, drawQuestRations, FOOD_FLOAT } from '../../food.js';
+import { roadRations } from '../../food.js';
 import { pickaxeAt } from '../knightssword/supplies.js';
 import { BOB, DOMMIK, inGrotto, inSwamp, NS_ID, NS_LOC, NS_NAME, NS_TILE, URHNEY } from './areas.js';
 
@@ -45,19 +45,9 @@ export function amulet(snap: QuestSnapshot): QuestStep | null {
 }
 
 // Why: a missed jump over the stones to the camp takes up to seven hitpoints, and three in four are missed at Agility 1; the ghasts and the decay take three at a time besides.
-/** Hitpoints under which the swamp alone can kill on the quest's way through it. */
-const SWAMP_HITPOINTS = 35;
-/** Bites one way through the swamp takes from such an account. */
-const ONE_WAY = 3;
-
-/** The food a small bar takes into the swamp; null for a larger one, for one already in there, and when the bank has none. */
-export function swampRations(snap: QuestSnapshot): QuestStep | null {
-    const small = (snap.hitpoints ?? SWAMP_HITPOINTS) < SWAMP_HITPOINTS;
-    if (!small || inSwamp(snap.tile) || inGrotto(snap.tile) || carriedRations(snap) >= ONE_WAY) {
-        return null;
-    }
-    return drawQuestRations(snap, FOOD_FLOAT);
-}
+/** The food a small bar takes into the swamp; null for one already in there. */
+export const swampRations = (snap: QuestSnapshot): QuestStep | null =>
+    inSwamp(snap.tile) || inGrotto(snap.tile) ? null : roadRations(snap);
 
 /** Walk to the furnace and complete the resulting make menu. */
 async function atFurnace(

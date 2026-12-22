@@ -64,8 +64,7 @@ click Attack:
 
 `fightFromCover` runs that to the foe's death for a quest with no loop of its own. Both take off
 what lowers magic attack and turn auto-retaliate and autocast off, since either would walk the
-account out of cover. No protection prayer is raised: from cover nothing lands, and a press would
-drop the spell that is waiting.
+account out of cover. No prayer is raised: nothing lands there, and a press drops a waiting spell.
 
 ## A room with more of them
 
@@ -109,6 +108,7 @@ wizards hunt there too, so the quest waits for 16.
 
 The guard of the crossing into King Tyras's camp never wanders, so with `stays: true` he is shot from
 the full ten tiles, at (2188, 3181), every 6 ticks: a hit has nowhere to send him but out of reach.
+The brown bear west of Lumbridge is hit as often from (3161, 3241), and Alomone from (2605, 9669).
 
 The three paladins of the Underground Pass share a shelf with two passages off it, and each of them
 drops an account nine tiles from his own spawn. From two stands each, out along those passages, a
