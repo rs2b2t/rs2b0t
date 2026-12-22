@@ -44,6 +44,18 @@ showed. It holds the prayer, at a point every five ticks, while:
 The next blow is never sooner than the rate after the last, so a foe that pauses is waited for
 with the prayer up.
 
+## When the account casts
+
+A spell waits for the account's delay, and any press drops it, so a fight that casts cannot time
+presses to the foe. It presses the prayer down and up again in one tick instead. The server reads
+both before a single npc moves, so the prayer covers every swing, and the five-tick timer starts
+anew. [`renewProtection()`](../../src/bot/api/ai/quests/prayer.ts) does that every three ticks at
+most, and only when no spell is waiting: once the rune of the last one is gone, or while the
+caster stands idle. It stops arrows and spells as well as blows, from any number of foes. A press
+that comes later than five ticks after the last costs a point.
+
+Horror from the Deep fights the Dagannoth mother that way, with 26 points for the longest fight.
+
 ## The live side
 
 `PrayerFlick.start(prayer)` presses from the server's tick, so a loop that waits on a bite or a
@@ -52,15 +64,16 @@ no swing because a swing waits on the weapon's delay. `stop()` puts the prayer d
 ends stops it too.
 
 It reads the account's own hitmarks, blocked blows included, and the npcs that face it. Only
-melee is timed. An arrow or a spell lands ticks after its blow was decided, so the other two
-protections are held.
+melee is timed. An arrow or a spell lands ticks after its blow was decided, so in a melee fight
+the other two protections are held.
 
 ## In quests
 
 [`prayerUpkeep()`](../../src/bot/api/ai/quests/prayer.ts) flicks whenever a quest's declared
 protection is melee, and drinks a dose at `FLICK_FLOOR` (8 points) instead of `PRAYER_FLOOR` (25).
-A fight that casts its own spells calls `holdProtection(kind, true)`, as each press would drop the
-spell that is waiting. One fought [from cover](quest-covers.md) calls `holdProtection('none')`.
+A fight that casts its own spells calls `raiseProtection(kind)`, which holds it steadily, as each
+press would drop the spell that is waiting. One fought [from cover](quest-covers.md) against a foe
+that only swings calls `holdProtection('none')`.
 
 ## See also
 

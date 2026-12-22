@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { actions, reader } from '#/bot/adapter/ClientAdapter.js';
 import Tile from '#/bot/geometry/Tile.js';
 import { DirectNavigator } from '#/bot/event/webwalk/DirectNavigator.js';
 import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
 import { CoverCaster, fightFromCover } from '#/bot/api/ai/quests/coverFight.js';
-import { QuestPrayerState } from '#/bot/api/ai/quests/prayer.js';
+import { holdProtection, QuestPrayerState } from '#/bot/api/ai/quests/prayer.js';
 import { Autocast } from '#/bot/api/magic/Autocast.js';
 import { Equipment } from '#/bot/api/equipment/Equipment.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
@@ -12,6 +12,7 @@ import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
 import { Npc } from '#/bot/api/model/Npc.js';
+import { Prayer } from '#/bot/api/prayer/Prayer.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { Sustain } from '#/bot/api/sustain/Sustain.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
@@ -130,6 +131,46 @@ describe('fighting from cover', () => {
         foe = foeAt(99, 100);
         expect(await new CoverCaster({ stands: [STAND, NEXT] }, quiet).act(foe)).toBe(true);
         expect(casts).toEqual([[100, 100]]);
+    });
+
+    test('throws the spell it is told to, counted by the rune that spell burns', async () => {
+        const thrown: string[] = [];
+        const counted = new Set<string>();
+        restore.push(
+            stubProps(Game, { castOnNpc: async spell => { thrown.push(spell); clicked = true; return true; } }),
+            stubProps(Inventory, { count: name => { counted.add(name); return runes; } })
+        );
+        const caster = new CoverCaster({ stands: [STAND] }, quiet, () => 'Fire Bolt');
+        expect(await caster.act(foe!)).toBe(true);
+        expect(thrown).toEqual(['Fire Bolt']);
+        expect([...counted]).toEqual(['Chaos rune']);
+        expect(await new CoverCaster({ stands: [STAND] }, quiet, () => null).act(foe!)).toBe(false);
+    });
+
+    test('holding, it walks back to the stand and casts nothing', async () => {
+        here = STAND.translate(2, 0);
+        const caster = new CoverCaster({ stands: [STAND] }, quiet);
+        for (let i = 0; i < 4; i++) await caster.hold();
+        expect(here).toMatchObject({ x: 100, z: 100 });
+        expect(casts).toEqual([]);
+    });
+
+    test('a steadily held prayer is pressed afresh only once the spell has gone off', async () => {
+        const presses: { runes: number; com: number }[] = [];
+        restore.push(
+            stubProps(Prayer, { active: () => true }),
+            stubProps(actions, { ifButton: com => { presses.push({ runes, com }); return true; } })
+        );
+        holdProtection('missiles', true);
+        try {
+            const caster = new CoverCaster({ stands: [STAND] }, quiet);
+            expect(await caster.act(foe!)).toBe(true);
+            expect(presses.length).toBeGreaterThanOrEqual(2);
+            expect(presses.length % 2).toBe(0);
+            expect(new Set(presses.map(press => press.runes))).toEqual(new Set([49]));
+        } finally {
+            holdProtection(null);
+        }
     });
 
     test('past the leash it shoots from the nearest stand that sees the foe, and never goes to draw it', async () => {

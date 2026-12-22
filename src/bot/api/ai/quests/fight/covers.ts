@@ -13,6 +13,8 @@ const at = (level: number, ...tiles: readonly [number, number][]): Tile[] => til
 
 // Why: every stand here is walked against the engine's own npc steps and sight ray in covers.test.ts; a tile that only looks safe does not belong in the table.
 export const COVERS = {
+    /** The dagannoth junior and his mother in her fighting forms, east of Jossik. Each is set down near the account or the cavern's middle, and from none of those tiles does either get beside the first stand. */
+    dagannoth: { ids: [1347, 1351, 1352, 1353, 1354, 1355, 1356], stands: at(0, [2523, 4634], [2519, 4633]) },
     /** Dad, inside the Arena Entrance. */
     dad: { ids: [1125], stands: at(0, [2897, 3618], [2897, 3617], [2897, 3619]) },
     /** The southern Troll General, in a room too narrow for him to come out of. */
@@ -73,6 +75,8 @@ export interface CoverLook {
     reached: boolean;
     /** The stand sees the foe in casting range. */
     clear: boolean;
+    /** The foe is after the account and took a step since the last look. */
+    coming: boolean;
 }
 
 /** Ticks a stand waits for the foe to come into sight before it goes to draw it. */
@@ -96,6 +100,7 @@ export class CoverWatch {
             this.clearAt = look.tick;
             return 'cast';
         }
+        if (look.coming) this.clearAt = look.tick;
         if (!look.reached && look.tick - this.clearAt < BLIND_TICKS) return 'wait';
         this.clearAt = look.tick;
         return 'lure';

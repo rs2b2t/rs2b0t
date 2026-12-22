@@ -33,6 +33,7 @@ in sight. The ground comes from `test/fixtures/quest-arenas.json`, which
 
 | Foe | Size | Stand | Held and in sight |
 |---|---|---|---|
+| Dagannoth junior and mother | 2, 3 | (2523, 4634) | 95% and up, all of the tiles they are set down on |
 | Dad | 3 | (2897, 3618) | all |
 | Troll General, south room | 2 | (2826, 10078) level 2 | all |
 | Black demon, Grand Tree | 3 | (2472, 9865) | all |
@@ -65,6 +66,23 @@ click Attack:
 what lowers magic attack and turn auto-retaliate and autocast off, since either would walk the
 account out of cover. No protection prayer is raised: from cover nothing lands, and a press would
 drop the spell that is waiting.
+
+## A foe that shoots as well
+
+The Dagannoth mother picks melee or a ranged volley of up to 24 at each change of colour, and
+turns to melee for good when she finds Protect from Missiles up. Behind the rock at (2523, 4634)
+melee gets her nowhere, so under that one prayer she lands nothing.
+[The caster keeps it from draining](prayer-flicking.md#when-the-account-casts). Her junior only
+swings and needs no prayer.
+
+Jossik calls them, and his scene holds the account still while the junior is set down two to five
+tiles from it. A walk clicked on his last page closes that page and goes on under the hold, so
+the account talks from (2519, 4635) and is on the stand when the scene ends. From there none of
+the tiles the junior can land on leads to the account.
+
+Each colour takes its own element, or a weapon the account does not carry, and those two windows
+are waited out in cover. The junior takes any spell, so he gets the strongest that leaves the
+mother her share of the runes.
 
 ## Past the leash
 

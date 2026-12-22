@@ -1,4 +1,4 @@
-import { customStep, prepareItem, waitStep } from '../../engine/questSteps.js';
+import { customStep, waitStep } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { ITEMS_BY_NAME } from '../../../../../data/itemIndex.js';
 import Tile from '../../../../../geometry/Tile.js';
@@ -17,7 +17,8 @@ import { questPickaxe } from '../../pickaxe.js';
 import {
     ARCHERY_SHOP, GENERAL_SHOP, HD_ID, HD_ITEM, HD_LOC, HD_TILE, RUNE_SHOP, SWORD_SHOP
 } from './areas.js';
-import { countDoses, doseDraw, dosesFor, fightPrayerNeed, MAX_FIGHT_DOSES } from './prayer.js';
+import { runeCost } from '../../strike.js';
+import { MISSILES_PRAYER_LEVEL } from './prayer.js';
 
 export { bankedId, heldId };
 
@@ -47,6 +48,17 @@ const RUNES: readonly { id: number; name: string; qty: number }[] = [
     { id: HD_ID.DEATH_RUNE, name: HD_ITEM.DEATH_RUNE, qty: 80 },
     { id: HD_ID.CHAOS_RUNE, name: HD_ITEM.CHAOS_RUNE, qty: 80 }
 ];
+
+// Why: below the bolts both dagannoths fall to Strikes, which take four times the casts and burn no chaos or death rune.
+const STRIKE_RUNES: typeof RUNES = [
+    { id: HD_ID.AIR_RUNE, name: HD_ITEM.AIR_RUNE, qty: 350 },
+    { id: HD_ID.WATER_RUNE, name: HD_ITEM.WATER_RUNE, qty: 120 },
+    { id: HD_ID.EARTH_RUNE, name: HD_ITEM.EARTH_RUNE, qty: 200 },
+    { id: HD_ID.FIRE_RUNE, name: HD_ITEM.FIRE_RUNE, qty: 300 },
+    { id: HD_ID.MIND_RUNE, name: HD_ITEM.MIND_RUNE, qty: 300 }
+];
+/** Fire Bolt's level. */
+const BOLT_MAGIC = 35;
 
 // Why: law is the limiting rune at 1 or 2 a teleport, the elemental halves come out of {@link RUNES}, and 60 is about double a full run's hop count.
 // Why: bank-only, since the Magic Guild (66 magic) and the Mage Arena are the only shops that stock it; a bank without law falls back to walking.
@@ -315,13 +327,13 @@ export function runeKit(snap: QuestSnapshot, teleports = Traversal.teleportsEnab
         const law = bankedRunes(snap, HD_ID.LAW_RUNE, HD_ITEM.LAW_RUNE, LAW_RUNES);
         if (law) return law;
     }
-    const runes = snap.magic !== undefined && snap.magic < 35
-        ? [...RUNES, { id: 558, name: 'Mind rune', qty: 300 }] : RUNES;
-    for (const rune of runes) {
+    const strikes = snap.magic !== undefined && snap.magic < BOLT_MAGIC;
+    for (const rune of strikes ? STRIKE_RUNES : RUNES) {
         // Half is the top-up mark: buying the last 100 after every splash would walk the bot back to Varrock mid-quest.
         if (heldId(snap, rune.id) < rune.qty / 2) {
+            const qty = rune.qty - heldId(snap, rune.id);
             return bankedRunes(snap, rune.id, rune.name, rune.qty)
-                ?? buy(rune.name, rune.qty - heldId(snap, rune.id), RUNE_SHOP, 20_000);
+                ?? buy(rune.name, qty, RUNE_SHOP, strikes ? runeCost(qty) : 20_000);
         }
     }
     return null;
@@ -358,45 +370,8 @@ export function dungeonKit(snap: QuestSnapshot, needLight: boolean): QuestStep |
     return null;
 }
 
-// Why: a fight's prayer potions were a fixed float that counted only (4)s, so an account met the mother a dose short or with an empty bar; this asks for exactly the doses the fights ahead take, every variant counted.
-
-/**
- * The prayer potions the cavern fights ask for, as a required draw, or null when the bar and the pack hold them.
- * At stage 4 `juniorFirst` adds the junior, whose death brings the mother at once.
- */
-export function prayerKit(snap: QuestSnapshot, juniorFirst: boolean, prayerLevel = Skills.level('prayer')): QuestStep | null {
-    if (snap.prayer === undefined) {
-        return null;
-    }
-    const need = fightPrayerNeed(snap.magic ?? 0, prayerLevel, juniorFirst);
-    if (!need) return null;
-    const mother = fightPrayerNeed(snap.magic ?? 0, prayerLevel, false);
-    const want = dosesFor(prayerLevel, snap.prayer, prayerLevel)
-        + dosesFor(need - mother, 0, prayerLevel) + dosesFor(mother, prayerLevel, prayerLevel);
-    const short = want - countDoses(snap.invIds);
-    if (short <= 0) {
-        return null;
-    }
-    if (want > MAX_FIGHT_DOSES) {
-        return waitStep(`the cavern fights ask ${need} prayer points, ${want} doses over the ${snap.prayer} on the bar: more than the ${MAX_FIGHT_DOSES} the kit carries`);
-    }
-    if (!snap.bankKnown) {
-        return scanBank;
-    }
-    const draw = doseDraw(short, snap.bankIds ?? new Map<number, number>());
-    if (draw.missing > 0) {
-        const brewed = heldId(snap, 139) + bankedId(snap, 139);
-        return prepareItem('Prayer potion(3)', brewed + Math.ceil(draw.missing / 3));
-    }
-    return withdraw(draw.lines);
-}
-
-// Why: the server doesn't gate these but the quest needs them: `smithing` is the nails (2 to a steel bar at 34), `crafting` the glass, `magic` the mother fight's spell tier.
-// Why: `prayer` 43 covers both protections, melee for the junior and missiles for the mother, whose ranged attack hits 24.
-const HD_PROVEN_SKILLS = { smithing: 34, crafting: 1, magic: 59, prayer: 43 } as const;
-
-/** Below this the mother's forms cannot be answered at all. */
-const MAGIC_FLOOR = 13;
+// Why: the server doesn't gate these but the quest needs them: `smithing` is the nails (2 to a steel bar at 34), `crafting` the glass, `magic` Fire Strike for the mother's fire form and `prayer` Protect from Missiles against her volleys.
+const HD_SKILLS = { smithing: 34, crafting: 1, magic: 13, prayer: MISSILES_PRAYER_LEVEL } as const;
 
 export function warnHorrorReadiness(): string | null {
     const have = {
@@ -405,17 +380,14 @@ export function warnHorrorReadiness(): string | null {
         magic: Skills.level('magic'),
         prayer: Skills.level('prayer')
     };
-    if (have.magic < MAGIC_FLOOR) {
-        return `magic ${have.magic} cannot cast Fire Strike, and four of the Dagannoth mother's six forms take damage from nothing else`;
-    }
-    const short = (Object.keys(HD_PROVEN_SKILLS) as (keyof typeof HD_PROVEN_SKILLS)[])
-        .filter(s => have[s] < HD_PROVEN_SKILLS[s])
-        .map(s => `${s} ${have[s]}/${HD_PROVEN_SKILLS[s]}`);
+    const short = (Object.keys(HD_SKILLS) as (keyof typeof HD_SKILLS)[])
+        .filter(s => have[s] < HD_SKILLS[s])
+        .map(s => `${s} ${have[s]}/${HD_SKILLS[s]}`);
     if (short.length === 0) {
         return null;
     }
-    return `below the proven profile (${short.join(', ')}); headed PASS at max stats. `
-        + 'Low magic makes the mother a long fight, and without the protection prayers she ranges for up to 24 a hit.';
+    return `short of ${short.join(', ')}: the nails, the glass, Fire Strike for the Dagannoth mother's fire form `
+        + 'and Protect from Missiles against her volleys of up to 24.';
 }
 
 /** Everything the module ever wants to keep through a spillover deposit. */

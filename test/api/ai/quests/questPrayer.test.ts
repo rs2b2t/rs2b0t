@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { reader } from '#/bot/adapter/ClientAdapter.js';
-import { FLICK_FLOOR, holdProtection, PRAYER_FLOOR, PROTECTION_NAME, prayerUpkeep, prayerUpkeepAction, QuestPrayerState, setQuestPrayer } from '#/bot/api/ai/quests/prayer.js';
+import { actions, reader } from '#/bot/adapter/ClientAdapter.js';
+import {
+    FLICK_FLOOR, holdProtection, PRAYER_FLOOR, PROTECTION_NAME, prayerUpkeep, prayerUpkeepAction, QuestPrayerState, raiseProtection,
+    renewProtection, setQuestPrayer
+} from '#/bot/api/ai/quests/prayer.js';
+import { Game } from '#/bot/api/game/Game.js';
 import { InvItem } from '#/bot/api/inventory/Inventory.js';
 import { Prayer } from '#/bot/api/prayer/Prayer.js';
 import { PrayerFlick } from '#/bot/api/prayer/PrayerFlick.js';
@@ -76,6 +80,59 @@ describe('a fight step holding its protection', () => {
         expect(QuestPrayerState.held).toBe('magic');
         holdProtection(null);
         expect(QuestPrayerState.held).toBeNull();
+    });
+});
+
+describe('a steadily held prayer', () => {
+    let tick = 10;
+    let up = true;
+    let presses: number[] = [];
+
+    beforeEach(() => {
+        tick = 10;
+        up = true;
+        presses = [];
+        spyOn(Game, 'tick').mockImplementation(() => tick);
+        spyOn(Prayer, 'active').mockImplementation(() => up);
+        spyOn(actions, 'ifButton').mockImplementation(() => { presses.push(tick); return true; });
+    });
+
+    afterEach(() => {
+        holdProtection(null);
+        mock.restore();
+    });
+
+    test('is pressed down and up in one tick, and not again for three', () => {
+        holdProtection('missiles', true);
+        for (; tick < 20; tick++) renewProtection();
+        expect(presses).toEqual([10, 10, 13, 13, 16, 16, 19, 19]);
+    });
+
+    test('is left alone while it is down, flicked, or not held at all', () => {
+        up = false;
+        holdProtection('missiles', true);
+        renewProtection();
+        up = true;
+        holdProtection('melee');
+        renewProtection();
+        holdProtection('none');
+        renewProtection();
+        holdProtection(null);
+        renewProtection();
+        expect(presses).toEqual([]);
+    });
+
+    test('is not raised a second time while the server still answers the renewal', async () => {
+        const set = spyOn(Prayer, 'set').mockResolvedValue(true);
+        expect(await raiseProtection('missiles')).toBe(true);
+        renewProtection();
+        up = false;
+        tick++;
+        expect(await raiseProtection('missiles')).toBe(true);
+        expect(set).not.toHaveBeenCalled();
+        tick++;
+        expect(await raiseProtection('missiles')).toBe(true);
+        expect(set).toHaveBeenCalledWith('Protect from Missiles', true);
     });
 });
 

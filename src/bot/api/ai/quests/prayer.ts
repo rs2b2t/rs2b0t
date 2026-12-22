@@ -1,7 +1,8 @@
 // docs/reference/quest-provisioning.md
 import { reader } from '../../../adapter/ClientAdapter.js';
+import { Game } from '../../game/Game.js';
 import { Inventory } from '../../inventory/Inventory.js';
-import { Prayer } from '../../prayer/Prayer.js';
+import { Prayer, pressPrayer } from '../../prayer/Prayer.js';
 import { PrayerFlick } from '../../prayer/PrayerFlick.js';
 import type { QuestPrayer, ProtectionKind } from './engine/types.js';
 
@@ -73,6 +74,7 @@ export const QuestPrayerState = {
     current: null as QuestPrayer | null,
     held: null as ProtectionKind | 'none' | null,
     steady: false,
+    renewedAt: -Infinity,
     warned: false,
     log: null as ((m: string) => void) | null
 };
@@ -90,6 +92,7 @@ export function setQuestPrayer(pray: QuestPrayer | null | undefined, log: ((m: s
 export function holdProtection(kind: ProtectionKind | 'none' | null, steady = false): void {
     QuestPrayerState.held = kind;
     QuestPrayerState.steady = kind !== null && steady;
+    if (kind === null) QuestPrayerState.renewedAt = -Infinity;
 }
 
 /** Ends a hold and puts its prayer down, unless the running quest declares the same one and keeps it up itself. */
@@ -100,6 +103,31 @@ export async function releaseProtection(): Promise<void> {
     const name = PROTECTION_NAME[kind];
     if (PrayerFlick.running(name)) PrayerFlick.stop();
     else if (Prayer.active(name)) await Prayer.set(name, false);
+}
+
+/** Ticks between two renewals; the server charges a prayer once it has been up for five. */
+const RENEW_TICKS = 3;
+
+// Why: `prayer_deactivate` clears the drain timer and `prayer_activate` starts a new one, both as the buttons are read and before any npc's turn, so a prayer pressed down and up in one tick stops every blow and is never charged.
+/** Presses a steadily held prayer down and up again. Only for a tick with no spell waiting, which the button would drop. */
+export function renewProtection(): void {
+    const { held, steady, renewedAt } = QuestPrayerState;
+    if (!steady || held === null || held === 'none') return;
+    const tick = Game.tick();
+    const name = PROTECTION_NAME[held];
+    if (tick - renewedAt < RENEW_TICKS || !Prayer.active(name)) return;
+    QuestPrayerState.renewedAt = tick;
+    pressPrayer(name);
+    pressPrayer(name);
+}
+
+// Why: a renewed prayer reads as down for a moment while the server's two answers come in, and a press then would put it down for good.
+const steadyUp = (name: string): boolean => Prayer.active(name) || Game.tick() - QuestPrayerState.renewedAt < 2;
+
+/** Raises a protection at once and holds it steadily, for a fight that casts. False with no level or points for it. */
+export async function raiseProtection(kind: ProtectionKind): Promise<boolean> {
+    holdProtection(kind, true);
+    return steadyUp(PROTECTION_NAME[kind]) || Prayer.set(PROTECTION_NAME[kind], true);
 }
 
 /** Runs a leg with one protection prayer kept up by the upkeep its loop calls. */
@@ -144,7 +172,7 @@ export async function prayerUpkeep(): Promise<boolean> {
     const doses = Inventory.items().filter(item => PRAYER_POTION_IDS.includes(item.id));
     switch (prayerUpkeepAction({
         inCombat,
-        protectActive: flick ? PrayerFlick.running(name) : Prayer.active(name) && !PrayerFlick.ending(),
+        protectActive: flick ? PrayerFlick.running(name) : steadyUp(name) && !PrayerFlick.ending(),
         protectAvailable: Prayer.available(name),
         points: Prayer.points(),
         doses: doses.length,

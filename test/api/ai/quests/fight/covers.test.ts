@@ -51,6 +51,8 @@ const FOES: Foe[] = [
     { name: 'Dad', arena: 'dad', stands: COVERS.dad.stands, spawn: [2912, 3613], size: 3, wander: 5, leash: 50, enter: [2897, 3618], holds: 1 },
     { name: 'the southern Troll General', arena: 'troll generals', stands: COVERS.trollGeneral.stands, spawn: [2822, 10073], size: 2, wander: 3, leash: 10, enter: [2836, 10090], holds: 1 },
 
+    { name: 'the Dagannoth mother', arena: 'dagannoth cavern', stands: COVERS.dagannoth.stands, spawn: [2520, 4646], size: 3, wander: 8, leash: 20, enter: [2515, 4633], holds: 0.95 },
+    { name: 'the dagannoth junior', arena: 'dagannoth cavern', stands: COVERS.dagannoth.stands, spawn: [2520, 4646], size: 2, wander: 8, leash: 20, enter: [2515, 4633], holds: 0.95 },
     { name: 'Kalrag', arena: 'kalrag', stands: COVERS.kalrag.stands, spawn: [2356, 9911], size: 3, wander: 8, leash: 10, enter: [2357, 9917], holds: 0.96 },
     { name: 'Othainian', arena: 'iban demons', stands: COVERS.othainian.stands, spawn: [2122, 4562], size: 3, wander: 6, leash: 9, enter: [2122, 4572], holds: 1 },
     { name: 'Doomion', arena: 'iban demons', stands: COVERS.doomion.stands, spawn: [2134, 4565], size: 3, wander: 6, leash: 9, enter: [2135, 4560], holds: 1 },
@@ -92,6 +94,34 @@ describe('quest covers on the packed ground', () => {
             const far = Math.max(Math.abs(stand.x - foe.spawn[0]), Math.abs(stand.z - foe.spawn[1]));
             expect(far, `${stand} is past the ${foe.leash + 1} tiles it follows to`).toBeLessThanOrEqual(foe.leash + 1);
             expect(open.some(tile => tile.x === stand.x && tile.z === stand.z), `no way to ${stand}`).toBe(true);
+        }
+    });
+});
+
+describe('where the dagannoths are set down', () => {
+    const [stand] = COVERS.dagannoth.stands;
+
+    const placed = [
+        { name: 'the junior, two to five tiles from the account on the stand', size: 2, middle: { x: stand.x, z: stand.z }, near: 2, far: 5 },
+        { name: 'the mother, within eight tiles of the middle of the cavern', size: 3, middle: { x: 2520, z: 4646 }, near: 0, far: 8 }
+    ];
+
+    // Why: `map_findsquare` takes any open tile in range with a clear line to walk, and the tiles in sight hold all of those.
+    test.each(placed.map(foe => [foe.name, foe] as const))('%s, cannot get beside it from any tile', (_name, { size, middle, near, far }) => {
+        const ground = groundOf('dagannoth cavern');
+        const tiles: Point[] = [];
+        for (let dx = -far; dx <= far; dx++) {
+            for (let dz = -far; dz <= far; dz++) {
+                const tile = { x: middle.x + dx, z: middle.z + dz };
+                if (Math.max(Math.abs(dx), Math.abs(dz)) < near || (ground.flags.get(tile.x, tile.z, ground.level) & CollisionFlag.WALK_BLOCKED) !== 0) continue;
+                if ((dx === 0 && dz === 0) || sees(ground, middle, { ...tile, size: 1 })) tiles.push(tile);
+            }
+        }
+        expect(tiles.length).toBeGreaterThan(10);
+        for (const tile of tiles) {
+            const { rest } = chase(ground, { ...tile, size }, stand);
+            expect(rest, `${tile.x},${tile.z}`).not.toBeNull();
+            expect(sees(ground, stand, { ...rest!, size })).toBe(true);
         }
     });
 });
@@ -142,7 +172,7 @@ describe('the npc rules the covers are checked with', () => {
 });
 
 describe('choosing the next move from cover', () => {
-    const look = (tick: number, change: Partial<CoverLook> = {}): CoverLook => ({ tick, placed: true, reached: false, clear: true, ...change });
+    const look = (tick: number, change: Partial<CoverLook> = {}): CoverLook => ({ tick, placed: true, reached: false, clear: true, coming: false, ...change });
 
     test('walks to the stand first, then casts while the foe is in sight', () => {
         const watch = new CoverWatch(2);
@@ -156,6 +186,12 @@ describe('choosing the next move from cover', () => {
         expect(watch.next(look(4, { clear: false }))).toBe('wait');
         expect(watch.next(look(7, { clear: false }))).toBe('lure');
         expect(watch.next(look(8, { clear: false }))).toBe('wait');
+    });
+
+    test('a foe on its way is given the time to come into sight', () => {
+        const watch = new CoverWatch(1);
+        for (let tick = 1; tick <= 20; tick++) expect(watch.next(look(tick, { clear: false, coming: true }))).toBe('wait');
+        expect(watch.next(look(26, { clear: false }))).toBe('lure');
     });
 
     test('a foe that gets beside the account sends it to the next stand, or to draw the foe again', () => {

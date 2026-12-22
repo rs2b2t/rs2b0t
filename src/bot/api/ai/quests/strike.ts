@@ -108,7 +108,7 @@ export function prepareStrikes(snap: QuestSnapshot, keep: readonly string[] = []
 }
 
 // Why: both shops add a hundredth of the price for every rune they are short of their stock, so a big order costs far more a rune than a small one.
-const runeCost = (qty: number): number => Math.max(Math.min(1000, qty * 24), Math.ceil(4 * qty * (1 + qty / 200)));
+export const runeCost = (qty: number): number => Math.max(Math.min(1000, qty * 24), Math.ceil(4 * qty * (1 + qty / 200)));
 
 /** Whether the pack still pays for a Strike. */
 export const strikesLeft = (snap: QuestSnapshot): boolean =>

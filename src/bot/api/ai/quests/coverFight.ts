@@ -13,8 +13,8 @@ import { Sustain } from '../../sustain/Sustain.js';
 import { Traversal } from '../../walking/Traversal.js';
 import { besideBody, bodyGap, CoverWatch, lureTile, type Cover } from './fight/covers.js';
 import { CAST_TICKS } from './fight/model.js';
-import { holdProtection } from './prayer.js';
-import { atCover, castableStrike, castFromCover, castStrike, readyStrikes } from './strikeCombat.js';
+import { holdProtection, renewProtection } from './prayer.js';
+import { atCover, castableStrike, castFromCover, castStrike, readyStrikes, spentRune } from './strikeCombat.js';
 
 type Log = (m: string) => void;
 
@@ -53,29 +53,36 @@ async function stepTo(tile: Tile, log: Log): Promise<boolean> {
     return !EventSignal.pending() && Traversal.walkResilient(tile, { ...WALK, log });
 }
 
-/** Shoots a foe with Strikes from tiles it cannot get beside, one move a call. */
+/** Shoots a foe from tiles it cannot get beside, one move a call. */
 export class CoverCaster {
     casts = 0;
     private castAt = -Infinity;
+    private seenAt = '';
     private readonly stands: readonly Tile[];
     private readonly watch: CoverWatch;
 
-    constructor(private readonly cover: Pick<Cover, 'stands' | 'beyond'>, private readonly log: Log) {
+    /** `spellFor` names the spell to throw at the foe as it stands: the best Strike the pack pays for unless told otherwise. */
+    constructor(private readonly cover: Pick<Cover, 'stands' | 'beyond'>, private readonly log: Log,
+        private readonly spellFor: (foe: Npc) => string | null = castableStrike) {
         this.stands = cover.stands;
         this.watch = new CoverWatch(cover.stands.length);
     }
 
-    /** One move against the foe, at least a tick long. False when the pack casts no Strike. */
+    /** One move against the foe, at least a tick long. False when there is no spell to throw at it. */
     async act(foe: Npc): Promise<boolean> {
         if (this.cover.beyond) return this.wait(foe);
         const stand = this.stands[this.watch.stand]!;
         const me = here();
         const body = bodyOrigin(foe.networkTile(), foe.size);
+        const at = `${body.x},${body.z}`;
+        const coming = foe.targetsMe() && at !== this.seenAt;
+        this.seenAt = at;
         switch (this.watch.next({
             tick: Game.tick(),
             placed: atCover(stand),
             reached: me !== null && besideBody(body, foe.size, me) && reader.selfBlows().length > 0,
-            clear: castFromCover(stand, foe)
+            clear: castFromCover(stand, foe),
+            coming
         })) {
             case 'cast':
                 return this.cast(stand, foe);
@@ -85,23 +92,35 @@ export class CoverCaster {
             case 'lure':
                 return this.draw(stand, foe, body);
             default:
-                await Execution.delayTicks(1);
+                await this.idle();
                 return true;
         }
     }
 
+    /** One tick on the stand, or a walk to it, while no spell hurts the foe. */
+    async hold(): Promise<void> {
+        const stand = this.stands[this.watch.stand]!;
+        if (atCover(stand) || !(await stepTo(stand, this.log))) await this.idle();
+    }
+
+    private async idle(): Promise<void> {
+        renewProtection();
+        await Execution.delayTicks(1);
+    }
+
     private async cast(stand: Tile, foe: Npc): Promise<boolean> {
+        const spell = this.spellFor(foe);
+        if (!spell) return false;
         if (Game.tick() - this.castAt < CAST_TICKS) {
-            await Execution.delayTicks(1);
+            await this.idle();
             return true;
         }
         const clicked = Game.tick();
-        if (await castStrike(stand, foe, this.log)) {
+        if (await castStrike(stand, foe, this.log, spell)) {
             this.casts++;
             this.castAt = clicked;
             return true;
         }
-        if (!castableStrike()) return false;
         await Execution.delayTicks(1);
         return true;
     }
@@ -129,13 +148,14 @@ export class CoverCaster {
             return true;
         }
         this.log(`drawing ${foe.name} to ${stand} from ${spot}`);
-        const spell = castableStrike();
+        const spell = this.spellFor(foe);
         if (!spell) return false;
         const target = await stepTo(spot, this.log) ? afresh(foe) : undefined;
         if (target && castFromCover(spot, target)) {
-            const runes = Inventory.count('Mind rune');
+            const rune = spentRune(spell);
+            const before = Inventory.count(rune);
             if (await Game.castOnNpc(spell, target)) {
-                await Execution.delayUntilTicks(() => EventSignal.pending() || Inventory.count('Mind rune') < runes, TAG_TICKS);
+                await Execution.delayUntilTicks(() => EventSignal.pending() || Inventory.count(rune) < before, TAG_TICKS);
             }
         }
         await stepTo(stand, this.log);

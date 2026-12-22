@@ -7,7 +7,7 @@
 Fight Arena, Witch's House, The Grand Tree and Lost City cast their boss fights from cover. Tree
 Gnome Village, Troll Stronghold, Hero's Quest and Scorpion Catcher do for an account that would lose
 by hand to the warlord, Dad, a Troll General, the Ice Queen or the Jailer, and Demon Slayer for one
-the dark wizards hunt.
+the dark wizards hunt. Horror from the Deep does at any level, with the best tier the account casts.
 [`casts.ts`](../../src/bot/api/ai/quests/fight/casts.ts) prices the casts from the Magic level and
 the foes still to come, so an account at Magic 1 packs what it needs and one at 60 no more:
 
@@ -50,9 +50,10 @@ behind a rock. The tiles other fights cast from, and how they are checked, are i
 ## Prayer
 
 A quest declaring `pray: { protect, potions }` keeps that protection up through its fights: Protect
-from Melee is [flicked](prayer-flicking.md), the other two are held. Food comes first, then
-prayer. `optional: true` marks a quest whose fights are won without it, so preparation does not train
-the level. Quest fights come in three shapes and `prayerUpkeep()` is called from each:
+from Melee is [flicked](prayer-flicking.md), the other two are held, or pressed afresh by a fight
+that casts. Food comes first, then prayer. `optional: true` marks a quest whose fights are won
+without it, so preparation does not train the level. Quest fights come in three shapes and
+`prayerUpkeep()` is called from each:
 
 | Fight shape | Called from | Quests |
 |---|---|---|

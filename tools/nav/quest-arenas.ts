@@ -42,7 +42,8 @@ const CUTS: Cut[] = [
     { name: 'ice queen', level: 0, x: [2855, 2877], z: [9945, 9966] },
     { name: 'entrana zombies', level: 0, x: [2820, 2862], z: [9742, 9782] },
     { name: 'khazard warlord', level: 0, x: [2438, 2462], z: [3285, 3306] },
-    { name: 'jailer', level: 0, x: [2924, 2937], z: [9686, 9702] }
+    { name: 'jailer', level: 0, x: [2924, 2937], z: [9686, 9702] },
+    { name: 'dagannoth cavern', level: 0, x: [2496, 2546], z: [4624, 4668] }
 ];
 
 /** The collision of the map squares named, `mx_mz`, built the way the server builds it. */

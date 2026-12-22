@@ -295,9 +295,31 @@ describe('Dagannoth boss kit', () => {
     test('restores prayer before the first lighthouse entry and exits a depleted cavern', () => {
         expect(decide({ ...snap({ stage: HD_STAGE.STARTED, flags: [HD_FLAG.BRIDGE], invIds: [[HD_ID.KEY, 1]] }), prayer: 49 }))
             .toMatchObject({ kind: 'custom', name: 'restore full prayer at an altar' });
-        expect(decide({ ...snap({ stage, tile: CAVERN, invIds: [[2434, 0]] }), prayer: 0 }))
+        expect(decide({ ...snap({ stage, tile: CAVERN }), prayer: 0 }))
             .toMatchObject({ kind: 'custom', name: 'leave the lighthouse to prepare for the cavern fight' });
-        expect(decide({ ...snap({ stage, tile: CAVERN }), prayerLevel: 39 })).toMatchObject({ kind: 'wait', reason: 'the cavern fight requires Prayer 40' });
+        expect(decide({ ...snap({ stage, tile: CAVERN }), prayer: 40 })).toMatchObject({ name: 'kill the Dagannoth mother' });
+    });
+
+    test('Magic 13 and Prayer 40 are enough for either dagannoth', () => {
+        const low = { magic: 13, prayerLevel: 40, prayer: 40 };
+        const mind = { invIds: [[558, 300]] as [number, number][] };
+        for (const at of [HD_STAGE.REPAIRED_LIGHTHOUSE, stage]) {
+            expect(decide({ ...snap({ stage: at, tile: CAVERN, ...mind }), ...low })).toMatchObject({ kind: 'custom', name: expect.stringMatching(/^kill the/) });
+            expect(decide({ ...snap({ stage: at, tile: CAVERN, ...mind }), ...low, prayerLevel: 39 })).toMatchObject({ kind: 'wait', reason: 'the cavern fight requires Prayer 40' });
+            expect(decide({ ...snap({ stage: at, tile: CAVERN, ...mind }), ...low, magic: 12 })).toMatchObject({ kind: 'wait', reason: 'the cavern fight requires Magic 13 for Fire Strike' });
+        }
+    });
+
+    test('inside, half the food is enough to go on with', () => {
+        expect(step({ stage, tile: CAVERN, food: 4 })).toMatchObject({ name: 'kill the Dagannoth mother' });
+        expect(step({ stage, tile: CAVERN, food: 3 })).toMatchObject({ name: 'leave the lighthouse to prepare for the cavern fight' });
+    });
+
+    test('below the bolts it buys Strike runes at their price, and neither chaos nor death', () => {
+        const bare = snap({ stage, invIds: [[HD_ID.CHAOS_RUNE, 0], [HD_ID.DEATH_RUNE, 0]] });
+        expect(runeKit({ ...bare, magic: 13 }, false)).toMatchObject({ kind: 'buy', item: 'Mind rune', qty: 300, estGp: 3000 });
+        expect(runeKit({ ...bare, magic: 13, invIds: new Map([...bare.invIds!, [558, 150]]) }, false)).toBeNull();
+        expect(runeKit({ ...bare, magic: 40 }, false)).toMatchObject({ kind: 'buy', item: 'Death rune' });
     });
 
     test('gets basic casting gear when the bank has none', () => {
@@ -349,11 +371,11 @@ describe('Dagannoth mother forms', () => {
     });
 
     test('the spell tier follows the magic level', () => {
-        expect(spellTier(99)).toBe('blast');
-        expect(spellTier(59)).toBe('blast');
-        expect(spellTier(58)).toBe('bolt');
-        expect(spellTier(35)).toBe('bolt');
-        expect(spellTier(13)).toBe('strike');
+        expect(spellTier(99)?.suffix).toBe('Blast');
+        expect(spellTier(59)?.suffix).toBe('Blast');
+        expect(spellTier(58)?.suffix).toBe('Bolt');
+        expect(spellTier(35)?.suffix).toBe('Bolt');
+        expect(spellTier(13)?.suffix).toBe('Strike');
         // Below Fire Strike four of her six forms cannot be answered at all.
         expect(spellTier(12)).toBeNull();
     });
