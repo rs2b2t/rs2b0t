@@ -2,10 +2,13 @@
 import { reader } from '../../../adapter/ClientAdapter.js';
 import { Inventory } from '../../inventory/Inventory.js';
 import { Prayer } from '../../prayer/Prayer.js';
+import { PrayerFlick } from '../../prayer/PrayerFlick.js';
 import type { QuestPrayer, ProtectionKind } from './engine/types.js';
 
 /** Points at which a dose is worth more than the swing it costs. */
 export const PRAYER_FLOOR = 25;
+/** The same for a flicked prayer, which spends points only while it has to hold. */
+export const FLICK_FLOOR = 8;
 
 /** Level 43 gates Protect from Melee, the highest of the three. */
 export const PROTECT_LEVEL: Record<ProtectionKind, number> = {
@@ -36,6 +39,8 @@ export interface PrayerUpkeepInput {
     doses: number;
     /** A fight step holds the protection between swings, so it is never dropped for being out of combat. */
     held?: boolean;
+    /** Points at which to drink; `PRAYER_FLOOR` when absent. */
+    floor?: number;
 }
 
 /**
@@ -46,7 +51,7 @@ export function prayerUpkeepAction(input: PrayerUpkeepInput): PrayerAction {
     if (!input.inCombat && !input.held) {
         return input.protectActive ? 'drop' : 'none';
     }
-    if (input.points <= PRAYER_FLOOR && input.doses > 0) {
+    if (input.points <= (input.floor ?? PRAYER_FLOOR) && input.doses > 0) {
         return 'drink';
     }
     if (!input.protectActive && input.protectAvailable) {
@@ -67,6 +72,7 @@ export function protectionLevel(pray: QuestPrayer): number {
 export const QuestPrayerState = {
     current: null as QuestPrayer | null,
     held: null as ProtectionKind | null,
+    steady: false,
     warned: false,
     log: null as ((m: string) => void) | null
 };
@@ -76,11 +82,19 @@ export function setQuestPrayer(pray: QuestPrayer | null | undefined, log: ((m: s
     QuestPrayerState.current = pray ?? null;
     QuestPrayerState.warned = false;
     QuestPrayerState.log = log;
+    if (!pray) PrayerFlick.stop();
 }
 
 /** Why: the module-wide upkeep drops protection whenever combat pauses, so a fight step holds its own until it ends; null releases it. */
-export function holdProtection(kind: ProtectionKind | null): void {
+/** Why: each press drops a spell that is waiting to be cast, so a fight that casts its own spells keeps the prayer steady. */
+export function holdProtection(kind: ProtectionKind | null, steady = false): void {
     QuestPrayerState.held = kind;
+    QuestPrayerState.steady = kind !== null && steady;
+}
+
+/** Why: only a melee blow lands in the tick it is decided, so it alone shows the foe's beat; arrows and spells are held against. */
+function flicks(kind: ProtectionKind): boolean {
+    return kind === 'melee' && !QuestPrayerState.steady;
 }
 
 /** Spend at most one tick holding the running quest's protection prayer. True when a tick was spent. */
@@ -98,20 +112,30 @@ export async function prayerUpkeep(): Promise<boolean> {
         }
         return false;
     }
+    const inCombat = reader.inCombat();
+    const flick = flicks(pray.protect) && (inCombat || held !== null);
+    if (!flick) {
+        PrayerFlick.stop();
+    }
     const doses = Inventory.items().filter(item => PRAYER_POTION_IDS.includes(item.id));
     switch (prayerUpkeepAction({
-        inCombat: reader.inCombat(),
-        protectActive: Prayer.active(name),
+        inCombat,
+        protectActive: flick ? PrayerFlick.running(name) : Prayer.active(name) && !PrayerFlick.ending(),
         protectAvailable: Prayer.available(name),
         points: Prayer.points(),
         doses: doses.length,
-        held: held !== null
+        held: held !== null,
+        floor: flick ? FLICK_FLOOR : PRAYER_FLOOR
     })) {
         case 'drink':
             QuestPrayerState.log?.(`drinking a prayer dose (${Prayer.points()}/${Prayer.max()})`);
             return doses[0].interact('Drink');
         case 'protect':
-            QuestPrayerState.log?.(`raising ${name} (${Prayer.points()}/${Prayer.max()})`);
+            QuestPrayerState.log?.(`${flick ? 'flicking' : 'raising'} ${name} (${Prayer.points()}/${Prayer.max()})`);
+            if (flick) {
+                PrayerFlick.start(name);
+                return false;
+            }
             return Prayer.set(name, true);
         case 'drop':
             return Prayer.set(name, false);

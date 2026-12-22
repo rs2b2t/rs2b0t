@@ -111,9 +111,9 @@ foe; Fremennik Trials still fights him with its own loop.
 
 `pray` holds the protection until the step ends through `holdProtection`. The module-wide upkeep
 drops a protection whenever combat pauses, which flickers it between swings. While held,
-`prayerUpkeepAction` never drops it and drinks at the same `PRAYER_FLOOR` of 25 points in or out
-of combat. The step releases the hold when it ends, and turns the prayer off unless the quest's
-own `pray` declares the same one.
+`prayerUpkeepAction` never drops it and drinks at the same floor in or out of combat. Protect
+from Melee is [flicked](prayer-flicking.md) instead of held. The step releases the hold when it
+ends, and turns the prayer off unless the quest's own `pray` declares the same one.
 
 Prayer is still gated on the base level, as the upkeep does.
 

@@ -1,5 +1,9 @@
-import { describe, expect, test } from 'bun:test';
-import { holdProtection, PRAYER_FLOOR, PROTECTION_NAME, prayerUpkeepAction, QuestPrayerState } from '#/bot/api/ai/quests/prayer.js';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { FLICK_FLOOR, holdProtection, PRAYER_FLOOR, PROTECTION_NAME, prayerUpkeep, prayerUpkeepAction, QuestPrayerState, setQuestPrayer } from '#/bot/api/ai/quests/prayer.js';
+import { InvItem } from '#/bot/api/inventory/Inventory.js';
+import { Prayer } from '#/bot/api/prayer/Prayer.js';
+import { PrayerFlick } from '#/bot/api/prayer/PrayerFlick.js';
 
 const base = {
     inCombat: true,
@@ -72,5 +76,82 @@ describe('a fight step holding its protection', () => {
         expect(QuestPrayerState.held).toBe('magic');
         holdProtection(null);
         expect(QuestPrayerState.held).toBeNull();
+    });
+});
+
+describe('prayerUpkeep', () => {
+    let calls: string[] = [];
+    let inCombat = true;
+    let flicking = false;
+    let up = false;
+    let points = 40;
+    let doses = 0;
+
+    beforeEach(() => {
+        calls = [];
+        inCombat = true;
+        flicking = false;
+        up = false;
+        points = 40;
+        doses = 0;
+        spyOn(reader, 'inCombat').mockImplementation(() => inCombat);
+        spyOn(reader, 'inventory').mockImplementation(() => Array.from({ length: doses }, (_, slot) => (
+            { id: 2434, name: 'Prayer potion(4)', count: 1, slot, comId: 3214, ops: ['Drink'] })) as never);
+        spyOn(Prayer, 'points').mockImplementation(() => points);
+        spyOn(Prayer, 'max').mockReturnValue(43);
+        spyOn(Prayer, 'active').mockImplementation(() => up);
+        spyOn(Prayer, 'set').mockImplementation(async (name, on) => { calls.push(`${on ? 'raise' : 'drop'} ${name}`); return true; });
+        spyOn(PrayerFlick, 'running').mockImplementation(() => flicking);
+        spyOn(PrayerFlick, 'ending').mockReturnValue(false);
+        spyOn(PrayerFlick, 'start').mockImplementation(name => { flicking = true; calls.push(`flick ${name}`); });
+        spyOn(PrayerFlick, 'stop').mockImplementation(() => { if (flicking) calls.push('stop'); flicking = false; });
+    });
+
+    afterEach(() => {
+        holdProtection(null);
+        setQuestPrayer(null, null);
+        mock.restore();
+    });
+
+    test('Protect from Melee is flicked once, and that spends no tick', async () => {
+        setQuestPrayer({ protect: 'melee' }, null);
+        expect(await prayerUpkeep()).toBe(false);
+        expect(await prayerUpkeep()).toBe(false);
+        expect(calls).toEqual(['flick Protect from Melee']);
+    });
+
+    test('the flick ends with the fight', async () => {
+        setQuestPrayer({ protect: 'melee' }, null);
+        await prayerUpkeep();
+        inCombat = false;
+        await prayerUpkeep();
+        expect(calls).toEqual(['flick Protect from Melee', 'stop']);
+    });
+
+    test('the other two protections are held', async () => {
+        setQuestPrayer({ protect: 'magic' }, null);
+        expect(await prayerUpkeep()).toBe(true);
+        expect(calls).toEqual(['raise Protect from Magic']);
+    });
+
+    test('a fight that casts its own spells keeps Protect from Melee steady', async () => {
+        holdProtection('melee', true);
+        expect(await prayerUpkeep()).toBe(true);
+        expect(calls).toEqual(['raise Protect from Melee']);
+        holdProtection('melee');
+        await prayerUpkeep();
+        expect(calls.at(-1)).toBe('flick Protect from Melee');
+    });
+
+    test('a flicked prayer drinks only near empty', async () => {
+        setQuestPrayer({ protect: 'melee' }, null);
+        flicking = true;
+        doses = 1;
+        points = PRAYER_FLOOR;
+        expect(await prayerUpkeep()).toBe(false);
+        points = FLICK_FLOOR;
+        const drink = spyOn(InvItem.prototype, 'interact').mockReturnValue(true);
+        expect(await prayerUpkeep()).toBe(true);
+        expect(drink).toHaveBeenCalledWith('Drink');
     });
 });

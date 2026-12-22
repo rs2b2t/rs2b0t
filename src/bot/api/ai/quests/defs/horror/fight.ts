@@ -115,7 +115,7 @@ async function pokeJossik(protection: Protection, log: (m: string) => void): Pro
         log('need casting gear, boss food and full prayer before talking to Jossik');
         return false;
     }
-    holdProtection(protection.kind);
+    holdProtection(protection.kind, true);
     await protection.hold();
     if (!protection.up()) return false;
     const status = await Reach.entityOp({
@@ -241,7 +241,7 @@ async function fightLoop(plan: FightPlan, log: (m: string) => void): Promise<boo
     let starting = true;
     try {
         if (plan.target()) {
-            holdProtection(plan.protect);
+            holdProtection(plan.protect, true);
             await prayers.hold();
         }
         await Game.openSideTab(MAGIC_TAB);
@@ -252,7 +252,7 @@ async function fightLoop(plan: FightPlan, log: (m: string) => void): Promise<boo
                 if (plan.handover) {
                     pointUpkeepAt(plan.handover);
                     next = new Protection(plan.handover);
-                    holdProtection(plan.handover);
+                    holdProtection(plan.handover, true);
                     await next.hold();
                     if (!next.up() || !(await fillPrayer())) {
                         return await leaveForSupplies(log);
@@ -276,7 +276,7 @@ async function fightLoop(plan: FightPlan, log: (m: string) => void): Promise<boo
                 await Execution.delayUntilTicks(() => plan.target() !== null || plan.won(), plan.summonDelay);
                 continue;
             }
-            holdProtection(plan.protect);
+            holdProtection(plan.protect, true);
             if (now - reported >= 40) {
                 reported = now;
                 log(`${plan.what}: form ${target.id} hp=${Skills.effective('hitpoints')}/${Skills.level('hitpoints')}`

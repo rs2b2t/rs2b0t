@@ -11,6 +11,7 @@ import { Game } from '../../../game/Game.js';
 import { Inventory } from '../../../inventory/Inventory.js';
 import { Npcs, type Npc } from '../../../npcs/Npcs.js';
 import { Prayer } from '../../../prayer/Prayer.js';
+import { PrayerFlick } from '../../../prayer/PrayerFlick.js';
 import { Skills } from '../../../skills/Skills.js';
 import { Sustain } from '../../../sustain/Sustain.js';
 import { Quests } from '../../../ui/questlog/Quests.js';
@@ -297,7 +298,8 @@ async function releasePrayer(step: FightStep): Promise<void> {
     holdProtection(null);
     if (!step.pray || QuestPrayerState.current?.protect === step.pray) return;
     const name = PROTECTION_NAME[step.pray];
-    if (Prayer.active(name)) await Prayer.set(name, false);
+    if (PrayerFlick.running(name)) PrayerFlick.stop();
+    else if (Prayer.active(name)) await Prayer.set(name, false);
 }
 
 export async function runFightStep(step: FightStep, log: (m: string) => void): Promise<boolean> {

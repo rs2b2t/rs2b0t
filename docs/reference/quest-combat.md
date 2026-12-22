@@ -23,9 +23,9 @@ its existing Tree Spirit lure.
 
 ## Prayer
 
-A quest declaring `pray: { protect, potions }` holds that protection prayer through its fights.
-One op per tick: food first, then prayer, because the server drops the rest. Quest fights come in
-three shapes and `prayerUpkeep()` is called from each:
+A quest declaring `pray: { protect, potions }` keeps that protection up through its fights: Protect
+from Melee is [flicked](prayer-flicking.md), the other two are held. Food comes first, then
+prayer. Quest fights come in three shapes and `prayerUpkeep()` is called from each:
 
 | Fight shape | Called from | Quests |
 |---|---|---|
@@ -36,8 +36,8 @@ three shapes and `prayerUpkeep()` is called from each:
 
 | Situation | Action |
 |---|---|
-| in combat, points at `PRAYER_FLOOR`, a dose held | drink |
-| in combat, protection down and available | raise it |
+| in combat, points at `PRAYER_FLOOR`, or `FLICK_FLOOR` when flicked, a dose held | drink |
+| in combat, protection down and available | raise it, or start the flick |
 | the fight ends | drop it, held through the walk out it empties the flask |
 | a `fight` step holds it | keep it up between swings, drink at the floor in or out of combat |
 | Prayer below the prayer's level | log once, fight on food alone |
@@ -82,6 +82,7 @@ the crystal respawns, then proceeds to King Arthur instead of repeating the alta
 
 ## See also
 
+- [Prayer flicking](prayer-flicking.md)
 - [Quest fight model](quest-fight-model.md)
 - [Quest provisioning](quest-provisioning.md)
 - [Quest engine](quest-engine.md)
