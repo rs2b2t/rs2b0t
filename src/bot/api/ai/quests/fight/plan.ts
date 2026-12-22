@@ -88,8 +88,14 @@ function play({ plan, me }: Bout, bites: readonly number[], hp: number): Verdict
     return { ...verdict, hp: result.endHp, left: result.bitesLeft };
 }
 
+// Why: the judge wants a spare bite of a pack that is eaten from, and one or two of them must not send home an account that wins on none.
 /** Whether the account wins the fights one after the other on one pack, by the judge's margins; with no bites it must keep half its hitpoints. */
 function planBouts(bouts: readonly Bout[], bites: readonly number[]): Verdict {
+    const verdict = playRow(bouts, bites);
+    return verdict.ok || bites.length === 0 || !playRow(bouts, []).ok ? verdict : { ok: true, why: '' };
+}
+
+function playRow(bouts: readonly Bout[], bites: readonly number[]): Verdict {
     let hp = bouts[0]?.me.maxHp ?? 0;
     let left = bites;
     for (const bout of bouts) {

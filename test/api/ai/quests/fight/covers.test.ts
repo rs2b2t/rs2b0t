@@ -157,6 +157,7 @@ function seenShare(ground: Ground, stands: readonly Tile[], spawn: [number, numb
 describe('stands past a foe\'s leash', () => {
     const PALADIN = { arena: 'paladins', size: 1, wander: 5, leash: 7 };
     const WOLF = { size: 2, wander: 6, leash: 8 };
+    const JOGRE = { size: 2, wander: 3, leash: 5 };
 
     test.each([
         { name: 'the southern Feldip wolf', arena: 'feldip wolves', cover: COVERS.feldipWolf, spawn: [2610, 2958] as [number, number], seen: 0.45, ...WOLF },
@@ -165,6 +166,7 @@ describe('stands past a foe\'s leash', () => {
         { name: 'Sir Harry', cover: COVERS.sirHarry, spawn: [2426, 9718] as [number, number], seen: 0.25, ...PALADIN },
         { name: 'the Mercenary Captain', arena: 'mercenary captain', cover: COVERS.mercenaryCaptain, spawn: [3270, 3029] as [number, number], size: 1, wander: 3, leash: 5, seen: 0.9 },
         { name: 'the elemental of the rock mined from (2707,9905)', arena: 'elemental mine', cover: COVERS.rockElemental, spawn: [2707, 9905] as [number, number], size: 1, wander: 5, leash: 7, seen: 1 },
+        { name: 'the Jogre nearest the river', arena: 'karamja jogres', cover: COVERS.jogre, spawn: [2916, 3055] as [number, number], seen: 0.9, ...JOGRE },
         { name: 'the Khazard Warlord', arena: 'khazard warlord', cover: COVERS.khazardWarlord, spawn: [2457, 3302] as [number, number], size: 1, wander: 9, leash: 10, seen: 0.7 },
         { name: 'Delrith', arena: 'delrith', cover: COVERS.delrith, spawn: [3229, 3369] as [number, number], size: 2, wander: 2, leash: 4, seen: 1 }
     ])('%j is out of its reach and sees the ground it wanders', ({ arena, cover, spawn, size, wander, leash, seen }) => {
@@ -177,12 +179,15 @@ describe('stands past a foe\'s leash', () => {
         expect(seenShare(ground, cover.stands, spawn, size, wander)).toBeGreaterThanOrEqual(seen);
     });
 
-    test('all six wolves of the pack give up short of the ledge, and it sees one of them most of the time', () => {
-        const spawns: [number, number][] = [[2602, 2955], [2605, 2963], [2607, 2967], [2610, 2958], [2610, 2961], [2610, 2965]];
-        const { stands } = COVERS.feldipWolf;
-        for (const spawn of spawns) expect(within(spawn, WOLF.leash + 1)(stands[0]), `the wolf of ${spawn}`).toBe(false);
-        const none = spawns.reduce((share, spawn) => share * (1 - seenShare(groundOf('feldip wolves'), stands, spawn, WOLF.size, WOLF.wander)), 1);
-        expect(1 - none).toBeGreaterThanOrEqual(0.7);
+    test.each([
+        { what: 'six Feldip wolves', arena: 'feldip wolves', stands: COVERS.feldipWolf.stands, foe: WOLF, seen: 0.7,
+            spawns: [[2602, 2955], [2605, 2963], [2607, 2967], [2610, 2958], [2610, 2961], [2610, 2965]] },
+        { what: 'eight Jogres', arena: 'karamja jogres', stands: COVERS.jogre.stands, foe: JOGRE, seen: 0.95,
+            spawns: [[2916, 3055], [2916, 3062], [2919, 3052], [2924, 3060], [2927, 3056], [2928, 3058], [2932, 3043], [2935, 3046]] }
+    ])('all $what give up short of the stand, and it sees one of them most of the time', ({ arena, stands, foe, seen, spawns }) => {
+        for (const spawn of spawns as [number, number][]) expect(within(spawn, foe.leash + 1)(stands[0]), `the one of ${spawn}`).toBe(false);
+        const none = (spawns as [number, number][]).reduce((share, spawn) => share * (1 - seenShare(groundOf(arena), stands, spawn, foe.size, foe.wander)), 1);
+        expect(1 - none).toBeGreaterThanOrEqual(seen);
     });
 });
 

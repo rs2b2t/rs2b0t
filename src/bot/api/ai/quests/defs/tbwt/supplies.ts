@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 import { prepareItem, waitStep } from '../../engine/questSteps.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
 import { fishingVendorFor, FISHING_SHOP_COSTS } from '../../../../acquisition/ToolAcquire.js';
@@ -26,8 +27,10 @@ import {
     TB_TILE,
     TB_TINSAY
 } from './areas.js';
+import { styleNow } from '../../fight/style.js';
+import { HUNT_FIGHTS, huntSupplies } from './hunts.js';
 import { TB_FLAG } from './journal.js';
-import { foodNames, loadout, retainLoadout } from './loadout.js';
+import { foodNames, loadout, retainLoadout, type PackItem } from './loadout.js';
 
 export { banked, bankedId, held, heldId, worn };
 export { foodNames } from './loadout.js';
@@ -137,6 +140,13 @@ export function arrowChoice(snap: QuestSnapshot): string | null {
         ?? null;
 }
 
+/** The bow and arrows the monkey is shot with; null when the account owns no pair it can use. */
+export function rangedKit(snap: QuestSnapshot): readonly [string, string] | null {
+    const bow = bowChoice(snap);
+    const arrows = arrowChoice(snap);
+    return bow && arrows ? [bow, arrows] : null;
+}
+
 const scanBank: QuestStep = { kind: 'scanBank', bank: TB_TILE.ARDOUGNE_BANK };
 
 function wearAll(names: readonly string[]): QuestStep {
@@ -170,13 +180,18 @@ function supplyName(id: number): string | undefined {
     return supplyNames.get(id) ?? ITEMS_BY_ID.get(id)?.name;
 }
 
-function clearSpace(snap: QuestSnapshot, removeFood = false): QuestStep | null {
-    if (heldId(snap, TB_ID.RUM) > 0) return waitStep('make and deliver the Karamjan rum before leaving the island to bank');
-    const inventory = [...snap.invIds ?? []].map(([id, count]) => ({ id, count, name: supplyName(id) ?? null }));
+function packItems(snap: QuestSnapshot): PackItem[] {
+    const inventory: PackItem[] = [...snap.invIds ?? []].map(([id, count]) => ({ id, count, name: supplyName(id) ?? null }));
     for (const [name, count] of snap.inv) {
         const id = ITEMS_BY_NAME.get(name)?.[0]?.id;
         if (id !== undefined && !inventory.some(item => item.id === id)) inventory.push({ id, count, name });
     }
+    return inventory;
+}
+
+function clearSpace(snap: QuestSnapshot, removeFood = false): QuestStep | null {
+    if (heldId(snap, TB_ID.RUM) > 0) return waitStep('make and deliver the Karamjan rum before leaving the island to bank');
+    const inventory = packItems(snap);
     const retained = retainLoadout(snap, inventory, QuestFood.name);
     const foods = new Set(foodNames().flatMap(foodForms));
     const keepIds = retained.keepIds.filter(id => !removeFood || !foods.has(supplyName(id)?.toLowerCase() ?? ''));
@@ -185,7 +200,12 @@ function clearSpace(snap: QuestSnapshot, removeFood = false): QuestStep | null {
     return expendable ? { kind: 'deposit', keep: [], keepIds, caps, bank: TB_TILE.ARDOUGNE_BANK, exactKeep: true } : null;
 }
 
-// Why: this runs on every decide() tick, so each branch is idempotent and falls silent as soon as the pack is right.
+/** What the next hunt takes on top of the leg's own supplies, out of the same bank. */
+function supplyHunt(snap: QuestSnapshot, { hunt, minFree }: ReturnType<typeof loadout>): QuestStep | null {
+    if (hunt === null || (hunt === 'monkey' && rangedKit(snap))) return null;
+    const keep = retainLoadout(snap, packItems(snap), QuestFood.name).keepIds.map(id => itemName(id).toLowerCase());
+    return huntSupplies({ ...snap, freeSlots: Math.max(0, (snap.freeSlots ?? 28) - minFree) }, hunt, keep);
+}
 
 /**
  * The pack and the worn kit, bank first. Null once nothing is outstanding.
@@ -193,29 +213,32 @@ function clearSpace(snap: QuestSnapshot, removeFood = false): QuestStep | null {
  */
 export function prepare(snap: QuestSnapshot): QuestStep | null {
     const plan = loadout(snap);
-    if (plan.deliverCatch || plan.compact) return null;
+    return plan.deliverCatch || plan.compact ? null : legSupplies(snap, plan) ?? supplyHunt(snap, plan);
+}
+
+// Why: this runs on every decide() tick, so each branch is idempotent and falls silent as soon as the pack is right.
+/** What the leg itself takes, and the armour the account owns. */
+function legSupplies(snap: QuestSnapshot, plan: ReturnType<typeof loadout>): QuestStep | null {
     const missing = outstandingSupplies(snap).filter(s => heldId(snap, s.id) < s.qty);
-    const monkey = plan.phase === 'sandwich' && tinsayStage(snap) === TB_TINSAY.FETCH_SANDWICH && ![TB_ID.MONKEY_CORPSE, TB_ID.MONKEY_SKIN, TB_ID.SANDWICH].some(id => heldId(snap, id));
-    const jogre = (plan.phase === 'bones' && ![TB_ID.JOGRE_BONES, TB_ID.BURNT_JOGRE_BONES, TB_ID.PASTY_JOGRE_BONES, TB_ID.MARINATED_JOGRE_BONES].some(id => heldId(snap, id)))
-        || (plan.spear && spearWanted(snap) && !spearInBank(snap) && heldId(snap, TB_ID.KARAMBWAN_POISON_PASTE) > 0);
-    const melee = jogre ? bestHeld(snap) ?? bestBanked(snap) : null;
-    const bow = monkey ? bowChoice(snap) : null;
-    const equippedBow = jogre && !melee ? TB_BOWS.find(b => worn(snap, b.name)) : undefined;
-    const arrows = monkey || equippedBow ? arrowChoice(snap) : null;
-    const kit = [melee?.name, bow, arrows].filter((name): name is string => Boolean(name));
-    const rangedReady = !monkey || Boolean(bow && arrows);
-    const armour = TB_ARMOUR_SLOTS.map(slot => ({ slot, piece: armourChoice(snap, slot) }));
-    const armourMissing = armour.filter(entry => !entry.piece);
+    const fight = plan.hunt && HUNT_FIGHTS[plan.hunt];
+    const bow = plan.hunt === 'monkey' ? rangedKit(snap) : null;
+    const equippedBow = fight && !(bestHeld(snap) ?? bestBanked(snap)) ? TB_BOWS.find(b => worn(snap, b.name)) : undefined;
+    const arrows = bow?.[1] ?? (equippedBow ? arrowChoice(snap) : null);
+    const kit = [bow?.[0], arrows].filter((name): name is string => Boolean(name));
+    // Why: metal comes off again for a spell, so none is fetched or put on for a hunt that is cast.
+    const casts = fight ? styleNow(snap, fight) === 'cast' : plan.hunt === 'monkey' && !bow;
+    const armour = casts ? [] : TB_ARMOUR_SLOTS.map(slot => armourChoice(snap, slot));
     const gearMissing = [...kit.filter(name => !worn(snap, name)),
-        ...armour.flatMap(({ piece }) => piece && !armourWorn(snap, piece) ? [piece.name] : [])];
+        ...armour.flatMap(piece => piece && !armourWorn(snap, piece) ? [piece.name] : [])];
     // Why: only an outstanding purchase justifies a crossing for coin; the ferry's own 30gp fare is covered by the float this withdraws.
     const buying = plan.phase === 'rum' || missing.some(s => s.fromJiminua);
     const coinsLow = held(snap, TB_NAME.COINS) < (buying ? 100 : 60);
     const starving = foodHeld(snap) === 0;
-    const wantSpear = plan.spear && spearWanted(snap);
+    const spearDue = plan.spear && spearWanted(snap);
+    const wantSpear = spearDue && (!snap.bankKnown || spearInBank(snap) !== null);
     const wantDoses = plan.potions && dosesWanted(snap);
 
-    const wornSpear = wantSpear && TB_SPEARS.flatMap(s => [s.kpName, s.name]).find(name => worn(snap, name));
+    const wornSpear = spearDue && TB_SPEARS.flatMap(s => [s.kpName, s.name]).find(name => worn(snap, name));
     if (wornSpear && (snap.freeSlots ?? 28) > 0) return { kind: 'custom', name: 'remove ' + wornSpear + ' for Tamayu', run: () => Equipment.unequip(wornSpear) };
     if (equippedBow && !arrows && snap.bankKnown && (snap.freeSlots ?? 28) > 0) {
         return { kind: 'custom', name: 'remove the empty bow for the Jogre hunt', run: () => Equipment.unequip(equippedBow.name) };
@@ -223,14 +246,15 @@ export function prepare(snap: QuestSnapshot): QuestStep | null {
     const carried = gearMissing.filter(name => held(snap, name) > 0);
     if (carried.length > 0) return wearAll(carried);
     const food = foodHeld(snap);
-    if (food > plan.food || (snap.freeSlots ?? 28) < plan.minFree) {
+    // Why: only the catches need the slots that food over the ration takes, and past them a trip to bank it is a ferry each way for nothing.
+    const crowded = food > plan.food && (plan.phase === 'lubufu' || plan.phase === 'tiadeche');
+    if (crowded || (snap.freeSlots ?? 28) < plan.minFree) {
         const space = clearSpace(snap) ?? clearSpace(snap, true);
         if (space) return space;
         return waitStep(`${plan.phase} needs ${plan.minFree} free inventory slots`);
     }
 
-    if (missing.length === 0 && gearMissing.length === 0 && armourMissing.length === 0 && rangedReady && !coinsLow && !starving
-        && !wantSpear && !wantDoses) {
+    if (missing.length === 0 && gearMissing.length === 0 && !coinsLow && !starving && !wantSpear && !wantDoses) {
         return null;
     }
 
@@ -246,8 +270,7 @@ export function prepare(snap: QuestSnapshot): QuestStep | null {
     }
 
     // Jiminua's counter is inside the quest area; only the ferry is worth avoiding.
-    if (onKaramja(snap.tile) && !coinsLow && !starving && gearMissing.length === 0
-        && armourMissing.length === 0 && rangedReady) {
+    if (onKaramja(snap.tile) && !coinsLow && !starving && gearMissing.length === 0) {
         const shopped = missing.find(s => s.fromJiminua && bankedId(snap, s.id) === 0);
         if (shopped) {
             return buyAtJiminua(shopped.name, shopped.qty);
@@ -255,7 +278,7 @@ export function prepare(snap: QuestSnapshot): QuestStep | null {
     }
 
     const fromBank: { name: string; qty: number; id?: number }[] = [];
-    const unavailable: string[] = armourMissing.map(({ slot }) => `usable ${slot} armour`);
+    const unavailable: string[] = [];
     for (const s of missing) {
         const stocked = bankedId(snap, s.id);
         if (stocked > 0) {
@@ -264,12 +287,7 @@ export function prepare(snap: QuestSnapshot): QuestStep | null {
             unavailable.push(s.name);
         }
     }
-    if (monkey && !bow) {
-        unavailable.push(`any bow this account can draw at Ranged ${snap.ranged ?? '?'}`);
-    }
-    if (monkey && !arrows) {
-        unavailable.push('any arrows');
-    }
+
     for (const name of gearMissing) {
         if (banked(snap, name) > 0) {
             fromBank.push({ name, qty: name === arrows ? ARROW_TARGET : 1 });
@@ -277,7 +295,7 @@ export function prepare(snap: QuestSnapshot): QuestStep | null {
             unavailable.push(name);
         }
     }
-    // Why: Jogres drop spears and their patch is on the route, so an empty bank isn't a dead end.
+    // Why: the Hobgoblins by the shoal drop spears, so an empty bank isn't a dead end.
     if (wantSpear) {
         const stocked = spearInBank(snap);
         if (stocked) {
@@ -332,10 +350,8 @@ export function prepare(snap: QuestSnapshot): QuestStep | null {
     return shopped ? buyAtJiminua(shopped.name, shopped.qty) : null;
 }
 
-/** Advisory floors, none of these is a server gate on the quest journal itself. */
+/** Levels the recipes need that the quest journal does not ask for. */
 export const TB_PROVEN = {
-    /** The profile a headed run has finished on, end to end. */
-    skills: 70,
     /** `light_jogre_bones_inv` refuses below this, and the only furnace on Karamja is behind Shilo Village. */
     firemaking: 30,
     /** The marinade and the poorly cooked Karambwan both need it. */
@@ -352,8 +368,5 @@ export function readiness(levelOf: (skill: string) => number): string | null {
     if (levelOf('cooking') < TB_PROVEN.cooking) {
         short.push(`Cooking ${levelOf('cooking')} < ${TB_PROVEN.cooking} — the marinade cannot be cooked`);
     }
-    if (short.length === 0) {
-        return null;
-    }
-    return `proven at ${TB_PROVEN.skills} across the board; ${short.join('; ')}`;
+    return short.length === 0 ? null : short.join('; ');
 }

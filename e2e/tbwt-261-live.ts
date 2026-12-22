@@ -8,7 +8,7 @@
 //   HEADED=1 bun e2e/tbwt-261-live.ts --stage 3 --lubufu 31 --tiadeche 4 --at 2844,3042,0   # Tamayu
 //   HEADED=1 bun e2e/tbwt-261-live.ts --stage 3 --lubufu 31 --tiadeche 4 --tamayu 3 --flags 480   # the killing hunt
 //   HEADED=1 bun e2e/tbwt-261-live.ts --stage 3 --lubufu 31 --tiadeche 4 --tamayu 4 --at 2764,2976,0   # Tinsay
-//   HEADED=1 bun e2e/tbwt-261-live.ts --stage 3 --lubufu 31 --tiadeche 4 --no-spear --at 2844,3042,0   # the Jogre spear hunt
+//   HEADED=1 bun e2e/tbwt-261-live.ts --stage 3 --lubufu 31 --tiadeche 4 --no-spear --at 2844,3042,0   # the Hobgoblin spear hunt
 import { parseQuestArgs, type QuestArgs } from './lib/questArgs.js';
 import { printQuestLogs, teleportToQuestStart } from './lib/questHarness.js';
 
@@ -44,7 +44,7 @@ interface Args extends QuestArgs {
     at: Tile | null;
     /** Hand the kit straight to the pack, so a leg test skips the ferry round trip to the bank. */
     packed: boolean;
-    /** Seed no spear at all, so the Tamayu leg has to hunt Jogres for one. */
+    /** Seed no spear at all, so the Tamayu leg has to hunt Hobgoblins for one. */
     noSpear: boolean;
 }
 
@@ -111,7 +111,7 @@ const SKILLS = [
  * village, and seeding them would hide whether the bot can buy them.
  * Why: none of the three is the item the module used to name. A yew shortbow, a
  * steel spear and two half-bottles are what prove the kit is chosen rather than
- * hard-coded, and `--no-spear` empties the rack so the Jogre hunt has to answer.
+ * hard-coded, and `--no-spear` empties the rack so the Hobgoblin hunt has to answer.
  */
 function bankSeed(): BankSeedItem[] {
     const seed: BankSeedItem[] = [

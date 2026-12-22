@@ -49,7 +49,8 @@ const CUTS: Cut[] = [
     { name: 'feldip wolves', level: 0, x: [2588, 2622], z: [2942, 2978] },
     { name: 'mercenary captain', level: 0, x: [3255, 3285], z: [3015, 3045] },
     { name: 'observatory keep', level: 0, x: [2386, 2410], z: [9448, 9466] },
-    { name: 'elemental mine', level: 0, x: [2688, 2722], z: [9884, 9918] }
+    { name: 'elemental mine', level: 0, x: [2688, 2722], z: [9884, 9918] },
+    { name: 'karamja jogres', level: 0, x: [2902, 2944], z: [3036, 3074] }
 ];
 
 /** The collision of the map squares named, `mx_mz`, built the way the server builds it. */

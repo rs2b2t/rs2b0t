@@ -5,6 +5,7 @@ import type { QuestSnapshot, QuestStep } from '../engine/types.js';
 import { FOOD_FLOAT, QUEST_RATIONS, QuestFood } from '../food.js';
 import { kitStep, meleeKit } from '../kit.js';
 import { strikeCasts, strikeLevel, strikesFor, strikesLeft } from '../strike.js';
+import { bestBanked, bestHeld } from '../weapons.js';
 import type { CastFoe } from './casts.js';
 import type { Cover } from './covers.js';
 import { spoilsSpells } from './melee.js';
@@ -61,6 +62,9 @@ export function packedStyle(snap: QuestSnapshot, fight: OpenFight): FightStyle |
     return runesFor(snap, [fight]) === null && (fight.cover || packWins(snap, [upClose(fight)], QUEST_RATIONS)) ? 'cast' : null;
 }
 
+/** The style a packed account fights in: the one its pack wins in, else the one it would be packed for. */
+export const styleNow = (snap: QuestSnapshot, fight: OpenFight): FightStyle => packedStyle(snap, fight) ?? fightStyle(snap, fight);
+
 /** The lowest Magic level whose Strikes win the fight; null when none does. */
 function strikesWinFrom(snap: QuestSnapshot, fight: OpenFight): number | null {
     if (fight.cover) return strikeLevel(fight.cast);
@@ -92,4 +96,13 @@ export function kittedSupplies(snap: QuestSnapshot, fight: OpenFight, bank?: Til
     const kit = meleeKit(snap);
     const byHand = fightStyle(wearing(snap, kit.map(({ name }) => name)), fight) === 'melee';
     return (byHand ? kitStep(snap, kit) : null) ?? fightSupplies(snap, fight, bank, keep, after);
+}
+
+// Why: a trip to the bank for armour costs a strong account more than the blows it turns, so its weapon is all it is sent for.
+/** The same for a fight met on the way: the account's own weapon goes on, and one that wins with that and its pack fetches nothing more. */
+export function armedSupplies(snap: QuestSnapshot, fight: OpenFight, bank?: Tile, keep: readonly string[] = [], after: readonly OpenFight[] = []): QuestStep | null {
+    const weapon = bestHeld(snap) ?? bestBanked(snap);
+    const wield = weapon ? kitStep(snap, [weapon]) : null;
+    if (wield) return wield;
+    return after.length === 0 && packedStyle(snap, fight) ? null : kittedSupplies(snap, fight, bank, keep, after);
 }

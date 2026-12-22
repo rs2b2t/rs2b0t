@@ -11,9 +11,8 @@ import { Shop } from '../../../../shop/Shop.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import Tile from '../../../../../geometry/Tile.js';
-import { findSceneTarget, settleScene, useOnLoc } from '../../exec/prompts.js';
+import { settleScene, useOnLoc } from '../../exec/prompts.js';
 import { TB_ID, TB_LOC, TB_NAME, TB_NPC, TB_TILE } from './areas.js';
-import { foodFormsForQuest } from './loadout.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { type Log, walkTo } from './talk.js';
 
@@ -37,7 +36,6 @@ export async function combine(useId: number, targetId: number, productId: number
 }
 
 const heldAny = (ids: readonly number[]): number => ids.reduce((n, id) => n + heldId(id), 0);
-const foodHeld = (): number => foodFormsForQuest().reduce((n, name) => n + Inventory.count(name), 0);
 
 /** Take the nearest drop matching any of `ids`; false when there is nothing to take yet. */
 export async function takeGround(ids: readonly number[], name: string, log: Log): Promise<boolean> {
@@ -245,64 +243,6 @@ export function makeSandwich(log: Log): Promise<boolean> {
 
 export function pasteBones(log: Log): Promise<boolean> {
     return combine(TB_ID.BURNT_JOGRE_BONES, TB_ID.KARAMBWANJI_PASTE, TB_ID.PASTY_JOGRE_BONES, log);
-}
-
-// Why: Jogre bones fall from every corpse but a spear falls 4 times in 129, so `kills` lets a hunt outlast one kill.
-
-/** Kill up to `kills` of one NPC, stopping as soon as one of `dropIds` is in the pack. */
-export function killFor(
-    npcName: string,
-    anchor: Tile,
-    dropIds: readonly number[],
-    dropName: string,
-    kills = 1
-): (log: Log) => Promise<boolean> {
-    return async log => {
-        for (let kill = 0; kill < kills; kill++) {
-            if (heldAny(dropIds) > 0) {
-                return true;
-            }
-            if (await takeGround(dropIds, dropName, () => undefined)) {
-                return true;
-            }
-            // A hunt that outlives the food dies in the jungle.
-            if (kill > 0 && foodHeld() === 0) {
-                log(`out of food ${kill} kills into the ${npcName} hunt — banking before the next one`);
-                return false;
-            }
-            if (!(await walkTo(anchor, 5, log))) {
-                return false;
-            }
-            const victim = await findSceneTarget(() => Npcs.query().name(npcName).action('Attack')
-                .where(n => !n.targetsAnotherPlayer()).within(12).nearest());
-            if (!victim) {
-                log(`no ${npcName} within 12 tiles of the stand`);
-                return false;
-            }
-            const index = victim.index;
-            if (!(await victim.interact('Attack'))) {
-                return false;
-            }
-            // Hold this one until it dies: `Game.inCombat()` reads our own bar, so a decoy landing a hit would end the wait.
-            const deadline = performance.now() + 120_000;
-            while (performance.now() < deadline) {
-                await Sustain.run();
-                if (!Npcs.all().some(n => n.index === index)) {
-                    break;
-                }
-                await Execution.delayTicks(1);
-            }
-            await Execution.delayTicks(2);
-            await takeGround(dropIds, dropName, () => undefined);
-        }
-        if (heldAny(dropIds) > 0) {
-            return true;
-        }
-        log(kills === 1
-            ? `the ${npcName} left no '${dropName}' within 14 tiles`
-            : `${kills} ${npcName}s died without dropping '${dropName}'`);
-        return false;
-    };
 }
 
 // Why: `light_jogre_bones_inv` drops the bones at the player's tile, lights them 3 ticks later, then burns for 25-50 ticks before `obj_addall` puts the burnt bones back on the ground.

@@ -72,10 +72,15 @@ export function loadout(snap: QuestSnapshot) {
         || (phase === 'sandwich' && (held(TB_ID.SANDWICH) > 0 || (held(TB_ID.MONKEY_SKIN) > 0 && held(TB_ID.SEAWEED) > 0)))
         || (phase === 'bones' && held(TB_ID.MARINATED_JOGRE_BONES) > 0)
         || (phase === 'tamayu' && tamayu >= TB_TAMAYU.WATCHED_CUTSCENE && (potions ? TB_POTIONS.some(p => held(p.id)) : poisoned));
+    const holds = (...ids: number[]): boolean => ids.some(id => held(id) > 0);
+    const spearOwned = TB_SPEARS.some(s => [s.id, s.kpId].some(id => holds(id) || (snap.bankIds?.get(id) ?? 0) > 0));
+    const hunt: 'jogre' | 'monkey' | 'spear' | null = phase === 'bones' && !holds(TB_ID.JOGRE_BONES, TB_ID.BURNT_JOGRE_BONES, TB_ID.PASTY_JOGRE_BONES, TB_ID.MARINATED_JOGRE_BONES) ? 'jogre'
+        : phase === 'sandwich' && tinsay === TB_TINSAY.FETCH_SANDWICH && !holds(TB_ID.MONKEY_CORPSE, TB_ID.MONKEY_SKIN, TB_ID.SANDWICH) ? 'monkey'
+            : spear && poison && !spearOwned ? 'spear' : null;
     const minFree = deliverCatch || compact ? 0 : fishing && !bankedFish
         ? Math.max(1, KARAMBWAN_BAIT - catchHeld) + (held(TB_ID.VESSEL) || held(TB_ID.VESSEL_LOADED) ? 0 : 1) + 2
         : phase === 'rum' || phase === 'sandwich' || phase === 'bones' ? 2 : 1;
-    return { phase, tools, caps, food: FOOD_TARGET, minFree, spear, potions, deliverCatch, compact };
+    return { phase, tools, caps, food: FOOD_TARGET, minFree, spear, potions, hunt, deliverCatch, compact };
 }
 
 export type { PackItem } from '../../engine/retainLoadout.js';

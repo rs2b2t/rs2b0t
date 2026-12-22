@@ -113,11 +113,11 @@ The three paladins of the Underground Pass share a shelf with two passages off i
 drops an account nine tiles from his own spawn. From two stands each, out along those passages, a
 cast lands on them every 6, 9 and 14 ticks.
 
-Six Feldip wolves carry the arrow tips of Big Chompy Bird Hunting. The ledge at (2612, 2948) is ten
-tiles from every one of their spawns and sees one or more of them 74% of the time. `pickFromHerd`
-shoots the most hurt of those in sight, a cast every six to eight ticks, and the bones are fetched
-from among the rest, which bite once on the way there and once back. The Elemental Workshop's Earth
-elemental appears where the account mines, so it mines from (2707, 9905), all in sight of its stand.
+Packs are shot the same way. The ledge at (2612, 2948) is ten tiles from the spawn of every Feldip
+wolf and sees one of the six 74% of the time; the river bank at (2909, 3059) is past the leash of all
+eight Jogres of Karamja's jungle edge and sees three. `pickFromHerd` shoots the most hurt in sight, a
+cast every six to nine ticks, and the drop is fetched from among the rest. The Elemental Workshop's
+Earth elemental appears where the account mines, so it mines from (2707, 9905), in its stand's sight.
 
 ## A leash of one tile
 
