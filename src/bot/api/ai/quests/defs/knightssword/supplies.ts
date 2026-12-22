@@ -46,8 +46,10 @@ const scanBank: QuestStep = { kind: 'scanBank' };
 export function kit(snap: QuestSnapshot, food?: FoodWant | null): QuestStep | null {
     const underground = snap.tile ? isUnderground(snap.tile) : false;
     const items: { name: string; qty: number; id?: number }[] = [];
-    if (heldId(snap, COINS_ID) < COIN_LOW) {
-        items.push({ name: 'Coins', qty: COIN_FLOAT, id: COINS_ID });
+    // Why: an empty bank has no float to give, and asking it for one again ends the quest where each shop still names its own price.
+    const coins = snap.bankKnown ? Math.min(COIN_FLOAT, snap.bankCoins) : COIN_FLOAT;
+    if (heldId(snap, COINS_ID) < COIN_LOW && coins > 0) {
+        items.push({ name: 'Coins', qty: coins, id: COINS_ID });
     }
     if (food && !underground && food.held < food.low) {
         items.push({ name: food.name, qty: food.target - food.held });

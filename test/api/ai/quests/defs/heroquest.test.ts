@@ -97,11 +97,11 @@ describe("hero's quest decide", () => {
         expect(step).toMatchObject({ kind: 'custom' });
     });
 
-    test('without a partner the armband stalls with a readable reason', () => {
+    test('an armband lost after it was earned is asked for again', () => {
         withGang('blackarm');
-        const step = decide(snap({ stage: HERO_STAGE.BLACKARM_ARMBAND }));
-        expect(step).toMatchObject({ kind: 'wait' });
-        expect((step as { reason: string }).reason).toContain('heroPartner');
+        expect(decide(snap({ stage: HERO_STAGE.BLACKARM_ARMBAND }))).toMatchObject({ kind: 'custom', name: 'ask Katrine for a spare armband' });
+        withGang('phoenix');
+        expect(decide(snap({ stage: HERO_STAGE.PHOENIX_ARMBAND }))).toMatchObject({ kind: 'custom', name: 'ask Straven for a spare armband' });
     });
 });
 

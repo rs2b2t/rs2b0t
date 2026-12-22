@@ -35,6 +35,7 @@ import {
     fillRecess,
     forgeHeartCrystal,
     leaveCaves,
+    reclaimHeartCrystal,
     takeBlackDagger,
     tradeDaggerForSpell
 } from './viyeldi.js';
@@ -577,6 +578,9 @@ function stageRecess(snap: QuestSnapshot): QuestStep {
     if (held(snap, LQ_ID.HEART_CRYSTAL) > 0) {
         return viyeldiStep(snap, "charge the heart on the dragon's eye", chargeHeartCrystal);
     }
+    if (held(snap, LQ_ID.HEART_CRYSTAL_GLOW) === 0) {
+        return viyeldiStep(snap, 'search the lava furnace for another heart crystal', reclaimHeartCrystal);
+    }
     return viyeldiStep(snap, 'slot the glowing heart into the recess', fillRecess);
 }
 
@@ -603,9 +607,15 @@ function stageSacredWater(snap: QuestSnapshot): QuestStep {
         return stageGrow(snap);
     }
     if (held(snap, LQ_ID.GOLD_BOWL_BLESSED) === 0) {
-        return waitStep('no empty blessed bowl to fill at the source');
+        return replaceBowl(snap);
     }
     return viyeldiStep(snap, 'shift the boulder and fill the bowl at the source', collectSacredWater);
+}
+
+/** Another blessed bowl for a lost one: out of the bank, else forged and blessed again. */
+function replaceBowl(snap: QuestSnapshot): QuestStep {
+    const bowl = fromBank(snap, { id: LQ_ID.GOLD_BOWL_BLESSED, name: LQ_ITEM.GOLD_BOWL_BLESSED }, 1);
+    return bowl ? inTheOpen(snap, bowl) : stageBowl(snap);
 }
 
 function stageGrow(snap: QuestSnapshot): QuestStep {
@@ -632,8 +642,7 @@ function stageGrow(snap: QuestSnapshot): QuestStep {
     }
     if (held(snap, LQ_ID.GOLD_BOWL_BLESSED_PURE) === 0) {
         if (held(snap, LQ_ID.GOLD_BOWL_BLESSED) === 0) {
-            const bowl = fromBank(snap, { id: LQ_ID.GOLD_BOWL_BLESSED, name: LQ_ITEM.GOLD_BOWL_BLESSED }, 1);
-            return bowl ? inTheOpen(snap, bowl) : stageBowl(snap);
+            return replaceBowl(snap);
         }
         if (legendsArea(snap.tile) === 'viyeldiCaves') {
             return step('fill the bowl again at the source', collectSacredWater);
@@ -660,6 +669,11 @@ function stageReplace(snap: QuestSnapshot): QuestStep {
             return inTheOpen(snap, prepareItem('Prayer potion(4)', FIGHT_POTS));
         }
         return step('replace the evil totem and kill what comes out', replaceEvilTotem);
+    }
+    // Why: Gujuo owes nothing until the pole has been put up, so one lost before the last fight is grown again.
+    if ((snap.stage ?? 0) < LQ_STAGE.DEFEATED_NEZI_FINAL) {
+        const pole = fromBank(snap, { id: LQ_ID.TOTEM_POLE, name: LQ_ITEM.TOTEM_POLE }, 1);
+        return pole ? inTheOpen(snap, pole) : stageGrow(snap);
     }
     return step('collect the gilded totem from Gujuo', takeGildedTotem);
 }

@@ -56,3 +56,9 @@ test("the knight's sword requires Mining and Cooking 10 and acquires its items",
         { skill: 'cooking', level: 10 }
     ]);
 });
+
+test('a gate the quest itself crosses is a requirement', () => {
+    const skills = (id: string) => QUESTS.find(r => r.id === id)?.requirements.skills;
+    expect(skills('grail')).toContainEqual({ skill: 'attack', level: 20 });
+    expect(skills('upass')).toContainEqual({ skill: 'thieving', level: 50 });
+});

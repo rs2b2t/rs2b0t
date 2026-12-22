@@ -18,6 +18,7 @@ import { questRecord } from '../data/quests.js';
 import type { QuestModule, QuestProgress, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { gotoNpc, talkStrict, talkThrough, type NpcStop } from '../exec/primitives.js';
 import { findSceneTarget, driveUntil, heldId, settleScene } from '../exec/prompts.js';
+import { earnQuestCoinsStep } from '../exec/fundCoins.js';
 import { gatherMilk } from './cooksassistant.js';
 
 const QUEST = "Gertrude's Cat";
@@ -434,8 +435,12 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
     switch (progress.stage) {
         case FLUFFS_STAGE.STARTED: {
-            if ((snap.inv.get('coins') ?? 0) < BOY_PAYMENT) {
-                return { kind: 'withdraw', items: [{ name: 'Coins', qty: COIN_TOPUP }], bank: BANK };
+            const purse = snap.inv.get('coins') ?? 0;
+            if (purse < BOY_PAYMENT) {
+                if (!snap.bankKnown) { return { kind: 'scanBank', bank: BANK }; }
+                return purse + snap.bankCoins >= BOY_PAYMENT
+                    ? { kind: 'withdraw', items: [{ name: 'Coins', qty: Math.min(COIN_TOPUP, snap.bankCoins) }], bank: BANK }
+                    : earnQuestCoinsStep(BOY_PAYMENT, QUEST);
             }
             return customStep('buy the play area out of Shilop', payBrothers);
         }
@@ -471,6 +476,8 @@ export const gertrudescat: QuestModule = {
     food: 4,
     // Why: the milk, herb and sardine are all consumed mid-quest, so the module fetches each on its leg and the provisioner doesn't refetch all 3 on every resume.
     tools: ['coins', 'bucket', 'doogle leaves', 'sardine', "fluffs' kitten"],
+    // Why: the crates hide no second kitten while one is in the bank.
+    toolIds: [FLUFFS_OBJ.kitten, FLUFFS_OBJ.seasonedSardine, FLUFFS_OBJ.doogleLeaves],
     readProgress: readGertrudesCatProgress,
     decide
 };

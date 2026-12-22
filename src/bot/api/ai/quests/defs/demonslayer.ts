@@ -67,6 +67,8 @@ const BONES_NEEDED = 25;
 const BONES_ID = 526;
 const GOBLIN_ID = 100;
 const GOBLIN_RADIUS = 20;
+const SILVERLIGHT_ID = 2402;
+const KEY_IDS = [TRAIBORN_KEY_ID, ROVIN_KEY_ID, DRAIN_KEY_ID];
 
 const heldId = (id: number): boolean => Inventory.items().some(i => i.id === id);
 
@@ -369,11 +371,13 @@ export function decide(snap: QuestSnapshot): QuestStep {
         }
     }
 
-    return customStep('key hunt', keyHunt);
+    return { ...customStep('key hunt', keyHunt), needIds: KEY_IDS };
 }
 
 export const demonslayer: QuestModule = {
     record: questRecord('demon'),
+    // Why: Traiborn and the drain give no second key while one is in the bank.
+    toolIds: [...KEY_IDS, SILVERLIGHT_ID],
     bank: new Tile(3185, 3440, 0),
     grind: ['delrith', 'weakened delrith', 'dark wizard', 'goblin'],
     gather: {

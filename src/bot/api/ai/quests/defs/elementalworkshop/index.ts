@@ -90,8 +90,18 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         return custom('read the Battered book', readBatteredBook);
     }
 
+    if (held(snap, EW_ITEM.ELEMENTAL_SHIELD.id) > 0) {
+        // Making the shield completes the quest server-side; wait for journal.
+        return waitStep('waiting for Elemental Workshop quest complete');
+    }
+
     // Key from book spine
-    if (held(snap, EW_ITEM.BATTERED_KEY.id) === 0 && stage < EW_STAGE.ENTERED) {
+    // Why: the odd wall wants the key on every way in; Push opens it only from the stairs side.
+    if (held(snap, EW_ITEM.BATTERED_KEY.id) === 0 && (stage < EW_STAGE.ENTERED || area !== 'workshop')) {
+        const key = fromBank(snap, EW_ITEM.BATTERED_KEY, 1);
+        if (key) {
+            return key;
+        }
         if (held(snap, EW_ITEM.BATTERED_BOOK.id) === 0) {
             return fromBank(snap, EW_ITEM.BATTERED_BOOK, 1)
                 ?? custom('search Seers bookcase for the Battered book', searchBookcase);
@@ -103,15 +113,14 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         return custom('slash the Battered book for the key', slashBookForKey);
     }
 
-    // Once we have the bar or shield, finish at the workbench (or leave if missing tools).
-    if (held(snap, EW_ITEM.ELEMENTAL_SHIELD.id) > 0) {
-        // Making the shield completes the quest server-side; wait for journal.
-        return waitStep('waiting for Elemental Workshop quest complete');
-    }
-
+    // Once we have the bar, finish at the workbench (or leave if missing tools).
     if (held(snap, EW_ITEM.ELEMENTAL_METAL.id) > 0) {
         if (area !== 'workshop') {
-            if (held(snap, EW_ITEM.BATTERED_BOOK.id) === 0 || held(snap, EW_ITEM.HAMMER.id) === 0) {
+            if (held(snap, EW_ITEM.BATTERED_BOOK.id) === 0) {
+                return fromBank(snap, EW_ITEM.BATTERED_BOOK, 1)
+                    ?? custom('search Seers bookcase for the Battered book', searchBookcase);
+            }
+            if (held(snap, EW_ITEM.HAMMER.id) === 0) {
                 const load = surfaceLoadout(snap, false, false);
                 if (load) {
                     return load;
@@ -130,18 +139,6 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
 
     // Surface provisioning before first entry (and when forced out for missing tools / death).
     if (area !== 'workshop') {
-        // First open needs the Battered key. After ENTERED, Push works without it
-        // (death piles often leave the key in Lumbridge, re-bank/withdraw if held).
-        if (held(snap, EW_ITEM.BATTERED_KEY.id) === 0) {
-            const bankKey = fromBank(snap, EW_ITEM.BATTERED_KEY, 1);
-            if (bankKey) {
-                return bankKey;
-            }
-            if (stage < EW_STAGE.ENTERED) {
-                return waitStep('need the Battered key to open the smithy wall');
-            }
-            // Stage already entered: enterWorkshop will Push the odd wall.
-        }
         // Before entered, journal has no machinery flags, assume all workshop work remains.
         const bellows = stage < EW_STAGE.ENTERED || needBellowsWork(snap);
         const smelt = stage < EW_STAGE.ENTERED || needSmeltMaterials(snap);

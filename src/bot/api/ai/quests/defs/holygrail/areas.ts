@@ -89,6 +89,9 @@ export const GALAHAD: NpcStop = {
     prefer: [
         'I seek an item from the realm of the Fisher King.',
         'I have lost the holy table napkin',
+        // Why: past those 2 stages the cloth is behind the story of why he left.
+        'I\'m on a quest to find the Holy Grail!',
+        'Why did you leave?',
         'Well, I\'d better be going then.',
         'Do you get lonely out here on your own?'
     ]

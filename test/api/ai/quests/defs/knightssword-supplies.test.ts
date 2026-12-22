@@ -48,6 +48,12 @@ describe('kit', () => {
         expect(withdrawn(kit(snap([[COINS, 3]]))!)).toContain(COINS);
     });
 
+    test('takes what the bank has when it holds less than the float, and carries on with none', () => {
+        const step = kit({ ...snap([[COINS, 3]]), bankCoins: 40 });
+        expect(step?.kind === 'withdraw' && step.items).toContainEqual({ name: 'Coins', qty: 40, id: COINS });
+        expect(kit({ ...snap([[COINS, 3]]), bankCoins: 0 })).toBeNull();
+    });
+
     test('does not re-withdraw after a small purchase', () => {
         // The float is a threshold, not a target: topping up to an exact balance
         // sends the bot back to a booth after every single item bought.

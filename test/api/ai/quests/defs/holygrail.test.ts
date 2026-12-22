@@ -191,9 +191,10 @@ describe('Holy Grail decide', () => {
             expect(step).toEqual({ kind: 'withdraw', items: [{ name: 'Holy table napkin', qty: 1 }] });
         });
 
-        test('no napkin anywhere waits and names why Galahad is no longer an option', () => {
+        test('no napkin anywhere asks Galahad for another', () => {
             const step = decide(armed({ stage: GRAIL_STAGE.FINDING_PERCIVAL, bank: [] }));
-            expect(step.kind === 'wait' && step.reason).toContain('Holy table napkin');
+            expect(step).toMatchObject({ kind: 'talk', stop: { npc: 'Galahad' } });
+            expect(step.kind === 'talk' && step.stop.prefer).toContain('Why did you leave?');
         });
     });
 

@@ -121,20 +121,13 @@ function napkinStep(snap: QuestSnapshot, food: string | null): QuestStep | null 
 }
 
 // Why: the whistles are the way in and the way home, and the door only drops them for a character carrying the napkin, so every leg that needs one has to check the cloth first.
-// Why: Galahad only replaces a lost napkin at stages 4 and 7, so past that a missing one parks with a reason.
 
-/** Withdraw the napkin if needed, then fetch whistles; null once `want` are in the pack. */
+/** Get the napkin back if it is gone, then fetch whistles; null once `want` are in the pack. */
 function whistleStep(snap: QuestSnapshot, want: number): QuestStep | null {
     if (held(snap, ITEM.WHISTLE) >= want) {
         return null;
     }
-    if (held(snap, ITEM.NAPKIN) === 0) {
-        if (banked(snap, ITEM.NAPKIN) > 0) {
-            return { kind: 'withdraw', items: [{ name: ITEM.NAPKIN, qty: 1 }] };
-        }
-        return waitStep('no Holy table napkin, and Galahad replaces one only before Sir Percival is the errand');
-    }
-    return custom('collect Magic whistles from Draynor Manor', log => draynorWhistles(2, log));
+    return napkinStep(snap, selectedFood()) ?? custom('collect Magic whistles from Draynor Manor', log => draynorWhistles(2, log));
 }
 
 /** Stages 4 and 7 are the same errand: arm, fetch 2 whistles, cross, and see the Fisher King. */

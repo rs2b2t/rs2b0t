@@ -128,6 +128,15 @@ describe('Underground Pass decide()', () => {
         }
     });
 
+    test('the crushed cage is searched without a railing in the pack', () => {
+        const undo = stubProps(Reachability, { canReach: tile => tile.x === 2375 && tile.z === 9604 });
+        try {
+            expect(nameOf(decide(snapshot({ stage: 3, tile: { x: 2376, z: 9610, level: 0 } })))).toContain('search the crushed cage');
+        } finally {
+            undo();
+        }
+    });
+
     test('returns through the unicorn tunnel when interrupted before taking the horn', () => {
         const tile = { x: 2371, z: 9666, level: 0 };
         const step = decide(snapshot({ stage: 3, tile, carried: [UP_ITEM.RAILING.id] }));

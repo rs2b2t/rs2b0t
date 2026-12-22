@@ -574,6 +574,8 @@ export const priestperil: QuestModule = {
     food: 8,
     grind: ['temple guardian', 'monk of zamorak'],
     tools: ['golden key', 'iron key', 'bucket', 'wolfbane', 'rune essence', 'pickaxe', 'coins'],
+    // Why: a key or a blessed bucket banked part way is not handed out again.
+    toolIds: [GOLDEN_KEY_ID, IRON_KEY_ID, MURKY_ID, BLESSED_ID],
     gather: {
         'bucket': gatherBucket
     },

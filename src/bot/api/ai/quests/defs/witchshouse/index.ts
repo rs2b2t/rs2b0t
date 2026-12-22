@@ -74,7 +74,10 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (stage === WH_STAGE.STARTED || stage === WH_STAGE.FOUND_MAGNET) {
         const gloves = wearingGloves(snap);
         if (!gloves && heldId(snap, WH_OBJ.GLOVES) === 0) {
-            return { kind: 'withdraw', items: [{ name: WH_NAME.GLOVES, qty: 1, id: WH_OBJ.GLOVES }] };
+            if (!snap.bankKnown) return { kind: 'scanBank', bank: FALADOR_WEST_BANK };
+            return bankedId(snap, WH_OBJ.GLOVES) > 0
+                ? { kind: 'withdraw', items: [{ name: WH_NAME.GLOVES, qty: 1, id: WH_OBJ.GLOVES }] }
+                : { kind: 'buy', item: WH_NAME.GLOVES, qty: 1, shop: THESSALIA, estGp: SHOP_GP };
         }
         if (!gloves) {
             return { kind: 'equip', item: WH_NAME.GLOVES };
