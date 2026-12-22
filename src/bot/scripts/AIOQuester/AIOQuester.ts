@@ -9,6 +9,7 @@ import { Trade } from '../../api/trade/Trade.js';
 import { SOA_ID } from '../../api/ai/quests/defs/shieldofarrav/areas.js';
 import { HERO_ID } from '../../api/ai/quests/defs/heroquest/areas.js';
 import { ArravConfig, resolveGang, type ArravGang } from '../../api/ai/quests/defs/shieldofarrav/config.js';
+import { Equipment } from '../../api/equipment/Equipment.js';
 import { Game, waitForPlayerTile } from '../../api/game/Game.js';
 import { Inventory, type InvItem } from '../../api/inventory/Inventory.js';
 import { Paint, type PaintLine } from '../../paint/Paint.js';
@@ -17,6 +18,7 @@ import { Quests } from '../../api/ui/questlog/Quests.js';
 import { Skills } from '../../api/skills/Skills.js';
 import { Sustain } from '../../api/sustain/Sustain.js';
 import { ContinueDialog } from '../../api/tasks/ContinueDialog.js';
+import { DeathWitness, type DeathPile, type PileItem } from '../../api/ai/quests/engine/deathPile.js';
 import { QuestEngine } from '../../api/ai/quests/engine/QuestEngine.js';
 import { QUEST_DEFS, defById } from '../../api/ai/quests/defs/index.js';
 import { DragonSupplies } from '../../api/ai/quests/defs/dragonslayer/supplies.js';
@@ -53,6 +55,13 @@ import { questFoodRequest } from '../../api/ai/quests/engine/preparationPolicy.j
 import type { QuestPreparationRequest, QuestPreparationResult } from '../../api/ai/quests/engine/preparationTypes.js';
 
 const DEATH_RE = /oh dear.*you are dead/i;
+
+/** What the account carries and wears, and where it stands. */
+function belongings(): Omit<DeathPile, 'at'> | null {
+    const tile = Game.tile();
+    const copy = ({ id, name, count }: PileItem): PileItem => ({ id, name, count });
+    return tile && { tile: { x: tile.x, z: tile.z, level: tile.level }, pack: Inventory.items().map(copy), worn: Equipment.items().map(copy) };
+}
 
 export const QUEST_OPTION_LABELS: Record<string, string> = Object.fromEntries(
     QUEST_DEFS.map(def => [def.record.id, def.record.name])
@@ -167,6 +176,7 @@ export default class AIOQuester extends TaskBot {
 
     private died: boolean | { preparationStep: string } = false;
     private deaths = 0;
+    private readonly deathWitness = new DeathWitness();
 
     private startedAt = Date.now();
     private qpAtStart: number | null = null;
@@ -196,8 +206,13 @@ export default class AIOQuester extends TaskBot {
             }
         });
 
+        this.on('tick', () => {
+            if (Game.ingame()) this.deathWitness.watch(Skills.effective('hitpoints'), Date.now(), belongings);
+        });
+
         QuestLoadout.current = selectedLoadout(this.settings);
         QuestFood.name = this.foodItem();
+        QuestFood.extra = 0;
         DragonSupplies.wildernessPlanks = this.settings.bool('gatherWildernessPlanks', true);
         applyArravSettings({
             gang: this.settings.str('arravGang', 'random'),
@@ -420,6 +435,8 @@ export default class AIOQuester extends TaskBot {
         this.died = false;
         return d;
     }
+
+    deathPile(): DeathPile | null { return this.deathWitness.take(Date.now()); }
 
     reportQuest(event: QuestIncident): void {
         if (ScriptRunner.state === 'stopping' || ScriptRunner.state === 'stopped') return;

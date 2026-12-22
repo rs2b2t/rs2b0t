@@ -9,31 +9,29 @@ describe('planProvisioning', () => {
         const p = planProvisioning([it('Egg', 1, 'acquirable')], new Map([['egg', 1]]), new Map());
         expect(p.satisfied).toBe(true);
         expect(p.withdraw).toEqual([]);
-        expect(p.gather).toEqual([]);
-        expect(p.blocked).toEqual([]);
+        expect(p.missing).toEqual([]);
     });
 
     test('bank-first: banked items are withdrawn, not gathered', () => {
         const p = planProvisioning([it('Clay', 6, 'acquirable')], new Map(), new Map([['clay', 10]]));
         expect(p.withdraw).toEqual([{ name: 'Clay', qty: 6 }]);
-        expect(p.gather).toEqual([]);
+        expect(p.missing).toEqual([]);
         expect(p.satisfied).toBe(false);
     });
 
-    test('partial bank tops up from gather', () => {
+    test('what a partial bank leaves short is missing', () => {
         const p = planProvisioning([it('Clay', 6, 'acquirable')], new Map([['clay', 1]]), new Map([['clay', 2]]));
         expect(p.withdraw).toEqual([{ name: 'Clay', qty: 2 }]);
-        expect(p.gather).toEqual([{ name: 'Clay', need: 3 }]);
+        expect(p.missing).toEqual([{ name: 'Clay', need: 3 }]);
     });
 
-    test('mustHave that bank cannot cover blocks; acquirable does not', () => {
+    test('an item the account must bring is missing like one the quest can gather, so both are looked for', () => {
         const p = planProvisioning(
             [it('Redberry pie', 1, 'mustHave'), it('Cadava berries', 1, 'acquirable')],
             new Map(),
             new Map()
         );
-        expect(p.blocked).toEqual(['Redberry pie x1']);
-        expect(p.gather).toEqual([{ name: 'Cadava berries', need: 1 }]);
+        expect(p.missing).toEqual([{ name: 'Redberry pie', need: 1 }, { name: 'Cadava berries', need: 1 }]);
     });
 
     test('name matching is case-insensitive against the lowercased maps', () => {
@@ -210,11 +208,11 @@ describe('buyPurseTopUp', () => {
 
 test('equipped quest items satisfy provisioning without replacing or withdrawing them', () => {
     const plan = planProvisioning([it('Excalibur', 1, 'acquirable')], new Map(), new Map([['excalibur', 1]]), new Map([['excalibur', 1]]));
-    expect(plan).toEqual({ withdraw: [], gather: [], blocked: [], satisfied: true });
+    expect(plan).toEqual({ withdraw: [], missing: [], satisfied: true });
 });
 
 test('equipped ammunition contributes its full stack to provisioning', () => {
     const plan = planProvisioning([it('Ice arrows', 30, 'acquirable')], new Map([['ice arrows', 5]]), new Map([['ice arrows', 20]]), new Map([['ice arrows', 20]]));
     expect(plan.withdraw).toEqual([{ name: 'Ice arrows', qty: 5 }]);
-    expect(plan.gather).toEqual([]);
+    expect(plan.missing).toEqual([]);
 });

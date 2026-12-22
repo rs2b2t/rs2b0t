@@ -21,8 +21,8 @@ test('an account with 12 quest points can acquire its fortress disguise instead 
     expect(evaluate(blackknight.record, { questPoints: 12, skillLevels: new Map(), completedQuests: new Set() },
         { counts: new Map(), bankKnown: true }, 'notStarted')).toMatchObject({ status: 'READY', reasons: [] });
     const plan = planProvisioning(blackknight.record.items, new Map(), new Map());
-    expect(plan.blocked).toEqual([]);
-    for (const item of plan.gather) expect(blackknight.gather?.[item.name.toLowerCase()]).toBeFunction();
+    expect(plan.missing.length).toBeGreaterThan(0);
+    for (const item of plan.missing) expect(blackknight.gather?.[item.name.toLowerCase()]).toBeFunction();
 });
 
 test('the quest point requirement still applies when supplies are acquirable', () => {

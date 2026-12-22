@@ -1,4 +1,5 @@
 // docs/reference/quest-provisioning.md
+import { itemName } from '../../../data/itemName.js';
 import { reader } from '../../../adapter/ClientAdapter.js';
 import { Inventory } from '../../inventory/Inventory.js';
 import { Prayer } from '../../prayer/Prayer.js';
@@ -20,11 +21,27 @@ export const PROTECTION_NAME: Record<ProtectionKind, string> = {
     missiles: 'Protect from Missiles'
 };
 
-/** The dose the engine draws into the float; the smaller flasks are drunk if the bank only has those. */
-export const PRAYER_POTION = 'Prayer potion(4)';
 
-/** Every dose form, so a half-used flask still counts as a dose in the pack. */
+/** Every dose form, fullest first, so a half-used flask still counts as a dose in the pack. */
 export const PRAYER_POTION_IDS: readonly number[] = [2434, 139, 141, 143];
+
+/** Flasks in the pack, whatever is left in them. */
+export function flasksHeld(held: ReadonlyMap<number, number> | undefined): number {
+    return PRAYER_POTION_IDS.reduce((total, id) => total + (held?.get(id) ?? 0), 0);
+}
+
+/** The banked flasks to draw, fullest first; a bank with none of the four-dose ones still has a fight's worth in the others. */
+export function prayerFlaskDraw(banked: ReadonlyMap<number, number>, want: number): { name: string; id: number; qty: number }[] {
+    const draw: { name: string; id: number; qty: number }[] = [];
+    let short = want;
+    for (const id of PRAYER_POTION_IDS) {
+        const qty = Math.min(short, banked.get(id) ?? 0);
+        if (qty <= 0) continue;
+        draw.push({ name: itemName(id), id, qty });
+        short -= qty;
+    }
+    return draw;
+}
 
 export type PrayerAction = 'none' | 'protect' | 'drink' | 'drop';
 
