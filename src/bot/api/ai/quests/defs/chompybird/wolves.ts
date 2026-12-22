@@ -33,7 +33,7 @@ export function wolvesLeft(snap: QuestSnapshot): number {
     return Math.max(0, Math.ceil((ARROW_TARGET - covered) / TIPS));
 }
 
-/** The step that packs for the wolves still to kill, or for as many of them as one pack wins; null when it is packed. */
+/** The step that packs for the wolves still to kill, as far as one pack goes; null when it is packed. */
 export function wolfSupplies(snap: QuestSnapshot): QuestStep | null {
     const left = wolvesLeft(snap);
     if (left === 0) return null;
@@ -42,10 +42,7 @@ export function wolfSupplies(snap: QuestSnapshot): QuestStep | null {
     if (near && fightStyle(snap, WOLF_FIGHT) === 'cast' && strikesLeft(snap)) return null;
     const roomy = { ...snap, freeSlots: Math.max(0, (snap.freeSlots ?? PACK) - ARROW_SLOTS) };
     const keep = [...snap.inv.keys()].filter(name => keepList().some(kept => name.includes(kept)));
-    for (let after = near ? 0 : left - 1; ; after--) {
-        const step = kittedSupplies(roomy, WOLF_FIGHT, CB_TILE.YANILLE_BANK, keep, Array<OpenFight>(after).fill(WOLF_FIGHT));
-        if (step?.kind !== 'wait' || after === 0) return step;
-    }
+    return kittedSupplies(roomy, WOLF_FIGHT, CB_TILE.YANILLE_BANK, keep, Array<OpenFight>(near ? 0 : left - 1).fill(WOLF_FIGHT));
 }
 
 async function fell(style: FightStyle, log: (m: string) => void): Promise<boolean> {

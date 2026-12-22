@@ -8,7 +8,7 @@ import { strikeCasts, strikeLevel, strikesFor, strikesLeft } from '../strike.js'
 import type { CastFoe } from './casts.js';
 import type { Cover } from './covers.js';
 import { spoilsSpells } from './melee.js';
-import { leastFood, packWins, rationStep, wearing, type PlannedFight } from './plan.js';
+import { leastFood, packWins, rowRations, wearing, type PlannedFight } from './plan.js';
 
 export type FightStyle = 'melee' | 'cast';
 
@@ -65,15 +65,15 @@ function strikesWinFrom(snap: QuestSnapshot, fight: OpenFight): number | null {
     return MAGIC_STEPS.find(magic => magic > (snap.magic ?? 1) && least({ ...snap, magic }, upClose(fight), PACK) !== null) ?? null;
 }
 
-/** The step that packs the food a fight takes by hand, and any met after it on the same pack; where no pack of it wins, the wait names the Magic level whose Strikes do. */
+/** The step that packs the food a fight takes by hand, and as many of those after it as one pack wins; where no pack of it wins, the wait names the Magic level whose Strikes do. */
 export function handSupplies(snap: QuestSnapshot, fight: OpenFight, bank?: Tile, after: readonly OpenFight[] = []): QuestStep | null {
-    const step = rationStep(snap, [fight, ...after].map(({ melee }) => melee), QUEST_RATIONS, bank);
+    const step = rowRations(snap, [fight, ...after].map(({ melee }) => melee), QUEST_RATIONS, bank);
     if (step?.kind !== 'wait' || step.prepareFood) return step;
     const magic = strikesWinFrom(snap, fight);
     return magic === null ? step : { ...step, reason: `${step.reason}; Strikes ${fight.cover ? 'from out of its reach ' : ''}win from Magic ${magic}` };
 }
 
-/** The step that packs what the fight takes in its style, with the fights met after it on the same pack; null when the pack has it. */
+/** The step that packs what the fight takes in its style, and the fights after it where one pack holds that too; null when the pack has it. */
 export function fightSupplies(snap: QuestSnapshot, fight: OpenFight, bank?: Tile, keep: readonly string[] = [], after: readonly OpenFight[] = []): QuestStep | null {
     if (fightStyle(snap, fight) === 'melee') return handSupplies(snap, fight, bank, after);
     if (fight.cover && stillShooting(snap, fight.cover)) return null;
@@ -82,7 +82,7 @@ export function fightSupplies(snap: QuestSnapshot, fight: OpenFight, bank?: Tile
     if (runes || fight.cover) return runes;
     // Why: metal comes off for the spells, and each piece of it needs a slot.
     const metal = [...snap.wornIds ?? []].filter(spoilsSpells).length;
-    return rationStep({ ...snap, freeSlots: Math.max(0, (snap.freeSlots ?? PACK) - metal) }, row.map(upClose), QUEST_RATIONS, bank);
+    return rowRations({ ...snap, freeSlots: Math.max(0, (snap.freeSlots ?? PACK) - metal) }, row.map(upClose), QUEST_RATIONS, bank);
 }
 
 /** The same for an account that puts its own melee kit on first, where the fight is won by hand in it. */

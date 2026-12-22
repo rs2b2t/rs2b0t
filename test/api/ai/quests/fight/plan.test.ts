@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import Tile from '#/bot/geometry/Tile.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { foeByNpc } from '#/bot/api/ai/quests/fight/melee.js';
-import { fightAccount, leastBites, leastFood, planFight, rationStep, wearing, type PlannedFight } from '#/bot/api/ai/quests/fight/plan.js';
+import { fightAccount, leastBites, leastFood, planFight, rationStep, rowRations, wearing, type PlannedFight } from '#/bot/api/ai/quests/fight/plan.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { nameCounts } from '../../../../lib/questSteps.js';
 
@@ -83,6 +83,16 @@ describe('planning the food of a melee fight', () => {
         expect(drawn(3)).toBeGreaterThan(drawn(2)!);
         const step = all(9);
         expect(step?.kind === 'wait' && step.reason).toContain('Goblin guard');
+    });
+
+    test('a row with the bank between its fights is packed as far as one pack goes', () => {
+        const banked = snap(LOW, [], Array<string>(28).fill('Lobster'));
+        const row = (count: number) => rowRations(banked, Array<PlannedFight>(count).fill(FIGHT), FOODS);
+        expect(rationStep(banked, Array<PlannedFight>(9).fill(FIGHT), FOODS)?.kind).toBe('wait');
+        expect(row(9)?.kind).toBe('withdraw');
+        expect(row(2)).toEqual(rationStep(banked, [FIGHT, FIGHT], FOODS));
+        expect(rowRations({ ...banked, freeSlots: 0 }, [FIGHT, FIGHT], FOODS)).toEqual(rationStep({ ...banked, freeSlots: 0 }, FIGHT, FOODS));
+        expect(rowRations(snap(LOW), [FIGHT, FIGHT], FOODS)).toEqual(rationStep(snap(LOW), [FIGHT, FIGHT], FOODS));
     });
 
     test('asks the host for the configured food, and for a stronger one when a full pack of it does not win', () => {

@@ -173,3 +173,14 @@ export function rationStep(snap: QuestSnapshot, plans: PlannedFight | readonly P
     }
     return { kind: 'wait', reason: flicks && !praysMelee ? `${verdict.why}; Protect from Melee, Prayer ${PROTECT_LEVEL.melee}, spares most of the food` : verdict.why };
 }
+
+/** The same for fights with a way back to the bank between them: it leaves the last ones for another trip where one pack does not win them all. */
+export function rowRations(snap: QuestSnapshot, plans: readonly PlannedFight[], foods: readonly string[], bank?: Tile): QuestStep | null {
+    let order: QuestStep | null = null;
+    for (let fights = plans.length; ; fights--) {
+        const step = rationStep(snap, plans.slice(0, fights), foods, bank);
+        if (step?.kind !== 'wait') return step;
+        if (step.prepareFood) order ??= step;
+        if (fights <= 1) return order ?? step;
+    }
+}

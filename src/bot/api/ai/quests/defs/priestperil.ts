@@ -1,12 +1,18 @@
 import { liveQuestPickaxe } from '../pickaxe.js';
 import { customStep, journalStep, talkTo } from '../engine/questSteps.js';
+import { dropOf, fightByHand, takeDrop } from '../exec/openFight.js';
 import { findSceneTarget } from '../exec/prompts.js';
+import { foeByNpc } from '../fight/melee.js';
+import { rowRations, type PlannedFight } from '../fight/plan.js';
+import { QUEST_RATIONS } from '../food.js';
+import { questProgressAt, readQuestJournal, type JournalCache } from '../journalReader.js';
+import { matchJournal, normalizeJournal } from '../journalText.js';
+import { kitStep } from '../kit.js';
 import { Execution } from '../../../execution/Execution.js';
 import { Game } from '../../../game/Game.js';
 import { ChatDialog } from '../../../ui/dialogue/ChatDialog.js';
 import { Inventory } from '../../../inventory/Inventory.js';
 import { Quests } from '../../../ui/questlog/Quests.js';
-import { GroundItems } from '../../../grounditems/GroundItems.js';
 import { Locs } from '../../../locs/Locs.js';
 import { Npcs } from '../../../npcs/Npcs.js';
 import Tile from '../../../../geometry/Tile.js';
@@ -14,7 +20,7 @@ import { inEssMine } from '../../../map/regions.js';
 import { Bank } from '../../../bank/Bank.js';
 import { driveDialog, gotoNpc, isUnderground, talkThrough, walkWithHops, type LadderHop, type NpcStop } from '../exec/primitives.js';
 import { executeStep, openBankLeg } from '../exec/steps.js';
-import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
+import type { QuestModule, QuestProgress, QuestSnapshot, QuestStep } from '../engine/types.js';
 import type { QuestStatus } from '../../../ui/questlog/Quests.js';
 import { questRecord } from '../data/quests.js';
 
@@ -22,12 +28,54 @@ const GOLDEN_KEY_ID = 2944;
 const IRON_KEY_ID = 2945;
 const MURKY_ID = 2953;
 const BLESSED_ID = 2954;
+const DOG_NPC_ID = 1047;
 const MONK3_NPC_ID = 1046;
+
+/** `%priestperil`; from the mausoleum on it counts the essence. */
+export const PP_STAGE = {
+    NOT_STARTED: 0,
+    STARTED: 1,
+    KILL_DOG: 2,
+    DOG_KILLED: 3,
+    RETURN: 4,
+    FIND_KEY: 5,
+    FREED: 6,
+    WATER_POURED: 7,
+    MAUSOLEUM: 8,
+    ESSENCE: 10,
+    COMPLETE: 60
+} as const;
+
+// Why: the journal strikes out what is done and goes on below it, so the last line of a stage names it, newest first.
+const JOURNAL_STAGES: readonly (readonly [string, number])[] = [
+    ['i need to bring drezel fifty rune essences', PP_STAGE.ESSENCE],
+    ['i should head downstairs to the monument', PP_STAGE.MAUSOLEUM],
+    ['i should speak to drezel again', PP_STAGE.WATER_POURED],
+    ['i still have to do something about that vampire', PP_STAGE.FREED],
+    ['i need to find the key to his cell', PP_STAGE.FIND_KEY],
+    ['i must return to the temple', PP_STAGE.RETURN],
+    ['i should tell king roald', PP_STAGE.DOG_KILLED],
+    ['has asked me to kill it', PP_STAGE.KILL_DOG],
+    ['i should head there and investigate', PP_STAGE.STARTED]
+];
+
+export const parsePriestPerilJournal = (lines: readonly string[] | string): QuestProgress | undefined =>
+    matchJournal(normalizeJournal(lines), JOURNAL_STAGES, []);
+
+const journalCache: JournalCache<QuestProgress> = {};
+
+/** The Temple guardian: no spell affects it, so it is fought by hand. */
+const DOG: PlannedFight = { foe: foeByNpc(DOG_NPC_ID)!, flick: true };
+// Why: one of his attacks in four is a spell of up to 8 from beside the account, which Protect from Melee does not stop.
+/** The monk who carries the golden key. */
+const MONK: PlannedFight = { foe: foeByNpc(MONK3_NPC_ID, { max: 8, share: 1 / 4, lands: 'magic' })!, flick: true };
+const FIGHT_GUARD = 1500;
 
 const ROALD: NpcStop = { npc: 'King Roald', anchor: new Tile(3222, 3476, 0), leash: 6, prefer: ['Sure.'] };
 const DREZEL_CELL: NpcStop = { npc: 'Drezel', anchor: new Tile(3416, 3489, 2), leash: 3, prefer: [] };
 const DREZEL_MAUS: NpcStop = { npc: 'Drezel', anchor: new Tile(3439, 9895, 0), leash: 4, prefer: [] };
 
+const LADDER_TOP = new Tile(3405, 3507, 0);
 const TEMPLE_DOOR_OUT = new Tile(3406, 3488, 0);
 const TEMPLE_LOBBY = new Tile(3412, 3487, 0);
 const DOG_TILE = new Tile(3405, 9902, 0);
@@ -54,7 +102,7 @@ const MONUMENTS: Tile[] = [
 
 const HOPS: LadderHop[] = [
     { stand: new Tile(3405, 3506, 0), locName: 'Trapdoor', op: 'Climb-down', open: 'Open', arrive: new Tile(3405, 9907, 0) },
-    { stand: new Tile(3405, 9907, 0), locName: 'Ladder', op: 'Climb-up', arrive: new Tile(3405, 3507, 0) }
+    { stand: new Tile(3405, 9907, 0), locName: 'Ladder', op: 'Climb-up', arrive: LADDER_TOP }
 ];
 
 const KNOCK_PREFER = ['Roald sent me to check on Drezel.', 'Sure.'];
@@ -70,6 +118,12 @@ const journalComplete = (): boolean => Quests.status(QUEST_NAME) === 'complete';
 
 async function walkTo(dest: Tile, radius: number, log: (m: string) => void): Promise<boolean> {
     return walkWithHops(dest, radius, HOPS, log);
+}
+
+/** Out of the mausoleum by its ladder, for an account still below. */
+async function surface(log: (m: string) => void): Promise<boolean> {
+    const here = Game.tile();
+    return here !== null && (!isUnderground(here) || walkTo(LADDER_TOP, 3, log));
 }
 
 async function reachAndTalk(stop: NpcStop, log: (m: string) => void): Promise<boolean> {
@@ -127,37 +181,31 @@ async function enterTemple(log: (m: string) => void): Promise<boolean> {
     }, 6000);
 }
 
-async function killTarget(npc: { index: number; interact(op: string): boolean | Promise<boolean> }, name: RegExp): Promise<boolean> {
-    const idx = npc.index;
-    if (!(await npc.interact('Attack'))) {
-        return false;
-    }
-    if (!(await Execution.delayUntil(() => Game.inCombat(), 5000))) {
-        return false;
-    }
-    return Execution.delayUntil(() => !Npcs.all().some(n => n.index === idx && name.test(n.name ?? '')), 90_000);
-}
-
-async function earlyLeg(log: (m: string) => void): Promise<boolean> {
-    log('priestperil: early phase — knock, dog, Roald');
+/** Knocks at the temple door and agrees to kill the dog. */
+async function knockLeg(log: (m: string) => void): Promise<boolean> {
     if (!(await walkTo(TEMPLE_DOOR_OUT, 2, log))) {
         return false;
     }
     const door = Locs.query().name('Large door').action('Knock-at').within(6).nearest();
-    if (door && (await door.interact('Knock-at'))) {
-        if (await Execution.delayUntil(() => ChatDialog.isOpen() || ChatDialog.canContinue(), 5000)) {
-            log('priestperil: knock dialogue open — driving agree chain');
-            await driveDialog(KNOCK_PREFER, log);
-        }
-    }
-    if (!(await walkTo(DOG_TILE, 8, log))) {
+    if (!door || !(await door.interact('Knock-at'))) {
         return false;
     }
-    const dog = Npcs.query().name('Temple guardian').action('Attack').within(12).nearest();
-    if (dog) {
-        log('priestperil: attacking Temple guardian');
-        await killTarget(dog, /temple guardian/i);
+    if (!(await Execution.delayUntil(() => ChatDialog.isOpen() || ChatDialog.canContinue(), 5000))) {
+        return false;
     }
+    log('priestperil: knock dialogue open — driving agree chain');
+    return driveDialog(KNOCK_PREFER, log);
+}
+
+async function dogLeg(log: (m: string) => void): Promise<boolean> {
+    return await walkTo(DOG_TILE, 6, log)
+        && fightByHand(DOG, DOG_NPC_ID, { anchor: DOG_TILE, guard: FIGHT_GUARD, retreat: TEMPLE_DOOR_OUT }, log);
+}
+
+async function earlyLeg(log: (m: string) => void): Promise<boolean> {
+    log('priestperil: early phase — knock, dog, Roald');
+    await knockLeg(log);
+    await dogLeg(log);
     if (!(await gotoNpc(ROALD, HOPS, log))) {
         return false;
     }
@@ -184,26 +232,16 @@ async function cellStoryLeg(log: (m: string) => void): Promise<boolean> {
     return driveDialog(CELL_STORY_PREFER, log);
 }
 
+/** Kills the monk who carries the golden key, and takes it. */
 async function monkHuntLeg(log: (m: string) => void): Promise<boolean> {
     if (!(await walkTo(TEMPLE_LOBBY, 3, log))) {
         return false;
     }
-    const drop = GroundItems.query().name('Golden key').within(16).nearest();
-    if (drop) {
-        if (!(await drop.interact('Take'))) {
-            return false;
-        }
-        await Execution.delayUntil(() => heldId(GOLDEN_KEY_ID), 6000);
+    if (dropOf(GOLDEN_KEY_ID) === null
+        && !(await fightByHand(MONK, MONK3_NPC_ID, { anchor: TEMPLE_LOBBY, guard: FIGHT_GUARD, retreat: TEMPLE_DOOR_OUT }, log))) {
         return false;
     }
-    const monk = await findSceneTarget(() => Npcs.query().where(n => n.id === MONK3_NPC_ID).action('Attack').within(14).nearest(), 4);
-    if (!monk) {
-        log('priestperil: no key-dropping Monk of Zamorak (id 1046) in the temple — waiting on respawn');
-        return false;
-    }
-    log('priestperil: attacking Monk of Zamorak (id 1046) for the golden key');
-    await killTarget(monk, /monk of zamorak/i);
-    return false;
+    return takeDrop(GOLDEN_KEY_ID, log);
 }
 
 async function spineLeg(log: (m: string) => void): Promise<boolean> {
@@ -214,18 +252,12 @@ async function spineLeg(log: (m: string) => void): Promise<boolean> {
 
     if (isUnderground(here)) {
         const dog = Npcs.query().name('Temple guardian').action('Attack').within(20).nearest();
-        if (dog) {
-            if (!(await walkTo(DOG_TILE, 6, log))) {
+        if (dog && (await dogLeg(log))) {
+            if (!(await gotoNpc(ROALD, HOPS, log))) {
                 return false;
             }
-            const d = Npcs.query().name('Temple guardian').action('Attack').within(12).nearest();
-            if (d && (await killTarget(d, /temple guardian/i))) {
-                if (!(await gotoNpc(ROALD, HOPS, log))) {
-                    return false;
-                }
-                await talkThrough('King Roald', ROALD.prefer, log);
-                return false;
-            }
+            await talkThrough('King Roald', ROALD.prefer, log);
+            return false;
         }
         if (await tryOpen('Gate', GATE1, log)) {
             if (await tryOpen('Gate', GATE2, log)) {
@@ -400,15 +432,14 @@ async function waterLeg(log: (m: string) => void): Promise<boolean> {
 
 async function bankEarlyEssence(log: (m: string) => void): Promise<boolean> {
     log('priestperil: essence held but a gate is stage-locked — banking it until the essence phase');
-    if (!(await walkTo(TEMPLE_DOOR_OUT, 3, log))) {
+    if (!(await surface(log))) {
         return false;
     }
     if (!(await openBankLeg('priestperil: essence-bank — no known bank', VARROCK_EAST_BANK, log))) {
         return false;
     }
     await Bank.depositAllMatching(name => name.toLowerCase() === 'rune essence', log);
-    await Execution.delayUntil(() => Inventory.count('Rune essence') === 0, 6000);
-    return false;
+    return Execution.delayUntil(() => Inventory.count('Rune essence') === 0, 6000);
 }
 
 async function essenceLeg(log: (m: string) => void): Promise<boolean> {
@@ -453,7 +484,11 @@ async function essenceLeg(log: (m: string) => void): Promise<boolean> {
         return false;
     }
 
-    if (!(await walkTo(TEMPLE_DOOR_OUT, 3, log))) {
+    if (!(await surface(log))) {
+        return false;
+    }
+    // Why: the fights and the water are behind it, and each slot their food and tools leave is an essence more: fifty go in two trips in place of four.
+    if (!(await executeStep({ kind: 'deposit', keep: ['coins'], bank: VARROCK_EAST_BANK, leaveOpen: true }, HOPS, log))) {
         return false;
     }
     const want = Math.min(Math.max(freeSlots() - 1, 1), ESSENCE_NEEDED);
@@ -547,6 +582,23 @@ function gatherBucket(): QuestStep {
     return { kind: 'buy', item: 'Bucket', qty: 1, shop: VARROCK_GENERAL, estGp: 15 };
 }
 
+/** The next move toward the key to Drezel's cell, by the journal: the kit and food for the fights ahead, then the leg of the stage. Null past it, or while the stage is unread. */
+function cellStep(snap: QuestSnapshot): QuestStep | null {
+    const stage = snap.progress?.stage;
+    if (stage === undefined || stage < PP_STAGE.STARTED || stage >= PP_STAGE.FREED) return null;
+    if (stage === PP_STAGE.DOG_KILLED) return talkTo(ROALD);
+    // Why: Drezel takes no essence before his cell is open, and until then it fills the slots of the food.
+    if (has(snap, 'rune essence')) return customStep('bank the essence', bankEarlyEssence);
+    const ahead = stage < PP_STAGE.DOG_KILLED ? [DOG, MONK] : [MONK];
+    const packing = kitStep(snap) ?? rowRations(snap, ahead, QUEST_RATIONS, VARROCK_EAST_BANK);
+    if (packing) return packing;
+    if (stage === PP_STAGE.STARTED) return customStep('knock at the temple', knockLeg);
+    if (stage === PP_STAGE.KILL_DOG) return customStep('kill the Temple guardian', dogLeg);
+    return stage === PP_STAGE.RETURN
+        ? customStep('hear Drezel through his cell door', async log => await enterTemple(log) && cellStoryLeg(log))
+        : customStep('take the golden key from a monk', async log => await enterTemple(log) && monkHuntLeg(log));
+}
+
 export function decide(snap: QuestSnapshot): QuestStep {
     const journal = journalStep(snap.journal);
     if (journal) return journal;
@@ -559,10 +611,14 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (has(snap, 'iron key')) {
         return customStep('unlock the cell', unlockLeg);
     }
+    const cell = cellStep(snap);
+    if (cell) {
+        return cell;
+    }
     if (has(snap, 'bucket of water')) {
         return customStep('water chain', waterLeg);
     }
-    if (has(snap, 'rune essence')) {
+    if (has(snap, 'rune essence') || (snap.progress?.stage ?? 0) >= PP_STAGE.MAUSOLEUM) {
         return customStep('essence delivery', essenceLeg);
     }
     return customStep('locate phase', spineLeg);
@@ -578,5 +634,6 @@ export const priestperil: QuestModule = {
         'bucket': gatherBucket
     },
     hops: HOPS,
+    readProgress: () => readQuestJournal(QUEST_NAME, PP_STAGE, parsePriestPerilJournal, questProgressAt, journalCache),
     decide
 };

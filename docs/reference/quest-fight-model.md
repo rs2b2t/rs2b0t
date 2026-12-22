@@ -84,6 +84,7 @@ and returns the step that packs the fewest bites `judgeFight` accepts:
 
 An account that wins without a bite and keeps half its hitpoints is asked for no food. A list of
 fights is planned as one row on one pack, each starting on the hitpoints and food the last one left.
+Where the bank lies between them, `rowRations` packs for as many from the front as one pack wins.
 
 `fightStyle` picks between blows and Strikes. A foe with a cover is fought by hand when the eight food
 every quest carries win it, which is sooner, else shot; one without on up to 14 bites, else
