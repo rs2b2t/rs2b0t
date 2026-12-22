@@ -1,6 +1,7 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { reader, type NpcSnapshot, type GroundItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
-import { farmGoblinMail, resetGoblinMailCombat } from '#/bot/api/ai/quests/defs/goblindiplomacy/combat.js';
+import { farmGoblinMail, goblinFarm, resetGoblinMailCombat } from '#/bot/api/ai/quests/defs/goblindiplomacy/combat.js';
+import { wearing } from '#/bot/api/ai/quests/fight/plan.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Game } from '#/bot/api/game/Game.js';
@@ -11,10 +12,17 @@ import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { Input } from '#/bot/input/Input.js';
 import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
 import { CollisionFlag } from '#/client/dash3d/CollisionFlag.js';
+import Tile from '#/bot/geometry/Tile.js';
+import { decisionSnapshot } from './decision-snapshot.fixture.js';
 
 const realCanReach = Reachability.canReach;
+const VILLAGE = { x: 2958, z: 3507 };
+const LUMBRIDGE = { x: 3250, z: 3238 };
 
 afterEach(() => { mock.restore(); resetGoblinMailCombat(); });
+
+const account = (level: number, tile = new Tile(3093, 3243, 0), kit = ['Iron scimitar']) =>
+    wearing(decisionSnapshot(tile, { attack: level, strength: level, defence: level, hitpoints: Math.max(10, level + 3) }), kit);
 
 function goblin(index = 1, faceEntity = -1): NpcSnapshot {
     return {
@@ -64,6 +72,24 @@ function fixture(npcs = [goblin()]) {
     spyOn(Input, 'takeObj').mockImplementation(() => { state.mail++; state.ground = []; return true; });
     return state;
 }
+
+test.each([
+    { level: 1, farm: LUMBRIDGE }, { level: 10, farm: LUMBRIDGE }, { level: 15, farm: VILLAGE }, { level: 40, farm: VILLAGE }
+])('a level $level account farms the goblins its food lasts for', ({ level, farm }) => {
+    expect(goblinFarm(account(level))).toMatchObject(farm);
+});
+
+test('an account that stands among goblins farms those', () => {
+    expect(goblinFarm(account(1, new Tile(2960, 3500, 0)))).toMatchObject(VILLAGE);
+    expect(goblinFarm(account(60, new Tile(3246, 3230, 0)))).toMatchObject(LUMBRIDGE);
+});
+
+test('a farm with no goblin in sight is walked to', async () => {
+    fixture([]);
+    const walk = spyOn(Traversal, 'walkResilient').mockResolvedValue(false);
+    await farmGoblinMail(() => {}, new Tile(LUMBRIDGE.x, LUMBRIDGE.z, 0));
+    expect(walk).toHaveBeenCalledWith(expect.objectContaining(LUMBRIDGE), expect.any(Object));
+});
 
 test('missing health bars and repeated misses keep one encounter alive until the goblin dies', async () => {
     const state = fixture();
