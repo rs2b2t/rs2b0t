@@ -21,7 +21,10 @@ export const COVERS = {
     trollGeneral: { ids: [1116], stands: at(2, [2826, 10078], [2826, 10077], [2825, 10078]) },
     /** Delrith, from the one side of the stone circle that neither bearded dark wizard sees. */
     delrith: { ids: [879], stands: at(0, [3234, 3375]), beyond: true },
-    kalrag: { ids: [997], stands: at(0, [2355, 9900], [2358, 9902]) },
+    /** The paladins of the Underground Pass, each from past his own leash along the two passages off their shelf; none of the three hunts. */
+    sirJerro: { ids: [988], stands: at(0, [2415, 9722], [2424, 9712]), beyond: true },
+    sirCarl: { ids: [989], stands: at(0, [2413, 9722], [2423, 9709]), beyond: true },
+    sirHarry: { ids: [990], stands: at(0, [2417, 9721], [2413, 9722]), beyond: true },
     othainian: { ids: [998], stands: at(1, [2122, 4569], [2122, 4570], [2122, 4571]) },
     doomion: { ids: [999], stands: at(1, [2135, 4560], [2135, 4561], [2135, 4559]) },
     holthion: { ids: [1000], stands: at(1, [2135, 4560], [2135, 4561], [2138, 4556]) },

@@ -7,7 +7,9 @@
 Fight Arena, Witch's House, The Grand Tree and Lost City cast their boss fights from cover. Tree
 Gnome Village, Troll Stronghold, Hero's Quest and Scorpion Catcher do for an account that would lose
 by hand to the warlord, Dad, a Troll General, the Ice Queen or the Jailer, and Demon Slayer for one
-the dark wizards hunt. Horror from the Deep does at any level, with the best tier the account casts.
+the dark wizards hunt. The Underground Pass does for the paladins and demons when its seven fights
+would take more food than the pack holds. Horror from the Deep does at any level, with the best tier
+the account casts.
 [`casts.ts`](../../src/bot/api/ai/quests/fight/casts.ts) prices the casts from the Magic level and
 the foes still to come, so an account at Magic 1 packs what it needs and one at 60 no more:
 
@@ -22,6 +24,7 @@ the foes still to come, so an account at Magic 1 packs what it needs and one at 
 | a Troll General | 777 | 398 | 250 | 170 | 101 | 73 |
 | the Ice Queen | 241 | 118 | 77 | 58 | 51 | 47 |
 | the Jailer | 125 | 62 | 42 | 33 | 30 | 29 |
+| three paladins and three demons of the Underground Pass | 673 | 333 | 221 | 165 | 152 | 144 |
 
 Dad heals ten times as fast as the rest and leaves after 1000 ticks, so he takes Magic 15: 193 casts
 there, 101 at 30. He gives up under 20 hitpoints.
@@ -52,13 +55,14 @@ behind a rock. The tiles other fights cast from, and how they are checked, are i
 A quest declaring `pray: { protect, potions }` keeps that protection up through its fights,
 [flicked](prayer-flicking.md) so that it costs no points. Food comes first, then prayer.
 `optional: true` marks a quest whose fights are won without it, so preparation does not train the
-level. Quest fights come in three shapes and `prayerUpkeep()` is called from each:
+level, and a function there marks one won without it by an account of enough level. Quest fights come
+in three shapes and `prayerUpkeep()` is called from each:
 
 | Fight shape | Called from | Quests |
 |---|---|---|
 | a loop that already runs `Sustain` | the quester's `Sustain` hook | Horror from the Deep, Troll Stronghold |
-| a loop that owns the bot for minutes | the loop itself | Fremennik Trials, Underground Pass (via `driveUntil`), Vampire Slayer |
-| a [`fight` step](quest-fight-step.md) with `pray` | the quester's `Sustain` hook, for as long as the step holds it | Tree Gnome Village, Hero's Quest, Dragon Slayer, Legends' Quest, Fight Arena without runes |
+| a loop that owns the bot for minutes | the loop itself | Fremennik Trials, Vampire Slayer |
+| a [`fight` step](quest-fight-step.md) with `pray` | the quester's `Sustain` hook, for as long as the step holds it | Tree Gnome Village, Hero's Quest, Dragon Slayer, Legends' Quest, Underground Pass, Fight Arena without runes |
 | a leg run by `underProtection` | the same, until the leg ends | Family Crest's gold room |
 
 | Situation | Action |

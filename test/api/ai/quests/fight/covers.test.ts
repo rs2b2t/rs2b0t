@@ -53,10 +53,9 @@ const FOES: Foe[] = [
 
     { name: 'the Dagannoth mother', arena: 'dagannoth cavern', stands: COVERS.dagannoth.stands, spawn: [2520, 4646], size: 3, wander: 8, leash: 20, enter: [2515, 4633], holds: 0.95 },
     { name: 'the dagannoth junior', arena: 'dagannoth cavern', stands: COVERS.dagannoth.stands, spawn: [2520, 4646], size: 2, wander: 8, leash: 20, enter: [2515, 4633], holds: 0.95 },
-    { name: 'Kalrag', arena: 'kalrag', stands: COVERS.kalrag.stands, spawn: [2356, 9911], size: 3, wander: 8, leash: 10, enter: [2357, 9917], holds: 0.96 },
-    { name: 'Othainian', arena: 'iban demons', stands: COVERS.othainian.stands, spawn: [2122, 4562], size: 3, wander: 6, leash: 9, enter: [2122, 4572], holds: 1 },
-    { name: 'Doomion', arena: 'iban demons', stands: COVERS.doomion.stands, spawn: [2134, 4565], size: 3, wander: 6, leash: 9, enter: [2135, 4560], holds: 1 },
-    { name: 'Holthion', arena: 'iban demons', stands: COVERS.holthion.stands, spawn: [2132, 4554], size: 3, wander: 6, leash: 9, enter: [2135, 4560], holds: 1 },
+    { name: 'Othainian', arena: 'iban demons', stands: COVERS.othainian.stands, spawn: [2122, 4562], size: 3, wander: 6, leash: 9, enter: [2125, 4566], holds: 1 },
+    { name: 'Doomion', arena: 'iban demons', stands: COVERS.doomion.stands, spawn: [2134, 4565], size: 3, wander: 6, leash: 9, enter: [2129, 4566], holds: 1 },
+    { name: 'Holthion', arena: 'iban demons', stands: COVERS.holthion.stands, spawn: [2132, 4554], size: 3, wander: 6, leash: 9, enter: [2129, 4566], holds: 1 },
     { name: 'the Ice Queen', arena: 'ice queen', stands: COVERS.iceQueen.stands, spawn: [2866, 9956], size: 1, wander: 5, leash: 7, enter: [2866, 9960], holds: 0.6 },
     { name: 'the Jailer', arena: 'jailer', stands: COVERS.jailer.stands, spawn: [2933, 9693], size: 1, wander: 5, leash: 7, enter: [2932, 9693], holds: 0.9 },
     { name: 'the southern Entrana zombie', arena: 'entrana zombies', stands: COVERS.entranaZombie.stands, spawn: [2846, 9756], size: 1, wander: 9, leash: 11, enter: [2822, 9774], holds: 0.68 },
@@ -127,7 +126,12 @@ describe('where the dagannoths are set down', () => {
 });
 
 describe('stands past a foe\'s leash', () => {
+    const PALADIN = { arena: 'paladins', size: 1, wander: 5, leash: 7 };
+
     test.each([
+        { name: 'Sir Jerro', cover: COVERS.sirJerro, spawn: [2424, 9721] as [number, number], seen: 0.55, ...PALADIN },
+        { name: 'Sir Carl', cover: COVERS.sirCarl, spawn: [2422, 9718] as [number, number], seen: 0.45, ...PALADIN },
+        { name: 'Sir Harry', cover: COVERS.sirHarry, spawn: [2426, 9718] as [number, number], seen: 0.25, ...PALADIN },
         { name: 'the Khazard Warlord', arena: 'khazard warlord', cover: COVERS.khazardWarlord, spawn: [2457, 3302] as [number, number], size: 1, wander: 9, leash: 10, seen: 0.7 },
         { name: 'Delrith', arena: 'delrith', cover: COVERS.delrith, spawn: [3229, 3369] as [number, number], size: 2, wander: 2, leash: 4, seen: 1 }
     ])('%j is out of its reach and sees the ground it wanders', ({ arena, cover, spawn, size, wander, leash, seen }) => {

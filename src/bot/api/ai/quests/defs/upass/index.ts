@@ -57,6 +57,7 @@ import {
     searchCages,
     throwDoll
 } from './doll.js';
+import { passStyle, passSupplies, winsWithoutPrayer } from './fights.js';
 import { OUT_OF_CAGES, outstandingCrossing, takeNextCrossing } from './railings.js';
 import { bowWorn, drawGear, fromBank, kitShortfall, meleeCarried, sourceKit, wearGear } from './supplies.js';
 
@@ -66,7 +67,7 @@ function flag(snap: QuestSnapshot, name: string): boolean {
 
 /** Everything the pass needs, drawn and worn while a bank is still reachable. */
 function outfit(snap: QuestSnapshot, area: UpassArea): QuestStep | null {
-    return area === 'mainland' ? sourceKit(snap) ?? wearGear(snap) : null;
+    return area === 'mainland' ? sourceKit(snap) ?? wearGear(snap) ?? passSupplies(snap) : null;
 }
 
 // Why: Koftik and the cave mouth are inside West Ardougne, which the navigator has no edge into; the wall is only crossed through the Plague City sewer with the kit already packed.
@@ -126,7 +127,7 @@ function orbLeg(snap: QuestSnapshot): QuestStep {
 // Why: stages 3 and 4 are one leg because the journal can't tell them apart, both print "I must work my way deeper into these caverns" and differ only in which line is struck through. The horn is what the snapshot can see, so it ends the step.
 function unicornLeg(snap: QuestSnapshot, area: UpassArea): QuestStep {
     if (held(snap, UP_ITEM.UNICORN_HORN) > 0 || badgesHeld(snap) > 0) {
-        return paladinLeg();
+        return paladinLeg(snap);
     }
     if (held(snap, UP_ITEM.RAILING) > 0 && snap.tile?.level === 0) {
         const flood = { adjacentOk: false, maxSteps: 2000 };
@@ -138,7 +139,7 @@ function unicornLeg(snap: QuestSnapshot, area: UpassArea): QuestStep {
             return custom('search the crushed cage for the unicorn horn', takeUnicornHorn);
         }
     }
-    if (area !== 'area2') return paladinLeg();
+    if (area !== 'area2') return paladinLeg(snap);
     if (held(snap, UP_ITEM.RAILING) === 0) {
         // Why: 6 crossings stand between the well's corridor and that cage, and the engine recognises "the same step" by description alone, so one step for all of them never resets the attempt counter and the watchdog parks it. Each crossing is its own step.
         const next = outstandingCrossing();
@@ -152,8 +153,8 @@ function unicornLeg(snap: QuestSnapshot, area: UpassArea): QuestStep {
 
 // Why: the way back up to the paladins' shelf is the unicorn tunnel at the south end of the second cavern; the mud pile climbs into the orb corridor behind every trap already crossed. The tunnel is one of travelTo's seams, so walking is enough.
 // Why: the crests, the well and the doors are one step, because the well eats the crests and the journal never says so, so a snapshot can't tell "not killed yet" from "already fed".
-function paladinLeg(): QuestStep {
-    return custom('take the crests, feed the well and pass the temple doors', crossTheTemple);
+function paladinLeg(snap: QuestSnapshot): QuestStep {
+    return custom('take the crests, feed the well and pass the temple doors', log => crossTheTemple(passStyle(snap), log));
 }
 
 function dwarfLeg(area: UpassArea): QuestStep {
@@ -220,7 +221,7 @@ function dollLeg(snap: QuestSnapshot, area: UpassArea): QuestStep {
     }
     if (!flag(snap, UP_FLAG.SHADOW_ON_DOLL)) {
         return amuletsHeld(snap) < 3
-            ? custom('kill a demon for its amulet', killDemon)
+            ? custom('kill a demon for its amulet', log => killDemon(passStyle(snap), log))
             : custom('open the sealed chest for the shadow', openSealedChest);
     }
     if (!flag(snap, UP_FLAG.BLOOD_ON_DOLL)) {
@@ -251,7 +252,7 @@ function reentryStep(snap: QuestSnapshot, area: UpassArea, stage: number): Quest
         if (short) {
             return area === 'mainland' ? outfit(snap, area) ?? short : custom('return to East Ardougne for pass supplies', crossToEast);
         }
-        return area === 'mainland' ? custom('cross the wall into West Ardougne', crossToWest)
+        return area === 'mainland' ? passSupplies(snap) ?? custom('cross the wall into West Ardougne', crossToWest)
             : custom('enter the underground pass', enterCave);
     }
     if (area === 'area1') {
@@ -357,7 +358,7 @@ export const upass: QuestModule = {
         return onShelf(tile) ? 'temple-shelf' : 'orb-corridor';
     },
     record: questRecord('upass'),
-    pray: { protect: 'melee', potions: 2 },
+    pray: { protect: 'melee', potions: 2, optional: winsWithoutPrayer },
     bank: UP_TILE.ARDOUGNE_BANK,
     ownsInventory: true,
     readProgress: readUpassProgress,

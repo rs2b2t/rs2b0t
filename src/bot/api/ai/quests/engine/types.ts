@@ -131,8 +131,8 @@ export interface QuestPrayer {
     protect: ProtectionKind;
     /** Prayer potion doses drawn into the float alongside the food. */
     potions?: number;
-    /** The quest's fights are won without it, so the level is not trained before the quest starts. */
-    optional?: true;
+    /** The quest's fights are won without it, always or by an account this holds for, so the level is not trained before the quest starts. */
+    optional?: true | (() => boolean);
 }
 
 export interface QuestSustain {

@@ -2,8 +2,8 @@
 
 # Quest pitfalls: Underground Pass, reach and the temple
 
-The thirteen that reaching a seam, Kardia's house and Iban's temple paid for; the map, the traps
-and the seams are on the [first page](quest-pitfalls-29.md).
+The fourteen that reaching a seam, Kalrag, Kardia's house and Iban's temple paid for; the map, the
+traps and the seams are on the [first page](quest-pitfalls-29.md).
 
 - **An op-click on a ground-decor seam has to be sent from beside it.** The ledge is shape 22 on a tile the
   collision pack calls blocked, so the server paths toward that tile, dead-ends, and answers "I can't reach
@@ -34,8 +34,14 @@ and the seams are on the [first page](quest-pitfalls-29.md).
   `nearest()` returned one through the temple wall. The attack sent, nothing happened, and the step spent its
   three-minute wait out in silence, twice, because one long wait is indistinguishable from a slow fight. Filter
   the query by whether a cardinal neighbour can be stood on, take them in distance order, and give each a
-  short wait: a level-thirteen NPC with twenty hitpoints that is not dead in forty-five seconds is not being
+  short wait: a level-thirteen NPC with twenty hitpoints that is not dead in ninety seconds is not being
   fought at all.
+- **Kalrag has a cover, and it is no use.** From behind the rock at (2355,9900) she lands nothing, so the
+  account is not in a fight as the server counts it, and a blessed spider takes it on. In single-way combat
+  the spider's blows then refuse every spell at her, and thirty of them roam ten tiles each with no quiet
+  corner in the cave. Hand to hand her own swings keep them off. That makes her the one fight of the pass
+  that sets a level: Prayer 43, or a sword and food in the fifties. The paladins are shot from past their
+  leash and the demons from [cover](../reference/quest-covers.md), at any Magic level.
 - **Iban's temple has no floor in the collision pack.** A flood over x 2130-2143 by z 4640-4655 at level 1
   finds one isolated tile: not the altar, not Iban's own tile, not the tile the doors force-move the player
   onto. So every distance-based approach inside answers "unreachable" from a tile the character is standing

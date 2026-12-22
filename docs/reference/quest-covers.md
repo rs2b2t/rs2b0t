@@ -40,7 +40,7 @@ in sight. The ground comes from `test/fixtures/quest-arenas.json`, which
 | Chronozon | 3 | (3089, 9932) | all |
 | Othainian | 3 | (2122, 4569) level 1 | all |
 | Doomion, Holthion | 3 | (2135, 4560) level 1 | all |
-| Kalrag | 3 | (2355, 9900) | 96% |
+
 | Tree spirit | 1 | (2859, 9731) | 77%, with its own lure |
 | Jailer | 1 | (2934, 9691) | 94% |
 | Ice Queen | 1 | (2866, 9960) | 64% |
@@ -100,6 +100,10 @@ tile beside him, and in single-way combat a cast of theirs refuses the attack. T
 the eight either can see, and the walk there avoids `WIZARD_SIGHT`. Under combat 15 the young dark
 wizards hunt there too, so the quest waits for 16.
 
+The three paladins of the Underground Pass share a shelf with two passages off it, and each of them
+drops an account nine tiles from his own spawn. From two stands each, out along those passages, a
+cast lands on them every 6, 9 and 14 ticks.
+
 ## A leash of one tile
 
 The Black Knight Titan never moves and drops a player two tiles away. A hit turns him on the
@@ -111,9 +115,11 @@ wants Attack 20; at 20 in Attack and Strength he falls in half an hour, at 40 in
 
 ## Foes without a cover
 
-Count Draynor, Sir Mordred, Grip, Melzar, the Underground Pass paladins and the desert mining
-captain stand in rooms where every tile in sight can be reached. Those are fought in melee with the food the [fight model](quest-fight-model.md) asks for
-and a [flicked prayer](prayer-flicking.md) where the account has the level.
+Count Draynor, Sir Mordred and Melzar stand in rooms where every tile in sight can be reached.
+Kalrag cannot get at (2355, 9900), but thirty blessed spiders roam her cave and hunt an account that
+she is not hitting, and one of them on it refuses every cast at her. Those are fought in melee with
+the food the [fight model](quest-fight-model.md) asks for and a [flicked prayer](prayer-flicking.md)
+where the account has the level.
 
 ## Adding one
 

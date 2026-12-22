@@ -90,6 +90,14 @@ function planBouts(bouts: readonly Bout[], bites: readonly number[]): Verdict {
     return { ok: true, why: '' };
 }
 
+/** The planned fights with the account as each foe meets it in these pieces; empty while a level is unread. */
+function boutsOf(snap: QuestSnapshot, plans: readonly PlannedFight[], kit: readonly number[] = [...snap.wornIds ?? []]): Bout[] {
+    return plans.flatMap(plan => {
+        const me = fightAccount(snap, plan.foe, kit, plan.arrows);
+        return me ? [{ plan, me }] : [];
+    });
+}
+
 export function planFight(plan: PlannedFight, me: FightAccount, bites: readonly number[]): Verdict {
     return planBouts([{ plan, me }], bites);
 }
@@ -97,6 +105,16 @@ export function planFight(plan: PlannedFight, me: FightAccount, bites: readonly 
 /** The fewest bites of a food that win the fight; null when `most` of them do not. */
 export function leastBites(plan: PlannedFight, me: FightAccount, heal: number, most: number): number | null {
     return fewest([{ plan, me }], heal, most);
+}
+
+/** The same for a row of fights met on one pack; 0 while a level is unread. */
+export function leastFood(snap: QuestSnapshot, plans: readonly PlannedFight[], heal: number, most: number): number | null {
+    return fewest(boutsOf(snap, plans), heal, most);
+}
+
+/** Whether the pack as it stands wins a row of fights; true while a level is unread. */
+export function packWins(snap: QuestSnapshot, plans: readonly PlannedFight[], foods: readonly string[]): boolean {
+    return planBouts(boutsOf(snap, plans), foodBites(snap.inv, foods)).ok;
 }
 
 function fewest(bouts: readonly Bout[], heal: number, most: number): number | null {
@@ -128,11 +146,7 @@ function drawRations(snap: QuestSnapshot, bouts: readonly Bout[], foods: readonl
 
 /** The step that packs the food a planned fight takes, or a row of them met on one pack: a bank draw, an order for the host, or a wait that names why no food wins. Null when the pack wins or a level is unread. */
 export function rationStep(snap: QuestSnapshot, plans: PlannedFight | readonly PlannedFight[], foods: readonly string[], bank?: Tile, worn?: Iterable<number>): QuestStep | null {
-    const kit = [...worn ?? snap.wornIds ?? []];
-    const bouts = [plans].flat().flatMap(plan => {
-        const me = fightAccount(snap, plan.foe, kit, plan.arrows);
-        return me ? [{ plan, me }] : [];
-    });
+    const bouts = boutsOf(snap, [plans].flat(), [...worn ?? snap.wornIds ?? []]);
     const held = foodBites(snap.inv, foods);
     const verdict = planBouts(bouts, held);
     if (verdict.ok) return null;

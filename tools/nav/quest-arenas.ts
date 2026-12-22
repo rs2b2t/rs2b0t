@@ -37,7 +37,7 @@ const CUTS: Cut[] = [
     { name: 'delrith', level: 0, x: [3221, 3238], z: [3361, 3378] },
     { name: 'dad', level: 0, x: [2895, 2926], z: [3597, 3629] },
     { name: 'troll generals', level: 2, x: [2819, 2840], z: [10068, 10112] },
-    { name: 'kalrag', level: 0, x: [2345, 2367], z: [9897, 9922] },
+    { name: 'paladins', level: 0, x: [2408, 2432], z: [9707, 9728] },
     { name: 'iban demons', level: 1, x: [2119, 2142], z: [4550, 4576] },
     { name: 'ice queen', level: 0, x: [2855, 2877], z: [9945, 9966] },
     { name: 'entrana zombies', level: 0, x: [2820, 2862], z: [9742, 9782] },
