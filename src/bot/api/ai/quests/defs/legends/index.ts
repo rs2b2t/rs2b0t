@@ -718,7 +718,7 @@ function choose(snap: QuestSnapshot): QuestStep {
         }
         // Why: the machete and the axe open the jungle band and every leg from the map onwards crosses it, so a death that drops them is a dead run unless they're replaced like food.
         // Why: stage 1 is left alone, since Radimus hands the first machete over for nothing.
-        const chop = stage >= LQ_STAGE.MAPPED_JUNGLE && stage < LQ_STAGE.RETURNED_TO_RADIMUS ? fromShop(snap, CHOP_KIT) ?? jungleNotes(snap) : null;
+        const chop = stage >= LQ_STAGE.MAPPED_JUNGLE && stage < LQ_STAGE.RETURNED_TO_RADIMUS ? fromShop(snap, CHOP_KIT) : null;
         if (chop) {
             return chop;
         }
