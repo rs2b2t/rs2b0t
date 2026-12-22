@@ -20,7 +20,7 @@ import { findSceneTarget } from '../../../walking/Reach.js';
 import { Traversal } from '../../../walking/Traversal.js';
 import { executeTeleportHop } from '../../../../event/webwalk/teleportExecute.js';
 import type { FightStep, ProtectionKind } from '../engine/types.js';
-import { decideFight, FIGHT_RETARGET_MAX, FightWatch, startGate, type FightReading, type FightView } from '../fight/decide.js';
+import { decideFight, FIGHT_RETARGET_MAX, fightEatLine, FightWatch, startGate, type FightReading, type FightView } from '../fight/decide.js';
 import { ESCAPE_SENDS, escapeTeleports, walkOutRisk } from '../fight/escape.js';
 import { pricedLossPerMinute } from '../fight/leave.js';
 import { fighterVs, foeByNpc, foePeakHit, wornBonuses } from '../fight/melee.js';
@@ -142,13 +142,22 @@ function attackable(npc: Npc): boolean {
     return npc.actions().some(op => /^attack$/i.test(op));
 }
 
+const packBites = () => Inventory.items().filter(item => !item.noted && item.actions().some(op => /^eat$/i.test(op)));
+
 function packFood(): { bites: number; heal: number } {
-    const food = Inventory.items().filter(item => !item.noted && item.actions().some(op => /^eat$/i.test(op)));
+    const food = packBites();
     return { bites: food.length, heal: food.reduce((sum, item) => sum + foodHealAmount(item.name ?? ''), 0) };
 }
 
+// Why: the host holds a bite back until it heals in full, and a small bar can be two of the foe's hits from empty before that.
+/** Eats when two of the foe's hardest hits would kill; true when it did. */
+async function eatAtLine(peakHit: number): Promise<boolean> {
+    if (peakHit <= 0 || Skills.effective('hitpoints') > fightEatLine(Skills.level('hitpoints'), peakHit)) return false;
+    return Boolean(await packBites()[0]?.interact('Eat'));
+}
+
 /** The live client behind a `FightEnv`, starting on `first`. */
-function liveEnv(first: Npc, pray?: ProtectionKind): FightEnv {
+function liveEnv(first: Npc, peakHit: number, pray?: ProtectionKind): FightEnv {
     let target = first;
     let lastAnim = reader.selfAnim();
     const attacker = (): Npc | undefined => Npcs.all().find(npc => npc.index !== target.index && npc.targetsMe() && npc.distance() <= 2 && attackable(npc));
@@ -184,6 +193,7 @@ function liveEnv(first: Npc, pray?: ProtectionKind): FightEnv {
             return Boolean(await target.interact('Attack'));
         },
         async upkeep(): Promise<boolean> {
+            if (await eatAtLine(peakHit)) return true;
             const state = (): string => `${packFood().bites}|${Prayer.points()}|${pray ? Prayer.active(PROTECTION_NAME[pray]) : ''}`;
             const before = state();
             await Sustain.run();
@@ -316,7 +326,7 @@ export async function runFightStep(step: FightStep, log: (m: string) => void): P
     const { priced, peakHit } = priceFor(first.id, step);
     if (step.pray) holdProtection(step.pray);
     try {
-        const end = await fightLoop(liveEnv(first, step.pray), { label: step.npc, peakHit, priced, budgetMs: step.budgetMs ?? DEFAULT_BUDGET_MS, leave: step.leave, log });
+        const end = await fightLoop(liveEnv(first, peakHit, step.pray), { label: step.npc, peakHit, priced, budgetMs: step.budgetMs ?? DEFAULT_BUDGET_MS, leave: step.leave, log });
         if (end.outcome === 'won') return true;
         log(`fight: ${step.npc} ${end.outcome}${end.why ? `: ${end.why}` : ''}`);
         if (end.outcome === 'left') lostFight = `${end.why}; ${await leaveFight(step, peakHit, log)}`;

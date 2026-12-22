@@ -1,0 +1,77 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import Tile from '#/bot/geometry/Tile.js';
+import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
+import { foeByNpc } from '#/bot/api/ai/quests/fight/melee.js';
+import { fightAccount, leastBites, planFight, rationStep, type PlannedFight } from '#/bot/api/ai/quests/fight/plan.js';
+import { QuestFood } from '#/bot/api/ai/quests/food.js';
+import { nameCounts } from '../../../../lib/questSteps.js';
+
+const GOBLIN_GUARD = 489;
+const STEEL_SWORD = 1281;
+const FIGHT: PlannedFight = { foe: foeByNpc(GOBLIN_GUARD)! };
+const FOODS = ['Lobster', 'Trout', 'Cake'];
+const BANK = new Tile(3093, 3243, 0);
+const configured = QuestFood.name;
+
+function snap(levels: Partial<QuestSnapshot>, inv: string[] = [], bank: string[] = []): QuestSnapshot {
+    return {
+        journal: 'inProgress', inv: nameCounts(inv), worn: new Set(), wornIds: new Set([STEEL_SWORD]), noProgress: 0, bankCoins: 0,
+        bank: nameCounts(bank), bankKnown: true, freeSlots: 28 - inv.length, magic: 1, ...levels
+    };
+}
+const LOW = { attack: 30, strength: 30, defence: 30, hitpoints: 33 };
+const HIGH = { attack: 70, strength: 70, defence: 70, hitpoints: 70 };
+
+describe('planning the food of a melee fight', () => {
+    afterEach(() => { QuestFood.name = configured; });
+
+    test('a strong account needs none and a weak one some', () => {
+        expect(leastBites(FIGHT, fightAccount(snap(HIGH), FIGHT.foe)!, 7, 27)).toBe(0);
+        const need = leastBites(FIGHT, fightAccount(snap(LOW), FIGHT.foe)!, 7, 27)!;
+        expect(need).toBeGreaterThan(2);
+        expect(leastBites(FIGHT, fightAccount(snap(LOW), FIGHT.foe)!, 7, need - 1)).toBeNull();
+    });
+
+    test('a flicked Protect from Melee stands in for the food, and only from its level', () => {
+        const flicked = { ...FIGHT, flick: true };
+        const at = (prayerLevel: number) => fightAccount(snap({ ...LOW, prayerLevel, prayer: prayerLevel }), FIGHT.foe)!;
+        expect(leastBites(flicked, at(43), 7, 27)).toBe(0);
+        expect(leastBites(flicked, at(42), 7, 27)).toBe(leastBites(FIGHT, at(1), 7, 27));
+    });
+
+    test('a foe that leaves before it is dead is not beaten', () => {
+        const me = fightAccount(snap(LOW), FIGHT.foe)!;
+        const verdict = planFight({ ...FIGHT, lasts: 20 }, me, Array<number>(20).fill(7));
+        expect(verdict).toMatchObject({ ok: false });
+        expect(verdict.why).toContain('runs out of time');
+    });
+
+    test('draws the food that heals most, and mixes when one kind runs short', () => {
+        const one = rationStep(snap(LOW, [], [...Array<string>(20).fill('Trout'), ...Array<string>(20).fill('Lobster')]), FIGHT, FOODS, BANK);
+        expect(one).toMatchObject({ kind: 'withdraw', items: [{ name: 'Lobster' }], bank: BANK });
+        const mixed = rationStep(snap(LOW, [], ['Lobster', ...Array<string>(20).fill('Trout')]), FIGHT, FOODS, BANK);
+        expect(mixed).toMatchObject({ kind: 'withdraw', items: [{ name: 'Lobster', qty: 1 }, { name: 'Trout' }] });
+    });
+
+    test('counts the food already in the pack', () => {
+        const need = leastBites(FIGHT, fightAccount(snap(LOW), FIGHT.foe)!, 7, 27)!;
+        expect(rationStep(snap(LOW, Array<string>(need).fill('Trout')), FIGHT, FOODS)).toBeNull();
+        const last = rationStep(snap(LOW, Array<string>(need - 1).fill('Trout'), Array<string>(9).fill('Trout')), FIGHT, FOODS);
+        expect(last).toMatchObject({ kind: 'withdraw', items: [{ name: 'Trout', qty: 1 }] });
+    });
+
+    test('asks the host for the configured food, and for a stronger one when a full pack of it does not win', () => {
+        QuestFood.name = 'Trout';
+        expect(rationStep(snap(LOW), FIGHT, FOODS)).toMatchObject({ kind: 'wait', prepareFood: { item: 'Trout' } });
+        QuestFood.name = 'Shrimps';
+        const crowded = { ...snap(LOW), freeSlots: 10 };
+        expect(rationStep(crowded, FIGHT, FOODS)).toMatchObject({ kind: 'wait', prepareFood: { item: 'Lobster' } });
+    });
+
+    test('names the reason when no pack of food wins, and never holds on unread levels', () => {
+        const step = rationStep({ ...snap(LOW), freeSlots: 0 }, FIGHT, FOODS);
+        expect(step?.kind === 'wait' && step.reason).toContain('Goblin guard');
+        expect(rationStep(snap({}), FIGHT, FOODS)).toBeNull();
+        expect(rationStep({ ...snap(LOW), bankKnown: false }, FIGHT, FOODS)).toMatchObject({ kind: 'scanBank' });
+    });
+});

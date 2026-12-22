@@ -1,4 +1,4 @@
-import { customStep, prepareItem, talkTo, waitForJournal, waitStep } from '../engine/questSteps.js';
+import { customStep, talkTo, waitForJournal, waitStep } from '../engine/questSteps.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
 import { findSceneTarget } from '../exec/prompts.js';
 import { Execution } from '../../../execution/Execution.js';
@@ -9,15 +9,16 @@ import { Quests } from '../../../ui/questlog/Quests.js';
 import { Skills } from '../../../skills/Skills.js';
 import { Locs } from '../../../locs/Locs.js';
 import { Npcs } from '../../../npcs/Npcs.js';
-import { Prayer } from '../../../prayer/Prayer.js';
 import { Traversal } from '../../../walking/Traversal.js';
 import { questRecord } from '../data/quests.js';
 import { bankedName as banked, hasName as held, heldName as heldCount, wornName as worn } from '../engine/snapshotItems.js';
-import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
+import type { FightStep, QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
+import { runFightStep } from '../exec/fight.js';
 import { talkThrough, type NpcStop } from '../exec/primitives.js';
 import { GARLIC, MORGAN_STAIRS_TOP, takeGarlic } from '../exec/garlic.js';
+import { foeByNpc, type Foe } from '../fight/melee.js';
+import { rationStep, type PlannedFight } from '../fight/plan.js';
 import { QuestFood } from '../food.js';
-import { PRAYER_FLOOR, PRAYER_POTION_IDS, prayerUpkeep } from '../prayer.js';
 
 export const VAMPIRE_SLAYER_STAGE = {
     NOT_STARTED: 0,
@@ -59,7 +60,6 @@ const ITEM = {
     GARLIC,
     HAMMER: 'Hammer',
     STAKE: 'Stake',
-    SWORD: 'Black sword',
     KEBAB: 'Kebab'
 } as const;
 
@@ -70,8 +70,6 @@ const COIN_FLOAT = 5000;
 const COIN_RESERVE = 2000;
 
 const DRAYNOR_BANK = new Tile(3093, 3243, 0);
-// Why: a Defence 1, 29 HP account fighting on food died to the Count four times running; Protect from Melee blocks his hits, so it stands in for the levels.
-const COUNT_FLOOR = { defence: 20, hitpoints: 30, protectMelee: 43 } as const;
 const JOLLY_BOAR = new Tile(3277, 3490, 0);
 const VARROCK_GENERAL = { npc: 'Shop keeper', anchor: new Tile(3218, 3415, 0) };
 const VARROCK_SWORDS = { npc: 'Shop keeper', anchor: new Tile(3203, 3397, 0) };
@@ -99,7 +97,13 @@ const HARLOW_STAKE: NpcStop = {
     prefer: ['Ok mate.']
 };
 
-const SAFE_WEAPONS = ['Black sword', 'Steel sword', 'Iron sword', 'Bronze sword'] as const;
+/** Varrock's swords, best first, with the Attack level each takes. */
+const SWORDS: readonly { name: string; id: number; attack: number }[] = [
+    { name: 'Black sword', id: 1283, attack: 10 },
+    { name: 'Steel sword', id: 1281, attack: 5 },
+    { name: 'Iron sword', id: 1279, attack: 1 },
+    { name: 'Bronze sword', id: 1277, attack: 1 }
+];
 const PRAYER_DOSES = ['Prayer potion(4)', 'Prayer potion(3)', 'Prayer potion(2)', 'Prayer potion(1)'] as const;
 const BANK_FOODS = [
     'Shark',
@@ -114,6 +118,17 @@ const BANK_FOODS = [
     'Cake',
     ITEM.KEBAB
 ] as const;
+
+// Why: `count_draynor_garlic` takes 10 hitpoints, 10 Attack, 10 Strength and 40 Defence off him at the first blow of either side, and garlic in the pack adds 1 to every hit on him.
+const count = foeByNpc(COUNT_DRAYNOR_ID)!;
+const WEAKENED: Foe = {
+    ...count, hitpoints: count.hitpoints - 10, attack: count.attack - 10, strength: count.strength - 10, defence: Math.max(0, count.defence - 40)
+};
+/** Why: the Coffin adds him for 500 ticks and a few pass before the first swing, so a fight that needs longer never ends. */
+export const COUNT_FIGHT: PlannedFight = { foe: WEAKENED, extraHit: 1, lasts: 480, flick: true };
+const COUNT_STEP: FightStep = {
+    kind: 'fight', npc: count.name, npcId: COUNT_DRAYNOR_ID, anchor: COFFIN, radius: 12, pray: 'melee', budgetMs: 320_000, retreat: CRYPT_STAIRS_UP
+};
 
 type VampireSlayerArea = 'morganUpper' | 'crypt' | 'mainland' | 'unknown';
 
@@ -142,7 +157,7 @@ function exactKeep(): string[] {
         ITEM.GARLIC.toLowerCase(),
         ITEM.HAMMER.toLowerCase(),
         ITEM.STAKE.toLowerCase(),
-        ...SAFE_WEAPONS.map(name => name.toLowerCase()),
+        ...SWORDS.map(({ name }) => name.toLowerCase()),
         ...PRAYER_DOSES.map(name => name.toLowerCase()),
         ...foodNames().map(name => name.toLowerCase())
     ];
@@ -195,17 +210,11 @@ function sourceBankedOr(
     return fallback();
 }
 
-function heldSafeWeapon(snap: QuestSnapshot): string | null {
-    return SAFE_WEAPONS.find(name => held(snap, name)) ?? null;
-}
+const wields = (snap: QuestSnapshot) => SWORDS.filter(({ attack }) => (snap.attack ?? Infinity) >= attack).map(({ name }) => name);
 
 function wornWeapon(snap: QuestSnapshot): boolean {
-    if (SAFE_WEAPONS.some(name => worn(snap, name))) return true;
+    if (SWORDS.some(({ name }) => worn(snap, name))) return true;
     return [...snap.worn].some(name => /(?:sword|scimitar|dagger|mace|battleaxe|warhammer|spear|halberd|whip|axe)$/.test(name));
-}
-
-function bankWeapon(snap: QuestSnapshot): string | null {
-    return SAFE_WEAPONS.find(name => banked(snap, name) > 0) ?? null;
 }
 
 async function leaveMorganUpper(log: (message: string) => void): Promise<boolean> {
@@ -283,20 +292,6 @@ async function enterCrypt(log: (message: string) => void): Promise<boolean> {
     }, 10_000);
 }
 
-async function drinkPrayerDose(): Promise<boolean> {
-    const dose = Inventory.items().find(item => PRAYER_POTION_IDS.includes(item.id));
-    if (!dose) return false;
-    const before = Prayer.points();
-    if (!(await dose.interact('Drink'))) return false;
-    return Execution.delayUntil(() => Prayer.points() > before, 4000);
-}
-
-function livePrayerAction(): CountPrayerAction {
-    const levels = { defence: Skills.level('defence'), hitpoints: Skills.level('hitpoints'), prayerLevel: Prayer.max() };
-    const doses = Inventory.items().filter(item => PRAYER_POTION_IDS.includes(item.id)).length;
-    return countPrayerAction(levels, Prayer.points(), doses);
-}
-
 function liveCount() {
     return Npcs.query().where(npc => npc.id === COUNT_DRAYNOR_ID && !npc.targetsAnotherPlayer()).within(12).nearest();
 }
@@ -314,52 +309,22 @@ async function fightCount(log: (message: string) => void): Promise<boolean> {
     if (!(await Traversal.walkResilient(COFFIN, { radius: 3, attempts: 3, timeoutMs: 60_000, log }))) {
         return false;
     }
-    let count = liveCount();
-    if (!count) {
-        let prayer = livePrayerAction();
-        while (prayer === 'drink') {
-            if (!(await drinkPrayerDose())) return false;
-            prayer = livePrayerAction();
-        }
-        if (prayer === 'hold') {
-            log(`Protect from Melee has ${Prayer.points()} prayer points and no dose, so Count Draynor's Coffin stays shut`);
-            return false;
-        }
+    if (!liveCount()) {
         const coffin = await findSceneTarget(() => Locs.query().where(loc => loc.id === COFFIN_CLOSED_ID).action('Open').within(7).nearest(), 2);
         if (!coffin) {
             log('waiting for Count Draynor\'s Coffin to close');
             return false;
         }
         if (!(await coffin.interact('Open'))) return false;
-        await Execution.delayUntil(() => liveCount() !== null, 10_000);
-        count = liveCount();
-    }
-    if (!count) {
-        log('Count Draynor did not emerge from the Coffin');
-        return false;
-    }
-
-    const deadline = performance.now() + 180_000;
-    while (performance.now() < deadline) {
-        if (Quests.status('Vampire Slayer') === 'complete') return true;
-        if (Skills.hpFraction() < 0.6) await eatFood();
-        else await prayerUpkeep();
-
-        count = liveCount();
-        if (!count) {
-            return Execution.delayUntil(() => Quests.status('Vampire Slayer') === 'complete', 12_000);
+        if (!(await Execution.delayUntil(() => liveCount() !== null, 10_000))) {
+            log('Count Draynor did not emerge from the Coffin');
+            return false;
         }
-        if (!Game.inCombat()) {
-            if (!(await count.interact('Attack'))) return false;
-            await Execution.delayUntil(() => Game.inCombat() || liveCount() === null, 5000);
-        }
-        await Execution.delayTicks(1);
     }
-    log('Count Draynor fight exceeded three minutes');
-    return false;
+    return await runFightStep(COUNT_STEP, log)
+        && Execution.delayUntil(() => Quests.status('Vampire Slayer') === 'complete', 12_000);
 }
 
-// Why: a free quest is fought at low level against low-level things, so food is not what makes the loadout complete; the run still eats whatever it happens to carry.
 function completeCombatLoadout(snap: QuestSnapshot): boolean {
     return held(snap, ITEM.STAKE)
         && held(snap, ITEM.GARLIC)
@@ -403,57 +368,19 @@ function stageTwo(snap: QuestSnapshot, area: VampireSlayerArea): QuestStep {
     if (hammer) return hammer;
 
     if (!wornWeapon(snap)) {
-        const weapon = heldSafeWeapon(snap);
+        const swords = wields(snap);
+        const weapon = swords.find(name => held(snap, name));
         if (weapon) return { kind: 'equip', item: weapon };
-        const inBank = bankWeapon(snap);
+        const inBank = swords.find(name => banked(snap, name) > 0);
         if (inBank) return makeSpace(snap, 1) ?? withdraw([{ name: inBank, qty: 1 }]);
         const coins = sourceCoins(snap);
         if (coins) return coins;
-        return { kind: 'buy', item: ITEM.SWORD, qty: 1, shop: VARROCK_SWORDS, estGp: 1000 };
+        return { kind: 'buy', item: swords[0]!, qty: 1, shop: VARROCK_SWORDS, estGp: 1000 };
     }
 
-    const short = countFloorShortfall(snap);
-    if (short) {
-        return area === 'crypt' ? customStep('leave the crypt until the account can fight the Count', leaveCrypt) : waitStep(short);
-    }
-    const prayer = countPrayerAction(snap, snap.prayer, prayerDoses(snap));
-    if (prayer === 'drink') return customStep('drink a prayer dose before opening the Coffin', drinkPrayerDose);
-    if (prayer === 'hold') {
-        if (area === 'crypt') return customStep('leave the crypt until Protect from Melee has prayer points', leaveCrypt);
-        const potion = PRAYER_DOSES.find(name => banked(snap, name) > 0);
-        return potion ? makeSpace(snap, 1) ?? withdraw([{ name: potion, qty: 1 }]) : prepareItem('Prayer potion(3)');
-    }
+    const rations = rationStep(snap, COUNT_FIGHT, foodNames(), DRAYNOR_BANK);
+    if (rations) return area === 'crypt' ? customStep('leave the crypt for more food', leaveCrypt) : rations;
     return customStep('enter the crypt and defeat Count Draynor', fightCount);
-}
-
-/** Why the account should not fight the Count yet; null when Protect from Melee holds or the levels are unread. */
-export function countFloorShortfall(snap: QuestSnapshot): string | null {
-    const { defence = 0, hitpoints = 0, prayerLevel = 0 } = snap;
-    if (defence <= 0 || hitpoints <= 0 || prayerLevel >= COUNT_FLOOR.protectMelee) return null;
-    if (defence >= COUNT_FLOOR.defence && hitpoints >= COUNT_FLOOR.hitpoints) return null;
-    return `Count Draynor needs Defence ${COUNT_FLOOR.defence} and Hitpoints ${COUNT_FLOOR.hitpoints}, or Prayer ${COUNT_FLOOR.protectMelee}`
-        + ` (have ${defence}, ${hitpoints}, ${prayerLevel})`;
-}
-
-type CountLevels = Pick<QuestSnapshot, 'defence' | 'hitpoints' | 'prayerLevel'>;
-
-/** Whether the account clears the Count floor only through Protect from Melee. */
-function countReliesOnPrayer({ defence = 0, hitpoints = 0, prayerLevel = 0 }: CountLevels): boolean {
-    if (defence <= 0 || hitpoints <= 0 || prayerLevel < COUNT_FLOOR.protectMelee) return false;
-    return defence < COUNT_FLOOR.defence || hitpoints < COUNT_FLOOR.hitpoints;
-}
-
-function prayerDoses(snap: QuestSnapshot): number {
-    return PRAYER_DOSES.reduce((sum, name) => sum + heldCount(snap, name), 0);
-}
-
-export type CountPrayerAction = 'fight' | 'drink' | 'hold';
-
-// Why: base Prayer 43 with no points can't raise Protect from Melee, so an account let through on the prayer exception would open the Coffin with no protection and only its own Defence and Hitpoints.
-/** Whether the Coffin can be opened, needs a prayer dose first, or must stay shut; unread points never hold the fight. */
-export function countPrayerAction(levels: CountLevels, points: number | undefined, doses: number): CountPrayerAction {
-    if (!countReliesOnPrayer(levels) || points === undefined || points > PRAYER_FLOOR) return 'fight';
-    return doses > 0 ? 'drink' : 'hold';
 }
 
 export function decide(snap: QuestSnapshot): QuestStep {
@@ -481,8 +408,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (normalize) return normalize;
 
     if (snap.stage === VAMPIRE_SLAYER_STAGE.NOT_STARTED) {
-        const short = countFloorShortfall(snap);
-        return short ? waitStep(short) : talkTo(MORGAN);
+        return talkTo(MORGAN);
     }
     if (snap.stage === VAMPIRE_SLAYER_STAGE.STARTED) {
         const garlic = sourceBankedOr(snap, ITEM.GARLIC, () => customStep("take garlic from Morgan's cupboard", takeGarlic));
@@ -494,7 +420,6 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
 export const vampireslayer: QuestModule = {
     record: questRecord('vampire'),
-    pray: { protect: 'melee', potions: 2 },
     bank: DRAYNOR_BANK,
     grind: ['Count Draynor'],
     tools: ['beer', 'garlic', 'hammer', 'stake', 'sword', 'kebab', 'coins'],

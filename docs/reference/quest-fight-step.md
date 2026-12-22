@@ -45,6 +45,9 @@ against a scripted fight.
 5. Each tick: look, judge, then run the host's `Sustain` (a bite or a prayer), and only on a
    tick it did not spend send the attack again.
 
+The host waits to eat until a bite heals in full. On a small bar that is one hit from death, so
+the step itself eats once the account stands at the eat line.
+
 The leave is judged before the bite. Eating clears the attack, so after a bite the next look
 sends the attack again.
 

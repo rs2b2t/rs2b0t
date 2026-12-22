@@ -64,6 +64,7 @@ export interface QuestSnapshot {
     prayer?: number;
     /** Attack level, which is the tier of melee weapon the account can wield. */
     attack?: number;
+    strength?: number;
     /** Ranged level, which is the tier of bow the account can wield. */
     ranged?: number;
     magic?: number;
