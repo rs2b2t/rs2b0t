@@ -10,6 +10,7 @@ import {
     ewArea
 } from './areas.js';
 import { EW_FLAG, EW_STAGE, readElementalWorkshopProgress } from './journal.js';
+import { rockStyle, rockSupplies } from './rockElemental.js';
 import {
     COAL_NEED,
     bestBankWeapon,
@@ -17,8 +18,7 @@ import {
     hasHeldSlashTool,
     hasPickaxe,
     held,
-    surfaceLoadout,
-    warnElementalWorkshopReadiness
+    surfaceLoadout
 } from './supplies.js';
 import {
     enterWorkshop,
@@ -187,7 +187,11 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         if (!hasPickaxe(snap)) {
             return custom('leave workshop for a pickaxe', leaveWorkshop);
         }
-        return custom('mine Elemental ore from the Earth elemental', mineElementalOre);
+        const pack = rockSupplies(snap);
+        if (pack) {
+            return pack.kind === 'equip' ? pack : custom('leave workshop to pack for the Earth elemental', leaveWorkshop);
+        }
+        return custom('mine Elemental ore from the Earth elemental', log => mineElementalOre(rockStyle(snap), log));
     }
 
     if (held(snap, EW_ITEM.COAL.id) < COAL_NEED) {
@@ -204,7 +208,6 @@ export const elementalworkshop: QuestModule = {
     tools: ['knife', 'hammer', 'needle', 'thread', 'leather', 'coal', 'battered book', 'battered key'],
     readProgress: readElementalWorkshopProgress,
     sustain: { foods: QUEST_RATIONS, eatBelowHp: 0.45 },
-    warnReadiness: warnElementalWorkshopReadiness,
     decide
 };
 
@@ -215,16 +218,6 @@ export {
     held,
     hasPickaxe,
     hasHeldSlashTool,
-    hasSlashTool,
-    hasWeapon,
     COAL_NEED,
-    FOOD_WITHDRAW,
-    EW_OFFICIAL_SKILLS,
-    EW_PROVEN_COMBAT_FLOOR,
-    EW_FAILED_COMBAT,
-    EW_PROBE_COMBAT,
-    EW_TESTED_COMBAT,
-    EW_RECOMMENDED_COMBAT,
-    warnElementalWorkshopReadiness,
     surfaceLoadout
 } from './supplies.js';

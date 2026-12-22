@@ -43,6 +43,8 @@ export const COVERS = {
     feldipWolf: { ids: [95], stands: at(0, [2612, 2948]), beyond: true },
     /** The Mercenary Captain outside the desert mining camp, from the sand north-west of him; none of his men joins a fight he was taunted into. */
     mercenaryCaptain: { ids: [830], stands: at(0, [3266, 3036], [3267, 3036]), beyond: true },
+    /** The Earth elemental that the easternmost rocks of the Elemental Workshop's mine set down on the account, from the floor west of them. */
+    rockElemental: { ids: [1023], stands: at(0, [2698, 9909]), beyond: true },
     /** The Khazard Warlord, from south and west of the yard he keeps to. */
     khazardWarlord: { ids: [477], stands: at(0, [2457, 3290], [2445, 3301], [2451, 3290]), beyond: true }
 } as const satisfies Record<string, Cover>;

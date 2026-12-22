@@ -9,8 +9,6 @@ import {
     elementalworkshop,
     ewArea,
     hasHeldSlashTool,
-    hasSlashTool,
-    hasWeapon,
     parseElementalWorkshopJournal,
     surfaceLoadout
 } from '#/bot/api/ai/quests/defs/elementalworkshop/index.js';
@@ -211,7 +209,7 @@ describe('Elemental Workshop decide()', () => {
             bankIds: kit.bankIds,
             bank: kit.bank
         }));
-        // Hammer/thread/coal/pickaxe/food/weapon withdrawals come before enter.
+        // Hammer/thread/coal/pickaxe withdrawals come before enter.
         expect(step.kind).toBe('withdraw');
     });
 
@@ -278,10 +276,9 @@ describe('Elemental Workshop decide()', () => {
                 [EW_ITEM.LEATHER.id, 1],
                 [EW_ITEM.NEEDLE.id, 1],
                 [EW_ITEM.COAL.id, COAL_NEED],
-                [BRONZE_PICK, 1],
-                [STEEL_SCIM, 1]
+                [BRONZE_PICK, 1]
             ],
-            inv: ['lobster', 'lobster', 'lobster'],
+            wornIds: [STEEL_SCIM],
             bankKnown: true,
             bankIds: [],
             bank: []
@@ -393,21 +390,13 @@ describe('Elemental Workshop decide()', () => {
 });
 
 describe('Elemental Workshop supplies helpers', () => {
-    test('knife counts as slash tool but not as combat weapon', () => {
-        const s = snap({ invIds: [[EW_ITEM.KNIFE.id, 1]], inv: ['Knife'] });
-        expect(hasHeldSlashTool(s)).toBe(true);
-        expect(hasSlashTool(s)).toBe(true);
-        expect(hasWeapon(s)).toBe(false);
+    test('the book is cut with a knife or a blade from the pack, not with a worn one', () => {
+        expect(hasHeldSlashTool(snap({ invIds: [[EW_ITEM.KNIFE.id, 1]], inv: ['Knife'] }))).toBe(true);
+        expect(hasHeldSlashTool(snap({ invIds: [[STEEL_SCIM, 1]], inv: ['Steel scimitar'] }))).toBe(true);
+        expect(hasHeldSlashTool(snap({ worn: ['Steel scimitar'], wornIds: [STEEL_SCIM] }))).toBe(false);
     });
 
-    test('worn scimitar counts as slash/weapon but not held slash for book useOn', () => {
-        const s = snap({ worn: ['Steel scimitar'], wornIds: [STEEL_SCIM] });
-        expect(hasHeldSlashTool(s)).toBe(false);
-        expect(hasSlashTool(s)).toBe(true);
-        expect(hasWeapon(s)).toBe(true);
-    });
-
-    test('surfaceLoadout withdraws a full entry kit from a realistic bank seed', () => {
+    test('surfaceLoadout withdraws the tools in one visit, and no knife once the key is out', () => {
         const kit = realisticBank();
         const step = surfaceLoadout(snap({
             stage: EW_STAGE.SLASHED,
@@ -422,8 +411,7 @@ describe('Elemental Workshop supplies helpers', () => {
             expect(names.some(n => n.includes('hammer'))).toBe(true);
             expect(names.some(n => n.includes('pickaxe'))).toBe(true);
             expect(names.some(n => n.includes('coal'))).toBe(true);
-            expect(names.some(n => n.includes('lobster'))).toBe(true);
-            expect(names.some(n => n.includes('scimitar') || n === 'knife')).toBe(true);
+            expect(names).not.toContain('knife');
         }
     });
 
@@ -447,8 +435,9 @@ describe('Elemental Workshop coal gathering', () => {
         return snap({
             stage: EW_STAGE.ENTERED,
             flags: [EW_FLAG.WATER, EW_FLAG.BELLOWS, EW_FLAG.FURNACE],
-            invIds: [[EW_ITEM.BATTERED_BOOK.id, 1], [EW_ITEM.HAMMER.id, 1], [BRONZE_PICK, 1], [STEEL_SCIM, 1]],
-            inv: ['Battered book', 'Hammer', 'Bronze pickaxe', 'Steel scimitar', 'Lobster', 'Lobster', 'Lobster'],
+            invIds: [[EW_ITEM.BATTERED_BOOK.id, 1], [EW_ITEM.HAMMER.id, 1], [BRONZE_PICK, 1]],
+            inv: ['Battered book', 'Hammer', 'Bronze pickaxe', 'Lobster', 'Lobster', 'Lobster'],
+            wornIds: [STEEL_SCIM],
             ...options
         });
     }

@@ -7,20 +7,21 @@ import { Game } from '../../../../game/Game.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
-import { GroundItems } from '../../../../grounditems/GroundItems.js';
-import type { GroundItem } from '../../../../model/GroundItem.js';
-import type { Npc } from '../../../../model/Npc.js';
 import { Locs, type Loc } from '../../../../locs/Locs.js';
-import { Npcs } from '../../../../npcs/Npcs.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
+import { followFoe } from '../../coverFight.js';
+import { dropOf, runOpenFight, takeDrop } from '../../exec/openFight.js';
 import { findSceneTarget, heldId, settleScene, useOnLoc } from '../../exec/prompts.js';
+import type { FightStyle } from '../../fight/style.js';
+import { readyStrikes } from '../../strikeCombat.js';
 import {
     BELLOWS_STAND,
     BOOKCASE,
     CRATE_HUB,
     EW_ITEM,
     FURNACE_STAND,
+    ROCK,
     ROCK_STAND,
     SMITHY,
     STAIRS_TOP,
@@ -30,10 +31,10 @@ import {
     WORKSHOP_ARRIVAL,
     ewArea
 } from './areas.js';
+import { ROCK_ELEMENTAL, ROCK_FIGHT, ROCK_LIFE } from './rockElemental.js';
 import { COAL_NEED } from './supplies.js';
 import { dropProtected } from '../../engine/dropGuard.js';
 
-const EARTH_ELEMENTAL = 'Earth elemental';
 const BOOK_MODAL_MS = 8_000;
 
 function dist2(a: { x: number; z: number }, b: { x: number; z: number }): number {
@@ -240,22 +241,6 @@ function waterLever(): Loc | null {
         .sort((a, b) => dist2(a.tile(), WATER_STAND) - dist2(b.tile(), WATER_STAND))[0] ?? null;
 }
 
-async function clearNearbyWaterThreat(log: (m: string) => void): Promise<void> {
-    await ensureMeleeWeapon(log);
-    if (!Game.inCombat()) {
-        const pest = Npcs.query().name('Water elemental').within(8).nearest();
-        if (pest && !pest.targetsAnotherPlayer()) {
-            log('clearing a Water elemental before the valves');
-            await pest.interact('Attack');
-            await Execution.delayUntil(() => Game.inCombat() || !pest.valid(), 4_000);
-        }
-    }
-    if (Game.inCombat()) {
-        // Low-combat accounts can take a long time; still bound so death/respawn can resume.
-        await Execution.delayUntil(() => !Game.inCombat(), 120_000);
-    }
-}
-
 async function turnValve(valve: Loc, label: string, log: (m: string) => void): Promise<'ok' | 'locked' | 'fail'> {
     const mark = GameMessages.mark();
     log(`turning the ${label} Water Valve at (${valve.tile().x},${valve.tile().z})`);
@@ -345,7 +330,6 @@ export async function startWaterWheel(log: (m: string) => void): Promise<boolean
         return false;
     }
     await settleScene();
-    await clearNearbyWaterThreat(log);
 
     const valves = distinctWaterValves();
     if (valves.length < 2) {
@@ -531,98 +515,6 @@ async function pullAirLever(log: (m: string) => void): Promise<'on' | 'off' | 'n
     return 'fail';
 }
 
-async function _waitOutCombat(ms: number): Promise<void> {
-    await Execution.delayUntil(() => !Game.inCombat(), ms);
-}
-
-/** Prefer a wielded weapon; even maxed accounts stall forever unarmed on the rock elemental. */
-async function ensureMeleeWeapon(log: (m: string) => void): Promise<void> {
-    if (Equipment.items().some(i => {
-        const n = i.name?.toLowerCase() ?? '';
-        return n.includes('scimitar') || n.includes('sword') || n.includes('battleaxe') || n.includes('dagger');
-    })) {
-        return;
-    }
-    const weapon = Inventory.items().find(i => {
-        const n = i.name?.toLowerCase() ?? '';
-        return (n.includes('scimitar') || n.includes('sword') || n.includes('battleaxe') || n.includes('dagger'))
-            && i.actions().some(a => /wield|wear|equip/i.test(a));
-    });
-    if (!weapon?.name) {
-        log('no melee weapon in pack — fighting unarmed');
-        return;
-    }
-    log(`wielding ${weapon.name}`);
-    await Equipment.equip(weapon.name);
-}
-
-/** Only the rock-spawn Earth elemental drops quest ore; the ones in the water/air wings don't. */
-function nearRockPocket(tile: { x: number; z: number } | null | undefined): boolean {
-    if (!tile) {
-        return false;
-    }
-    // West mining wing (live runs drift to x 2690-2712, z 9880-9905).
-    return tile.x >= 2688 && tile.x <= 2714 && tile.z >= 9875 && tile.z <= 9910;
-}
-
-function earthAtRock(): Npc | null {
-    return Npcs.query()
-        .name(EARTH_ELEMENTAL)
-        .where(n => !n.targetsAnotherPlayer() && nearRockPocket(n.tile()))
-        .within(20)
-        .nearest();
-}
-
-/** Prefer the object id; a name match alone can miss depending on scene load order. */
-function findOreOnGround(): GroundItem | null {
-    return GroundItems.query()
-        .where(g => g.id === EW_ITEM.ELEMENTAL_ORE.id)
-        .within(24)
-        .nearest()
-        ?? GroundItems.query().name(EW_ITEM.ELEMENTAL_ORE.name).within(24).nearest();
-}
-
-/** Loot Elemental ore after the rock-spawn death. The drop can land a few tiles off and shows up a tick or two after the NPC is gone, so wait, walk and retry Take. */
-async function takeElementalOre(log: (m: string) => void): Promise<boolean> {
-    if (heldId(EW_ITEM.ELEMENTAL_ORE.id) > 0) {
-        return true;
-    }
-    // Wait for the server loot add after death (stack with swamprocks on same tile).
-    await Execution.delayUntil(() => findOreOnGround() !== null || heldId(EW_ITEM.ELEMENTAL_ORE.id) > 0, 10_000);
-    if (heldId(EW_ITEM.ELEMENTAL_ORE.id) > 0) {
-        return true;
-    }
-
-    for (let attempt = 0; attempt < 5; attempt++) {
-        const ground = await findSceneTarget(findOreOnGround, 2);
-        if (!ground) {
-            continue;
-        }
-        const t = ground.tile();
-        log(`taking Elemental ore at (${t.x},${t.z}) attempt ${attempt + 1}`);
-        // Stand next to the pile so Take is not dropped mid-path.
-        if (Game.tile() && ground.distance() > 2) {
-            await walkNear(new Tile(t.x, t.z, t.level), 1, log);
-            await settleScene();
-        }
-        const live = findOreOnGround();
-        if (!live) {
-            continue;
-        }
-        const before = heldId(EW_ITEM.ELEMENTAL_ORE.id);
-        if (!(await live.interact('Take'))) {
-            await Execution.delayTicks(1);
-            continue;
-        }
-        if (await Execution.delayUntil(() => heldId(EW_ITEM.ELEMENTAL_ORE.id) > before, 6_000)) {
-            return true;
-        }
-        // Another pile (e.g. swamprocks) may have been clicked first, try again.
-        await Execution.delayTicks(1);
-    }
-    return heldId(EW_ITEM.ELEMENTAL_ORE.id) > 0;
-}
-
 /** Free one pack slot so Take is not silently refused on a full inventory. */
 async function freeSlotForOre(log: (m: string) => void): Promise<void> {
     if (!Inventory.isFull()) {
@@ -651,105 +543,30 @@ async function freeSlotForOre(log: (m: string) => void): Promise<void> {
     await Execution.delayUntil(() => !Inventory.isFull(), 3_000);
 }
 
-// Why: standing "Earth elemental" NPCs drop no quest ore; only `earth_elemental_rock_version` after Mine does, and only for the hero.
-// Why: mine first, never attack a pre-existing earth elemental.
-
-/** Mine the west-chamber rock, which spawns the rock Earth elemental, and take the ore. */
-export async function mineElementalOre(log: (m: string) => void): Promise<boolean> {
-    if (heldId(EW_ITEM.ELEMENTAL_ORE.id) > 0) {
-        return true;
-    }
-
-    await ensureMeleeWeapon(log);
-    await freeSlotForOre(log);
-
-    if (!(await walkNear(ROCK_STAND, 5, log))) {
-        return false;
-    }
-    await settleScene();
-
-    if (findOreOnGround()) {
-        if (await takeElementalOre(log)) {
-            return true;
-        }
-    }
-
-    // Snapshot scene NPCs so we only attack the one that spawns from this Mine.
-    const beforeIdx = new Set(
-        Npcs.query().name(EARTH_ELEMENTAL).within(20).results().map(n => n.index)
-    );
-
-    const rock = Locs.query().name('Pile of Rock').action('Mine').within(12).nearest();
+/** Mines the rock that has the Earth elemental set down on the account, unless one is there from a fight broken off. */
+async function wakeRockElemental(log: (m: string) => void): Promise<boolean> {
+    const awake = (): boolean => followFoe([ROCK_ELEMENTAL])() !== null;
+    if (awake()) return true;
+    if (!(await walkNear(ROCK_STAND, 0, log))) return false;
+    const rock = await findSceneTarget(() => Locs.query().name('Pile of Rock').action('Mine').where(loc => ROCK.equals(loc.tile())).nearest());
     if (!rock) {
         log('no Pile of Rock to Mine in the west chamber');
         return false;
     }
     log('mining the elemental rock (Earth elemental will spawn)');
-    if (!(await rock.interact('Mine'))) {
-        return false;
-    }
+    return await rock.interact('Mine') && Execution.delayUntil(awake, 12_000);
+}
 
-    let elemental: Npc | null = null;
-    await Execution.delayUntil(() => {
-        if (heldId(EW_ITEM.ELEMENTAL_ORE.id) > 0 || findOreOnGround()) {
-            return true;
-        }
-        elemental = Npcs.query()
-            .name(EARTH_ELEMENTAL)
-            .where(n => !beforeIdx.has(n.index) && !n.targetsAnotherPlayer())
-            .within(16)
-            .nearest()
-            ?? earthAtRock();
-        return elemental !== null;
-    }, 12_000);
-
-    if (heldId(EW_ITEM.ELEMENTAL_ORE.id) > 0) {
-        return true;
-    }
-    if (await takeElementalOre(log)) {
-        return true;
-    }
-    if (!elemental) {
-        // Rock may have already been "mined" into an aggressive NPC mid-click.
-        elemental = earthAtRock();
-    }
-    if (!elemental) {
-        log('Earth elemental did not appear at the rock');
-        return false;
-    }
-
-    log('killing the rock Earth elemental for Elemental ore');
-    if (!(await elemental.interact('Attack'))) {
-        return false;
-    }
-    await Execution.delayUntil(
-        () => Game.inCombat() || !elemental!.valid() || findOreOnGround() !== null,
-        6_000
-    );
-
-    // Stay until the NPC is gone or ore is visible, hero loot only drops on our kill.
-    const deathTile = elemental.tile();
-    const finished = await Execution.delayUntil(
-        () => heldId(EW_ITEM.ELEMENTAL_ORE.id) > 0
-            || findOreOnGround() !== null
-            || !elemental!.valid(),
-        60_000
-    );
-    if (!finished && Game.inCombat()) {
-        log('Earth elemental combat did not finish in time');
-        return false;
-    }
-
-    // Loot often lands on the death tile a tick after the NPC disappears.
-    if (deathTile) {
-        await walkNear(new Tile(deathTile.x, deathTile.z, deathTile.level), 1, log);
-        await settleScene();
-    }
-    if (await takeElementalOre(log)) {
-        return true;
-    }
-    log('Earth elemental died but Elemental ore was not on the ground');
-    return false;
+// Why: only the elemental a rock sets down leaves the ore, and only to the account that beat it; the ones that roam the workshop have none and leave an account alone.
+/** Takes the Elemental ore from the Earth elemental that guards a rock. */
+export async function mineElementalOre(style: FightStyle, log: (m: string) => void): Promise<boolean> {
+    await freeSlotForOre(log);
+    if (dropOf(EW_ITEM.ELEMENTAL_ORE.id)) return takeDrop(EW_ITEM.ELEMENTAL_ORE.id, log);
+    // Why: it swings from the moment it is set down, so what a caster takes off comes off before that.
+    if (style === 'cast' && !(await readyStrikes(log))) return false;
+    return await wakeRockElemental(log)
+        && await runOpenFight(ROCK_FIGHT, style, { anchor: ROCK_STAND, guard: ROCK_LIFE }, log)
+        && takeDrop(EW_ITEM.ELEMENTAL_ORE.id, log);
 }
 
 /** Smelt ore + 4 coal. Air isn't journal-visible and the air lever toggles, so try the furnace first and only pull air when the server asks for more heat. */

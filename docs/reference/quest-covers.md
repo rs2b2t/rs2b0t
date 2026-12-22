@@ -116,7 +116,8 @@ cast lands on them every 6, 9 and 14 ticks.
 Six Feldip wolves carry the arrow tips of Big Chompy Bird Hunting. The ledge at (2612, 2948) is ten
 tiles from every one of their spawns and sees one or more of them 74% of the time. `pickFromHerd`
 shoots the most hurt of those in sight, a cast every six to eight ticks, and the bones are fetched
-from among the rest, which bite once on the way there and once back.
+from among the rest, which bite once on the way there and once back. The Elemental Workshop's Earth
+elemental appears where the account mines, so it mines from (2707, 9905), all in sight of its stand.
 
 ## A leash of one tile
 

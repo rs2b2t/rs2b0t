@@ -164,6 +164,7 @@ describe('stands past a foe\'s leash', () => {
         { name: 'Sir Carl', cover: COVERS.sirCarl, spawn: [2422, 9718] as [number, number], seen: 0.45, ...PALADIN },
         { name: 'Sir Harry', cover: COVERS.sirHarry, spawn: [2426, 9718] as [number, number], seen: 0.25, ...PALADIN },
         { name: 'the Mercenary Captain', arena: 'mercenary captain', cover: COVERS.mercenaryCaptain, spawn: [3270, 3029] as [number, number], size: 1, wander: 3, leash: 5, seen: 0.9 },
+        { name: 'the elemental of the rock mined from (2707,9905)', arena: 'elemental mine', cover: COVERS.rockElemental, spawn: [2707, 9905] as [number, number], size: 1, wander: 5, leash: 7, seen: 1 },
         { name: 'the Khazard Warlord', arena: 'khazard warlord', cover: COVERS.khazardWarlord, spawn: [2457, 3302] as [number, number], size: 1, wander: 9, leash: 10, seen: 0.7 },
         { name: 'Delrith', arena: 'delrith', cover: COVERS.delrith, spawn: [3229, 3369] as [number, number], size: 2, wander: 2, leash: 4, seen: 1 }
     ])('%j is out of its reach and sees the ground it wanders', ({ arena, cover, spawn, size, wander, leash, seen }) => {
