@@ -36,8 +36,8 @@ against a scripted fight.
 
 ## The loop
 
-1. Walk to the anchor, then wait up to 10 ticks for a target to spawn. The pick prefers an
-   npc already on the account and skips one another player is fighting.
+1. Walk to the anchor, then wait up to 10 ticks for a target to spawn. The pick prefers an npc
+   already on the account, then one it can walk to, and skips one another player is fighting.
 2. Price the fight from `NPC_COMBAT_DB` and the worn bonuses, unless the step names a price.
 3. Top up before the first blow to `fightStartHp`. A fight the leave rule would end at once,
    at the eat line with no food, is refused.

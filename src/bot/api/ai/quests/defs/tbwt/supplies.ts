@@ -5,6 +5,7 @@ import { fishingVendorFor, FISHING_SHOP_COSTS } from '../../../../acquisition/To
 import { foodForms } from '../../../../combat/food.js';
 import { ITEMS_BY_ID, ITEMS_BY_NAME } from '../../../../../data/itemIndex.js';
 import { armourChoice, armourWorn } from '../../armour.js';
+import { wearStep } from '../../kit.js';
 import { bestBanked, bestHeld } from '../../weapons.js';
 import { QuestFood } from '../../food.js';
 import { bankedName as banked, cachedBankId as bankedId, heldId, heldName as held, wornName as worn } from '../../engine/snapshotItems.js';
@@ -149,21 +150,6 @@ export function rangedKit(snap: QuestSnapshot): readonly [string, string] | null
 
 const scanBank: QuestStep = { kind: 'scanBank', bank: TB_TILE.ARDOUGNE_BANK };
 
-function wearAll(names: readonly string[]): QuestStep {
-    return {
-        kind: 'custom',
-        name: `wear ${names.join(', ')}`,
-        run: async log => {
-            for (const name of names) {
-                if (!(await Equipment.equip(name))) {
-                    log(`cannot wear ${name} — not in the pack, or the server refused it`);
-                    return false;
-                }
-            }
-            return true;
-        }
-    };
-}
 
 // Why: `buy` walks back to a bank whenever the pack holds less than `estGp`, so the estimate stays under the float; none of these 3 costs more than 100.
 const buyAtJiminua = (item: string, qty: number): QuestStep => ({
@@ -244,7 +230,7 @@ function legSupplies(snap: QuestSnapshot, plan: ReturnType<typeof loadout>): Que
         return { kind: 'custom', name: 'remove the empty bow for the Jogre hunt', run: () => Equipment.unequip(equippedBow.name) };
     }
     const carried = gearMissing.filter(name => held(snap, name) > 0);
-    if (carried.length > 0) return wearAll(carried);
+    if (carried.length > 0) return wearStep(carried);
     const food = foodHeld(snap);
     // Why: only the catches need the slots that food over the ration takes, and past them a trip to bank it is a ferry each way for nothing.
     const crowded = food > plan.food && (plan.phase === 'lubufu' || plan.phase === 'tiadeche');

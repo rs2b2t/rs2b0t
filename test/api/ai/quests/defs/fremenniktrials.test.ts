@@ -507,7 +507,7 @@ describe('dressing for the Draugen', () => {
     test('takes the best kit the account may wear, not the best in the bank', () => {
         const step = decide(snap({ flags: hunter, bank: [...RUNE, ...STEEL, ...LARDER], level: 39 }));
 
-        expect(step).toMatchObject({ kind: 'withdraw', items: [{ name: 'Steel chainbody' }] });
+        expect(step).toMatchObject({ kind: 'withdraw', items: ['chainbody', 'platelegs', 'full helm', 'kiteshield'].map(piece => ({ name: `Steel ${piece}` })) });
     });
 
     test('packs what the fight takes, and nothing under Protect from Melee', () => {

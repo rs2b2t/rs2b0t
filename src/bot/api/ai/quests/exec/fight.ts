@@ -11,7 +11,6 @@ import { Game } from '../../../game/Game.js';
 import { Inventory } from '../../../inventory/Inventory.js';
 import { Npcs, type Npc } from '../../../npcs/Npcs.js';
 import { Prayer } from '../../../prayer/Prayer.js';
-
 import { Skills } from '../../../skills/Skills.js';
 import { Sustain } from '../../../sustain/Sustain.js';
 import { ChatDialog } from '../../../ui/dialogue/ChatDialog.js';
@@ -147,6 +146,12 @@ function attackable(npc: Npc): boolean {
     return npc.actions().some(op => /^attack$/i.test(op));
 }
 
+const WALK_STEPS = 4096;
+
+/** Whether no walk leads up to an npc from here; false too where the scene cannot tell. */
+const walledOff = (npc: Npc): boolean =>
+    Reachability.probeable(npc.tile()) && !Reachability.canReach(npc.tile(), { adjacentOk: true, maxSteps: WALK_STEPS });
+
 export const packBites = () => Inventory.items().filter(item => !item.noted && item.actions().some(op => /^eat$/i.test(op)));
 
 function packFood(): { bites: number; heal: number } {
@@ -194,7 +199,7 @@ function liveEnv(first: Npc, peakHit: number, { pray, strikes }: Pick<FightStep,
                 foodHeal: food.heal,
                 swung,
                 otherAttacker: attacker() !== undefined,
-                unreachable: unhit && Reachability.probeable(npc.tile()) && !Reachability.canReach(npc.tile(), { adjacentOk: true, maxSteps: 4096 }),
+                unreachable: unhit && walledOff(npc),
                 levelUp: ChatDialog.isOpen() && ChatDialog.texts().some(text => LEVEL_UP.test(text))
             };
         },
@@ -237,11 +242,12 @@ function liveEnv(first: Npc, peakHit: number, { pray, strikes }: Pick<FightStep,
     };
 }
 
+/** The npc to fight: one already on the account, else the nearest it can walk to, else the nearest. */
 function pickTarget(step: FightStep, radius: number): Npc | null {
     const matches = Npcs.all().filter(npc => (step.npcId !== undefined ? npc.id === step.npcId : npc.name === step.npc)
         && attackable(npc) && npc.distance() <= radius && !npc.targetsAnotherPlayer() && !(npc.health === 0 && npc.snap.totalHealth > 0));
-    matches.sort((a, b) => Number(b.targetsMe()) - Number(a.targetsMe()) || a.distance() - b.distance());
-    return matches[0] ?? null;
+    matches.sort((a, b) => a.distance() - b.distance());
+    return matches.find(npc => npc.targetsMe()) ?? matches.find(npc => !walledOff(npc)) ?? matches[0] ?? null;
 }
 
 /** The fight's price and the foe's hardest hit from its stats; 0 when the npc has none. */
@@ -317,7 +323,6 @@ export function takeLostFight(): string | null {
     lostFight = null;
     return why;
 }
-
 
 export async function runFightStep(step: FightStep, log: (m: string) => void): Promise<boolean> {
     lostFight = null;

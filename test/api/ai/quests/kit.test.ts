@@ -1,6 +1,7 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { kitStep, meleeKit } from '#/bot/api/ai/quests/kit.js';
+import { Equipment } from '#/bot/api/equipment/Equipment.js';
 
 const STEEL_PLATEBODY = 1119;
 const MITHRIL_PLATEBODY = 1121;
@@ -12,6 +13,8 @@ const snap = (over: Partial<QuestSnapshot>): QuestSnapshot => ({
     bank: new Map(), bankIds: new Map(), bankKnown: true, bankCoins: 0, tile: null, attack: 20, defence: 20, ...over
 } as unknown as QuestSnapshot);
 
+afterEach(() => mock.restore());
+
 describe('the melee kit an account owns', () => {
     test('is the best piece a slot it may wear, the weapon last', () => {
         const banked = new Map([[STEEL_SCIMITAR, 1], [STEEL_PLATEBODY, 1], [MITHRIL_PLATEBODY, 1], [RUNE_PLATEBODY, 1]]);
@@ -19,11 +22,22 @@ describe('the melee kit an account owns', () => {
         expect(meleeKit(snap({}))).toEqual([]);
     });
 
-    test('comes out of the bank and on a piece at a time', () => {
-        const banked = new Map([[STEEL_SCIMITAR, 1], [MITHRIL_PLATEBODY, 1]]);
-        expect(kitStep(snap({ bankIds: banked }))).toMatchObject({ kind: 'withdraw', items: [{ id: MITHRIL_PLATEBODY, qty: 1 }] });
-        const held = { bankIds: new Map([[STEEL_SCIMITAR, 1]]), invIds: new Map([[MITHRIL_PLATEBODY, 1]]) };
-        expect(kitStep(snap(held))).toEqual({ kind: 'equip', item: 'Mithril platebody' });
-        expect(kitStep(snap({ wornIds: new Set([STEEL_SCIMITAR, MITHRIL_PLATEBODY]) }))).toBeNull();
+    const both = new Map([[STEEL_SCIMITAR, 1], [MITHRIL_PLATEBODY, 1]]);
+
+    test('comes out of the bank in one draw, or as much of it as the pack takes', () => {
+        const scimitar = { id: STEEL_SCIMITAR, qty: 1 };
+        const platebody = { id: MITHRIL_PLATEBODY, qty: 1 };
+        expect(kitStep(snap({ bankIds: both }))).toMatchObject({ kind: 'withdraw', items: [platebody, scimitar] });
+        expect(kitStep(snap({ bankIds: both, freeSlots: 1 }))).toMatchObject({ kind: 'withdraw', items: [platebody] });
+    });
+
+    test('goes on in one step, and is left alone once it is on', async () => {
+        const worn: string[] = [];
+        spyOn(Equipment, 'equip').mockImplementation(async name => { worn.push(name); return name !== 'Mithril platebody'; });
+        const step = kitStep(snap({ invIds: both }));
+        expect(step?.kind === 'custom' && await step.run(() => {})).toBe(false);
+        expect(worn).toEqual(['Mithril platebody', 'Steel scimitar']);
+        expect(kitStep(snap({ invIds: new Map([[MITHRIL_PLATEBODY, 1]]) }))).toEqual({ kind: 'equip', item: 'Mithril platebody' });
+        expect(kitStep(snap({ wornIds: new Set(both.keys()) }))).toBeNull();
     });
 });

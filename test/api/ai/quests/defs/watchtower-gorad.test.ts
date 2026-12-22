@@ -12,6 +12,7 @@ import { Inventory } from '#/bot/api/inventory/Inventory.js';
 import { customName, nameCounts } from '../../../../lib/questSteps.js';
 
 const LOBSTER = 379;
+const RUNE_SCIMITAR = 1333;
 const RUNE = ['Rune scimitar', 'Rune chainbody', 'Rune platelegs', 'Rune full helm', 'Rune kiteshield'];
 const quiet = () => {};
 
@@ -65,7 +66,8 @@ describe('how the account goes for the tooth', () => {
 
     test('a strong account puts its own kit on and packs the food the fight takes', () => {
         const banked = new Map([...nameCounts(Array<string>(20).fill('Lobster')), ...nameCounts(RUNE)]);
-        expect(decide(account(50, 1, { bank: banked }))).toMatchObject({ kind: 'withdraw', items: [{ name: 'Rune chainbody' }] });
+        const draw = decide(account(50, 1, { bank: banked, bankIds: new Map([[RUNE_SCIMITAR, 1]]) }));
+        expect(draw.kind === 'withdraw' && draw.items.map(({ name }) => name).sort()).toEqual([...RUNE].sort());
         expect(customName(decide(wearing(account(50), RUNE)))).toContain('Gorad');
         expect(decide(wearing(account(40), RUNE))).toMatchObject({ kind: 'withdraw', items: [{ name: 'Lobster', qty: 3 }] });
     });
