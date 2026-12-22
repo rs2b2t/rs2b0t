@@ -2,6 +2,7 @@ import { foodForms, foodHealAmount, shouldEatToUseFood } from '../../api/combat/
 import { ArravConfig, type ArravGangSetting } from '../../api/ai/quests/defs/shieldofarrav/config.js';
 import { HeroConfig } from '../../api/ai/quests/defs/heroquest/config.js';
 import { LEGENDS_REWARD_OPTIONS, LegendsConfig, type LegendsReward } from '../../api/ai/quests/defs/legends/config.js';
+import { DAERO_TRAINING_OPTIONS, MonkeyMadnessConfig } from '../../api/ai/quests/defs/monkeymadness/config.js';
 import type { QuestSustain } from '../../api/ai/quests/engine/types.js';
 
 export interface ResolvedSustainPolicy {
@@ -118,4 +119,9 @@ export function applyHeroSettings(raw: { partner: string }): void {
 /** Push the panel setting onto the Legends Quest config. */
 export function applyLegendsSettings(raw: { reward: string }): void {
     LegendsConfig.reward = LEGENDS_REWARD_OPTIONS.find(s => s === raw.reward) as LegendsReward ?? 'Prayer';
+}
+
+/** Push the panel setting onto the Monkey Madness config; an unknown training is left with Daero. */
+export function applyMonkeyMadnessSettings(raw: { training: string }): void {
+    MonkeyMadnessConfig.training = DAERO_TRAINING_OPTIONS.find(s => s === raw.training) ?? 'Leave it';
 }

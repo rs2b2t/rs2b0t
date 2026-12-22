@@ -31,6 +31,7 @@ import { desktopStorage } from '../../runtime/desktopStorage.js';
 import { captureFailure } from '../../runtime/captureFailure.js';
 import { ScriptRunner } from '../../runtime/ScriptRunner.js';
 import { LEGENDS_REWARD_OPTIONS } from '../../api/ai/quests/defs/legends/config.js';
+import { DAERO_TRAINING_OPTIONS } from '../../api/ai/quests/defs/monkeymadness/config.js';
 import type { SettingsSchema } from '../../runtime/Settings.js';
 import { selectedOptions } from '../../runtime/optionSelection.js';
 import {
@@ -38,6 +39,7 @@ import {
     applyArravSettings,
     applyHeroSettings,
     applyLegendsSettings,
+    applyMonkeyMadnessSettings,
     resolveSustainPolicy,
     selectSustainConsumable,
     type ResolvedSustainPolicy,
@@ -138,6 +140,14 @@ export const AIO_SETTINGS: SettingsSchema = {
         group: 'Legends Quest',
         help: "which skill Radimus' four training sessions go into; Prayer by default, as the quest's own three demon fights are survived on Protect from Melee"
     },
+    daeroTraining: {
+        type: 'string',
+        default: 'Leave it',
+        options: [...DAERO_TRAINING_OPTIONS],
+        label: "Daero's training",
+        group: 'Monkey Madness',
+        help: 'which training to take from Daero once the quest is done; he gives only one. Strength and Hitpoints pays 35,000 XP in each of them and 20,000 in Attack and in Defence. Attack and Defence pays 35,000 XP in each of them and 20,000 in Strength and in Hitpoints. Both raise Defence, so by default it is left: talk to Daero at the Grand Tree bar to take it later. Until then he does not take you back to Ape Atoll'
+    },
     verbose: {
         type: 'boolean',
         default: true,
@@ -206,6 +216,7 @@ export default class AIOQuester extends TaskBot {
         });
         applyHeroSettings({ partner: this.settings.str('heroPartner', '') });
         applyLegendsSettings({ reward: this.settings.str('legendsReward', 'Prayer') });
+        applyMonkeyMadnessSettings({ training: this.settings.str('daeroTraining', 'Leave it') });
         // Why: the server runs one op per tick and drops the rest, so a pass spends its tick on food or on prayer, never both, and food wins, as the fight it is losing is measured in hitpoints.
         this.restoreQuestHooks();
 

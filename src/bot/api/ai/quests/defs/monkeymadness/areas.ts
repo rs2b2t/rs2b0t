@@ -395,9 +395,6 @@ export const DAERO_TOPICS = ['Talk about the journey...', 'Talk about the 10th s
 export const DAERO_LEAVE = ['Leave...', 'Who is it?'];
 export const DAERO_BACK = 'Return to previous menu';
 
-// Why: both training options pay Defence; the Attack/Defence one pays the most of it.
-export const DAERO_TRAINING = 'Focus on improving attack and defence techniques...';
-
 /** Piece obj id to its solved slot: piece n in slot n-1, the gap last (mm_puzzle.rs2 `init_reinit_puzzle`). */
 export const REINIT_PIECE_SLOT: Record<number, number> = Object.fromEntries(
     Array.from({ length: 24 }, (_, i) => [MM_OBJ.PIECE_FIRST + 2 * i, i])

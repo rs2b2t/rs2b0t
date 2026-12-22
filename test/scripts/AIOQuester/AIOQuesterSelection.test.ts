@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { reader } from '#/bot/adapter/ClientAdapter.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
+import { MonkeyMadnessConfig } from '#/bot/api/ai/quests/defs/monkeymadness/config.js';
 import AIOQuester, { AIO_SETTINGS } from '#/bot/scripts/AIOQuester/AIOQuester.js';
 import { SettingsBag, SettingsStore } from '#/bot/runtime/Settings.js';
 import { renderControl } from '#/bot/panel/paramControls.js';
@@ -47,6 +48,26 @@ test('an unchanged legacy empty selection still runs every implemented quest', a
     try {
         await bot.onStart();
         expect([...bot.pickedIds()].sort()).toEqual([...(AIO_SETTINGS.quests.options ?? [])].sort());
+    } finally {
+        await bot.onStop();
+        bot.disposeSubscriptions();
+        login.mockRestore();
+    }
+});
+
+test.each([
+    { saved: '', training: 'Leave it' },
+    { saved: 'Strength and Hitpoints', training: 'Strength and Hitpoints' }
+])('with "$saved" saved, a run settles on "$training" with Daero', async ({ saved, training }) => {
+    SettingsStore.save('AIOQuester', 'daeroTraining', saved);
+    MonkeyMadnessConfig.training = 'Attack and Defence';
+    const login = spyOn(Execution, 'delayUntil').mockResolvedValue(true);
+    const bot = new AIOQuester();
+    bot.bindLog(() => {});
+    bot.settings = new SettingsBag(SettingsStore.resolve('AIOQuester', AIO_SETTINGS));
+    try {
+        await bot.onStart();
+        expect<string>(MonkeyMadnessConfig.training).toBe(training);
     } finally {
         await bot.onStop();
         bot.disposeSubscriptions();

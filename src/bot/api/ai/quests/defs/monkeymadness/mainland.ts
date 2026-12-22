@@ -15,11 +15,12 @@ import { openDialogue, pickPreferred } from '../../exec/primitives.js';
 import { flyToKaramja } from '../grandtree/legs.js';
 import { inStronghold } from '../grandtree/areas.js';
 import {
-    CARANOCK, CRASH_ROUND, DAERO_BACK, DAERO_BAR, DAERO_LEAVE, DAERO_NEW, DAERO_OLD, DAERO_TOPICS, DAERO_TRAINING, LUMDO_CRASH,
+    CARANOCK, CRASH_ROUND, DAERO_BACK, DAERO_BAR, DAERO_LEAVE, DAERO_NEW, DAERO_OLD, DAERO_TOPICS, LUMDO_CRASH,
     MM_LOC, MM_NPC, MM_OBJ, MM_PUZZLE, MM_QUEST, MM_TILE, NARNODE, NARNODE_SEAL, NARNODE_START, REINIT_PIECE_SLOT, WAYDAR_HANGAR,
     inAtoll, inCrashIsland, inHangar, inHangarNew, inHangarOld, inKaramja, inShipyard, onAtoll
 } from './areas.js';
-import { chain, drive, heldId, here, locNear, opLoc, stopped, talk, walk, type Log } from './live.js';
+import { DAERO_TRAINING_LINES, MonkeyMadnessConfig } from './config.js';
+import { chain, clickWalk, drive, heldId, here, locNear, opLoc, stopped, talk, walk, type Log } from './live.js';
 
 /** King Narnode starts the quest ("Yes"). */
 export function startQuest(log: Log): Promise<boolean> {
@@ -315,7 +316,7 @@ export async function toAtoll(log: Log): Promise<boolean> {
 // Why: the training is a 20-tick cutscene that sets the varp only at its end, so it is told by the Defence experience it pays (20,000 or 35,000), not the journal.
 const TRAINING_XP = 20_000;
 
-/** King Narnode's reward (3 free slots), then Daero's training, taken once. */
+/** King Narnode's reward (3 free slots), then the training the player picked from Daero, who gives it once. */
 export async function finish(log: Log): Promise<boolean> {
     for (let attempt = 0; attempt < 3 && Quests.status(MM_QUEST) !== 'complete' && !stopped(); attempt++) {
         await talk(NARNODE, log);
@@ -326,11 +327,18 @@ export async function finish(log: Log): Promise<boolean> {
         log('King Narnode did not complete the quest (3 free slots?)');
         return false;
     }
+    const { training } = MonkeyMadnessConfig;
+    if (training === 'Leave it') {
+        log("Daero's training is left: talk to him at the Grand Tree's bar to take it");
+        return true;
+    }
     const before = Skills.xp('defence');
-    await talk({ ...DAERO_BAR, prefer: [DAERO_TRAINING] }, log);
+    await talk({ ...DAERO_BAR, prefer: [DAERO_TRAINING_LINES[training]] }, log);
     const took = await Execution.delayUntil(() => Skills.xp('defence') - before >= TRAINING_XP, 40_000);
     await Execution.delayTicks(3);
     await clearBoxes();
-    log(took ? "Daero's training taken" : "Daero's training not seen to pay; the quest is complete without it");
+    // Why: a menu without that line is still open here, and another quest's talk would answer it with its last option, so a step shuts it.
+    if (ChatDialog.isOpen()) await clickWalk(DAERO_BAR.anchor, () => !ChatDialog.isOpen(), 3000);
+    log(took ? `Daero's training taken: ${training}` : `Daero's training for ${training} was not seen to pay: talk to him at the Grand Tree's bar for it`);
     return true;
 }
