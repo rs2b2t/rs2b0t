@@ -1,8 +1,8 @@
 import { customStep as custom, talkTo, waitForJournal, waitStep } from '../../engine/questSteps.js';
-import { prepareStrikes, STRIKE_CASTS, STRIKE_RUNES } from '../../strike.js';
+import { buyStaff, forgetSoldOutStaves, prepareStrikes, stavesSoldOut, STRIKE_CASTS, STRIKE_RUNES } from '../../strike.js';
 import { questRecord } from '../../data/quests.js';
 import { bankedId, heldId, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
-import { FALADOR_WEST_BANK, BOY, EXPERIMENT_NAMES, FIRE_STAVES, SHOP_GP, THESSALIA, WH_NAME, WH_OBJ, WYDIN, ZAFF, inGarden, inShed } from './areas.js';
+import { FALADOR_WEST_BANK, BOY, EXPERIMENT_NAMES, FIRE_STAVES, SHOP_GP, THESSALIA, WH_NAME, WH_OBJ, WYDIN, inGarden, inShed } from './areas.js';
 import { fountainKey, killExperiment, takeBall, leaveGarden } from './garden.js';
 import { diaryWanted, dropStaleMagnet, fetchDiary, fetchMagnet, readDiary, takeDoorKey, unlockBackDoor } from './house.js';
 import { WH_STAGE, readWitchsHouseProgress } from './journal.js';
@@ -14,6 +14,7 @@ export { DiaryState, resetDiaryState } from './house.js';
 /** The 4 forms carry 144 hitpoints between them, more than the 8-piece default covers. */
 const WH_FOOD = 12;
 const STAFF_GP = 2000;
+const SHOP_STAFF = 'Staff of fire';
 const KEEP = ['door key', 'key', 'magnet', 'cheese', 'ball', 'diary', 'leather gloves', 'coins', ...STRIKE_RUNES, ...FIRE_STAVES.map(staff => staff.name.toLowerCase())];
 
 function fireStaff(snap: QuestSnapshot): QuestStep | null {
@@ -27,13 +28,14 @@ function fireStaff(snap: QuestSnapshot): QuestStep | null {
     const fireRunes = (snap.inv.get('fire rune') ?? 0) + (snap.bankKnown ? snap.bank?.get('fire rune') ?? 0 : 0);
     if (fireRunes >= 3 * STRIKE_CASTS) return null;
     if (!snap.bankKnown) return { kind: 'scanBank', bank: FALADOR_WEST_BANK };
+    if (stavesSoldOut([SHOP_STAFF])) return null;
     const short = STAFF_GP - (snap.inv.get('coins') ?? 0);
     if (short > 0) {
         return snap.bankCoins >= short
             ? { kind: 'withdraw', items: [{ name: 'Coins', qty: short }], bank: FALADOR_WEST_BANK }
             : null;
     }
-    return { kind: 'buy', item: 'Staff of fire', qty: 1, shop: ZAFF, estGp: STAFF_GP };
+    return buyStaff(`a ${SHOP_STAFF}`, [SHOP_STAFF]);
 }
 
 export function decide(snap: QuestSnapshot): QuestStep {
@@ -126,6 +128,7 @@ function where(snap: QuestSnapshot): string {
 
 export const witchshouse: QuestModule = {
     autoRetaliate: false,
+    onStart: forgetSoldOutStaves,
     record: questRecord('ball'),
     bank: FALADOR_WEST_BANK,
     pray: { protect: 'melee', potions: 2 },

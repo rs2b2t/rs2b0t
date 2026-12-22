@@ -1,5 +1,6 @@
 import { itemName } from '#/bot/data/itemName.js';
 import { CANT_LIGHT } from '../../../../firemaking/Firemaking.js';
+import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
@@ -11,6 +12,7 @@ import { Shop } from '../../../../shop/Shop.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import Tile from '../../../../../geometry/Tile.js';
+import { castAt, waitForCatch } from '../../exec/fishing.js';
 import { findSceneTarget, settleScene, useOnLoc } from '../../exec/prompts.js';
 import { TB_ID, TB_LOC, TB_NAME, TB_NPC, TB_TILE } from './areas.js';
 import { foodFormsForQuest } from './loadout.js';
@@ -53,6 +55,8 @@ export async function takeGround(ids: readonly number[], name: string, log: Log)
     return Execution.delayUntil(() => heldAny(ids) > before, 8000);
 }
 
+const MAX_EMPTY_WAITS = 3;
+
 // Why: the shoal is an NPC with `op1=Net`, and each cast is a fresh interaction.
 
 /** Net Karambwanji until the pack holds `want` of them, or has no room left. */
@@ -70,7 +74,12 @@ export function fishKarambwanji(want: number): (log: Log) => Promise<boolean> {
             return false;
         }
         await settleScene();
-        for (let cast = 0; cast < 60; cast++) {
+        let empty = 0;
+        for (let attempt = 0; attempt < 60; attempt++) {
+            if (EventSignal.pending()) {
+                log('Karambwanji: yielding to a random event');
+                return heldId(TB_ID.RAW_KARAMBWANJI) >= want;
+            }
             await Sustain.run();
             // The shoal yields shrimp as well, and a pack of them is a pack with no room for bait.
             const shrimp = Inventory.first(TB_NAME.RAW_SHRIMP);
@@ -88,10 +97,18 @@ export function fishKarambwanji(want: number): (log: Log) => Promise<boolean> {
                 return false;
             }
             const before = heldId(TB_ID.RAW_KARAMBWANJI);
-            if (!(await spot.interact('Net'))) {
+            const room = Inventory.free();
+            const cast = await castAt(spot, 'Net');
+            if (!cast) {
                 return false;
             }
-            await Execution.delayUntil(() => heldId(TB_ID.RAW_KARAMBWANJI) > before, 20_000);
+            const end = await waitForCatch(cast, () => heldId(TB_ID.RAW_KARAMBWANJI) > before || Inventory.free() < 1, 20_000);
+            if (end === 'caught' || Inventory.free() < room) {
+                empty = 0;
+            } else if (end === 'timeout' && ++empty >= MAX_EMPTY_WAITS) {
+                log('nothing caught in three waits at the Karambwanji shoal');
+                return false;
+            }
         }
         return heldId(TB_ID.RAW_KARAMBWANJI) >= want;
     };

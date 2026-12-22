@@ -1,5 +1,5 @@
 import { customStep as custom, journalStep, talkTo, waitStep } from '../../engine/questSteps.js';
-import { prepareStrikeStaff, prepareStrikes, STRIKE_RUNES, STRIKE_STAVES } from '../../strike.js';
+import { forgetSoldOutStaves, prepareStrikeStaff, prepareStrikes, STRIKE_RUNES, STRIKE_STAVES } from '../../strike.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { talkStrict, type NpcStop } from '../../exec/primitives.js';
 import { wornId as worn } from '../../engine/snapshotItems.js';
@@ -193,6 +193,7 @@ const FOOD = 8;
 
 export const fightarena: QuestModule = {
     autoRetaliate: false,
+    onStart: forgetSoldOutStaves,
     record: questRecord('arena'),
     resumeAt: tile => ['arena', 'prisonCell'].includes(pocketOf(tile)),
     pray: { protect: 'melee', potions: 2 },
