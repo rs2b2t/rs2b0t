@@ -2,7 +2,7 @@
 export const SCRIPT_NAMES = [
     'AccountLeveler',
     'AgilityBot', 'AIOQuester', 'AIOTeleport', 'ArdyCakes', 'ArdyFighter',
-    'ArdyThiever', 'ArravSupplier', 'AutoFighter', 'AutoGatherer', 'BankFletcher', 'BankSorter', 'Barcrawl', 'BoneBurier',
+    'ArdyThiever', 'ArravSupplier', 'AutoFighter', 'AutoGatherer', 'BankFletcher', 'BankSorter', 'BarbarianAgility', 'Barcrawl', 'BoneBurier',
     'BrimhavenAgility', 'BrimhavenMossGiants', 'ChaosDruidKiller', 'ChickenKiller', 'ClimbingBoots', 'ClueSolver',
     'CoalTrucks', 'CookBot', 'DartFletcher', 'DoorOpener', 'DragonfireShield', 'DuelArena', 'EdgevilleMonkeyBars',
     'EssMiner', 'FireGiant', 'Firemaker', 'FlaxAIO', 'FlaxPicker', 'FlaxRunner',

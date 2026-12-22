@@ -1,6 +1,13 @@
-import { expect, test } from 'bun:test';
+import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 
+import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { COURSE_OUT_OF_FOOD } from '#/bot/api/bot/AgilityCourseBot.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Game } from '#/bot/api/game/Game.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
 import Tile from '#/bot/geometry/Tile.js';
+import { SettingsBag } from '#/bot/runtime/Settings.js';
 import WildyAgility from '#/bot/scripts/WildyAgility/WildyAgility.js';
 import {
     COURSE_OBSTACLES,
@@ -23,6 +30,8 @@ import {
     southOfRidge
 } from '#/bot/scripts/WildyAgility/WildyAgilityLogic.js';
 
+afterEach(() => mock.restore());
+
 test('two wilderness bots advance and count laps independently', () => {
     const first = new WildyAgility();
     const second = new WildyAgility();
@@ -42,6 +51,34 @@ test('two wilderness bots advance and count laps independently', () => {
     second.advance();
     expect(second.currentName()).toBe('log');
     expect(messages).toEqual(['lap re-sync: step 0 (log) -> 1 (rope)', 'lap 1 complete', 'lap 1 complete']);
+});
+
+test('without food a course run by another script goes on to the end of its lap and stops there', async () => {
+    const bot = new WildyAgility();
+    bot.settings = new SettingsBag({ food: 'Lobster', minFood: 1 });
+    bot.bindLog(() => {});
+    const finished: string[] = [];
+    bot.bindFinish(reason => finished.push(reason));
+    spyOn(Execution, 'delayUntil').mockResolvedValue(true);
+    spyOn(Execution, 'delayTicks').mockResolvedValue(undefined);
+    spyOn(Game, 'sceneReady').mockReturnValue(true);
+    spyOn(Game, 'tile').mockReturnValue({ x: 3004, z: 3937, level: 0 });
+    spyOn(Skills, 'level').mockReturnValue(60);
+    spyOn(Skills, 'effective').mockReturnValue(60);
+    spyOn(reader, 'retaliateControls').mockReturnValue(null);
+    spyOn(reader, 'inventory').mockReturnValue([]);
+    spyOn(reader, 'locs').mockReturnValue([]);
+    const walk = spyOn(Traversal, 'walkTo').mockResolvedValue(false);
+    try {
+        await bot.onStart();
+        bot.advance();
+        await bot.loop();
+        expect(walk).toHaveBeenCalled();
+        expect(finished).toEqual([]);
+        while (!bot.betweenLaps()) bot.advance();
+        await bot.loop();
+        expect(finished).toEqual([COURSE_OUT_OF_FOOD]);
+    } finally { bot.disposeSubscriptions(); }
 });
 
 test('the default lap is the five wilderness obstacles in order', () => {

@@ -1,6 +1,7 @@
+import { restCourse, RESTING_COURSES } from './agility.js';
 import type { ActivityPlan, SessionMemory } from './types.js';
 
-export function usesActivityCooldown(plan: ActivityPlan): boolean { return plan.objective === 'economy' || plan.combat === true || !!plan.quest || plan.script === 'ReclaimLawTalisman' || plan.script === 'RoguesPurse' || plan.script === 'RangingGuild' || plan.id.startsWith('stock-super-'); }
+export function usesActivityCooldown(plan: ActivityPlan): boolean { return plan.objective === 'economy' || plan.combat === true || !!plan.quest || plan.script === 'ReclaimLawTalisman' || plan.script === 'RoguesPurse' || plan.script === 'RangingGuild' || RESTING_COURSES.has(plan.id) || plan.id.startsWith('stock-super-'); }
 
 export class LevelerSession {
     plan: ActivityPlan | null = null;
@@ -64,10 +65,14 @@ export class LevelerSession {
             return 'rotate';
         }
         if (count === 1) return 'reset';
-        this.memory.cooldowns[plan.id] = now + 15 * 60000;
+        this.rest(plan, now);
         this.memory.objective = null;
         this.plan = null;
         return 'rotate';
+    }
+
+    rest(plan: ActivityPlan, now: number): void {
+        if (!restCourse(plan, this.memory, now)) this.memory.cooldowns[plan.id] = now + 15 * 60000;
     }
 
     death(now: number): 'reset' | 'rotate' {

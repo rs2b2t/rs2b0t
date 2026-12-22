@@ -43,6 +43,14 @@ Food production includes Fishing and Cooking training, with exact Lobster and Sh
 policies for Underground Pass and Regicide. Unsupported sources and insufficient
 shopping money remain visible blockers.
 
+Agility goes to the fastest course the character may enter. With `wildernessAgility` off,
+the default, that is the Gnome course up to level 34 and the Barbarian Outpost course from
+35, after the barcrawl that opens its gate. Switched on, it is the Edgeville monkey bars
+from 15 and the Wilderness course from 52. Three failures in a row leave a course alone for
+an hour and move on to the next fastest one. A second round of failures, or a death on the
+course, leaves it alone until the script is restarted. A course is stopped only between
+laps, as some obstacles end on a floor that no walk leaves.
+
 For AIOQuester, a stalled quest first refreshes its module state and journal. Another
 stall banks inventory and equipment, then restores the quest pack by exact item ID.
 Five minutes without journal, inventory, equipment or combat progress also triggers

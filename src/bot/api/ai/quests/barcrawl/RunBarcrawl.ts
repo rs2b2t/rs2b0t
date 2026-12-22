@@ -8,6 +8,7 @@ import { Inventory } from '../../../inventory/Inventory.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
 import { Npcs, type Npc } from '../../../npcs/Npcs.js';
 import { GameMessages } from '../../../chatbox/gameMessages.js';
+import { Quests } from '../../../ui/questlog/Quests.js';
 import { driveUntil, findSceneTarget } from '../exec/prompts.js';
 import {
     BARBARIAN_GUARD_ID,
@@ -219,12 +220,25 @@ async function askGuard(log: (m: string) => void): Promise<GuardVerdict> {
     return held > 0 ? 'issued' : 'retry';
 }
 
+/** Quests that send the character through the outpost gate, so a finished one means the barcrawl is done. */
+const PAST_THE_GATE = ['Horror from the Deep', 'Scorpion Catcher'];
+
+/** The character the guard last let through. */
+let letThrough: string | null = null;
+
+/** Whether the outpost gate is known to open for this character, without asking the guard. */
+export function gateKnownOpen(): boolean {
+    const name = Game.myName();
+    return name !== null && name === letThrough || Quests.all().some(quest => quest.status === 'complete' && PAST_THE_GATE.includes(quest.name));
+}
+
 /** Everything between "no barcrawl" and a gate that opens; true once the guard will let the character through. */
 export async function ensureBarcrawl(log: (m: string) => void, onProgress?: Progress): Promise<boolean> {
     if (Inventory.count(BARCRAWL_CARD) === 0) {
         const verdict = await askGuard(log);
         if (verdict === 'complete') {
             log('the guard waves us through — the barcrawl is already done');
+            letThrough = Game.myName();
             return true;
         }
         if (verdict === 'retry') {
@@ -233,8 +247,9 @@ export async function ensureBarcrawl(log: (m: string) => void, onProgress?: Prog
             return false;
         }
     }
-    if (!(await runBarcrawl(log, onProgress))) {
+    if (!(await runBarcrawl(log, onProgress)) || !(await handInBarcrawl(log))) {
         return false;
     }
-    return handInBarcrawl(log);
+    letThrough = Game.myName();
+    return true;
 }

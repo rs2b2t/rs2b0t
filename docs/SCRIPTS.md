@@ -5,13 +5,13 @@
 
 # Bundled scripts
 
-- Scripts: 79. Categories: 22.
+- Scripts: 80. Categories: 22.
 - Source: [`src/bot/scripts/`](../src/bot/scripts/). API: [scripting API](API.md).
 - Settings are the parameters the panel exposes before a script starts.
 
 ## Contents
 
-- [Agility](#agility) — 4
+- [Agility](#agility) — 5
 - [Combat](#combat) — 15
 - [Cooking](#cooking) — 2
 - [Crafting](#crafting) — 8
@@ -35,6 +35,18 @@
 - [Woodcutting](#woodcutting) — 3
 
 ## Agility
+
+### BarbarianAgility
+
+Runs the Barbarian Outpost agility course, banking for food at Seers Village. Does Alfred Grimhand's Barcrawl first when the gate guard asks for it, which costs about 450 coins — needs Agility 35
+
+- Tags: `course`, `barbarian`, `barcrawl`, `banking`, `food`
+
+| Setting | Type | Default | Notes |
+|---|---|---|---|
+| `loadout` | string | `""` | Loadout — one of:  |
+| `food` | string | `""` | Food (overrides loadout) — one of: Manta ray, Sea turtle, Shark, Cod, Mackerel, Curry, Lobster, Swordfish, Tuna, Salmon, Trout, Pike, Bass, Herring, Sardine, Anchovies, Shrimps, Cooked meat, Cooked chicken, Bread, Stew, Cake, Chocolate cake, Plain pizza, Meat pizza, Anchovy pizza, Pineapple pizza, Redberry pie, Meat pie, Apple pie |
+| `foodWithdraw` | number (1–26) | `20` | Food to withdraw |
 
 ### BrimhavenAgility
 
@@ -1114,6 +1126,7 @@ All-in-one quest completer — queues the implemented quests (empty selection = 
 |---|---|---|---|
 | `quests` | string[] | `[]` | Quest queue — one of: Big Chompy Bird Hunting, Biohazard, Black Knight's Fortress, Clock Tower, Cook's Assistant, Death Plateau, Demon Slayer, Digsite Quest, Doric's Quest, Dragon Slayer, Druidic Ritual, Dwarf Cannon, Eadgar's Ruse, Elemental Workshop, Ernest the Chicken, Family Crest, Fight Arena, Fishing Contest, Gertrude's Cat, Goblin Diplomacy, Hazeel Cult, Hero's Quest, Holy Grail, Horror from the Deep, Imp Catcher, Jungle Potion, Legends Quest, Lost City, Merlin's Crystal, Monk's Friend, Murder Mystery, Nature Spirit, Observatory Quest, Pirate's Treasure, Plague City, Priest in Peril, Prince Ali Rescue, Regicide, Romeo & Juliet, Rune Mysteries Quest, Scorpion Catcher, Sea Slug Quest, Shades of Mortton, Sheep Herder, Sheep Shearer, Shield of Arrav, Shilo Village, Tai Bwo Wannai Trio, Temple of Ikov, The Fremennik Trials, The Grand Tree, The Knight's Sword, The Restless Ghost, The Tourist Trap, Tree Gnome Village, Tribal Totem, Troll Stronghold, Underground Pass, Vampire Slayer, Watch Tower, Waterfall Quest, Witch's House, Witch's Potion |
 | `gatherWildernessPlanks` | boolean | `true` | Gather Wilderness planks |
+| `wildernessAgility` | boolean | `false` | Wilderness Agility training |
 | `loadout` | string | `""` | Loadout — one of:  |
 | `food` | string | `"Lobster"` | Food — one of: Manta ray, Sea turtle, Shark, Cod, Mackerel, Curry, Lobster, Swordfish, Tuna, Salmon, Trout, Pike, Bass, Herring, Sardine, Anchovies, Shrimps, Cooked meat, Cooked chicken, Bread, Stew, Cake, Chocolate cake, Plain pizza, Meat pizza, Anchovy pizza, Pineapple pizza, Redberry pie, Meat pie, Apple pie |
 | `arravGang` | string | `"random"` | Shield of Arrav gang — one of: random, phoenix, blackarm |

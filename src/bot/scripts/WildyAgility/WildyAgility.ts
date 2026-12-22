@@ -2,7 +2,7 @@ import { FOOD_OPTIONS, foodHealAmount, isFoodItem, shouldEatToUseFood } from '..
 import type { WorldTile } from '../../adapter/ClientAdapter.js';
 import { actions, reader } from '../../adapter/ClientAdapter.js';
 import type { Task } from '../../api/bot/Bot.js';
-import { AgilityCourseBot } from '../../api/bot/AgilityCourseBot.js';
+import { AgilityCourseBot, COURSE_OUT_OF_FOOD } from '../../api/bot/AgilityCourseBot.js';
 import { Execution } from '../../api/execution/Execution.js';
 import { EventSignal } from '../../api/execution/EventSignal.js';
 import { Game, waitForPlayerTile } from '../../api/game/Game.js';
@@ -314,7 +314,7 @@ export default class WildyAgility extends AgilityCourseBot {
                 }
                 if (!opened || foodCount() < required) {
                     this.setStatus(`out of '${FOOD}' in bank, stopped`);
-                    ScriptRunner.stop(`only ${foodCount()} '${FOOD}' after bank (need ${required})`);
+                    this.requestFinish(`only ${foodCount()} '${FOOD}' after bank (need ${required})`);
                     return;
                 }
             }
@@ -667,6 +667,11 @@ class RunLap implements Task {
         // Food is expected to run out mid-session; restock is death-only. Keep
         // running obstacles and only yield the wait loop when EatFood can act.
         if (foodCount() === 0) {
+            // Why: a script running this course banks for the next trip itself, and counts a death against the course.
+            if (this.bot.delegated && this.bot.betweenLaps()) {
+                this.bot.requestFinish(COURSE_OUT_OF_FOOD);
+                return;
+            }
             if (!this.loggedOutOfFood) {
                 this.loggedOutOfFood = true;
                 this.bot.log(`out of '${FOOD}' — continuing course until death (death recovery restocks)`);

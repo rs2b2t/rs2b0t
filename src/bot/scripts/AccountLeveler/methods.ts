@@ -7,6 +7,7 @@ import { SHOPPING_RESERVE, purchaseBudget, supplyOffer } from './offers.js';
 import { pickpocketPlan } from './thievingRecovery.js';
 import { earlyMeleeStep, isMeleeSkill } from './priority.js';
 import { crowdBlocked } from './crowding.js';
+import { agilityPlan } from './agility.js';
 import { utilityMagicPlan } from './utilityMagic.js';
 import { RUNES as ALTARS } from '../../data/runeCraftLocations.js';
 import { RUNES, MIN_COIN_TARGET } from '../JiveRC/logic.js';
@@ -86,7 +87,7 @@ export function questPlan(s: LevelerSnapshot, objective: string, id: string, nam
             else needs.push({ item: rune.rune, count: rune.count * STRIKE_CASTS });
         }
     }
-    return { ...activity(objective, `quest-${id}`, 'AIOQuester', { quests: [id], food, loadout: '', gatherWildernessPlanks: s.wilderness }, needs), quest: name, food };
+    return { ...activity(objective, `quest-${id}`, 'AIOQuester', { quests: [id], food, loadout: '', gatherWildernessPlanks: s.wilderness, wildernessAgility: s.wilderness }, needs), quest: name, food };
 }
 
 function prerequisiteCombat(s: LevelerSnapshot, objective: string, memory: SessionMemory, random: () => number, levels: Record<string, number>): ActivityPlan | null {
@@ -179,13 +180,7 @@ function selectMethod(s: LevelerSnapshot, objective: string, memory: SessionMemo
             return level < 10 ? { ...plan, prerequisiteLevels: { crafting: Math.min(10, s.target) } } : plan;
         }
         case 'agility':
-            if (s.levels.agility >= 15 && s.wilderness) {
-                const food = foodFor(s);
-                return { ...withFood(s, activity(objective, 'edgeville-monkey-bars', 'EdgevilleMonkeyBars', {
-                    food, foodAmount: 12, minFood: 1, restockMode: 'Dungeon ladder (out of food)', loadout: ''
-                })), wilderness: true };
-            }
-            return withFood(s, activity(objective, 'gnome-course', 'GnomeCourse', {}));
+            return agilityPlan(s, objective, memory);
         case 'thieving':
             return pickpocketPlan(s, objective);
         case 'herblore':
@@ -273,11 +268,6 @@ function lawTalisman(s: LevelerSnapshot, objective: string, memory: SessionMemor
         return plan && { ...plan, objective, prerequisiteLevels: { agility: 15 } };
     }
     return questPlan(s, objective, 'troll', 'Troll Stronghold', true);
-}
-
-function withFood(s: LevelerSnapshot, plan: ActivityPlan): ActivityPlan {
-    const food = foodFor(s);
-    return { ...plan, food, needs: [...plan.needs, { item: food, count: 24, carry: 12 }] };
 }
 
 export function methodFor(s: LevelerSnapshot, objective: string, memory: SessionMemory, random: () => number): ActivityPlan | null {

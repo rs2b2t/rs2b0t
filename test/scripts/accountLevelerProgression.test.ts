@@ -43,7 +43,7 @@ test.each(enabledSkills)('%s still has a resolvable training method at 59', skil
     expect(planNext(s, emptyMemory()).kind).toBe('complete');
 });
 
-test.each([1, 14, 15, 40, 59])('agility %s selects the appropriate course and supplies', level => {
+test.each([1, 14, 15, 40, 51])('agility %s selects the appropriate course and supplies', level => {
     const s = snapshot();
     s.levels.agility = level;
     const plan = methodFor(s, 'agility', emptyMemory(), () => 0)!;
@@ -59,9 +59,11 @@ test.each([1, 14, 15, 40, 59])('agility %s selects the appropriate course and su
     }
 });
 
-test('disabling Wilderness keeps agility on the Gnome course', () => {
-    const s = snapshot(); s.wilderness = false; s.levels.agility = 59;
-    expect(methodFor(s, 'agility', emptyMemory(), () => 0)?.script).toBe('GnomeCourse');
+test.each([34, 59])('disabling Wilderness keeps agility %s out of it', level => {
+    const s = snapshot(); s.wilderness = false; s.levels.agility = level;
+    const plan = methodFor(s, 'agility', emptyMemory(), () => 0)!;
+    expect(plan.script).toBe(level < 35 ? 'GnomeCourse' : 'BarbarianAgility');
+    expect(plan.wilderness).toBeUndefined();
 });
 
 test('Fishing 40 keeps the shrimp run for hitpoints until the cooking batch is ready', async () => {

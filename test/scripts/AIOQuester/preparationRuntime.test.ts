@@ -2,8 +2,9 @@ import { afterEach, expect, spyOn, test } from 'bun:test';
 import { decantPrayerActivity } from '#/bot/scripts/AIOQuester/decantPrayerActivity.js';
 import { reader } from '#/bot/adapter/ClientAdapter.js';
 import { InvItem } from '#/bot/api/inventory/Inventory.js';
+import { AgilityCourseBot } from '#/bot/api/bot/AgilityCourseBot.js';
 import { LoopingBot } from '#/bot/api/bot/Bot.js';
-import { enabledSkills } from '#/bot/scripts/AccountLeveler/planner.js';
+import { emptyMemory, enabledSkills } from '#/bot/scripts/AccountLeveler/planner.js';
 import type { ActivityPlan, LevelerSnapshot } from '#/bot/scripts/AccountLeveler/types.js';
 import { QuestPreparation, PreparationError, type PreparationEnvironment } from '#/bot/scripts/AIOQuester/preparationRuntime.js';
 import { SupplyStockError } from '#/bot/scripts/AccountLeveler/supplies.js';
@@ -83,6 +84,66 @@ test('stalled children terminate with a bounded failure across restarts', async 
     expect(String(failure)).toContain('progress');
     expect(f.stops()).toBe(3);
     expect(f.runtime.child).toBeNull();
+});
+
+const AGILITY = { skills: [{ skill: 'agility', level: 56 }] };
+
+test('a course that fails three times is left for the next one, and the last one ends the preparation', async () => {
+    const f = fixture();
+    const started: string[] = [];
+    const prepare = f.environment.prepare;
+    f.environment.prepare = async plan => { started.push(plan.script); await prepare(plan); };
+    let failure: unknown;
+    for (let ticks = 0; ticks < 30 && !failure; ticks++) {
+        try { await f.runtime.tick(AGILITY); } catch (error) { failure = error; }
+        f.advance(181000);
+    }
+    expect(started).toEqual([...Array(3).fill('BarbarianAgility'), ...Array(3).fill('GnomeCourse')]);
+    expect(failure).toBeInstanceOf(PreparationError);
+});
+
+test('a course that killed the character is not run again by the next preparation', async () => {
+    const f = fixture();
+    const memory = emptyMemory();
+    const started: string[] = [];
+    f.environment.prepare = async plan => { started.push(plan.script); };
+    for (let run = 0; run < 2; run++) {
+        const runtime = new QuestPreparation(() => {}, { environment: f.environment, memory });
+        active.push(runtime);
+        await runtime.tick(AGILITY);
+        runtime.died();
+        runtime.stop();
+    }
+    expect(started).toEqual(['BarbarianAgility', 'GnomeCourse']);
+});
+
+test('a reached level stops a course when its lap is over', async () => {
+    const f = fixture();
+    const child = new class extends AgilityCourseBot {
+        override course = ['rope', 'wall'];
+        protected override logResync() {}
+    }();
+    f.environment.meta = name => ({ name, description: '', create: () => child });
+    await f.runtime.tick(AGILITY);
+    child.advance();
+    f.s.levels.agility = 56;
+    await f.runtime.tick(AGILITY);
+    expect(f.runtime.child).toBe(child);
+    child.advance();
+    await f.runtime.tick(AGILITY);
+    expect(f.runtime.child).toBeNull();
+    expect(await f.runtime.tick(AGILITY)).toBe('ready');
+});
+
+test('the barcrawl a course starts with does not count as three minutes without progress', async () => {
+    const f = fixture();
+    f.environment.meta = name => ({ name, description: '', create: () => new class extends LoopingBot {
+        override async onStart() { f.advance(17 * 60_000); }
+        loop() {}
+    }() });
+    await f.runtime.tick(AGILITY);
+    await f.runtime.tick(AGILITY);
+    expect(f.runtime.child).not.toBeNull();
 });
 
 test('unsupported supplies do not launch children or retry indefinitely', async () => {

@@ -18,7 +18,10 @@ import { auditDragonWeapons, DRAGON_SHOP_COOLDOWN } from './dragonWeapons.js';
 import { enterZanaris, gameZanarisPort, inZanaris, leaveZanaris } from './zanaris.js';
 import { reader, type WorldTile } from '../../adapter/ClientAdapter.js';
 import { CROWD_COOLDOWN, CROWD_PREFIX, CrowdWatch, crowdKey, gatheringFiremakingYews, onTrainingSite, trainingArea } from './crowding.js';
+import { RESTING_COURSES } from './agility.js';
+import { AgilityCourseBot, COURSE_OUT_OF_FOOD } from '../../api/bot/AgilityCourseBot.js';
 import { LoopingBot } from '../../api/bot/Bot.js';
+import { gateKnownOpen } from '../../api/ai/quests/barcrawl/RunBarcrawl.js';
 import { sortBank } from '../../api/bank/bankSort.js';
 import { findQuestJunk } from '../../api/bank/bankQuestJunk.js';
 import { questCategories } from '../BankSorter/BankSorterLogic.js';
@@ -261,7 +264,7 @@ export default class AccountLeveler extends LoopingBot {
             }
             if (this.crowdedPlan === plan) {
                 const area = trainingArea(plan);
-                if (['EssMiner', 'RuneCrafter', 'JiveRC'].includes(plan.script) && area && this.lastTile && onTrainingSite(area, this.lastTile)
+                if (this.midLap() || ['EssMiner', 'RuneCrafter', 'JiveRC'].includes(plan.script) && area && this.lastTile && onTrainingSite(area, this.lastTile)
                     && !this.activity.outcome && !this.session.stalled(Date.now())) {
                     await this.activity.loop();
                     this.observe();
@@ -330,11 +333,12 @@ export default class AccountLeveler extends LoopingBot {
                 || plan.script === 'LeatherCrafter' && finished === `no ${plan.settings.leatherType} left in the bank`
             );
             const depletedOnFinish = finished !== undefined && (childOutOfStock || plan.needs.some(need => remaining(need) < need.count));
-            const fighterResupply = plan.script === 'AutoFighter' && (finished === SPELL_RESUPPLY || finished === AMMO_RESUPPLY || finished === missingTravelSupply('Coins'));
+            const childResupply = finished === COURSE_OUT_OF_FOOD
+                || plan.script === 'AutoFighter' && (finished === SPELL_RESUPPLY || finished === AMMO_RESUPPLY || finished === missingTravelSupply('Coins'));
             const sessionExpired = this.session.remainingMs <= 0 && !(plan.output && banksGatheredResource(plan));
-            if (fighterResupply || !Game.inCombat() && (reached || meleeMilestone || exhausted || depletedOnFinish || sessionExpired)) {
+            if (childResupply || !Game.inCombat() && !this.midLap() && (reached || meleeMilestone || exhausted || depletedOnFinish || sessionExpired)) {
                 this.activity.stop();
-                if (!reached && !meleeMilestone && (fighterResupply || exhausted || depletedOnFinish)) {
+                if (!reached && !meleeMilestone && (childResupply || exhausted || depletedOnFinish)) {
                     this.session.resupply(Date.now());
                     const replanFromStock = !plan.output && (plan.script === 'CookBot' && plan.objective === 'cooking'
                         || ['GemCutter', 'JiveCrafting', 'LeatherCrafter'].includes(plan.script));
@@ -499,6 +503,7 @@ export default class AccountLeveler extends LoopingBot {
             quests: Object.fromEntries(Quests.all().map(({ name, status }) => [name, status === 'complete'])),
             dragonStage: this.dragonStage,
             jungleStage: this.jungleStage,
+            barcrawlDone: gateKnownOpen(),
             questPoints: Quests.points(),
             accountName: Game.myName(), supplierOnly, seersWorld, sellSurplus: this.gatherer ? this.settings.bool('sellSurplus') : undefined,
             supplySeers: seersWorld && this.settings.bool('supplySeers', true),
@@ -702,7 +707,8 @@ export default class AccountLeveler extends LoopingBot {
             requested = undefined;
             this.pendingPlans = [];
         }
-        if (requested && meleeStepMet(requested, snapshot.levels)) {
+        // Why: what the outpost course needs changes with the barcrawl card, so it is drawn up again on every bank trip.
+        if (requested && (meleeStepMet(requested, snapshot.levels) || requested.script === 'BarbarianAgility')) {
             this.session.memory.objective = requested.objective;
             this.pendingPlans = [];
             requested = undefined;
@@ -921,6 +927,11 @@ export default class AccountLeveler extends LoopingBot {
         return result === 'bought';
     }
 
+    private midLap(): boolean {
+        const course = this.activity.child;
+        return course instanceof AgilityCourseBot && !course.betweenLaps() && !this.session.stalled(Date.now());
+    }
+
     private reached(plan: ActivityPlan, snapshot: LevelerSnapshot): boolean {
         if (this.cashRecovery && snapshot.bankReady && stockOf(snapshot, 'Coins') >= RECOVERY_GOAL) return true;
         if (this.cashRecovery && plan.output) {
@@ -968,7 +979,7 @@ export default class AccountLeveler extends LoopingBot {
         const decision = preparing ? ++this.resetCount < 3 ? 'reset' : 'rotate' : this.session.failure(now);
         this.actions.fail(reason);
         if (preparing && decision === 'rotate') {
-            if (previous && usesActivityCooldown(previous)) this.session.memory.cooldowns[previous.id] = now + 15 * 60000;
+            if (previous && usesActivityCooldown(previous)) this.session.rest(previous, now);
             this.session.resupply(now);
         }
         this.retry = decision === 'reset' ? previous : null;
@@ -1052,7 +1063,7 @@ export default class AccountLeveler extends LoopingBot {
                 const values = saved[field];
                 if (values && typeof values === 'object') memory[field] = Object.fromEntries(Object.entries(values).filter(([, v]) => Number.isFinite(v)));
             }
-            memory.cooldowns = Object.fromEntries(Object.entries(memory.cooldowns).filter(([id, until]) => ((id.startsWith(ECONOMY_SALE + ':') || id.startsWith('bank-clue-') || id.startsWith(SHOP_STOCK_PREFIX) || id.startsWith(MARKET_PREFIX) || id.startsWith(CROWD_PREFIX)) && until > Date.now()) || id.startsWith('quest-') || id === 'rogues-purse' || id === 'ranging-guild' || DRAGON_CAMPS.includes(id) || COMBAT_CAMPS.some(camp => camp.id === id)));
+            memory.cooldowns = Object.fromEntries(Object.entries(memory.cooldowns).filter(([id, until]) => ((id.startsWith(ECONOMY_SALE + ':') || id.startsWith('bank-clue-') || id.startsWith(SHOP_STOCK_PREFIX) || id.startsWith(MARKET_PREFIX) || id.startsWith(CROWD_PREFIX) || RESTING_COURSES.has(id)) && until > Date.now()) || id.startsWith('quest-') || id === 'rogues-purse' || id === 'ranging-guild' || DRAGON_CAMPS.includes(id) || COMBAT_CAMPS.some(camp => camp.id === id)));
             const failure = saved.diagnostics?.failure;
             if (failure && Number.isFinite(failure.at) && [failure.activity, failure.phase, failure.reason, failure.detail].every(value => typeof value === 'string')) this.lastFailure = failure;
             memory.deaths = typeof saved.deaths === 'number' && Number.isFinite(saved.deaths) ? Math.max(0, saved.deaths) : 0;
