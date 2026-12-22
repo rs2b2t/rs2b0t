@@ -4,11 +4,21 @@
 
 ## Strike spells
 
-Fight Arena, Witch's House, The Grand Tree and Lost City provision 150 casts before their boss
-fights. [`strike.ts`](../../src/bot/api/ai/quests/strike.ts) chooses the strongest Strike the
-Magic level permits, withdraws available bank stacks, and buys the missing runes from Betty.
-Rune stacks survive quest inventory clearing. Combat can use a weaker Strike if its runes are
-all that remain; it never switches to melee when runes run out.
+Fight Arena, Witch's House, The Grand Tree and Lost City cast their boss fights from cover.
+[`casts.ts`](../../src/bot/api/ai/quests/fight/casts.ts) prices the casts from the Magic level and
+the foes still to come, so an account at Magic 1 packs what it needs and one at 60 no more:
+
+| Foes | Magic 1 | 5 | 9 | 13 | 30 | 60 |
+|---|---|---|---|---|---|---|
+| Khazard Ogre, Scorpion and Bouncer | 389 | 195 | 129 | 96 | 86 | 81 |
+| the four witch's experiments | 283 | 141 | 93 | 70 | 63 | 59 |
+| the Black demon under the Grand Tree | 281 | 142 | 95 | 72 | 66 | 62 |
+
+[`strike.ts`](../../src/bot/api/ai/quests/strike.ts) chooses the strongest Strike the Magic level
+permits, withdraws available bank stacks, and buys the missing runes from Betty. Rune stacks
+survive quest inventory clearing. Combat can use a weaker Strike if its runes are all that remain.
+A pack that casts nothing more leaves for runes, except in the arena: no door lets the account out
+between the ogre and Bouncer, so there it finishes by hand.
 
 Witch's House equips a held or banked usable fire staff before provisioning Fire Strike. If fire
 runes are short, it can buy a Staff of fire from Zaff. A complete rune supply or insufficient
@@ -30,8 +40,8 @@ prayer. Quest fights come in three shapes and `prayerUpkeep()` is called from ea
 
 | Fight shape | Called from | Quests |
 |---|---|---|
-| a step that returns to the engine each pass | `QuestEngine` tick | Dragon Slayer, Witch's House |
-| a loop that already runs `Sustain` | the quester's `Sustain` hook | Fight Arena, Heroes' Quest, Horror from the Deep, Troll Stronghold |
+| a step that returns to the engine each pass | `QuestEngine` tick | Dragon Slayer |
+| a loop that already runs `Sustain` | the quester's `Sustain` hook | Heroes' Quest, Horror from the Deep, Troll Stronghold |
 | a loop that owns the bot for minutes | the loop itself | Fremennik Trials, Underground Pass (via `driveUntil`), Vampire Slayer |
 | a [`fight` step](quest-fight-step.md) with `pray` | the quester's `Sustain` hook, with the protection held | none yet |
 
@@ -43,9 +53,9 @@ prayer. Quest fights come in three shapes and `prayerUpkeep()` is called from ea
 | a `fight` step holds it | keep it up between swings, drink at the floor in or out of combat |
 | Prayer below the prayer's level | log once, fight on food alone |
 
-Doses join the float like food, drawn once. Declared only on the nine quests above, whose fights
-threaten the account. Lost City, Scorpion Catcher and Legends drive prayer inside their own fight
-loops and declare nothing here.
+Doses join the float like food, drawn once. Declared only on the quests above, whose fights reach
+the account; one fought from cover needs none. Scorpion Catcher and Legends drive prayer inside
+their own fight loops and declare nothing here.
 
 ## Weapons
 

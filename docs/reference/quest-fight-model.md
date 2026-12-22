@@ -13,6 +13,7 @@ top up and leave.
 | [`model.ts`](../../src/bot/api/ai/quests/fight/model.ts) | the tick simulation, the judge, eat lines, cast plans, food bites |
 | [`chain.ts`](../../src/bot/api/ai/quests/fight/chain.ts) | several foes fought one after the other with one pack |
 | [`plan.ts`](../../src/bot/api/ai/quests/fight/plan.ts) | the least food that wins a fight at the account's levels, and the step that packs it |
+| [`casts.ts`](../../src/bot/api/ai/quests/fight/casts.ts) | the casts that bring down foes shot from cover |
 | [`race.ts`](../../src/bot/api/ai/quests/fight/race.ts) | the fight's own pace while it runs, and fights scripted to be lost |
 
 ## Content formulas
@@ -93,6 +94,12 @@ With a `casts` supply, `castPlan` asks a `SpellChooser` before each cast, so pas
 
 `fightChain` judges nothing when max HP, or the levels the offence needs, are unread; it
 reports `judged: false`.
+
+`castsToKill` prices a chain shot from [cover](quest-covers.md), where no blow lands back and only
+the runes can run out. It walks the foes' hitpoints down cast by cast on the content's rolls, counts
+what they heal between casts and the Magic levels gained on the way, and adds two standard deviations
+and ten casts. Played out on random rolls, that covers over 95 fights in 100 for every foe tried. A
+foe that heals faster than the spell hurts it returns null, and `strikesFor` turns that into a wait.
 
 ## Helpers for a fight step
 

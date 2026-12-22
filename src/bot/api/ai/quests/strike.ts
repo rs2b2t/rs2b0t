@@ -4,6 +4,7 @@ import { castsAvailable, runesPerCast } from '../../combat/CombatStyleLogic.js';
 import { Shop } from '../../shop/Shop.js';
 import { Traversal } from '../../walking/Traversal.js';
 import type { QuestSnapshot, QuestStep } from './engine/types.js';
+import { castsToKill, type CastFoe } from './fight/casts.js';
 
 export const STRIKE_CASTS = 150;
 export const STRIKE_RUNES = ['mind rune', 'air rune', 'water rune', 'earth rune', 'fire rune'];
@@ -30,7 +31,7 @@ function suppliedStrike(magic: number, wielded: string[]): string | null {
         && !runesPerCast(name, wielded)!.some(({ rune }) => rune === SPELL_DB[name]!.runes[1]!.rune)) ?? null;
 }
 
-export function prepareStrikeStaff(snap: QuestSnapshot, keep: readonly string[] = []): QuestStep | null {
+export function prepareStrikeStaff(snap: QuestSnapshot, keep: readonly string[] = [], wanted = STRIKE_CASTS): QuestStep | null {
     const spell = strikeSpell(snap.magic ?? 1);
     if (!spell || suppliedStrike(snap.magic ?? 1, [...snap.worn])) return null;
     const elements = STRIKES.filter(name => SPELL_DB[name]!.level <= (snap.magic ?? 1)).map(name => SPELL_DB[name]!.runes[1]!);
@@ -42,7 +43,7 @@ export function prepareStrikeStaff(snap: QuestSnapshot, keep: readonly string[] 
     if (held) return { kind: 'equip', item: held };
     const element = elements[0]!;
     const rune = element.rune.toLowerCase();
-    if ((snap.inv.get(rune) ?? 0) + (snap.bankKnown ? snap.bank?.get(rune) ?? 0 : 0) >= element.count * STRIKE_CASTS) return null;
+    if ((snap.inv.get(rune) ?? 0) + (snap.bankKnown ? snap.bank?.get(rune) ?? 0 : 0) >= element.count * wanted) return null;
     if (!snap.bankKnown) return { kind: 'scanBank' };
     const banked = usable.find(name => (snap.bank?.get(name.toLowerCase()) ?? 0) > 0);
     const short = STAFF_GP - (snap.inv.get('coins') ?? 0);
@@ -93,5 +94,26 @@ export function prepareStrikes(snap: QuestSnapshot, keep: readonly string[] = []
     const draw = missing.map(item => ({ ...item, qty: Math.min(item.qty, snap.bank?.get(item.name.toLowerCase()) ?? 0) })).filter(item => item.qty > 0);
     if (draw.length) return { kind: 'withdraw', items: draw };
     const item = missing[0]!;
-    return { kind: 'buy', item: item.name, qty: item.qty, shop: BETTY, estGp: Math.min(1000, item.qty * 24) };
+    return { kind: 'buy', item: item.name, qty: item.qty, shop: BETTY, estGp: runeCost(item.qty) };
+}
+
+// Why: Betty adds a hundredth of the price for every rune she is short of her thousand, so a big order costs far more a rune than a small one.
+const runeCost = (qty: number): number => Math.max(Math.min(1000, qty * 24), Math.ceil(4 * qty * (1 + qty / 200)));
+
+/** Whether the pack still pays for a Strike. */
+export const strikesLeft = (snap: QuestSnapshot): boolean =>
+    strikeSpell(snap.magic ?? 1, rune => snap.inv.get(rune.toLowerCase()) ?? 0, [...snap.worn]) !== null;
+
+/** Casts of the strongest Strike at this level that bring the foes down; null when one of them heals faster. */
+export function strikeCasts(snap: QuestSnapshot, foes: readonly CastFoe[]): number | null {
+    const magic = snap.magic ?? 1;
+    return castsToKill(magic, strikeSpell(magic) ?? '', foes);
+}
+
+/** The step that packs the Strikes a chain of foes takes; null when the pack holds them. */
+export function strikesFor(snap: QuestSnapshot, foes: readonly CastFoe[], keep: readonly string[] = [], wielded: string[] = [...snap.worn]): QuestStep | null {
+    const casts = strikeCasts(snap, foes);
+    return casts === null
+        ? { kind: 'wait', reason: `Strikes at Magic ${snap.magic ?? 1} hurt this foe slower than it heals` }
+        : prepareStrikes(snap, keep, wielded, casts);
 }

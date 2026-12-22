@@ -1,10 +1,12 @@
 import Tile from '../../../../../geometry/Tile.js';
 import { DirectNavigator } from '../../../../../event/webwalk/DirectNavigator.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
-import { atCover, castStrike, EXPERIMENT_COVER, EXPERIMENT_TRAP, readyStrikes, takeStrikeCover } from '../../strikeCombat.js';
-import { strikeSpell } from '../../strike.js';
+import { atCover, castableStrike, castStrike, EXPERIMENT_COVER, EXPERIMENT_TRAP, readyStrikes, takeStrikeCover } from '../../strikeCombat.js';
+import { castsToKill, lossWhileCasting } from '../../fight/casts.js';
+import { fighterVs, foeByNpc, wornBonuses } from '../../fight/melee.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
+import { Equipment } from '../../../../equipment/Equipment.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { GroundItems, type GroundItem } from '../../../../grounditems/GroundItems.js';
@@ -112,7 +114,7 @@ async function trapExperiment(log: (m: string) => void): Promise<Tile | null> {
         return await takeStrikeCover(EXPERIMENT_COVER, log) ? EXPERIMENT_COVER : null;
     }
     if (!(await takeStrikeCover(EXPERIMENT_TRAP, log))) return null;
-    const spell = strikeSpell(Skills.effective('magic'), rune => Inventory.count(rune));
+    const spell = castableStrike();
     if (!spell) return null;
     if (!target.targetsMe()) {
         const before = Inventory.count('Mind rune');
@@ -139,6 +141,19 @@ async function trapExperiment(log: (m: string) => void): Promise<Tile | null> {
     return null;
 }
 
+// Why: the first two forms hit for 2 and 3, so an account that can take what they deal casts from where it stands and saves the walk round the corner.
+/** Whether the account outlasts this form in the open on half the hitpoints it has. */
+function standsGround(form: Npc): boolean {
+    const foe = foeByNpc(form.id);
+    const magic = Skills.effective('magic');
+    const spell = castableStrike();
+    const casts = spell && castsToKill(magic, spell, [{ npc: form.id }]);
+    if (form.size > 1 || !foe || !casts) return false;
+    const levels = { attack: Skills.level('attack'), strength: Skills.level('strength'), defence: Skills.level('defence'), magic };
+    const me = fighterVs(levels, wornBonuses(Equipment.items().map(item => item.id)), foe);
+    return 2 * lossWhileCasting(foe, me, casts) < Skills.effective('hitpoints');
+}
+
 export async function fightExperiment(log: (m: string) => void): Promise<boolean> {
     const mark = GameMessages.mark();
     const won = (): boolean => GameMessages.sawSince(mark, KILLED);
@@ -161,7 +176,7 @@ export async function fightExperiment(log: (m: string) => void): Promise<boolean
         if (target.id !== shape || !cover || !atCover(cover)) {
             shape = target.id;
             const here = Game.tile();
-            cover = target.id === EXPERIMENT_IDS[0] || target.id === EXPERIMENT_IDS[1]
+            cover = (target.id === EXPERIMENT_IDS[0] || target.id === EXPERIMENT_IDS[1]) && standsGround(target)
                 ? (here ? new Tile(here.x, here.z, here.level) : null)
                 : await trapExperiment(log);
             if (!cover) return won();
