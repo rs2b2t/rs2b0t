@@ -64,3 +64,21 @@ test('Merlin breaks the bound crystal without replacing consumed bones', () => {
     const step = decide({ ...snapshot(5), inv: new Map([['excalibur', 1]]) });
     expect(step).toMatchObject({ kind: 'custom', name: 'summon Thrantax + break the crystal' });
 });
+
+const chapel = (inv: [string, number][], bank: [string, number][] = [], bankCoins = 0): QuestSnapshot =>
+    ({ ...snapshot(4), inv: new Map([['bat bones', 1], ...inv]), bank: new Map(bank), bankCoins });
+
+test('Merlin replaces a bucket or tinderbox lost before the candle is made', () => {
+    expect(decide(chapel([], [['bucket', 1]]))).toMatchObject({ kind: 'withdraw', items: [{ name: 'Bucket', qty: 1 }] });
+    expect(decide(chapel([], [], 100))).toMatchObject({ kind: 'buy', item: 'Bucket' });
+    expect(decide(chapel([['bucket', 1]]))).toMatchObject({ kind: 'custom', name: 'gather wax for the black candle' });
+    expect(decide(chapel([['black candle', 1]], [['tinderbox', 1]]))).toMatchObject({ kind: 'withdraw', items: [{ name: 'Tinderbox', qty: 1 }] });
+    expect(decide(chapel([['black candle', 1], ['tinderbox', 1]]))).toMatchObject({ kind: 'custom', name: 'light the black candle' });
+});
+
+test('Merlin brings bread to the Beggar, and still asks the Lady with none to be had', () => {
+    const lit: [string, number][] = [['lit black candle', 1]];
+    expect(decide(chapel(lit, [['bread', 1]]))).toMatchObject({ kind: 'withdraw', items: [{ name: 'Bread', qty: 1 }] });
+    expect(decide(chapel([...lit, ['bread', 1]]))).toMatchObject({ kind: 'custom', name: 'get Excalibur (Lady of the Lake + Beggar)' });
+    expect(decide(chapel(lit)).kind).not.toBe('wait');
+});
