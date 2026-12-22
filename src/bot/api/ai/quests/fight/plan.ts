@@ -5,7 +5,7 @@ import { foodHealAmount } from '../../../combat/food.js';
 import type { QuestSnapshot, QuestStep } from '../engine/types.js';
 import { QuestFood } from '../food.js';
 import { fightEatLine } from './decide.js';
-import { fighterVs, foePeakHit, ourHitChance, wornBonuses, type Fighter, type Foe } from './melee.js';
+import { archerVs, fighterVs, foePeakHit, ourHitChance, wornBonuses, type Fighter, type Foe } from './melee.js';
 import { foodBites, judgeFight, meleePhase, simulateFight, type PrayerSupply } from './model.js';
 
 interface Verdict {
@@ -13,9 +13,11 @@ interface Verdict {
     why: string;
 }
 
-/** A melee fight as its quest plans it before going. */
+/** A fight as its quest plans it before going. */
 export interface PlannedFight {
     foe: Foe;
+    /** The ranged strength of the arrows it is shot with; it is fought in melee when absent. */
+    arrows?: number;
     /** Added to the account's hardest hit, as garlic does against Count Draynor. */
     extraHit?: number;
     /** Ticks before the foe leaves on its own. */
@@ -35,11 +37,15 @@ const STRONGER_FOODS = ['Lobster', 'Swordfish', 'Shark'];
 const PACK = 28;
 
 /** The account in a snapshot as this foe meets it; null while a level is unread. */
-export function fightAccount(snap: QuestSnapshot, foe: Foe, worn: Iterable<number> = snap.wornIds ?? []): FightAccount | null {
-    const { attack, strength, defence, magic, hitpoints } = snap;
+export function fightAccount(snap: QuestSnapshot, foe: Foe, worn: Iterable<number> = snap.wornIds ?? [], arrows?: number): FightAccount | null {
+    const { attack, strength, ranged, defence, magic = 1, hitpoints } = snap;
     if (!attack || !strength || !defence || !hitpoints) return null;
     const prayer = snap.prayerLevel ? { points: snap.prayer ?? 0, level: snap.prayerLevel, doses: 0, flicked: true } : undefined;
-    return { fighter: fighterVs({ attack, strength, defence, magic: magic ?? 1 }, wornBonuses(worn), foe), maxHp: hitpoints, prayer };
+    const bonuses = wornBonuses(worn);
+    const fighter = arrows === undefined
+        ? fighterVs({ attack, strength, defence, magic }, bonuses, foe)
+        : archerVs({ ranged: ranged ?? 1, defence, magic }, bonuses, arrows, foe);
+    return { fighter, maxHp: hitpoints, prayer };
 }
 
 /** The snapshot with these pieces on in place of what they push off, for a fight judged before its kit is out of the bank. */
@@ -124,7 +130,7 @@ function drawRations(snap: QuestSnapshot, bouts: readonly Bout[], foods: readonl
 export function rationStep(snap: QuestSnapshot, plans: PlannedFight | readonly PlannedFight[], foods: readonly string[], bank?: Tile, worn?: Iterable<number>): QuestStep | null {
     const kit = [...worn ?? snap.wornIds ?? []];
     const bouts = [plans].flat().flatMap(plan => {
-        const me = fightAccount(snap, plan.foe, kit);
+        const me = fightAccount(snap, plan.foe, kit, plan.arrows);
         return me ? [{ plan, me }] : [];
     });
     const held = foodBites(snap.inv, foods);

@@ -140,7 +140,6 @@ export async function underProtection<T>(kind: ProtectionKind, leg: () => Promis
     }
 }
 
-
 /** Spend at most one tick holding the running quest's protection prayer. True when a tick was spent. */
 export async function prayerUpkeep(): Promise<boolean> {
     const held = QuestPrayerState.held;

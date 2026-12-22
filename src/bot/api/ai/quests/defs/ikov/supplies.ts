@@ -17,8 +17,9 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import { Reachability } from '../../../../../event/webwalk/geometry/Reachability.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { heldId } from '../../exec/prompts.js';
+import { kitStep } from '../../kit.js';
 import { IKOV_BOWS, IKOV_FOODS, IKOV_LOC, IKOV_NAME, IKOV_NPC, IKOV_OBJ, IKOV_TILE, ROOTS_WANTED } from './areas.js';
-import { meleeWeaponStep, rangedArmourStep } from './gear.js';
+
 
 /** Worn right hand: the slot a weapon occupies. */
 const WEAPON_SLOT = 3;
@@ -157,7 +158,7 @@ function sceneReachable(tile: { x: number; z: number; level: number }): boolean 
 }
 
 /** Low enough that the next 2 hits could land the bot in Lumbridge, with no food to stop them. */
-function starving(): boolean {
+export function starving(): boolean {
     const max = Skills.level('hitpoints');
     return max > 0
         && Skills.effective('hitpoints') <= max * FLEE_HP
@@ -266,11 +267,6 @@ function armForTheFarm(snap: QuestSnapshot): QuestStep | null {
     if (bow && !armedForMelee()) {
         return { kind: 'custom', name: 'stow the empty bow', run: () => Equipment.unequip(bow.name) };
     }
-    // Why: the best weapon in the bank beats the axe the yew was cut with.
-    const better = meleeWeaponStep(snap);
-    if (better) {
-        return better;
-    }
     // Why: an armed bot keeps whatever it's already holding.
     if (armedForMelee()) {
         return null;
@@ -309,7 +305,7 @@ function rootStep(snap: QuestSnapshot): QuestStep {
     if (held > 0 && (banked + held >= ROOTS_WANTED || (snap.freeSlots ?? 28) <= 2)) {
         return { kind: 'deposit', keep: [...IKOV_FOODS, 'coins'], keepIds: [...UNBANKABLE_IDS], exactKeep: true };
     }
-    const arm = rangedArmourStep(snap) ?? armForTheFarm(snap) ?? restockStep(snap, FARM_FOOD, FARM_FOOD_FLOOR);
+    const arm = kitStep(snap) ?? armForTheFarm(snap) ?? restockStep(snap, FARM_FOOD, FARM_FOOD_FLOOR);
     if (arm) return arm;
     if (!heldFood(snap)) {
         if (snap.tile && IKOV_TILE.HOBGOBLINS.distanceTo(snap.tile) <= HOB_RADIUS) {

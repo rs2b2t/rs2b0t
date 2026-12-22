@@ -301,15 +301,35 @@ describe('Temple of Ikov decide', () => {
         expect(label(decide(state, 1))).toBe('custom:shoot the Fire Warrior of Lesarkus');
     });
 
-    // Why: the ice-chest circuit spends the engine's one-shot float, and the bot walked up to his door on an empty pack and stood there.
-    test('an empty pack is refilled before the Fire Warrior', () => {
-        const step = decide(snap(IKOV_STAGE.PULLED_LEVER, {
+    const atTheDoor = (levels: Partial<QuestSnapshot>): QuestStep => decide({
+        ...snap(IKOV_STAGE.PULLED_LEVER, {
             inv: [...KIT, [IKOV_OBJ.BOOTS, 1]],
             invNames: [[ARROWS, ARROWS_WANTED]],
-            bankNames: [[IKOV_NAME.LOBSTER.toLowerCase(), 20]]
-        }));
-        expect(step.kind).toBe('withdraw');
-        expect(step.kind === 'withdraw' && step.items[0].name).toBe(IKOV_NAME.LOBSTER);
+            bankNames: [[IKOV_NAME.LOBSTER.toLowerCase(), 40]]
+        }),
+        attack: 40, strength: 40, defence: 40, magic: 1, ranged: 40, hitpoints: 45, freeSlots: 25, ...levels
+    });
+
+    // Why: at Ranged 40 he takes 64 shots to bring down, which is 48 blasts of up to 8.
+    test('the food the Fire Warrior takes is worked out from the Ranged level', () => {
+        const need = (levels: Partial<QuestSnapshot>): number => {
+            const step = atTheDoor(levels);
+            return step.kind === 'withdraw' && step.items[0]!.name === IKOV_NAME.LOBSTER ? step.items[0]!.qty : 0;
+        };
+        expect(need({})).toBeGreaterThan(12);
+        expect(need({ ranged: 60 })).toBeLessThan(need({}));
+        expect(need({ ranged: 60 })).toBeGreaterThan(4);
+    });
+
+    test('Protect from Magic takes an account to the Fire Warrior with no food', () => {
+        expect(label(atTheDoor({ prayerLevel: 37, prayer: 37 }))).toBe('custom:shoot the Fire Warrior of Lesarkus');
+        expect(atTheDoor({ prayerLevel: 37, prayer: 0 }).kind).toBe('withdraw');
+        expect(atTheDoor({ prayerLevel: 36, prayer: 36 }).kind).toBe('withdraw');
+    });
+
+    test('an account no pack of food carries is told what does', () => {
+        const step = atTheDoor({ defence: 1, hitpoints: 25 });
+        expect(step.kind === 'wait' && step.reason).toContain('Prayer 37');
     });
 
     test('food in the pack goes straight to the Fire Warrior', () => {
@@ -357,6 +377,17 @@ describe('Temple of Ikov decide', () => {
         }));
         expect(held.kind).toBe('equip');
         expect(held.kind === 'equip' && held.item).toBe(IKOV_NAME.IRON_AXE);
+    });
+
+    test('the best armour and weapon the account may wear are put on for the farm', () => {
+        const MITHRIL_SCIMITAR = 1329;
+        const RUNE_SCIMITAR = 1333;
+        const state = {
+            ...snap(IKOV_STAGE.SPOKEN_WINELDA, { inv: [[IKOV_OBJ.PENDANT_LUCIEN, 1]], bank: [[MITHRIL_SCIMITAR, 1], [RUNE_SCIMITAR, 1]] }),
+            attack: 30
+        };
+        expect(decide(state)).toMatchObject({ kind: 'withdraw', items: [{ id: MITHRIL_SCIMITAR }] });
+        expect(decide({ ...state, attack: 40 })).toMatchObject({ kind: 'withdraw', items: [{ id: RUNE_SCIMITAR }] });
     });
 
     // Why: a run resumed past the sourcing leg never bought the axe it would have banked, and Aemad sells one for pocket change.
@@ -476,12 +507,24 @@ describe('Temple of Ikov decide', () => {
 
     test('resuming past the ferry with an unread bank continues on the far side', () => {
         expect(label(decide(snap(IKOV_STAGE.PAID_WINELDA, { bankKnown: false })))).toBe('custom:join the Guardians of Armadyl');
-        expect(label(decide(snap(IKOV_STAGE.HELPING_ARMADYL, { bankKnown: false })))).toBe('custom:leave the temple and banish Lucien');
+        const inside = { x: 2643, z: 9897, level: 0 };
+        expect(label(decide(snap(IKOV_STAGE.HELPING_ARMADYL, { bankKnown: false, tile: inside })))).toBe('custom:leave the temple');
     });
 
-    test('the guardians joined ends in Lucien', () => {
-        const step = decide(snap(IKOV_STAGE.HELPING_ARMADYL, { inv: [[IKOV_OBJ.PENDANT_ARMADYL, 1]] }));
-        expect(label(step)).toBe('custom:leave the temple and banish Lucien');
+    test('the guardians joined ends in Lucien, by way of a bank only for an account that needs one', () => {
+        const SWORD = 1277;
+        const surface = (level: number, wornIds: number[] = []): QuestSnapshot => ({
+            ...snap(IKOV_STAGE.HELPING_ARMADYL, {
+                inv: [[IKOV_OBJ.PENDANT_ARMADYL, 1]],
+                bank: [[SWORD, 1]],
+                bankNames: [['bronze sword', 1], [IKOV_NAME.LOBSTER.toLowerCase(), 28]]
+            }),
+            attack: level, strength: level, defence: level, magic: 1, hitpoints: level + 9, wornIds: new Set(wornIds)
+        });
+        expect(label(decide(snap(IKOV_STAGE.HELPING_ARMADYL, { inv: [[IKOV_OBJ.PENDANT_ARMADYL, 1]] })))).toBe('custom:banish Lucien');
+        expect(label(decide(surface(60)))).toBe('custom:banish Lucien');
+        expect(decide(surface(5))).toMatchObject({ kind: 'withdraw', items: [{ id: SWORD }] });
+        expect(decide(surface(5, [SWORD]))).toMatchObject({ kind: 'withdraw', items: [{ name: IKOV_NAME.LOBSTER }] });
     });
 
     // Why: past the ferry there is no walking back to Lucien, so a missing pendant must not become a talk step.

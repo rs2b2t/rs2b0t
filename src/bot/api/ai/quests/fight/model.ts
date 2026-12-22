@@ -255,7 +255,7 @@ export function meleePhase(p: Fighter, foe: Foe): FightPhase | null {
     if (p.attack <= 0 || p.strength <= 0) return null;
     const x = meleeExchange(p, foe);
     if (x.ourPerSwing <= 0) return null;
-    return { name: 'melee', perAction: x.ourPerSwing, actionTicks: Math.max(p.attackTicks ?? DEFAULT_ATTACK_TICKS, DEFAULT_ATTACK_TICKS), actions: 0 };
+    return { name: 'melee', perAction: x.ourPerSwing, actionTicks: Math.max(p.attackTicks ?? DEFAULT_ATTACK_TICKS, p.shoots ? 1 : DEFAULT_ATTACK_TICKS), actions: 0 };
 }
 
 export function spellsOf(plan: readonly FightPhase[]): string {

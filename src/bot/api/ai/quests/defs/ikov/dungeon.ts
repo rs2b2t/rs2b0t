@@ -28,7 +28,7 @@ import {
     pastSouthGate,
     westOfBridge
 } from './areas.js';
-import { lightCandle } from './supplies.js';
+import { lightCandle, starving } from './supplies.js';
 
 const WALK_MS = 300_000;
 /** Circuits of the 6 chests per invocation, before the tick goes back to the engine. */
@@ -454,6 +454,10 @@ async function searchIceChests(log: (m: string) => void): Promise<boolean> {
             await Sustain.run();
             if (enough()) {
                 return true;
+            }
+            if (starving()) {
+                log('ikov: hurt by the ice spiders with nothing to eat, going back for food');
+                return false;
             }
             while ((await searchChest(chest, log)) && !enough()) {
                 await Sustain.run();

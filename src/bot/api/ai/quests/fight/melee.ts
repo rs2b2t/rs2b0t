@@ -28,6 +28,7 @@ export interface Foe {
     /** The lowest of its stab, slash and crush defence. */
     defenceBonus: number;
     styleDefence?: Readonly<Record<MeleeStyle, number>>;
+    rangeDefence?: number;
     damageType: DamageType;
     zap?: Zap;
 }
@@ -45,6 +46,8 @@ export interface Fighter {
     defenceBonus?: number;
     magicDefenceBonus?: number;
     attackTicks?: number;
+    /** It shoots: its attack and strength are its Ranged, and the foe's range defence answers. */
+    shoots?: boolean;
 }
 
 /** Expected values of one exchange fought to the foe's death. */
@@ -108,6 +111,7 @@ export function foePerAttack(foe: Foe, p: Fighter): number {
 /** The account's swing chance, in its best style when both sides carry per-style bonuses. */
 export function ourHitChance(p: Fighter, foe: Foe): number {
     const roll = (bonus: number, defence: number): number => rollHit((p.attack + 8) * (bonus + 64), (foe.defence + 9) * (defence + 64));
+    if (p.shoots) return roll(p.attackBonus ?? 0, foe.rangeDefence ?? 0);
     if (p.styleAttack && foe.styleDefence) {
         return Math.max(...STYLES.map(s => roll(p.styleAttack![s], foe.styleDefence![s])));
     }
@@ -146,6 +150,7 @@ export function foeByNpc(id: number, zap?: Zap): Foe | null {
         strengthBonus: row.strengthBonus,
         defenceBonus: Math.min(row.stabDefence, row.slashDefence, row.crushDefence),
         styleDefence,
+        rangeDefence: row.rangeDefence,
         damageType: row.damageType,
         zap
     };
@@ -153,6 +158,7 @@ export function foeByNpc(id: number, zap?: Zap): Foe | null {
 
 export interface WornBonuses {
     attack: Record<MeleeStyle, number>;
+    rangeAttack: number;
     defence: Record<DamageType | 'magic', number>;
     strength: number;
     prayer: number;
@@ -163,6 +169,7 @@ export interface WornBonuses {
 export function wornBonuses(ids: Iterable<number>): WornBonuses {
     const out: WornBonuses = {
         attack: { stab: 0, slash: 0, crush: 0 },
+        rangeAttack: 0,
         defence: { stab: 0, slash: 0, crush: 0, ranged: 0, magic: 0 },
         strength: 0,
         prayer: 0,
@@ -174,6 +181,7 @@ export function wornBonuses(ids: Iterable<number>): WornBonuses {
         out.attack.stab += row.stabAttack;
         out.attack.slash += row.slashAttack;
         out.attack.crush += row.crushAttack;
+        out.rangeAttack += row.rangeAttack;
         out.defence.stab += row.stabDefence;
         out.defence.slash += row.slashDefence;
         out.defence.crush += row.crushDefence;
@@ -196,5 +204,16 @@ export function fighterVs(levels: { attack: number; strength: number; defence: n
         defenceBonus: worn.defence[foe.damageType],
         magicDefenceBonus: worn.defence.magic,
         attackTicks: worn.attackTicks
+    };
+}
+
+/** The account behind the bow it wears: Ranged makes both of its rolls, and the rapid style shoots a tick sooner. */
+export function archerVs({ ranged, ...levels }: { ranged: number; defence: number; magic: number }, worn: WornBonuses, arrows: number, foe: Foe): Fighter {
+    return {
+        ...fighterVs({ ...levels, attack: ranged, strength: ranged }, worn, foe),
+        attackBonus: worn.rangeAttack,
+        strengthBonus: arrows,
+        attackTicks: worn.attackTicks - 1,
+        shoots: true
     };
 }
