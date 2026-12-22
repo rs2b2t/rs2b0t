@@ -8,7 +8,11 @@ import { manniCaughtSwap } from '#/bot/api/ai/quests/defs/fremenniktrials/revell
 import { around, middle, narrow } from '#/bot/api/ai/quests/defs/fremenniktrials/hunter.js';
 import { MAZE_ROUTE } from '#/bot/api/ai/quests/defs/fremenniktrials/areas.js';
 import { mazeLegAt } from '#/bot/api/ai/quests/defs/fremenniktrials/navigator.js';
+import { wearing } from '#/bot/api/ai/quests/fight/plan.js';
+import { QuestLoadout } from '#/bot/api/ai/quests/gear.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
+import { stubProps } from '../../../../lib/stubSingletons.js';
 
 const ALL_TRIALS = ['navigator', 'merchant', 'hunter', 'seer', 'warrior', 'reveller', 'bard'] as const;
 
@@ -26,6 +30,9 @@ interface Options {
     coins?: number;
     bankedCoins?: number;
     freeSlots?: number;
+    /** Attack, Strength and Defence. */
+    level?: number;
+    prayer?: number;
 }
 
 function snap(options: Options = {}): QuestSnapshot {
@@ -38,7 +45,7 @@ function snap(options: Options = {}): QuestSnapshot {
     if (options.bankedCoins !== undefined) {
         bank.set('coins', options.bankedCoins);
     }
-    return {
+    return wearing({
         journal: options.journal ?? 'inProgress',
         inv,
         invIds: itemCounts(options.invIds ?? []),
@@ -51,8 +58,12 @@ function snap(options: Options = {}): QuestSnapshot {
         bankIds: itemCounts(options.bankIds ?? []),
         bankKnown: options.bankKnown ?? true,
         tile: options.tile ?? null,
-        freeSlots: options.freeSlots ?? 28
-    };
+        freeSlots: options.freeSlots ?? 28,
+        ...(options.level ? {
+            attack: options.level, strength: options.level, defence: options.level, hitpoints: options.level + 3,
+            prayerLevel: options.prayer ?? 1, prayer: options.prayer ?? 1
+        } : {})
+    }, options.worn ?? []);
 }
 
 /** Every trial won but the one named, so `decide` has to fall through to it. */
@@ -401,10 +412,26 @@ describe("Thorvald's battleground", () => {
         expect(customName(decide(unread))).toBe('fight Koschei to the death');
     });
 
-    test('draws food at Seers before the climb when the bank has some', () => {
-        const step = decide(snap({ flags: warrior(), bank: Array<string>(40).fill('Lobster') }));
+    const LOBSTERS = Array<string>(40).fill('Lobster');
 
-        expect(step).toEqual({ kind: 'withdraw', items: [{ name: 'Lobster', qty: 28 }], bank: FT_TILE.SEERS_BANK });
+    test('packs the food bare hands take through the three forms, from Seers', () => {
+        const step = decide(snap({ flags: warrior(), bank: LOBSTERS, level: 65 }));
+
+        expect(step).toMatchObject({ kind: 'withdraw', items: [{ name: 'Lobster' }], bank: FT_TILE.SEERS_BANK });
+        const [lobsters] = step.kind === 'withdraw' ? step.items : [];
+        expect(lobsters!.qty).toBeGreaterThan(8);
+        const packed = Array<string>(lobsters!.qty).fill('Lobster');
+        expect(customName(decide(snap({ flags: warrior(), inv: packed, freeSlots: 28 - packed.length, level: 65 })))).toBe("climb down to Thorvald's battleground");
+    });
+
+    test('Protect from Melee takes level 36 down there with no food at all', () => {
+        expect(customName(decide(snap({ flags: warrior(), bank: LOBSTERS, level: 36, prayer: 43 })))).toBe("climb down to Thorvald's battleground");
+    });
+
+    test('an account neither prayer nor food carries waits above, and says what would', () => {
+        const step = decide(snap({ flags: warrior(), bank: LOBSTERS, level: 40 }));
+
+        expect(step.kind === 'wait' && step.reason).toContain('Prayer 43');
     });
 
     test('climbs down carrying only food', () => {
@@ -468,6 +495,51 @@ describe('the quest record', () => {
     test('owns its own inventory and banks in Seers Village', () => {
         expect(fremenniktrials.ownsInventory).toBe(true);
         expect(fremenniktrials.bank).toMatchObject({ x: 2725, z: 3491 });
+    });
+});
+
+describe('dressing for the Draugen', () => {
+    const hunter = only('hunter');
+    const RUNE = ['Rune scimitar', 'Rune chainbody', 'Rune platelegs', 'Rune full helm', 'Rune kiteshield'];
+    const STEEL = RUNE.map(name => name.replace('Rune', 'Steel'));
+    const LARDER = Array<string>(20).fill('Lobster');
+
+    test('takes the best kit the account may wear, not the best in the bank', () => {
+        const step = decide(snap({ flags: hunter, bank: [...RUNE, ...STEEL, ...LARDER], level: 39 }));
+
+        expect(step).toMatchObject({ kind: 'withdraw', items: [{ name: 'Steel chainbody' }] });
+    });
+
+    test('packs what the fight takes, and nothing under Protect from Melee', () => {
+        const step = decide(snap({ flags: hunter, worn: RUNE, bank: LARDER, level: 42 }));
+
+        expect(step).toMatchObject({ kind: 'withdraw', items: [{ name: 'Lobster' }], bank: FT_TILE.SEERS_BANK });
+        expect(talkTo(decide(snap({ flags: hunter, worn: RUNE, bank: LARDER, level: 42, prayer: 43 })))).toBe('Sigli the Huntsman');
+    });
+
+    test('wears the loadout the account declares', () => {
+        const restore = stubProps(QuestLoadout, { current: { worn: { righthand: 'Dragon longsword' } } as unknown as typeof QuestLoadout.current });
+        try {
+            const step = decide(snap({ flags: hunter, bank: ['Dragon longsword', ...RUNE, ...LARDER], level: 60 }));
+            expect(step).toMatchObject({ kind: 'withdraw', items: [{ name: 'Dragon longsword', qty: 1 }] });
+        } finally {
+            restore();
+        }
+    });
+});
+
+describe('what preparation trains', () => {
+    test('Prayer 43 only for an account bare hands and food do not carry', () => {
+        const spared = fremenniktrials.pray?.optional;
+        const at = (level: number): boolean => {
+            const restore = stubProps(Skills, { level: () => level });
+            try {
+                return typeof spared === 'function' && spared();
+            } finally {
+                restore();
+            }
+        };
+        expect([at(59), at(60)]).toEqual([false, true]);
     });
 });
 
