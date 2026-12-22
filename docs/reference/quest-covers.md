@@ -43,6 +43,7 @@ in sight. The ground comes from `test/fixtures/quest-arenas.json`, which
 | Delrith | 2 | (3232, 3364) | 93% |
 | Tree spirit | 1 | (2859, 9731) | 77%, with its own lure |
 | Ice Queen | 1 | (2866, 9960) | 64% |
+| Entrana zombie | 1 | (2841, 9767) | 39% to 68%, by its spawn |
 
 The rest are starts from which the foe stops out of sight or gets beside the account. The fight
 below deals with both.

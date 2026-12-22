@@ -20,7 +20,9 @@ export const COVERS = {
     othainian: { ids: [998], stands: at(1, [2122, 4569], [2122, 4570], [2122, 4571]) },
     doomion: { ids: [999], stands: at(1, [2135, 4560], [2135, 4561], [2135, 4559]) },
     holthion: { ids: [1000], stands: at(1, [2135, 4560], [2135, 4561], [2138, 4556]) },
-    iceQueen: { ids: [795], stands: at(0, [2866, 9960], [2865, 9960]) }
+    iceQueen: { ids: [795], stands: at(0, [2866, 9960], [2865, 9960]) },
+    /** The Entrana dungeon zombies, which come round the rock from the west and meet it from every other side. */
+    entranaZombie: { ids: [76], stands: at(0, [2841, 9767], [2840, 9766]) }
 } as const satisfies Record<string, Cover>;
 
 /** Tiles between a foe's body, by its south-west tile, and a tile: 0 while it stands on it. */

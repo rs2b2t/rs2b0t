@@ -13,6 +13,8 @@ the foes still to come, so an account at Magic 1 packs what it needs and one at 
 | Khazard Ogre, Scorpion and Bouncer | 389 | 195 | 129 | 96 | 86 | 81 |
 | the four witch's experiments | 283 | 141 | 93 | 70 | 63 | 59 |
 | the Black demon under the Grand Tree | 281 | 142 | 95 | 72 | 66 | 62 |
+| the Tree spirit | 190 | 95 | 63 | 48 | 43 | 41 |
+| the Tree spirit and five Entrana zombies | 438 | 219 | 143 | 106 | 94 | 87 |
 
 [`strike.ts`](../../src/bot/api/ai/quests/strike.ts) chooses the strongest Strike the Magic level
 permits, withdraws available bank stacks, and buys the missing runes from Betty. Rune stacks
@@ -29,8 +31,10 @@ Fight Arena lures around the northern rock, Grand Tree uses the root passage, an
 House uses the southern gap for the bear and a northeast corner lure for the wolf. Its first
 two forms use ordinary Strike casts. Casting disables retaliation and staff autocast, removes
 equipment that lowers magic attack, and checks position, range and line of sight before each cast.
-Lost City keeps its existing Tree Spirit lure. The tiles other fights cast from, and how they are
-checked, are in [Quest covers](quest-covers.md).
+Lost City keeps its existing Tree Spirit lure. Its axe comes from the Entrana zombies: by bare hands
+where the [fight model](quest-fight-model.md) says they win on the food carried, else shot from
+behind a rock. The tiles other fights cast from, and how they are checked, are in
+[Quest covers](quest-covers.md).
 
 ## Prayer
 

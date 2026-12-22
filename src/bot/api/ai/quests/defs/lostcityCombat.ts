@@ -78,7 +78,7 @@ export async function defeatTreeSpirit(log: (m: string) => void, complete: () =>
         if (!(await Execution.delayUntilTicks(() => spirit() !== null, 20))) return false;
     }
     if (!(await takeCover(log))) return false;
-    const deadline = performance.now() + 540_000;
+    const deadline = performance.now() + 900_000;
     let casts = 0;
     let missing = 0;
     while (performance.now() < deadline && casts < 300) {

@@ -105,6 +105,19 @@ export class CoverCaster {
     }
 }
 
+/** The foe of these kinds to shoot, the one on the account first, followed by its index until it is gone. */
+export function followFoe(ids: readonly number[]): () => Npc | null {
+    let followed: number | null = null;
+    return () => {
+        const foe = Npcs.all()
+            .filter(npc => ids.includes(npc.id) && (followed === null || npc.index === followed)
+                && !npc.targetsAnotherPlayer() && !(npc.health === 0 && npc.snap.totalHealth > 0))
+            .sort((a, b) => Number(b.targetsMe()) - Number(a.targetsMe()) || a.distance() - b.distance())[0];
+        followed ??= foe?.index ?? null;
+        return foe ?? null;
+    };
+}
+
 export interface CoverFight {
     what: string;
     stands: readonly Tile[];
