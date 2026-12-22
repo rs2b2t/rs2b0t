@@ -27,7 +27,7 @@ export function carriedRations(snap: QuestSnapshot): number {
     return QUEST_FOOD_ITEMS.reduce((total, item) => total + (snap.invIds?.get(item.id) ?? 0), 0);
 }
 
-export function drawQuestRations(snap: QuestSnapshot, target: number, bank: Tile): QuestStep | null {
+export function drawQuestRations(snap: QuestSnapshot, target: number, bank?: Tile): QuestStep | null {
     const missing = target - carriedRations(snap);
     if (missing <= 0) return null;
     if (!snap.bankKnown) return { kind: 'scanBank', bank };

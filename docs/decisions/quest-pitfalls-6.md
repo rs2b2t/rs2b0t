@@ -2,7 +2,7 @@
 
 # Quest pitfalls: Nature Spirit
 
-Eight, and the first three are dialogue and NPC-lifetime facts rather than quest ones.
+Eleven, and the first three are dialogue and NPC-lifetime facts rather than quest ones.
 
 - **A topic that re-offers its own list loops until the driver gives up.** Every branch
   of Filliman's tree ends by re-printing the same four or five options, so a prefer list
@@ -23,7 +23,22 @@ Eight, and the first three are dialogue and NPC-lifetime facts rather than quest
   the camp reaches nothing without the stepping-stone `Bridge`, and no bloomable stands
   inside it, so every harvest crosses the water. `stat_random(agility, 60, 252)` is not a
   certainty even at 99: a failed jump drops the character in the swamp and leaves the
-  walker repathing, which the leg has to tolerate rather than read as unreachable.
+  walker repathing, which the leg has to tolerate rather than read as unreachable. It also
+  takes two to seven hitpoints, and three jumps in four fail at Agility 1, so an account
+  under 35 hitpoints takes eight rations in, and the scroll is cast on the log inside the
+  gate, which spares a jump in and one out.
+- **What fills the pouch sets how many ghasts it shows.** Three pears are nine charges, three
+  stems six and three fungi three, and any ghast's attack on an account with a charged pouch
+  spends one. The harvest is taken from a pear tree for that: one stands by the stones to
+  the camp and two share a tile inside the gate, where no ghast reaches.
+- **A hidden ghast eats the food packed for the fight.** Three in ten of its attacks rot a
+  bite, or take one to three hitpoints from an account that carries none; a charged pouch
+  shows the ghast before that is rolled. The food for the ghasts is therefore packed on the
+  way back with the sickle, for one ghast more than the quest wants.
+- **The three ghasts are one planned fight each.** They are level 30 with 45 hitpoints, hit 3
+  and are stopped by Protect from Melee. An account with it takes no food from about level
+  5; one without takes ten lobsters for three of them at level 20 with a sword, two at 40
+  and none from 50, or casts Strikes from beside them on ten at level 10 and Magic 13.
 - **The furnace's `Smelt` op is the ore-to-bar menu and nothing else.** Silver craft is
   `[oplocu]` on the furnace, so the bar is *used on* it. An op-based step lists eight
   bars and no sickle, which reads as a missing mould and is not one.

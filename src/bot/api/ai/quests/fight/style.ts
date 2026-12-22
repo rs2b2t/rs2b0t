@@ -101,10 +101,11 @@ export function kittedSupplies(snap: QuestSnapshot, fight: OpenFight, bank?: Til
 }
 
 // Why: a trip to the bank for armour costs a strong account more than the blows it turns, so its weapon is all it is sent for.
-/** The same for a fight met on the way: the account's own weapon goes on, and one that wins with that and its pack fetches nothing more. */
+/** The same for fights met on the way: the account's own weapon goes on, and one that wins them with that and its pack fetches nothing more. */
 export function armedSupplies(snap: QuestSnapshot, fight: OpenFight, bank?: Tile, keep: readonly string[] = [], after: readonly OpenFight[] = []): QuestStep | null {
     const weapon = bestHeld(snap) ?? bestBanked(snap);
     const wield = weapon ? kitStep(snap, [weapon]) : null;
     if (wield) return wield;
-    return after.length === 0 && packedStyle(snap, fight) ? null : kittedSupplies(snap, fight, bank, keep, after);
+    const packed = packWins(snap, [fight, ...after].map(({ melee }) => melee), QUEST_RATIONS) || (after.length === 0 && packedStyle(snap, fight));
+    return packed ? null : kittedSupplies(snap, fight, bank, keep, after);
 }
