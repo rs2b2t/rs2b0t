@@ -47,14 +47,15 @@ export async function shootHerd(cover: Cover, drop: number, { what, guard }: { w
     return Execution.delayUntilTicks(down, DROP_TICKS);
 }
 
-/** Takes what a foe left on the floor, waiting out the ticks it takes to fall. */
-export async function takeDrop(id: number, log: (m: string) => void): Promise<boolean> {
-    if (heldId(id) > 0) return true;
+/** Takes what a foe left on the floor, waiting out the ticks it takes to fall, unless the pack holds `wanted` of it. */
+export async function takeDrop(id: number, log: (m: string) => void, wanted = 1): Promise<boolean> {
+    const before = heldId(id);
+    if (before >= wanted) return true;
     await Execution.delayUntilTicks(() => dropOf(id) !== null, DROP_TICKS);
     const drop = dropOf(id);
     if (!drop || !(await drop.interact('Take'))) {
         log(`no drop ${id} to take off the floor`);
         return false;
     }
-    return Execution.delayUntil(() => heldId(id) > 0, TAKE_MS);
+    return Execution.delayUntil(() => heldId(id) > before, TAKE_MS);
 }

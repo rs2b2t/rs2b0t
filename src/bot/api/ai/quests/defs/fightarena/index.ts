@@ -1,10 +1,10 @@
 import { customStep as custom, journalStep, talkTo, waitStep } from '../../engine/questSteps.js';
+import { MELEE_KIT_WORDS } from '../../kit.js';
 import { prepareStrikeStaff, STRIKE_RUNES, STRIKE_STAVES, strikeCasts, strikesFor } from '../../strike.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { talkStrict, type NpcStop } from '../../exec/primitives.js';
 import { wornId as worn } from '../../engine/snapshotItems.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
-import { selectTieredGear } from '../../tieredGear.js';
 import { questRecord } from '../../data/quests.js';
 import { FA_NPC, FA_OBJ, FA_TILE, pocketOf, type FaPocket } from './areas.js';
 import { FA_FIGHT } from './fights.js';
@@ -20,7 +20,6 @@ import {
     talkAndLand,
     talkById,
     unlockJeremy,
-    unwearable,
     wearKhazard
 } from './legs.js';
 
@@ -75,24 +74,6 @@ const FIGHT_SCORPION = custom(`fight ${FA_FIGHT.scorpion.what}`, log =>
 const FIGHT_BOUNCER = custom(`fight ${FA_FIGHT.bouncer.what}`, log =>
     fightWithRelease(FA_FIGHT.bouncer, FA_NPC.JUSTIN, log));
 
-// Why: the queue keeps its gear banked between quests, so a bot that walks in wearing nothing punches a level-137 dog for 116 hitpoints.
-// Why: Bouncer's damagetype is stab and its defences are flat, so a scimitar is as good as anything and faster than a two-hander.
-// Why: chainbody outranks platebody because rune plate wants Dragon Slayer complete and refuses in silence.
-const KIT_SLOTS = [
-    ['scimitar', 'longsword', 'battleaxe', 'mace', 'sword'],
-    ['chainbody', 'platebody'],
-    ['platelegs', 'plateskirt'],
-    ['full helm', 'med helm'],
-    ['kiteshield', 'sq shield']
-] as const;
-
-/** Every word `KIT_SLOTS` can pick, so the spillover deposit never banks the kit. */
-export const KIT_KEEP: readonly string[] = KIT_SLOTS.flat();
-
-/** The best melee kit the account owns for the slots it has not filled. */
-export function kitWanted(snap: QuestSnapshot): string[] {
-    return selectTieredGear(snap, KIT_SLOTS, unwearable);
-}
 
 const BEASTS = [
     { npc: FA_NPC.OGRE, down: FA_STAGE.DEFEATED_OGRE },
@@ -207,7 +188,7 @@ export const fightarena: QuestModule = {
     bank: FA_TILE.YANILLE_BANK,
     food: FOOD,
     grind: ['Khazard Ogre', 'Khazard Scorpion', 'Bouncer'],
-    tools: [...SUPPLY_KEEP, 'coins', ...STRIKE_RUNES, ...KIT_KEEP],
+    tools: [...SUPPLY_KEEP, 'coins', ...STRIKE_RUNES, ...MELEE_KIT_WORDS],
     foodReady: snap => strikeSupplies(snap, snap.stage ?? 0) === null,
     readStage: readFightArenaStage,
     sustain: { foods: ['Lobster', 'Swordfish', 'Shark', 'Tuna'], eatBelowHp: 0.6 },

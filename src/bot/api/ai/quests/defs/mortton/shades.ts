@@ -1,113 +1,89 @@
+// docs/reference/quest-fight-model.md
+import { itemName } from '#/bot/data/itemName.js';
 import { Reachability } from '../../../../../event/webwalk/geometry/Reachability.js';
-import { EventSignal } from '../../../../execution/EventSignal.js';
-import { Execution } from '../../../../execution/Execution.js';
+import { foodForms } from '../../../../combat/food.js';
 import { Game } from '../../../../game/Game.js';
-import { GroundItems } from '../../../../grounditems/GroundItems.js';
-import { Inventory } from '../../../../inventory/Inventory.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
-import { Skills } from '../../../../skills/Skills.js';
-import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
-import { findSceneTarget } from '../../exec/prompts.js';
-import { SM_ID, SM_NPC_ID, SM_TILE } from './areas.js';
+import Tile from '../../../../../geometry/Tile.js';
+import { heldId } from '../../engine/snapshotItems.js';
+import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
+import { dropOf, fightByHand, takeDrop } from '../../exec/openFight.js';
+import { findSceneTarget, heldId as inPack } from '../../exec/prompts.js';
+import { foeByNpc } from '../../fight/melee.js';
+import { kittedSupplies, packedStyle, styleNow, upClose, type OpenFight } from '../../fight/style.js';
+import { QUEST_RATIONS } from '../../food.js';
+import { inMortton, SM_ID, SM_NPC_ID, SM_STAGE, SM_TILE } from './areas.js';
 
 /** Razmire wants 5 sets of remains in one pack before he takes any. */
 export const REMAINS_WANTED = 5;
 
+/** A Loar Shade by hand with Protect from Melee flicked, or with Strikes within its reach. */
+export const SHADE_FIGHT: OpenFight = {
+    melee: { foe: foeByNpc(SM_NPC_ID.SHADE)!, flick: true },
+    cast: [{ npc: SM_NPC_ID.SHADE }]
+};
+
 const SEARCH_RADIUS = 15;
-const LOOT_RADIUS = 12;
-const EAT_AT_MISSING = 12;
-/** Ticks a single shade is given before the loop gives the step back. */
-const FIGHT_GUARD = 220;
+/** Ticks before one shade counts as stuck. */
+const GUARD = 1000;
 const REACH_STEPS = 4096;
+const PACK = 28;
+/** Slots the diary, the herbs and the vials of the serum take on the approach. */
+const SERUM_ROOM = 6;
+const KEEP: readonly string[] = [...Object.values(SM_ID).map(id => itemName(id).toLowerCase()), ...QUEST_RATIONS.flatMap(foodForms)];
+
+/** Shades still to kill for Razmire, or the one whose remains the pyre lacks. */
+export function shadesOwed(snap: QuestSnapshot, stage: number): number {
+    const remains = heldId(snap, SM_ID.REMAINS);
+    if (stage > SM_STAGE.KILLED_5) return stage >= SM_STAGE.CREATED_SACRED_OIL && stage < SM_STAGE.LIT_PYRE && remains === 0 ? 1 : 0;
+    const killed = Math.max(0, stage - SM_STAGE.KILL_SHADES) / (SM_STAGE.KILLED_1 - SM_STAGE.KILL_SHADES);
+    return Math.max(0, REMAINS_WANTED - Math.min(killed, remains));
+}
+
+// Why: the way back to a bank is 200 tiles, so an account in the town goes only when its pack loses to the next shade.
+/** The step that packs for the shades still to kill, as many of them as one pack beats; null when it is packed. */
+export function shadeSupplies(snap: QuestSnapshot, stage: number): QuestStep | null {
+    const inTown = inMortton(snap.tile);
+    if (inTown && packedStyle(snap, SHADE_FIGHT)) return null;
+    const room = Math.max(0, (snap.freeSlots ?? PACK) - (stage < SM_STAGE.KILL_SHADES ? SERUM_ROOM : 1));
+    const after = Array<OpenFight>(inTown ? 0 : shadesOwed(snap, stage) - 1).fill(SHADE_FIGHT);
+    return kittedSupplies({ ...snap, freeSlots: room }, SHADE_FIGHT, undefined, KEEP, after);
+}
 
 // Why: a Loar Shadow becomes a Loar Shade once attacked, keeping its index, so the pair is one target.
-const SHADE_IDS: readonly number[] = [SM_NPC_ID.SHADOW, SM_NPC_ID.SHADE];
-
-function hungry(): boolean {
-    const max = Skills.level('hitpoints');
-    return max > 0 && Skills.effective('hitpoints') <= max - EAT_AT_MISSING;
-}
+const shades = () => Npcs.query()
+    .where(npc => npc.id === SM_NPC_ID.SHADOW || npc.id === SM_NPC_ID.SHADE)
+    .action('Attack')
+    .where(npc => !npc.targetsAnotherPlayer())
+    .within(SEARCH_RADIUS);
 
 // Why: a shade 15 tiles off can stand behind a house wall, and one seen from inside a shut house is out of reach, so only a reachable one counts.
-function target(): Npc | null {
-    return Npcs.query()
-        .where(n => SHADE_IDS.includes(n.id))
-        .action('Attack')
-        .where(n => !n.targetsAnotherPlayer())
-        .within(SEARCH_RADIUS)
-        .where(n => Reachability.canReach(n.tile(), { adjacentOk: true, maxSteps: REACH_STEPS }))
-        .nearest();
-}
+/** The shade to fight: one that is on the account, else the nearest it can walk to. */
+const quarry = (): Npc | null => shades().where(npc => npc.targetsMe()).nearest()
+    ?? shades().where(npc => Reachability.canReach(npc.tile(), { adjacentOk: true, maxSteps: REACH_STEPS })).nearest();
 
-const remainsOnFloor = () =>
-    GroundItems.query().where(g => g.id === SM_ID.REMAINS).within(LOOT_RADIUS).nearest();
-
-/** Take one set of remains off the floor. */
-async function loot(): Promise<boolean> {
-    const drop = remainsOnFloor();
-    if (!drop) {
-        return false;
-    }
-    const before = Inventory.countById(SM_ID.REMAINS);
-    if (!(await drop.interact('Take'))) {
-        return false;
-    }
-    return Execution.delayUntil(() => Inventory.countById(SM_ID.REMAINS) > before, 6000);
+async function findShade(log: (m: string) => void): Promise<Npc | null> {
+    const near = quarry();
+    if (near) return near;
+    if (!(await Traversal.walkResilient(SM_TILE.TOWN, { radius: 4, attempts: 3, timeoutMs: 180_000, log }))) return null;
+    const shade = await findSceneTarget(quarry, 6);
+    if (!shade) log('no reachable Loar Shadow in the streets yet; they respawn on their own timer');
+    return shade;
 }
 
 // Why: the kill and the loot are one step, since `decide` cannot see the floor and a set of remains left there is a sixth shade to kill.
-
-/** Kill one shade and pocket what it leaves. */
-export async function huntShade(log: (m: string) => void): Promise<boolean> {
-    if (await loot()) {
+/** Kills one shade and pockets what it leaves. */
+export function huntShade(snap: QuestSnapshot): (log: (m: string) => void) => Promise<boolean> {
+    const plan = styleNow(snap, SHADE_FIGHT) === 'cast' ? upClose(SHADE_FIGHT) : SHADE_FIGHT.melee;
+    return async log => {
+        const wanted = inPack(SM_ID.REMAINS) + 1;
+        if (dropOf(SM_ID.REMAINS)) return takeDrop(SM_ID.REMAINS, log, wanted);
+        const shade = await findShade(log);
+        const here = Game.tile();
+        if (!shade || !here) return false;
+        if (!(await fightByHand(plan, shade.id, { anchor: Tile.from(here), radius: SEARCH_RADIUS, guard: GUARD, retreat: SM_TILE.TOWN }, log))) return false;
+        await takeDrop(SM_ID.REMAINS, log, wanted);
         return true;
-    }
-    let shade = target();
-    if (!shade) {
-        if (!(await Traversal.walkResilient(SM_TILE.TOWN, { radius: 4, attempts: 3, timeoutMs: 180_000, log }))) {
-            return false;
-        }
-        shade = await findSceneTarget(target, 6);
-        if (!shade) {
-            log('no reachable Loar Shadow in the streets yet — they respawn on their own timer');
-            return false;
-        }
-    }
-    Game.setAutoRetaliate(true);
-    const index = shade.index;
-    let swings = 0;
-    let lastTick = -1;
-    for (let i = 0; i < FIGHT_GUARD; i++) {
-        if (EventSignal.pending()) {
-            log('yielding to a random event mid-shade');
-            return false;
-        }
-        const now = Game.tick();
-        if (now === lastTick) {
-            await Execution.delayTicks(1);
-            continue;
-        }
-        lastTick = now;
-        if (!Npcs.all().some(n => n.index === index)) {
-            // The corpse drops on the tile it sank on; give the server a tick to place it.
-            await Execution.delayTicks(1);
-            return (await loot()) || swings > 0;
-        }
-        if (hungry()) {
-            await Sustain.run();
-            continue;
-        }
-        if (Game.inCombat()) {
-            await Execution.delayTicks(1);
-            continue;
-        }
-        const live = Npcs.all().find(n => n.index === index);
-        if (live && (await live.interact('Attack'))) {
-            swings++;
-        }
-        await Execution.delayTicks(1);
-    }
-    log(`gave up on Loar Shadow ${index} after ${swings} attacks`);
-    return false;
+    };
 }

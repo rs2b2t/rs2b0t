@@ -2,12 +2,13 @@ import { customStep as custom, decideJournalStage, waitStep } from '../../engine
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { flagValue } from '../../engine/types.js';
-import { KIT_KEEP, kitWanted } from '../fightarena/index.js';
-import { wearKit } from '../fightarena/legs.js';
-import { SM_ID, SM_NPC, SM_STAGE, SM_TILE } from './areas.js';
+import { kitStep, MELEE_KIT_WORDS } from '../../kit.js';
+import { underProtection } from '../../prayer.js';
+import { STRIKE_RUNES } from '../../strike.js';
+import { inMortton, SM_ID, SM_NPC, SM_STAGE, SM_TILE } from './areas.js';
 import { readMorttonProgress, SM_FLAG } from './journal.js';
 import { bodiedPyre, cremateShade, DOSES_PER_PYRE_LOG, loadedPyre, makePyreLogs } from './pyre.js';
-import { huntShade, REMAINS_WANTED } from './shades.js';
+import { huntShade, REMAINS_WANTED, shadesOwed, shadeSupplies } from './shades.js';
 import {
     ashesShort,
     fillVial,
@@ -32,7 +33,6 @@ import {
     templeSanctity
 } from './temple.js';
 import {
-    BUILD_SETS,
     buildersOrder,
     dropDown,
     dropJunk,
@@ -42,7 +42,6 @@ import {
     JUNK_IDS,
     mixSerum,
     mixUnfinished,
-    PASTE_PER_SET,
     RAZMIRE_START_SCRIPT,
     readDiary,
     searchTable,
@@ -121,24 +120,14 @@ function serumLeg(snap: QuestSnapshot, stage: number): QuestStep | null {
     return custom('search the smashed table for herbs', searchTable);
 }
 
-// Why: 5 shades are killed 150 tiles past the last bank, so the melee kit is drawn on the approach.
-
-/** Arm the account from the bank, or null once it is dressed. */
-function gearLeg(snap: QuestSnapshot): QuestStep | null {
-    const wanted = kitWanted(snap);
-    if (wanted.length === 0) {
-        return null;
-    }
-    const carried = wanted.filter(name => (snap.inv.get(name.toLowerCase()) ?? 0) > 0);
-    if (carried.length > 0) {
-        return custom(`wear ${carried.join(', ')}`, log => wearKit(carried, log));
-    }
-    if (!snap.bankKnown) {
-        return { kind: 'scanBank' };
-    }
-    // Nothing in the bank to wear either: fists will have to do.
-    const banked = wanted.filter(name => (snap.bank?.get(name.toLowerCase()) ?? 0) > 0);
-    return banked.length > 0 ? { kind: 'withdraw', items: banked.map(name => ({ name, qty: 1 })) } : null;
+// Why: the bank is 200 tiles from the town, so what the shades take is packed on the approach, and kit alone is not worth the way back.
+/** What the shades still to kill take, or the account's own kit for a stay among them; null once it is packed. */
+function gearLeg(snap: QuestSnapshot, stage: number): QuestStep | null {
+    const away = !inMortton(snap.tile);
+    if (away && !snap.bankKnown) return { kind: 'scanBank' };
+    if (shadesOwed(snap, stage) > 0) return shadeSupplies(snap, stage);
+    const kit = kitStep(snap);
+    return away || kit?.kind !== 'withdraw' ? kit : null;
 }
 
 // Why: both counters live behind Razmire's cured face, so anything missing is bought before the leg that needs it; the olive oil waits until the rebuild has spent the 11 slots of plank, brick and paste.
@@ -161,6 +150,10 @@ function shopLeg(snap: QuestSnapshot, want: { building: boolean; oil: boolean; m
 }
 
 // Why: the flame has to be alight before either use-on answers, and sanctifying a vial of serum costs no dose and buys a villager who never reverts.
+
+// Why: shades hunt through the work at the temple and every blow of theirs is melee.
+const prayed = (leg: (log: (m: string) => void) => Promise<boolean>) => (log: (m: string) => void): Promise<boolean> =>
+    underProtection('melee', () => leg(log));
 
 // Why: the lit altar is `loc_change(templefire_altar, 99)` too, so the oil, which moves the stage, goes in first and the optional serum takes what's left of the flame.
 
@@ -218,7 +211,7 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
     if (supplies) {
         return supplies;
     }
-    const gear = gearLeg(snap);
+    const gear = gearLeg(snap, stage);
     if (gear) {
         return gear;
     }
@@ -258,10 +251,10 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         case SM_STAGE.KILLED_2:
         case SM_STAGE.KILLED_3:
         case SM_STAGE.KILLED_4:
-            return custom('hunt a Loar Shade', huntShade);
+            return custom('hunt a Loar Shade', huntShade(snap));
         case SM_STAGE.KILLED_5: {
             if (held(snap, SM_ID.REMAINS) < REMAINS_WANTED) {
-                return custom('hunt a Loar Shade', huntShade);
+                return custom('hunt a Loar Shade', huntShade(snap));
             }
             const wantHammer = held(snap, SM_ID.HAMMER) === 0;
             // Why: the hammer is one slot and wouldn't fit after 11 slots of material, so it's bought first.
@@ -280,23 +273,23 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         case SM_STAGE.ULSQUIRE_TEMPLE:
         case SM_STAGE.REBUILD_TEMPLE: {
             const shop = shopLeg(snap, { building: true, oil: false });
-            return shop ?? custom('rebuild the Flamtaer temple', repairTemple);
+            return shop ?? custom('rebuild the Flamtaer temple', prayed(repairTemple));
         }
         case SM_STAGE.CAN_LIGHT_ALTAR: {
             const shop = shopLeg(snap, { building: needsTemple(snap), oil: true });
-            return shop ?? custom('light the altar and sanctify the oil', altarLeg);
+            return shop ?? custom('light the altar and sanctify the oil', prayed(altarLeg));
         }
         case SM_STAGE.CREATED_SACRED_OIL:
         case SM_STAGE.CREATED_PYRE_LOGS:
         case SM_STAGE.LOGS_ON_PYRE: {
-            if (!remainsPlaced && held(snap, SM_ID.REMAINS) === 0) return custom('hunt a Loar Shade', huntShade);
+            if (!remainsPlaced && held(snap, SM_ID.REMAINS) === 0) return custom('hunt a Loar Shade', huntShade(snap));
             if (logsPlaced || (madeLogs && held(snap, SM_ID.PYRE_LOGS) > 0)) return custom('cremate the shade', cremateShade);
             if (sacredDoses(snap) >= DOSES_PER_PYRE_LOG) return custom('soak the logs in sacred oil', makePyreLogs);
             const shop = shopLeg(snap, { building: needsTemple(snap), oil: true, madeLogs });
             if (shop) {
                 return shop;
             }
-            return custom('sanctify more oil in the flame', altarLeg);
+            return custom('sanctify more oil in the flame', prayed(altarLeg));
         }
         case SM_STAGE.LIT_PYRE:
             return ulsquire([]);
@@ -309,12 +302,9 @@ export const mortton: QuestModule = {
     record: questRecord('mortton'),
     // Varrock for the approach, Canifis for anything Morytania forces a restock of.
     bank: 'nearest',
-    tools: [...SM_TOOLS, ...KIT_KEEP],
+    tools: [...SM_TOOLS, ...STRIKE_RUNES, ...MELEE_KIT_WORDS],
     ownsInventory: true,
     readProgress: readMorttonProgress,
     sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.5 },
-    warnReadiness: () =>
-        `Mort'ton is proven at 70s: ${BUILD_SETS} sets of plank, brick and ${PASTE_PER_SET} paste rebuild`
-        + ' the temple at Crafting 70, and lower Crafting spends more of the pool per wall.',
     decide
 };
