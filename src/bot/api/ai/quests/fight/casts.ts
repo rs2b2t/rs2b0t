@@ -9,13 +9,14 @@ export interface CastFoe {
     npc: number;
     /** Hitpoints to take off when the fight is won before they run out. */
     hitpoints?: number;
-    /** Ticks in which it heals a point; the content's 100 when absent. */
+    /** Ticks in which it heals a point; `HEAL_TICKS` when absent. */
     healTicks?: number;
     /** Ticks from one cast that reaches it to the next; the spell's own when absent. */
     castTicks?: number;
 }
 
-const HEAL_TICKS = 100;
+/** Ticks in which the content heals an npc a point, unless its config says otherwise. */
+export const HEAL_TICKS = 100;
 /** What the weakest Strike gives for the cast; each point of damage gives two more. */
 const CAST_XP = 5.5;
 /** Standard deviations over the mean, which all but one chain in forty stay under. */

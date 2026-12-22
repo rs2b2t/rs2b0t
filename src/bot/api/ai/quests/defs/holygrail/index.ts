@@ -19,6 +19,7 @@ import {
     inRenewedRealm
 } from './areas.js';
 import { GRAIL_STAGE, readHolyGrailProgress } from './journal.js';
+import { TITAN_GUARD_TICKS, titanTicks } from './titan.js';
 import {
     draynorWhistles,
     freePercival,
@@ -160,6 +161,9 @@ function crossingLeg(snap: QuestSnapshot, food: string | null): QuestStep {
     if (arm) {
         return arm;
     }
+    if ((titanTicks(snap) ?? 0) > TITAN_GUARD_TICKS) {
+        return waitStep(`Attack ${snap.attack} and Strength ${snap.strength} do not bring the Black Knight Titan down within an hour`);
+    }
     // Why: 2, one for Sir Percival's ride home and one for the only way out of the realm.
     return whistleStep(snap, 2) ?? custom("blow the whistle at Karamja's six heads", whistleIn);
 }
@@ -233,10 +237,12 @@ export const holygrail: QuestModule = {
     food: FOOD_FLOAT,
     grind: ['Black Knight Titan'],
     tools: TOOLS,
+    // Why: auto-retaliate would walk the account back beside the titan it has stepped away from.
+    autoRetaliate: snap => !eastOfTitan(snap.tile),
     sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.5 },
     gather: { excalibur: excaliburPlan },
     readProgress: readHolyGrailProgress,
-    warnReadiness: () => 'Holy Grail fights a level-120 Black Knight Titan (142 hp, 91 defence); the proven floor is 70 combat in rune with Lobsters',
+    warnReadiness: () => 'Holy Grail fights a level-120 Black Knight Titan (142 hp, 91 defence) from out of his reach: 30 minutes of it at Attack and Strength 20, 9 at 40',
     decide
 };
 

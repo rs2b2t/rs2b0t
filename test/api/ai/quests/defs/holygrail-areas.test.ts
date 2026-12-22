@@ -29,6 +29,7 @@ describe('Holy Grail areas', () => {
     test('the whistle landing is on the titan side and his west tile is not', () => {
         expect(eastOfTitan(GRAIL_TILE.REALM_ARRIVAL)).toBe(true);
         expect(eastOfTitan(GRAIL_TILE.TITAN_STAND)).toBe(true);
+        expect(eastOfTitan(GRAIL_TILE.TITAN_BACK)).toBe(true);
         expect(eastOfTitan(GRAIL_TILE.TITAN_WEST)).toBe(false);
     });
 

@@ -76,6 +76,15 @@ wanders. A caster on such stands never steps in to draw him. It goes to the near
 him, casts, and waits out what he spends out of sight. Played on the packed ground that lands a cast
 every 10 ticks; the runes are counted for 20.
 
+## A leash of one tile
+
+The Black Knight Titan never moves and drops a player two tiles away. A hit turns him on the
+account, and his answer comes three ticks later, half his attack rate. `TitanDance` steps back as
+soon as he turns, waits the tick in which he lets go and clicks Attack again, so the account is
+beside him when its weapon is ready and gone when his is. Played by the server's tick order that is
+a swing every five ticks and no blow taken, also when every click arrives a tick late. Excalibur
+wants Attack 20; at 20 in Attack and Strength he falls in half an hour, at 40 in nine minutes.
+
 ## Foes without a cover
 
 Count Draynor, Sir Mordred, Grip, Melzar, the Underground Pass paladins and the desert mining

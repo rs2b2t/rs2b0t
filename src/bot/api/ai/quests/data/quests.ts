@@ -367,7 +367,8 @@ const records = [
     },
     {
         id: 'grail', name: 'Holy Grail', questPoints: 2,
-        requirements: { quests: ['arthur'] },
+        // Why: only a kill with Excalibur wielded counts, and it takes Attack 20 to wield.
+        requirements: { skills: [{ skill: 'attack', level: 20 }], quests: ['arthur'] },
         items: [
             { name: 'Excalibur', qty: 1, kind: 'acquirable' }
         ]

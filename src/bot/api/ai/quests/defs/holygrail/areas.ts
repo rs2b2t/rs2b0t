@@ -33,6 +33,8 @@ export const GRAIL_TILE = {
     REALM_ARRIVAL: new Tile(2806, 4715, 0),
     /** East of the titan, the one tile his crossing can be attacked from. */
     TITAN_STAND: new Tile(2792, 4722, 0),
+    /** One tile further, where he lets go of a player. */
+    TITAN_BACK: new Tile(2793, 4722, 0),
     /** West of the titan, where `defeat_titan` p_teleports the winner. */
     TITAN_WEST: new Tile(2790, 4722, 0),
     BELL_SPAWN: new Tile(2762, 4694, 0),
