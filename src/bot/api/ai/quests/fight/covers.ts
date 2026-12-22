@@ -1,0 +1,94 @@
+// docs/reference/quest-covers.md
+import Tile from '../../../../geometry/Tile.js';
+
+/** A foe and the tiles it cannot get beside, best first. */
+export interface Cover {
+    ids: readonly number[];
+    stands: readonly Tile[];
+}
+
+const at = (level: number, ...tiles: readonly [number, number][]): Tile[] => tiles.map(([x, z]) => new Tile(x, z, level));
+
+// Why: every stand here is walked against the engine's own npc steps and sight ray in covers.test.ts; a tile that only looks safe does not belong in the table.
+export const COVERS = {
+    /** Dad, inside the Arena Entrance. */
+    dad: { ids: [1125], stands: at(0, [2897, 3618], [2897, 3617], [2897, 3619]) },
+    /** The southern Troll General, in a room too narrow for him to come out of. */
+    trollGeneral: { ids: [1115, 1116, 1117], stands: at(2, [2826, 10078], [2826, 10077], [2825, 10078]) },
+    delrith: { ids: [879], stands: at(0, [3232, 3364], [3230, 3374]) },
+    kalrag: { ids: [997], stands: at(0, [2355, 9900], [2358, 9902]) },
+    othainian: { ids: [998], stands: at(1, [2122, 4569], [2122, 4570], [2122, 4571]) },
+    doomion: { ids: [999], stands: at(1, [2135, 4560], [2135, 4561], [2135, 4559]) },
+    holthion: { ids: [1000], stands: at(1, [2135, 4560], [2135, 4561], [2138, 4556]) },
+    iceQueen: { ids: [795], stands: at(0, [2866, 9960], [2865, 9960]) }
+} as const satisfies Record<string, Cover>;
+
+/** Tiles between a foe's body, by its south-west tile, and a tile: 0 while it stands on it. */
+export function bodyGap(body: { x: number; z: number }, size: number, tile: { x: number; z: number }): number {
+    return Math.max(body.x - tile.x, tile.x - (body.x + size - 1), body.z - tile.z, tile.z - (body.z + size - 1), 0);
+}
+
+/** Whether a foe stands side by side with a tile, where its melee lands; corner to corner does not. */
+export function besideBody(body: { x: number; z: number }, size: number, tile: { x: number; z: number }): boolean {
+    const spanX = tile.x >= body.x && tile.x < body.x + size;
+    const spanZ = tile.z >= body.z && tile.z < body.z + size;
+    return bodyGap(body, size, tile) === 1 && (spanX || spanZ);
+}
+
+const LURE_REACH = 12;
+/** Tiles kept from the foe while drawing it out, so it does not swing before the walk back starts. */
+const LURE_GAP = 4;
+
+/** The tile nearest a stand from which the foe can be shot, away from its swing where one is; null when none is open. */
+export function lureTile(stand: Tile, gapFrom: (tile: Tile) => number, open: (tile: Tile) => boolean, clear: (tile: Tile) => boolean): Tile | null {
+    let best: Tile | null = null;
+    let least = Infinity;
+    for (let dx = -LURE_REACH; dx <= LURE_REACH; dx++) {
+        for (let dz = -LURE_REACH; dz <= LURE_REACH; dz++) {
+            const tile = stand.translate(dx, dz);
+            const gap = gapFrom(tile);
+            const cost = Math.max(Math.abs(dx), Math.abs(dz)) + (gap < LURE_GAP ? LURE_REACH : 0);
+            if (gap < 1 || cost >= least || !clear(tile) || !open(tile)) continue;
+            best = tile;
+            least = cost;
+        }
+    }
+    return best;
+}
+
+export interface CoverLook {
+    tick: number;
+    /** The account is on the stand in use. */
+    placed: boolean;
+    /** The foe is beside the account and a blow of it shows. */
+    reached: boolean;
+    /** The stand sees the foe in casting range. */
+    clear: boolean;
+}
+
+/** Ticks a stand waits for the foe to come into sight before it goes to draw it. */
+const BLIND_TICKS = 6;
+
+/** Picks the next move of a fight from cover, and the stand it is fought from. */
+export class CoverWatch {
+    stand = 0;
+    private clearAt: number | null = null;
+
+    constructor(private readonly stands: number) {}
+
+    next(look: CoverLook): 'place' | 'cast' | 'lure' | 'wait' {
+        this.clearAt ??= look.tick;
+        if (look.reached && look.placed && this.stands > 1) {
+            this.stand = (this.stand + 1) % this.stands;
+            return 'place';
+        }
+        if (!look.placed) return 'place';
+        if (look.clear && !look.reached) {
+            this.clearAt = look.tick;
+            return 'cast';
+        }
+        if (!look.reached && look.tick - this.clearAt < BLIND_TICKS) return 'wait';
+        this.clearAt = look.tick;
+        return 'lure';
+    }
+}

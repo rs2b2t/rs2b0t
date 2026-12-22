@@ -10,6 +10,7 @@ import { Inventory } from '../../inventory/Inventory.js';
 import { Npcs, type Npc } from '../../npcs/Npcs.js';
 import { bodyOrigin } from '../../combat/hunting/logic.js';
 import { AUTO_TOGGLE_COM } from '../../combat/CombatStyleLogic.js';
+import { ITEM_BONUS_DB } from '../../../data/itembonusdb.js';
 import { Autocast } from '../../magic/Autocast.js';
 import { Skills } from '../../skills/Skills.js';
 import { Sustain } from '../../sustain/Sustain.js';
@@ -38,6 +39,11 @@ export function castFromCover(spot: Tile, target: Npc): boolean {
     return Reachability.lineOfSight(spot, tile, target.size);
 }
 
+/** The Strike the pack and the worn staff pay for; null when none. */
+export const castableStrike = (): string | null =>
+    strikeSpell(Skills.effective('magic'), rune => Inventory.count(rune), Equipment.items().flatMap(item => item.name ? [item.name] : []));
+
+// Why: only a piece that takes magic attack away makes a Strike splash more; boots, capes and a sword cost nothing and stay on.
 export async function readyStrikes(log: (m: string) => void): Promise<boolean> {
     Game.setAutoRetaliate(false);
     if (!(await Execution.delayUntilTicks(() => !Game.autoRetaliateOn(), 5))) return false;
@@ -47,10 +53,10 @@ export async function readyStrikes(log: (m: string) => void): Promise<boolean> {
         if (!(await Execution.delayUntilTicks(() => !Autocast.armed(), 5))) return false;
     }
     for (const item of Equipment.items()) {
-        if (!item.name || /staff|amulet|cape|leather gloves|leather boots|robe|wizard/i.test(item.name)) continue;
+        if (!item.name || (ITEM_BONUS_DB[item.id]?.magicAttack ?? 0) >= 0) continue;
         if (!(await Equipment.unequip(item.name))) { log(`need room to remove ${item.name} before casting`); return false; }
     }
-    return strikeSpell(Skills.effective('magic'), rune => Inventory.count(rune), Equipment.items().flatMap(item => item.name ? [item.name] : [])) !== null;
+    return castableStrike() !== null;
 }
 
 export async function takeStrikeCover(spot: Tile, log: (m: string) => void, lureTarget?: () => Npc | null): Promise<boolean> {
@@ -72,7 +78,7 @@ export async function takeStrikeCover(spot: Tile, log: (m: string) => void, lure
 
 export async function castStrike(spot: Tile, target: Npc, log: (m: string) => void): Promise<boolean> {
     if (EventSignal.pending() || Game.autoRetaliateOn() || !atCover(spot) || !castFromCover(spot, target)) return false;
-    const spell = strikeSpell(Skills.effective('magic'), rune => Inventory.count(rune), Equipment.items().flatMap(item => item.name ? [item.name] : []));
+    const spell = castableStrike();
     if (!spell) { log('out of Strike runes; holding cover'); return false; }
     const before = Inventory.count('Mind rune');
     let settled = false;

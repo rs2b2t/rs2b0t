@@ -1,0 +1,152 @@
+// docs/reference/quest-covers.md
+import { reader } from '../../../adapter/ClientAdapter.js';
+import Tile from '../../../geometry/Tile.js';
+import { DirectNavigator } from '../../../event/webwalk/DirectNavigator.js';
+import { Reachability } from '../../../event/webwalk/geometry/Reachability.js';
+import { bodyOrigin } from '../../combat/hunting/logic.js';
+import { EventSignal } from '../../execution/EventSignal.js';
+import { Execution } from '../../execution/Execution.js';
+import { Game } from '../../game/Game.js';
+import { Inventory } from '../../inventory/Inventory.js';
+import { Npcs, type Npc } from '../../npcs/Npcs.js';
+import { Sustain } from '../../sustain/Sustain.js';
+import { Traversal } from '../../walking/Traversal.js';
+import { besideBody, bodyGap, CoverWatch, lureTile } from './fight/covers.js';
+import { holdProtection } from './prayer.js';
+import { atCover, castableStrike, castFromCover, castStrike, readyStrikes } from './strikeCombat.js';
+
+type Log = (m: string) => void;
+
+const WALK = { radius: 0, attempts: 2, timeoutMs: 60_000 } as const;
+/** Ticks a short walk may stand still before the walker takes it over. */
+const STALL_TICKS = 3;
+const LURE_STEPS = 2048;
+const TAG_TICKS = 6;
+
+const here = () => reader.serverTile() ?? Game.tile();
+const afresh = (foe: Npc) => Npcs.all().find(npc => npc.index === foe.index && npc.id === foe.id);
+
+/** Walks a short way at a click a stall, eating on the way; the walker takes over what a click cannot reach. */
+async function stepTo(tile: Tile, log: Log): Promise<boolean> {
+    if (Reachability.canReach(tile)) {
+        let last = here();
+        await DirectNavigator.walk(tile);
+        for (let still = 0; still < STALL_TICKS && !EventSignal.pending();) {
+            await Execution.delayTicks(1);
+            if (atCover(tile)) return true;
+            await Sustain.run();
+            const now = here();
+            still = now && last && now.x === last.x && now.z === last.z ? still + 1 : 0;
+            last = now;
+        }
+    }
+    return !EventSignal.pending() && Traversal.walkResilient(tile, { ...WALK, log });
+}
+
+/** Shoots a foe with Strikes from tiles it cannot get beside, one move a call. */
+export class CoverCaster {
+    casts = 0;
+    private readonly watch: CoverWatch;
+
+    constructor(private readonly stands: readonly Tile[], private readonly log: Log) {
+        this.watch = new CoverWatch(stands.length);
+    }
+
+    /** One move against the foe, at least a tick long. False when the pack casts no Strike. */
+    async act(foe: Npc): Promise<boolean> {
+        const stand = this.stands[this.watch.stand]!;
+        const me = here();
+        const body = bodyOrigin(foe.networkTile(), foe.size);
+        switch (this.watch.next({
+            tick: Game.tick(),
+            placed: atCover(stand),
+            reached: me !== null && besideBody(body, foe.size, me) && reader.selfBlows().length > 0,
+            clear: castFromCover(stand, foe)
+        })) {
+            case 'cast':
+                if (await castStrike(stand, foe, this.log)) this.casts++;
+                else if (!castableStrike()) return false;
+                else await Execution.delayTicks(1);
+                return true;
+            case 'place':
+                if (!(await stepTo(this.stands[this.watch.stand]!, this.log))) await Execution.delayTicks(1);
+                return true;
+            case 'lure':
+                return this.draw(stand, foe, body);
+            default:
+                await Execution.delayTicks(1);
+                return true;
+        }
+    }
+
+    // Why: a foe that wanders out of sight of the stand comes to it once hit, and a splash turns it as well as a hit does.
+    /** Steps out to where the foe can be shot, casts once and walks back to the stand. */
+    private async draw(stand: Tile, foe: Npc, body: { x: number; z: number }): Promise<boolean> {
+        const me = here();
+        const open = me ? Reachability.routeProbe(me, LURE_STEPS) : () => false;
+        const spot = lureTile(stand, tile => bodyGap(body, foe.size, tile), open, tile => castFromCover(tile, foe));
+        if (!spot) {
+            this.log(`no tile near ${stand} sees ${foe.name}`);
+            await Execution.delayTicks(1);
+            return true;
+        }
+        this.log(`drawing ${foe.name} to ${stand} from ${spot}`);
+        const spell = castableStrike();
+        if (!spell) return false;
+        const target = await stepTo(spot, this.log) ? afresh(foe) : undefined;
+        if (target && castFromCover(spot, target)) {
+            const runes = Inventory.count('Mind rune');
+            if (await Game.castOnNpc(spell, target)) {
+                await Execution.delayUntilTicks(() => EventSignal.pending() || Inventory.count('Mind rune') < runes, TAG_TICKS);
+            }
+        }
+        await stepTo(stand, this.log);
+        return true;
+    }
+}
+
+export interface CoverFight {
+    what: string;
+    stands: readonly Tile[];
+    foe(): Npc | null;
+    /** Ticks before the fight counts as stuck. */
+    guard: number;
+    log: Log;
+}
+
+/** Looks with the foe gone before the fight counts as won. */
+const MISSING_TO_WIN = 4;
+
+async function castDown({ what, stands, foe, guard, log }: CoverFight): Promise<boolean> {
+    const caster = new CoverCaster(stands, log);
+    const started = Game.tick();
+    for (let missing = 0; Game.tick() - started < guard;) {
+        if (EventSignal.pending()) return false;
+        await Sustain.run();
+        const target = foe();
+        if (!target) {
+            if (++missing >= MISSING_TO_WIN) break;
+            await Execution.delayTicks(1);
+            continue;
+        }
+        missing = 0;
+        if (!(await caster.act(target))) {
+            log(`${what}: no Strike left to cast after ${caster.casts}`);
+            return false;
+        }
+    }
+    const won = foe() === null && caster.casts > 0;
+    log(`${what}: ${won ? 'down' : 'not finished'} after ${caster.casts} casts from cover`);
+    return won;
+}
+
+/** Fights one foe to its death from cover. False when it could not be finished; the quest reads its stage and goes again. */
+export async function fightFromCover(fight: CoverFight): Promise<boolean> {
+    if (!(await readyStrikes(fight.log))) return false;
+    holdProtection('none');
+    try {
+        return await castDown(fight);
+    } finally {
+        holdProtection(null);
+    }
+}

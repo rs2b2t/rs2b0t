@@ -1,0 +1,135 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { reader } from '#/bot/adapter/ClientAdapter.js';
+import Tile from '#/bot/geometry/Tile.js';
+import { DirectNavigator } from '#/bot/event/webwalk/DirectNavigator.js';
+import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
+import { CoverCaster, fightFromCover } from '#/bot/api/ai/quests/coverFight.js';
+import { QuestPrayerState } from '#/bot/api/ai/quests/prayer.js';
+import { Autocast } from '#/bot/api/magic/Autocast.js';
+import { Equipment } from '#/bot/api/equipment/Equipment.js';
+import { EventSignal } from '#/bot/api/execution/EventSignal.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Game } from '#/bot/api/game/Game.js';
+import { Inventory } from '#/bot/api/inventory/Inventory.js';
+import { Npc } from '#/bot/api/model/Npc.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
+import { Sustain } from '#/bot/api/sustain/Sustain.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { stubProps } from '../../../lib/stubSingletons.js';
+
+const STAND = new Tile(100, 100, 0);
+const NEXT = new Tile(100, 101, 0);
+const quiet = () => {};
+
+let restore: (() => void)[];
+let here: Tile;
+let dest: Tile | null;
+let tick: number;
+let runes: number;
+let clicked: boolean;
+let casts: [number, number][];
+let blows: { damage: number; until: number }[];
+let foe: Npc | null;
+/** From which tiles the foe is in sight. */
+let sight: (from: { x: number; z: number }) => boolean;
+
+const foeAt = (x: number, z: number, size = 1) => {
+    const tile = new Tile(x, z, 0);
+    return new Npc({ index: 1, id: 795, name: 'Ice Queen', anim: -1, level: 111, size, tile, networkTile: tile,
+        distance: 5, ops: ['Attack'], inCombat: false, health: 0, totalHealth: 0, faceEntity: -1 });
+};
+
+function step(): void {
+    tick++;
+    if (clicked) { runes--; clicked = false; }
+    if (dest) here = here.translate(Math.sign(dest.x - here.x), Math.sign(dest.z - here.z));
+    if (dest?.equals(here)) dest = null;
+}
+
+beforeEach(() => {
+    here = STAND;
+    dest = null;
+    tick = 1;
+    runes = 50;
+    clicked = false;
+    casts = [];
+    blows = [];
+    foe = foeAt(105, 100);
+    sight = () => true;
+    restore = [
+        stubProps(reader, { serverTile: () => here, npcs: () => foe ? [foe.snap] : [], selfBlows: () => blows }),
+        stubProps(Reachability, { lineOfSight: from => sight(from), canReach: () => true, routeProbe: () => () => true }),
+        stubProps(EventSignal, { pending: () => false }),
+        stubProps(Autocast, { armed: () => false }),
+        stubProps(Game, { tick: () => tick, autoRetaliateOn: () => false, setAutoRetaliate: () => true,
+            castOnNpc: async () => { casts.push([here.x, here.z]); clicked = true; return true; } }),
+        stubProps(Inventory, { count: () => runes }),
+        stubProps(Equipment, { items: () => [] }),
+        stubProps(Skills, { effective: () => 1 }),
+        stubProps(Sustain, { run: async () => {} }),
+        stubProps(Traversal, { walkResilient: async () => { throw new Error('a short walk is a click'); } }),
+        stubProps(Execution, {
+            delayTicks: async () => step(),
+            delayUntilTicks: async (condition, ticks = 0) => {
+                for (let i = 0; i < ticks && !condition(); i++) step();
+                return condition();
+            }
+        }),
+        stubProps(DirectNavigator, { walk: async tile => { dest = new Tile(tile.x, tile.z, tile.level); return true; } })
+    ];
+});
+afterEach(() => { for (const undo of restore.reverse()) undo(); });
+
+describe('fighting from cover', () => {
+    test('walks to the stand, then casts from it', async () => {
+        here = STAND.translate(-3, 0);
+        const caster = new CoverCaster([STAND], quiet);
+        expect(await caster.act(foe!)).toBe(true);
+        expect(here).toMatchObject({ x: 100, z: 100 });
+        expect(casts).toEqual([]);
+        expect(await caster.act(foe!)).toBe(true);
+        expect(casts).toEqual([[100, 100]]);
+        expect(caster.casts).toBe(1);
+    });
+
+    test('a foe that stays out of sight is drawn from the nearest tile that sees it', async () => {
+        sight = from => from.x >= 103;
+        foe = foeAt(110, 100);
+        const caster = new CoverCaster([STAND], quiet);
+        for (let i = 0; i < 6; i++) expect(await caster.act(foe)).toBe(true);
+        expect(casts).toEqual([]);
+        expect(await caster.act(foe)).toBe(true);
+        expect(casts).toEqual([[103, 97]]);
+        expect(here).toMatchObject({ x: 100, z: 100 });
+    });
+
+    test('a blow from a foe beside the stand sends the account to the next one', async () => {
+        foe = foeAt(99, 100);
+        blows = [{ damage: 3, until: 99 }];
+        const caster = new CoverCaster([STAND, NEXT], quiet);
+        expect(await caster.act(foe)).toBe(true);
+        expect(here).toMatchObject({ x: 100, z: 101 });
+        expect(casts).toEqual([]);
+    });
+
+    test('a foe beside the stand that cannot swing is shot at like any other', async () => {
+        foe = foeAt(99, 100);
+        expect(await new CoverCaster([STAND, NEXT], quiet).act(foe)).toBe(true);
+        expect(casts).toEqual([[100, 100]]);
+    });
+
+    test('ends when the foe is down, with no protection prayer raised meanwhile', async () => {
+        const held: unknown[] = [];
+        restore.push(stubProps(Sustain, { run: async () => { held.push(QuestPrayerState.held); if (runes <= 47) foe = null; } }));
+        expect(await fightFromCover({ what: 'Ice Queen', stands: [STAND], foe: () => foe, guard: 100, log: quiet })).toBe(true);
+        expect(casts).toHaveLength(3);
+        expect(new Set(held)).toEqual(new Set(['none']));
+        expect(QuestPrayerState.held).toBeNull();
+    });
+
+    test('gives up when the pack pays for no Strike', async () => {
+        restore.push(stubProps(Sustain, { run: async () => { if (runes <= 48) runes = 0; } }));
+        expect(await fightFromCover({ what: 'Ice Queen', stands: [STAND], foe: () => foe, guard: 100, log: quiet })).toBe(false);
+        expect(casts).toHaveLength(2);
+    });
+});

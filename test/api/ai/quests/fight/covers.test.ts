@@ -1,0 +1,168 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, test } from 'bun:test';
+import Tile from '#/bot/geometry/Tile.js';
+import { canTravel } from '#/bot/event/webwalk/rsmod/StepValidator.js';
+import { CollisionFlag, CollisionType } from '#/bot/event/webwalk/rsmod/flags.js';
+import CollisionEngine from '#/bot/event/webwalk/rsmod/CollisionEngine.js';
+import { DEMON_COVER } from '#/bot/api/ai/quests/strikeCombat.js';
+import { SAFESPOT } from '#/bot/api/ai/quests/defs/familycrest/chronozon.js';
+import { TREE_SPIRIT_SAFESPOT } from '#/bot/api/ai/quests/defs/lostcityCombat.js';
+import { besideBody, bodyGap, COVERS, CoverWatch, lureTile, type CoverLook } from '#/bot/api/ai/quests/fight/covers.js';
+import { chase, gap, reaches, sees, waypoint, type Ground, type Point } from '../../../../../tools/nav/npcChase.js';
+import { arenaGround, FIXTURE, type Arena } from '../../../../../tools/nav/quest-arenas.js';
+
+const arenas = new Map((JSON.parse(readFileSync(FIXTURE, 'utf8')) as Arena[]).map(arena => [arena.name, arena]));
+const SPELL_RANGE = 10;
+const STEPS: readonly [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+
+/** Every tile a body can walk to from `from` without leaving `within`. */
+function walked({ flags, level }: Ground, from: Point, size: number, within: (tile: Point) => boolean): Point[] {
+    const tiles = [from];
+    const seen = new Set([`${from.x},${from.z}`]);
+    for (const { x, z } of tiles) {
+        for (const [dx, dz] of STEPS) {
+            const next = { x: x + dx, z: z + dz };
+            const key = `${next.x},${next.z}`;
+            if (seen.has(key) || (size > 1 && dx !== 0 && dz !== 0) || !within(next)) continue;
+            if (!canTravel(flags, level, x, z, dx, dz, size, 0, CollisionType.NORMAL)) continue;
+            seen.add(key);
+            tiles.push(next);
+        }
+    }
+    return tiles;
+}
+
+interface Foe {
+    name: string;
+    arena: string;
+    stands: readonly Tile[];
+    /** From the content: its map spawn, size, wander range, and the maxrange it chases to. */
+    spawn: [number, number];
+    size: number;
+    wander: number;
+    leash: number;
+    /** A tile the account comes in by. */
+    enter: [number, number];
+    /** Share of all its tiles a chase from which ends short of the first stand and in its sight. */
+    holds: number;
+}
+
+const FOES: Foe[] = [
+    { name: 'Dad', arena: 'dad', stands: COVERS.dad.stands, spawn: [2912, 3613], size: 3, wander: 5, leash: 50, enter: [2897, 3618], holds: 1 },
+    { name: 'the southern Troll General', arena: 'troll generals', stands: COVERS.trollGeneral.stands, spawn: [2822, 10073], size: 2, wander: 3, leash: 10, enter: [2836, 10090], holds: 1 },
+    { name: 'Delrith', arena: 'delrith', stands: COVERS.delrith.stands, spawn: [3229, 3369], size: 2, wander: 2, leash: 4, enter: [3226, 3364], holds: 0.9 },
+    { name: 'Kalrag', arena: 'kalrag', stands: COVERS.kalrag.stands, spawn: [2356, 9911], size: 3, wander: 8, leash: 10, enter: [2357, 9917], holds: 0.96 },
+    { name: 'Othainian', arena: 'iban demons', stands: COVERS.othainian.stands, spawn: [2122, 4562], size: 3, wander: 6, leash: 9, enter: [2122, 4572], holds: 1 },
+    { name: 'Doomion', arena: 'iban demons', stands: COVERS.doomion.stands, spawn: [2134, 4565], size: 3, wander: 6, leash: 9, enter: [2135, 4560], holds: 1 },
+    { name: 'Holthion', arena: 'iban demons', stands: COVERS.holthion.stands, spawn: [2132, 4554], size: 3, wander: 6, leash: 9, enter: [2135, 4560], holds: 1 },
+    { name: 'the Ice Queen', arena: 'ice queen', stands: COVERS.iceQueen.stands, spawn: [2866, 9956], size: 1, wander: 5, leash: 7, enter: [2866, 9960], holds: 0.6 },
+    { name: 'the Black demon', arena: 'grand tree caves', stands: [DEMON_COVER], spawn: [2484, 9862], size: 3, wander: 5, leash: 20, enter: [2472, 9865], holds: 1 },
+    { name: 'Chronozon', arena: 'chronozon', stands: [SAFESPOT], spawn: [3087, 9937], size: 3, wander: 5, leash: 8, enter: [3089, 9932], holds: 1 },
+    { name: 'the Tree spirit', arena: 'tree spirit', stands: [TREE_SPIRIT_SAFESPOT], spawn: [2860, 9737], size: 1, wander: 5, leash: 7, enter: [2860, 9731], holds: 0.75 }
+];
+
+function groundOf(name: string): Ground {
+    const arena = arenas.get(name)!;
+    return { flags: arenaGround(arena), level: arena.level };
+}
+const within = ([x, z]: [number, number], range: number) => (tile: Point) => Math.max(Math.abs(tile.x - x), Math.abs(tile.z - z)) <= range;
+
+describe('quest covers on the packed ground', () => {
+    test.each(FOES.map(foe => [foe.name, foe] as const))('%s is held off and stays in sight', (_name, foe) => {
+        const ground = groundOf(foe.arena);
+        const spawn = { x: foe.spawn[0], z: foe.spawn[1] };
+        const starts = walked(ground, spawn, foe.size, within(foe.spawn, foe.leash + 2));
+        const [stand] = foe.stands;
+        let held = 0;
+        for (const start of starts) {
+            if (gap({ ...start, size: foe.size }, stand!) === 0) continue;
+            const { rest } = chase(ground, { ...start, size: foe.size }, stand!);
+            if (rest && gap({ ...rest, size: foe.size }, stand!) <= SPELL_RANGE && sees(ground, stand!, { ...rest, size: foe.size })) held++;
+        }
+        expect(held / starts.length).toBeGreaterThanOrEqual(foe.holds);
+    });
+
+    test.each(FOES.map(foe => [foe.name, foe] as const))('%s follows to every stand, and the account walks to them', (_name, foe) => {
+        const ground = groundOf(foe.arena);
+        const open = walked(ground, { x: foe.enter[0], z: foe.enter[1] }, 1, within(foe.enter, 60));
+        for (const stand of foe.stands) {
+            const far = Math.max(Math.abs(stand.x - foe.spawn[0]), Math.abs(stand.z - foe.spawn[1]));
+            expect(far, `${stand} is past the ${foe.leash + 1} tiles it follows to`).toBeLessThanOrEqual(foe.leash + 1);
+            expect(open.some(tile => tile.x === stand.x && tile.z === stand.z), `no way to ${stand}`).toBe(true);
+        }
+    });
+});
+
+describe('the npc rules the covers are checked with', () => {
+    const field = (): Ground => {
+        const flags = new CollisionEngine();
+        for (let x = 0; x < 24; x++) for (let z = 0; z < 24; z++) flags.allocateIfAbsent(x, z, 0);
+        return { flags, level: 0 };
+    };
+
+    test('a foe on open ground reaches the account, and swings side by side but not corner to corner', () => {
+        for (const size of [1, 2, 3]) expect(chase(field(), { x: 3, z: 4, size }, { x: 12, z: 9 }).rest).toBeNull();
+        expect(reaches(field(), { x: 4, z: 4, size: 1 }, { x: 5, z: 4 })).toBe(true);
+        expect(reaches(field(), { x: 4, z: 4, size: 1 }, { x: 5, z: 5 })).toBe(false);
+    });
+
+    test('a wall between them stops the swing, and a full tile the shot too', () => {
+        const ground = field();
+        ground.flags.add(5, 4, 0, CollisionFlag.WALL_WEST);
+        expect(reaches(ground, { x: 4, z: 4, size: 1 }, { x: 5, z: 4 })).toBe(false);
+        ground.flags.add(8, 8, 0, CollisionFlag.LOC | CollisionFlag.LOC_PROJ_BLOCKER);
+        expect(sees(ground, { x: 6, z: 8 }, { x: 10, z: 8, size: 1 })).toBe(false);
+        expect(sees(ground, { x: 6, z: 9 }, { x: 10, z: 9, size: 1 })).toBe(true);
+    });
+
+    test('a big body aims at the tile beside the account that its own corner takes', () => {
+        expect(waypoint(field(), { x: 2, z: 10, size: 3 }, { x: 10, z: 10 })).toEqual({ x: 7, z: 10 });
+        expect(waypoint(field(), { x: 10, z: 2, size: 2 }, { x: 10, z: 10 })).toEqual({ x: 10, z: 8 });
+    });
+});
+
+describe('choosing the next move from cover', () => {
+    const look = (tick: number, change: Partial<CoverLook> = {}): CoverLook => ({ tick, placed: true, reached: false, clear: true, ...change });
+
+    test('walks to the stand first, then casts while the foe is in sight', () => {
+        const watch = new CoverWatch(2);
+        expect(watch.next(look(1, { placed: false }))).toBe('place');
+        expect(watch.next(look(2))).toBe('cast');
+    });
+
+    test('waits for a foe out of sight before going to draw it', () => {
+        const watch = new CoverWatch(1);
+        expect(watch.next(look(1))).toBe('cast');
+        expect(watch.next(look(4, { clear: false }))).toBe('wait');
+        expect(watch.next(look(7, { clear: false }))).toBe('lure');
+        expect(watch.next(look(8, { clear: false }))).toBe('wait');
+    });
+
+    test('a foe that gets beside the account sends it to the next stand, or to draw the foe again', () => {
+        const watch = new CoverWatch(2);
+        expect(watch.next(look(1, { reached: true }))).toBe('place');
+        expect(watch.stand).toBe(1);
+        expect(watch.next(look(2, { placed: false, reached: true }))).toBe('place');
+        expect(watch.stand).toBe(1);
+        expect(new CoverWatch(1).next(look(1, { reached: true }))).toBe('lure');
+    });
+});
+
+describe('drawing a foe out', () => {
+    const stand = new Tile(100, 100, 0);
+    const foe = { x: 116, z: 100 };
+    const from = (tile: Tile) => bodyGap(foe, 1, tile);
+
+    test('takes the nearest open tile in range, and keeps its distance where it can', () => {
+        const clear = (tile: Tile) => from(tile) <= 10;
+        expect(lureTile(stand, from, () => true, clear)).toMatchObject({ x: 106 });
+        expect(lureTile(stand, from, tile => tile.x >= 110, clear)).toMatchObject({ x: 110 });
+        expect(lureTile(stand, from, () => false, clear)).toBeNull();
+    });
+
+    test('a foe is beside the account side by side only', () => {
+        expect(besideBody({ x: 4, z: 4 }, 2, { x: 6, z: 5 })).toBe(true);
+        expect(besideBody({ x: 4, z: 4 }, 2, { x: 6, z: 6 })).toBe(false);
+        expect(besideBody({ x: 4, z: 4 }, 2, { x: 5, z: 5 })).toBe(false);
+    });
+});

@@ -71,7 +71,7 @@ export function protectionLevel(pray: QuestPrayer): number {
 /** Shared Prayer upkeep for one-shot steps, Sustain loops, and long-running fight loops. */
 export const QuestPrayerState = {
     current: null as QuestPrayer | null,
-    held: null as ProtectionKind | null,
+    held: null as ProtectionKind | 'none' | null,
     steady: false,
     warned: false,
     log: null as ((m: string) => void) | null
@@ -86,8 +86,8 @@ export function setQuestPrayer(pray: QuestPrayer | null | undefined, log: ((m: s
 }
 
 /** Why: the module-wide upkeep drops protection whenever combat pauses, so a fight step holds its own until it ends; null releases it. */
-/** Why: each press drops a spell that is waiting to be cast, so a fight that casts its own spells keeps the prayer steady. */
-export function holdProtection(kind: ProtectionKind | null, steady = false): void {
+/** Why: each press drops a spell that is waiting to be cast, so a fight that casts its own spells keeps the prayer steady, and one from cover takes 'none'. */
+export function holdProtection(kind: ProtectionKind | 'none' | null, steady = false): void {
     QuestPrayerState.held = kind;
     QuestPrayerState.steady = kind !== null && steady;
 }
@@ -100,6 +100,10 @@ function flicks(kind: ProtectionKind): boolean {
 /** Spend at most one tick holding the running quest's protection prayer. True when a tick was spent. */
 export async function prayerUpkeep(): Promise<boolean> {
     const held = QuestPrayerState.held;
+    if (held === 'none') {
+        PrayerFlick.stop();
+        return false;
+    }
     const pray = held ? { protect: held } : QuestPrayerState.current;
     if (!pray) {
         return false;

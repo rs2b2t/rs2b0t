@@ -60,7 +60,7 @@ protections are held.
 [`prayerUpkeep()`](../../src/bot/api/ai/quests/prayer.ts) flicks whenever a quest's declared
 protection is melee, and drinks a dose at `FLICK_FLOOR` (8 points) instead of `PRAYER_FLOOR` (25).
 A fight that casts its own spells calls `holdProtection(kind, true)`, as each press would drop the
-spell that is waiting.
+spell that is waiting. One fought [from cover](quest-covers.md) calls `holdProtection('none')`.
 
 ## See also
 

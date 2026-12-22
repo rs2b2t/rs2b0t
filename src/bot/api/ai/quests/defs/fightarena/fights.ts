@@ -148,13 +148,11 @@ export async function runFight(fight: ArenaFight, log: (m: string) => void): Pro
                 }
                 continue;
             }
-            if (await castStrike(cover, npc, log)) {
-                swings++;
-            } else {
+            if (!(await castStrike(cover, npc, log))) {
                 log(`${fight.what}: no cast landed from cover`);
                 return 'stuck';
             }
-            await Execution.delayTicks(1);
+            swings++;
         }
         log(`${fight.what}: gave up after ${fight.guard} ticks (${swings} attacks)`);
         return 'stuck';

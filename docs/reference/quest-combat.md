@@ -18,8 +18,9 @@ equipped staff's elemental runes.
 Fight Arena lures around the northern rock, Grand Tree uses the root passage, and Witch's
 House uses the southern gap for the bear and a northeast corner lure for the wolf. Its first
 two forms use ordinary Strike casts. Casting disables retaliation and staff autocast, removes
-melee equipment, and checks position, range and line of sight before each cast. Lost City keeps
-its existing Tree Spirit lure.
+equipment that lowers magic attack, and checks position, range and line of sight before each cast.
+Lost City keeps its existing Tree Spirit lure. The tiles other fights cast from, and how they are
+checked, are in [Quest covers](quest-covers.md).
 
 ## Prayer
 
@@ -83,6 +84,7 @@ the crystal respawns, then proceeds to King Arthur instead of repeating the alta
 ## See also
 
 - [Prayer flicking](prayer-flicking.md)
+- [Quest covers](quest-covers.md)
 - [Quest fight model](quest-fight-model.md)
 - [Quest provisioning](quest-provisioning.md)
 - [Quest engine](quest-engine.md)

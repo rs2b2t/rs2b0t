@@ -71,13 +71,13 @@ export function prepareStrikeStaff(snap: QuestSnapshot, keep: readonly string[] 
     } };
 }
 
-export function prepareStrikes(snap: QuestSnapshot, keep: readonly string[] = [], wielded: string[] = [...snap.worn]): QuestStep | null {
+export function prepareStrikes(snap: QuestSnapshot, keep: readonly string[] = [], wielded: string[] = [...snap.worn], wanted = STRIKE_CASTS): QuestStep | null {
     const strongest = strikeSpell(snap.magic ?? 1);
     if (!strongest) return { kind: 'wait', reason: 'need Magic 1 for Strike spells' };
     const supplied = castsAvailable(strongest, wielded, rune => (snap.inv.get(rune.toLowerCase()) ?? 0)
-        + (snap.bankKnown ? snap.bank?.get(rune.toLowerCase()) ?? 0 : 0)) >= STRIKE_CASTS;
+        + (snap.bankKnown ? snap.bank?.get(rune.toLowerCase()) ?? 0 : 0)) >= wanted;
     const spell = supplied ? strongest : suppliedStrike(snap.magic ?? 1, wielded) ?? strongest;
-    const casts = Math.ceil(STRIKE_CASTS * STRIKE_MAX_HITS[strongest]! / STRIKE_MAX_HITS[spell]!);
+    const casts = Math.ceil(wanted * STRIKE_MAX_HITS[strongest]! / STRIKE_MAX_HITS[spell]!);
     const missing = (runesPerCast(spell, wielded) ?? []).map(({ rune, count }) => ({
         name: rune, qty: count * casts - (snap.inv.get(rune.toLowerCase()) ?? 0)
     })).filter(item => item.qty > 0);
