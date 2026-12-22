@@ -365,3 +365,10 @@ describe('tai bwo wannai trio module', () => {
         expect(tbwt.bank).not.toBe('nearest');
     });
 });
+
+test('all four done with the quest still open goes back to Tiadeche', () => {
+    const step = decide(snap({
+        lubufu: TB_LUBUFU.COMPLETE, tamayu: TB_TAMAYU.COMPLETE, tinsay: TB_TINSAY.COMPLETE, tiadeche: TB_TIADECHE.COMPLETE
+    }));
+    expect(step).toMatchObject({ kind: 'custom', name: 'hear Tiadeche out about the village' });
+});

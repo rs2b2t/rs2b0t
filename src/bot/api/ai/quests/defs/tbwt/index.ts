@@ -307,7 +307,8 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (tiadeche < TB_TIADECHE.COMPLETE) {
         return tiadecheManualLeg(snap);
     }
-    return wait('all four brothers are done — waiting for the quest varp to catch up');
+    // Why: the quest moves on only at the end of a brother's last talk, so one cut short is had again.
+    return custom('hear Tiadeche out about the village', meetTiadeche);
 }
 
 function observe(snap: QuestSnapshot): string[] {

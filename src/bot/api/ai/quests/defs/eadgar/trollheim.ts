@@ -1,5 +1,5 @@
 import { itemName } from '#/bot/data/itemName.js';
-import { customStep, waitStep } from '../../engine/questSteps.js';
+import { customStep, prepareItem } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
@@ -72,7 +72,7 @@ function sourceRanarrVial(snap: QuestSnapshot): QuestStep | null {
     }
     if (held(snap, ER_ITEM.RANARR) === 0) {
         if (banked(snap, ER_ITEM.RANARR) === 0) {
-            return waitStep('no Ranarr weed and no Unfinished potion in the bank — no shop in 2004 sells either');
+            return prepareItem(ER_ITEM.RANARR.name);
         }
         return withdrawById(snap, ER_ITEM.RANARR.id, ER_ITEM.RANARR.name);
     }

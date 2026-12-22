@@ -436,14 +436,13 @@ describe("Eadgar's Ruse decide — the quest legs", () => {
         expect(customName(canMix)).toBe('mix a ranarr potion (unf)');
     });
 
-    // Why: no 2004 shop sells a ranarr weed or a ranarr potion (unf), so an empty bank is a park
-    // with a reason rather than a walk that will never find one.
-    test('stage 80 parks honestly when there is no ranarr weed anywhere', () => {
+    // Why: no 2004 shop sells a ranarr weed or a ranarr potion (unf), so an empty bank asks the preparation for one.
+    test('stage 80 asks for a ranarr weed when there is none anywhere', () => {
         const step = decide(ready({
             stage: EADGAR_STAGE.NEEDS_POTION,
             inv: [[ER_ITEM.GROUND_THISTLE, 1]]
         }));
-        expect(step.kind === 'wait' && step.reason).toContain('no Ranarr weed');
+        expect(step).toMatchObject({ kind: 'wait', prepareItems: [{ item: 'Ranarr weed', count: 1 }] });
     });
 
     test('stages 85 to 87 run the parrot back through Eadgar to Burntmeat', () => {

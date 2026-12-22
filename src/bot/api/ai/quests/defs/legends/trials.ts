@@ -456,6 +456,21 @@ function findBook(): GroundItem | null {
     return GroundItems.query().where(item => item.id === LQ_ID.BOOK_OF_BINDING).within(20).nearest();
 }
 
+// Why: the gems stay placed after the book is gone, and a search of any carved rock then conjures it again.
+
+/** Have the book back from the rocks once all 7 gems are in. */
+function conjureAgain(log: (m: string) => void): Promise<boolean> {
+    return promptLoc({
+        name: LQ_LOC.CARVED_ROCK,
+        op: 'Search',
+        near: GEM_ROCKS[0]!.rock,
+        within: 4,
+        id: LQ_LOC_ID.GEM_ROCK,
+        expect: () => findBook() !== null,
+        expectMs: BOOK_MS
+    }, log);
+}
+
 /** Take the Book of Binding once the seventh gem has conjured it. */
 export async function takeBookOfBinding(log: (m: string) => void): Promise<boolean> {
     if (heldId(LQ_ID.BOOK_OF_BINDING) > 0) {
@@ -465,7 +480,7 @@ export async function takeBookOfBinding(log: (m: string) => void): Promise<boole
         return false;
     }
     // The conjuring is a 13-tick cutscene that blows you to the middle of the room.
-    if (!(await Execution.delayUntil(() => findBook() !== null, BOOK_MS))) {
+    if (!(await Execution.delayUntil(() => findBook() !== null, BOOK_MS)) && !(await conjureAgain(log))) {
         log('the seven gems are placed but no book appeared');
         return false;
     }

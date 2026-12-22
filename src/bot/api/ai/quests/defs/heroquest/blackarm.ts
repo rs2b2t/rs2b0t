@@ -296,6 +296,10 @@ export function blackarmArmbandStep(snap: QuestSnapshot, stage: number): QuestSt
             }
             return customStep('give Katrine the candlestick', handInCandlestick);
 
+        // Why: `katrine.rs2` gives a spare for the asking once the first one is neither held nor banked.
+        case HERO_STAGE.BLACKARM_ARMBAND:
+            return customStep('ask Katrine for a spare armband', handInCandlestick);
+
         default:
             return null;
     }

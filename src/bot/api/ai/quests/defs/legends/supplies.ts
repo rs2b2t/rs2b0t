@@ -158,8 +158,14 @@ export function source(snap: QuestSnapshot, item: LqItem, qty: number, shop: Sho
     if (have >= qty) {
         return null;
     }
-    return fromBank(snap, item, qty)
-        ?? { kind: 'buy', item: item.name, qty: Math.max(stock, qty) - have, shop, estGp, bank };
+    const stocked = fromBank(snap, item, qty);
+    if (stocked) {
+        return stocked;
+    }
+    // Why: no counter on Karamja sells a rune axe, so asking Jiminua for one buys nothing.
+    return item.id === LQ_ID.RUNE_AXE
+        ? prepareItem(item.name, qty)
+        : { kind: 'buy', item: item.name, qty: Math.max(stock, qty) - have, shop, estGp, bank };
 }
 
 /** Bank only, nothing in the game sells this. */
@@ -168,7 +174,7 @@ export function bankOnly(snap: QuestSnapshot, item: LqItem, qty: number): QuestS
         return null;
     }
     return fromBank(snap, item, qty)
-        ?? (item.id === LQ_ID.LOCKPICK || item.id === LQ_ID.UNPOWERED_ORB ? prepareItem(item.name, qty) : waitStep(`no ${item.name} in the pack or the bank, and no shop stocks one`));
+        ?? ([LQ_ID.LOCKPICK, LQ_ID.UNPOWERED_ORB, LQ_ID.COSMIC_RUNE].some(id => id === item.id) ? prepareItem(item.name, qty) : waitStep(`no ${item.name} in the pack or the bank, and no shop stocks one`));
 }
 
 export function coinTopUp(snap: QuestSnapshot, want = COIN_CARRY, bank?: Tile): QuestStep | null {

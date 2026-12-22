@@ -4,7 +4,7 @@ import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { DIG_ID, DIG_ITEM, DIG_NPC, DIG_TILE, DIG_ZONE, inAltarCave, inDigCave, inShaftWest } from './areas.js';
 import { barrelLeg, blastLeg, chestLeg, leaveCaveStep, mixStep, tabletLeg, westShaftLeg } from './caves.js';
-import { bankedId, heldId, useOnNpcId } from './common.js';
+import { bankedId, heldId, talkToNpcId, useOnNpcId } from './common.js';
 import {
     DELIVER_GREEN,
     DELIVER_ORANGE,
@@ -131,6 +131,17 @@ function thirdExamPlan(snap: QuestSnapshot): QuestStep {
         ?? panFor(DIG_ID.UNCUT_OPAL, 'pan the river for an opal');
 }
 
+// Why: the site gives up no second talisman once the expert has seen one, and only he knows the letter was handed over, so a dig that finds none ends by asking him for another.
+
+/** Dig for the talisman, else ask the expert to write a lost letter again. */
+async function digForTalisman(log: (m: string) => void): Promise<boolean> {
+    if (await digUntil(DIG_ZONE.LEVEL3, () => Inventory.countById(DIG_ID.TALISMAN) > 0, log)) {
+        return true;
+    }
+    await talkToNpcId(DIG_NPC.EXPERT, DIG_TILE.EXPERT, ['I lost the letter you gave me.', 'No thanks.'], log);
+    return Inventory.countById(DIG_ID.EXPERT_SCROLL) > 0;
+}
+
 /** Stage 5: find something on the site worth showing the expert, and take his letter to a workman. */
 function impressPlan(snap: QuestSnapshot): QuestStep {
     if (heldId(snap, DIG_ID.EXPERT_SCROLL) > 0) {
@@ -139,6 +150,10 @@ function impressPlan(snap: QuestSnapshot): QuestStep {
     }
     if (heldId(snap, DIG_ID.TALISMAN) > 0) {
         return useOnExpert(DIG_ID.TALISMAN, 'show the Zarosian talisman to the expert', () => Inventory.countById(DIG_ID.EXPERT_SCROLL) > 0);
+    }
+    const letter = fromBank(snap, DIG_ID.EXPERT_SCROLL, DIG_ITEM.EXPERT_SCROLL);
+    if (letter) {
+        return letter;
     }
     const trowel = trowelStep(snap);
     if (trowel) {
@@ -153,8 +168,7 @@ function impressPlan(snap: QuestSnapshot): QuestStep {
             ?? custom('pickpocket the workmen for a specimen brush', log =>
                 pickpocketWorkman(() => Inventory.countById(DIG_ID.SPECIMEN_BRUSH) > 0, log));
     }
-    return custom('dig the level 3 site for a find', log =>
-        digUntil(DIG_ZONE.LEVEL3, () => Inventory.countById(DIG_ID.TALISMAN) > 0, log));
+    return custom('dig the level 3 site for a find', digForTalisman);
 }
 
 /** Stage 6: 4 chemicals, 2 of them out of the shaft and the river bank. */

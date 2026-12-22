@@ -28,7 +28,8 @@ const SUPPLIES: Readonly<Record<string, readonly Supply[]>> = {
     tbwt: supplies('Small fishing net', 'Seaweed'),
     upass: supplies(['Bronze arrow', PASS_ARROW_TARGET], 'Tinderbox', 'Spade', 'Bucket'),
     regicide: supplies('Spade'),
-    legends: supplies('Rune axe', 'Lockpick', 'Unpowered orb', ['Cosmic rune', 3], ['Prayer potion(4)', 3])
+    // Why: the magic gate eats an orb and its runes on every descent, and the quest goes down twice.
+    legends: supplies('Rune axe', 'Lockpick', ['Unpowered orb', 2], ['Cosmic rune', 6], ['Prayer potion(4)', 3])
 };
 const FOOD_COUNTS: Readonly<Record<string, number>> = {
     squire: 8, haunted: 8, hunt: 8, blackarmgang: 8, gobdip: 8, demon: 8,

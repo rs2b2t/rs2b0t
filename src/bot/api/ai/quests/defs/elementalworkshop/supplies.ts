@@ -358,7 +358,7 @@ export function surfaceLoadout(snap: QuestSnapshot, needBellowsFix: boolean, nee
         return { kind: 'grabGround', item: 'Bronze pickaxe', anchor: PICKAXE_SPAWN, waitIfMissing: true };
     }
     if (held(snap, EW_ITEM.HAMMER.id) === 0 && banked(snap, EW_ITEM.HAMMER.id) === 0) {
-        return waitStep('need a Hammer in the bank to smith the Elemental shield');
+        return prepareItem(EW_ITEM.HAMMER.name);
     }
     if (needBellowsFix && held(snap, EW_ITEM.THREAD.id) < THREAD_NEED && banked(snap, EW_ITEM.THREAD.id) === 0) {
         return prepareItem(EW_ITEM.THREAD.name, THREAD_NEED);
