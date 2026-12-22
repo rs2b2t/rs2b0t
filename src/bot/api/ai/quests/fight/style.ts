@@ -3,10 +3,11 @@ import type Tile from '../../../../geometry/Tile.js';
 import { foodHealAmount } from '../../../combat/food.js';
 import type { QuestSnapshot, QuestStep } from '../engine/types.js';
 import { FOOD_FLOAT, QUEST_RATIONS, QuestFood } from '../food.js';
+import { kitStep, meleeKit } from '../kit.js';
 import { strikeCasts, strikeLevel, strikesFor, strikesLeft } from '../strike.js';
 import type { CastFoe } from './casts.js';
 import type { Cover } from './covers.js';
-import { fightAccount, leastBites, rationStep, type PlannedFight } from './plan.js';
+import { fightAccount, leastBites, rationStep, wearing, type PlannedFight } from './plan.js';
 
 export type FightStyle = 'melee' | 'cast';
 
@@ -24,7 +25,6 @@ const STILL_THERE = 15;
 /** Whether the account is by one of a cover's stands with a Strike left to cast. */
 export const stillShooting = (snap: QuestSnapshot, { stands }: Pick<Cover, 'stands'>): boolean =>
     stands.some(stand => snap.tile && stand.distanceTo(snap.tile) <= STILL_THERE) && strikesLeft(snap);
-
 
 // Why: an account that wins by hand on the food every quest carries is done sooner that way, so only one that would need more goes for runes.
 /** How the account takes the fight; by hand while a level is unread or neither way wins. */
@@ -46,4 +46,11 @@ export function handSupplies(snap: QuestSnapshot, fight: Pick<OpenFight, 'melee'
 export function fightSupplies(snap: QuestSnapshot, fight: OpenFight, bank?: Tile, keep: readonly string[] = []): QuestStep | null {
     if (fightStyle(snap, fight) === 'melee') return handSupplies(snap, fight, bank);
     return stillShooting(snap, fight.cover) ? null : strikesFor(snap, fight.cast, keep);
+}
+
+/** The same for an account that puts its own melee kit on first, where the fight is won by hand in it. */
+export function kittedSupplies(snap: QuestSnapshot, fight: OpenFight, bank?: Tile, keep: readonly string[] = []): QuestStep | null {
+    const kit = meleeKit(snap);
+    const byHand = fightStyle(wearing(snap, kit.map(({ name }) => name)), fight) === 'melee';
+    return (byHand ? kitStep(snap, kit) : null) ?? fightSupplies(snap, fight, bank, keep);
 }

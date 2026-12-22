@@ -19,6 +19,8 @@ import { atCover, castableStrike, castFromCover, castStrike, readyStrikes } from
 type Log = (m: string) => void;
 
 const WALK = { radius: 0, attempts: 2, timeoutMs: 60_000 } as const;
+/** The way to the fight from wherever the runes were packed. */
+const APPROACH = { radius: 0, attempts: 3, timeoutMs: 300_000 } as const;
 /** Ticks a short walk may stand still before the walker takes it over. */
 const STALL_TICKS = 3;
 const LURE_STEPS = 2048;
@@ -27,6 +29,11 @@ const TAG_TICKS = 6;
 const WANDER_REACH = 9;
 
 const here = () => reader.serverTile() ?? Game.tile();
+const nearest = (stands: readonly Tile[]): Tile => {
+    const me = here();
+    const far = (stand: Tile): number => me ? stand.distanceTo(me) : 0;
+    return [...stands].sort((a, b) => far(a) - far(b))[0]!;
+};
 const afresh = (foe: Npc) => Npcs.all().find(npc => npc.index === foe.index && npc.id === foe.id);
 
 /** Walks a short way at a click a stall, eating on the way; the walker takes over what a click cannot reach. */
@@ -102,11 +109,9 @@ export class CoverCaster {
     // Why: past its leash the foe never comes, and a step in to draw it would put the account in its reach.
     /** Casts from the nearest stand that sees the foe, and waits out its wandering when none does. */
     private async wait(foe: Npc): Promise<boolean> {
-        const me = here();
         const body = bodyOrigin(foe.networkTile(), foe.size);
-        const far = (stand: Tile): number => me ? stand.distanceTo(me) : 0;
         const open = this.stands.filter(stand => castFromCover(stand, foe) && bodyGap(body, foe.size, stand) <= WANDER_REACH);
-        const stand = [...open.length > 0 ? open : this.stands].sort((a, b) => far(a) - far(b))[0]!;
+        const stand = nearest(open.length > 0 ? open : this.stands);
         if (atCover(stand) && open.length > 0) return this.cast(stand, foe);
         if (atCover(stand) || !(await stepTo(stand, this.log))) await Execution.delayTicks(1);
         return true;
@@ -166,7 +171,14 @@ export interface CoverFight {
 /** Looks with the foe gone before the fight counts as won. */
 const MISSING_TO_WIN = 4;
 
+/** Walks to where the fight starts: the best stand, or past a leash the nearest. */
+async function approach({ stands, beyond }: Cover, log: Log): Promise<boolean> {
+    const stand = beyond ? nearest(stands) : stands[0]!;
+    return atCover(stand) || Traversal.walkResilient(stand, { ...APPROACH, log });
+}
+
 async function castDown({ what, cover, foe = followFoe(cover.ids), guard, stop = () => false, log }: CoverFight): Promise<boolean> {
+    if (!foe() && !(await approach(cover, log))) return false;
     const caster = new CoverCaster(cover, log);
     const started = Game.tick();
     for (let missing = 0; Game.tick() - started < guard;) {

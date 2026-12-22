@@ -95,7 +95,7 @@ export function questPreparationRequest(
     const count = (name: string): number => stock.get(name.toLowerCase()) ?? 0;
     const has = (...names: string[]): boolean => names.some(name => count(name) > 0);
     for (const requirement of module.record.requirements.skills ?? []) skill(requirement.skill, requirement.level);
-    if (module.pray && id !== 'troll') skill('prayer', PROTECT[module.pray.protect]);
+    if (module.pray && !module.pray.optional) skill('prayer', PROTECT[module.pray.protect]);
     if (id === 'upass') skill('ranged', 25);
     const items: Supply[] = [];
     if (status === 'notStarted') {

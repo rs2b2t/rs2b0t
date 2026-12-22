@@ -90,7 +90,6 @@ export const HERO_NPC = {
     FIREBIRD: 139,
     CHAOS_DRUID: 181,
     LAVA_FISH: 800,
-    JAILER: 201,
     VELRAK: 798,
     GERRANT: 558,
     JATIX: 587,
@@ -174,8 +173,7 @@ export const HERO_TILE = {
     TAVERLEY_LADDER: new Tile(2884, 3398, 0),
     TAVERLEY_DUNGEON: new Tile(2884, 9798, 0),
     CHAOS_DRUIDS: new Tile(2932, 9849, 0),
-    /** Where the Jailer patrols, outside Velrak's cell. */
-    JAILER: new Tile(2932, 9693, 0),
+
     // Why: `dungeonjail` is a south wall, so `check_axis` reads the door's own row as the outside.
     /** North of the cell door, where the jail key is used on it. */
     JAIL_DOOR: new Tile(2931, 9690, 0),

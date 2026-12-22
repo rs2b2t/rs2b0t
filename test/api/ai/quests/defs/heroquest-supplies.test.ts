@@ -251,6 +251,40 @@ describe('the firebird feather chain', () => {
 });
 
 
+describe('the fights of the lava eel and the feather by level', () => {
+    const LOW = { attack: 30, strength: 30, defence: 30, hitpoints: 33, prayerLevel: 1, prayer: 1, magic: 13 };
+    const HIGH = { attack: 80, strength: 80, defence: 80, hitpoints: 80, prayerLevel: 60, prayer: 60, magic: 1 };
+    const RUNES = new Map([['mind rune', 400], ['air rune', 1200], ['fire rune', 1600]]);
+    const KEYLESS = new Map([[HERO_ID.OILY_ROD, 1], [HERO_ID.FISHING_BAIT, 40]]);
+
+    beforeEach(() => { spyOn(Skills, 'level').mockReturnValue(50); QuestFood.name = 'Lobster'; });
+    afterEach(() => mock.restore());
+
+    test('an account that would lose to the Jailer packs Strike runes, and shoots him with them', () => {
+        expect(eelStep(snap({ ...LOW, invIds: KEYLESS }))).toMatchObject({ kind: 'buy' });
+        expect(name(eelStep(snap({ ...LOW, invIds: KEYLESS, inv: RUNES })))).toContain('kill the Jailer');
+    });
+
+    test('a strong one puts on its own kit and goes', () => {
+        expect(eelStep(snap({ ...HIGH, invIds: KEYLESS, bankIds: new Map([[1333, 1]]) }))).toMatchObject({ kind: 'withdraw', items: [{ id: 1333 }] });
+        expect(name(eelStep(snap({ ...HIGH, invIds: KEYLESS, wornIds: new Set([1333]) })))).toContain('kill the Jailer');
+    });
+
+    test('the Ice Queen is shot by an account that would lose to her, with the pickaxe and food for the way', () => {
+        const pack = new Map([...RUNES, ['lobster', 8]]);
+        expect(featherStep(snap(LOW))).toMatchObject({ kind: 'buy' });
+        expect(featherStep(snap({ ...LOW, inv: RUNES }))).toMatchObject({ kind: 'grabGround', item: 'Bronze pickaxe' });
+        expect(featherStep(snap({ ...LOW, inv: RUNES, invIds: new Map([[1265, 1]]) }))).toMatchObject({ kind: 'withdraw', items: [{ name: 'Lobster', qty: 8 }] });
+        expect(name(featherStep(snap({ ...LOW, inv: pack, invIds: new Map([[1265, 1]]) })))).toContain('shoot the Ice Queen');
+    });
+
+    test('and fought by hand by one whose kit wins', () => {
+        const worn = new Set([1113, 1079, 1303]);
+        const pack = { inv: new Map([['lobster', 20]]), invIds: new Map([[1265, 1]]) };
+        expect(name(featherStep(snap({ ...HIGH, ...pack, wornIds: worn })))).toContain('kill the Ice Queen');
+    });
+});
+
 test('the Ice Queen leg withdraws a banked pickaxe without replacing the combat weapon', () => {
     const level = spyOn(Skills, 'level').mockReturnValue(50);
     try {

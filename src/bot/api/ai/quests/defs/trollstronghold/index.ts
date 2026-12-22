@@ -643,7 +643,7 @@ function warnTrollStrongholdReadiness(): string | null {
 
 export const trollstronghold: QuestModule = {
     record: questRecord('troll'),
-    pray: { protect: 'melee', potions: 2 },
+    pray: { protect: 'melee', potions: 2, optional: true },
     autoRetaliate: snap => !shoots(snap),
     bank: FALADOR_WEST_BANK,
     grind: ['Dad', 'Troll General', 'Twig', 'Berry'],

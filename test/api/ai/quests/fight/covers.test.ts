@@ -56,6 +56,7 @@ const FOES: Foe[] = [
     { name: 'Doomion', arena: 'iban demons', stands: COVERS.doomion.stands, spawn: [2134, 4565], size: 3, wander: 6, leash: 9, enter: [2135, 4560], holds: 1 },
     { name: 'Holthion', arena: 'iban demons', stands: COVERS.holthion.stands, spawn: [2132, 4554], size: 3, wander: 6, leash: 9, enter: [2135, 4560], holds: 1 },
     { name: 'the Ice Queen', arena: 'ice queen', stands: COVERS.iceQueen.stands, spawn: [2866, 9956], size: 1, wander: 5, leash: 7, enter: [2866, 9960], holds: 0.6 },
+    { name: 'the Jailer', arena: 'jailer', stands: COVERS.jailer.stands, spawn: [2933, 9693], size: 1, wander: 5, leash: 7, enter: [2932, 9693], holds: 0.9 },
     { name: 'the southern Entrana zombie', arena: 'entrana zombies', stands: COVERS.entranaZombie.stands, spawn: [2846, 9756], size: 1, wander: 9, leash: 11, enter: [2822, 9774], holds: 0.68 },
     { name: 'the nearest Entrana zombie', arena: 'entrana zombies', stands: COVERS.entranaZombie.stands, spawn: [2842, 9766], size: 1, wander: 9, leash: 11, enter: [2822, 9774], holds: 0.39 },
     { name: 'the Black demon', arena: 'grand tree caves', stands: [DEMON_COVER], spawn: [2484, 9862], size: 3, wander: 5, leash: 20, enter: [2472, 9865], holds: 1 },

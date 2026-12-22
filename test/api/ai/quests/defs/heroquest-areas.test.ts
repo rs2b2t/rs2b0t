@@ -15,6 +15,7 @@ import {
     inYard,
     onEntrana
 } from '#/bot/api/ai/quests/defs/heroquest/areas.js';
+import { COVERS } from '#/bot/api/ai/quests/fight/covers.js';
 import type { WorldTile } from '#/bot/adapter/ClientAdapter.js';
 
 const at = (x: number, z: number, level = 0): WorldTile => ({ x, z, level } as WorldTile);
@@ -121,7 +122,7 @@ describe("hero's quest Taverley pockets", () => {
         expect(inVelrakCell(HERO_TILE.JAIL_DOOR_INNER as unknown as WorldTile)).toBe(true);
         expect(inVelrakCell(HERO_TILE.VELRAK as unknown as WorldTile)).toBe(true);
         expect(inVelrakCell(HERO_TILE.JAIL_DOOR as unknown as WorldTile)).toBe(false);
-        expect(inVelrakCell(HERO_TILE.JAILER as unknown as WorldTile)).toBe(false);
+        expect(inVelrakCell(COVERS.jailer.stands[0] as unknown as WorldTile)).toBe(false);
     });
 
     // Why: the chaos druid camp and the dungeon ladder are both in the main component; a predicate that
@@ -129,7 +130,7 @@ describe("hero's quest Taverley pockets", () => {
     test('the ladder, the druids and the jail are all outside the deep dungeon', () => {
         expect(inDeepDungeon(HERO_TILE.TAVERLEY_DUNGEON as unknown as WorldTile)).toBe(false);
         expect(inDeepDungeon(HERO_TILE.CHAOS_DRUIDS as unknown as WorldTile)).toBe(false);
-        expect(inDeepDungeon(HERO_TILE.JAILER as unknown as WorldTile)).toBe(false);
+        expect(inDeepDungeon(COVERS.jailer.stands[0] as unknown as WorldTile)).toBe(false);
         expect(inDeepDungeon(HERO_TILE.VELRAK as unknown as WorldTile)).toBe(false);
     });
 

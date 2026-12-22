@@ -81,6 +81,20 @@ beforeEach(() => {
 afterEach(() => { for (const undo of restore.reverse()) undo(); });
 
 describe('fighting from cover', () => {
+    test('from afar it walks to the best stand first, and past a leash to the nearest', async () => {
+        const seen = foe;
+        const far = STAND.translate(6, 1);
+        const walks: Tile[] = [];
+        restore.push(stubProps(Traversal, { walkResilient: async tile => { here = new Tile(tile.x, tile.z, tile.level); walks.push(here); foe = seen; return true; } }));
+        restore.push(stubProps(Game, { castOnNpc: async () => { clicked = true; foe = null; return true; } }));
+        for (const cover of [{ ids: [795], stands: [far, STAND] }, { ids: [795], stands: [far, STAND], beyond: true as const }]) {
+            here = STAND.translate(-60, 0);
+            foe = null;
+            expect(await fightFromCover({ what: 'the foe', cover, guard: 40, log: quiet })).toBe(true);
+        }
+        expect(walks.map(({ x, z }) => [x, z])).toEqual([[106, 101], [100, 100]]);
+    });
+
     test('walks to the stand, then casts from it', async () => {
         here = STAND.translate(-3, 0);
         const caster = new CoverCaster({ stands: [STAND] }, quiet);

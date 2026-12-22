@@ -10,6 +10,7 @@ import { ensureBarcrawl } from '../../barcrawl/RunBarcrawl.js';
 import { curePoison, poisonMark, stockAntipoison } from './antipoison.js';
 import { afterDialogueAction, gotoNpc, openDialogue, pickPreferred, talkThrough } from '../../exec/primitives.js';
 import { findSceneTarget, driveUntil, settleScene } from '../../exec/prompts.js';
+import type { FightStyle } from '../../fight/style.js';
 import {
     ABBOT, EVERY_CAGE, SC_ID, SC_TILE, SCORPION_NPC, SEER, caughtIn, type ScorpionKey
 } from './areas.js';
@@ -141,10 +142,10 @@ async function catchOutpostScorpion(log: (m: string) => void): Promise<boolean> 
 // Why: past the dusty-key gate the coffin wall is reached only through the Black Demons' hall (x 2845-2880, z 9762-9790), and the leg carries no teleport out.
 
 /** Taverley: the dusty key, the dragon corridor and the Black Demons' hall, then the wall by the 2 coffins. */
-async function catchTaverleyScorpion(log: (m: string) => void): Promise<boolean> {
+export async function catchTaverleyScorpion(jailer: FightStyle, log: (m: string) => void): Promise<boolean> {
     await stockAntipoison(log);
     const mark = poisonMark();
-    if (!(await enterDeepDungeon(log))) {
+    if (!(await enterDeepDungeon(jailer, log))) {
         return false;
     }
     if (!(await crossSecretWall(true, log))) {
@@ -214,8 +215,7 @@ async function catchMonasteryScorpion(log: (m: string) => void): Promise<boolean
     return cageScorpion('c', log);
 }
 
-export const CATCH_LEG: Record<ScorpionKey, (log: (m: string) => void) => Promise<boolean>> = {
-    a: catchTaverleyScorpion,
+export const CATCH_LEG: Record<Exclude<ScorpionKey, 'a'>, (log: (m: string) => void) => Promise<boolean>> = {
     b: catchOutpostScorpion,
     c: catchMonasteryScorpion
 };

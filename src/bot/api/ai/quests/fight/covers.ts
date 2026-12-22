@@ -24,6 +24,8 @@ export const COVERS = {
     doomion: { ids: [999], stands: at(1, [2135, 4560], [2135, 4561], [2135, 4559]) },
     holthion: { ids: [1000], stands: at(1, [2135, 4560], [2135, 4561], [2138, 4556]) },
     iceQueen: { ids: [795], stands: at(0, [2866, 9960], [2865, 9960]) },
+    /** The Jailer outside Velrak's cell, over the table and stool at the end of his corridor. */
+    jailer: { ids: [201], stands: at(0, [2934, 9691]) },
     /** The Entrana dungeon zombies, which come round the rock from the west and meet it from every other side. */
     entranaZombie: { ids: [76], stands: at(0, [2841, 9767], [2840, 9766]) },
     /** The Khazard Warlord, from south and west of the yard he keeps to. */

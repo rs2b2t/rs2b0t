@@ -7,16 +7,16 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs, type Loc } from '../../../../locs/Locs.js';
 import { Npcs, talkOp, type Npc } from '../../../../npcs/Npcs.js';
 import { Prayer, PROTECT_FROM_MAGIC } from '../../../../prayer/Prayer.js';
-import { Sustain } from '../../../../sustain/Sustain.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import type Tile from '../../../../../geometry/Tile.js';
 import { driveDialog } from '../../exec/primitives.js';
+import { takeJailKey } from '../../exec/jailer.js';
 import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
-import { JAILER_NPC, SC_ID, SC_TILE, VELRAK } from './areas.js';
+import type { FightStyle } from '../../fight/style.js';
+import { SC_ID, SC_TILE, VELRAK } from './areas.js';
 
 const WALK_MS = 300_000;
-const KILL_MS = 90_000;
 const DOOR_MS = 8000;
 
 function locById(id: number, within = 6): Loc | null {
@@ -33,50 +33,6 @@ async function walkTo(dest: Tile, radius: number, log: (m: string) => void): Pro
         return true;
     }
     return Traversal.walkResilient(dest, { radius, attempts: 3, timeoutMs: WALK_MS, log });
-}
-
-// Why: the jail key lies on the floor for 100 ticks and nothing else in the corridor drops one, so a slow pickup means killing the Jailer again.
-
-async function takeJailKey(log: (m: string) => void): Promise<boolean> {
-    const drop = GroundItems.query().where(g => g.id === SC_ID.JAIL_KEY).within(12).nearest();
-    if (!drop) {
-        return false;
-    }
-    if (drop.distance() > 1 && !(await Traversal.walkResilient(drop.tile(), { radius: 1, attempts: 2, timeoutMs: 30_000, log }))) {
-        return false;
-    }
-    const again = GroundItems.query().where(g => g.id === SC_ID.JAIL_KEY).within(12).nearest();
-    if (!again || !(await again.interact('Take'))) {
-        return false;
-    }
-    return Execution.delayUntil(() => heldId(SC_ID.JAIL_KEY) > 0, DOOR_MS);
-}
-
-async function killJailer(log: (m: string) => void): Promise<boolean> {
-    const jailer = Npcs.query().name(JAILER_NPC).action('Attack').within(14).nearest();
-    if (!jailer) {
-        log(`scorpcatcher: no ${JAILER_NPC} in the prison corridor at (${SC_TILE.JAIL_DOOR.x},${SC_TILE.JAIL_DOOR.z})`);
-        return false;
-    }
-    const index = jailer.index;
-    const live = (): Npc | null => Npcs.all().find(npc => npc.index === index && npc.name === JAILER_NPC) ?? null;
-    if (!(await jailer.interact('Attack'))) {
-        return false;
-    }
-    log(`scorpcatcher: fighting the ${JAILER_NPC} for the jail key`);
-    const deadline = performance.now() + KILL_MS;
-    while (performance.now() < deadline) {
-        await Sustain.run();
-        if (heldId(SC_ID.JAIL_KEY) > 0) {
-            return true;
-        }
-        if (!live()) {
-            return takeJailKey(log);
-        }
-        await Execution.delayTicks(1);
-    }
-    log(`scorpcatcher: the ${JAILER_NPC} outlived ${KILL_MS / 1000}s of combat`);
-    return false;
 }
 
 // Why: `unlock_taverley_jaildoor` takes the key on the way in only; the way out is the plain Open op.
@@ -169,15 +125,12 @@ async function makeKeyRoom(log: (m: string) => void): Promise<boolean> {
 }
 
 /** Velrak's cell: kill the Jailer for his key, unlock the door, and take the dusty key off him. */
-export async function fetchDustyKey(log: (m: string) => void): Promise<boolean> {
+export async function fetchDustyKey(log: (m: string) => void, jailer: FightStyle = 'melee'): Promise<boolean> {
     if (heldId(SC_ID.DUSTY_KEY) > 0) {
         return true;
     }
     if (!inCell()) {
-        if (!(await walkTo(SC_TILE.JAIL_DOOR, 1, log))) {
-            return false;
-        }
-        if (heldId(SC_ID.JAIL_KEY) === 0 && !(await killJailer(log))) {
+        if (!(await takeJailKey(jailer, log))) {
             return false;
         }
         if (!(await walkTo(SC_TILE.JAIL_DOOR, 0, log))) {
@@ -228,12 +181,12 @@ async function dragonGuard(on: boolean, log: (m: string) => void): Promise<void>
 }
 
 /** Through the dusty-key gate into the blue dragon half of Taverley Dungeon. */
-export async function enterDeepDungeon(log: (m: string) => void): Promise<boolean> {
+export async function enterDeepDungeon(jailer: FightStyle, log: (m: string) => void): Promise<boolean> {
     if (inDeepDungeon()) {
         await dragonGuard(!inSecretRoom(), log);
         return true;
     }
-    if (!(await fetchDustyKey(log))) {
+    if (!(await fetchDustyKey(log, jailer))) {
         return false;
     }
     if (!(await walkTo(SC_TILE.DEEP_GATE, 0, log))) {

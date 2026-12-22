@@ -41,6 +41,7 @@ in sight. The ground comes from `test/fixtures/quest-arenas.json`, which
 | Doomion, Holthion | 3 | (2135, 4560) level 1 | all |
 | Kalrag | 3 | (2355, 9900) | 96% |
 | Tree spirit | 1 | (2859, 9731) | 77%, with its own lure |
+| Jailer | 1 | (2934, 9691) | 94% |
 | Ice Queen | 1 | (2866, 9960) | 64% |
 | Entrana zombie | 1 | (2841, 9767) | 39% to 68%, by its spawn |
 

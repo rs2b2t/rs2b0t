@@ -5,8 +5,9 @@
 ## Strike spells
 
 Fight Arena, Witch's House, The Grand Tree and Lost City cast their boss fights from cover. Tree
-Gnome Village and Troll Stronghold do for an account that would lose by hand to the warlord, Dad or
-a Troll General, and Demon Slayer for one the dark wizards hunt.
+Gnome Village, Troll Stronghold, Hero's Quest and Scorpion Catcher do for an account that would lose
+by hand to the warlord, Dad, a Troll General, the Ice Queen or the Jailer, and Demon Slayer for one
+the dark wizards hunt.
 [`casts.ts`](../../src/bot/api/ai/quests/fight/casts.ts) prices the casts from the Magic level and
 the foes still to come, so an account at Magic 1 packs what it needs and one at 60 no more:
 
@@ -19,6 +20,8 @@ the foes still to come, so an account at Magic 1 packs what it needs and one at 
 | the Tree spirit and five Entrana zombies | 438 | 219 | 143 | 106 | 94 | 87 |
 | the Khazard Warlord, healing between casts | 411 | 180 | 114 | 84 | 74 | 70 |
 | a Troll General | 777 | 398 | 250 | 170 | 101 | 73 |
+| the Ice Queen | 241 | 118 | 77 | 58 | 51 | 47 |
+| the Jailer | 125 | 62 | 42 | 33 | 30 | 29 |
 
 Dad heals ten times as fast as the rest and leaves after 1000 ticks, so he takes Magic 15: 193 casts
 there, 101 at 30. He gives up under 20 hitpoints.
@@ -48,14 +51,15 @@ behind a rock. The tiles other fights cast from, and how they are checked, are i
 
 A quest declaring `pray: { protect, potions }` keeps that protection up through its fights: Protect
 from Melee is [flicked](prayer-flicking.md), the other two are held. Food comes first, then
-prayer. Quest fights come in three shapes and `prayerUpkeep()` is called from each:
+prayer. `optional: true` marks a quest whose fights are won without it, so preparation does not train
+the level. Quest fights come in three shapes and `prayerUpkeep()` is called from each:
 
 | Fight shape | Called from | Quests |
 |---|---|---|
 | a step that returns to the engine each pass | `QuestEngine` tick | Dragon Slayer |
-| a loop that already runs `Sustain` | the quester's `Sustain` hook | Heroes' Quest, Horror from the Deep, Troll Stronghold |
+| a loop that already runs `Sustain` | the quester's `Sustain` hook | Horror from the Deep, Troll Stronghold |
 | a loop that owns the bot for minutes | the loop itself | Fremennik Trials, Underground Pass (via `driveUntil`), Vampire Slayer |
-| a [`fight` step](quest-fight-step.md) with `pray` | the quester's `Sustain` hook, for as long as the step holds it | Tree Gnome Village, Fight Arena without runes |
+| a [`fight` step](quest-fight-step.md) with `pray` | the quester's `Sustain` hook, for as long as the step holds it | Tree Gnome Village, Hero's Quest, Fight Arena without runes |
 | a leg run by `underProtection` | the same, until the leg ends | Family Crest's gold room |
 
 | Situation | Action |
@@ -89,6 +93,8 @@ and a quest asks only for "a weapon".
 The level buys the tier; within a tier any type will do. `tier60.rs2` gates dragon melee on a quest
 as well as the level, so a level check alone withdraws a weapon the wield is refused for and the
 quest fights bare-handed. `snap.attack` carries the level, the way `snap.prayer` carries points.
+[`kit.ts`](../../src/bot/api/ai/quests/kit.ts) adds the best armour the account owns, and
+`kittedSupplies` puts that kit on for a fight it wins by hand in it, or packs runes instead.
 
 Goblin Diplomacy checks banked mail and dye ingredients before gathering. Missing redberries
 get one purchase attempt at Wydin, then ground gathering southeast of Varrock; shared shop
