@@ -553,3 +553,27 @@ describe('Elemental Workshop coal gathering', () => {
         expect(customName(decide(s))).toBe('re-enter the workshop to smith the shield');
     });
 });
+
+describe('Elemental Workshop pack rules', () => {
+    test('a Swordfish is food, not a blade', () => {
+        const fish = snap({ inv: ['Swordfish'], invIds: [[373, 1]] });
+        expect(hasHeldSlashTool(fish)).toBe(false);
+        expect(hasSlashTool(fish)).toBe(false);
+        expect(hasWeapon(fish)).toBe(false);
+    });
+
+    test('a mace is a weapon for the elemental', () => {
+        expect(hasWeapon(snap({ inv: ['Iron mace'], attack: 1 }))).toBe(true);
+    });
+
+    test('coal above what the furnace takes is banked when it fills the pack', () => {
+        const coal = Array(24).fill('Coal') as string[];
+        const step = surfaceLoadout(snap({ inv: coal, invIds: [[EW_ITEM.COAL.id, 24]], freeSlots: 4 }), true, true);
+        expect(step?.kind === 'deposit' && step.caps).toEqual([{ id: EW_ITEM.COAL.id, qty: COAL_NEED }]);
+    });
+
+    test('the four coal the furnace takes are no junk', () => {
+        const step = surfaceLoadout(snap({ inv: Array(4).fill('Coal') as string[], invIds: [[EW_ITEM.COAL.id, 4]], freeSlots: 4 }), true, true);
+        expect(step?.kind).not.toBe('deposit');
+    });
+});

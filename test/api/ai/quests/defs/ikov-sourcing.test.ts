@@ -29,6 +29,15 @@ test('Fletching 65 can make the missing bow', () => {
     expect(step?.kind === 'custom' && step.name).toBe('fletch a yew shortbow');
 });
 
+test('a knife is fetched before the boots leg when a bow is already owned', () => {
+    const snap = snapshot(true);
+    snap.invIds = new Map([[IKOV_OBJ.LIT_CANDLE, 1]]);
+    expect(suppliesStep(snap, { ...wants, candle: true }, 1)).toMatchObject({ kind: 'grabGround', item: 'Knife' });
+    expect(suppliesStep(snap, wants, 1)).toBeNull();
+    snap.bankIds = new Map([...snap.bankIds!, [IKOV_OBJ.KNIFE, 1]]);
+    expect(suppliesStep(snap, { ...wants, candle: true }, 1)).toBeNull();
+});
+
 test('the live quest uses the player Fletching level for bow sourcing', () => {
     const snap = snapshot();
     snap.stage = 10;

@@ -3,6 +3,7 @@ import { reader } from '../../../../adapter/ClientAdapter.js';
 import { Reachability } from '../../../../event/webwalk/geometry/Reachability.js';
 import { Navigator } from '../../../../event/webwalk/Navigator.js';
 import { nearestWalkableBankAsync } from '../../../bank/BankLocations.js';
+import { GameMessages } from '../../../chatbox/gameMessages.js';
 import { foodHealAmount } from '../../../combat/food.js';
 import { Equipment } from '../../../equipment/Equipment.js';
 import { EventSignal } from '../../../execution/EventSignal.js';
@@ -37,6 +38,8 @@ export interface FightEnv {
     tick(): Promise<boolean>;
     /** Turns the attack to the npc on the account; false when none is in view. */
     retarget(): boolean;
+    /** Whether the server has answered "I'm already under attack!" since the last turn. */
+    refused(): boolean;
     /** Turns back to the first target once the one turned to is gone; false when it is gone too. */
     resume(): boolean;
     now(): number;
@@ -66,6 +69,7 @@ const DEFAULT_RADIUS = 16;
 const DEFAULT_BUDGET_MS = 180_000;
 const SPAWN_WAIT_TICKS = 10;
 const EAT_ANIM = 829;
+const UNDER_ATTACK = /I'm already under attack/i;
 
 /**
  * Why: eating clears the attack, so the loop judges leaving before the bite, eats, and only then sends the attack again.
@@ -111,7 +115,8 @@ export async function fightLoop(env: FightEnv, o: FightLoopOptions): Promise<Fig
         missing = 0;
         const now = env.now();
         const r = watch.observe(now, v);
-        r.canRetarget = r.canRetarget && turns < FIGHT_RETARGET_MAX;
+        // Why: the npc turned to is often a walk away, and until the first blow on it the hits of the one left behind read as another attacker: the fight walked back and forth between the two.
+        r.canRetarget = r.canRetarget && turns < FIGHT_RETARGET_MAX && (turns === 0 || env.refused());
         if (now - logged >= PROGRESS_EVERY_MS) {
             logged = now;
             const bar = v.total > 0 ? `its health ${v.health}/${v.total}` : 'no hit on it yet';
@@ -150,6 +155,7 @@ function packFood(): { bites: number; heal: number } {
 function liveEnv(first: Npc, pray?: ProtectionKind): FightEnv {
     let target = first;
     let lastAnim = reader.selfAnim();
+    let turnMark = GameMessages.mark();
     const attacker = (): Npc | undefined => Npcs.all().find(npc => npc.index !== target.index && npc.targetsMe() && npc.distance() <= 2 && attackable(npc));
     return {
         look(): FightView {
@@ -199,9 +205,13 @@ function liveEnv(first: Npc, pray?: ProtectionKind): FightEnv {
         },
         retarget(): boolean {
             const other = attacker();
-            if (other) target = other;
+            if (other) {
+                target = other;
+                turnMark = GameMessages.mark();
+            }
             return other !== undefined;
         },
+        refused: () => GameMessages.sawSince(turnMark, UNDER_ATTACK),
         resume(): boolean {
             const again = Npcs.all().find(n => n.index === first.index);
             if (again) target = again;

@@ -8,6 +8,7 @@ import { Npcs } from '../../../../npcs/Npcs.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { settleScene, useOnLoc } from '../../exec/prompts.js';
+import { eatForRoom } from '../../exec/room.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { ITEM as TROLL_ITEM, TILE as TROLL_TILE } from '../trollstronghold/areas.js';
 import { stealCellKey, unlockCell } from '../trollstronghold/index.js';
@@ -84,7 +85,7 @@ function sourceRanarrVial(snap: QuestSnapshot): QuestStep | null {
 }
 
 /** Pick the Thistle npc, which hops to another of its 5 tiles after every pick. */
-async function pickThistle(log: (m: string) => void): Promise<boolean> {
+export async function pickThistle(log: (m: string) => void): Promise<boolean> {
     if (Inventory.countById(ER_ITEM.THISTLE.id) > 0) {
         return true;
     }
@@ -101,6 +102,10 @@ async function pickThistle(log: (m: string) => void): Promise<boolean> {
             log('no Troll Thistle in the scene — walking the patch');
             await Traversal.walkResilient(THISTLE_SPOTS[attempt % THISTLE_SPOTS.length]!, { radius: 2, attempts: 2, log });
             continue;
+        }
+        // Why: the pick's `inv_add` drops the thistle on the ground when the pack is full, after saying it was picked.
+        if (!(await eatForRoom(1, 'the Troll Thistle', log))) {
+            return false;
         }
         if (await thistle.interact('Pick')) {
             if (await Execution.delayUntil(() => Inventory.countById(ER_ITEM.THISTLE.id) > 0, 15_000)) {

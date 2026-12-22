@@ -548,3 +548,20 @@ describe('Underground Pass decide()', () => {
         expect(reasonOf(step)).toContain('-1');
     });
 });
+
+describe('a weapon for an account that owns none', () => {
+    const gold: Stack = [UP_ITEM.COINS.id, 5000];
+    const unarmed = { carried: [...KIT, gold], wornNames: [], flags: [UP_FLAG.STARTED] };
+
+    test('is bought at Varrock when Attack and purse allow it', () => {
+        const step = decide(snapshot({ ...unarmed, attack: 20 }));
+        expect(step.kind === 'buy' && step.item).toBe('Mithril sword');
+    });
+
+    test('is not bought below Attack 20, without coins, or with one in the bank or the pack', () => {
+        expect(kindOf(decide(snapshot({ ...unarmed, attack: 19 })))).toBe('wait');
+        expect(kindOf(decide(snapshot({ ...unarmed, carried: KIT, attack: 20 })))).toBe('wait');
+        expect(kindOf(decide(snapshot({ ...unarmed, attack: 20, bank: new Map([['iron mace', 1]]) })))).toBe('withdraw');
+        expect(kindOf(decide(snapshot({ ...unarmed, attack: 20, carriedNames: [WEAPON] })))).not.toBe('buy');
+    });
+});

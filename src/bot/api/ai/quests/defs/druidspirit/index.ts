@@ -1,5 +1,6 @@
 import { customStep as custom, decideJournalStage, talkTo } from '../../engine/questSteps.js';
 import { questRecord } from '../../data/quests.js';
+import { QuestFood } from '../../food.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { BLOOM_MAX_COST, DREZEL, inGrotto, NS_HOPS, NS_ID, NS_STAGE } from './areas.js';
 import { askToHelp, bloomWithScroll, feedStones, journalLeg, mirrorLeg, solvePuzzle, talkFilliman } from './camp.js';
@@ -43,6 +44,31 @@ function ritual(snap: QuestSnapshot): QuestStep {
     return custom('solve the ritual', solvePuzzle);
 }
 
+/** Food drawn for the harvest and the three ghasts, and the count under which the next trip goes back for more. */
+const GHAST_FOOD = 10;
+const GHAST_FOOD_LOW = 3;
+/** Slots left free of food: the three harvests, the pouch and a drop. */
+const GHAST_ROOM = 5;
+
+// Why: a level 30 ghast with 45 hitpoints follows each charge, and the unseen ones rot food while the pouch is empty; nothing drew food for either.
+
+/** The food for the swamp, or null when the pack holds it or the bank has none. */
+function ghastFood(snap: QuestSnapshot): QuestStep | null {
+    const food = QuestFood.name;
+    if (!food) {
+        return null;
+    }
+    const held = snap.inv.get(food.toLowerCase()) ?? 0;
+    if (held >= GHAST_FOOD_LOW) {
+        return null;
+    }
+    if (!snap.bankKnown) {
+        return { kind: 'scanBank' };
+    }
+    const qty = Math.min(GHAST_FOOD - held, snap.bank?.get(food.toLowerCase()) ?? 0, (snap.freeSlots ?? 28) - GHAST_ROOM);
+    return qty > 0 ? { kind: 'withdraw', items: [{ name: food, qty }] } : null;
+}
+
 /** Bloom, fill, hunt, the loop the last 4 stages share. */
 function ghastLoop(snap: QuestSnapshot): QuestStep {
     if (heldId(snap, NS_ID.SICKLE_BLESSED) === 0) {
@@ -51,7 +77,7 @@ function ghastLoop(snap: QuestSnapshot): QuestStep {
             : (sickleStep(snap) ?? custom('bless the sickle', blessSickle));
     }
     if (heldId(snap, NS_ID.POUCH) > 0) {
-        return custom('kill a ghast', killGhast);
+        return ghastFood(snap) ?? custom('kill a ghast', killGhast);
     }
     if (heldId(snap, NS_ID.POUCH_EMPTY) === 0) {
         if (!snap.bankKnown) {
@@ -67,6 +93,10 @@ function ghastLoop(snap: QuestSnapshot): QuestStep {
     }
     if (harvestHeld(snap) >= 3) {
         return custom('fill the druid pouch', fillPouch);
+    }
+    const food = ghastFood(snap);
+    if (food) {
+        return food;
     }
     // Why: only the bloom costs prayer (pouch fills and ghast kills are free), so the altar trip is taken here only.
     if ((snap.prayer ?? BLOOM_MAX_COST) < BLOOM_MAX_COST) {

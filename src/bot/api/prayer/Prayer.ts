@@ -3,6 +3,8 @@ import { Execution } from '#/bot/api/execution/Execution.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 
 const TOGGLE_MS = 2000;
+/** Five ticks: a click's varp lands a tick or two after it, and a refused click leaves it as it was. */
+const SETTLE_MS = 3000;
 
 interface PrayerDef {
     com: number;
@@ -37,6 +39,23 @@ export const PROTECT_FROM_MAGIC = 'Protect from Magic';
 
 function def(name: string): PrayerDef | null {
     return PRAYERS[name.trim().toLowerCase()] ?? null;
+}
+
+interface Click {
+    from: number;
+    at: number;
+}
+
+const clicks = new Map<number, Click>();
+
+/** The unanswered click on a prayer's button: none once its varp has moved or the settle window has passed. */
+function inFlight(d: PrayerDef): Click | null {
+    const click = clicks.get(d.varp);
+    if (click && (reader.varp(d.varp) !== click.from || performance.now() - click.at >= SETTLE_MS)) {
+        clicks.delete(d.varp);
+        return null;
+    }
+    return click ?? null;
 }
 
 /**
@@ -77,12 +96,17 @@ export const Prayer = {
         if (!d) {
             return false;
         }
+        // Why: the button toggles, so a second click before the first one's varp arrives turns the coming prayer back off.
+        if (inFlight(d)) {
+            await Execution.delayUntil(() => inFlight(d) === null, SETTLE_MS);
+        }
         if (this.active(name) === on) {
             return true;
         }
         if (on && !this.available(name)) {
             return false;
         }
+        clicks.set(d.varp, { from: reader.varp(d.varp), at: performance.now() });
         actions.ifButton(d.com);
         return Execution.delayUntil(() => this.active(name) === on, TOGGLE_MS);
     },

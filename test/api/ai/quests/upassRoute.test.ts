@@ -138,7 +138,7 @@ test.each([
         }),
         stubProps(Input, { useItemOnLoc: () => { used = true; return true; } }),
         stubProps(ChatDialog, { isOpen: () => false, canContinue: () => false }),
-        stubProps(Execution, { delayTicks: async () => {
+        stubProps(Execution, { delay: async () => {}, delayTicks: async () => {
             if (tile === landing) throw new Error('still waiting after landing');
             tile = landing;
         } })

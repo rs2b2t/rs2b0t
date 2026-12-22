@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
 import { QuestLoadout } from '#/bot/api/ai/quests/gear.js';
-import { RG_ITEM, RG_TILE } from '#/bot/api/ai/quests/defs/regicide/areas.js';
+import { RG_ITEM, RG_TILE, regicideArea } from '#/bot/api/ai/quests/defs/regicide/areas.js';
 import { decide, regicide } from '#/bot/api/ai/quests/defs/regicide/index.js';
 import { RG_FLAG, RG_STAGE } from '#/bot/api/ai/quests/defs/regicide/journal.js';
 import { ARROW_TARGET, COAL_TARGET, FOOD_TARGET, RETURN_KIT, ROPE_TARGET, STILL_FOOD, WOOL_TARGET } from '#/bot/api/ai/quests/defs/regicide/supplies.js';
@@ -79,6 +79,14 @@ describe('Regicide decide()', () => {
         const step = decide(snapshot({ stage: RG_STAGE.SPOKEN_LATHAS, tile: PASS, carried: [] }));
         expect(step.kind).toBe('wait');
         expect(step.kind === 'wait' && step.reason).toContain('not equipped for Tirannwn');
+    });
+
+    test('a dungeon outside the pass is the mainland, so the kit is fetched', () => {
+        const edgeville = { x: 3095, z: 9898, level: 0 };
+        expect(regicideArea(edgeville)).toBe('mainland');
+        expect(regicideArea(PASS)).toBe('pass');
+        expect(regicideArea({ x: 2014, z: 4711, level: 1 })).toBe('pass');
+        expect(decide(snapshot({ stage: RG_STAGE.SPOKEN_LATHAS, tile: edgeville, carried: [], banked: KIT })).kind).not.toBe('wait');
     });
 
     test('a kitted pack outside Tirannwn walks the pass', () => {
@@ -355,16 +363,18 @@ describe('Regicide endgame', () => {
         expect(name(decide(snapshot({ stage: RG_STAGE.KILLED_TYRAS })))).toContain('Lord Iorwerth');
     });
 
+    const LETTER: Stack[] = [...KIT, RG_ITEM.MESSAGE.id];
+
     test('the letter is carried out through the palisade', () => {
-        expect(name(decide(snapshot({ stage: RG_STAGE.REPORTED_IORWERTH })))).toContain('Arandar');
+        expect(name(decide(snapshot({ stage: RG_STAGE.REPORTED_IORWERTH, carried: LETTER })))).toContain('Arandar');
     });
 
     test('on the mainland the Ardougne road is walked for Arianwyn', () => {
-        expect(name(decide(snapshot({ stage: RG_STAGE.REPORTED_IORWERTH, tile: ARDOUGNE })))).toContain('Arianwyn');
+        expect(name(decide(snapshot({ stage: RG_STAGE.REPORTED_IORWERTH, tile: ARDOUGNE, carried: LETTER })))).toContain('Arianwyn');
     });
 
     test('once Arianwyn has spoken, the letter goes to King Lathas', () => {
-        expect(name(decide(snapshot({ stage: RG_STAGE.SPOKEN_ARIANWYN, tile: ARDOUGNE })))).toContain('King Lathas');
+        expect(name(decide(snapshot({ stage: RG_STAGE.SPOKEN_ARIANWYN, tile: ARDOUGNE, carried: LETTER })))).toContain('King Lathas');
     });
 });
 

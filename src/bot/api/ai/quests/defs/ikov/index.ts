@@ -17,7 +17,8 @@ import {
     IKOV_TILE,
     LUCIEN_START,
     ROOTS_WANTED,
-    WINELDA_STOP
+    WINELDA_STOP,
+    nearSideOfLava
 } from './areas.js';
 import {
     arrowsSecured,
@@ -158,6 +159,21 @@ function haveFearPendant(snap: QuestSnapshot): boolean {
     return heldOrBanked(snap, IKOV_OBJ.PENDANT_LUCIEN) > 0 || snap.wornIds?.has(IKOV_OBJ.PENDANT_LUCIEN) === true;
 }
 
+// Why: back on the near side at stage 60 the ferry walk crosses the Chamber of Fear's north gate again, so the pendant comes back before the guardians' leg; across the lava there is no walk back to Lucien.
+// Why: Lucien counts the bank before he hands out another pendant, so an unread bank is read before he is asked.
+function guardiansPendantStep(snap: QuestSnapshot): QuestStep | null {
+    if (!snap.tile || !nearSideOfLava(snap.tile)) {
+        return null;
+    }
+    if (snap.bankKnown && !haveFearPendant(snap)) {
+        return talkTo(LUCIEN_START);
+    }
+    if (snap.wornIds?.has(IKOV_OBJ.PENDANT_LUCIEN) === true) {
+        return null;
+    }
+    return withdrawFor(snap, [{ name: IKOV_NAME.PENDANT_LUCIEN, id: IKOV_OBJ.PENDANT_LUCIEN, qty: 1 }]);
+}
+
 // Why: `gotoNpc` walks without the bridge exclusion, and the ledge is 4 stage-gated doors deep, so the approach is the module's own walk.
 async function talkToWinelda(log: (m: string) => void): Promise<boolean> {
     if (!(await escapePocket(log))) {
@@ -198,7 +214,8 @@ export function decide(snap: QuestSnapshot, fletchingLevel?: number): QuestStep 
     }
 
     if (stage >= IKOV_STAGE.PAID_WINELDA) {
-        return customStep('join the Guardians of Armadyl', joinTheGuardians);
+        const pendant = guardiansPendantStep(snap);
+        return pendant ?? customStep('join the Guardians of Armadyl', joinTheGuardians);
     }
 
     if (!snap.bankKnown) {

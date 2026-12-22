@@ -470,13 +470,39 @@ describe('Temple of Ikov decide', () => {
 
     // Why: past the ferry the roots are gone, and re-reading them as missing would send the bot back to the hobgoblins forever.
     test('the spent roots never re-open the farm', () => {
+        const step = decide(snap(IKOV_STAGE.PAID_WINELDA, { inv: [[IKOV_OBJ.PENDANT_LUCIEN, 1]] }));
+        expect(label(step)).toBe('custom:join the Guardians of Armadyl');
+    });
+
+    // Why: the walk back to Winelda's ferry crosses the Chamber of Fear's north gate, which opens northbound only to a worn pendant.
+    test('back on the near side at stage 60 with the pendant lost, Lucien is asked for another', () => {
         const step = decide(snap(IKOV_STAGE.PAID_WINELDA, { inv: [] }));
+        expect(step.kind === 'talk' && step.stop.npc).toBe('Lucien');
+    });
+
+    test('back on the near side at stage 60, a banked pendant is withdrawn before the ferry', () => {
+        const step = decide(snap(IKOV_STAGE.PAID_WINELDA, { bank: [[IKOV_OBJ.PENDANT_LUCIEN, 1]] }));
+        expect(step.kind).toBe('withdraw');
+        expect(step.kind === 'withdraw' && step.items[0].id).toBe(IKOV_OBJ.PENDANT_LUCIEN);
+    });
+
+    test('in the cellar at stage 60 with the pendant held, the guardians leg crosses by Winelda', () => {
+        const step = decide(snap(IKOV_STAGE.PAID_WINELDA, {
+            inv: [[IKOV_OBJ.PENDANT_LUCIEN, 1]],
+            tile: { x: 2677, z: 9806, level: 0 }
+        }));
         expect(label(step)).toBe('custom:join the Guardians of Armadyl');
     });
 
     test('resuming past the ferry with an unread bank continues on the far side', () => {
-        expect(label(decide(snap(IKOV_STAGE.PAID_WINELDA, { bankKnown: false })))).toBe('custom:join the Guardians of Armadyl');
+        const farSide = { x: 2664, z: 9876, level: 0 };
+        expect(label(decide(snap(IKOV_STAGE.PAID_WINELDA, { bankKnown: false, tile: farSide })))).toBe('custom:join the Guardians of Armadyl');
         expect(label(decide(snap(IKOV_STAGE.HELPING_ARMADYL, { bankKnown: false })))).toBe('custom:leave the temple and banish Lucien');
+    });
+
+    // Why: Lucien gives no second pendant while one is banked, so asking him on an unread bank could repeat for ever.
+    test('back on the near side at stage 60 with an unread bank, the bank is read before Lucien is asked', () => {
+        expect(decide(snap(IKOV_STAGE.PAID_WINELDA, { bankKnown: false })).kind).toBe('scanBank');
     });
 
     test('the guardians joined ends in Lucien', () => {

@@ -1,5 +1,5 @@
 import { customName, nameCounts } from '../../../../lib/questSteps.js';
-import { describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import {
     decide,
     druidicritual,
@@ -7,6 +7,7 @@ import {
     DRUIDIC_RITUAL_STAGE,
     parseDruidicRitualJournal
 } from '#/bot/api/ai/quests/defs/druidicritual.js';
+import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import type { WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 
@@ -221,5 +222,29 @@ describe('Druidic Ritual module wiring', () => {
         expect(druidicritual.readStage).toBeDefined();
         expect(druidicritual.hops).toHaveLength(2);
         expect(druidicritual.grind).toEqual(['Bear', 'Giant rat', 'Chicken', 'Cow', 'Suit of armour']);
+    });
+});
+
+describe('Druidic Ritual food for the cauldron', () => {
+    const chosenFood = QuestFood.name;
+    beforeAll(() => { QuestFood.name = 'Lobster'; });
+    afterAll(() => { QuestFood.name = chosenFood; });
+    const LOBSTERS = (count: number): string[] => Array(count).fill('Lobster') as string[];
+
+    test('draws food with the four meats held, before the dungeon', () => {
+        const step = decide(snap({ inv: RAW, bank: LOBSTERS(20) }));
+        expect(step.kind === 'withdraw' && step.items).toEqual([{ name: 'Lobster', qty: 8 }]);
+    });
+
+    test('asks no more than the pack has room for', () => {
+        const step = decide(snap({ inv: RAW, bank: LOBSTERS(20), freeSlots: 2 }));
+        expect(step.kind === 'withdraw' && step.items).toEqual([{ name: 'Lobster', qty: 2 }]);
+    });
+
+    test('goes on with food held, with a bank that has none, and once inside', () => {
+        const dip = 'dip Raw bear meat in the Cauldron of Thunder';
+        expect(customName(decide(snap({ inv: [...RAW, ...LOBSTERS(3)], bank: LOBSTERS(20) })))).toBe(dip);
+        expect(customName(decide(snap({ inv: RAW })))).toBe(dip);
+        expect(customName(decide(snap({ inv: RAW, bank: LOBSTERS(20), tile: DUNGEON })))).toBe(dip);
     });
 });

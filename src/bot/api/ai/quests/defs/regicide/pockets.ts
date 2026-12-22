@@ -1,3 +1,4 @@
+import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { Locs } from '../../../../locs/Locs.js';
@@ -61,7 +62,19 @@ export interface SeamLeg {
     to: { pocket: string; stand: { x: number; z: number } };
 }
 
-function usable(seam: RegicideSeam, from: string, stage: number): boolean {
+type SeamKind = RegicideSeam['kind'];
+
+// Why: the quest stage refuses every Dense forest alike, and so does an Agility level under 56; a log wants 45.
+const REFUSED: readonly { kind: SeamKind; line: RegExp }[] = [
+    { kind: 'forest', line: /you can see no way to get past this/i },
+    { kind: 'forest', line: /you need to be level 56 agility to pass this/i },
+    { kind: 'log', line: /you need to be level 45 agility to cross this log/i }
+];
+
+function usable(seam: RegicideSeam, from: string, stage: number, shut: ReadonlySet<SeamKind>): boolean {
+    if (shut.has(seam.kind)) {
+        return false;
+    }
     if (seam.kind === 'forest') {
         return stage >= FOREST_STAGE;
     }
@@ -72,8 +85,8 @@ function usable(seam: RegicideSeam, from: string, stage: number): boolean {
     return true;
 }
 
-/** The chain of crossings from one pocket to another, or null when the quest stage seals every route. */
-export function planRoute(from: string, to: string, stage: number): SeamLeg[] | null {
+/** The chain of crossings from one pocket to another, or null when the quest stage, or a kind in `shut`, seals every route. */
+export function planRoute(from: string, to: string, stage: number, shut: ReadonlySet<SeamKind> = new Set()): SeamLeg[] | null {
     if (from === to) {
         return [];
     }
@@ -95,7 +108,7 @@ export function planRoute(from: string, to: string, stage: number): SeamLeg[] | 
             const here = seam.directed
                 ? (seam.sides[0].pocket === at ? seam.sides[0] : undefined)
                 : seam.sides.find(side => side.pocket === at);
-            if (here === undefined || !usable(seam, at, stage)) {
+            if (here === undefined || !usable(seam, at, stage, shut)) {
                 continue;
             }
             for (const other of seam.sides) {
@@ -160,26 +173,31 @@ export async function climbOutOfPit(log: (m: string) => void): Promise<boolean> 
 }
 
 /**
- * Cross one seam. True only once the pocket has changed.
+ * Cross one seam: `crossed` only once the pocket has changed, `refused` once the server has said this account may not.
  * Why: the op walks you before its script resolves and the pitfall's agility roll drops a failure into a spike pit, both of which look like movement, so the pocket is the only signal. `regicide_move_trap_woodspring` p_walks a failed sticks roll to a tile beside the loc, sometimes the far side of the barrier, so a failure spends an attempt inside the loop and keeps the crossing.
  */
-async function crossSeam(leg: SeamLeg, log: (m: string) => void, options: TirannwnTravelOptions): Promise<boolean> {
+async function crossSeam(leg: SeamLeg, log: (m: string) => void, options: TirannwnTravelOptions): Promise<'crossed' | 'refused' | 'failed'> {
     const stand = new Tile(leg.from.stand.x, leg.from.stand.z, 0);
+    const refusals = REFUSED.filter(refusal => refusal.kind === leg.seam.kind);
     let walkFails = 0;
+    let deadOp = false;
     for (let attempt = 0; attempt < CROSS_TRIES; attempt++) {
         if (standingIn() === leg.to.pocket) {
-            return true;
+            return 'crossed';
         }
         if ((Game.tile()?.z ?? 0) > 9000 && !(await climbOutOfPit(log))) {
-            return false;
+            return 'failed';
         }
         // Why: a failed jump is 15 damage and a fall, the tripwires poison and the sticks hit for 8, so a crossing retried 8 times is a fight the walk between attempts can't pay for.
         await Sustain.run();
-        if (!(await Traversal.walkResilient(stand, { radius: 1, attempts: 3, timeoutMs: STAND_MS, log, ...(leg.from.pocket === ARDOUGNE ? options : LOCAL_WALK) }))) {
+        // Why: a seam's op can do nothing from the tile beside its stand, so an op that moved nobody is sent next from the stand itself.
+        const radius = deadOp ? 0 : 1;
+        deadOp = false;
+        if (!(await Traversal.walkResilient(stand, { radius, attempts: 3, timeoutMs: STAND_MS, log, ...(leg.from.pocket === ARDOUGNE ? options : LOCAL_WALK) }))) {
             // Why: bounded separately from the roll budget, because a walk that can't answer burns its full timeout every attempt while a failed roll costs a couple of ticks.
             if (++walkFails >= STAND_TRIES) {
                 log(`could not stand at (${stand.x},${stand.z}) to take ${leg.seam.op} ${leg.seam.loc} after ${walkFails} tries`);
-                return false;
+                return 'failed';
             }
             log(`could not stand at (${stand.x},${stand.z}) — retrying from (${Game.tile()?.x},${Game.tile()?.z})`);
             continue;
@@ -189,19 +207,28 @@ async function crossSeam(leg: SeamLeg, log: (m: string) => void, options: Tirann
             log(`no ${leg.seam.loc} at (${leg.seam.x},${leg.seam.z}) — retrying`);
             continue;
         }
+        const before = Game.tile();
+        const mark = GameMessages.mark();
+        const refusal = (): (typeof REFUSED)[number] | undefined => refusals.find(({ line }) => GameMessages.sawSince(mark, line));
         if (!(await loc.interact(leg.seam.op))) {
             continue;
         }
-        if (await Execution.delayUntil(() => standingIn() === leg.to.pocket, CROSS_MS)) {
-            const now = Game.tile();
-            log(`${leg.seam.op} ${leg.seam.loc} → ${leg.to.pocket} (${now?.x},${now?.z})`);
-            return true;
-        }
+        await Execution.delayUntil(() => standingIn() === leg.to.pocket || refusal() !== undefined, CROSS_MS);
         const now = Game.tile();
+        if (standingIn() === leg.to.pocket) {
+            log(`${leg.seam.op} ${leg.seam.loc} → ${leg.to.pocket} (${now?.x},${now?.z})`);
+            return 'crossed';
+        }
+        const refused = refusal();
+        if (refused) {
+            log(`${leg.seam.op} ${leg.seam.loc} @(${leg.seam.x},${leg.seam.z}): '${GameMessages.firstSince(mark, refused.line)?.text}'`);
+            return 'refused';
+        }
+        deadOp = before !== null && now !== null && before.x === now.x && before.z === now.z && before.level === now.level;
         log(`${leg.seam.op} ${leg.seam.loc} @(${leg.seam.x},${leg.seam.z}) left us at (${now?.x},${now?.z}) — retrying`);
     }
     log(`${CROSS_TRIES} tries at ${leg.seam.op} ${leg.seam.loc} without reaching ${leg.to.pocket}`);
-    return false;
+    return 'failed';
 }
 
 /**
@@ -210,6 +237,7 @@ async function crossSeam(leg: SeamLeg, log: (m: string) => void, options: Tirann
  */
 export async function travelTirannwn(dest: Tile, radius: number, stage: number, log: (m: string) => void, options: TirannwnTravelOptions = {}): Promise<boolean> {
     let crossFails = 0;
+    const shut = new Set<SeamKind>();
     for (let hop = 0; hop < MAX_LEGS; hop++) {
         const here = Game.tile();
         if (here && here.level === dest.level && dest.distanceTo(here) <= radius) {
@@ -223,13 +251,22 @@ export async function travelTirannwn(dest: Tile, radius: number, stage: number, 
         if (from === to) {
             return Traversal.walkResilient(dest, { radius, attempts: 3, timeoutMs: 180_000, log, ...(from === ARDOUGNE ? options : LOCAL_WALK) });
         }
-        const route = planRoute(from, to, stage);
+        const route = planRoute(from, to, stage, shut);
+        if (route === null && shut.size > 0) {
+            log(`no way from ${from} to ${to} without the ${[...shut].join(' and ')} crossings the server refused`);
+            return false;
+        }
         if (route === null || route.length === 0) {
             // Why: the seam graph is derived from the collision pack and the pathfinder's edges, so it's the conservative half of what the live walker can do and can't see a door the derivation had no reason to trust. Where it has no chain, ask the navigator before giving up.
             log(`no crossing chain from ${from} to ${to} at stage ${stage} — asking the navigator`);
             return Traversal.walkResilient(dest, { radius, attempts: 2, timeoutMs: 180_000, log, ...(from === ARDOUGNE ? options : LOCAL_WALK) });
         }
-        if (!(await crossSeam(route[0], log, options))) {
+        const result = await crossSeam(route[0], log, options);
+        if (result === 'refused') {
+            shut.add(route[0].seam.kind);
+            continue;
+        }
+        if (result === 'failed') {
             // Why: a trap that refused the crossing has usually moved you, sometimes into a different pocket, so the next round replans from the new tile, where the leg's route may still be open.
             if (++crossFails >= CROSS_FAILS) {
                 log(`${crossFails} crossings refused on the way to (${dest.x},${dest.z}) — giving up`);

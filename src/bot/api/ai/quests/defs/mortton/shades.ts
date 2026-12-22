@@ -9,6 +9,7 @@ import { Skills } from '../../../../skills/Skills.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { findSceneTarget } from '../../exec/prompts.js';
+import type Tile from '../../../../../geometry/Tile.js';
 import { SM_ID, SM_NPC_ID, SM_TILE } from './areas.js';
 
 /** Razmire wants 5 sets of remains in one pack before he takes any. */
@@ -29,7 +30,10 @@ function hungry(): boolean {
     return max > 0 && Skills.effective('hitpoints') <= max - EAT_AT_MISSING;
 }
 
-// Why: a shade 15 tiles off can stand behind a house wall, and one seen from inside a shut house is out of reach, so only a reachable one counts.
+/** Where a look that finds no shade walks, in turn: where Razmire gathers them, then the town's streets. */
+export const SHADE_HUNT_ROUND: readonly Tile[] = [SM_TILE.SHADE_GATHER, SM_TILE.TOWN];
+
+// Why: a shade 15 tiles off can stand behind a house wall or on a swamp tile nothing walks to, and one seen from inside a shut house is out of reach, so only a reachable one counts.
 function target(): Npc | null {
     return Npcs.query()
         .where(n => SHADE_IDS.includes(n.id))
@@ -64,15 +68,18 @@ export async function huntShade(log: (m: string) => void): Promise<boolean> {
         return true;
     }
     let shade = target();
-    if (!shade) {
-        if (!(await Traversal.walkResilient(SM_TILE.TOWN, { radius: 4, attempts: 3, timeoutMs: 180_000, log }))) {
-            return false;
+    for (const spot of SHADE_HUNT_ROUND) {
+        if (shade) {
+            break;
+        }
+        if (!(await Traversal.walkResilient(spot, { radius: 4, attempts: 3, timeoutMs: 180_000, log }))) {
+            continue;
         }
         shade = await findSceneTarget(target, 6);
-        if (!shade) {
-            log('no reachable Loar Shadow in the streets yet — they respawn on their own timer');
-            return false;
-        }
+    }
+    if (!shade) {
+        log('no reachable Loar Shadow by the temple or in the streets — they respawn on their own timer');
+        return false;
     }
     Game.setAutoRetaliate(true);
     const index = shade.index;

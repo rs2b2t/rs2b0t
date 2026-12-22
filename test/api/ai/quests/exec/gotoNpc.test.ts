@@ -5,6 +5,7 @@ import { Game } from '#/bot/api/game/Game.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { Locs } from '#/bot/api/locs/Locs.js';
 import { Npcs } from '#/bot/api/npcs/Npcs.js';
+import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
 import Tile from '#/bot/geometry/Tile.js';
 import { WIZARD_HOPS } from '#/bot/api/ai/quests/defs/runemysteries.js';
 import { stubProps } from '../../../../lib/stubSingletons.js';
@@ -34,9 +35,11 @@ const locChain = {
     where: () => locChain,
     nearest: () => fakeLadder
 };
+let nearNpc: { tile: () => Tile; distance: () => number } | null = null;
+let wallBetween = false;
 const npcChain = {
     name: () => npcChain,
-    nearest: () => null
+    nearest: () => nearNpc
 };
 
 // Why: Bun's mock.module is permanent for the process, so stub the singleton instead.
@@ -58,12 +61,14 @@ const restoreTraversal = stubProps(Traversal, {
 });
 const restoreLocs = stubProps(Locs, { query: () => locChain as never });
 const restoreNpcs = stubProps(Npcs, { query: () => npcChain as never });
+const restoreReach = stubProps(Reachability, { canReach: () => !wallBetween });
 afterAll(() => {
     restoreGame();
     restoreExec();
     restoreTraversal();
     restoreLocs();
     restoreNpcs();
+    restoreReach();
 });
 
 const { gotoNpc } = await import('#/bot/api/ai/quests/exec/primitives.js');
@@ -83,6 +88,8 @@ const SEDRIDOR = {
 beforeEach(() => {
     walkTargets = [];
     interactOps = [];
+    nearNpc = null;
+    wallBetween = false;
 });
 
 describe('empty-hop cross-plane fallback (clue talk anchors)', () => {
@@ -166,3 +173,24 @@ for (const failedX of [3108, 3105]) {
         expect(interactOps).toEqual([]);
     });
 }
+
+describe('gotoNpc with an npc that wandered', () => {
+    const OZIACH = { npc: 'Oziach', anchor: new Tile(3068, 3516, 0), leash: 8, prefer: [] };
+
+    beforeEach(() => {
+        current = new Tile(3071, 3513, 0);
+        walkScript = dest => new Tile(dest.x, dest.z, dest.level);
+        nearNpc = { tile: () => new Tile(3070, 3513, 0), distance: () => 1 };
+    });
+
+    test('stays beside him instead of walking to his anchor', async () => {
+        expect(await gotoNpc(OZIACH, [], () => {})).toBe(true);
+        expect(walkTargets).toEqual([]);
+    });
+
+    test('walks to the anchor with a wall between them', async () => {
+        wallBetween = true;
+        await gotoNpc(OZIACH, [], () => {});
+        expect(walkTargets[0]).toMatchObject({ x: 3068, z: 3516 });
+    });
+});

@@ -1,4 +1,4 @@
-import { customStep } from '../../engine/questSteps.js';
+import { customStep, waitStep } from '../../engine/questSteps.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
@@ -6,6 +6,7 @@ import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs } from '../../../../locs/Locs.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
+import { Skills } from '../../../../skills/Skills.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { combineById, talkUntil } from '../../exec/legs.js';
@@ -16,6 +17,7 @@ import {
     GERRANT, HERO_ID, HERO_LOC, HERO_NAMED, HERO_NPC, HERO_SHOP, HERO_TILE, VELRAK,
     inDeepDungeon, inVelrakCell
 } from './areas.js';
+import { roomStep } from './room.js';
 import { anywhere, bankedId, foodName, heldFood, heldId, liveItem } from './state.js';
 
 const BAIT_TARGET = 60;
@@ -25,6 +27,37 @@ const DRUID_MS = 600_000;
 const FISH_MS = 300_000;
 const RANGE_MS = 30_000;
 const JAILER_TICKS = 300;
+/** The Blamish oil's brew level (`brew_potion.struct`), which also covers identifying the herb at 20. */
+export const BLAMISH_HERBLORE = 25;
+
+/** The lava spot's Fishing level and the eel's Cooking level. */
+const EEL_FISHING = 53;
+const EEL_COOKING = 53;
+
+export interface EelLevels {
+    herblore: number;
+    fishing: number;
+    cooking: number;
+}
+
+function eelLevels(): EelLevels {
+    return { herblore: Skills.level('herblore'), fishing: Skills.level('fishing'), cooking: Skills.level('cooking') };
+}
+
+// Why: the oil, the oily rod and the eel are untradeable, so each is only ever made at its level and nothing the chain could fetch makes up for one.
+
+/** The levels short for what is left of the chain, or null when it can go ahead; 0 is an unread level and does not gate. */
+export function eelLevelGate(levels: EelLevels, ahead: { brew: boolean; fish: boolean }): string | null {
+    const wants = [
+        { skill: 'Herblore', need: BLAMISH_HERBLORE, have: levels.herblore, ahead: ahead.brew },
+        { skill: 'Fishing', need: EEL_FISHING, have: levels.fishing, ahead: ahead.fish },
+        { skill: 'Cooking', need: EEL_COOKING, have: levels.cooking, ahead: true }
+    ];
+    const short = wants.filter(want => want.ahead && want.have > 0 && want.have < want.need);
+    return short.length > 0
+        ? `the lava eel wants ${short.map(want => `${want.skill} ${want.need} (have ${want.have})`).join(', ')}`
+        : null;
+}
 
 function withdraw(name: string, qty: number, id: number): QuestStep {
     return { kind: 'withdraw', items: [{ name, qty, id }] };
@@ -264,9 +297,16 @@ function keyStep(snap: QuestSnapshot): QuestStep | null {
  * Slime, rod, bait, vial, herb, oil, oiled rod, keys, eel, fire. Each branch is a function of what is
  * carried, so a restart anywhere in the chain picks it up where it stopped.
  */
-export function eelStep(snap: QuestSnapshot): QuestStep | null {
+export function eelStep(snap: QuestSnapshot, levels = eelLevels()): QuestStep | null {
     if (anywhere(snap, HERO_ID.LAVA_EEL) > 0) {
         return null;
+    }
+    // Why: every level is judged before the first errand, as the druids, the Jailer and Velrak are long walks to a brew, a spot or a range that refuses.
+    const fish = anywhere(snap, HERO_ID.RAW_LAVA_EEL) === 0;
+    const brew = fish && anywhere(snap, HERO_ID.OILY_ROD) === 0 && anywhere(snap, HERO_ID.BLAMISH_OIL) === 0;
+    const short = eelLevelGate(levels, { brew, fish });
+    if (short) {
+        return waitStep(short);
     }
     if (heldId(snap, HERO_ID.RAW_LAVA_EEL) > 0) {
         return customStep('cook the lava eel at Catherby', cookLavaEel);
@@ -313,7 +353,7 @@ export function eelStep(snap: QuestSnapshot): QuestStep | null {
         }
         return bankedId(snap, HERO_ID.SLIME) > 0
             ? withdraw(HERO_NAMED.SLIME, 1, HERO_ID.SLIME)
-            : customStep('ask Gerrant for a jar of blamish slime', askGerrantForSlime);
+            : roomStep(snap, 1, "Gerrant's jar of slime") ?? customStep('ask Gerrant for a jar of blamish slime', askGerrantForSlime);
     }
     if (bankedId(snap, HERO_ID.HARRALANDER_VIAL) > 0) {
         return withdraw(HERO_NAMED.HARRALANDER_VIAL, 1, HERO_ID.HARRALANDER_VIAL);

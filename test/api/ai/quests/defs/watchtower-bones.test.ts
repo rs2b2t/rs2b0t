@@ -1,6 +1,10 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { WT_ITEM } from '#/bot/api/ai/quests/defs/watchtower/areas.js';
+import { huntBatBones } from '#/bot/api/ai/quests/defs/watchtower/bones.js';
 import { decide } from '#/bot/api/ai/quests/defs/watchtower/index.js';
+import type { FightStep } from '#/bot/api/ai/quests/engine/types.js';
+import * as fight from '#/bot/api/ai/quests/exec/fight.js';
 import * as dialogue from '#/bot/api/ai/quests/exec/primitives.js';
 import { Fight, Retreat } from '#/bot/api/combat/hunting/combat.js';
 import * as supply from '#/bot/api/combat/hunting/supply.js';
@@ -179,4 +183,39 @@ test('clears hunt supplies at the return bank while keeping the bones for Toban'
     const state = fixture();
     expect(await hunt()).toBe(true);
     expect(state).toMatchObject({ food: 0, key: false, bones: 1, bankOpen: true });
+});
+
+function potionLeg(bankIds: [number, number][]) {
+    return decide({
+        journal: 'inProgress', stage: 9, progress: { stage: 9, flags: new Set() },
+        inv: new Map([['lobster', 6]]), invIds: new Map([[WT_ITEM.GUAM_JANGER_VIAL.id, 1], [WT_ITEM.PESTLE.id, 1]]), worn: new Set(), noProgress: 0, bankCoins: 0,
+        bankKnown: true, bank: new Map(), bankIds: new Map(bankIds), tile: new Tile(2612, 3092, 0)
+    });
+}
+
+test('bat bones come from the bank first, and from the preparation when it has none', async () => {
+    expect(potionLeg([[WT_ITEM.BAT_BONES.id, 1]]).kind).toBe('withdraw');
+    expect(potionLeg([])).toMatchObject({ kind: 'wait', prepareItems: [{ item: 'Bat bones', count: 1 }] });
+});
+
+test('kills a level 6 bat and takes its bones', async () => {
+    const state = { bones: 0, drop: false };
+    const kills: FightStep[] = [];
+    spyOn(fight, 'runFightStep').mockImplementation(async step => { kills.push(step); state.drop = true; return true; });
+    spyOn(Inventory, 'countById').mockImplementation(id => id === WT_ITEM.BAT_BONES.id ? state.bones : 0);
+    spyOn(Execution, 'delayUntil').mockImplementation(async predicate => predicate());
+    spyOn(Execution, 'delayUntilTicks').mockImplementation(async predicate => predicate());
+    spyOn(reader, 'groundItems').mockImplementation(() => state.drop ? [{
+        id: WT_ITEM.BAT_BONES.id, name: 'Bat bones', count: 1, tile: new Tile(3365, 3484, 0), distance: 1, ops: ['Take']
+    }] : []);
+    spyOn(GroundItem.prototype, 'interact').mockImplementation(async () => { state.bones++; state.drop = false; return true; });
+    expect(await huntBatBones(() => {})).toBe(true);
+    expect(kills).toEqual([expect.objectContaining({ npcId: 412 })]);
+});
+
+test('a bat fight that fails ends the hunt', async () => {
+    spyOn(fight, 'runFightStep').mockResolvedValue(false);
+    spyOn(Inventory, 'countById').mockReturnValue(0);
+    spyOn(reader, 'groundItems').mockReturnValue([]);
+    expect(await huntBatBones(() => {})).toBe(false);
 });

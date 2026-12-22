@@ -8337,7 +8337,46 @@
     "debugName": "troll_stronghold_prison_door_closed",
     "options": [
       "Unlock"
-    ]
+    ],
+    "requires": {
+      "items": [
+        {
+          "name": "Prison key",
+          "count": 1,
+          "consumed": true
+        }
+      ]
+    }
+  },
+  {
+    "from": {
+      "x": 2847,
+      "z": 10107,
+      "level": 1
+    },
+    "to": {
+      "x": 2848,
+      "z": 10107,
+      "level": 1
+    },
+    "locName": "Prison Door",
+    "action": "Unlock",
+    "kind": "door",
+    "locId": 3780,
+    "locX": 2848,
+    "locZ": 10107,
+    "debugName": "troll_stronghold_prison_door_closed",
+    "options": [
+      "Unlock"
+    ],
+    "requires": {
+      "quests": [
+        {
+          "quest": "Troll Stronghold",
+          "minStatus": "complete"
+        }
+      ]
+    }
   },
   {
     "from": {
@@ -8360,6 +8399,126 @@
     "options": [
       "Unlock"
     ]
+  },
+  {
+    "from": {
+      "x": 2916,
+      "z": 3628,
+      "level": 0
+    },
+    "to": {
+      "x": 2916,
+      "z": 3629,
+      "level": 0
+    },
+    "locName": "Arena Exit",
+    "action": "Open",
+    "kind": "door",
+    "locId": 3785,
+    "locX": 2916,
+    "locZ": 3629,
+    "debugName": "troll_stronghold_arena_exit_left",
+    "options": [
+      "Open"
+    ],
+    "requires": {
+      "quests": [
+        {
+          "quest": "Troll Stronghold",
+          "minStatus": "complete"
+        }
+      ]
+    }
+  },
+  {
+    "from": {
+      "x": 2916,
+      "z": 3629,
+      "level": 0
+    },
+    "to": {
+      "x": 2916,
+      "z": 3628,
+      "level": 0
+    },
+    "locName": "Arena Exit",
+    "action": "Open",
+    "kind": "door",
+    "locId": 3785,
+    "locX": 2916,
+    "locZ": 3629,
+    "debugName": "troll_stronghold_arena_exit_left",
+    "options": [
+      "Open"
+    ],
+    "requires": {
+      "quests": [
+        {
+          "quest": "Troll Stronghold",
+          "minStatus": "complete"
+        }
+      ]
+    }
+  },
+  {
+    "from": {
+      "x": 2917,
+      "z": 3628,
+      "level": 0
+    },
+    "to": {
+      "x": 2917,
+      "z": 3629,
+      "level": 0
+    },
+    "locName": "Arena Exit",
+    "action": "Open",
+    "kind": "door",
+    "locId": 3786,
+    "locX": 2917,
+    "locZ": 3629,
+    "debugName": "troll_stronghold_arena_exit_right",
+    "options": [
+      "Open"
+    ],
+    "requires": {
+      "quests": [
+        {
+          "quest": "Troll Stronghold",
+          "minStatus": "complete"
+        }
+      ]
+    }
+  },
+  {
+    "from": {
+      "x": 2917,
+      "z": 3629,
+      "level": 0
+    },
+    "to": {
+      "x": 2917,
+      "z": 3628,
+      "level": 0
+    },
+    "locName": "Arena Exit",
+    "action": "Open",
+    "kind": "door",
+    "locId": 3786,
+    "locX": 2917,
+    "locZ": 3629,
+    "debugName": "troll_stronghold_arena_exit_right",
+    "options": [
+      "Open"
+    ],
+    "requires": {
+      "quests": [
+        {
+          "quest": "Troll Stronghold",
+          "minStatus": "complete"
+        }
+      ]
+    }
   },
   {
     "from": {
