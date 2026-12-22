@@ -66,9 +66,8 @@ const DEMON_MIN_COMBAT = 42;
 const UNDER_ATTACK = /I'm already under attack/i;
 const UNDER_ATTACK_LIMIT = 2;
 
-// Why: a hunted account cannot start a melee fight, but Silverlight worn lets magic hurt Delrith (delrith.rs2). These stands are
-// outside every dark wizard's huntrange (wander 3 plus hunt 3 or 5) and past Delrith's leash (maxrange 4 from 3229,3369), so nothing
-// at the circle reaches them; 15 of his wander tiles are within a Strike's 10 on the collision pack.
+// Why: a hunted account cannot start a melee fight, but Silverlight worn lets magic hurt Delrith (delrith.rs2).
+// Why: these stands are outside every dark wizard's huntrange (wander 3 plus hunt 3 or 5) and past Delrith's leash (maxrange 4 from 3229,3369), with 15 of his wander tiles within a Strike's 10.
 const CAST_STANDS = [new Tile(3239, 3371, 0), new Tile(3239, 3369, 0), new Tile(3239, 3372, 0), new Tile(3239, 3368, 0), new Tile(3239, 3373, 0)];
 const CAST_REACH = 10;
 // Why: the field is fenced on the north-east, and the shortest walk from Varrock comes out of the south gate along z=3380, inside the
@@ -79,10 +78,8 @@ const CAST_IDLE_MS = 30_000;
 // Why: the server measures a cast between the closest tiles of the two footprints (CoordGrid.distanceTo), and Delrith is 2x2; measured
 // to his south-west tile, a stand east of the circle read him a tile further than the server does.
 const DELRITH_SIZE = 2;
-// Why: a cast from beyond his reach sends Delrith into player escape (npc_combat.rs2 npc_default_retaliate, npc_inrange false), and he
-// runs diagonally away to the far corner of his leash, 13 tiles from the stands. At maxrange both ways the stuck reset never fires,
-// so he holds there while the caster is within 25 tiles (Npc.playerEscapeMode); live, he sat at 3225,3365 for five minutes after one
-// cast. Once he has fled, walk out to this tile, 29 from every tile of his leash on the road the way in uses, and back.
+// Why: a cast from beyond his reach sends Delrith to the far corner of his leash, 13 tiles from the stands, where he holds while the caster is within 25 tiles (Npc.playerEscapeMode).
+// Why: walking out to this tile, 29 from every tile of his leash, and back ends the escape; live, he sat at 3225,3365 for five minutes after one cast.
 export const DEMON_CAST_RESET = new Tile(3262, 3360, 0);
 const CAST_FLEE_MS = 4000;
 // Why: each walk buys one cast and takes about 45 s, while Delrith heals a hitpoint every 100 ticks (his regenrate) of his 7. Live, six

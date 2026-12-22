@@ -2,6 +2,8 @@ import { afterDialogueAction } from '../../exec/primitives.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
+import { GroundItems } from '../../../../grounditems/GroundItems.js';
+import { Inventory } from '../../../../inventory/Inventory.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { Prayer } from '../../../../prayer/Prayer.js';
 import { Skills } from '../../../../skills/Skills.js';
@@ -9,6 +11,7 @@ import { Sustain } from '../../../../sustain/Sustain.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { heldId, settleScene } from '../../exec/prompts.js';
+import { QuestFood } from '../../food.js';
 import { TG_ITEM, TG_TILE } from './areas.js';
 
 const WARLORD_ID = 477;
@@ -55,11 +58,44 @@ async function dropPrayer(): Promise<void> {
     }
 }
 
+const ORBS_RADIUS = 8;
+
+export type OrbsErrand = 'drop food' | 'take' | null;
+
+// Why: `defeat_warlord` runs inv_add, which puts the orbs on the ground underfoot when the pack is full. Live, a full pack left them there and the fight went on to its guard against a warlord who was already beaten.
+export function orbsErrand(full: boolean, food: number, onGround: boolean): OrbsErrand {
+    if (full) {
+        return food > 0 ? 'drop food' : null;
+    }
+    return onGround ? 'take' : null;
+}
+
+/** Keep a slot free for the orbs and pick them up off the ground; true when it spent the pass. */
+async function mindTheOrbs(log: (m: string) => void): Promise<boolean> {
+    const name = QuestFood.name?.trim() ?? '';
+    const food = name ? Inventory.first(name) : null;
+    const orbs = GroundItems.query().where(item => item.id === TG_ITEM.ORBS.id).within(ORBS_RADIUS).nearest();
+    switch (orbsErrand(Inventory.isFull(), food ? 1 : 0, orbs !== null)) {
+        case 'drop food':
+            log(`the pack is full: dropping a ${name} to leave room for the orbs`);
+            return (await food?.interact('Drop')) === true
+                && Execution.delayUntilTicks(() => !Inventory.isFull(), 3);
+        case 'take':
+            log('the orbs fell to the ground: picking them up');
+            return (await orbs?.interact('Take')) === true
+                && Execution.delayUntil(() => heldId(TG_ITEM.ORBS.id) > 0, 6000);
+        default:
+            return false;
+    }
+}
+
 interface MeleeFight {
     what: string;
     npcId: number;
     radius: number;
     won: () => boolean;
+    /** An errand that comes before the next swing; true when it spent the pass. */
+    errand?: (log: (m: string) => void) => Promise<boolean>;
     /** Ticks before the fight is declared stuck. */
     guard: number;
 }
@@ -95,6 +131,9 @@ async function meleeFight(fight: MeleeFight, log: (m: string) => void): Promise<
 
             if (ChatDialog.isOpen() || ChatDialog.canContinue()) {
                 await drainDialogue();
+                continue;
+            }
+            if (await fight.errand?.(log)) {
                 continue;
             }
             if (canPray && Prayer.points() > 0 && !Prayer.active(PROTECT_MELEE)) {
@@ -139,7 +178,7 @@ async function meleeFight(fight: MeleeFight, log: (m: string) => void): Promise<
 const WARLORD_GUARD = 1500;
 const COMMANDER_GUARD = 200;
 
-/** `defeat_warlord` hands the orbs over on his death, so the pack is the oracle. */
+/** `defeat_warlord` hands the orbs over on his death, so the pack is the oracle; `mindTheOrbs` covers a full one. */
 export async function killTheWarlord(log: (m: string) => void): Promise<boolean> {
     if (heldId(TG_ITEM.ORBS.id) > 0) {
         return true;
@@ -153,6 +192,7 @@ export async function killTheWarlord(log: (m: string) => void): Promise<boolean>
         npcId: WARLORD_ID,
         radius: SEARCH_RADIUS,
         guard: WARLORD_GUARD,
+        errand: mindTheOrbs,
         won: () => heldId(TG_ITEM.ORBS.id) > 0
     }, log);
 }
