@@ -15,8 +15,10 @@ takes the account out before it parks anything.
 A bank walk fails on any of these: a `scanBank`, `withdraw`, `deposit` or `buy`
 step, banking the pack before a quest, banking spillover, banking for a resumed
 quest, the walk back after a finished quest, or a preparation or restart that
-misses its bank three times. The engine then asks the planner for a pure-walk path to the six nearest
-banks by air.
+misses its bank three times. Under attack, a preparation or restart asks as soon
+as one exit or bank walk fails, and so does the restore after a preparation, which
+asks at no other time. The engine then asks the planner for a pure-walk path to
+the six nearest banks by air.
 
 | Answer | Verdict | What happens |
 |---|---|---|

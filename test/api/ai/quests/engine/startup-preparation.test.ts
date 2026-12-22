@@ -1,6 +1,9 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { QuestEngine, type QuestHost } from '#/bot/api/ai/quests/engine/QuestEngine.js';
 import type { QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import type { InvItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
+import { CB_STAGE } from '#/bot/api/ai/quests/defs/chompybird/areas.js';
+import { chompybird } from '#/bot/api/ai/quests/defs/chompybird/index.js';
 import { GT_STAGE } from '#/bot/api/ai/quests/defs/grandtree/areas.js';
 import { grandtree } from '#/bot/api/ai/quests/defs/grandtree/index.js';
 import { ikov } from '#/bot/api/ai/quests/defs/ikov/index.js';
@@ -202,6 +205,54 @@ test.each(['ikov', 'grandtree', 'seaslug'] as const)('%s banks the ingredients b
     expect(state.bank.deposits).toEqual([1942, 1965, 2128, 1573]);
     expect(state.bank.pack.map(entry => entry.id)).toEqual([2875]);
     expect(decide).toHaveBeenCalled();
+});
+
+/** A Bloated toad as the open pack shows it, with the bank closed; `works` says whether its release takes. */
+function heldToad(works = true) {
+    const toad = (slot: number): InvItemSnapshot => ({ ...item(2875, 'Bloated toad', slot), ops: ['Drop', null, null, 'Release All', 'Release'] });
+    const world = fixture([toad(0), toad(1), item(1438, 'Air talisman', 2)]);
+    world.state.tile = new Tile(3222, 3218, 0);
+    const release = spyOn(Input, 'heldOp').mockImplementation((id, _slot, _com, op) => {
+        expect(world.state.bank.open).toBe(false);
+        if (works && op === 4) world.state.bank.pack = world.state.bank.pack.filter(entry => entry.id !== id);
+        return true;
+    });
+    return { ...world, release };
+}
+
+test('a leftover Bloated toad is let go before another quest decides', async () => {
+    const { engine, state, release } = heldToad();
+    const held: number[] = [];
+    spyOn(runemysteries, 'decide').mockImplementation(snap => {
+        held.push(snap.invIds?.get(2875) ?? 0);
+        return { kind: 'custom', name: 'quest action', run: async () => { state.attempts++; return true; } };
+    });
+    await engine.execute();
+    await engine.execute();
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(held).toEqual([0]);
+    expect(state.attempts).toBe(1);
+    expect(state.bank.pack.map(entry => entry.id)).toEqual([1438]);
+});
+
+test('Big Chompy Bird Hunting keeps its Bloated toads', async () => {
+    const { engine, host, state, release } = heldToad();
+    host.pickedIds = () => new Set(['chompybird']);
+    spyOn(Quests, 'status').mockImplementation(name => name === chompybird.record.name ? 'inProgress' : 'complete');
+    spyOn(chompybird, 'readProgress').mockImplementation(async () => ({ stage: CB_STAGE.GIVEN_ARROWS, flags: new Set<string>() }));
+    const decide = spyOn(chompybird, 'decide').mockReturnValue({ kind: 'wait', reason: 'ready' });
+    await engine.execute();
+    await engine.execute();
+    expect(decide).toHaveBeenCalled();
+    expect(release).not.toHaveBeenCalled();
+    expect(state.bank.pack.filter(entry => entry.id === 2875)).toHaveLength(2);
+});
+
+test('a Bloated toad that will not go is tried three times and does not hold the quest up', async () => {
+    const { engine, state, release } = heldToad(false);
+    for (let i = 0; i < 6; i++) await engine.execute();
+    expect(release).toHaveBeenCalledTimes(3);
+    expect(state.attempts).toBe(6);
 });
 
 test('refused generic spillover deposits have a bounded retry count', async () => {

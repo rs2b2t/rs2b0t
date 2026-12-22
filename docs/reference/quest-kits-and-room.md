@@ -74,7 +74,9 @@ the bank refuses a bloated toad.
 
 The engine remembers a deposit for room that left the pack short (`RoomNotes`). Asked again
 over the same pack, it parks at once, naming what fills the pack, instead of running the
-watchdog's eight steps.
+watchdog's eight steps. A deposit the bank cut short is tried a second time before it parks,
+and each park forgets it, so the next try visits the bank again. One that never reached the
+bank is left to the watchdog.
 
 A trim checks the pack after its redraw. When a kept count did not come back, it logs the count
 the pack holds, not the count it meant to keep, and fails the step while the bank is still open,

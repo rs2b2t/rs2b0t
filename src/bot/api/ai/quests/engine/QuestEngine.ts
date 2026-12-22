@@ -26,7 +26,7 @@ import type { BankInventorySnapshot, PlayerState, QuestEligibility, QuestRecord 
 import { COIN_FLOAT, FOOD_REDRAW_KIT, coinFloatPlan, floatDrawPlan, foodRedrawPlan, planProvisioning, shouldFreshenPack, spilloverStep } from './provisioning.js';
 import { BANKED_DRAW_CAP, BANKED_DRAW_KIT, drawBankedQuestItems } from './bankedDraw.js';
 import { guardModules } from './dropGuard.js';
-import { RoomNotes, UNBANKABLE_IDS } from './room.js';
+import { RoomNotes, UNBANKABLE_IDS, releaseUnbankable } from './room.js';
 
 export { COIN_FLOAT };
 import { nextQuest, queueRows, type QueueRow } from './queue.js';
@@ -74,6 +74,13 @@ const RETREAT_GIVE_UP = 4;
 
 /** Bank trips to try emptying the pack before a quest starts on whatever it is carrying. */
 const FRESH_GIVE_UP = 3;
+
+/** How long a bank reset turned away by combat or an unread pack or tile waits before its tries count. */
+const REFUSAL_WAIT_MS = 60_000;
+/** Why: the client shows combat for 6 seconds after the last hit, so a retreat that has just ended is given longer than that. */
+const LAST_HIT_MS = 8000;
+
+interface RefusalWait { since: number; until: number }
 
 /** How long a tile whose banks the planner routed to is not asked again after another failed bank walk. */
 const ROUTABLE_RECHECK_MS = 60_000;
@@ -167,6 +174,7 @@ export class QuestEngine implements Task {
     private readonly visitedTravelAreas = new Set<string>();
     private partnerProgress = '';
     private partnerProgressAt = 0;
+    private pausedAt: number | null = null;
 
     private readonly parked = new Set<string>();
     private readonly parkCounts = new Map<string, number>();
@@ -178,6 +186,7 @@ export class QuestEngine implements Task {
     private readonly deposited = new Set<string>();
     private readonly freshened = new Set<string>();
     private readonly freshenTries = new Map<string, number>();
+    private readonly releaseTries = new Map<string, number>();
     private readonly foodDrawn = new Set<string>();
     private readonly potionsDrawn = new Set<string>();
     private readonly coinsDrawn = new Set<string>();
@@ -214,10 +223,10 @@ export class QuestEngine implements Task {
     private readonly prepared = new Set<string>();
     private readonly deathCounts = new Map<string, number>();
     private readonly restartCounts = new Map<string, number>();
-    private recovery: { id: string; mode: 'refresh' | 'bank'; reset: QuestBankReset; tries: number; skip?: boolean; manual?: boolean; abort?: string } | null = null;
+    private recovery: { id: string; mode: 'refresh' | 'bank'; reset: QuestBankReset; tries: number; refused?: RefusalWait; skip?: boolean; manual?: boolean; abort?: string } | null = null;
     private preparation: {
         id: string; request: QuestPreparationRequest; reset: QuestBankReset; progress?: QuestProgress; stageItems?: QuestPreparationRequest['items'];
-        phase: 'bank' | 'work' | 'restore'; tries: number; error?: string; skip?: boolean; retry?: boolean;
+        phase: 'bank' | 'work' | 'restore'; tries: number; refused?: RefusalWait; error?: string; skip?: boolean; retry?: boolean;
     } | null = null;
 
     private readonly coordination = new Map<string, { stage?: number }>();
@@ -241,6 +250,27 @@ export class QuestEngine implements Task {
     }
 
     coordinationProgress(): ReadonlyMap<string, { stage?: number }> { return this.coordination; }
+
+    pause(): void {
+        this.pausedAt ??= Date.now();
+    }
+
+    // Why: a disconnect pauses the script for as long as the login takes, and none of that is time the quest stood still.
+
+    /** Moves every running clock on by the time spent paused. */
+    resume(): void {
+        if (this.pausedAt === null) return;
+        const paused = Date.now() - this.pausedAt;
+        this.pausedAt = null;
+        this.progressAt += paused;
+        this.partnerProgressAt += paused;
+        if (this.combatIdleSince !== null) this.combatIdleSince += paused;
+        for (const wait of [this.preparation?.refused, this.recovery?.refused]) {
+            if (!wait) continue;
+            wait.since += paused;
+            wait.until += paused;
+        }
+    }
 
     validate(): boolean {
         return !ChatDialog.canContinue() && Game.tile() !== null;
@@ -416,6 +446,7 @@ export class QuestEngine implements Task {
             return;
         }
         this.observeProgress(id, snap);
+        if (await this.releaseLeftovers(id, snap)) return;
         const inQuestArea = !!snap.tile && module.resumeAt?.(snap.tile) === true;
         const checkBank = snap.journal === 'inProgress' && !this.freshened.has(id)
             && (this.sessionStart || this.freshenTries.has(id));
@@ -724,6 +755,7 @@ export class QuestEngine implements Task {
         if (roomRepeat) {
             this.host.log(`${module.record.name}: ${roomRepeat} — parking`);
             this.parkOrGiveUp(id, module.record.name, [roomRepeat]);
+            this.roomNotes.forgetCutShort();
             this.resetWatchdog();
             this.runningId = null;
             return;
@@ -875,13 +907,15 @@ export class QuestEngine implements Task {
             if (task.phase === 'bank') {
                 this.preparationNote(task.id, 'banking before quest preparation');
                 if (!(await task.reset.prepare(module, this.buildSnapshot(module), log))) {
+                    const why = `cannot prepare ${module.record.name}`;
+                    if (await this.waitOutRefusal(task, module, why, log)) return;
                     if (++task.tries >= FRESH_GIVE_UP) {
-                        if (await this.leaveStrand(`cannot prepare ${module.record.name}`) === 'out') task.tries = 0;
+                        if (await this.leaveStrand(why) === 'out') this.freshTries(task);
                         else this.failQuest(task.id, `cannot safely prepare ${module.record.name}: ${task.reset.reason || 'could not reach the bank'}`);
                     }
                     return;
                 }
-                task.tries = 0;
+                this.freshTries(task);
                 this.refreshBankCounts(true);
                 const request = questPreparationRequest(module, this.host.foodItem(), Quests.status(module.record.name), this.lastBankCounts, this.lastBankIdCounts, task.progress) ?? task.request;
                 task.request = { ...request, food: request.food ?? task.request.food, items: [...request.items ?? [], ...task.stageItems ?? [], ...task.reset.supplies] };
@@ -900,7 +934,9 @@ export class QuestEngine implements Task {
             this.preparationNote(task.id, 'restoring quest inventory and equipment');
             this.forgetBankCounts();
             if (task.reset.pending && !(await task.reset.restore(log, () => this.refreshBankCounts(true)))) {
-                if (++task.tries >= FRESH_GIVE_UP) this.failQuest(task.id, `cannot restore ${module.record.name}: ${task.reset.reason}`);
+                const why = `cannot restore ${module.record.name}`;
+                if (await this.waitOutRefusal(task, module, why, log)) return;
+                if (++task.tries >= FRESH_GIVE_UP) this.failQuest(task.id, `${why}: ${task.reset.reason}`);
                 return;
             }
             this.preparation = null;
@@ -931,6 +967,54 @@ export class QuestEngine implements Task {
             if (task.reset.pending) task.phase = 'restore';
             if (++task.tries >= FRESH_GIVE_UP) this.failQuest(task.id, `cannot safely finish preparation for ${module.record.name}: ${task.error}`, 'quest preparation repeatedly failed');
         }
+    }
+
+    // Why: only Big Chompy Bird Hunting uses a Bloated toad, and one left over holds its pack slots through every later quest, since no deposit takes it.
+
+    /** Lets go of what the bank refuses before another quest decides; false goes on with the quest as it stands. */
+    private async releaseLeftovers(id: string, snap: QuestSnapshot): Promise<boolean> {
+        const tries = this.releaseTries.get(id) ?? 0;
+        if (id === 'chompybird' || tries >= FRESH_GIVE_UP || Bank.isOpen()) return false;
+        if (![...UNBANKABLE_IDS].some(item => (snap.invIds?.get(item) ?? 0) > 0)) return false;
+        if (await releaseUnbankable(message => this.host.log(message))) return true;
+        this.releaseTries.set(id, tries + 1);
+        return false;
+    }
+
+    // Why: three tries at one a tick are over in 2 seconds, while combat shows for 6 after a hit and a pack or a tile may load for longer.
+
+    /** After a refused bank reset: true while the refusal is one that clears by itself and has not lasted, spent getting away when it is combat. */
+    private async waitOutRefusal(task: { reset: QuestBankReset; tries: number; refused?: RefusalWait }, module: QuestModule, why: string, log: (message: string) => void): Promise<boolean> {
+        const refusal = task.reset.refusal;
+        if (refusal === null) {
+            task.refused = undefined;
+            return false;
+        }
+        const now = Date.now();
+        const wait = task.refused ??= { since: now, until: now + REFUSAL_WAIT_MS };
+        if (now >= wait.until) return false;
+        if (refusal === 'combat') {
+            const retreat = await task.reset.retreat(module, log);
+            // Why: an account that cannot get away only stands in the fight, so its tries count from the start.
+            if (retreat === 'blocked') return false;
+            // Why: a walk an event cut short says nothing about the tile.
+            if ((retreat === 'exitFailed' || retreat === 'walkFailed') && !EventSignal.pending()) {
+                const outcome = await this.leaveStrand(why);
+                if (outcome === 'out') {
+                    this.freshTries(task);
+                    return true;
+                }
+                // Why: a declared exit is there because the planner has no walk out, and one that failed under attack may still open.
+                if (outcome === 'stranded' && retreat === 'walkFailed') return false;
+            }
+            if (now - wait.since < REFUSAL_WAIT_MS) wait.until = Math.max(wait.until, Date.now() + LAST_HIT_MS);
+        }
+        return true;
+    }
+
+    private freshTries(task: { tries: number; refused?: RefusalWait }): void {
+        task.tries = 0;
+        task.refused = undefined;
     }
 
     private beginRecovery(id: string, reason: string, forceBank = false, evidence?: Record<string, unknown>): boolean {
@@ -969,10 +1053,16 @@ export class QuestEngine implements Task {
                 }
             } else {
                 const snap = this.buildSnapshot(module);
+                const log = (message: string): void => this.host.log(message);
                 this.forgetBankCounts();
-                if (!(await task.reset.tick(module, snap, message => this.host.log(message), () => this.refreshBankCounts(true)))) {
+                const banked = task.reset.banked;
+                if (!(await task.reset.tick(module, snap, log, () => this.refreshBankCounts(true)))) {
+                    // Why: one tick banks the loadout and starts to restore it, and what the way to the bank used up is no measure of the restore.
+                    if (task.reset.banked && !banked) this.freshTries(task);
+                    const why = `cannot restart ${module.record.name}`;
+                    if (await this.waitOutRefusal(task, module, why, log)) return;
                     if (++task.tries >= FRESH_GIVE_UP) {
-                        if (await this.leaveStrand(`cannot restart ${module.record.name}`) === 'out') task.tries = 0;
+                        if (await this.leaveStrand(why) === 'out') this.freshTries(task);
                         else this.failQuest(task.id, `cannot safely restart ${module.record.name}: ${task.reset.reason}`);
                     }
                     return;
@@ -1023,12 +1113,24 @@ export class QuestEngine implements Task {
             const deaths = (this.deathCounts.get(deadId) ?? 0) + 1;
             this.deathCounts.set(deadId, deaths);
             this.host.stopPreparation?.();
-            if (this.recovery?.reset.pending) {
+            if (this.recovery?.reset.unpacked) {
                 this.failQuest(deadId, `died while restoring ${deadModule?.record.name ?? deadId}; loadout snapshot retained, check the bank before restarting`);
                 return true;
             }
+            const dropped = this.recovery;
             this.recovery = null;
+            if (dropped?.skip) {
+                this.applyUserSkip(deadId, new Map());
+                return true;
+            }
+            if (dropped?.abort) {
+                this.block(deadId, [dropped.abort], !dropped.manual);
+                this.runningId = null;
+                return true;
+            }
             if (this.preparation) {
+                // Why: a snapshot of a pack that was lost before any of it was banked can never be restored.
+                if (!this.preparation.reset.unpacked) this.preparation.reset = new QuestBankReset(this.host.foodItem());
                 this.preparation.phase = 'restore';
                 this.preparation.retry = true;
                 if (deaths >= 3) this.preparation.error = '3 deaths during quest preparation';
@@ -1089,12 +1191,14 @@ export class QuestEngine implements Task {
 
     private noteEngineDraw(id: string, step: QuestStep, ok: boolean, before: QuestSnapshot): void {
         if (step.kind === 'deposit' && step.room !== undefined) {
+            // Why: a deposit that never got to an open bank says nothing about what the pack can give up, so the failed-step watchdog handles it.
+            if (!ok && !(Bank.isOpen() && reader.bankSideSnapshotReady())) return;
             const names = new Map<string, number>();
             for (const item of Inventory.items()) {
                 const name = item.name ?? `obj ${item.id}`;
                 names.set(name, (names.get(name) ?? 0) + item.count);
             }
-            const why = this.roomNotes.note(step, Inventory.free(), packIds(), names);
+            const why = this.roomNotes.note(step, Inventory.free(), packIds(), names, ok);
             if (why) this.host.log(`  ${why}`);
             return;
         }

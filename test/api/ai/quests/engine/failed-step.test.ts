@@ -784,6 +784,72 @@ test('a partner advancing its stage renews the cooperative progress timeout', as
     expect(engine['restartCounts'].size).toBe(0);
 });
 
+test('time spent paused does not count towards five minutes without progress', async () => {
+    const { engine, state, host } = fixture();
+    host.automaticRecovery = () => true;
+    state.picked = new Set(['runemysteries']);
+    state.ok = true;
+    await engine.execute();
+    state.now += 200_000;
+    engine.pause();
+    state.now += 3_600_000;
+    engine.resume();
+    await engine.execute();
+    expect(engine['recovery']).toBeNull();
+    state.now += 99_000;
+    await engine.execute();
+    expect(engine['recovery']).toBeNull();
+    state.now += 1001;
+    await engine.execute();
+    expect(engine['recovery']?.mode).toBe('refresh');
+});
+
+test('time spent paused does not count towards ten minutes without a partner either', async () => {
+    const { engine, state, host } = fixture();
+    host.automaticRecovery = () => true;
+    host.waitingForPartner = () => true;
+    host.partnerProgressKey = () => 'stage:9';
+    state.picked = new Set(['runemysteries']);
+    const decide = spyOn(runemysteries, 'decide').mockReturnValue({ kind: 'wait', reason: 'partner', cooperative: true });
+    restores.push(() => decide.mockRestore());
+    await engine.execute();
+    state.now += 500_000;
+    engine.pause();
+    state.now += 200_000;
+    engine.resume();
+    await engine.execute();
+    expect(engine['recovery']).toBeNull();
+    state.now += 100_001;
+    await engine.execute();
+    expect(engine['recovery']?.mode).toBe('refresh');
+});
+
+test('a fight interrupted by a pause keeps what was left of its minute without experience', async () => {
+    const { engine, state } = fixture();
+    state.picked = new Set(['runemysteries']);
+    state.combat = true;
+    const snap = engine['buildSnapshot'](runemysteries);
+    expect(engine['combatAdvancing'](snap)).toBe(true);
+    state.now += 40_000;
+    engine.pause();
+    state.now += 120_000;
+    engine.resume();
+    expect(engine['combatAdvancing'](snap)).toBe(true);
+    state.now += 20_000;
+    expect(engine['combatAdvancing'](snap)).toBe(false);
+});
+
+test('a resume without a pause moves no clock', async () => {
+    const { engine, state, host } = fixture();
+    host.automaticRecovery = () => true;
+    state.picked = new Set(['runemysteries']);
+    state.ok = true;
+    await engine.execute();
+    state.now += 300_001;
+    engine.resume();
+    await engine.execute();
+    expect(engine['recovery']?.mode).toBe('refresh');
+});
 test('a completed quest step returns to the tick-paced runner immediately', async () => {
     const { engine, state } = fixture();
     state.ok = true;

@@ -495,8 +495,8 @@ export default class AIOQuester extends TaskBot {
         this.preparation = null;
         this.restoreQuestHooks();
     }
-    override onPause(): void { this.preparation?.pause(); this.partnerships?.pause(); }
-    override onResume(): void { this.preparation?.resume(); this.partnerships?.resume(); }
+    override onPause(): void { this.engine?.pause(); this.preparation?.pause(); this.partnerships?.pause(); }
+    override onResume(): void { this.engine?.resume(); this.preparation?.resume(); this.partnerships?.resume(); }
 
     finish(reason: string): void {
         this.requestFinish(reason);
