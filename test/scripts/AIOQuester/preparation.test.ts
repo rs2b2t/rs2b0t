@@ -178,6 +178,18 @@ test('Legends uses a banked lockpick or prepares for the Yanille ground spawn', 
         travel: { x: 2615, z: 9571, level: 0 }, needs: expect.arrayContaining([{ item: 'Knife', count: 1, carry: 1 }]) } });
 });
 
+test.each([
+    { level: 20, wilderness: false, script: 'GnomeCourse', until: 35 },
+    { level: 35, wilderness: false, script: 'BarbarianAgility', until: 56 },
+    { level: 20, wilderness: true, script: 'EdgevilleMonkeyBars', until: 52 },
+    { level: 52, wilderness: true, script: 'WildyAgility', until: 56 }
+])('Regicide trains agility $level on $script, Wilderness $wilderness', ({ level, wilderness, script, until }) => {
+    const s = { ...snapshot(), wilderness };
+    s.levels.agility = level;
+    expect(plan(s, { skills: [{ skill: 'agility', level: 56 }] })).toMatchObject({ kind: 'activity',
+        plan: { script, prerequisiteLevels: { agility: until } } });
+});
+
 test('Watch Tower mines gold and then smelts only the bars still needed', () => {
     const s = snapshot();
     const request = { items: [{ item: 'Gold bar', count: 1 }] };

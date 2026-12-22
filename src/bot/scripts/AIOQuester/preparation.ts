@@ -9,13 +9,14 @@ import { requirementKey, stockOf, type ActivityPlan, type Decision, type Leveler
 
 export function planPreparation(snapshot: LevelerSnapshot, request: QuestPreparationRequest, memory: SessionMemory, random: () => number = Math.random): Decision {
     if (!snapshot.bankReady) return { kind: 'refresh' };
-    const s = { ...snapshot, allowQuests: false };
+    // Why: the player allows the Wilderness for Agility courses, so nothing else is trained or gathered there.
+    const s = { ...snapshot, allowQuests: false, wilderness: false };
     const blocked = (reason: string): Decision => ({ kind: 'blocked', reason });
     const train = (skill: string, level: number, chain: string[]): Decision => {
         if (!Number.isFinite(s.levels[skill]) || s.levels[skill] < 1) return blocked(`Cannot train ${skill}: skill is unavailable`);
         const locked = skill === 'herblore' ? 'Druidic Ritual' : skill === 'runecraft' ? 'Rune Mysteries Quest' : undefined;
         if (locked && !s.quests[locked]) return blocked(`Complete ${locked} before training ${skill}`);
-        const plan = methodFor({ ...s, target: level }, skill, memory, random);
+        const plan = methodFor({ ...s, target: level, wilderness: skill === 'agility' && snapshot.wilderness }, skill, memory, random);
         if (!plan || plan.quest || plan.script === 'AIOQuester') return blocked(`No supported training method for ${skill} ${level}`);
         return resolve({ ...plan, prerequisiteLevels: plan.prerequisiteLevels ?? { [skill]: level } }, chain);
     };

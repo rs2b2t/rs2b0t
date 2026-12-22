@@ -127,7 +127,7 @@ test('every selected members plan uses installed script settings and preserves r
 });
 
 test('gnome agility prepares food and boat fare before travel', () => {
-    const s = snapshot();
+    const s = snapshot({ agility: 1 });
     s.stock.shrimps = 0;
     const plan = method(s, 'agility');
     expect(plan.travel?.x).toBeLessThan(2800);

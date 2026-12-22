@@ -52,6 +52,7 @@ import ThievingBot, { SETTINGS as THIEVING_SETTINGS } from './ThievingBot/Thievi
 import WalkToBot, { WALKTO_SETTINGS } from './WalkToBot/WalkToBot.js';
 import DoorOpener, { SETTINGS as DOOROPENER_SETTINGS } from './DoorOpener/DoorOpener.js';
 import WildyAgility, { WILDY_AGILITY_SETTINGS } from './WildyAgility/WildyAgility.js';
+import BarbarianAgility, { BARBARIAN_AGILITY_SETTINGS } from './BarbarianAgility/BarbarianAgility.js';
 import BrimhavenAgility, { BRIMHAVEN_AGILITY_SETTINGS } from './BrimhavenAgility/BrimhavenAgility.js';
 import SmelterBot, { SETTINGS as SMELTER_SETTINGS } from './SmelterBot/SmelterBot.js';
 import Superheater, { SUPERHEATER_SETTINGS } from './Superheater/Superheater.js';
@@ -761,6 +762,15 @@ builtins.push({
     tags: ['course', 'wilderness', 'food', 'death-recovery'],
     settingsSchema: WILDY_AGILITY_SETTINGS,
     create: () => new WildyAgility()
+});
+
+builtins.push({
+    name: 'BarbarianAgility',
+    description: "Runs the Barbarian Outpost agility course, banking for food at Seers Village. Does Alfred Grimhand's Barcrawl first when the gate guard asks for it, which costs about 450 coins — needs Agility 35",
+    category: 'Agility',
+    tags: ['course', 'barbarian', 'barcrawl', 'banking', 'food'],
+    settingsSchema: BARBARIAN_AGILITY_SETTINGS,
+    create: () => new BarbarianAgility()
 });
 
 builtins.push({

@@ -32,6 +32,7 @@ const fixed: Record<string, TrainingArea | undefined> = {
     EssMiner: templeArea(45),
     EdgevilleMonkeyBars: { spot: { x: 3121, z: 9964, level: 0 }, radius: 10 },
     GnomeCourse: { spot: { x: 2474, z: 3436, level: 0 }, radius: 20 },
+    BarbarianAgility: { spot: { x: 2543, z: 3552, level: 0 }, radius: 20 },
     WildyAgility: { spot: COURSE_CENTRE, radius: 20 },
     BrimhavenAgility: { spot: { ...PILLARS[CENTRE_PLATFORM], level: 3 }, radius: 25 },
     SmithingBot: { spot: { x: 3188, z: 3425, level: 0 }, radius: 4 }
