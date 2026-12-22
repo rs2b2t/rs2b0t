@@ -100,6 +100,55 @@ test('unsupported items and quest locked skills return actionable blockers', () 
     expect(herb.kind === 'blocked' && herb.reason).toContain('Druidic Ritual');
 });
 
+test('a purchase the account cannot pay for waits for a coin run', () => {
+    const s = snapshot();
+    s.stock = { coins: 30 };
+    const request = { items: [{ item: 'Hammer', count: 1 }] };
+    const first = plan(s, request);
+    expect(first).toMatchObject({ kind: 'activity', plan: { id: 'quest-coins', script: 'ArdyThiever', settings: { thieveTarget: 'Guard' } } });
+    if (first.kind !== 'activity') return;
+    expect(first.queue.map(step => step.id)).toEqual(['quest-coins', 'quest-supplies']);
+    s.stock.coins = first.plan.output!.count;
+    expect(plan(s, request)).toMatchObject({ kind: 'activity', plan: { id: 'quest-supplies' } });
+});
+
+test('a coin run is cut into legs, so a better pocket is picked as Thieving rises', () => {
+    const s = snapshot();
+    s.stock = {};
+    const legs = [1, 10, 40].map(thieving => {
+        s.levels.thieving = thieving;
+        const leg = plan(s, { items: [{ item: 'Coins', count: 20000 }] });
+        return leg.kind === 'activity' ? [leg.plan.settings.thieveTarget, leg.plan.output?.count] : leg;
+    });
+    expect(legs).toEqual([['Man', 500], ['Farmer', 2000], ['Guard', 5000]]);
+    s.stock.coins = 19900;
+    expect(plan(s, { items: [{ item: 'Coins', count: 20000 }] })).toMatchObject({ plan: { output: { item: 'Coins', count: 20000 } } });
+    s.stock.coins = 20000;
+    expect(plan(s, { items: [{ item: 'Coins', count: 20000 }] }).kind).toBe('complete');
+});
+
+test('coins no pickpocketing brings in are refused with the amount', () => {
+    const s = snapshot();
+    s.stock = { coins: 1000 };
+    expect(plan(s, { items: [{ item: 'Coins', count: 90000 }] })).toEqual({ kind: 'blocked', reason: 'Cannot source 90000 Coins for Quest supplies' });
+});
+
+test('a broke account earns its fare for the coastal fishing route', () => {
+    const s = snapshot();
+    s.stock = { shrimps: 12 };
+    expect(plan(s, { food: { item: 'Lobster', count: 8 } })).toMatchObject({ kind: 'activity', plan: { id: 'quest-coins', output: { item: 'Coins', count: 200 } } });
+});
+
+test('a Rune axe is saved up for before the Seers Market is asked', () => {
+    const s = { ...snapshot(), seersWorld: true };
+    s.stock = { coins: 9000 };
+    const request = { items: [{ item: 'Rune axe', count: 1 }] };
+    expect(plan(s, request)).toMatchObject({ kind: 'activity', plan: { id: 'quest-coins', output: { item: 'Coins', count: 13000 } } });
+    s.stock.coins = 13000;
+    expect(plan(s, request)).toMatchObject({ kind: 'activity', plan: { id: 'quest-rune-axe' } });
+    expect(plan({ ...s, seersWorld: false }, request)).toMatchObject({ kind: 'blocked' });
+});
+
 test('empty food stocks gather travel food before attempting coastal lobster fishing', () => {
     const s = snapshot(); s.stock = { coins: 100000 };
     const result = plan(s, { food: { item: 'Lobster', count: 24 } });
