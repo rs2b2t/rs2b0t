@@ -16,7 +16,8 @@ export { parseObservatoryJournal, readObservatoryStage } from './journal.js';
 
 const talkProfessor: QuestStep = talkTo(PROFESSOR);
 
-const fetchMould: QuestStep = customStep('fetch the lens mould', fetchLensMould);
+// Why: the chests give no second keep key while one is in the bank.
+const fetchMould: QuestStep = { ...customStep('fetch the lens mould', fetchLensMould), needIds: [OBS_ID.KEEP_KEY] };
 
 /** `professor_mould` hands the molten glass back and refuses outright on a full pack. */
 const HANDBACK_SLOT = 1;
@@ -139,6 +140,7 @@ export const observatory: QuestModule = {
     bank: OBS_TILE.BANK,
     food: 8,
     tools: [...OBSERVATORY_TOOLS],
+    toolIds: [OBS_ID.KEEP_KEY],
     readStage: readObservatoryStage,
     warnReadiness: warnObservatoryReadiness,
     decide

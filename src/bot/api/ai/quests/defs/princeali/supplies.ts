@@ -58,6 +58,9 @@ export function grabItem(snap: QuestSnapshot, item: PrinceItem, anchor: Tile): Q
     return fromBank(snap, item, 1) ?? { kind: 'grabGround', item: item.name, anchor, waitIfMissing: true };
 }
 
+/** The gate into Al Kharid, which the first steps of the quest are behind. */
+const TOLL_GP = 10;
+
 export function sourceCoins(snap: QuestSnapshot, floor: number, top: number): QuestStep | null {
     const purse = held(snap, PA_ITEM.COINS.id);
     if (purse >= floor) {
@@ -68,6 +71,9 @@ export function sourceCoins(snap: QuestSnapshot, floor: number, top: number): Qu
     }
     const available = banked(snap, PA_ITEM.COINS.id);
     if (available <= 0) {
+        if (purse >= TOLL_GP) {
+            return null;
+        }
         return waitStep('no coins in the bank for shops, dialogue purchases and the toll gate');
     }
     return withdrawFrom([{ name: PA_ITEM.COINS.name, id: PA_ITEM.COINS.id, qty: Math.min(top - purse, available) }]);

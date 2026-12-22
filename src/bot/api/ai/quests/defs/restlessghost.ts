@@ -5,6 +5,7 @@ import { GroundItems } from '../../../grounditems/GroundItems.js';
 import { Locs } from '../../../locs/Locs.js';
 import { Npcs } from '../../../npcs/Npcs.js';
 import Tile from '../../../../geometry/Tile.js';
+import { Modals } from '../../../ui/widgets/Modals.js';
 import { talkThrough, walkWithHops, type NpcStop } from '../exec/primitives.js';
 import { bankedId, type QuestModule, type QuestSnapshot, type QuestStep } from '../engine/types.js';
 import { questRecord } from '../data/quests.js';
@@ -13,6 +14,7 @@ import { WIZARD_HOPS } from './runemysteries.js';
 const AMULET = 'Ghostspeak amulet';
 const AMULET_ID = 552;
 const SKULL = 'Skull';
+const SKULL_ID = 553;
 const DRAYNOR_BANK = new Tile(3093, 3243, 0);
 
 const AERECK: NpcStop = { npc: 'Father Aereck', anchor: new Tile(3244, 3206, 0), leash: 6, prefer: ["I'm looking for a quest!"] };
@@ -30,6 +32,21 @@ async function ensureCoffinOpen(_log: (m: string) => void): Promise<void> {
         await shut.interact('Open');
         await Execution.delayTicks(2);
     }
+}
+
+const findGhost = () => Npcs.query().name('Restless ghost').within(8).nearest();
+
+// Why: the server only calls the ghost when the lid opens or the coffin is searched, and it leaves after a minute while the lid stays up.
+
+/** Search a coffin that is already open, which brings the ghost back. */
+async function callGhost(): Promise<void> {
+    const coffin = Locs.query().name('Coffin').action('Search').within(6).nearest();
+    if (!coffin || !(await coffin.interact('Search'))) {
+        return;
+    }
+    await Execution.delayUntil(() => findGhost() !== null, 3000);
+    await Execution.delayUntil(() => Modals.isOpen(), 1200);
+    await Modals.closeIfOpen();
 }
 
 async function grabSkull(log: (m: string) => void): Promise<boolean> {
@@ -55,7 +72,10 @@ async function ghostAndSkull(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     await ensureCoffinOpen(log);
-    if (!Npcs.query().name('Restless ghost').within(8).nearest()) {
+    if (!findGhost()) {
+        await callGhost();
+    }
+    if (!findGhost()) {
         log('no ghost after opening the coffin — re-check next loop');
         return false;
     }
@@ -107,6 +127,8 @@ export const restlessghost: QuestModule = {
     record: questRecord('priest'),
     bank: DRAYNOR_BANK,
     tools: ['ghostspeak amulet', 'skull'],
+    // Why: the altar hands out no second skull while one is in the bank.
+    toolIds: [SKULL_ID],
     hops: WIZARD_HOPS,
     decide
 };

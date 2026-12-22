@@ -125,6 +125,8 @@ describe('sourceCoins', () => {
 
     test('an empty bank and an empty purse is an honest wait, not a loop', () => {
         expect(sourceCoins(snap(), PURSE_FLOOR, PURSE_TOP)?.kind).toBe('wait');
+        // Why: the gate is all that has to be paid before the shops name their own prices.
+        expect(sourceCoins(snap([[PA_ITEM.COINS.id, 10]]), PURSE_FLOOR, PURSE_TOP)).toBeNull();
     });
 
     test('scans an unseen bank before deciding it is empty', () => {

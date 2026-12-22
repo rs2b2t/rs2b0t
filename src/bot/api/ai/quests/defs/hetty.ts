@@ -9,6 +9,7 @@ import { Npcs } from '../../../npcs/Npcs.js';
 import { GroundItems } from '../../../grounditems/GroundItems.js';
 import { Traversal } from '../../../walking/Traversal.js';
 import Tile from '../../../../geometry/Tile.js';
+import { earnQuestCoinsStep } from '../exec/fundCoins.js';
 import type { NpcStop } from '../exec/primitives.js';
 import { gotoNpc, talkThrough } from '../exec/primitives.js';
 import { driveUntil } from '../exec/prompts.js';
@@ -35,6 +36,8 @@ const RATS_TAIL = "Rat's tail";
 const HETTY_QUEST = questRecord('hetty').name;
 
 const INGREDIENTS = [RATS_TAIL.toLowerCase(), 'onion', 'eye of newt', 'burnt meat'];
+/** The same 4 by id. */
+const INGREDIENT_IDS = [300, 1957, 221, 2146];
 
 /** Pure, so the rat pick and the walk share one box. */
 export function inRatHouse(tile: { x: number; z: number; level: number } | null | undefined): boolean {
@@ -45,6 +48,17 @@ export function inRatHouse(tile: { x: number; z: number; level: number } | null 
 
 function gpShort(snap: QuestSnapshot, estGp: number): number {
     return Math.max(0, estGp - (snap.inv.get('coins') ?? 0) - snap.bankCoins);
+}
+
+/** What the newt's eye or the beef costs at the most. */
+const INGREDIENT_GP = 20;
+
+/** The coins for one ingredient earned, or null with enough of them owned. */
+function fundIngredient(snap: QuestSnapshot): QuestStep | null {
+    if (gpShort(snap, INGREDIENT_GP) === 0) {
+        return null;
+    }
+    return snap.bankKnown ? earnQuestCoinsStep(INGREDIENT_GP, HETTY_QUEST) : { kind: 'scanBank', bank: DRAYNOR_BANK };
 }
 
 function startedOr(snap: QuestSnapshot, step: QuestStep): QuestStep {
@@ -61,9 +75,8 @@ export const gatherOnion = (snap: QuestSnapshot): QuestStep =>
     startedOr(snap, { kind: 'pickLoc', loc: 'Onion', op: 'Pick', item: 'Onion', anchor: ONION_FIELD });
 
 export const gatherEyeOfNewt = (snap: QuestSnapshot): QuestStep =>
-    startedOr(snap, gpShort(snap, 20) > 0
-        ? waitStep('need ~20 gp for Eye of newt')
-        : { kind: 'buy', item: 'Eye of newt', qty: 1, shop: BETTY_SHOP, estGp: 20 });
+    startedOr(snap, fundIngredient(snap)
+        ?? { kind: 'buy', item: 'Eye of newt', qty: 1, shop: BETTY_SHOP, estGp: INGREDIENT_GP });
 
 export const gatherRatsTail = (snap: QuestSnapshot): QuestStep =>
     startedOr(snap, customStep('kill a rat for its tail', killRatGrabTail));
@@ -71,9 +84,7 @@ export const gatherRatsTail = (snap: QuestSnapshot): QuestStep =>
 export const gatherBurntMeat = (snap: QuestSnapshot): QuestStep =>
     startedOr(snap, (snap.inv.has('cooked meat') || snap.inv.has('raw beef'))
         ? customStep('burn the meat on the range', burnMeat)
-        : gpShort(snap, 20) > 0
-            ? waitStep('need ~20 gp for Raw beef')
-            : { kind: 'buy', item: 'Raw beef', qty: 2, shop: WYDIN_SHOP, estGp: 20 });
+        : fundIngredient(snap) ?? { kind: 'buy', item: 'Raw beef', qty: 2, shop: WYDIN_SHOP, estGp: INGREDIENT_GP });
 
 async function killRatGrabTail(log: (m: string) => void): Promise<boolean> {
     if (Inventory.contains(RATS_TAIL)) {
@@ -200,6 +211,8 @@ export const hetty: QuestModule = {
     bank: DRAYNOR_BANK,
     grind: ['Rat'],
     tools: ['coins', 'raw beef', 'cooked meat'],
+    // Why: a rat drops no second tail while one is in the bank.
+    toolIds: INGREDIENT_IDS,
     gather: {
         'onion': gatherOnion,
         [RATS_TAIL.toLowerCase()]: gatherRatsTail,

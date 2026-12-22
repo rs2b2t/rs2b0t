@@ -79,3 +79,14 @@ test('uses received positions when render positions still show the brothers toge
     expect(await pay()).toBe(false);
     expect(state.coins).toBe(1000);
 });
+
+test('the boys are paid out of the bank when it covers them, else the coins are earned', () => {
+    const broke = (inv: number, bankCoins: number, bankKnown = true) => decide({
+        journal: 'inProgress', inv: new Map([['coins', inv]]), worn: new Set(), noProgress: 0, bankCoins, bankKnown,
+        progress: { stage: FLUFFS_STAGE.STARTED, flags: new Set() }
+    });
+    expect(broke(0, 0, false).kind).toBe('scanBank');
+    expect(broke(40, 60)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Coins', qty: 60 }] });
+    const earn = broke(40, 59);
+    expect(earn.kind === 'custom' && earn.name).toContain('earn 100 gp');
+});
