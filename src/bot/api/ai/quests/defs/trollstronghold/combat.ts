@@ -7,6 +7,7 @@ import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
+import { upkeepAte } from '../../exec/npcFight.js';
 import { afterDialogueAction, pickPreferred } from '../../exec/primitives.js';
 import { PRAYER_SIP_AT } from './areas.js';
 
@@ -184,8 +185,8 @@ export async function fight(plan: FightPlan, log: (m: string) => void): Promise<
                 await prayers.hold();
                 continue;
             }
-            if (hungry()) {
-                await Sustain.run();
+            // Why: food that would overheal is not eaten, so only a bite takes this tick from the attack.
+            if (hungry() && (await upkeepAte())) {
                 continue;
             }
 

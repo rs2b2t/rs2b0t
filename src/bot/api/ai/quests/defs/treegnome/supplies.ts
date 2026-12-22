@@ -4,6 +4,7 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs } from '../../../../locs/Locs.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
+import { ITEMS_BY_NAME } from '../../../../../data/itemIndex.js';
 import { FOOD_FLOAT, QuestFood } from '../../food.js';
 import { questWornGear } from '../../gear.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
@@ -55,24 +56,37 @@ export function sourceAxe(snap: QuestSnapshot): QuestStep | null {
     };
 }
 
+const foodKey = (): string => QuestFood.name?.trim().toLowerCase() ?? '';
+
+/** The chosen food in the pack; by id, as `snap.inv` goes by name and counts bank notes too. */
+function foodHeld(snap: QuestSnapshot): number {
+    return (ITEMS_BY_NAME.get(foodKey()) ?? []).reduce((held, item) => held + (snap.invIds?.get(item.id) ?? 0), 0);
+}
+
+// Why: a withdrawal the pack has no room for is short every time, so it would be asked for again until the quest is blocked.
+
+/** True when the bank holds food and the pack has the slots for a bank trip to end at `FOOD_LOW`. */
+export function canTopUpFood(snap: QuestSnapshot): boolean {
+    return (snap.bank?.get(foodKey()) ?? 0) > 0 && foodHeld(snap) + (snap.freeSlots ?? 28) >= FOOD_LOW;
+}
+
 /** Top the pack back up before a fight the engine's one-shot food withdrawal cannot cover. */
 export function topUpFood(snap: QuestSnapshot): QuestStep | null {
     const name = QuestFood.name?.trim();
     if (!name) {
         return null;
     }
-    const key = name.toLowerCase();
-    if ((snap.inv.get(key) ?? 0) >= FOOD_LOW) {
+    const held = foodHeld(snap);
+    if (held >= FOOD_LOW) {
         return null;
     }
     if (snap.bankKnown !== true) {
         return scanBank();
     }
-    const stock = snap.bank?.get(key) ?? 0;
-    if (stock === 0) {
+    if (!canTopUpFood(snap)) {
         return null;
     }
-    const want = Math.min(FOOD_TARGET - (snap.inv.get(key) ?? 0), stock);
+    const want = Math.min(FOOD_TARGET - held, snap.bank?.get(foodKey()) ?? 0);
     return { kind: 'withdraw', items: [{ name, qty: want }], bank: TG_TILE.BANK };
 }
 

@@ -1,6 +1,6 @@
 import { customStep, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { Game } from '../../../../game/Game.js';
-import { clearSpace, fitSupplies, foodCount, WATCHTOWER_FOODS } from './loadout.js';
+import { clearSpace, fitSupplies, foodCount, foodNames, WATCHTOWER_FOODS } from './loadout.js';
 import { QuestFood } from '../../food.js';
 import { dragonBankPending, huntDragonBones, inDragonLair, leaveDragonLair, refreshDragonBank } from './bones.js';
 import { questRecord } from '../../data/quests.js';
@@ -35,6 +35,7 @@ import {
 } from './tower.js';
 import {
     JANGERBERRY_TARGET,
+    forgetGoradTrips,
     killGorad,
     leaveGrewIsland,
     leaveTobanCamp,
@@ -161,7 +162,11 @@ function stageTribes(snap: QuestSnapshot, area: WatchtowerArea): QuestStep {
                 ? at(area, 'yanille', rope)
                 : at(area, 'grewIsland', customStep('talk to Grew', talkToGrew));
         }
-        return at(area, 'tobanCamp', customStep("knock out one of Gorad's teeth", killGorad));
+        // Why: the fight is worth starting without food too, so a bank with none does not hold the quest up.
+        const food = area === 'tobanCamp' ? null : sourceFood(snap, ENCLAVE_FOOD);
+        if (food && food.kind !== 'wait') return at(area, 'yanille', food);
+        const canRestock = !food && foodNames().some(name => (snap.bank?.get(name.toLowerCase()) ?? 0) > 0);
+        return at(area, 'tobanCamp', customStep("knock out one of Gorad's teeth", log => killGorad(log, canRestock)));
     }
 
     const shortOfBerries = owned(snap, WT_ITEM.JANGERBERRIES.id) < JANGERBERRY_TARGET;
@@ -534,7 +539,10 @@ export function decide(snap: QuestSnapshot): QuestStep {
 export const watchtower: QuestModule = {
     autoRetaliate: snap => !inDragonLair(snap.tile) && watchtowerArea(snap.tile) !== 'enclave',
     record: questRecord('itwatchtower'),
-    onStart: resetRelicRecovery,
+    onStart: () => {
+        resetRelicRecovery();
+        forgetGoradTrips();
+    },
     bank: WT_TILE.YANILLE_BANK,
     ownsInventory: true,
     resumeAt: tile => inDragonLair(tile) || escapePocket(watchtowerArea(tile), 'yanille') !== null,

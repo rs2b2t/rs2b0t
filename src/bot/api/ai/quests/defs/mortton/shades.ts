@@ -6,8 +6,8 @@ import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { Skills } from '../../../../skills/Skills.js';
-import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
+import { upkeepAte } from '../../exec/npcFight.js';
 import { findSceneTarget } from '../../exec/prompts.js';
 import { SM_ID, SM_NPC_ID, SM_TILE } from './areas.js';
 
@@ -94,8 +94,8 @@ export async function huntShade(log: (m: string) => void): Promise<boolean> {
             await Execution.delayTicks(1);
             return (await loot()) || swings > 0;
         }
-        if (hungry()) {
-            await Sustain.run();
+        // Why: food that would overheal is not eaten, so only a bite takes this tick from the attack.
+        if (hungry() && (await upkeepAte())) {
             continue;
         }
         if (Game.inCombat()) {

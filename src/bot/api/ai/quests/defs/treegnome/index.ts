@@ -4,9 +4,9 @@ import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.j
 import type { NpcStop } from '../../exec/primitives.js';
 import { LOGS_WANTED, TG_ITEM, TG_NPC, TG_TILE, held, inStronghold, type TgItem } from './areas.js';
 import { TG_STAGE, readTreeGnomeProgress } from './journal.js';
-import { killTheWarlord } from './combat.js';
+import { fallenOrbs, forgetWarlordTrips, killTheWarlord } from './combat.js';
 import { fireBallista, leaveStronghold, takeTheOrb } from './stronghold.js';
-import { armForTheWarlord, chopLogs, scanBank, sourceAxe, topUpFood } from './supplies.js';
+import { armForTheWarlord, canTopUpFood, chopLogs, scanBank, sourceAxe, topUpFood } from './supplies.js';
 import { FOOD_FLOAT } from '../../food.js';
 
 const BOLREN: NpcStop = {
@@ -30,7 +30,6 @@ const MONTAI: NpcStop = {
 
 const LEAVE = custom('walk out of the Khazard stronghold', leaveStronghold);
 const TAKE_ORB = custom("search the Khazard chest for the gnomes' orb", takeTheOrb);
-const KILL_WARLORD = custom('kill the Khazard warlord for the last two orbs', killTheWarlord);
 
 function logsLeg(snap: QuestSnapshot): QuestStep {
     if (held(snap, TG_ITEM.LOGS) >= LOGS_WANTED) {
@@ -38,6 +37,14 @@ function logsLeg(snap: QuestSnapshot): QuestStep {
     }
     return sourceAxe(snap) ?? custom(`chop ${LOGS_WANTED} logs on the battlefield`, chopLogs);
 }
+
+const killWarlord = (canRestock: boolean): QuestStep =>
+    custom('kill the Khazard warlord for the last two orbs', log => killTheWarlord(log, canRestock));
+
+const huntWarlord = (snap: QuestSnapshot): QuestStep => topUpFood(snap) ?? killWarlord(canTopUpFood(snap));
+
+// Why: orbs that fell from a full pack do not lie there for long, so they come before the food.
+const huntLostOrbs = (snap: QuestSnapshot): QuestStep => fallenOrbs() ? killWarlord(false) : huntWarlord(snap);
 
 const CEREMONY_RANGE = 12;
 
@@ -74,9 +81,9 @@ function stageStep(snap: QuestSnapshot, stage: number): QuestStep {
         case TG_STAGE.RETRIEVED_ORB:
             return reclaim(snap, TG_ITEM.ORB, TAKE_ORB);
         case TG_STAGE.RETURNED_FIRST_ORB:
-            return topUpFood(snap) ?? KILL_WARLORD;
+            return huntWarlord(snap);
         case TG_STAGE.DEFEATED_WARLORD:
-            return reclaim(snap, TG_ITEM.ORBS, KILL_WARLORD);
+            return reclaim(snap, TG_ITEM.ORBS, huntLostOrbs(snap));
         default:
             return waitStep(`Tree Gnome Village stage ${stage} is not implemented`);
     }
@@ -112,6 +119,7 @@ function warnReadiness(): string | null {
 
 export const treegnome: QuestModule = {
     record: questRecord('tree'),
+    onStart: forgetWarlordTrips,
     bank: TG_TILE.BANK,
     food: FOOD_FLOAT,
     tools: ['logs', 'axe', 'orb of protection', 'gnome amulet'],
