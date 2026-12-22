@@ -613,9 +613,7 @@ export class PathFinder {
             avoidDoorsOrOpts instanceof Set || avoidDoorsOrOpts === undefined
                 ? { avoidDoors: avoidDoorsOrOpts, maxExpansions: maxExpansionsArg }
                 : avoidDoorsOrOpts;
-        // Why: each fare edge is checked on its own against the coins held, so a pack that pays one 30-coin ship passed a route over two
-        // (Port Sarim -> Musa Point, then Brimhaven -> Ardougne) and the player was set down on Karamja with nothing for the second.
-        // So a route whose fares together cost more than the pack holds is planned again without paid crossings; with none, it is no route.
+        // Why: fare edges are checked one at a time, so a pack that pays for one ship would pass a route over two.
         const first = this.findPathOnce(fromRaw, toRaw, opts, false);
         if (!first.ok || !first.fares || !opts.state) {
             return first;
