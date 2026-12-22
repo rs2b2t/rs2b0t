@@ -455,7 +455,7 @@ export default class AIOQuester extends TaskBot {
         if (this.restartRequested) return;
         this.restartRequested = true;
         this.preparation?.interrupt('restart requested');
-        this.log('Restart requested; retreating and rebuilding the current quest loadout');
+        this.log(`Restart requested; ${this.runningId ? 'retreating and rebuilding the current quest loadout' : 'trying the quests set aside now'}`);
     }
 
     async prepare(request: QuestPreparationRequest): Promise<QuestPreparationResult> {

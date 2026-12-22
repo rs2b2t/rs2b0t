@@ -4,6 +4,8 @@ const MINUTE = 60_000;
 /** How long a quest that gave up is left before each further try; after the last it stays out for the session. */
 export const RETRY_WAITS_MS: readonly number[] = [5 * MINUTE, 15 * MINUTE, 45 * MINUTE];
 
+export interface Retry { id: string; at: number }
+
 interface Aside {
     tries: number;
     /** When the quest is tried again; Infinity once its tries are used up. */
@@ -35,10 +37,14 @@ export class SetAsideLedger {
         return aside && !aside.lifted && Number.isFinite(aside.until) ? aside.until : null;
     }
 
-    /** The soonest next try among some quests, or null when none of them has one. */
-    soonest(ids: Iterable<string>): number | null {
-        const times = [...ids].map(id => this.retryAt(id)).filter((at): at is number => at !== null);
-        return times.length > 0 ? Math.min(...times) : null;
+    /** The quest that is tried again first among some, or null when none of them is. */
+    soonest(ids: Iterable<string>): Retry | null {
+        let first: Retry | null = null;
+        for (const id of ids) {
+            const at = this.retryAt(id);
+            if (at !== null && (first === null || at < first.at)) first = { id, at };
+        }
+        return first;
     }
 
     /** Lifts the quests whose wait is over; each is returned once and keeps its count of tries. */

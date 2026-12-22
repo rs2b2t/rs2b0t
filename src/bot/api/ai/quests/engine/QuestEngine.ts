@@ -34,7 +34,7 @@ import { BANKED_DRAW_CAP, BANKED_DRAW_KIT, decisionKey, drawBankedQuestItems } f
 import { guardModules } from './dropGuard.js';
 import { customStep } from './questSteps.js';
 import { RoomNotes, UNBANKABLE_IDS } from './room.js';
-import { SetAsideLedger } from './setAside.js';
+import { SetAsideLedger, type Retry } from './setAside.js';
 import { SourceLedger, type ItemSource } from './sourceLedger.js';
 import { prepareSource, sourceRecordItems, sourceStep, type SourceContext } from './sourcing.js';
 
@@ -345,10 +345,14 @@ export class QuestEngine implements Task {
             await this.runRecovery();
             return;
         }
-        if (this.host.consumeRestart?.() && this.runningId) {
-            this.beginRecovery(this.runningId, 'restart requested', true);
-            await this.runRecovery();
-            return;
+        if (this.host.consumeRestart?.()) {
+            if (this.runningId) {
+                this.beginRecovery(this.runningId, 'restart requested', true);
+                await this.runRecovery();
+                return;
+            }
+            // Why: nothing runs while the account waits for a retry, so the button asks for that retry now.
+            this.liftDueAsides(Infinity);
         }
         // Apply Skip before the random-event yield so a mid-walk interrupt lands on the next quest instead of spinning on EventSignal.pending().
         const skipEarly = this.host.skipPending();
@@ -393,6 +397,9 @@ export class QuestEngine implements Task {
         }
 
         const skip = this.host.consumeSkip();
+        // Why: a skip pressed as a quest ends is spent on that one, not on a quest set aside that nobody waits for.
+        const awaited = skip && this.runningId === null ? this.asides.soonest(picked) : null;
+        if (awaited?.at === this.waitingUntil) this.applyUserSkip(awaited.id, elig);
         if (skip && this.runningId !== null) {
             if (this.host.automaticRecovery?.()) {
                 this.recovery = { id: this.runningId, mode: 'bank', reset: new QuestBankReset(this.host.foodItem()), tries: 0, skip: true };
@@ -1779,8 +1786,8 @@ export class QuestEngine implements Task {
     }
 
     /** Puts the quests whose wait is over back in the queue with a clean record. */
-    private liftDueAsides(): void {
-        for (const id of this.asides.due(Date.now())) {
+    private liftDueAsides(now = Date.now()): void {
+        for (const id of this.asides.due(now)) {
             if (!this.blocked.delete(id)) continue;
             this.parked.delete(id);
             this.parkedReasons.delete(id);
@@ -1802,20 +1809,21 @@ export class QuestEngine implements Task {
         for (const r of rows) this.host.log(`  ${r.name}: ${r.status}${r.reasons.length ? ' — ' + r.reasons.join('; ') : ''}`);
     }
 
-    /** When the first of these quests is tried again, if this run is to stand and wait for it. */
-    private retryToAwait(ids: Iterable<string>): number | null {
+    /** The first of these quests to be tried again, if this run is to stand and wait for it. */
+    private retryToAwait(ids: Iterable<string>): Retry | null {
         return this.host.delegated ? null : this.asides.soonest(ids);
     }
 
     /** Nothing else can run, so the account waits for the next quest worth another try, at a bank unless it cannot leave where it is. */
-    private async waitForRetry(rows: QueueRow[], until: number, stay = false): Promise<void> {
+    private async waitForRetry(rows: QueueRow[], { id, at }: Retry, stay = false): Promise<void> {
         // Why: the runtime restarts a script that stands still for ten minutes, and a new engine would not know what this one has tried.
         Execution.noteProgress();
-        this.host.noteState(rows, null, `next try in ${Math.max(1, Math.ceil((until - Date.now()) / 60_000))} min`, 0, this.parked.size);
-        if (this.waitingUntil === until) return;
-        this.waitingUntil = until;
+        const left = Math.max(0, at - Date.now());
+        this.host.noteState(rows, null, `next try in ${Math.max(1, Math.ceil(left / 60_000))} min: ${this.questName(id)}`, 0, this.parked.size);
+        if (this.waitingUntil === at) return;
+        this.waitingUntil = at;
         this.logRows(rows);
-        this.host.log(`nothing else to run: waiting ${formatDuration(Math.max(0, until - Date.now()))} for the next try`);
+        this.host.log(`nothing else to run: trying ${this.questName(id)} again in ${formatDuration(left)}`);
         const tile = Game.tile();
         const bank = tile && nearestBank(tile)?.tile;
         if (stay || !tile || (bank && bank.distanceTo(tile) <= NEARBY_BANK_RADIUS)) return;

@@ -21,7 +21,6 @@ export const PROTECTION_NAME: Record<ProtectionKind, string> = {
     missiles: 'Protect from Missiles'
 };
 
-
 /** Every dose form, fullest first, so a half-used flask still counts as a dose in the pack. */
 export const PRAYER_POTION_IDS: readonly number[] = [2434, 139, 141, 143];
 

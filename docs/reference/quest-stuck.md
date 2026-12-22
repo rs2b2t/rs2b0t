@@ -51,7 +51,8 @@ the pack.
   deaths, as they say nothing about the new stage.
 - While no other quest can run, the account waits at a bank for the next try. The script ends once
   no selected quest has one left, or at once when another script, such as AccountLeveler, runs it.
-- A skip by the user is final for the session.
+- During that wait "Restart quest" tries every quest set aside at once, and "Skip quest" drops the one
+  that is next. A skip is final for the session.
 
 ## What a module remembers
 

@@ -36,7 +36,7 @@ describe('a quest nothing can move on', () => {
         const waited = tries.slice(1).map((at, i) => at - tries[i]!);
         expect(waited).toHaveLength(RETRY_WAITS_MS.length);
         for (const [i, wait] of RETRY_WAITS_MS.entries()) expect(Math.abs(waited[i]! - wait / MINUTE)).toBeLessThanOrEqual(1);
-        expect(world.state.log.filter(line => line.includes('nothing else to run: waiting'))).toHaveLength(3);
+        expect(world.state.log.filter(line => line.includes('nothing else to run: trying Rune Mysteries Quest again'))).toHaveLength(3);
         expect(world.state.finished[0]).toContain('queue drained');
     });
 
@@ -66,7 +66,44 @@ describe('a quest nothing can move on', () => {
         world.state.decide[FIRST] = () => BLOCKED;
         await world.ticks(4, MINUTE);
         expect(world.state.ran).toEqual(['scanBank']);
-        expect(world.state.status).toMatch(/^next try in \d min$/);
+        expect(world.state.status).toMatch(/^next try in \d min: Rune Mysteries Quest$/);
+    });
+
+    test('is tried at once when the user restarts it during the wait', async () => {
+        let asked = 0;
+        world.state.decide[FIRST] = () => { asked++; return BLOCKED; };
+        await world.ticks(4);
+        expect(asked).toBe(1);
+        const undo = stubProps(world.host, { consumeRestart: () => true });
+        await world.ticks(1);
+        undo();
+        await world.ticks(3);
+        expect(asked).toBe(2);
+        expect(world.state.finished).toEqual([]);
+    });
+
+    test('is given up when the user skips it during the wait', async () => {
+        world.state.picked = [FIRST, SECOND];
+        world.state.decide[FIRST] = world.state.decide[SECOND] = () => BLOCKED;
+        await world.ticks(6);
+        const undo = stubProps(world.host, { consumeSkip: () => true });
+        await world.ticks(1);
+        undo();
+        expect(world.row(FIRST)?.reasons).toEqual(['skipped by user this session']);
+        expect(world.state.status).toContain('Doric');
+        expect(world.state.finished).toEqual([]);
+    });
+
+    test('keeps its next try when the skip comes before anything waits for it', async () => {
+        world.state.picked = [FIRST, SECOND];
+        world.state.decide[FIRST] = () => BLOCKED;
+        await world.ticks(1);
+        expect(world.state.log.at(-1)).toContain('set aside');
+        const undo = stubProps(world.host, { consumeSkip: () => true });
+        await world.ticks(1);
+        undo();
+        expect(world.row(FIRST)?.reasons).toEqual([BLOCKED.reason, expect.stringContaining('next try in')]);
+        expect(world.state.running).toBe(SECOND);
     });
 
     test('is waited for without the runtime taking the script for a wedged one, and only then', async () => {

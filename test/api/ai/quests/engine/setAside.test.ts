@@ -35,7 +35,7 @@ describe('SetAsideLedger', () => {
         asides.note('doric', 5);
         asides.note('imp', 3);
         asides.note('cook', 0);
-        expect(asides.soonest(['doric', 'imp', 'hetty'])).toBe(3 + FIRST);
+        expect(asides.soonest(['doric', 'imp', 'hetty'])).toEqual({ id: 'imp', at: 3 + FIRST });
         expect(asides.soonest(['hetty'])).toBeNull();
     });
 
