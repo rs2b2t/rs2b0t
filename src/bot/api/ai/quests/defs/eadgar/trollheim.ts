@@ -195,12 +195,12 @@ const EADGAR_CELL_DOOR = new Tile(2832, 10082, 0);
 // Why: Troll Stronghold finishes on Godric alone, so you can arrive with Mad Eadgar still in his cell and the Cave Entrance dropping you into an empty room.
 // Why: Berry keeps handing out Cell key 2 for as long as the varbit is false, quest complete or not.
 
-/** Open Mad Eadgar's cell so he goes home to his cave. */
-export async function freeEadgar(log: (m: string) => void): Promise<boolean> {
+/** Open Mad Eadgar's cell so he goes home to his cave. `fights` is false for an account that a woken guard would beat. */
+export async function freeEadgar(fights: boolean, log: (m: string) => void): Promise<boolean> {
     if (!(await Traversal.walkResilient(TROLL_TILE.PRISON_LANDING, { radius: 4, attempts: 3, timeoutMs: 300_000, log }))) {
         return false;
     }
-    if (!(await stealCellKey('Berry', TROLL_ITEM.CELL_KEY_2, EADGAR_CELL_STAND, log))) {
+    if (!(await stealCellKey('Berry', TROLL_ITEM.CELL_KEY_2, EADGAR_CELL_STAND, log, fights))) {
         return false;
     }
     if (!(await unlockCell(TROLL_ITEM.CELL_KEY_2, EADGAR_CELL_DOOR, EADGAR_CELL_STAND, log))) {

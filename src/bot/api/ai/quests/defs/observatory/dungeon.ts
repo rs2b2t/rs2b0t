@@ -122,7 +122,6 @@ async function clearGuard(log: (m: string) => void): Promise<boolean> {
         what: 'Goblin guard',
         target: () => attackable('Goblin guard', 10),
         won: () => attackable('Goblin guard', 10) === null,
-        protect: 'melee',
         guard: 300
     }, log);
 }

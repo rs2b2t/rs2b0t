@@ -1,5 +1,6 @@
 // docs/reference/quest-fight-model.md
 import type Tile from '../../../../geometry/Tile.js';
+import { ITEMS_BY_ID, ITEMS_BY_NAME } from '../../../../data/itemIndex.js';
 import { foodHealAmount } from '../../../combat/food.js';
 import type { QuestSnapshot, QuestStep } from '../engine/types.js';
 import { QuestFood } from '../food.js';
@@ -34,6 +35,16 @@ export function fightAccount(snap: QuestSnapshot, foe: Foe, worn: Iterable<numbe
     if (!attack || !strength || !defence || !hitpoints) return null;
     const prayer = snap.prayerLevel ? { points: snap.prayer ?? 0, level: snap.prayerLevel, doses: 0, flicked: true } : undefined;
     return { fighter: fighterVs({ attack, strength, defence, magic: magic ?? 1 }, wornBonuses(worn), foe), maxHp: hitpoints, prayer };
+}
+
+/** The snapshot with these pieces on in place of what they push off, for a fight judged before its kit is out of the bank. */
+export function wearing(snap: QuestSnapshot, names: readonly string[]): QuestSnapshot {
+    const slots = new Map<string, number>([...snap.wornIds ?? []].map(id => [ITEMS_BY_ID.get(id)?.slot ?? `${id}`, id]));
+    for (const name of names) {
+        const piece = ITEMS_BY_NAME.get(name.toLowerCase())?.find(item => item.slot);
+        if (piece?.slot) slots.set(piece.slot, piece.id);
+    }
+    return { ...snap, wornIds: new Set(slots.values()) };
 }
 
 /** Whether the account wins with these bites, by the judge's margins; with none it must keep half its hitpoints. */

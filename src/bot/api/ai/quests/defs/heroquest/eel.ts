@@ -119,7 +119,6 @@ export async function killJailer(log: (m: string) => void): Promise<boolean> {
         what: 'Jailer',
         target: jailer,
         won: () => key() !== null,
-        protect: 'melee',
         guard: JAILER_TICKS
     }, log))) {
         return false;

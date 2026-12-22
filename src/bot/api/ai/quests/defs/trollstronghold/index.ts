@@ -1,4 +1,5 @@
 import { customStep as custom, talkTo, waitForJournal, waitStep } from '../../engine/questSteps.js';
+import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import Tile from '../../../../../geometry/Tile.js';
@@ -7,6 +8,7 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { Quests } from '../../../../ui/questlog/Quests.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
+import { Sustain } from '../../../../sustain/Sustain.js';
 import { Locs } from '../../../../locs/Locs.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
 import { Traversal } from '../../../../walking/Traversal.js';
@@ -14,8 +16,11 @@ import { questRecord } from '../../data/quests.js';
 import { bankedName as banked, hasName as held, heldName as heldCount, wornName as worn } from '../../engine/snapshotItems.js';
 import { hasFlag, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
 import { talkChoosingBy } from '../../exec/primitives.js';
-import { questFoodNames } from '../../food.js';
+import { followFoe } from '../../coverFight.js';
+import { COVERS } from '../../fight/covers.js';
+import { QUEST_RATIONS, questFoodNames } from '../../food.js';
 import { QuestLoadout, questWornGear } from '../../gear.js';
+import { STRIKE_RUNES, STRIKE_STAVES, strikesLeft } from '../../strike.js';
 import { weaponOf } from '../../../../loadout/loadoutPlan.js';
 import {
     BOOT_COST,
@@ -37,6 +42,7 @@ import {
     type TrollZone
 } from './areas.js';
 import { attackable, fight, protectedWalk } from './combat.js';
+import { beatsGuards, couldBeatGuards, shootsTrolls, trollSupplies } from './fights.js';
 import { TROLL_FLAG, TROLL_STAGE, readTrollStrongholdProgress } from './journal.js';
 
 export {
@@ -121,6 +127,11 @@ export function plannedGear(snap: QuestSnapshot): string[] {
     return names.filter(name => !unwearable.has(name.toLowerCase()) && !worn(snap, name));
 }
 
+const shoots = (snap: QuestSnapshot): boolean => shootsTrolls(snap, plannedGear(snap));
+
+/** What is left to put on; nothing for an account that shoots, as armour makes its spells miss. */
+const fightGear = (snap: QuestSnapshot): string[] => shoots(snap) ? [] : plannedGear(snap);
+
 function potionsHeld(snap: QuestSnapshot): number {
     return PRAYER_POTIONS.reduce((total, name) => total + heldCount(snap, name), 0);
 }
@@ -134,7 +145,9 @@ function keepSet(snap: QuestSnapshot): string[] {
         ITEM.CELL_KEY_1,
         ITEM.CELL_KEY_2,
         ...foodNames(),
-        ...plannedGear(snap)
+        ...QUEST_RATIONS,
+        ...fightGear(snap),
+        ...(shoots(snap) ? [...STRIKE_RUNES, ...STRIKE_STAVES] : [])
     ].map(n => n.toLowerCase());
 }
 
@@ -183,13 +196,14 @@ function withdraw(items: { name: string; qty: number }[]): QuestStep {
 /** The loadout, in one pure pass; null when the pack is ready. */
 export function prepare(snap: QuestSnapshot, zone: TrollZone = 'mainland'): QuestStep | null {
     const bootsReady = held(snap, ITEM.CLIMBING_BOOTS) || worn(snap, ITEM.CLIMBING_BOOTS);
+    const casting = shoots(snap);
     // Past the stile a bank trip means climbing back down the secret way; only a spent pack or missing boots is worth that.
-    if (committed(zone) && bootsReady && foodHeld(snap) >= FOOD_FLOOR) {
+    if (committed(zone) && bootsReady && foodHeld(snap) >= FOOD_FLOOR && (!casting || strikesLeft(snap))) {
         if (!worn(snap, ITEM.CLIMBING_BOOTS)) {
             return wearBoots();
         }
         // Only the bank is out of reach up here.
-        const carried = plannedGear(snap).filter(name => held(snap, name));
+        const carried = fightGear(snap).filter(name => held(snap, name));
         if (carried.length > 0) {
             return wearAll(carried);
         }
@@ -220,7 +234,7 @@ export function prepare(snap: QuestSnapshot, zone: TrollZone = 'mainland'): Ques
     }
     // A loadout names what you want; the bank may not have it.
     const missing: string[] = [];
-    for (const name of plannedGear(snap)) {
+    for (const name of fightGear(snap)) {
         if (held(snap, name)) {
             continue;
         }
@@ -259,7 +273,7 @@ export function prepare(snap: QuestSnapshot, zone: TrollZone = 'mainland'): Ques
     }
 
     // Wear it here; the detour to Tenzing is 40 tiles of carrying it.
-    const toWear = plannedGear(snap).filter(name => held(snap, name));
+    const toWear = fightGear(snap).filter(name => held(snap, name));
     if (toWear.length > 0) {
         return wearAll(toWear);
     }
@@ -282,13 +296,26 @@ export function prepare(snap: QuestSnapshot, zone: TrollZone = 'mainland'): Ques
     if (weapon !== null && missing.some(name => name.toLowerCase() === weapon.toLowerCase())) {
         return waitStep(`loadout weapon '${weapon}' is not in the bank`);
     }
-    if (!wearingSlot(snap, GEAR_SLOTS[0]!.kinds)) {
+    if (!casting && !wearingSlot(snap, GEAR_SLOTS[0]!.kinds)) {
         return waitStep('no melee weapon — put one in your loadout, or bank one');
     }
     return null;
 }
 
+/** `prepare`, then what Dad and the general take on top of it. */
+function fightKit(snap: QuestSnapshot, zone: TrollZone, dadStands: boolean): QuestStep | null {
+    if (!committed(zone) && Skills.level('thieving') < GUARD_THIEVING && !couldBeatGuards(snap, plannedGear(snap))) {
+        return waitStep(`need Thieving ${GUARD_THIEVING} for the cell keys — a woken guard beats this account`);
+    }
+    return prepare(snap, zone) ?? trollSupplies(snap, shoots(snap), dadStands, keepSet(snap));
+}
+
 // Custom steps
+
+/** Below it a pocket has no key to give, and the guard must fall for one. */
+const GUARD_THIEVING = 30;
+/** The guard's eleven, with room for the walk of a tick that reads him awake. */
+const DOZE_TICKS = 14;
 
 const WALK = { radius: 4, attempts: 4, timeoutMs: 300_000 } as const;
 
@@ -320,7 +347,7 @@ async function walkToStronghold(tile: Tile, radius: number, log: (m: string) => 
     }
     const throwerNear = (): boolean =>
         Npcs.query().name('Thrower Troll').within(THROWER_RANGE).nearest() !== null;
-    return protectedWalk('missiles', throwerNear, () => walkTo(tile, radius, log), log);
+    return protectedWalk('missiles', throwerNear, () => walkTo(tile, radius, log));
 }
 
 async function buyBoots(log: (m: string) => void): Promise<boolean> {
@@ -341,18 +368,23 @@ async function buyBoots(log: (m: string) => void): Promise<boolean> {
     return Execution.delayUntil(() => Inventory.count(ITEM.CLIMBING_BOOTS) > before, 8000);
 }
 
+/** The arena from end to end. */
+const ARENA_SPAN = 30;
+/** Ticks for either troll: longer than Dad stays in his arena, and than the Strikes a general takes. */
+const SHOT_GUARD = 1200;
+
 // Why: below 20 hitpoints `defeat_dad` fires, setting the quest stage, healing Dad to full and offering a forfeit dialogue.
 // Why: draining that dialogue is the win condition; leaving it up loses the win.
 
 /** Fight Dad to his forfeit and drain the dialogue. */
-async function fightDad(log: (m: string) => void): Promise<boolean> {
-    if (!(await walkTo(TILE.DAD, 6, log))) {
+async function fightDad(casting: boolean, log: (m: string) => void): Promise<boolean> {
+    if (!(await (casting ? walkTo(COVERS.dad.stands[0], 0, log) : walkTo(TILE.DAD, 6, log)))) {
         return false;
     }
     let forfeited = false;
     let seen = false;
     const find = (): ReturnType<typeof attackable> => {
-        const npc = attackable('Dad', 20);
+        const npc = attackable('Dad', ARENA_SPAN);
         if (npc) {
             seen = true;
         }
@@ -363,8 +395,9 @@ async function fightDad(log: (m: string) => void): Promise<boolean> {
             what: 'Dad',
             target: find,
             // Why: the Arena Exit re-adds him while the quest is below stage 20, and the Arena Entrance only spawns him once, so the Exit is the way back after a resume.
+            // Why: a Dad whose fight was broken off refuses spells until he leaves the arena, and the Exit sends out a fresh one, which an account that shoots must run from at once.
             onMissing: async () => {
-                log('Dad is not in the arena — poking the Arena Exit to bring him back');
+                log('no Dad to fight in the arena — poking the Arena Exit to bring him back');
                 if (!(await walkTo(new Tile(2916, 3628, 0), 1, log))) {
                     return false;
                 }
@@ -373,16 +406,15 @@ async function fightDad(log: (m: string) => void): Promise<boolean> {
                     await exit.interact('Open');
                     await Execution.delayTicks(3);
                 }
-                return true;
+                return !casting;
             },
             // The death path also sets the stage, so a Dad who vanished after we engaged counts as a win.
-            won: () => forfeited || (seen && attackable('Dad', 24) === null && !Game.inCombat()),
+            won: () => forfeited || (!casting && seen && attackable('Dad', ARENA_SPAN) === null && !Game.inCombat()),
             onDialogue: () => {
                 forfeited = true;
             },
             dialogue: ["I'll be going now."],
-            protect: 'melee',
-            guard: 600
+            ...(casting ? { cover: COVERS.dad, guard: SHOT_GUARD } : { guard: 600 })
         },
         log
     );
@@ -403,11 +435,13 @@ async function takeGround(name: string, log: (m: string) => void): Promise<boole
     return Execution.delayUntil(() => Inventory.contains(name), 8000);
 }
 
-async function huntGeneral(log: (m: string) => void): Promise<boolean> {
+async function huntGeneral(casting: boolean, log: (m: string) => void): Promise<boolean> {
     if (Inventory.contains(ITEM.PRISON_KEY) || (await takeGround(ITEM.PRISON_KEY, log))) {
         return true;
     }
-    if (!(await walkToStronghold(TILE.GENERAL, 5, log))) {
+    const approach = (): Promise<boolean> =>
+        casting ? walkToStronghold(COVERS.trollGeneral.stands[0], 0, log) : walkToStronghold(TILE.GENERAL, 5, log);
+    if (!(await approach())) {
         return false;
     }
     const keyIsOurs = (): boolean =>
@@ -415,12 +449,11 @@ async function huntGeneral(log: (m: string) => void): Promise<boolean> {
     const ok = await fight(
         {
             what: 'Troll General',
-            target: () => attackable('Troll General', 12),
+            target: casting ? followFoe(COVERS.trollGeneral.ids) : () => attackable('Troll General', 12),
             won: keyIsOurs,
             // Cowardly hunt mode: they never open on us, so a missing general is a respawn wait.
-            onMissing: async () => walkToStronghold(TILE.GENERAL, 5, log),
-            protect: 'melee',
-            guard: 900
+            onMissing: approach,
+            ...(casting ? { cover: COVERS.trollGeneral, guard: SHOT_GUARD } : { guard: 900 })
         },
         log
     );
@@ -435,11 +468,27 @@ async function enterPrison(log: (m: string) => void): Promise<boolean> {
     return walkToStronghold(TILE.PRISON_LANDING, 3, log);
 }
 
+// Why: a woken guard gives up eight tiles from his post and sleeps again eleven ticks after the last blow, so an account he would beat walks up the corridor and comes back to the pocket.
+async function letDoze(guard: string, log: (m: string) => void): Promise<boolean> {
+    log(`${guard} is awake — waiting out of his reach until he sleeps`);
+    if (!(await walkTo(TILE.CELL_RETREAT, 2, log))) {
+        return false;
+    }
+    for (let tick = 0; tick < DOZE_TICKS && !EventSignal.pending(); tick++) {
+        await Sustain.run();
+        await Execution.delayTicks(1);
+    }
+    return !EventSignal.pending();
+}
+
 // Why: cell keys sit on the belts of 2 sleeping guards, and pickpocketing is the quiet way.
 // Why: a failed steal wakes the guard and killing the woken guard drops the same key, so neither outcome is a dead end.
 
-/** Take a cell key off a sleeping guard. */
-export async function stealCellKey(guard: string, key: string, stand: Tile, log: (m: string) => void): Promise<boolean> {
+/** Take a cell key off a sleeping guard. `fights` is false for an account that a woken one would beat. */
+export async function stealCellKey(guard: string, key: string, stand: Tile, log: (m: string) => void, fights: boolean): Promise<boolean> {
+    if (!fights) {
+        Game.setAutoRetaliate(false);
+    }
     for (let attempt = 0; attempt < 25; attempt++) {
         if (Inventory.contains(key) || (await takeGround(key, log))) {
             return true;
@@ -448,7 +497,7 @@ export async function stealCellKey(guard: string, key: string, stand: Tile, log:
             return false;
         }
         const sleeping = Npcs.query().name(guard).action('Pickpocket').within(6).nearest();
-        if (sleeping && Skills.effective('thieving') >= 30) {
+        if (sleeping && Skills.effective('thieving') >= GUARD_THIEVING) {
             const before = Inventory.count(key);
             if (await sleeping.interact('Pickpocket')) {
                 if (await Execution.delayUntil(() => Inventory.count(key) > before, 5000)) {
@@ -465,13 +514,18 @@ export async function stealCellKey(guard: string, key: string, stand: Tile, log:
             await Execution.delayTicks(2);
             continue;
         }
+        if (!fights) {
+            if (!(await letDoze(guard, log))) {
+                return false;
+            }
+            continue;
+        }
         await fight(
             {
                 what: guard,
                 target: () => attackable(guard, 8),
                 won: () =>
                     Inventory.contains(key) || GroundItems.query().name(key).within(8).nearest() !== null,
-                protect: 'melee',
                 guard: 400
             },
             log
@@ -508,12 +562,12 @@ const EADGAR_DOOR = new Tile(2832, 10082, 0);
 // Why: Eadgar is optional here and required for Eadgar's Ruse, which is worth one pickpocket while standing here.
 
 /** Free both prisoners, Eadgar before Godric. */
-async function freePrisoners(freedEadgar: boolean, log: (m: string) => void): Promise<boolean> {
+async function freePrisoners(freedEadgar: boolean, fights: boolean, log: (m: string) => void): Promise<boolean> {
     if (!(await walkToStronghold(TILE.PRISON_LANDING, 4, log))) {
         return false;
     }
     if (!freedEadgar) {
-        if (await stealCellKey('Berry', ITEM.CELL_KEY_2, TILE.EADGAR_CELL, log)) {
+        if (await stealCellKey('Berry', ITEM.CELL_KEY_2, TILE.EADGAR_CELL, log, fights)) {
             if (!(await unlockCell(ITEM.CELL_KEY_2, EADGAR_DOOR, TILE.EADGAR_CELL, log))) {
                 log("could not open Mad Eadgar's cell — carrying on to Godric");
             }
@@ -521,7 +575,7 @@ async function freePrisoners(freedEadgar: boolean, log: (m: string) => void): Pr
             log('could not free Mad Eadgar — carrying on to Godric');
         }
     }
-    if (!(await stealCellKey('Twig', ITEM.CELL_KEY_1, TILE.GODRIC_CELL, log))) {
+    if (!(await stealCellKey('Twig', ITEM.CELL_KEY_1, TILE.GODRIC_CELL, log, fights))) {
         return false;
     }
     return unlockCell(ITEM.CELL_KEY_1, GODRIC_DOOR, TILE.GODRIC_CELL, log);
@@ -547,19 +601,16 @@ export function decide(snap: QuestSnapshot): QuestStep {
     const zone = trollZone(snap.tile);
 
     if (stage === TROLL_STAGE.NOT_STARTED) {
-        return prepare(snap) ?? talkTo(DENULTH_START);
+        return fightKit(snap, 'mainland', true) ?? talkTo(DENULTH_START);
     }
     if (stage === TROLL_STAGE.STARTED) {
-        return prepare(snap, zone) ?? custom('defeat Dad in the troll arena', fightDad);
+        return fightKit(snap, zone, true) ?? custom('defeat Dad in the troll arena', log => fightDad(shoots(snap), log));
+    }
+    if (stage === TROLL_STAGE.DEFEATED_DAD && held(snap, ITEM.PRISON_KEY)) {
+        return prepare(snap, zone) ?? custom('unlock the troll prison', enterPrison);
     }
     if (stage === TROLL_STAGE.DEFEATED_DAD) {
-        const prep = prepare(snap, zone);
-        if (prep) {
-            return prep;
-        }
-        return held(snap, ITEM.PRISON_KEY)
-            ? custom('unlock the troll prison', enterPrison)
-            : custom('kill a Troll General for the Prison key', huntGeneral);
+        return fightKit(snap, zone, false) ?? custom('kill a Troll General for the Prison key', log => huntGeneral(shoots(snap), log));
     }
     if (stage === TROLL_STAGE.ENTERED_PRISON) {
         // A resume can land here from anywhere, a death sends you to Lumbridge, and the prison needs the boots on.
@@ -570,7 +621,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
         const freedEadgar = hasFlag(snap.progress, TROLL_FLAG.FREED_EADGAR);
         return custom(
             freedEadgar ? 'free Godric from his cell' : 'free Mad Eadgar and Godric from their cells',
-            log => freePrisoners(freedEadgar, log)
+            log => freePrisoners(freedEadgar, beatsGuards(snap), log)
         );
     }
     if (stage === TROLL_STAGE.FREED_GODRIC) {
@@ -581,18 +632,11 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
 function warnTrollStrongholdReadiness(): string | null {
     const bits: string[] = [];
-    const combat = Math.min(Skills.level('attack'), Skills.level('strength'), Skills.level('defence'));
     if (Skills.level('agility') < 15) {
         bits.push('Agility 15 is required for the secret-way rocks');
     }
-    if (Skills.level('prayer') < 43) {
-        bits.push('Protect from Melee (Prayer 43) turns Dad and the level-113 generals into a formality');
-    }
-    if (Skills.level('thieving') < 30) {
-        bits.push('Thieving 30 steals the cell keys; below it both guards have to be killed');
-    }
-    if (combat < 50 || Skills.level('hitpoints') < 50) {
-        bits.push(`combat looks light for a level-113 general (att/str/def≈${combat}, hp=${Skills.level('hitpoints')})`);
+    if (Skills.level('thieving') < GUARD_THIEVING) {
+        bits.push(`Thieving ${GUARD_THIEVING} steals the cell keys; below it both guards have to be killed`);
     }
     return bits.length > 0 ? `Troll Stronghold: ${bits.join('; ')}` : null;
 }
@@ -600,6 +644,7 @@ function warnTrollStrongholdReadiness(): string | null {
 export const trollstronghold: QuestModule = {
     record: questRecord('troll'),
     pray: { protect: 'melee', potions: 2 },
+    autoRetaliate: snap => !shoots(snap),
     bank: FALADOR_WEST_BANK,
     grind: ['Dad', 'Troll General', 'Twig', 'Berry'],
     tools: [
@@ -608,6 +653,8 @@ export const trollstronghold: QuestModule = {
         'prison key',
         'cell key 1',
         'cell key 2',
+        ...STRIKE_RUNES,
+        ...STRIKE_STAVES,
         ...COMBAT_FOODS.map(f => f.toLowerCase())
     ],
     ownsInventory: true,

@@ -114,16 +114,25 @@ const runeCost = (qty: number): number => Math.max(Math.min(1000, qty * 24), Mat
 export const strikesLeft = (snap: QuestSnapshot): boolean =>
     strikeSpell(snap.magic ?? 1, rune => snap.inv.get(rune.toLowerCase()) ?? 0, [...snap.worn]) !== null;
 
-/** Casts of the strongest Strike at this level that bring the foes down; null when one of them heals faster. */
-export function strikeCasts(snap: QuestSnapshot, foes: readonly CastFoe[]): number | null {
-    const magic = snap.magic ?? 1;
+const TOP_LEVEL = 99;
+
+/** Casts of the strongest Strike at this level that bring the foes down; null when one of them heals faster or leaves first. */
+export function strikeCasts({ magic = 1 }: Pick<QuestSnapshot, 'magic'>, foes: readonly CastFoe[]): number | null {
     return castsToKill(magic, strikeSpell(magic) ?? '', foes);
+}
+
+/** The lowest Magic level whose Strikes bring the foes down; null when none does. */
+export function strikeLevel(foes: readonly CastFoe[]): number | null {
+    for (let magic = 1; magic <= TOP_LEVEL; magic++) {
+        if (strikeCasts({ magic }, foes) !== null) return magic;
+    }
+    return null;
 }
 
 /** The step that packs the Strikes a chain of foes takes; null when the pack holds them. */
 export function strikesFor(snap: QuestSnapshot, foes: readonly CastFoe[], keep: readonly string[] = [], wielded: string[] = [...snap.worn]): QuestStep | null {
     const casts = strikeCasts(snap, foes);
     return casts === null
-        ? { kind: 'wait', reason: `Strikes at Magic ${snap.magic ?? 1} hurt this foe slower than it heals` }
+        ? { kind: 'wait', reason: `need Magic ${strikeLevel(foes)} to win this fight with Strikes` }
         : prepareStrikes(snap, keep, wielded, casts);
 }

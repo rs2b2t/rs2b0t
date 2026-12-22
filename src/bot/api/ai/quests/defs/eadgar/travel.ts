@@ -18,7 +18,7 @@ export function guarded(name: string, run: (log: (m: string) => void) => Promise
     return {
         kind: 'custom',
         name,
-        run: log => protectedWalk('missiles', throwerNear, () => run(log), log)
+        run: log => protectedWalk('missiles', throwerNear, () => run(log))
     };
 }
 

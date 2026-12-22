@@ -142,7 +142,7 @@ function attackable(npc: Npc): boolean {
     return npc.actions().some(op => /^attack$/i.test(op));
 }
 
-const packBites = () => Inventory.items().filter(item => !item.noted && item.actions().some(op => /^eat$/i.test(op)));
+export const packBites = () => Inventory.items().filter(item => !item.noted && item.actions().some(op => /^eat$/i.test(op)));
 
 function packFood(): { bites: number; heal: number } {
     const food = packBites();
@@ -151,7 +151,7 @@ function packFood(): { bites: number; heal: number } {
 
 // Why: the host holds a bite back until it heals in full, and a small bar can be two of the foe's hits from empty before that.
 /** Eats when two of the foe's hardest hits would kill; true when it did. */
-async function eatAtLine(peakHit: number): Promise<boolean> {
+export async function eatAtLine(peakHit: number): Promise<boolean> {
     if (peakHit <= 0 || Skills.effective('hitpoints') > fightEatLine(Skills.level('hitpoints'), peakHit)) return false;
     return Boolean(await packBites()[0]?.interact('Eat'));
 }

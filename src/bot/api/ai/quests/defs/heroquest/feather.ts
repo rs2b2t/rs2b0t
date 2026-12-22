@@ -98,7 +98,6 @@ export async function killIceQueen(log: (m: string) => void): Promise<boolean> {
         what: 'Ice Queen',
         target: () => iceQueen(),
         won: () => iceQueen() === null || glovesOnFloor() !== null,
-        protect: 'melee',
         guard: ICE_QUEEN_TICKS
     }, log);
     if (!won) {

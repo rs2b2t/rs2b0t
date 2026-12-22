@@ -16,7 +16,7 @@ export const COVERS = {
     /** Dad, inside the Arena Entrance. */
     dad: { ids: [1125], stands: at(0, [2897, 3618], [2897, 3617], [2897, 3619]) },
     /** The southern Troll General, in a room too narrow for him to come out of. */
-    trollGeneral: { ids: [1115, 1116, 1117], stands: at(2, [2826, 10078], [2826, 10077], [2825, 10078]) },
+    trollGeneral: { ids: [1116], stands: at(2, [2826, 10078], [2826, 10077], [2825, 10078]) },
     /** Delrith, from the one side of the stone circle that neither bearded dark wizard sees. */
     delrith: { ids: [879], stands: at(0, [3234, 3375]), beyond: true },
     kalrag: { ids: [997], stands: at(0, [2355, 9900], [2358, 9902]) },

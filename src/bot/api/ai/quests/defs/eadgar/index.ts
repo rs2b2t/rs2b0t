@@ -30,6 +30,7 @@ import {
     withdraw
 } from './supplies.js';
 import { guarded, guardedTalk } from './travel.js';
+import { beatsGuards } from '../trollstronghold/fights.js';
 import { freeEadgar, hideParrot, sourceTrollPotion } from './trollheim.js';
 
 export { EADGAR_FLAG, EADGAR_QUEST, EADGAR_STAGE, parseEadgarJournal, readEadgarProgress } from './journal.js';
@@ -125,7 +126,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
     // Why: every Eadgar leg walks into a cave he is only standing in once his cell has been opened.
     if (!hasFlag(snap.progress, EADGAR_FLAG.EADGAR_FREED)) {
-        return prep() ?? guarded('free Mad Eadgar from the troll prison', freeEadgar);
+        return prep() ?? guarded('free Mad Eadgar from the troll prison', log => freeEadgar(beatsGuards(snap), log));
     }
 
     switch (stage) {

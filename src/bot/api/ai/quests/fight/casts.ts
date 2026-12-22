@@ -13,6 +13,8 @@ export interface CastFoe {
     healTicks?: number;
     /** Ticks from one cast that reaches it to the next; the spell's own when absent. */
     castTicks?: number;
+    /** Ticks before the foe leaves on its own. */
+    lasts?: number;
 }
 
 /** Ticks in which the content heals an npc a point, unless its config says otherwise. */
@@ -25,17 +27,20 @@ const SPREAD = 2;
 const SPARE_CASTS = 10;
 const LEVEL_XP = buildExperienceThresholds();
 
+const withMargin = (mean: number, variance: number): number => Math.ceil(mean + SPREAD * Math.sqrt(variance)) + SPARE_CASTS;
+
 // Why: a spell rolls (Magic + 9) * 64 against the foe's magic level and bonus, then 0 to its maximum, so the casts a kill takes spread widely at a low level, and the level itself rises on the way.
-/** Casts of a spell that bring a chain of foes down with a margin; null when one heals faster than it is hurt. */
+/** Casts of a spell that bring a chain of foes down with a margin; null when one heals faster than it is hurt or leaves first. */
 export function castsToKill(magic: number, spell: string, foes: readonly CastFoe[]): number | null {
     const max = SPELL_MAX_HIT[spell] ?? 0;
     let level = magic;
     let xp = LEVEL_XP[magic - 2] ?? 0;
     let mean = 0;
     let variance = 0;
-    for (const { npc, hitpoints, healTicks = HEAL_TICKS, castTicks = CAST_TICKS } of foes) {
+    for (const { npc, hitpoints, healTicks = HEAL_TICKS, castTicks = CAST_TICKS, lasts = Infinity } of foes) {
         const row = NPC_COMBAT_DB[npc];
         if (!row) return null;
+        const before = { mean, variance };
         for (let left = hitpoints ?? row.hitpoints; left > 0;) {
             const lands = rollHit((level + 9) * 64, (row.magic + 9) * (row.magicDefence + 64));
             const hurt = lands * max / 2;
@@ -48,8 +53,9 @@ export function castsToKill(magic: number, spell: string, foes: readonly CastFoe
             xp += CAST_XP + 2 * hurt;
             while (xp >= (LEVEL_XP[level - 1] ?? Infinity)) level++;
         }
+        if (withMargin(mean - before.mean, variance - before.variance) * castTicks > lasts) return null;
     }
-    return Math.ceil(mean + SPREAD * Math.sqrt(variance)) + SPARE_CASTS;
+    return withMargin(mean, variance);
 }
 
 /** Hitpoints a foe within its reach takes off, on average, while these casts are thrown at it. */

@@ -174,7 +174,6 @@ async function hunt(log: (m: string) => void): Promise<boolean> {
                 what: 'The Draugen',
                 target: () => attackable('The Draugen', 12),
                 won: () => Inventory.countById(FT_ID.TALISMAN_CHARGED) > 0,
-                protect: 'melee',
                 guard: 600
             },
             log

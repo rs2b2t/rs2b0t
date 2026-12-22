@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import Tile from '#/bot/geometry/Tile.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { foeByNpc } from '#/bot/api/ai/quests/fight/melee.js';
-import { fightAccount, leastBites, planFight, rationStep, type PlannedFight } from '#/bot/api/ai/quests/fight/plan.js';
+import { fightAccount, leastBites, planFight, rationStep, wearing, type PlannedFight } from '#/bot/api/ai/quests/fight/plan.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { nameCounts } from '../../../../lib/questSteps.js';
 
@@ -21,6 +21,12 @@ function snap(levels: Partial<QuestSnapshot>, inv: string[] = [], bank: string[]
 }
 const LOW = { attack: 30, strength: 30, defence: 30, hitpoints: 33 };
 const HIGH = { attack: 70, strength: 70, defence: 70, hitpoints: 70 };
+
+test('a kit still in the bank counts as worn, in place of what it pushes off', () => {
+    const dressed = wearing({ ...snap(LOW), wornIds: new Set([STEEL_SWORD]) }, ['Rune scimitar', 'Rune platebody', 'no such thing']);
+    expect([...dressed.wornIds!].sort((a, b) => a - b)).toEqual([1127, 1333]);
+    expect([...wearing(snap(LOW), []).wornIds!]).toEqual([...snap(LOW).wornIds ?? []]);
+});
 
 describe('planning the food of a melee fight', () => {
     afterEach(() => { QuestFood.name = configured; });

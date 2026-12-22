@@ -5,8 +5,8 @@
 ## Strike spells
 
 Fight Arena, Witch's House, The Grand Tree and Lost City cast their boss fights from cover. Tree
-Gnome Village does for an account that would lose to its warlord by hand, and Demon Slayer for one
-the dark wizards hunt.
+Gnome Village and Troll Stronghold do for an account that would lose by hand to the warlord, Dad or
+a Troll General, and Demon Slayer for one the dark wizards hunt.
 [`casts.ts`](../../src/bot/api/ai/quests/fight/casts.ts) prices the casts from the Magic level and
 the foes still to come, so an account at Magic 1 packs what it needs and one at 60 no more:
 
@@ -18,6 +18,10 @@ the foes still to come, so an account at Magic 1 packs what it needs and one at 
 | the Tree spirit | 190 | 95 | 63 | 48 | 43 | 41 |
 | the Tree spirit and five Entrana zombies | 438 | 219 | 143 | 106 | 94 | 87 |
 | the Khazard Warlord, healing between casts | 411 | 180 | 114 | 84 | 74 | 70 |
+| a Troll General | 777 | 398 | 250 | 170 | 101 | 73 |
+
+Dad heals ten times as fast as the rest and leaves after 1000 ticks, so he takes Magic 15: 193 casts
+there, 101 at 30. He gives up under 20 hitpoints.
 
 [`strike.ts`](../../src/bot/api/ai/quests/strike.ts) chooses the strongest Strike the Magic level
 permits, withdraws available bank stacks, and buys the missing runes from Betty or Aubury, whoever

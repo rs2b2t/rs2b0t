@@ -352,7 +352,7 @@ describe("Eadgar's Ruse decide — the quest legs", () => {
         const walk = spyOn(Traversal, 'walkResilient').mockImplementation(async destination => {
             expect(destination).toMatchObject(FALADOR);
             await Sustain.run();
-            expect(active).toBe('protect from missiles');
+            expect(active).toBe('Protect from Missiles');
             return true;
         });
         const host = Sustain.hook;
