@@ -1,5 +1,6 @@
 import { reader } from '#/bot/adapter/ClientAdapter.js';
 import { defById } from '#/bot/api/ai/quests/defs/index.js';
+import { QuestLoadout } from '#/bot/api/ai/quests/gear.js';
 import { QuestEngine } from '#/bot/api/ai/quests/engine/QuestEngine.js';
 import type { QuestModule, QuestProgress } from '#/bot/api/ai/quests/engine/types.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
@@ -81,6 +82,8 @@ export class QuestRun {
         const shut = async (): Promise<boolean> => { this.bankOpen = false; return true; };
         const undo = [
             stubProps(Date, { now: () => 1_000_000_000 + world.now * 600 }),
+            // Why: some suites leave the shared loadout set, and its gear would be this run's first errand.
+            stubProps(QuestLoadout, { current: null }),
             stubProps(module, { readProgress: async () => options.progress(), ...(options.decide ? { decide: options.decide } : {}) }),
             stubProps(Quests, {
                 status: name => name === module.record.name ? 'inProgress' : 'complete',
