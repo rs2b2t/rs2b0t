@@ -160,11 +160,12 @@ function haveFearPendant(snap: QuestSnapshot): boolean {
 }
 
 // Why: back on the near side at stage 60 the ferry walk crosses the Chamber of Fear's north gate again, so the pendant comes back before the guardians' leg; across the lava there is no walk back to Lucien.
+// Why: Lucien counts the bank before he hands out another pendant, so an unread bank is read before he is asked.
 function guardiansPendantStep(snap: QuestSnapshot): QuestStep | null {
     if (!snap.tile || !nearSideOfLava(snap.tile)) {
         return null;
     }
-    if (!haveFearPendant(snap)) {
+    if (snap.bankKnown && !haveFearPendant(snap)) {
         return talkTo(LUCIEN_START);
     }
     if (snap.wornIds?.has(IKOV_OBJ.PENDANT_LUCIEN) === true) {

@@ -495,8 +495,14 @@ describe('Temple of Ikov decide', () => {
     });
 
     test('resuming past the ferry with an unread bank continues on the far side', () => {
-        expect(label(decide(snap(IKOV_STAGE.PAID_WINELDA, { bankKnown: false })))).toBe('custom:join the Guardians of Armadyl');
+        const farSide = { x: 2664, z: 9876, level: 0 };
+        expect(label(decide(snap(IKOV_STAGE.PAID_WINELDA, { bankKnown: false, tile: farSide })))).toBe('custom:join the Guardians of Armadyl');
         expect(label(decide(snap(IKOV_STAGE.HELPING_ARMADYL, { bankKnown: false })))).toBe('custom:leave the temple and banish Lucien');
+    });
+
+    // Why: Lucien gives no second pendant while one is banked, so asking him on an unread bank could repeat for ever.
+    test('back on the near side at stage 60 with an unread bank, the bank is read before Lucien is asked', () => {
+        expect(decide(snap(IKOV_STAGE.PAID_WINELDA, { bankKnown: false })).kind).toBe('scanBank');
     });
 
     test('the guardians joined ends in Lucien', () => {
