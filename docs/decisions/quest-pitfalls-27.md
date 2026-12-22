@@ -38,10 +38,12 @@ The quest is five hand-overs and a cavern. Most of what it cost was geography.
   and the live walker answers `dest (2389,9455) unreachable beyond (2390,9455)`, so the
   stand is the sack's one cardinal neighbour, and the pack is not the last word on a stand
   inside four walls.
-- **The guard stands on the stand.** `goblin_guard` spawns at (2391,9458), the tile beside
-  the gate, and opening the gate runs `~npc_retaliate(0)` on anything within eight. An NPC
-  makes its tile unwalkable for the client's own path search, so it is killed before the
-  gate is touched rather than fought through the search that follows.
+- **The guard at the gate need not be fought.** `goblin_guard` has no hunt mode and never
+  wanders; opening the gate runs `~npc_retaliate(0)` on him, and by then the account is
+  across it. An `inviswall` stands in for the gate while it is away, the keep has no other
+  way in, and `covers.test.ts` finds no tile outside from which he reaches one inside. He
+  follows from the second opening for sixteen tiles at a walk, which a run outpaces. The
+  bot opens the half at x 2390, as his post is behind the other.
 - **Soda ash exists only as burnt seaweed.** `cooking_generic_seaweed` is the one recipe
   that names it, and it cooks and burns to the same ash, so one weed off the shore is one
   soda ash on any range, and the item appears in no shop inventory, drop table or ground

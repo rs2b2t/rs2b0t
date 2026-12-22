@@ -56,8 +56,7 @@ export const OBS_LOC = {
     RECEPTION_LADDER: 2187,
     KEY_CHEST_SHUT: 2197,
     KEY_CHEST_OPEN: 2198,
-    /** `keepgate_closed` and its mirrored half; both use `_observatory_dungeon_gate`. */
-    GATE_RIGHT: 2199,
+    /** `keepgate_closed_left`, the half of the keep gate at x 2390. */
     GATE_LEFT: 2200,
     SACK: 2212,
     TELESCOPE: 2210

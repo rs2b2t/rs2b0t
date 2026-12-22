@@ -8,7 +8,6 @@ import { Modals } from '../../../../ui/widgets/Modals.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { isUnderground } from '../../exec/primitives.js';
 import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
-import { attackable, fight } from '../trollstronghold/combat.js';
 import { OBS_ID, OBS_LOC, OBS_LOC_NAME, OBS_QUEST, OBS_TILE } from './areas.js';
 
 const walk = (to: Tile, log: (m: string) => void, radius = 0): Promise<boolean> =>
@@ -101,33 +100,17 @@ export async function fetchKeepKey(log: (m: string) => void): Promise<boolean> {
     return driveUntil(() => heldId(OBS_ID.KEEP_KEY) > 0, [], log, 12_000);
 }
 
+/** The half of the gate in line with both stands; the goblin guard's post is behind the other one. */
 function gate(): Loc | null {
     return Locs.query()
-        .where(l => l.id === OBS_LOC.GATE_RIGHT || l.id === OBS_LOC.GATE_LEFT)
+        .where(l => l.id === OBS_LOC.GATE_LEFT)
         .within(4)
         .nearest();
 }
 
-// Why: opening the gate runs `~npc_retaliate(0)` on any goblin guard within 8 tiles, and it then follows the leg into the keep and interrupts the search.
-// Why: it spawns beside the north stand, and an NPC standing on a tile makes it unwalkable for the client's own path search.
-
-/** Clear the guard off the gate before touching it. */
-async function clearGuard(log: (m: string) => void): Promise<boolean> {
-    const guard = attackable('Goblin guard', 10);
-    if (!guard) {
-        return true;
-    }
-    log('observatory: killing the goblin guard on the keep gate');
-    return fight({
-        what: 'Goblin guard',
-        target: () => attackable('Goblin guard', 10),
-        won: () => attackable('Goblin guard', 10) === null,
-        guard: 300
-    }, log);
-}
-
-// Why: `@open_keep_gate` teleports you 1 tile across the gate and re-adds the loc 3 ticks later, so the crossing is checked by tile.
+// Why: `@open_keep_gate` teleports you 1 tile across the gate and puts an unseen wall in its place for the 3 ticks it is away, so the crossing is checked by tile.
 // Why: from the north it refuses with "The gate is locked." until the key sets `%itkeepgatelock`; from the south it always opens.
+// Why: it also sets the goblin guard on the account, who gets at nobody through that wall and is outrun on the way back to the ladder, so he is not fought.
 
 /** Cross the keep gate southwards. False when it is still locked and the pack holds no key. */
 export async function enterKeep(log: (m: string) => void): Promise<boolean> {
@@ -139,7 +122,6 @@ export async function enterKeep(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     await settleScene();
-    await clearGuard(log);
     const shut = gate();
     if (!shut) {
         log(`observatory: no keep gate at (${OBS_TILE.GATE_NORTH.x},${OBS_TILE.GATE_NORTH.z})`);

@@ -185,6 +185,19 @@ describe('stands past a foe\'s leash', () => {
     });
 });
 
+describe('behind a gate that sets a guard on the account', () => {
+    test('the goblin guard gets at nobody in the Observatory\'s keep', () => {
+        const ground = groundOf('observatory keep');
+        const keep = walked(ground, { x: 2390, z: 9457 }, 1, () => true);
+        const outside = walked(ground, { x: 2391, z: 9458 }, 1, within([2391, 9458], 16));
+        expect(keep.length).toBeGreaterThan(5);
+        expect(outside.length).toBeGreaterThan(50);
+        for (const tile of keep) {
+            expect(outside.some(from => reaches(ground, { ...from, size: 1 }, tile)), `${tile.x},${tile.z}`).toBe(false);
+        }
+    });
+});
+
 describe('the npc rules the covers are checked with', () => {
     const field = (): Ground => {
         const flags = new CollisionEngine();
