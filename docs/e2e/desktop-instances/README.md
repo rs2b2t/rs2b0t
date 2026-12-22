@@ -8,14 +8,10 @@ Each launcher built into its own directory. Both Electron windows read and wrote
 
 The checks cover existing account/settings migration, simultaneous account additions, shared settings
 inside bot frames, persistence after restart, unchanged shared build output, and independent shutdown.
-Both screenshots show the migrated account and accounts added concurrently by the two windows.
+Both windows showed the migrated account and the accounts added concurrently.
 The browser caches and private builds were removed at shutdown.
 
 [Proof](proof.json) · [First launcher](launcher-1.log) · [Second launcher](launcher-2.log)
-
-![First instance](first.png)
-
-![Second instance](second.png)
 
 Path drawing exposed a regression in the shared storage bridge: every setting read blocked the renderer
 on synchronous IPC and reread the saved JSON file. The preload now caches settings and accepts ordered
