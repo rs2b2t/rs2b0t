@@ -96,7 +96,6 @@ export async function growTotemPole(log: (m: string) => void): Promise<boolean> 
     return Execution.delayUntil(() => heldId(LQ_ID.TOTEM_POLE) > 0, 12_000);
 }
 
-const TOTEM_FIGHT_MS = 420_000;
 
 // Why: the first time the new pole touches an evil one the demon comes out, and the second time, after he's dead, swaps them.
 
@@ -134,7 +133,7 @@ export async function replaceEvilTotem(log: (m: string) => void): Promise<boolea
         // Why: with Viyeldi alive the demon comes alone; kill whatever is swinging.
         for (const name of [LQ_NPC.SAN_TOJALON, LQ_NPC.IRVIG_SENAY, LQ_NPC.RANALPH_DEVERE, LQ_NPC.NEZIKCHENED]) {
             if (enemyNear(name)) {
-                await fight({ npc: name, done: () => !enemyNear(name), ms: TOTEM_FIGHT_MS }, log);
+                await fight({ npc: name, done: () => !enemyNear(name) }, log);
             }
         }
         await Execution.delayTicks(4);

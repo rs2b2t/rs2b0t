@@ -247,10 +247,10 @@ export function dressForCombat(snap: QuestSnapshot, bank?: Tile): QuestStep | nu
         if (!snap.bankKnown) {
             return scanBank(bank);
         }
+        // Why: a flicked prayer stops the blows armour is for, so a slot with nothing to wear in it holds no one up.
         if (piece) {
             return withdraw([{ name: piece.name, id: piece.id, qty: 1 }], bank);
         }
-        return waitStep(`no usable ${slot} armour in the pack or bank`);
     }
     if (armourChoice(snap, 'front')) {
         return null;
@@ -469,19 +469,16 @@ export function warnLegendsReadiness(): string | null {
     if (missing.length > 0) {
         return `official skill reqs not met (${missing.join(', ')}), the trials and the Yommi tree both refuse below them`;
     }
-    const combat = (['attack', 'strength', 'defence', 'hitpoints', 'prayer'] as const)
+    const combat = (['attack', 'strength'] as const)
         .map(skill => ({ skill, have: Skills.level(skill) }))
-        .filter(entry => entry.have < LQ_PROVEN_COMBAT_FLOOR)
-        .map(entry => `${entry.skill} ${entry.have}/${LQ_PROVEN_COMBAT_FLOOR}`);
-    if (combat.length === 0) {
-        return null;
-    }
-    return `combat below the only proven profile (${combat.join(', ')}; headed PASS at 70s). `
-        + 'Nezikchened is a level-187 demon fought three times and the three Viyeldi guardians follow him, expect death risk.';
+        .filter(entry => entry.have < DEMON_MELEE)
+        .map(entry => `${entry.skill} ${entry.have}/${DEMON_MELEE}`);
+    return combat.length === 0 ? null
+        : `${combat.join(', ')}: Nezikchened is fought three times and leaves after 500 ticks, which a rune scimitar needs all of at 50. A demon that got away is called again.`;
 }
 
-/** The profile a headed end-to-end run has cleared. */
-export const LQ_PROVEN_COMBAT_FLOOR = 70;
+/** Attack and Strength at which a rune scimitar kills the demon with time to spare. */
+export const DEMON_MELEE = 55;
 
 // Why: Shilo Village banks Karamja; Ardougne West is the Brimhaven ship and a walk each way, and the gold, the gems, Jiminua's counter and the jungle are all on this side of that crossing.
 export const LEG_BANK = {

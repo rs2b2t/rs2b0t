@@ -59,7 +59,7 @@ without it, so preparation does not train the level. Quest fights come in three 
 |---|---|---|
 | a loop that already runs `Sustain` | the quester's `Sustain` hook | Horror from the Deep, Troll Stronghold |
 | a loop that owns the bot for minutes | the loop itself | Fremennik Trials, Underground Pass (via `driveUntil`), Vampire Slayer |
-| a [`fight` step](quest-fight-step.md) with `pray` | the quester's `Sustain` hook, for as long as the step holds it | Tree Gnome Village, Hero's Quest, Dragon Slayer, Fight Arena without runes |
+| a [`fight` step](quest-fight-step.md) with `pray` | the quester's `Sustain` hook, for as long as the step holds it | Tree Gnome Village, Hero's Quest, Dragon Slayer, Legends' Quest, Fight Arena without runes |
 | a leg run by `underProtection` | the same, until the leg ends | Family Crest's gold room |
 
 | Situation | Action |
@@ -71,8 +71,8 @@ without it, so preparation does not train the level. Quest fights come in three 
 | Prayer below the prayer's level | log once, fight on food alone |
 
 Doses join the float like food, drawn once. Declared only on the quests above, whose fights reach
-the account; one fought from cover needs none. Scorpion Catcher and Legends drive prayer inside
-their own fight loops and declare nothing here.
+the account; one fought from cover needs none. Scorpion Catcher drives prayer inside its own
+fight loop and declares nothing here.
 
 ## Weapons
 

@@ -718,7 +718,7 @@ describe('Legends Quest decide', () => {
     test('when prayer runs out, the quester leaves the jungle and requests more before the fight', () => {
         const dry = kitted({ stage: LQ_STAGE.FILLED_BOWL, invIds: [LQ_ID.GOLD_BOWL_BLESSED_PURE, LQ_ID.BOOK_OF_BINDING] });
         expect(name(decide({ ...dry, tile: { x: 2820, z: 2915, level: 0 } }))).toContain('out of the Kharazi Jungle');
-        expect(decide(dry)).toMatchObject({ kind: 'wait', prepareItems: [{ item: 'Prayer potion(4)', count: 3 }] });
+        expect(decide(dry)).toMatchObject({ kind: 'wait', prepareItems: [{ item: 'Prayer potion(4)', count: 2 }] });
     });
 
     test('a filled bowl on the mainland is never sent back to a booth', () => {

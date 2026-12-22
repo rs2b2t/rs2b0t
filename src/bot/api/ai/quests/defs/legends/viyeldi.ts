@@ -156,7 +156,6 @@ export async function climbLedges(log: (m: string) => void): Promise<boolean> {
     return pocket() === 'viyeldiLedge';
 }
 
-const HERO_FIGHT_MS = 300_000;
 
 // Why: each guardian yields its own third of the dragon heart and nothing once that third is accounted for, and which thirds are in the furnace is `%legends_bits`, invisible.
 // Why: the loop visits all 3 in turn and lets a guardian that owes nothing drop nothing.
@@ -208,10 +207,7 @@ async function fightGuardian(name: string, section: number, log: (m: string) => 
     if (!(await Traversal.walkResilient(guardian.tile(), { radius: 2, attempts: 3, timeoutMs: 120_000, log }))) {
         return false;
     }
-    return fight(
-        { npc: name, done: () => heldId(section) > 0 || Npcs.query().name(name).within(14).nearest() === null, ms: HERO_FIGHT_MS },
-        log
-    );
+    return fight({ npc: name, done: () => heldId(section) > 0 || Npcs.query().name(name).within(14).nearest() === null }, log);
 }
 
 /** Fuse one crystal section into the lava furnace. */
@@ -404,7 +400,6 @@ export async function tradeDaggerForSpell(log: (m: string) => void): Promise<boo
 // Why: every one of these ends the conversation without `npc_del`; the goodbye dismisses him.
 const ECHNED_STAY = ["I don't have the dagger.", "I haven't slayed Viyeldi yet.", 'I have something else in mind!'];
 
-const SOURCE_FIGHT_MS = 420_000;
 
 /** Read the Holy Force at the spirit, then kill what it turns into. */
 export async function banishSourceDemon(log: (m: string) => void): Promise<boolean> {
@@ -436,7 +431,7 @@ export async function banishSourceDemon(log: (m: string) => void): Promise<boole
         log('four casts of the Holy Force and the spirit never showed its face');
         return false;
     }
-    return fight({ npc: LQ_NPC.NEZIKCHENED, done: () => !demon(), ms: SOURCE_FIGHT_MS }, log);
+    return fight({ npc: LQ_NPC.NEZIKCHENED, done: () => !demon() }, log);
 }
 
 // Why: pushing the boulder adds the pool as a 30-tick loc, so the push and the fill are one step or the water is gone before the next decide.
