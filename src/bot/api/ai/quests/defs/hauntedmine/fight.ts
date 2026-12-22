@@ -54,10 +54,7 @@ function wornMagicBonus(): number {
     return Equipment.items().reduce((n, i) => n + (ITEM_BONUS_DB[i.id]?.magicAttack ?? 0), 0);
 }
 
-/**
- * A caster's gear before the key: a held staff with a magic bonus wielded when none is, then every worn piece with a negative bonus taken
- * off into the free slots. Reports the worn bonus after.
- */
+/** Wields a held magic staff, takes off worn pieces with a negative magic bonus, and reports the bonus after. */
 // TODO: wear held robes, hats and amulets with a magic bonus too; this wields a staff only.
 async function magicGear(log: Log): Promise<number> {
     if (!wielded().some(n => n.toLowerCase().includes('staff'))) {
