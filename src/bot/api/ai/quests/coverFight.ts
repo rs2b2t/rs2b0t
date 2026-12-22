@@ -25,8 +25,9 @@ const APPROACH = { radius: 0, attempts: 3, timeoutMs: 300_000 } as const;
 const STALL_TICKS = 3;
 const LURE_STEPS = 2048;
 const TAG_TICKS = 6;
+const SPELL_REACH = 10;
 /** Why: a foe takes a step before the cast is read, and one that walks out of the ten tiles pulls the account after it. */
-const WANDER_REACH = 9;
+const WANDER_REACH = SPELL_REACH - 1;
 
 const here = () => reader.serverTile() ?? Game.tile();
 const nearest = (stands: readonly Tile[]): Tile => {
@@ -36,8 +37,9 @@ const nearest = (stands: readonly Tile[]): Tile => {
 };
 const afresh = (foe: Npc) => Npcs.all().find(npc => npc.index === foe.index && npc.id === foe.id);
 const gapFrom = (stand: Tile, foe: Npc): number => bodyGap(bodyOrigin(foe.networkTile(), foe.size), foe.size, stand);
-/** Whether a cast from the stand still finds the foe when it has taken a step. */
-const openTo = (stand: Tile, foe: Npc): boolean => castFromCover(stand, foe) && gapFrom(stand, foe) <= WANDER_REACH;
+/** Whether a cast from the stand still finds the foe when it has taken the step it may take. */
+const openTo = (stand: Tile, foe: Npc, { stays }: Pick<Cover, 'stays'>): boolean =>
+    castFromCover(stand, foe) && gapFrom(stand, foe) <= (stays ? SPELL_REACH : WANDER_REACH);
 
 /** Walks a short way at a click a stall, eating on the way; the walker takes over what a click cannot reach. */
 async function stepTo(tile: Tile, log: Log): Promise<boolean> {
@@ -65,7 +67,7 @@ export class CoverCaster {
     private readonly watch: CoverWatch;
 
     /** `spellFor` names the spell to throw at the foe as it stands: the best Strike the pack pays for unless told otherwise. */
-    constructor(private readonly cover: Pick<Cover, 'stands' | 'beyond' | 'waits'>, private readonly log: Log,
+    constructor(private readonly cover: Omit<Cover, 'ids'>, private readonly log: Log,
         private readonly spellFor: (foe: Npc) => string | null = castableStrike) {
         this.stands = cover.stands;
         this.watch = new CoverWatch(cover.stands.length);
@@ -131,7 +133,7 @@ export class CoverCaster {
     // Why: past its leash the foe never comes, and a step in to draw it would put the account in its reach.
     /** Casts from the nearest stand that sees the foe, and waits out its wandering when none does. */
     private async wait(foe: Npc): Promise<boolean> {
-        const open = this.stands.filter(stand => openTo(stand, foe));
+        const open = this.stands.filter(stand => openTo(stand, foe, this.cover));
         const stand = nearest(open.length > 0 ? open : this.stands);
         if (atCover(stand) && open.length > 0) return this.cast(stand, foe);
         if (atCover(stand) || !(await stepTo(stand, this.log))) await Execution.delayTicks(1);
@@ -179,12 +181,13 @@ export function followFoe(ids: readonly number[]): () => Npc | null {
 }
 
 /** The one of a herd to shoot from its first stand: in sight, hurt before fresh, then the nearest. Null while one falls. */
-export function pickFromHerd({ ids, stands }: Cover): Npc | null {
+export function pickFromHerd(cover: Cover): Npc | null {
+    const { ids, stands } = cover;
     const stand = stands[0]!;
     const herd = Npcs.all().filter(npc => ids.includes(npc.id) && !npc.targetsAnotherPlayer());
     if (herd.some(npc => npc.health === 0 && npc.snap.totalHealth > 0)) return null;
     const wounds = (npc: Npc): number => npc.snap.totalHealth - npc.health;
-    return herd.sort((a, b) => Number(openTo(stand, b)) - Number(openTo(stand, a))
+    return herd.sort((a, b) => Number(openTo(stand, b, cover)) - Number(openTo(stand, a, cover))
         || wounds(b) - wounds(a) || gapFrom(stand, a) - gapFrom(stand, b))[0] ?? null;
 }
 

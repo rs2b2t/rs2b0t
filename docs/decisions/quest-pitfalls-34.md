@@ -2,7 +2,7 @@
 
 # Quest pitfalls: Regicide
 
-Nine, and the first four are geography the quest only happens to expose.
+Eleven, and the first four are geography the quest only happens to expose.
 
 - **Tirannwn is not one map.** A component report over the quest's own anchors answers FAIL for every
   pair inside the palisade: the forest is 38 sealed pockets, and each seam is a dense forest, a log
@@ -55,6 +55,15 @@ Nine, and the first four are geography the quest only happens to expose.
   guard, the old camp guard, the ordinary guards and the lazy one at the catapult all render the same name,
   and only the last takes the rabbit. The sealed barrel and the fused one share a display name too, as do
   the two half-mixes. Match by id.
+- **The guard the stage wants dead attacks once his line is clicked on.** The dense wood before the camp,
+  loc 3998, sets him down on the account and has him speak, and his attack comes after the page. A walk
+  closes the page and ends the script, so he stands at the crossing until something hits him. Hit from
+  more than nine tiles away he runs for the wood behind him and never swings. He is level 110 with 110
+  hitpoints and hits 15, so an account takes him by hand on four of its rations or under a flicked Protect
+  from Melee from about level 50, and otherwise [shoots him](../reference/quest-covers.md#past-the-leash)
+  from (2188, 3181) with Strikes packed at Ardougne, from Magic 9. Either guard leaves after 500 ticks, and
+  the next try at the wood calls another. The one at the old camp is set down once and is on the account
+  at once, so a caster runs past him.
 
 Regicide keeps the armour already worn. It can source a missing melee weapon, but does not withdraw or equip replacement armour. The bridge accepts every supported shortbow and longbow, plus the ogre bow, from the equipment, backpack or bank; crossbows and noted bows do not qualify. Both pass trips retain that bow, and each bridge shot restores the previous weapon and shield. A plain Shortbow is bought only when no bow is available.
 

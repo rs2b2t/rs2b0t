@@ -8,7 +8,7 @@ import { DEMON_COVER } from '#/bot/api/ai/quests/strikeCombat.js';
 import { SAFESPOT } from '#/bot/api/ai/quests/defs/familycrest/chronozon.js';
 import { TREE_SPIRIT_SAFESPOT } from '#/bot/api/ai/quests/defs/lostcityCombat.js';
 import { besideBody, bodyGap, COVERS, CoverWatch, lureTile, type CoverLook } from '#/bot/api/ai/quests/fight/covers.js';
-import { chase, gap, reaches, sees, waypoint, type Ground, type Point } from '../../../../../tools/nav/npcChase.js';
+import { chase, flight, gap, reaches, sees, waypoint, type Ground, type Point } from '../../../../../tools/nav/npcChase.js';
 import { arenaGround, FIXTURE, type Arena } from '../../../../../tools/nav/quest-arenas.js';
 
 const arenas = new Map((JSON.parse(readFileSync(FIXTURE, 'utf8')) as Arena[]).map(arena => [arena.name, arena]));
@@ -191,6 +191,24 @@ describe('stands past a foe\'s leash', () => {
     });
 });
 
+describe('the guard of the crossing into King Tyras\'s camp', () => {
+    const { stands: [stand] } = COVERS.tyrasGuard;
+    const MAXRANGE = 7;
+    const HALBERD = 2;
+
+    // Why: the crossing is entered from any of the three tiles before it, and he is set down on the one the account stands on.
+    test.each([2187, 2188, 2189])('set down on (%i,3171), lets go of the stand and is shot wherever a hit sends him', x => {
+        const ground = groundOf('tyras camp crossing');
+        const guard = { x, z: 3171, size: 1 };
+        expect(gap(guard, stand)).toBeGreaterThan(MAXRANGE + HALBERD);
+        expect(walked(ground, guard, 1, within([x, 3171], 60)).some(tile => tile.x === stand.x && tile.z === stand.z)).toBe(true);
+        for (const tile of flight(ground, guard, stand, MAXRANGE)) {
+            expect(gap({ ...tile, size: 1 }, stand), `${tile.x},${tile.z}`).toBeLessThanOrEqual(SPELL_RANGE);
+            expect(sees(ground, stand, { ...tile, size: 1 }), `${tile.x},${tile.z}`).toBe(true);
+        }
+    });
+});
+
 describe('behind a gate that sets a guard on the account', () => {
     test('the goblin guard gets at nobody in the Observatory\'s keep', () => {
         const ground = groundOf('observatory keep');
@@ -224,6 +242,15 @@ describe('the npc rules the covers are checked with', () => {
         ground.flags.add(8, 8, 0, CollisionFlag.LOC | CollisionFlag.LOC_PROJ_BLOCKER);
         expect(sees(ground, { x: 6, z: 8 }, { x: 10, z: 8, size: 1 })).toBe(false);
         expect(sees(ground, { x: 6, z: 9 }, { x: 10, z: 9, size: 1 })).toBe(true);
+    });
+
+    test('a foe hit from past its leash runs off diagonally, then along the edge of its range', () => {
+        const run = flight(field(), { x: 12, z: 6, size: 1 }, { x: 12, z: 16 }, 3);
+        expect(run.at(1)).toEqual({ x: 11, z: 5 });
+        expect(run.at(-1)).toEqual({ x: 9, z: 3 });
+        const ground = field();
+        for (let x = 0; x < 24; x++) ground.flags.add(x, 5, 0, CollisionFlag.LOC);
+        expect(flight(ground, { x: 12, z: 6, size: 1 }, { x: 12, z: 16 }, 3).at(-1)).toEqual({ x: 9, z: 6 });
     });
 
     test('a big body aims at the tile beside the account that its own corner takes', () => {

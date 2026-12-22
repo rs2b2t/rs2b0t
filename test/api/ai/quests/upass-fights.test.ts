@@ -59,6 +59,13 @@ describe('what the pass packs for its fights', () => {
         expect(drawn(account({ level: 45, kit: RUNE, magic: 1 }))).toBe('673 Mind rune, 673 Air rune');
     });
 
+    test('a full pack makes room for the runes and keeps the kit of the pass', () => {
+        const kit = ['rope', 'spade', 'tinderbox', 'bucket', 'damp cloth', 'orb of light', 'doll of iban', 'lobster'];
+        const step = passSupplies({ ...account({ level: 45, kit: RUNE }), freeSlots: 0, inv: new Map([...kit, 'oak logs'].map(name => [name, 8])) });
+        expect(step?.kind === 'deposit' && kit.filter(name => !step.keep.includes(name))).toEqual([]);
+        expect(step?.kind === 'deposit' && step.keep.includes('oak logs')).toBe(false);
+    });
+
     test('one that Kalrag beats waits at the bank and names the prayer', () => {
         expect(drawn(account({ level: 20, kit: MITHRIL }))).toMatch(/lose to Kalrag.*Prayer 43/);
     });

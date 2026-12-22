@@ -19,6 +19,8 @@ export interface OpenFight {
     cast: readonly CastFoe[];
     /** Where it is shot from out of its reach; without one the Strikes are thrown within it, on food. */
     cover?: Cover;
+    /** The most bites it is taken by hand on before Strikes are packed for it, where the way there eats from the same pack. */
+    most?: number;
 }
 
 /** The fight taken with Strikes within the foe's reach. */
@@ -45,7 +47,7 @@ export const stillShooting = (snap: QuestSnapshot, { stands }: Pick<Cover, 'stan
 // Why: an account that wins by hand on the food every quest carries is done sooner that way, so only one that would need more goes for runes.
 /** How the account takes the fight; by hand while a level is unread or neither way wins. */
 export function fightStyle(snap: QuestSnapshot, fight: OpenFight): FightStyle {
-    if (least(snap, fight.melee, fight.cover ? FOOD_FLOAT : HALF_PACK) !== null) return 'melee';
+    if (least(snap, fight.melee, fight.most ?? (fight.cover ? FOOD_FLOAT : HALF_PACK)) !== null) return 'melee';
     if (fight.cover) return strikeCasts(snap, fight.cast) !== null ? 'cast' : 'melee';
     const casting = least(snap, upClose(fight), PACK);
     return casting !== null && least(snap, fight.melee, casting) === null ? 'cast' : 'melee';

@@ -40,6 +40,8 @@ export const WOOL_TARGET = 4;
 /** 3 ropes: the swing spends one per attempt, and the walk back in takes it a second time. */
 export const ROPE_TARGET = 3;
 export { PASS_ARROW_TARGET as ARROW_TARGET } from '../upass/areas.js';
+// Why: the fire arrow is built inside the pass with Koftik's damp cloth in hand, and `make_clotharrow` tests `inv_itemspace` before it deletes the cloth. 2 spare slots is the cloth and the arrow it becomes; a pack that crosses full reads "You don't have space to do that." at the bridge with no bank within an hour's walk.
+export const FIRE_ARROW_SLOTS = 3;
 /** Food carried through the coal run and the walk to Rimmington, where there is no bank. */
 export const STILL_FOOD = 4;
 // Why: 12 is 2 clean distillations at 6 apiece. 18 was 3, and coal doesn't stack, so with the bomb chain and the food alongside it the pack ran out of room and the mining step kept swinging at a full inventory.
@@ -140,10 +142,13 @@ export const KIT: readonly Supply[] = [
     },
     // Why: past the well the pass drops into the slave cages, and the only op that leaves that pocket is `upass_mud`, which takes a spade and nothing else. The ledge reads as a second way out, but no tile of the cage pocket stands beside it.
     { item: RG_ITEM.SPADE, qty: 1, reason: 'the filled-in tunnel out of the slave cages' },
-    { item: RG_ITEM.SHARK, qty: FOOD_TARGET, reason: 'the traps, the soldiers and the elf warriors', min: 1 }
+    { item: RG_ITEM.SHARK, qty: FOOD_TARGET, reason: 'the traps, the bears and the wolves', min: 1 }
 ];
 
-export const KEEP_IDS: readonly number[] = [...Object.values(RG_ITEM).map(item => item.id), ...QUEST_FOOD_ITEMS.map(item => item.id), ...BOW_IDS, ...questPickaxes.map(p => p.id)];
+/** What the Strikes for the soldier are cast with: fire, water, air, earth and mind runes. */
+const RUNE_IDS = [554, 555, 556, 557, 558];
+
+export const KEEP_IDS: readonly number[] = [...Object.values(RG_ITEM).map(item => item.id), ...QUEST_FOOD_ITEMS.map(item => item.id), ...BOW_IDS, ...questPickaxes.map(p => p.id), ...RUNE_IDS];
 
 // Why: the walk back in carries the crossings and the food and nothing that built the bomb: the wool is already cloth, the limestone already dust, and the pickaxe and pestle have no rock or lump left to work. The full kit would be 9 slots of dead weight beside a barrel bomb that has to fit too.
 const RETURN_IDS = new Set<number>([

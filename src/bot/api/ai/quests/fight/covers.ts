@@ -9,6 +9,8 @@ export interface Cover {
     beyond?: true;
     /** The ground before the stands belongs to more of its kind, so the account never steps out to draw it. */
     waits?: true;
+    /** It never wanders, so it is shot from the ten tiles a spell reaches and not from one short of them. */
+    stays?: true;
 }
 
 const at = (level: number, ...tiles: readonly [number, number][]): Tile[] => tiles.map(([x, z]) => new Tile(x, z, level));
@@ -47,6 +49,8 @@ export const COVERS = {
     rockElemental: { ids: [1023], stands: at(0, [2698, 9909]), beyond: true },
     /** The Jogres on Karamja's jungle edge, from the river bank west of them; it lies past the leash of all eight. */
     jogre: { ids: [113], stands: at(0, [2909, 3059]), beyond: true },
+    /** The Tyras guard who steps out at the crossing into the king's camp, from the clearing north of it; the wood behind him leaves him nowhere to run. */
+    tyrasGuard: { ids: [1203], stands: at(0, [2188, 3181]), beyond: true, stays: true },
     /** The Khazard Warlord, from south and west of the yard he keeps to. */
     khazardWarlord: { ids: [477], stands: at(0, [2457, 3290], [2445, 3301], [2451, 3290]), beyond: true }
 } as const satisfies Record<string, Cover>;

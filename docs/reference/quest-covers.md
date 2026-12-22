@@ -47,8 +47,7 @@ in sight. The ground comes from `test/fixtures/quest-arenas.json`, which
 | Ice Queen | 1 | (2866, 9960) | 64% |
 | Entrana zombie | 1 | (2841, 9767) | 39% to 68%, by its spawn |
 
-The rest are starts from which the foe stops out of sight or gets beside the account. The fight
-below deals with both.
+The rest are starts from which the foe stops out of sight or gets beside the account.
 
 ## The fight
 
@@ -100,14 +99,16 @@ player more than 11 tiles from his spawn. Hit from out there he never swings: th
 running to the far wall, where he sticks, forgets the account and wanders again. `COVERS.khazardWarlord`
 holds tiles south and west of the yard, `beyond: true`, that together see 72% of the ground he
 wanders. A caster on such stands never steps in to draw him. It goes to the nearest stand that sees
-him, casts, and waits out what he spends out of sight. Played on the packed ground that lands a cast
-every 10 ticks; the runes are counted for 20.
+him, casts, and waits out what he spends out of sight: a cast every 10 ticks, with runes for 20.
 
 Delrith keeps within five tiles, so (3234, 3375) shoots him every 6 ticks and sees all he wanders.
 His own swings are not what that tile is for: two dark wizards hunt combat 40 and under on every
 tile beside him, and in single-way combat a cast of theirs refuses the attack. The tile is one past
 the eight either can see, and the walk there avoids `WIZARD_SIGHT`. Under combat 15 the young dark
 wizards hunt there too, so the quest waits for 16.
+
+The guard of the crossing into King Tyras's camp never wanders, so with `stays: true` he is shot from
+the full ten tiles, at (2188, 3181), every 6 ticks: a hit has nowhere to send him but out of reach.
 
 The three paladins of the Underground Pass share a shelf with two passages off it, and each of them
 drops an account nine tiles from his own spawn. From two stands each, out along those passages, a

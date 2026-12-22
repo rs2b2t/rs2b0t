@@ -1,11 +1,6 @@
-import { QUEST_RATIONS } from '../../food.js';
-import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
-import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs } from '../../../../locs/Locs.js';
-import { Skills } from '../../../../skills/Skills.js';
-import { Sustain } from '../../../../sustain/Sustain.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Reach } from '../../../../walking/Reach.js';
@@ -15,17 +10,11 @@ import { talkStrict } from '../../exec/primitives.js';
 import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
 import { RG_ITEM, RG_LOC, RG_NPC, RG_TILE } from './areas.js';
 import { RG_STAGE } from './journal.js';
-import { pocketAt, travelTirannwn } from './pockets.js';
+import { travelTirannwn } from './pockets.js';
 
 const IORWERTH = 'Lord Iorwerth';
 const TRACKER = 'Elf Tracker';
 const MESSENGER = 'Kings messenger';
-/** How long the soldier gets before the decide cycle takes its turn back. */
-const FIGHT_MS = 240_000;
-/** How long one attack is left to run before it is renewed. */
-const RENEW_MS = 6_000;
-/** Below this, with an empty pack, the fight is not worth the walk back. */
-const BAIL_HP = 0.4;
 /** Idris, Essyllt and Morvran, the 3 elves of the scout ambush. */
 const SCOUT_IDS = [1186, 1187, 1188];
 
@@ -118,83 +107,6 @@ export async function followTracks(log: (m: string) => void): Promise<boolean> {
     }
     await Execution.delayTicks(3);
     return true;
-}
-
-function soldierNear(): Npc | null {
-    return Npcs.query()
-        .where(npc => npc.id === RG_NPC.OLD_CAMP_GUARD || npc.id === RG_NPC.CAMP_GUARD)
-        .action('Attack')
-        .within(14)
-        .nearest();
-}
-
-export function shouldRetreat(): boolean {
-    return Skills.hpFraction() < BAIL_HP && !QUEST_RATIONS.some(name => Inventory.count(name) > 0);
-}
-
-// Why: the soldier is level 110 with 110 hitpoints, 95 strength and a halberd, against an account this quest only asks 56 Agility of. `Sustain.run()` is not a background task: `Traversal` calls it on every walk and a step that stands still fighting never does, so the fight runs start to finish without eating.
-// Why: one `Attack` click isn't enough either. A halberd out-ranges you, so the walk in and every knockback break the interaction off, and an un-renewed fight is a character being hit for free.
-
-/** Fight until the soldier is gone, eating every tick and renewing the attack whenever it lapses. */
-async function fightSoldier(log: (m: string) => void): Promise<boolean> {
-    log("fighting one of King Tyras's men");
-    const deadline = performance.now() + FIGHT_MS;
-    let renewAt = 0;
-    while (performance.now() < deadline) {
-        const target = soldierNear();
-        if (!target) {
-            return true;
-        }
-        await Sustain.run();
-        if (EventSignal.pending()) return false;
-        if (shouldRetreat()) {
-            log(`breaking off the fight at ${Math.round(Skills.hpFraction() * 100)}% with no food left`);
-            if (Game.autoRetaliateOn()) Game.setAutoRetaliate(false);
-            const pocket = pocketAt(Game.tile());
-            if (pocket === 'old-camp-west') await walkTo(RG_TILE.TRACKER, 3, RG_STAGE.SPOKEN_TRACKER2, log);
-            if (pocket === 'catapult') await walkTo(RG_TILE.CAMP_RETREAT, 1, RG_STAGE.SPOKEN_TRACKER2, log);
-            return false;
-        }
-        if (performance.now() >= renewAt) {
-            if (!(await target.interact('Attack'))) {
-                return false;
-            }
-            renewAt = performance.now() + RENEW_MS;
-        }
-        await Execution.delayTicks(1);
-    }
-    return soldierNear() === null;
-}
-
-// Why: 2 different soldiers can carry this stage. `spawn_tyras_guard` posts the old camp's one once, latching `^regicide_seen_guard`, while the camp entrance posts a fresh `regicide_tyras_camp_guard` on every crossing attempt, so the entrance is the fallback that always works.
-
-/** Kill the soldier that stands between the tracks and Tyras's camp. */
-export async function killSoldier(log: (m: string) => void): Promise<boolean> {
-    if (soldierNear()) {
-        return fightSoldier(log);
-    }
-    if (shouldRetreat()) return false;
-    const stage = RG_STAGE.SPOKEN_TRACKER2;
-    if (pocketAt(Game.tile()) !== 'old-camp-west') {
-        if (!(await walkTo(RG_TILE.OLD_CAMP_WEST, 1, stage, log))) {
-            return false;
-        }
-        if (await findSceneTarget(soldierNear, 4)) {
-            return fightSoldier(log);
-        }
-    }
-    if (!(await walkTo(RG_TILE.CAMP_ENTRANCE, 1, stage, log))) {
-        return false;
-    }
-    const crossing = await findSceneTarget(() => Locs.query().where(loc => loc.id === 3998).action('Enter').within(8).nearest());
-    if (!crossing || !(await crossing.interact('Enter'))) {
-        log('no camp crossing to draw the guard out');
-        return false;
-    }
-    if (!(await driveUntil(() => soldierNear() !== null, [], log, 15_000))) {
-        return false;
-    }
-    return fightSoldier(log);
 }
 
 // Why: the stage moves on the crossing itself: `_regicide_cross_over` sets `^regicide_entered_camp` as it puts you down on the far side. Walking on to the king's pavilion is 4 more crossings there and 4 back for a stage already banked.

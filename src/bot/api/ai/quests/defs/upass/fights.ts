@@ -1,5 +1,5 @@
 // docs/reference/quest-covers.md
-import { ITEMS_BY_ID } from '../../../../../data/itemIndex.js';
+import { itemName } from '../../../../../data/itemName.js';
 import type Tile from '../../../../../geometry/Tile.js';
 import { foodHealAmount } from '../../../../combat/food.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
@@ -59,6 +59,7 @@ const CAST_TICKS = 3000;
 const RESPAWN_TICKS = 110;
 const SIGHT = 20;
 
+const KEEP = KEEP_IDS.map(id => itemName(id).toLowerCase());
 
 interface Ahead {
     shot: PassFight[];
@@ -88,8 +89,7 @@ export function passSupplies(snap: QuestSnapshot): QuestStep | null {
     const fights = ahead(snap);
     const byHand = leastFood(snap, plansOf(fights), foodHealAmount(UP_ITEM.LOBSTER.name), MOST_FOOD) !== null;
     if (byHand) return rations(snap, plansOf(fights));
-    const keep = KEEP_IDS.flatMap(id => ITEMS_BY_ID.get(id)?.name.toLowerCase() ?? []);
-    return rations(snap, plansOf({ ...fights, shot: [] })) ?? strikesFor(snap, fights.shot.flatMap(({ cast }) => cast), keep);
+    return rations(snap, plansOf({ ...fights, shot: [] })) ?? strikesFor(snap, fights.shot.flatMap(({ cast }) => cast), KEEP);
 }
 
 /** How the account takes the fights that can be shot: with the Strikes it packed, unless its pack wins what is ahead by hand. */

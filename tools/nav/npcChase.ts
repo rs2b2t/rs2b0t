@@ -134,6 +134,21 @@ export function chase(ground: Ground, from: Chaser, at: Point): Chase {
     }
 }
 
+// Why: a foe hit from past its leash takes the engine's escape mode: a step a tick away from the player, diagonally when it can, else east or west before north or south, and none that leaves its maxrange.
+/** The tiles a foe set down on `from` runs over when a player on `at` hits it from past its leash; it stops on the last. */
+export function flight({ flags, level }: Ground, from: Body, at: Point, maxrange: number): Point[] {
+    const tiles: Point[] = [{ x: from.x, z: from.z }];
+    for (;;) {
+        const { x, z } = tiles.at(-1)!;
+        const dx = at.x >= x ? -1 : 1, dz = at.z >= z ? -1 : 1;
+        const step = [[dx, dz], [dx, 0], [0, dz]].find(([sx, sz]) =>
+            canTravel(flags, level, x, z, sx!, sz!, from.size, 0, CollisionType.NORMAL)
+            && Math.max(Math.abs(x + sx! - from.x), Math.abs(z + sz! - from.z)) <= maxrange);
+        if (!step) return tiles;
+        tiles.push({ x: x + step[0]!, z: z + step[1]! });
+    }
+}
+
 // Why: npcs take their turn before players in a tick, so on tick n the foe chases the tile the player stood on at the end of tick n-1.
 /** Let a foe chase a player along `route`, one tile a tick, then stand on the last. Returns the chase from there on and the swings taken on the way. */
 export function follow(ground: Ground, from: Chaser, route: readonly Point[]): Chase & { swings: number } {

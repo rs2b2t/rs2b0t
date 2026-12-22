@@ -72,6 +72,8 @@ export const RG_LOC = {
     TEMPLE_ENTRANCE: 4006,
     TEMPLE_EXIT: 4007,
     FOOTPRINTS: 3941,
+    /** The dense wood before King Tyras's camp, where his guard steps out. */
+    CAMP_CROSSING: 3998,
     LOOM: 787,
     FURNACE: 3994,
     TAR: 3975,
@@ -123,7 +125,6 @@ export const RG_TILE = {
     CATAPULT: new Tile(2185, 3182, 0),
     LAZY_GUARD: new Tile(2181, 3184, 0),
     CAMP_ENTRANCE: new Tile(2188, 3171, 0),
-    CAMP_RETREAT: new Tile(2217, 3166, 0),
     /** The far side of the camp crossing, taking it is what sets `^regicide_entered_camp`. */
     CAMP_INSIDE: new Tile(2188, 3168, 0),
     TYRAS_CAMP: new Tile(2188, 3162, 0),
