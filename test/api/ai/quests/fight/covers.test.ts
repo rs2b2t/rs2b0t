@@ -62,7 +62,9 @@ const FOES: Foe[] = [
     { name: 'the nearest Entrana zombie', arena: 'entrana zombies', stands: COVERS.entranaZombie.stands, spawn: [2842, 9766], size: 1, wander: 9, leash: 11, enter: [2822, 9774], holds: 0.39 },
     { name: 'the Black demon', arena: 'grand tree caves', stands: [DEMON_COVER], spawn: [2484, 9862], size: 3, wander: 5, leash: 20, enter: [2472, 9865], holds: 1 },
     { name: 'Chronozon', arena: 'chronozon', stands: [SAFESPOT], spawn: [3087, 9937], size: 3, wander: 5, leash: 8, enter: [3089, 9932], holds: 1 },
-    { name: 'the Tree spirit', arena: 'tree spirit', stands: [TREE_SPIRIT_SAFESPOT], spawn: [2860, 9737], size: 1, wander: 5, leash: 7, enter: [2860, 9731], holds: 0.75 }
+    { name: 'the Tree spirit', arena: 'tree spirit', stands: [TREE_SPIRIT_SAFESPOT], spawn: [2860, 9737], size: 1, wander: 5, leash: 7, enter: [2860, 9731], holds: 0.75 },
+    { name: 'Gorad', arena: 'toban camp', stands: COVERS.gorad.stands, spawn: [2577, 3021], size: 2, wander: 3, leash: 5, enter: [2576, 3029], holds: 1 },
+    { name: 'the Blue dragon nearest the pocket', arena: 'taverley blue dragons', stands: COVERS.blueDragon.stands, spawn: [2899, 9802], size: 4, wander: 4, leash: 6, enter: [2923, 9803], holds: 1 }
 ];
 
 function groundOf(name: string): Ground {
@@ -93,6 +95,26 @@ describe('quest covers on the packed ground', () => {
             const far = Math.max(Math.abs(stand.x - foe.spawn[0]), Math.abs(stand.z - foe.spawn[1]));
             expect(far, `${stand} is past the ${foe.leash + 1} tiles it follows to`).toBeLessThanOrEqual(foe.leash + 1);
             expect(open.some(tile => tile.x === stand.x && tile.z === stand.z), `no way to ${stand}`).toBe(true);
+        }
+    });
+});
+
+describe('the rest of the room', () => {
+    const OGRE = { size: 2, leash: 5 };
+    const GROWN = { size: 4, leash: 6 };
+    const YOUNG = { size: 2, leash: 6 };
+
+    test.each([
+        { what: 'no ogre of the camp', arena: 'toban camp', stands: COVERS.gorad.stands, spawns: [[2575, 3024], [2578, 3031], [2571, 3027], [2572, 3031]], ...OGRE },
+        { what: 'neither other dragon', arena: 'taverley blue dragons', stands: COVERS.blueDragon.stands, spawns: [[2904, 9802], [2897, 9797]], ...GROWN },
+        { what: 'no young dragon', arena: 'taverley blue dragons', stands: COVERS.blueDragon.stands, spawns: [[2892, 9799], [2904, 9796], [2909, 9806], [2911, 9797], [2911, 9808], [2917, 9801]], ...YOUNG }
+    ])('$what gets beside the stand', ({ arena, stands: [stand], spawns, size, leash }) => {
+        const ground = groundOf(arena);
+        for (const [x, z] of spawns as [number, number][]) {
+            const starts = walked(ground, { x, z }, size, within([x, z], leash + 2)).filter(start => gap({ ...start, size }, stand) > 0);
+            const letsGo = !within([x, z], leash + 1)(stand);
+            expect(starts.length).toBeGreaterThan(0);
+            expect(letsGo || starts.every(start => chase(ground, { ...start, size }, stand).rest !== null), `from ${x},${z}`).toBe(true);
         }
     });
 });

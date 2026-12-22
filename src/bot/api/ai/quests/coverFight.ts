@@ -62,7 +62,7 @@ export class CoverCaster {
     private readonly watch: CoverWatch;
 
     /** `spellFor` names the spell to throw at the foe as it stands: the best Strike the pack pays for unless told otherwise. */
-    constructor(private readonly cover: Pick<Cover, 'stands' | 'beyond'>, private readonly log: Log,
+    constructor(private readonly cover: Pick<Cover, 'stands' | 'beyond' | 'waits'>, private readonly log: Log,
         private readonly spellFor: (foe: Npc) => string | null = castableStrike) {
         this.stands = cover.stands;
         this.watch = new CoverWatch(cover.stands.length);
@@ -70,7 +70,7 @@ export class CoverCaster {
 
     /** One move against the foe, at least a tick long. False when there is no spell to throw at it. */
     async act(foe: Npc): Promise<boolean> {
-        if (this.cover.beyond) return this.wait(foe);
+        if (this.cover.beyond || this.cover.waits) return this.wait(foe);
         const stand = this.stands[this.watch.stand]!;
         const me = here();
         const body = bodyOrigin(foe.networkTile(), foe.size);

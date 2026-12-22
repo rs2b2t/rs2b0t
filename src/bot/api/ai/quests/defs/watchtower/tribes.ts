@@ -1,14 +1,15 @@
-import { reader } from '../../../../../adapter/ClientAdapter.js';
-import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Locs, type Loc } from '../../../../locs/Locs.js';
-import { Npcs } from '../../../../npcs/Npcs.js';
 import { Reach } from '../../../../walking/Reach.js';
 import { Traversal } from '../../../../walking/Traversal.js';
-import { talkStrict, talkThrough } from '../../exec/primitives.js';
+import { runOpenFight } from '../../exec/openFight.js';
+import { talkStrict } from '../../exec/primitives.js';
+import { COVERS } from '../../fight/covers.js';
+import { foeByNpc } from '../../fight/melee.js';
+import type { FightStyle, OpenFight } from '../../fight/style.js';
 import { WT_ITEM, WT_LOC, WT_NPC, WT_TILE, watchtowerArea } from './areas.js';
 import { settleScene } from './scene.js';
 
@@ -185,7 +186,23 @@ export async function pickJangerberries(log: (m: string) => void): Promise<boole
     return Inventory.countById(WT_ITEM.JANGERBERRIES.id) > 0;
 }
 
-export async function killGorad(log: (m: string) => void): Promise<boolean> {
+const GORAD_ID = 856;
+
+/** Gorad at the mouth of his pocket, or with Strikes from the ledge west of it. */
+export const GORAD_FIGHT: OpenFight = {
+    melee: { foe: foeByNpc(GORAD_ID)!, flick: true },
+    cast: [{ npc: GORAD_ID }],
+    cover: COVERS.gorad
+};
+/** Ticks for Gorad and an ogre at the account's back. */
+const GORAD_GUARD = 1200;
+const TOOTH_MS = 8000;
+
+// Why: Grew's errand is what makes him attackable, so the account opens the fight and skips his chat.
+// Why: the camp is single-way and its ogres hunt from two tiles, so one of them on the account is fought first or `player_in_combat_check` refuses every attack on him; none of them gets to the ledge.
+
+/** Fights Gorad for a tooth, which goes straight into the pack as he falls. */
+export async function killGorad(style: FightStyle, log: (m: string) => void): Promise<boolean> {
     if (Inventory.countById(WT_ITEM.OGRE_TOOTH.id) > 0) {
         return true;
     }
@@ -196,66 +213,6 @@ export async function killGorad(log: (m: string) => void): Promise<boolean> {
     if (!(await enterTobanCamp(log))) {
         return false;
     }
-    if ((await Reach.npcDialog({ name: WT_NPC.GORAD, near: WT_TILE.GORAD, log })) !== 'done') {
-        return false;
-    }
-    if (!(await talkThrough(WT_NPC.GORAD, ["I don't know who you are."], log))) {
-        return false;
-    }
-    return fightGorad(log);
-}
-
-/** One attackable npc in Toban's camp as the Gorad fight sees it. */
-export interface CampNpc {
-    readonly index: number;
-    readonly name: string;
-    /** It is fighting the account. */
-    readonly onUs: boolean;
-}
-
-// Why: Toban's camp is single-way combat, and a camp Ogre (huntrange 2) stands three tiles from Gorad's pocket; once one is on the account,
-// Why: Gorad's ~npc_retaliate cannot reach it and an attack on him is refused "I'm already under attack!" (player_in_combat_check), so the fight stalls.
-
-/** The npc index to swing at next, or null to let the current fight run: the npc pinning the account first, then Gorad. */
-export function goradSwing(npcs: readonly CampNpc[], facing: number, inCombat: boolean): number | null {
-    const pinning = npcs.find(npc => npc.onUs && npc.name !== WT_NPC.GORAD);
-    if (pinning) {
-        return facing === pinning.index ? null : pinning.index;
-    }
-    // Why: nothing on the account and Gorad not hitting it, so the talk's ~npc_retaliate did not take; the account opens on him itself.
-    const gorad = npcs.find(npc => npc.name === WT_NPC.GORAD);
-    return gorad && !inCombat ? gorad.index : null;
-}
-
-/** About 4 minutes of ticks for Gorad and an ogre at his back. */
-const GORAD_FIGHT_TICKS = 400;
-/** Ticks to let an Attack click take before clicking the same npc again. */
-const RESWING_TICKS = 8;
-
-async function fightGorad(log: (m: string) => void): Promise<boolean> {
-    let swung = -1;
-    let swungAt = -RESWING_TICKS;
-    for (let tick = 0; tick < GORAD_FIGHT_TICKS; tick++) {
-        if (Inventory.countById(WT_ITEM.OGRE_TOOTH.id) > 0) {
-            return true;
-        }
-        if (EventSignal.pending()) {
-            return false;
-        }
-        const npcs = Npcs.query().action('Attack').within(12).results();
-        const pick = goradSwing(npcs.map(npc => ({ index: npc.index, name: npc.name ?? '', onUs: npc.targetsMe() })), reader.selfFaceEntity(), Game.inCombat());
-        const target = pick === null ? null : npcs.find(npc => npc.index === pick);
-        if (target && (pick !== swung || tick - swungAt >= RESWING_TICKS)) {
-            if (pick !== swung && target.name !== WT_NPC.GORAD) {
-                log(`a camp ${target.name} is on us and the camp is single-way: fighting it before Gorad`);
-            }
-            if (await target.interact('Attack')) {
-                swung = target.index;
-                swungAt = tick;
-            }
-        }
-        await Execution.delayTicks(1);
-    }
-    log('no Ogre tooth from Gorad in time');
-    return Inventory.countById(WT_ITEM.OGRE_TOOTH.id) > 0;
+    await runOpenFight(GORAD_FIGHT, style, { anchor: WT_TILE.GORAD, radius: 10, guard: GORAD_GUARD, retreat: WT_TILE.TOBAN_LADDER }, log);
+    return Execution.delayUntil(() => Inventory.countById(WT_ITEM.OGRE_TOOTH.id) > 0, TOOTH_MS);
 }

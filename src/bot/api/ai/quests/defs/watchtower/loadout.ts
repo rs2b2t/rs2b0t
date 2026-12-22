@@ -5,12 +5,24 @@ import { ITEMS_BY_ID } from '../../../../../data/itemIndex.js';
 import { foodForms } from '../../../../combat/food.js';
 import { flagValue, hasFlag, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
 import { QUEST_RATIONS, QuestFood, questFoodNames } from '../../food.js';
+import { STRIKE_RUNES } from '../../strike.js';
 import { CRYSTALS, RELIC_PARTS, WT_ITEM as I, WT_TILE, watchtowerArea, type WatchtowerItem } from './areas.js';
 
 export const WATCHTOWER_FOODS = QUEST_RATIONS;
 export const foodNames = (configured = QuestFood.name): string[] => questFoodNames(WATCHTOWER_FOODS, configured);
 export const edibleNames = (configured = QuestFood.name): string[] => [...new Set(foodNames(configured).flatMap(foodForms))];
 export const foodCount = (snap: QuestSnapshot): number => edibleNames().reduce((n, name) => n + (snap.inv.get(name) ?? 0), 0);
+
+const PACK_FOOD = 8;
+const FULL_PACK = 28;
+
+/** What a leg may carry in food: for Gorad whatever the fight is planned on. */
+export function foodLimit(snap: QuestSnapshot): number {
+    const forGorad = (snap.stage ?? snap.progress?.stage) === 2 && hasFlag(snap.progress, 'spoken-grew') && !hasFlag(snap.progress, 'helped-grew');
+    return forGorad ? FULL_PACK : PACK_FOOD;
+}
+
+const isStrikeRune = (name: string | null): boolean => STRIKE_RUNES.includes(name?.toLowerCase() ?? '');
 
 export function phaseItems(snap: QuestSnapshot): WatchtowerItem[] {
     const held = (item: WatchtowerItem): number => snap.invIds?.get(item.id) ?? 0;
@@ -64,7 +76,10 @@ export function retainWatchtowerLoadout(snap: QuestSnapshot, inventory: PackItem
     if (stage <= 3) for (const item of [...RELIC_PARTS, I.OGRE_RELIC, I.OGRE_TOOTH, I.TOBAN_KEY, I.STOLEN_GOLD, I.FINGERNAILS]) caps.set(item.id, 1);
     if (stage <= 9 && !ids.has(I.OGRE_POTION.id) && !ids.has(I.MAGIC_OGRE_POTION.id)) caps.set(I.JANGERBERRIES.id, 2);
     if (stage === 9 || stage === 10) for (const item of [I.OGRE_POTION, I.MAGIC_OGRE_POTION, I.SHAMAN_ROBE]) caps.set(item.id, 1);
-    return retainGearAndFood(snap, inventory, ids, { caps, foods: new Set(edibleNames(configured)), foodLimit: 8, reserve });
+    const plan = retainGearAndFood(snap, inventory, ids, { caps, foods: new Set(edibleNames(configured)), foodLimit: foodLimit(snap), reserve });
+    // Why: the plan counts a slot for every item, and a stack of runes fills one, so the Strikes for the tribes' fights are kept on top of it.
+    const runes = stage === 2 ? inventory.filter(item => !item.noted && isStrikeRune(item.name)).map(item => item.id) : [];
+    return { ...plan, keepIds: [...plan.keepIds, ...runes] };
 }
 
 export function clearSpace(snap: QuestSnapshot, reserve = 2): QuestStep {
@@ -74,8 +89,11 @@ export function clearSpace(snap: QuestSnapshot, reserve = 2): QuestStep {
     return waitStep(`Watch Tower needs ${reserve} free inventory slots; no surplus supplies to bank`);
 }
 
+const slotsFor = (snap: QuestSnapshot, { name, qty }: { name: string; qty: number }): number =>
+    isStrikeRune(name) || name === I.COINS.name ? Number(!snap.inv.has(name.toLowerCase())) : qty;
+
 export function fitSupplies(snap: QuestSnapshot, step: QuestStep): QuestStep {
-    const slots = step.kind === 'withdraw' ? step.items.reduce((n, item) => n + (item.id === I.COINS.id ? (snap.invIds?.has(I.COINS.id) ? 0 : 1) : item.qty), 0)
-        : step.kind === 'buy' ? step.qty : step.kind === 'grabGround' ? 1 : 0;
+    const slots = step.kind === 'withdraw' ? step.items.reduce((n, item) => n + slotsFor(snap, item), 0)
+        : step.kind === 'buy' ? slotsFor(snap, { name: step.item, qty: step.qty }) : step.kind === 'grabGround' ? 1 : 0;
     return slots > 0 && slots + 2 > (snap.freeSlots ?? 28) ? clearSpace(snap, slots + 2) : step;
 }

@@ -6,10 +6,10 @@
 
 Fight Arena, Witch's House, The Grand Tree and Lost City cast their boss fights from cover. Tree
 Gnome Village, Troll Stronghold, Hero's Quest and Scorpion Catcher do for an account that would lose
-by hand to the warlord, Dad, a Troll General, the Ice Queen or the Jailer, and Demon Slayer for one
-the dark wizards hunt. The Underground Pass does for the paladins and demons when its seven fights
-would take more food than the pack holds. Horror from the Deep does at any level, with the best tier
-the account casts.
+by hand to the warlord, Dad, a Troll General, the Ice Queen or the Jailer, Watchtower for one that
+would to Gorad or has no shield for the dragon, and Demon Slayer for one the dark wizards hunt. The
+Underground Pass does for the paladins and demons when its seven fights would take more food than the
+pack holds. Horror from the Deep does at any level, with the best tier the account casts.
 [`casts.ts`](../../src/bot/api/ai/quests/fight/casts.ts) prices the casts from the Magic level and
 the foes still to come, so an account at Magic 1 packs what it needs and one at 60 no more:
 
@@ -24,6 +24,7 @@ the foes still to come, so an account at Magic 1 packs what it needs and one at 
 | a Troll General | 777 | 398 | 250 | 170 | 101 | 73 |
 | the Ice Queen | 241 | 118 | 77 | 58 | 51 | 47 |
 | the Jailer | 125 | 62 | 42 | 33 | 30 | 29 |
+| the Jailer, a blue dragon and Gorad | 507 | 259 | 166 | 119 | 98 | 89 |
 | three paladins and three demons of the Underground Pass | 673 | 333 | 221 | 165 | 152 | 144 |
 
 Dad heals ten times as fast as the rest and leaves after 1000 ticks, so he takes Magic 15: 193 casts

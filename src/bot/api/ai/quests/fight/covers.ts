@@ -7,6 +7,8 @@ export interface Cover {
     stands: readonly Tile[];
     /** The stands lie past the foe's leash: hit there it runs, and it wanders back on its own. */
     beyond?: true;
+    /** The ground before the stands belongs to more of its kind, so the account never steps out to draw it. */
+    waits?: true;
 }
 
 const at = (level: number, ...tiles: readonly [number, number][]): Tile[] => tiles.map(([x, z]) => new Tile(x, z, level));
@@ -33,6 +35,10 @@ export const COVERS = {
     jailer: { ids: [201], stands: at(0, [2934, 9691]) },
     /** The Entrana dungeon zombies, which come round the rock from the west and meet it from every other side. */
     entranaZombie: { ids: [76], stands: at(0, [2841, 9767], [2840, 9766]) },
+    /** Gorad, whose body fills the pocket he stands in; the four ogres of the camp do not get to this end of it either. */
+    gorad: { ids: [856], stands: at(0, [2573, 3024]) },
+    /** The blue dragons behind Taverley's dusty-key gate, from a pocket that neither they nor the young ones get into. */
+    blueDragon: { ids: [55], stands: at(0, [2900, 9809]), waits: true },
     /** The Khazard Warlord, from south and west of the yard he keeps to. */
     khazardWarlord: { ids: [477], stands: at(0, [2457, 3290], [2445, 3301], [2451, 3290]), beyond: true }
 } as const satisfies Record<string, Cover>;

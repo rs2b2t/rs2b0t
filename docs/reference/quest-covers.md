@@ -40,7 +40,8 @@ in sight. The ground comes from `test/fixtures/quest-arenas.json`, which
 | Chronozon | 3 | (3089, 9932) | all |
 | Othainian | 3 | (2122, 4569) level 1 | all |
 | Doomion, Holthion | 3 | (2135, 4560) level 1 | all |
-
+| Gorad | 2 | (2573, 3024) | all |
+| Blue dragon, Taverley | 4 | (2900, 9809) | all |
 | Tree spirit | 1 | (2859, 9731) | 77%, with its own lure |
 | Jailer | 1 | (2934, 9691) | 94% |
 | Ice Queen | 1 | (2866, 9960) | 64% |
@@ -66,6 +67,14 @@ click Attack:
 what lowers magic attack and turn auto-retaliate and autocast off, since either would walk the
 account out of cover. No protection prayer is raised: from cover nothing lands, and a press would
 drop the spell that is waiting.
+
+## A room with more of them
+
+Both tiles the Watchtower quest shoots from lie among other foes, so the test walks those too. None
+of the four ogres of Toban's camp gets beside the ledge over Gorad. Two more grown dragons share the
+cave behind Taverley's dusty-key gate, and `waits: true` on `COVERS.blueDragon` keeps the account in
+its pocket until one comes into sight. They hunt from four tiles: the way in and out by (2911, 9811)
+gives them no blow, and the bones are fetched when the others stand five tiles off.
 
 ## A foe that shoots as well
 
