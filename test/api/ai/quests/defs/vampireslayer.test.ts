@@ -1,5 +1,5 @@
 import { customName, nameCounts } from '../../../../lib/questSteps.js';
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import {
     decide,
@@ -8,6 +8,7 @@ import {
     VAMPIRE_SLAYER_STAGE
 } from '#/bot/api/ai/quests/defs/vampireslayer.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
+import { QuestFood } from '#/bot/api/ai/quests/food.js';
 
 const MAINLAND: WorldTile = { x: 3093, z: 3243, level: 0 };
 const MORGAN_UPPER: WorldTile = { x: 3096, z: 3268, level: 1 };
@@ -216,6 +217,10 @@ describe('Vampire Slayer terminal and defensive states', () => {
 });
 
 describe('Vampire Slayer food for the Count', () => {
+    const configured = QuestFood.name;
+    beforeEach(() => { QuestFood.name = 'Trout'; });
+    afterEach(() => { QuestFood.name = configured; });
+
     const READY = ['Stake', 'Garlic', 'Hammer'];
     const IRON_SWORD = 1279;
     const NEW = { attack: 1, strength: 1, defence: 1, hitpoints: 10, magic: 1, prayerLevel: 1 };

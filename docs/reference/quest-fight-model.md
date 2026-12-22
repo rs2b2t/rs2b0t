@@ -81,7 +81,8 @@ and returns the step that packs the fewest bites `judgeFight` accepts:
 3. a `wait` with `prepareFood`, for the configured food or a stronger one;
 4. a `wait` that names why no pack of food wins.
 
-An account that wins without a bite and keeps half its hitpoints is asked for no food.
+An account that wins without a bite and keeps half its hitpoints is asked for no food. A list of
+fights is planned as one row on one pack, each starting on the hitpoints and food the last one left.
 
 `fightStyle` picks for a foe that can also be shot: by hand when the eight food every quest carries
 win it, which is sooner, else with Strikes from cover. `fightSupplies` packs for the one it picked.

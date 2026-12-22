@@ -3,8 +3,8 @@
 # Quest fight step
 
 A quest that fights one npc to its death can return a `fight` step instead of a `custom` loop
-of its own. The step is opt-in: no quest returns one yet, and every existing fight keeps its own
-loop. It builds on the [fight model](quest-fight-model.md).
+of its own, or call `fightByHand` ([`exec/openFight.ts`](../../src/bot/api/ai/quests/exec/openFight.ts))
+inside one with the fight it planned. It builds on the [fight model](quest-fight-model.md).
 
 ```ts
 return { kind: 'fight', npc: 'Monk of Zamorak', anchor: MONK_ROOM, pray: 'melee' };
@@ -16,7 +16,8 @@ return { kind: 'fight', npc: 'Monk of Zamorak', anchor: MONK_ROOM, pray: 'melee'
 | `anchor`, `radius` | radius 16 | where the step walks first, and how far the target may stand |
 | `budgetMs` | 3 minutes | an unfinished fight gives up after this |
 | `pray` | none | a protection prayer held until the step ends |
-| `pricedPerMinute` | from content stats | hitpoints a minute the fight is priced to cost |
+| `foe` | from content stats | the npc as the quest planned for it, when it also casts, shoots or breathes |
+| `pricedPerMinute` | from the foe's stats | hitpoints a minute the fight is priced to cost |
 | `retreat` | nearest bank | where a fight that is left walks to |
 | `leave` | none | a quest's own reason to leave, asked at every look |
 | `escape` | none | leave by teleport, see the [death guard](quest-death-guard.md) |

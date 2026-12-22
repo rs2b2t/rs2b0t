@@ -3,6 +3,7 @@ import type Tile from '../../../../geometry/Tile.js';
 import { Execution } from '../../../execution/Execution.js';
 import { GroundItems } from '../../../grounditems/GroundItems.js';
 import { fightFromCover } from '../coverFight.js';
+import type { PlannedFight } from '../fight/plan.js';
 import type { FightStyle, OpenFight } from '../fight/style.js';
 import { runFightStep } from './fight.js';
 import { heldId } from './prompts.js';
@@ -22,12 +23,16 @@ const DROP_REACH = 12;
 const DROP_TICKS = 6;
 const TAKE_MS = 10_000;
 
-/** Fights a foe in the style the account takes: by hand under a flicked Protect from Melee, or with Strikes from its cover. */
-export function runOpenFight({ melee, cover }: OpenFight, style: FightStyle, { guard, ...ground }: FightGround, log: (m: string) => void): Promise<boolean> {
-    const what = melee.foe.name;
+/** Fights a planned foe by hand, flicking Protect from Melee when the plan does. */
+export function fightByHand({ foe, flick }: PlannedFight, npcId: number, { guard, ...ground }: FightGround, log: (m: string) => void): Promise<boolean> {
+    return runFightStep({ kind: 'fight', npc: foe.name, npcId, foe, pray: flick ? 'melee' : undefined, budgetMs: guard * TICK_MS, ...ground }, log);
+}
+
+/** Fights a foe in the style the account takes: by hand, or with Strikes from its cover. */
+export function runOpenFight({ melee, cover }: OpenFight, style: FightStyle, ground: FightGround, log: (m: string) => void): Promise<boolean> {
     return style === 'cast'
-        ? fightFromCover({ what, cover, guard, log })
-        : runFightStep({ kind: 'fight', npc: what, npcId: cover.ids[0], pray: 'melee', budgetMs: guard * TICK_MS, ...ground }, log);
+        ? fightFromCover({ what: melee.foe.name, cover, guard: ground.guard, log })
+        : fightByHand(melee, cover.ids[0]!, ground, log);
 }
 
 /** The item a foe left on the floor. */

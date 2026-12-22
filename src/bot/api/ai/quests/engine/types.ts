@@ -7,6 +7,7 @@ import type { NpcStop, LadderHop } from '../exec/primitives.js';
 import type { RoomKeep } from './room.js';
 import type { FightReading } from '../fight/decide.js';
 import type { EscapePlan } from '../fight/escape.js';
+import type { Foe } from '../fight/melee.js';
 
 export interface QuestIncident {
     quest: string;
@@ -95,7 +96,9 @@ export interface FightStep {
     budgetMs?: number;
     /** Protection prayer held from the first blow to the end of the step, drunk for at `PRAYER_FLOOR`. */
     pray?: ProtectionKind;
-    /** Hitpoints a minute the fight is priced to cost; absent prices it from the npc's content stats. */
+    /** The npc as the quest planned for it, when it also casts, shoots or breathes; absent reads its content stats. */
+    foe?: Foe;
+    /** Hitpoints a minute the fight is priced to cost; absent prices it from the npc's stats. */
     pricedPerMinute?: number;
     /** Where a fight that is left walks to; absent walks to the nearest bank. */
     retreat?: Tile;

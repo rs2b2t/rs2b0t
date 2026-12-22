@@ -8,6 +8,11 @@ import { fightEatLine } from './decide.js';
 import { fighterVs, foePeakHit, ourHitChance, wornBonuses, type Fighter, type Foe } from './melee.js';
 import { foodBites, judgeFight, meleePhase, simulateFight, type PrayerSupply } from './model.js';
 
+interface Verdict {
+    ok: boolean;
+    why: string;
+}
+
 /** A melee fight as its quest plans it before going. */
 export interface PlannedFight {
     foe: Foe;
@@ -47,30 +52,58 @@ export function wearing(snap: QuestSnapshot, names: readonly string[]): QuestSna
     return { ...snap, wornIds: new Set(slots.values()) };
 }
 
-/** Whether the account wins with these bites, by the judge's margins; with none it must keep half its hitpoints. */
-export function planFight(plan: PlannedFight, me: FightAccount, bites: readonly number[]): { ok: boolean; why: string } {
+/** A planned fight and the account as its foe meets it. */
+interface Bout {
+    plan: PlannedFight;
+    me: FightAccount;
+}
+
+/** Plays one fight from these hitpoints; `hp` and `left` are what the next one starts on. */
+function play({ plan, me }: Bout, bites: readonly number[], hp: number): Verdict & { hp: number; left: readonly number[] } {
     const swing = meleePhase(me.fighter, plan.foe);
-    if (!swing) return { ok: false, why: `no swing of the account hurts ${plan.foe.name}` };
+    if (!swing) return { ok: false, why: `no swing of the account hurts ${plan.foe.name}`, hp, left: bites };
     if (plan.extraHit) swing.perAction += ourHitChance(me.fighter, plan.foe) * plan.extraHit / 2;
     const result = simulateFight({
-        foe: plan.foe, fighter: me.fighter, hp: me.maxHp, maxHp: me.maxHp, phases: [swing], bites,
+        foe: plan.foe, fighter: me.fighter, hp, maxHp: me.maxHp, phases: [swing], bites,
         eatLine: fightEatLine(me.maxHp, foePeakHit(plan.foe)), maxTicks: plan.lasts, prayer: plan.flick ? me.prayer : undefined
     });
-    if (bites.length === 0 && result.won && result.minHp * 2 >= me.maxHp) return { ok: true, why: '' };
-    return judgeFight(result, plan.foe, bites.length);
+    const unaided = bites.length === 0 && result.won && result.minHp * 2 >= me.maxHp;
+    const verdict = unaided ? { ok: true, why: '' } : judgeFight(result, plan.foe, bites.length);
+    return { ...verdict, hp: result.endHp, left: result.bitesLeft };
+}
+
+/** Whether the account wins the fights one after the other on one pack, by the judge's margins; with no bites it must keep half its hitpoints. */
+function planBouts(bouts: readonly Bout[], bites: readonly number[]): Verdict {
+    let hp = bouts[0]?.me.maxHp ?? 0;
+    let left = bites;
+    for (const bout of bouts) {
+        const end = play(bout, left, hp);
+        if (!end.ok) return { ok: false, why: end.why };
+        ({ hp, left } = end);
+    }
+    return { ok: true, why: '' };
+}
+
+export function planFight(plan: PlannedFight, me: FightAccount, bites: readonly number[]): Verdict {
+    return planBouts([{ plan, me }], bites);
 }
 
 /** The fewest bites of a food that win the fight; null when `most` of them do not. */
 export function leastBites(plan: PlannedFight, me: FightAccount, heal: number, most: number): number | null {
+    return fewest([{ plan, me }], heal, most);
+}
+
+function fewest(bouts: readonly Bout[], heal: number, most: number): number | null {
     for (let bites = 0; bites <= most; bites++) {
-        if (planFight(plan, me, Array<number>(bites).fill(heal)).ok) return bites;
+        if (planBouts(bouts, Array<number>(bites).fill(heal)).ok) return bites;
     }
     return null;
 }
 
-/** Banked food for the fight, the one that heals most without overheal first and the cheaper on a tie; null when the bank cannot win it. */
-function drawRations(snap: QuestSnapshot, plan: PlannedFight, me: FightAccount, foods: readonly string[], held: readonly number[], room: number): { name: string; qty: number }[] | null {
-    const useful = (name: string): number => Math.min(foodHealAmount(name), me.maxHp - fightEatLine(me.maxHp, foePeakHit(plan.foe)));
+/** Banked food for the fights, the one that heals most without overheal first and the cheaper on a tie; null when the bank cannot win them. */
+function drawRations(snap: QuestSnapshot, bouts: readonly Bout[], foods: readonly string[], held: readonly number[], room: number): { name: string; qty: number }[] | null {
+    const least = Math.min(...bouts.map(({ plan, me }) => me.maxHp - fightEatLine(me.maxHp, foePeakHit(plan.foe))));
+    const useful = (name: string): number => Math.min(foodHealAmount(name), least);
     const shelf = [...foods].sort((a, b) => useful(b) - useful(a) || foodHealAmount(a) - foodHealAmount(b));
     const bites = [...held];
     const items: { name: string; qty: number }[] = [];
@@ -79,7 +112,7 @@ function drawRations(snap: QuestSnapshot, plan: PlannedFight, me: FightAccount, 
         const stock = Math.min(room, snap.bank?.get(name.toLowerCase()) ?? 0);
         for (let qty = 1; qty <= stock; qty++) {
             bites.push(...each);
-            if (planFight(plan, me, bites).ok) return [...items, { name, qty }];
+            if (planBouts(bouts, bites).ok) return [...items, { name, qty }];
         }
         if (stock > 0) items.push({ name, qty: stock });
         room -= stock;
@@ -87,20 +120,23 @@ function drawRations(snap: QuestSnapshot, plan: PlannedFight, me: FightAccount, 
     return null;
 }
 
-/** The step that packs the food a planned fight takes: a bank draw, an order for the host, or a wait that names why no food wins. Null when the pack wins it or a level is unread. */
-export function rationStep(snap: QuestSnapshot, plan: PlannedFight, foods: readonly string[], bank?: Tile, worn?: Iterable<number>): QuestStep | null {
-    const me = fightAccount(snap, plan.foe, worn);
-    if (!me) return null;
+/** The step that packs the food a planned fight takes, or a row of them met on one pack: a bank draw, an order for the host, or a wait that names why no food wins. Null when the pack wins or a level is unread. */
+export function rationStep(snap: QuestSnapshot, plans: PlannedFight | readonly PlannedFight[], foods: readonly string[], bank?: Tile, worn?: Iterable<number>): QuestStep | null {
+    const kit = [...worn ?? snap.wornIds ?? []];
+    const bouts = [plans].flat().flatMap(plan => {
+        const me = fightAccount(snap, plan.foe, kit);
+        return me ? [{ plan, me }] : [];
+    });
     const held = foodBites(snap.inv, foods);
-    const verdict = planFight(plan, me, held);
+    const verdict = planBouts(bouts, held);
     if (verdict.ok) return null;
     if (!snap.bankKnown) return { kind: 'scanBank', bank };
     const room = snap.freeSlots ?? PACK;
-    const items = drawRations(snap, plan, me, foods, held, room);
+    const items = drawRations(snap, bouts, foods, held, room);
     if (items) return { kind: 'withdraw', items, bank };
     for (const item of [QuestFood.name ?? 'Trout', ...STRONGER_FOODS]) {
-        const count = leastBites(plan, me, foodHealAmount(item), room + held.length);
-        if (count !== null) return { kind: 'wait', reason: `restock ${count} ${item} to fight ${plan.foe.name}`, prepareFood: { item, count } };
+        const count = fewest(bouts, foodHealAmount(item), room + held.length);
+        if (count !== null) return { kind: 'wait', reason: `restock ${count} ${item} to fight ${bouts.map(({ plan }) => plan.foe.name).join(', ')}`, prepareFood: { item, count } };
     }
     return { kind: 'wait', reason: verdict.why };
 }

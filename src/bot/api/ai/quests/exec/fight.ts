@@ -229,9 +229,9 @@ function pickTarget(step: FightStep, radius: number): Npc | null {
     return matches[0] ?? null;
 }
 
-/** The fight's price and the foe's hardest hit from the content stats; 0 when the npc has none. */
+/** The fight's price and the foe's hardest hit from its stats; 0 when the npc has none. */
 function priceFor(npcId: number, step: FightStep): { priced: number; peakHit: number } {
-    const foe = foeByNpc(npcId);
+    const foe = step.foe ?? foeByNpc(npcId);
     if (!foe) return { priced: step.pricedPerMinute ?? 0, peakHit: 0 };
     const levels = { attack: Skills.level('attack'), strength: Skills.level('strength'), defence: Skills.level('defence'), magic: Skills.level('magic') };
     const fighter = fighterVs(levels, wornBonuses(Equipment.items().map(item => item.id)), foe);

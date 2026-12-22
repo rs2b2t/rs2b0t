@@ -1,5 +1,5 @@
 // docs/reference/quest-provisioning.md
-import { armourHeld, armourWorn, meleeArmourChoice } from './armour.js';
+import { armourHeld, armourWorn, meleeArmourChoice, type ArmourSlot } from './armour.js';
 import type { QuestSnapshot, QuestStep } from './engine/types.js';
 import { bestBanked, bestHeld } from './weapons.js';
 
@@ -8,9 +8,11 @@ interface Piece {
     readonly name: string;
 }
 
-/** The best melee armour and weapon the account owns and may wear, the weapon last. */
-export function meleeKit(snap: QuestSnapshot): Piece[] {
-    const armour = (['torso', 'legs', 'hat', 'lefthand'] as const).map(slot => meleeArmourChoice(snap, slot));
+const ARMOUR_SLOTS: readonly ArmourSlot[] = ['torso', 'legs', 'hat', 'lefthand'];
+
+/** The best melee armour and weapon the account owns and may wear, the weapon last; `keep` names a slot that something else is worn in. */
+export function meleeKit(snap: QuestSnapshot, keep?: ArmourSlot): Piece[] {
+    const armour = ARMOUR_SLOTS.filter(slot => slot !== keep).map(slot => meleeArmourChoice(snap, slot));
     return [...armour, bestHeld(snap) ?? bestBanked(snap)].filter((piece): piece is NonNullable<typeof piece> => piece !== null);
 }
 

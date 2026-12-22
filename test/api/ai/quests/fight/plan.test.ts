@@ -66,6 +66,16 @@ describe('planning the food of a melee fight', () => {
         expect(last).toMatchObject({ kind: 'withdraw', items: [{ name: 'Trout', qty: 1 }] });
     });
 
+    test('a row of fights is taken on one pack, each starting on what the last one left', () => {
+        const all = (count: number) => rationStep(snap(LOW, [], Array<string>(28).fill('Lobster')), Array<PlannedFight>(count).fill(FIGHT), FOODS);
+        const drawn = (count: number) => { const step = all(count); return step?.kind === 'withdraw' ? step.items[0]!.qty : null; };
+        expect(drawn(1)).toBe(leastBites(FIGHT, fightAccount(snap(LOW), FIGHT.foe)!, 12, 28));
+        expect(drawn(2)).toBeGreaterThan(drawn(1)!);
+        expect(drawn(3)).toBeGreaterThan(drawn(2)!);
+        const step = all(9);
+        expect(step?.kind === 'wait' && step.reason).toContain('Goblin guard');
+    });
+
     test('asks the host for the configured food, and for a stronger one when a full pack of it does not win', () => {
         QuestFood.name = 'Trout';
         expect(rationStep(snap(LOW), FIGHT, FOODS)).toMatchObject({ kind: 'wait', prepareFood: { item: 'Trout' } });
