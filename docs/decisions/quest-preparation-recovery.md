@@ -12,14 +12,16 @@ Partner quests discover compatible active bots on the same world. Preparation ne
 
 Recovery has a finite escalation: close stale interfaces and refresh module state,
 then retreat and bank inventory and equipment before rebuilding the pack. A final
-failure blocks that quest for the session. Deaths consume a finite retry budget.
-Restart and Skip interrupt child activities as well as quest steps.
+failure [sets the quest aside](../reference/quest-stuck.md#set-aside) for a while. Deaths
+consume a finite retry budget. Restart and Skip interrupt child activities as well as
+quest steps.
 
 A bank reset retains an exact-ID snapshot until restoration succeeds. Resumed quest
 items cannot be discarded or assumed reacquirable. One-way areas require an explicit
-exit, and travel-sensitive items prevent a generic bank reset. If restoration or
-escape fails, stop with the reason instead of launching another quest from an unsafe
-state. Quest journals and visible inventory remain the source of progress.
+exit, and travel-sensitive items prevent a generic bank reset. If an escape fails, stop
+with the reason instead of launching another quest from an unsafe state. A restoration
+that fails sets the quest aside, as what is missing lies in the bank, where the next try
+finds it. Quest journals and visible inventory remain the source of progress.
 
 Implementation and verification:
 
@@ -40,16 +42,18 @@ quests to earn missing quest points. Explicitly skipped quests stay excluded.
 Missing skills and ordinary supplies become preparation activities using
 AccountLeveler's methods. The Current tab shows the activity and its dependencies.
 Food production includes Fishing and Cooking training, with exact Lobster and Shark
-policies for Underground Pass and Regicide. Unsupported sources and insufficient
-shopping money remain visible blockers.
+policies for Underground Pass and Regicide. Shopping money up to 30,000 Coins short is
+earned by pickpocketing. An item the preparation cannot source is looked for in
+[other places](../reference/quest-sourcing.md) before it becomes a visible blocker.
 
 For AIOQuester, a stalled quest first refreshes its module state and journal. Another
 stall banks inventory and equipment, then restores the quest pack by exact item ID.
 Five minutes without journal, inventory, equipment or combat progress also triggers
 recovery, even if movement keeps repeating. After those two attempts, the engine
-retreats and aborts that quest for the session. Three deaths also abort the quest.
+retreats and sets the quest aside, and three deaths at one stage do the same.
 Restart quest requests the bank reset directly; Skip cancels preparation and restores
-the pack before moving on. An unsafe retreat or incomplete restoration stops the run.
+the pack before moving on. An unsafe retreat stops the run, and so does a Skip that
+cannot restore the pack.
 A bank reset that cannot plan a route to any bank first tries the
 [stranded walk-out](../reference/quest-stranded.md).
 Coins stay banked and are redrawn through the quest's normal coin allowance.

@@ -14,6 +14,8 @@ quest needs **before** it starts, bank-first:
 | `floatWithdraw(...)`, `coinFloatWithdraw(...)` | withdrawing with headroom |
 | `floatDrawPlan(...)`, `coinFloatPlan(...)` | how much of a float to draw, and whether it is closed |
 
+An item neither the pack nor the bank has is looked for elsewhere: see [Sourcing](quest-sourcing.md).
+
 ## An empty pack per quest
 
 `QuestEngine.freshenPack` banks all 28 slots, coin float (`COIN_FLOAT`) and food included, so
@@ -47,7 +49,8 @@ those stages and any required equipment changes, including Entrana restrictions 
 weight limit. A pack containing only protected items stays with the module's own recovery logic.
 
 Deposits succeed only after the bank backpack snapshot confirms the unwanted items are gone.
-Three failed preparation attempts block the quest with a bank or deposit failure reason.
+Three failed preparation attempts [set the quest aside](quest-stuck.md#set-aside) with a bank or
+deposit failure reason.
 
 ## The food float
 
@@ -57,7 +60,8 @@ raises it says why. A quest declaring `food: N` draws up to N once, and the floa
 for that quest.
 Eating during the quest does not reopen it, the provisioning block re-runs every tick while a
 quest is still gathering, and topping the float up sent the bot back to the bank after every
-meal. A death reopens it, because the pack is gone.
+meal. A death reopens it, because the pack is gone. A second death at one stage adds up to
+[six more](quest-death-guard.md#after-a-death) as far as the pack has room.
 
 Waterfall uses cakes independently of the global food setting. It preserves partial cakes and
 uses banked supplies before stealing from the Ardougne cake stall. Stall bread and chocolate
@@ -88,6 +92,7 @@ Two rules that are easy to get wrong:
 
 ## See also
 
+- [Sourcing](quest-sourcing.md)
 - [Kits and pack room](quest-kits-and-room.md)
 - [Quest combat](quest-combat.md)
 - [Quest engine](quest-engine.md)
