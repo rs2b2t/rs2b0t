@@ -5,6 +5,8 @@ import Tile from '../../../../geometry/Tile.js';
 export interface Cover {
     ids: readonly number[];
     stands: readonly Tile[];
+    /** The stands lie past the foe's leash: hit there it runs, and it wanders back on its own. */
+    beyond?: true;
 }
 
 const at = (level: number, ...tiles: readonly [number, number][]): Tile[] => tiles.map(([x, z]) => new Tile(x, z, level));
@@ -22,7 +24,9 @@ export const COVERS = {
     holthion: { ids: [1000], stands: at(1, [2135, 4560], [2135, 4561], [2138, 4556]) },
     iceQueen: { ids: [795], stands: at(0, [2866, 9960], [2865, 9960]) },
     /** The Entrana dungeon zombies, which come round the rock from the west and meet it from every other side. */
-    entranaZombie: { ids: [76], stands: at(0, [2841, 9767], [2840, 9766]) }
+    entranaZombie: { ids: [76], stands: at(0, [2841, 9767], [2840, 9766]) },
+    /** The Khazard Warlord, from south and west of the yard he keeps to. */
+    khazardWarlord: { ids: [477], stands: at(0, [2457, 3290], [2445, 3301], [2451, 3290]), beyond: true }
 } as const satisfies Record<string, Cover>;
 
 /** Tiles between a foe's body, by its south-west tile, and a tile: 0 while it stands on it. */

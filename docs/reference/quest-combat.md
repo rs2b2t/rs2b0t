@@ -4,7 +4,8 @@
 
 ## Strike spells
 
-Fight Arena, Witch's House, The Grand Tree and Lost City cast their boss fights from cover.
+Fight Arena, Witch's House, The Grand Tree and Lost City cast their boss fights from cover. Tree
+Gnome Village does for an account that would lose to its warlord by hand.
 [`casts.ts`](../../src/bot/api/ai/quests/fight/casts.ts) prices the casts from the Magic level and
 the foes still to come, so an account at Magic 1 packs what it needs and one at 60 no more:
 
@@ -15,6 +16,7 @@ the foes still to come, so an account at Magic 1 packs what it needs and one at 
 | the Black demon under the Grand Tree | 281 | 142 | 95 | 72 | 66 | 62 |
 | the Tree spirit | 190 | 95 | 63 | 48 | 43 | 41 |
 | the Tree spirit and five Entrana zombies | 438 | 219 | 143 | 106 | 94 | 87 |
+| the Khazard Warlord, healing between casts | 411 | 180 | 114 | 84 | 74 | 70 |
 
 [`strike.ts`](../../src/bot/api/ai/quests/strike.ts) chooses the strongest Strike the Magic level
 permits, withdraws available bank stacks, and buys the missing runes from Betty. Rune stacks
@@ -47,7 +49,7 @@ prayer. Quest fights come in three shapes and `prayerUpkeep()` is called from ea
 | a step that returns to the engine each pass | `QuestEngine` tick | Dragon Slayer |
 | a loop that already runs `Sustain` | the quester's `Sustain` hook | Heroes' Quest, Horror from the Deep, Troll Stronghold |
 | a loop that owns the bot for minutes | the loop itself | Fremennik Trials, Underground Pass (via `driveUntil`), Vampire Slayer |
-| a [`fight` step](quest-fight-step.md) with `pray` | the quester's `Sustain` hook, with the protection held | none yet |
+| a [`fight` step](quest-fight-step.md) with `pray` | the quester's `Sustain` hook, for as long as the step holds it | Tree Gnome Village, Fight Arena without runes |
 
 | Situation | Action |
 |---|---|

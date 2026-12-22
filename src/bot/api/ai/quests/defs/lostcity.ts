@@ -17,7 +17,7 @@ import { questRecord } from '../data/quests.js';
 import { bankedName as banked, hasName as held, heldName as heldCount, wornName as worn } from '../engine/snapshotItems.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { talkThrough, type NpcStop } from '../exec/primitives.js';
-import { fightFromCover, followFoe } from '../coverFight.js';
+import { fightFromCover } from '../coverFight.js';
 import { COVERS } from '../fight/covers.js';
 import { foeByNpc } from '../fight/melee.js';
 import { foodBites } from '../fight/model.js';
@@ -368,8 +368,7 @@ async function shootZombie(log: (m: string) => void): Promise<boolean> {
     if (liveHasDungeonAxe() || (await takeDungeonAxe())) {
         return true;
     }
-    const { ids, stands } = COVERS.entranaZombie;
-    await fightFromCover({ what: 'Entrana zombie', stands, foe: followFoe(ids), guard: 600, log });
+    await fightFromCover({ what: 'Entrana zombie', cover: COVERS.entranaZombie, guard: 600, log });
     return takeDungeonAxe();
 }
 

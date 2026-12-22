@@ -11,7 +11,8 @@ import { Inventory } from '../../inventory/Inventory.js';
 import { Npcs, type Npc } from '../../npcs/Npcs.js';
 import { Sustain } from '../../sustain/Sustain.js';
 import { Traversal } from '../../walking/Traversal.js';
-import { besideBody, bodyGap, CoverWatch, lureTile } from './fight/covers.js';
+import { besideBody, bodyGap, CoverWatch, lureTile, type Cover } from './fight/covers.js';
+import { CAST_TICKS } from './fight/model.js';
 import { holdProtection } from './prayer.js';
 import { atCover, castableStrike, castFromCover, castStrike, readyStrikes } from './strikeCombat.js';
 
@@ -22,6 +23,8 @@ const WALK = { radius: 0, attempts: 2, timeoutMs: 60_000 } as const;
 const STALL_TICKS = 3;
 const LURE_STEPS = 2048;
 const TAG_TICKS = 6;
+/** Why: a foe takes a step before the cast is read, and one that walks out of the ten tiles pulls the account after it. */
+const WANDER_REACH = 9;
 
 const here = () => reader.serverTile() ?? Game.tile();
 const afresh = (foe: Npc) => Npcs.all().find(npc => npc.index === foe.index && npc.id === foe.id);
@@ -46,14 +49,18 @@ async function stepTo(tile: Tile, log: Log): Promise<boolean> {
 /** Shoots a foe with Strikes from tiles it cannot get beside, one move a call. */
 export class CoverCaster {
     casts = 0;
+    private castAt = -Infinity;
+    private readonly stands: readonly Tile[];
     private readonly watch: CoverWatch;
 
-    constructor(private readonly stands: readonly Tile[], private readonly log: Log) {
-        this.watch = new CoverWatch(stands.length);
+    constructor(private readonly cover: Pick<Cover, 'stands' | 'beyond'>, private readonly log: Log) {
+        this.stands = cover.stands;
+        this.watch = new CoverWatch(cover.stands.length);
     }
 
     /** One move against the foe, at least a tick long. False when the pack casts no Strike. */
     async act(foe: Npc): Promise<boolean> {
+        if (this.cover.beyond) return this.wait(foe);
         const stand = this.stands[this.watch.stand]!;
         const me = here();
         const body = bodyOrigin(foe.networkTile(), foe.size);
@@ -64,10 +71,7 @@ export class CoverCaster {
             clear: castFromCover(stand, foe)
         })) {
             case 'cast':
-                if (await castStrike(stand, foe, this.log)) this.casts++;
-                else if (!castableStrike()) return false;
-                else await Execution.delayTicks(1);
-                return true;
+                return this.cast(stand, foe);
             case 'place':
                 if (!(await stepTo(this.stands[this.watch.stand]!, this.log))) await Execution.delayTicks(1);
                 return true;
@@ -77,6 +81,35 @@ export class CoverCaster {
                 await Execution.delayTicks(1);
                 return true;
         }
+    }
+
+    private async cast(stand: Tile, foe: Npc): Promise<boolean> {
+        if (Game.tick() - this.castAt < CAST_TICKS) {
+            await Execution.delayTicks(1);
+            return true;
+        }
+        const clicked = Game.tick();
+        if (await castStrike(stand, foe, this.log)) {
+            this.casts++;
+            this.castAt = clicked;
+            return true;
+        }
+        if (!castableStrike()) return false;
+        await Execution.delayTicks(1);
+        return true;
+    }
+
+    // Why: past its leash the foe never comes, and a step in to draw it would put the account in its reach.
+    /** Casts from the nearest stand that sees the foe, and waits out its wandering when none does. */
+    private async wait(foe: Npc): Promise<boolean> {
+        const me = here();
+        const body = bodyOrigin(foe.networkTile(), foe.size);
+        const far = (stand: Tile): number => me ? stand.distanceTo(me) : 0;
+        const open = this.stands.filter(stand => castFromCover(stand, foe) && bodyGap(body, foe.size, stand) <= WANDER_REACH);
+        const stand = [...open.length > 0 ? open : this.stands].sort((a, b) => far(a) - far(b))[0]!;
+        if (atCover(stand) && open.length > 0) return this.cast(stand, foe);
+        if (atCover(stand) || !(await stepTo(stand, this.log))) await Execution.delayTicks(1);
+        return true;
     }
 
     // Why: a foe that wanders out of sight of the stand comes to it once hit, and a splash turns it as well as a hit does.
@@ -120,8 +153,9 @@ export function followFoe(ids: readonly number[]): () => Npc | null {
 
 export interface CoverFight {
     what: string;
-    stands: readonly Tile[];
-    foe(): Npc | null;
+    cover: Cover;
+    /** The foe to shoot; one of the cover's own kind when absent. */
+    foe?: () => Npc | null;
     /** Ticks before the fight counts as stuck. */
     guard: number;
     log: Log;
@@ -130,8 +164,8 @@ export interface CoverFight {
 /** Looks with the foe gone before the fight counts as won. */
 const MISSING_TO_WIN = 4;
 
-async function castDown({ what, stands, foe, guard, log }: CoverFight): Promise<boolean> {
-    const caster = new CoverCaster(stands, log);
+async function castDown({ what, cover, foe = followFoe(cover.ids), guard, log }: CoverFight): Promise<boolean> {
+    const caster = new CoverCaster(cover, log);
     const started = Game.tick();
     for (let missing = 0; Game.tick() - started < guard;) {
         if (EventSignal.pending()) return false;

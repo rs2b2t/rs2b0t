@@ -14,6 +14,7 @@ top up and leave.
 | [`chain.ts`](../../src/bot/api/ai/quests/fight/chain.ts) | several foes fought one after the other with one pack |
 | [`plan.ts`](../../src/bot/api/ai/quests/fight/plan.ts) | the least food that wins a fight at the account's levels, and the step that packs it |
 | [`casts.ts`](../../src/bot/api/ai/quests/fight/casts.ts) | the casts that bring down foes shot from cover |
+| [`style.ts`](../../src/bot/api/ai/quests/fight/style.ts) | whether an account takes a foe by hand or from cover, and the step that packs for it |
 | [`race.ts`](../../src/bot/api/ai/quests/fight/race.ts) | the fight's own pace while it runs, and fights scripted to be lost |
 
 ## Content formulas
@@ -81,6 +82,9 @@ and returns the step that packs the fewest bites `judgeFight` accepts:
 4. a `wait` that names why no pack of food wins.
 
 An account that wins without a bite and keeps half its hitpoints is asked for no food.
+
+`fightStyle` picks for a foe that can also be shot: by hand when the eight food every quest carries
+win it, which is sooner, else with Strikes from cover. `fightSupplies` packs for the one it picked.
 
 ## Chains and casts
 

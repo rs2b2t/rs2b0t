@@ -93,11 +93,13 @@ export async function castStrike(spot: Tile, target: Npc, log: (m: string) => vo
                 return false;
             }
             const current = Npcs.all().find(npc => npc.index === target.index && npc.id === target.id);
-            if (Game.autoRetaliateOn() || Autocast.armed() || (current && !castFromCover(spot, current))) {
+            const blind = current !== undefined && !castFromCover(spot, current);
+            const spent = Inventory.count('Mind rune') < before;
+            if (Game.autoRetaliateOn() || Autocast.armed() || (blind && !spent)) {
                 Game.setAutoRetaliate(false);
                 return false;
             }
-            if (tick >= 5 && Inventory.count('Mind rune') < before) { settled = true; return true; }
+            if (spent && (tick >= 5 || blind)) { settled = true; return true; }
             await Execution.delayTicks(1);
         }
         return false;

@@ -141,7 +141,13 @@ describe('guarded quest Strikes', () => {
         here = ARENA_COVER;
         npc = makeNpc(new Tile(2597, 3168, 0), 2);
         delay = () => { npc = makeNpc(new Tile(2594, 3166, 0), 2); };
+        restore.push(stubProps(Game, { castOnNpc: async spell => { casts.push(spell); return true; } }));
         expect(await castStrike(ARENA_COVER, npc, () => {})).toBe(false);
         expect(walks).toEqual([ARENA_COVER]);
+    });
+    test('a cast that took its runes is over once the NPC runs out of sight', async () => {
+        delay = () => { npc = makeNpc(new Tile(2490, 9866, 0)); };
+        expect(await castStrike(DEMON_COVER, npc, () => {})).toBe(true);
+        expect(walks).toEqual([]);
     });
 });

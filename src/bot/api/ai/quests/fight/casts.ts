@@ -11,6 +11,8 @@ export interface CastFoe {
     hitpoints?: number;
     /** Ticks in which it heals a point; the content's 100 when absent. */
     healTicks?: number;
+    /** Ticks from one cast that reaches it to the next; the spell's own when absent. */
+    castTicks?: number;
 }
 
 const HEAL_TICKS = 100;
@@ -30,13 +32,13 @@ export function castsToKill(magic: number, spell: string, foes: readonly CastFoe
     let xp = LEVEL_XP[magic - 2] ?? 0;
     let mean = 0;
     let variance = 0;
-    for (const { npc, hitpoints, healTicks = HEAL_TICKS } of foes) {
+    for (const { npc, hitpoints, healTicks = HEAL_TICKS, castTicks = CAST_TICKS } of foes) {
         const row = NPC_COMBAT_DB[npc];
         if (!row) return null;
         for (let left = hitpoints ?? row.hitpoints; left > 0;) {
             const lands = rollHit((level + 9) * 64, (row.magic + 9) * (row.magicDefence + 64));
             const hurt = lands * max / 2;
-            const gain = hurt - CAST_TICKS / healTicks;
+            const gain = hurt - castTicks / healTicks;
             if (gain <= 0) return null;
             const share = Math.min(1, left / gain);
             mean += share;

@@ -95,6 +95,22 @@ describe('quest covers on the packed ground', () => {
     });
 });
 
+describe('stands past a foe\'s leash', () => {
+    test.each([
+        { name: 'the Khazard Warlord', arena: 'khazard warlord', cover: COVERS.khazardWarlord, spawn: [2457, 3302] as [number, number], size: 1, wander: 9, leash: 10, seen: 0.7 }
+    ])('%j is out of its reach and sees the ground it wanders', ({ arena, cover, spawn, size, wander, leash, seen }) => {
+        const ground = groundOf(arena);
+        const open = walked(ground, { x: cover.stands[0]!.x, z: cover.stands[0]!.z }, 1, within(spawn, 60));
+        for (const stand of cover.stands) {
+            expect(Math.max(Math.abs(stand.x - spawn[0]), Math.abs(stand.z - spawn[1]))).toBeGreaterThan(leash + 1);
+            expect(open.some(tile => tile.x === stand.x && tile.z === stand.z), `no way to ${stand}`).toBe(true);
+        }
+        const tiles = walked(ground, { x: spawn[0], z: spawn[1] }, size, within(spawn, wander));
+        const shot = tiles.filter(tile => cover.stands.some(stand => gap({ ...tile, size }, stand) < SPELL_RANGE && sees(ground, stand, { ...tile, size })));
+        expect(shot.length / tiles.length).toBeGreaterThanOrEqual(seen);
+    });
+});
+
 describe('the npc rules the covers are checked with', () => {
     const field = (): Ground => {
         const flags = new CollisionEngine();

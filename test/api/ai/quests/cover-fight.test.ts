@@ -83,7 +83,7 @@ afterEach(() => { for (const undo of restore.reverse()) undo(); });
 describe('fighting from cover', () => {
     test('walks to the stand, then casts from it', async () => {
         here = STAND.translate(-3, 0);
-        const caster = new CoverCaster([STAND], quiet);
+        const caster = new CoverCaster({ stands: [STAND] }, quiet);
         expect(await caster.act(foe!)).toBe(true);
         expect(here).toMatchObject({ x: 100, z: 100 });
         expect(casts).toEqual([]);
@@ -95,7 +95,7 @@ describe('fighting from cover', () => {
     test('a foe that stays out of sight is drawn from the nearest tile that sees it', async () => {
         sight = from => from.x >= 103;
         foe = foeAt(110, 100);
-        const caster = new CoverCaster([STAND], quiet);
+        const caster = new CoverCaster({ stands: [STAND] }, quiet);
         for (let i = 0; i < 6; i++) expect(await caster.act(foe)).toBe(true);
         expect(casts).toEqual([]);
         expect(await caster.act(foe)).toBe(true);
@@ -106,7 +106,7 @@ describe('fighting from cover', () => {
     test('a blow from a foe beside the stand sends the account to the next one', async () => {
         foe = foeAt(99, 100);
         blows = [{ damage: 3, until: 99 }];
-        const caster = new CoverCaster([STAND, NEXT], quiet);
+        const caster = new CoverCaster({ stands: [STAND, NEXT] }, quiet);
         expect(await caster.act(foe)).toBe(true);
         expect(here).toMatchObject({ x: 100, z: 101 });
         expect(casts).toEqual([]);
@@ -114,14 +114,49 @@ describe('fighting from cover', () => {
 
     test('a foe beside the stand that cannot swing is shot at like any other', async () => {
         foe = foeAt(99, 100);
-        expect(await new CoverCaster([STAND, NEXT], quiet).act(foe)).toBe(true);
+        expect(await new CoverCaster({ stands: [STAND, NEXT] }, quiet).act(foe)).toBe(true);
         expect(casts).toEqual([[100, 100]]);
+    });
+
+    test('past the leash it shoots from the nearest stand that sees the foe, and never goes to draw it', async () => {
+        const east = STAND.translate(8, 0);
+        const caster = new CoverCaster({ stands: [STAND, east], beyond: true }, quiet);
+        sight = () => false;
+        for (let i = 0; i < 10; i++) expect(await caster.act(foe!)).toBe(true);
+        expect(here).toMatchObject({ x: 100, z: 100 });
+        sight = from => from.x === east.x;
+        foe = foeAt(112, 100);
+        expect(await caster.act(foe)).toBe(true);
+        expect(here).toMatchObject({ x: 108, z: 100 });
+        expect(await caster.act(foe)).toBe(true);
+        expect(casts).toEqual([[108, 100]]);
+    });
+
+    test('a foe at the edge of the spell, which one step takes out of it, is left alone', async () => {
+        const caster = new CoverCaster({ stands: [STAND], beyond: true }, quiet);
+        await caster.act(foeAt(110, 100));
+        expect(casts).toEqual([]);
+        await caster.act(foeAt(109, 100));
+        expect(casts).toEqual([[100, 100]]);
+    });
+
+    test('a foe that runs out of sight ends the cast it was hit by, and the next one waits for the spell', async () => {
+        const caster = new CoverCaster({ stands: [STAND], beyond: true }, quiet);
+        restore.push(stubProps(Sustain, { run: async () => { if (runes < 50) sight = () => false; } }));
+        const start = tick;
+        expect(await caster.act(foe!)).toBe(true);
+        expect(caster.casts).toBe(1);
+        expect(tick - start).toBeLessThan(5);
+        sight = () => true;
+        restore.push(stubProps(Sustain, { run: async () => {} }));
+        while (casts.length < 2) await caster.act(foe!);
+        expect(tick - start).toBeGreaterThanOrEqual(5);
     });
 
     test('ends when the foe is down, with no protection prayer raised meanwhile', async () => {
         const held: unknown[] = [];
         restore.push(stubProps(Sustain, { run: async () => { held.push(QuestPrayerState.held); if (runes <= 47) foe = null; } }));
-        expect(await fightFromCover({ what: 'Ice Queen', stands: [STAND], foe: () => foe, guard: 100, log: quiet })).toBe(true);
+        expect(await fightFromCover({ what: 'Ice Queen', cover: { ids: [795], stands: [STAND] }, guard: 100, log: quiet })).toBe(true);
         expect(casts).toHaveLength(3);
         expect(new Set(held)).toEqual(new Set(['none']));
         expect(QuestPrayerState.held).toBeNull();
@@ -129,7 +164,7 @@ describe('fighting from cover', () => {
 
     test('gives up when the pack pays for no Strike', async () => {
         restore.push(stubProps(Sustain, { run: async () => { if (runes <= 48) runes = 0; } }));
-        expect(await fightFromCover({ what: 'Ice Queen', stands: [STAND], foe: () => foe, guard: 100, log: quiet })).toBe(false);
+        expect(await fightFromCover({ what: 'Ice Queen', cover: { ids: [795], stands: [STAND] }, guard: 100, log: quiet })).toBe(false);
         expect(casts).toHaveLength(2);
     });
 });

@@ -66,11 +66,20 @@ what lowers magic attack and turn auto-retaliate and autocast off, since either 
 account out of cover. No protection prayer is raised: from cover nothing lands, and a press would
 drop the spell that is waiting.
 
+## Past the leash
+
+The Khazard Warlord can walk to every tile that sees him inside his yard, but he gives up on a
+player more than 11 tiles from his spawn. Hit from out there he never swings: the content sends him
+running to the far wall, where he sticks, forgets the account and wanders again. `COVERS.khazardWarlord`
+holds tiles south and west of the yard, `beyond: true`, that together see 72% of the ground he
+wanders. A caster on such stands never steps in to draw him. It goes to the nearest stand that sees
+him, casts, and waits out what he spends out of sight. Played on the packed ground that lands a cast
+every 10 ticks; the runes are counted for 20.
+
 ## Foes without a cover
 
-Count Draynor, Sir Mordred, Grip, Melzar, the Khazard Warlord within his leash, the Underground
-Pass paladins and the desert mining captain stand in rooms where every tile in sight can be
-reached. Those are fought in melee with the food the [fight model](quest-fight-model.md) asks for
+Count Draynor, Sir Mordred, Grip, Melzar, the Underground Pass paladins and the desert mining
+captain stand in rooms where every tile in sight can be reached. Those are fought in melee with the food the [fight model](quest-fight-model.md) asks for
 and a [flicked prayer](prayer-flicking.md) where the account has the level.
 
 ## Adding one
