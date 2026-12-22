@@ -4,8 +4,6 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
-import { kitWanted } from '../fightarena/index.js';
-import { wearKit } from '../fightarena/legs.js';
 import {
     ANY_BELLOWS,
     CB_ID,
@@ -21,6 +19,7 @@ import { type BoxDrive, talkBoxes } from './dialogue.js';
 import { ChestState, catchToad, huntChompy, openChest, watchRantzShoot } from './hunt.js';
 import { readChompyProgress } from './journal.js';
 import { bankedId, feathersStep, heldId, loadoutStep, scanBank, toolStep, toolsHeld, withdraw } from './supplies.js';
+import { wolfSupplies } from './wolves.js';
 
 const TOADIES = 'How do we make the chompys come?';
 const STABBERS = ["Ok, I'll make you some 'stabbers'.", "Ok, I'll make the 'stabbers' for you."];
@@ -103,22 +102,6 @@ function handOver(log: (m: string) => void): Promise<boolean> {
     );
 }
 
-/** The best melee kit the account owns, for the wolves that carry the arrow tips. */
-function kitStep(snap: QuestSnapshot): QuestStep | null {
-    const wanted = kitWanted(snap);
-    if (wanted.length === 0) {
-        return null;
-    }
-    const carried = wanted.filter(name => (snap.inv.get(name.toLowerCase()) ?? 0) > 0);
-    if (carried.length > 0) {
-        return custom(`wear ${carried.join(', ')}`, log => wearKit(carried, log));
-    }
-    if (!snap.bankKnown) {
-        return scanBank();
-    }
-    return withdraw(wanted.map(name => ({ name, qty: 1 })));
-}
-
 // Why: the chest is 100 tiles from the quest and the bank is 400, so the chest goes first and its refusal is what pays for the booth trip.
 
 /** The rock off the ogre chest, or the pair the account already banked. */
@@ -139,22 +122,14 @@ function bellowsStep(snap: QuestSnapshot): QuestStep | null {
     return waitStep('no ogre bellows in the chest or the bank');
 }
 
-/** Feathers, shafts and tips, with an axe in the pack and the melee kit on before the wolves. */
+/** Feathers, shafts and tips, with an axe in the pack. */
 function fletchLeg(snap: QuestSnapshot): QuestStep | null {
     // Why: an achey tree with no axe in the pack answers nothing at all, no refusal and no message.
     const loadout = loadoutStep(snap);
     if (loadout) {
         return loadout;
     }
-    const feathers = feathersStep(snap, feathersNeeded(snap));
-    if (feathers) {
-        return feathers;
-    }
-    const next = arrowStep(snap);
-    if (!next) {
-        return null;
-    }
-    return next.kind === 'custom' && next.name.includes('wolf') ? kitStep(snap) ?? next : next;
+    return feathersStep(snap, feathersNeeded(snap)) ?? arrowStep(snap);
 }
 
 // Why: Bugs answers the sale with a doubleobjbox, which suspends his script on a main modal no chat driver can see.
@@ -177,10 +152,10 @@ async function buyTools(log: (m: string) => void): Promise<boolean> {
 
 /** Everything the 6 ogre arrows need: tools, coin, feathers, shafts and tips. */
 function arrowLeg(snap: QuestSnapshot): QuestStep {
-    // Why: the wolves are 300 tiles past the bank, so the kit comes off the same booth trip as the coins.
-    const kit = kitStep(snap);
-    if (kit) {
-        return kit;
+    // Why: the wolves are 300 tiles past the bank, so what they take comes off the same booth trip as the coins.
+    const wolves = wolfSupplies(snap);
+    if (wolves) {
+        return wolves;
     }
     const loadout = loadoutStep(snap);
     if (loadout) {
@@ -245,8 +220,8 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
 function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
     if (stage === CB_STAGE.NOT_STARTED) {
-        // Why: the kit, the axe and the feathers all come from the Lumbridge side of the map, so fetch them before the walk to the Feldip Hills.
-        return kitStep(snap)
+        // Why: the runes, the axe and the feathers all come from the Lumbridge side of the map, so fetch them before the walk to the Feldip Hills.
+        return wolfSupplies(snap)
             ?? loadoutStep(snap)
             ?? feathersStep(snap, feathersNeeded(snap))
             ?? custom("agree to make Rantz his 'stabbers'", startQuest);
@@ -291,14 +266,7 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
 }
 
 function warnReadiness(): string | null {
-    const gaps: string[] = [];
-    if (Skills.level('crafting') < 5) {
-        gaps.push('Crafting 5 (the chisel refuses wolf bones below it)');
-    }
-    if (Skills.level('attack') < 20 || Skills.level('strength') < 20) {
-        gaps.push('a melee kit and about 40 combat (the arrow tips come off level-64 wolves)');
-    }
-    return gaps.length > 0 ? `untested below ${gaps.join(' and ')}` : null;
+    return Skills.level('crafting') < 5 ? 'untested below Crafting 5 (the chisel refuses wolf bones below it)' : null;
 }
 
 export const chompybird: QuestModule = {

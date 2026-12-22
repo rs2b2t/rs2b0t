@@ -45,7 +45,8 @@ const CUTS: Cut[] = [
     { name: 'jailer', level: 0, x: [2924, 2937], z: [9686, 9702] },
     { name: 'dagannoth cavern', level: 0, x: [2496, 2546], z: [4624, 4668] },
     { name: 'toban camp', level: 0, x: [2564, 2587], z: [3013, 3039] },
-    { name: 'taverley blue dragons', level: 0, x: [2882, 2928], z: [9786, 9818] }
+    { name: 'taverley blue dragons', level: 0, x: [2882, 2928], z: [9786, 9818] },
+    { name: 'feldip wolves', level: 0, x: [2588, 2622], z: [2942, 2978] }
 ];
 
 /** The collision of the map squares named, `mx_mz`, built the way the server builds it. */

@@ -35,6 +35,9 @@ const nearest = (stands: readonly Tile[]): Tile => {
     return [...stands].sort((a, b) => far(a) - far(b))[0]!;
 };
 const afresh = (foe: Npc) => Npcs.all().find(npc => npc.index === foe.index && npc.id === foe.id);
+const gapFrom = (stand: Tile, foe: Npc): number => bodyGap(bodyOrigin(foe.networkTile(), foe.size), foe.size, stand);
+/** Whether a cast from the stand still finds the foe when it has taken a step. */
+const openTo = (stand: Tile, foe: Npc): boolean => castFromCover(stand, foe) && gapFrom(stand, foe) <= WANDER_REACH;
 
 /** Walks a short way at a click a stall, eating on the way; the walker takes over what a click cannot reach. */
 async function stepTo(tile: Tile, log: Log): Promise<boolean> {
@@ -128,8 +131,7 @@ export class CoverCaster {
     // Why: past its leash the foe never comes, and a step in to draw it would put the account in its reach.
     /** Casts from the nearest stand that sees the foe, and waits out its wandering when none does. */
     private async wait(foe: Npc): Promise<boolean> {
-        const body = bodyOrigin(foe.networkTile(), foe.size);
-        const open = this.stands.filter(stand => castFromCover(stand, foe) && bodyGap(body, foe.size, stand) <= WANDER_REACH);
+        const open = this.stands.filter(stand => openTo(stand, foe));
         const stand = nearest(open.length > 0 ? open : this.stands);
         if (atCover(stand) && open.length > 0) return this.cast(stand, foe);
         if (atCover(stand) || !(await stepTo(stand, this.log))) await Execution.delayTicks(1);
@@ -174,6 +176,16 @@ export function followFoe(ids: readonly number[]): () => Npc | null {
         followed ??= foe?.index ?? null;
         return foe ?? null;
     };
+}
+
+/** The one of a herd to shoot from its first stand: in sight, hurt before fresh, then the nearest. Null while one falls. */
+export function pickFromHerd({ ids, stands }: Cover): Npc | null {
+    const stand = stands[0]!;
+    const herd = Npcs.all().filter(npc => ids.includes(npc.id) && !npc.targetsAnotherPlayer());
+    if (herd.some(npc => npc.health === 0 && npc.snap.totalHealth > 0)) return null;
+    const wounds = (npc: Npc): number => npc.snap.totalHealth - npc.health;
+    return herd.sort((a, b) => Number(openTo(stand, b)) - Number(openTo(stand, a))
+        || wounds(b) - wounds(a) || gapFrom(stand, a) - gapFrom(stand, b))[0] ?? null;
 }
 
 export interface CoverFight {

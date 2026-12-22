@@ -147,10 +147,19 @@ describe('where the dagannoths are set down', () => {
     });
 });
 
+/** The share of the ground a foe wanders on which a cast from one of the stands finds it. */
+function seenShare(ground: Ground, stands: readonly Tile[], spawn: [number, number], size: number, wander: number): number {
+    const tiles = walked(ground, { x: spawn[0], z: spawn[1] }, size, within(spawn, wander));
+    const shot = tiles.filter(tile => stands.some(stand => gap({ ...tile, size }, stand) < SPELL_RANGE && sees(ground, stand, { ...tile, size })));
+    return shot.length / tiles.length;
+}
+
 describe('stands past a foe\'s leash', () => {
     const PALADIN = { arena: 'paladins', size: 1, wander: 5, leash: 7 };
+    const WOLF = { size: 2, wander: 6, leash: 8 };
 
     test.each([
+        { name: 'the southern Feldip wolf', arena: 'feldip wolves', cover: COVERS.feldipWolf, spawn: [2610, 2958] as [number, number], seen: 0.45, ...WOLF },
         { name: 'Sir Jerro', cover: COVERS.sirJerro, spawn: [2424, 9721] as [number, number], seen: 0.55, ...PALADIN },
         { name: 'Sir Carl', cover: COVERS.sirCarl, spawn: [2422, 9718] as [number, number], seen: 0.45, ...PALADIN },
         { name: 'Sir Harry', cover: COVERS.sirHarry, spawn: [2426, 9718] as [number, number], seen: 0.25, ...PALADIN },
@@ -163,9 +172,15 @@ describe('stands past a foe\'s leash', () => {
             expect(Math.max(Math.abs(stand.x - spawn[0]), Math.abs(stand.z - spawn[1]))).toBeGreaterThan(leash + 1);
             expect(open.some(tile => tile.x === stand.x && tile.z === stand.z), `no way to ${stand}`).toBe(true);
         }
-        const tiles = walked(ground, { x: spawn[0], z: spawn[1] }, size, within(spawn, wander));
-        const shot = tiles.filter(tile => cover.stands.some(stand => gap({ ...tile, size }, stand) < SPELL_RANGE && sees(ground, stand, { ...tile, size })));
-        expect(shot.length / tiles.length).toBeGreaterThanOrEqual(seen);
+        expect(seenShare(ground, cover.stands, spawn, size, wander)).toBeGreaterThanOrEqual(seen);
+    });
+
+    test('all six wolves of the pack give up short of the ledge, and it sees one of them most of the time', () => {
+        const spawns: [number, number][] = [[2602, 2955], [2605, 2963], [2607, 2967], [2610, 2958], [2610, 2961], [2610, 2965]];
+        const { stands } = COVERS.feldipWolf;
+        for (const spawn of spawns) expect(within(spawn, WOLF.leash + 1)(stands[0]), `the wolf of ${spawn}`).toBe(false);
+        const none = spawns.reduce((share, spawn) => share * (1 - seenShare(groundOf('feldip wolves'), stands, spawn, WOLF.size, WOLF.wander)), 1);
+        expect(1 - none).toBeGreaterThanOrEqual(0.7);
     });
 });
 

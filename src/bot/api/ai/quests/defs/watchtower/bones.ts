@@ -17,11 +17,10 @@ import { Skills } from '../../../../skills/Skills.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import Tile from '../../../../../geometry/Tile.js';
-import { fightFromCover } from '../../coverFight.js';
 import { customStep } from '../../engine/questSteps.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { JAILER_FIGHT } from '../../exec/jailer.js';
-import { dropOf, takeDrop } from '../../exec/openFight.js';
+import { dropOf, shootHerd, takeDrop } from '../../exec/openFight.js';
 import type { CastFoe } from '../../fight/casts.js';
 import { bodyGap, COVERS } from '../../fight/covers.js';
 import { foeByNpc } from '../../fight/melee.js';
@@ -30,7 +29,7 @@ import { stillShooting } from '../../fight/style.js';
 import { QuestFood } from '../../food.js';
 import { meleeKit } from '../../kit.js';
 import { strikesFor } from '../../strike.js';
-import { atCover, castFromCover } from '../../strikeCombat.js';
+import { atCover } from '../../strikeCombat.js';
 import { questDone, wieldable } from '../../weapons.js';
 import { DS_ID } from '../dragonslayer/areas.js';
 import { fetchDustyKey } from '../scorpcatcher/dungeon.js';
@@ -142,22 +141,10 @@ export function dragonBonesStep(snap: QuestSnapshot, next: readonly CastFoe[]): 
 
 const gapTo = (npc: Npc, tile: { x: number; z: number }): number => bodyGap(bodyOrigin(npc.networkTile(), npc.size), npc.size, tile);
 
-/** The dragon to shoot from the pocket: in sight, the one already hurt before a fresh one, then the nearest. Null while one falls. */
-export function dragonToShoot(): Npc | null {
-    const dragons = Npcs.all().filter(npc => npc.id === BLUE_DRAGON && !npc.targetsAnotherPlayer());
-    if (dragons.some(npc => npc.health === 0 && npc.snap.totalHealth > 0)) return null;
-    const wounds = (npc: Npc): number => npc.snap.totalHealth - npc.health;
-    return dragons.sort((a, b) => Number(castFromCover(POCKET, b)) - Number(castFromCover(POCKET, a))
-        || wounds(b) - wounds(a) || gapTo(a, POCKET) - gapTo(b, POCKET))[0] ?? null;
-}
-
 /** Ticks the other dragons are given to wander off, well under the 60 the fallen one takes to come back. */
 const CLEAR_TICKS = 40;
 /** Tiles kept from them: they hunt from four. */
 const CLEAR_GAP = 5;
-const FALL_TICKS = 8;
-
-const bonesDown = (): boolean => dropOf(WT_ITEM.DRAGON_BONES.id) !== null;
 
 /** Whether every dragon left is out of reach of the bones. */
 export function bonesClear(): boolean {
@@ -171,10 +158,7 @@ async function shootDragonBones(log: (message: string) => void): Promise<boolean
     const walk = (tile: Tile) => Traversal.walkResilient(tile, { radius: 0, attempts: 3, timeoutMs: 60_000, log });
     if (!(await enterLair(dragonHost(QuestFood.name || 'Lobster', log), LAIR))) return false;
     if (!atCover(POCKET) && !(await walk(POCKET))) return false;
-    if (!bonesDown()) {
-        await fightFromCover({ what: 'Blue dragon', cover: COVERS.blueDragon, foe: dragonToShoot, guard: SHOOT_GUARD, stop: bonesDown, log });
-        if (!(await Execution.delayUntilTicks(bonesDown, FALL_TICKS))) return false;
-    }
+    if (!(await shootHerd(COVERS.blueDragon, WT_ITEM.DRAGON_BONES.id, { what: 'Blue dragon', guard: SHOOT_GUARD }, log))) return false;
     await Execution.delayUntilTicks(bonesClear, CLEAR_TICKS);
     if (!(await takeDrop(WT_ITEM.DRAGON_BONES.id, log))) return false;
     return await walk(POCKET) && await walk(LAIR.approach[0]!) && leaveDragonLair(log);

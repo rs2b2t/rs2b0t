@@ -1,6 +1,7 @@
-import { QuestFood } from '../../food.js';
+import { QUEST_RATIONS, QuestFood } from '../../food.js';
 import { bankedName as banked, cachedBankId as bankedId, heldId, heldName as held } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
+import { STRIKE_RUNES } from '../../strike.js';
 import { BOB_AXES, CB_ID, CB_NAME, CB_TILE, GERRANT } from './areas.js';
 
 export { bankedId, heldId };
@@ -41,6 +42,7 @@ export function keepList(): string[] {
         'scimitar', 'longsword', 'battleaxe', 'mace', 'sword',
         'chainbody', 'platebody', 'platelegs', 'plateskirt', 'full helm', 'med helm',
         'kiteshield', 'sq shield',
+        ...STRIKE_RUNES, ...QUEST_RATIONS,
         ...(food ? [food] : [])
     ].map(n => n.toLowerCase());
 }
@@ -92,7 +94,7 @@ export function loadoutStep(snap: QuestSnapshot, wantAxe = true): QuestStep | nu
         }
     }
     const food = selectedFood();
-    if (food && held(snap, food) === 0) {
+    if (food && ![food, ...QUEST_RATIONS].some(name => held(snap, name) > 0)) {
         const take = Math.min(FOOD_TARGET, banked(snap, food));
         if (take > 0) {
             wants.push({ name: food, qty: take });

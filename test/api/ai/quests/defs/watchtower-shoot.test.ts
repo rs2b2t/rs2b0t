@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { reader } from '#/bot/adapter/ClientAdapter.js';
 import * as coverFight from '#/bot/api/ai/quests/coverFight.js';
 import { WT_ITEM, WT_TILE } from '#/bot/api/ai/quests/defs/watchtower/areas.js';
-import { bonesClear, dragonToShoot } from '#/bot/api/ai/quests/defs/watchtower/bones.js';
+import { bonesClear } from '#/bot/api/ai/quests/defs/watchtower/bones.js';
 import { decide } from '#/bot/api/ai/quests/defs/watchtower/index.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { COVERS } from '#/bot/api/ai/quests/fight/covers.js';
@@ -109,6 +109,8 @@ function dragons(...list: DragonLike[]): void {
 }
 
 describe('which dragon is shot', () => {
+    const dragonToShoot = () => coverFight.pickFromHerd(COVERS.blueDragon);
+
     beforeEach(() => {
         spyOn(strikeCombat, 'castFromCover').mockImplementation((_stand, npc) => npc.networkTile().x < 2905);
     });
@@ -119,6 +121,11 @@ describe('which dragon is shot', () => {
         dragons({ at: [2899, 9798], hp: 60 }, { at: [2899, 9803] });
         expect(dragonToShoot()?.index).toBe(0);
         dragons({ at: [2908, 9806], hp: 60 }, { at: [2899, 9798] });
+        expect(dragonToShoot()?.index).toBe(1);
+    });
+
+    test('one that a step takes out of range counts as out of sight', () => {
+        dragons({ at: [2899, 9796], hp: 60 }, { at: [2899, 9798] });
         expect(dragonToShoot()?.index).toBe(1);
     });
 

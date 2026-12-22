@@ -39,6 +39,8 @@ export const COVERS = {
     gorad: { ids: [856], stands: at(0, [2573, 3024]) },
     /** The blue dragons behind Taverley's dusty-key gate, from a pocket that neither they nor the young ones get into. */
     blueDragon: { ids: [55], stands: at(0, [2900, 9809]), waits: true },
+    /** The eastern pack of Feldip wolves, from a ledge that all six give up short of. */
+    feldipWolf: { ids: [95], stands: at(0, [2612, 2948]), beyond: true },
     /** The Khazard Warlord, from south and west of the yard he keeps to. */
     khazardWarlord: { ids: [477], stands: at(0, [2457, 3290], [2445, 3301], [2451, 3290]), beyond: true }
 } as const satisfies Record<string, Cover>;

@@ -113,6 +113,11 @@ The three paladins of the Underground Pass share a shelf with two passages off i
 drops an account nine tiles from his own spawn. From two stands each, out along those passages, a
 cast lands on them every 6, 9 and 14 ticks.
 
+Six Feldip wolves carry the arrow tips of Big Chompy Bird Hunting. The ledge at (2612, 2948) is ten
+tiles from every one of their spawns and sees one or more of them 74% of the time. `pickFromHerd`
+shoots the most hurt of those in sight, a cast every six to eight ticks, and the bones are fetched
+from among the rest, which bite once on the way there and once back.
+
 ## A leash of one tile
 
 The Black Knight Titan never moves and drops a player two tiles away. A hit turns him on the
