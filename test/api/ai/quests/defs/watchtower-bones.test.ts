@@ -193,10 +193,9 @@ function potionLeg(bankIds: [number, number][]) {
     });
 }
 
-test('bat bones come from the bank first, and from a bat when it has none', async () => {
+test('bat bones come from the bank first, and from the preparation when it has none', async () => {
     expect(potionLeg([[WT_ITEM.BAT_BONES.id, 1]]).kind).toBe('withdraw');
-    const step = potionLeg([]);
-    expect(step.kind === 'custom' && step.name).toBe('kill a bat for Bat bones');
+    expect(potionLeg([])).toMatchObject({ kind: 'wait', prepareItems: [{ item: 'Bat bones', count: 1 }] });
 });
 
 test('kills a level 6 bat and takes its bones', async () => {

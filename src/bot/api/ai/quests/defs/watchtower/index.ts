@@ -2,7 +2,7 @@ import { customStep, waitForJournal, waitStep } from '../../engine/questSteps.js
 import { Game } from '../../../../game/Game.js';
 import { clearSpace, fitSupplies, foodCount, WATCHTOWER_FOODS } from './loadout.js';
 import { QuestFood } from '../../food.js';
-import { dragonBankPending, huntBatBones, huntDragonBones, inDragonLair, leaveDragonLair, refreshDragonBank } from './bones.js';
+import { dragonBankPending, huntDragonBones, inDragonLair, leaveDragonLair, refreshDragonBank } from './bones.js';
 import { questRecord } from '../../data/quests.js';
 import { flagValue, hasFlag, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
 import { CRYSTALS, RELIC_PARTS, WT_ITEM, WT_TILE, watchtowerArea, type WatchtowerArea } from './areas.js';
@@ -334,7 +334,7 @@ function stagePotion(snap: QuestSnapshot, area: WatchtowerArea): QuestStep {
         if (banked(snap, WT_ITEM.GROUND_BAT_BONES.id) > 0) return withdrawFrom([{ ...WT_ITEM.GROUND_BAT_BONES, qty: 1 }]);
         const bones = bankOnly(snap, WT_ITEM.BAT_BONES);
         if (bones) {
-            return bones.kind === 'wait' ? customStep('kill a bat for Bat bones', huntBatBones) : bones;
+            return bones;
         }
         const pestle = sourcePestle(snap);
         if (pestle) {
