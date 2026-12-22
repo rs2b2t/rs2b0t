@@ -10,12 +10,12 @@ import { Inventory } from '../../inventory/Inventory.js';
 import { Npcs, type Npc } from '../../npcs/Npcs.js';
 import { bodyOrigin } from '../../combat/hunting/logic.js';
 import { AUTO_TOGGLE_COM } from '../../combat/CombatStyleLogic.js';
-import { ITEM_BONUS_DB } from '../../../data/itembonusdb.js';
 import { SPELL_DB } from '../../../data/spelldb.js';
 import { Autocast } from '../../magic/Autocast.js';
 import { Skills } from '../../skills/Skills.js';
 import { Sustain } from '../../sustain/Sustain.js';
 import { Traversal } from '../../walking/Traversal.js';
+import { spoilsSpells } from './fight/melee.js';
 import { renewProtection } from './prayer.js';
 import { strikeSpell } from './strike.js';
 
@@ -48,7 +48,6 @@ export const castableStrike = (): string | null =>
 /** The rune a spell burns besides its elements, which no staff stands in for; its count drops as the spell goes off. */
 export const spentRune = (spell: string): string => SPELL_DB[spell]!.runes[0]!.rune;
 
-// Why: only a piece that takes magic attack away makes a spell splash more; boots, capes and a sword cost nothing and stay on.
 /** Autocast and retaliation off, and nothing worn that spoils a spell. */
 export async function readyToCast(log: (m: string) => void): Promise<boolean> {
     Game.setAutoRetaliate(false);
@@ -59,7 +58,7 @@ export async function readyToCast(log: (m: string) => void): Promise<boolean> {
         if (!(await Execution.delayUntilTicks(() => !Autocast.armed(), 5))) return false;
     }
     for (const item of Equipment.items()) {
-        if (!item.name || (ITEM_BONUS_DB[item.id]?.magicAttack ?? 0) >= 0) continue;
+        if (!item.name || !spoilsSpells(item.id)) continue;
         if (!(await Equipment.unequip(item.name))) { log(`need room to remove ${item.name} before casting`); return false; }
     }
     return true;

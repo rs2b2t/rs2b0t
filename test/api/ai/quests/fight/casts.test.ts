@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { NPC_COMBAT_DB } from '#/bot/data/npccombatdb.js';
-import { castsToKill, lossWhileCasting } from '#/bot/api/ai/quests/fight/casts.js';
+import { castPhase, castsToKill, lossWhileCasting } from '#/bot/api/ai/quests/fight/casts.js';
 import { fighterVs, foeByNpc, wornBonuses } from '#/bot/api/ai/quests/fight/melee.js';
+import { CAST_TICKS } from '#/bot/api/ai/quests/fight/model.js';
 import { prepareStrikes, strikesFor, strikesLeft, strikeSpell } from '#/bot/api/ai/quests/strike.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { xpAtLevel } from '#/bot/paint/levelProgress.js';
@@ -61,6 +62,18 @@ describe('casts to kill', () => {
         const casts = [1, 5, 9, 13, 40].map(magic => castsToKill(magic, strikeSpell(magic)!, [BLACK_DEMON])!);
         expect(casts).toEqual([...casts].sort((a, b) => b - a));
     });
+});
+
+test('a spell thrown for the whole fight deals what its rolls give on average', () => {
+    const foe = foeByNpc(BLACK_DEMON.npc)!;
+    const phase = castPhase(13, 'Fire Strike', foe);
+    const roll = seeded(7);
+    const upTo = (most: number): number => Math.floor(roll() * (most + 1));
+    let dealt = 0;
+    for (let i = 0; i < 20_000; i++) dealt += upTo(22 * 64) > upTo((foe.magic + 9) * (foe.magicDefence! + 64)) ? upTo(8) : 0;
+    expect(phase.perAction).toBeCloseTo(dealt / 20_000, 1);
+    expect(phase).toMatchObject({ actionTicks: CAST_TICKS, actions: 0 });
+    expect(castPhase(13, 'no such spell', foe).perAction).toBe(0);
 });
 
 describe('casting with the foe beside the account', () => {

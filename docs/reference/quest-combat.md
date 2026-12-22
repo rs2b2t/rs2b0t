@@ -51,6 +51,22 @@ where the [fight model](quest-fight-model.md) says they win on the food carried,
 behind a rock. The tiles other fights cast from, and how they are checked, are in
 [Quest covers](quest-covers.md).
 
+### Within the foe's reach
+
+Where every tile that sees a foe is in its reach, Strikes are thrown at it from there, on the food
+its blows cost. The account goes by hand on up to 14 bites, which saves the trip for runes, and casts
+where that takes fewer. No metal is worn, as it spoils the spells. In lobsters, without a prayer:
+
+| Foe | Defence and hitpoints | By hand | Magic 5 | 9 | 13 | 30 |
+|---|---|---|---|---|---|---|
+| Sir Mordred | 12 | never | never | 17 | 12 | 10 |
+| | 15 | never | 16 | 10 | 7 | 6 |
+| | 20 | 23 | 9 | 5 | 4 | 3 |
+| giant bat | 5 | never | 15 | 9 | 6 | 5 |
+| | 10 | 19 | 11 | 6 | 4 | 4 |
+
+With Protect from Melee flicked neither takes any.
+
 ## Prayer
 
 A quest declaring `pray: { protect, potions }` keeps that protection up through its fights,
@@ -108,7 +124,10 @@ and clears space for displaced equipment. It selects reachable targets before at
 combat loop tracks an encounter through death or a bounded stall, resumes attacks after eating, and keeps incoming damage separate from
 the player's own attack progress.
 
-Merlin's Crystal excludes the Wilderness north of the Chaos temple approach on both altar
+Merlin's Crystal climbs to Sir Mordred past the knights in one step, and hears Morgan Le Faye out
+before any other click, as he never dies and her plea is lost with its box. It leaves by the front
+door, which opens from the inside only, and takes the bat bones from the three giant bats outside.
+The quest excludes the Wilderness north of the Chaos temple approach on both altar
 journeys. This prevents the Ardougne lever shortcut through poison spiders. A blocked route
 returns to the quest engine without an unrestricted scene-walking fallback.
 The crystal step waits for the shatter result and recognizes the already-freed dialogue after

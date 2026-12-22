@@ -124,7 +124,8 @@ wants Attack 20; at 20 in Attack and Strength he falls in half an hour, at 40 in
 
 ## Foes without a cover
 
-Count Draynor, Sir Mordred and Melzar stand in rooms where every tile in sight can be reached.
+Count Draynor, Sir Mordred and Melzar stand in rooms where every tile in sight can be reached, so
+Mordred gets his Strikes [within his reach](quest-combat.md#within-the-foes-reach).
 Kalrag cannot get at (2355, 9900), but thirty blessed spiders roam her cave and hunt an account that
 she is not hitting, and one of them on it refuses every cast at her. Those are fought in melee with
 the food the [fight model](quest-fight-model.md) asks for and a [flicked prayer](prayer-flicking.md)

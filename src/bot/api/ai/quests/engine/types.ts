@@ -96,6 +96,8 @@ export interface FightStep {
     budgetMs?: number;
     /** Protection prayer held from the first blow to the end of the step, drunk for at `PRAYER_FLOOR`. */
     pray?: ProtectionKind;
+    /** Strikes are thrown at it in place of blows, while the pack pays for them. */
+    strikes?: boolean;
     /** The npc as the quest planned for it, when it also casts, shoots or breathes; absent reads its content stats. */
     foe?: Foe;
     /** Hitpoints a minute the fight is priced to cost; absent prices it from the npc's stats. */

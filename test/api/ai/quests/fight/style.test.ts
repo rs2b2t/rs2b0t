@@ -2,11 +2,12 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { COVERS } from '#/bot/api/ai/quests/fight/covers.js';
 import { foeByNpc } from '#/bot/api/ai/quests/fight/melee.js';
-import { fightStyle, fightSupplies, stillShooting, type OpenFight } from '#/bot/api/ai/quests/fight/style.js';
+import { fightStyle, fightSupplies, kittedSupplies, packedStyle, stillShooting, type OpenFight } from '#/bot/api/ai/quests/fight/style.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 
 const WARLORD: OpenFight = { melee: { foe: foeByNpc(477)!, flick: true }, cast: [{ npc: 477 }], cover: COVERS.khazardWarlord };
 const RUNE_SCIMITAR = 1333;
+const RUNE_PLATEBODY = 1127;
 const DAD: OpenFight = { melee: { foe: foeByNpc(1125)!, flick: true }, cast: [{ npc: 1125, hitpoints: 105, healTicks: 10 }], cover: COVERS.dad };
 
 function account(level: number, magic: number, prayer = level): QuestSnapshot {
@@ -50,5 +51,59 @@ describe('fight style', () => {
         const step = fightSupplies(account(1, 1), DAD);
         expect(step).toMatchObject({ kind: 'wait', reason: expect.stringContaining('from Magic 9') });
         expect(fightStyle(account(1, 9), DAD)).toBe('cast');
+    });
+
+    describe('of a foe with no cover', () => {
+        const MORDRED: OpenFight = { melee: { foe: foeByNpc(247)!, flick: true }, cast: [{ npc: 247 }] };
+        const BAT: OpenFight = { melee: { foe: foeByNpc(78)!, flick: true }, cast: [{ npc: 78 }] };
+        const RUNES: [string, number][] = [['mind rune', 200], ['air rune', 600], ['earth rune', 600], ['fire rune', 600]];
+        const armed = (level: number, magic: number, over: Partial<QuestSnapshot> = {}): QuestSnapshot =>
+            ({ ...account(level, magic, 1), wornIds: new Set([RUNE_SCIMITAR]), ...over });
+        const packed = (...items: [string, number][]): Partial<QuestSnapshot> => ({ inv: new Map(items), freeSlots: 28 - items.length });
+
+        test('goes to whichever takes less food, by hand up to half a pack of it', () => {
+            expect(fightStyle(armed(12, 13), MORDRED)).toBe('cast');
+            expect(fightStyle(armed(12, 1), MORDRED)).toBe('melee');
+            expect(fightStyle(armed(40, 13), MORDRED)).toBe('melee');
+            expect(fightStyle({ ...armed(20, 1), prayerLevel: 43, prayer: 43 }, MORDRED)).toBe('melee');
+        });
+
+        test('packs the runes and then the food, for the fights after it too', () => {
+            const quantity = (after: OpenFight[]): number => {
+                const step = fightSupplies(armed(12, 13, { bank: new Map(RUNES) }), MORDRED, undefined, [], after);
+                return step?.kind === 'withdraw' ? step.items[0]!.qty as number : 0;
+            };
+            expect(quantity([])).toBeGreaterThan(20);
+            expect(quantity([BAT])).toBeGreaterThan(quantity([]) + 5);
+            const runed = armed(12, 13, { ...packed(...RUNES), bank: new Map([['lobster', 50]]) });
+            const step = fightSupplies(runed, MORDRED);
+            expect(step).toMatchObject({ kind: 'withdraw', items: [{ name: 'Lobster' }] });
+        });
+
+        test('leaves room for the metal that comes off', () => {
+            const bank = new Map([['lobster', 50]]);
+            const plain = armed(12, 9, { ...packed(...RUNES), freeSlots: 17, bank });
+            expect(fightSupplies(plain, MORDRED)).toMatchObject({ kind: 'withdraw' });
+            expect(fightSupplies({ ...plain, wornIds: new Set([RUNE_SCIMITAR, RUNE_PLATEBODY]) }, MORDRED)).toMatchObject({ kind: 'wait' });
+        });
+
+        test('is set by the pack once it wins', () => {
+            const lobsters: [string, number] = ['lobster', 20];
+            expect(packedStyle(armed(12, 13, packed(...RUNES, lobsters)), MORDRED)).toBe('cast');
+            expect(packedStyle(armed(12, 13, packed(...RUNES)), MORDRED)).toBeNull();
+            expect(packedStyle(armed(12, 13, packed(lobsters)), MORDRED)).toBeNull();
+            expect(packedStyle(armed(30, 13, packed(...RUNES, lobsters)), MORDRED)).toBe('melee');
+            expect(packedStyle(armed(12, 1, { ...packed(...RUNES), worn: new Set(['staff of fire']) }), MORDRED)).toBeNull();
+        });
+
+        test('names the Magic level that wins where neither way does', () => {
+            expect(fightSupplies(armed(12, 1), MORDRED)).toMatchObject({ kind: 'wait', reason: expect.stringMatching(/; Strikes win from Magic 9$/) });
+        });
+
+        test('takes the melee kit out of the bank only for a fight by hand', () => {
+            const kit = { bank: new Map([['rune scimitar', 1], ...RUNES]), bankIds: new Map([[RUNE_SCIMITAR, 1]]), wornIds: new Set<number>() };
+            expect(kittedSupplies({ ...account(40, 13, 1), ...kit }, MORDRED)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Rune scimitar' }] });
+            expect(kittedSupplies({ ...account(12, 13, 1), ...kit }, MORDRED)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Mind rune' }, {}, {}] });
+        });
     });
 });

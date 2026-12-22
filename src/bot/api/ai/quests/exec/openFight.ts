@@ -4,7 +4,7 @@ import { Execution } from '../../../execution/Execution.js';
 import { GroundItems } from '../../../grounditems/GroundItems.js';
 import { fightFromCover } from '../coverFight.js';
 import type { PlannedFight } from '../fight/plan.js';
-import type { FightStyle, OpenFight } from '../fight/style.js';
+import { upClose, type FightStyle, type OpenFight } from '../fight/style.js';
 import { runFightStep } from './fight.js';
 import { heldId } from './prompts.js';
 
@@ -23,16 +23,16 @@ const DROP_REACH = 12;
 const DROP_TICKS = 6;
 const TAKE_MS = 10_000;
 
-/** Fights a planned foe by hand, flicking Protect from Melee when the plan does. */
-export function fightByHand({ foe, flick }: PlannedFight, npcId: number, { guard, ...ground }: FightGround, log: (m: string) => void): Promise<boolean> {
-    return runFightStep({ kind: 'fight', npc: foe.name, npcId, foe, pray: flick ? 'melee' : undefined, budgetMs: guard * TICK_MS, ...ground }, log);
+/** Fights a planned foe within its reach, flicking Protect from Melee when the plan does. */
+export function fightByHand({ foe, flick, strikes }: PlannedFight, npcId: number, { guard, ...ground }: FightGround, log: (m: string) => void): Promise<boolean> {
+    return runFightStep({ kind: 'fight', npc: foe.name, npcId, foe, pray: flick ? 'melee' : undefined, strikes, budgetMs: guard * TICK_MS, ...ground }, log);
 }
 
-/** Fights a foe in the style the account takes: by hand, or with Strikes from its cover. */
-export function runOpenFight({ melee, cover }: OpenFight, style: FightStyle, ground: FightGround, log: (m: string) => void): Promise<boolean> {
-    return style === 'cast'
-        ? fightFromCover({ what: melee.foe.name, cover, guard: ground.guard, log })
-        : fightByHand(melee, cover.ids[0]!, ground, log);
+/** Fights a foe in the style the account takes: by hand, or with Strikes, from its cover when it has one. */
+export function runOpenFight(fight: OpenFight, style: FightStyle, ground: FightGround, log: (m: string) => void): Promise<boolean> {
+    const { melee, cast, cover } = fight;
+    if (style === 'cast' && cover) return fightFromCover({ what: melee.foe.name, cover, guard: ground.guard, log });
+    return fightByHand(style === 'cast' ? upClose(fight) : melee, cover?.ids[0] ?? cast[0]!.npc, ground, log);
 }
 
 /** The item a foe left on the floor. */

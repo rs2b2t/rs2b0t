@@ -16,6 +16,7 @@ return { kind: 'fight', npc: 'Monk of Zamorak', anchor: MONK_ROOM, pray: 'melee'
 | `anchor`, `radius` | radius 16 | where the step walks first, and how far the target may stand |
 | `budgetMs` | 3 minutes | an unfinished fight gives up after this |
 | `pray` | none | a protection prayer held until the step ends |
+| `strikes` | none | Strikes are thrown at the target in place of blows, for as long as the pack pays for them |
 | `foe` | from content stats | the npc as the quest planned for it, when it also casts, shoots or breathes |
 | `pricedPerMinute` | from the foe's stats | hitpoints a minute the fight is priced to cost |
 | `retreat` | nearest bank | where a fight that is left walks to |
@@ -59,9 +60,13 @@ A target gone from the scene, or showing an empty bar, for three looks is won.
 | When | Action |
 |---|---|
 | a bite since the last click | attack again |
+| a level-up box is open | attack again, which closes it |
 | no hitmark on the target for 3 seconds | attack again |
-| 8 seconds since the last click | attack again |
+| 8 seconds since the last click, or 2.1 with `strikes` | attack again |
 | under 1.5 seconds since the last click | never |
+
+The server holds an account's blows and spells back for as long as a chat box is open. A click
+throws one Strike; the next waits its turn on the server when it is sent a tick early.
 
 ## Leaving a fight
 
@@ -116,8 +121,10 @@ foe; Fremennik Trials still fights him with its own loop.
 `pray` holds the protection until the step ends through `holdProtection`. The module-wide upkeep
 drops a protection whenever combat pauses, which flickers it between swings. While held,
 `prayerUpkeepAction` never drops it and drinks at the same floor in or out of combat. Protect
-from Melee is [flicked](prayer-flicking.md) instead of held. The step releases the hold when it
-ends, and turns the prayer off unless the quest's own `pray` declares the same one.
+from Melee is [flicked](prayer-flicking.md) instead of held, or renewed between two casts with
+`strikes`. The step releases the hold when it ends, and turns the prayer off unless the quest's own
+`pray` declares the same one. Its button would close a dialogue that the beaten foe opened, so then
+the prayer stays up until the box is gone.
 
 Prayer is still gated on the base level, as the upkeep does.
 

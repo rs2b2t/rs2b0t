@@ -105,6 +105,8 @@ export async function releaseProtection(): Promise<void> {
     holdProtection(null);
     if (kind === null || kind === 'none' || QuestPrayerState.current?.protect === kind) return;
     const name = PROTECTION_NAME[kind];
+    // Why: the button closes an open box, and a foe that gives in instead of dying opens one, so the flick ends the prayer once the box is gone.
+    if (Prayer.active(name) && reader.modals().chat !== -1) PrayerFlick.start(name);
     if (PrayerFlick.running(name)) PrayerFlick.stop();
     else if (Prayer.active(name)) await Prayer.set(name, false);
 }

@@ -39,8 +39,8 @@ export function trollSupplies(snap: QuestSnapshot, shoots: boolean, dadStands: b
     const climbing = committed(trollZone(snap.tile));
     if (shoots) return climbing && strikesLeft(snap) ? null : strikesFor(snap, dadStands ? SHOTS : GENERAL_FIGHT.cast, keep);
     if (climbing) return null;
-    for (const { melee } of dadStands ? FIGHTS : [GENERAL_FIGHT]) {
-        const step = handSupplies(snap, { melee, cast: SHOTS }, FALADOR_WEST_BANK);
+    for (const fight of dadStands ? FIGHTS : [GENERAL_FIGHT]) {
+        const step = handSupplies(snap, { ...fight, cast: SHOTS }, FALADOR_WEST_BANK);
         if (step) return step;
     }
     return null;

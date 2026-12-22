@@ -2,12 +2,13 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import Tile from '#/bot/geometry/Tile.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { foeByNpc } from '#/bot/api/ai/quests/fight/melee.js';
-import { fightAccount, leastBites, planFight, rationStep, wearing, type PlannedFight } from '#/bot/api/ai/quests/fight/plan.js';
+import { fightAccount, leastBites, leastFood, planFight, rationStep, wearing, type PlannedFight } from '#/bot/api/ai/quests/fight/plan.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { nameCounts } from '../../../../lib/questSteps.js';
 
 const GOBLIN_GUARD = 489;
 const STEEL_SWORD = 1281;
+const RUNE_PLATEBODY = 1127;
 const FIGHT: PlannedFight = { foe: foeByNpc(GOBLIN_GUARD)! };
 const FOODS = ['Lobster', 'Trout', 'Cake'];
 const BANK = new Tile(3093, 3243, 0);
@@ -43,6 +44,14 @@ describe('planning the food of a melee fight', () => {
         const at = (prayerLevel: number) => fightAccount(snap({ ...LOW, prayerLevel, prayer: prayerLevel }), FIGHT.foe)!;
         expect(leastBites(flicked, at(43), 7, 27)).toBe(0);
         expect(leastBites(flicked, at(42), 7, 27)).toBe(leastBites(FIGHT, at(1), 7, 27));
+    });
+
+    test('a fight with Strikes is won on Magic, and in no metal', () => {
+        const strikes = { ...FIGHT, strikes: true };
+        const at = (magic: number, wornIds = new Set<number>()) => leastFood({ ...snap({ attack: 1, strength: 1, defence: 20, hitpoints: 20, magic }), wornIds }, [strikes], 12, 28);
+        expect(at(1)).toBeGreaterThan(at(13)!);
+        expect(at(13, new Set([RUNE_PLATEBODY]))).toBe(at(13));
+        expect(leastFood(snap({ attack: 1, strength: 1, defence: 20, hitpoints: 20 }), [FIGHT], 12, 28)).toBeNull();
     });
 
     test('a foe that leaves before it is dead is not beaten', () => {

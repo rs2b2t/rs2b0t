@@ -6,8 +6,10 @@ import type { QuestSnapshot, QuestStep } from '../engine/types.js';
 import { restorePrayer } from '../exec/altar.js';
 import { QuestFood } from '../food.js';
 import { PROTECT_LEVEL } from '../prayer.js';
+import { strikeSpell } from '../strike.js';
+import { castPhase } from './casts.js';
 import { fightEatLine } from './decide.js';
-import { archerVs, fighterVs, foePeakHit, ourHitChance, wornBonuses, type Fighter, type Foe } from './melee.js';
+import { archerVs, fighterVs, foePeakHit, ourHitChance, spoilsSpells, wornBonuses, type Fighter, type Foe } from './melee.js';
 import { foodBites, judgeFight, meleePhase, simulateFight, type PrayerSupply } from './model.js';
 
 interface Verdict {
@@ -20,6 +22,8 @@ export interface PlannedFight {
     foe: Foe;
     /** The ranged strength of the arrows it is shot with; it is fought in melee when absent. */
     arrows?: number;
+    /** The strongest Strike the account casts is thrown at it within its reach, with no metal worn. */
+    strikes?: boolean;
     /** Added to the account's hardest hit, as garlic does against Count Draynor. */
     extraHit?: number;
     /** Ticks before the foe leaves on its own. */
@@ -71,7 +75,8 @@ interface Bout {
 
 /** Plays one fight from these hitpoints; `hp` and `left` are what the next one starts on. */
 function play({ plan, me }: Bout, bites: readonly number[], hp: number): Verdict & { hp: number; left: readonly number[] } {
-    const swing = meleePhase(me.fighter, plan.foe);
+    const { magic } = me.fighter;
+    const swing = plan.strikes ? castPhase(magic, strikeSpell(magic) ?? '', plan.foe) : meleePhase(me.fighter, plan.foe);
     if (!swing) return { ok: false, why: `no swing of the account hurts ${plan.foe.name}`, hp, left: bites };
     if (plan.extraHit) swing.perAction += ourHitChance(me.fighter, plan.foe) * plan.extraHit / 2;
     const result = simulateFight({
@@ -98,7 +103,7 @@ function planBouts(bouts: readonly Bout[], bites: readonly number[]): Verdict {
 /** The planned fights with the account as each foe meets it in these pieces; empty while a level is unread. */
 function boutsOf(snap: QuestSnapshot, plans: readonly PlannedFight[], kit: readonly number[] = [...snap.wornIds ?? []]): Bout[] {
     return plans.flatMap(plan => {
-        const me = fightAccount(snap, plan.foe, kit, plan.arrows);
+        const me = fightAccount(snap, plan.foe, plan.strikes ? kit.filter(id => !spoilsSpells(id)) : kit, plan.arrows);
         return me ? [{ plan, me }] : [];
     });
 }

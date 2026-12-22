@@ -121,6 +121,24 @@ describe('PrayerFlick', () => {
         expect(sent[0]).toBe(`button ${MELEE_COM}`);
     });
 
+    // Why: Sir Mordred gives in at an empty bar, still facing the account, and Morgan's plea opens in the next tick.
+    test('leaves the dialogue a beaten foe opens alone, and so does the press that ends the run', () => {
+        PrayerFlick.start(MELEE);
+        for (let t = 1; t <= 6; t++) tick(t === 5 ? 'swing' : 'none');
+        foes = [foe(7, { health: 0 })];
+        tick();
+        sent = [];
+        chat = 4882;
+        for (let t = 0; t < 4; t++) tick();
+        PrayerFlick.stop();
+        for (let t = 0; t < 4; t++) tick();
+        expect(sent).toEqual([]);
+        chat = -1;
+        for (let t = 0; t < 4; t++) tick();
+        expect(up).toBe(false);
+        expect(ticker).toBeNull();
+    });
+
     test('an npc on another player or out of reach is not on the account', () => {
         foes = [foe(7), foe(8, { faceEntity: 32768 + 9 }), foe(9, { distance: 9 })];
         PrayerFlick.start(MELEE);
@@ -148,6 +166,7 @@ describe('PrayerFlick', () => {
         tick();
         expect(up).toBe(true);
         script = { aborted: true };
+        chat = 4882;
         for (let i = 0; i < 4; i++) tick();
         expect(up).toBe(false);
         expect(ticker).toBeNull();

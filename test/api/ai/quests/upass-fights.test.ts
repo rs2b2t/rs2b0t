@@ -105,7 +105,7 @@ describe('the fights themselves', () => {
         spyOn(Execution, 'delayTicks').mockResolvedValue(undefined);
         spyOn(bridge, 'walkTo').mockImplementation(async (to, radius) => { walks.push(`${to.x},${to.z} r${radius}`); return true; });
         spyOn(openFight, 'runOpenFight').mockImplementation(async ({ cover }, style, { retreat }) => {
-            fights.push([cover.ids[0], style, retreat?.x]);
+            fights.push([cover?.ids[0], style, retreat?.x]);
             return true;
         });
         spyOn(openFight, 'fightByHand').mockImplementation(async (plan, npc) => { fights.push([npc, plan.flick]); return true; });

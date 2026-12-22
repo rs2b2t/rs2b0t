@@ -84,15 +84,16 @@ function detach(): void {
 function onTick(): void {
     const r = run;
     if (!r) return;
-    if (r.script !== Scheduler.active || r.script?.aborted) end(r);
+    const orphaned = r.script !== Scheduler.active || r.script?.aborted === true;
+    if (orphaned) end(r);
     const seen = look(r);
     // Why: a press sent as it was told to end shows only a tick later, so it stays to put that one down too.
     if (r.endedAt > 0 && !seen.up && seen.tick - r.endedAt >= SETTLE_TICKS) {
         detach();
         return;
     }
-    // Why: the button closes any open box, so with nothing on the account a dialogue is left alone.
-    if (r.endedAt === 0 && seen.attackers === 0 && boxOpen()) return;
+    // Why: the button closes any open box, so with nothing on the account a dialogue is left alone, and the press that ends the run waits it out.
+    if (!orphaned && (r.endedAt > 0 || seen.attackers === 0) && boxOpen()) return;
     const press = r.timer.next(seen);
     if (press === 'none') return;
     if (press === 'renew') pressPrayer(r.prayer);

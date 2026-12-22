@@ -12,6 +12,8 @@ export const FIGHT_CLICK_MIN_MS = 1500;
 export const FIGHT_CLICK_IDLE_MS = 3000;
 /** The longest the attack goes unsent even while hits land, against a click the server dropped. */
 export const FIGHT_CLICK_ANY_MS = 8000;
+/** Why: a click throws one spell, five ticks after the last at the soonest, and one sent a tick early waits its turn on the server. */
+export const FIGHT_CAST_MS = 2100;
 /** Why: a fight draws a hitmark, even a 0, every attack, so this long without one is the server refusing the attack. */
 export const FIGHT_UNHIT_MS = 90_000;
 /** Hitmarks landing this long with the bar never falling: the account cannot hurt the target. */
@@ -46,6 +48,8 @@ export interface FightView {
     otherAttacker: boolean;
     /** No route reaches the target; false when unknown. */
     unreachable: boolean;
+    /** A level-up box is open. */
+    levelUp?: boolean;
 }
 
 /** What `decideFight` judges, folded from the looks so far by `FightWatch`. */
@@ -73,6 +77,9 @@ export interface FightReading {
     /** Hitpoints a minute the fight is priced to cost; 0 when unpriced. */
     priced: number;
     race: RaceReading;
+    levelUp?: boolean;
+    /** How long one click lasts while hits land; `FIGHT_CLICK_ANY_MS` when absent. */
+    clickLastsMs?: number;
 }
 
 type FightAction = 'on' | 'attack' | 'retarget' | 'leave' | 'drop';
@@ -118,7 +125,7 @@ export class FightWatch {
     private swung = false;
     private unreachAt = -1;
 
-    constructor(private readonly peakHit: number, private readonly priced: number) {}
+    constructor(private readonly peakHit: number, private readonly priced: number, private readonly clickLastsMs?: number) {}
 
     observe(now: number, v: FightView): FightReading {
         if (!this.started) {
@@ -163,6 +170,8 @@ export class FightWatch {
             scripted: scriptedLoss(v.npcId),
             rate: elapsed >= RACE_WARMUP_MS ? this.race.taken() / (elapsed / MINUTE_MS) : 0,
             priced: this.priced,
+            levelUp: v.levelUp,
+            clickLastsMs: this.clickLastsMs,
             race: { elapsedMs: elapsed, taken: this.race.taken(), foeHealth: this.bar.health, foeTotal: this.bar.total, hp: v.hp, foodHeal: v.foodHeal, peakHit: this.peakHit }
         };
     }
@@ -183,8 +192,10 @@ export function decideFight(r: FightReading, own?: (r: FightReading) => string |
     }
     if (r.sinceClickMs < FIGHT_CLICK_MIN_MS) return on;
     if (r.ateSinceClick) return { action: 'attack', why: 'eating cleared the attack' };
+    // Why: the server holds an account's blows back for as long as a chat box is open, and the click closes it.
+    if (r.levelUp) return { action: 'attack', why: 'a level-up holds the blows back' };
     if (!r.targetInCombat && r.sinceClickMs >= FIGHT_CLICK_IDLE_MS) return { action: 'attack', why: 'no hit on the target' };
-    if (r.sinceClickMs >= FIGHT_CLICK_ANY_MS) return { action: 'attack', why: 'the attack is due again' };
+    if (r.sinceClickMs >= (r.clickLastsMs ?? FIGHT_CLICK_ANY_MS)) return { action: 'attack', why: 'the attack is due again' };
     return on;
 }
 

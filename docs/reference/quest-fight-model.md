@@ -14,7 +14,7 @@ top up and leave.
 | [`chain.ts`](../../src/bot/api/ai/quests/fight/chain.ts) | several foes fought one after the other with one pack |
 | [`plan.ts`](../../src/bot/api/ai/quests/fight/plan.ts) | the least food that wins a fight at the account's levels, and the step that packs it |
 | [`casts.ts`](../../src/bot/api/ai/quests/fight/casts.ts) | the casts that bring down foes shot from cover |
-| [`style.ts`](../../src/bot/api/ai/quests/fight/style.ts) | whether an account takes a foe by hand or from cover, and the step that packs for it |
+| [`style.ts`](../../src/bot/api/ai/quests/fight/style.ts) | whether an account takes a foe by hand or with Strikes, and the step that packs for it |
 | [`race.ts`](../../src/bot/api/ai/quests/fight/race.ts) | the fight's own pace while it runs, and fights scripted to be lost |
 
 ## Content formulas
@@ -73,7 +73,7 @@ than calling the fight lost.
 
 A level floor turns away an account that food would carry through, and lets through one that
 packed none. `rationStep` asks the simulation instead. It takes a `PlannedFight` (the foe, how
-long it stays, what the quest adds to the account's hits, whether Protect from Melee is flicked)
+long it stays, what the quest adds to the account's hits, whether it is flicked or cast at)
 and returns the step that packs the fewest bites `judgeFight` accepts:
 
 1. null when the pack already wins, or while a level is unread;
@@ -85,8 +85,9 @@ and returns the step that packs the fewest bites `judgeFight` accepts:
 An account that wins without a bite and keeps half its hitpoints is asked for no food. A list of
 fights is planned as one row on one pack, each starting on the hitpoints and food the last one left.
 
-`fightStyle` picks for a foe that can also be shot: by hand when the eight food every quest carries
-win it, which is sooner, else with Strikes from cover. `fightSupplies` packs for the one it picked.
+`fightStyle` picks between blows and Strikes. A foe with a cover is fought by hand when the eight food
+every quest carries win it, which is sooner, else shot; one without on up to 14 bites, else
+[within its reach](quest-combat.md#within-the-foes-reach). `fightSupplies` packs for its pick.
 
 ## Chains and casts
 

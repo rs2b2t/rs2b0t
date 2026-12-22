@@ -2,7 +2,7 @@
 import { buildExperienceThresholds } from '#/shared/experience.js';
 import { NPC_COMBAT_DB } from '../../../../data/npccombatdb.js';
 import { foePerAttack, rollHit, type Fighter, type Foe } from './melee.js';
-import { CAST_TICKS, SPELL_MAX_HIT } from './model.js';
+import { CAST_TICKS, SPELL_MAX_HIT, type FightPhase } from './model.js';
 
 /** A foe shot from cover, by its npc id. */
 export interface CastFoe {
@@ -29,7 +29,15 @@ const LEVEL_XP = buildExperienceThresholds();
 
 const withMargin = (mean: number, variance: number): number => Math.ceil(mean + SPREAD * Math.sqrt(variance)) + SPARE_CASTS;
 
-// Why: a spell rolls (Magic + 9) * 64 against the foe's magic level and bonus, then 0 to its maximum, so the casts a kill takes spread widely at a low level, and the level itself rises on the way.
+/** The chance a spell lands: (Magic + 9) * 64 rolled against the foe's magic level and bonus. */
+const spellLands = (level: number, { magic, magicDefence = 0 }: Pick<Foe, 'magic' | 'magicDefence'>): number =>
+    rollHit((level + 9) * 64, (magic + 9) * (magicDefence + 64));
+
+/** A spell thrown at the foe for as long as the fight lasts. */
+export const castPhase = (magic: number, spell: string, foe: Foe): FightPhase =>
+    ({ name: spell, perAction: spellLands(magic, foe) * (SPELL_MAX_HIT[spell] ?? 0) / 2, actionTicks: CAST_TICKS, actions: 0 });
+
+// Why: a cast that lands rolls 0 to its maximum, so the casts a kill takes spread widely at a low level, and the level itself rises on the way.
 /** Casts of a spell that bring a chain of foes down with a margin; null when one heals faster than it is hurt or leaves first. */
 export function castsToKill(magic: number, spell: string, foes: readonly CastFoe[]): number | null {
     const max = SPELL_MAX_HIT[spell] ?? 0;
@@ -42,7 +50,7 @@ export function castsToKill(magic: number, spell: string, foes: readonly CastFoe
         if (!row) return null;
         const before = { mean, variance };
         for (let left = hitpoints ?? row.hitpoints; left > 0;) {
-            const lands = rollHit((level + 9) * 64, (row.magic + 9) * (row.magicDefence + 64));
+            const lands = spellLands(level, row);
             const hurt = lands * max / 2;
             const gain = hurt - castTicks / healTicks;
             if (gain <= 0) return null;

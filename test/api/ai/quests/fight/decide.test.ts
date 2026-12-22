@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
-    decideFight, fightEatLine, FIGHT_CLICK_ANY_MS, FIGHT_CLICK_IDLE_MS, FIGHT_CLICK_MIN_MS, FIGHT_RETARGET_STUCK_MS, FIGHT_RETARGET_UNHIT_MS,
+    decideFight, fightEatLine, FIGHT_CAST_MS, FIGHT_CLICK_ANY_MS, FIGHT_CLICK_IDLE_MS, FIGHT_CLICK_MIN_MS, FIGHT_RETARGET_STUCK_MS, FIGHT_RETARGET_UNHIT_MS,
     FIGHT_STALL_EATS, FIGHT_STUCK_MS, FIGHT_UNHIT_MS, FIGHT_UNREACHABLE_MS, FightWatch, startGate, type FightReading, type FightView
 } from '#/bot/api/ai/quests/fight/decide.js';
 
@@ -26,6 +26,9 @@ describe('decideFight: sending the attack', () => {
         expect(decideFight({ ...healthy, targetInCombat: false, sinceClickMs: FIGHT_CLICK_IDLE_MS }).action).toBe('attack');
         expect(decideFight({ ...healthy, sinceClickMs: FIGHT_CLICK_IDLE_MS }).action).toBe('on');
         expect(decideFight({ ...healthy, sinceClickMs: FIGHT_CLICK_ANY_MS }).action).toBe('attack');
+        expect(decideFight({ ...healthy, sinceClickMs: FIGHT_CAST_MS, clickLastsMs: FIGHT_CAST_MS }).action).toBe('attack');
+        expect(decideFight({ ...healthy, sinceClickMs: FIGHT_CLICK_MIN_MS, levelUp: true }).action).toBe('attack');
+        expect(decideFight({ ...healthy, sinceClickMs: FIGHT_CLICK_MIN_MS - 1, levelUp: true }).action).toBe('on');
     });
 });
 

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { actions, reader } from '#/bot/adapter/ClientAdapter.js';
 import {
     FLICK_FLOOR, holdProtection, PRAYER_FLOOR, PROTECTION_NAME, prayerUpkeep, prayerUpkeepAction, QuestPrayerState, raiseProtection,
-    renewProtection, setQuestPrayer
+    releaseProtection, renewProtection, setQuestPrayer
 } from '#/bot/api/ai/quests/prayer.js';
 import { Game } from '#/bot/api/game/Game.js';
 import { InvItem } from '#/bot/api/inventory/Inventory.js';
@@ -193,6 +193,19 @@ describe('prayerUpkeep', () => {
         holdProtection('melee');
         await prayerUpkeep();
         expect(calls.at(-1)).toBe('flick Protect from Melee');
+    });
+
+    test('a steady prayer comes down with the fight, and behind an open dialogue once that is over', async () => {
+        let chat = -1;
+        spyOn(reader, 'modals').mockImplementation(() => ({ main: -1, side: -1, chat }));
+        up = true;
+        holdProtection('melee', true);
+        await releaseProtection();
+        expect(calls).toEqual(['drop Protect from Melee']);
+        chat = 4882;
+        holdProtection('melee', true);
+        await releaseProtection();
+        expect(calls.slice(1)).toEqual(['flick Protect from Melee', 'stop']);
     });
 
     test('a flicked prayer drinks only near empty', async () => {

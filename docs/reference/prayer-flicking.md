@@ -61,7 +61,8 @@ Horror from the Deep fights the Dagannoth mother that way, with 26 points for th
 walk does not miss one. After each press it sends the attack again in the same tick, which costs
 no swing because a swing waits on the weapon's delay. `stop()` puts the prayer down. A script that
 ends stops it too. It reads the account's own hitmarks, blocked blows included, and the npcs that
-face it, ten tiles off for arrows and spells.
+face it, ten tiles off for arrows and spells. Any press closes an open box, so with nothing on the
+account it leaves a dialogue alone and puts the prayer down once that is over.
 
 ## In quests
 

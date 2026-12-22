@@ -29,6 +29,7 @@ export interface Foe {
     defenceBonus: number;
     styleDefence?: Readonly<Record<MeleeStyle, number>>;
     rangeDefence?: number;
+    magicDefence?: number;
     damageType: DamageType;
     zap?: Zap;
 }
@@ -151,6 +152,7 @@ export function foeByNpc(id: number, zap?: Zap): Foe | null {
         defenceBonus: Math.min(row.stabDefence, row.slashDefence, row.crushDefence),
         styleDefence,
         rangeDefence: row.rangeDefence,
+        magicDefence: row.magicDefence,
         damageType: row.damageType,
         zap
     };
@@ -193,6 +195,9 @@ export function wornBonuses(ids: Iterable<number>): WornBonuses {
     }
     return out;
 }
+
+/** Whether a worn piece takes magic attack away, as metal armour does. */
+export const spoilsSpells = (id: number): boolean => (ITEM_BONUS_DB[id]?.magicAttack ?? 0) < 0;
 
 /** The account as this foe meets it: its armour against the foe's damage type, its weapon in every style. */
 export function fighterVs(levels: { attack: number; strength: number; defence: number; magic: number }, worn: WornBonuses, foe: Foe): Fighter {

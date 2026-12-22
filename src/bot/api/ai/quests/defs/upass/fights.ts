@@ -22,6 +22,7 @@ type Log = (m: string) => void;
 
 /** A fight of the pass that can be taken from out of the foe's reach, by what it leaves for the quest. */
 export interface PassFight extends OpenFight {
+    cover: Cover;
     drop: UpassItem;
     at: Tile;
 }

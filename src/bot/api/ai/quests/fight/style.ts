@@ -7,19 +7,32 @@ import { kitStep, meleeKit } from '../kit.js';
 import { strikeCasts, strikeLevel, strikesFor, strikesLeft } from '../strike.js';
 import type { CastFoe } from './casts.js';
 import type { Cover } from './covers.js';
-import { fightAccount, leastBites, rationStep, wearing, type PlannedFight } from './plan.js';
+import { spoilsSpells } from './melee.js';
+import { leastFood, packWins, rationStep, wearing, type PlannedFight } from './plan.js';
 
 export type FightStyle = 'melee' | 'cast';
 
-/** A fight the account may take hand to hand or with Strikes from a cover. */
+/** A fight the account may take hand to hand or with Strikes. */
 export interface OpenFight {
     melee: PlannedFight;
     cast: readonly CastFoe[];
-    cover: Cover;
+    /** Where it is shot from out of its reach; without one the Strikes are thrown within it, on food. */
+    cover?: Cover;
 }
+
+/** The fight taken with Strikes within the foe's reach. */
+export const upClose = ({ melee: { foe, flick, lasts } }: Pick<OpenFight, 'melee'>): PlannedFight => ({ foe, flick, lasts, strikes: true });
 
 /** Tiles from a stand within which a fight broken off is still under way. */
 const STILL_THERE = 15;
+const PACK = 28;
+/** Bites up to which a fight by hand saves the trip for runes, where casting takes food as well. */
+const HALF_PACK = PACK / 2;
+/** Magic levels tried for the one from which Strikes win: where a better one is learnt, then every tenth. */
+const MAGIC_STEPS = [5, 9, 13, 20, 30, 40, 50, 60, 70, 80, 90, 99];
+
+const least = (snap: QuestSnapshot, plan: PlannedFight, most: number): number | null =>
+    leastFood(snap, [plan], foodHealAmount(QuestFood.name ?? 'Trout'), most);
 
 // Why: a random event ends the step with some of the runes spent, and the trip to the bank to make them up costs more than the casts the pack still holds.
 /** Whether the account is by one of a cover's stands with a Strike left to cast. */
@@ -29,28 +42,52 @@ export const stillShooting = (snap: QuestSnapshot, { stands }: Pick<Cover, 'stan
 // Why: an account that wins by hand on the food every quest carries is done sooner that way, so only one that would need more goes for runes.
 /** How the account takes the fight; by hand while a level is unread or neither way wins. */
 export function fightStyle(snap: QuestSnapshot, fight: OpenFight): FightStyle {
-    const me = fightAccount(snap, fight.melee.foe);
-    if (!me || leastBites(fight.melee, me, foodHealAmount(QuestFood.name ?? 'Trout'), FOOD_FLOAT) !== null) return 'melee';
-    return strikeCasts(snap, fight.cast) !== null ? 'cast' : 'melee';
+    if (least(snap, fight.melee, fight.cover ? FOOD_FLOAT : HALF_PACK) !== null) return 'melee';
+    if (fight.cover) return strikeCasts(snap, fight.cast) !== null ? 'cast' : 'melee';
+    const casting = least(snap, upClose(fight), PACK);
+    return casting !== null && least(snap, fight.melee, casting) === null ? 'cast' : 'melee';
 }
 
-/** The step that packs the food a fight takes by hand; where no pack of it wins, the wait names the Magic level whose Strikes do. */
-export function handSupplies(snap: QuestSnapshot, fight: Pick<OpenFight, 'melee' | 'cast'>, bank?: Tile): QuestStep | null {
-    const step = rationStep(snap, fight.melee, QUEST_RATIONS, bank);
+// Why: a fight within the foe's reach has its food planned on the strongest Strike, so its runes are packed whatever a worn staff would save.
+/** The step that packs the runes for a row of fights cast the way the first of them is; null when the pack has them. */
+const runesFor = (snap: QuestSnapshot, row: readonly OpenFight[], keep: readonly string[] = []): QuestStep | null =>
+    strikesFor(snap, row.flatMap(({ cast }) => cast), keep, row[0]!.cover ? [...snap.worn] : []);
+
+/** The style the pack wins the fight in as it stands, by hand before casting; null when it has to be packed for. */
+export function packedStyle(snap: QuestSnapshot, fight: OpenFight): FightStyle | null {
+    if (packWins(snap, [fight.melee], QUEST_RATIONS)) return 'melee';
+    return runesFor(snap, [fight]) === null && (fight.cover || packWins(snap, [upClose(fight)], QUEST_RATIONS)) ? 'cast' : null;
+}
+
+/** The lowest Magic level whose Strikes win the fight; null when none does. */
+function strikesWinFrom(snap: QuestSnapshot, fight: OpenFight): number | null {
+    if (fight.cover) return strikeLevel(fight.cast);
+    return MAGIC_STEPS.find(magic => magic > (snap.magic ?? 1) && least({ ...snap, magic }, upClose(fight), PACK) !== null) ?? null;
+}
+
+/** The step that packs the food a fight takes by hand, and any met after it on the same pack; where no pack of it wins, the wait names the Magic level whose Strikes do. */
+export function handSupplies(snap: QuestSnapshot, fight: OpenFight, bank?: Tile, after: readonly OpenFight[] = []): QuestStep | null {
+    const step = rationStep(snap, [fight, ...after].map(({ melee }) => melee), QUEST_RATIONS, bank);
     if (step?.kind !== 'wait' || step.prepareFood) return step;
-    const magic = strikeLevel(fight.cast);
-    return magic === null ? step : { ...step, reason: `${step.reason}; Strikes from out of its reach win from Magic ${magic}` };
+    const magic = strikesWinFrom(snap, fight);
+    return magic === null ? step : { ...step, reason: `${step.reason}; Strikes ${fight.cover ? 'from out of its reach ' : ''}win from Magic ${magic}` };
 }
 
-/** The step that packs what the fight takes in its style; null when the pack has it. */
-export function fightSupplies(snap: QuestSnapshot, fight: OpenFight, bank?: Tile, keep: readonly string[] = []): QuestStep | null {
-    if (fightStyle(snap, fight) === 'melee') return handSupplies(snap, fight, bank);
-    return stillShooting(snap, fight.cover) ? null : strikesFor(snap, fight.cast, keep);
+/** The step that packs what the fight takes in its style, with the fights met after it on the same pack; null when the pack has it. */
+export function fightSupplies(snap: QuestSnapshot, fight: OpenFight, bank?: Tile, keep: readonly string[] = [], after: readonly OpenFight[] = []): QuestStep | null {
+    if (fightStyle(snap, fight) === 'melee') return handSupplies(snap, fight, bank, after);
+    if (fight.cover && stillShooting(snap, fight.cover)) return null;
+    const row = [fight, ...after];
+    const runes = runesFor(snap, row, keep);
+    if (runes || fight.cover) return runes;
+    // Why: metal comes off for the spells, and each piece of it needs a slot.
+    const metal = [...snap.wornIds ?? []].filter(spoilsSpells).length;
+    return rationStep({ ...snap, freeSlots: Math.max(0, (snap.freeSlots ?? PACK) - metal) }, row.map(upClose), QUEST_RATIONS, bank);
 }
 
 /** The same for an account that puts its own melee kit on first, where the fight is won by hand in it. */
-export function kittedSupplies(snap: QuestSnapshot, fight: OpenFight, bank?: Tile, keep: readonly string[] = []): QuestStep | null {
+export function kittedSupplies(snap: QuestSnapshot, fight: OpenFight, bank?: Tile, keep: readonly string[] = [], after: readonly OpenFight[] = []): QuestStep | null {
     const kit = meleeKit(snap);
     const byHand = fightStyle(wearing(snap, kit.map(({ name }) => name)), fight) === 'melee';
-    return (byHand ? kitStep(snap, kit) : null) ?? fightSupplies(snap, fight, bank, keep);
+    return (byHand ? kitStep(snap, kit) : null) ?? fightSupplies(snap, fight, bank, keep, after);
 }
