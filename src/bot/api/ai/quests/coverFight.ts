@@ -158,17 +158,19 @@ export interface CoverFight {
     foe?: () => Npc | null;
     /** Ticks before the fight counts as stuck. */
     guard: number;
+    /** Breaks the fight off while it holds. */
+    stop?: () => boolean;
     log: Log;
 }
 
 /** Looks with the foe gone before the fight counts as won. */
 const MISSING_TO_WIN = 4;
 
-async function castDown({ what, cover, foe = followFoe(cover.ids), guard, log }: CoverFight): Promise<boolean> {
+async function castDown({ what, cover, foe = followFoe(cover.ids), guard, stop = () => false, log }: CoverFight): Promise<boolean> {
     const caster = new CoverCaster(cover, log);
     const started = Game.tick();
     for (let missing = 0; Game.tick() - started < guard;) {
-        if (EventSignal.pending()) return false;
+        if (EventSignal.pending() || stop()) return false;
         await Sustain.run();
         const target = foe();
         if (!target) {

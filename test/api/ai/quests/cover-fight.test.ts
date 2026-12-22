@@ -162,6 +162,12 @@ describe('fighting from cover', () => {
         expect(QuestPrayerState.held).toBeNull();
     });
 
+    test('breaks off when its caller says so, with the foe still up', async () => {
+        expect(await fightFromCover({ what: 'Ice Queen', cover: { ids: [795], stands: [STAND] }, guard: 100, stop: () => casts.length >= 2, log: quiet })).toBe(false);
+        expect(casts).toHaveLength(2);
+        expect(QuestPrayerState.held).toBeNull();
+    });
+
     test('gives up when the pack pays for no Strike', async () => {
         restore.push(stubProps(Sustain, { run: async () => { if (runes <= 48) runes = 0; } }));
         expect(await fightFromCover({ what: 'Ice Queen', cover: { ids: [795], stands: [STAND] }, guard: 100, log: quiet })).toBe(false);

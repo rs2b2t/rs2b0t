@@ -11,9 +11,19 @@ export const STRIKE_RUNES = ['mind rune', 'air rune', 'water rune', 'earth rune'
 const STRIKES = ['Fire Strike', 'Earth Strike', 'Water Strike', 'Wind Strike'];
 const STRIKE_MAX_HITS: Record<string, number> = { 'Fire Strike': 8, 'Earth Strike': 6, 'Water Strike': 4, 'Wind Strike': 2 };
 const BETTY = { npc: 'Betty', anchor: new Tile(3012, 3259, 0) };
+const AUBURY = { npc: 'Aubury', anchor: new Tile(3253, 3401, 0) };
 const ZAFF = { npc: 'Zaff', anchor: new Tile(3203, 3433, 0) };
 const STAFF_GP = 2000;
 export const STRIKE_STAVES = Object.keys(STAFF_RUNES).map(name => name.toLowerCase());
+/** How far north of its entrance the map keeps a dungeon. */
+const DUNGEON_Z = 6400;
+
+/** The rune shop nearer the account, a dungeon counting as the ground over it. */
+function runeShop({ tile }: QuestSnapshot): typeof BETTY {
+    const far = ({ anchor }: typeof BETTY): number =>
+        tile ? Math.max(Math.abs(anchor.x - tile.x), Math.abs(anchor.z - tile.z % DUNGEON_Z)) : 0;
+    return far(AUBURY) < far(BETTY) ? AUBURY : BETTY;
+}
 
 export function strikeSpell(magic: number, count: (rune: string) => number = () => Infinity, wielded: string[] = []): string | null {
     let best: string | null = null;
@@ -94,10 +104,10 @@ export function prepareStrikes(snap: QuestSnapshot, keep: readonly string[] = []
     const draw = missing.map(item => ({ ...item, qty: Math.min(item.qty, snap.bank?.get(item.name.toLowerCase()) ?? 0) })).filter(item => item.qty > 0);
     if (draw.length) return { kind: 'withdraw', items: draw };
     const item = missing[0]!;
-    return { kind: 'buy', item: item.name, qty: item.qty, shop: BETTY, estGp: runeCost(item.qty) };
+    return { kind: 'buy', item: item.name, qty: item.qty, shop: runeShop(snap), estGp: runeCost(item.qty) };
 }
 
-// Why: Betty adds a hundredth of the price for every rune she is short of her thousand, so a big order costs far more a rune than a small one.
+// Why: both shops add a hundredth of the price for every rune they are short of their stock, so a big order costs far more a rune than a small one.
 const runeCost = (qty: number): number => Math.max(Math.min(1000, qty * 24), Math.ceil(4 * qty * (1 + qty / 200)));
 
 /** Whether the pack still pays for a Strike. */

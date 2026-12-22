@@ -40,7 +40,7 @@ in sight. The ground comes from `test/fixtures/quest-arenas.json`, which
 | Othainian | 3 | (2122, 4569) level 1 | all |
 | Doomion, Holthion | 3 | (2135, 4560) level 1 | all |
 | Kalrag | 3 | (2355, 9900) | 96% |
-| Delrith | 2 | (3232, 3364) | 93% |
+
 | Tree spirit | 1 | (2859, 9731) | 77%, with its own lure |
 | Ice Queen | 1 | (2866, 9960) | 64% |
 | Entrana zombie | 1 | (2841, 9767) | 39% to 68%, by its spawn |
@@ -75,6 +75,12 @@ holds tiles south and west of the yard, `beyond: true`, that together see 72% of
 wanders. A caster on such stands never steps in to draw him. It goes to the nearest stand that sees
 him, casts, and waits out what he spends out of sight. Played on the packed ground that lands a cast
 every 10 ticks; the runes are counted for 20.
+
+Delrith keeps within five tiles, so (3234, 3375) shoots him every 6 ticks and sees all he wanders.
+His own swings are not what that tile is for: two dark wizards hunt combat 40 and under on every
+tile beside him, and in single-way combat a cast of theirs refuses the attack. The tile is one past
+the eight either can see, and the walk there avoids `WIZARD_SIGHT`. Under combat 15 the young dark
+wizards hunt there too, so the quest waits for 16.
 
 ## A leash of one tile
 

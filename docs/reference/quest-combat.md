@@ -5,7 +5,8 @@
 ## Strike spells
 
 Fight Arena, Witch's House, The Grand Tree and Lost City cast their boss fights from cover. Tree
-Gnome Village does for an account that would lose to its warlord by hand.
+Gnome Village does for an account that would lose to its warlord by hand, and Demon Slayer for one
+the dark wizards hunt.
 [`casts.ts`](../../src/bot/api/ai/quests/fight/casts.ts) prices the casts from the Magic level and
 the foes still to come, so an account at Magic 1 packs what it needs and one at 60 no more:
 
@@ -19,10 +20,11 @@ the foes still to come, so an account at Magic 1 packs what it needs and one at 
 | the Khazard Warlord, healing between casts | 411 | 180 | 114 | 84 | 74 | 70 |
 
 [`strike.ts`](../../src/bot/api/ai/quests/strike.ts) chooses the strongest Strike the Magic level
-permits, withdraws available bank stacks, and buys the missing runes from Betty. Rune stacks
-survive quest inventory clearing. Combat can use a weaker Strike if its runes are all that remain.
-A pack that casts nothing more leaves for runes, except in the arena: no door lets the account out
-between the ogre and Bouncer, so there it finishes by hand.
+permits, withdraws available bank stacks, and buys the missing runes from Betty or Aubury, whoever
+is nearer. Rune stacks survive quest inventory clearing. Combat can use a weaker Strike if its runes
+are all that remain, and a fight broken off beside its cover goes on with them. A pack that casts
+nothing more leaves for runes, except in the arena: no door lets the account out between the ogre
+and Bouncer, so there it finishes by hand.
 
 Witch's House equips a held or banked usable fire staff before provisioning Fire Strike. If fire
 runes are short, it can buy a Staff of fire from Zaff. A complete rune supply or insufficient

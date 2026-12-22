@@ -50,7 +50,7 @@ interface Foe {
 const FOES: Foe[] = [
     { name: 'Dad', arena: 'dad', stands: COVERS.dad.stands, spawn: [2912, 3613], size: 3, wander: 5, leash: 50, enter: [2897, 3618], holds: 1 },
     { name: 'the southern Troll General', arena: 'troll generals', stands: COVERS.trollGeneral.stands, spawn: [2822, 10073], size: 2, wander: 3, leash: 10, enter: [2836, 10090], holds: 1 },
-    { name: 'Delrith', arena: 'delrith', stands: COVERS.delrith.stands, spawn: [3229, 3369], size: 2, wander: 2, leash: 4, enter: [3226, 3364], holds: 0.9 },
+
     { name: 'Kalrag', arena: 'kalrag', stands: COVERS.kalrag.stands, spawn: [2356, 9911], size: 3, wander: 8, leash: 10, enter: [2357, 9917], holds: 0.96 },
     { name: 'Othainian', arena: 'iban demons', stands: COVERS.othainian.stands, spawn: [2122, 4562], size: 3, wander: 6, leash: 9, enter: [2122, 4572], holds: 1 },
     { name: 'Doomion', arena: 'iban demons', stands: COVERS.doomion.stands, spawn: [2134, 4565], size: 3, wander: 6, leash: 9, enter: [2135, 4560], holds: 1 },
@@ -97,7 +97,8 @@ describe('quest covers on the packed ground', () => {
 
 describe('stands past a foe\'s leash', () => {
     test.each([
-        { name: 'the Khazard Warlord', arena: 'khazard warlord', cover: COVERS.khazardWarlord, spawn: [2457, 3302] as [number, number], size: 1, wander: 9, leash: 10, seen: 0.7 }
+        { name: 'the Khazard Warlord', arena: 'khazard warlord', cover: COVERS.khazardWarlord, spawn: [2457, 3302] as [number, number], size: 1, wander: 9, leash: 10, seen: 0.7 },
+        { name: 'Delrith', arena: 'delrith', cover: COVERS.delrith, spawn: [3229, 3369] as [number, number], size: 2, wander: 2, leash: 4, seen: 1 }
     ])('%j is out of its reach and sees the ground it wanders', ({ arena, cover, spawn, size, wander, leash, seen }) => {
         const ground = groundOf(arena);
         const open = walked(ground, { x: cover.stands[0]!.x, z: cover.stands[0]!.z }, 1, within(spawn, 60));

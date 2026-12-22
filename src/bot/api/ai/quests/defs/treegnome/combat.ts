@@ -17,7 +17,8 @@ const warlord = foeByNpc(WARLORD_ID)!;
 /** By hand with Protect from Melee flicked, or with Strikes from where he never follows. */
 export const WARLORD_FIGHT: OpenFight = {
     melee: { foe: warlord, flick: true },
-    cast: [{ npc: WARLORD_ID, castTicks: 20 }]
+    cast: [{ npc: WARLORD_ID, castTicks: 20 }],
+    cover: COVERS.khazardWarlord
 };
 
 const WARLORD_STEP: FightStep = {
