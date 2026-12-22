@@ -49,11 +49,10 @@ behind a rock. The tiles other fights cast from, and how they are checked, are i
 
 ## Prayer
 
-A quest declaring `pray: { protect, potions }` keeps that protection up through its fights: Protect
-from Melee is [flicked](prayer-flicking.md), the other two are held, or pressed afresh by a fight
-that casts. Food comes first, then prayer. `optional: true` marks a quest whose fights are won
-without it, so preparation does not train the level. Quest fights come in three shapes and
-`prayerUpkeep()` is called from each:
+A quest declaring `pray: { protect, potions }` keeps that protection up through its fights,
+[flicked](prayer-flicking.md) so that it costs no points. Food comes first, then prayer.
+`optional: true` marks a quest whose fights are won without it, so preparation does not train the
+level. Quest fights come in three shapes and `prayerUpkeep()` is called from each:
 
 | Fight shape | Called from | Quests |
 |---|---|---|

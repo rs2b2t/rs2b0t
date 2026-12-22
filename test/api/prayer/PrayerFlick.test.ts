@@ -9,13 +9,16 @@ import { Scheduler } from '#/bot/runtime/Scheduler.js';
 const MELEE = 'Protect from Melee';
 const MELEE_COM = 5623;
 const MELEE_VARP = 97;
+const MAGIC = 'Protect from Magic';
+const MAGIC_COM = 5621;
+const MAGIC_VARP = 95;
 const SELF_SLOT = 5;
 /** A rate-4 melee npc in the combat table. */
 const WARLORD = 477;
 
 let sent: string[] = [];
 let up = false;
-let arriving = false;
+let arriving = 0;
 let blows: { damage: number; until: number }[] = [];
 let foes: NpcSnapshot[] = [];
 let facing = -1;
@@ -31,8 +34,8 @@ const foe = (index: number, over: Partial<NpcSnapshot> = {}): NpcSnapshot => ({
 /** One server tick: the press sent on the last look lands, the foe swings if told to, the client looks. */
 function tick(swing: 'none' | 'swing' = 'none'): void {
     BotHost.tickCount++;
-    if (arriving) up = !up;
-    arriving = false;
+    if (arriving % 2 === 1) up = !up;
+    arriving = 0;
     if (swing === 'swing') blows = [{ damage: up ? 0 : 9, until: BotHost.tickCount * 30 + 70 }];
     ticker?.();
 }
@@ -40,7 +43,7 @@ function tick(swing: 'none' | 'swing' = 'none'): void {
 beforeEach(() => {
     sent = [];
     up = false;
-    arriving = false;
+    arriving = 0;
     blows = [];
     foes = [foe(7)];
     facing = 7;
@@ -55,10 +58,10 @@ beforeEach(() => {
     spyOn(reader, 'selfFaceEntity').mockImplementation(() => facing);
     spyOn(reader, 'selfBlows').mockImplementation(() => blows);
     spyOn(reader, 'modals').mockImplementation(() => ({ main: -1, side: -1, chat }));
-    spyOn(reader, 'varp').mockImplementation(id => (id === MELEE_VARP && up ? 1 : 0));
+    spyOn(reader, 'varp').mockImplementation(id => ((id === MELEE_VARP || id === MAGIC_VARP) && up ? 1 : 0));
     spyOn(Skills, 'effective').mockReturnValue(20);
     spyOn(Skills, 'level').mockReturnValue(43);
-    spyOn(actions, 'ifButton').mockImplementation(com => { sent.push(`button ${com}`); arriving = true; return true; });
+    spyOn(actions, 'ifButton').mockImplementation(com => { sent.push(`button ${com}`); arriving++; return true; });
     spyOn(Input, 'interactNpc').mockImplementation((index, op) => { sent.push(`npc ${index} op ${op}`); return true; });
 });
 
@@ -85,6 +88,19 @@ describe('PrayerFlick', () => {
         }
         expect(blows[0].damage).toBe(0);
         expect(ups.slice(9)).toEqual([false, false, true, true, false, false, true, true, false, false, true, true]);
+    });
+
+    test('against a caster ten tiles off it stays up, pressed down and up in one tick with the attack behind it', () => {
+        foes = [foe(7, { distance: 10 })];
+        PrayerFlick.start(MAGIC);
+        const pressed = `button ${MAGIC_COM}`;
+        expect(sent).toEqual([pressed, 'npc 7 op 2']);
+        sent = [];
+        for (let t = 1; t <= 12; t++) {
+            tick(t % 4 === 1 && t > 1 ? 'swing' : 'none');
+            expect(up).toBe(true);
+        }
+        expect(sent).toEqual(Array(4).fill([pressed, pressed, 'npc 7 op 2']).flat());
     });
 
     test('with no target it raises the prayer once and holds it, so a walk out is never interrupted', () => {

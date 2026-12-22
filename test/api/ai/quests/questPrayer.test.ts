@@ -170,11 +170,11 @@ describe('prayerUpkeep', () => {
         mock.restore();
     });
 
-    test('Protect from Melee is flicked once, and that spends no tick', async () => {
-        setQuestPrayer({ protect: 'melee' }, null);
+    test.each(['melee', 'missiles', 'magic'] as const)('the protection from %s is flicked once, and that spends no tick', async protect => {
+        setQuestPrayer({ protect }, null);
         expect(await prayerUpkeep()).toBe(false);
         expect(await prayerUpkeep()).toBe(false);
-        expect(calls).toEqual(['flick Protect from Melee']);
+        expect(calls).toEqual([`flick ${PROTECTION_NAME[protect]}`]);
     });
 
     test('the flick ends with the fight', async () => {
@@ -185,11 +185,6 @@ describe('prayerUpkeep', () => {
         expect(calls).toEqual(['flick Protect from Melee', 'stop']);
     });
 
-    test('the other two protections are held', async () => {
-        setQuestPrayer({ protect: 'magic' }, null);
-        expect(await prayerUpkeep()).toBe(true);
-        expect(calls).toEqual(['raise Protect from Magic']);
-    });
 
     test('a fight that casts its own spells keeps Protect from Melee steady', async () => {
         holdProtection('melee', true);

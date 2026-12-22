@@ -7,14 +7,18 @@ import { Scheduler } from '../../runtime/Scheduler.js';
 import { PLAYER_FACE_BASE } from '../game/Game.js';
 import { opIndex } from '../model/Interactable.js';
 import { FlickTimer, SETTLE_TICKS, type FlickLook } from './flickTimer.js';
-import { Prayer, pressPrayer } from './Prayer.js';
+import { Prayer, pressPrayer, PROTECT_FROM_MELEE } from './Prayer.js';
 
 /** Why: an npc this near can step in and swing before the next look, so it counts as on the account from here. */
 const REACH = 3;
+/** Tiles from which arrows and spells come. */
+const SHOT_REACH = 10;
 
 interface Run {
     prayer: string;
     timer: FlickTimer;
+    /** Tiles within which an npc facing the account is on it. */
+    reach: number;
     seenUntil: number;
     /** The tick it was told to end on; 0 while it runs. */
     endedAt: number;
@@ -30,10 +34,10 @@ function target(): NpcSnapshot | undefined {
     return reader.npcs().find(npc => npc.index === facing && opIndex(npc.ops, 'Attack') !== -1);
 }
 
-function onAccount(): NpcSnapshot[] {
+function onAccount(reach: number): NpcSnapshot[] {
     const me = PLAYER_FACE_BASE + reader.selfSlot();
     return reader.npcs()
-        .filter(npc => npc.faceEntity === me && npc.distance <= REACH + Math.floor(npc.size / 2)
+        .filter(npc => npc.faceEntity === me && npc.distance <= reach + Math.floor(npc.size / 2)
             && opIndex(npc.ops, 'Attack') !== -1 && !(npc.health === 0 && npc.totalHealth > 0))
         .sort((a, b) => a.distance - b.distance);
 }
@@ -41,7 +45,7 @@ function onAccount(): NpcSnapshot[] {
 function look(r: Run): FlickLook {
     const fresh = reader.selfBlows().filter(blow => blow.until > r.seenUntil);
     r.seenUntil = Math.max(r.seenUntil, ...fresh.map(blow => blow.until));
-    const foes = onAccount();
+    const foes = onAccount(r.reach);
     return {
         tick: BotHost.tickCount,
         blows: fresh.length,
@@ -89,13 +93,15 @@ function onTick(): void {
     }
     // Why: the button closes any open box, so with nothing on the account a dialogue is left alone.
     if (r.endedAt === 0 && seen.attackers === 0 && boxOpen()) return;
-    if (r.timer.next(seen) === 'none') return;
+    const press = r.timer.next(seen);
+    if (press === 'none') return;
+    if (press === 'renew') pressPrayer(r.prayer);
     if (r.endedAt > 0) pressPrayer(r.prayer);
     else pressAndStrikeOn(r.prayer);
 }
 
 /**
- * Keeps one protection prayer up only for the ticks a foe swings on, so it stops every blow and drains nothing.
+ * Stops every blow, arrow or spell its protection prayer is for and drains nothing while the account fights.
  * @see docs/reference/prayer-flicking.md
  */
 export const PrayerFlick = {
@@ -113,7 +119,12 @@ export const PrayerFlick = {
         if (this.running(prayer) || !Prayer.available(prayer)) return;
         detach();
         const seenUntil = Math.max(0, ...reader.selfBlows().map(blow => blow.until));
-        run = { prayer, timer: new FlickTimer(), seenUntil, endedAt: 0, script: Scheduler.active, unsubscribe: BotHost.addTickListener(onTick) };
+        // Why: only a melee blow lands in the tick it is decided, so it alone shows the foe's beat.
+        const timed = prayer === PROTECT_FROM_MELEE;
+        run = {
+            prayer, timer: new FlickTimer(timed), reach: timed ? REACH : SHOT_REACH, seenUntil, endedAt: 0,
+            script: Scheduler.active, unsubscribe: BotHost.addTickListener(onTick)
+        };
         onTick();
     },
 

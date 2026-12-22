@@ -140,10 +140,6 @@ export async function underProtection<T>(kind: ProtectionKind, leg: () => Promis
     }
 }
 
-/** Why: only a melee blow lands in the tick it is decided, so it alone shows the foe's beat; arrows and spells are held against. */
-function flicks(kind: ProtectionKind): boolean {
-    return kind === 'melee' && !QuestPrayerState.steady;
-}
 
 /** Spend at most one tick holding the running quest's protection prayer. True when a tick was spent. */
 export async function prayerUpkeep(): Promise<boolean> {
@@ -165,7 +161,7 @@ export async function prayerUpkeep(): Promise<boolean> {
         return false;
     }
     const inCombat = reader.inCombat();
-    const flick = flicks(pray.protect) && (inCombat || held !== null);
+    const flick = !QuestPrayerState.steady && (inCombat || held !== null);
     if (!flick) {
         PrayerFlick.stop();
     }
