@@ -390,6 +390,19 @@ describe('Horror from the Deep — teleport kit', () => {
         expect(runeKit(snap({ bankKnown: false }), true)?.kind).toBe('scanBank');
     });
 
+    test('a stall at Aubury still prioritizes banked Death runes and leaves other rune purchases alone', () => {
+        const stalled = { tile: { x: 3254, z: 3401, level: 0 }, noProgress: 2 };
+        const banked = snap({ invIds: [[560, 29]], bankIds: [[560, 51]] });
+        expect(runeKit({ ...banked, ...stalled }, false)).toMatchObject({ kind: 'withdraw', items: [{ id: 560, qty: 51 }] });
+        const chaos = snap({ invIds: [[562, 0]] });
+        expect(runeKit({ ...chaos, ...stalled }, false)).toMatchObject({ kind: 'buy', item: 'Chaos rune', shop: { npc: 'Aubury' } });
+    });
+
+    test('a partial purchase at Betty keeps the remaining Death rune order there', () => {
+        const partial = snap({ tile: { x: 3012, z: 3259, level: 0 }, invIds: [[560, 32]] });
+        expect(runeKit(partial, false)).toMatchObject({ kind: 'buy', item: 'Death rune', qty: 48, shop: { npc: 'Betty' } });
+    });
+
     test('never rides the coin trip — that loop parks the quest', () => {
         // `smithNails` banks the pack for ore and law is not on its keep-list, so
         // a per-tick law top-up and the nails leg undo each other forever.

@@ -1,3 +1,4 @@
+import { reader } from '../../../../../adapter/ClientAdapter.js';
 import { Game } from '../../../../game/Game.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
 import { Skills } from '../../../../skills/Skills.js';
@@ -198,7 +199,7 @@ export async function enterTirannwn(log: (m: string) => void): Promise<boolean> 
     if (area === 'tirannwn') {
         return true;
     }
-    if (area === 'pit') {
+    if (area === 'pit' || (area === 'pass' && regicideArea(reader.serverTile()) === 'pit')) {
         return climbOutOfPit(log);
     }
     if (area === 'voyage') {

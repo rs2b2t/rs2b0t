@@ -14,6 +14,7 @@ import { evaluate } from '#/bot/api/ai/quests/EligibilityEvaluator.js';
 import { flagValue, hasFlag } from '#/bot/api/ai/quests/engine/types.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { QuestLoadout } from '#/bot/api/ai/quests/gear.js';
+import { itemName } from '#/bot/data/itemName.js';
 import type { QuestProgress, QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { decisionSnapshot } from './decision-snapshot.fixture.js';
 
@@ -294,6 +295,68 @@ describe('shilo decide — provisioning', () => {
             bank: FOOD_BANK
         }));
         expect(withdrawn(step)).toEqual([{ name: 'Lobster', qty: 8 }]);
+    });
+
+    test('at Ardougne a full pack banks clutter before drawing the eighth shark', () => {
+        const restore = stubProps(QuestFood, { name: 'Shark' });
+        try {
+            const invIds = new Map([
+                [2372, 1], [2376, 1], [946, 1], [401, 1], [385, 7], [2396, 1],
+                [1275, 1], [233, 1], [303, 1], [3150, 9], [995, 2000], [526, 3]
+            ]);
+            const s = snapshot({
+                progress: progress(SV_STAGE.STARTED), tile: at(2615, 3332),
+                invIds, inv: new Map(Array.from(invIds, ([id, qty]) => [itemName(id).toLowerCase(), qty])),
+                freeSlots: 0, bank: new Map([['shark', 984], ['lobster', 23]])
+            });
+            const step = decide(s);
+            expect(step).toMatchObject({ kind: 'deposit', exactKeep: true });
+            if (step.kind !== 'deposit') return;
+            const kept = new Map([...s.inv].filter(([name]) => step.keep.includes(name)));
+            expect(kept).toEqual(new Map([['shark', 7], ['coins', 2000], ['bones', 3]]));
+            const keptIds = new Map([[385, 7], [995, 2000], [526, 3]]);
+            expect(withdrawn(decide({ ...s, inv: kept, invIds: keptIds, freeSlots: 17 })))
+                .toEqual([{ name: 'Shark', qty: 1 }]);
+        } finally {
+            restore();
+        }
+    });
+
+    test('stage 7 makes room for the lobster top-up before recovering the banked bone shard', () => {
+        const restore = stubProps(QuestFood, { name: 'Lobster' });
+        try {
+            const pack = (invIds: Map<number, number>, freeSlots: number) => snapshot({
+                progress: progress(SV_STAGE.ENTERED_AH_ZA_RHOON, ['read-tattered', 'read-crumpled']),
+                tile: at(2615, 3332), invIds, freeSlots,
+                inv: new Map(Array.from(invIds, ([id, qty]) => [itemName(id).toLowerCase(), qty])),
+                bank: new Map([['lobster', 28], ['bone shard', 1]]),
+                bankIds: new Map([[379, 28], [604, 1]])
+            });
+            const full = new Map([
+                [2372, 1], [2376, 1], [946, 1], [385, 3], [2396, 1], [401, 1], [379, 6],
+                [1275, 1], [233, 1], [303, 1], [3150, 7], [995, 2000], [526, 3]
+            ]);
+            const step = decide(pack(full, 0));
+            expect(step).toMatchObject({ kind: 'deposit', exactKeep: true });
+            if (step.kind !== 'deposit') return;
+            const kept = new Map([...full].filter(([id]) => step.keep.includes(itemName(id).toLowerCase())));
+            expect(kept).toEqual(new Map([[379, 6], [995, 2000], [526, 3]]));
+            expect(withdrawn(decide(pack(kept, 18)))).toEqual([{ name: 'Lobster', qty: 2 }]);
+            kept.set(379, 8);
+            expect(withdrawn(decide(pack(kept, 16)))).toEqual([{ name: 'Bone shard', id: 604, qty: 1 }]);
+        } finally {
+            restore();
+        }
+    });
+
+    test('with only protected items it draws as much food as fits and stops when full', () => {
+        const pack = (food: number) => snapshot({
+            progress: progress(SV_STAGE.STARTED), tile: MAINLAND, bank: FOOD_BANK,
+            invIds: carrying([SV_ITEM.ROPE.id, 17], [379, food]),
+            inv: new Map([['coins', 5000], ['bones', 3], ['rope', 17], ['lobster', food]]), freeSlots: 7 - food
+        });
+        expect(withdrawn(decide(pack(6)))).toEqual([{ name: 'Lobster', qty: 1 }]);
+        expect(decide(pack(7)).kind).not.toBe('withdraw');
     });
 
     test('an empty larder never holds up the legs before the tomb', () => {

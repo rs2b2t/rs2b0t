@@ -1,4 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Game } from '#/bot/api/game/Game.js';
+import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { stubProps } from '../../../../lib/stubSingletons.js';
+import { item } from '../startup-bank.fixture.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import {
     WATERFALL_STAGE,
@@ -509,6 +516,37 @@ describe('exact object-ID collisions', () => {
 });
 
 describe('Glarial tomb stripping and recovery', () => {
+    test('stays in the Golrie conversation through the six ticks spent searching the junk', async () => {
+        const step = decide(snapshot({ stage: WATERFALL_STAGE.READ_BOOK, tile: [2515, 9580], inv: [[ITEM.GOLRIE_KEY, 1]] }));
+        if (step.kind !== 'custom') throw new Error('expected the Golrie step');
+        let page = 0;
+        let ticks = 0;
+        const visible = () => page < 4 || (ticks >= 6 && page < 6);
+        const undo = [
+            stubProps(Game, { tile: () => new Tile(2515, 9580) }),
+            stubProps(reader, { inventory: () => [page < 6 ? item(293, 'A key', 0) : item(294, "Glarial's pebble", 0)] }),
+            stubProps(Traversal, { walkResilient: async () => true }),
+            stubProps(ChatDialog, {
+                isOpen: visible, canContinue: visible, options: () => [],
+                continue: async () => { page++; return true; }
+            }),
+            stubProps(Execution, {
+                delayTicks: async n => { ticks += n; },
+                delayUntil: async (check, ms = 6000) => {
+                    const end = ticks + Math.floor(ms / 600);
+                    while (!check() && ticks < end) ticks++;
+                    return check();
+                }
+            })
+        ];
+        try {
+            const ok = await step.run(() => {});
+            expect({ page, ok }).toEqual({ page: 6, ok: true });
+        } finally {
+            for (const restore of undo.reverse()) restore();
+        }
+    });
+
     test('withdraws the exact pebble ID when it is banked', () => {
         const step = withdrawal(decide(snapshot({
             stage: WATERFALL_STAGE.READ_BOOK,

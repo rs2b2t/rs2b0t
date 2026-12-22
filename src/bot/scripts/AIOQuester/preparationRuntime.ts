@@ -1,4 +1,7 @@
-import type { WorldTile } from '../../adapter/ClientAdapter.js';
+import { reader, type WorldTile } from '../../adapter/ClientAdapter.js';
+import { RUBY_GP } from '../../api/ai/quests/defs/familycrest/supplies.js';
+import { inCaves, leavePothole } from '../../api/ai/quests/defs/junglepotion.js';
+import { buyMarketItem } from '../AccountLeveler/market.js';
 import { Traversal } from '../../api/walking/Traversal.js';
 import Tile from '../../geometry/Tile.js';
 import { levelerTravelZones } from '../AccountLeveler/travel.js';
@@ -11,7 +14,9 @@ import { Game } from '../../api/game/Game.js';
 import { Inventory } from '../../api/inventory/Inventory.js';
 import { Skills } from '../../api/skills/Skills.js';
 import { Sustain } from '../../api/sustain/Sustain.js';
+import { HOME_ARRIVE_RADIUS } from '../../api/tasks/Anchor.js';
 import { Quests } from '../../api/ui/questlog/Quests.js';
+import { MINING_LOCATIONS } from '../../data/miningLocations.js';
 import { BotHost } from '../../runtime/BotHost.js';
 import { ScriptActivity } from '../../runtime/ScriptActivity.js';
 import { ScriptAborted } from '../../runtime/ScriptContext.js';
@@ -59,9 +64,11 @@ export class QuestPreparation {
     private readonly memory = emptyMemory();
     private plan: ActivityPlan | null = null;
     private request = '';
-    private gatherVials = false;
+    private readonly unavailableItems = new Set<string>();
+    private preferOwnedMelee = false;
     private signature = '';
     private progressAt = 0;
+    private pendingMine?: Tile;
     private failures = 0;
     private interruption: string | null = null;
     private stopped = false;
@@ -80,7 +87,8 @@ export class QuestPreparation {
         if (key !== this.request) {
             this.reset();
             this.request = key;
-            this.gatherVials = false;
+            this.unavailableItems.clear();
+            this.preferOwnedMelee = false;
             this.failures = 0;
         }
         const generation = this.generation;
@@ -99,8 +107,9 @@ export class QuestPreparation {
                     this.progressAt = this.environment.now();
                     this.failures = 0;
                 }
+                const combatReady = plan.combatTarget !== undefined && (s.combatLevel ?? 0) >= plan.combatTarget;
                 const reached = plan.output ? stockOf(s, plan.output.item) >= plan.output.count
-                    : !!plan.prerequisiteLevels && Object.entries(plan.prerequisiteLevels).every(([skill, level]) => s.levels[skill] >= level);
+                    : combatReady || !!plan.prerequisiteLevels && Object.entries(plan.prerequisiteLevels).every(([skill, level]) => s.levels[skill] >= level);
                 if (reached && this.environment.canStop()) {
                     this.memory.recent = [...this.memory.recent, plan.id].slice(-6);
                     this.reset();
@@ -108,9 +117,16 @@ export class QuestPreparation {
                     return 'working';
                 }
                 if (this.activity.outcome) return this.fail(this.activity.outcome.reason);
+                const here = this.pendingMine && Game.tile();
+                if (this.pendingMine && here && this.pendingMine.distanceTo(here) <= HOME_ARRIVE_RADIUS) {
+                    this.pendingMine = undefined;
+                    this.progressAt = this.environment.now();
+                }
                 if (this.environment.now() - this.progressAt > 180000) return this.fail(`No progress for three minutes: ${plan.label}`);
                 await this.environment.eat(plan.food);
+                const travellingToPothole = plan.script === 'RoguesPurse' && !inCaves(Game.tile());
                 await this.activity.loop();
+                if (travellingToPothole && inCaves(Game.tile())) this.progressAt = this.environment.now();
                 if (this.interruption) {
                     const reason = this.interruption;
                     this.interruption = null;
@@ -119,11 +135,14 @@ export class QuestPreparation {
                 if (!this.activity.child) this.options.restoreHooks?.();
                 return 'working';
             }
+            this.queue = [];
             this.setStatus('Checking bank for quest preparation');
             await this.environment.bank();
             if (generation !== this.generation) return 'working';
             const snapshot = this.environment.snapshot();
-            const decision = planPreparation(this.gatherVials ? { ...snapshot, unavailableItems: [...snapshot.unavailableItems ?? [], 'vial of water'] } : snapshot, request, this.memory);
+            const unavailableItems = [...snapshot.unavailableItems ?? [], ...this.unavailableItems];
+            const preferOwnedMelee = snapshot.preferOwnedMelee || this.preferOwnedMelee;
+            const decision = planPreparation({ ...snapshot, unavailableItems, preferOwnedMelee }, request, this.memory);
             if (decision.kind === 'blocked') throw new PreparationError(decision.reason);
             if (decision.kind === 'refresh') return this.fail('Bank contents did not load');
             if (decision.kind === 'complete') {
@@ -152,6 +171,8 @@ export class QuestPreparation {
             const meta = this.environment.meta(decision.plan.script);
             if (!meta || decision.plan.script === 'AIOQuester') throw new PreparationError(`Unsupported preparation activity ${decision.plan.script}`);
             this.signature = this.environment.progress(decision.plan);
+            this.pendingMine = decision.plan.id === 'quest-gold-ore'
+                ? MINING_LOCATIONS.find(mine => mine.name === decision.plan.settings.location)?.spot : undefined;
             this.progressAt = this.environment.now();
             this.setStatus(this.queue[0]);
             await this.activity.start(meta, decision.plan.settings);
@@ -167,8 +188,16 @@ export class QuestPreparation {
                 this.reset();
                 throw error;
             }
-            if (error instanceof SupplyStockError && error.items.includes('vial of water') && !this.gatherVials) {
-                this.gatherVials = true;
+            if (error instanceof SupplyStockError && this.plan?.settings.combatStyle === 'melee') {
+                for (const need of this.plan.needs) {
+                    const item = need.item.toLowerCase();
+                    if (!need.equip || !error.items.includes(item)) continue;
+                    this.unavailableItems.add(item);
+                    this.preferOwnedMelee = true;
+                }
+            }
+            if (error instanceof SupplyStockError && error.items.includes('vial of water') && !this.unavailableItems.has('vial of water')) {
+                this.unavailableItems.add('vial of water');
                 this.reset();
                 this.setStatus('Vial suppliers are out of stock; gathering empty vials to fill');
                 return 'working';
@@ -217,6 +246,11 @@ export class QuestPreparation {
     }
 }
 
+export async function exitPreparationActivity(log: (message: string) => void): Promise<void> {
+    await exitQuestArena(log);
+    if (!(await leavePothole(log))) throw new Error('Could not climb out of the Pothole Dungeon');
+}
+
 function gameEnvironment(log: (message: string) => void, wilderness: boolean): PreparationEnvironment {
     const stock = new LevelerStock();
     const supplies = {
@@ -228,7 +262,7 @@ function gameEnvironment(log: (message: string) => void, wilderness: boolean): P
     const observe = () => stock.observe(Bank.items(), Bank.ready());
     const snapshot = (): LevelerSnapshot => {
         observe();
-        return { levels: Object.fromEntries(enabledSkills.map(skill => [skill, Skills.level(skill)])),
+        return { levels: Object.fromEntries(enabledSkills.map(skill => [skill, Skills.level(skill)])), combatLevel: reader.combatLevel(),
             stock: stock.total([...Inventory.items(), ...Equipment.items()]), bankReady: stock.ready,
             quests: Object.fromEntries(Quests.all().map(quest => [quest.name, quest.status === 'complete'])),
             target: 99, wilderness, seersWorld: dragonArmourTrip.world() === 1, now: Date.now() };
@@ -237,18 +271,34 @@ function gameEnvironment(log: (message: string) => void, wilderness: boolean): P
         snapshot,
         bank: async () => {
             unsubscribe ??= BotHost.addFrameListener(observe);
-            await exitQuestArena(log);
+            await exitPreparationActivity(log);
             if (!(await supplies.bank())) throw new Error('Cannot open bank for quest preparation');
             observe();
         },
         prepare: async plan => {
             await provision(plan, supplies, event => log(event.message));
             if (plan.travel && !(await supplies.walk(plan.travel))) throw new Error(`Cannot reach ${plan.label}`);
+            if (plan.id === 'quest-rubies' && plan.output?.id !== undefined) {
+                if (!(await supplies.bank())) throw new Error('Cannot check rubies at Seers bank');
+                await supplies.deposit({ retryClosedBank: true });
+                const id = plan.output.id;
+                const quantity = plan.output.count - Bank.countById(id);
+                if (quantity <= 0) return;
+                if (!(await Bank.close()) || dragonArmourTrip.world() !== 1) throw new PreparationError('Seers shopping requires World 1 and a closed bank');
+                const result = await buyMarketItem({ world: 1, id, quantity, exactQuantity: true, reserve: Number(plan.settings.reserve), maxUnitPrice: RUBY_GP, log });
+                if (result !== 'bought') throw new Error(`Seers Market Ruby order: ${result}`);
+                if (!(await supplies.bank())) throw new Error('Cannot bank rubies at Seers');
+                await supplies.deposit({ retryClosedBank: true });
+            }
             if (plan.id === 'quest-rune-axe' && plan.output?.id !== undefined) {
                 const axe = { id: plan.output.id, name: plan.output.item };
                 const result = await shopHuntSupply({ name: axe.name, choices: [axe], quantity: 1,
                     stocked: async () => !!await pickOwnedArmour([axe]) }, log);
-                if (result.status === 'failed') throw new PreparationError(result.reason);
+                if (result.status === 'failed') {
+                    if (!result.unavailable) throw new PreparationError(result.reason);
+                    await Execution.delayTicks(10);
+                    throw new Error(result.reason);
+                }
             }
         },
         invalidate: () => stock.invalidate(),

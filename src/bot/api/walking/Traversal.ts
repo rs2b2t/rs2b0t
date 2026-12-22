@@ -18,6 +18,7 @@ import { recoverBoatFare } from './karamjaRecovery.js';
  */
 export interface WalkResilientOptions {
     radius: number;
+    interruptDuringEventHandling?: boolean;
     attempts?: number;
     timeoutMs?: number;
     sceneRadius?: number;
@@ -128,7 +129,7 @@ export const Traversal = {
 
         for (let iter = 0; iter < 100_000; iter++) {
             await Sustain.run();
-            if (EventSignal.pending()) {
+            if (EventSignal.pending({ includeHandling: opts.interruptDuringEventHandling ?? false })) {
                 log('walk interrupted by a runtime event — yielding to the runtime');
                 WalkExecutor.lastOutcome = 'interrupted';
                 return false;

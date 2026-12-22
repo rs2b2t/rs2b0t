@@ -8,6 +8,7 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { afterDialogueAction, pickPreferred } from '../../exec/primitives.js';
+import { holdProtection, QuestPrayerState } from '../../prayer.js';
 import { PRAYER_SIP_AT } from './areas.js';
 
 export const PROTECT = {
@@ -111,14 +112,6 @@ async function sipPrayer(log: (m: string) => void): Promise<boolean> {
     return drank;
 }
 
-/** A tuna's worth of damage is enough to eat on; waiting spends the margin. */
-const EAT_AT_MISSING = 12;
-
-function hungry(): boolean {
-    const max = Skills.level('hitpoints');
-    return max > 0 && Skills.effective('hitpoints') <= max - EAT_AT_MISSING;
-}
-
 export interface FightPlan {
     what: string;
     /** The thing to hit, or null while it is out of range or not spawned. */
@@ -154,6 +147,9 @@ export async function fight(plan: FightPlan, log: (m: string) => void): Promise<
     let reported = -1;
     let swings = 0;
     let attacking = -1;
+    let dadInReach = false;
+    const previousProtection = QuestPrayerState.held;
+    if (QuestPrayerState.current) holdProtection(plan.protect);
     try {
         for (let i = 0; i < plan.guard; i++) {
             if (plan.won()) {
@@ -184,9 +180,10 @@ export async function fight(plan: FightPlan, log: (m: string) => void): Promise<
                 await prayers.hold();
                 continue;
             }
-            if (hungry()) {
+            const hp = Skills.effective('hitpoints');
+            if (hp > 0 && hp < Skills.level('hitpoints')) {
                 await Sustain.run();
-                continue;
+                if (Game.tick() !== now || Skills.effective('hitpoints') !== hp) continue;
             }
 
             const target = plan.target();
@@ -203,8 +200,12 @@ export async function fight(plan: FightPlan, log: (m: string) => void): Promise<
                 log(`${plan.what}: hp=${Skills.effective('hitpoints')}/${Skills.level('hitpoints')}`
                     + ` prayer=${Prayer.points()} attacks=${swings}`);
             }
-            // Why: melee keeps swinging on its own, so re-clicking the same target spends the tick's one action re-targeting.
-            // Why: Dad's slam knocks us 7 tiles clear and drops combat, which is when to re-issue.
+            // Why: Dad's slam breaks melee while the client's combat flag stays up for six seconds.
+            if (target.name === 'Dad') {
+                const inReach = target.distance() <= Math.floor(target.size / 2) + 1;
+                if (dadInReach && !inReach) attacking = -1;
+                dadInReach = inReach;
+            }
             if (target.index === attacking && Game.inCombat()) {
                 await Execution.delayTicks(1);
                 continue;
@@ -218,6 +219,7 @@ export async function fight(plan: FightPlan, log: (m: string) => void): Promise<
         log(`${plan.what}: gave up after ${plan.guard} ticks`);
         return false;
     } finally {
+        holdProtection(previousProtection);
         if (plan.won()) {
             await prayers.clear();
         }

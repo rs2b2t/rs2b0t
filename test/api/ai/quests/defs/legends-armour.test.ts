@@ -1,15 +1,39 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
+import { decide } from '#/bot/api/ai/quests/defs/legends/index.js';
 import { dressForCombat, junkIds } from '#/bot/api/ai/quests/defs/legends/supplies.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
+import { Quests } from '#/bot/api/ui/questlog/Quests.js';
 
-afterEach(() => spyOn(Skills, 'level').mockRestore());
+afterEach(() => {
+    spyOn(Skills, 'level').mockRestore();
+    spyOn(Quests, 'status').mockRestore();
+});
 
 function snap(overrides: Partial<QuestSnapshot> = {}): QuestSnapshot {
     return { journal: 'inProgress', inv: new Map(), invIds: new Map(), worn: new Set(),
         wornIds: new Set([1333, 1079, 1163, 1201, 1704]), attack: 70,
         bankKnown: true, bank: new Map(), bankIds: new Map(), noProgress: 0, bankCoins: 0, ...overrides };
 }
+
+test('stage 0 withdraws and equips the Dragonfire shield when it is the only shield', () => {
+    spyOn(Skills, 'level').mockReturnValue(40);
+    spyOn(Quests, 'status').mockImplementation(name => name === 'Lost City' ? 'complete' : 'unknown');
+    const invIds = new Map([[946, 1], [385, 6], [557, 2], [995, 5000]]);
+    const wornIds = new Set([1153, 1305, 1127, 1079]);
+    const bankIds = new Map([[1540, 1]]);
+    const state = snap({ journal: 'notStarted', stage: 0, tile: { x: 2615, z: 3332, level: 0 },
+        inv: new Map([['coins', 5000], ['shark', 6]]), invIds, wornIds, bankIds });
+
+    expect(decide(state)).toMatchObject({ kind: 'withdraw', items: [{ id: 1540, name: 'Dragonfire shield', qty: 1 }] });
+    bankIds.delete(1540);
+    invIds.set(1540, 1);
+    expect(junkIds(state)).not.toContain(1540);
+    expect(decide(state)).toEqual({ kind: 'equip', item: 'Dragonfire shield' });
+    invIds.delete(1540);
+    wornIds.add(1540);
+    expect(dressForCombat(state)).toBeNull();
+});
 
 test('withdraws lower armor when Rune is not owned', () => {
     spyOn(Skills, 'level').mockReturnValue(70);

@@ -3,10 +3,32 @@ import { reader } from '../../../../adapter/ClientAdapter.js';
 import { Bank } from '../../../bank/Bank.js';
 import { Execution } from '../../../execution/Execution.js';
 import { Inventory } from '../../../inventory/Inventory.js';
-import { describeTrims, packHoldings, planRoomTrims, withdrawSlots, type RoomKeep, type RoomTrim } from '../engine/room.js';
+import { liveCatalog, unnotedId } from '../../../market/catalog.js';
+import { BANK_SLOTS, describeTrims, packHoldings, planRoomTrims, withdrawSlots, type RoomKeep, type RoomTrim } from '../engine/room.js';
 import type { QuestStep } from '../engine/types.js';
 
 let stackableIds: ReadonlySet<number> | null = null;
+
+export async function drawToolsForBankSpace(tools: readonly number[], keepIds: Set<number>): Promise<boolean> {
+    if (!Bank.snapshotReady()) return true;
+    const bank = new Map(Bank.items().map(item => [item.id, item.count]));
+    const incoming = new Set<number>();
+    for (const item of Inventory.items()) {
+        if (keepIds.has(item.id)) continue;
+        const id = item.noted ? unnotedId(liveCatalog(), item.id) : item.id;
+        if (!bank.has(id)) incoming.add(id);
+    }
+    const short = bank.size + incoming.size - BANK_SLOTS;
+    if (short <= 0) return true;
+    const held = tools.filter(id => incoming.has(id) && Inventory.countById(id) === 1).slice(0, short);
+    const draw = tools.filter(id => bank.get(id) === 1 && !Inventory.countById(id)).slice(0, short - held.length);
+    if (held.length + draw.length < short || draw.length > Inventory.free()) return true;
+    for (const id of draw) {
+        if (!(await Bank.withdrawXById(id, 1))) return false;
+    }
+    for (const id of [...held, ...draw]) keepIds.add(id);
+    return true;
+}
 
 /** Stackability from the object cache, read once it has loaded. */
 export function cacheStackable(id: number): boolean {

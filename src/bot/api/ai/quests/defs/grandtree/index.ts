@@ -12,6 +12,7 @@ import {
     GT_OBJ,
     GT_PILLARS,
     GT_STAGE,
+    GT_TILE,
     HAZELMERE,
     NARNODE,
     NARNODE_UNDER,
@@ -91,12 +92,21 @@ export function karamjaFare(snap: QuestSnapshot): QuestStep | null {
     return (coins === 0 ? roomFor(snap, 1) : null) ?? draw;
 }
 
-// Why: the King re-issues twigs whenever none is held, and one already on its pillar counts as neither held nor lost, so only ask with an empty pack at stage 120.
-
 /** The next twig to lay, or null when the pack holds none. */
 function nextTwig(snap: QuestSnapshot): number | null {
     const index = GT_PILLARS.findIndex(p => held(snap, p.obj) > 0);
     return index === -1 ? null : index;
+}
+
+// Why: the King counts banked twigs when checking for replacements.
+function twigPrep(snap: QuestSnapshot): QuestStep | null {
+    if (snap.stage !== GT_STAGE.GIVEN_TWIGS) return null;
+    if (!snap.bankKnown) return nextTwig(snap) === null ? { kind: 'scanBank' } : null;
+    const items = GT_PILLARS
+        .filter(({ obj }) => !held(snap, obj) && bankedId(snap, obj) > 0)
+        .map(({ obj }) => ({ name: 'Twigs', id: obj, qty: 1 }));
+    if (!items.length) return null;
+    return roomFor(snap, items.length) ?? { kind: 'withdraw', items };
 }
 
 // Why: Anita re-issues the key and the chest re-issues the plans whenever neither the pack nor the bank holds one, so a death between the two only costs a walk.
@@ -143,7 +153,7 @@ export function decideAt(snap: QuestSnapshot, roundsSearched: number): QuestStep
     // Why: the twig legs live on Glough's pillar floor, a 7-tile pocket with no baked way off it, so the kit is bought on the ground before the first climb.
     // Why: a bank step decided in the pocket has no route and burns its budget proving so, so anyone up there still owing gear climbs back down for it.
     if ((stage === GT_STAGE.GIVEN_TWIGS || stage === GT_STAGE.UNLOCKED_TRAPDOOR) && !inCaves(snap.tile)) {
-        const kit = prepareStrikes(snap, keepList()) ?? demonKit(snap);
+        const kit = prepareStrikes(snap, keepList()) ?? demonKit(snap) ?? twigPrep(snap);
         if (kit) {
             return (snap.tile?.level ?? 0) > 0
                 ? custom("climb down out of Glough's tree for the kit", descendGloughTree)
@@ -204,7 +214,8 @@ export function decideAt(snap: QuestSnapshot, roundsSearched: number): QuestStep
         case GT_STAGE.UNLOCKED_TRAPDOOR:
             return custom('take the trapdoor and kill the Black Demon', fightBlackDemon);
         case GT_STAGE.DEFEATED_BLACK_DEMON:
-            return talkTo(NARNODE_UNDER);
+            // Why: Dialogue closes for seven ticks while the guard arrives and five while he checks the passage.
+            return talkTo({ ...NARNODE_UNDER, gapMs: 6000 });
         case GT_STAGE.SEARCHING_DACONIA:
             return held(snap, GT_OBJ.DACONIA) > 0
                 ? custom('give the King the Daconia rock', giveRock)
@@ -225,6 +236,11 @@ export const grandtree: QuestModule = {
     coinFloat: 2000,
     tools: [...GT_ITEMS, 'coins', ...STRIKE_RUNES],
     readStage: readGrandTreeStage,
+    resumeWithPack: snap => snap.stage === GT_STAGE.DEFEATED_BLACK_DEMON && inStronghold(snap.tile) && (snap.freeSlots ?? 0) > 0,
+    travelArea: tile => {
+        if (GT_TILE.caveLanding.distanceTo(tile) <= 3) return 'caveLanding';
+        return GT_TILE.narnodeUnder.distanceTo(tile) <= 3 ? 'narnodeUnder' : 'unknown';
+    },
     sustain: { foods: ['Lobster'], eatBelowHp: 0.6 },
     exit: leaveCaves,
     observe: (snap, step) => [

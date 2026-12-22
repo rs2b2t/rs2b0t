@@ -1,3 +1,4 @@
+import { ESSENCE, ESSENCE_ID, offeredEssence } from '../../data/runeEssence.js';
 import { itemName } from '#/bot/data/itemName.js';
 import { TaskBot, type Task } from '../../api/bot/Bot.js';
 import { Execution } from '../../api/execution/Execution.js';
@@ -5,7 +6,6 @@ import { Game, waitForPlayerTile } from '../../api/game/Game.js';
 import Tile from '../../geometry/Tile.js';
 import { RUNES as ALTARS } from '../../data/runeCraftLocations.js';
 import { Bank } from '../../api/bank/Bank.js';
-import { withdrawOp } from '../../api/bank/bankOps.js';
 import { ChatDialog } from '../../api/ui/dialogue/ChatDialog.js';
 import { Inventory, type InvItem } from '../../api/inventory/Inventory.js';
 import { Paint } from '../../paint/Paint.js';
@@ -21,8 +21,6 @@ import { ScriptRunner } from '../../runtime/ScriptRunner.js';
 import { SettingsStore, type SettingsSchema } from '../../runtime/Settings.js';
 import { fmtDuration } from '../../paint/paintLogic.js';
 
-const ESSENCE = 'Rune essence';
-const ESSENCE_ID = 1436; // blankrune (unnoted essence); the bank-note variant has a different id
 const RUINS = 'Mysterious ruins';
 const ALTAR = { name: 'Altar', op: 'Craft-rune' };
 const PORTAL = { name: 'Portal', op: 'Use' };
@@ -41,6 +39,7 @@ const ALTAR_PARK = 2; // the recipient camps this close to the altar so every ru
 
 interface RuneType {
     talisman: string;
+    talismanId: number;
     rune: string;
     level: number;
     ruins: Tile; // the Mysterious ruins loc, walk here + use the talisman
@@ -49,10 +48,10 @@ interface RuneType {
 
 // Each rune adds its runecraft row, ruins tile, and nearest bank.
 const RUNES: Record<string, RuneType> = {
-    'Air runes': { talisman: 'Air talisman', rune: 'Air rune', level: 1, ruins: new Tile(2988, 3294, 0), bank: new Tile(3013, 3355, 0) },
+    'Air runes': { ...ALTARS['Air rune'], ruins: new Tile(2988, 3294, 0), bank: new Tile(3013, 3355, 0) },
     'Water runes': { ...ALTARS['Water rune'], bank: new Tile(3093, 3243, 0) },
-    'Fire runes': { talisman: 'Fire talisman', rune: 'Fire rune', level: 14, ruins: new Tile(3310, 3252, 0), bank: new Tile(3269, 3167, 0) },
-    'Earth runes': { talisman: 'Earth talisman', rune: 'Earth rune', level: 9, ruins: new Tile(3303, 3477, 0), bank: new Tile(3253, 3420, 0) }
+    'Fire runes': { ...ALTARS['Fire rune'], ruins: new Tile(3310, 3252, 0), bank: new Tile(3269, 3167, 0) },
+    'Earth runes': { ...ALTARS['Earth rune'], ruins: new Tile(3303, 3477, 0), bank: new Tile(3253, 3420, 0) }
 };
 const RUNE_OPTIONS = Object.keys(RUNES);
 const MODES = ['Solo', 'Runner', 'Mule Recipient'];
@@ -69,12 +68,11 @@ function inTemple(): boolean {
 }
 // Count only unnoted essence; notes cannot be crafted or handed onward.
 function essCount(): number {
-    return Inventory.items().filter(i => i.id === ESSENCE_ID).reduce((s, i) => s + i.count, 0);
+    return Inventory.count(ESSENCE_ID);
 }
 // Everything else, including nameless cache misses, consumes an essence slot and is junk.
-function packJunk(keep: string[]): InvItem[] {
-    const kept = new Set(keep.map(s => s.toLowerCase()));
-    return Inventory.items().filter(i => !kept.has((i.name ?? '').toLowerCase()));
+function packJunk(keep: (string | number)[]): InvItem[] {
+    return Inventory.items().filter(i => !keep.includes(i.id) && (i.noted || !keep.includes(i.name ?? '')));
 }
 // Chat names may use nonbreaking spaces or underscores where entities use spaces.
 function sameName(a: string, b: string): boolean {
@@ -88,19 +86,28 @@ function playerNamed(name: string, range: number): Player | null {
 
 /** True when the pack holds the altar talisman plus one recipient load. */
 function runnerLoaded(bot: RuneCrafter): boolean {
-    return Inventory.contains(bot.talismanName()) && essCount() === TRADE_LOAD
-        && packJunk([bot.talismanName(), ESSENCE]).length === 0;
+    return Inventory.contains(bot.talismanId()) && essCount() === TRADE_LOAD
+        && packJunk([bot.talismanId(), ESSENCE_ID]).length === 0;
 }
 function altarLoc(): { tile(): Tile; distance(): number; interact(op: string): boolean | Promise<boolean> } | null {
     return Locs.query().name(ALTAR.name).action(ALTAR.op).nearest();
+}
+
+async function bankPackReady(bot: RuneCrafter): Promise<boolean> {
+    if (await Bank.backpackReady()) return true;
+    if (bot.countBankFail() >= MAX_BANK_FAILS) {
+        bot.requestFinish('RuneCrafter: bank backpack repeatedly unavailable');
+    } else {
+        bot.log('bank backpack unavailable, will retry');
+    }
+    return false;
 }
 
 async function openBank(bot: RuneCrafter): Promise<boolean> {
     const log = (m: string): void => bot.log(`  ${m}`);
     await bot.walkTo(bot.bankTile(), 3);
     if ((await Bank.openBooth(bot.bankTile(), BOOTH.name, BOOTH.op, log)) || (await Bank.openNearest(BOOTH.name, BOOTH.op, log))) {
-        bot.resetBankFail();
-        return true;
+        return bankPackReady(bot);
     }
     if (bot.countBankFail() >= MAX_BANK_FAILS) {
         bot.requestFinish('RuneCrafter: couldn\'t reach the bank — start nearer it');
@@ -112,38 +119,40 @@ async function openBank(bot: RuneCrafter): Promise<boolean> {
 
 // Deposit everything off the keep list, then prove it worked: a stack that refuses to
 // deposit silently shrinks every load from here on, so it stops the script instead.
-async function cleanPack(bot: RuneCrafter, keep: string[]): Promise<boolean> {
-    const kept = new Set(keep.map(s => s.toLowerCase()));
-    const deposit = (): Promise<void> => Bank.depositAllMatching(name => !kept.has(name.toLowerCase()), m => bot.log(`  ${m}`));
+async function cleanPack(bot: RuneCrafter, keep: (string | number)[]): Promise<boolean> {
+    const deposit = (): Promise<void> => {
+        const junk = new Set(packJunk(keep).map(item => item.id));
+        return Bank.depositAllMatching((_name, id) => junk.has(id), m => bot.log(`  ${m}`));
+    };
     await Bank.setNoteMode(false);
     await deposit();
+    if (!await bankPackReady(bot)) return false;
     if (packJunk(keep).length > 0) {
         // one more pass before calling it stuck: a click that landed late still shows in the side pack
         await deposit();
-        await Execution.delayUntil(() => packJunk(keep).length === 0, 2500);
+        await Execution.delayUntil(() => !Bank.isOpen() || packJunk(keep).length === 0, 2500);
+        if (!await bankPackReady(bot)) return false;
     }
     const left = packJunk(keep);
     if (left.length > 0) {
         bot.requestFinish(`RuneCrafter: ${left.length} item(s) would not deposit (${left.map(i => itemName(i.id, i.name)).join(', ')}) — the pack must hold only ${keep.join(' + ')}`);
         return false;
     }
+    bot.resetBankFail();
     return true;
 }
 
 async function ensureTalisman(bot: RuneCrafter): Promise<boolean> {
     const talisman = bot.talismanName();
-    if (Inventory.contains(talisman)) {
+    if (Inventory.contains(bot.talismanId())) {
         return true;
     }
     if (!(await Bank.waitReady(3000))) return false;
-    const tal = Bank.items().find(i => i.name?.toLowerCase() === talisman.toLowerCase());
-    if (!tal) {
+    if (!Bank.countById(bot.talismanId())) {
         bot.requestFinish(`RuneCrafter: no ${talisman} in the bank or pack`);
         return false;
     }
-    const op = withdrawOp(tal.ops, '1') ?? withdrawOp(tal.ops, 'any') ?? 'Withdraw-1';
-    await Bank.withdraw(talisman, op);
-    if (!(await Execution.delayUntil(() => Inventory.contains(talisman), 3000))) {
+    if (!(await Bank.withdrawX(bot.talismanId(), 1))) {
         bot.requestFinish(`RuneCrafter: the ${talisman} withdraw never landed`);
         return false;
     }
@@ -245,6 +254,7 @@ export default class RuneCrafter extends TaskBot {
     countTrade(essence: number): void { this.trades++; this.moved += essence; }
     countBankFail(): number { return ++this.bankFails; }
     resetBankFail(): void { this.bankFails = 0; }
+    talismanId(): number { return this.cfg.talismanId; }
     talismanName(): string { return this.cfg.talisman; }
     runeName(): string { return this.cfg.rune; }
     ruinsTile(): Tile { return this.cfg.ruins; }
@@ -257,7 +267,7 @@ export default class RuneCrafter extends TaskBot {
         return name;
     }
     // the recipient keeps the runes it crafts (one stack); everyone else banks them
-    muleKeep(): string[] { return [this.cfg.talisman, this.cfg.rune]; }
+    muleKeep(): (string | number)[] { return [this.cfg.talismanId, this.cfg.rune]; }
 
     async walkTo(dest: Tile, radius = 2): Promise<void> {
         const here = Game.tile();
@@ -313,16 +323,16 @@ class Exit implements Task {
     }
 }
 
-class BankTrip implements Task {
+export class BankTrip implements Task {
     constructor(private bot: RuneCrafter) {}
-    validate(): boolean { return !inTemple() && essCount() === 0; }
+    validate(): boolean { return !inTemple() && (essCount() === 0 || !Inventory.contains(this.bot.talismanId())); }
     async execute(): Promise<void> {
         this.bot.setStatus('banking');
         this.bot.log('heading to the bank');
         if (!(await openBank(this.bot))) { return; }
 
         const madeRunes = Inventory.count(this.bot.runeName());
-        if (!(await cleanPack(this.bot, [this.bot.talismanName()]))) { return; }
+        if (!(await cleanPack(this.bot, [this.bot.talismanId()]))) { return; }
         this.bot.countTrip();
         if (madeRunes > 0) {
             this.bot.log(`deposited ${madeRunes} ${this.bot.runeName()}s`);
@@ -330,13 +340,11 @@ class BankTrip implements Task {
         if (!(await ensureTalisman(this.bot))) { return; }
 
         if (!(await Bank.waitReady(3000))) return;
-        if (Bank.count(ESSENCE) === 0) {
+        if (Bank.countById(ESSENCE_ID) === 0) {
             this.bot.requestFinish('RuneCrafter: out of Rune essence in the bank');
             return;
         }
-        const ess = Bank.items().find(i => i.name?.toLowerCase() === ESSENCE.toLowerCase());
-        const op = (ess && withdrawOp(ess.ops, 'all')) ?? 'Withdraw-All';
-        if (!(await Bank.withdraw(ESSENCE, op)) || !(await Execution.delayUntil(() => essCount() > 0, 4000))) return;
+        if (!await Bank.withdrawLoad(ESSENCE_ID) || essCount() === 0) return;
         this.bot.log(`withdrew ${essCount()} rune essence (trip ${this.bot.tripsTotal()})`);
     }
 }
@@ -347,11 +355,15 @@ class Enter implements Task {
     constructor(private bot: RuneCrafter, private ready: () => boolean) {}
     validate(): boolean { return !inTemple() && this.ready(); }
     async execute(): Promise<void> {
+        if (!Inventory.contains(this.bot.talismanId())) {
+            this.bot.requestFinish(`RuneCrafter: need an unnoted ${this.bot.talismanName()}`);
+            return;
+        }
         this.bot.setStatus('heading to the ruins');
         this.bot.log('heading to the mysterious ruins');
         await this.bot.walkTo(this.bot.ruinsTile(), 1);
         const ruins = Locs.query().name(RUINS).nearest();
-        const talisman = Inventory.first(this.bot.talismanName());
+        const talisman = Inventory.first(this.bot.talismanId());
         if (!talisman) {
             this.bot.requestFinish(`RuneCrafter: no ${this.bot.talismanName()} in the pack — the altar can't be entered without one`);
             return;
@@ -444,11 +456,11 @@ class RunnerRestock implements Task {
         if (!(await openBank(this.bot))) { return; }
         // Why: the talisman is the only thing that stays, junk, the noted essence the bank hands back, and leftovers from the last delivery all go.
         // Why: the run then starts on one full load instead of dribbling 1-2 essence into a trade the recipient waited for.
-        if (!(await cleanPack(this.bot, [this.bot.talismanName()]))) { return; }
+        if (!(await cleanPack(this.bot, [this.bot.talismanId()]))) { return; }
         if (!(await ensureTalisman(this.bot))) { return; }
 
         if (!(await Bank.waitReady(3000))) return;
-        const banked = Bank.count(ESSENCE);
+        const banked = Bank.countById(ESSENCE_ID);
         if (banked === 0) {
             if (++this.emptyReads >= 3) {
                 this.bot.requestFinish('RuneCrafter: out of Rune essence in the bank (three reads)');
@@ -456,7 +468,7 @@ class RunnerRestock implements Task {
             return;
         }
         this.emptyReads = 0;
-        if (!(await Bank.withdrawX(ESSENCE, Math.min(TRADE_LOAD, banked, Inventory.free()))) || essCount() === 0) return;
+        if (!(await Bank.withdrawX(ESSENCE_ID, Math.min(TRADE_LOAD, banked, Inventory.free()))) || essCount() === 0) return;
         this.stocked = true;
         this.bot.countTrip();
         this.bot.log(`withdrew ${essCount()} essence (bank run ${this.bot.tripsTotal()})`);
@@ -492,7 +504,7 @@ class MuleTakeTrade implements Task {
             await Trade.decline();
             return;
         }
-        const theirEssence = Trade.theirOffer().filter(o => (o.name ?? '').toLowerCase() === ESSENCE.toLowerCase()).reduce((s, o) => s + Math.max(1, o.count), 0);
+        const theirEssence = offeredEssence(Trade.theirOffer());
         if (theirEssence <= 0) {
             if (Date.now() - this.openedAt > EMPTY_TRADE_MS) {
                 this.bot.log('trade partner never offered essence — declining so waiting runners get served');
@@ -546,7 +558,7 @@ class MuleAnswerRequest implements Task {
 class MuleDropJunk implements Task {
     constructor(private bot: RuneCrafter) {}
     // Essence is payload, and a delivery can land between two loops.
-    private junk(): InvItem[] { return packJunk([...this.bot.muleKeep(), ESSENCE]); }
+    private junk(): InvItem[] { return packJunk([...this.bot.muleKeep(), ESSENCE_ID]); }
     validate(): boolean { return inTemple() && !Trade.active() && this.junk().length > 0; }
     async execute(): Promise<void> {
         this.bot.setStatus('dropping random-event junk');
@@ -571,7 +583,7 @@ class MulePrepare implements Task {
     constructor(private bot: RuneCrafter) {}
     validate(): boolean {
         return !inTemple() && !Trade.active() && essCount() === 0
-            && (packJunk(this.bot.muleKeep()).length > 0 || !Inventory.contains(this.bot.talismanName()));
+            && (packJunk(this.bot.muleKeep()).length > 0 || !Inventory.contains(this.bot.talismanId()));
     }
     async execute(): Promise<void> {
         this.bot.setStatus('cleaning the pack at the bank');

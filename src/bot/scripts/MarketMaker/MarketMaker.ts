@@ -1275,8 +1275,7 @@ class Restock implements Task {
         for (const id of saleItems(want)) {
             const short = want.maxQty - this.bot.packCount(id);
             if (short <= 0) continue;
-            await Bank.withdrawXById(id, short);
-            // Why: note mode delivers the cert id, so Bank.withdrawXById waits on an id that never arrives and reports false on a withdrawal that worked.
+            await Bank.withdrawXById(id, short, notedId(this.bot.catalog(), id) ?? id);
             if (!(await Execution.delayUntil(() => this.bot.packCount(id) >= want.maxQty, 5_000))) {
                 this.bot.backOffBank(`${displayName(this.bot.catalog(), id)} ${this.bot.packCount(id)}/${want.maxQty}`);
             }

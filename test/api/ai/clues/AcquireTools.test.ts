@@ -16,6 +16,7 @@ let held: string[];
 let coordClueId: number | null;
 let playerTile: Tile;
 let walks: string[];
+let talks: string[];
 let groundSpades: Tile[];
 let takes: number;
 let npcByName: Record<string, { x: number; z: number }>;
@@ -86,7 +87,10 @@ const restoreNpcs = stubProps(Npcs, {
                         tile: () => new Tile(s.x, s.z, 0),
                         distance: () => new Tile(s.x, s.z, 0).distanceTo(playerTile),
                         actions: () => ['Talk-to'],
-                        interact: async () => true
+                        interact: async () => {
+                            talks.push(name);
+                            return true;
+                        }
                     }
                     : null;
             }
@@ -122,6 +126,7 @@ beforeEach(() => {
     coordClueId = COORD_CLUE_ID;
     playerTile = new Tile(2660, 3300, 0);
     walks = [];
+    talks = [];
     groundSpades = [];
     takes = 0;
     npcByName = {
@@ -169,10 +174,11 @@ describe('ensureCoordTools', () => {
         expect(await ensureCoordTools(() => {})).toBe(false);
         expect(walks).toEqual([]);
     });
-    test('none held -> visits the professor FIRST (learn), then Murphy for the sextant', async () => {
+    test('two unanswered lesson attempts stop the chain before the trip to Murphy', async () => {
         expect(await ensureCoordTools(() => {})).toBe(false);
         expect(walks[0]).toBe('2438,3186');
-        expect(walks).toContain('2668,3162');
+        expect(talks).toEqual(['Observatory professor', 'Observatory professor']);
+        expect(walks).not.toContain('2668,3162');
     });
     test('sextant+watch held -> straight to the professor for the chart, no Murphy/Kojo', async () => {
         held = ['Sextant', 'Watch'];

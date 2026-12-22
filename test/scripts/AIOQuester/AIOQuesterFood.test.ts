@@ -1,9 +1,40 @@
+import { Game } from '#/bot/api/game/Game.js';
+import { stubProps } from '../../lib/stubSingletons.js';
 import { expect, test } from 'bun:test';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Inventory, InvItem } from '#/bot/api/inventory/Inventory.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import AIOQuester from '#/bot/scripts/AIOQuester/AIOQuester.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
+import { waterfall } from '#/bot/api/ai/quests/defs/waterfall.js';
+import { QuestEngine } from '#/bot/api/ai/quests/engine/QuestEngine.js';
+import { questPreparationRequest } from '#/bot/api/ai/quests/engine/preparationPolicy.js';
+
+test('Waterfall draws stocked food after the coin withdrawal instead of training for the fallback', () => {
+    const original = QuestFood.name;
+    try {
+        const bot = new AIOQuester();
+        const engine = new QuestEngine(bot);
+        bot['engine'] = engine;
+        engine['lastBankCounts'] = new Map([['trout', 1]]);
+        bot.noteState([], 'waterfall', 'checking quest requirements', 0, 0);
+        expect(QuestFood.name).toBe('Lobster');
+        const bank = new Map<string, number>([['cake', 675], ['chocolate slice', 118], ['shrimps', 24], ['coins', 2245538],
+            ['rope', 1], ['air rune', 16549], ['earth rune', 1077], ['water rune', 1000]]);
+        engine['lastBankCounts'] = bank;
+        bot.noteState([], 'waterfall', 'withdraw Coins', 0, 0);
+        expect(questPreparationRequest(waterfall, bot.foodItem(), 'notStarted', bank)?.food).toBeUndefined();
+        const step = waterfall.decide({
+            journal: 'notStarted', stage: 0, tile: { x: 3092, z: 3244, level: 0 }, noProgress: 0,
+            inv: new Map([['coins', 500]]), invIds: new Map([[995, 500]]), worn: new Set(), freeSlots: 27,
+            bankKnown: true, bankCoins: 2245538, bank,
+            bankIds: new Map([[1891, 675], [1901, 118], [315, 24], [995, 2245538], [954, 1], [556, 16549], [557, 1077], [555, 1000]])
+        });
+        expect(step).toMatchObject({ kind: 'withdraw', items: [{ id: 1901, name: 'Chocolate slice', qty: 8 }] });
+    } finally {
+        QuestFood.name = original;
+    }
+});
 
 test('quest food overrides reach the module and the sustain policy together', () => {
     const original = QuestFood.name;
@@ -143,5 +174,30 @@ test('AIOQuester does not consume a stale selection after inventory changes', as
         Skills.effective = original.effective;
         Skills.level = original.level;
         Execution.delayUntil = original.delayUntil;
+    }
+});
+
+test('quest evidence retains health changes before the respawn', () => {
+    const bot = new AIOQuester();
+    bot['runningId'] = 'regicide';
+    let hp = 35;
+    const restores = [
+        stubProps(Game, { tile: () => ({ x: 2200, z: 3200, level: 0 }), inCombat: () => true }),
+        stubProps(Skills, { effective: () => hp }),
+        stubProps(Inventory, { items: () => [] })
+    ];
+    try {
+        bot['observeHealth'](1);
+        bot['observeHealth'](2);
+        hp = 7;
+        bot['observeHealth'](3);
+        bot['died'] = true;
+        hp = 35;
+        bot['observeHealth'](4);
+        expect(bot.failureEvidence().health).toMatchObject([
+            { tick: 1, hp: 35, food: 0 }, { tick: 3, hp: 7, combat: true, tile: { x: 2200, z: 3200 } }
+        ]);
+    } finally {
+        for (const restore of restores.reverse()) restore();
     }
 });

@@ -55,10 +55,11 @@ import {
     rubDove,
     rubShadow,
     searchCages,
+    takeGauntlets,
     throwDoll
 } from './doll.js';
 import { OUT_OF_CAGES, outstandingCrossing, takeNextCrossing } from './railings.js';
-import { bowWorn, drawGear, fromBank, kitShortfall, meleeCarried, sourceKit, wearGear } from './supplies.js';
+import { bowWorn, drawGear, emptyBowWorn, fromBank, kitShortfall, meleeCarried, sourceKit, wearGear } from './supplies.js';
 
 function flag(snap: QuestSnapshot, name: string): boolean {
     return snap.progress?.flags.has(name) ?? false;
@@ -128,7 +129,7 @@ function unicornLeg(snap: QuestSnapshot, area: UpassArea): QuestStep {
     if (held(snap, UP_ITEM.UNICORN_HORN) > 0 || badgesHeld(snap) > 0) {
         return paladinLeg();
     }
-    if (held(snap, UP_ITEM.RAILING) > 0 && snap.tile?.level === 0) {
+    if (snap.tile?.level === 0) {
         const flood = { adjacentOk: false, maxSteps: 2000 };
         const back = UP_TILE.UNICORN_TUNNEL_RETURN;
         if (back.distanceTo(snap.tile) <= 2) {
@@ -201,7 +202,7 @@ function dollLeg(snap: QuestSnapshot, area: UpassArea): QuestStep {
             return custom('climb down the wall tunnel to the dwarves', descendToDwarves);
         }
         if (held(snap, UP_ITEM.GAUNTLETS) === 0) {
-            return custom("take Klank's gauntlets", askKlank);
+            return custom("take Klank's gauntlets", takeGauntlets);
         }
         return held(snap, UP_ITEM.DWARF_BREW) === 0
             ? custom('fill the bucket with dwarf brew', fillBrew)
@@ -320,9 +321,10 @@ function stageStep(snap: QuestSnapshot, area: UpassArea, stage: number): QuestSt
                 if (inDwarvesCave(area)) {
                     return custom('climb back up out of the dwarves cave', ascendFromDwarves);
                 }
-                return insideIbanTemple(snap.tile)
-                    ? custom('throw the doll into the pit of the damned', throwDoll)
-                    : custom("open Iban's temple doors", openIbanDoor);
+                if (insideIbanTemple(snap.tile)) return custom('throw the doll into the pit of the damned', throwDoll);
+                const needsRobes = !carried(snap, UP_ITEM.ZAM_TOP) || !carried(snap, UP_ITEM.ZAM_BOTTOM);
+                const weapon = needsRobes && emptyBowWorn(snap) ? drawGear(snap, 'weapon') : null;
+                return weapon ?? custom("open Iban's temple doors", openIbanDoor);
             }
             return dollLeg(snap, area);
         case UP_STAGE.DEFEATED_IBAN:
@@ -352,6 +354,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
 export const upass: QuestModule = {
     resumeAt: inPassCavern,
     travelArea: tile => {
+        if (UP_TILE.ARDOUGNE_BANK.distanceTo(tile) <= 2) return 'ardougneBank';
         const area = upassArea(tile);
         if (area !== 'area1' || !pastGridTile(tile)) return area;
         return onShelf(tile) ? 'temple-shelf' : 'orb-corridor';

@@ -37,6 +37,8 @@ function kitted(gang: 'phoenix' | 'blackarm'): Map<number, number> {
 afterEach(() => {
     ArravConfig.gang = 'random';
     HeroConfig.partner = '';
+    HeroConfig.partnerStage = undefined;
+    HeroConfig.partnerHasKey = undefined;
     resetHeroGangCache();
 });
 
@@ -166,6 +168,31 @@ describe("hero's quest gang branches", () => {
         expect(step).toMatchObject({ kind: 'custom' });
     });
 
+    test('Black Arm resumes the lure after a restart when Phoenix already has the key', () => {
+        HeroConfig.partner = 'Zarldaer';
+        HeroConfig.partnerStage = HERO_STAGE.PHOENIX_CHARLIE;
+        HeroConfig.partnerHasKey = true;
+        expect(decide(snap({ stage: HERO_STAGE.BLACKARM_PAPERS_GIVEN }))).toMatchObject({
+            kind: 'custom', name: 'lure Grip to the arrow slit for the rival'
+        });
+    });
+
+    test('Black Arm uses a banked spare before asking Grip for a duplicate', () => {
+        HeroConfig.partner = 'Zarldaer';
+        const state = { stage: HERO_STAGE.BLACKARM_PAPERS_GIVEN, bankIds: new Map([[1586, 1]]) };
+        expect(decide(snap(state))).toMatchObject({ kind: 'withdraw', items: [{ id: 1586, qty: 1 }] });
+        HeroConfig.partnerHasKey = true;
+        expect(decide(snap(state))).toMatchObject({ name: 'lure Grip to the arrow slit for the rival' });
+    });
+
+    test('the keyring takes priority over handing out a second spare', () => {
+        HeroConfig.partner = 'Zarldaer';
+        const state = { stage: HERO_STAGE.BLACKARM_PAPERS_GIVEN, invIds: new Map([[1586, 1]]) };
+        expect(decide(snap({ ...state, bankIds: new Map([[1588, 1]]) }))).toMatchObject({ kind: 'withdraw', items: [{ id: 1588 }] });
+        state.invIds.set(1588, 1);
+        expect(decide(snap(state))).toMatchObject({ name: 'open the treasure room and the chest' });
+    });
+
     test('the Black Arm bot hands the spare key over the moment Grip gives it', () => {
         withGang('blackarm');
         HeroConfig.partner = 'rival';
@@ -197,6 +224,21 @@ describe("hero's quest gang branches", () => {
         });
         expect(decide(snap({ ...state, tile: { x: 2788, z: 3189, level: 0 } }))).toMatchObject({
             kind: 'withdraw', items: [{ id: HERO_ID.STEEL_ARROW }]
+        });
+    });
+
+    test('Phoenix withdraws its banked key before asking the rival for another', () => {
+        HeroConfig.partner = 'rival';
+        const state = {
+            stage: HERO_STAGE.PHOENIX_CHARLIE,
+            wornIds: new Set([HERO_ID.OAK_LONGBOW, HERO_ID.STEEL_ARROW]),
+            bankIds: new Map([[HERO_ID.MISC_KEY, 1], [HERO_ID.CANDLESTICK, 1]])
+        };
+        expect(decide(snap({ ...state, tile: { x: 2793, z: 3180, level: 0 } }))).toMatchObject({
+            kind: 'withdraw', items: [{ id: HERO_ID.MISC_KEY, qty: 1 }]
+        });
+        expect(decide(snap({ ...state, tile: { x: 2788, z: 3190, level: 0 } }))).toMatchObject({
+            kind: 'custom', name: 'leave the sealed Brimhaven pocket'
         });
     });
 

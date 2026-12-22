@@ -18,10 +18,22 @@ checkout. Each launch builds the current code into a private directory and choos
 the first free port starting at 8081. Source edits and later builds leave running
 instances on their original build, including when you reload a window.
 
+After a game cache update, reload the affected clients to fetch the selected world's current CRC table and archives. If the client code also changed, launch a fresh wall with `bun run b0t`. Run `bun tools/proxy-check.ts localhost:8081` with the wall's port to check the CRC endpoint, client files and game handshake.
+
 Electron instances share one set of saved accounts and settings, including across
 different ports. Unlock the same vault passphrase in each window. Concurrent account
 edits preserve each other's changes; bot sessions and builds remain independent.
 `PORT=8082 bun run b0t` chooses a fixed port and fails if that port is busy.
+
+For Shield of Arrav and Heroes' Quest, run AIOQuester on both accounts in the
+same world. Local Electron windows with the same profile directory exchange
+partner status across ports. A waiting partner can move a selected, ready quest
+to the front of the queue when the current quest ends. A saved partner name
+alone doesn't start the other account.
+
+Active partner quests share their tile, stage and key status in the profile's
+`Quest Peers` directory. Updates expire after 15 seconds. Each process removes
+its file on normal exit. Relaunch both desktop instances to pick up these changes.
 
 The first launch migrates saved data from the existing localhost:8081 Electron
 storage. Older app versions keep using their old storage, so restart those windows
@@ -103,8 +115,8 @@ To verify multiple instances with real Electron windows and temporary test data:
 bun e2e/desktop-instances-test.ts
 ```
 
-The [recorded proof](../e2e/desktop-instances/README.md) includes screenshots from
-both instances, launcher output, and the shared-account checks.
+The [recorded proof](../e2e/desktop-instances/README.md) includes launcher output
+from both instances and the shared-account checks.
 
 ## See also
 

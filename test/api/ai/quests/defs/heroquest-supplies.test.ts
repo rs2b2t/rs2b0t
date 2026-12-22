@@ -5,7 +5,9 @@ import { HERO_ID, HERO_NAMED } from '#/bot/api/ai/quests/defs/heroquest/areas.js
 import { disguiseOwned, disguiseStep } from '#/bot/api/ai/quests/defs/heroquest/blackarm.js';
 import { eelStep } from '#/bot/api/ai/quests/defs/heroquest/eel.js';
 import { combatKitStep, featherStep } from '#/bot/api/ai/quests/defs/heroquest/feather.js';
+import { decide, heroquest, HERO_STAGE } from '#/bot/api/ai/quests/defs/heroquest/index.js';
 import { snipeKitOwned, snipeKitStep } from '#/bot/api/ai/quests/defs/heroquest/phoenix.js';
+import { Quests } from '#/bot/api/ui/questlog/Quests.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 import { heroSnapshot as snap } from './heroquest-snapshot.fixture.js';
@@ -163,11 +165,53 @@ describe('the firebird feather chain', () => {
             .toMatchObject({ kind: 'withdraw' });
     });
 
+    test('after the Ice Queen trip exhausts cooked salmon, refill from stocked food and retry', () => {
+        spyOn(Quests, 'status').mockReturnValue('complete');
+        const previous = QuestFood.name;
+        try {
+            QuestFood.name = 'Salmon';
+            const invIds = new Map([[995, 8225], [1579, 1], [2149, 1], [1275, 1]]);
+            const state = snap({
+                stage: HERO_STAGE.BLACKARM_ARMBAND, attack: 60,
+                tile: { x: 2721, z: 3493, level: 0 },
+                wornIds: new Set([1165, 1305, 1127, 1540, 1093]),
+                invIds, inv: new Map([['lava eel', 1]]),
+                bankIds: new Map([[331, 907], [379, 4], [1901, 173], [1891, 1004], [2309, 409]]),
+                bank: new Map([['raw salmon', 907], ['lobster', 4], ['chocolate slice', 173], ['cake', 1004], ['bread', 409]])
+            });
+            expect(decide(state)).toMatchObject({ kind: 'withdraw', items: [
+                { id: 379, name: 'Lobster', qty: 4 }, { id: 1901, name: 'Chocolate slice', qty: 4 }
+            ] });
+            expect(heroquest.sustain?.foods).toContain('Chocolate slice');
+            expect(heroquest.sustain?.foods).not.toContain('Lava eel');
+            invIds.set(379, 4);
+            invIds.set(1901, 4);
+            expect(decide(state)).toMatchObject({ kind: 'custom', name: 'kill the Ice Queen for her gloves' });
+        } finally {
+            QuestFood.name = previous;
+        }
+    });
+
+    test('the Ice Queen kit only draws the missing rations', () => {
+        expect(featherStep(snap({
+            wornIds: new Set([1113, 1079, 1303]),
+            invIds: new Map([[1265, 1], [379, 6]]), inv: new Map([['lobster', 6]]),
+            bankIds: new Map([[379, 20]])
+        }))).toMatchObject({ kind: 'withdraw', items: [{ id: 379, qty: 2 }] });
+    });
+
+    test('raw fish alone sends the Ice Queen kit back to food preparation', () => {
+        expect(featherStep(snap({
+            wornIds: new Set([1113, 1079, 1303]),
+            invIds: new Map([[1265, 1]]), bankIds: new Map([[331, 907]])
+        }))).toMatchObject({ kind: 'wait', prepareFood: { count: 8 } });
+    });
+
     test('kitted and fed, it goes for the Ice Queen', () => {
         QuestFood.name = 'Lobster';
         const step = featherStep(snap({
             wornIds: new Set([1113, 1079, 1303]),
-            invIds: new Map([[1265, 1]]),
+            invIds: new Map([[1265, 1], [379, 12]]),
             inv: new Map([['lobster', 12]])
         }));
         expect(name(step)).toContain('Ice Queen');

@@ -58,6 +58,12 @@ function buildAliases(): Map<number, ItemAlias> {
     return out;
 }
 
+const ambiguousNames = new Set(NAME_COLLISIONS.map(group => group.name.toLowerCase()));
+
+export function ambiguousItemName(name: string): boolean {
+    return ambiguousNames.has(name.trim().toLowerCase());
+}
+
 const ALIASES = buildAliases();
 /** normalizeItemName(label) -> the ids answering to it. */
 const BY_LABEL = new Map<string, number[]>();

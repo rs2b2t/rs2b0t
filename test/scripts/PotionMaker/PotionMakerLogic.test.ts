@@ -1,11 +1,9 @@
 import { describe, expect, test } from 'bun:test';
+import { POTION_RECIPES, legacyPotionRecipe } from '#/bot/data/potionRecipes.js';
 import {
     BATCH,
-    CUSTOM,
-    HERB_OPTIONS,
     HERBS,
     SECONDARIES,
-    SECONDARY_OPTIONS,
     VIAL_OF_WATER_ID,
     herbByName,
     secondaryByName
@@ -30,25 +28,12 @@ describe('herb table — a known row per clean/unfinished id', () => {
         expect(VIAL_OF_WATER_ID).not.toBe(-1);
         expect(BATCH).toBeGreaterThanOrEqual(1);
     });
-
-    test('HERB_OPTIONS carries every herb name for the settings UI', () => {
-        expect(HERB_OPTIONS).toHaveLength(HERBS.length);
-        expect(HERB_OPTIONS).toContain('Guam leaf');
-        expect(HERB_OPTIONS).toContain('Torstol');
-        expect(HERB_OPTIONS).not.toContain('Snake weed');
-    });
 });
 
 describe('secondary table', () => {
     test('every entry has a distinct id', () => {
         const ids = new Set(SECONDARIES.map(s => s.id));
         expect(ids.size).toBe(SECONDARIES.length);
-    });
-
-    test('SECONDARY_OPTIONS carries every secondary name for the settings UI', () => {
-        expect(SECONDARY_OPTIONS).toHaveLength(SECONDARIES.length);
-        expect(SECONDARY_OPTIONS).toContain('Eye of newt');
-        expect(SECONDARY_OPTIONS).toContain('Snape grass');
     });
 });
 
@@ -88,11 +73,23 @@ describe('secondaryByName — custom text matching', () => {
     });
 });
 
-describe('constants', () => {
-    test('CUSTOM sentinel powers the reveal-a-text-field pattern', () => {
-        expect(CUSTOM).toBe('Custom');
+test('every potion has a distinct name and ingredient pair, including every supported herb and secondary', () => {
+    expect(new Set(POTION_RECIPES.map(r => r.name)).size).toBe(POTION_RECIPES.length);
+    expect(new Set(POTION_RECIPES.map(r => r.herb))).toEqual(new Set(HERBS));
+    expect(new Set(POTION_RECIPES.map(r => r.secondary))).toEqual(new Set(SECONDARIES));
+    for (const recipe of POTION_RECIPES) {
+        const old: Record<string, string> = { herb: recipe.herb.name, secondary: recipe.secondary.name };
+        expect(legacyPotionRecipe(key => old[key])).toBe(recipe);
+    }
+});
+
+test('Avantoe has a distinct recipe for each potion', () => {
+    expect(POTION_RECIPES.find(r => r.name === 'Fishing potion')).toMatchObject({ herb: { id: 261 }, secondary: { id: 231 } });
+    expect(POTION_RECIPES.find(r => r.name === 'Super energy')).toMatchObject({
+        level: 52, herb: { id: 261, unfId: 103 }, secondary: { id: 2970, name: 'Mort myre fungi' }
     });
 });
+
 test('agility potions accept the toad legs secondary', () => {
     expect(secondaryByName("Toad's legs")?.id).toBe(2152);
 });

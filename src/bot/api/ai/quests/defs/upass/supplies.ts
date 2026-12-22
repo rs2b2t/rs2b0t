@@ -1,6 +1,7 @@
 import { Equipment } from '../../../../equipment/Equipment.js';
 import { QuestLoadout, questWornGear } from '../../gear.js';
 import Tile from '../../../../../geometry/Tile.js';
+import { UNBANKABLE_IDS } from '../../engine/room.js';
 import { bankedName as bankedNamed, heldName as heldNamed } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { ITEMS_BY_ID } from '../../../../../data/itemIndex.js';
@@ -39,6 +40,10 @@ export function bowWorn(snap: QuestSnapshot): boolean {
         }
     }
     return false;
+}
+
+export function emptyBowWorn(snap: QuestSnapshot): boolean {
+    return bowWorn(snap) && ![...snap.wornIds ?? []].some(id => ITEMS_BY_ID.get(id)?.slot === 'quiver');
 }
 
 /** True once a bow is worn or carried, which is what the cave mouth waits for. */
@@ -265,6 +270,12 @@ export function wearGear(snap: QuestSnapshot, slots: 'all' | 'weapon' = 'all'): 
         return scanBank();
     }
     const toDraw = names.filter(name => heldNamed(snap, name) === 0 && bankedNamed(snap, name) > 0);
+    if (slots === 'all' && snap.freeSlots !== undefined && snap.freeSlots < toDraw.length) {
+        return {
+            kind: 'deposit', bank: UP_TILE.ARDOUGNE_BANK, room: toDraw.length,
+            keep: names, exactKeep: true, keepIds: [...KEEP_IDS, ...UNBANKABLE_IDS]
+        };
+    }
     if (toDraw.length > 0) {
         return {
             kind: 'withdraw',

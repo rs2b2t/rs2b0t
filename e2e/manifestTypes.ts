@@ -1,7 +1,7 @@
 // Why: a runtime array makes the union checkable against the registry; a bare type union cannot be.
 export const SCRIPT_NAMES = [
     'AccountLeveler',
-    'AgilityBot', 'AIOQuester', 'AIOTeleport', 'ArdyCakes', 'ArdyFighter',
+    'AgilityBot', 'AIOQuester', 'AIOTeleport', 'ArdyCakes', 'ArdyFighter', 'ArdyMassacre',
     'ArdyThiever', 'ArravSupplier', 'AutoFighter', 'AutoGatherer', 'BankFletcher', 'BankSorter', 'Barcrawl', 'BoneBurier',
     'BrimhavenAgility', 'BrimhavenMossGiants', 'ChaosDruidKiller', 'ChickenKiller', 'ClimbingBoots', 'ClueSolver',
     'CoalTrucks', 'CookBot', 'DartFletcher', 'DoorOpener', 'DragonfireShield', 'DuelArena', 'EdgevilleMonkeyBars',

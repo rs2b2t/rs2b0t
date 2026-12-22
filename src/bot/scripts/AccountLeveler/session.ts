@@ -34,7 +34,11 @@ export class LevelerSession {
         return changed;
     }
 
-    stalled(now: number): boolean { return now - this.progressAt > 180000; }
+    stalled(now: number, timeout = 180000): boolean { return now - this.progressAt > timeout; }
+
+    excludeHold(now: number, heldMs: number): void {
+        this.progressAt = Math.min(now, this.progressAt + heldMs);
+    }
 
     work(elapsedMs: number): void { this.remainingMs -= Math.max(0, elapsedMs); }
 

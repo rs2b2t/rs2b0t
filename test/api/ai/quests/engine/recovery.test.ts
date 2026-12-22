@@ -1,7 +1,12 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
+import { HERO_ID, HERO_LOC, HERO_TILE } from '#/bot/api/ai/quests/defs/heroquest/areas.js';
+import { heroquest } from '#/bot/api/ai/quests/defs/heroquest/index.js';
+import * as prompts from '#/bot/api/ai/quests/exec/prompts.js';
+import { Game } from '#/bot/api/game/Game.js';
 import { tbwt } from '#/bot/api/ai/quests/defs/tbwt/index.js';
 import { upass } from '#/bot/api/ai/quests/defs/upass/index.js';
 import { QuestBankReset, type QuestBankResetPort, type RecoveryItem } from '#/bot/api/ai/quests/engine/recovery.js';
+import { pocketAt } from '#/bot/api/ai/quests/engine/stranded.js';
 import type { QuestModule, QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 
 const item = (id: number, name: string | null, count = 1): RecoveryItem => ({ id, name, count });
@@ -73,6 +78,37 @@ class World implements QuestBankResetPort {
 const log = () => {};
 
 describe('QuestBankReset', () => {
+    test('Hero can also leave a partially completed exit when another quest is selected', () => {
+        for (const tile of [HERO_TILE.ARROW_SLIT, HERO_TILE.YARD, HERO_TILE.GARDEN, HERO_TILE.KITCHEN_PANEL]) {
+            expect(heroquest.resumeAt?.(tile)).toBe(true);
+            expect(pocketAt([heroquest], tile)?.leave).toBe(heroquest.exit);
+        }
+        expect(heroquest.resumeAt?.(HERO_TILE.KITCHEN_DOOR)).toBe(false);
+    });
+
+    test('Hero leaves the arrow slit before banking and restores the spare key', async () => {
+        const world = new World();
+        world.position = HERO_TILE.ARROW_SLIT;
+        world.pack = [item(HERO_ID.MISC_KEY, 'Miscellaneous key')];
+        const reset = new QuestBankReset(null, world);
+        const tile = spyOn(Game, 'tile').mockImplementation(world.tile);
+        const door = spyOn(prompts, 'crossTeleportDoor').mockImplementation(async crossing => {
+            expect(world.travel).toBe(0);
+            if (crossing.id === HERO_LOC.SIDE_DOOR) world.position = HERO_TILE.YARD;
+            if (crossing.id === HERO_LOC.KITCHEN_PANEL) world.position = HERO_TILE.KITCHEN_PANEL;
+            if (crossing.id === HERO_LOC.KITCHEN_DOOR) world.position = HERO_TILE.KITCHEN_DOOR;
+            return crossing.isFar();
+        });
+        try {
+            expect(await reset.tick(heroquest, { ...snapshot(), tile: world.position }, log)).toBe(true);
+            expect(world.position).toEqual(HERO_TILE.KITCHEN_DOOR);
+            expect(world.pack).toEqual([item(HERO_ID.MISC_KEY, 'Miscellaneous key')]);
+        } finally {
+            door.mockRestore();
+            tile.mockRestore();
+        }
+    });
+
     test('Underground Pass restores the spade without a toad that disappeared before banking', async () => {
         const world = new World();
         world.position = { x: 2655, z: 3283, level: 0 };

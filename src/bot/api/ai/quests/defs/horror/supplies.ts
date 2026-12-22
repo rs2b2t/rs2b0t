@@ -15,7 +15,7 @@ import { findSceneTarget, useOnLoc } from '../../exec/prompts.js';
 import { smithNails } from '../dragonslayer/supplies.js';
 import { questPickaxe } from '../../pickaxe.js';
 import {
-    ARCHERY_SHOP, GENERAL_SHOP, HD_ID, HD_ITEM, HD_LOC, HD_TILE, RUNE_SHOP, SWORD_SHOP
+    ARCHERY_SHOP, BETTY, GENERAL_SHOP, HD_ID, HD_ITEM, HD_LOC, HD_TILE, RUNE_SHOP, SWORD_SHOP
 } from './areas.js';
 import { countDoses, doseDraw, dosesFor, fightPrayerNeed, MAX_FIGHT_DOSES } from './prayer.js';
 
@@ -319,10 +319,15 @@ export function runeKit(snap: QuestSnapshot, teleports = Traversal.teleportsEnab
         ? [...RUNES, { id: 558, name: 'Mind rune', qty: 300 }] : RUNES;
     for (const rune of runes) {
         // Half is the top-up mark: buying the last 100 after every splash would walk the bot back to Varrock mid-quest.
-        if (heldId(snap, rune.id) < rune.qty / 2) {
-            return bankedRunes(snap, rune.id, rune.name, rune.qty)
-                ?? buy(rune.name, rune.qty - heldId(snap, rune.id), RUNE_SHOP, 20_000);
-        }
+        const held = heldId(snap, rune.id);
+        if (held >= rune.qty / 2) continue;
+        const banked = bankedRunes(snap, rune.id, rune.name, rune.qty);
+        if (banked) return banked;
+        const useBetty = rune.id === HD_ID.DEATH_RUNE && snap.tile && (
+            BETTY.anchor.distanceTo(snap.tile) <= 3 ||
+            (snap.noProgress >= 2 && RUNE_SHOP.anchor.distanceTo(snap.tile) <= 3)
+        );
+        return buy(rune.name, rune.qty - held, useBetty ? BETTY : RUNE_SHOP, 20_000);
     }
     return null;
 }

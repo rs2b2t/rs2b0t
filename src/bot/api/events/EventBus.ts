@@ -40,6 +40,7 @@ export type ActivityFailure = { step: string; reason: string; evidence: Record<s
 export interface EventMap {
     'activity.failure': ActivityFailure & { occurrence?: string; status?: 'open' | 'recovered' | 'blocked' };
     'script.finish': { reason: string };
+    'script.loopResumed': { heldMs: number; event: string | null };
     tick: TickEvent;
     'chat.message': ChatLine;
     'skill.xp': SkillXpEvent;

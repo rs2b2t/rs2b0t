@@ -6,7 +6,7 @@ The default target is 70 in every enabled skill. Each account randomly draws its
 
 The planner checks loaded bank contents, inventory, equipment, levels, quest completion, supplier failures and available gold before choosing work. It buys tools separately from choosing resources: a better pickaxe doesn't force a switch to a higher ore. Completed resource dependencies return to their queued objective.
 
-A bank balance below 100,000 GP starts a cash refill. The leveler prioritizes herbs, Herblore secondaries, runes and finished arrows. It can hunt for herbs and arrows, gather secondaries, craft runes and fletch arrows from banked materials. When those activities are unavailable it gathers logs, ore, feathers or flax. Seers Market runs skip raw fish. It sells banked resources in lots of 1,000 at Seers Market on World 1 and returns to its home world after selling. The refill survives reconnects and resumes the interrupted objective once the bank holds 1,000,000 GP. Regular Thieving training follows its skill target.
+A bank balance below 100,000 GP starts a cash refill. The leveler prioritizes herbs, Herblore secondaries, runes and finished arrows. It can hunt for herbs and arrows, gather secondaries, craft runes and fletch arrows from banked materials. When those activities are unavailable it gathers logs, ore, feathers or flax. Seers Market runs skip raw fish. At Seers Market on World 1, it sells up to 10,000 air runes per trade in whole thousands, keeping at least 1,000 banked. Other resources sell in lots of 1,000. The account returns to its home world after selling. The refill survives reconnects and resumes the interrupted objective once the bank holds 1,000,000 GP. Regular Thieving training follows its skill target.
 
 ## Lost City and dragon weapons
 
@@ -19,6 +19,8 @@ At Attack 60 with Lost City complete and a Dramen staff, the leveler prioritizes
 Combat sessions use supported weapon specials when enough energy is available, including dragon weapons and the magic shortbow. AutoFighter banks a full pack with loot to deposit and restocks earlier when food, ammunition or spell supplies run low. Combat sessions bank secondary drops such as limpwurt roots, herbs and runes for later skills; this also applies to dragon Prayer sessions.
 
 When the same two other players stay within eight tiles of the account at its training spot for ten seconds, the leveler saves a 30-minute cooldown for that spot and replans. A supplied fighter can move directly to another eligible camp for the same NPC. The cooldown applies across training methods and survives a script restart. Banking and active clue steps pause crowd detection. Wilderness dragon hunting, fishing and tanning ignore crowding, including saved spot cooldowns.
+
+When gathering Herblore secondaries from the ground, the leveler leaves as soon as it sees one other player in the pickup area. It returns to the bank, picks another job and skips that spot for 30 minutes. Buying and grinding secondaries are unaffected.
 
 Routine supply and bank trips avoid the Wilderness. Explicitly enabled Wilderness training remains available, and accounts already inside can still leave for a bank.
 
@@ -135,16 +137,4 @@ See [combat eligibility and camp locations](ACCOUNT_LEVELER_COMBAT.md) for stat 
 
 ## Budget and failure policy
 
-Startup shopping defers Nurmof's underground shop below Hitpoints 25 or Defence 20; the tool is purchased when mining starts after combat training. Startup shopping shares a budget across the equipment and consumable list, retaining at least 200 coins or 10% of bank gold, whichever is larger. Individual provisioning trips reserve 200 coins for travel and verify inventory capacity and delivered items. Purchase budgets are conservative ceilings, not quoted NPC prices.
-
-Rune and arrow provisioning tries both shops for any remaining shortfall, banking partial purchases between suppliers. A filled order skips the second shop.
-
-Startup purchase targets are ceilings: buy the available shelf stock, bank it and continue, without repeated visits to chase the target. Training accepts smaller arrow/feather/thread batches and complete sets of spell runes, with child restock quantities matched to the actual loadout. The next refill rechecks normal targets so a small purchase does not permanently shrink future batches. When a shop sells out of an item, AutoLeveler waits a random 20–30 minutes before trying that item at that shop again. The timer survives restarts. It can use banked supplies, buy other items from the same shop, or try another supplier in the meantime. Unreachable vendors still allow owned gear or other available tiers.
-
-Failures never finish the account leveler. Preparation retries from the bank twice, then discards the queued plan and replans; repeated preparation errors increase the retry delay from 3 seconds to a maximum of 60 seconds. Repeatedly failing combat or quest plans receive a 15-minute cooldown. Routine gathering resets twice, then replans after 30 seconds without cooling down food production. A combat camp that remains unreachable after navigation recovery is immediately cooled down for 15 minutes, allowing another camp to be selected.
-
-When no method is currently possible, the leveler rechecks bank supplies and supplier availability at least every 30 seconds, or when an earlier cooldown expires. The blocking reason stays visible. Old gathering cooldowns are discarded, and the latest failure reason is saved separately from the short diagnostic history. On World 1, reaching every target starts Seers supply runs when "Supply Seers after target" is enabled. The leveler sells surplus ores, runes and Herblore secondaries, then rotates between gathering methods it can already run. It keeps 10,000 air runes, 1,000 each of fire, water, earth, law and nature runes, and 100 of each eligible ore or secondary. Each item sells in multiples of 1,000 above its reserve. Rune sales also require more than 2,000 of the same type banked. Any remainder stays banked. Disabling the setting finishes training at the target. Hard clue farming keeps its own completion rules.
-
-Source of truth: `src/bot/scripts/AccountLeveler/catalog.ts`, `methods.ts`, `equipment.ts`, `magic.ts`, `dragons.ts`, `runes.ts`, `combat.ts`, `combatProgression.ts`, `trainingCamps.ts`, and the existing gathering-location, tool-tier, spell and shop databases. These choices use this repository's game revision, not modern OSRS requirements.
-
-Vial provisioning banks partial purchases and moves to the next supplier when stock runs out, a purchase fails, or the supplier cannot be reached. Empty-vial requirements use Jatix, Sigmund, then Jiminua. The leveler checks actual inventory changes, keeps the travel coin reserve, and fills one vial at a time at Falador fountain. If every source is exhausted, mandatory provisioning reports a temporary stock shortage; optional startup shopping defers the deficit. Quest-gated shops are excluded.
+See [shopping budgets and bank recovery](ACCOUNT_LEVELER_BANKING.md) for purchase limits, deposit failures and retries.

@@ -407,6 +407,15 @@ describe('Tourist Trap visible-stage decision matrix', () => {
         expect(decide(snap({ stage: 30 })).kind).toBe('done');
     });
 
+    test('stage 0 withdraws supplies at Yanille bank without crossing Shantay Pass', () => {
+        const state = snap({
+            stage: 0, journal: 'notStarted', tile: tile(2613, 3091),
+            coins: 0, food: 0, kebabs: 0, freeSlots: 28,
+            bank: [['Coins', 1_282_355], ['Rune pickaxe', 1]]
+        });
+        expect(decide(state)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Coins', qty: 1000 }] });
+    });
+
     test('stage 0 keeps the disclaimer received while crossing south instead of routing back to bank', () => {
         const afterCrossing = preparedInventory
             .filter(([name]) => name !== 'Coins' && name !== 'Shantay pass')

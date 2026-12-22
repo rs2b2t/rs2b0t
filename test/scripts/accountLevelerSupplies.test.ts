@@ -1,13 +1,21 @@
+import { ScriptRunner } from '#/bot/runtime/ScriptRunner.js';
+import { GameMessages } from '#/bot/api/chatbox/gameMessages.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'fflate';
 import { expect, spyOn, test } from 'bun:test';
-import { reader, type InvItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
+import { actions, reader, type InvItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
+import { regicide } from '#/bot/api/ai/quests/defs/regicide/index.js';
+import { watchtower } from '#/bot/api/ai/quests/defs/watchtower/index.js';
+import { questPreparationRequest } from '#/bot/api/ai/quests/engine/preparationPolicy.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
+import { Banking } from '#/bot/api/bank/Banking.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
 import { Loc } from '#/bot/api/locs/Locs.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { InvItem } from '#/bot/api/inventory/Inventory.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
+import { Game } from '#/bot/api/game/Game.js';
 import { Input } from '#/bot/input/Input.js';
 import { Quests } from '#/bot/api/ui/questlog/Quests.js';
 import { Shop } from '#/bot/api/shop/Shop.js';
@@ -15,8 +23,17 @@ import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
 import { Reach } from '#/bot/api/walking/Reach.js';
 import { gameSupplyPort, provision, stockCounts, SupplyStockError, type SupplyPort } from '#/bot/scripts/AccountLeveler/supplies.js';
 import { PathFinder } from '#/bot/event/webwalk/PathFinder.js';
+import { DirectNavigator } from '#/bot/event/webwalk/DirectNavigator.js';
+import { Navigator } from '#/bot/event/webwalk/Navigator.js';
+import { WalkExecutor } from '#/bot/event/webwalk/WalkExecutor.js';
+import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
 import { loadDefaultNavEdges } from '#/bot/event/webwalk/loadTransportGraph.js';
 import { emptyWorldStateData } from '#/bot/event/webwalk/worldStateData.js';
+import { RandomEvents } from '#/bot/runtime/randomevents/RandomEvents.js';
+import { Scheduler } from '#/bot/runtime/Scheduler.js';
+import { ScriptContext } from '#/bot/runtime/ScriptContext.js';
+import { ScriptRegistry } from '#/bot/runtime/ScriptRegistry.js';
+import { Supervisor } from '#/bot/runtime/Supervisor.js';
 import type { ActivityPlan } from '#/bot/scripts/AccountLeveler/types.js';
 import AccountLeveler from '#/bot/scripts/AccountLeveler/AccountLeveler.js';
 import { emptyMemory, enabledSkills, resolveActivity } from '#/bot/scripts/AccountLeveler/planner.js';
@@ -24,6 +41,7 @@ import { methodFor, producer } from '#/bot/scripts/AccountLeveler/methods.js';
 import { THREE_TICK_WOODCUT } from '#/bot/scripts/GatheringBot/TickManipLogic.js';
 import { meleeEquipment } from '#/bot/scripts/AccountLeveler/equipment.js';
 import { supplyOffer, supplyOffers } from '#/bot/scripts/AccountLeveler/offers.js';
+import { planPreparation } from '#/bot/scripts/AIOQuester/preparation.js';
 
 function fixture(coins = 10000) {
     const bank: Record<string, number> = { Coins: coins, Shrimps: 30 };
@@ -69,6 +87,517 @@ test('banked weapons prevent unnecessary purchases', async () => {
     await provision(plan,f.port);
     expect(f.purchases()).toBe(0);
     expect(f.worn['Iron scimitar']).toBe(1);
+});
+
+test('Watchtower provisions the Giant bat hunt with two unbankable bloated toads', async () => {
+    const { port, bank, pack, worn } = fixture(5440546);
+    delete worn['Bronze sword'];
+    Object.assign(bank, { Shark: 812, 'Guam leaf': 3, 'Gold bar': 2, 'Rune scimitar': 1,
+        'Rune platebody': 1, 'Rune platelegs': 1, 'Adamant full helm': 1 });
+    const stock = port.stock();
+    const request = questPreparationRequest(watchtower, null, 'notStarted', new Map(Object.entries(stock)))!;
+    const decision = planPreparation({ levels: Object.fromEntries(enabledSkills.map(skill => [skill, 40])),
+        stock, bankReady: true, quests: { 'Dragon Slayer': true }, target: 99, wilderness: false, now: 1 }, request, emptyMemory(), () => 0);
+    expect(decision).toMatchObject({ kind: 'activity', plan: { id: 'quest-bat-bones' } });
+    if (decision.kind !== 'activity') return;
+    await provisionWithToads(decision.plan, port);
+    expect(pack.Shark).toBe(12);
+    expect(worn['Rune scimitar']).toBe(1);
+});
+
+test('Regicide can leave the bank for the Ardougne spade with two unbankable bloated toads', async () => {
+    const { port, bank, worn } = fixture(34605545);
+    delete worn['Bronze sword'];
+    Object.assign(bank, { Shark: 1091, Coal: 82 });
+    const stock = port.stock();
+    const request = questPreparationRequest(regicide, null, 'notStarted', new Map(Object.entries(stock)))!;
+    const decision = planPreparation({ levels: { agility: 56, crafting: 10, prayer: 43 }, stock, bankReady: true,
+        quests: { 'Underground Pass': true }, target: 99, wilderness: false, now: 1 }, request, emptyMemory());
+    expect(decision).toMatchObject({ kind: 'activity', plan: { id: 'quest-spade', output: { item: 'Spade', count: 1 } } });
+    if (decision.kind !== 'activity') return;
+    const depart = spyOn(port, 'closeBank');
+    await provisionWithToads(decision.plan, port);
+    expect(depart.mock.calls.at(-1)?.[0]).toMatchObject({ x: 2574, z: 3331, level: 0 });
+});
+
+async function provisionWithToads(activity: ActivityPlan, port: SupplyPort) {
+    port.deposit = gameSupplyPort(port.log).deposit;
+    const toads = [0, 1].map(slot => ({ id: 2875, name: 'Bloated toad', count: 1, slot, comId: 5064, ops: ['Deposit-1'] }));
+    const patches = [
+        spyOn(reader, 'bankComId').mockReturnValue(5382),
+        spyOn(reader, 'bankSideSnapshotReady').mockReturnValue(true),
+        spyOn(reader, 'bankSideItems').mockReturnValue(toads),
+        spyOn(reader, 'bankSnapshotGeneration').mockReturnValue(1),
+        spyOn(Execution, 'delayUntil').mockImplementation(async condition => condition()),
+        spyOn(Input, 'invButton').mockReturnValue(true)
+    ];
+    try {
+        await provision(activity, port);
+        expect(Input.invButton).not.toHaveBeenCalled();
+    } finally { for (const patch of patches) patch.mockRestore(); }
+}
+
+test('a bloated toad does not hide an unconfirmed deposit of bankable items', async () => {
+    const port = gameSupplyPort(() => {});
+    const items = [
+        { id: 2875, name: 'Bloated toad', count: 1, slot: 0, comId: 5064, ops: ['Deposit-1'] },
+        { id: 952, name: 'Spade', count: 1, slot: 1, comId: 5064, ops: ['Deposit-1'] }
+    ];
+    const patches = [
+        spyOn(reader, 'bankComId').mockReturnValue(5382),
+        spyOn(reader, 'bankSideSnapshotReady').mockReturnValue(true),
+        spyOn(reader, 'bankSideItems').mockReturnValue(items),
+        spyOn(reader, 'bankSnapshotGeneration').mockReturnValue(1),
+        spyOn(reader, 'bankItems').mockReturnValue([]),
+        spyOn(reader, 'bankSnapshotReady').mockReturnValue(true),
+        spyOn(Execution, 'delayUntil').mockImplementation(async condition => condition()),
+        spyOn(Input, 'invButton').mockImplementation(id => {
+            if (id === 952) items.pop();
+            return true;
+        })
+    ];
+    try {
+        await expect(port.deposit()).rejects.toThrow('Bank inventory did not refresh after deposit');
+        expect(items.map(item => item.id)).toEqual([2875]);
+    } finally { for (const patch of patches) patch.mockRestore(); }
+});
+
+test.each([14, 13])('Guam potion prep checks the bank update after depositing %i clean leaves', async count => {
+    const { port, worn } = fixture();
+    delete worn['Bronze sword'];
+    const game = gameSupplyPort(port.log);
+    port.deposit = game.deposit;
+    port.stock = game.stock;
+    const bank: InvItemSnapshot[] = [
+        { id: 227, name: 'Vial of water', count: 14, slot: 0, comId: 5382, ops: [] },
+        { id: 221, name: 'Eye of newt', count: 14, slot: 1, comId: 5382, ops: [] }
+    ];
+    let pack = Array.from({ length: count }, (_, slot) => ({
+        id: 249, name: 'Guam leaf', count: 1, slot, comId: 5064, ops: ['Deposit-1', null, null, 'Deposit-All']
+    }));
+    let generation = 1;
+    const patches = [
+        spyOn(reader, 'bankComId').mockReturnValue(5382),
+        spyOn(reader, 'bankSnapshotGeneration').mockImplementation(() => generation),
+        spyOn(reader, 'bankSnapshotReady').mockReturnValue(true),
+        spyOn(reader, 'bankSideSnapshotReady').mockReturnValue(true),
+        spyOn(reader, 'bankSideItems').mockImplementation(() => pack),
+        spyOn(reader, 'bankItems').mockImplementation(() => bank),
+        spyOn(Input, 'invButton').mockImplementation((id, slot, com, op) => {
+            if (id === 249 && slot === 0 && com === 5064 && op === 4) pack = [];
+            return true;
+        }),
+        spyOn(Execution, 'delayUntil').mockImplementation(async condition => {
+            if (condition()) return true;
+            if (!pack.length && generation === 1) {
+                bank.push({ id: 249, name: 'Guam leaf', count, slot: 2, comId: 5382, ops: [] });
+                generation++;
+            }
+            return condition();
+        })
+    ];
+    try {
+        const brew = methodFor({ levels: { herblore: 12 }, stock: stockCounts([...bank, ...pack]), bankReady: true,
+            quests: { 'Druidic Ritual': true }, target: 70, wilderness: false, now: 1 }, 'herblore', emptyMemory(), () => 0)!;
+        expect(brew.id).toBe('make-guam-leaf-potions');
+        if (count === 14) await provision(brew, port);
+        else await expect(provision(brew, port)).rejects.toMatchObject({ available: 13, need: { item: 'Guam leaf', count: 14 } });
+        expect(port.stock()['guam leaf']).toBe(count);
+    } finally { for (const patch of patches) patch.mockRestore(); }
+});
+
+test.each([true, false])('the watchdog credits a stationary Rimmington loadout only when complete (packed=%p)', async packed => {
+    const bot = new AccountLeveler();
+    bot.bindLog(() => {});
+    const { port, bank, pack, worn } = fixture(200000);
+    delete worn['Bronze sword'];
+    bank['Rune pickaxe'] = 1;
+    const snapshot = { levels: { mining: 61 }, stock: port.stock(), bankReady: true, quests: {}, target: 70, wilderness: false, now: 1 };
+    const mine = methodFor(snapshot, 'mining', emptyMemory(), () => 0.99)!;
+    expect(mine.id).toBe('mine-iron-rimmington-mine');
+    const withdraw = port.withdraw;
+    port.withdraw = async (name, count) => (packed || name !== 'Coins') && withdraw(name, count);
+    Object.assign(bot['supplies'], port);
+    let now = 1_000_000;
+    const previous = Scheduler.active;
+    const patches = [
+        spyOn(performance, 'now').mockImplementation(() => now),
+        spyOn(Date, 'now').mockImplementation(() => now),
+        spyOn(reader, 'worldTile').mockReturnValue({ x: 3011, z: 3355, level: 0 }),
+        spyOn(RandomEvents, 'detect').mockReturnValue(null),
+        spyOn(Game, 'myName').mockReturnValue(null),
+        spyOn(ScriptRegistry, 'get').mockReturnValue({ name: 'Miner', description: '', create: () => bot }),
+        spyOn(bot['activity'], 'start').mockResolvedValue()
+    ];
+    try {
+        const ctx = new ScriptContext();
+        Scheduler.active = ctx;
+        Supervisor.resetProgress();
+        expect(Supervisor.intercept(ctx, bot)).toBeNull();
+        now += 18 * 60_000;
+        const prep = bot['startPlannedActivity'](mine, snapshot);
+        if (packed) {
+            await prep;
+            expect(pack).toEqual({ 'Rune pickaxe': 1, Shrimps: 4, Coins: 200 });
+            expect(bot['phase']).toBe('train');
+            now += 182;
+            expect(Supervisor.intercept(ctx, bot)).toBeNull();
+            now += 10 * 60_000;
+        } else {
+            await expect(prep).rejects.toThrow('Could not withdraw 200 usable Coins');
+        }
+        expect(Supervisor.intercept(ctx, bot)?.label).toBe('watchdog recovery');
+    } finally {
+        bot.onStop();
+        Scheduler.active = previous;
+        for (const patch of patches) patch.mockRestore();
+        Supervisor.resetProgress();
+    }
+});
+
+test.each([0, 3, 4])('Rimmington iron prep for smithing sees %i Shrimps after deposit', async available => {
+    const { port, bank, pack, worn } = fixture(200000);
+    delete worn['Bronze sword'];
+    Object.assign(bank, { Hammer: 1, 'Rune pickaxe': 1, 'Iron bar': 14, Shrimps: 4 });
+    const snapshot = () => ({ levels: { mining: 61, smithing: 40 }, stock: port.stock(), bankReady: true,
+        quests: {}, target: 70, wilderness: false, now: 1 });
+    const memory = emptyMemory();
+    const smith = methodFor(snapshot(), 'smithing', memory, () => 0)!;
+    expect(smith.settings.product).toBe('Platebody');
+    bank['Iron bar'] = 1;
+    const decision = resolveActivity(snapshot(), smith, memory, () => 0.99);
+    expect(decision.kind).toBe('activity');
+    if (decision.kind !== 'activity') return;
+    const mine = decision.plan;
+    expect(mine.id).toBe('mine-iron-rimmington-mine');
+    expect(mine.needs).toContainEqual({ item: 'Shrimps', count: 4, carry: 4 });
+    bank.Shrimps = available;
+    expect(resolveActivity(snapshot(), mine, memory, () => 0)).toMatchObject({ kind: 'activity', plan: { id: mine.id } });
+    await provision(mine, port);
+    expect(pack).toEqual({ 'Rune pickaxe': 1, Coins: 200, ...(available === 4 ? { Shrimps: 4 } : {}) });
+    expect(mine.food).toBe(available === 4 ? 'Shrimps' : undefined);
+    expect(mine.needs.some(need => need.item === 'Shrimps')).toBe(available === 4);
+});
+
+test.each([
+    { ore: 'Iron', location: 'Fight Arena Mine', combat: { attack: 20, strength: 20, defence: 20, hitpoints: 25 } },
+    { ore: 'Mithril', location: 'Al Kharid Mine', combat: { attack: 1, strength: 1, defence: 1, hitpoints: 10 } }
+])('$location still requires food for travel or combat', async ({ ore, location, combat }) => {
+    const { port, bank } = fixture();
+    Object.assign(bank, { 'Rune pickaxe': 1, Shrimps: 4 });
+    const mine = producer({
+        levels: { mining: 61, ...combat },
+        stock: port.stock(), bankReady: true, quests: {}, target: 70, wilderness: false, now: 1
+    }, 'smithing', { item: ore + ' ore', count: 28 }, emptyMemory(), () => 0)!;
+    expect(mine.settings.location).toBe(location);
+    bank.Shrimps = 3;
+    await expect(provision(mine, port)).rejects.toThrow('Need 4 Shrimps in bank before ' + mine.label);
+});
+
+test('Al Kharid gold prep keeps the bank open until departure when nothing is worn', async () => {
+    const { port, bank, pack, worn } = fixture();
+    delete worn['Bronze sword'];
+    bank['Gold ore'] = 28;
+    const order = producer({
+        levels: { smithing: 40 }, stock: port.stock(), bankReady: true, quests: {}, target: 70, wilderness: false, now: 1
+    }, 'crafting', { item: 'Gold bar', count: 28 }, emptyMemory(), () => 0)!;
+    expect(order.label).toBe('smelt gold at Al Kharid');
+    let departed = false;
+    port.closeBank = async destination => {
+        departed = destination === order.travel && pack.Coins === 200;
+        return departed;
+    };
+    await provision(order, port);
+    expect(departed).toBe(true);
+    expect(bank['Gold ore']).toBe(28);
+});
+
+test.each(['recovered', 'still stalled', 'close failed', 'event', 'dialog'])('Al Kharid gold prep handles a stalled rune pickaxe deposit at an open bank (%s)', async outcome => {
+    const { port, bank, pack, worn } = fixture();
+    delete worn['Bronze sword'];
+    bank['Gold ore'] = 28;
+    const order = producer({
+        levels: { smithing: 40 }, stock: port.stock(), bankReady: true, quests: {}, target: 70, wilderness: false, now: 1
+    }, 'crafting', { item: 'Gold bar', count: 28 }, emptyMemory(), () => 0)!;
+    expect(order.id).toBe('smelt-gold');
+    const pick = { id: 1275, name: 'Rune pickaxe', count: 1, slot: 0, comId: 5064, ops: ['Deposit-1', null, null, 'Deposit-All'] };
+    pack[pick.name] = 1;
+    port.deposit = gameSupplyPort(port.log).deposit;
+    let open = false;
+    let sessions = 0;
+    let generation = 0;
+    let clicks = 0;
+    port.bank = async () => {
+        if (!open) { sessions++; generation++; }
+        open = true;
+        return true;
+    };
+    const patches = [
+        spyOn(reader, 'bankComId').mockImplementation(() => open ? 5382 : -1),
+        spyOn(reader, 'modals').mockImplementation(() => ({ main: open ? 5292 : -1, side: open ? 5063 : -1, chat: -1 })),
+        spyOn(reader, 'bankSnapshotGeneration').mockImplementation(() => generation),
+        spyOn(reader, 'bankItems').mockReturnValue([]),
+        spyOn(reader, 'bankSnapshotReady').mockImplementation(() => open),
+        spyOn(reader, 'bankSideSnapshotReady').mockImplementation(() => open),
+        spyOn(reader, 'bankSideItems').mockImplementation(() => open && pack[pick.name] ? [pick] : []),
+        spyOn(reader, 'countDialogOpen').mockImplementation(() => clicks > 0 && outcome === 'dialog'),
+        spyOn(EventSignal, 'pending').mockImplementation(() => clicks > 0 && outcome === 'event'),
+        spyOn(Bank, 'close').mockImplementation(async () => {
+            open = outcome === 'close failed';
+            return !open;
+        }),
+        spyOn(Execution, 'delayUntil').mockImplementation(async condition => condition()),
+        spyOn(Input, 'invButton').mockImplementation((id, slot, com, op) => {
+            expect([id, slot, com, op]).toEqual([1275, 0, 5064, 4]);
+            clicks++;
+            if (sessions === 2 && outcome === 'recovered') {
+                delete pack[pick.name];
+                bank[pick.name] = 1;
+                generation++;
+            }
+            return true;
+        })
+    ];
+    try {
+        if (outcome === 'recovered') {
+            await provision(order, port);
+            expect(bank[pick.name]).toBe(1);
+            expect(pack).toEqual({ Shrimps: 12, Coins: 200 });
+        } else {
+            await expect(provision(order, port)).rejects.toThrow('Inventory did not empty at the bank');
+            expect(pack).toEqual({ 'Rune pickaxe': 1 });
+        }
+        expect(Bank.close).toHaveBeenCalledTimes(outcome === 'event' || outcome === 'dialog' ? 0 : 1);
+        expect(sessions).toBe(outcome === 'recovered' || outcome === 'still stalled' ? 2 : 1);
+        expect(clicks).toBe(sessions);
+    } finally { for (const patch of patches) patch.mockRestore(); }
+});
+
+test.each(['late', 'missing'])('cut ruby waits for a %s full bank snapshot after a partial update on reopen', async outcome => {
+    const { port, bank, pack, worn } = fixture();
+    delete worn['Bronze sword'];
+    bank.Chisel = 1;
+    pack['Uncut ruby'] = 1;
+    const cut = methodFor({ levels: { crafting: 40 }, stock: { ...port.stock(), 'uncut ruby': 1 }, bankReady: true,
+        quests: {}, target: 70, wilderness: false, now: 1 }, 'crafting', emptyMemory(), () => 0)!;
+    expect(cut.id).toBe('cut-ruby');
+    const ruby = { id: 1619, name: 'Uncut ruby', count: 1, slot: 0, comId: 5064, ops: ['Deposit-1'] };
+    let open = true;
+    let generation = 1;
+    let ready = true;
+    port.deposit = gameSupplyPort(port.log).deposit;
+    port.bank = async () => {
+        if (!open) {
+            open = true;
+            ready = false;
+            generation++;
+        }
+        return Bank.waitReady();
+    };
+    const patches = [
+        spyOn(reader, 'bankComId').mockImplementation(() => open ? 5382 : -1),
+        spyOn(reader, 'modals').mockReturnValue({ main: 5292, side: 5063, chat: -1 }),
+        spyOn(reader, 'bankSnapshotGeneration').mockImplementation(() => generation),
+        spyOn(reader, 'bankSnapshotReady').mockImplementation(() => ready),
+        spyOn(reader, 'bankItems').mockReturnValue([{ id: 1755, name: 'Chisel', count: 1, slot: 0, comId: 5382, ops: [] }]),
+        spyOn(reader, 'bankSideSnapshotReady').mockImplementation(() => open),
+        spyOn(reader, 'bankSideItems').mockImplementation(() => pack[ruby.name] ? [ruby] : []),
+        spyOn(Bank, 'close').mockImplementation(async () => { open = false; return true; }),
+        spyOn(EventSignal, 'pending').mockReturnValue(false),
+        spyOn(Input, 'invButton').mockImplementation(() => {
+            if (generation === 1) return true;
+            delete pack[ruby.name];
+            generation++;
+            return true;
+        }),
+        spyOn(Execution, 'delayUntil').mockImplementation(async condition => {
+            if (condition()) return true;
+            if (!pack[ruby.name] && outcome === 'late') {
+                bank[ruby.name] = 1;
+                ready = true;
+                generation++;
+            }
+            return condition();
+        })
+    ];
+    try {
+        if (outcome === 'late') {
+            await provision(cut, port);
+            expect(pack).toEqual({ Chisel: 1 });
+        } else {
+            await expect(provision(cut, port)).rejects.toThrow('Bank inventory did not refresh after deposit');
+            expect(pack).toEqual({});
+        }
+    } finally { for (const patch of patches) patch.mockRestore(); }
+});
+
+test('cut ruby finishes a mixed deposit when each acknowledgement takes four ticks', async () => {
+    const { port, bank, pack, worn } = fixture();
+    delete worn['Bronze sword'];
+    bank.Chisel = 1;
+    const items = [
+        { id: 1275, name: 'Rune pickaxe' },
+        { id: 1619, name: 'Uncut ruby' },
+        { id: 464, name: 'Strange fruit' }
+    ].map((item, slot) => ({ ...item, slot, count: 1, comId: 5064, ops: ['Deposit-1', null, null, 'Deposit-All'] }));
+    for (const item of items) pack[item.name] = 1;
+    const cut = methodFor({ levels: { crafting: 40 }, stock: { ...port.stock(), ...stockCounts(items) }, bankReady: true,
+        quests: {}, target: 70, wilderness: false, now: 1 }, 'crafting', emptyMemory(), () => 0)!;
+    expect(cut.id).toBe('cut-ruby');
+    port.deposit = gameSupplyPort(port.log).deposit;
+    let generation = 1;
+    let remaining = 0;
+    const patches = [
+        spyOn(reader, 'bankComId').mockReturnValue(5382),
+        spyOn(reader, 'modals').mockReturnValue({ main: 5292, side: 5063, chat: -1 }),
+        spyOn(reader, 'bankSnapshotGeneration').mockImplementation(() => generation),
+        spyOn(reader, 'bankItems').mockReturnValue([]),
+        spyOn(reader, 'bankSnapshotReady').mockReturnValue(true),
+        spyOn(reader, 'bankSideSnapshotReady').mockReturnValue(true),
+        spyOn(reader, 'bankSideItems').mockImplementation(() => items.slice()),
+        spyOn(Bank, 'close').mockResolvedValue(true),
+        spyOn(EventSignal, 'pending').mockReturnValue(false),
+        spyOn(Input, 'invButton').mockImplementation((id, slot, com, op) => {
+            expect([id, slot, com, op]).toEqual([items[0].id, items[0].slot, 5064, 4]);
+            expect(remaining).toBe(0);
+            remaining = 2400;
+            return true;
+        }),
+        spyOn(Execution, 'delayUntil').mockImplementation(async (condition, timeout = 6000) => {
+            if (condition()) return true;
+            if (!remaining) return false;
+            remaining = Math.max(0, remaining - timeout);
+            if (!remaining) {
+                const { name } = items.shift()!;
+                delete pack[name];
+                bank[name] = 1;
+                generation++;
+            }
+            return condition();
+        })
+    ];
+    try {
+        await provision(cut, port);
+        expect(Bank.close).not.toHaveBeenCalled();
+        expect(bank).toMatchObject({ 'Rune pickaxe': 1, 'Uncut ruby': 1, 'Strange fruit': 1 });
+        expect(pack).toEqual({ Chisel: 1 });
+    } finally { for (const patch of patches) patch.mockRestore(); }
+});
+
+test.each(['recovered', 'still stalled'])('cut sapphire loses the deposit view before a stalled pickaxe deposit at Ardougne (%s)', async outcome => {
+    const { port, bank, pack, worn } = fixture();
+    delete worn['Bronze sword'];
+    Object.assign(bank, { Chisel: 1, 'Uncut sapphire': 1 });
+    const cut = methodFor({ levels: { crafting: 20 }, stock: port.stock(), bankReady: true,
+        quests: {}, target: 70, wilderness: false, now: 1 }, 'crafting', emptyMemory(), () => 0)!;
+    expect(cut.id).toBe('cut-sapphire');
+    const pick = { id: 1275, name: 'Rune pickaxe', count: 1, slot: 0, comId: 5064, ops: ['Deposit-1', null, null, 'Deposit-All'] };
+    pack[pick.name] = 1;
+    const messages: string[] = [];
+    const game = gameSupplyPort(message => messages.push(message));
+    port.bank = game.bank;
+    port.deposit = game.deposit;
+    let open = true;
+    let ready = true;
+    let generation = 1;
+    let reopens = 0;
+    const items = () => pack[pick.name] ? [pick] : [];
+    const patches = [
+        spyOn(reader, 'worldTile').mockReturnValue({ x: 2655, z: 3283, level: 0 }),
+        spyOn(reader, 'locs').mockReturnValue([{
+            id: 2213, typecode: 0, name: 'Bank booth', ops: ['Use-quickly'], tile: { x: 2656, z: 3283, level: 0 }, distance: 1
+        }]),
+        spyOn(Loc.prototype, 'interact').mockImplementation(() => {
+            reopens++;
+            expect(reopens).toBeLessThanOrEqual(2);
+            generation++;
+            open = true;
+            ready = true;
+            return true;
+        }),
+        spyOn(reader, 'bankComId').mockImplementation(() => open ? 5382 : -1),
+        spyOn(reader, 'modals').mockImplementation(() => ({ main: open ? 5292 : -1, side: open ? 5063 : -1, chat: -1 })),
+        spyOn(reader, 'bankItems').mockReturnValue([]),
+        spyOn(reader, 'bankSnapshotReady').mockImplementation(() => open),
+        spyOn(reader, 'bankSnapshotGeneration').mockImplementation(() => generation),
+        spyOn(reader, 'bankSideSnapshotReady').mockImplementation(() => open && ready),
+        spyOn(reader, 'bankSideItems').mockImplementation(() => open && ready ? items() : []),
+        spyOn(reader, 'inventory').mockImplementation(items),
+        spyOn(Bank, 'setNoteMode').mockResolvedValue(),
+        spyOn(Bank, 'close').mockImplementation(async () => { open = false; return true; }),
+        spyOn(EventSignal, 'pending').mockReturnValue(false),
+        spyOn(Execution, 'delayUntil').mockImplementation(async condition => {
+            if (condition()) return true;
+            if (!ready) open = false;
+            return condition();
+        }),
+        spyOn(Input, 'invButton').mockImplementation((id, slot, com, op) => {
+            expect([id, slot, com, op]).toEqual([1275, 0, 5064, 4]);
+            if (!reopens) ready = false;
+            if (reopens === 2 && outcome === 'recovered') {
+                delete pack[pick.name];
+                bank[pick.name] = 1;
+                generation++;
+            }
+            return true;
+        })
+    ];
+    try {
+        if (outcome === 'recovered') {
+            await provision(cut, port);
+            expect(bank[pick.name]).toBe(1);
+            expect(pack).toEqual({ Chisel: 1 });
+        } else {
+            await expect(provision(cut, port)).rejects.toThrow('Inventory did not empty at the bank');
+            expect(pack).toEqual({ 'Rune pickaxe': 1 });
+        }
+        expect(messages[0]).toContain('deposit view not ready');
+        expect(reopens).toBe(2);
+    } finally { for (const patch of patches) patch.mockRestore(); }
+});
+
+test('Draynor shrimp prep closes a reopened bank after rune shopping timed out', async () => {
+    const { port, bank, pack, worn } = fixture(50000);
+    delete worn['Bronze sword'];
+    bank['Small fishing net'] = 1;
+    const session = Symbol();
+    let generation = 0;
+    let open = true;
+    port.bank = async () => { open = true; return true; };
+    port.closeBank = gameSupplyPort(port.log).closeBank;
+    const spies = [
+        spyOn(Game, 'tile').mockReturnValue({ x: 3252, z: 3420, level: 0 }),
+        spyOn(Bank, 'count').mockReturnValue(0),
+        spyOn(Bank, 'isOpen').mockImplementation(() => open),
+        spyOn(reader, 'modals').mockImplementation(() => ({ main: open ? 5292 : -1, side: open ? 5063 : -1, chat: -1 })),
+        spyOn(reader, 'modalCloseObservation').mockImplementation(() => ({ session, generation })),
+        spyOn(actions, 'closeModal').mockImplementation(() => {
+            open = false;
+            if (generation) generation++;
+            return true;
+        }),
+        spyOn(Execution, 'delayUntil').mockImplementation(async condition => condition())
+    ];
+    try {
+        const restock = { id: 'rune-reserves', label: 'Restock rune reserves', objective: 'supplies', script: '', settings: {}, needs: [{ item: 'Air rune', count: 858 }] };
+        await expect(provision(restock, port, undefined, { bestEffort: true })).rejects.toThrow('Bank did not close before shopping');
+        generation++;
+        const fishing = producer({
+            levels: { fishing: 1 }, stock: port.stock(), bankReady: true, quests: {}, target: 70, wilderness: false, now: 1
+        }, 'herblore', { item: 'Raw shrimps', count: 28 }, emptyMemory(), () => 0)!;
+        await provision(fishing, port);
+        expect(pack).toEqual({ 'Small fishing net': 1, Shrimps: 12, Coins: 200 });
+        expect(open).toBe(false);
+    } finally {
+        spies.forEach(spy => spy.mockRestore());
+    }
+});
+
+test('a failed bank close blocks removal of worn equipment', async () => {
+    const { port, worn } = fixture();
+    port.closeBank = async () => false;
+    await expect(provision(plan, port)).rejects.toThrow('Could not close bank to remove equipment');
+    expect(worn['Bronze sword']).toBe(1);
 });
 
 test.each(['miss', 'late', 'blocked'])('removing Dragon vambraces during a loadout change (%s)', async outcome => {
@@ -177,6 +706,7 @@ test.each(['inventory', 'equipment'])('Ardougne steel prep recovers when Varrock
         }]),
         spyOn(Loc.prototype, 'interact').mockReturnValueOnce(false).mockImplementation(() => { open = true; return true; }),
         spyOn(reader, 'bankComId').mockImplementation(() => open ? 5382 : -1),
+        spyOn(reader, 'bankItems').mockReturnValue([]),
         spyOn(reader, 'bankSnapshotReady').mockImplementation(() => open),
         spyOn(reader, 'modals').mockImplementation(() => ({ main: open ? 5292 : -1, side: open ? 5063 : -1, chat: -1 })),
         spyOn(reader, 'bankSideSnapshotReady').mockImplementation(() => open),
@@ -199,6 +729,185 @@ test.each(['inventory', 'equipment'])('Ardougne steel prep recovers when Varrock
         expect(bank[sword.name]).toBe(1);
         expect(pack).toEqual({ Shrimps: 12, Coins: 200 });
     } finally { for (const patch of patches) patch.mockRestore(); }
+});
+
+test.each(['ready', 'event', 'dialog', 'missing'])('Rimmington loadout handles a bank closure after the travel coins (%s)', async outcome => {
+    const { port, bank, pack, worn } = fixture();
+    delete worn['Bronze sword'];
+    const sword = { name: 'Mithril scimitar', id: 1329, slot: 0, comId: 5382, count: 1, ops: ['Withdraw-1'] };
+    bank[sword.name] = 1;
+    const order: ActivityPlan = {
+        ...plan, id: 'rimmington-hobgoblins', label: 'Hobgoblin at rimmington hobgoblins', objective: 'herblore',
+        needs: [{ item: 'Shrimps', count: 24, carry: 12 }, { item: 'Coins', count: 200, carry: 200 },
+            { item: sword.name, count: 1, carry: 1, equip: true }]
+    };
+    let open = false;
+    let opens = 0;
+    port.bank = async () => {
+        if (++opens === 2 && outcome === 'missing') delete bank[sword.name];
+        open = true;
+        return true;
+    };
+    const withdraw = port.withdraw;
+    const game = gameSupplyPort(port.log);
+    port.withdraw = async (name, count) => {
+        if (name === sword.name) return game.withdraw.call(port, name, count);
+        const taken = await withdraw(name, count);
+        if (name === 'Coins') open = false;
+        return taken;
+    };
+    const patches = [
+        spyOn(reader, 'bankComId').mockImplementation(() => open ? 5382 : -1),
+        spyOn(reader, 'bankItems').mockImplementation(() => open && bank[sword.name] ? [sword] : []),
+        spyOn(reader, 'modals').mockImplementation(() => ({ main: open ? 5292 : -1, side: open ? 5063 : -1, chat: -1 })),
+        spyOn(reader, 'bankSideSnapshotReady').mockImplementation(() => open),
+        spyOn(reader, 'bankSideItems').mockImplementation(() => pack[sword.name] ? [{ ...sword, comId: 5064 }] : []),
+        spyOn(reader, 'countDialogOpen').mockImplementation(() => !open && outcome === 'dialog'),
+        spyOn(EventSignal, 'pending').mockImplementation(() => !open && outcome === 'event'),
+        spyOn(Execution, 'delayUntil').mockImplementation(async check => check()),
+        spyOn(Input, 'invButton').mockImplementation(id => {
+            if (!open || id !== sword.id) return false;
+            bank[sword.name]--;
+            pack[sword.name] = 1;
+            return true;
+        })
+    ];
+    try {
+        if (outcome === 'ready') {
+            await provision(order, port);
+            expect(worn).toEqual({ 'Mithril scimitar': 1 });
+            expect(bank[sword.name]).toBe(0);
+        } else {
+            await expect(provision(order, port)).rejects.toThrow('Could not withdraw 1 usable Mithril scimitar');
+            expect(Input.invButton).not.toHaveBeenCalled();
+        }
+        expect(opens).toBe(outcome === 'event' || outcome === 'dialog' ? 1 : 2);
+        expect(pack).toEqual({ Shrimps: 12, Coins: 200 });
+    } finally { for (const patch of patches) patch.mockRestore(); }
+});
+
+test.each([
+    { item: 'Amulet mould', count: 1, outcome: 'miss', clicks: 2 },
+    { item: 'Coins', count: 200, outcome: 'miss', clicks: 2 },
+    { item: 'Coins', count: 200, outcome: 'late', clicks: 1 },
+    { item: 'Coins', count: 200, outcome: 'stale', clicks: 1 },
+    { item: 'Coins', count: 200, outcome: 'event', clicks: 1 },
+    { item: 'Coins', count: 200, outcome: 'dialog', clicks: 1 },
+    { item: 'Amulet mould', count: 1, outcome: 'unloaded', clicks: 1 },
+    { item: 'Amulet mould', count: 1, outcome: 'blocked', clicks: 2 }
+])('loadout reconciles $count $item after a failed withdrawal ($outcome)', async ({ item, count, outcome, clicks }) => {
+    const port = gameSupplyPort(() => {});
+    const coin = item === 'Coins';
+    const row = { name: item, id: coin ? 995 : 1595, slot: 0, comId: 5382, count: count * 2, ops: ['Withdraw-1', 'Withdraw-X'] };
+    const pack: InvItemSnapshot[] = [];
+    const deliver = () => {
+        row.count -= count;
+        pack.push({ ...row, count, comId: 5064 });
+    };
+    const order: ActivityPlan = {
+        id: coin ? 'smith-steel-platebodies' : 'craft-emerald-amulet',
+        label: coin ? 'smith steel platebodies at Varrock West' : 'craft emerald amulet',
+        objective: coin ? 'smithing' : 'crafting', script: coin ? 'SmithingBot' : 'JiveCrafting',
+        settings: {}, needs: [{ item, count, carry: count }]
+    };
+    let opens = 0;
+    let attempts = 0;
+    let dialog = false;
+    port.deposit = async () => {};
+    port.closeBank = async () => true;
+    port.bank = async () => {
+        if (++opens === 2) {
+            if (outcome === 'late') deliver();
+            if (outcome === 'stale') row.count -= count;
+        }
+        return true;
+    };
+    const patches = [
+        spyOn(Bank, 'close').mockResolvedValue(true), spyOn(reader, 'bankComId').mockReturnValue(5382),
+        spyOn(reader, 'modals').mockReturnValue({ main: 5292, side: 5063, chat: -1 }),
+        spyOn(reader, 'bankItems').mockReturnValue([row]), spyOn(reader, 'bankSideItems').mockReturnValue(pack),
+        spyOn(reader, 'bankSideSnapshotReady').mockImplementation(() => outcome !== 'unloaded' || opens > 1),
+        spyOn(Execution, 'delayUntil').mockImplementation(async check => check()),
+        spyOn(reader, 'countDialogOpen').mockImplementation(() => dialog),
+        spyOn(EventSignal, 'pending').mockImplementation(() => attempts > 0 && outcome === 'event'),
+        spyOn(Input, 'invButton').mockImplementation((id, slot, com, op) => {
+            expect([id, slot, com, op]).toEqual([row.id, 0, 5382, coin ? 2 : 1]);
+            attempts++;
+            if (coin) dialog = outcome !== 'miss' || attempts > 1;
+            else if (opens === 2 && outcome !== 'blocked') deliver();
+            return true;
+        }),
+        spyOn(actions, 'answerCountDialog').mockImplementation(amount => {
+            expect(amount).toBe(count);
+            dialog = outcome === 'dialog';
+            if (opens === 2) deliver();
+            return !dialog;
+        })
+    ];
+    try {
+        if (outcome === 'miss' || outcome === 'late' || outcome === 'unloaded') {
+            await provision(order, port);
+            expect(port.held(item)).toBe(count);
+            expect(row.count).toBe(count);
+        } else {
+            await expect(provision(order, port)).rejects.toThrow(`Could not withdraw ${count} usable ${item}`);
+        }
+        expect(attempts).toBe(clicks);
+        expect(opens).toBe(outcome === 'event' || outcome === 'dialog' ? 1 : 2);
+    } finally { for (const patch of patches) patch.mockRestore(); }
+});
+
+test('Mining Guild coal skips the fare at Falador East but still requires it when travelling', async () => {
+    const { port, bank, pack, worn } = fixture();
+    delete worn['Bronze sword'];
+    Object.assign(bank, { 'Rune pickaxe': 1, Shark: 4 });
+    const order = producer({
+        levels: { mining: 60 }, stock: port.stock(), bankReady: true, quests: {}, target: 70, wilderness: false, now: 1
+    }, 'economy', { item: 'Coal', count: 1000 }, emptyMemory(), () => 0)!;
+    expect(order).toMatchObject({ id: 'mine-coal', settings: { location: 'Mining Guild', withdrawCoins: 0 } });
+    port.atDestination = gameSupplyPort(port.log).atDestination;
+    const withdraw = port.withdraw;
+    const attempts = spyOn(port, 'withdraw').mockImplementation(async (name, count) => name !== 'Coins' && withdraw(name, count));
+    const tile = spyOn(reader, 'worldTile').mockReturnValue({ x: 3011, z: 3355, level: 0 });
+    try {
+        await provision(order, port);
+        expect(attempts).not.toHaveBeenCalledWith('Coins', 200);
+        expect(pack).toEqual({ 'Rune pickaxe': 1, Shark: 4 });
+
+        tile.mockReturnValue({ x: 3185, z: 3440, level: 0 });
+        await expect(provision(order, port)).rejects.toThrow('Could not withdraw 200 usable Coins');
+        expect(attempts).toHaveBeenCalledWith('Coins', 200);
+    } finally {
+        tile.mockRestore();
+        attempts.mockRestore();
+    }
+});
+
+test('air runes skip the fare at Falador East but still require it when travelling', async () => {
+    const { port, bank, pack, worn } = fixture(4_016_280);
+    delete worn['Bronze sword'];
+    Object.assign(bank, { 'Air talisman': 1, 'Rune essence': 27, Shark: 12 });
+    const order = methodFor({
+        levels: { runecraft: 9 }, stock: port.stock(), bankReady: true, quests: { 'Rune Mysteries Quest': true },
+        target: 40, wilderness: false, now: 1
+    }, 'runecraft', emptyMemory(), () => 0)!;
+    expect(order.id).toBe('craft-air-runes');
+    port.atDestination = gameSupplyPort(port.log).atDestination;
+    const withdraw = port.withdraw;
+    const attempts: string[] = [];
+    port.withdraw = async (name, count) => {
+        attempts.push(name);
+        return name !== 'Coins' && withdraw(name, count);
+    };
+    const tile = spyOn(reader, 'worldTile').mockReturnValue({ x: 3011, z: 3355, level: 0 });
+    try {
+        await provision(order, port);
+        expect(attempts).not.toContain('Coins');
+        expect(pack).toEqual({ 'Air talisman': 1, Shark: 12 });
+
+        tile.mockReturnValue({ x: 3185, z: 3440, level: 0 });
+        await expect(provision(order, port)).rejects.toThrow('Could not withdraw 200 usable Coins');
+    } finally { tile.mockRestore(); }
 });
 
 test('pick and spin flax skips the fare at Seers bank but requires it when travelling', async () => {
@@ -533,6 +1242,130 @@ test('partial purchases are banked and deficits retried before a vendor complete
 });
 
 
+test.each(['once', 'repeatedly', 'event'])('Draynor cooking handles a bank closure while returning unused Lumbridge runes (%s)', async mode => {
+    const { port, bank, pack, worn } = fixture();
+    delete worn['Bronze sword'];
+    Object.assign(bank, { Lobster: 12, 'Earth rune': 1, 'Air rune': 3, 'Law rune': 1 });
+    const cook: ActivityPlan = {
+        id: 'cook-lobster', label: 'cook lobster at Draynor', script: 'CookBot', objective: 'herblore', settings: {},
+        travel: { x: 3093, z: 3243, level: 0 }, needs: [{ item: 'Lobster', count: 12, carry: 12 }, { item: 'Coins', count: 200, carry: 200 }]
+    };
+    const tile = { x: 2721, z: 3493, level: 0 };
+    const ids: Record<string, number> = { Lobster: 379, Coins: 995, 'Earth rune': 557, 'Air rune': 556, 'Law rune': 563 };
+    const items = () => Object.entries(pack).flatMap(([name, count]) =>
+        name === 'Lobster' ? Array.from({ length: count }, () => ({ name, count: 1 })) : [{ name, count }]
+    ).map(({ name, count }, slot) => ({ name, count, slot, id: ids[name], comId: 5064, ops: ['Deposit-1', null, null, 'Deposit-All'] }));
+    let open = true;
+    let ready = true;
+    let interrupted = false;
+    let reopens = 0;
+    const deposits: number[] = [];
+    port.closeBank = gameSupplyPort(port.log, () => { interrupted = true; }).closeBank;
+    const patches = [
+        spyOn(reader, 'worldTile').mockReturnValue(tile),
+        spyOn(reader, 'bankComId').mockImplementation(() => open ? 5382 : -1),
+        spyOn(reader, 'modals').mockImplementation(() => ({ main: open ? 5292 : -1, side: open ? 5063 : -1, chat: -1 })),
+        spyOn(reader, 'bankSideSnapshotReady').mockImplementation(() => open && ready),
+        spyOn(reader, 'bankSideItems').mockImplementation(() => open && ready ? items() : []),
+        spyOn(reader, 'inventory').mockImplementation(items),
+        spyOn(Skills, 'effective').mockReturnValue(31),
+        spyOn(Execution, 'delayUntil').mockImplementation(async check => {
+            if (open) ready = true;
+            return check();
+        }),
+        spyOn(EventSignal, 'pending').mockImplementation(() => mode === 'event' && deposits.length > 0),
+        spyOn(Bank, 'count').mockImplementation(name => bank[name] ?? 0),
+        spyOn(Bank, 'withdrawX').mockImplementation((name, count) => port.withdraw(String(name), count)),
+        spyOn(Bank, 'close').mockImplementation(async () => { open = false; return true; }),
+        spyOn(Navigator, 'findPath').mockImplementation(async () => ({ ok: true, expanded: 1, cost: 10, hops: [],
+            waypoints: [{ ...tile, transport: { kind: 'teleport', teleportId: 'lumbridge', locName: '', locX: 0, locZ: 0,
+                action: 'Cast', toTile: { x: 3221, z: 3218 }, toLevel: 0 } }] })),
+        spyOn(Game, 'teleport').mockResolvedValue(true),
+        spyOn(Banking, 'open').mockImplementation(async () => {
+            reopens++;
+            ready = reopens === 1;
+            return open = true;
+        }),
+        spyOn(Input, 'invButton').mockImplementation((id, slot, _com, op) => {
+            expect([open, items()[slot].id, op]).toEqual([true, id, 4]);
+            deposits.push(id);
+            const name = items()[slot].name;
+            bank[name] += pack[name];
+            delete pack[name];
+            if (deposits.length === 1) expect(pack).toEqual({ Lobster: 12, Coins: 200, 'Air rune': 3, 'Law rune': 1 });
+            if (deposits.length === 1 || mode === 'repeatedly') open = false;
+            return true;
+        })
+    ];
+    try {
+        const result = provision(cook, port);
+        if (mode === 'once') {
+            await result;
+            expect(pack).toEqual({ Lobster: 12, Coins: 200 });
+            expect(deposits).toEqual([557, 556, 563]);
+            expect(open).toBe(false);
+        } else {
+            await expect(result).rejects.toThrow('Bank did not close after provisioning');
+        }
+        expect(Game.teleport).toHaveBeenCalledWith('Lumbridge');
+        expect(interrupted).toBe(mode === 'event');
+        expect(reopens).toBe(mode === 'event' ? 1 : 2);
+    } finally { for (const patch of patches) patch.mockRestore(); }
+});
+
+test('Druidic Ritual banks travel food and coins after Peksa sells out and the bank closes mid-deposit', async () => {
+    const { port, bank, pack, worn, purchases } = fixture(20000);
+    delete worn['Bronze sword'];
+    Object.assign(bank, { 'Mithril scimitar': 1, 'Mithril platebody': 1, 'Mithril platelegs': 1 });
+    const quest = methodFor({
+        levels: { attack: 20, strength: 20, defence: 20, hitpoints: 25, herblore: 1 },
+        stock: port.stock(), bankReady: true, quests: {}, target: 40, wilderness: false, now: 1
+    }, 'herblore', emptyMemory(), () => 0)!;
+    expect(quest.id).toBe('quest-druid');
+    let open = false;
+    let interrupted = false;
+    port.bank = async () => { open = true; return true; };
+    port.closeBank = async () => { open = false; return true; };
+    port.deposit = gameSupplyPort(port.log).deposit;
+    port.shopStock = () => 0;
+    const items = () => Object.entries(pack).flatMap(([name, count]) =>
+        name === 'Coins' ? [{ name, id: 995, count, slot: 3 }] :
+            Array.from({ length: count }, (_, slot) => ({ name, id: 315, count: 1, slot }))
+    ).map(item => ({ ...item, comId: 5064, ops: ['Deposit-1', null, null, 'Deposit-All'] }));
+    const patches = [
+        spyOn(reader, 'bankComId').mockImplementation(() => open ? 5382 : -1),
+        spyOn(reader, 'modals').mockImplementation(() => ({ main: open ? 5292 : -1, side: open ? 5063 : -1, chat: -1 })),
+        spyOn(reader, 'bankSideSnapshotReady').mockImplementation(() => open),
+        spyOn(reader, 'bankSideItems').mockImplementation(() => open ? items() : []),
+        spyOn(reader, 'inventory').mockImplementation(items),
+        spyOn(EventSignal, 'pending').mockReturnValue(false),
+        spyOn(Execution, 'delayUntil').mockImplementation(async condition => condition()),
+        spyOn(Input, 'invButton').mockImplementation((id, slot, com, op) => {
+            if (!interrupted) {
+                expect(pack).toEqual({ Shrimps: 3, Coins: 8780 });
+                interrupted = true;
+                open = false;
+                return true;
+            }
+            const name = id === 995 ? 'Coins' : 'Shrimps';
+            expect([open, slot, com, op]).toEqual([true, id === 995 ? 3 : 0, 5064, 4]);
+            bank[name] += pack[name];
+            delete pack[name];
+            return true;
+        })
+    ];
+    try {
+        const shopCooldowns: Record<string, number> = {};
+        await expect(provision(quest, port, undefined, { shopCooldowns })).rejects.toMatchObject({
+            name: 'SupplyStockError', items: ['mithril full helm']
+        });
+        expect(shopCooldowns['shop-stock:Peksa:Mithril full helm']).toBeGreaterThan(Date.now());
+        expect(purchases()).toBe(0);
+        expect(pack).toEqual({});
+        expect(bank).toMatchObject({ Shrimps: 30, Coins: 20000 });
+    } finally { for (const patch of patches) patch.mockRestore(); }
+});
+
 test('sold out gear banks earlier purchases and reports a temporary stock shortage', async () => {
     const f = fixture();
     f.port.shopStock = name => name === 'Iron platelegs' ? 0 : 3;
@@ -628,6 +1461,227 @@ test.skipIf(!existsSync('out/collision.lcnav.gz'))('the navigation graph reaches
         kind: 'dungeon', action: 'Climb-down', to: { x: 3019, z: 9849, level: 0 }
     });
     expect(route.waypoints.at(-1)).toMatchObject({ x: 2997, z: 9844, level: 0 });
+});
+
+const supplyWalks = [
+    {
+        keeper: 'Louie legs', item: 'Adamant platelegs', coins: 38600, from: { x: 3135, z: 3263 }, to: { x: 3316, z: 3175 },
+        id: 'rimmington-hobgoblins', label: 'Hobgoblin at rimmington hobgoblins'
+    },
+    {
+        keeper: 'Peksa', item: 'Adamant full helm', coins: 21320, from: { x: 3108, z: 3420 }, to: { x: 3076, z: 3429 },
+        id: 'ardougne-moss-giants', label: 'Moss giant at ardougne moss giants'
+    },
+    {
+        keeper: 'Peksa', item: 'Adamant full helm', coins: 21320, from: { x: 3074, z: 3272 }, to: { x: 3076, z: 3429 },
+        id: 'yanille-giants', label: 'Giant at yanille giants'
+    },
+    {
+        keeper: 'Peksa', item: 'Adamant med helm', coins: 11720, from: { x: 3086, z: 3457 }, to: { x: 3076, z: 3429 },
+        id: 'ardougne-moss-giants', label: 'Moss giant at ardougne moss giants', soldOut: 'Adamant full helm'
+    }
+].flatMap(stop => ['interrupted', 'unreachable'].map(outcome => ({ ...stop, outcome })));
+
+test.each(supplyWalks)('$keeper supply walk for $id returns $outcome ($item)', async ({ keeper, item, coins, id, label, from, to, outcome, soldOut }) => {
+    const bot = new AccountLeveler();
+    const f = fixture(200000);
+    delete f.worn['Bronze sword'];
+    Object.assign(bot['supplies'], f.port, { walk: bot['supplies'].walk });
+    bot['shoppingChecked'] = true;
+    bot['session'].memory.cooldowns['rune-reserves'] = Date.now() + 60000;
+    if (soldOut) bot['session'].memory.cooldowns[`shop-stock:${keeper}:${soldOut}`] = Date.now() + 60000;
+    bot['snapshot'] = () => ({ levels: { herblore: 30 }, quests: {}, stock: f.port.stock(), target: 70, bankReady: true, wilderness: false, now: Date.now() });
+    bot['retry'] = {
+        ...plan, id, label, objective: 'herblore',
+        needs: [{ item, count: 1, carry: 1, equip: true }]
+    };
+    const previous = WalkExecutor.lastOutcome;
+    let tile = { ...from, level: 0 };
+    const walk = spyOn(WalkExecutor, 'walkTo').mockImplementation(async destination => {
+        tile = destination;
+        WalkExecutor.lastOutcome = 'arrived';
+        return true;
+    }).mockImplementationOnce(async () => {
+        WalkExecutor.lastOutcome = 'interrupted';
+        return false;
+    });
+    const start = spyOn(bot['activity'], 'start').mockResolvedValue();
+    const patches = [
+        walk, start, spyOn(Game, 'sceneReady').mockReturnValue(true), spyOn(Game, 'myName').mockReturnValue(null),
+        spyOn(reader, 'worldTile').mockImplementation(() => tile),
+        spyOn(ScriptRegistry, 'get').mockReturnValue({ name: 'AutoFighter', description: '', create: () => bot })
+    ];
+    if (outcome === 'unreachable') patches.push(spyOn(Traversal, 'walkResilient').mockImplementation(async () => {
+        WalkExecutor.lastOutcome = 'unreachable';
+        return false;
+    }));
+    try {
+        await bot.loop();
+        expect(f.purchases()).toBe(0);
+        expect(start).not.toHaveBeenCalled();
+        if (outcome === 'unreachable') {
+            expect(bot['lastFailure']?.reason).toBe(`Cannot reach ${keeper}`);
+            expect(bot['unavailableItems'].has(item.toLowerCase())).toBe(true);
+            return;
+        }
+        expect(bot['lastFailure']).toBeUndefined();
+        expect(bot['unavailableItems'].has(item.toLowerCase())).toBe(false);
+        expect(bot['retry']?.id).toBe(id);
+        expect(walk.mock.calls[0][0]).toMatchObject({ ...to, level: 0 });
+        expect(f.pack).toEqual({ Shrimps: 3, Coins: coins });
+        await bot.loop();
+        expect(f.purchases()).toBe(1);
+        expect(f.worn[item]).toBe(1);
+        if (soldOut) expect(bot['session'].memory.cooldowns[`shop-stock:${keeper}:${soldOut}`]).toBeGreaterThan(Date.now());
+        expect(start).toHaveBeenCalledTimes(1);
+    } finally {
+        bot.onStop();
+        WalkExecutor.lastOutcome = previous;
+        for (const patch of patches) patch.mockRestore();
+    }
+});
+
+test('stock-up yields to an active maze during the Falador East walk and banks the Nurmof purchase once', async () => {
+    const bot = new AccountLeveler();
+    const f = fixture(600000);
+    delete f.worn['Bronze sword'];
+    f.setPrice(32000);
+    const levels = Object.fromEntries(enabledSkills.map(skill => [skill, skill === 'mining' ? 41 : 50]));
+    bot['snapshot'] = () => ({ levels, quests: {}, stock: f.port.stock(), target: 50, bankReady: true, wilderness: false, now: Date.now() });
+    bot['enactDecision'] = async () => {};
+    const falador = { x: 3013, z: 3355, level: 0 };
+    let tile = falador;
+    let open = true;
+    Object.assign(bot['supplies'], f.port, {
+        bank: bot['supplies'].bank,
+        closeBank: async () => { open = false; return true; },
+        walk: async (destination: typeof tile) => { tile = destination; return true; }
+    });
+    const handling = RandomEvents.handling;
+    const previous = WalkExecutor.lastOutcome;
+    const walk = spyOn(Traversal, 'walkTo').mockImplementation(async () => {
+        tile = { x: 2897, z: 4597, level: 0 };
+        RandomEvents.handling = RandomEvents.detect()?.kind === 'maze';
+        WalkExecutor.lastOutcome = 'unreachable';
+        return false;
+    });
+    const patches = [
+        walk, spyOn(Game, 'sceneReady').mockReturnValue(true), spyOn(Game, 'myName').mockReturnValue(null),
+        spyOn(reader, 'worldTile').mockImplementation(() => tile), spyOn(reader, 'locs').mockReturnValue([]),
+        spyOn(Bank, 'isOpen').mockImplementation(() => open), spyOn(Bank, 'waitReady').mockResolvedValue(true),
+        spyOn(Bank, 'openNearestAccess').mockImplementation(async () => { open = true; return true; }),
+        spyOn(Bank, 'setNoteMode').mockResolvedValue(),
+        spyOn(Navigator, 'findPath').mockImplementation(async (_from, to) => to.x === falador.x && to.z === falador.z
+            ? { ok: true, cost: 205, expanded: 2939, waypoints: [], hops: [] }
+            : { ok: false, reason: 'unreachable', expanded: 1 }),
+        spyOn(DirectNavigator, 'walkTo').mockResolvedValue(false),
+        spyOn(WalkExecutor, 'tryNearbyDoor').mockResolvedValue(false),
+        spyOn(WalkExecutor, 'probeDest').mockResolvedValue({ ok: false, terminal: null }),
+        spyOn(Execution, 'delayTicks').mockResolvedValue()
+    ];
+    try {
+        await bot.loop();
+        expect(walk.mock.calls[0]?.[0]).toMatchObject(falador);
+        expect(RandomEvents.handling).toBe(true);
+        expect(f.pack).toEqual({ Coins: 160200, 'Rune pickaxe': 1 });
+        expect(bot['lastFailure']?.reason).toBeUndefined();
+        expect(walk).toHaveBeenCalledTimes(1);
+        expect(DirectNavigator.walkTo).not.toHaveBeenCalled();
+        RandomEvents.handling = false;
+        tile = { x: 2997, z: 9844, level: 0 };
+        walk.mockImplementation(async destination => {
+            tile = destination;
+            WalkExecutor.lastOutcome = 'arrived';
+            return true;
+        });
+        await bot.loop();
+        expect(tile).toMatchObject(falador);
+        expect(bot['resetCount']).toBe(0);
+        expect(f.pack).toEqual({});
+        expect(f.bank['Rune pickaxe']).toBe(1);
+        expect(f.bank.Coins).toBe(568000);
+        expect(f.purchases()).toBe(1);
+    } finally {
+        bot.onStop();
+        RandomEvents.handling = handling;
+        WalkExecutor.lastOutcome = previous;
+        for (const patch of patches) patch.mockRestore();
+    }
+});
+
+test.each(['interrupted', 'failed'] as const)('stock-up banks Hickton purchases once when the Catherby counter walk returns %s', async outcome => {
+    const bot = new AccountLeveler();
+    const f = fixture(150000);
+    delete f.worn['Bronze sword'];
+    Object.assign(f.bank, { 'Bronze arrow': 368, '#841': 1 });
+    f.setPrice(1);
+    let open = true;
+    let interrupted = false;
+    let clicks = 0;
+    const previous = WalkExecutor.lastOutcome;
+    const { bank, deposit } = bot['supplies'];
+    Object.assign(bot['supplies'], f.port, {
+        bank, deposit,
+        closeBank: async () => { open = false; return true; },
+        shopStock: () => 18
+    });
+    bot['session'].memory.cooldowns['shop-stock:Lowe:Bronze arrow'] = Date.now() + 60000;
+    const levels = Object.fromEntries(enabledSkills.map(skill => [skill, skill === 'ranged' ? 1 : 40]));
+    bot['snapshot'] = () => ({ levels, quests: {}, stock: f.port.stock(), target: 40, bankReady: true, wilderness: false, now: Date.now() });
+    bot['enactDecision'] = async () => {};
+    const items = () => Object.entries(f.pack).map(([name, count], slot) => ({
+        name, count, slot, id: name === 'Coins' ? 995 : 882, comId: 5064, ops: ['Deposit-All']
+    }));
+    const patches = [
+        spyOn(Game, 'sceneReady').mockReturnValue(true),
+        spyOn(Game, 'myName').mockReturnValue(null),
+        spyOn(reader, 'worldTile').mockReturnValue({ x: 2809, z: 3441, level: 0 }),
+        spyOn(reader, 'locs').mockReturnValue([{
+            id: 2213, typecode: 0, name: 'Bank booth', ops: ['Use-quickly'], tile: { x: 2811, z: 3442, level: 0 }, distance: 2
+        }]),
+        spyOn(Reachability, 'canReach').mockImplementation(tile => tile.z === 3441),
+        spyOn(Loc.prototype, 'interact').mockImplementation(() => { open = ++clicks > 1; return true; }),
+        spyOn(Traversal, 'walkTo').mockImplementation(async () => {
+            interrupted = outcome === 'interrupted';
+            WalkExecutor.lastOutcome = outcome;
+            return false;
+        }),
+        spyOn(reader, 'bankComId').mockImplementation(() => open ? 5382 : -1),
+        spyOn(reader, 'bankItems').mockReturnValue([]),
+        spyOn(reader, 'bankSnapshotReady').mockImplementation(() => open),
+        spyOn(reader, 'bankSideSnapshotReady').mockImplementation(() => open),
+        spyOn(reader, 'bankSideItems').mockImplementation(() => open ? items() : []),
+        spyOn(reader, 'inventory').mockImplementation(items),
+        spyOn(Bank, 'setNoteMode').mockResolvedValue(),
+        spyOn(Execution, 'delayUntil').mockImplementation(async condition => condition()),
+        spyOn(Input, 'invButton').mockImplementation((_id, slot) => {
+            if (interrupted) { open = false; return false; }
+            const { name, count } = items()[slot];
+            f.bank[name] += count;
+            delete f.pack[name];
+            return true;
+        })
+    ];
+    try {
+        await bot.loop();
+        expect(bot['lastFailure']?.reason).toBeUndefined();
+        if (outcome === 'interrupted') {
+            expect(clicks).toBe(1);
+            expect(f.pack['Bronze arrow']).toBe(18);
+            interrupted = false;
+            await bot.loop();
+            expect(bot['lastFailure']?.reason).toBeUndefined();
+        }
+        expect(bot['resetCount']).toBe(0);
+        expect(f.pack).toEqual({});
+        expect(f.bank['Bronze arrow']).toBe(386);
+        expect(f.bank.Coins).toBe(149982);
+        expect(f.purchases()).toBe(1);
+    } finally {
+        bot.onStop();
+        WalkExecutor.lastOutcome = previous;
+        for (const patch of patches) patch.mockRestore();
+    }
 });
 
 test('best effort takes the available arrows once per supplier instead of chasing the target', async () => {
@@ -868,12 +1922,199 @@ test.each([
 });
 const vialPlan = (count = 27): ActivityPlan => ({ ...plan, food: undefined, needs: [{ item: 'Vial of water', count }] });
 
+test.each([14, 0])('the watchdog credits a round trip to Jiminua only for banked Guam supplies (%i vials)', async count => {
+    const bot = new AccountLeveler();
+    bot.bindLog(() => {});
+    const { port, bank, pack, worn } = vialFixture({ Jiminua: count });
+    delete worn['Bronze sword'];
+    Object.assign(bank, { 'Guam leaf': 14, 'Eye of newt': 14 });
+    const snapshot = { levels: { herblore: 8 }, stock: port.stock(), bankReady: true,
+        quests: { 'Druidic Ritual': true }, target: 70, wilderness: false, now: 1 };
+    const brew = methodFor(snapshot, 'herblore', emptyMemory(), () => 0)!;
+    expect(brew.id).toBe('make-guam-leaf-potions');
+    let now = 1_000_000;
+    const booth = { x: 2655, z: 3283, level: 0 };
+    let tile = booth;
+    port.walk = async destination => { tile = destination; now += 390_000; return true; };
+    port.bank = async () => { tile = booth; return true; };
+    Object.assign(bot['supplies'], port);
+    const previous = Scheduler.active;
+    const patches = [
+        spyOn(performance, 'now').mockImplementation(() => now),
+        spyOn(Date, 'now').mockImplementation(() => now),
+        spyOn(reader, 'worldTile').mockImplementation(() => tile),
+        spyOn(RandomEvents, 'detect').mockReturnValue(null),
+        spyOn(Game, 'myName').mockReturnValue(null),
+        spyOn(ScriptRegistry, 'get').mockReturnValue({ name: 'PotionMaker', description: '', create: () => bot }),
+        spyOn(bot['activity'], 'start').mockResolvedValue()
+    ];
+    try {
+        const ctx = new ScriptContext();
+        Scheduler.active = ctx;
+        Supervisor.resetProgress();
+        expect(Supervisor.intercept(ctx, bot)).toBeNull();
+        const prep = bot['startPlannedActivity'](brew, snapshot);
+        if (count) {
+            await prep;
+            expect(bank['Vial of water']).toBe(14);
+            expect(pack).toEqual({});
+            expect(bot['phase']).toBe('train');
+            now += 145;
+            expect(Supervisor.intercept(ctx, bot)).toBeNull();
+            now += 10 * 60_000;
+        } else {
+            await expect(prep).rejects.toBeInstanceOf(SupplyStockError);
+        }
+        expect(Supervisor.intercept(ctx, bot)?.label).toBe('watchdog recovery');
+    } finally {
+        bot.onStop();
+        Scheduler.active = previous;
+        for (const patch of patches) patch.mockRestore();
+        Supervisor.resetProgress();
+    }
+});
+
+test.each(['late', 'reopened', 'missing', 'side still open', 'new session', 'interrupted'])('Guam shopping waits for the Jatix bank close after Aemad fails (%s)', async mode => {
+    const { port, bank, pack, worn, visits } = vialFixture({ Jatix: 800 });
+    delete worn['Bronze sword'];
+    bank['Guam leaf'] = 14;
+    bank['Eye of newt'] = 1;
+    const brew = methodFor({ levels: { herblore: 12 }, stock: port.stock(), bankReady: true,
+        quests: { 'Druidic Ritual': true }, target: 70, wilderness: false, now: 1 }, 'herblore', emptyMemory(), () => 0)!;
+    expect(brew.id).toBe('make-guam-leaf-potions');
+    let session = Symbol();
+    let generation = 0;
+    let open = false;
+    let elapsed = 0;
+    let closes = 0;
+    const shop = port.shop;
+    port.shop = async keeper => (await shop(keeper)) && keeper !== 'Aemad';
+    port.bank = async () => { open = true; return true; };
+    port.closeBank = gameSupplyPort(port.log).closeBank;
+    port.walk = async () => {
+        expect(open).toBe(false);
+        expect(generation).toBe(closes);
+        return true;
+    };
+    const spies = [
+        spyOn(Game, 'tile').mockReturnValue({ x: 2615, z: 3332, level: 0 }),
+        spyOn(reader, 'bankComId').mockImplementation(() => open ? 5382 : -1),
+        spyOn(reader, 'modals').mockImplementation(() => ({
+            main: open ? 5292 : -1, side: open || (mode === 'side still open' && closes === 2) ? 5063 : -1, chat: -1
+        })),
+        spyOn(reader, 'modalCloseObservation').mockImplementation(() => ({ session, generation })),
+        spyOn(EventSignal, 'pending').mockImplementation(() => mode === 'interrupted' && closes === 2),
+        spyOn(actions, 'closeModal').mockImplementation(() => {
+            open = false;
+            if (++closes !== 2) generation++;
+            else expect(pack).toEqual({ Coins: 602 });
+            return true;
+        }),
+        spyOn(Execution, 'delayUntil').mockImplementation(async (condition, ms = 6000) => {
+            if (condition()) return true;
+            elapsed += ms;
+            if (mode === 'side still open' || (mode === 'late' && elapsed >= 3600)) generation++;
+            if (mode === 'new session') session = Symbol();
+            if (mode === 'reopened' || mode === 'new session' || mode === 'interrupted') {
+                generation++;
+                open = true;
+            }
+            return condition();
+        })
+    ];
+    try {
+        const result = provision(brew, port);
+        if (mode === 'late' || mode === 'reopened') {
+            await result;
+            expect(visits).toEqual(['Aemad', 'Jatix']);
+            expect(bank).toMatchObject({ 'Vial of water': 14, 'Eye of newt': 14 });
+            expect(closes).toBe(mode === 'late' ? 3 : 4);
+        } else {
+            await expect(result).rejects.toThrow('Bank did not close before shopping');
+            expect(visits).toEqual(['Aemad']);
+            expect(closes).toBe(2);
+        }
+    } finally {
+        spies.forEach(spy => spy.mockRestore());
+        await Bank.close();
+    }
+});
+
 test('a sold out Aemad falls back to Jatix and fills his empty vials', async () => {
     const f = vialFixture({ Jatix: 800 });
     await provision(vialPlan(), f.port);
     expect(f.visits).toEqual(['Aemad', 'Jatix']);
     expect(f.bank['Vial of water']).toBe(27);
     expect(f.bank.Vial ?? 0).toBe(0);
+});
+
+test.each([0, 1220, 1600])('Guam prep banks six vials from Aemad with a %i ms backpack delay', async delay => {
+    const { port, bank, pack, worn, visits, setPrice } = vialFixture({ Aemad: 6, Jatix: 8 });
+    delete worn['Bronze sword'];
+    setPrice(12);
+    Object.assign(bank, { 'Guam leaf': 14, 'Eye of newt': 14 });
+    const brew = methodFor({ levels: { herblore: 12 }, stock: port.stock(), bankReady: true,
+        quests: { 'Druidic Ritual': true }, target: 70, wilderness: false, now: 1 }, 'herblore', emptyMemory(), () => 0)!;
+    expect(brew.id).toBe('make-guam-leaf-potions');
+    let elapsed = 0;
+    let generation = 1;
+    const deposit = port.deposit;
+    const game = gameSupplyPort(port.log);
+    port.deposit = async options => {
+        if (visits.length !== 1) return deposit(options);
+        expect(pack).toEqual({ Coins: 305, 'Vial of water': 6 });
+        await game.deposit(options);
+        expect(pack).toEqual({});
+        expect(bank['Vial of water']).toBe(6);
+    };
+    const patches = [
+        spyOn(reader, 'bankComId').mockReturnValue(5382),
+        spyOn(reader, 'modals').mockReturnValue({ main: 5292, side: 5063, chat: -1 }),
+        spyOn(reader, 'bankSnapshotGeneration').mockImplementation(() => generation),
+        spyOn(reader, 'bankItems').mockReturnValue([]),
+        spyOn(reader, 'bankSnapshotReady').mockReturnValue(true),
+        spyOn(reader, 'bankSideSnapshotReady').mockImplementation(() => elapsed >= delay),
+        spyOn(reader, 'bankSideItems').mockImplementation(() => elapsed < delay ? [] : Object.entries(pack).flatMap(([name, count]) =>
+            name === 'Coins' ? [{ name, count, id: 995, slot: 0 }] :
+                Array.from({ length: count }, (_, i) => ({ name, count: 1, id: 227, slot: i + 1 }))
+        ).map(item => ({ ...item, comId: 5064, ops: ['Deposit-1', null, null, 'Deposit-All'] }))),
+        spyOn(Execution, 'delayUntil').mockImplementation(async (condition, timeout = 6000) => {
+            const deadline = elapsed + timeout;
+            do {
+                elapsed += 20;
+                if (condition()) return true;
+            } while (elapsed < deadline);
+            return false;
+        }),
+        spyOn(Input, 'invButton').mockImplementation((id, slot, com, op) => {
+            const name = id === 995 ? 'Coins' : 'Vial of water';
+            expect([slot, com, op]).toEqual([id === 995 ? 0 : 1, 5064, 4]);
+            bank[name] = (bank[name] ?? 0) + pack[name];
+            delete pack[name];
+            generation++;
+            return true;
+        })
+    ];
+    try {
+        await provision(brew, port);
+        expect(visits).toEqual(['Aemad', 'Jatix']);
+        expect(bank['Vial of water']).toBe(14);
+    } finally { for (const patch of patches) patch.mockRestore(); }
+});
+
+test('an open bank without a backpack cannot confirm an empty inventory', async () => {
+    const port = gameSupplyPort(() => {});
+    const patches = [
+        spyOn(reader, 'bankComId').mockReturnValue(5382),
+        spyOn(reader, 'bankSideSnapshotReady').mockReturnValue(false),
+        spyOn(reader, 'bankSideItems').mockReturnValue([]),
+        spyOn(Execution, 'delayUntil').mockImplementation(async condition => condition()),
+        spyOn(Input, 'invButton').mockReturnValue(false)
+    ];
+    try {
+        await expect(port.deposit({ retryClosedBank: true })).rejects.toThrow('Bank backpack did not load before deposit');
+        expect(Input.invButton).not.toHaveBeenCalled();
+    } finally { for (const patch of patches) patch.mockRestore(); }
 });
 
 test('partial water stock buys only the remaining deficit from the next source', async () => {
@@ -1156,4 +2397,167 @@ test.each(['Rune platelegs', 'Rune plateskirt'])('funds the last %s at Scavvo an
     await provision({ ...plan, needs: [{ item, count: 1, carry: 1, equip: true }] }, f.port);
     expect(f.worn[item]).toBe(1);
     expect(f.bank.Coins).toBe(200);
+});
+
+test.each(['full', 'refused', 'stalled', 'recovered'])('Ardougne pauses repeated deposits of the same pack (%s)', async outcome => {
+    const bot = new AccountLeveler();
+    const items = [
+        { id: 1275, name: 'Rune pickaxe' },
+        { id: 1619, name: 'Uncut ruby' },
+        { id: 464, name: 'Strange fruit' }
+    ].map((item, slot) => ({ ...item, slot, count: 1, comId: 5064, ops: ['Deposit-1', null, null, 'Deposit-All'] }));
+    const bank = Array.from({ length: outcome === 'full' ? 288 : 100 }, (_, slot) => ({
+        id: slot === 0 ? 1619 : 10000 + slot, name: 'Bank item', count: 1, slot, comId: 5382, ops: []
+    }));
+    let clicks = 0;
+    let generation = 1;
+    const stop = spyOn(ScriptRunner, 'fail').mockImplementation(() => {});
+    const patches = [
+        stop, spyOn(Game, 'sceneReady').mockReturnValue(true), spyOn(Game, 'myName').mockReturnValue(null),
+        spyOn(Game, 'tile').mockReturnValue({ x: 2655, z: 3283, level: 0 }),
+        spyOn(reader, 'bankComId').mockReturnValue(5382),
+        spyOn(reader, 'modals').mockReturnValue({ main: 5292, side: 5063, chat: -1 }),
+        spyOn(reader, 'bankSnapshotReady').mockReturnValue(true),
+        spyOn(reader, 'bankSnapshotGeneration').mockImplementation(() => generation),
+        spyOn(reader, 'bankSideSnapshotReady').mockReturnValue(true),
+        spyOn(reader, 'bankItems').mockReturnValue(bank),
+        spyOn(reader, 'bankSideItems').mockImplementation(() => items.slice()),
+        spyOn(Bank, 'close').mockResolvedValue(true),
+        spyOn(EventSignal, 'pending').mockReturnValue(false),
+        spyOn(bot['supplies'], 'bank').mockResolvedValue(true),
+        spyOn(Input, 'invButton').mockImplementation(() => {
+            clicks++;
+            if (outcome === 'refused') GameMessages.record("You don't have enough space in your bank account.");
+            if (outcome === 'recovered' && clicks > 4) {
+                items.shift();
+                generation++;
+            }
+            return true;
+        }),
+        spyOn(Execution, 'delayUntil').mockImplementation(async condition => condition())
+    ];
+    try {
+        bot['selectAndStart'] = () => bot['supplies'].deposit({ retryClosedBank: true });
+        for (let i = 0; i < 3 && !stop.mock.calls.length; i++) {
+            bot['waitingUntil'] = 0;
+            await bot.loop();
+        }
+        if (outcome === 'recovered') {
+            expect(items).toHaveLength(0);
+            expect(stop).not.toHaveBeenCalled();
+        } else {
+            expect(stop).toHaveBeenCalledTimes(1);
+            expect(stop.mock.calls[0][0]).toContain(outcome === 'full' ? '2 more bank slots' : outcome === 'refused' ? 'space in your bank' : 'Rune pickaxe');
+            expect(clicks).toBe(outcome === 'full' ? 0 : outcome === 'refused' ? 1 : 6);
+            expect(bot.failureEvidence()).toMatchObject({ bankItemTypes: bank.length, inventory: [[1275, 1], [1619, 1], [464, 1]] });
+        }
+    } finally { bot.onStop(); for (const patch of patches) patch.mockRestore(); }
+});
+
+test.each([54, 3, 1])('a 288-slot bank can merge identified herbs before ruby preparation at Herblore %i', async level => {
+    const bot = new AccountLeveler();
+    const tile = { x: 2655, z: 3283, level: 0 };
+    let open = true;
+    let generation = 1;
+    const rows = [[464, 78], [199, 15], [249, 28], [211, 6], [261, 686], [213, 2], [263, 551], [205, 1]];
+    const stock = new Map(rows.map(([id, n]) => [id, n]));
+    while (stock.size < 288) stock.set(10000 + stock.size, 1);
+    const pack = [1275, 1619, 464];
+    const carried = () => pack.map((id, slot) => ({
+        id, slot, name: '#' + id, count: 1, comId: open ? 5064 : 3214, ops: open ? ['Deposit-All'] : ['Identify']
+    }));
+    const bank = () => [...stock].map(([id, count], slot) => ({ id, count, slot, name: '#' + id, comId: 5382, ops: [] }));
+    const withdrawn: number[] = [];
+    const patches = [
+        spyOn(Game, 'sceneReady').mockReturnValue(true), spyOn(Game, 'myName').mockReturnValue(null),
+        spyOn(Game, 'tile').mockReturnValue(tile), spyOn(Skills, 'effective').mockReturnValue(level),
+        spyOn(Skills, 'level').mockReturnValue(level),
+        spyOn(reader, 'bankComId').mockImplementation(() => open ? 5382 : -1),
+        spyOn(reader, 'bankSnapshotReady').mockImplementation(() => open),
+        spyOn(reader, 'bankSideSnapshotReady').mockImplementation(() => open),
+        spyOn(reader, 'bankSnapshotGeneration').mockImplementation(() => generation),
+        spyOn(reader, 'bankSideItems').mockImplementation(carried),
+        spyOn(reader, 'inventory').mockImplementation(carried),
+        spyOn(reader, 'inventorySnapshotReady').mockReturnValue(true),
+        spyOn(reader, 'bankItems').mockImplementation(bank),
+        spyOn(Bank, 'close').mockImplementation(async () => { open = false; return true; }),
+        spyOn(bot['supplies'], 'bank').mockImplementation(async () => { open = true; return true; }),
+        spyOn(EventSignal, 'pending').mockReturnValue(false),
+        spyOn(Bank, 'withdrawXById').mockImplementation(async (id, count) => {
+            expect(count).toBe(stock.get(id)!);
+            withdrawn.push(id);
+            stock.delete(id);
+            pack.push(...Array(count).fill(id));
+            generation++;
+            return true;
+        }),
+        spyOn(Input, 'heldOp').mockImplementation((id, slot) => {
+            expect(open).toBe(false);
+            expect([213, 211]).toContain(id);
+            pack[slot] = id + 50;
+            return true;
+        }),
+        spyOn(Input, 'invButton').mockImplementation(id => {
+            expect(open).toBe(true);
+            expect(stock.has(id) || stock.size < 288).toBe(true);
+            stock.set(id, (stock.get(id) ?? 0) + pack.filter(i => i === id).length);
+            for (let i = pack.length - 1; i >= 0; i--) if (pack[i] === id) pack.splice(i, 1);
+            generation++;
+            return true;
+        }),
+        spyOn(Execution, 'delayUntil').mockImplementation(async condition => condition())
+    ];
+    try {
+        bot['snapshot'] = () => { throw new Error('planning'); };
+        await expect(bot['selectAndStart']()).rejects.toThrow('planning');
+        if (level === 54) {
+            expect(withdrawn).toEqual([213, 211]);
+            expect([stock.get(263), stock.get(261), stock.get(464)]).toEqual([553, 692, 79]);
+            expect([stock.get(1275), stock.get(1619), stock.size]).toEqual([1, 1, 288]);
+            expect(pack).toEqual([]);
+        } else {
+            expect(withdrawn).toEqual([]);
+            expect(pack).toEqual([1275, 1619, 464]);
+        }
+    } finally { bot.onStop(); for (const patch of patches) patch.mockRestore(); }
+});
+
+test.each([undefined, { x: 2729, z: 3485, level: 0 }])('bank close waits for a slow acknowledgement before departure to %j', async to => {
+    let open = true;
+    let elapsed = 0;
+    const session = Symbol();
+    const close = spyOn(actions, 'closeModal').mockImplementation(() => { open = false; return true; });
+    const spies = [close,
+        spyOn(Game, 'tile').mockReturnValue(null),
+        spyOn(reader, 'bankComId').mockImplementation(() => open ? 5382 : -1),
+        spyOn(reader, 'modals').mockImplementation(() => ({ main: open ? 5292 : -1, side: open ? 5063 : -1, chat: -1 })),
+        spyOn(reader, 'modalCloseObservation').mockImplementation(() => ({ session, generation: Number(elapsed >= 7000) })),
+        spyOn(Execution, 'delayUntil').mockImplementation(async (condition, ms = 6000) => {
+            if (!condition()) elapsed += ms;
+            return condition();
+        })
+    ];
+    try {
+        expect(await gameSupplyPort(() => {}).closeBank(to)).toBe(true);
+        expect(close).toHaveBeenCalledTimes(1);
+    } finally {
+        spies.forEach(spy => spy.mockRestore());
+        await Bank.close();
+    }
+});
+
+test('Peksa trade tries the door when a direct interaction fails', async () => {
+    const direct = spyOn(Shop, 'open').mockResolvedValue(false);
+    const trade = spyOn(Reach, 'entityOp').mockResolvedValue('done');
+    const event = spyOn(EventSignal, 'pending').mockReturnValue(true);
+    try {
+        const port = gameSupplyPort(() => {});
+        expect(await port.shop('Peksa')).toBe(false);
+        expect(trade).not.toHaveBeenCalled();
+        event.mockReturnValue(false);
+        expect(await port.shop('Peksa')).toBe(true);
+        expect(trade.mock.calls[0]?.[0]).toMatchObject({ op: 'Trade', what: 'Peksa', openWhenUnreachable: true });
+    } finally {
+        [event, trade, direct].forEach(spy => spy.mockRestore());
+    }
 });

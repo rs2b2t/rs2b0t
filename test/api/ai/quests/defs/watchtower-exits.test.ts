@@ -10,8 +10,38 @@ import { Game } from '#/bot/api/game/Game.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
 import { Loc } from '#/bot/api/locs/Locs.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
+import { climbToWizard } from '#/bot/api/ai/quests/defs/watchtower/tower.js';
 
 afterEach(() => { mock.restore(); GameMessages.reset(); });
+
+test('the tower guard must finish speaking before the ladder takes the player upstairs', async () => {
+    const tile = { x: 2544, z: 3112, level: 0 };
+    let speaking = false;
+    spyOn(Game, 'tile').mockReturnValue(tile);
+    spyOn(Traversal, 'walkResilient').mockResolvedValue(true);
+    spyOn(Execution, 'delayUntil').mockImplementation(async predicate => predicate());
+    spyOn(Execution, 'delayTicks').mockResolvedValue();
+    spyOn(reader, 'locs').mockImplementation(() => [{
+        id: tile.level ? WT_LOC.WATCH_LADDER_UP : WT_LOC.TOWER_LADDER, typecode: 0,
+        name: 'Ladder', tile, distance: 1, ops: ['Climb-up']
+    }]);
+    spyOn(Loc.prototype, 'interact').mockImplementation(async () => {
+        if (tile.level === 0) speaking = true;
+        else tile.level = 2;
+        return true;
+    });
+    spyOn(ChatDialog, 'options').mockReturnValue([]);
+    spyOn(ChatDialog, 'canContinue').mockImplementation(() => speaking);
+    const advance = spyOn(ChatDialog, 'continue').mockImplementation(async () => {
+        speaking = false;
+        tile.level = 1;
+        return true;
+    });
+    expect(await climbToWizard(2, () => {})).toBe(true);
+    expect(advance).toHaveBeenCalledTimes(1);
+});
+
 function fixture(cave: boolean) {
     const state = { tile: cave ? { x: 2530, z: 9440, level: 0 } : { x: 2550, z: 3030, level: 0 }, opened: 0, refuse: false };
     spyOn(Game, 'tile').mockImplementation(() => state.tile);

@@ -37,6 +37,45 @@ test('a full partial catch is delivered before any banking or supply check', () 
     expect(step.kind === 'custom' && step.name).toContain('hand Lubufu');
 });
 
+function grandTreePack(fish: number, coins = 0) {
+    const snap = snapshot(early, [
+        { id: 2372, name: 'Ogre relic', count: 1 }, { id: 2376, name: 'Skavid map', count: 1 },
+        { id: 2396, name: 'Spell scroll', count: 1 }, item(385, 6), item(1275), item(233),
+        ...(fish ? [item(3150, fish)] : []), ...(coins ? [item(995, coins)] : [])
+    ]);
+    snap.tile = { x: 2448, z: 3482, level: 1 };
+    snap.wornIds = new Set([1163, 1731, 1305, 1127, 1540, 1093]);
+    snap.worn = new Set([...snap.wornIds].map(id => item(id).name.toLowerCase()));
+    snap.bankIds = new Map([[995, snap.bankCoins], [3150, 53 - fish]]);
+    snap.bank = new Map([['coins', snap.bankCoins], ['raw karambwanji', 53 - fish]]);
+    return snap;
+}
+
+test('the Grand Tree bank supplies ferry fare before filling the remaining slots with bait', () => {
+    expect(decide(grandTreePack(0))).toMatchObject({ kind: 'withdraw', items: [{ name: 'Coins', qty: 500 }] });
+    expect(decide(grandTreePack(0, 500))).toMatchObject({ kind: 'withdraw', items: [{ id: 3150, qty: 16 }] });
+    expect(decide(grandTreePack(16, 500))).toMatchObject({ kind: 'custom', name: expect.stringContaining('hand Lubufu 16') });
+});
+
+test('a full mainland pack keeps the 17 fish while making room for fare', () => {
+    const step = decide(grandTreePack(17));
+    expect(step.kind).toBe('deposit');
+    if (step.kind !== 'deposit') return;
+    expect(step.keepIds).toContain(3150);
+    expect(step.keepIds).not.toContain(233);
+});
+
+test('a full pack can top up an existing coin stack and leave with exactly one fare', () => {
+    expect(decide(grandTreePack(16, 29))).toMatchObject({ kind: 'withdraw', items: [{ name: 'Coins' }] });
+    expect(decide(grandTreePack(16, 30))).toMatchObject({ kind: 'custom', name: expect.stringContaining('hand Lubufu') });
+});
+
+test('a mainland catch waits for fare when even the bank is short', () => {
+    const snap = grandTreePack(17);
+    expect(decide({ ...snap, bankKnown: false })).toMatchObject({ kind: 'scanBank' });
+    expect(decide({ ...snap, bankCoins: 0, bank: new Map(), bankIds: new Map() })).toMatchObject({ kind: 'wait' });
+});
+
 test('sandwich preparation retires the knife and preserves the corpse when making space', () => {
     const snap = snapshot(sandwich, [item(995, 500), item(379, 6), item(946), item(3166), item(401)], 0);
     const step = prepare(snap);

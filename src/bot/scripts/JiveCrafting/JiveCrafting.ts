@@ -1,5 +1,6 @@
 import { Bank } from '../../api/bank/Bank.js';
 import { TaskBot, type Task } from '../../api/bot/Bot.js';
+import { EventSignal } from '../../api/execution/EventSignal.js';
 import { Execution } from '../../api/execution/Execution.js';
 import { Game, waitForPlayerTile } from '../../api/game/Game.js';
 import { Inventory } from '../../api/inventory/Inventory.js';
@@ -7,6 +8,8 @@ import { Locs } from '../../api/locs/Locs.js';
 import { Skills } from '../../api/skills/Skills.js';
 import { ContinueDialog } from '../../api/tasks/ContinueDialog.js';
 import { ChatDialog } from '../../api/ui/dialogue/ChatDialog.js';
+import { DirectNavigator } from '../../event/webwalk/DirectNavigator.js';
+import { Reachability } from '../../event/webwalk/geometry/Reachability.js';
 import { walkOpening } from '../../event/webwalk/walkOpening.js';
 import Tile from '../../geometry/Tile.js';
 import { XpTracker, jiveFrame, paintLevels } from '../../paint/jive.js';
@@ -165,7 +168,10 @@ class BankTrip implements Task {
         const bot = this.bot;
         const jewel = bot.jewel;
         bot.setStatus('walking to the bank');
-        if (!(await walkOpening(BANK_STAND, 0, OBSTACLES, m => bot.log(`  ${m}`)))) {
+        const arrived = Reachability.canReach(BANK_STAND, { maxSteps: 32, adjacentOk: false })
+            && await DirectNavigator.walkTo(BANK_STAND, 0, 20_000);
+        if (EventSignal.pending()) return;
+        if (!arrived && !(await walkOpening(BANK_STAND, 0, OBSTACLES, m => bot.log(`  ${m}`)))) {
             bot.log('[crafting] walk to the bank failed, will retry');
             return;
         }

@@ -91,6 +91,7 @@ export interface SolveClueHost {
     pickFood?(target: number): void;
     foodName(): string;
     foodWithdraw(): number;
+    shouldRetreat?(): boolean;
     hardFoodTarget?: number;
     weaponName?(): string;
     rangedLoadout?(): GuardianRangedLoadout | undefined;
@@ -412,8 +413,10 @@ export class SolveClue implements Task {
 
         this.status = 'solving';
         this.host.setStatus('solving clue trail');
-        let outcome = await ClueExecutor.solveHeldClue(m => this.host.log(`[clue] ${m}`),
-            () => this.entranaStripped && heldClueScrollId() !== null && !heldClueNeedsEntranaStrip(), this.host.rangedLoadout?.(), this.host.beforeStep, !this.host.retryAbandoned || this.retriedAbandonment);
+        const solve = () => ClueExecutor.solveHeldClue(m => this.host.log(`[clue] ${m}`),
+            () => this.entranaStripped && heldClueScrollId() !== null && !heldClueNeedsEntranaStrip(),
+            this.host.rangedLoadout?.(), this.host.beforeStep, !this.host.retryAbandoned || this.retriedAbandonment, this.host.shouldRetreat);
+        let outcome = await solve();
         if (outcome === 'supplies-needed') {
             this.bankedThisSolve = false;
             this.retreatPending = Game.inCombat();
@@ -421,8 +424,7 @@ export class SolveClue implements Task {
             if (await this.bankFirst()) {
                 this.retreatPending = false;
                 this.bankedThisSolve = true;
-                outcome = await ClueExecutor.solveHeldClue(m => this.host.log(`[clue] ${m}`),
-                    () => this.entranaStripped && heldClueScrollId() !== null && !heldClueNeedsEntranaStrip(), this.host.rangedLoadout?.(), this.host.beforeStep, !this.host.retryAbandoned || this.retriedAbandonment);
+                outcome = await solve();
             } else if (this.blockedKit === null) {
                 this.status = 'waiting for hard kit bank';
                 return;

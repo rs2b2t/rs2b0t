@@ -2,9 +2,12 @@ import { reader, type WorldTile } from '../../adapter/ClientAdapter.js';
 import { BotHost } from '../BotHost.js';
 import { EventSignal } from '../../api/execution/EventSignal.js';
 import { Execution } from '../../api/execution/Execution.js';
+import { Sustain } from '../../api/sustain/Sustain.js';
 import { fleeCandidates, stepOffCandidates } from './eventEvade.js';
 import { Game } from '../../api/game/Game.js';
+import { chebyshev } from '../../event/webwalk/geometry/followMath.js';
 import { Reachability } from '../../event/webwalk/geometry/Reachability.js';
+import { Navigator } from '../../event/webwalk/Navigator.js';
 import { DirectNavigator } from '../../event/webwalk/DirectNavigator.js';
 import { Traversal } from '../../api/walking/Traversal.js';
 import { ENT_LIFE_TICKS, ENT_NPC_IDS } from '../../data/woodcuttingLocations.js';
@@ -584,6 +587,18 @@ class RandomEventsImpl {
         return true;
     }
 
+    private async escapeTile(me: WorldTile, threat: WorldTile): Promise<WorldTile | undefined> {
+        const candidates = fleeCandidates(me, threat, 12);
+        const local = candidates.find(t => Reachability.canReach(t, { maxSteps: 1500 }));
+        if (local && chebyshev(local, threat) > HOSTILE_ENGAGE_DISTANCE) return local;
+
+        const exit = candidates.find(t => Reachability.walkable(t));
+        if (!exit || (local && chebyshev(exit, threat) <= HOSTILE_ENGAGE_DISTANCE)) return local;
+        const path = await Navigator.findPath(me, exit, { ...Traversal.pureWalk, maxExpansions: 1500, timeoutMs: 600 });
+        if (path.ok && path.cost <= 32 && path.hops.length === 1 && path.hops[0].kind === 'door') return exit;
+        return local;
+    }
+
     private async handleEvade(name: string, log: (msg: string) => void): Promise<boolean> {
         const me = Game.tile();
         const threat = Npcs.query()
@@ -594,18 +609,23 @@ class RandomEventsImpl {
         }
 
         log(`random event: ${name} attacking — evading (it despawns once we're away)`);
-        const flee = fleeCandidates(me, threat.tile(), 12).find(t => Reachability.canReach(t, { maxSteps: 1500 }));
-        if (!flee) {
-            log('random event: nowhere reachable to evade to — waiting in place');
-            await Execution.delayTicks(10);
-            return false;
-        }
+        const flee = await this.escapeTile(me, threat.tile());
+        const escaped = flee && await Traversal.walkTo(flee, { ...Traversal.pureWalk, radius: 2, timeoutMs: 20_000, log });
+        if (!escaped) log('random event: unable to escape, waiting in place');
 
-        await Traversal.walkTo(flee, { radius: 2, timeoutMs: 20_000, log });
-        const gone = await Execution.delayUntil(() => !reader.npcs().some(n => (n.name?.toLowerCase() ?? '') === name), 45_000);
+        const despawned = () => !reader.npcs().some(n => n.name?.toLowerCase() === name);
+        const deadline = performance.now() + (escaped ? 45_000 : 6000);
+        let gone = despawned();
+        while (!gone && performance.now() < deadline) {
+            await Sustain.run();
+            const remaining = deadline - performance.now();
+            if (remaining <= 0) break;
+            gone = await Execution.delayUntil(despawned, Math.min(600, remaining));
+        }
+        if (!escaped) return false;
         log(gone ? `random event: ${name} despawned` : `random event: ${name} still around after evade`);
 
-        await Traversal.walkTo(me, { radius: 3, timeoutMs: 20_000, log });
+        await Traversal.walkTo(me, { ...Traversal.pureWalk, radius: 3, timeoutMs: 20_000, log });
         return true;
     }
 
@@ -749,4 +769,4 @@ class RandomEventsImpl {
  */
 export const RandomEvents = new RandomEventsImpl();
 
-EventSignal.setProvider(() => RandomEvents.pending());
+EventSignal.setProvider(includeHandling => (includeHandling && RandomEvents.handling) || RandomEvents.pending());

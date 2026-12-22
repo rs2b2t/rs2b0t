@@ -9,6 +9,17 @@ import { Inventory } from '#/bot/api/inventory/Inventory.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { BotHost } from '#/bot/runtime/BotHost.js';
 import { SettingsBag } from '#/bot/runtime/Settings.js';
+import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { foodHealAmount } from '#/bot/api/combat/food.js';
+import { bus } from '#/bot/api/events/EventBus.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
+import { Sustain } from '#/bot/api/sustain/Sustain.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { Navigator } from '#/bot/event/webwalk/Navigator.js';
+import { WalkExecutor } from '#/bot/event/webwalk/WalkExecutor.js';
+import { Input } from '#/bot/input/Input.js';
+import { ScriptAborted } from '#/bot/runtime/ScriptContext.js';
+import EdgevilleMonkeyBars from '#/bot/scripts/EdgevilleMonkeyBars/EdgevilleMonkeyBars.js';
 
 afterEach(() => mock.restore());
 
@@ -56,6 +67,125 @@ test.each([1, 14, 15, 40, 59])('agility %s selects the appropriate course and su
         expect(plan.travel).toMatchObject({ x: 3094, z: 3493, level: 0 });
         expect(plan.settings).toMatchObject({ food: 'Lobster', foodAmount: 12, restockMode: 'Dungeon ladder (out of food)', loadout: '' });
         expect(plan.needs).toContainEqual({ item: 'Lobster', count: 24, carry: 12 });
+    }
+});
+
+test('counts a monkey bars landing before checking for a three-minute stall', async () => {
+    const bot = new AccountLeveler();
+    bot.bindLog(() => {});
+    const s = snapshot();
+    s.levels.agility = 59;
+    s.stock.shark = 24;
+    const plan = methodFor(s, 'agility', emptyMemory(), () => 0)!;
+    bot['snapshot'] = () => s;
+    const tick = BotHost.tickCount;
+    let z = 9968;
+    spyOn(Date, 'now').mockImplementation(() => s.now);
+    spyOn(Game, 'sceneReady').mockReturnValue(true);
+    spyOn(Game, 'ingame').mockReturnValue(true);
+    spyOn(Game, 'inCombat').mockReturnValue(false);
+    spyOn(Game, 'myName').mockReturnValue(null);
+    spyOn(Game, 'tile').mockImplementation(() => ({ x: 3120, z, level: 0 }));
+    spyOn(Skills, 'level').mockReturnValue(59);
+    spyOn(Skills, 'effective').mockReturnValue(59);
+    spyOn(Skills, 'xp').mockReturnValue(0);
+    spyOn(reader, 'retaliateControls').mockReturnValue(null);
+    spyOn(reader, 'bankComId').mockReturnValue(-1);
+    spyOn(reader, 'inventory').mockReturnValue([
+        ...Array.from({ length: 9 }, (_, slot) => ({ id: 385, name: 'Shark', count: 1, slot, comId: 3214, ops: ['Eat'] })),
+        { id: 995, name: 'Coins', count: 200, slot: 9, comId: 3214, ops: [] }
+    ]);
+    spyOn(reader, 'locs').mockImplementation(() => [3119, 3120].flatMap(x => [9964, 9969].map(row => ({
+        id: 2320, typecode: 2, name: 'Monkeybars', ops: ['Swing across'], tile: { x, z: row, level: 0 },
+        distance: Math.max(Math.abs(3120 - x), Math.abs(z - row))
+    }))));
+    spyOn(reader, 'toLocal').mockImplementation((x, z) => ({ lx: x - 3072, lz: z - 9920 }));
+    const swing = spyOn(Input, 'interactLoc').mockReturnValue(true);
+    spyOn(Execution, 'delayUntil').mockImplementation(async check => check());
+    try {
+        bot['session'].start(plan, s.now);
+        await bot['travelAndTrain']({ ...plan, travel: undefined }, { name: plan.script, description: '', create: () => new EdgevilleMonkeyBars() });
+        await bot.loop();
+        expect(bot['detail']).toContain("Swing across on 'Monkeybars' @ 3119,9969");
+        z = 9964;
+        s.now += 180001;
+        BotHost.tickCount++;
+        await bot.loop();
+        expect(bot['lastFailure']).toBeUndefined();
+        expect(swing).toHaveBeenLastCalledWith(48, 44, 2, 1);
+        s.now += 180001;
+        BotHost.tickCount++;
+        await bot.loop();
+        expect(bot['lastFailure']?.reason).toBe('no progress for three minutes');
+        expect(swing).toHaveBeenCalledTimes(2);
+    } finally {
+        BotHost.tickCount = tick;
+        bot.onStop();
+    }
+});
+
+test('eats carried trout on the bank walk after finishing Edgeville monkey bars', async () => {
+    const bot = new AccountLeveler();
+    const s = snapshot();
+    s.levels.agility = 59;
+    s.stock = { coins: 1000000, trout: 24 };
+    const plan = methodFor(s, 'agility', emptyMemory(), () => 0)!;
+    s.levels.agility = 60;
+    s.stock.trout = 7;
+    bot['snapshot'] = () => s;
+    const tile = { x: 3120, z: 9968, level: 0 };
+    const trout = Array.from({ length: s.stock.trout }, (_, slot) =>
+        ({ id: 333, name: 'Trout', count: 1, slot, comId: 3214, ops: ['Eat'] }));
+    let hp = 16;
+    const previous = WalkExecutor.lastOutcome;
+    spyOn(Game, 'sceneReady').mockReturnValue(true);
+    spyOn(Game, 'inCombat').mockReturnValue(false);
+    spyOn(Game, 'myName').mockReturnValue(null);
+    spyOn(Game, 'tile').mockReturnValue(tile);
+    spyOn(reader, 'worldTile').mockReturnValue(tile);
+    spyOn(reader, 'locs').mockReturnValue([]);
+    spyOn(reader, 'bankComId').mockReturnValue(-1);
+    spyOn(reader, 'inventory').mockReturnValue(trout);
+    spyOn(Skills, 'hpFraction').mockImplementation(() => hp / 20);
+    spyOn(Execution, 'delayUntil').mockImplementation(async check => check());
+    spyOn(Execution, 'delayTicks').mockResolvedValue();
+    spyOn(BotHost, 'addFrameListener').mockReturnValue(() => {});
+    const eat = spyOn(Input, 'heldOp').mockImplementation(() => {
+        hp += foodHealAmount(trout.shift()!.name);
+        return true;
+    });
+    spyOn(Navigator, 'findPath').mockImplementation(async (_from, to) => to.x === 3094 && to.z === 3493
+        ? { ok: true, cost: 176, waypoints: [], expanded: 1, hops: [] } : { ok: false, reason: 'unreachable', expanded: 1 });
+    spyOn(Traversal, 'walkTo').mockImplementation(async () => {
+        hp -= 8;
+        if (hp <= 0) {
+            bus.emit('chat.message', { type: 0, username: null, text: 'Oh dear, you are dead!' });
+            throw new ScriptAborted();
+        }
+        WalkExecutor.lastOutcome = tile.z === 9968 ? 'closest' : 'interrupted';
+        Object.assign(tile, { x: 3121, z: 9965 });
+        return false;
+    });
+    try {
+        await bot.onStart();
+        bot['phase'] = 'train';
+        bot['displayPlan'] = plan;
+        bot['session'].start(plan, Date.now());
+        Sustain.set(() => bot['eat']());
+        bot['activity'].child = new EdgevilleMonkeyBars();
+        await bot.loop();
+        expect(bot['session'].plan).toBeNull();
+        expect(String(bot['phase'])).toBe('bank');
+        await bot.loop();
+        if (bot['died']) await bot.loop();
+        expect(bot['lastFailure']).toBeUndefined();
+        expect(eat).toHaveBeenCalledWith(333, 0, 3214, 1);
+        expect(hp).toBeGreaterThan(0);
+        expect(Sustain.hook).toBeNull();
+    } finally {
+        WalkExecutor.lastOutcome = previous;
+        bot.onStop();
+        bot.disposeSubscriptions();
     }
 });
 

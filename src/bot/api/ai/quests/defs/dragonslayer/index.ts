@@ -4,6 +4,7 @@ import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Game } from '../../../../game/Game.js';
+import { foodForms } from '../../../../combat/food.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Skills } from '../../../../skills/Skills.js';
@@ -15,7 +16,7 @@ import { bankedId, cachedBankId, heldId, wornId } from '../../engine/snapshotIte
 import { hasFlag } from '../../engine/types.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { questRecord } from '../../data/quests.js';
-import { QuestFood } from '../../food.js';
+import { QuestFood, questFoodNames } from '../../food.js';
 import { steelBarsForNails } from '../../nails.js';
 import { afterDialogueAction, gotoNpc, openDialogue, talkStrict, talkThrough, type NpcStop } from '../../exec/primitives.js';
 import { DS_ID, DS_ITEM, DS_LOC, DS_NPC, SHIP_PRICE, SHIP_REPAIR, WORMBRAIN_PRICE } from './areas.js';
@@ -790,6 +791,7 @@ function hireNed(snap: QuestSnapshot): QuestStep {
 
 // Why: Elvarg is level 83 with no bank on the island, and by now the shield is worn and the shopping spent, so the pack has the slots.
 const ELVARG_FOOD = 18;
+const DRAGON_FOODS = ['Shark', 'Lobster', 'Swordfish', 'Tuna', 'Salmon', 'Trout'];
 
 /** Port Sarim to Karamja is 30gp each way; this covers the round trip and slack. */
 const KARAMJA_FARE = 100;
@@ -1005,7 +1007,17 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (!passageOpen) {
         return custom('open the secret passage out of Crandor', unlockShortcut);
     }
-    return custom('kill Elvarg', killElvarg);
+    const foods = questFoodNames(DRAGON_FOODS);
+    if (foods.flatMap(foodForms).some(name => (snap.inv.get(name) ?? 0) > 0)) {
+        return custom('kill Elvarg', killElvarg);
+    }
+    if (onCrandor(snap.tile)) return custom('leave Crandor for food', leaveCrandor);
+    if (!snap.bankKnown) return { kind: 'scanBank' };
+    for (const name of foods) {
+        const qty = Math.min(ELVARG_FOOD, snap.bank?.get(name.toLowerCase()) ?? 0);
+        if (qty > 0) return { kind: 'withdraw', items: [{ name, qty }] };
+    }
+    return { kind: 'wait', reason: 'restock food for Elvarg', prepareFood: { item: QuestFood.name || 'Lobster', count: ELVARG_FOOD } };
 }
 
 export const dragonslayer: QuestModule = {
@@ -1020,10 +1032,10 @@ export const dragonslayer: QuestModule = {
         'coins', 'maze key', 'key', 'map part', 'crandor map', 'plank', 'nails', 'hammer',
         'dragonfire shield', "wizard's mind bomb", 'unfired bowl', 'lobster pot', 'silk',
         // Food too: the maze, Crandor and the lair are one-way, with no bank trip from inside.
-        'shark', 'lobster', 'swordfish', 'tuna', 'salmon', 'trout',
+        ...DRAGON_FOODS.map(name => name.toLowerCase()),
         ...SUPPLY_TOOLS
     ],
-    sustain: { foods: ['Shark', 'Lobster', 'Swordfish', 'Tuna', 'Salmon', 'Trout'], eatBelowHp: 0.65 },
+    sustain: { foods: DRAGON_FOODS, eatBelowHp: 0.65 },
     // No coin float. Each spending leg fetches its own money; a restored balance would put a bank trip between purchases.
     coinFloat: 0,
     exit: leaveCrandor,

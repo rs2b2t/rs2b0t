@@ -1,9 +1,14 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 
-import { SOA_ID } from '#/bot/api/ai/quests/defs/shieldofarrav/areas.js';
+import { SOA_ID, SOA_LOC, SOA_TILE } from '#/bot/api/ai/quests/defs/shieldofarrav/areas.js';
 import { ArravConfig } from '#/bot/api/ai/quests/defs/shieldofarrav/config.js';
 import { decide, resetGangCache } from '#/bot/api/ai/quests/defs/shieldofarrav/index.js';
 import { SOA_STAGE } from '#/bot/api/ai/quests/defs/shieldofarrav/journal.js';
+import * as prompts from '#/bot/api/ai/quests/exec/prompts.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Game } from '#/bot/api/game/Game.js';
+import { Reach } from '#/bot/api/walking/Reach.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
 
 import { arravSnapshot } from './shieldofarrav-snapshot.fixture.js';
 
@@ -48,6 +53,7 @@ function stalled(states: State[]): string[] {
 }
 
 afterEach(() => {
+    mock.restore();
     ArravConfig.gang = 'random';
     ArravConfig.partner = '';
     ArravConfig.certTarget = 2;
@@ -55,6 +61,47 @@ afterEach(() => {
 });
 
 describe('shield of arrav resumes from every reachable state', () => {
+    test('Phoenix defers the first bank scan until its shield half is out of the hideout', () => {
+        ArravConfig.gang = 'phoenix';
+        resetGangCache();
+        const state = arravSnapshot(SOA_TILE.PHOENIX_DOOR_INNER, SOA_STAGE.PHOENIX_JOINED, ['own-half-only'], [
+            [SOA_ID.BOOK, 1], [SOA_ID.COINS, 480], [SOA_ID.SHIELD_PHOENIX, 1]
+        ], [], false);
+        expect(decide(state)).toMatchObject({ kind: 'custom', name: 'leave the Phoenix hideout with the shield half' });
+        expect(decide({ ...state, tile: SOA_TILE.HQ_SURFACE })).toMatchObject({ kind: 'scanBank' });
+    });
+
+    test('Phoenix retries the hideout exit with its half before walking to the partner', async () => {
+        ArravConfig.gang = 'phoenix';
+        ArravConfig.partner = 'Partner';
+        resetGangCache();
+        let tile = SOA_TILE.PHOENIX_DOOR_INNER;
+        expect(decide(arravSnapshot(tile, SOA_STAGE.PHOENIX_JOINED))).toMatchObject({ name: 'search the Phoenix hideout chest' });
+        const next = () => decide(arravSnapshot(tile, SOA_STAGE.PHOENIX_JOINED, ['own-half-only'], [[SOA_ID.SHIELD_PHOENIX, 1]]));
+        spyOn(Game, 'tile').mockImplementation(() => tile);
+        spyOn(Traversal, 'walkResilient').mockResolvedValue(false);
+        spyOn(Execution, 'delayTicks').mockResolvedValue(undefined);
+        spyOn(prompts, 'crossTeleportDoor').mockImplementation(async door => {
+            if (door.id === SOA_LOC.PHOENIX_DOOR) tile = SOA_TILE.PHOENIX_DOOR;
+            return door.isFar();
+        });
+        spyOn(Reach, 'locOp').mockResolvedValueOnce('retry').mockImplementation(async loc => {
+            if (loc.id === SOA_LOC.HQ_LADDER && loc.op === 'Climb-up') tile = SOA_TILE.HQ_SURFACE;
+            return loc.expect() ? 'done' : 'retry';
+        });
+
+        const run = async () => {
+            const step = next();
+            if (step.kind !== 'custom') throw new Error(step.kind);
+            return step.run(() => {});
+        };
+        expect(await run()).toBe(false);
+        expect(tile).toEqual(SOA_TILE.PHOENIX_DOOR);
+        expect(await run()).toBe(true);
+        expect(tile).toEqual(SOA_TILE.HQ_SURFACE);
+        expect(next()).toMatchObject({ kind: 'custom', name: 'take-half with Partner', cooperative: true });
+    });
+
     test('the phoenix path never stalls when a partner is configured', () => {
         ArravConfig.gang = 'phoenix';
         ArravConfig.partner = 'Partner';
@@ -78,13 +125,13 @@ describe('shield of arrav resumes from every reachable state', () => {
     });
 
     // Why: the other half exists only in the rival gang's hideout, which this character can never enter.
-    test('a partnerless phoenix bot holding its own half says what it is missing', () => {
+    test('a partnerless Phoenix member leaves the hideout before waiting for the other half', () => {
         ArravConfig.gang = 'phoenix';
         ArravConfig.partner = '';
         resetGangCache();
-        const step = decide(snap(SOA_STAGE.PHOENIX_JOINED, ['own-half-only'], [[SOA_ID.SHIELD_PHOENIX, 1]]));
-        expect(step.kind).toBe('wait');
-        expect((step as { reason: string }).reason).toContain('half');
+        const state = arravSnapshot(SOA_TILE.PHOENIX_DOOR_INNER, SOA_STAGE.PHOENIX_JOINED, ['own-half-only'], [[SOA_ID.SHIELD_PHOENIX, 1]]);
+        expect(decide(state)).toMatchObject({ kind: 'custom', name: 'leave the Phoenix hideout with the shield half' });
+        expect(decide({ ...state, tile: SOA_TILE.HQ_SURFACE })).toMatchObject({ kind: 'wait', reason: expect.stringContaining('half') });
     });
 
     // Why: this is the one honest dead end. The crossbows sit behind a door only Straven's key opens, and joining Phoenix makes Katrine refuse you.

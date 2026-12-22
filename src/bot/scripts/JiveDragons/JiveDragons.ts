@@ -21,7 +21,7 @@ import { ARROWS, BOWS, MELEE_WEAPONS, STAFFS } from '../../api/combat/equipment.
 import { bestMeleeWeapon, knownMeleeWeapon } from '../../api/combat/meleeWeapons.js';
 import { foodCount as foodCountIn, isEdibleFood, isFoodItem } from '../../api/combat/food.js';
 import { eatSelectedFood, shouldEatNow } from '../../api/combat/eating.js';
-import { Equipment } from '../../api/equipment/Equipment.js';
+import { Equipment, gearKey } from '../../api/equipment/Equipment.js';
 import { EventSignal } from '../../api/execution/EventSignal.js';
 import { Execution } from '../../api/execution/Execution.js';
 import { Game, waitForPlayerTile } from '../../api/game/Game.js';
@@ -312,7 +312,7 @@ function needStyleSupplies(): boolean {
     }
     // Why: a melee run with its weapon in the bank walked in and fought with its fists, since nothing on the bank list was about the weapon.
     if (STYLE === 'melee') {
-        return WEAPON === '' || (!Equipment.contains(WEAPON) && Inventory.first(WEAPON) === null);
+        return WEAPON === '' || (!Equipment.contains(WEAPON) && Inventory.first(gearKey(WEAPON), 'unnoted') === null);
     }
     return STYLE === 'range' && ammoLeft() === 0;
 }
@@ -893,7 +893,7 @@ class GearEquip implements Task {
     }
     private missing(): string | null {
         const wear = [...(needsShield(SITE, STYLE) ? [SHIELD] : []), WEAPON, STYLE === 'range' ? AMMO : ''];
-        return wear.find(n => n !== '' && !Equipment.contains(n) && Inventory.first(n) !== null) ?? (this.mergeDue() ? AMMO : null);
+        return wear.find(n => n !== '' && !Equipment.contains(n) && Inventory.first(gearKey(n), 'unnoted') !== null) ?? (this.mergeDue() ? AMMO : null);
     }
     validate(): boolean {
         return !this.bot.solveClue?.ownsEquipment() && Date.now() >= this.retryAt && this.missing() !== null;

@@ -3,6 +3,7 @@ import { reader } from '#/bot/adapter/ClientAdapter.js';
 import { RG_NPC, RG_TILE } from '#/bot/api/ai/quests/defs/regicide/areas.js';
 import { killSoldier } from '#/bot/api/ai/quests/defs/regicide/isafdar.js';
 import * as pockets from '#/bot/api/ai/quests/defs/regicide/pockets.js';
+import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
 import { Npc } from '#/bot/api/npcs/Npcs.js';
@@ -30,6 +31,7 @@ test.each([
         ops: ['Attack'], inCombat: true, health: 80, totalHealth: 110, faceEntity: -1
     }] : []);
     spyOn(Skills, 'hpFraction').mockImplementation(() => hp);
+    spyOn(Execution, 'delayUntil').mockResolvedValue(false);
     spyOn(Npc.prototype, 'interact').mockImplementation(op => {
         moves.push(op);
         return true;
@@ -54,4 +56,54 @@ test.each([
     expect(retaliate).toBe(false);
     expect(await killSoldier(() => {})).toBe(false);
     expect(moves).toEqual(['Attack', exit]);
+});
+
+test('a visible guard across the forest cannot bypass healing at the camp retreat', async () => {
+    let hp = 46;
+    const moves: string[] = [];
+    spyOn(Game, 'tile').mockReturnValue(RG_TILE.CAMP_RETREAT);
+    spyOn(Skills, 'level').mockReturnValue(80);
+    spyOn(Skills, 'effective').mockImplementation(() => hp);
+    spyOn(reader, 'inventory').mockReturnValue([]);
+    spyOn(reader, 'npcs').mockReturnValue([{
+        id: RG_NPC.CAMP_GUARD, index: 1, name: 'Tyras guard', anim: -1, level: 0, size: 1,
+        tile: { x: 2217, z: 3169, level: 0 }, distance: 3, ops: ['Attack'],
+        inCombat: false, health: 80, totalHealth: 110, faceEntity: -1
+    }]);
+    spyOn(Npc.prototype, 'interact').mockImplementation(op => {
+        moves.push(op);
+        return false;
+    });
+    spyOn(Execution, 'delayUntil').mockImplementation(async ready => {
+        moves.push('heal');
+        hp++;
+        return ready();
+    });
+    spyOn(pockets, 'travelTirannwn').mockImplementation(async dest => {
+        moves.push(pockets.pocketAt(dest)!);
+        return false;
+    });
+
+    expect(await killSoldier(() => {})).toBe(false);
+    expect(moves).toEqual(['heal', 'catapult']);
+});
+
+test('an interrupt during healing at the tracker prevents a return to the ambush', async () => {
+    let interrupted = false;
+    spyOn(Game, 'tile').mockReturnValue(RG_TILE.TRACKER);
+    spyOn(reader, 'inventory').mockReturnValue([]);
+    spyOn(reader, 'npcs').mockReturnValue([]);
+    spyOn(Skills, 'hpFraction').mockReturnValue(0.35);
+    spyOn(EventSignal, 'pending').mockImplementation(() => interrupted);
+    spyOn(Execution, 'delayUntil').mockImplementation(async ready => {
+        expect(ready()).toBe(false);
+        interrupted = true;
+        expect(ready()).toBe(true);
+        return true;
+    });
+    const travel = spyOn(pockets, 'travelTirannwn').mockResolvedValue(false);
+
+    expect(await killSoldier(() => {})).toBe(false);
+    expect(interrupted).toBe(true);
+    expect(travel).not.toHaveBeenCalled();
 });

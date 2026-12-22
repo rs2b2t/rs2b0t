@@ -39,6 +39,12 @@ const PLAN: PackPlan = {
 };
 
 describe('regicide pack planning', () => {
+    test('the coal run keeps unbankable toads and stops depositing once the spade is banked', () => {
+        const step = managePack(snapshot({ carried: [[2875, 2], [RG_ITEM.SPADE.id, 1]] }), PLAN);
+        expect(step?.kind === 'deposit' && step.keepIds).toContain(2875);
+        expect(managePack(snapshot({ carried: [[2875, 2]] }), PLAN)).toBeNull();
+    });
+
     test('an unread bank is scanned before anything is moved', () => {
         const step = managePack(snapshot({ bankKnown: false }), PLAN);
         expect(step?.kind).toBe('scanBank');

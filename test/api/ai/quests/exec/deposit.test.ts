@@ -1,3 +1,7 @@
+import { decide as workshopStep, EW_STAGE } from '#/bot/api/ai/quests/defs/elementalworkshop/index.js';
+import { decide as ikovStep } from '#/bot/api/ai/quests/defs/ikov/index.js';
+import { decide as regicideStep } from '#/bot/api/ai/quests/defs/regicide/index.js';
+import { decide as upassStep } from '#/bot/api/ai/quests/defs/upass/index.js';
 import { decide as watchtowerStep } from '#/bot/api/ai/quests/defs/watchtower/index.js';
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { reader, type InvItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
@@ -5,7 +9,9 @@ import { executeStep } from '#/bot/api/ai/quests/exec/steps.js';
 import type { QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 import { Banking } from '#/bot/api/bank/Banking.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
+import { Inventory } from '#/bot/api/inventory/Inventory.js';
 import { Modals } from '#/bot/api/ui/widgets/Modals.js';
+import { itemName } from '#/bot/data/itemName.js';
 import Tile from '#/bot/geometry/Tile.js';
 import { Input } from '#/bot/input/Input.js';
 import { ScriptAborted } from '#/bot/runtime/ScriptContext.js';
@@ -123,6 +129,192 @@ test('a refused food cap fails instead of reporting a prepared pack', async () =
     expect(state.pack).toHaveLength(8);
 });
 
+function bridgePack(state: { pack: InvItemSnapshot[] }, equipment: InvItemSnapshot[]) {
+    spyOn(reader, 'equipment').mockReturnValue(equipment);
+    const grams = new Map([[89, -4535], [86, 10], [385, 650], [33, 28], [590, 35], [946, 453], [995, 0]]);
+    const weight = (lever = 0) => {
+        const total = [...equipment, ...state.pack].reduce((sum, it) => sum + grams.get(it.id)! * it.count, lever);
+        return Math.trunc(total / 1000) || 0;
+    };
+    spyOn(reader, 'weight').mockImplementation(() => weight());
+    const snapshot = () => {
+        const inv = new Map<string, number>();
+        const invIds = new Map<number, number>();
+        for (const it of state.pack) {
+            const name = it.name!.toLowerCase();
+            inv.set(name, (inv.get(name) ?? 0) + it.count);
+            invIds.set(it.id, (invIds.get(it.id) ?? 0) + it.count);
+        }
+        const worn = new Set(equipment.map(it => it.name!.toLowerCase()));
+        const wornIds = new Set(equipment.map(it => it.id));
+        return { inv, invIds, worn, wornIds };
+    };
+    return { weight, snapshot };
+}
+
+test.each([
+    { sharks: 6, kg: 0, coins: 1000, extra: [] },
+    { sharks: 8, kg: 1, coins: 1997, extra: [item(590, 'Tinderbox', 11), item(946, 'Knife', 12)] }
+])('Ikov trims a $sharks shark pack at the south gate for the return crossing with the lever', async ({ sharks, kg, coins, extra }) => {
+    const state = fixture([
+        ...Array.from({ length: sharks }, (_, slot) => item(385, 'Shark', slot)),
+        item(33, 'Lit candle', 8), item(946, 'Knife', 9),
+        { ...item(995, 'Coins', 10), count: coins }, ...extra
+    ]);
+    spyOn(Input, 'invButton').mockImplementation((id, slot, _comId, op) => {
+        state.pack = state.pack.filter(entry => op === 1 ? entry.slot !== slot : entry.id !== id);
+        return true;
+    });
+    const { weight, snapshot } = bridgePack(state, [item(86, 'Pendant of lucien', 2), item(89, 'Boots of lightness', 10)]);
+    const decide = () => ikovStep({
+        ...snapshot(), journal: 'inProgress', stage: 10, tile: { x: 2661, z: 9803, level: 0 }, noProgress: 8,
+        bankKnown: true, bankCoins: 215792, bankIds: new Map([[861, 1], [385, 355], [590, 2]])
+    });
+    expect(weight()).toBe(kg);
+    const step = decide();
+    expect(step.kind).toBe('deposit');
+    if (step.kind !== 'deposit') return;
+    expect(await deposit(step)).toBe(true);
+    expect(state.pack.map(it => it.id)).toEqual([385, 385, 385, 385, 385, 995]);
+    expect(state.pack.find(it => it.id === 995)?.count).toBe(coins);
+    expect(weight(56)).toBeLessThan(0);
+    expect(decide()).toMatchObject({ kind: 'custom', name: 'unlock the south gate' });
+});
+
+test.each([
+    { slots: 288, bankedKnife: false, sharks: 4, tools: [946, 33] },
+    { slots: 287, bankedKnife: false, sharks: 5, tools: [33] },
+    { slots: 288, bankedKnife: true, sharks: 5, tools: [33] }
+])('Ikov trims for the bridge with $slots bank slots occupied and bankedKnife=$bankedKnife', async ({ slots, bankedKnife, sharks, tools }) => {
+    const state = fixture([
+        { ...item(995, 'Coins'), count: 1000 },
+        ...Array.from({ length: 6 }, (_, i) => item(385, 'Shark', i + 1)),
+        item(946, 'Knife', 7), item(33, 'Lit candle', 8), item(86, 'Pendant of lucien', 9)
+    ]);
+    const bankIds = new Map([[995, 816879], [385, 31], [857, 4], [861, 1], [590, 2]]);
+    if (bankedKnife) bankIds.set(946, 1);
+    while (bankIds.size < slots) bankIds.set(5000 + bankIds.size, 1);
+    spyOn(Input, 'invButton').mockImplementation((id, slot, _comId, op) => {
+        if (!bankIds.has(id) && bankIds.size === 288) return true;
+        const before = state.pack.length;
+        state.pack = state.pack.filter(entry => op === 1 ? entry.slot !== slot : entry.id !== id);
+        bankIds.set(id, (bankIds.get(id) ?? 0) + before - state.pack.length);
+        return true;
+    });
+    const { weight, snapshot } = bridgePack(state, [item(89, 'Boots of lightness', 10)]);
+    const decide = () => ikovStep({
+        ...snapshot(), journal: 'inProgress', stage: 10, tile: { x: 2721, z: 3493, level: 0 }, noProgress: 3,
+        bankKnown: true, bankCoins: 816879, bankIds
+    });
+    expect(weight()).toBe(0);
+    const step = decide();
+    expect(step.kind).toBe('deposit');
+    if (step.kind !== 'deposit') return;
+    expect(await deposit(step), `elapsed ${state.elapsed}ms`).toBe(true);
+    expect(state.pack.map(it => it.id)).toEqual([995, ...Array(sharks).fill(385), ...tools, 86]);
+    expect(bankIds.get(385)).toBe(37 - sharks);
+    expect(weight(56)).toBeLessThan(0);
+    expect(decide()).toMatchObject({ kind: 'custom', name: 'unlock the south gate' });
+});
+
+test('Elemental Workshop banks the talisman behind two unbankable toads and moves on to Thread', async () => {
+    const pack = [946, 385, 385, 385, 385, 385, 385, 385, 385, 2875, 2875, 3697, 2887, 2886, 1275, 2347, 453, 453, 453, 453];
+    const state = fixture(pack.map((id, slot) => item(id, itemName(id), slot)));
+    spyOn(Input, 'invButton').mockImplementation(id => {
+        if (id !== 2875) state.pack = state.pack.filter(entry => entry.id !== id);
+        return true;
+    });
+    const worn = [1161, 1305, 1127, 1197, 1079];
+    const decide = () => workshopStep({
+        journal: 'inProgress', stage: EW_STAGE.SLASHED, tile: { x: 2721, z: 3493, level: 0 }, noProgress: 1,
+        mining: 41, attack: 60, freeSlots: Inventory.free(),
+        inv: new Map(state.pack.map(({ id }) => [itemName(id).toLowerCase(), Inventory.countById(id)])),
+        invIds: new Map(state.pack.map(({ id }) => [id, Inventory.countById(id)])),
+        worn: new Set(worn.map(id => itemName(id).toLowerCase())), wornIds: new Set(worn),
+        bankKnown: true, bankCoins: 34605293, bankIds: new Map([[385, 1083], [453, 78], [1275, 1], [2887, 45]])
+    });
+    const step = decide();
+    if (step.kind !== 'deposit') throw new Error(step.kind);
+    expect(await deposit({ ...step, leaveOpen: true }), `elapsed ${state.elapsed}ms`).toBe(true);
+    expect(state.pack.map(it => it.id)).toEqual(pack.filter(id => id !== 3697));
+    expect(decide()).toMatchObject({ kind: 'wait', prepareItems: [{ item: 'Thread', count: 1 }] });
+});
+
+test.each([
+    { toolsBanked: true, noProgress: 5 },
+    { toolsBanked: false, noProgress: 8 }
+])('Regicide stage 1 banks workshop leftovers behind unbankable toads (toolsBanked=$toolsBanked)', async ({ toolsBanked, noProgress }) => {
+    const tools = [2347, 1733];
+    const pack = [
+        954, 954, 954, 385, 385, 385, 385, 385, 385, 385, 385, 2875, 2875, 2886, 1275, 2347,
+        2890, 995, 1759, 1759, 1759, 1759, 2888, 1733, 3206
+    ].filter(id => !toolsBanked || !tools.includes(id));
+    const bankIds = new Map([[385, 1083], [1275, 1], [590, 1], [233, 1]]);
+    if (toolsBanked) {
+        for (const id of tools) bankIds.set(id, 1);
+    }
+    const state = fixture(pack.map((id, slot) => ({ ...item(id, itemName(id), slot), count: id === 995 ? 903 : 1 })));
+    spyOn(Input, 'invButton').mockImplementation(id => {
+        if (id !== 2875) state.pack = state.pack.filter(entry => entry.id !== id);
+        return true;
+    });
+    const worn = [1161, 1305, 1127, 1197, 1079];
+    const decide = () => regicideStep({
+        journal: 'inProgress', stage: 1, tile: { x: 2655, z: 3283, level: 0 }, noProgress,
+        mining: 41, freeSlots: Inventory.free(),
+        inv: new Map(state.pack.map(({ id }) => [itemName(id).toLowerCase(), Inventory.countById(id)])),
+        invIds: new Map(state.pack.map(({ id }) => [id, Inventory.countById(id)])),
+        worn: new Set(worn.map(id => itemName(id).toLowerCase())), wornIds: new Set(worn),
+        bankKnown: true, bankCoins: 34604292, bankIds
+    });
+    const step = decide();
+    if (step.kind !== 'deposit') throw new Error(step.kind);
+    expect(await deposit({ ...step, leaveOpen: true }), `elapsed ${state.elapsed}ms`).toBe(true);
+    expect(state.pack.map(it => it.id)).toEqual(pack.filter(id => ![2886, 2347, 2890, 2888, 1733].includes(id)));
+    expect(decide()).toMatchObject({ kind: 'buy', item: 'Bronze arrow', qty: 10 });
+});
+
+test('Underground Pass clears a full pack before drawing armour on a stage zero resume', async () => {
+    const stacks = new Map([[995, 5519], [882, 10], [886, 190]]);
+    const state = fixture([
+        995, 385, 385, 385, 385, 385, 385, 385, 385, 677, 693, 954, 954, 954, 676, 691, 692,
+        2875, 2875, 669, 670, 882, 590, 952, 886, 1925, 857, 1305
+    ].map((id, slot) => ({ ...item(id, itemName(id), slot), count: stacks.get(id) ?? 1 })));
+    const stock = [1127, 1093, 1163, 1191].map((id, slot) => ({
+        ...item(id, itemName(id), slot), count: id === 1191 ? 42 : 1, comId: 5382, ops: ['Withdraw-1']
+    }));
+    spyOn(reader, 'bankItems').mockReturnValue(stock);
+    spyOn(reader, 'varp').mockReturnValue(0);
+    spyOn(Input, 'invButton').mockImplementation((id, _slot, com) => {
+        if (com === 5382) {
+            if (state.pack.length < 28) state.pack.push(item(id, itemName(id), state.pack.length));
+        } else if (id !== 2875) {
+            state.pack = state.pack.filter(entry => entry.id !== id);
+        }
+        return true;
+    });
+    const decide = () => upassStep({
+        journal: 'inProgress', stage: 0, progress: { stage: 0, flags: new Set(['started']) },
+        tile: { x: 2655, z: 3283, level: 0 }, noProgress: 8, freeSlots: Inventory.free(), worn: new Set(),
+        inv: new Map(state.pack.map(({ id }) => [itemName(id).toLowerCase(), Inventory.countById(id)])),
+        invIds: new Map(state.pack.map(({ id }) => [id, Inventory.countById(id)])),
+        bankKnown: true, bankCoins: 236319, bank: new Map(stock.map(({ id, count }) => [itemName(id).toLowerCase(), count])),
+        bankIds: new Map(stock.map(({ id, count }) => [id, count]))
+    });
+    expect(Inventory.free()).toBe(0);
+    const logs: string[] = [];
+    for (const kind of ['deposit', 'withdraw'] as const) {
+        const step = decide();
+        if (step.kind !== 'deposit' && step.kind !== 'withdraw') throw new Error(step.kind);
+        expect(await executeStep({ ...step, leaveOpen: true }, [], m => logs.push(m)), logs.join('\n')).toBe(true);
+        expect(step.kind).toBe(kind);
+    }
+    expect(state.pack.map(it => it.id)).toEqual([
+        995, 385, 385, 385, 385, 385, 385, 385, 385, 954, 954, 954, 2875, 2875,
+        882, 590, 952, 1925, 857, 1305, 1127, 1093, 1163, 1191
+    ]);
+    expect(decide()).toMatchObject({ kind: 'custom', name: expect.stringContaining('wear Dragon longsword') });
+});
 
 test('Watchtower cleanup executes its phase caps and preserves the active potion', async () => {
     const state = fixture([

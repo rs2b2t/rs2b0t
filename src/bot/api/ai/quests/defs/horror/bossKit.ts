@@ -1,6 +1,5 @@
 import { ITEM_BONUS_DB } from '../../../../../data/itembonusdb.js';
 import { ITEMS_BY_ID } from '../../../../../data/itemIndex.js';
-import Tile from '../../../../../geometry/Tile.js';
 import { nearestAltar } from '../../../../altar/Altars.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
 import { Game } from '../../../../game/Game.js';
@@ -10,7 +9,7 @@ import { customStep, waitStep } from '../../engine/questSteps.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { BOSS_FOOD, fightFood } from './food.js';
 import { ZAFF } from '../witchshouse/areas.js';
-import { HD_ID } from './areas.js';
+import { BETTY, HD_ID } from './areas.js';
 import { leaveForSupplies } from './dungeon.js';
 import { countDoses, dosesFor, PRAYER_DOSES, MELEE_PRAYER_LEVEL, MISSILES_PRAYER_LEVEL } from './prayer.js';
 import { prayerKit } from './supplies.js';
@@ -18,7 +17,6 @@ import { prayerKit } from './supplies.js';
 const STAFF = [1381, 1387, 1383, 1385, 1389, 1379, 772];
 const BATTLESTAFF = [1397, 1393, 1395, 1399, 1391, 3053];
 const MYSTIC = [1405, 1401, 1403, 1407, 3054];
-const HAT_SHOP = { npc: 'Betty', anchor: new Tile(3012, 3259, 0) };
 const ROBES = [577, 581, 1033, 1035, 426, 428, 544, 542, 540, 538];
 const HATS = [579, 1017, 656, 658, 660, 662, 664, 2900, 2910, 2920, 2930, 2940];
 const AMULETS = [1727, 1478, 616, 1704, 1706, 1708, 1710, 1712, 1731];
@@ -66,7 +64,7 @@ function castingGear(snap: QuestSnapshot, inside: boolean): QuestStep | null {
         }
     }
     if (!worn.some(id => ITEMS_BY_ID.get(id)?.slot !== 'righthand' && (ITEM_BONUS_DB[id]?.magicAttack ?? 0) > 0)) {
-        return { kind: 'buy', item: 'Wizards hat', qty: 1, shop: HAT_SHOP, estGp: 10 };
+        return { kind: 'buy', item: 'Wizards hat', qty: 1, shop: BETTY, estGp: 10 };
     }
     return null;
 }

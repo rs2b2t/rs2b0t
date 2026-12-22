@@ -5,7 +5,7 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import { Locs } from '../../../../locs/Locs.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
 import { talkStrict } from '../../exec/primitives.js';
-import { driveUntil, settleScene } from '../../exec/prompts.js';
+import { driveUntil, findSceneTarget, settleScene } from '../../exec/prompts.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { BARTENDER, JOE_BEER, NED_ROPE, PA_ITEM, PA_LOC, PA_NPC, PA_TILE } from './areas.js';
 import { PRINCE_STAGE } from './journal.js';
@@ -73,7 +73,15 @@ export function decideJailbreak(snap: QuestSnapshot): QuestStep {
 }
 
 async function tieKeli(log: (m: string) => void): Promise<boolean> {
-    const keli = Npcs.query().name(PA_NPC.KELI).within(KELI_BLOCK_RADIUS).nearest();
+    const findKeli = () => Npcs.query().name(PA_NPC.KELI).within(KELI_BLOCK_RADIUS).nearest();
+    const here = Game.tile();
+    let keli = findKeli();
+    if (!keli && (!here || PA_TILE.DOOR_STAND.distanceTo(here) > 2)) {
+        if (!(await Traversal.walkResilient(PA_TILE.DOOR_STAND, { radius: 2, attempts: 4, timeoutMs: 90_000, log }))) {
+            return false;
+        }
+        keli = await findSceneTarget(findKeli);
+    }
     if (!keli) {
         return true;
     }
@@ -89,8 +97,7 @@ async function tieKeli(log: (m: string) => void): Promise<boolean> {
     if (!target || !(await rope.useOn(target))) {
         return false;
     }
-    const gone = (): boolean => Npcs.query().name(PA_NPC.KELI).within(KELI_BLOCK_RADIUS).nearest() === null;
-    return driveUntil(gone, [], log, 12_000);
+    return driveUntil(() => findKeli() === null, [], log, 12_000);
 }
 
 async function unlockCell(log: (m: string) => void): Promise<boolean> {

@@ -20,6 +20,34 @@ function fleet(...states: PartnershipSnapshot[]) {
 const quests: PartnerQuest[] = ['blackarmgang', 'hero'];
 
 describe('automatic quest partnerships', () => {
+    test('a Phoenix account that already earned its armband ignores further Heroes invitations', () => {
+        const self = new PartnerCoordinator('phoenix');
+        const rival = new PartnerCoordinator('blackarm');
+        self.receive(rival.update(snapshot('Black arm', 'blackarm', {
+            activeQuest: 'hero', quests: { hero: { eligible: true, stage: 11 } }
+        }), 0), 0);
+        for (const stage of [4, 6]) {
+            self.update(snapshot('Phoenix', 'phoenix', { activeQuest: 'cook', quests: { hero: { eligible: false, stage } } }), 0);
+            expect(self.invited('hero', 0)).toBe(stage === 4);
+        }
+    });
+
+    test('a waiting compatible rival can invite a queued quest without taking a trade claim', () => {
+        const self = new PartnerCoordinator('ny', { blackarmgang: 'jive0020' }, 0);
+        const rival = new PartnerCoordinator('j', { blackarmgang: 'New York' }, 0);
+        self.update(snapshot('New York', 'phoenix', { activeQuest: 'cook', quests: {} }), 0);
+        const waiting = rival.update(snapshot('jive0020', 'blackarm', { quests: { blackarmgang: { eligible: true, stage: 22 } } }), 0);
+        self.receive(waiting, 0);
+        expect(self.invited('blackarmgang', 0)).toBe(true);
+        expect(self.hasLivePartner('blackarmgang', 0)).toBe(false);
+        expect(self.invited('blackarmgang', 15001)).toBe(false);
+        for (const change of [{ world: '3' }, { gang: 'phoenix' }, { available: false }, { tradeActive: true },
+            { activeQuest: 'cook' }, { overrides: { blackarmgang: 'someone else' } }, { claims: { blackarmgang: 'busy' } }]) {
+            self.receive({ ...waiting, ...change }, 1);
+            expect(self.invited('blackarmgang', 1)).toBe(false);
+        }
+    });
+
     test('does not expose a proposal before both sides claim each other', () => {
         const a = new PartnerCoordinator('a', {}, 0);
         const b = new PartnerCoordinator('b', {}, 0);

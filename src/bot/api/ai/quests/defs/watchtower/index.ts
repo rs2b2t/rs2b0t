@@ -1,7 +1,7 @@
 import { customStep, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { Game } from '../../../../game/Game.js';
 import { clearSpace, fitSupplies, foodCount, WATCHTOWER_FOODS } from './loadout.js';
-import { QuestFood } from '../../food.js';
+import { drawQuestRations, FOOD_FLOAT, QuestFood } from '../../food.js';
 import { dragonBankPending, huntDragonBones, inDragonLair, leaveDragonLair, refreshDragonBank } from './bones.js';
 import { questRecord } from '../../data/quests.js';
 import { flagValue, hasFlag, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
@@ -140,6 +140,10 @@ function stageTribes(snap: QuestSnapshot, area: WatchtowerArea): QuestStep {
 
     if (!hasFlag(progress, 'helped-toban')) {
         if (held(snap, WT_ITEM.DRAGON_BONES.id) > 0 || !hasFlag(progress, 'spoken-toban')) {
+            if (area === 'yanille' && foodCount(snap) === 0) {
+                const food = drawQuestRations(snap, FOOD_FLOAT, WT_TILE.YANILLE_BANK);
+                if (food) return food;
+            }
             return at(area, 'tobanCamp', customStep('talk to Toban', talkToToban));
         }
         let bones = bankOnly(snap, WT_ITEM.DRAGON_BONES);
@@ -536,6 +540,7 @@ export const watchtower: QuestModule = {
     record: questRecord('itwatchtower'),
     onStart: resetRelicRecovery,
     bank: WT_TILE.YANILLE_BANK,
+    travelArea: tile => WT_TILE.YANILLE_BANK.distanceTo(tile) <= 2 ? 'yanilleBank' : 'unknown',
     ownsInventory: true,
     resumeAt: tile => inDragonLair(tile) || escapePocket(watchtowerArea(tile), 'yanille') !== null,
     recover: tile => inDragonLair(tile) ? customStep('leave the dragon lair', leaveDragonLair) : escapePocket(watchtowerArea(tile), 'yanille'),

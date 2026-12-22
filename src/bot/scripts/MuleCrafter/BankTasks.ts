@@ -4,7 +4,7 @@ import { Execution } from '../../api/execution/Execution.js';
 import { Inventory } from '../../api/inventory/Inventory.js';
 import { Trade } from '../../api/trade/Trade.js';
 import { ScriptRunner } from '../../runtime/ScriptRunner.js';
-import { ESSENCE, ESSENCE_ID, type MuleCrafterContext } from './MuleCrafterContext.js';
+import { ESSENCE_ID, type MuleCrafterContext } from './MuleCrafterContext.js';
 import { essencePerTrade } from './MuleCrafterLogic.js';
 
 const BOOTH = { name: 'Bank booth', op: 'Use-quickly' };
@@ -42,14 +42,8 @@ async function walkToBank(bot: MuleCrafterContext): Promise<void> {
 }
 
 async function ensureTalisman(bot: MuleCrafterContext): Promise<boolean> {
-    if (Inventory.contains(bot.cfg().talisman)) return true;
-    const talisman = Bank.items().find(item => item.name?.toLowerCase() === bot.cfg().talisman.toLowerCase());
-    if (!talisman?.name) {
-        bot.log(`no ${bot.cfg().talisman} in the bank`);
-        return false;
-    }
-    await Bank.withdraw(bot.cfg().talisman, 'Withdraw-1');
-    return Execution.delayUntil(() => Inventory.contains(bot.cfg().talisman), 3000);
+    if (Inventory.contains(bot.cfg().talismanId)) return true;
+    return Bank.withdrawX(bot.cfg().talismanId, 1);
 }
 
 export function createCloseBankTask(bot: MuleCrafterContext): Task {
@@ -70,7 +64,7 @@ export function createCrafterPrepareTask(bot: MuleCrafterContext): Task {
             && !Trade.active()
             && bot.bankVisitsEnabled()
             && bot.atBank()
-            && (!Inventory.contains(bot.cfg().talisman) || bot.essenceCount() === 0),
+            && (!Inventory.contains(bot.cfg().talismanId) || bot.essenceCount() === 0),
         run: async () => {
             bot.setStatus('at bank - preparing');
             if (!await openBank(bot)) return;
@@ -82,14 +76,14 @@ export function createCrafterPrepareTask(bot: MuleCrafterContext): Task {
                 return;
             }
             if (!(await Bank.waitReady(3000))) return;
-            const banked = Bank.count(ESSENCE);
+            const banked = Bank.countById(ESSENCE_ID);
             if (banked === 0) {
                 await Bank.close();
                 ScriptRunner.stop('MuleCrafter: no essence left in the bank');
                 return;
             }
             const amount = Math.min(Inventory.free(), essencePerTrade(28, true), banked);
-            if (amount <= 0 || !(await Bank.withdrawX(ESSENCE, amount))) return;
+            if (amount <= 0 || !(await Bank.withdrawX(ESSENCE_ID, amount))) return;
             bot.log(`withdrew ${bot.essenceCount()} essence from the bank`);
             await Bank.close();
         }
@@ -106,10 +100,7 @@ export function createCrafterBankTask(bot: MuleCrafterContext): Task {
             await Bank.depositAllMatching(name => name.toLowerCase() === bot.cfg().rune.toLowerCase(), message => bot.log(`  ${message}`));
             if (runesHeld > 0) bot.log(`deposited ${runesHeld} ${bot.cfg().rune}s`);
 
-            const talismanId = Bank.items().find(item => item.name?.toLowerCase() === bot.cfg().talisman.toLowerCase())?.id
-                ?? Inventory.items().find(item => item.name?.toLowerCase() === bot.cfg().talisman.toLowerCase())?.id
-                ?? -1;
-            const keep = new Set([talismanId, ESSENCE_ID].filter(id => id !== -1));
+            const keep = new Set([bot.cfg().talismanId, ESSENCE_ID]);
             const before = Inventory.used();
             await Bank.depositAllMatching((name, id) => name.length > 0 && !keep.has(id), message => bot.log(`  ${message}`));
             if (Inventory.used() < before) bot.log(`cleared ${before - Inventory.used()} slot(s)`);
@@ -119,14 +110,14 @@ export function createCrafterBankTask(bot: MuleCrafterContext): Task {
             }
             if (bot.bankVisitsEnabled() && bot.essenceCount() === 0) {
                 if (!(await Bank.waitReady(3000))) return;
-                const banked = Bank.count(ESSENCE);
+                const banked = Bank.countById(ESSENCE_ID);
                 if (banked === 0) {
                     await Bank.close();
                     ScriptRunner.stop('MuleCrafter: no essence left in the bank');
                     return;
                 }
                 const amount = Math.min(Inventory.free(), essencePerTrade(28, true), banked);
-                if (amount <= 0 || !(await Bank.withdrawX(ESSENCE, amount))) return;
+                if (amount <= 0 || !(await Bank.withdrawX(ESSENCE_ID, amount))) return;
                 bot.log(`withdrew ${bot.essenceCount()} essence from the bank`);
             }
             await Bank.close();
@@ -158,10 +149,7 @@ export function createMuleBankTask(bot: MuleCrafterContext): Task {
 
             const keep = new Set([ESSENCE_ID]);
             if (bot.meetingPoint() === 'Altar (inside)') {
-                const talismanId = Bank.items().find(item => item.name?.toLowerCase() === bot.cfg().talisman.toLowerCase())?.id
-                    ?? Inventory.items().find(item => item.name?.toLowerCase() === bot.cfg().talisman.toLowerCase())?.id
-                    ?? -1;
-                if (talismanId !== -1) keep.add(talismanId);
+                keep.add(bot.cfg().talismanId);
             }
             const before = Inventory.used();
             await Bank.depositAllMatching((name, id) => name.length > 0 && !keep.has(id), message => bot.log(`  ${message}`));
@@ -171,7 +159,7 @@ export function createMuleBankTask(bot: MuleCrafterContext): Task {
                 throw new Error(`MuleCrafter: ${bot.cfg().talisman} not found`);
             }
             if (!(await Bank.waitReady(3000))) return;
-            const banked = Bank.count(ESSENCE);
+            const banked = Bank.countById(ESSENCE_ID);
             if (banked === 0 && bot.essenceCount() === 0) {
                 await Bank.close();
                 ScriptRunner.stop('MuleCrafter: out of essence in the bank');
@@ -182,7 +170,7 @@ export function createMuleBankTask(bot: MuleCrafterContext): Task {
                 return;
             }
             const amount = Math.min(Inventory.free(), essencePerTrade(28, false), banked);
-            if (amount <= 0 || !(await Bank.withdrawX(ESSENCE, amount))) return;
+            if (amount <= 0 || !(await Bank.withdrawX(ESSENCE_ID, amount))) return;
             bot.log(`withdrew ${bot.essenceCount()} essence from the bank`);
             await Bank.close();
         }

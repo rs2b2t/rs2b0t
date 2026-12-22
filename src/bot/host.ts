@@ -151,8 +151,8 @@ export function startWall(builtins: ScriptMeta[], file: string, runtime: string)
         watchFailureRepairs(() => {
             const script = ['running', 'paused'].includes(ScriptRunner.state) ? ScriptRunner.meta?.name : controls.selectedScriptName();
             return script && ScriptRegistry.ownsBuiltin(script) ? { profile: boxId() || reader.localPlayerName() || 'standalone', script } : null;
-        }, async sources => {
-            await controls.reloadScript(sources);
+        }, async repairs => {
+            await controls.reloadScript(repairs);
             return { source: scriptUpdates.installedSource, build: scriptUpdates.build, runtime };
         });
     }

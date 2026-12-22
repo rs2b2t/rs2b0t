@@ -24,7 +24,7 @@ import { castsAvailable, runeWithdrawList } from '../../api/combat/CombatStyleLo
 import { SPELL_DB } from '../../data/spelldb.js';
 import { DROP_DB } from '../../data/dropdb.js';
 import { STAFFS } from '../../api/combat/equipment.js';
-import { foodCount as foodCountIn, isFoodItem } from '../../api/combat/food.js';
+import { foodCount as foodCountIn, isEdibleFood } from '../../api/combat/food.js';
 import { eatSelectedFood, shouldEatNow } from '../../api/combat/eating.js';
 import { combatKeepNames } from '../../api/combat/keepList.js';
 import { depositAllExcept, matchesCommonBankLoot } from '../../api/bank/Banking.js';
@@ -322,7 +322,7 @@ function bankableLootSlots(): number {
 }
 
 function eatOnce(bot: FireGiant): Promise<boolean> {
-    const food = Inventory.items().find(i => isFoodItem(i.name, FOOD_NAME));
+    const food = Inventory.items().find(i => isEdibleFood(i, FOOD_NAME));
     return eatSelectedFood(bot, food, 'heal');
 }
 
@@ -1092,6 +1092,10 @@ class Fight implements Task {
             }
 
             const now = performance.now();
+            if (live && usesSafespot() && !live.targetsMe() && !live.inCombat && !live.snap.totalHealth) {
+                this.skip.set(live.index, now + TAKEN_SKIP_MS);
+                this.targetIdx = this.bot.targetIdx = engagedIdx = null;
+            }
             const candidates = giants.filter(g => inAttackRange(g) && (!usesSafespot() || (this.skip.get(g.index) ?? 0) < now));
             const target = candidates.sort((a, b) => pickOrder({ targetsMe: a.targetsMe(), x: a.tile().x, distance: a.distance() }, { targetsMe: b.targetsMe(), x: b.tile().x, distance: b.distance() }, usesSafespot()))[0];
             if (!target) {
@@ -1234,6 +1238,15 @@ export default class FireGiant extends TaskBot {
         );
 
         checkPrereqs(this);
+    }
+
+    override failureEvidence(): Record<string, unknown> {
+        return {
+            action: this.status, target: this.targetIdx, style: STYLE, weapon: WEAPON, ammo: ammoLeft(),
+            food: foodCount(), giants: fieldGiants().map(g => ({
+                index: g.index, tile: g.tile(), inRange: inAttackRange(g), inCombat: g.inCombat, targetsMe: g.targetsMe()
+            }))
+        };
     }
 
     override recoveryAnchor(): Tile | null {

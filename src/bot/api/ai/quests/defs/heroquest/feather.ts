@@ -19,8 +19,8 @@ import { findSceneTarget } from '../../exec/prompts.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { HERO_ID, HERO_NAMED, HERO_NPC, HERO_SHOP, HERO_TILE, onEntrana } from './areas.js';
 import { purchaseStep, type Purchasable } from './shops.js';
-import { anywhere, bankedId, foodName, heldFood, heldId, wornId } from './state.js';
-import { FOOD_FLOAT } from '../../food.js';
+import { anywhere, bankedId, foodName, heldId, wornId } from './state.js';
+import { carriedRations, FOOD_FLOAT, rationLoadout } from '../../food.js';
 
 const RUNE_WEAPON: Purchasable = { id: 1303, name: 'Rune longsword', qty: 1, sources: [{ ...HERO_SHOP.SCAVVO, gp: 55_000 }] };
 
@@ -238,8 +238,14 @@ export function featherStep(snap: QuestSnapshot): QuestStep | null {
         }
         const pickaxe = pickaxeAt(snap, mining);
         if (pickaxe) return pickaxe;
-        if (heldFood(snap) < FOOD_TARGET) {
-            return { kind: 'withdraw', items: [{ name: foodName(), qty: FOOD_TARGET }] };
+        const missing = FOOD_TARGET - carriedRations(snap);
+        if (missing > 0) {
+            if (!snap.bankKnown) return { kind: 'scanBank' };
+            const food = rationLoadout(missing, item => bankedId(snap, item.id));
+            if (food.reduce((sum, portion) => sum + portion.qty, 0) < missing) {
+                return { kind: 'wait', reason: 'restock food for the Ice Queen', prepareFood: { item: foodName(), count: FOOD_TARGET } };
+            }
+            return { kind: 'withdraw', items: food.map(({ item, qty }) => ({ ...item, qty })) };
         }
         return customStep('kill the Ice Queen for her gloves', killIceQueen);
     }

@@ -1,7 +1,10 @@
 import { questPickaxe, questPickaxes } from '../../pickaxe.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { buyOrWait } from '../../engine/provisioning.js';
+import { UNBANKABLE_IDS } from '../../engine/room.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
+import { NO_PROGRESS_WARN } from '../../engine/watchdog.js';
+import { gatherBalls } from '../sheepshearer.js';
 import { RG_ITEM, RG_TILE, banked, carried, type RegicideItem } from './areas.js';
 import { FOOD_FLOAT, QUEST_FOOD_ITEMS, carriedRations, drawQuestRations } from '../../food.js';
 import { PASS_ARROW_TARGET } from '../upass/areas.js';
@@ -143,7 +146,10 @@ export const KIT: readonly Supply[] = [
     { item: RG_ITEM.SHARK, qty: FOOD_TARGET, reason: 'the traps, the soldiers and the elf warriors', min: 1 }
 ];
 
-export const KEEP_IDS: readonly number[] = [...Object.values(RG_ITEM).map(item => item.id), ...QUEST_FOOD_ITEMS.map(item => item.id), ...BOW_IDS, ...questPickaxes.map(p => p.id)];
+export const KEEP_IDS: readonly number[] = [
+    ...UNBANKABLE_IDS, ...Object.values(RG_ITEM).map(item => item.id), ...QUEST_FOOD_ITEMS.map(item => item.id),
+    ...BOW_IDS, ...questPickaxes.map(p => p.id)
+];
 
 // Why: the walk back in carries the crossings and the food and nothing that built the bomb: the wool is already cloth, the limestone already dust, and the pickaxe and pestle have no rock or lump left to work. The full kit would be 9 slots of dead weight beside a barrel bomb that has to fit too.
 const RETURN_IDS = new Set<number>([
@@ -180,6 +186,13 @@ export function sourceKit(snap: QuestSnapshot, kit: readonly Supply[] = KIT): Qu
         const drawn = fromBank(snap, supply.item, supply.qty);
         if (drawn) {
             return drawn;
+        }
+        if (supply.item.id === RG_ITEM.BALL_OF_WOOL.id) {
+            const gather = gatherBalls(snap, supply.qty - carried(snap, supply.item));
+            const stalled = snap.noProgress >= NO_PROGRESS_WARN && snap.tile && ARDOUGNE_STORE.anchor.distanceTo(snap.tile) <= 3;
+            if (stalled || gather.kind !== 'grabGround' || (snap.tile && gather.anchor.distanceTo(snap.tile) <= 2)) {
+                return gather;
+            }
         }
         if (supply.item.id === RG_ITEM.SPADE.id) {
             return { kind: 'grabGround', item: supply.item.name, anchor: nearestSpade(snap.tile), waitIfMissing: true };

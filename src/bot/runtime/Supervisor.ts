@@ -54,6 +54,7 @@ class SupervisorImpl {
         // Why: handle() must not be double-entered (single-flight).
         const event = RandomEvents.detect();
         if (event || RandomEvents.handling) {
+            ctx.loopHeldAt ??= performance.now();
             const label = event ? `${event.kind}: ${event.name}` : (ctx.activeEvent ?? 'random event');
             if (ctx.activeEvent === null && event) {
                 ctx.addLog('warn', `⚡ random event: ${event.name} — script paused`);
@@ -84,6 +85,13 @@ class SupervisorImpl {
             };
         }
 
+        if (ctx.loopHeldAt !== null) {
+            const now = performance.now();
+            const heldMs = now - ctx.loopHeldAt;
+            ctx.loopHeldAt = null;
+            this.lastProgressAt = Math.min(now, this.lastProgressAt + heldMs);
+            bus.emit('script.loopResumed', { heldMs, event: ctx.activeEvent });
+        }
         if (ctx.activeEvent !== null) {
             ctx.activeEvent = null;
             ctx.addLog('info', 'random event cleared — resuming script');

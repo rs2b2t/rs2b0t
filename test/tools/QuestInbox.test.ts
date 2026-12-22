@@ -174,8 +174,8 @@ test('automatic reload acknowledges only a repaired release loaded by the same p
     ];
     const resolved: string[][] = [];
     const resolve = async (rows: { occurrence: string }[]) => resolved.push(rows.map(r => r.occurrence));
-    await checkFailureRepairs(current, async sources => {
-        expect([...sources]).toEqual(['tested', 'older']);
+    await checkFailureRepairs(current, async repairs => {
+        expect(repairs).toEqual(await pending());
         return release;
     }, pending, resolve);
     await checkFailureRepairs(current, async () => ({ ...release, source: '' }), pending, resolve);

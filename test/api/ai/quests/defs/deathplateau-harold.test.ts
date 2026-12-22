@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { decide, DP_STAGE } from '#/bot/api/ai/quests/defs/deathplateau/index.js';
+import { decide, DP_STAGE, readDeathPlateauProgress } from '#/bot/api/ai/quests/defs/deathplateau/index.js';
 import { gambleWithHarold, giveAleToHarold } from '#/bot/api/ai/quests/defs/deathplateau/harold.js';
 import { DEATH_DICE_MAIN } from '#/bot/api/ai/quests/defs/deathplateau/areas.js';
 import { actions, reader } from '#/bot/adapter/ClientAdapter.js';
@@ -7,7 +7,9 @@ import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
 import { Inventory, InvItem } from '#/bot/api/inventory/Inventory.js';
 import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
+import { Quests } from '#/bot/api/ui/questlog/Quests.js';
 import { Modals } from '#/bot/api/ui/widgets/Modals.js';
+import { Input } from '#/bot/input/Input.js';
 import { stubProps } from '../../../../lib/stubSingletons.js';
 
 test('withdraws a known banked ale before visiting Tostig', () => {
@@ -17,6 +19,70 @@ test('withdraws a known banked ale before visiting Tostig', () => {
         bankIds: new Map([[1905, 1]]), bankKnown: true, freeSlots: 1
     });
     expect(step).toMatchObject({ kind: 'withdraw', items: [{ id: 1905, qty: 1 }] });
+});
+
+test.each(['pending', 'tick in flight', 'settled'])('stage 55 reads the IOU with the journal close %s', async close => {
+    let main = 1;
+    let closeQueued = false;
+    let readQueued = false;
+    let inFlight = close === 'tick in flight';
+    let page = 0;
+    let paper = 3103;
+    const tick = () => {
+        if (inFlight) {
+            inFlight = false;
+            return;
+        }
+        if (readQueued) page = 1;
+        if (closeQueued) page = 0;
+        readQueued = closeQueued = false;
+    };
+    const restores = [
+        stubProps(Quests, { status: () => 'inProgress', journal: async () => ['He wrote me an IOU.'] }),
+        stubProps(reader, {
+            modals: () => ({ main, side: -1, chat: page || -1 }),
+            chatContinueComId: () => page || -1,
+            bankComId: () => -1,
+            inventory: () => [
+                { id: 995, name: 'Coins', count: 2098, slot: 0, comId: 3214, ops: [] },
+                { id: paper, name: paper === 3103 ? 'Iou' : 'Combination', count: 1, slot: 1, comId: 3214, ops: ['Read'] }
+            ]
+        }),
+        stubProps(actions, {
+            closeModal: () => { main = -1; closeQueued = true; return true; }
+        }),
+        stubProps(Input, {
+            heldOp: (id, slot, com, op) => {
+                readQueued = id === 3103 && slot === 1 && com === 3214 && op === 1;
+                return readQueued;
+            },
+            continueDialog: () => {
+                if (++page === 4) paper = 3102;
+                if (page === 5) page = 0;
+                return true;
+            }
+        }),
+        stubProps(Execution, {
+            delayUntil: async check => check(),
+            delayTicks: async n => { for (let i = 0; i < n; i++) tick(); }
+        })
+    ];
+    try {
+        const progress = await readDeathPlateauProgress();
+        expect(progress?.stage).toBe(55);
+        if (close === 'settled') tick();
+        const step = decide({
+            journal: 'inProgress', progress, tile: { x: 2906, z: 3541, level: 1 },
+            inv: new Map([['coins', 2098], ['iou', 1]]), invIds: new Map([[995, 2098], [3103, 1]]),
+            worn: new Set(), bankKnown: true, bankCoins: 1620605, freeSlots: 26, noProgress: 0
+        });
+        if (step.kind !== 'custom') throw new Error('expected IOU step');
+        expect(await step.run(() => {})).toBe(true);
+        expect(Inventory.countById(3102)).toBe(1);
+        expect(ChatDialog.isOpen()).toBe(false);
+    } finally {
+        for (const restore of restores.reverse()) restore();
+    }
 });
 
 test('a partial stake can still pay out when the bank has no more coins', () => {

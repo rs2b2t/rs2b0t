@@ -308,7 +308,7 @@ class ScriptRunnerImpl {
         }
     }
 
-    private reportFailure(failure: EventMap['activity.failure']): void {
+    private reportFailure(failure: EventMap['activity.failure'], terminal = false): void {
         const { ctx, meta } = this;
         if (!ctx || !meta || (ctx.state !== 'running' && ctx.state !== 'paused')) return;
         let evidence: Record<string, unknown> | undefined;
@@ -317,16 +317,18 @@ class ScriptRunnerImpl {
         } catch {
             ctx.addLog('warn', 'could not read script failure evidence');
         }
+        const occurrence = failure.occurrence ?? reportOccurrence();
+        if (terminal && ctx.state === 'running') ctx.restartOnRepair = new Set([occurrence]);
         captureFailure({
             ...failure, script: meta.name, status: failure.status ?? 'blocked',
             reason: failure.reason.slice(0, 1000), step: failure.step.slice(0, 500),
-            occurrence: failure.occurrence ?? reportOccurrence(),
+            occurrence,
             evidence: { loopCount: ctx.loopCount, activeEvent: ctx.activeEvent, ...evidence, ...failure.evidence }
         }, ScriptRegistry.buildFile(meta) ?? import.meta.url);
     }
 
     fail(reason: string): void {
-        this.reportFailure({ kind: 'script', step: this.failureStep(), reason, evidence: {} });
+        this.reportFailure({ kind: 'script', step: this.failureStep(), reason, evidence: {} }, true);
         this.stop(reason);
     }
 
@@ -348,6 +350,7 @@ class ScriptRunnerImpl {
 
         const hold = loopHoldReason();
         if (hold !== null) {
+            ctx.loopHeldAt ??= performance.now();
             if (this.holdSince === 0 || this.holdReason !== hold) {
                 this.holdSince = performance.now();
                 this.holdReason = hold;
@@ -413,7 +416,7 @@ class ScriptRunnerImpl {
 
         const error = err instanceof Error ? err : new Error(String(err));
         this.reportFailure({ kind: 'script', step: this.failureStep(), reason: error.message || error.name,
-            evidence: { stack: error.stack?.slice(0, 8000) } });
+            evidence: { stack: error.stack?.slice(0, 8000) } }, true);
         ctx.crashError = error;
         ctx.state = 'crashed';
         ctx.abortWaiters();

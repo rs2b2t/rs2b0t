@@ -35,6 +35,23 @@ afterEach(() => {
 
 /** A shop trades from one tile and gains no xp, and both are the only progress the wedge check can see. */
 describe('Supervisor wedge', () => {
+    test('a long random event excludes only the time the runtime held the loop', () => {
+        const bot = new Stall();
+        at(1000000);
+        Supervisor.resetProgress();
+        const ctx = new ScriptContext();
+        RandomEvents.detect = () => null;
+        expect(Supervisor.intercept(ctx, bot)).toBeNull();
+        at(1060000);
+        RandomEvents.detect = () => ({ kind: 'dialog', name: 'mysterious old man' });
+        expect(Supervisor.intercept(ctx, bot)?.label).toContain('mysterious old man');
+        at(1060000 + WEDGE_MS);
+        RandomEvents.detect = () => null;
+        expect(Supervisor.intercept(ctx, bot)).toBeNull();
+        at(1000000 + 2 * WEDGE_MS + 1);
+        expect(Supervisor.intercept(ctx, bot)?.label).toBe('watchdog recovery');
+    });
+
     test('a bot that never moves and never gains xp is restarted', () => {
         RandomEvents.detect = (): null => null;
         at(1_000_000);

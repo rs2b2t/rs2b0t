@@ -39,6 +39,11 @@ function def(name: string): PrayerDef | null {
     return PRAYERS[name.trim().toLowerCase()] ?? null;
 }
 
+export function togglePrayer(name: string): boolean {
+    const d = def(name);
+    return !!d && actions.ifButton(d.com);
+}
+
 /**
  * Prayer points and the protection prayers.
  * @see docs/reference/api-skills.md#prayer

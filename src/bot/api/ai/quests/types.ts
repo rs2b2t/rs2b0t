@@ -10,6 +10,7 @@ interface QuestRequirements {
 }
 
 export interface QuestItem {
+    id?: number;
     name: string;
     qty: number;
     kind: 'mustHave' | 'acquirable';

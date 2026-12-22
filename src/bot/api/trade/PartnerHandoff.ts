@@ -13,6 +13,8 @@ const MEET_MS = 90_000;
 const SCREEN_MS = 8_000;
 const HANDOFF_MS = 120_000;
 
+const MEET_RADIUS = Math.floor(DEFAULT_TRADE_RANGE / 2);
+
 /** How often the mutual Trade-with click is re-sent while the partner stands in range. */
 export const OPEN_REQUEST_EVERY_MS = 3_000;
 
@@ -135,7 +137,7 @@ export async function runHandoff(spec: HandoffSpec): Promise<boolean> {
     if (!Trade.active() && reader.modals().main !== -1) {
         await Modals.close();
     }
-    if (!Trade.active() && !(await Traversal.walkResilient(spec.rendezvous, { radius: 2, attempts: 3, timeoutMs: MEET_MS, log }))) {
+    if (!Trade.active() && !(await Traversal.walkResilient(spec.rendezvous, { radius: MEET_RADIUS, attempts: 3, timeoutMs: MEET_MS, log }))) {
         return false;
     }
     // Why: a wait step would park the quest after 15 identical passes, so openTrade owns both the wait for a partner and the clicking.

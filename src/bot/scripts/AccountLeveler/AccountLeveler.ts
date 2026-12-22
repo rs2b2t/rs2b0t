@@ -10,6 +10,7 @@ import ReclaimLawTalisman from './reclaimLawTalisman.js';
 import HardClueAccess from './hardClueAccess.js';
 import { HARD_CLUE_FARM, ownedClueId } from './hardClues.js';
 import AutoFighter, { AMMO_RESUPPLY, missingTravelSupply, SPELL_RESUPPLY } from '../AutoFighter/AutoFighter.js';
+import HerbloreSecondaries from '../HerbloreSecondaries/HerbloreSecondaries.js';
 import { buyMarketItem, marketItemId, marketWorld, MARKET_COOLDOWN, MARKET_PREFIX, RUNE_AXE_ID, SEERS_MARKET_STAND } from './market.js';
 import { FISH, refreshConsumables } from './catalog.js';
 import { alternateCombatCamp, COMBAT_CAMPS } from './combat.js';
@@ -17,7 +18,7 @@ import { combatLevel } from './combatProgression.js';
 import { auditDragonWeapons, DRAGON_SHOP_COOLDOWN } from './dragonWeapons.js';
 import { enterZanaris, gameZanarisPort, inZanaris, leaveZanaris } from './zanaris.js';
 import { reader, type WorldTile } from '../../adapter/ClientAdapter.js';
-import { CROWD_COOLDOWN, CROWD_PREFIX, CrowdWatch, crowdKey, gatheringFiremakingYews, onTrainingSite, trainingArea } from './crowding.js';
+import { CROWD_COOLDOWN, CROWD_PREFIX, CrowdWatch, crowdKey, finishCrowdedBatch, onTrainingSite, trainingArea } from './crowding.js';
 import { LoopingBot } from '../../api/bot/Bot.js';
 import { sortBank } from '../../api/bank/bankSort.js';
 import { findQuestJunk } from '../../api/bank/bankQuestJunk.js';
@@ -26,6 +27,8 @@ import { heldClueLikeId } from '../../api/ai/clues/SolveClue.js';
 import { KHARAZI_CLUES, RADIMUS_NOTES } from '../../api/ai/clues/kharaziTravel.js';
 import { LEGENDS_QUEST } from '../../api/ai/quests/defs/legends/areas.js';
 import { CLUE_DB, CASKET_IDS } from '../../api/ai/clues/data/cluedb.js';
+import { CLUE_GATES } from '../../api/ai/clues/data/clueGates.js';
+import { hasClueQuest, questSnapshot } from '../../api/ai/clues/requirements.js';
 import { Bank } from '../../api/bank/Bank.js';
 import { BankTeleport } from '../../api/bank/BankTeleport.js';
 import { Equipment } from '../../api/equipment/Equipment.js';
@@ -56,19 +59,27 @@ import { cashDecision, cashSaleItem, dragonSwordSupply, emptyMemory, enabledSkil
 import { LevelerSession, usesActivityCooldown } from './session.js';
 import { LevelerStock } from './stock.js';
 import { nextShopRetry, SHOP_STOCK_PREFIX } from './offers.js';
-import { BankShortageError, gameSupplyPort, provision, SupplyUnavailableError, SupplyStockError } from './supplies.js';
+import { BankDepositError, BankShortageError, gameSupplyPort, makeBankRoom, provision, SupplyUnavailableError, SupplyStockError } from './supplies.js';
 import { auditSupplies, SHOPPING_RESERVE } from './shopping.js';
 import { ActionQueue, activityActions, describeActivity, type ActionEvent } from './actions.js';
 import { paintLeveler } from './paint.js';
 import { potionHerbByName } from '../../data/herbs.js';
+import { POTION_RECIPES } from '../../data/potionRecipes.js';
 import { canResumeObjective, deferPrayer, meleeStepMet } from './priority.js';
 import { bankedStockOf, banksGatheredResource, requirementKey, stockOf, type ActivityPlan, type Decision, type LevelerSnapshot, type Requirement, type SessionMemory } from './types.js';
 
 const REFILL_BELOW = 100_000;
 const RECOVERY_GOAL = 1_000_000;
+const GIANTS_RETURN_FOOD = 3;
 interface CashRecovery { basis: 'bank'; resume: string | null }
 
 interface FailureDiagnostic { at: number; activity: string; phase: string; reason: string; detail: string }
+
+class BankTravelInterrupted extends Error {}
+
+function interruptBankTravel(): void {
+    throw new BankTravelInterrupted();
+}
 
 class ActivityTravelError extends Error {
     constructor(readonly plan: ActivityPlan) { super(`Cannot reach ${plan.label}`); }
@@ -95,12 +106,14 @@ export default class AccountLeveler extends LoopingBot {
     private session = new LevelerSession(emptyMemory());
     private readonly activity = new ScriptActivity(message => this.setDetail(message));
     private readonly supplies = {
-        ...gameSupplyPort(message => this.setDetail(message)),
-        walk: async (tile: WorldTile, onInterrupted?: () => void) => {
+        ...gameSupplyPort(message => this.setDetail(message), interruptBankTravel),
+        walk: async (tile: WorldTile, onInterrupted = interruptBankTravel) => {
             const log = (message: string) => this.setDetail(message);
             if (!inZanaris(tile) && !(await leaveZanaris(gameZanarisPort(log)))) return false;
-            const arrived = await Traversal.walkResilient(Tile.from(tile), { radius: 3, attempts: 4, timeoutMs: 120000, avoidZones: levelerTravelZones(tile, this.wilderness), log });
-            if (!arrived && WalkExecutor.lastOutcome === 'interrupted') onInterrupted?.();
+            const arrived = await Traversal.walkResilient(Tile.from(tile), {
+                radius: 3, attempts: 4, timeoutMs: 120000, avoidZones: levelerTravelZones(tile, this.wilderness), interruptDuringEventHandling: true, log
+            });
+            if (!arrived && WalkExecutor.lastOutcome === 'interrupted') onInterrupted();
             return arrived;
         }
     };
@@ -108,6 +121,7 @@ export default class AccountLeveler extends LoopingBot {
     private pendingPlans: ActivityPlan[] = [];
     private displayPlan: ActivityPlan | null = null;
     private shoppingChecked = false;
+    private depositPurchases = false;
     private readonly runeGearChecked = new Set<string>();
     private unavailableItems = new Set<string>();
     private temporarilyUnavailable = new Map<string, number>();
@@ -154,6 +168,10 @@ export default class AccountLeveler extends LoopingBot {
                 this.log(`Still ${this.status}${this.detail ? `; ${this.detail}` : ''}; position ${tile ? `(${tile.x},${tile.z},${tile.level})` : 'unknown'}`);
             }
         });
+        this.on('script.loopResumed', ({ heldMs, event }) => {
+            this.session.excludeHold(Date.now(), heldMs);
+            if (event || heldMs >= 30000) this.actions.note(`Resumed after ${event ?? 'waiting for the game'} (${Math.round(heldMs / 1000)}s)`);
+        });
         this.on('chat.message', message => {
             if (!/oh dear.*you are dead/i.test(message.text)) return;
             this.died = true;
@@ -171,7 +189,7 @@ export default class AccountLeveler extends LoopingBot {
         if (!plan || this.crowdedPlan === plan) return;
         const area = trainingArea(plan);
         if (!area) return;
-        const finishBatch = gatheringFiremakingYews(plan);
+        const finishBatch = finishCrowdedBatch(plan);
         const key = crowdKey(area.spot);
         if (finishBatch && this.session.memory.cooldowns[key] > now) return;
         const child = this.activity.child;
@@ -181,13 +199,15 @@ export default class AccountLeveler extends LoopingBot {
             this.crowd.reset();
             return;
         }
-        if (this.crowd.observe(now, area, tile, Game.myName(), reader.players())) {
+        if (this.crowd.observe(now, area, tile, Game.myName(), reader.players(), reader.selfSlot())) {
             this.session.memory.cooldowns[key] = now + CROWD_COOLDOWN;
             if (finishBatch) {
-                this.log(`Crowded at ${plan.settings.location}. Finishing the yew log batch for firemaking.`);
+                this.log(`Crowded at ${plan.settings.location}. Finishing the batch for ${plan.objective}.`);
             } else {
                 this.crowdedPlan = plan;
-                this.log(`The training spot stayed crowded at ${plan.label} for 10 seconds. Skipping the area for 30 minutes.`);
+                this.log(area.exclusive
+                    ? `Another player is at the ${plan.settings.secondary} spot. Skipping the area for 30 minutes.`
+                    : `The training spot stayed crowded at ${plan.label} for 10 seconds. Skipping the area for 30 minutes.`);
             }
             this.save();
         }
@@ -259,7 +279,10 @@ export default class AccountLeveler extends LoopingBot {
                 this.save();
                 return;
             }
-            if (this.crowdedPlan === plan) {
+            if (plan.script === 'HerbloreSecondaries') this.sampleCrowd(Date.now());
+            const idle = this.idleCombatCamp(plan);
+            if (idle || this.crowdedPlan === plan) {
+                if (idle) this.session.memory.cooldowns[plan.id] = Date.now() + 15 * 60000;
                 const area = trainingArea(plan);
                 if (['EssMiner', 'RuneCrafter', 'JiveRC'].includes(plan.script) && area && this.lastTile && onTrainingSite(area, this.lastTile)
                     && !this.activity.outcome && !this.session.stalled(Date.now())) {
@@ -267,14 +290,18 @@ export default class AccountLeveler extends LoopingBot {
                     this.observe();
                     return;
                 }
-                if (await this.moveFromCrowdedCamp(plan)) return;
+                const reason = idle ? 'idle' : 'crowded';
+                if (await this.moveFromCamp(plan, reason)) return;
+                if (this.activity.child instanceof HerbloreSecondaries && area?.bank) {
+                    await this.activity.child.walkTo(area.bank, 'bank');
+                }
                 this.activity.stop();
                 this.session.resupply(Date.now());
                 this.retry = null;
                 this.pendingPlans = [];
                 this.phase = 'bank';
                 this.stock.invalidate();
-                this.setStatus(`Leaving crowded area and replanning ${plan.objective}`);
+                this.setStatus(`Leaving ${reason} area and replanning ${plan.objective}`);
                 this.save();
                 return;
             }
@@ -314,7 +341,9 @@ export default class AccountLeveler extends LoopingBot {
             if (saleResult !== undefined && saleResult !== SUPPLIER_LOT_SOLD) this.session.memory.cooldowns[plan.id] = Date.now() + 15 * 60000;
             const reached = saleResult !== undefined || this.reached(plan, snapshot);
             const meleeMilestone = meleeStepMet(plan, snapshot.levels);
-            const pendingPotions = plan.script === 'PotionMaker' && Inventory.countById(potionHerbByName(String(plan.settings.herb))?.unfId ?? 91) > 0;
+            const herb = plan.script === 'PotionMaker' && (POTION_RECIPES.find(r => r.name === plan.settings.potion)?.herb
+                ?? potionHerbByName(String(plan.settings.herb)));
+            const pendingPotions = herb && Inventory.countById(herb.unfId) > 0;
             const remaining = (need: Requirement) => stockOf(snapshot, requirementKey(need)) + (plan.script === 'Alcher' || plan.script === 'JiveRC' && need.item === 'Rune essence'
                 ? Inventory.items().filter(item => item.noted && (need.id === undefined ? item.name?.toLowerCase() === need.item.toLowerCase() : item.id === liveCatalog().notedOf.get(need.id))).reduce((count, item) => count + item.count, 0) : 0);
             const fighter = this.activity.child;
@@ -330,7 +359,10 @@ export default class AccountLeveler extends LoopingBot {
                 || plan.script === 'LeatherCrafter' && finished === `no ${plan.settings.leatherType} left in the bank`
             );
             const depletedOnFinish = finished !== undefined && (childOutOfStock || plan.needs.some(need => remaining(need) < need.count));
-            const fighterResupply = plan.script === 'AutoFighter' && (finished === SPELL_RESUPPLY || finished === AMMO_RESUPPLY || finished === missingTravelSupply('Coins'));
+            const reserveForWalk = (plan.id === 'edgeville-dungeon-giants' || plan.id === 'ardougne-moss-giants')
+                && plan.food && !this.activity.outcome && Inventory.count(plan.food, 'unnoted') <= GIANTS_RETURN_FOOD;
+            const fighterResupply = plan.script === 'AutoFighter' && (reserveForWalk
+                || finished === SPELL_RESUPPLY || finished === AMMO_RESUPPLY || finished === missingTravelSupply('Coins'));
             const sessionExpired = this.session.remainingMs <= 0 && !(plan.output && banksGatheredResource(plan));
             if (fighterResupply || !Game.inCombat() && (reached || meleeMilestone || exhausted || depletedOnFinish || sessionExpired)) {
                 this.activity.stop();
@@ -339,7 +371,8 @@ export default class AccountLeveler extends LoopingBot {
                     const replanFromStock = !plan.output && (plan.script === 'CookBot' && plan.objective === 'cooking'
                         || ['GemCutter', 'JiveCrafting', 'LeatherCrafter'].includes(plan.script));
                     this.retry = replanFromStock || ['Alcher', 'Superheater'].includes(plan.script) ? null : plan;
-                    this.setStatus(`Supplies exhausted for ${plan.label}; checking bank before continuing`);
+                    this.setStatus(reserveForWalk ? `Leaving ${plan.label} to restock food`
+                        : `Supplies exhausted for ${plan.label}; checking bank before continuing`);
                 } else {
                     const checkpoint = meleeMilestone ? `Reached ${plan.settings.meleeStyle} ${plan.meleeMilestone}` : undefined;
                     this.report({ id: 'train', message: saleResult ?? checkpoint ?? (reached && snapshot.supplierOnly ? 'Supply lot banked' : reached ? `Completed: ${describeActivity(plan)}` : `Training session finished: ${plan.label}`), state: 'done' });
@@ -352,7 +385,9 @@ export default class AccountLeveler extends LoopingBot {
                 this.save();
                 return;
             }
-            if (this.activity.outcome || this.session.stalled(Date.now())) {
+            const now = Date.now();
+            if (!this.activity.outcome && this.session.stalled(now)) this.observe();
+            if (this.activity.outcome || this.session.stalled(now)) {
                 this.fail(this.activity.outcome?.reason ?? 'no progress for three minutes');
                 return;
             }
@@ -363,6 +398,12 @@ export default class AccountLeveler extends LoopingBot {
             if (error instanceof ScriptAborted) {
                 if (this.died && !Scheduler.active?.aborted) return;
                 throw error;
+            }
+            if (error instanceof BankTravelInterrupted) {
+                if (this.displayPlan?.id === 'stock-up') this.depositPurchases = true;
+                this.retry ??= this.session.plan;
+                this.setStatus('Resuming bank travel after the runtime event');
+                return;
             }
             if (error instanceof ActivityTravelError && error.plan.combat) {
                 const now = Date.now();
@@ -378,6 +419,14 @@ export default class AccountLeveler extends LoopingBot {
                 this.setStatus(`${error.message}; trying another combat camp`);
                 this.waitingUntil = now + 3000;
                 this.save();
+                return;
+            }
+            if (error instanceof BankDepositError) {
+                this.actions.fail(error.message);
+                this.setStatus(error.message);
+                if (!error.retry) return ScriptRunner.fail(error.message);
+                this.stock.invalidate();
+                this.waitingUntil = Date.now() + 6000;
                 return;
             }
             if (error instanceof BankShortageError && this.session.plan?.script === 'BankFletcher'
@@ -446,8 +495,11 @@ export default class AccountLeveler extends LoopingBot {
 
     override failureEvidence(): Record<string, unknown> {
         const plan = this.session.plan ?? this.displayPlan;
+        const since = Date.now() - 60000;
         return {
+            ...(Bank.snapshotReady() ? { bankItemTypes: Bank.items().length, bank: Bank.items().map(item => [item.id, item.count]) } : {}),
             phase: this.phase, action: this.status, detail: this.detail.slice(0, 1000),
+            recentActions: this.actions.history.filter(entry => entry.at >= since).slice(-20).map(({ at, message }) => ({ at, message: message.slice(0, 300) })),
             planId: plan?.id, activity: plan?.label, objective: plan?.objective,
             destination: this.actions.destination, childTask: this.activity.currentTask,
             childDetail: this.activity.child?.stallDetails?.().slice(0, 1000),
@@ -496,7 +548,7 @@ export default class AccountLeveler extends LoopingBot {
             stock,
             bankStock: this.stock.banked,
             bankReady: this.stock.ready,
-            quests: Object.fromEntries(Quests.all().map(({ name, status }) => [name, status === 'complete'])),
+            ...questSnapshot(Quests.all()),
             dragonStage: this.dragonStage,
             jungleStage: this.jungleStage,
             questPoints: Quests.points(),
@@ -509,6 +561,8 @@ export default class AccountLeveler extends LoopingBot {
     private async startBankClue(snapshot: LevelerSnapshot): Promise<boolean> {
         if (!snapshot.bankReady) return false;
         const id = ownedClueId(snapshot.stock, id => {
+            const gate = CLUE_GATES[id];
+            if (gate && !hasClueQuest(id, gate.quest, snapshot)) return false;
             if (KHARAZI_CLUES.has(id) && !snapshot.quests[LEGENDS_QUEST] && stockOf(snapshot, RADIMUS_NOTES) < 1) return false;
             const hardFarm = snapshot.mode === 'Hard clue farming' && (CLUE_DB[id]?.obj ?? CASKET_IDS[id]).includes('_hard_');
             return !hardFarm && !(this.session.memory.cooldowns[`bank-clue-${id}`] > snapshot.now);
@@ -595,16 +649,27 @@ export default class AccountLeveler extends LoopingBot {
         this.actions.destination = undefined;
         this.shoppingBudget = 0;
         this.setStatus('checking supplies at the nearest bank');
-        if (!Bank.isOpen()) await BankTeleport.cast(String(this.displayPlan?.bankTeleport ?? this.displayPlan?.settings.bankTeleport ?? 'Off'), message => this.log(message), this.displayPlan?.script === 'JiveDragons' && !!this.displayPlan.wilderness);
-        if (inCaves(Game.tile()) && !(await leavePothole(message => this.setDetail(message)))) throw new Error('Could not climb out of the Pothole Dungeon');
-        if (!(await this.supplies.bank())) throw new Error('Nearest bank could not be opened');
+        const food = (this.session.plan ?? this.displayPlan)?.food;
+        const previous = Sustain.hook;
+        const eat = () => this.eat(food);
+        if (food) Sustain.set(eat);
+        try {
+            if (!Bank.isOpen()) await BankTeleport.cast(String(this.displayPlan?.bankTeleport ?? this.displayPlan?.settings.bankTeleport ?? 'Off'), message => this.log(message), this.displayPlan?.script === 'JiveDragons' && !!this.displayPlan.wilderness);
+            if (inCaves(Game.tile()) && !(await leavePothole(message => this.setDetail(message)))) throw new Error('Could not climb out of the Pothole Dungeon');
+            if (!(await this.supplies.bank())) throw new Error('Nearest bank could not be opened');
+        } finally {
+            if (Sustain.hook === eat) Sustain.set(previous);
+        }
+        if (!this.supplierOnly && this.settings.str('mode', 'Train skills') === 'Train skills') await makeBankRoom(this.supplies);
         let snapshot = this.snapshot();
         if (!this.gatherer && snapshot.bankReady && snapshot.levels.mining > 0 && bankedStockOf(snapshot, 'Coins') < REFILL_BELOW) this.beginCashRecovery();
         const supplierOnly = this.supplierOnly;
-        const needsDeposit = this.bankClueId !== undefined || Inventory.items().some(item => supplierOnly || this.cashRecovery || item.noted && item.name === 'Rune essence');
+        const needsDeposit = this.bankClueId !== undefined || this.depositPurchases
+            || Inventory.items().some(item => supplierOnly || this.cashRecovery || item.noted && item.name === 'Rune essence');
         const depositRefill = this.cashRecovery && stockOf(snapshot, 'Coins') >= RECOVERY_GOAL && bankedStockOf(snapshot, 'Coins') < RECOVERY_GOAL;
         if (needsDeposit || depositRefill) {
             await this.supplies.deposit();
+            this.depositPurchases = false;
             this.bankClueId = undefined;
             if (depositRefill) await Execution.delayUntil(() => bankedStockOf(this.snapshot(), 'Coins') >= RECOVERY_GOAL, 4000);
             snapshot = this.snapshot();
@@ -773,7 +838,7 @@ export default class AccountLeveler extends LoopingBot {
                         await provision(stockUp, this.supplies, event => this.report(event), { bestEffort: true, shopCooldowns: this.session.memory.cooldowns });
                     }
                 } catch (error) {
-                    if (error instanceof ScriptAborted) throw error;
+                    if (error instanceof ScriptAborted || error instanceof BankDepositError) throw error;
                     this.setDetail('Rune restock deferred: ' + String(error));
                 } finally {
                     this.shoppingBudget = 0;
@@ -817,7 +882,14 @@ export default class AccountLeveler extends LoopingBot {
         await this.travelAndTrain(plan, meta);
     }
 
-    private async moveFromCrowdedCamp(plan: ActivityPlan): Promise<boolean> {
+    private idleCombatCamp(plan: ActivityPlan): boolean {
+        if (!plan.combat || plan.objective === 'economy' || this.activity.outcome || !this.session.stalled(Date.now(), 90_000)) return false;
+        const area = trainingArea(plan);
+        return !!area && !!this.lastTile && onTrainingSite(area, this.lastTile)
+            && this.activity.child instanceof AutoFighter && this.activity.child.waitingForTarget();
+    }
+
+    private async moveFromCamp(plan: ActivityPlan, reason: 'idle' | 'crowded'): Promise<boolean> {
         if (plan.script === 'Miner' && !this.activity.outcome) {
             const snapshot = this.snapshot();
             if (this.reached(plan, snapshot) || this.session.remainingMs <= 0 && !plan.output) return false;
@@ -846,7 +918,7 @@ export default class AccountLeveler extends LoopingBot {
         this.crowd.reset();
         const actions = activityActions(next, snapshot, this.pendingPlans);
         this.actions.reset(actions.slice(actions.findIndex(action => action.id === 'travel')));
-        this.setStatus(`Leaving crowded ${plan.label} for ${next.label} with current supplies`);
+        this.setStatus(`Leaving ${reason} ${plan.label} for ${next.label} with current supplies`);
         Sustain.set(() => this.eat());
         await this.travelAndTrain(next, meta);
         return true;
@@ -855,11 +927,14 @@ export default class AccountLeveler extends LoopingBot {
     private async travelAndTrain(plan: ActivityPlan, meta: ScriptMeta): Promise<void> {
         if (plan.travel) {
             this.report({ id: 'travel', message: `Travelling to ${plan.label}`, state: 'running', destination: plan.travel });
+            const departure = Game.tile();
             if (plan.script === 'JiveRC' && plan.settings.rune === 'Cosmic runes'
                 && !(await enterZanaris(gameZanarisPort(message => this.setDetail(message))))) throw new ActivityTravelError(plan);
             const arrived = await this.supplies.walk(plan.travel, () => { this.interruptedTravel = { plan, meta }; });
             if (this.interruptedTravel) return;
             if (!arrived) throw new ActivityTravelError(plan);
+            const arrival = Game.tile();
+            if (departure && arrival && !Tile.from(departure).equals(arrival)) Execution.noteProgress();
             this.report({ id: 'travel', message: `Arrived at ${plan.label}`, state: 'done', destination: plan.travel });
         }
         this.report({ id: 'train', message: `${describeActivity(plan)} using ${plan.script}`, state: 'running', destination: plan.travel });
@@ -891,7 +966,7 @@ export default class AccountLeveler extends LoopingBot {
         try {
             await provision(plan, this.supplies, event => this.report(event), { shopCooldowns: this.session.memory.cooldowns });
         } catch (error) {
-            if (error instanceof ScriptAborted) throw error;
+            if (error instanceof ScriptAborted || error instanceof BankDepositError) throw error;
             this.setDetail(`Dragon weapon purchase deferred: ${error instanceof Error ? error.message : String(error)}`);
         } finally {
             this.shoppingBudget = 0;
@@ -905,7 +980,7 @@ export default class AccountLeveler extends LoopingBot {
         const spendable = stockOf(snapshot, 'Coins') - reserve;
         if (spendable < 1) return false;
         this.setStatus(`Checking Seers Market for ${need.count} ${need.item}`);
-        await this.supplies.deposit();
+        await this.supplies.deposit({ retryClosedBank: true });
         const keep = [...queue, ...this.pendingPlans].flatMap(plan => plan.needs);
         if (!(await this.supplies.closeBank(SEERS_MARKET_STAND, keep))) throw new Error('Could not close the bank before travelling to Seers Market');
         const result = await buyMarketItem({ id: need.id, quantity: need.count, world: 1, reserve, maxUnitPrice, log: message => this.setDetail(message) });
@@ -917,7 +992,7 @@ export default class AccountLeveler extends LoopingBot {
             this.save();
         }
         if (!(await this.supplies.bank())) throw new Error('Could not bank after checking Seers Market');
-        await this.supplies.deposit({ retryClosedBank: result === 'bought' });
+        await this.supplies.deposit({ retryClosedBank: true });
         return result === 'bought';
     }
 
@@ -981,8 +1056,7 @@ export default class AccountLeveler extends LoopingBot {
         this.save();
     }
 
-    private async eat(): Promise<void> {
-        const food = this.session.plan?.food;
+    private async eat(food = this.session.plan?.food): Promise<void> {
         if (!food || Skills.hpFraction() > 0.65 || Bank.isOpen()) return;
         const item = Inventory.items().find(i => !i.noted && i.name?.toLowerCase() === food.toLowerCase() && i.actions().includes('Eat'));
         if (item) { await item.interact('Eat'); await Execution.delayTicks(1); }

@@ -1,5 +1,5 @@
 import { prepareItem, waitStep } from '../../engine/questSteps.js';
-import { Equipment } from '../../../../equipment/Equipment.js';
+import { Equipment, gearKey } from '../../../../equipment/Equipment.js';
 import { fishingVendorFor, FISHING_SHOP_COSTS } from '../../../../acquisition/ToolAcquire.js';
 import { foodForms } from '../../../../combat/food.js';
 import { ITEMS_BY_ID, ITEMS_BY_NAME } from '../../../../../data/itemIndex.js';
@@ -122,11 +122,18 @@ export function potionsInBank(snap: QuestSnapshot): { name: string; qty: number;
     return lines;
 }
 
+function gearCount(snap: QuestSnapshot, name: string, source: 'inv' | 'bank'): number {
+    const key = gearKey(name);
+    const ids = source === 'inv' ? snap.invIds : snap.bankIds;
+    if (typeof key === 'number' && ids?.size) return ids.get(key) ?? 0;
+    return source === 'inv' ? held(snap, name) : banked(snap, name);
+}
+
 /** The bow this run draws: what is worn or carried, else the best one the bank holds and the account can wield. */
 export function bowChoice(snap: QuestSnapshot): string | null {
     const usable = TB_BOWS.filter(bow => (snap.ranged ?? 99) >= bow.ranged);
-    return usable.find(bow => worn(snap, bow.name) || held(snap, bow.name) > 0)?.name
-        ?? usable.find(bow => banked(snap, bow.name) > 0)?.name
+    return usable.find(bow => worn(snap, bow.name) || gearCount(snap, bow.name, 'inv') > 0)?.name
+        ?? usable.find(bow => gearCount(snap, bow.name, 'bank') > 0)?.name
         ?? null;
 }
 
@@ -138,6 +145,7 @@ export function arrowChoice(snap: QuestSnapshot): string | null {
 }
 
 const scanBank: QuestStep = { kind: 'scanBank', bank: TB_TILE.ARDOUGNE_BANK };
+const FERRY_FARE = 30;
 
 function wearAll(names: readonly string[]): QuestStep {
     return {
@@ -193,6 +201,18 @@ function clearSpace(snap: QuestSnapshot, removeFood = false): QuestStep | null {
  */
 export function prepare(snap: QuestSnapshot): QuestStep | null {
     const plan = loadout(snap);
+    const lubufu = lubufuStage(snap);
+    const coins = held(snap, TB_NAME.COINS);
+    if (lubufu >= TB_LUBUFU.FETCH_KARAMBWANJI && lubufu < TB_LUBUFU.GIVEN_KARAMBWANJI
+        && !onKaramja(snap.tile) && coins < FERRY_FARE) {
+        if (!snap.bankKnown) return scanBank;
+        if (coins + snap.bankCoins < FERRY_FARE) return waitStep(`need ${FERRY_FARE} coins for the Brimhaven ferry`);
+        if (!coins && snap.freeSlots === 0) {
+            return clearSpace(snap) ?? clearSpace(snap, true) ?? waitStep('need room for the Brimhaven ferry fare');
+        }
+        const qty = Math.min(COIN_TARGET - coins, snap.bankCoins);
+        return { kind: 'withdraw', items: [{ name: TB_NAME.COINS, qty }], bank: TB_TILE.ARDOUGNE_BANK };
+    }
     if (plan.deliverCatch || plan.compact) return null;
     const missing = outstandingSupplies(snap).filter(s => heldId(snap, s.id) < s.qty);
     const monkey = plan.phase === 'sandwich' && tinsayStage(snap) === TB_TINSAY.FETCH_SANDWICH && ![TB_ID.MONKEY_CORPSE, TB_ID.MONKEY_SKIN, TB_ID.SANDWICH].some(id => heldId(snap, id));
@@ -210,7 +230,7 @@ export function prepare(snap: QuestSnapshot): QuestStep | null {
         ...armour.flatMap(({ piece }) => piece && !armourWorn(snap, piece) ? [piece.name] : [])];
     // Why: only an outstanding purchase justifies a crossing for coin; the ferry's own 30gp fare is covered by the float this withdraws.
     const buying = plan.phase === 'rum' || missing.some(s => s.fromJiminua);
-    const coinsLow = held(snap, TB_NAME.COINS) < (buying ? 100 : 60);
+    const coinsLow = coins < (buying ? 100 : 2 * FERRY_FARE);
     const starving = foodHeld(snap) === 0;
     const wantSpear = plan.spear && spearWanted(snap);
     const wantDoses = plan.potions && dosesWanted(snap);
@@ -220,7 +240,7 @@ export function prepare(snap: QuestSnapshot): QuestStep | null {
     if (equippedBow && !arrows && snap.bankKnown && (snap.freeSlots ?? 28) > 0) {
         return { kind: 'custom', name: 'remove the empty bow for the Jogre hunt', run: () => Equipment.unequip(equippedBow.name) };
     }
-    const carried = gearMissing.filter(name => held(snap, name) > 0);
+    const carried = gearMissing.filter(name => gearCount(snap, name, 'inv') > 0);
     if (carried.length > 0) return wearAll(carried);
     const food = foodHeld(snap);
     if (food > plan.food || (snap.freeSlots ?? 28) < plan.minFree) {
@@ -238,9 +258,9 @@ export function prepare(snap: QuestSnapshot): QuestStep | null {
         return scanBank;
     }
 
-    if (plan.phase === 'lubufu' && lubufuStage(snap) >= TB_LUBUFU.FETCH_KARAMBWANJI && missing.includes(NET)) {
+    if (plan.phase === 'lubufu' && lubufu >= TB_LUBUFU.FETCH_KARAMBWANJI && missing.includes(NET)) {
         const id = TB_ID.RAW_KARAMBWANJI;
-        const owed = TB_LUBUFU.GIVEN_KARAMBWANJI - lubufuStage(snap) - heldId(snap, id);
+        const owed = TB_LUBUFU.GIVEN_KARAMBWANJI - lubufu - heldId(snap, id);
         const qty = Math.min(owed, bankedId(snap, id), snap.freeSlots ?? 28);
         if (qty > 0) return { kind: 'withdraw', items: [{ name: TB_NAME.RAW_KARAMBWANJI, id, qty }], bank: TB_TILE.ARDOUGNE_BANK };
     }
@@ -271,8 +291,9 @@ export function prepare(snap: QuestSnapshot): QuestStep | null {
         unavailable.push('any arrows');
     }
     for (const name of gearMissing) {
-        if (banked(snap, name) > 0) {
-            fromBank.push({ name, qty: name === arrows ? ARROW_TARGET : 1 });
+        if (gearCount(snap, name, 'bank') > 0) {
+            const key = gearKey(name);
+            fromBank.push(typeof key === 'number' ? { name, id: key, qty: 1 } : { name, qty: name === arrows ? ARROW_TARGET : 1 });
         } else {
             unavailable.push(name);
         }

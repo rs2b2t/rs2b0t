@@ -5,14 +5,14 @@
 
 # Bundled scripts
 
-- Scripts: 79. Categories: 22.
+- Scripts: 80. Categories: 22.
 - Source: [`src/bot/scripts/`](../src/bot/scripts/). API: [scripting API](API.md).
 - Settings are the parameters the panel exposes before a script starts.
 
 ## Contents
 
 - [Agility](#agility) — 4
-- [Combat](#combat) — 15
+- [Combat](#combat) — 16
 - [Cooking](#cooking) — 2
 - [Crafting](#crafting) — 8
 - [Firemaking](#firemaking) — 1
@@ -115,6 +115,24 @@ Fights East Ardougne market guards, feeds itself from the Baker's stall, loots r
 | `bankEveryItems` | number (1–27) | `15` | Bank at N loot items |
 | `bankEveryMinutes` | number (1–120) | `10` | Bank every N minutes |
 | `bankCommonJunk` | boolean | `true` | Also bank gems/fruit/beer/kebabs/caskets |
+
+### ArdyMassacre
+
+Camp a Knight, Paladin or Hero spawn or patrol East Ardougne market, prioritizing NPCs being pickpocketed. Equip banked melee gear, stock food and super potions, collect selected loot and solve clues.
+
+- Tags: `ardougne`, `melee`, `market`, `clues`
+
+| Setting | Type | Default | Notes |
+|---|---|---|---|
+| `station` | string | `"Roam"` | Market assignment — one of: Roam, West Hero, Northeast Hero, Northwest Paladin, Market Paladin, Northwest Knight, Southwest Knight, Southeast Knight, East Knight, West Guard, Central Guard, North Guard, South Guard |
+| `meleeStyle` | string | `"minimum"` | Train — one of: attack, strength, controlled, defence, minimum |
+| `foodWithdraw` | number (1–20) | `4` | Best food per trip |
+| `useSuperAttack` | boolean | `true` | Use super attack when stocked |
+| `superAttackCount` | number (1–10) | `5` | Super attack bottles per trip |
+| `useSuperStrength` | boolean | `true` | Use super strength when stocked |
+| `superStrengthCount` | number (1–10) | `5` | Super strength bottles per trip |
+| `solveClues` | boolean | `true` | Solve clue drops |
+| `loot` | string[] | `["Clue scroll","Half of a key","Shield left half","Dragon spear","Rune spear","Uncut diamond","Rune javelin","Nature talisman"]` | Market drops to pick up — one of: Clue scroll, Half of a key, Shield left half, Dragon spear, Rune spear, Uncut diamond, Rune javelin, Nature talisman, Uncut ruby, Uncut emerald, Uncut sapphire, Herb, Steel sword, Steel longsword, Steel full helm, Iron bar, Steel bar, Mithril bar, Water rune, Blood rune, Air rune, Earth rune, Fire rune, Chaos rune, Nature rune, Iron dagger, Body talisman, Grain, Iron ore, Steel arrow, Bronze arrow, Coins, Bones |
 
 ### AutoFighter
 
@@ -816,16 +834,13 @@ Collects red spiders' eggs, snape grass, eye of newt, chocolate dust, white berr
 
 ### PotionMaker
 
-Brews up to 14 potions per bank trip. Select a herb and secondary from the dropdowns or enter their names with Custom.
+Select a potion to brew up to 14 per bank trip. The recipe determines both ingredients.
 
 - Tags: `herblore`, `potion`, `banking`, `members`, `afk`
 
 | Setting | Type | Default | Notes |
 |---|---|---|---|
-| `herb` | string | `"Custom"` | Herb — one of: Guam leaf, Marrentill, Tarromin, Harralander, Ranarr weed, Toadflax, Irit leaf, Avantoe, Kwuarm, Snapdragon, Cadantine, Lantadyme, Dwarf weed, Torstol, Custom |
-| `herbCustom` | string | `"Guam leaf"` | Custom herb |
-| `secondary` | string | `"Custom"` | Secondary — one of: Toad's legs, Eye of newt, Red spiders' eggs, Limpwurt root, Snape grass, Unicorn horn dust, White berries, Dragon scale dust, Wine of zamorak, Jangerberries, Custom |
-| `secondaryCustom` | string | `"Eye of newt"` | Custom secondary |
+| `potion` | string | `"Attack potion"` | Potion — one of: Attack potion (level 3), Antipoison (level 5), Strength potion (level 12), Restore potion (level 22), Energy potion (level 26), Defence potion (level 30), Agility potion (level 34), Prayer potion (level 38), Super attack (level 45), Superantipoison (level 48), Fishing potion (level 50), Super energy (level 52), Super strength (level 55), Weapon poison (level 60), Super restore (level 63), Super defence (level 66), Antifire potion (level 69), Ranging potion (level 72), Magic potion (level 76), Zamorak potion (level 78) |
 
 ### RoguesPurse
 
@@ -933,7 +948,7 @@ Mines the selected rock types, then banks the ore or drops the whole haul in a b
 | `bank` | boolean | `true` | Bank haul |
 | `bankLocation` | string | `"Auto"` | Bank location — one of: Auto, Nearest, Varrock East, Varrock West, Al Kharid, Draynor, Falador East, Falador West, Edgeville, Seers, Catherby, Yanille, Ardougne West, Ardougne East, Canifis, Shilo Village, Zanaris, Fishing Guild, Legends Guild, Shantay Pass, Mage Arena, Grand Tree, Duel Arena |
 | `food` | string | `"Lobster"` | Food — one of: Manta ray, Sea turtle, Shark, Cod, Mackerel, Curry, Lobster, Swordfish, Tuna, Salmon, Trout, Pike, Bass, Herring, Sardine, Anchovies, Shrimps, Cooked meat, Cooked chicken, Bread, Stew, Cake, Chocolate cake, Plain pizza, Meat pizza, Anchovy pizza, Pineapple pizza, Redberry pie, Meat pie, Apple pie |
-| `foodWithdraw` | number (0–27) | `0` | Food to withdraw |
+| `foodWithdraw` | number (0–4) | `0` | Food to withdraw |
 | `tickManip` | string | `"Off"` | Tick manip — one of: Off |
 | `muleMode` | string | `"Off"` | Mule mode — one of: Off, Gatherer, Mule, Cooker, Supplier |
 | `mulePartner` | string | `""` | Mule partner name(s) |
@@ -1165,7 +1180,7 @@ Solo or master/runner crafting for Nature, Air, Cosmic and Law runes. Solo banks
 | `mode` | string | `"Master"` | Mode — one of: Master, Runner, Solo |
 | `partner` | string | `""` | Partner name(s) |
 | `bankEvery` | number (0–) | `60` | Bank everything every N minutes (0 = never) |
-| `withdrawEss` | number (0–) | `0` | Essence per restock (0 = default) |
+| `withdrawEss` | number (0–) | `1000` | Essence per restock (0 = all for Nature) |
 | `withdrawCoins` | number (0–) | `10000` | Coins target at restock |
 | `stayInAltar` | boolean | `false` | Stay in the altar |
 

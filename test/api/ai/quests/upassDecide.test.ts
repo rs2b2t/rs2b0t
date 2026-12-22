@@ -118,22 +118,31 @@ describe('Underground Pass decide()', () => {
         }
     });
 
-    test.each([[2373, 9595], [2382, 9598], [2376, 9610]])('resumes horn pickup from (%i,%i)', (x, z) => {
+    test.each([[2373, 9595], [2382, 9598], [2376, 9610], [2387, 9605]])('resumes horn pickup with or without a railing at (%i,%i)', (x, z) => {
         const undo = stubProps(Reachability, { canReach: tile => tile.x === 2375 && tile.z === 9604 });
         try {
-            const step = decide(snapshot({ stage: 3, tile: { x, z, level: 0 }, carried: [UP_ITEM.RAILING.id] }));
-            expect(nameOf(step)).toContain('search the crushed cage');
+            for (const carried of [[], [UP_ITEM.RAILING.id]]) {
+                const step = decide(snapshot({ stage: 3, tile: { x, z, level: 0 }, carried }));
+                expect(nameOf(step)).toContain('search the crushed cage');
+            }
         } finally {
             undo();
         }
     });
 
+    test.each([[2412, 9605], [2401, 9610]])('still searches for a railing on the intact cage side at (%i,%i)', (x, z) => {
+        const step = decide(snapshot({ stage: 3, tile: { x, z, level: 0 } }));
+        expect(nameOf(step)).toContain('loose railing');
+    });
+
     test('returns through the unicorn tunnel when interrupted before taking the horn', () => {
-        const tile = { x: 2371, z: 9666, level: 0 };
-        const step = decide(snapshot({ stage: 3, tile, carried: [UP_ITEM.RAILING.id] }));
-        expect(nameOf(step)).toContain('return through the unicorn tunnel');
-        const withHorn = decide(snapshot({ stage: 3, tile, carried: [UP_ITEM.RAILING.id, UP_ITEM.UNICORN_HORN.id] }));
-        expect(nameOf(withHorn)).toContain('crests');
+        const state = { stage: 3, tile: { x: 2371, z: 9666, level: 0 }, flags: [UP_FLAG.STARTED, UP_FLAG.ARROW_PARTS] };
+        for (const carried of [[], [UP_ITEM.RAILING.id]]) {
+            expect(nameOf(decide(snapshot({ ...state, carried })))).toContain('return through the unicorn tunnel');
+        }
+        for (const carried of [[UP_ITEM.BADGE_CARL.id], [UP_ITEM.RAILING.id, UP_ITEM.UNICORN_HORN.id]]) {
+            expect(nameOf(decide(snapshot({ ...state, carried })))).toContain('crests');
+        }
     });
 
     // Why: firing the arrow swaps the bow in and leaves the scimitar packed.
@@ -478,6 +487,29 @@ describe('Underground Pass decide()', () => {
             kind: 'withdraw', items: [{ id: UP_ITEM.DOLL.id, qty: 1 }]
         });
         expect(nameOf(decide(snapshot(state)))).toContain('cross the wall');
+    });
+
+    test('switches the empty bridge bow to melee for the disciples and leaves armour packed', () => {
+        const state = snapshot({
+            stage: UP_STAGE.FOUND_DOLL, flags: [UP_FLAG.DOLL_COMPLETE], bankKnown: false,
+            tile: { x: 2153, z: 4649, level: 1 }, noProgress: 2,
+            carried: [1492, 1305, 1127, 1079, [882, 9]],
+            carriedNames: ['dragon longsword', 'rune platebody', 'rune platelegs', 'bronze arrow'],
+            wornIdList: [ITEM_ID.OAK_SHORTBOW], wornNames: ['oak shortbow']
+        });
+        expect(nameOf(decide(state))).toBe('wear dragon longsword');
+        const door = "open Iban's temple doors";
+        expect(nameOf(decide({ ...state, wornIds: new Set([843, 882]) }))).toBe(door);
+        const robes = new Map(state.invIds).set(UP_ITEM.ZAM_TOP.id, 1).set(UP_ITEM.ZAM_BOTTOM.id, 1);
+        expect(nameOf(decide({ ...state, invIds: robes }))).toBe(door);
+        expect(nameOf(decide({ ...state, tile: { x: 2140, z: 4647, level: 1 } }))).toContain('pit of the damned');
+        const armed = {
+            ...state, wornIds: new Set([1305]), worn: new Set(['dragon longsword']),
+            invIds: counts([1492, 843, 1127, 1079, [882, 9]]),
+            inv: new Map(state.inv).set('oak shortbow', 1)
+        };
+        armed.inv.delete('dragon longsword');
+        expect(nameOf(decide(armed))).toBe(door);
     });
 
     test('a finished doll at the confronted stage is thrown into the pit', () => {

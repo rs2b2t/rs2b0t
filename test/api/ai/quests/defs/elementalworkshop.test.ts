@@ -1,5 +1,13 @@
 import { customName } from '../../../../lib/questSteps.js';
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { reader, type WorldTile } from '#/bot/adapter/ClientAdapter.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Inventory, InvItem } from '#/bot/api/inventory/Inventory.js';
+import { Loc } from '#/bot/api/locs/Locs.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { itemName } from '#/bot/data/itemName.js';
+import { Input } from '#/bot/input/Input.js';
+import { CollisionFlag } from '#/client/dash3d/CollisionFlag.js';
 import {
     COAL_NEED,
     EW_FLAG,
@@ -14,7 +22,6 @@ import {
     parseElementalWorkshopJournal,
     surfaceLoadout
 } from '#/bot/api/ai/quests/defs/elementalworkshop/index.js';
-import type { WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import type { QuestProgress, QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 
 const SEERS: WorldTile = { x: 2725, z: 3491, level: 0 };
@@ -215,6 +222,27 @@ describe('Elemental Workshop decide()', () => {
         expect(step.kind).toBe('withdraw');
     });
 
+    test('requests a missing Hammer after slashing the book and withdraws it once stocked', () => {
+        const s = snap({
+            stage: EW_STAGE.SLASHED,
+            tile: { x: 2615, z: 3332, level: 0 },
+            mining: 41,
+            invIds: [[946, 1], [995, 2234], [2887, 1], [2886, 1], [385, 4], [1275, 1], [453, 4]],
+            inv: ['Knife', 'Coins', 'Battered key', 'Battered book', ...Array(4).fill('Shark'), 'Rune pickaxe', ...Array(4).fill('Coal')],
+            wornIds: [1139, 1305, 1101, 1079, 1580, 892],
+            worn: ['Dragon longsword'],
+            bankIds: [[995, 34608261], [385, 1099], [453, 78], [1275, 1], [2887, 45]],
+            freeSlots: 15
+        });
+        expect(decide(s)).toMatchObject({ kind: 'wait', prepareItems: [{ item: 'Hammer', count: 1 }] });
+
+        const stocked = { ...s, bankIds: new Map(s.bankIds).set(2347, 1) };
+        expect(decide(stocked)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Hammer', id: 2347, qty: 1 }] });
+
+        const held = { ...s, invIds: new Map(s.invIds).set(2347, 1), inv: new Map(s.inv).set('hammer', 1), freeSlots: 14 };
+        expect(decide(held)).toMatchObject({ kind: 'wait', prepareItems: [{ item: 'Thread', count: 1 }] });
+    });
+
     test('requests missing Thread after slashing the book, then withdraws it and enters', () => {
         const s = snap({
             stage: EW_STAGE.SLASHED,
@@ -392,6 +420,240 @@ describe('Elemental Workshop decide()', () => {
     });
 });
 
+describe('Elemental Workshop Battered key recovery', () => {
+    afterEach(() => { mock.restore(); });
+
+    test('withdraws one banked key after the book has already been cut', () => {
+        const step = decide(snap({
+            stage: EW_STAGE.SLASHED,
+            tile: { x: 2615, z: 3332, level: 0 },
+            invIds: [[2886, 1], [373, 2], [2347, 1]],
+            inv: ['Battered book', 'Swordfish', 'Swordfish', 'Hammer'],
+            wornIds: [1305], worn: ['Dragon longsword'],
+            bankIds: [[2887, 2], [946, 1]]
+        }));
+        expect(step).toMatchObject({ kind: 'withdraw', items: [{ id: 2887, qty: 1 }] });
+    });
+
+    test('fetches a knife when the key is lost and the pack holds Swordfish', () => {
+        const s = snap({
+            stage: EW_STAGE.SLASHED,
+            invIds: [[2886, 1], [373, 2]],
+            inv: ['Battered book', 'Swordfish', 'Swordfish'],
+            bankIds: [[946, 1]]
+        });
+        expect(decide(s)).toMatchObject({ kind: 'withdraw', items: [{ id: 946, qty: 1 }] });
+        expect(hasWeapon(s)).toBe(false);
+    });
+
+    test('uses a longsword even when Swordfish comes first in the pack', async () => {
+        const pack = [2886, 373, 1305];
+        const step = decide(snap({
+            stage: EW_STAGE.SLASHED,
+            invIds: pack.map(id => [id, 1]),
+            inv: pack.map(id => itemName(id))
+        }));
+        if (step.kind !== 'custom') throw new Error(step.kind);
+        spyOn(reader, 'bankComId').mockReturnValue(-1);
+        spyOn(reader, 'inventory').mockImplementation(() => pack.map((id, slot) => ({
+            id, slot, count: 1, name: itemName(id), comId: 0, ops: []
+        })));
+        const use = spyOn(Input, 'useItemOnItem').mockImplementation((id, _slot, _com, target) => {
+            if (id === 1305 && target === 2886) pack.push(2887);
+            return true;
+        });
+        spyOn(Execution, 'delayUntil').mockImplementation(async ready => ready());
+        const ok = await step.run(() => {});
+        expect(use.mock.calls.map(([id]) => id)).toEqual([1305]);
+        expect(ok).toBe(true);
+    });
+});
+
+describe('Elemental Workshop crate searches', () => {
+    afterEach(() => { mock.restore(); });
+
+    const fullPack = [
+        2886, 946, 2347, 2887, 453, 453, 453, 453, 1275, 385, 385, 385, 385, 1734,
+        1733, 687, 687, 2888, 686, 686, 995, 685, 689, 689, 1971, 1917, 1061, 1059
+    ];
+
+    function search(pack: number[], loot: number[], tile = { x: 2736, z: 9893, level: 0 }) {
+        spyOn(reader, 'worldTile').mockImplementation(() => tile);
+        spyOn(Traversal, 'walkResilient').mockImplementation(async (dest, { radius }) => {
+            tile = { ...dest, x: dest.x + Math.sign(tile.x - dest.x) * radius };
+            return true;
+        });
+        spyOn(reader, 'bankComId').mockReturnValue(-1);
+        spyOn(reader, 'inventorySize').mockReturnValue(28);
+        spyOn(reader, 'inventory').mockImplementation(() => pack.map((id, slot) => ({
+            id, slot, count: id === 995 ? 3 : 1, name: null, comId: 0, ops: [null, null, null, null, 'Drop']
+        })));
+        spyOn(reader, 'locs').mockReturnValue(loot.map((_, i) => ({
+            id: i, typecode: 0, name: 'Crate', tile: { ...WORKSHOP, x: WORKSHOP.x + i }, distance: 4, ops: ['Search']
+        })));
+        spyOn(Execution, 'delayTicks').mockResolvedValue(undefined);
+        spyOn(Execution, 'delayUntil').mockImplementation(async ready => ready());
+        const dropped: number[] = [];
+        spyOn(Input, 'heldOp').mockImplementation((id, slot, _comId, op) => {
+            if (op !== 5 || pack[slot] !== id) return false;
+            dropped.push(...pack.splice(slot, 1));
+            return true;
+        });
+        let searches = 0;
+        spyOn(Loc.prototype, 'interact').mockImplementation(action => {
+            if (action !== 'Search') return false;
+            const item = loot[searches++];
+            if (item && pack.length < 28) pack.push(item);
+            return true;
+        });
+        const current = () => decide(snap({
+            stage: EW_STAGE.ENTERED, flags: [EW_FLAG.WATER], tile, bankKnown: false, freeSlots: Inventory.free(),
+            invIds: [...new Set(pack)].map(id => [id, Inventory.countById(id)])
+        }));
+        const step = current();
+        expect(customName(step)).toBe('search crates for leather/needle');
+        if (step.kind !== 'custom') throw new Error(step.kind);
+        return { run: () => step.run(() => {}), current, dropped, searches: () => searches };
+    }
+
+    test('walks to the leather boxes before searching with the needle and bowl already held', async () => {
+        const pack = [
+            385, 385, 385, 385, 385, 385, 2887, 2886, 946, 1275, 2347, 453, 453, 453, 453,
+            1734, 1733, 2888, 1059, 1931, 689, 687
+        ];
+        const scene = search(pack, [], { x: 2728, z: 9891, level: 0 });
+        const container = (id: number, name: string, x: number, z: number) => {
+            const here = reader.worldTile()!;
+            const distance = Math.max(Math.abs(here.x - x), Math.abs(here.z - z));
+            return { id, name, tile: { x, z, level: 0 }, distance, ops: ['Search'], typecode: 0 };
+        };
+        spyOn(reader, 'locs').mockImplementation(() => [
+            container(3396, 'Boxes', 2703, 9894),
+            container(3394, 'Crate', 2717, 9894),
+            container(3397, 'Boxes', 2724, 9894),
+            container(357, 'Crate', 2733, 9895)
+        ]);
+        const searched: number[] = [];
+        spyOn(Loc.prototype, 'interact').mockImplementation(function (this: Loc, action) {
+            if (action !== 'Search') return false;
+            searched.push(this.id);
+            if (this.id === 3397 && this.tile().distanceTo(reader.worldTile()!) === 1) pack.push(1741);
+            return true;
+        });
+        expect(await scene.run()).toBe(true);
+        expect(searched).toEqual([3397]);
+        expect(scene.dropped).toEqual([]);
+        expect(customName(scene.current())).toBe('fix the bellows');
+    });
+
+    test('makes room for leather even when the next crate fills the pack again', async () => {
+        const scene = search([...fullPack], [689, 1741]);
+        expect(Inventory.free()).toBe(0);
+        expect(await scene.run()).toBe(true);
+        expect(customName(scene.current())).toBe('fix the bellows');
+        expect(scene.dropped).toHaveLength(2);
+        expect(scene.dropped.every(id => [685, 686, 687, 689].includes(id))).toBe(true);
+    });
+
+    test('keeps everything when leather fits', async () => {
+        const scene = search(fullPack.slice(0, -1), [1741]);
+        expect(await scene.run()).toBe(true);
+        expect(scene.dropped).toEqual([]);
+    });
+
+    test('stops before searching a full pack with no disposable crate loot', async () => {
+        const scene = search(fullPack.map(id => [685, 686, 687, 689].includes(id) ? 385 : id), [1741]);
+        expect(await scene.run()).toBe(false);
+        expect(scene.dropped).toEqual([]);
+        expect(scene.searches()).toBe(0);
+    });
+});
+
+describe('Elemental Workshop re-entry', () => {
+    afterEach(() => { mock.restore(); });
+
+    function entry(start: WorldTile, { hasKey = true, crossingTicks = 4 } = {}) {
+        let tile = start;
+        const wall = { x: 2709, z: 3495, level: 0 };
+        const landing = { x: 2709, z: 3497, level: 0 };
+        const invIds: [number, number][] = [[2886, 1], [946, 1], [2347, 1], [453, 4], [1275, 1], [385, 4], [1734, 1]];
+        if (hasKey) invIds.push([2887, 1]);
+        const step = decide(snap({
+            stage: EW_STAGE.ENTERED, flags: [EW_FLAG.WATER], tile, mining: 41,
+            invIds, inv: ['Shark', 'Shark', 'Shark', 'Shark'], wornIds: [1333]
+        }));
+        expect(customName(step)).toBe('enter the Elemental Workshop');
+        if (step.kind !== 'custom') throw new Error(step.kind);
+
+        spyOn(reader, 'worldTile').mockImplementation(() => tile);
+        spyOn(reader, 'toLocal').mockImplementation((x, z) => ({ lx: x - wall.x, lz: z - wall.z }));
+        spyOn(reader, 'collisionFlags').mockImplementation((x, z) => {
+            if (x !== 0) return CollisionFlag.SQ_BLOCKED;
+            if (z === 0) return CollisionFlag.W_N;
+            if (z === 1) return CollisionFlag.W_S;
+            return z === 2 ? 0 : CollisionFlag.SQ_BLOCKED;
+        });
+        spyOn(reader, 'locs').mockReturnValue([
+            { id: 3391, typecode: 0, name: 'Odd looking wall', tile: wall, distance: 1, ops: ['Push'] },
+            { id: 3415, typecode: 0, name: 'Staircase', tile: landing, distance: 2, ops: ['Climb-down'] }
+        ]);
+        const walk = spyOn(Traversal, 'walkResilient').mockImplementation(async dest => {
+            tile = dest;
+            return true;
+        });
+        const key = new InvItem({ ...EW_ITEM.BATTERED_KEY, count: 1, slot: 3, comId: 0, ops: [] });
+        spyOn(Inventory, 'items').mockReturnValue(hasKey ? [key] : []);
+        let remaining = Infinity;
+        const open = () => {
+            remaining = crossingTicks;
+            return true;
+        };
+        const use = spyOn(key, 'useOn').mockImplementation(open);
+        const interact = spyOn(Loc.prototype, 'interact').mockImplementation(action => {
+            if (action === 'Push') return open();
+            if (action === 'Climb-down' && tile.x === 2709 && [3496, 3497].includes(tile.z)) tile = WORKSHOP;
+            return true;
+        });
+        const advance = (n: number) => {
+            remaining -= n;
+            if (remaining <= 0 && tile.z === wall.z) tile = { ...wall, z: 3496 };
+        };
+        spyOn(Execution, 'delayTicks').mockImplementation(async n => advance(n));
+        spyOn(Execution, 'delayUntil').mockImplementation(async ready => {
+            for (let i = 0; i < 10 && !ready(); i++) advance(1);
+            return ready();
+        });
+        return { run: () => step.run(() => {}), walk, use, interact };
+    }
+
+    test('waits for the key to carry the player through the wall before climbing', async () => {
+        const scene = entry({ x: 2708, z: 3495, level: 0 });
+        expect(await scene.run()).toBe(true);
+        expect(scene.use).toHaveBeenCalledTimes(1);
+        expect(scene.interact.mock.calls).toEqual([['Climb-down']]);
+    });
+
+    test('pushes the unlocked wall without a key after banking', async () => {
+        const scene = entry(SEERS, { hasKey: false });
+        expect(await scene.run()).toBe(true);
+        expect(scene.interact.mock.calls).toEqual([['Push'], ['Climb-down']]);
+    });
+
+    test('does not click the stairs when the wall stays shut', async () => {
+        const scene = entry(SEERS, { crossingTicks: Infinity });
+        expect(await scene.run()).toBe(false);
+        expect(scene.use).toHaveBeenCalledTimes(1);
+        expect(scene.interact).not.toHaveBeenCalled();
+    });
+
+    test('resumes on the stair landing without crossing back out', async () => {
+        const scene = entry({ x: 2709, z: 3497, level: 0 });
+        expect(await scene.run()).toBe(true);
+        expect(scene.walk).not.toHaveBeenCalled();
+        expect(scene.use).not.toHaveBeenCalled();
+    });
+});
+
 describe('Elemental Workshop supplies helpers', () => {
     test('knife counts as slash tool but not as combat weapon', () => {
         const s = snap({ invIds: [[EW_ITEM.KNIFE.id, 1]], inv: ['Knife'] });
@@ -506,6 +768,14 @@ describe('Elemental Workshop coal gathering', () => {
 
     test('reserves the coal deficit before withdrawing partial bank stock', () => {
         expect(decide(gathering({ freeSlots: 1, bankIds: [[EW_ITEM.COAL.id, 2]] })).kind).toBe('deposit');
+    });
+
+    test('keeps unbankable toads when clearing space for coal', () => {
+        const step = decide(gathering({
+            freeSlots: 1, invIds: [[2875, 2], [385, 25]],
+            inv: ['Bloated toad', 'Bloated toad', ...Array(25).fill('Shark')]
+        }));
+        expect(step.kind === 'deposit' && step.keepIds).toContain(2875);
     });
 
     test('withdraws a usable bank pickaxe before mining', () => {

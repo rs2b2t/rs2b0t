@@ -116,6 +116,8 @@ export const Trade = {
             return false;
         }
 
+        const offered = () => Trade.myOffer().reduce((sum, item) => item.id === it.id ? sum + Math.max(1, item.count) : sum, 0);
+        const target = offered() + n;
         if (!(await Input.invButton(it.id, it.slot, OFFER_INV, OFFER_X))) {
             return false;
         }
@@ -124,8 +126,8 @@ export const Trade = {
             return false;
         }
 
-        actions.answerCountDialog(n);
-        return Execution.delayUntil(() => Trade.myOffer().reduce((s, o) => s + Math.max(1, o.count), 0) >= n, 4000);
+        if (!actions.answerCountDialog(n)) return false;
+        return Execution.delayUntil(() => offered() >= target, 4000);
     },
 
     /** Take everything back off your own side. */

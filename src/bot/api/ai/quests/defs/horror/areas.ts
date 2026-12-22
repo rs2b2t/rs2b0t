@@ -16,6 +16,7 @@ export const HD_STAGE = {
 } as const;
 
 export const HD_ID = {
+    ZAMORAK_BOOK: 3841,
     KEY: 3848,
     CASKET: 3849,
     PLANK: 960,
@@ -150,6 +151,7 @@ export const HD_TILE = {
 export const SWORD_SHOP = { npc: 'Shop keeper', anchor: HD_TILE.VARROCK_SWORDSHOP };
 export const ARCHERY_SHOP = { npc: 'Lowe', anchor: HD_TILE.VARROCK_ARCHERY };
 export const RUNE_SHOP = { npc: 'Aubury', anchor: HD_TILE.VARROCK_RUNES };
+export const BETTY = { npc: 'Betty', anchor: new Tile(3012, 3259, 0) };
 export const GENERAL_SHOP = { npc: 'Shop keeper', anchor: HD_TILE.VARROCK_GENERAL };
 
 export const LARRISSA: NpcStop = {

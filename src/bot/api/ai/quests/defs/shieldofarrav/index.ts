@@ -2,10 +2,11 @@ import { customStep, decideJournalStage } from '../../engine/questSteps.js';
 import { Game } from '../../../../game/Game.js';
 import { questRecord } from '../../data/quests.js';
 import { bankedId, heldId, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
-import { SOA_HOPS, SOA_ID } from './areas.js';
+import { inPhoenixHq, SOA_HOPS, SOA_ID, SOA_TILE } from './areas.js';
 import { blackarmStep } from './blackarm.js';
 import { certStep, certsBanked, certsHeld, curatorStep } from './certs.js';
 import { ArravConfig, resolveGang, type ArravGang } from './config.js';
+import { leaveHideout } from './hideout.js';
 import { readShieldOfArravProgress, SOA_STAGE } from './journal.js';
 import { ArravHandoffState, decideHandoff, handoffStep } from './partner.js';
 import { phoenixStep, recoverStoreKey } from './phoenix.js';
@@ -37,6 +38,10 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
 function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
     const mine = gang();
+    if (mine === 'phoenix' && inPhoenixHq(snap.tile) && heldId(snap, SOA_ID.SHIELD_PHOENIX) > 0) {
+        return customStep('leave the Phoenix hideout with the shield half', leaveHideout);
+    }
+
     // Why: `ownsInventory` skips the engine's provisioning, so nothing else opens a booth and a banked certificate or traded store key stays invisible until one read.
     if (!snap.bankKnown) {
         return { kind: 'scanBank' };
@@ -97,6 +102,7 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
 
 export const shieldofarrav: QuestModule = {
     record: questRecord('blackarmgang'),
+    travelArea: tile => SOA_TILE.RENDEZVOUS.distanceTo(tile) <= 2 ? 'rendezvous' : 'unknown',
     // Why: the quest never leaves Varrock, which has 2 booths.
     bank: 'nearest',
     // Why: the bribe and the certificate get acquired at the stage that needs them.

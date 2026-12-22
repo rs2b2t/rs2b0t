@@ -97,7 +97,7 @@ for (const dye of ['Red dye', 'Yellow dye']) {
     for (const made of [true, false]) {
         test(`orange dye gathering reports ${made ? 'progress' : 'failure'} when Aggie ${made ? 'makes' : 'does not make'} ${dye}`, async () => {
             const held = new Set(dye === 'Yellow dye' ? ['Red dye'] : []);
-            spyOn(Inventory, 'contains').mockImplementation(name => held.has(name));
+            spyOn(Inventory, 'contains').mockImplementation(name => typeof name === 'string' && held.has(name));
             spyOn(Inventory, 'count').mockImplementation(name => name === 'Coins' ? 1000 : name === 'Redberries' ? 3 : name === 'Onion' ? 2 : 0);
             spyOn(primitives, 'gotoNpc').mockResolvedValue(true);
             spyOn(primitives, 'talkThrough').mockImplementation(async () => {

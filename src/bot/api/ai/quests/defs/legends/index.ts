@@ -535,6 +535,8 @@ async function drinkBravery(log: (m: string) => void): Promise<boolean> {
     if (!dose) {
         return true;
     }
+    // Why: A pending journal close cancels the Drink dialogue opened in the same tick.
+    await Execution.delayTicks(2);
     if (!(await dose.interact('Drink'))) {
         return false;
     }

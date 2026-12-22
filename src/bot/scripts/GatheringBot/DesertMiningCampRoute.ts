@@ -848,18 +848,30 @@ export class DesertMiningCampRoute {
         if (Inventory.free() < 1) return this.fail('desert camp: need 1 free inventory slot before buying a Shantay pass');
         if (!(await this.walk(SHANTAY_SHOP, 3, 'Shantay shop'))) return false;
         const beforeCoins = Inventory.count(DESERT_CAMP_ITEMS.coins);
-        const shantay = Npcs.query().name('Shantay').action('Talk-to').nearest();
-        if (!shantay || !(await shantay.interact('Talk-to'))) {
-            return this.fail('desert camp: could not talk to Shantay for a fixed-price pass');
+        const ready = () => ChatDialog.canContinue() || ChatDialog.options().length > 0;
+        const hasPass = () => Inventory.contains(DESERT_CAMP_ITEMS.pass);
+        let attempts = 0;
+        const talk = async (): Promise<boolean> => {
+            if (EventSignal.pending()) return false;
+            if (attempts >= 3) return this.fail('desert camp: Shantay pass menu unavailable after three attempts');
+            attempts++;
+            const shantay = Npcs.query().name('Shantay').action('Talk-to').nearest();
+            if (shantay && await shantay.interact('Talk-to')) {
+                await Execution.delayUntil(() => ready() || hasPass() || EventSignal.pending(), 8_000);
+            } else {
+                await Execution.delayTicks(1);
+            }
+            return !EventSignal.pending();
+        };
+        while (!ready() && !hasPass()) {
+            if (!(await talk())) return false;
         }
-        if (!(await Execution.delayUntil(() => ChatDialog.isOpen() || ChatDialog.canContinue(), 8_000))) {
-            return this.fail('desert camp: Shantay pass dialogue did not open');
-        }
-        if (!(await this.drainInteractionDialog(['I want to buy a shantay pass for 5 gold coins.']))) return false;
-        if (!(await this.drainOwnedChatUntil(() => Inventory.contains(DESERT_CAMP_ITEMS.pass)))) {
+        if (EventSignal.pending()) return false;
+        if (!(await this.drainInteractionDialog(['I want to buy a shantay pass for 5 gold coins.'], hasPass, talk))) return false;
+        if (!(await this.drainOwnedChatUntil(hasPass))) {
             return this.fail('desert camp: Shantay pass confirmation did not complete');
         }
-        if (!(await Execution.delayUntilTicks(() => Inventory.contains(DESERT_CAMP_ITEMS.pass) && Inventory.count(DESERT_CAMP_ITEMS.coins) === beforeCoins - FIXED_PASS_COST, 8))) {
+        if (!(await Execution.delayUntilTicks(() => hasPass() && Inventory.count(DESERT_CAMP_ITEMS.coins) === beforeCoins - FIXED_PASS_COST, 8))) {
             return this.fail('desert camp: fixed-price Shantay pass purchase did not land');
         }
         this.host.log('desert camp: bought 1 Shantay pass for 5 Coins');
@@ -931,12 +943,14 @@ export class DesertMiningCampRoute {
         return !ChatDialog.isOpen() && done() && sawQuietCompletion;
     }
 
-    private async drainInteractionDialog(allowedOptions: readonly string[], done?: () => boolean): Promise<boolean> {
+    private async drainInteractionDialog(allowedOptions: readonly string[], done?: () => boolean, retryBeforeChoice?: () => Promise<boolean>): Promise<boolean> {
         let reachedDone = false;
+        let idleTicks = 0;
         for (let step = 0; step < 140; step++) {
             if (EventSignal.pending()) return false;
             if (done?.()) reachedDone = true;
             if (ChatDialog.canContinue()) {
+                idleTicks = 0;
                 if (!(await ChatDialog.continue())) return this.fail('desert camp: dialogue Continue failed');
                 await Execution.delayTicks(1);
                 continue;
@@ -950,12 +964,14 @@ export class DesertMiningCampRoute {
                 if (!(await ChatDialog.chooseOption(choice))) {
                     return this.fail(`desert camp: could not choose dialogue option '${choice}'`);
                 }
+                retryBeforeChoice = undefined;
                 await Execution.delayTicks(1);
                 continue;
             }
-            if (!ChatDialog.isOpen()) {
-                if (!done || reachedDone) return true;
-                await Execution.delayTicks(1);
+            if (!ChatDialog.isOpen() && (!done || reachedDone)) return true;
+            if (retryBeforeChoice && !reachedDone && ++idleTicks >= 8) {
+                idleTicks = 0;
+                if (!(await retryBeforeChoice())) return false;
                 continue;
             }
             await Execution.delayTicks(1);

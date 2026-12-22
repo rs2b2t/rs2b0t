@@ -1,8 +1,10 @@
 import { itemCounts } from '../../../../lib/questSteps.js';
+import { stubProps } from '../../../../lib/stubSingletons.js';
 import { describe, expect, spyOn, test } from 'bun:test';
 
 import { FERTILE_SOILS, LQ_LOC_ID, LQ_ID, LQ_STAGE, LQ_TILE, inJungleBand, inOctagram, jungleSection, legendsArea } from '#/bot/api/ai/quests/defs/legends/areas.js';
 import { decide, legends } from '#/bot/api/ai/quests/defs/legends/index.js';
+import { readLegendsProgress, resetLegendsProgress } from '#/bot/api/ai/quests/defs/legends/journal.js';
 import { legendsPocket } from '#/bot/api/ai/quests/defs/legends/pockets.js';
 
 import { FOOD_FOR_SLOT, KEEP_IDS, LQ_FOODS, PRAYER_POTIONS, SHOP_GP, coinTopUp, potionTopUp } from '#/bot/api/ai/quests/defs/legends/supplies.js';
@@ -12,7 +14,9 @@ import * as questSteps from '#/bot/api/ai/quests/exec/steps.js';
 import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
 import { Reach } from '#/bot/api/walking/Reach.js';
 import { growTotemPole } from '#/bot/api/ai/quests/defs/legends/totem.js';
-import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { actions, reader } from '#/bot/adapter/ClientAdapter.js';
+import { Input } from '#/bot/input/Input.js';
+import { Quests } from '#/bot/api/ui/questlog/Quests.js';
 import { Loc } from '#/bot/api/model/Loc.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Inventory, InvItem } from '#/bot/api/inventory/Inventory.js';
@@ -515,6 +519,88 @@ describe('Legends Quest decide', () => {
     test('the potion in the pack climbs down the winch', () => {
         const step = decide(kitted({ stage: LQ_STAGE.TALK_GUJUO_POOL, invIds: [LQ_ID.BRAVERY_POTION] }));
         expect(name(step)).toBe('custom:climb down the winch into the Viyeldi caves');
+    });
+
+    test('stage 15 lets the journal close before drinking the bravery potion and walking to the jungle', async () => {
+        const tile = new Tile(2853, 2954, 0);
+        const dose = { id: 739, name: 'Bravery potion', slot: 12, count: 1, comId: 3214, ops: ['Drink'] };
+        let main = 1;
+        let closePending = false;
+        let drinkPending = false;
+        let page = '';
+        let ticks = 0;
+        const events: string[] = [];
+        const undo = [
+            stubProps(Quests, {
+                status: () => 'inProgress',
+                journal: async () => ['I need to find the Viyeldi caves and the source of the sacred water.']
+            }),
+            stubProps(performance, { now: () => ticks * 600 }),
+            stubProps(Execution, {
+                delayUntil: async check => check(),
+                delayTicks: async n => {
+                    ticks += n;
+                    if (drinkPending) page = 'intro';
+                    if (closePending) page = '';
+                    drinkPending = false;
+                    closePending = false;
+                }
+            }),
+            stubProps(reader, {
+                bankComId: () => -1,
+                inventory: () => page === 'drunk' ? [] : [dose],
+                modals: () => ({ main, side: -1, chat: page === 'choice' ? 2 : page === 'intro' || page === 'swig' ? 3 : -1 }),
+                chatContinueComId: () => page === 'intro' || page === 'swig' ? 3 : -1,
+                chatOptions: () => page === 'choice' ? [{ comId: 4, text: "Yes, I'll bravely drink the bravery potion." }] : []
+            }),
+            stubProps(actions, {
+                closeModal: () => { main = -1; closePending = true; return true; },
+                ifButton: id => {
+                    if (id !== 4 || page !== 'choice') return false;
+                    events.push('yes');
+                    page = 'swig';
+                    return true;
+                }
+            }),
+            stubProps(Input, {
+                heldOp: (id, slot, _com, op) => {
+                    if (id !== dose.id || slot !== dose.slot || op !== 1) return false;
+                    events.push('drink');
+                    drinkPending = true;
+                    return true;
+                },
+                continueDialog: () => {
+                    events.push(page);
+                    page = page === 'intro' ? 'choice' : 'drunk';
+                    return true;
+                }
+            }),
+            stubProps(Game, { tile: () => tile }),
+            stubProps(Traversal, { walkResilient: async target => {
+                expect(target).toEqual(LQ_TILE.JUNGLE_MOUTH);
+                events.push('walk');
+                return false;
+            } })
+        ];
+        try {
+            const progress = await readLegendsProgress();
+            const step = decide({
+                ...snap({ stage: progress?.stage, tile, wornIds: [1153, 1305, 1127, 1540, 1079] }),
+                inv: new Map([['coins', 5000], ['shark', 5], ['bravery potion', 1]]),
+                invIds: new Map([
+                    [564, 3], [555, 30], [722, 1], [736, 3], [715, 1], [975, 1], [1359, 1], [716, 1],
+                    [143, 1], [1271, 1], [2434, 2], [727, 1], [730, 1], [139, 1], [739, 1], [385, 5],
+                    [1523, 1], [567, 1], [1755, 1], [954, 1], [995, 5000]
+                ]),
+                freeSlots: 2
+            });
+            expect(name(step)).toBe('custom:climb down the winch into the Viyeldi caves');
+            if (step.kind === 'custom') await step.run(() => {});
+            expect(events).toEqual(['drink', 'intro', 'yes', 'swig', 'walk']);
+        } finally {
+            undo.forEach(restore => restore());
+            resetLegendsProgress();
+        }
     });
 
     test('the lower dungeon fights the three guardians', () => {

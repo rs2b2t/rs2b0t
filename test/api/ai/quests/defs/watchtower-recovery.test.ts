@@ -18,6 +18,20 @@ function snapshot(stage: number, flags: string[] = [], inventory = [item(379, 8)
 }
 const name = (snap: QuestSnapshot) => { const step = decide(snap); return step.kind === 'custom' ? step.name : step.kind; };
 
+test('after respawn, draw food before returning to Toban even without banked dragon bones', () => {
+    const flags = ['helped-og', 'spoken-og'];
+    const kept = [{ id: 946, name: 'Knife', count: 1 }, item(I.FINGERNAILS.id), item(I.TOBAN_KEY.id)];
+    const snap = snapshot(2, flags, kept);
+    snap.tile = { x: 3222, z: 3216, level: 0 };
+    snap.bank = new Map([['bread', 277], ['cake', 728]]);
+    snap.bankIds = new Map([[2309, 277], [1891, 728]]);
+    expect(decide(snap)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Bread', qty: 8 }] });
+
+    const stocked = snapshot(2, flags, [...kept, item(2309, 5)]);
+    expect(name({ ...stocked, bank: snap.bank, bankIds: snap.bankIds })).toBe('talk to Toban');
+    expect(name({ ...snap, tile: { x: 2576, z: 3027, level: 0 } })).toBe('talk to Toban');
+});
+
 test('a consumed rope is not replenished while delivering the tooth on Grew island', () => {
     const snap = snapshot(2, ['helped-og', 'helped-toban', 'spoken-grew'], [item(I.OGRE_TOOTH.id)]);
     snap.tile = { x: 2513, z: 3084, level: 0 };

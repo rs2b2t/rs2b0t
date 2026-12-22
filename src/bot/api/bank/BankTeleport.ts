@@ -6,6 +6,7 @@ import { virtualizeWithItems } from '../../event/webwalk/virtualState.js';
 import { Banking } from './Banking.js';
 import { SPELL_TELEPORTS, teleportAllowedFromOrigin } from '../../event/webwalk/teleportCatalog.js';
 import { executeTeleportHop } from '../../event/webwalk/teleportExecute.js';
+import { EventSignal } from '../execution/EventSignal.js';
 import { Game } from '../game/Game.js';
 import { Inventory } from '../inventory/Inventory.js';
 import { Skills } from '../skills/Skills.js';
@@ -18,6 +19,17 @@ export const BANK_TELEPORT_OPTIONS = ['Off', 'Varrock', 'Falador', 'Camelot', 'A
 export const bankTeleportSpec = (name: string) => SPELL_TELEPORTS.find(spell => spell.teleportId === name.toLowerCase());
 export const bankTeleportSupplies = (name: string) => (bankTeleportSpec(name)?.requires?.items ?? []).map(item => ({ item: item.name, count: item.count }));
 
+export async function closeForDeparture(log: (message: string) => void): Promise<boolean> {
+    const before = Bank.isOpen() && reader.modalCloseObservation?.();
+    if (await Bank.close()) return true;
+    const after = reader.modalCloseObservation?.();
+    if (!before || after?.session !== before.session || EventSignal.pending({ includeHandling: true })) return false;
+    const reopened = Bank.isOpen();
+    if (!reopened && after.generation !== before.generation) return false;
+    log(reopened ? 'Bank still open, retrying close' : 'Waiting for bank close acknowledgement');
+    return Bank.close(7000);
+}
+
 export const BankTeleport = {
     unlocked(name: string): boolean {
         const spell = bankTeleportSpec(name);
@@ -25,9 +37,15 @@ export const BankTeleport = {
             && (spell.requires?.quests ?? []).every(quest => Quests.status(quest.quest) === 'complete');
     },
 
-    async depart(to: WorldTile, keep: readonly { item: string; count: number }[], zones: WalkResilientOptions['avoidZones'], log: (message: string) => void): Promise<boolean> {
+    async depart(
+        to: WorldTile,
+        keep: readonly { item: string; count: number }[],
+        zones: WalkResilientOptions['avoidZones'],
+        log: (message: string) => void,
+        onWalkInterrupted?: () => void
+    ): Promise<boolean> {
         const here = Game.tile();
-        if (!here || Skills.effective('magic') < 25 || !Bank.count('Law rune') || Tile.from(here).distanceTo(to) <= 12) return Bank.close();
+        if (!here || Skills.effective('magic') < 25 || !Bank.count('Law rune') || Tile.from(here).distanceTo(to) <= 12) return closeForDeparture(log);
         const available: Record<string, number> = {};
         for (const item of ['Law rune', 'Air rune', 'Earth rune', 'Water rune', 'Fire rune']) {
             const required = Math.max(0, ...keep.filter(need => need.item.toLowerCase() === item.toLowerCase()).map(need => need.count));
@@ -39,28 +57,44 @@ export const BankTeleport = {
                 && needs.every(need => available[need.item] >= need.count)
                 && needs.filter(need => !Inventory.count(need.item)).length <= Inventory.free();
         }).map(spell => spell.teleportId);
-        if (!allowTeleportIds.length) return Bank.close();
+        if (!allowTeleportIds.length) return closeForDeparture(log);
         const route = await Navigator.findPath(here, to, {
             state: virtualizeWithItems(snapshotWorldStateData(), available), policy: { useTeleports: true, allowTeleportIds },
             avoidZones: resolveDangerZones(zones, { includeAutomatic: true, combatLevel: reader.combatLevel(), start: here, destination: to })
         });
         const hop = route.ok && route.waypoints.find(point => point.transport?.teleportId)?.transport;
-        if (!hop || !hop.teleportId || !allowTeleportIds.includes(hop.teleportId)) return Bank.close();
+        if (!hop || !hop.teleportId || !allowTeleportIds.includes(hop.teleportId)) return closeForDeparture(log);
         const needs = bankTeleportSupplies(hop.teleportId).map(need => ({ ...need, before: Inventory.count(need.item) }));
         for (const need of needs) {
             if (!(await Bank.withdrawX(need.item, need.count))) break;
         }
         if (needs.every(need => Inventory.count(need.item) >= need.before + need.count)) {
-            if (!(await Bank.close())) return false;
+            if (!(await closeForDeparture(log))) return false;
             if (await executeTeleportHop(hop, log)) return true;
-            if (!(await Banking.open({ preferNearby: true, avoidZones: zones, log }))) return false;
         }
-        for (const need of needs) {
-            const extra = Inventory.count(need.item) - need.before;
-            const stack = extra > 0 && Inventory.first(need.item);
-            if (stack && !(await Bank.depositXById(stack.id, extra))) return false;
+        const reopen = async () => {
+            if (EventSignal.pending({ includeHandling: true })) {
+                onWalkInterrupted?.();
+                return false;
+            }
+            if (!(await Banking.open({ preferNearby: true, avoidZones: zones, log, onWalkInterrupted }))) return false;
+            return Bank.backpackReady(undefined, log);
+        };
+        const returnRunes = async () => {
+            for (const need of needs) {
+                const extra = Inventory.count(need.item) - need.before;
+                if (extra <= 0) continue;
+                const stack = Inventory.first(need.item);
+                if (!stack || !(await Bank.depositXById(stack.id, extra))) return false;
+            }
+            return true;
+        };
+        if (!Bank.isOpen() && !await reopen()) return false;
+        if (!await returnRunes()) {
+            if (Bank.isOpen() || !await reopen()) return false;
+            if (!await returnRunes()) return false;
         }
-        return Bank.close();
+        return closeForDeparture(log);
     },
 
     async stock(name: string): Promise<void> {

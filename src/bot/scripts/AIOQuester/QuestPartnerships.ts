@@ -3,6 +3,7 @@ import { ArravHandoffState } from '../../api/ai/quests/defs/shieldofarrav/partne
 import { resetHeroHandoffState } from '../../api/ai/quests/defs/heroquest/partner.js';
 import { journalGang } from '../../api/ai/quests/defs/heroquest/journal.js';
 import { HeroConfig } from '../../api/ai/quests/defs/heroquest/config.js';
+import { desktopStorage } from '../../runtime/desktopStorage.js';
 import { PARTNER_QUESTS, PartnerCoordinator, type PartnerQuest, type PartnershipMember, type PartnershipSnapshot } from './partnerships.js';
 
 export interface PartnershipChannel {
@@ -17,6 +18,7 @@ interface PartnershipOptions {
     log?: (message: string) => void;
 }
 interface PartnershipDependencies {
+    exchange?: (message: PartnershipMember | null) => Promise<{ message: unknown; seen: number }[]>;
     channelFactory?: () => PartnershipChannel | null;
     now?: () => number;
 }
@@ -35,6 +37,10 @@ export class QuestPartnerships {
     private readonly coordinator: PartnerCoordinator;
     private readonly now: () => number;
     private readonly channelFactory: () => PartnershipChannel | null;
+    private readonly exchange: PartnershipDependencies['exchange'];
+    private nextExchange = 0;
+    private publishing = false;
+    private exchangeId = 0;
     private channel: PartnershipChannel | null = null;
     private timer: ReturnType<typeof setInterval> | null = null;
     private started = false;
@@ -44,6 +50,7 @@ export class QuestPartnerships {
 
     constructor(private readonly options: PartnershipOptions, dependencies: PartnershipDependencies = {}) {
         this.now = dependencies.now ?? Date.now;
+        this.exchange = dependencies.exchange ?? desktopStorage?.exchangeQuestPeers;
         this.channelFactory = dependencies.channelFactory ?? (() => typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('rs2b0t:quest-partners:v1'));
         this.coordinator = new PartnerCoordinator(crypto.randomUUID(), {
             blackarmgang: options.arravPartner ?? '', hero: options.heroPartner ?? ''
@@ -65,6 +72,7 @@ export class QuestPartnerships {
         const snapshot = this.options.read();
         const message = this.coordinator.update({ ...snapshot, available: snapshot.available && !this.paused }, this.now());
         this.channel?.postMessage(message);
+        this.syncDesktop(message);
         for (const quest of PARTNER_QUESTS) {
             const partner = this.coordinator.partner(quest);
             const progress = this.peer(quest)?.quests[quest];
@@ -90,10 +98,38 @@ export class QuestPartnerships {
         }
     }
 
+    private syncDesktop(message: PartnershipMember): void {
+        const now = this.now();
+        const active = message.available && !!message.activeQuest && isPartnerQuest(message.activeQuest);
+        if (!this.exchange || (active === this.publishing && now < this.nextExchange)) return;
+        const publish = active || this.publishing;
+        this.publishing = active;
+        this.nextExchange = now + (active ? 1000 : 5000);
+        const id = ++this.exchangeId;
+        this.exchange(publish ? message : null).then(rows => {
+            if (this.started && id === this.exchangeId) this.coordinator.receiveDesktop(rows, this.now());
+        }).catch(() => {
+            this.options.log?.('Desktop quest partners unavailable, continuing with local partners');
+        });
+    }
+
     partner(id: string): string { return isPartnerQuest(id) ? this.coordinator.partner(id) : ''; }
+    invited(id: string): boolean { return isPartnerQuest(id) && this.coordinator.invited(id, this.now()); }
     peer(id: string): PartnershipMember | null { return isPartnerQuest(id) ? this.coordinator.peer(id, this.now()) : null; }
     hasLivePartner(id: string): boolean { return this.peer(id) !== null; }
     waitingForPartner(id: string): boolean { return this.peer(id)?.activeQuest === id; }
+
+    evidence(id: string): Record<string, unknown> | undefined {
+        if (!isPartnerQuest(id)) return;
+        const peer = this.peer(id);
+        if (!peer) return { name: this.partner(id) || null, matched: false };
+        const { tile, name } = peer;
+        const progress = peer.quests[id];
+        return {
+            name, matched: true, stage: progress?.stage, hasKey: progress?.hasKey,
+            tile: tile && { x: tile.x, z: tile.z, level: tile.level }
+        };
+    }
 
     pause(): void {
         this.paused = true;

@@ -6,6 +6,7 @@ import { decide, regicide } from '#/bot/api/ai/quests/defs/regicide/index.js';
 import { RG_FLAG, RG_STAGE } from '#/bot/api/ai/quests/defs/regicide/journal.js';
 import { ARROW_TARGET, COAL_TARGET, FOOD_TARGET, RETURN_KIT, ROPE_TARGET, STILL_FOOD, WOOL_TARGET } from '#/bot/api/ai/quests/defs/regicide/supplies.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import { NO_PROGRESS_PARK, ProgressWatchdog, progressSignature } from '#/bot/api/ai/quests/engine/watchdog.js';
 
 // Why: decide() reads only a snapshot, so the routing table is testable end to end without a client.
 type Stack = number | [number, number];
@@ -73,6 +74,42 @@ describe('Regicide decide()', () => {
 
     test('the messenger is waited for before anything else', () => {
         expect(name(decide(snapshot({ stage: RG_STAGE.NOT_STARTED, tile: ARDOUGNE })))).toContain('messenger');
+    });
+
+    test('stage 0 switches to gathering before failed wool purchases at Aemad park the quest', () => {
+        const state = snapshot({
+            journal: 'notStarted', tile: { x: 2613, z: 3294, level: 0 },
+            carried: [[995, 1000]], inv: new Map([['coins', 1000]]), freeSlots: 27,
+            bankCoins: 322327, banked: [[995, 322327], 1275, [954, 2], [882, 9], 590, 233, 952],
+            wornIds: new Set([1161, 1305, 1127, 1197, 1079]), wornNames: ['dragon longsword']
+        });
+        const failures = new ProgressWatchdog();
+        const signature = progressSignature(state);
+        let step = decide(state);
+        expect(step).toMatchObject({ kind: 'buy', item: 'Ball of wool', qty: 4, shop: { npc: 'Aemad' } });
+        while (step.kind === 'buy' && state.noProgress < NO_PROGRESS_PARK) {
+            state.noProgress = failures.noteFailure(signature, signature);
+            if (state.noProgress < NO_PROGRESS_PARK) step = decide(state);
+        }
+        expect(state.noProgress).toBeLessThan(NO_PROGRESS_PARK);
+        expect(step).toMatchObject({ kind: 'grabGround', item: 'Shears' });
+        expect(decide({ ...state, tile: ARDOUGNE }).kind).toBe('buy');
+        expect(decide({ ...state, bankIds: counts([[1759, 4]]) })).toMatchObject({ kind: 'withdraw', items: [{ id: 1759, qty: 4 }] });
+    });
+
+    test('keeps gathering after movement resets progress and spins only the missing balls', () => {
+        const state = snapshot({
+            tile: { x: 3152, z: 3306, level: 0 }, carried: [[1759, 2]], inv: new Map([['ball of wool', 2]])
+        });
+        expect(decide(state)).toMatchObject({ kind: 'grabGround', item: 'Shears' });
+        const atPen = (wool: number) => snapshot({
+            tile: { x: 3197, z: 3266, level: 0 }, carried: [[1759, 2], 1735, [1737, wool]],
+            inv: new Map([['ball of wool', 2], ['shears', 1], ['wool', wool]])
+        });
+        expect(name(decide(atPen(1)))).toContain('shear');
+        expect(name(decide(atPen(2)))).toContain('spin');
+        expect(decide(snapshot({ tile: ARDOUGNE, carried: [[1759, 4], 1735], inv: new Map([['ball of wool', 4], ['shears', 1]]) })))
+            .toMatchObject({ kind: 'buy', item: 'Bronze pickaxe' });
     });
 
     test('a pack short of the kit is stopped on the mainland, not at the palisade', () => {
@@ -289,6 +326,57 @@ describe('Regicide bomb chain', () => {
     test('the limestone is burned at a furnace the forest does not have', () => {
         const step = onMainland([...CARRIED_OUT, RG_ITEM.COOKED_RABBIT.id, RG_ITEM.LIMESTONE.id]);
         expect(name(step)).toContain('burn the limestone');
+    });
+
+    test('stage 11 checks the bank at the furnace when the pack has no limestone or quicklime', () => {
+        const state = snapshot({
+            stage: 11, tile: { x: 2601, z: 3309, level: 0 }, bankKnown: false, noProgress: 8,
+            carried: [861, 1619, 3208, [995, 881], 3224, 3230, 1931, 3220, 1275, [954, 2], [882, 9], 590, 233, 952],
+            wornIds: new Set([87, 1305, 1135, 1099, 1065, 89]), wornNames: ['dragon longsword']
+        });
+        expect(decide(state)).toMatchObject({ kind: 'scanBank', bank: RG_TILE.ARDOUGNE_BANK });
+    });
+
+    test.each([3211, 3213, 3214])('recovers banked ingredient %i before making another crossing', id => {
+        const step = decide(snapshot({
+            stage: 11, tile: ARDOUGNE, carried: [...CARRIED_OUT, 3228, 233], banked: [id]
+        }));
+        expect(step).toMatchObject({ kind: 'withdraw', items: [{ id, qty: 1 }] });
+    });
+
+    test('stage 11 withdraws and equips a banked weapon before re-entering the pass', () => {
+        const state = snapshot({
+            stage: 11, tile: ARDOUGNE, wornNames: [], freeSlots: 5, mining: 31, ranged: 5,
+            carried: [1783, [995, 854], [1759, 4], 1271, [954, 3], [882, 10], 590, 233, 845, 952, [379, 8]],
+            banked: [1305, 1127, [379, 28]], bank: new Map([['dragon longsword', 1], ['rune platebody', 1], ['lobster', 28]])
+        });
+        expect(decide(state)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Dragon longsword', qty: 1 }] });
+        expect(name(decide({ ...state, tile: PASS }))).toContain('melee weapon');
+        const drawn = { ...state, bank: new Map([['rune platebody', 1], ['lobster', 28]]), bankIds: counts([1127, [379, 28]]) };
+        expect(name(decide({
+            ...drawn, inv: new Map([['dragon longsword', 1]]), invIds: new Map(state.invIds).set(1305, 1), freeSlots: 4
+        }))).toBe('wear dragon longsword');
+        expect(name(decide({ ...drawn, worn: new Set(['dragon longsword']), wornIds: new Set([1305]) }))).toContain('Underground Pass');
+    });
+
+    test('with no banked limestone, resumes gathering through the pass without replacing woven wool', () => {
+        const state = snapshot({
+            stage: 11, tile: ARDOUGNE,
+            carried: [861, 3224, 1931, 3220, 1265, [954, 3], [882, 10], 590, 233, 952, [385, 8]]
+        });
+        expect(name(decide(state))).toContain('Underground Pass');
+        expect(name(decide({ ...state, tile: PASS }))).toContain('Underground Pass');
+        expect(name(decide({ ...state, tile: ELF_CAMP }))).toContain('rabbit');
+    });
+
+    test('recovering quicklime alone still leaves the rabbit and sulphur to gather before the coal run', () => {
+        const carried: Stack[] = [...KIT, 3224, 3220, 3214];
+        const state = snapshot({ stage: 11, tile: ARDOUGNE, carried });
+        expect(name(decide(state))).toContain('Underground Pass');
+        expect(decide({ ...state, bankIds: counts([3228]) })).toMatchObject({ kind: 'withdraw', items: [{ id: 3228 }] });
+        const withRabbit = { ...state, invIds: counts([...carried, 3228]) };
+        expect(name(decide(withRabbit))).toContain('Underground Pass');
+        expect(decide({ ...withRabbit, bankIds: counts([3215]) })).toMatchObject({ kind: 'withdraw', items: [{ id: 3215 }] });
     });
 
     test('the quicklime is ground into the pot carried out of the forest', () => {

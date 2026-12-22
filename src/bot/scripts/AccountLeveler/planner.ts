@@ -9,7 +9,7 @@ import { SECONDARY_LOOT } from './loot.js';
 import { GATHER_WOODS } from './catalog.js';
 import { featherPlan, flaxPlan, supplierProduction } from './economyProduction.js';
 import { marketOrderQuantity } from './marketLots.js';
-import { crowdBlocked, gatheringFiremakingYews } from './crowding.js';
+import { crowdBlocked, finishCrowdedBatch } from './crowding.js';
 import { trainingPotionPlans } from './trainingPotions.js';
 import { hardCluePlan } from './hardClues.js';
 import { canResumeObjective, earlyMeleeStep, enabledSkills, isMeleeSkill } from './priority.js';
@@ -28,13 +28,14 @@ export const emptyMemory = (): SessionMemory => ({ objective: null, recent: [], 
 const LOST_CITY = questRecord('zanaris');
 
 export function resolveActivity(s: LevelerSnapshot, plan: ActivityPlan, memory: SessionMemory, random: () => number, chain: string[] = []): Decision {
-    if (!gatheringFiremakingYews(plan) && crowdBlocked(plan, memory, s.now)) return { kind: 'blocked', reason: plan.label + ' is on cooldown because the area was crowded' };
+    if (!finishCrowdedBatch(plan) && crowdBlocked(plan, memory, s.now)) return { kind: 'blocked', reason: plan.label + ' is on cooldown because the area was crowded' };
     if (chain.includes(plan.id)) return { kind: 'blocked', reason: `Supply dependency cycle: ${[...chain, plan.id].join(' -> ')}` };
     if (usesActivityCooldown(plan) && (memory.cooldowns[plan.id] ?? 0) > s.now) return { kind: 'blocked', reason: `${plan.label} is cooling down after a failed attempt` };
     let budget = 0;
     let marketNeed: { item: string; id: number; count: number } | undefined;
     const reserve = Math.max(SHOPPING_RESERVE, plan.needs.find(need => need.item === 'Coins')?.count ?? 0);
     for (const need of plan.needs) {
+        if (plan.optionalTravelFood && need.item === plan.food) continue;
         const owned = stockOf(s, requirementKey(need));
         const emptyVials = need.item === 'Vial of water' ? stockOf(s, 'Vial') : 0;
         const missing = need.count - owned - emptyVials;
@@ -191,7 +192,10 @@ export function cashSaleItem(s: LevelerSnapshot, memory: SessionMemory): string 
 export function cashDecision(s: LevelerSnapshot, memory: SessionMemory, random = Math.random): Decision {
     if (!s.bankReady) return { kind: 'refresh' };
     const lot = cashSaleItem(s, memory);
-    if (lot) return s.seersWorld ? lotSale(s, lot, ECONOMY_SALE_LOT) : { kind: 'blocked', reason: 'Waiting for a market trip to World 1' };
+    if (lot) {
+        if (!s.seersWorld) return { kind: 'blocked', reason: 'Waiting for a market trip to World 1' };
+        return lotSale(s, lot, lot === 'Air rune' ? 10_000 : ECONOMY_SALE_LOT);
+    }
     const local = { ...s, marketItem: undefined };
     const supplies = supplierProduction(local, memory, random).flatMap(plan => {
         if (!plan.output) return [];

@@ -72,6 +72,21 @@ test('unknown quest progress does not advertise a guessed gang to other bots', (
     expect(bot.partnershipSnapshot().quests.blackarmgang?.eligible).toBe(false);
 });
 
+test('partner snapshots count banked keys only after a successful bank read', () => {
+    const bot = new AIOQuester();
+    const engine = bot['engine'] = new QuestEngine(bot);
+    const count = spyOn(Inventory, 'countById').mockReturnValue(0);
+    try {
+        engine['lastBankIdCounts'].set(1586, 1);
+        expect(bot.partnershipSnapshot().quests.hero?.hasKey).toBe(false);
+        engine['bankKnown'] = true;
+        expect(bot.partnershipSnapshot().quests.hero?.hasKey).toBe(true);
+        expect(bot.partnershipSnapshot().quests.blackarmgang?.hasKey).toBe(false);
+        engine['lastBankIdCounts'].set(759, 1);
+        expect(bot.partnershipSnapshot().quests.blackarmgang?.hasKey).toBe(true);
+    } finally { count.mockRestore(); }
+});
+
 test('partner snapshots distinguish the exact Arrav and Hero key IDs', () => {
     const bot = new AIOQuester();
     const count = spyOn(Inventory, 'countById').mockImplementation(id => id === 759 ? 1 : 0);

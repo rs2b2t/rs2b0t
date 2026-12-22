@@ -345,6 +345,7 @@ export const digsite: QuestModule = {
     bank: DIG_TILE.VARROCK_BANK,
     // Why: 9 of the 10 items are stolen, panned, dug or mixed at the stage that needs them, which the engine's up-front provisioning can't express.
     ownsInventory: true,
+    fullBankTools: [DIG_ID.CHISEL, DIG_ID.PESTLE, DIG_ID.TINDERBOX],
     tools: ['coins', 'trowel', 'specimen jar', 'specimen brush', 'panning tray', 'rope', 'vial', 'pestle and mortar', 'tinderbox', 'chisel'],
     // Literals: this object is built at import, when QuestFood.name still holds its default.
     sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.5 },

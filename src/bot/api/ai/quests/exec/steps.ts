@@ -1,6 +1,7 @@
 import { findSceneTarget } from '../../../walking/Reach.js';
 import type { WorldTile } from '../../../../adapter/ClientAdapter.js';
 import { Execution } from '../../../execution/Execution.js';
+import { EventSignal } from '../../../execution/EventSignal.js';
 import { Game } from '../../../game/Game.js';
 import Tile from '../../../../geometry/Tile.js';
 import { Bank } from '../../../bank/Bank.js';
@@ -16,11 +17,12 @@ import { Locs } from '../../../locs/Locs.js';
 import { Npcs } from '../../../npcs/Npcs.js';
 import { Traversal } from '../../../walking/Traversal.js';
 import { QUEST_ROCK_TYPES, ROCK_TYPES } from '../../../../data/miningRocks.js';
+import { leavePothole } from '../defs/junglepotion.js';
 import type { QuestStep } from '../engine/types.js';
 import { gotoNpc, talkThrough, type LadderHop } from './primitives.js';
 import { buyPurseTopUp } from '../engine/provisioning.js';
 import { NO_ROOM } from '../engine/room.js';
-import { depositForRoom, roomForWithdraw } from './room.js';
+import { depositForRoom, drawToolsForBankSpace, roomForWithdraw } from './room.js';
 import { runFightStep } from './fight.js';
 
 /** How deep into the straight-line shortlist to look before giving up. */
@@ -54,6 +56,7 @@ async function reachableBank(from: WorldTile, log: (m: string) => void): Promise
 }
 
 export async function openBankLeg(noBankMsg: string, override: Tile | undefined, log: (m: string) => void): Promise<boolean> {
+    if (!(await leavePothole(log))) return false;
     const here = Game.tile();
     const bankTile = override ?? (here ? await reachableBank(here, log) : undefined);
     if (!bankTile) {
@@ -72,6 +75,15 @@ async function ensureAt(anchor: Tile, radius: number, log: (m: string) => void):
         return true;
     }
     return Traversal.walkResilient(anchor, { radius, attempts: 3, timeoutMs: 90_000, log });
+}
+
+async function waitForRestock(item: string, ticks: number, log: (m: string) => void): Promise<boolean> {
+    const stock = () => Shop.stock().find(row => row.name.toLowerCase() === item.toLowerCase())?.count;
+    if (stock() !== 0) return true;
+    log(`buy: waiting for ${item} to restock`);
+    const interrupted = () => EventSignal.pending() || !Shop.isOpen();
+    const ready = await Execution.delayUntilTicks(() => interrupted() || (stock() ?? 0) > 0, ticks);
+    return ready && !interrupted();
 }
 
 export async function executeStep(step: QuestStep, hops: LadderHop[], log: (m: string) => void): Promise<boolean> {
@@ -232,6 +244,7 @@ export async function executeStep(step: QuestStep, hops: LadderHop[], log: (m: s
                 return step.keep.some(k => step.exactKeep ? n === k.toLowerCase() : n.includes(k.toLowerCase()));
             };
             let ok = await Bank.backpackReady(undefined, log);
+            if (ok && step.fullBankTools) ok = await drawToolsForBankSpace(step.fullBankTools, keepIds);
             if (ok) {
                 await Bank.depositAllMatching((name, id) => !kept(name, id), log);
                 ok = await Bank.backpackReady(undefined, log)
@@ -283,9 +296,13 @@ export async function executeStep(step: QuestStep, hops: LadderHop[], log: (m: s
             }
             const item = step.alternative && !Shop.stock().some(row => row.name.toLowerCase() === step.item.toLowerCase() && row.count > 0)
                 ? step.alternative : step.item;
-            await Shop.buy(item, step.qty);
+            if (!step.restockTicks || await waitForRestock(item, step.restockTicks, log)) {
+                await Shop.buy(item, step.qty);
+            }
             await Shop.close();
-            return owned() > before;
+            const bought = owned() > before;
+            if (step.restockTicks && bought) Execution.noteProgress();
+            return bought;
         }
         case 'mineRock': {
             const before = Inventory.count(step.item);

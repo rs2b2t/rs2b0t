@@ -1,4 +1,4 @@
-import { FOOD_OPTIONS, foodHealAmount, isFoodItem, shouldEatToUseFood } from '../../api/combat/food.js';
+import { FOOD_OPTIONS, foodHealAmount, isEdibleFood, isFoodItem, shouldEatToUseFood } from '../../api/combat/food.js';
 import type { WorldTile } from '../../adapter/ClientAdapter.js';
 import { actions, reader } from '../../adapter/ClientAdapter.js';
 import type { Task } from '../../api/bot/Bot.js';
@@ -118,7 +118,7 @@ async function ensureRetaliateOff(log: (m: string) => void): Promise<void> {
 }
 
 function foodCount(): number {
-    return Inventory.items().filter(i => isFoodItem(i.name, FOOD)).length;
+    return Inventory.items().filter(i => isEdibleFood(i, FOOD)).length;
 }
 
 function needEat(): boolean {
@@ -489,7 +489,7 @@ class EatFood implements Task {
             if (!needEat()) {
                 return;
             }
-            const food = Inventory.items().find(i => isFoodItem(i.name, FOOD));
+            const food = Inventory.items().find(i => isEdibleFood(i, FOOD));
             if (!food) {
                 return;
             }

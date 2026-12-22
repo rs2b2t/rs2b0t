@@ -20,6 +20,7 @@ import { MINER_SETTINGS } from './GatheringBot/MinerSettings.js';
 import EdgevilleMonkeyBars, { EDGEVILLE_MONKEYBARS_SETTINGS } from './EdgevilleMonkeyBars/EdgevilleMonkeyBars.js';
 import type { ScriptMeta } from '../runtime/ScriptRegistry.js';
 import AgilityBot from './AgilityBot/AgilityBot.js';
+import ArdyMassacre, { SETTINGS as MASSACRE_SETTINGS } from './ArdyMassacre/ArdyMassacre.js';
 import ArdyFighter, { SETTINGS as ARDY_SETTINGS } from './ArdyFighter/ArdyFighter.js';
 import AutoFighter, { SETTINGS as AUTOFIGHTER_SETTINGS } from './AutoFighter/AutoFighter.js';
 import ArdyThiever, { SETTINGS as ARDYTHIEVER_SETTINGS } from './ArdyThiever/ArdyThiever.js';
@@ -303,6 +304,15 @@ builtins.push({
     tags: ['sheep', 'wool', 'shearing', 'banking', 'gathering'],
     settingsSchema: JIVEBALLS_SETTINGS,
     create: () => new JiveBalls()
+});
+
+builtins.push({
+    name: 'ArdyMassacre',
+    description: 'Camp a Knight, Paladin or Hero spawn or patrol East Ardougne market, prioritizing NPCs being pickpocketed. Equip banked melee gear, stock food and super potions, collect selected loot and solve clues.',
+    category: 'Combat',
+    tags: ['ardougne', 'melee', 'market', 'clues'],
+    settingsSchema: MASSACRE_SETTINGS,
+    create: () => new ArdyMassacre()
 });
 
 builtins.push({
@@ -648,7 +658,7 @@ builtins.push({
 builtins.push({
     name: 'PotionMaker',
     description:
-        'Brews up to 14 potions per bank trip. Select a herb and secondary from the dropdowns or enter their names with Custom.',
+        'Select a potion to brew up to 14 per bank trip. The recipe determines both ingredients.',
     category: 'Herblore',
     tags: ['herblore', 'potion', 'banking', 'members', 'afk'],
     settingsSchema: POTION_MAKER_SETTINGS,

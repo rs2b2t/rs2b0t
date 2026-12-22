@@ -11,9 +11,9 @@ function snapshot(levels: Record<string, number> = {}): LevelerSnapshot {
 }
 const method = (s: LevelerSnapshot, skill: string, recent: string[] = [], random = 0) => methodFor(s, skill, { ...emptyMemory(), recent }, () => random)!;
 
-function transit(plan: ActivityPlan) {
+function transit(plan: ActivityPlan, food = 12) {
     expect(plan.food).toBe('Shrimps');
-    expect(plan.needs.find(need => need.item === 'Shrimps')?.carry).toBe(12);
+    expect(plan.needs.find(need => need.item === 'Shrimps')?.carry).toBe(food);
     expect(plan.needs.find(need => need.item === 'Coins')).toMatchObject({ count: 200, carry: 200 });
     expect(plan.travel?.x).toBeLessThan(2900);
 }
@@ -45,7 +45,7 @@ test('mining keeps copper and tin below 30, then uses the verified Fight Arena i
     const iron = method(s, 'mining');
     expect(iron.settings).toMatchObject({ rocks: ['Iron'], location: 'Fight Arena Mine' });
     expect(iron.travel).toMatchObject({ x: 2612, z: 3092, level: 0 });
-    transit(iron);
+    transit(iron, 4);
 });
 
 test('cooking rotates between supported member ranges and avoids its recent camp', () => {

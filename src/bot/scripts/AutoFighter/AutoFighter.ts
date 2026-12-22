@@ -16,20 +16,20 @@ import {
 import { attackRangeFor, bodyOrigin, gapTo } from '../../api/combat/hunting/logic.js';
 import { ArmAutocast } from '../../api/tasks/ArmAutocast.js';
 import { castsAvailable, runeWithdrawList } from '../../api/combat/CombatStyleLogic.js';
-import { foodHealAmount } from '../../api/combat/food.js';
+import { foodCount as countFood, foodHealAmount, isEdibleFood } from '../../api/combat/food.js';
 import { Special } from '../../api/combat/Special.js';
 import { SPELL_DB } from '../../data/spelldb.js';
 import { ChatDialog } from '../../api/ui/dialogue/ChatDialog.js';
 import { Skills } from '../../api/skills/Skills.js';
 import { Inventory } from '../../api/inventory/Inventory.js';
-import { Equipment } from '../../api/equipment/Equipment.js';
+import { Equipment, gearKey } from '../../api/equipment/Equipment.js';
 import { withdrawTo } from '../../api/bank/withdrawTo.js';
 import { Bank } from '../../api/bank/Bank.js';
 import { BankTeleport, BANK_TELEPORT_OPTIONS, bankTeleportSupplies } from '../../api/bank/BankTeleport.js';
 import { dragonMeleeStyle } from '../../api/combat/dragonStyle.js';
 import { Paint } from '../../paint/Paint.js';
 import { ScriptRunner } from '../../runtime/ScriptRunner.js';
-import { Traversal } from '../../api/walking/Traversal.js';
+import { Traversal, type WalkResilientOptions } from '../../api/walking/Traversal.js';
 import { Navigator } from '../../event/webwalk/Navigator.js';
 import { EventSignal } from '../../api/execution/EventSignal.js';
 import { Sustain } from '../../api/sustain/Sustain.js';
@@ -42,7 +42,7 @@ import { matchesEntityName } from '../../api/query/Query.js';
 import { SettingsStore, type SettingsSchema } from '../../runtime/Settings.js';
 import { restockTravelSupplies, type TravelSupply } from './travelSupplies.js';
 import Tile from '../../geometry/Tile.js';
-import { countMatching, matchesAny, shouldBank, shouldEat, shouldPanic } from '../../api/inventory/packRules.js';
+import { matchesAny, shouldBank, shouldEat, shouldPanic } from '../../api/inventory/packRules.js';
 import {
     autoBankEnabled,
     BANKING_OPTIONS,
@@ -64,7 +64,7 @@ import {
     START_POSITION,
     wantsAutoFighterLoot
 } from './AutoFighterData.js';
-import { clueRequirements, missingClueRequirements } from '../../api/ai/clues/requirements.js';
+import { clueRequirements, missingClueRequirements, questSnapshot } from '../../api/ai/clues/requirements.js';
 import { Quests } from '../../api/ui/questlog/Quests.js';
 import { SolveClue } from '../../api/ai/clues/SolveClue.js';
 import { paintClueProgress } from '../../api/ai/clues/cluePaint.js';
@@ -226,7 +226,7 @@ function isAvoidedHerb(id: number): boolean {
 }
 
 function foodCount(): number {
-    return countMatching(Inventory.items(), [FOOD]);
+    return countFood(Inventory.items(), FOOD);
 }
 function needEat(): boolean {
     return shouldEat(Skills.effective('hitpoints'), Skills.level('hitpoints'), foodHealAmount(FOOD), foodCount());
@@ -310,27 +310,53 @@ export function shouldKeepBankItem(name: string, id: number, food: string, bankC
 export default class AutoFighter extends TaskBot {
     override loopDelay = 600;
 
-    private kills = 0;
+    protected kills = 0;
     private betweenFights = false;
-    private opponent: { index: number; id: number } | null = null;
-    private looted = 0;
+    protected requireDamageForKill = false;
+    protected opponent: { index: number; id: number; xp: number } | null = null;
+    protected looted = 0;
     private buried = 0;
     private specials = 0;
-    private eats = 0;
-    private trips = 0;
-    private deaths = 0;
-    private cluesSolved = 0;
-    private solveClue: SolveClue | undefined;
+    protected eats = 0;
+    protected trips = 0;
+    protected deaths = 0;
+    protected cluesSolved = 0;
+    protected solveClue: SolveClue | undefined;
     bankAfterSolve = false;
     bankFoodEmpty = false;
     private supplyEmpty = false;
     travelSupplies: TravelSupply[] = [];
+    travelZones?: WalkResilientOptions['avoidZones'];
+    bankForBoosts = false;
     potions = new FighterPotions([], message => this.log(message));
-    private status = 'starting';
+    protected status = 'starting';
     private readonly fight = new Fight(this);
+    needsKit = false;
+    prepareKit?(): Promise<{ food: string; gear: string[] } | null>;
+    pickClueFood?(target: number): string;
+    attackWaitMs?(target: Npc): number;
+    protected beforeCombat(): Task[] { return []; }
+
+    bankForTrip(here: WorldTile | null): Promise<BankLocation | null> {
+        return pickBank(here);
+    }
+    claimedByOther(npc: Npc): boolean {
+        return npc.targetsAnotherPlayer();
+    }
+    inCamp(npc: Npc): boolean {
+        return npc.tile().distanceTo(ANCHOR) <= LEASH;
+    }
+    returnRadius = 3;
+    returnWhenIdle(here: WorldTile): boolean {
+        return ANCHOR.distanceTo(here) > (this.delegated ? LEASH : LEASH + 6);
+    }
+
+    chooseTarget(targets: Npc[], reachable: (npc: Npc) => boolean): Npc | null {
+        return targets.find(reachable) ?? targets[0] ?? null;
+    }
     private readonly lootDrops = new LootDrops(this);
     readonly gear = new ReequipGear(this);
-    private startedAt = Date.now();
+    protected startedAt = Date.now();
     private lastBankAt = Date.now();
     private xpAtStart = 0;
     private combatXpLast = 0;
@@ -376,17 +402,18 @@ export default class AutoFighter extends TaskBot {
         }
         // Why: pre-#195 saves stored attack/strength/controlled/defence in combatStyle.
         // Why: settings option validation coerces those to the default "melee" and leaves meleeStyle at strength, so Defence and the rest are ignored (#461).
-        const rawCombatStyle = this.delegated ? this.settings.str('combatStyle', 'melee') : SettingsStore.displayString('AutoFighter', 'combatStyle', SETTINGS.combatStyle!);
-        const rawMeleeStyle = this.delegated ? this.settings.str('meleeStyle', 'strength') : SettingsStore.saved('AutoFighter', 'meleeStyle');
+        const useSavedStyle = !this.delegated && !this.prepareKit;
+        const rawCombatStyle = !useSavedStyle ? this.settings.str('combatStyle', 'melee') : SettingsStore.displayString('AutoFighter', 'combatStyle', SETTINGS.combatStyle!);
+        const rawMeleeStyle = !useSavedStyle ? this.settings.str('meleeStyle', 'strength') : SettingsStore.saved('AutoFighter', 'meleeStyle');
         const split = resolveSplitCombatSettings(rawCombatStyle, rawMeleeStyle);
         STYLE = split.kind;
         MELEE_STYLE = split.meleeStyle;
         BANK_TELEPORT = this.settings.str('bankTeleport', 'Off');
-        if (!this.delegated && split.legacyMigrated !== null) {
+        if (useSavedStyle && split.legacyMigrated !== null) {
             SettingsStore.save('AutoFighter', 'combatStyle', 'melee');
             SettingsStore.save('AutoFighter', 'meleeStyle', split.legacyMigrated);
             this.log(`migrated legacy combatStyle='${rawCombatStyle.trim()}' → meleeStyle='${split.legacyMigrated}'`);
-        } else if (!this.delegated && tryParseCombatStyle(rawCombatStyle) !== null) {
+        } else if (useSavedStyle && tryParseCombatStyle(rawCombatStyle) !== null) {
             // storage still has a training-style value but meleeStyle already set, rewrite combatStyle only
             SettingsStore.save('AutoFighter', 'combatStyle', 'melee');
         }
@@ -403,7 +430,9 @@ export default class AutoFighter extends TaskBot {
         this.travelSupplies = [...(coins ? [{ item: 'Coins', count: coins }] : []),
             ...this.settings.list('travelItems').filter(item => item.trim().length > 0 && item.toLowerCase() !== 'coins').map(item => ({ item, count: 1 }))];
 
+        const panic = new PanicRetreat(this);
         this.solveClue = new SolveClue({
+            shouldRetreat: () => panic.validate(),
             log: m => this.log(m),
             setStatus: s => {
                 if (s === 'clue solved') {
@@ -418,12 +447,13 @@ export default class AutoFighter extends TaskBot {
                 if (this.settings.num('abandonClueId', -1) === id || !this.settings.bool('allowClueWilderness', true) && clueRequirements(id).wilderness) return 'abandon';
                 const requirements = missingClueRequirements(id, {
                     levels: Object.fromEntries(Object.keys(clueRequirements(id).skills).map(skill => [skill, Skills.level(skill)])),
-                    quests: Object.fromEntries(Quests.all().map(quest => [quest.name, quest.status === 'complete']))
+                    ...questSnapshot(Quests.all())
                 });
                 return requirements.quests.length || Object.keys(requirements.skills).length ? 'prepare' : undefined;
             },
             isFood: n => matchesAny(n, [FOOD]),
             foodName: () => FOOD,
+            pickFood: target => { FOOD = this.pickClueFood?.(target) || FOOD; },
             foodWithdraw: () => FOOD_WITHDRAW,
             enabled: () => SOLVE_CLUES,
             retryAbandoned: this.delegated,
@@ -437,7 +467,7 @@ export default class AutoFighter extends TaskBot {
                 return;
             }
             if (needEat()) {
-                const food = Inventory.items().find(i => matchesAny(i.name, [FOOD]));
+                const food = Inventory.items().find(i => isEdibleFood(i, FOOD));
                 if (food) {
                     const before = Skills.effective('hitpoints');
                     if (await food.interact('Eat')) {
@@ -479,13 +509,14 @@ export default class AutoFighter extends TaskBot {
             }),
             new EnableAutoRetaliate(this),
             new EatFood(this),
-            new PanicRetreat(this),
+            panic,
             new DrinkPotions(this),
             new BuryBones(this),
             this.lootDrops,
             this.gear,
             this.solveClue!,
             new BankRun(this),
+            ...this.beforeCombat(),
             new SetAttackStyle(this),
             new ArmAutocast(this, {
                 enabled: () => STYLE === 'mage',
@@ -514,7 +545,7 @@ export default class AutoFighter extends TaskBot {
     }
 
     override stallDetails(): string {
-        return `${this.status}, camp ${ANCHOR} r${LEASH}, ${STYLE}, combat=${Game.inCombat()}, facing=${reader.selfFaceEntity()}, resume=${this.resumeAttack}, ${this.fight.targetDetails()}`;
+        return `${this.status}, camp ${ANCHOR} r${LEASH}, ${STYLE}, combat=${Game.inCombat()}, facing=${reader.selfFaceEntity()}, resume=${this.resumeAttack}, pickup=${this.lootDrops.lastPickup}, ${this.fight.targetDetails()}`;
     }
 
     override onPaint(ctx: CanvasRenderingContext2D): void {
@@ -549,14 +580,15 @@ export default class AutoFighter extends TaskBot {
     }
     countKill(): void {
         if (!this.opponent) return;
+        if (!this.requireDamageForKill || this.combatXpTotal() > this.opponent.xp) this.kills++;
         this.opponent = null;
         this.resumeAttack = true;
-        this.kills++;
         this.betweenFights = true;
     }
     beginFight(npc?: Npc): void {
         this.betweenFights = false;
-        this.opponent = npc ? { index: npc.index, id: npc.id } : null;
+        if (npc && this.opponent?.index === npc.index && this.opponent.id === npc.id) return;
+        this.opponent = npc ? { index: npc.index, id: npc.id, xp: this.requireDamageForKill ? this.combatXpTotal() : 0 } : null;
     }
 
     combatActive(): boolean {
@@ -592,6 +624,11 @@ export default class AutoFighter extends TaskBot {
     }
     canRecoverAmmo(): boolean {
         return STYLE === 'range' && !this.combatActive() && this.lootDrops.find(true) !== null;
+    }
+    waitingForTarget(): boolean {
+        return !this.died && !Game.inCombat() && !Bank.isOpen()
+            && !ChatDialog.isOpen() && !EventSignal.pending() && !needEat() && Skills.hpFraction() >= PANIC_AT
+            && !this.fight.findTarget();
     }
     needsBankBeforeTravel(): boolean {
         return new BankRun(this).reason() !== null;
@@ -662,6 +699,7 @@ class EnableAutoRetaliate implements Task {
 
 class LootDrops implements Task {
     readonly label = 'Loot drops';
+    lastPickup = 'none';
     private skipped = new Map<string, number>();
     private stuck = new Map<string, { first: number; last: number }>();
     constructor(private bot: AutoFighter) {}
@@ -711,6 +749,7 @@ class LootDrops implements Task {
             what: drop.name ?? 'loot',
             log: message => this.bot.log(message)
         });
+        this.lastPickup = `${id}:${status} at ${tile} (${before} to ${count()})`;
         if (status === 'done' && count() > before) {
             this.skipped.delete(key);
             this.stuck.delete(key);
@@ -754,7 +793,7 @@ class EatFood implements Task {
             if (!needEat()) {
                 return;
             }
-            const food = Inventory.items().find(i => matchesAny(i.name, [FOOD]));
+            const food = Inventory.items().find(i => isEdibleFood(i, FOOD));
             if (!food) {
                 return;
             }
@@ -791,7 +830,7 @@ class PanicRetreat implements Task {
     async execute(): Promise<void> {
         await BankTeleport.cast(BANK_TELEPORT, message => this.bot.log(message));
         const here = Game.tile();
-        const bank = await pickBank(here);
+        const bank = await this.bot.bankForTrip(here);
         if (!bank) {
             return;
         }
@@ -801,7 +840,7 @@ class PanicRetreat implements Task {
         if (forced && bank !== forced) {
             this.bot.log(`bank: ${forced.name} is locked — using ${bank.name} instead`);
         }
-        await Traversal.walkResilient(bank.tile, { radius: 3, attempts: 4, timeoutMs: 180_000, log: m => this.bot.log(`  ${m}`) });
+        await Traversal.walkResilient(bank.tile, { avoidZones: this.bot.travelZones, radius: 3, attempts: 4, timeoutMs: 180_000, log: m => this.bot.log(`  ${m}`) });
         if (await openBank(bank, m => this.bot.log(`  ${m}`))) {
             if (!(await this.bot.restockTravel())) return;
             await restockFood();
@@ -872,15 +911,19 @@ class BankRun implements Task {
         if (STYLE === 'mage') supplies.push(...runeWithdrawList(SPELL, wieldedNames(), 1).map(cost => cost.rune));
         const ammo = STYLE === 'range' ? [AMMO] : [];
         const regular = buryRegularBones();
-        return (name, id) => shouldKeepBankItem(name, id, FOOD, BANK_COMMON, ammo, supplies, regular, BURY_BIG_BONES, BURY_BABY_DRAGON_BONES);
+        const notes = new Set(Inventory.items().filter(i => i.noted).map(i => i.id));
+        return (name, id) => !notes.has(id) && shouldKeepBankItem(name, id, FOOD, BANK_COMMON, ammo, supplies, regular, BURY_BIG_BONES, BURY_BABY_DRAGON_BONES);
     }
 
     reason(): string | null {
+        if (this.bot.needsKit) return 'prepare combat kit';
         if (this.bot.bankAfterSolve) return 'clue finished';
         if (fullyOutOfSupplies()) return STYLE === 'mage' ? `no casts left for ${SPELL}` : `out of ${AMMO}`;
         if (foodCount() === 0 && FOOD_WITHDRAW > 0 && !this.bot.bankFoodEmpty) return 'out of food';
         if (STYLE !== 'melee' && needStyleSupplies() && !this.bot.supplyKnownEmpty()) return `supplies below threshold (${supplyMetric()} < ${restockThreshold()})`;
         if (!AUTO_BANK) return null;
+        const refill = this.bot.bankForBoosts && this.bot.potions.refillDue();
+        if (refill) return `out of ${refill.potion.skill} potions and boost has faded`;
         const keep = this.keepItems();
         const lootSlots = Inventory.items().filter(item => item.name && isLoot(item.name) && !keep(item.name, item.id)).length;
         if (shouldBank(lootSlots, BANK_AT, Inventory.isFull())) return `${lootSlots} depositable loot slots (${Inventory.isFull() ? 'pack full' : 'loot threshold reached'})`;
@@ -895,7 +938,7 @@ class BankRun implements Task {
         this.bot.log(`BankRun triggered: ${reason}`);
         await BankTeleport.cast(BANK_TELEPORT, message => this.bot.log(message));
         const here = Game.tile();
-        const bank = await pickBank(here);
+        const bank = await this.bot.bankForTrip(here);
         if (!bank) {
             this.bot.bankAfterSolve = false;
             return;
@@ -906,11 +949,18 @@ class BankRun implements Task {
         if (forced && bank !== forced) {
             this.bot.log(`bank: ${forced.name} is locked — using ${bank.name} instead`);
         }
-        if (!(await Traversal.walkResilient(bank.tile, { radius: 3, attempts: 4, timeoutMs: 300_000, log: m => this.bot.log(`  ${m}`) }))) {
+        if (!(await Traversal.walkResilient(bank.tile, { avoidZones: this.bot.travelZones, radius: 3, attempts: 4, timeoutMs: 300_000, log: m => this.bot.log(`  ${m}`) }))) {
             return;
         }
         if (!(await openBank(bank, m => this.bot.log(`  ${m}`)))) {
             return;
+        }
+        if (this.bot.prepareKit) {
+            this.bot.needsKit = true;
+            const kit = await this.bot.prepareKit();
+            if (!kit) return;
+            TRACKED_GEAR = kit.gear;
+            FOOD = kit.food;
         }
         const keep = this.keepItems();
         await Bank.depositAllMatching((name, id) => !keep(name, id), m => this.bot.log(`  ${m}`));
@@ -918,10 +968,15 @@ class BankRun implements Task {
         await this.bot.potions.restock(Math.max(0, FOOD_WITHDRAW - foodCount()));
         await restockFood();
         if (foodCount() === 0 && FOOD_WITHDRAW > 0) {
+            if (this.bot.prepareKit) return;
             this.bot.bankFoodEmpty = true;
             this.bot.log(`no '${FOOD}' in the bank — fighting on without food (foodless safety disarmed)`);
         }
         await this.restockStyleSupplies();
+        if (this.bot.prepareKit) {
+            if (!await BankTeleport.depart(ANCHOR, [], this.bot.travelZones, m => this.bot.log(m))) return;
+            this.bot.needsKit = false;
+        }
         this.bot.bankAfterSolve = false;
         this.bot.countTrip();
         if (fullyOutOfSupplies() || STYLE === 'mage' && this.bot.delegated && needStyleSupplies()) {
@@ -932,8 +987,8 @@ class BankRun implements Task {
         }
         this.bot.setStatus('heading back to the spot');
         // Why: an open bank left behind blocks eating and fighting at the anchor.
-        await Bank.close();
-        await Traversal.walkResilient(ANCHOR, { radius: 3, attempts: 4, timeoutMs: 300_000, log: m => this.bot.log(`  ${m}`) });
+        if (Bank.isOpen() && !await Bank.close()) return;
+        await Traversal.walkResilient(ANCHOR, { avoidZones: this.bot.travelZones, radius: 3, attempts: 4, timeoutMs: 300_000, log: m => this.bot.log(`  ${m}`) });
     }
 
     private async restockStyleSupplies(): Promise<void> {
@@ -1082,7 +1137,7 @@ class ReequipGear implements Task {
     }
     validate(): boolean {
         if (this.bot.clueInProgress()) return false;
-        return this.reloadDue() || this.candidates().some(g => !Equipment.contains(g) && Inventory.first(g) !== null);
+        return this.reloadDue() || this.candidates().some(g => !Equipment.contains(g) && Inventory.first(gearKey(g), 'unnoted') !== null);
     }
     async execute(): Promise<void> {
         if (this.reloadDue() && Equipment.contains(AMMO)) {
@@ -1094,7 +1149,7 @@ class ReequipGear implements Task {
             if (Equipment.contains(item)) {
                 continue;
             }
-            const inv = Inventory.first(item);
+            const inv = Inventory.first(gearKey(item), 'unnoted');
             if (!inv) {
                 continue;
             }
@@ -1111,6 +1166,7 @@ class ReequipGear implements Task {
 
 class Fight implements Task {
     readonly label = 'Fight';
+    private selected: Npc | null = null;
     private skipped = new Map<string, number>();
     private lastAttackAt = -Infinity;
     private lastSkip?: { at: number; detail: string };
@@ -1121,9 +1177,9 @@ class Fight implements Task {
     private key(npc: Npc): string { return `${npc.index}:${npc.id}`; }
     private blocked(npc: Npc): string | null {
         if (npc.health === 0 && npc.snap.totalHealth > 0) return 'dead';
-        if (npc.targetsAnotherPlayer()) return 'targets another player';
+        if (this.bot.claimedByOther(npc)) return 'targets another player';
         if (npc.inCombat && !npc.targetsMe()) return 'already in combat';
-        if (npc.tile().distanceTo(ANCHOR) > LEASH) return 'outside camp';
+        if (!this.bot.inCamp(npc)) return 'outside camp';
         return null;
     }
     targetDetails(): string {
@@ -1152,7 +1208,7 @@ class Fight implements Task {
         this.skipped.set(this.key(npc), Date.now() + 30_000);
         this.bot.log(`skipping ${npc.name} at ${npc.tile()} for 30s (${reason})`);
     }
-    private findTarget() {
+    findTarget() {
         for (const [key, until] of this.skipped) {
             if (until <= Date.now()) this.skipped.delete(key);
         }
@@ -1164,7 +1220,7 @@ class Fight implements Task {
             q.name(...names);
         }
         const targets = q.results().sort((a, b) => a.distance() - b.distance());
-        return targets.find(n => n.targetsMe()) ?? targets.find(n => this.reachable(n)) ?? targets[0] ?? null;
+        return targets.find(n => n.targetsMe()) ?? this.bot.chooseTarget(targets, n => this.reachable(n));
     }
     private track(engaged: Npc): Npc | null {
         const names = targetNames();
@@ -1180,25 +1236,31 @@ class Fight implements Task {
             this.bot.setStatus(`waiting for ${TARGET}`);
             return false;
         }
-        if (stalled || !this.bot.combatActive() || (this.bot.resumeAttack && target.targetsMe())) return true;
+        if (stalled || !this.bot.combatActive() || (this.bot.resumeAttack && target.targetsMe())) {
+            this.selected = target;
+            return true;
+        }
         this.bot.setStatus('in combat');
         return false;
     }
     async execute(): Promise<void> {
-        const target = this.findTarget();
-        if (!target) {
+        const interrupted = () => this.bot.died || EventSignal.pending({ includeHandling: true });
+        let target = this.selected ? this.track(this.selected) : this.findTarget();
+        this.selected = null;
+        if (!target || this.blocked(target) || interrupted()) {
             return;
         }
         if (!this.bot.combatActive() && !this.reachable(target)) {
             this.bot.setStatus(`approaching ${target.name} through obstacles`);
             const arrived = await Traversal.walkTo(target.tile(), { radius: 1, timeoutMs: 20_000, log: message => this.bot.log(message) });
-            if (EventSignal.pending() || this.bot.died || needEat() || Skills.hpFraction() < PANIC_AT || ChatDialog.canContinue()) return;
+            if (interrupted() || needEat() || Skills.hpFraction() < PANIC_AT || ChatDialog.canContinue()) return;
             const current = this.track(target);
             if (!current || this.blocked(current)) return;
             if (!arrived || !this.reachable(current)) {
                 this.skip(current, 'approach blocked');
                 return;
             }
+            target = current;
         }
         this.bot.beginFight(target);
         this.bot.setStatus(`attacking ${target.name} at ${target.tile()}`);
@@ -1211,6 +1273,7 @@ class Fight implements Task {
             if (stalled) this.bot.log(`combat XP stalled; re-sent Attack to ${target.name}`);
         }
         let retryReason = 'no attack dispatched';
+        let released = false;
         const status = await Reach.entityOp({
             find: () => {
                 const current = this.track(target);
@@ -1220,18 +1283,26 @@ class Fight implements Task {
             onDispatch: sent => { retryReason = sent ? 'attack unconfirmed' : 'attack dispatch failed'; },
             expect: () => {
                 const current = this.track(target);
-                return ChatDialog.canContinue() || !current || current.targetsMe() && current.inCombat || current.health === 0 && current.snap.totalHealth > 0
-                    || fullyOutOfSupplies();
+                if (!current || released) return true;
+                const unavailable = this.bot.attackWaitMs && (this.bot.claimedByOther(current) || !this.bot.inCamp(current)
+                    || current.inCombat && !current.targetsMe() && reader.selfFaceEntity() !== current.index);
+                const confirmed = current.targetsMe() && current.inCombat || current.health === 0 && current.snap.totalHealth > 0;
+                released = !!unavailable || !confirmed && (interrupted() || needEat() || Skills.hpFraction() < PANIC_AT);
+                return released || confirmed || ChatDialog.canContinue() || fullyOutOfSupplies();
             },
             // a wandering target postpones the server's can't-reach verdict forever,
             // so probe the scene and open the blocking door ourselves (#293)
             openWhenUnreachable: true,
-            expectMs: 5000,
+            expectMs: this.bot.attackWaitMs?.(target) ?? 5000,
             what: target.name ?? undefined,
             log: message => this.bot.log(message)
         });
+        if (released) {
+            this.bot.beginFight();
+            return;
+        }
         if (status !== 'done' || ChatDialog.canContinue()) {
-            if (status !== 'done' && !EventSignal.pending() && !ChatDialog.canContinue() && !this.bot.died) {
+            if (status !== 'done' && !interrupted() && !ChatDialog.canContinue()) {
                 this.skip(target, status === 'retry' ? retryReason : status);
             }
             return;
@@ -1241,7 +1312,7 @@ class Fight implements Task {
         const deadline = performance.now() + 90_000;
         let updates = 0;
         while (performance.now() < deadline) {
-            if (EventSignal.pending() || ChatDialog.canContinue() || this.bot.died || !Game.sceneReady()) {
+            if (interrupted() || ChatDialog.canContinue() || !Game.sceneReady()) {
                 return;
             }
             if (needEat() || Skills.hpFraction() < PANIC_AT) {
@@ -1282,19 +1353,21 @@ class ReturnToAnchor implements Task {
     constructor(private bot: AutoFighter) {}
     validate(): boolean {
         const here = Game.tile();
-        return here !== null && ANCHOR.distanceTo(here) > LEASH + 6 && !this.bot.combatActive();
+        return here !== null && this.bot.returnWhenIdle(here) && !this.bot.combatActive();
     }
     async execute(): Promise<void> {
         this.bot.setStatus('heading to the spot');
         const log = (message: string) => this.bot.log(`  ${message}`);
         if (this.bot.delegated) {
-            const arrived = await Traversal.walkTo(ANCHOR, { radius: 3, timeoutMs: 90000, log });
+            const radius = Math.min(this.bot.returnRadius, LEASH);
+            const arrived = await Traversal.walkTo(ANCHOR, { radius, timeoutMs: 90000, log });
+            if (EventSignal.pending()) return;
             const here = Game.tile();
-            if ((!arrived || !here || ANCHOR.distanceTo(here) > 3) && !EventSignal.pending()) {
-                this.bot.requestFinish(`Could not return to combat camp at ${ANCHOR}`);
-            }
+            if (arrived && here && ANCHOR.distanceTo(here) <= radius) return;
+            if (here && !this.bot.returnWhenIdle(here) && Reachability.canReach(ANCHOR)) return;
+            this.bot.requestFinish(`Could not return to combat camp at ${ANCHOR}`);
         } else {
-            await Traversal.walkResilient(ANCHOR, { radius: 3, attempts: 6, timeoutMs: 300_000, log });
+            await Traversal.walkResilient(ANCHOR, { avoidZones: this.bot.travelZones, radius: this.bot.returnRadius, attempts: 6, timeoutMs: 300_000, log });
         }
     }
 }

@@ -214,7 +214,7 @@ function selectMethod(s: LevelerSnapshot, objective: string, memory: SessionMemo
                     return plan;
                 }
                 const recipe = stocked ?? POTIONS[0];
-                return activity(objective, `make-${recipe.herb.toLowerCase().replaceAll(' ', '-')}-potions`, 'PotionMaker', { herb: recipe.herb, secondary: recipe.secondary }, [banked(recipe.herb, 14), banked('Vial of water', 14), banked(recipe.secondary, 14)]);
+                return activity(objective, `make-${recipe.herb.toLowerCase().replaceAll(' ', '-')}-potions`, 'PotionMaker', { potion: recipe.name }, [banked(recipe.herb, 14), banked('Vial of water', 14), banked(recipe.secondary, 14)]);
             }
         case 'runecraft': {
             if (!s.quests['Rune Mysteries Quest'] && s.allowQuests === false) return null;
@@ -412,7 +412,7 @@ export function producer(s: LevelerSnapshot, objective: string, need: Requiremen
             plan = activity(objective, 'grind-unicorn-horns', 'HerbloreSecondaries', { secondary: 'Unicorn horn dust', foodWithdraw: 0, loadout: '' }, [tool('Pestle and mortar'), banked('Unicorn horn', 27)]);
             break;
         case 'superantipoison(3)':
-            plan = s.levels.herblore >= 48 ? activity(objective, 'make-superantipoison', 'PotionMaker', { herb: 'Irit leaf', secondary: 'Unicorn horn dust' },
+            plan = s.levels.herblore >= 48 ? activity(objective, 'make-superantipoison', 'PotionMaker', { potion: 'Superantipoison' },
                 [banked('Irit leaf', 14), banked('Unicorn horn dust', 14), banked('Vial of water', 14)]) : null;
             break;
         case 'hard leather':

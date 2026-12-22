@@ -1,4 +1,11 @@
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { reader, type InvItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
+import { Banking } from '#/bot/api/bank/Banking.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Input } from '#/bot/input/Input.js';
+import { decide } from '#/bot/api/ai/quests/defs/tbwt/index.js';
+import { withOneDrawn } from '#/bot/api/ai/quests/engine/bankedDraw.js';
+import { executeStep } from '#/bot/api/ai/quests/exec/steps.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 
@@ -255,6 +262,63 @@ describe('tbwt ranged kit', () => {
     });
 
     const sandwich = { lubufu: TB_LUBUFU.COMPLETE, tiadeche: TB_TIADECHE.REQUEST_MANUAL, tamayu: TB_TAMAYU.COMPLETE, tinsay: TB_TINSAY.FETCH_SANDWICH };
+
+    test('the monkey hunt withdraws the strung Magic shortbow and proceeds to wear it', async () => {
+        const state = snap({
+            ...sandwich, agility: true, spear: true,
+            worn: ['Rune full helm', 'Rune platebody', 'Rune platelegs', 'Dragon longsword', 'Bronze arrow'],
+            inv: [['seaweed', 1], ['swordfish', 6], ['coins', 380]],
+            invIds: [[401, 1], [373, 6], [995, 380]],
+            bank: [['Magic shortbow', 1], ['Yew longbow', 1]],
+            bankIds: [[861, 1], [855, 1]]
+        });
+        state.tile = { x: 2615, z: 3332, level: 0 };
+        const step = decide(state);
+        expect(step.kind).toBe('withdraw');
+        if (step.kind !== 'withdraw') return;
+        const bow = { id: 861, name: 'Magic shortbow', count: 1, slot: 35, comId: 5382, ops: ['Withdraw-1'] };
+        const pack: InvItemSnapshot[] = [];
+        try {
+            spyOn(Banking, 'open').mockResolvedValue(true);
+            spyOn(reader, 'worldTile').mockReturnValue(state.tile);
+            spyOn(reader, 'bankComId').mockReturnValue(5382);
+            spyOn(reader, 'bankItems').mockReturnValue([bow]);
+            spyOn(reader, 'bankSideItems').mockReturnValue(pack);
+            spyOn(reader, 'bankSideSnapshotReady').mockReturnValue(true);
+            spyOn(reader, 'modals').mockReturnValue({ main: 5292, side: 5063, chat: -1 });
+            spyOn(reader, 'varp').mockReturnValue(0);
+            spyOn(Execution, 'delayUntil').mockImplementation(async check => check());
+            const click = spyOn(Input, 'invButton').mockImplementation(id => {
+                if (id === bow.id) pack.push(bow);
+                return true;
+            });
+            const log: string[] = [];
+            const ok = await executeStep({ ...step, leaveOpen: true }, [], line => log.push(line));
+            expect({ ok, log }).toEqual({ ok: true, log: [] });
+            expect(click).toHaveBeenCalledWith(861, bow.slot, bow.comId, 1);
+            expect(decide(withOneDrawn(state, bow.id, bow.name))).toMatchObject({ kind: 'custom', name: 'wear Magic shortbow' });
+        } finally {
+            mock.restore();
+        }
+    });
+
+    test('unstrung Magic shortbows in the pack or bank do not outrank a banked Yew longbow', () => {
+        const state = snap({
+            ...sandwich, worn: [...TB_ARMOUR, 'Bronze arrow'],
+            inv: [...DRESSED.inv!, ['magic shortbow', 1]], invIds: [[401, 1], [72, 1]],
+            bank: [['Magic shortbow', 1], ['Yew longbow', 1]], bankIds: [[72, 1], [855, 1]]
+        });
+        expect(prepare(state)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Yew longbow', id: 855, qty: 1 }] });
+    });
+
+    test('a carried unstrung bow still needs its banked strung counterpart', () => {
+        const state = snap({
+            ...sandwich, worn: [...TB_ARMOUR, 'Bronze arrow'],
+            inv: [...DRESSED.inv!, ['magic shortbow', 1]], invIds: [[401, 1], [72, 1]],
+            bank: [['Magic shortbow', 1]], bankIds: [[861, 1]]
+        });
+        expect(prepare(state)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Magic shortbow', id: 861, qty: 1 }] });
+    });
 
     test('only requests a bow and arrows when a monkey corpse is still needed', () => {
         const opts = { ...DRESSED, worn: [...TB_ARMOUR], invIds: [[TB_ID.NET, 1], [TB_ID.SEAWEED, 1]] as [number, number][] };

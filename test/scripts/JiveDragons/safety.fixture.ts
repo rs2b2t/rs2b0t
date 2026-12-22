@@ -68,8 +68,8 @@ export async function safetyScenario(kind: 'dragons' | 'kbd' | 'demons', setting
     spyOn(Bank, 'openNearest').mockImplementation(async () => { state.open = state.openAllowed; return state.open; });
     spyOn(Bank, 'close').mockImplementation(async () => { state.open = false; return true; });
     spyOn(Bank, 'depositAllMatching').mockResolvedValue(undefined);
-    spyOn(Bank, 'deposit').mockImplementation(name => {
-        const held = state.pack.find(i => i.name === name);
+    spyOn(Bank, 'depositXById').mockImplementation(async id => {
+        const held = state.pack.find(i => i.id === id);
         if (!held || !state.open || !state.loaded) return false;
         state.pack = state.pack.filter(i => i !== held);
         const banked = state.bank.find(i => i.id === held.id);

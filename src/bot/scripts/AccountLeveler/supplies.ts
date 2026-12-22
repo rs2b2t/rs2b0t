@@ -1,12 +1,14 @@
+import { eligibleHerbs, IDENTIFY_OP } from '../HerbCleaner/HerbCleanerLogic.js';
 import { selectRuneLegs } from '../../data/runeLegs.js';
 import { reader, type WorldTile } from '../../adapter/ClientAdapter.js';
-import { BankTeleport } from '../../api/bank/BankTeleport.js';
+import { BankTeleport, closeForDeparture } from '../../api/bank/BankTeleport.js';
 import { Bank } from '../../api/bank/Bank.js';
 import { Banking } from '../../api/bank/Banking.js';
 import { Equipment } from '../../api/equipment/Equipment.js';
 import { EventSignal } from '../../api/execution/EventSignal.js';
 import { Execution } from '../../api/execution/Execution.js';
 import { Inventory } from '../../api/inventory/Inventory.js';
+import { Locs } from '../../api/locs/Locs.js';
 import { Shop } from '../../api/shop/Shop.js';
 import { unitPrice } from '../../api/shop/StockModel.js';
 import { Traversal } from '../../api/walking/Traversal.js';
@@ -14,16 +16,24 @@ import { Quests } from '../../api/ui/questlog/Quests.js';
 import { ChatDialog } from '../../api/ui/dialogue/ChatDialog.js';
 import { Npcs } from '../../api/npcs/Npcs.js';
 import { Reach } from '../../api/walking/Reach.js';
+import { GameMessages } from '../../api/chatbox/gameMessages.js';
+import { bankShortfall } from '../../api/ai/quests/engine/recovery.js';
+import { UNBANKABLE_IDS } from '../../api/ai/quests/engine/room.js';
 import { driveUntil } from '../../api/ai/quests/exec/prompts.js';
 import { Skills } from '../../api/skills/Skills.js';
 import Tile from '../../geometry/Tile.js';
 import { isFletchableLogName, THREE_TICK_WOODCUT } from '../GatheringBot/TickManipLogic.js';
 import { levelerTravelZones } from './travel.js';
+import { inRuneTemple } from './crowding.js';
 import { isRuneGearShop, purchaseBudget, shopStockKey, supplyOffer, supplyOffers, type SupplyOffer } from './offers.js';
 import { SHOPPING_RESERVE, shoppingStops } from './shopping.js';
 import { requirementKey, type ActivityPlan, type Requirement } from './types.js';
 import { fillSupplyVials, VIAL_FOUNTAIN } from './vials.js';
 import { cutTravelDiamond, enterDragonShop, gameZanarisPort, inDragonMarket, inZanaris, leaveZanaris, openZanarisBank } from './zanaris.js';
+
+export class BankDepositError extends Error {
+    constructor(message: string, readonly retry = false) { super(message); }
+}
 
 export class BankShortageError extends Error {
     constructor(readonly need: Requirement, readonly available: number, label: string) {
@@ -86,25 +96,120 @@ export interface SupplyPort {
     };
 }
 
-export function gameSupplyPort(log: (message: string) => void): SupplyPort {
+async function leaveRuneTemple(log: (message: string) => void): Promise<boolean> {
+    log('Leaving the rune temple before banking');
+    const portal = Locs.query().name('Portal').action('Use').nearest();
+    if (!portal || !(await portal.interact('Use'))) return false;
+    return Execution.delayUntil(() => {
+        const tile = reader.worldTile();
+        return tile !== null && !inRuneTemple(tile);
+    }, 15_000);
+}
+
+export async function makeBankRoom(port: SupplyPort): Promise<void> {
+    if (!Bank.snapshotReady() || !reader.bankSideSnapshotReady()) return;
+    const bank = new Map(Bank.items().map(item => [item.id, item.count]));
+    const pack = Inventory.items();
+    const short = bankShortfall([...bank.keys()], pack);
+    if (!short) return;
+    const herbs = eligibleHerbs(Skills.effective('herblore'), [])
+        .filter(h => h.unidId < 300 && bank.has(h.id) && bank.has(h.unidId) && !pack.some(item => item.id === h.unidId))
+        .map(h => ({ ...h, count: bank.get(h.unidId)! }))
+        .sort((a, b) => a.count - b.count).slice(0, short);
+    if (herbs.length < short || herbs.reduce((n, h) => n + h.count, 0) > Inventory.free()) return;
+    const interrupted = () => EventSignal.pending() || reader.countDialogOpen();
+    for (const herb of herbs) {
+        port.log(`Making bank space by identifying ${herb.count} ${herb.name}`);
+        if (interrupted() || !await port.withdraw('#' + herb.unidId, herb.count) || Inventory.countById(herb.unidId) !== herb.count) {
+            throw new Error(`Could not withdraw ${herb.name} for bank space`);
+        }
+    }
+    if (interrupted() || !await port.closeBank() || !await Execution.delayUntil(() => reader.inventorySnapshotReady()
+        && herbs.every(h => Inventory.countById(h.unidId) === h.count), 4000)) {
+        throw new Error('Could not confirm the herbs after closing the bank');
+    }
+    for (const herb of herbs) {
+        const before = Inventory.countById(herb.id);
+        for (const item of Inventory.items().filter(i => i.id === herb.unidId)) {
+            if (interrupted() || !await item.interact(IDENTIFY_OP)) break;
+        }
+        if (!await Execution.delayUntil(() => Inventory.countById(herb.id) === before + herb.count, 6000)) {
+            throw new BankDepositError(`Could not identify ${herb.name} to free bank space`);
+        }
+    }
+    if (interrupted() || !await port.bank()) throw new Error('Could not reopen the bank after identifying herbs');
+    await port.deposit({ retryClosedBank: true });
+}
+
+export function gameSupplyPort(log: (message: string) => void, onWalkInterrupted?: () => void): SupplyPort {
     const travelRadius = 3;
+    let stalledPack = '';
+    let stalls = 0;
     return {
         bank: async () => {
+            if (inRuneTemple(reader.worldTile()) && !(await leaveRuneTemple(log))) return false;
             if (inDragonMarket(reader.worldTile()) && !(await leaveZanaris(gameZanarisPort(log)))) return false;
             if (inZanaris(reader.worldTile())) {
                 if (!(await openZanarisBank(log))) return false;
                 await Bank.setNoteMode(false);
                 return true;
             }
-            if (!(await Banking.open({ log, avoidZones: levelerTravelZones() })) || !(await Bank.waitReady())) return false;
+            if (!(await Banking.open({ log, avoidZones: levelerTravelZones(), onWalkInterrupted })) || !(await Bank.waitReady())) return false;
             await Bank.setNoteMode(false);
             return true;
         },
         async deposit({ retryClosedBank = false } = {}) {
-            await Bank.depositInventory();
-            if (await Execution.delayUntil(() => Inventory.used() === 0, 4000)) return;
-            if (retryClosedBank && !Bank.isOpen() && !EventSignal.pending() && await this.bank() && await Bank.backpackReady()) {
-                return this.deposit();
+            if (!reader.bankSideSnapshotReady() && !await Bank.backpackReady() && Bank.isOpen()) {
+                throw new Error('Bank backpack did not load before deposit');
+            }
+            const pack = Inventory.items();
+            if (Bank.snapshotReady() && reader.bankSideSnapshotReady()) {
+                const short = bankShortfall(Bank.items().map(item => item.id), pack);
+                if (short) throw new BankDepositError(`Free ${short} more bank slot${short === 1 ? '' : 's'} to deposit the inventory`);
+            }
+            const signatureOf = (items: CountedItem[]) => JSON.stringify(items.map(item => [item.id, item.count]));
+            const signature = signatureOf(pack);
+            if (signature !== stalledPack) stalls = 0;
+            stalledPack = '';
+            const bankableSlots = () => Inventory.items().filter(item => !UNBANKABLE_IDS.has(item.id)).length;
+            const interrupted = () => EventSignal.pending() || reader.countDialogOpen();
+            let deposited = false;
+            let retriedClosure = false;
+            let retriedStall = false;
+            while (true) {
+                const generation = bankableSlots() ? Bank.snapshotGeneration() : -1;
+                const mark = GameMessages.mark();
+                await Bank.depositAllMatching((_, id) => !UNBANKABLE_IDS.has(id), log, 1, { stopOnStall: true });
+                const refusal = GameMessages.firstSince(mark, /enough space in your bank account|store any more items in the bank|full stack of that item in the bank|prevents you from banking this item/i);
+                if (refusal && bankableSlots()) throw new BankDepositError(refusal.text);
+                const pending = bankableSlots();
+                await Execution.delayUntil(() => {
+                    const slots = bankableSlots();
+                    return slots === 0 || slots < pending || interrupted();
+                }, 4000);
+                const remaining = bankableSlots();
+                deposited = remaining === 0;
+                if (deposited && (generation < 0 || await Bank.waitSnapshotAfter(generation))) return;
+                if (interrupted()) break;
+                if (!deposited && remaining < pending && reader.bankSideSnapshotReady()) continue;
+                if (!retryClosedBank) break;
+                if (Bank.isOpen()) {
+                    if (deposited || retriedStall || !await Bank.close()) break;
+                    retriedStall = true;
+                } else {
+                    if (retriedClosure) break;
+                    retriedClosure = true;
+                }
+                if (interrupted() || !await this.bank() || !await Bank.backpackReady() || interrupted()) break;
+            }
+            if (deposited) throw new Error('Bank inventory did not refresh after deposit');
+            if (!interrupted() && Bank.isOpen() && reader.bankSideSnapshotReady()) {
+                const remaining = Inventory.items();
+                if (signature === signatureOf(remaining)) {
+                    const left = remaining.filter(item => !UNBANKABLE_IDS.has(item.id));
+                    stalledPack = signature;
+                    throw new BankDepositError(`Inventory did not empty at the bank. Still holding ${left.map(item => item.name ?? item.id).join(', ')}`, ++stalls < 3);
+                }
             }
             throw new Error('Inventory did not empty at the bank');
         },
@@ -116,8 +221,33 @@ export function gameSupplyPort(log: (message: string) => void): SupplyPort {
             if (await Equipment.unequip(name)) return true;
             return Execution.delayUntilTicks(() => !Equipment.contains(name) && Inventory.count(name) > 0, 2);
         },
-        withdraw: (name, count) => name.startsWith('#') ? Bank.withdrawXById(Number(name.slice(1)), count) : Bank.withdrawX(name, count),
-        closeBank: (to, keep = [], wilderness = false) => to ? BankTeleport.depart(to, keep, levelerTravelZones(to, wilderness), log) : Bank.close(),
+        async withdraw(name, count) {
+            const interrupted = () => EventSignal.pending() || reader.countDialogOpen();
+            const reopen = async () => await this.bank() && await Bank.backpackReady(undefined, log) && !interrupted();
+            const id = name.startsWith('#') ? Number(name.slice(1)) : undefined;
+            const take = () => id === undefined ? Bank.withdrawX(name, count) : Bank.withdrawXById(id, count);
+            const stock = () => id === undefined ? Bank.count(name) : Bank.countById(id);
+            if (!Bank.isOpen()) {
+                if (interrupted() || !await reopen() || stock() < count) return false;
+                return take();
+            }
+            const available = stock();
+            const before = this.held(name);
+            if (await take()) return true;
+            log(`Withdrawal unconfirmed for ${count} ${name}, bank=${available}, held=${before}->${this.held(name)}, open=${Bank.isOpen()}, backpack=${reader.bankSideSnapshotReady()}, dialog=${reader.countDialogOpen()}`);
+            if (available < count || interrupted()) return false;
+            if (!await Bank.close() || interrupted() || !await reopen()) return false;
+            const gained = this.held(name) - before;
+            if (gained === count) return true;
+            const remaining = stock();
+            if (gained !== 0 || remaining !== available) {
+                log(`Skipping retry for ${name}, bank=${remaining}, gained=${gained}`);
+                return false;
+            }
+            log(`Retrying withdrawal of ${count} ${name} after reopening the bank`);
+            return take();
+        },
+        closeBank: (to, keep = [], wilderness = false) => to ? BankTeleport.depart(to, keep, levelerTravelZones(to, wilderness), log, onWalkInterrupted) : closeForDeparture(log),
         atDestination: tile => {
             const here = reader.worldTile();
             return here !== null && Tile.from(here).distanceTo(tile) <= travelRadius;
@@ -126,13 +256,16 @@ export function gameSupplyPort(log: (message: string) => void): SupplyPort {
             && await Traversal.walkResilient(new Tile(tile.x, tile.z, tile.level), { radius: travelRadius, timeoutMs: 120000, avoidZones: levelerTravelZones(), log }),
         shop: async keeper => {
             if (isRuneGearShop(keeper) && Quests.status('Dragon Slayer') !== 'complete') return false;
-            if (keeper !== 'Oziach') return Shop.open(keeper);
+            const dialogue = keeper === 'Oziach';
+            if (!dialogue && await Shop.open(keeper)) return true;
+            if (EventSignal.pending({ includeHandling: true })) return false;
             const opened = await Reach.entityOp({
                 find: () => Npcs.query().name(keeper).action('Trade').nearest(),
                 op: 'Trade', what: keeper, openWhenUnreachable: true, log,
-                expect: () => Shop.isOpen() || ChatDialog.isOpen()
+                expect: () => Shop.isOpen() || (dialogue && ChatDialog.isOpen())
             });
-            return opened === 'done' && driveUntil(Shop.isOpen, ['Can I buy a rune plate mail body now please?'], log, 15_000);
+            if (opened !== 'done') return false;
+            return !dialogue || driveUntil(Shop.isOpen, ['Can I buy a rune plate mail body now please?'], log, 15_000);
         },
         shopStock: async name => {
             if (Shop.isOpen() && !reader.shopStockReady()) {
@@ -236,25 +369,36 @@ export async function provision(plan: ActivityPlan, port: SupplyPort, onProgress
     }
     report('bank:start', 'Depositing inventory before checking supplies');
     await port.deposit({ retryClosedBank: true });
-    if (!(await port.closeBank())) throw new Error('Could not close bank to remove equipment');
-    for (const name of port.equipment()) {
-        report('bank:start', `Removing ${name} before banking equipment`);
-        const removed = () => !port.worn(name) && port.held(name) > 0;
-        if (await port.unequip(name) || removed()) continue;
-        report('bank:start', `Retrying removal of ${name}`);
-        if (!(await port.unequip(name)) && !removed()) throw new Error(`Could not remove ${name}`);
+    const equipment = port.equipment();
+    if (equipment.length) {
+        if (!(await port.closeBank())) throw new Error('Could not close bank to remove equipment');
+        for (const name of equipment) {
+            report('bank:start', `Removing ${name} before banking equipment`);
+            const removed = () => !port.worn(name) && port.held(name) > 0;
+            if (await port.unequip(name) || removed()) continue;
+            report('bank:start', `Retrying removal of ${name}`);
+            if (!(await port.unequip(name)) && !removed()) throw new Error(`Could not remove ${name}`);
+        }
+        report('bank:start', 'Banking equipment and checking the shopping list');
+        await bank(port);
+        await port.deposit({ retryClosedBank: true });
     }
-    report('bank:start', 'Banking equipment and checking the shopping list');
-    await bank(port);
-    await port.deposit({ retryClosedBank: true });
     report('bank:start', 'Bank inventory checked', undefined, 'done');
-    if (plan.id === 'pick-and-spin-flax' && plan.travel && port.atDestination?.(plan.travel)) {
-        plan = { ...plan, needs: plan.needs.filter(need => need.item !== 'Coins') };
-    }
+    const travelCoinsOnly = plan.id === 'pick-and-spin-flax' || plan.id === 'craft-air-runes'
+        || (plan.id === 'mine-coal' && plan.settings.location === 'Mining Guild');
+    const skipFare = (need: Requirement) => travelCoinsOnly && need.item === 'Coins' && plan.travel && port.atDestination?.(plan.travel);
     for (const need of plan.needs) {
+        if (skipFare(need)) continue;
         const key = requirementKey(need);
         const available = port.stock()[key.toLowerCase()] ?? 0;
         if (available < (need.minimum ?? need.count) && !supplyOffer(need.item)) {
+            if (plan.optionalTravelFood && need.item === plan.food) {
+                plan.needs = plan.needs.filter(other => other !== need);
+                delete plan.food;
+                delete plan.optionalTravelFood;
+                report('bank:start', `Skipping optional travel food with ${available}/${need.count} ${need.item} banked`, undefined, 'done');
+                continue;
+            }
             if (deferCarrier(need, 'bank:start')) continue;
             if (!options.bestEffort) throw new BankShortageError(need, available, plan.label);
             report('bank:start', `Skipping ${need.item}: no shop available`, undefined, 'done');
@@ -416,8 +560,10 @@ export async function provision(plan: ActivityPlan, port: SupplyPort, onProgress
             report(id, `Banking purchases from ${stop.keeper}`);
             if (!dragonShop) {
                 await bank(port);
-                await port.deposit();
+                await port.deposit({ retryClosedBank: true });
             }
+            const stock = port.stock();
+            if (batch.some(({ need, banked }) => (stock[requirementKey(need).toLowerCase()] ?? 0) > banked)) Execution.noteProgress();
         }
         const shortages = stop.needs.filter(need => missing(need) > 0);
         if (shortages.length) report(id, `Deferred: ${shortages.map(need => `${missing(need)} ${need.item}`).join(', ')}`);
@@ -431,14 +577,19 @@ export async function provision(plan: ActivityPlan, port: SupplyPort, onProgress
     if (shortages.length) throw new SupplyStockError(`Insufficient shop stock: ${shortages.map(need => need.item).join(', ')}`, shortages.map(need => need.item));
     rebaseConsumables(plan, port.stock());
     report('loadout', `Packing supplies for ${plan.label}`);
+    let packed = false;
     for (const need of plan.needs) {
+        if (skipFare(need)) continue;
         const count = need.carry ?? 0;
+        if (count <= 0) continue;
         const key = requirementKey(need);
-        if (count > 0) report('loadout', `Withdrawing ${count} ${need.item} for ${plan.label}`);
-        if (count > 0 && (!(await port.withdraw(key, count)) || port.held(key) < count)) {
+        const before = port.held(key);
+        report('loadout', `Withdrawing ${count} ${need.item} for ${plan.label}`);
+        if (!(await port.withdraw(key, count)) || port.held(key) < count) {
             if (deferCarrier(need, 'loadout')) continue;
             throw new Error(`Could not withdraw ${count} usable ${need.item}`);
         }
+        packed ||= before < count;
     }
     if (!(await port.closeBank(plan.travel, plan.needs, plan.wilderness))) throw new Error('Bank did not close after provisioning');
     report('loadout', `Supplies packed for ${plan.label}`, undefined, 'done');
@@ -456,5 +607,6 @@ export async function provision(plan: ActivityPlan, port: SupplyPort, onProgress
         }
         throw new Error(`Failed to equip ${need.item}`);
     }
+    if (packed) Execution.noteProgress();
     report('equip', 'Equipment ready', undefined, 'done');
 }

@@ -1,7 +1,10 @@
+import { reader } from '../../../../../adapter/ClientAdapter.js';
+import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { Locs } from '../../../../locs/Locs.js';
 import type { Loc } from '../../../../model/Loc.js';
+import { Skills } from '../../../../skills/Skills.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal, type WalkResilientOptions } from '../../../../walking/Traversal.js';
 import Tile from '../../../../../geometry/Tile.js';
@@ -125,6 +128,24 @@ const LOCAL_WALK = { useTeleportCatalog: false, policy: { useTeleports: false } 
 const CROSS_FAILS = 3;
 /** `regicide_trap_hand_holds`, the way out of a spike pit. */
 const HAND_HOLDS = 3927;
+const PIT_DAMAGE = 15;
+
+async function readyToJump(log: (m: string) => void): Promise<boolean> {
+    let hp = Skills.effective('hitpoints');
+    while (hp <= PIT_DAMAGE) {
+        if (hp <= 0 || Skills.level('hitpoints') <= PIT_DAMAGE || EventSignal.pending()) return false;
+        await Sustain.run();
+        if (Skills.effective('hitpoints') === hp) {
+            log(`resting at ${hp} HP before the pitfall`);
+            await Execution.delayUntil(() => EventSignal.pending() || Skills.effective('hitpoints') !== hp, 90_000);
+        }
+        const next = Skills.effective('hitpoints');
+        if (next <= hp || EventSignal.pending()) return false;
+        Execution.noteProgress();
+        hp = next;
+    }
+    return !EventSignal.pending();
+}
 
 // Why: `pocketAt` returns undefined outside Tirannwn, while the graph calls that region ARDOUGNE; normalize them before checking arrival.
 function standingIn(): string {
@@ -143,7 +164,9 @@ function seamLoc(seam: RegicideSeam): Loc | null {
  * Why: a failed pitfall jump teleports you into mapsquare 36_150 with 15 damage and the protruding rocks are the only loc there, so every other leg reads "unreachable" until this has run.
  */
 export async function climbOutOfPit(log: (m: string) => void): Promise<boolean> {
-    const rocks = Locs.query().where(loc => loc.id === HAND_HOLDS).action('Climb').within(24).nearest();
+    const landing = reader.serverTile() ?? Game.tile();
+    if (!landing) return false;
+    const rocks = Locs.query().action('Climb').where(loc => loc.id === HAND_HOLDS && loc.tile().equals(landing)).first();
     if (!rocks) {
         log('fell into a spike pit with no protruding rocks in reach');
         return false;
@@ -163,7 +186,7 @@ export async function climbOutOfPit(log: (m: string) => void): Promise<boolean> 
  * Cross one seam. True only once the pocket has changed.
  * Why: the op walks you before its script resolves and the pitfall's agility roll drops a failure into a spike pit, both of which look like movement, so the pocket is the only signal. `regicide_move_trap_woodspring` p_walks a failed sticks roll to a tile beside the loc, sometimes the far side of the barrier, so a failure spends an attempt inside the loop and keeps the crossing.
  */
-async function crossSeam(leg: SeamLeg, log: (m: string) => void, options: TirannwnTravelOptions): Promise<boolean> {
+async function crossSeam(leg: SeamLeg, log: (m: string) => void, options: TirannwnTravelOptions): Promise<boolean | 'unsafe'> {
     const stand = new Tile(leg.from.stand.x, leg.from.stand.z, 0);
     let walkFails = 0;
     for (let attempt = 0; attempt < CROSS_TRIES; attempt++) {
@@ -189,6 +212,7 @@ async function crossSeam(leg: SeamLeg, log: (m: string) => void, options: Tirann
             log(`no ${leg.seam.loc} at (${leg.seam.x},${leg.seam.z}) — retrying`);
             continue;
         }
+        if (leg.seam.kind === 'pit' && !(await readyToJump(log))) return 'unsafe';
         if (!(await loc.interact(leg.seam.op))) {
             continue;
         }
@@ -229,7 +253,9 @@ export async function travelTirannwn(dest: Tile, radius: number, stage: number, 
             log(`no crossing chain from ${from} to ${to} at stage ${stage} — asking the navigator`);
             return Traversal.walkResilient(dest, { radius, attempts: 2, timeoutMs: 180_000, log, ...(from === ARDOUGNE ? options : LOCAL_WALK) });
         }
-        if (!(await crossSeam(route[0], log, options))) {
+        const crossed = await crossSeam(route[0], log, options);
+        if (crossed === 'unsafe') return false;
+        if (!crossed) {
             // Why: a trap that refused the crossing has usually moved you, sometimes into a different pocket, so the next round replans from the new tile, where the leg's route may still be open.
             if (++crossFails >= CROSS_FAILS) {
                 log(`${crossFails} crossings refused on the way to (${dest.x},${dest.z}) — giving up`);

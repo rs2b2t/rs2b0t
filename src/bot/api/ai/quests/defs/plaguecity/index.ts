@@ -95,18 +95,17 @@ function inWest(snap: QuestSnapshot, area: PlagueArea, step: QuestStep): QuestSt
     return area === 'east' ? (westKit(snap) ?? TO_WEST) : TO_WEST;
 }
 
-// Why: Collect all four buckets before filling them to avoid three extra fountain trips.
 function waterLeg(snap: QuestSnapshot, area: PlagueArea): QuestStep {
     const empty = held(snap, PC_ITEM.BUCKET);
     const water = held(snap, PC_ITEM.BUCKET_WATER);
     if (water > 0 && empty === 0) {
         return inEast(area, custom('pour water on the garden soil', pourWater));
     }
-    if (water + empty >= BUCKET_TARGET) {
-        return inEast(area, custom('fill buckets at the Ardougne fountain', fillBuckets));
-    }
     const more = sourceBucket(snap, BUCKET_TARGET - water);
-    return inEast(area, more ?? waitStep('no bucket for the garden soil'));
+    if (more && (empty === 0 || more.kind !== 'grabGround')) {
+        return inEast(area, more);
+    }
+    return inEast(area, custom('fill buckets at the Ardougne fountain', fillBuckets));
 }
 
 // Why: the cow field, the snape grass spawns, Taverley and Port Sarim are one eastward loop, so every raw ingredient is gathered before the first mix.

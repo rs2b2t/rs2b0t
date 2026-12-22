@@ -1,6 +1,8 @@
 import { FOOD_OPTIONS, MIN_EAT_HP } from '../../api/combat/food.js';
 import type { SettingsSchema } from '../../runtime/Settings.js';
 
+export const MINER_FOOD_LIMIT = 4;
+
 export const MINER_FOOD_SETTINGS = {
     food: {
         type: 'string',
@@ -14,10 +16,10 @@ export const MINER_FOOD_SETTINGS = {
         type: 'number',
         default: 0,
         min: 0,
-        max: 27,
+        max: MINER_FOOD_LIMIT,
         label: 'Food to withdraw',
         group: 'Food & healing',
-        help: 'Exact food target for each trip, replenished after bank healing. 0 carries no food; the selected food is still used to heal at the bank.'
+        help: 'Carry up to four food per trip. Food withdrawn for bank healing counts toward the limit. Set to 0 to heal only at the bank.'
     }
 } satisfies SettingsSchema;
 
@@ -51,7 +53,7 @@ export function minerFoodConfig(name: string, target: number): MinerFoodConfig |
     if (normalizedName.length === 0 || !Number.isFinite(target)) {
         return null;
     }
-    const normalizedTarget = Math.max(0, Math.min(27, Math.floor(target)));
+    const normalizedTarget = Math.max(0, Math.min(MINER_FOOD_LIMIT, Math.floor(target)));
     return normalizedTarget > 0 ? { name: normalizedName, target: normalizedTarget } : null;
 }
 
@@ -90,7 +92,7 @@ export function planMinerFoodWithdrawal(opts: {
     freeSlots: number;
     reservedSlots?: number;
 }): MinerFoodWithdrawalPlan {
-    const target = Math.max(0, Math.floor(opts.target));
+    const target = Math.max(0, Math.min(MINER_FOOD_LIMIT, Math.floor(opts.target)));
     const held = Math.max(0, Math.floor(opts.held));
     const banked = Math.max(0, Math.floor(opts.banked));
     const rawFreeSlots = Math.max(0, Math.floor(opts.freeSlots));

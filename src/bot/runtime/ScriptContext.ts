@@ -40,12 +40,14 @@ export class ScriptContext {
     lastReportedProgressAt = 0;
     watchdogWarned = false;
 
+    restartOnRepair?: ReadonlySet<string>;
     crashError: Error | null = null;
 
     /** Why {@link ScriptRunner.stop} was called. Survives into the next run's log. */
     stopReason: string | null = null;
 
     activeEvent: string | null = null;
+    loopHeldAt: number | null = null;
 
     /** Expected work on the host queue, such as random-event handling. */
     watchdogHold: string | null = null;

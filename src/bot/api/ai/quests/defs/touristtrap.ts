@@ -177,7 +177,7 @@ export function touristTrapArea(tile: QuestSnapshot['tile']): TouristTrapArea {
     if (tile.level === 0 && tile.x >= 3288 && tile.x <= 3320 && tile.z >= 3117 && tile.z <= 3140) {
         return 'shantayNorth';
     }
-    if (tile.level === 0 && tile.z < 3117) return 'desert';
+    if (tile.level === 0 && tile.x >= 3136 && tile.x <= 3375 && tile.z >= 2880 && tile.z < 3117) return 'desert';
     if (tile.level === 0) return 'mainland';
     return 'unknown';
 }
@@ -1044,7 +1044,7 @@ async function steadyForFall(damage: number, log: (m: string) => void): Promise<
     const floor = (): number => fallFloor(damage, Skills.level('hitpoints'));
     const ready = (): boolean => Skills.level('hitpoints') <= 0 || Skills.effective('hitpoints') >= floor();
     for (const name of [...configuredFoodForms(), ITEM.KEBAB]) {
-        for (let food = Inventory.first(name); food && !ready(); food = Inventory.first(name)) {
+        for (let food = Inventory.first(name, 'unnoted'); food && !ready(); food = Inventory.first(name, 'unnoted')) {
             const before = Inventory.count(name);
             if (!(await food.interact('Eat'))) break;
             await Execution.delayUntilTicks(() => Inventory.count(name) < before, 3);

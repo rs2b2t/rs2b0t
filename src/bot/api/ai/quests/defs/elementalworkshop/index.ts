@@ -1,5 +1,6 @@
 import { QUEST_RATIONS } from '../../food.js';
-import { customStep as custom, decideJournalStage, waitStep } from '../../engine/questSteps.js';
+import { customStep as custom, decideJournalStage, prepareItem, waitStep } from '../../engine/questSteps.js';
+import { NO_PROGRESS_WARN } from '../../engine/watchdog.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { hasFlag } from '../../engine/types.js';
@@ -92,6 +93,10 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
 
     // Key from book spine
     if (held(snap, EW_ITEM.BATTERED_KEY.id) === 0 && stage < EW_STAGE.ENTERED) {
+        if (stage === EW_STAGE.SLASHED) {
+            const bankKey = fromBank(snap, EW_ITEM.BATTERED_KEY);
+            if (bankKey) return bankKey;
+        }
         if (held(snap, EW_ITEM.BATTERED_BOOK.id) === 0) {
             return fromBank(snap, EW_ITEM.BATTERED_BOOK, 1)
                 ?? custom('search Seers bookcase for the Battered book', searchBookcase);
@@ -164,6 +169,9 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
     if (needBellowsWork(snap)) {
         const needLeather = held(snap, EW_ITEM.LEATHER.id) === 0;
         const needNeedle = held(snap, EW_ITEM.NEEDLE.id) === 0;
+        if (needLeather && snap.noProgress >= NO_PROGRESS_WARN) {
+            return prepareItem(EW_ITEM.LEATHER.name);
+        }
         if (needLeather || needNeedle) {
             return custom('search crates for leather/needle', log =>
                 searchCratesFor({ bowl: false, leather: needLeather, needle: needNeedle }, log));
@@ -200,6 +208,10 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
 export const elementalworkshop: QuestModule = {
     record: questRecord('elemental_workshop'),
     bank: SEERS_BANK,
+    travelArea: tile => {
+        if (SEERS_BANK.distanceTo(tile) <= 2) return 'seersBank';
+        return ewArea(tile) === 'workshop' ? 'workshop' : 'unknown';
+    },
     ownsInventory: true,
     tools: ['knife', 'hammer', 'needle', 'thread', 'leather', 'coal', 'battered book', 'battered key'],
     readProgress: readElementalWorkshopProgress,

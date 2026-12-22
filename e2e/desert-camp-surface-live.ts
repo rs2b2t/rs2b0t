@@ -12,7 +12,7 @@ const user = args[1] ?? `dcs${Date.now().toString(36).slice(-6)}`;
 
 const SHANTAY_BANK = { x: 3308, z: 3120, level: 0 } as const;
 const SURFACE_SEED = { x: 3293, z: 3016, level: 0 } as const;
-const FOOD_TARGET = 5;
+const FOOD_TARGET = 4;
 const BUDGET_MS = Number(process.env.BUDGET_MS ?? 240_000);
 
 interface Api {

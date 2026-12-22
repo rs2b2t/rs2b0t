@@ -9,7 +9,7 @@ import { castsAvailable, runeWithdrawList } from '../CombatStyleLogic.js';
 import { foodCount as foodCountIn, isEdibleFood, isFoodItem } from '../food.js';
 import { pickBankFood, withdrawHuntFood } from './food.js';
 import { combatKeepNames } from '../keepList.js';
-import { Equipment } from '../../equipment/Equipment.js';
+import { Equipment, gearKey } from '../../equipment/Equipment.js';
 import { EventSignal } from '../../execution/EventSignal.js';
 import { Execution } from '../../execution/Execution.js';
 import { Game } from '../../game/Game.js';
@@ -618,10 +618,10 @@ async function withdrawKey(h: JiveHost, site: DragonSite): Promise<boolean> {
 }
 
 async function needOne(h: JiveHost, name: string): Promise<void> {
-    if (name === '' || Equipment.contains(name) || Inventory.first(name) !== null) {
+    if (name === '' || Equipment.contains(name) || Inventory.first(gearKey(name), 'unnoted') !== null) {
         return;
     }
-    if (await withdrawTo(name, 1) > 0) {
+    if (await withdrawTo(gearKey(name), 1) > 0) {
         h.log(`withdrew ${name}`);
     } else {
         h.log(`WARNING: no '${name}' in the bank. Carrying on with the gear already worn.`);
@@ -636,7 +636,7 @@ async function withdrawGear(h: JiveHost, site: DragonSite, wear: readonly string
         if (!Equipment.contains(SHIELD) && Inventory.count(SHIELD) === 0 && Bank.count(SHIELD) > 0 && Inventory.isFull()) {
             const food = Inventory.items().find(i => isEdibleFood(i, h.foodName()));
             const used = Inventory.used();
-            if (!food?.name || !(await Bank.deposit(food.name, 'Deposit-1'))) {
+            if (!food?.name || !(await Bank.depositXById(food.id, 1))) {
                 return false;
             }
             if (!(await Execution.delayUntil(() => Bank.ready() && Inventory.used() < used, 2500))) {
@@ -678,7 +678,7 @@ async function equipGear(h: JiveHost, site: DragonSite, extra: readonly string[]
     const shield = needsShield(site, h.style()) ? [SHIELD] : [];
     const wear = [...shield, h.weaponName(), h.style() === 'range' ? h.ammoName() : '', ...extra];
     for (const name of wear) {
-        if (name !== '' && !Equipment.contains(name) && Inventory.first(name) !== null && await Equipment.equip(name)) {
+        if (name !== '' && !Equipment.contains(name) && Inventory.first(gearKey(name), 'unnoted') !== null && await Equipment.equip(name)) {
             h.log(`wearing ${name}`);
         }
     }

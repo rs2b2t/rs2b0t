@@ -5,6 +5,7 @@ import { actions, reader } from '#/bot/adapter/ClientAdapter.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Game } from '#/bot/api/game/Game.js';
+import { Reach } from '#/bot/api/walking/Reach.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
 import { GroundItems } from '#/bot/api/grounditems/GroundItems.js';
@@ -27,6 +28,7 @@ let continues: number;
 let walks: string[];
 
 const restoreReader = stubProps(reader, {
+    questStatuses: () => [{ comId: 1, name: 'Waterfall Quest', colour: 0xf8f800 }],
     countDialogOpen: () => countDialog,
     modals: () => ({ main: -1, chat: pages.length > 0 ? 5 : -1, side: -1 }),
     worldTile: () => ({ x: 2394, z: 3488, level: 0 })
@@ -154,6 +156,62 @@ describe('challenge reply handling', () => {
         expect(answered).toEqual([ANSWER]);
         expect(continues).toBeGreaterThanOrEqual(2);
         expect(walks).toEqual([]);
+    });
+
+    test('finishes three consecutive Zoo keeper challenges without a bank reset', async () => {
+        inv = [2845];
+        countDialog = false;
+        let travelling = true;
+        const restoreReach = stubProps(Reach, { npcDialog: async () => {
+            if (travelling) {
+                travelling = false;
+                return 'retry';
+            }
+            pages.push(inv.includes(2846) ? 'question' : 'give-challenge');
+            return 'done';
+        } });
+        const restoreContinue = stubProps(ChatDialog, { continue: async () => {
+            const page = pages.shift();
+            if (page === 'give-challenge') inv.push(2846);
+            if (page === 'question') countDialog = true;
+            if (page === 'well-done' && answered.at(-1) === 40) {
+                inv = answered.length < 3 ? [2845] : [995];
+                pages.push('found-clue');
+            }
+            return true;
+        } });
+        try {
+            const outcomes = [await ClueExecutor.solveHeldClue(() => {})];
+            if (outcomes[0] === 'reset-needed') {
+                inv = [2845];
+                countDialog = false;
+                travelling = true;
+                outcomes.push(await ClueExecutor.solveHeldClue(() => {}));
+            }
+            expect(outcomes).toEqual(['done']);
+            expect(answered).toEqual([40, 40, 40]);
+        } finally {
+            restoreContinue();
+            restoreReach();
+            ClueExecutor.resetSession();
+        }
+    });
+
+    test('losing food while the Zoo keeper challenge remains held does not advance the clue', async () => {
+        inv = [2845, 2846, 379];
+        const restoreContinue = stubProps(ChatDialog, { continue: async () => {
+            pages.shift();
+            inv.pop();
+            return true;
+        } });
+        const lines: string[] = [];
+        try {
+            expect(await ClueExecutor.solveHeldClue(m => lines.push(m))).toBe('reset-needed');
+            expect(lines).not.toContain('step done');
+        } finally {
+            restoreContinue();
+            ClueExecutor.resetSession();
+        }
     });
 });
 

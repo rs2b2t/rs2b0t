@@ -41,6 +41,52 @@ function clients(activeQuest: PartnerQuest = 'blackarmgang') {
 }
 
 describe('quest partnership lifecycle', () => {
+    test('handoff evidence includes only the current match and drops its location on pause', () => {
+        const { bots, states, refresh } = clients('hero');
+        const tile = { x: 2770, z: 3190, level: 0 };
+        states[1].tile = tile;
+        refresh();
+        expect(bots[0].evidence('hero')).toEqual({ name: 'Black arm', matched: true, stage: 11, hasKey: true, tile });
+        expect(bots[0].evidence('doric')).toBeUndefined();
+        bots[1].pause();
+        refresh();
+        expect(bots[0].evidence('hero')).toEqual({ name: null, matched: false });
+    });
+
+    test('separate desktop walls share stage and key changes without a browser channel', async () => {
+        const peers = new Map<string, { message: unknown; seen: number }>();
+        let now = 0;
+        const states: PartnershipSnapshot[] = [
+            { name: 'New York', gang: 'phoenix', world: '10', available: true, tradeActive: false, activeQuest: 'blackarmgang', quests: { blackarmgang: { eligible: true, stage: 9 } } },
+            { name: 'jive0020', gang: 'blackarm', world: '10', available: true, tradeActive: false, activeQuest: 'blackarmgang', quests: { blackarmgang: { eligible: true, stage: 22, hasKey: false } } }
+        ];
+        const bots = states.map((state, i) => new QuestPartnerships({ read: () => state, arravPartner: states[1 - i].name }, {
+            now: () => now, channelFactory: () => null,
+            exchange: async message => {
+                if (message?.available) peers.set(state.name, { message, seen: now });
+                else peers.delete(state.name);
+                return [...peers.values()];
+            }
+        }));
+        running.push(...bots);
+        for (const bot of bots) bot.start();
+        const tick = async () => {
+            now += 1000;
+            for (const bot of bots) bot.refresh();
+            await Promise.resolve();
+        };
+        for (let i = 0; i < 5; i++) await tick();
+        expect(bots[0].peer('blackarmgang')?.quests.blackarmgang).toMatchObject({ stage: 22, hasKey: false });
+        states[1].quests.blackarmgang!.hasKey = true;
+        await tick();
+        await tick();
+        expect(bots[0].peer('blackarmgang')?.quests.blackarmgang?.hasKey).toBe(true);
+        bots[1].pause();
+        await tick();
+        expect(bots[0].waitingForPartner('blackarmgang')).toBe(false);
+        expect(bots[0].partner('blackarmgang')).toBe('jive0020');
+    });
+
     test('publishes automatic partners into the existing quest configs', () => {
         const { bots, states, refresh } = clients();
         bots[0].refresh();

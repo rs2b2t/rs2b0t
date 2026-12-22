@@ -10,14 +10,14 @@ import { ContinueDialog } from '../../api/tasks/ContinueDialog.js';
 import { DeathRecovery } from '../../api/tasks/DeathRecovery.js';
 import { Bank } from '../../api/bank/Bank.js';
 import { ChatDialog } from '../../api/ui/dialogue/ChatDialog.js';
-import { Equipment } from '../../api/equipment/Equipment.js';
+import { Equipment, gearKey } from '../../api/equipment/Equipment.js';
 import { Inventory } from '../../api/inventory/Inventory.js';
 import { Paint } from '../../paint/Paint.js';
 import { Skills } from '../../api/skills/Skills.js';
 import { fmtDuration } from '../../paint/paintLogic.js';
 import { COMBAT_STYLE_OPTIONS, describeCombatStyle, parseCombatStyle, type MeleeCombatStyle } from '../../api/combat/CombatStyle.js';
 import { DROP_DB } from '../../data/dropdb.js';
-import { foodForms, foodCount as foodCountIn, foodHealAmount, shouldEatToUseFood } from '../../api/combat/food.js';
+import { isEdibleFood, foodCount as foodCountIn, foodHealAmount, shouldEatToUseFood } from '../../api/combat/food.js';
 import { GroundItems } from '../../api/grounditems/GroundItems.js';
 import { Npcs, type Npc } from '../../api/npcs/Npcs.js';
 import { matchesEntityName } from '../../api/query/Query.js';
@@ -259,7 +259,7 @@ class Eat implements Task {
     }
     async execute(): Promise<void> {
         const { food } = this.bot.cfg();
-        const item = Inventory.items().find(i => foodForms(food).includes((i.name ?? '').toLowerCase()));
+        const item = Inventory.items().find(i => isEdibleFood(i, food));
         if (!item) {
             return;
         }
@@ -277,7 +277,7 @@ class GearEquip implements Task {
     constructor(private bot: HillGiant) {}
     validate(): boolean {
         const weapon = this.bot.wantsWeapon();
-        return weapon !== '' && this.fails < 5 && !Equipment.contains(weapon) && Inventory.contains(weapon);
+        return weapon !== '' && this.fails < 5 && !Equipment.contains(weapon) && Inventory.contains(gearKey(weapon), 'unnoted');
     }
     async execute(): Promise<void> {
         const weapon = this.bot.wantsWeapon();
@@ -374,9 +374,9 @@ class BankRun implements Task {
 
         const needs = tripNeeds(this.bot.foodInPack(), foodPerTrip);
         const weapon = this.bot.wantsWeapon();
-        if (weapon !== '' && !Equipment.contains(weapon) && !Inventory.contains(weapon)) {
+        if (weapon !== '' && !Equipment.contains(weapon) && !Inventory.contains(gearKey(weapon), 'unnoted')) {
             if (Bank.count(weapon) > 0) {
-                await Bank.withdrawX(weapon, 1);
+                await Bank.withdrawX(gearKey(weapon), 1);
             } else {
                 this.bot.log(`no ${weapon} banked to replace the lost one — fighting unarmed until one is banked`);
             }

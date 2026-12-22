@@ -34,6 +34,7 @@ const CHOP_MS = 120_000;
 const PICK_MS = 20_000;
 const KILL_MS = 60_000;
 const HOB_RADIUS = 20;
+export const HOB_ARRIVAL_RADIUS = 4;
 /** Hitpoints fraction at which an unfed farm walks away rather than finishing the kill. */
 const FLEE_HP = 0.45;
 const ROOT_RADIUS = 12;
@@ -161,7 +162,7 @@ function starving(): boolean {
     const max = Skills.level('hitpoints');
     return max > 0
         && Skills.effective('hitpoints') <= max * FLEE_HP
-        && !IKOV_FOODS.some(food => Inventory.contains(food));
+        && !IKOV_FOODS.some(food => Inventory.contains(food, 'unnoted'));
 }
 
 function hobgoblin(): Npc | null {
@@ -243,7 +244,7 @@ async function farmRoots(log: (m: string) => void): Promise<boolean> {
         return hobgoblin() !== null;
     }
     log(`ikov: walking to the hobgoblins at (${IKOV_TILE.HOBGOBLINS.x},${IKOV_TILE.HOBGOBLINS.z})`);
-    return Traversal.walkResilient(IKOV_TILE.HOBGOBLINS, { radius: 4, attempts: 3, timeoutMs: 420_000, log });
+    return Traversal.walkResilient(IKOV_TILE.HOBGOBLINS, { radius: HOB_ARRIVAL_RADIUS, attempts: 3, timeoutMs: 420_000, log });
 }
 
 // Why: the warrior fight leaves the yew shortbow worn over an empty quiver, and it answers every Attack click with "There is no ammo left in your quiver".

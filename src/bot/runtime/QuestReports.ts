@@ -295,7 +295,7 @@ export function subscribeQuestReports(callback: () => void): () => void {
 
 type RepairTarget = { profile: string; script: string };
 type PendingRepair = ReportRevision & { source: string; build: string; runtime?: string };
-type ReloadRepair = (sources: ReadonlySet<string>) => Promise<{ source: string; build: string; runtime: string }>;
+type ReloadRepair = (repairs: readonly PendingRepair[]) => Promise<{ source: string; build: string; runtime: string }>;
 
 export async function checkFailureRepairs(current: () => RepairTarget | null, reload: ReloadRepair,
     pending: (target: RepairTarget) => Promise<PendingRepair[]>, resolve: (reports: ReportRevision[]) => Promise<number>): Promise<void> {
@@ -307,7 +307,7 @@ export async function checkFailureRepairs(current: () => RepairTarget | null, re
         return next?.profile === target.profile && next?.script === target.script;
     };
     if (!repairs.length || !matches()) return;
-    const installed = await reload(new Set(repairs.map(r => r.source)));
+    const installed = await reload(repairs);
     const loaded = repairs.filter(r => installed.source && r.source === installed.source &&
         (r.build !== installed.build || (r.runtime && r.runtime !== installed.runtime)));
     if (loaded.length && matches()) await resolve(loaded);

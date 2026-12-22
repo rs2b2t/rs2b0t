@@ -1,5 +1,8 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { reader, type NpcSnapshot, type GroundItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
+import { ClueExecutor } from '#/bot/api/ai/clues/ClueExecutor.js';
+import { Bank } from '#/bot/api/bank/Bank.js';
+import { ARDOUGNE_WEST } from '#/bot/api/bank/BankLocations.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Special } from '#/bot/api/combat/Special.js';
@@ -10,10 +13,14 @@ import { Skills } from '#/bot/api/skills/Skills.js';
 import { Sustain } from '#/bot/api/sustain/Sustain.js';
 import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
 import { Reach } from '#/bot/api/walking/Reach.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
+import { ScriptRegistry } from '#/bot/runtime/ScriptRegistry.js';
+import { RandomEvents } from '#/bot/runtime/randomevents/RandomEvents.js';
 import { SettingsBag } from '#/bot/runtime/Settings.js';
 import Tile from '#/bot/geometry/Tile.js';
 import AccountLeveler from '#/bot/scripts/AccountLeveler/AccountLeveler.js';
+import { COMBAT_CAMPS } from '#/bot/scripts/AccountLeveler/combatCamps.js';
 import { BotHost } from '#/bot/runtime/BotHost.js';
 import AutoFighter from '#/bot/scripts/AutoFighter/AutoFighter.js';
 
@@ -40,7 +47,7 @@ function combatScene() {
     spyOn(reader, 'equipment').mockReturnValue([]);
     spyOn(reader, 'players').mockReturnValue([]);
     spyOn(Sustain, 'set').mockImplementation(() => {});
-    spyOn(EventSignal, 'pending').mockImplementation(() => state.event);
+    const pending = spyOn(EventSignal, 'pending').mockImplementation(() => state.event);
     spyOn(ChatDialog, 'canContinue').mockReturnValue(false);
     spyOn(ChatDialog, 'isOpen').mockReturnValue(false);
     spyOn(Reachability, 'probeable').mockReturnValue(false);
@@ -58,7 +65,7 @@ function combatScene() {
         state.ground = [{ id: 995, name: 'Coins', count: 10, ops: ['Take'], tile: guard().tile, distance: 1 }];
         return 'done';
     });
-    return { state, attack, delay, delays };
+    return { state, attack, delay, delays, pending };
 }
 
 async function scenario(useSpecial = false, combatStyle = 'melee') {
@@ -94,6 +101,69 @@ test.each([true, false])('a skipped attack records whether it was dispatched (%p
     expect(bot.stallDetails()).toContain('temporarily skipped');
     expect(bot.stallDetails()).toContain(dispatched ? 'attack unconfirmed' : 'attack dispatch failed');
     state.now += 31000;
+    expect(fight.validate()).toBe(true);
+});
+
+async function barbarianScene() {
+    const { state, attack, pending } = combatScene();
+    const camp = COMBAT_CAMPS.find(c => c.id === 'barbarian-women')!;
+    spyOn(Game, 'tile').mockReturnValue(new Tile(camp.x, camp.z));
+    state.npcs = [{ ...guard(), id: 17, name: camp.target, distance: 2, tile: { x: 3079, z: 3421, level: 0 } }];
+    bot = new AutoFighter();
+    bot.bindLog(() => {});
+    bot.settings = new SettingsBag({ target: camp.target, food: 'Trout', panicHp: 15, solveClues: false });
+    await bot.onStart();
+    attack.mockRestore();
+    const click = spyOn(Input, 'interactNpc').mockReturnValue(true);
+    return { state, camp, fight: bot['fight'], click, pending };
+}
+
+test.each(['Eat food', 'Panic retreat'])('an unconfirmed attack yields to %s before timing out', async task => {
+    const { state, fight, click } = await barbarianScene();
+    spyOn(Skills, 'level').mockReturnValue(20);
+    spyOn(Skills, 'hpFraction').mockImplementation(() => state.health / 20);
+    state.health = task === 'Eat food' ? 15 : 4;
+    if (task === 'Eat food') spyOn(reader, 'inventory').mockReturnValue([{ id: 333, name: 'Trout', count: 1, slot: 0, comId: 3214, ops: ['Eat'] }]);
+    spyOn(Execution, 'delayUntil').mockImplementation(async condition => {
+        state.health -= 2;
+        expect(condition()).toBe(true);
+        return true;
+    });
+    expect(fight.validate()).toBe(true);
+    await fight.execute();
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(bot.stallDetails()).not.toContain('attack unconfirmed');
+    expect(bot['tasks'].find(t => t.label === task)!.validate()).toBe(true);
+    state.health = 20;
+    expect(fight.validate()).toBe(true);
+});
+
+test.each(['before dispatch', 'during confirmation'])('a strange plant evade %s releases the attack without skipping the target', async timing => {
+    const { state, camp, fight, click, pending } = await barbarianScene();
+    pending.mockRestore();
+    spyOn(reader, 'takingDamage').mockReturnValue(true);
+    const evade = () => {
+        state.npcs.push({ ...guard(3), id: 408, name: 'Strange plant', faceEntity: 32769, tile: new Tile(camp.x + 1, camp.z) });
+        expect(RandomEvents.detect()).toEqual({ kind: 'evade', name: 'strange plant' });
+        RandomEvents.handling = true;
+    };
+    let yielded = false;
+    spyOn(Execution, 'delayUntil').mockImplementation(async condition => {
+        if (timing === 'during confirmation') evade();
+        yielded = condition();
+        return yielded;
+    });
+    try {
+        expect(fight.validate()).toBe(true);
+        if (timing === 'before dispatch') evade();
+        await fight.execute();
+        expect(click).toHaveBeenCalledTimes(timing === 'before dispatch' ? 0 : 1);
+        expect(bot.stallDetails()).not.toContain('attack unconfirmed');
+        if (timing === 'during confirmation') expect(yielded).toBe(true);
+    } finally {
+        RandomEvents.handling = false;
+    }
+    state.npcs.pop();
     expect(fight.validate()).toBe(true);
 });
 
@@ -508,4 +578,144 @@ test('a kill during special confirmation hands the armed attack to the next aggr
     expect(click).toHaveBeenCalledTimes(1);
     expect(click.mock.calls[0][0]).toBe(3);
     expect(arm).toHaveBeenCalledTimes(1);
+});
+
+const falador = { id: 'falador-south-guards', target: 'Guard', travel: new Tile(3006, 3322), x: 3006, z: 3321 };
+test.each([
+    ...['empty', 'respawn', 'fighting', 'short wait'].map(mode => ({ ...falador, mode })),
+    { mode: 'skipped', id: 'khazard-west-troopers', target: 'Khazard trooper', travel: new Tile(2512, 3237), x: 2509, z: 3234 },
+    { mode: 'skipped', id: 'wilderness-skeletons', target: 'Skeleton', travel: new Tile(3106, 3548), x: 3099, z: 3558 },
+    { mode: 'skipped', id: 'edgeville-guards', target: 'Guard', travel: new Tile(3112, 3515), x: 3113, z: 3515 },
+    { mode: 'skipped', id: 'varrock-west-guards', target: 'Guard', travel: new Tile(3175, 3427), x: 3172, z: 3429 },
+    { mode: 'empty', id: 'crandor-moss-giants', target: 'Moss giant', travel: new Tile(2831, 3244), x: 2832, z: 3243 }
+])('the leveler checks $id before switching camps ($mode)', async ({ id, target, travel, x, z, mode }) => {
+    const { state, attack } = combatScene();
+    const ranged = id === falador.id;
+    if (ranged) rangedGear(33);
+    const leveler = new AccountLeveler();
+    leveler.bindLog(() => {});
+    bot = new AutoFighter();
+    bot.bindLog(message => leveler['setDetail'](`[AutoFighter] ${message}`));
+    bot.bindFinish(() => {});
+    const leashRadius = COMBAT_CAMPS.find(camp => camp.id === id)?.leashRadius ?? 12;
+    const plan = { id, label: `${target} at ${id.replaceAll('-', ' ')}`, objective: ranged ? 'ranged' : 'attack', script: 'AutoFighter',
+        travel, combat: true, settings: { target, coordinates: travel, leashRadius, combatStyle: ranged ? 'range' : 'melee' }, needs: [] };
+    const tile = { x, z, level: 0 };
+    bot.settings = new SettingsBag({ ...plan.settings, spot: 'Custom coordinates', foodWithdraw: 0, solveClues: false });
+    await bot.onStart();
+    bot.noteSupplyEmpty(true);
+    spyOn(Game, 'tile').mockReturnValue(tile);
+    spyOn(reader, 'selfFaceEntity').mockReturnValue(-1);
+    spyOn(reader, 'inventory').mockReturnValue([]);
+    state.npcs = [{ ...guard(3149), name: target, health: mode === 'respawn' || mode === 'skipped' ? 10 : 0, tile: { ...tile, x: x + 1 } }];
+    state.combat = mode === 'fighting';
+    leveler['snapshot'] = () => ({
+        levels: { attack: 60, strength: 60, ranged: 60, defence: 60, hitpoints: 60, prayer: 50 }, stock: { coins: 100000 },
+        quests: { 'Dragon Slayer': true }, target: 70, wilderness: true, now: state.now, bankReady: false
+    });
+    const walk = spyOn(leveler['supplies'], 'walk').mockResolvedValue(true);
+    spyOn(leveler['supplies'], 'held').mockImplementation(name => name === 'Coins' ? 200 : 0);
+    spyOn(ScriptRegistry, 'get').mockReturnValue({ name: 'AutoFighter', description: '', create: () => new AutoFighter() });
+    spyOn(leveler['activity'], 'start').mockResolvedValue();
+    const tick = BotHost.tickCount;
+    try {
+        leveler['session'].start(plan, state.now);
+        leveler['phase'] = 'train';
+        leveler['activity'].child = bot;
+        leveler['observe']();
+        if (mode === 'skipped') {
+            spyOn(Game, 'hasCombatStyle').mockReturnValue(true);
+            attack.mockResolvedValue('retry');
+            const start = state.now;
+            while (state.now - start < 181000 && leveler['phase'] === 'train' && leveler['session'].plan === plan) {
+                state.now += 600;
+                BotHost.tickCount++;
+                await leveler.loop();
+            }
+            expect(leveler['lastFailure']).toBeUndefined();
+            expect(attack.mock.calls.length).toBeGreaterThan(1);
+            expect(state.now - start).toBeGreaterThan(90000);
+            expect(state.now - start).toBeLessThanOrEqual(120000);
+        } else {
+            state.now += mode === 'short wait' ? 31000 : 120000;
+            await leveler.loop();
+            expect(leveler['lastFailure']).toBeUndefined();
+        }
+        if (id === 'wilderness-skeletons') {
+            expect(walk).not.toHaveBeenCalled();
+            expect(String(leveler['phase'])).toBe('bank');
+            expect(leveler['session'].memory.cooldowns[id]).toBeGreaterThan(state.now);
+        } else if (mode === 'empty' || mode === 'skipped') {
+            expect(walk).toHaveBeenCalledTimes(1);
+            expect(leveler['session'].plan?.id).not.toBe(plan.id);
+            expect(leveler['session'].plan?.settings.target).toBe(target);
+            expect(leveler['session'].memory.cooldowns[plan.id]).toBeGreaterThan(state.now);
+        } else {
+            expect(walk).not.toHaveBeenCalled();
+            expect(leveler['session'].plan).toBe(plan);
+            if (mode === 'respawn') expect(attack).toHaveBeenCalled();
+        }
+    } finally {
+        BotHost.tickCount = tick;
+        leveler.onStop();
+    }
+});
+
+test('the Guard dog key fight yields to panic retreat before running out of HP', async () => {
+    const { state, delay } = combatScene();
+    const tile = new Tile(2624, 3319);
+    spyOn(Game, 'tile').mockReturnValue(tile);
+    spyOn(reader, 'worldTile').mockReturnValue(tile);
+    spyOn(reader, 'countDialogOpen').mockReturnValue(false);
+    const walk = spyOn(Traversal, 'walkResilient').mockResolvedValue(true);
+    spyOn(Bank, 'openNearest').mockResolvedValue(false);
+    const { quiver } = rangedGear(16);
+    spyOn(reader, 'equipment').mockReturnValue([quiver, { ...quiver, slot: 9, id: 1065, name: 'Dragon vambraces', count: 1 }]);
+    spyOn(reader, 'inventory').mockReturnValue([
+        { id: 2833, name: 'Clue scroll', slot: 2, count: 1, comId: 3214, ops: ['Read'] },
+        { id: 857, name: 'Yew shortbow', slot: 7, count: 1, comId: 3214, ops: ['Wield'] }
+    ]);
+    state.npcs = [{ ...guard(), name: 'Guard dog', id: 99, tile: new Tile(2625, 3319) }];
+    spyOn(Input, 'interactNpc').mockImplementation(() => {
+        state.combat = true;
+        return true;
+    });
+    spyOn(Skills, 'level').mockReturnValue(40);
+    spyOn(Skills, 'hpFraction').mockImplementation(() => state.health / 40);
+    state.health = 8;
+    let ticks = 0;
+    delay.mockImplementation(async () => {
+        state.now += 600;
+        if (state.combat && ++ticks % 4 === 0) state.health -= 4;
+        if (state.health <= 0) {
+            state.combat = false;
+            state.event = true;
+        }
+    });
+    bot = new AutoFighter();
+    bot.bindLog(() => {});
+    bot.bindFinish(() => {});
+    bot.settings = new SettingsBag({ target: 'Guard', combatStyle: 'range', solveClues: true, foodWithdraw: 12, panicHp: 15 });
+    await bot.onStart();
+    spyOn(bot, 'bankForTrip').mockResolvedValue(ARDOUGNE_WEST);
+    const clue = bot['solveClue']!;
+    clue['bankedThisSolve'] = true;
+    clue['triedFoodRestock'] = true;
+    try {
+        await clue.execute();
+        expect(state.health).toBe(4);
+        await bot.loop();
+        expect(walk.mock.calls.map(([dest]) => dest)).toEqual([tile, ARDOUGNE_WEST.tile]);
+        expect(ClueExecutor.current?.clueId).toBe(2833);
+        expect(clue.validate()).toBe(true);
+    } finally {
+        ClueExecutor.resetSession();
+    }
+});
+
+test('food notes cannot suppress panic retreat or be selected for eating', async () => {
+    const { state } = await scenario();
+    state.health = 1;
+    spyOn(reader, 'inventory').mockReturnValue([{ id: 334, name: 'Trout', count: 500, noted: true, slot: 0, comId: 3214, ops: ['Drop'] }]);
+    expect(bot['tasks'].find(task => task.constructor.name === 'PanicRetreat')!.validate()).toBe(true);
 });

@@ -55,7 +55,7 @@ beforeEach(async () => {
             depositAllMatching: async () => {},
             withdraw: async () => { food++; return true; },
             setNoteMode: async () => {},
-            withdrawX: async (name, count) => { withdrawals.push({ name, count }); food += count; return true; },
+            withdrawX: async (name, count) => { if (typeof name !== 'string') return false; withdrawals.push({ name, count }); food += count; return true; },
             close: async () => true
         })
     ];
@@ -272,7 +272,7 @@ test('bank trips preserve partial selected potions and restock missing ones befo
             setNoteMode: async () => {},
             count: name => stock.get(name) ?? 0,
             depositAllMatching: async match => { pack = pack.filter(name => !match(name, 1)); },
-            withdrawX: async (name, count) => { pack.push(...Array(count).fill(name)); stock.set(name, stock.get(name)! - count); return true; },
+            withdrawX: async (name, count) => { if (typeof name !== 'string') return false; pack.push(...Array(count).fill(name)); stock.set(name, stock.get(name)! - count); return true; },
             withdraw: async name => { pack.push(name); return true; }
         })
     );

@@ -112,6 +112,12 @@ describe('MuleCrafterLogic', () => {
             expect(classifyMuleState(offer)).toBe('has-essence');
         });
 
+        test('notes invalidate the offer even alongside craftable essence', () => {
+            const note = { id: 1437, name: 'Rune essence', count: 100 };
+            expect(classifyMuleState([note])).toBe('empty');
+            expect(classifyMuleState([note, { id: 1436, name: 'Rune essence', count: 1 }])).toBe('empty');
+        });
+
         test('no essence returns empty', () => {
             const offer: TradeItem[] = [{ id: 556, name: 'Air rune', count: 27 }];
             expect(classifyMuleState(offer)).toBe('empty');

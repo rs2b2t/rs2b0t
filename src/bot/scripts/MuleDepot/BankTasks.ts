@@ -1,4 +1,4 @@
-import { Bank } from '../../api/bank/Bank.js';
+import { Bank, selectNoteMode } from '../../api/bank/Bank.js';
 import type { Task } from '../../api/bot/Bot.js';
 import { Execution } from '../../api/execution/Execution.js';
 import { Inventory } from '../../api/inventory/Inventory.js';
@@ -171,7 +171,7 @@ export function createDumperBankTask(bot: MuleDepotContext): Task {
 
                 // Why: note mode on, so a whole stack lands in one slot. The pack then holds the
                 // noted form, which is the form the trade screen takes.
-                await Bank.setNoteMode(true);
+                if (!await selectNoteMode(true)) return false;
                 for (const line of plan) {
                     const row = Bank.items().find(r => r.id === line.id);
                     const op = row ? wholeRowOp(row) : null;
@@ -236,9 +236,6 @@ export function createSupplierBankTask(bot: MuleDepotContext): Task {
             }
             bot.setStatus('withdrawing the batch');
             await bankPass(bot, async () => {
-                // Why: note mode on, so a whole stack lands in one slot and the batch plan holds.
-                await Bank.setNoteMode(true);
-
                 // Only what the pack still lacks: a partial withdrawal is kept, not withdrawn twice.
                 const wanted = bot.batchShortfall();
                 const short = new Map<string, DeliveryLine>();

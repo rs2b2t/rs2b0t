@@ -9,10 +9,11 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import { Reachability } from '../../../../../event/webwalk/geometry/Reachability.js';
 import type { Npc } from '../../../../model/Npc.js';
 import Tile from '../../../../../geometry/Tile.js';
-import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
+import { driveBoxes, findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
 import type { QuestSnapshot } from '../../engine/types.js';
 import { UP_AMULETS, UP_ITEM, UP_LOC, UP_NPC, UP_TILE, countHeld, insideIbanTemple, upassArea, type UpassItem } from './areas.js';
 import { locById, walkTo } from './bridge.js';
+import { askKlank } from './cavern.js';
 import { BOW_IDS } from './supplies.js';
 
 /** Rub an element into the doll. */
@@ -60,6 +61,24 @@ export async function fillBrew(log: (m: string) => void): Promise<boolean> {
     return driveUntil(() => heldId(UP_ITEM.DWARF_BREW.id) > 0, [], log, 12_000);
 }
 
+async function reserveDollSlot(element: UpassItem, log: (m: string) => void): Promise<boolean> {
+    if (!Inventory.isFull()) return true;
+    const spent = Inventory.first(UP_ITEM.RAILING.id) ?? Inventory.first(UP_ITEM.HISTORY.id);
+    if (await spent?.interact('Drop') && await Execution.delayUntil(() => Inventory.free() > 0, 3000)) return true;
+    log(`need one free slot for ${element.name}`);
+    return false;
+}
+
+export async function takeGauntlets(log: (m: string) => void): Promise<boolean> {
+    const received = () => heldId(UP_ITEM.GAUNTLETS.id) > 0;
+    if (received()) return true;
+    if (!(await reserveDollSlot(UP_ITEM.GAUNTLETS, log))) return false;
+    if (!(await askKlank(log))) return false;
+    if (await Execution.delayUntilTicks(received, 3)) return true;
+    log('Klank dialogue ended without gauntlets in the pack');
+    return false;
+}
+
 // Why: the tomb only takes the brew with the doll in hand and only burns once soaked, so the pour and the light are 2 uses of the same loc, in that order.
 
 /** Pour the brew over Iban's tomb, then light it, and take the ashes. */
@@ -71,6 +90,7 @@ export async function burnTomb(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     await settleScene();
+    if (!(await reserveDollSlot(UP_ITEM.ASHES, log))) return false;
     if (heldId(UP_ITEM.DWARF_BREW.id) > 0) {
         const tomb = locById(UP_LOC.IBAN_TOMB_L, null, 8) ?? locById(UP_LOC.IBAN_TOMB_R, null, 8);
         const brew = Inventory.items().find(item => item.id === UP_ITEM.DWARF_BREW.id);
@@ -198,6 +218,7 @@ export async function searchCages(log: (m: string) => void): Promise<boolean> {
         log(`no soulless cage holding the dove within eight of (${at?.x},${at?.z})`);
         return false;
     }
+    if (!(await reserveDollSlot(UP_ITEM.DOVE, log))) return false;
     const mark = GameMessages.mark();
     if (!(await cage.interact(op))) {
         log(`'${op}' would not send at the cage`);
@@ -216,10 +237,15 @@ export async function searchCages(log: (m: string) => void): Promise<boolean> {
 
 // Why: 13 disciples line the approach and `nearest()` can pick one through the temple wall, where the attack sends and nothing happens. Take them by distance but only where a cardinal neighbour is standable, give each a short wait, and say what happened when none dies.
 
+const ROBES = [UP_ITEM.ZAM_TOP, UP_ITEM.ZAM_BOTTOM];
+
+function hasRobe(robe: UpassItem): boolean {
+    return heldId(robe.id) > 0 || Equipment.items().some(item => item.id === robe.id);
+}
+
 /** Kill a disciple for both halves of the robe of Zamorak. */
 async function robeFromDisciple(log: (m: string) => void): Promise<boolean> {
-    const dressed = (): boolean => heldId(UP_ITEM.ZAM_TOP.id) > 0 && heldId(UP_ITEM.ZAM_BOTTOM.id) > 0;
-    if (dressed()) {
+    if (ROBES.every(hasRobe)) {
         return true;
     }
     if (!(await walkTo(UP_TILE.DISCIPLE, 6, log))) {
@@ -233,9 +259,10 @@ async function robeFromDisciple(log: (m: string) => void): Promise<boolean> {
                 { adjacentOk: true, maxSteps: 600 }));
     };
     const tried: string[] = [];
-    for (let round = 0; round < 4 && !dressed(); round++) {
+    const failed = new Set<number>();
+    for (let round = 0; round < 4 && !ROBES.every(hasRobe); round++) {
         const target = Npcs.query()
-            .where(npc => npc.id === UP_NPC.DISCIPLE)
+            .where(npc => npc.id === UP_NPC.DISCIPLE && !failed.has(npc.index))
             .within(20)
             .results()
             .filter(standable)
@@ -251,7 +278,8 @@ async function robeFromDisciple(log: (m: string) => void): Promise<boolean> {
         const slot = target.index;
         const gone = (): boolean => Npcs.query().where(npc => npc.index === slot).nearest() === null;
         if (await target.interact('Attack') && await driveUntil(gone, [], log, 45_000)) {
-            for (const robe of [UP_ITEM.ZAM_TOP, UP_ITEM.ZAM_BOTTOM]) {
+            for (const robe of ROBES) {
+                if (hasRobe(robe)) continue;
                 const drop = GroundItems.query().where(item => item.id === robe.id).within(10).nearest();
                 if (drop && await drop.interact('Take')) {
                     await driveUntil(() => heldId(robe.id) > 0, [], log, 10_000);
@@ -260,10 +288,11 @@ async function robeFromDisciple(log: (m: string) => void): Promise<boolean> {
             tried.push(`(${where.x},${where.z})dead`);
             continue;
         }
+        failed.add(slot);
         const said = GameMessages.since(mark).map(m => m.text).filter(t => !t.startsWith('get ')).slice(-1).join('');
         tried.push(`(${where.x},${where.z})${said || 'nothing'}`);
     }
-    if (dressed()) {
+    if (ROBES.every(hasRobe)) {
         return true;
     }
     log(`no pair of robes off four disciples — ${tried.join(' | ')}`);
@@ -293,26 +322,24 @@ async function shedSpentKit(need: number, log: (m: string) => void): Promise<voi
     }
 }
 
-/** Strip to the robes: the door counts worn slots, so everything else has to come off first. */
 async function wearOnlyRobes(log: (m: string) => void): Promise<boolean> {
-    await shedSpentKit(Equipment.items().length, log);
-    for (const worn of Equipment.items()) {
+    for (const robe of ROBES) {
+        if (!(await Equipment.equipById(robe.id))) {
+            log(`the ${robe.name} would not go on`);
+            return false;
+        }
+    }
+    const extra = Equipment.items().filter(item => !ROBES.some(robe => robe.id === item.id));
+    await shedSpentKit(extra.length, log);
+    for (const worn of extra) {
         const name = worn.name;
         if (name !== null && !(await Equipment.unequip(name))) {
             log(`could not take off ${name}`);
             return false;
         }
     }
-    for (const robe of [UP_ITEM.ZAM_TOP, UP_ITEM.ZAM_BOTTOM]) {
-        const item = Inventory.items().find(i => i.id === robe.id);
-        const op = item?.actions().find(o => /wear|wield|equip/i.test(o));
-        if (!item || !op || !(await item.interact(op))) {
-            log(`the ${robe.name} would not go on`);
-            return false;
-        }
-        await Execution.delayTicks(2);
-    }
-    return Equipment.items().length === 2;
+    const on = Equipment.items();
+    return on.length === ROBES.length && ROBES.every(robe => on.some(item => item.id === robe.id));
 }
 
 // Why: opening a door swaps the loc to its open variant and you stay put, so the walk inside is a second step and standing on the temple floor is the only proof.
@@ -320,11 +347,7 @@ async function wearOnlyRobes(log: (m: string) => void): Promise<boolean> {
 /** Iban's temple doors, and the walk through them. */
 export async function openIbanDoor(log: (m: string) => void): Promise<boolean> {
     if (!insideIbanTemple(Game.tile())) {
-        const robed = (): boolean => {
-            const on = Equipment.items();
-            return on.length === 2 && on.every(i => i.id === UP_ITEM.ZAM_TOP.id || i.id === UP_ITEM.ZAM_BOTTOM.id);
-        };
-        if (!robed() && !(await robeFromDisciple(log) && await wearOnlyRobes(log))) {
+        if (!(await robeFromDisciple(log)) || !(await wearOnlyRobes(log))) {
             return false;
         }
         if (!(await walkTo(UP_TILE.IBAN_DOOR, 3, log))) {
@@ -368,10 +391,10 @@ export async function throwDoll(log: (m: string) => void): Promise<boolean> {
         log('the doll would not go on the well');
         return false;
     }
-    const landed = await driveUntil(() => {
+    const landed = await driveBoxes(() => {
         const area = upassArea(Game.tile());
         return area === 'mainland' || (area === 'area2' && heldId(UP_ITEM.DOLL.id) === 0);
-    }, [], log, 30_000);
+    }, 30_000, [], log);
     if (landed) return upassArea(Game.tile()) === 'area2';
     const said = GameMessages.since(mark).map(m => m.text).filter(t => !t.startsWith('get ')).slice(-3).join(' / ');
     log(`could not confirm the doll throw, heard ${said || 'nothing'}`);

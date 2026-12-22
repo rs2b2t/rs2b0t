@@ -3,12 +3,13 @@ import { FOOD_OPTIONS } from '#/bot/api/combat/food.js';
 import { desertCampFoodReserveDepleted, desertCampFoodReservedSlots, MINER_FOOD_SETTINGS, minerFoodConfig, minerFoodRestockNeeded, planMinerFoodWithdrawal, shouldEatMinerFood, unsupportedCampOres } from '#/bot/scripts/GatheringBot/MinerLogic.js';
 
 describe('Miner food settings', () => {
-    test('food is opt-in, named, and bounded to the usable pack size', () => {
+    test('food is opt-in, named, and capped at four per mining trip', () => {
         expect(MINER_FOOD_SETTINGS.food.options).toEqual(FOOD_OPTIONS);
-        expect(MINER_FOOD_SETTINGS.foodWithdraw).toMatchObject({ default: 0, min: 0, max: 27 });
+        expect(MINER_FOOD_SETTINGS.foodWithdraw).toMatchObject({ default: 0, min: 0, max: 4 });
         expect(minerFoodConfig('Lobster', 0)).toBeNull();
-        expect(minerFoodConfig('  Swordfish  ', 12.9)).toEqual({ name: 'Swordfish', target: 12 });
-        expect(minerFoodConfig('Lobster', 99)).toEqual({ name: 'Lobster', target: 27 });
+        expect(minerFoodConfig('  Swordfish  ', 2.9)).toEqual({ name: 'Swordfish', target: 2 });
+        expect(minerFoodConfig('Lobster', 99)).toEqual({ name: 'Lobster', target: 4 });
+        expect(minerFoodConfig('Shark', 12)).toEqual({ name: 'Shark', target: 4 });
         expect(minerFoodConfig('', 12)).toBeNull();
     });
 
@@ -118,9 +119,9 @@ describe('Miner food restocking', () => {
     });
 
     test('tops up the named food to the exact configured target', () => {
-        expect(planMinerFoodWithdrawal({ target: 12, held: 4, banked: 50, freeSlots: 20, reservedSlots: 0 })).toEqual({
+        expect(planMinerFoodWithdrawal({ target: 12, held: 1, banked: 50, freeSlots: 20, reservedSlots: 0 })).toEqual({
             ok: true,
-            withdraw: 8
+            withdraw: 3
         });
         expect(planMinerFoodWithdrawal({ target: 12, held: 12, banked: 0, freeSlots: 16, reservedSlots: 0 })).toEqual({
             ok: true,
@@ -129,7 +130,7 @@ describe('Miner food restocking', () => {
     });
 
     test('rejects a partial trip when the bank is short', () => {
-        expect(planMinerFoodWithdrawal({ target: 12, held: 4, banked: 7, freeSlots: 20, reservedSlots: 0 })).toEqual({
+        expect(planMinerFoodWithdrawal({ target: 4, held: 1, banked: 2, freeSlots: 20, reservedSlots: 0 })).toEqual({
             ok: false,
             withdraw: 0,
             reason: 'bank-stock',
@@ -138,7 +139,7 @@ describe('Miner food restocking', () => {
     });
 
     test('rejects a target that cannot fit beside the carried gear', () => {
-        expect(planMinerFoodWithdrawal({ target: 27, held: 2, banked: 50, freeSlots: 24, reservedSlots: 0 })).toEqual({
+        expect(planMinerFoodWithdrawal({ target: 4, held: 2, banked: 50, freeSlots: 1, reservedSlots: 0 })).toEqual({
             ok: false,
             withdraw: 0,
             reason: 'pack-space',
@@ -150,10 +151,10 @@ describe('Miner food restocking', () => {
         expect(desertCampFoodReservedSlots(8)).toBe(9);
         expect(
             planMinerFoodWithdrawal({
-                target: 20,
+                target: 4,
                 held: 0,
                 banked: 50,
-                freeSlots: 28,
+                freeSlots: 12,
                 reservedSlots: 9
             })
         ).toEqual({
@@ -164,8 +165,8 @@ describe('Miner food restocking', () => {
         });
         expect(
             planMinerFoodWithdrawal({
-                target: 19,
-                held: 19,
+                target: 4,
+                held: 4,
                 banked: 0,
                 freeSlots: 9,
                 reservedSlots: 10
@@ -181,13 +182,13 @@ describe('Miner food restocking', () => {
     test('allows the exact food maximum beside supplies and the ore slot', () => {
         expect(
             planMinerFoodWithdrawal({
-                target: 19,
+                target: 4,
                 held: 0,
                 banked: 50,
-                freeSlots: 28,
+                freeSlots: 13,
                 reservedSlots: 9
             })
-        ).toEqual({ ok: true, withdraw: 19 });
+        ).toEqual({ ok: true, withdraw: 4 });
     });
 
     test('restocks once at startup and again only after the trip food is gone', () => {

@@ -13,9 +13,12 @@ export function nextQuest(
     order: string[],
     picked: Set<string>,
     elig: Map<string, QuestEligibility>,
-    parked: Set<string>
+    parked: Set<string>,
+    invited?: (id: string) => boolean
 ): string | null {
     const ready = order.filter(id => picked.has(id) && elig.get(id)?.status === 'READY');
+    const partnerQuest = invited && ready.find(invited);
+    if (partnerQuest) return partnerQuest;
     return ready.find(id => !parked.has(id)) ?? ready[0] ?? null;
 }
 

@@ -234,6 +234,7 @@ interface StatSnapshot {
 }
 
 export interface NpcSnapshot {
+    chatMessage?: string | null;
     index: number;
     id: number;
     anim: number;
@@ -253,6 +254,7 @@ export interface NpcSnapshot {
 }
 
 export interface PlayerSnapshot {
+    anim?: number;
     index: number;
     name: string | null;
     tile: WorldTile;
@@ -900,6 +902,7 @@ export const reader = {
                 index: raw.npcIds[i],
                 id: npc.type?.id ?? -1,
                 anim: npc.primaryAnim,
+                chatMessage: npc.chatMessage,
                 name: npc.type?.name ?? null,
                 level: npc.type?.vislevel ?? -1,
                 size: npc.type?.size ?? 1,
@@ -944,6 +947,7 @@ export const reader = {
             const z = raw.mapBuildBaseZ + (player.z >> 7);
             out.push({
                 index: raw.playerIds[i],
+                anim: player.primaryAnim,
                 name: player.name,
                 tile: { x, z, level: raw.minusedlevel },
                 distance: Math.max(Math.abs(x - px), Math.abs(z - pz)),

@@ -4,7 +4,7 @@ import { Game } from '../../../../game/Game.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
-import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
+import { driveBoxes, findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
 import type { QuestSnapshot } from '../../engine/types.js';
 import { UP_BADGES, UP_ITEM, UP_LOC, UP_NPC, UP_TILE, countHeld, type UpassItem } from './areas.js';
 import { locById, walkTo } from './bridge.js';
@@ -151,7 +151,7 @@ export async function killPaladin(log: (m: string) => void, killed = new Set<num
         return false;
     }
     // Why: `ai_queue3` drops the crest on the paladin's tile, so waiting for it in the pack waits forever; the kill and the pickup are separate.
-    if (!(await driveUntil(() => Npcs.query().where(npc => npc.id === owed.npc).within(14).nearest() === null, [], log, 180_000))) {
+    if (!(await driveBoxes(() => Npcs.query().where(npc => npc.id === owed.npc).within(14).nearest() === null, 180_000, [], log))) {
         log(`paladin ${owed.npc} outlasted the fight`);
         return false;
     }

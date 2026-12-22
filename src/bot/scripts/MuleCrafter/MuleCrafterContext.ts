@@ -2,8 +2,7 @@ import type { Player } from '../../api/model/Player.js';
 import type Tile from '../../geometry/Tile.js';
 import type { MeetingPoint, RuneRoute } from './MuleCrafterLogic.js';
 
-export const ESSENCE = 'Rune essence';
-export const ESSENCE_ID = 1436;
+export { ESSENCE, ESSENCE_ID } from '../../data/runeEssence.js';
 export const TEMPLE_Z = 4000;
 export const MEETING_RANGE = 4;
 export const TRADE_RANGE = 1;

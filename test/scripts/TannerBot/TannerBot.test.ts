@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 
-import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { actions, reader } from '#/bot/adapter/ClientAdapter.js';
+import { Input } from '#/bot/input/Input.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
@@ -64,6 +65,23 @@ describe('TannerBot tanning modes', () => {
         await bot.onStart();
         expect(bot['mode'].productId).toBe(productId);
     });
+});
+
+test.each([1, undefined])('withdraws hides up to the trip limit or free slots (limit %s)', async hidesPerTrip => {
+    const { bot } = setupBankLeg([{ id: 1739, name: 'Cowhide', count: 100, slot: 4, comId: 5382, ops: ['Withdraw-X'] }]);
+    bot.settings = new SettingsBag({ hidesPerTrip });
+    const click = spyOn(Input, 'invButton').mockReturnValue(true);
+    const answer = spyOn(actions, 'answerCountDialog').mockReturnValue(true);
+    const close = spyOn(actions, 'closeModal').mockReturnValue(true);
+    Execution.delayUntil = async () => true;
+    try {
+        await bot['bankLeg'](false);
+        expect(answer).toHaveBeenCalledWith(hidesPerTrip ?? 27);
+    } finally {
+        close.mockRestore();
+        answer.mockRestore();
+        click.mockRestore();
+    }
 });
 
 describe('TannerBot bank withdrawal failures', () => {

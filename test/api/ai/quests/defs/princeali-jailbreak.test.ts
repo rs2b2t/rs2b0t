@@ -1,9 +1,15 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 
-import { PA_ITEM } from '#/bot/api/ai/quests/defs/princeali/areas.js';
+import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { PA_ITEM, PA_LOC, PA_NPC, PA_TILE } from '#/bot/api/ai/quests/defs/princeali/areas.js';
+import { decide } from '#/bot/api/ai/quests/defs/princeali/index.js';
 import { PRINCE_STAGE } from '#/bot/api/ai/quests/defs/princeali/journal.js';
 import { decideJailbreak, sourceBeers, sourceRopes } from '#/bot/api/ai/quests/defs/princeali/jailbreak.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { InvItem } from '#/bot/api/inventory/Inventory.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
+import Tile from '#/bot/geometry/Tile.js';
 
 const at = (stage: number, invIds: [number, number][] = [], bankIds: [number, number][] = []): QuestSnapshot => ({
     journal: 'inProgress',
@@ -81,6 +87,8 @@ describe('stage 30 — the guard', () => {
 });
 
 describe('stages 40 and 50 — Keli and the cell', () => {
+    afterEach(() => mock.restore());
+
     const kit: [number, number][] = [
         [I.BLOND_WIG.id, 1],
         [I.PINK_SKIRT.id, 1],
@@ -97,6 +105,42 @@ describe('stages 40 and 50 — Keli and the cell', () => {
     test('50 -> the same break-in, re-entrant', () => {
         const step = decideJailbreak(at(S.TIED_KELI, kit));
         expect(step.kind === 'custom' && step.name).toContain('Keli');
+    });
+
+    test.each<[number, boolean]>([
+        [S.GUARD_DRUNK, true],
+        [S.TIED_KELI, true],
+        [S.TIED_KELI, false]
+    ])('resume from Lumbridge at stage %i with Keli present=%p', async (stage, present) => {
+        let tile = new Tile(3222, 3216);
+        let tied = !present;
+        const step = decide({ ...at(stage, [...kit, [I.COINS.id, 913]]), tile });
+        if (step.kind !== 'custom') throw new Error('expected jailbreak');
+        spyOn(reader, 'worldTile').mockImplementation(() => tile);
+        spyOn(reader, 'inventory').mockReturnValue([I.ROPE, I.PRINCE_KEY].map((item, slot) => ({
+            ...item, slot, count: 1, comId: 3214, ops: []
+        })));
+        spyOn(reader, 'npcs').mockImplementation(() => !tied && tile.distanceTo(PA_TILE.KELI) <= 15 ? [{
+            name: PA_NPC.KELI, tile: PA_TILE.KELI, distance: tile.distanceTo(PA_TILE.KELI),
+            index: 1, id: 1, size: 1, anim: -1, level: 0, ops: [], inCombat: false, health: 1, totalHealth: 1, faceEntity: -1
+        }] : []);
+        spyOn(reader, 'locs').mockReturnValue([{
+            name: PA_LOC.PRISON_DOOR, tile: PA_TILE.CELL, distance: 1, id: 1, typecode: 0, ops: []
+        }]);
+        spyOn(Traversal, 'walkResilient').mockImplementation(async dest => {
+            tile = Tile.from(dest);
+            return true;
+        });
+        spyOn(Execution, 'delayTicks').mockResolvedValue(undefined);
+        const uses: string[] = [];
+        spyOn(InvItem.prototype, 'useOn').mockImplementation(function (this: InvItem, target) {
+            uses.push(`${this.name} on ${target.name}`);
+            if (this.id !== I.ROPE.id) return false;
+            tied = true;
+            return true;
+        });
+        await step.run(() => {});
+        expect(uses).toEqual(present ? ['Rope on Lady Keli', 'Bronze key on Prison Door'] : ['Bronze key on Prison Door']);
     });
 
     test('an incomplete disguise waits with a reason rather than walking into the cell', () => {

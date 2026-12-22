@@ -15,7 +15,7 @@ import { holdProtection, QuestPrayerState } from '../../prayer.js';
 import { HD_ID, HD_TILE } from './areas.js';
 import { PRAYER_DOSES, shouldDrink, shouldTopUpEat } from './prayer.js';
 import { leaveForSupplies } from './dungeon.js';
-import { BOSS_FOOD } from './food.js';
+import { bestFood } from './food.js';
 
 const MAGIC_TAB = 6;
 
@@ -67,15 +67,6 @@ function castingGearReady(): boolean {
     const gear = Equipment.items();
     return gear.some(item => /staff/i.test(item.name ?? ''))
         && gear.every(item => (ITEM_BONUS_DB[item.id]?.magicAttack ?? 0) >= 0);
-}
-
-function bestFood() {
-    const pack = Inventory.items();
-    for (const food of BOSS_FOOD) {
-        const item = pack.find(entry => entry.id === food.id && !entry.noted);
-        if (item) return item;
-    }
-    return null;
 }
 
 const doseItem = () => Inventory.items().find(item => PRAYER_DOSES.some(p => p.id === item.id));

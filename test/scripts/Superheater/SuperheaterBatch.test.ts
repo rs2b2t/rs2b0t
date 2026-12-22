@@ -1,4 +1,6 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
+import { actions, reader } from '#/bot/adapter/ClientAdapter.js';
+import { Input } from '#/bot/input/Input.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
 import { Equipment } from '#/bot/api/equipment/Equipment.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
@@ -131,8 +133,7 @@ async function startStaffTask(bot: Alcher | Superheater) {
     spyOn(ChatDialog, 'isOpen').mockReturnValue(false);
     const pending = spyOn(EventSignal, 'pending').mockReturnValue(false);
     spyOn(Equipment, 'contains').mockReturnValue(false);
-    spyOn(Inventory, 'used').mockReturnValue(0);
-    spyOn(Inventory, 'count').mockReturnValue(0);
+    spyOn(reader, 'inventory').mockReturnValue([]);
     await bot.onStart();
     return { finish, log, open, delay, pending };
 }
@@ -175,5 +176,119 @@ test.each([Alcher, Superheater])('%p handles an event arriving while waiting for
     } else {
         expect(equip).toHaveBeenCalledWith('Fire battlestaff');
         expect(open).toHaveBeenCalledTimes(2);
+    }
+});
+
+test.each([true, false])('unconfirmed Iron casts refresh the bank once and bound retries (recovered %p)', async recovered => {
+    const bot = new Superheater();
+    bot.settings = new SettingsBag({ bar: 'Iron' });
+    const { open, finish } = await startStaffTask(bot);
+    let ore = 27;
+    let bank = false;
+    spyOn(Execution, 'delayTicks').mockResolvedValue();
+    spyOn(Equipment, 'contains').mockReturnValue(true);
+    spyOn(Inventory, 'count').mockImplementation(name => name === 'Iron ore' ? ore : 50);
+    spyOn(Inventory, 'first').mockReturnValue({ name: 'Iron ore' } as NonNullable<ReturnType<typeof Inventory.first>>);
+    spyOn(Bank, 'isOpen').mockImplementation(() => bank);
+    open.mockImplementation(async () => { bank = true; return true; });
+    let refreshed = false;
+    spyOn(Bank, 'close').mockImplementation(async () => { bank = false; refreshed = true; return true; });
+    spyOn(Game, 'openSideTab').mockResolvedValue(true);
+    spyOn(Game, 'castOnItem').mockImplementation(async () => {
+        if (refreshed && recovered) ore--;
+        return true;
+    });
+    for (let i = 0; i < 10 && !finish.mock.calls.length; i++) await bot.loop();
+    expect(refreshed).toBe(true);
+    if (recovered) {
+        expect(ore).toBeLessThan(27);
+        expect(finish).not.toHaveBeenCalled();
+    } else {
+        expect(finish).toHaveBeenCalledWith(expect.stringContaining('Iron ore'));
+    }
+});
+
+test('six Iron bars arriving between casts keep the batch running without a bank refresh', async () => {
+    const bot = new Superheater();
+    bot.settings = new SettingsBag({ bar: 'Iron' });
+    const { open, finish, log } = await startStaffTask(bot);
+    let ore = 27;
+    spyOn(Execution, 'delayTicks').mockResolvedValue();
+    spyOn(Equipment, 'contains').mockReturnValue(true);
+    spyOn(Bank, 'isOpen').mockReturnValue(false);
+    spyOn(Inventory, 'count').mockImplementation(name => name === 'Iron ore' ? ore : name === 'Nature rune' ? ore + 23 : 0);
+    spyOn(Inventory, 'first').mockReturnValue({ name: 'Iron ore' } as NonNullable<ReturnType<typeof Inventory.first>>);
+    spyOn(Game, 'openSideTab').mockResolvedValue(true);
+    const cast = spyOn(Game, 'castOnItem').mockResolvedValue(true);
+
+    for (; ore > 21; ore--) await bot.loop();
+    await bot.loop();
+    expect(finish).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    expect(cast).toHaveBeenCalledTimes(7);
+    expect(log).toHaveBeenCalledWith('Superheat on Iron ore unconfirmed (1/6), ore=21, nature runes=44');
+});
+
+test('an Iron bar confirmed during the bank refresh breaks the run of missed casts', async () => {
+    const bot = new Superheater();
+    bot.settings = new SettingsBag({ bar: 'Iron' });
+    const { open, finish, log } = await startStaffTask(bot);
+    const slot = { count: 1, comId: 3214, ops: [] };
+    const bar = { ...slot, id: 2351, name: 'Iron bar' };
+    const ore = { ...slot, id: 440, name: 'Iron ore' };
+    const pack = [
+        { ...slot, id: 561, name: 'Nature rune', count: 34, slot: 0 },
+        ...Array.from({ length: 27 }, (_, i) => ({ ...(i < 16 ? bar : ore), slot: i + 1 }))
+    ];
+    spyOn(reader, 'inventory').mockReturnValue(pack);
+    spyOn(reader, 'bankSideItems').mockReturnValue(pack);
+    spyOn(Equipment, 'contains').mockImplementation(name => name === 'Staff of fire');
+    spyOn(Execution, 'delayTicks').mockResolvedValue();
+    spyOn(Game, 'openSideTab').mockResolvedValue(true);
+    const cast = spyOn(Game, 'castOnItem').mockResolvedValue(true);
+    let bank = false;
+    spyOn(reader, 'bankComId').mockImplementation(() => bank ? 5382 : -1);
+    open.mockImplementation(async () => { bank = true; return true; });
+    spyOn(Bank, 'close').mockImplementation(async () => { bank = false; return true; });
+
+    for (let i = 0; i < 3; i++) await bot.loop();
+    expect(bank).toBe(true);
+    pack[0].count--;
+    pack[17] = { ...bar, slot: 17 };
+    await bot.loop();
+    for (let i = 0; i < 3; i++) await bot.loop();
+    expect(cast).toHaveBeenCalledTimes(6);
+    expect(finish.mock.calls).toEqual([]);
+    expect(log).toHaveBeenCalledWith('Superheat on Iron ore unconfirmed (3/6), ore=11, nature runes=34');
+    expect(log).toHaveBeenCalledWith('Superheat on Iron ore unconfirmed (1/6), ore=10, nature runes=33');
+
+    await bot.loop();
+    for (let i = 0; i < 2; i++) await bot.loop();
+    expect(finish).not.toHaveBeenCalled();
+    await bot.loop();
+    expect(cast).toHaveBeenCalledTimes(9);
+    expect(finish).toHaveBeenCalledWith('Superheat did not consume Iron ore after six attempts');
+});
+
+test.each([true, false])('an instant restock only counts the ore in a released pack (closed %p)', async closed => {
+    const bot = new Superheater();
+    bot.settings = new SettingsBag({ bar: 'Iron' });
+    const { log } = await startStaffTask(bot);
+    const bar = { id: 2351, name: 'Iron bar', count: 1, slot: 0, comId: 5064, ops: ['Deposit-All'] };
+    let bank = true, ore = 0;
+    spyOn(Equipment, 'contains').mockReturnValue(true);
+    spyOn(Bank, 'isOpen').mockImplementation(() => bank);
+    spyOn(Bank, 'close').mockResolvedValue(false);
+    spyOn(Inventory, 'count').mockImplementation(name => name === 'Nature rune' ? 50 : name === 'Iron ore' ? ore : 0);
+    spyOn(reader, 'bankSideItems').mockReturnValue([bar]);
+    spyOn(Bank, 'items').mockReturnValue([{ ...bar, id: 440, name: 'Iron ore', count: 4, comId: 5382, ops: ['Withdraw-All'] }]);
+    spyOn(Input, 'invButton').mockReturnValue(true);
+    spyOn(actions, 'closeModal').mockImplementation(() => { bank = !closed; ore = 4; return true; });
+    spyOn(Execution, 'delayUntil').mockImplementation(async condition => condition());
+    await bot.loop();
+    expect(bot['trips']).toBe(closed ? 1 : 0);
+    expect(log.mock.calls.filter(([message]) => message.startsWith('instant bank:'))).toHaveLength(closed ? 1 : 0);
+    if (closed) {
+        expect(log.mock.calls.at(-1)?.[0]).toContain('4 Iron ore');
     }
 });

@@ -30,6 +30,10 @@ const ALTARS: AltarLocation[] = [
     { name: 'Canifis temple', tile: new Tile(3416, 3488, 0), loc: 'Altar' }
 ];
 
+export function nearAltar(tile: WorldTile): boolean {
+    return ALTARS.some(altar => altar.tile.distanceTo(tile) <= 2);
+}
+
 export async function nearestAltar(from: WorldTile | Tile): Promise<AltarLocation | null> {
     const altars = ALTARS.filter(altar => {
         const need = altar.requires?.skill;

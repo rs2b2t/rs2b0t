@@ -158,3 +158,40 @@ test.each([
         for (const restore of restores.reverse()) restore();
     }
 });
+
+test('a ranged fighter at 2568,9892 switches off an unresponsive giant without counting a kill', async () => {
+    const bot = new Fighter();
+    const attacks: number[] = [];
+    const targets = [giant(1, 2568, 9889), giant(2, 2565, 9887)];
+    let now = 0;
+    const restores = [
+        stubProps(reader, {
+            selfSlot: () => 0, chatContinueComId: () => -1, inventorySize: () => 28,
+            inventory: () => [{ id: 379, name: 'Lobster', count: 1, slot: 0, comId: 1, ops: ['Eat'] }],
+            equipment: () => [{ id: 892, name: 'Rune arrow', count: 1996, slot: 13, comId: 1, ops: [] }],
+            npcs: () => targets, groundItems: () => []
+        }),
+        stubProps(Game, { ingame: () => true, tile: () => DEFAULT_SAFESPOT }),
+        stubProps(Quests, { status: () => 'complete' }),
+        stubProps(Skills, { xp: () => 0, level: () => 99, effective: () => 99, hpFraction: () => 1 }),
+        stubProps(performance, { now: () => now }),
+        stubProps(Input, { interactNpc: index => {
+            attacks.push(index);
+            if (index === 2 || attacks.length > 6) bot.died = true;
+            return true;
+        } }),
+        stubProps(Execution, { delayUntil: async check => check(), delayTicks: async () => { now += 600; } })
+    ];
+    bot.settings = new SettingsBag({ combatStyle: 'range', bow: 'Magic shortbow', ammo: 'Rune arrow', useSpecial: false });
+    bot.bindLog(() => {});
+    try {
+        await bot.onStart();
+        await bot.registered.find(task => task.constructor.name === 'Fight')!.execute();
+        expect(attacks[0]).toBe(1);
+        expect(attacks).toContain(2);
+        expect(bot.kills()).toBe(0);
+    } finally {
+        bot.disposeSubscriptions();
+        for (const restore of restores.reverse()) restore();
+    }
+});

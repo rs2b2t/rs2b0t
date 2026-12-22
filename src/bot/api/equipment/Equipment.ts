@@ -1,8 +1,14 @@
+import { BOW_TIERS } from '../../data/bows.js';
 import { reader } from '../../adapter/ClientAdapter.js';
 import { Input } from '../../input/Input.js';
 import { Execution } from '../execution/Execution.js';
 import { Bank } from '../bank/Bank.js';
 import { Inventory, InvItem } from '../inventory/Inventory.js';
+
+export function gearKey(name: string): string | number {
+    const target = name.toLowerCase();
+    return BOW_TIERS.find(bow => bow.name.toLowerCase() === target)?.id ?? name;
+}
 
 async function equip(equipped: () => boolean, findItem: () => InvItem | null | undefined): Promise<boolean> {
     if (equipped()) {
@@ -47,11 +53,13 @@ export const Equipment = {
     },
 
     equip(name: string): Promise<boolean> {
-        return equip(() => Equipment.contains(name), () => Inventory.first(name));
+        const key = gearKey(name);
+        if (typeof key === 'number') return Equipment.equipById(key);
+        return equip(() => Equipment.contains(name), () => Inventory.first(key, 'unnoted'));
     },
 
     equipById(id: number): Promise<boolean> {
-        return equip(() => reader.equipment().some(item => item.id === id), () => Inventory.items().find(item => item.id === id));
+        return equip(() => reader.equipment().some(item => item.id === id), () => Inventory.first(id, 'unnoted'));
     },
 
     async unequip(name: string): Promise<boolean> {

@@ -6,6 +6,7 @@ import type { QuestSnapshot, QuestStep } from './types.js';
 /** Food a room pass leaves in the pack when the step names no floor of its own. */
 export const ROOM_FOOD_FLOOR = 5;
 
+export const BANK_SLOTS = 288;
 const PACK_SLOTS = 28;
 const COINS_ID = 995;
 
