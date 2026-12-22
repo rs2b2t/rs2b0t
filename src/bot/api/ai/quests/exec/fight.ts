@@ -11,7 +11,7 @@ import { Game } from '../../../game/Game.js';
 import { Inventory } from '../../../inventory/Inventory.js';
 import { Npcs, type Npc } from '../../../npcs/Npcs.js';
 import { Prayer } from '../../../prayer/Prayer.js';
-import { PrayerFlick } from '../../../prayer/PrayerFlick.js';
+
 import { Skills } from '../../../skills/Skills.js';
 import { Sustain } from '../../../sustain/Sustain.js';
 import { Quests } from '../../../ui/questlog/Quests.js';
@@ -24,7 +24,7 @@ import { decideFight, FIGHT_RETARGET_MAX, fightEatLine, FightWatch, startGate, t
 import { ESCAPE_SENDS, escapeTeleports, walkOutRisk } from '../fight/escape.js';
 import { pricedLossPerMinute } from '../fight/leave.js';
 import { fighterVs, foeByNpc, foePeakHit, wornBonuses } from '../fight/melee.js';
-import { holdProtection, PROTECTION_NAME, QuestPrayerState } from '../prayer.js';
+import { holdProtection, PROTECTION_NAME, releaseProtection } from '../prayer.js';
 
 /** What the fight loop reads and does, so the loop runs against a script in tests. */
 export interface FightEnv {
@@ -303,14 +303,6 @@ export function takeLostFight(): string | null {
     return why;
 }
 
-/** Why: the module upkeep drops a protection only while it declares the same one, so a prayer this step raised is dropped here. */
-async function releasePrayer(step: FightStep): Promise<void> {
-    holdProtection(null);
-    if (!step.pray || QuestPrayerState.current?.protect === step.pray) return;
-    const name = PROTECTION_NAME[step.pray];
-    if (PrayerFlick.running(name)) PrayerFlick.stop();
-    else if (Prayer.active(name)) await Prayer.set(name, false);
-}
 
 export async function runFightStep(step: FightStep, log: (m: string) => void): Promise<boolean> {
     lostFight = null;
@@ -332,6 +324,6 @@ export async function runFightStep(step: FightStep, log: (m: string) => void): P
         if (end.outcome === 'left') lostFight = `${end.why}; ${await leaveFight(step, peakHit, log)}`;
         return false;
     } finally {
-        await releasePrayer(step);
+        await releaseProtection();
     }
 }

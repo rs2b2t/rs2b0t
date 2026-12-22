@@ -52,6 +52,7 @@ prayer. Quest fights come in three shapes and `prayerUpkeep()` is called from ea
 | a loop that already runs `Sustain` | the quester's `Sustain` hook | Heroes' Quest, Horror from the Deep, Troll Stronghold |
 | a loop that owns the bot for minutes | the loop itself | Fremennik Trials, Underground Pass (via `driveUntil`), Vampire Slayer |
 | a [`fight` step](quest-fight-step.md) with `pray` | the quester's `Sustain` hook, for as long as the step holds it | Tree Gnome Village, Fight Arena without runes |
+| a leg run by `underProtection` | the same, until the leg ends | Family Crest's gold room |
 
 | Situation | Action |
 |---|---|

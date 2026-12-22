@@ -92,6 +92,26 @@ export function holdProtection(kind: ProtectionKind | 'none' | null, steady = fa
     QuestPrayerState.steady = kind !== null && steady;
 }
 
+/** Ends a hold and puts its prayer down, unless the running quest declares the same one and keeps it up itself. */
+export async function releaseProtection(): Promise<void> {
+    const kind = QuestPrayerState.held;
+    holdProtection(null);
+    if (kind === null || kind === 'none' || QuestPrayerState.current?.protect === kind) return;
+    const name = PROTECTION_NAME[kind];
+    if (PrayerFlick.running(name)) PrayerFlick.stop();
+    else if (Prayer.active(name)) await Prayer.set(name, false);
+}
+
+/** Runs a leg with one protection prayer kept up by the upkeep its loop calls. */
+export async function underProtection<T>(kind: ProtectionKind, leg: () => Promise<T>): Promise<T> {
+    holdProtection(kind);
+    try {
+        return await leg();
+    } finally {
+        await releaseProtection();
+    }
+}
+
 /** Why: only a melee blow lands in the tick it is decided, so it alone shows the foe's beat; arrows and spells are held against. */
 function flicks(kind: ProtectionKind): boolean {
     return kind === 'melee' && !QuestPrayerState.steady;
