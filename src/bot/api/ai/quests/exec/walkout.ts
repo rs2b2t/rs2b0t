@@ -1,7 +1,10 @@
 // docs/reference/quest-stranded.md
 import type { WorldTile } from '../../../../adapter/ClientAdapter.js';
+import { DirectNavigator } from '../../../../event/webwalk/DirectNavigator.js';
+import { Reachability } from '../../../../event/webwalk/geometry/Reachability.js';
 import { Navigator } from '../../../../event/webwalk/Navigator.js';
 import { executeTeleportHop } from '../../../../event/webwalk/teleportExecute.js';
+import { pickUnstickStep } from '../../../../event/webwalk/walkLadder.js';
 import { nearestBanks } from '../../../bank/BankLocations.js';
 import { Equipment } from '../../../equipment/Equipment.js';
 import { Game } from '../../../game/Game.js';
@@ -27,8 +30,17 @@ function packCounts(): Map<string, number> {
     return counts;
 }
 
+const SIDE_STEP_MS = 3000;
+
 /** The live half of a walk-out: the planner's verdict on the banks, the declared ways out, and the teleport behind them. */
 export const WalkOut = {
+    /** Steps onto an open neighbouring tile, a different way round each time. */
+    async sideStep(turn: number): Promise<void> {
+        const here = Game.tile();
+        const step = here && pickUnstickStep((dx, dz) => Reachability.canStep(here, { x: here.x + dx, z: here.z + dz, level: here.level }), (turn * 3) % 8);
+        if (step) await DirectNavigator.walkTo({ x: here.x + step.dx, z: here.z + step.dz, level: here.level }, 0, SIDE_STEP_MS);
+    },
+
     async bankRoute(from: WorldTile): Promise<BankRoute> {
         const answers: ({ ok: true } | { ok: false; reason: string })[] = [];
         for (const bank of nearestBanks(from).slice(0, BANK_PROBES)) {

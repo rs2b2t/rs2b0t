@@ -1,10 +1,13 @@
 import type { NpcStop } from '../exec/primitives.js';
-import type { QuestSnapshot, QuestStep } from './types.js';
-
-type CustomStep = Extract<QuestStep, { kind: 'custom' }>;
+import type { CustomStep, QuestSnapshot, QuestStep } from './types.js';
 
 export function customStep(name: string, run: CustomStep['run']): CustomStep {
     return { kind: 'custom', name, run };
+}
+
+/** A leg that ends in a fight the account can lose. */
+export function fightStep(name: string, run: CustomStep['run']): CustomStep {
+    return { kind: 'custom', name, fight: true, run };
 }
 
 export function talkTo(stop: NpcStop): Extract<QuestStep, { kind: 'talk' }> {
@@ -15,8 +18,23 @@ export function waitStep(reason: string): Extract<QuestStep, { kind: 'wait' }> {
     return { kind: 'wait', reason };
 }
 
-export function prepareItem(item: string, count = 1): Extract<QuestStep, { kind: 'wait' }> {
-    return { kind: 'wait', reason: `gather ${item} for the quest`, prepareItems: [{ item, count }] };
+export function prepareItem(item: string, count = 1, reason = `gather ${item} for the quest`): Extract<QuestStep, { kind: 'wait' }> {
+    return { kind: 'wait', reason, prepareItems: [{ item, count }] };
+}
+
+/** Coins, pack and bank together, a quest needs before its next step; the engine draws, earns or prepares them. */
+export function needCoins(count: number, reason: string): Extract<QuestStep, { kind: 'wait' }> {
+    return { kind: 'wait', reason, prepareItems: [{ item: 'Coins', count }] };
+}
+
+/** Levels the quest needs mid-way, trained by the host. */
+export function needLevels(levels: Readonly<Record<string, number>>, reason: string): Extract<QuestStep, { kind: 'wait' }> {
+    return { kind: 'wait', reason, prepareSkills: Object.entries(levels).map(([skill, level]) => ({ skill, level })) };
+}
+
+/** Nothing can move the quest on for now; `reason` names what it lacks. */
+export function blockedStep(reason: string): Extract<QuestStep, { kind: 'wait' }> {
+    return { kind: 'wait', reason, blocked: true };
 }
 
 export function waitForJournal() {
