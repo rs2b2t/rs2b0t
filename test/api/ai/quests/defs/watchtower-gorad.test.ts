@@ -64,8 +64,9 @@ describe('how the account goes for the tooth', () => {
         const step = decide(account(20, 1, {
             inv: nameCounts([WT_ITEM.RELIC_PART1.name, 'Bronze sword']), invIds: new Map([[WT_ITEM.RELIC_PART1.id, 1], [1277, 1]]), freeSlots: 2
         }));
-        expect(step).toMatchObject({ kind: 'deposit', keep: expect.arrayContaining(['relic part 1', 'rope', 'lobster']) });
-        expect(step.kind === 'deposit' && step.keep).not.toContain('bronze sword');
+        const keep = step.kind === 'deposit' ? step.keep : [];
+        expect(keep).not.toContain('bronze sword');
+        expect(keep).toEqual(expect.arrayContaining(['relic part 1', 'rope', 'lobster']));
     });
 
     test('Protect from Melee wins it by hand with nothing packed', async () => {
