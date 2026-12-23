@@ -100,6 +100,11 @@ engine facts rather than quest ones. Fifteen more came out of the runs themselve
   before the next sample; the strength gate keeps its Open op after it is forced, because
   that op is also how it is shut. Neither the text nor the loc is an oracle. The crossing
   is: walk the last tile, read the pocket, and try again up to ten times.
+- **Any melee swing at the player shuts the chat, a blocked one too.** `playerhit_n_melee`
+  runs `if_close` before it looks at the protection prayer, and every animal within ten tiles
+  of a swung bull roarer has one chance in six of turning on the player. A talk cut that way
+  leaves Gujuo standing, and every ending of his own deletes him, which tells the two apart.
+  The animal is killed first and the talk is asked again, five times at most.
 
 ## See also
 

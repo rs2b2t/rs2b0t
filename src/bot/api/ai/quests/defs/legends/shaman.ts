@@ -11,6 +11,7 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import { LQ_BANK, LQ_ID, LQ_LOC, LQ_LOC_ID, LQ_NPC, LQ_TILE, inOctagram } from './areas.js';
 import { leaveCaves } from './viyeldi.js';
 import { drinkPrayer } from './fight.js';
+import { clearHunters } from './gujuoTalk.js';
 import { enterJungle, leaveJungle, summonGujuo, talkGujuoStatus, type GujuoTalk } from './jungle.js';
 import { climbOutOfTrials, leaveOctagram } from './trials.js';
 import type { JungleHerb } from '../../data/jungleHerbs.js';
@@ -173,6 +174,8 @@ export async function blessBowl(log: (m: string) => void): Promise<boolean> {
     }
     // Why: The use-on sometimes produces no dialogue, so retry the offer after a short wait.
     for (let i = 0; i < BLESS_ATTEMPTS; i++) {
+        // Why: a blow shuts the offer like any other page of his.
+        await clearHunters(log);
         const gujuo = Npcs.query().name(LQ_NPC.GUJUO).within(12).nearest();
         if (!gujuo) {
             log('no Gujuo in range for the bowl');
