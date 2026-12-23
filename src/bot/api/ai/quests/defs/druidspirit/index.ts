@@ -87,7 +87,8 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         return outside(snap, wearing);
     }
     if (stage === NS_STAGE.NOT_STARTED) {
-        return outside(snap, talkTo(DREZEL));
+        // Why: Al Kharid is beside Father Urhney, while fetching the sickle once Filliman asks is a walk out of the swamp and back.
+        return outside(snap, sickleStep(snap) ?? talkTo(DREZEL));
     }
     const room = roomStep(snap, stage);
     if (room) {
