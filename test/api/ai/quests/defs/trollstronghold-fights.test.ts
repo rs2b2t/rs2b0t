@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { CoverCaster } from '#/bot/api/ai/quests/coverFight.js';
 import { fight } from '#/bot/api/ai/quests/defs/trollstronghold/combat.js';
-import { beatsGuards, couldBeatGuards, shootsTrolls } from '#/bot/api/ai/quests/defs/trollstronghold/fights.js';
+import { beatsGuards, couldBeatGuards, trollStyles } from '#/bot/api/ai/quests/defs/trollstronghold/fights.js';
 import { decide, ITEM, stealCellKey, TROLL_STAGE, trollstronghold } from '#/bot/api/ai/quests/defs/trollstronghold/index.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { COVERS } from '#/bot/api/ai/quests/fight/covers.js';
@@ -25,8 +25,11 @@ import { customName, nameCounts } from '../../../../lib/questSteps.js';
 const RUNE_SCIMITAR = 1333;
 const ADAMANT_SCIMITAR = 1331;
 const MITHRIL_SCIMITAR = 1329;
+const ARMOUR = ['Rune full helm', 'Rune platebody', 'Rune platelegs', 'Rune kiteshield'];
+const ARMOUR_IDS = [1163, 1127, 1079, 1201];
 const FALADOR = { x: 2946, z: 3369, level: 0 };
 const ARENA = { x: 2912, z: 3613, level: 0 };
+const PRISON = { x: 2833, z: 10078, level: 0 };
 const LOBSTERS = Array<string>(8).fill('Lobster');
 const quiet = () => {};
 
@@ -39,6 +42,17 @@ function account(level: number, magic: number, prayer: number, extra: Partial<Qu
     };
 }
 
+/** The same account in rune, with this in its pack. */
+const armoured = (level: number, magic: number, prayer: number, pack: Record<string, number> = { lobster: 8 }, extra: Partial<QuestSnapshot> = {}): QuestSnapshot => account(level, magic, prayer, {
+    worn: new Set(['climbing boots', 'rune scimitar', ...ARMOUR.map(name => name.toLowerCase())]), wornIds: new Set([RUNE_SCIMITAR, ...ARMOUR_IDS]),
+    inv: new Map(Object.entries(pack)), freeSlots: 28 - (pack.lobster ?? 0), ...extra
+});
+
+/** At a later point of the quest. */
+const at = (stage: number, tile = ARENA): Partial<QuestSnapshot> => ({ stage, progress: { stage, flags: new Set() }, tile });
+
+const retaliates = (snap: QuestSnapshot): boolean => trollstronghold.autoRetaliate instanceof Function && trollstronghold.autoRetaliate(snap);
+
 beforeEach(() => {
     QuestFood.name = 'Lobster';
     QuestLoadout.current = null;
@@ -46,26 +60,41 @@ beforeEach(() => {
 afterEach(() => mock.restore());
 
 describe('how the account takes the trolls', () => {
-    test('by hand once it wins that way on eight lobsters, and as before while a level is unread', () => {
-        expect(shootsTrolls(account(40, 50, 43))).toBe(false);
-        expect(shootsTrolls({ ...account(1, 50, 1), attack: undefined })).toBe(false);
+    const BY_HAND = { dad: 'melee', general: 'melee' } as const;
+    const SHOT = { dad: 'cast', general: 'cast' } as const;
+
+    test('both by hand under the prayer, and as before while a level is unread', () => {
+        expect(trollStyles(account(40, 50, 43))).toEqual(BY_HAND);
+        expect(trollStyles({ ...account(1, 50, 1), attack: undefined })).toEqual(BY_HAND);
     });
 
     test('by hand under the prayer from the level that hurts Dad faster than he heals', () => {
         const praying = (level: number, scimitar: number): QuestSnapshot => account(level, 15, 43, { wornIds: new Set([scimitar]) });
-        expect(shootsTrolls(praying(33, ADAMANT_SCIMITAR))).toBe(false);
-        expect(shootsTrolls(praying(29, MITHRIL_SCIMITAR))).toBe(true);
+        expect(trollStyles(praying(33, ADAMANT_SCIMITAR))).toEqual(BY_HAND);
+        expect(trollStyles(praying(29, MITHRIL_SCIMITAR))).toEqual(SHOT);
     });
 
-    test('with Strikes from Magic 15 at any other level', () => {
-        expect(shootsTrolls(account(1, 15, 1))).toBe(true);
-        expect(shootsTrolls(account(40, 15, 1))).toBe(true);
-        expect(shootsTrolls(account(40, 14, 1))).toBe(false);
+    test('both with Strikes from Magic 15 where Dad takes more than eight lobsters', () => {
+        expect(trollStyles(account(1, 15, 1))).toEqual(SHOT);
+        expect(trollStyles(account(40, 15, 1), ARMOUR)).toEqual(SHOT);
+    });
+
+    test.each([
+        { what: 'on the lobsters every quest carries', level: 50, magic: 50 },
+        { what: 'on more of them where its Strikes do not outpace his healing', level: 40, magic: 14 },
+        { what: 'with the lowest Strike for the general', level: 50, magic: 1 }
+    ])('Dad by hand and the general with Strikes: $what', ({ level, magic }) => {
+        expect(trollStyles(account(level, magic, 1), ARMOUR)).toEqual({ dad: 'melee', general: 'cast' });
+    });
+
+    test('the general by hand without the prayer once sixteen lobsters win him', () => {
+        expect(trollStyles(account(80, 50, 1), ARMOUR).general).toBe('cast');
+        expect(trollStyles(account(82, 50, 1), ARMOUR)).toEqual(BY_HAND);
     });
 
     test('a cell guard is judged against the armour the account is about to put on', () => {
         expect(couldBeatGuards(account(40, 1, 1), [])).toBe(false);
-        expect(couldBeatGuards(account(40, 1, 1), ['Rune full helm', 'Rune platebody', 'Rune platelegs', 'Rune kiteshield'])).toBe(true);
+        expect(couldBeatGuards(account(40, 1, 1), ARMOUR)).toBe(true);
     });
 });
 
@@ -78,7 +107,32 @@ describe('the kit for them', () => {
         const packed = ['Mind rune', 'Air rune', 'Fire rune'];
         const full = account(20, 20, 1, { inv: new Map([...nameCounts([...LOBSTERS]), ...packed.map(rune => [rune.toLowerCase(), 2000] as const)]) });
         expect(customName(decide(full))).toContain('Dad');
-        expect(trollstronghold.autoRetaliate instanceof Function && trollstronghold.autoRetaliate(full)).toBe(false);
+        expect(retaliates(full)).toBe(false);
+    });
+
+    test('one trip packs the food for Dad, the runes for the general and the bites between them', () => {
+        const larder = { bank: new Map([['lobster', 40], ['mind rune', 500], ['air rune', 900], ['earth rune', 900]]) };
+        expect(decide(armoured(50, 9, 1, { lobster: 8 }, larder))).toMatchObject({ kind: 'withdraw', items: [{ name: 'Lobster', qty: 4 }] });
+        expect(decide(armoured(50, 9, 1, { lobster: 12 }, larder))).toMatchObject({
+            kind: 'withdraw', items: [{ name: 'Mind rune', qty: 250 }, { name: 'Earth rune', qty: 500 }, { name: 'Air rune', qty: 250 }]
+        });
+        const packed = armoured(50, 9, 1, { lobster: 12, 'mind rune': 250, 'earth rune': 500, 'air rune': 250 }, { ...larder, freeSlots: 13 });
+        expect(customName(decide(packed))).toContain('Dad');
+        expect(retaliates(packed)).toBe(true);
+    });
+
+    test('the food for Dad leaves the runes their slots', () => {
+        const packing = (freeSlots: number) => decide(armoured(45, 13, 1, { lobster: 8 }, { bank: new Map([['lobster', 40]]), freeSlots }));
+        expect(packing(10)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Lobster', qty: 7 }] });
+        expect(packing(9).kind).toBe('wait');
+    });
+
+    test('a pack of two foods is drawn for once', () => {
+        const larder = { bank: new Map([['swordfish', 40], ['mind rune', 500], ['air rune', 900], ['earth rune', 900]]) };
+        const step = decide(armoured(45, 9, 1, { lobster: 8 }, larder));
+        expect(step).toMatchObject({ kind: 'withdraw', items: [{ name: 'Swordfish' }] });
+        const drawn = step.kind === 'withdraw' ? step.items[0]!.qty : 0;
+        expect(decide(armoured(45, 9, 1, { lobster: 8, swordfish: drawn }, { ...larder, freeSlots: 20 - drawn }))).toMatchObject({ kind: 'withdraw', items: [{ name: 'Mind rune' }, {}, {}] });
     });
 
     test('armour stays in the bank of an account that shoots', () => {
@@ -104,9 +158,53 @@ describe('the kit for them', () => {
         expect(decide(account(40, 1, 43)).kind).not.toBe('wait');
     });
 
+    test('an account that shoots both takes its armour along for guards it has to kill', () => {
+        const bare = account(40, 15, 1, { worn: new Set(['climbing boots', 'rune scimitar']), bank: nameCounts([...ARMOUR, 'Mind rune']) });
+        expect(decide(bare)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Mind rune' }] });
+        spyOn(Skills, 'level').mockReturnValue(29);
+        const step = decide(bare);
+        expect(step.kind === 'withdraw' && step.items.map(({ name }) => name).sort()).toEqual([...ARMOUR].sort());
+    });
+
     test('a banked shield does not take turns with a two-handed sword', () => {
         const step = decide(account(40, 1, 43, { worn: new Set(['climbing boots', 'rune 2h sword']), bank: nameCounts(['Rune kiteshield']) }));
         expect(step.kind).not.toBe('withdraw');
+    });
+});
+
+describe('the armour on the way', () => {
+    const PACK = { lobster: 6, 'mind rune': 400, 'water rune': 400, 'air rune': 400 };
+    /** An account at 50 with its armour off for the spells. */
+    const undressed = (extra: Partial<QuestSnapshot>, pack: Record<string, number> = {}): QuestSnapshot => account(50, 5, 1, {
+        inv: new Map(Object.entries({ ...PACK, ...Object.fromEntries(ARMOUR.map(name => [name.toLowerCase(), 1])), ...pack })), freeSlots: 11, ...extra
+    });
+
+    beforeEach(() => { spyOn(Skills, 'level').mockReturnValue(30); });
+
+    test('stays off while the general is ahead, and the account does not hit back', () => {
+        const snap = undressed(at(TROLL_STAGE.DEFEATED_DAD));
+        expect(customName(decide(snap))).toContain('Troll General');
+        expect(retaliates(snap)).toBe(false);
+    });
+
+    test.each([
+        { what: 'for Dad', extra: at(TROLL_STAGE.STARTED), keys: 0 },
+        { what: 'with the key in the pack', extra: at(TROLL_STAGE.DEFEATED_DAD), keys: 1 },
+        { what: 'in the prison', extra: at(TROLL_STAGE.ENTERED_PRISON, PRISON), keys: 0 }
+    ])('is put on $what', ({ extra, keys }) => {
+        const snap = undressed(extra, keys ? { 'prison key': keys } : {});
+        expect(customName(decide(snap))).toBe(`wear ${['Rune platebody', 'Rune platelegs', 'Rune full helm', 'Rune kiteshield'].join(', ')}`);
+        expect(retaliates(snap)).toBe(true);
+    });
+
+    test('the piece in the pack is put on though the bank holds a better one', () => {
+        const snap = account(50, 5, 1, { ...at(TROLL_STAGE.ENTERED_PRISON, PRISON), inv: new Map([['lobster', 6], ['adamant platebody', 1]]), bank: nameCounts(['Rune platebody']) });
+        expect(customName(decide(snap))).toBe('wear Adamant platebody');
+    });
+
+    test('an account out of Strikes goes back for more before the general', () => {
+        const spent = armoured(50, 5, 1, { lobster: 6 }, { ...at(TROLL_STAGE.DEFEATED_DAD), bank: new Map([['lobster', 40], ['mind rune', 400], ['water rune', 400], ['air rune', 400]]) });
+        expect(decide(spent)).toMatchObject({ kind: 'withdraw' });
     });
 });
 

@@ -43,7 +43,7 @@ import {
     type TrollZone
 } from './areas.js';
 import { attackable, fight } from './combat.js';
-import { beatsGuards, couldBeatGuards, shootsTrolls, trollSupplies } from './fights.js';
+import { beatsGuards, couldBeatGuards, trollStyles, trollSupplies, type TrollStyles } from './fights.js';
 import { TROLL_FLAG, TROLL_STAGE, readTrollStrongholdProgress } from './journal.js';
 
 export {
@@ -121,17 +121,37 @@ function scavengedGear(snap: QuestSnapshot): string[] {
     return out;
 }
 
-/** A declared loadout is taken literally; declaring nothing falls back to scavenging. */
+/** A declared loadout is taken literally; declaring nothing falls back to scavenging, past the stile from the pack alone. */
 export function plannedGear(snap: QuestSnapshot): string[] {
-    const declared = Object.values(questWornGear(snap));
-    const names = declared.length > 0 ? declared : scavengedGear(snap);
+    const inReach = committed(trollZone(snap.tile)) ? { ...snap, bank: new Map<string, number>() } : snap;
+    const declared = Object.values(questWornGear(inReach));
+    const names = declared.length > 0 ? declared : scavengedGear(inReach);
     return names.filter(name => !unwearable.has(name.toLowerCase()) && !worn(snap, name));
 }
 
-const shoots = (snap: QuestSnapshot): boolean => shootsTrolls(snap, plannedGear(snap));
+const styles = (snap: QuestSnapshot): TrollStyles => trollStyles(snap, plannedGear(snap));
 
-/** What is left to put on; nothing for an account that shoots, as armour makes its spells miss. */
-const fightGear = (snap: QuestSnapshot): string[] => shoots(snap) ? [] : plannedGear(snap);
+const stageOf = (snap: QuestSnapshot): number | undefined => snap.progress?.stage ?? snap.stage;
+
+/** Whether the general is still to be beaten for his key. */
+const generalStands = (snap: QuestSnapshot): boolean =>
+    (stageOf(snap) ?? 0) <= TROLL_STAGE.DEFEATED_DAD && !held(snap, ITEM.PRISON_KEY);
+
+/** Whether one of the trolls ahead is shot. */
+const packsStrikes = (snap: QuestSnapshot): boolean => generalStands(snap) && styles(snap).general === 'cast';
+
+/** Whether the next troll is shot. */
+const shoots = (snap: QuestSnapshot): boolean =>
+    packsStrikes(snap) && (stageOf(snap) === TROLL_STAGE.DEFEATED_DAD || styles(snap).dad === 'cast');
+
+/** Below it a pocket has no key to give, and the guard must fall for one. */
+const GUARD_THIEVING = 30;
+
+/** Whether the account fights by hand on this trip: Dad, or the cell guards under the Thieving that opens their pockets. */
+const takesKit = (snap: QuestSnapshot): boolean => styles(snap).dad === 'melee' || Skills.level('thieving') < GUARD_THIEVING;
+
+/** What is left to put on; nothing for an account that shoots all it fights, as armour makes its spells miss. */
+const fightGear = (snap: QuestSnapshot): string[] => takesKit(snap) ? plannedGear(snap) : [];
 
 function potionsHeld(snap: QuestSnapshot): number {
     return PRAYER_POTIONS.reduce((total, name) => total + heldCount(snap, name), 0);
@@ -148,7 +168,7 @@ function keepSet(snap: QuestSnapshot): string[] {
         ...foodNames(),
         ...QUEST_RATIONS,
         ...fightGear(snap),
-        ...(shoots(snap) ? [...STRIKE_RUNES, ...STRIKE_STAVES] : [])
+        ...(packsStrikes(snap) ? [...STRIKE_RUNES, ...STRIKE_STAVES] : [])
     ].map(n => n.toLowerCase());
 }
 
@@ -197,14 +217,13 @@ function withdraw(items: { name: string; qty: number }[]): QuestStep {
 /** The loadout, in one pure pass; null when the pack is ready. */
 export function prepare(snap: QuestSnapshot, zone: TrollZone = 'mainland'): QuestStep | null {
     const bootsReady = held(snap, ITEM.CLIMBING_BOOTS) || worn(snap, ITEM.CLIMBING_BOOTS);
-    const casting = shoots(snap);
     // Past the stile a bank trip means climbing back down the secret way; only a spent pack or missing boots is worth that.
-    if (committed(zone) && bootsReady && foodHeld(snap) >= FOOD_FLOOR && (!casting || strikesLeft(snap))) {
+    if (committed(zone) && bootsReady && foodHeld(snap) >= FOOD_FLOOR && (!packsStrikes(snap) || strikesLeft(snap))) {
         if (!worn(snap, ITEM.CLIMBING_BOOTS)) {
             return wearBoots();
         }
-        // Only the bank is out of reach up here.
-        const carried = fightGear(snap).filter(name => held(snap, name));
+        // Armour taken off for the spells goes back on once nothing is left to shoot.
+        const carried = shoots(snap) ? [] : fightGear(snap).filter(name => held(snap, name));
         if (carried.length > 0) {
             return wearAll(carried);
         }
@@ -297,7 +316,7 @@ export function prepare(snap: QuestSnapshot, zone: TrollZone = 'mainland'): Ques
     if (weapon !== null && missing.some(name => name.toLowerCase() === weapon.toLowerCase())) {
         return waitStep(`loadout weapon '${weapon}' is not in the bank`);
     }
-    if (!casting && !wearingSlot(snap, GEAR_SLOTS[0]!.kinds)) {
+    if (takesKit(snap) && !wearingSlot(snap, GEAR_SLOTS[0]!.kinds)) {
         return waitStep('no melee weapon — put one in your loadout, or bank one');
     }
     return null;
@@ -308,13 +327,11 @@ function fightKit(snap: QuestSnapshot, zone: TrollZone, dadStands: boolean): Que
     if (!committed(zone) && Skills.level('thieving') < GUARD_THIEVING && !couldBeatGuards(snap, plannedGear(snap))) {
         return waitStep(`need Thieving ${GUARD_THIEVING} for the cell keys — a woken guard beats this account`);
     }
-    return prepare(snap, zone) ?? trollSupplies(snap, shoots(snap), dadStands, keepSet(snap));
+    return prepare(snap, zone) ?? trollSupplies(snap, styles(snap), dadStands, keepSet(snap));
 }
 
 // Custom steps
 
-/** Below it a pocket has no key to give, and the guard must fall for one. */
-const GUARD_THIEVING = 30;
 /** The guard's eleven, with room for the walk of a tick that reads him awake. */
 const DOZE_TICKS = 14;
 
@@ -371,8 +388,10 @@ async function buyBoots(log: (m: string) => void): Promise<boolean> {
 
 /** The arena from end to end. */
 const ARENA_SPAN = 30;
-/** Ticks for either troll: longer than Dad stays in his arena, and than the Strikes a general takes. */
-const SHOT_GUARD = 1200;
+/** Ticks to shoot Dad in: longer than he stays in his arena. */
+const DAD_GUARD = 1200;
+/** Ticks to shoot a general in: 777 casts at Magic 1. */
+const GENERAL_GUARD = 4200;
 
 // Why: below 20 hitpoints `defeat_dad` fires, setting the quest stage, healing Dad to full and offering a forfeit dialogue.
 // Why: draining that dialogue is the win condition; leaving it up loses the win.
@@ -415,7 +434,7 @@ async function fightDad(casting: boolean, log: (m: string) => void): Promise<boo
                 forfeited = true;
             },
             dialogue: ["I'll be going now."],
-            ...(casting ? { cover: COVERS.dad, guard: SHOT_GUARD } : { guard: 600 })
+            ...(casting ? { cover: COVERS.dad, guard: DAD_GUARD } : { guard: 600 })
         },
         log
     );
@@ -454,7 +473,7 @@ async function huntGeneral(casting: boolean, log: (m: string) => void): Promise<
             won: keyIsOurs,
             // Cowardly hunt mode: they never open on us, so a missing general is a respawn wait.
             onMissing: approach,
-            ...(casting ? { cover: COVERS.trollGeneral, guard: SHOT_GUARD } : { guard: 900 })
+            ...(casting ? { cover: COVERS.trollGeneral, guard: GENERAL_GUARD } : { guard: 900 })
         },
         log
     );
@@ -585,7 +604,7 @@ async function freePrisoners(freedEadgar: boolean, fights: boolean, log: (m: str
 // decide
 
 export function decide(snap: QuestSnapshot): QuestStep {
-    const stage = snap.progress?.stage ?? snap.stage;
+    const stage = stageOf(snap);
     if (snap.journal === 'complete' || (stage ?? 0) >= TROLL_STAGE.COMPLETE) {
         return { kind: 'done' };
     }
@@ -645,7 +664,7 @@ function warnTrollStrongholdReadiness(): string | null {
 export const trollstronghold: QuestModule = {
     record: questRecord('troll'),
     pray: { protect: 'melee', potions: 2, optional: true },
-    autoRetaliate: snap => !shoots(snap),
+    autoRetaliate: snap => takesKit(snap) && !shoots(snap),
     bank: FALADOR_WEST_BANK,
     grind: ['Dad', 'Troll General', 'Twig', 'Berry'],
     tools: [
