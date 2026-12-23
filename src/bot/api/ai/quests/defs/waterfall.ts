@@ -106,6 +106,9 @@ const LOC = {
 } as const;
 
 const ARDOUGNE_BANK = new Tile(2616, 3332, 0);
+const DRAYNOR_BANK = new Tile(3093, 3243, 0);
+/** East of White Wolf Mountain, from where the way to the falls leads through Port Sarim. */
+const EAST_SIDE_X = 2880;
 const AEMAD_SHOP = { npc: 'Aemad', anchor: new Tile(2614, 3293, 0) };
 const BETTY_SHOP = { npc: 'Betty', anchor: new Tile(3012, 3259, 0) };
 const ARDOUGNE_MAN = new Tile(2614, 3318, 0);
@@ -286,7 +289,7 @@ function remainingWaterfallCash(snap: QuestSnapshot): number {
         (total, rune) => total + Math.max(0, RUNE_TARGET - owned(snap, rune)) * RUNE_UNIT_BUDGET,
         0
     );
-    // Why: stage 0 can't buy runes yet, and a restart beside Betty still needs the later fare since the quest leaves and comes back west.
+    // Why: an account that starts in the west sails to Betty and back later, and one in the east pays the ship west out of the same fare.
     const runeFare = runes > 0 ? BETTY_RETURN_FARE : 0;
     return CASH_FLOAT + rope + runes + runeFare;
 }
@@ -601,6 +604,25 @@ function sourcePuzzleRunes(snap: QuestSnapshot): QuestStep | null {
 
     const { rune, missing } = missingRunes[0];
     return { kind: 'buy', item: rune.name, qty: missing, shop: BETTY_SHOP, estGp: missing * RUNE_UNIT_BUDGET };
+}
+
+// Why: Betty's shop stands beside the ship west, and every other stop lies beyond it.
+// Why: runes left for the dungeon trip cost two more voyages in the middle of the quest, some 730 tiles.
+
+/** The puzzle runes for an account that has yet to sail west; null when it owns them, is there already or has no room. */
+function runesBeforeSailing(snap: QuestSnapshot): QuestStep | null {
+    if (!snap.tile || snap.tile.x < EAST_SIDE_X || (snap.freeSlots ?? 28) < RUNES.length + 1) return null;
+    const short = RUNES.map(rune => ({ rune, missing: RUNE_TARGET - owned(snap, rune) })).find(entry => entry.missing > 0);
+    if (!short) return null;
+    if (!snap.bankKnown) return { kind: 'scanBank' };
+    const purse = remainingWaterfallCash(snap);
+    // Why: an account that has been in the tomb banks its relics before it earns coins among the men.
+    if ((snap.stage ?? 0) >= WATERFALL_STAGE.ENTERED_TOMB && coinsHeld(snap) + banked(snap, ITEM.COINS) < purse) return null;
+    const draw = Math.min(purse - coinsHeld(snap), banked(snap, ITEM.COINS));
+    if (draw > 0) return { kind: 'withdraw', items: [{ name: ITEM.COINS.name, id: ITEM.COINS.id, qty: draw }] };
+    return ensureCoins(snap, purse, DRAYNOR_BANK) ?? {
+        kind: 'buy', item: short.rune.name, qty: short.missing, shop: BETTY_SHOP, estGp: short.missing * RUNE_UNIT_BUDGET
+    };
 }
 
 function inventoryHasOutsideIds(snap: QuestSnapshot, keepIds: readonly number[]): boolean {
@@ -1321,6 +1343,8 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (snap.stage === undefined) return waitStep('Waterfall Quest journal stage unavailable');
 
     const area = waterfallArea(snap.tile);
+    const runes = snap.stage < WATERFALL_STAGE.RAISED_FLOOR ? runesBeforeSailing(snap) : null;
+    if (runes) return runes;
     switch (snap.stage) {
         case WATERFALL_STAGE.NOT_STARTED:
             return stageZero(snap, area);
@@ -1356,7 +1380,8 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
 export const waterfall: QuestModule = {
     record: questRecord('waterfall'),
-    bank: ARDOUGNE_BANK,
+    // Why: a pack is emptied before the quest starts, and doing that at East Ardougne sails past Betty without the coins for her runes.
+    bank: 'nearest',
     hops: WATERFALL_HOPS,
     tools: ['glarial', 'a key', 'rope', 'book on baxtorian', 'air rune', 'earth rune', 'water rune', 'coins'],
     ownsInventory: true,

@@ -453,6 +453,41 @@ describe('coin funding', () => {
     });
 });
 
+describe('puzzle runes before the voyage west', () => {
+    const LUMBRIDGE: TileTuple = [3222, 3218];
+    const NO_RUNES: readonly ItemQty[] = [[ITEM.COINS, 1012]];
+    const ALL_RUNES: readonly ItemQty[] = [[ITEM.AIR_RUNE, 6], [ITEM.EARTH_RUNE, 6], [ITEM.WATER_RUNE, 6]];
+
+    for (const stage of [WATERFALL_STAGE.NOT_STARTED, WATERFALL_STAGE.READ_BOOK, WATERFALL_STAGE.ENTERED_PUZZLE]) {
+        test(`stage ${stage} buys them from Betty on the way`, () => {
+            const step = decide(snapshot({ stage, inv: NO_RUNES, tile: LUMBRIDGE }));
+            expect(step).toMatchObject({ kind: 'buy', item: 'Air rune', qty: 6, estGp: 144, shop: { npc: 'Betty' } });
+        });
+    }
+
+    test('buys only what neither the pack nor the bank holds, then sails', () => {
+        const inv: ItemQty[] = [[ITEM.COINS, 1012], [ITEM.AIR_RUNE, 6]];
+        const step = decide(snapshot({ stage: 0, inv, bank: [[ITEM.EARTH_RUNE, 9], [ITEM.WATER_RUNE, 2]], tile: LUMBRIDGE }));
+        expect(step).toMatchObject({ kind: 'buy', item: 'Water rune', qty: 4 });
+        expect(customName(decide(snapshot({ stage: 0, inv: [[ITEM.COINS, 700], ...ALL_RUNES], tile: LUMBRIDGE }))))
+            .toBe('bank everything except Waterfall supplies');
+    });
+
+    test('scans and draws its coins at the nearest bank, not at East Ardougne', () => {
+        expect(decide(snapshot({ stage: 0, bankKnown: false, tile: LUMBRIDGE }))).toEqual({ kind: 'scanBank' });
+        expect(decide(snapshot({ stage: 0, inv: [[ITEM.COINS, 12]], bank: [[ITEM.COINS, 5000]], tile: LUMBRIDGE })))
+            .toEqual({ kind: 'withdraw', items: [{ name: 'Coins', id: 995, qty: 1000 }] });
+        expect(waterfall.bank).toBe('nearest');
+    });
+
+    test('an account that starts in the west, has the runes solved or has no room keeps the old order', () => {
+        const west = decide(snapshot({ stage: 0, inv: START_PACK, tile: [2654, 3311] }));
+        expect(west.kind === 'talk' && west.stop.npc).toBe('Almera');
+        expect(decide(snapshot({ stage: WATERFALL_STAGE.RAISED_FLOOR, inv: NO_RUNES, tile: LUMBRIDGE })).kind).not.toBe('buy');
+        expect(customName(decide(snapshot({ stage: 0, inv: [[ITEM.SWORD, 28]], tile: LUMBRIDGE }))))
+            .toBe('bank everything except Waterfall supplies');
+    });
+});
 describe('exact object-ID collisions', () => {
     test('withdraws Baxtorian key 298, not same-name Golrie key 293', () => {
         const bax = withdrawal(decide(snapshot({
