@@ -1,12 +1,17 @@
 import { describe, expect, test } from 'bun:test';
+import { existsSync, readFileSync } from 'node:fs';
+import { gunzipSync } from 'fflate';
 import {
     KNOWN_DANGER_ZONES,
     knownDangerZone,
     knownDangerZoneIds,
     resolveDangerZones,
-    tileInDangerZones
+    tileInDangerZones,
+    type DangerZoneRect
 } from '#/bot/event/webwalk/data/dangerZones.js';
 import { PathFinder } from '#/bot/event/webwalk/PathFinder.js';
+import { loadDefaultNavEdges } from '#/bot/event/webwalk/loadTransportGraph.js';
+import { emptyWorldStateData } from '#/bot/event/webwalk/worldStateData.js';
 import { twoLevelCollisionPack } from '../../fixtures/two-level-collision-pack.js';
 
 describe('known danger zones catalog', () => {
@@ -28,6 +33,15 @@ describe('known danger zones catalog', () => {
         expect(jail?.rects.length).toBe(4);
         expect(tileInDangerZones(3120, 3238, 0, jail?.rects)).toBe(true);
         expect(tileInDangerZones(3121, 3249, 0, jail?.rects)).toBe(true);
+    });
+
+    test('the moss giant zone covers every tile the four of them hunt on', () => {
+        const giants = knownDangerZone('baxtorian-moss-giants');
+        for (const [x, z] of [[2549, 3408], [2554, 3401], [2554, 3409], [2556, 3406]]) {
+            for (const [dx, dz] of [[-5, -5], [5, -5], [-5, 5], [5, 5]]) {
+                expect(tileInDangerZones(x + dx, z + dz, 0, giants?.rects)).toBe(true);
+            }
+        }
     });
 
     test('KNOWN_DANGER_ZONES ids are unique', () => {
@@ -59,6 +73,8 @@ describe('tileInDangerZones', () => {
 });
 
 describe('resolveDangerZones', () => {
+    const from = (id: string, zones: DangerZoneRect[]) => zones.filter(zone => knownDangerZone(id)!.rects.includes(zone));
+
     test('expands known ids and keeps ad-hoc rects', () => {
         const custom = { minX: 1, maxX: 2, minZ: 3, maxZ: 4, level: 0 };
         const rects = resolveDangerZones(['white-wolf-mountain', custom, 'not-a-real-zone']);
@@ -77,29 +93,49 @@ describe('resolveDangerZones', () => {
             start: { x: 3080, z: 3240, level: 0 },
             destination: { x: 3150, z: 3240, level: 0 }
         };
-        expect(resolveDangerZones(undefined, { ...context, combatLevel: 50 }).length).toBe(4);
-        expect(resolveDangerZones(undefined, { ...context, combatLevel: 51 })).toEqual([]);
+        expect(from('draynor-jail-guards', resolveDangerZones(undefined, { ...context, combatLevel: 50 })).length).toBe(4);
+        expect(from('draynor-jail-guards', resolveDangerZones(undefined, { ...context, combatLevel: 51 }))).toEqual([]);
+    });
+
+    test('keeps every walk off the moss giants through combat 84', () => {
+        const context = {
+            includeAutomatic: true,
+            start: { x: 2519, z: 3430, level: 0 },
+            destination: { x: 2616, z: 3332, level: 0 }
+        };
+        expect(from('baxtorian-moss-giants', resolveDangerZones(undefined, { ...context, combatLevel: 84 })).length).toBe(1);
+        expect(resolveDangerZones(undefined, { ...context, combatLevel: 85 })).toEqual([]);
     });
 
     test('allows routes that start or finish inside the Draynor jail zone', () => {
         const outside = { x: 3080, z: 3240, level: 0 };
         const inside = { x: 3120, z: 3238, level: 0 };
         expect(
-            resolveDangerZones(undefined, {
+            from('draynor-jail-guards', resolveDangerZones(undefined, {
                 includeAutomatic: true,
                 combatLevel: 20,
                 start: outside,
                 destination: inside
-            })
+            }))
         ).toEqual([]);
         expect(
-            resolveDangerZones(undefined, {
+            from('draynor-jail-guards', resolveDangerZones(undefined, {
                 includeAutomatic: true,
                 combatLevel: 20,
                 start: inside,
                 destination: outside
-            })
+            }))
         ).toEqual([]);
+    });
+
+    test('a script that fights the moss giants still walks up to them', () => {
+        const zones = resolveDangerZones(undefined, {
+            includeAutomatic: true,
+            combatLevel: 60,
+            start: { x: 2615, z: 3332, level: 0 },
+            destination: { x: 2553, z: 3406, level: 0 }
+        });
+        expect(from('baxtorian-moss-giants', zones)).toEqual([]);
     });
 
     test('endpoint exemption is scoped to known zones and leaves ad-hoc rects strict', () => {
@@ -123,6 +159,32 @@ describe('white wolf sample tiles', () => {
         expect(tileInDangerZones(2809, 3441, 0, zones)).toBe(false);
         // Taverley centre
         expect(tileInDangerZones(2895, 3435, 0, zones)).toBe(false);
+    });
+});
+
+describe.skipIf(!existsSync('out/collision.lcnav.gz'))('the real walks past the moss giants', () => {
+    const bank = { x: 2616, z: 3332, level: 0 };
+    const giants = [{ minX: 2544, maxX: 2561, minZ: 3396, maxZ: 3414, level: 0 }];
+
+    test.each([
+        { name: "the tourist office's bookcase", place: { x: 2519, z: 3430, level: 0 } },
+        { name: 'the gate south of it', place: { x: 2527, z: 3413, level: 0 } }
+    ])('$name and the East Ardougne bank stay clear of them for a small detour', ({ place }) => {
+        const finder = new PathFinder(gunzipSync(readFileSync('out/collision.lcnav.gz')));
+        loadDefaultNavEdges(finder);
+        const cost = (start: typeof bank, destination: typeof bank, combatLevel: number): number => {
+            const path = finder.findPath(start, destination, {
+                state: emptyWorldStateData(), useTeleportCatalog: false,
+                avoidZones: resolveDangerZones(undefined, { includeAutomatic: true, combatLevel, start, destination })
+            });
+            expect(path.ok).toBe(true);
+            if (!path.ok) return Infinity;
+            if (combatLevel <= 84) expect(path.waypoints.some(at => tileInDangerZones(at.x, at.z, at.level, giants))).toBe(false);
+            return path.cost;
+        };
+        for (const [start, destination] of [[place, bank], [bank, place]]) {
+            expect(cost(start, destination, 8) - cost(start, destination, 85)).toBeLessThan(40);
+        }
     });
 });
 

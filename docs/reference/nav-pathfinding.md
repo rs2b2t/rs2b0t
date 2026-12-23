@@ -42,6 +42,11 @@ interaction tether. Background configuration/map references:
 [`all.hunt`](https://github.com/LostCityRS/Content/blob/274/scripts/_unpack/225/all.hunt), and
 [`m48_50.jm2`](https://github.com/LostCityRS/Content/blob/274/maps/m48_50.jm2).
 
+`baxtorian-moss-giants` works the same way up to combat level 84. Four level-42 giants
+stand on the straight line between Baxtorian Falls and East Ardougne and hit up to six; the
+road round them is 5 to 25 tiles longer. Moss giant scripts start or finish inside the
+zone, so it never blocks them.
+
 **Pack check (baked collision):** Taverley bank ↔ Catherby bank free path crosses
 White Wolf Mountain (~cost 239, dozens of zone tiles). With
 `avoidZones: ['white-wolf-mountain']` the same OD stays outside the zone
