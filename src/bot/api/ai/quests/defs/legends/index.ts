@@ -67,7 +67,8 @@ import {
     sourceGems,
     sourceGoldBars,
     sourcePickaxe,
-    warnLegendsReadiness
+    warnLegendsReadiness,
+    type LqItem
 } from './supplies.js';
 import { LQ_SHOP } from './areas.js';
 import { ARDRIGAL, SNAKE_WEED } from '../../data/jungleHerbs.js';
@@ -386,11 +387,39 @@ function stageWater(snap: QuestSnapshot): QuestStep {
     return stageBowl(snap);
 }
 
+// Why: a pack with its full kit has no other reason to visit a booth, so an unread bank is not scanned for these.
+
+/** Take back the first of these quest items the bank is known to hold. */
+function drawKnown(snap: QuestSnapshot, items: readonly LqItem[]): QuestStep | null {
+    const item = items.find(i => banked(snap, i.id) > 0);
+    return item ? fromBank(snap, item) : null;
+}
+
+/** A bowl forged earlier and left in the bank, the one with the least left to do first. */
+function bankedBowl(snap: QuestSnapshot): QuestStep | null {
+    // Why: at stage 8 a filled bowl in the pack goes straight to the trials, past the check for their kit.
+    const filled = (snap.stage ?? 0) >= LQ_STAGE.FILLED_BOWL;
+    return drawKnown(snap, [
+        { id: LQ_ID.GOLD_BOWL_BLESSED, name: LQ_ITEM.GOLD_BOWL_BLESSED },
+        ...(filled ? [{ id: LQ_ID.GOLD_BOWL_BLESSED_PURE, name: LQ_ITEM.GOLD_BOWL_BLESSED_PURE }] : []),
+        { id: LQ_ID.GOLD_BOWL, name: LQ_ITEM.GOLD_BOWL }
+    ]);
+}
+
+/** The book itself when an earlier trip left it in the bank, else what the trials ask for it. */
+function bookOrKit(snap: QuestSnapshot): QuestStep | null {
+    return drawKnown(snap, [{ id: LQ_ID.BOOK_OF_BINDING, name: LQ_ITEM.BOOK_OF_BINDING }]) ?? trialsKit(snap);
+}
+
 function stageBowl(snap: QuestSnapshot): QuestStep {
     if (held(snap, LQ_ID.GOLD_BOWL_BLESSED_PURE) > 0) {
         return step('douse the flames and use the Book of Binding', bookLeg);
     }
     if (held(snap, LQ_ID.GOLD_BOWL_BLESSED) === 0 && held(snap, LQ_ID.GOLD_BOWL) === 0) {
+        const forged = bankedBowl(snap);
+        if (forged) {
+            return inTheOpen(snap, forged);
+        }
         const bars = legendsArea(snap.tile) === 'mainland' ? sourceGoldBars(snap, LEG_BANK.karamja) : null;
         if (bars) {
             return bars;
@@ -406,7 +435,7 @@ function stageBowl(snap: QuestSnapshot): QuestStep {
     // Why: with the book in hand the next thing after the fill is a level-187 demon, and the bowl is still empty here, so this is the last free bank trip.
     const errands = held(snap, LQ_ID.BOOK_OF_BINDING) > 0
         ? upkeep(snap, FOOD.fight, FIGHT_POTS)
-        : (snap.stage ?? 0) >= LQ_STAGE.DEFEATED_NEZI_FIRE ? null : trialsKit(snap);
+        : (snap.stage ?? 0) >= LQ_STAGE.DEFEATED_NEZI_FIRE ? null : bookOrKit(snap);
     const off = offIsland(snap, errands);
     if (off) {
         return off;
@@ -441,7 +470,7 @@ async function summonAndFight(log: (m: string) => void): Promise<boolean> {
 
 function stageBook(snap: QuestSnapshot): QuestStep {
     if (held(snap, LQ_ID.BOOK_OF_BINDING) === 0) {
-        return offIsland(snap, trialsKit(snap)) ?? step('fetch the Book of Binding from the gem room', bookLeg);
+        return offIsland(snap, bookOrKit(snap)) ?? step('fetch the Book of Binding from the gem room', bookLeg);
     }
     if (held(snap, LQ_ID.GOLD_BOWL_BLESSED_PURE) === 0) {
         return stageBowl(snap);

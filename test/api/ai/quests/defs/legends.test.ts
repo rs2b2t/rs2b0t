@@ -660,6 +660,38 @@ describe('Legends Quest decide', () => {
         expect(next.kind === 'withdraw' && next.items).toEqual([{ name: 'Yommi tree seeds', id, qty: 2 }]);
     });
 
+    const withdrawn = (o: SnapOpts, shed: number[]): unknown => {
+        const next = decide(without(kitted(o), shed));
+        return next.kind === 'withdraw' ? next.items : name(next);
+    };
+
+    test.each([
+        { bankIds: [LQ_ID.GOLD_BOWL, LQ_ID.GOLD_BOWL_BLESSED], bowl: 'Blessed gold bowl', id: LQ_ID.GOLD_BOWL_BLESSED },
+        { bankIds: [LQ_ID.GOLD_BOWL], bowl: 'Gold bowl', id: LQ_ID.GOLD_BOWL }
+    ])('a banked $bowl is taken back rather than forged again', ({ bankIds, bowl, id }) => {
+        const at = { stage: LQ_STAGE.ASKED_GUJUO_WATER, invIds: [LQ_ID.GOLD_BOWL_SKETCH], bankIds };
+        expect(withdrawn(at, [LQ_ID.GOLD_BAR])).toEqual([{ name: bowl, id, qty: 1 }]);
+        expect(withdrawn({ ...at, tile: LQ_TILE.SACRED_POOL }, [LQ_ID.GOLD_BAR])).toBe('custom:cut back out of the Kharazi Jungle');
+    });
+
+    test('a bowl banked with its water in it is taken back once the trials are the next leg', () => {
+        const filled = { invIds: [LQ_ID.BOOK_OF_BINDING], bankIds: [LQ_ID.GOLD_BOWL_BLESSED_PURE] };
+        expect(withdrawn({ ...filled, stage: LQ_STAGE.FILLED_BOWL }, [])).toEqual([{ name: 'Golden bowl', id: LQ_ID.GOLD_BOWL_BLESSED_PURE, qty: 1 }]);
+        expect(withdrawn({ ...filled, stage: LQ_STAGE.ASKED_GUJUO_WATER }, [])).toBe('custom:hammer two gold bars into a golden bowl');
+    });
+
+    test('a banked Book of Binding is taken back rather than bought with seven more gems', () => {
+        const book = [{ name: 'Book of binding', id: LQ_ID.BOOK_OF_BINDING, qty: 1 }];
+        const bankIds = [LQ_ID.BOOK_OF_BINDING];
+        expect(withdrawn({ stage: LQ_STAGE.FILLED_BOWL, invIds: [LQ_ID.GOLD_BOWL_BLESSED_PURE], bankIds }, GEM_IDS)).toEqual(book);
+        expect(withdrawn({ stage: LQ_STAGE.ASKED_GUJUO_WATER, invIds: [LQ_ID.GOLD_BOWL_BLESSED], bankIds }, GEM_IDS)).toEqual(book);
+    });
+
+    test('a whole trials kit is not walked to an unread bank to look for the book', () => {
+        const kit = kitted({ stage: LQ_STAGE.FILLED_BOWL, invIds: [LQ_ID.GOLD_BOWL_BLESSED_PURE], bankKnown: false, tile: LQ_TILE.SACRED_POOL });
+        expect(name(decide(kit))).toBe('custom:fetch the Book of Binding from the gem room');
+    });
+
     test('a carved pole is taken to an evil totem', () => {
         const step = decide(kitted({ stage: LQ_STAGE.COLLECTED_TOTEM, invIds: [PRAYER_POTIONS[0]!.id, LQ_ID.TOTEM_POLE] }));
         expect(name(step)).toBe('custom:replace the evil totem and kill what comes out');
