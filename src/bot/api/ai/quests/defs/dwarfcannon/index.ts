@@ -64,14 +64,9 @@ export function decide(snap: QuestSnapshot): QuestStep {
 }
 
 function warnDwarfCannonReadiness(): string | null {
-    const bits: string[] = [];
-    if (Skills.level('crafting') < 40 && Skills.level('smithing') < 40) {
-        bits.push('every railing and cannon part is a Crafting/Smithing roll — below 40 in both, expect repeated failures and self-damage');
-    }
-    if (Skills.level('hitpoints') < 30) {
-        bits.push(`the goblin cave is twenty goblins deep (hp=${Skills.level('hitpoints')})`);
-    }
-    return bits.length > 0 ? `Dwarf Cannon: ${bits.join('; ')}` : null;
+    return Skills.level('crafting') < 40 && Skills.level('smithing') < 40
+        ? 'Dwarf Cannon: every railing and cannon part is a Crafting/Smithing roll — below 40 in both, expect repeated failures and self-damage'
+        : null;
 }
 
 // Why: QuestEngine only reads `tools` for the spillover keep list and never provisions it, so a resume mid-quest doesn't bank its own state.
