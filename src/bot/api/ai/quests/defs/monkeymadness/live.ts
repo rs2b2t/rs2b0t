@@ -233,7 +233,7 @@ export async function sipPrayer(topUp: boolean, at = 10): Promise<boolean> {
     return true;
 }
 
-// Why: a prayer click sent behind a leftover dialogue is dropped without a word, so the click is checked and sent again.
+// Why: a prayer click behind a leftover dialogue or in a dose's delay is dropped without a word, so it is sent again a tick after the 2 s `Prayer.set` waits.
 
 /** Raise a protection prayer and confirm the server took it. */
 export async function protect(kind: ProtectionKind, log: Log): Promise<boolean> {
@@ -247,7 +247,7 @@ export async function protect(kind: ProtectionKind, log: Log): Promise<boolean> 
         }
         await Modals.closeIfOpen();
         await Prayer.set(name, true);
-        if (await Execution.delayUntil(() => Prayer.active(name), 3000)) return true;
+        if (await Execution.delayUntil(() => Prayer.active(name), 600)) return true;
     }
     return Prayer.active(name);
 }
