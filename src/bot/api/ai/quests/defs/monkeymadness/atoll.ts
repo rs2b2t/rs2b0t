@@ -4,10 +4,11 @@ import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
-import { Locs } from '../../../../locs/Locs.js';
+import { Locs, type Loc } from '../../../../locs/Locs.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
 import { Prayer } from '../../../../prayer/Prayer.js';
 import { Skills } from '../../../../skills/Skills.js';
+import { Sustain } from '../../../../sustain/Sustain.js';
 import type { DangerZoneRect } from '../../../../../event/webwalk/data/dangerZones.js';
 import { clearBoxes } from '../../exec/prompts.js';
 import { openDialogue } from '../../exec/primitives.js';
@@ -41,8 +42,11 @@ const DASH_ENERGY = 2;
 const CHILD_MS = 10 * 60_000;
 const CHILD_TOY_WAIT_MS = 65_000;
 const CHILD_BANANAS = 5;
-/** Ticks the fade at the crack's and Bonzara's landing holds the player, in which the server drops a spell's click (mm_demon.rs2). */
+/** Ticks the fade after the trapdoor, the crack or Bonzara holds the player; the server drops every click in them (mm_temple.rs2, mm_demon.rs2). */
 const LANDING_TICKS = 5;
+const TRAPDOOR_TRIES = 3;
+/** The temple trapdoor's climb lands about 3 s after its click; one still above ground by now was dropped. */
+const CLIMB_MS = 4000;
 
 function jailGuardNear(at: Tile | null, reach = 1): boolean {
     if (!at) return false;
@@ -585,6 +589,26 @@ export async function stringLeg(log: Log): Promise<boolean> {
     return false;
 }
 
+// Why: the server drops a click it reads while a dose still holds the player, and a descent given up costs the whole trip to the atoll.
+
+/** From the temple trapdoor's stand into its basement, Open and Climb-down each sent again while nothing came of the last click. */
+async function trapdoorDown(): Promise<boolean> {
+    const under = (): boolean => inTempleBasement(here());
+    const open = (): Loc | null => locNear([MM_LOC.TEMPLE_TRAPDOOR_OPEN], MM_TILE.templeTrapdoor, 1);
+    for (let attempt = 0; attempt < TRAPDOOR_TRIES && !under() && !stopped(); attempt++) {
+        if (attempt > 0 && atollFloor()) return false;
+        await Sustain.run();
+        if (!open()) {
+            await locNear([MM_LOC.TEMPLE_TRAPDOOR], MM_TILE.templeTrapdoor, 1)?.interact('Open');
+            await Execution.delayUntil(() => open() !== null, 3000);
+        }
+        if (await open()?.interact('Climb-down')) await Execution.delayUntil(under, CLIMB_MS);
+    }
+    if (!under()) return false;
+    await Execution.delayTicks(LANDING_TICKS);
+    return true;
+}
+
 // Why: the rope's top is inside the trapdoor guards' hunt, so the leg never ends on the temple's ground: up the rope and straight off by teleport.
 
 /** Down the temple trapdoor past its gorilla guards, the enchanted bar on the Wall of flame, strung with wool, then off the atoll. */
@@ -602,10 +626,7 @@ export async function smithLeg(log: Log): Promise<boolean> {
                 await teleportOff(null, 'the approach to the temple trapdoor failed', log);
                 return false;
             }
-            if (!locNear([MM_LOC.TEMPLE_TRAPDOOR_OPEN], MM_TILE.templeTrapdoor, 1)) {
-                await opLoc([MM_LOC.TEMPLE_TRAPDOOR], 'Open', MM_TILE.templeTrapdoor, 2, log);
-            }
-            if (!(await opLoc([MM_LOC.TEMPLE_TRAPDOOR_OPEN], 'Climb-down', MM_TILE.templeTrapdoor, 2, log, inTempleBasement, 12_000))) {
+            if (!(await trapdoorDown())) {
                 await teleportOff(null, 'the temple trapdoor did not take the account down', log);
                 return false;
             }
