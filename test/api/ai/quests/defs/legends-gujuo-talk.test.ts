@@ -123,7 +123,7 @@ describe('Gujuo with an animal about', () => {
         ];
     });
 
-    afterEach(() => undo.forEach(fn => fn()));
+    afterEach(() => undo.reverse().forEach(fn => fn()));
 
     const askWater = (goal: () => boolean) => talkGujuoStatus(['I need some pure water to douse some magic flames.'], goal, 120_000)(() => {});
     const blow = (): void => { npcs = [GUJUO, WOLF]; };

@@ -16,7 +16,9 @@ engine facts rather than quest ones. Fifteen more came out of the runs themselve
   saying the flames refuse anyone while Ungadulu stands inside them, which would make the
   quest unfinishable, since he never leaves. It is a multiplayer courtesy check: another
   *player* mid-cutscene inside the octagram is what it looks for. Read the op's handler
-  before concluding a script contradicts itself.
+  before concluding a script contradicts itself. While somebody is in there, the pure water
+  and the Touch do nothing for anyone else, so the way in waits beside the flames, up to
+  eight minutes, which covers the demon fight.
 - **A spell aimed at scenery is `oploct`, and the client had no route to it.** The magic
   trial gate opens for a charge-orb spell and nothing else: it carries no op, refuses
   every use-on, and has no npc behind it.
