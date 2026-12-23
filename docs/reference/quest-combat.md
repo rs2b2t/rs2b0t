@@ -51,6 +51,8 @@ loops and declare nothing here.
 No quest names a weapon. [`quests/weapons.ts`](../../src/bot/api/ai/quests/weapons.ts) derives the
 table from `ITEM_DB`, so every one-handed melee type the item db knows is offered at every tier,
 and a quest asks only for "a weapon".
+Legends' Quest also changes the weapon in hand for one of a better metal and no worse a type
+(`betterWeapon`), out of the pack or a bank that was already read, and banks the one it replaced.
 
 | Tier | Attack | Also needs |
 |---|---|---|

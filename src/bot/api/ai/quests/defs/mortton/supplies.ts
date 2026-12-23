@@ -128,28 +128,42 @@ export function serumsShort(snap: QuestSnapshot, stage: number): number {
     return Math.max(0, Math.ceil((dosesNeeded(stage) - have) / DOSES_PER_VIAL));
 }
 
+/** What a serum's tarromin comes as, the form nearest to the serum first. */
+const HERB_FORMS = [
+    { id: SM_ID.TARROMIN_UNF, name: 'Unfinished potion' },
+    { id: SM_ID.TARROMIN, name: 'Tarromin' },
+    { id: SM_ID.UNID_TARROMIN, name: 'Herb' }
+];
+
+/** Banked herbs up to the count wanted, in whatever forms the bank holds. */
+function bankedHerbs(snap: QuestSnapshot, wanted: number): { id: number; name: string; qty: number }[] {
+    let left = Math.max(0, wanted);
+    return HERB_FORMS.flatMap(form => {
+        const qty = Math.min(left, bankedId(snap, form.id));
+        left -= qty;
+        return qty > 0 ? [{ ...form, qty }] : [];
+    });
+}
+
 export function recoverSerum(snap: QuestSnapshot, stage: number): QuestStep | null {
-    if (stage < SM_STAGE.READ_DIARY || serumsShort(snap, stage) === 0) {
+    const short = serumsShort(snap, stage);
+    if (stage < SM_STAGE.READ_DIARY || short === 0) {
         return null;
     }
+    const herbs = HERB_FORMS.reduce((sum, item) => sum + heldId(snap, item.id), 0);
     if (!snap.bankKnown) {
-        return scanBank;
+        // Why: the bank is outside the town, and with a herb in the pack for every serum there is nothing to look for in it.
+        return herbs < short ? scanBank : null;
     }
-    const ingredients = [
-        { id: SM_ID.TARROMIN_UNF, name: 'Unfinished potion' },
-        { id: SM_ID.TARROMIN, name: 'Tarromin' },
-        { id: SM_ID.UNID_TARROMIN, name: 'Herb' }
-    ];
     const serums = stage >= SM_STAGE.MADE_SERUM ? [
         ...PERM_SERUM_BY_DOSE.map(([id, dose]) => ({ id, name: `Serum 207(p) (${dose})` })),
         ...SERUM_BY_DOSE.map(([id, dose]) => ({ id, name: `Serum 207 (${dose})` }))
     ] : [];
-    const candidates = [
-        ...serums,
-        ...(ingredients.some(item => heldId(snap, item.id) > 0) ? [] : ingredients)
-    ];
-    const item = candidates.find(item => bankedId(snap, item.id) > 0);
-    if (!item) {
+    const serum = serums.find(item => bankedId(snap, item.id) > 0);
+    // Why: the way back for one more herb is 400 tiles, so one draw covers every serum, and a slot stays free for the vial.
+    const room = Math.max(herbs === 0 ? 1 : 0, (snap.freeSlots ?? 28) - 1);
+    const items = serum ? [{ ...serum, qty: 1 }] : bankedHerbs(snap, Math.min(short - herbs, room));
+    if (items.length === 0) {
         return null;
     }
     if (snap.freeSlots === 0) {
@@ -157,7 +171,7 @@ export function recoverSerum(snap: QuestSnapshot, stage: number): QuestStep | nu
         const expendable = [...snap.inv].some(([name, count]) => count > 0 && !keep.some(k => name.toLowerCase().includes(k)));
         return expendable ? { kind: 'deposit', keep } : waitStep('no pack room for serum recovery');
     }
-    return { kind: 'withdraw', items: [{ ...item, qty: 1 }] };
+    return { kind: 'withdraw', items };
 }
 
 // Why: nothing inside Morytania sells or spawns logs and no axe is carried, so the 2 spawns beside the Varrock east bank feed both the ashes and the pyre.
@@ -278,6 +292,8 @@ export function makeAshes(want: { ashes: number; logs: number }): (log: (m: stri
             }
             if (await spawn.interact('Take')) {
                 await Execution.delayUntil(() => Inventory.countById(SM_ID.LOGS) > held, 8000);
+            } else {
+                await Execution.delayTicks(1);
             }
         }
         log(`makeAshes: gave up holding ${Inventory.countById(SM_ID.ASHES)} ashes and ${Inventory.countById(SM_ID.LOGS)} logs`);

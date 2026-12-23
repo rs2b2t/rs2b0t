@@ -24,6 +24,7 @@ import { enterGuild, handInTotem, replaceMap, startQuest, takeMachete, takeTrain
 import { fight } from './fight.js';
 import { enterJungle, getBullroarer, leaveJungle, mapJungle, talkGujuo } from './jungle.js';
 import { legendsPocket, type LegendsPocket } from './pockets.js';
+import { swapWeapon } from './swapWeapon.js';
 import { climbDownWinch, descendToGemRoom, descendToWinch, dropTrialRocks, takeBookOfBinding } from './trials.js';
 import { growTotemPole, replaceEvilTotem, takeGildedTotem } from './totem.js';
 import {
@@ -46,6 +47,7 @@ import {
     ORB_RUNE_KIT,
     RUNE_KIT,
     SHOP_GP,
+    bankOnly,
     banked,
     coinTopUp,
     deposit,
@@ -67,7 +69,8 @@ import {
     sourceGems,
     sourceGoldBars,
     sourcePickaxe,
-    warnLegendsReadiness
+    warnLegendsReadiness,
+    type LqItem
 } from './supplies.js';
 import { LQ_SHOP } from './areas.js';
 import { ARDRIGAL, SNAKE_WEED } from '../../data/jungleHerbs.js';
@@ -96,7 +99,7 @@ function inTheOpen(snap: QuestSnapshot, whenOpen: QuestStep): QuestStep {
 }
 
 // Why: Each leg has different fixed-slot costs, so food limits are set per leg from the remaining inventory space.
-const FOOD = { jungle: 4, trials: 3, fight: 9 } as const;
+const FOOD = { jungle: 4, trials: 7, fight: 9 } as const;
 
 const CHOP_KIT = [
     { item: { id: LQ_ID.RUNE_AXE, name: LQ_ITEM.RUNE_AXE }, qty: 1 },
@@ -210,13 +213,15 @@ function descentKit(snap: QuestSnapshot): QuestStep | null {
     return offIsland(snap, gateKit(snap));
 }
 
-/** Everything the trials swallow in one go, none of which can be fetched from inside. */
+// Why: the book lies short of the magic gate, so the orb, its cast and the rope wait in the bank and food goes in their slots.
+
+/** Everything the way to the Book of Binding swallows, none of which can be fetched from inside. */
 function trialsKit(snap: QuestSnapshot): QuestStep | null {
     return sourceBankOnly(snap, BANK_ONLY_KIT)
         ?? sourceFrom(snap, RUNE_KIT, LQ_SHOP.MAGIC_GUILD, SHOP_GP.MAGIC_GUILD, LEG_BANK.runes)
         ?? sourceGems(snap, LEG_BANK.karamja)
-        ?? fromShop(snap, TRIALS_KIT)
-        ?? gateKit(snap);
+        ?? bankOnly(snap, { id: LQ_ID.LOCKPICK, name: LQ_ITEM.LOCKPICK }, 1)
+        ?? sourcePickaxe(snap, LEG_BANK.karamja);
 }
 
 // Why: At level 70, three flasks keep Protect from Melee active through the three aggressive guardians.
@@ -231,6 +236,7 @@ function upkeep(snap: QuestSnapshot, food: number, pots = 0): QuestStep | null {
     return coinTopUp(snap, undefined, bank)
         ?? potionTopUp(snap, pots, bank)
         ?? (heldFood(snap) < Math.ceil(food / 2) ? foodTopUp(snap, food, bank) : null)
+        ?? swapWeapon(snap, bank)
         ?? dressForCombat(snap, bank);
 }
 
@@ -282,14 +288,16 @@ function foodFor(snap: QuestSnapshot, stage: number): number {
         return FOOD.jungle;
     }
     // Why: everything from the winch down is a fight, 3 aggressive guardians then the demon at the source, so the trials float ends where the trials do.
-    if (held(snap, LQ_ID.BOOK_OF_BINDING) > 0 || stage >= LQ_STAGE.ENTER_LOWER_DUNGEON) {
+    // Why: the stage turns on the way down the winch, past the last booth, so the potion in the pack speaks for the first descent.
+    if (held(snap, LQ_ID.BOOK_OF_BINDING) > 0 || held(snap, LQ_ID.BRAVERY_POTION) > 0 || stage >= LQ_STAGE.ENTER_LOWER_DUNGEON) {
         return FOOD.fight;
     }
-    if (stage === LQ_STAGE.ASKED_GUJUO_WATER && held(snap, LQ_ID.GOLD_BOWL_BLESSED) && !held(snap, LQ_ID.HOLLOW_REED)) {
+    if (stage >= LQ_STAGE.ASKED_GUJUO_WATER) {
+        // Why: the runes and the gems for the book can leave less room than the float wants, and one slot has to stay free for what the leg picks up.
         const foodSlots = heldFood(snap) + (snap.freeSlots ?? 28) - 1;
         return Math.max(0, Math.min(FOOD.trials, foodSlots));
     }
-    return stage >= LQ_STAGE.ASKED_GUJUO_WATER ? FOOD.trials : FOOD.jungle;
+    return FOOD.jungle;
 }
 
 // Why: the blessing is a prayer roll that takes 5 points a miss and refuses below 42, so the leg needs a flask as much as the demon does; a plain bowl in the pack says it hasn't happened yet.
@@ -331,7 +339,9 @@ function stageMapping(snap: QuestSnapshot): QuestStep {
     if (kit) {
         return kit;
     }
-    return step('map all three thirds of the Kharazi Jungle', mapJungle);
+    // Why: a missed sketch spends papyrus or charcoal, the counter that sells both is past the band, and the walk to it can't chop.
+    const spent = held(snap, LQ_ID.PAPYRUS) === 0 || held(snap, LQ_ID.CHARCOAL) === 0;
+    return (spent ? escapePocket(snap) : null) ?? step('map all three thirds of the Kharazi Jungle', mapJungle);
 }
 
 const GUJUO_RESCUE_PREFER = [
@@ -345,8 +355,16 @@ const GUJUO_RESCUE_PREFER = [
 
 const acceptRescue = talkGujuo(GUJUO_RESCUE_PREFER, undefined, 150_000, 'I will release Ungadulu...');
 
+/** The gilded totem out of the bank, once Gujuo has given it. */
+function bankedGift(snap: QuestSnapshot): QuestStep | null {
+    // Why: Gujuo counts the bank before he hands another over, so an unread one is scanned first.
+    return snap.stage === LQ_STAGE.GOT_GILDED_TOTEM ? fromBank(snap, { id: LQ_ID.GILDED_TOTEM, name: LQ_ITEM.GILDED_TOTEM }) : null;
+}
+
 function recoverJungleKit(snap: QuestSnapshot, stage: number): QuestStep | null {
-    const needsRoarer = stage < LQ_STAGE.GOT_GILDED_TOTEM && !held(snap, LQ_ID.GILDED_TOTEM) && !held(snap, LQ_ID.BULLROARER);
+    const gift = bankedGift(snap);
+    if (gift) return gift;
+    const needsRoarer = stage <= LQ_STAGE.GOT_GILDED_TOTEM && !held(snap, LQ_ID.GILDED_TOTEM) && !held(snap, LQ_ID.BULLROARER);
     if (needsRoarer) {
         const roarer = fromBank(snap, { id: LQ_ID.BULLROARER, name: LQ_ITEM.BULLROARER }, 1);
         if (roarer) return roarer;
@@ -386,11 +404,37 @@ function stageWater(snap: QuestSnapshot): QuestStep {
     return stageBowl(snap);
 }
 
+// Why: a pack with its full kit has no other reason to visit a booth, so an unread bank is not scanned for these.
+
+/** Take back the first of these quest items the bank is known to hold. */
+function drawKnown(snap: QuestSnapshot, items: readonly LqItem[]): QuestStep | null {
+    const item = items.find(i => banked(snap, i.id) > 0);
+    return item ? fromBank(snap, item) : null;
+}
+
+/** A bowl forged earlier and left in the bank, the one with the least left to do first. */
+function bankedBowl(snap: QuestSnapshot): QuestStep | null {
+    return drawKnown(snap, [
+        { id: LQ_ID.GOLD_BOWL_BLESSED, name: LQ_ITEM.GOLD_BOWL_BLESSED },
+        { id: LQ_ID.GOLD_BOWL_BLESSED_PURE, name: LQ_ITEM.GOLD_BOWL_BLESSED_PURE },
+        { id: LQ_ID.GOLD_BOWL, name: LQ_ITEM.GOLD_BOWL }
+    ]);
+}
+
+/** The book itself when an earlier trip left it in the bank, else what the trials ask for it. */
+function bookOrKit(snap: QuestSnapshot): QuestStep | null {
+    return drawKnown(snap, [{ id: LQ_ID.BOOK_OF_BINDING, name: LQ_ITEM.BOOK_OF_BINDING }]) ?? trialsKit(snap);
+}
+
 function stageBowl(snap: QuestSnapshot): QuestStep {
     if (held(snap, LQ_ID.GOLD_BOWL_BLESSED_PURE) > 0) {
-        return step('douse the flames and use the Book of Binding', bookLeg);
+        return stageBook(snap);
     }
     if (held(snap, LQ_ID.GOLD_BOWL_BLESSED) === 0 && held(snap, LQ_ID.GOLD_BOWL) === 0) {
+        const forged = bankedBowl(snap);
+        if (forged) {
+            return inTheOpen(snap, forged);
+        }
         const bars = legendsArea(snap.tile) === 'mainland' ? sourceGoldBars(snap, LEG_BANK.karamja) : null;
         if (bars) {
             return bars;
@@ -401,17 +445,19 @@ function stageBowl(snap: QuestSnapshot): QuestStep {
     if (held(snap, LQ_ID.GOLD_BOWL) > 0) {
         return step('have Gujuo bless the golden bowl', blessBowl);
     }
+    const bookHeld = held(snap, LQ_ID.BOOK_OF_BINDING) > 0;
+    // Why: the trials ask for no water, and the trip for the fight kit after them boils a filled bowl dry, so the book comes before the pool.
+    // Why: the book is gone once the demon it calls is dead, and nothing sells the gems for another.
+    if (!bookHeld && (snap.stage ?? 0) < LQ_STAGE.DEFEATED_NEZI_FIRE) {
+        return stageBook(snap);
+    }
     // Why: `jungle_tree` evaporates a filled bowl on every chop, so the last errand off the island runs before the pool.
-    // Why: the gems and the wall runes are spent by the time the book is in the pack and gone from it once the book is read, so asking for them again sends the run back for things nothing sells.
     // Why: with the book in hand the next thing after the fill is a level-187 demon, and the bowl is still empty here, so this is the last free bank trip.
-    const errands = held(snap, LQ_ID.BOOK_OF_BINDING) > 0
-        ? upkeep(snap, FOOD.fight, FIGHT_POTS)
-        : (snap.stage ?? 0) >= LQ_STAGE.DEFEATED_NEZI_FIRE ? null : trialsKit(snap);
-    const off = offIsland(snap, errands);
+    const off = bookHeld ? offIsland(snap, upkeep(snap, FOOD.fight, FIGHT_POTS)) : null;
     if (off) {
         return off;
     }
-    if (held(snap, LQ_ID.BOOK_OF_BINDING) > 0 && potsHeld(snap) === 0) {
+    if (bookHeld && potsHeld(snap) === 0) {
         return inTheOpen(snap, prepareItem('Prayer potion(4)', FIGHT_POTS));
     }
     if (held(snap, LQ_ID.HOLLOW_REED) === 0) {
@@ -441,7 +487,7 @@ async function summonAndFight(log: (m: string) => void): Promise<boolean> {
 
 function stageBook(snap: QuestSnapshot): QuestStep {
     if (held(snap, LQ_ID.BOOK_OF_BINDING) === 0) {
-        return offIsland(snap, trialsKit(snap)) ?? step('fetch the Book of Binding from the gem room', bookLeg);
+        return offIsland(snap, bookOrKit(snap)) ?? step('fetch the Book of Binding from the gem room', bookLeg);
     }
     if (held(snap, LQ_ID.GOLD_BOWL_BLESSED_PURE) === 0) {
         return stageBowl(snap);
@@ -482,7 +528,7 @@ const GUJUO_POTION_PREFER = [
     'Where is the source of the spring of pure water?'
 ];
 
-const askForRecipe = talkGujuo(GUJUO_POTION_PREFER, undefined, 150_000);
+const askForRecipe = talkGujuo(GUJUO_POTION_PREFER, undefined, 150_000, 'If I went, could you help me?');
 
 const BRAVERY_MIXTURES = [
     { id: LQ_ID.SNAKEWEED_MIXTURE, herb: ARDRIGAL },
@@ -490,7 +536,9 @@ const BRAVERY_MIXTURES = [
 ];
 
 function stagePotion(snap: QuestSnapshot): QuestStep {
-    if (held(snap, LQ_ID.BRAVERY_POTION) > 0) {
+    // Why: a run without a potion beside the winch has drunk it there, so a climb that failed is tried again before another is brewed.
+    const drunk = legendsPocket(snap.tile) === 'winchRoom' && snap.noProgress < 3;
+    if (drunk || held(snap, LQ_ID.BRAVERY_POTION) > 0) {
         return descentKit(snap) ?? step('climb down the winch into the Viyeldi caves', descendLeg);
     }
     const mixtures = BRAVERY_MIXTURES.filter(mix => held(snap, mix.id) > 0);
@@ -548,10 +596,8 @@ async function drinkBravery(log: (m: string) => void): Promise<boolean> {
 }
 
 async function descendLeg(log: (m: string) => void): Promise<boolean> {
-    if (!(await drinkBravery(log))) {
-        return false;
-    }
-    if (!(await enterShamanCave(log)) || !(await descendToWinch(log))) {
+    // Why: the swig counts for good but nothing shows that it was taken, so it waits for the winch, and a descent that turns back before it has its potion yet.
+    if (!(await enterShamanCave(log)) || !(await descendToWinch(log)) || !(await drinkBravery(log))) {
         return false;
     }
     return climbDownWinch(log);
@@ -649,6 +695,10 @@ function stageGrow(snap: QuestSnapshot): QuestStep {
 function stageReplace(snap: QuestSnapshot): QuestStep {
     if (held(snap, LQ_ID.GILDED_TOTEM) > 0) {
         return inTheOpen(snap, step('take the gilded totem to Radimus', handInTotem));
+    }
+    const gift = bankedGift(snap);
+    if (gift) {
+        return inTheOpen(snap, gift);
     }
     if (held(snap, LQ_ID.TOTEM_POLE) > 0) {
         // Why: replacing the totem spawns Nezikchened for the last time, and the totems stand in the Kharazi jungle where `choose` never reaches its upkeep, so the fight kit is asked for here.

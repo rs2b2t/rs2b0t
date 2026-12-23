@@ -6,12 +6,16 @@ import { decide, legends } from '#/bot/api/ai/quests/defs/legends/index.js';
 import { legendsPocket } from '#/bot/api/ai/quests/defs/legends/pockets.js';
 
 import { FOOD_FOR_SLOT, KEEP_IDS, LQ_FOODS, PRAYER_POTIONS, SHOP_GP, coinTopUp, potionTopUp } from '#/bot/api/ai/quests/defs/legends/supplies.js';
+import { mineGem } from '#/bot/api/ai/quests/defs/legends/gather.js';
 import { dropTrialRocks } from '#/bot/api/ai/quests/defs/legends/trials.js';
+import * as shaman from '#/bot/api/ai/quests/defs/legends/shaman.js';
+import * as trials from '#/bot/api/ai/quests/defs/legends/trials.js';
 import { replaceMap } from '#/bot/api/ai/quests/defs/legends/guild.js';
 import * as questSteps from '#/bot/api/ai/quests/exec/steps.js';
 import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
 import { Reach } from '#/bot/api/walking/Reach.js';
-import { growTotemPole } from '#/bot/api/ai/quests/defs/legends/totem.js';
+import { pickPreferred } from '#/bot/api/ai/quests/exec/primitives.js';
+import { GIFT_PREFER, growTotemPole } from '#/bot/api/ai/quests/defs/legends/totem.js';
 import { reader } from '#/bot/adapter/ClientAdapter.js';
 import { Loc } from '#/bot/api/model/Loc.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
@@ -146,6 +150,20 @@ describe('inJungleBand', () => {
         expect(inJungleBand({ x: 2816, z: 2937, level: 0 })).toBe(true);
         expect(inJungleBand({ x: 2816, z: 2939, level: 0 })).toBe(true);
         expect(inJungleBand({ x: 2816, z: 2940, level: 0 })).toBe(false);
+    });
+});
+
+describe('the bull roarer spot', () => {
+    test('is open jungle, off the dense band', () => {
+        expect(legendsArea(LQ_TILE.BULLROARER_SPOT)).toBe('jungle');
+        expect(inJungleBand(LQ_TILE.BULLROARER_SPOT)).toBe(false);
+    });
+
+    // Why: `[queue,bullroarer_use]` gives every animal within 10 tiles its chance to turn on the player before Gujuo gets his.
+    test('has neither of the wolves of the open ground in earshot', () => {
+        for (const wolf of [new Tile(2813, 2917, 0), new Tile(2827, 2924, 0)]) {
+            expect(LQ_TILE.BULLROARER_SPOT.distanceTo(wolf)).toBeGreaterThan(10);
+        }
     });
 });
 
@@ -326,6 +344,20 @@ describe('Legends Quest decide', () => {
         expect(name(decide({ ...blank, invIds }))).toBe('custom:map all three thirds of the Kharazi Jungle');
     });
 
+    // Why: a missed sketch in `radimus_notes.rs2` rolls against the papyrus and the charcoal, so the six of each can run out with a third still blank.
+    test.each([
+        { item: 'Papyrus', id: LQ_ID.PAPYRUS },
+        { item: 'Charcoal', id: LQ_ID.CHARCOAL }
+    ])('$item spent halfway the map is fetched from outside the jungle', ({ item, id }) => {
+        const drawing = (left: number, tile: Tile): QuestStep => {
+            const mapping = without(kitted({ stage: LQ_STAGE.STARTED, invIds: [LQ_ID.MAP], tile }), [LQ_ID.MAP_COMPLETE, id]);
+            return decide({ ...mapping, invIds: new Map([...mapping.invIds!, [id, left]]) });
+        };
+        expect(name(drawing(0, LQ_TILE.SACRED_POOL))).toBe('custom:cut back out of the Kharazi Jungle');
+        expect(drawing(0, Tile.from(KARAMJA))).toMatchObject({ kind: 'buy', item });
+        expect(name(drawing(1, LQ_TILE.SACRED_POOL))).toBe('custom:map all three thirds of the Kharazi Jungle');
+    });
+
     // Why: `radimus_notes.rs2` swaps the notes for the copy and only then advances the stage, and it clears the three section bits as it goes, so the copy in the pack with the stage still at one is a state the loop can reach, and `mapJungle` answers true in no time at all from there, which the engine hands straight back for ever.
     test('the finished copy ends the mapping whatever the stage says', () => {
         const done = kitted({ stage: LQ_STAGE.STARTED });
@@ -417,12 +449,33 @@ describe('Legends Quest decide', () => {
         expect(name(step)).toBe('custom:have Gujuo bless the golden bowl');
     });
 
-    test('a blessed bowl and no reed cuts one', () => {
-        const step = decide(kitted({ stage: LQ_STAGE.ASKED_GUJUO_WATER, invIds: [LQ_ID.GOLD_BOWL_BLESSED] }));
-        expect(name(step)).toBe('custom:cut a hollow reed at the sacred pool');
+    // Why: nothing on the way to the book asks for the water, and the trip for the fight kit after it crosses the band, which boils a filled bowl dry.
+    test('with the bowl blessed the Book of Binding comes before the reed and the water', () => {
+        const next = (ids: number[], shed: number[] = []): QuestStep =>
+            decide(without(kitted({ stage: LQ_STAGE.ASKED_GUJUO_WATER, invIds: ids }), shed));
+        const bookLeg = 'custom:fetch the Book of Binding from the gem room';
+        const blessed = [LQ_ID.GOLD_BOWL_BLESSED];
+        expect(name(next(blessed))).toBe(bookLeg);
+        expect(name(next(blessed, [LQ_ID.UNPOWERED_ORB, LQ_ID.COSMIC_RUNE, LQ_ID.WATER_RUNE, LQ_ID.ROPE]))).toBe(bookLeg);
+        expect(next(blessed, [LQ_ID.LOCKPICK])).toMatchObject({ kind: 'wait', prepareItems: [{ item: 'Lockpick', count: 1 }] });
+
+        const book = [LQ_ID.BOOK_OF_BINDING, PRAYER_POTIONS[0]!.id];
+        expect(name(next([...blessed, ...book]))).toBe('custom:cut a hollow reed at the sacred pool');
+        expect(name(next([...blessed, ...book, LQ_ID.HOLLOW_REED]))).toBe('custom:syphon the sacred pool into the blessed bowl');
+        expect(name(next([LQ_ID.GOLD_BOWL_BLESSED_PURE, ...book]))).toBe('custom:open the Book of Binding on Ungadulu');
     });
 
-    test.each([LQ_TILE.TALL_REEDS, KARAMJA])('the full trials kit leaves a slot for the reed at %o', tile => {
+    test('the way to the Book of Binding takes seven food, or what the pack has room for', () => {
+        const lobsters = (freeSlots: number): unknown => {
+            const lean = snap({ stage: LQ_STAGE.ASKED_GUJUO_WATER, invIds: [LQ_ID.GOLD_BOWL_BLESSED], bank: Array(30).fill('Lobster') });
+            const step = decide({ ...lean, freeSlots });
+            return step.kind === 'withdraw' && step.items;
+        };
+        expect(lobsters(20)).toEqual([{ name: 'Lobster', qty: 7 }]);
+        expect(lobsters(4)).toEqual([{ name: 'Lobster', qty: 3 }]);
+    });
+
+    test.each([LQ_TILE.TALL_REEDS, KARAMJA])('a pack full of the trials kit eats once and goes for the book at %o', tile => {
         const kit = [
             LQ_ID.COINS, LQ_ID.MAP_COMPLETE, LQ_ID.BULLROARER, LQ_ID.MACHETE, LQ_ID.RUNE_AXE,
             LQ_ID.GOLD_BOWL_BLESSED, 2434, 2434, LQ_ID.ROPE, LQ_ID.CHISEL, LQ_ID.RUNE_PICKAXE,
@@ -430,22 +483,16 @@ describe('Legends Quest decide', () => {
             LQ_ID.EARTH_RUNE, LQ_ID.LAW_RUNE, LQ_ID.LAW_RUNE, ...Array(3).fill(LQ_ID.COSMIC_RUNE),
             ...Array(30).fill(LQ_ID.WATER_RUNE)
         ];
-        const pack = (sharks: number, reed = false) => ({
+        const pack = (sharks: number) => ({
             ...snap({
                 stage: LQ_STAGE.ASKED_GUJUO_WATER, tile, bank: ['Shark'],
                 inv: ['Coins', ...Array(sharks).fill('Shark')],
-                invIds: [...kit, ...Array(sharks).fill(LQ_ID.SHARK), ...(reed ? [LQ_ID.HOLLOW_REED] : [])]
+                invIds: [...kit, ...Array(sharks).fill(LQ_ID.SHARK)]
             }),
-            freeSlots: 2 - sharks - Number(reed)
+            freeSlots: 2 - sharks
         });
         expect(name(decide(pack(2)))).toBe('custom:eat a shark to make room');
-        expect(name(decide(pack(1)))).toBe('custom:cut a hollow reed at the sacred pool');
-        expect(name(decide(pack(1, true)))).toBe('custom:syphon the sacred pool into the blessed bowl');
-    });
-
-    test('a reed and a blessed bowl fill it at the pool', () => {
-        const step = decide(kitted({ stage: LQ_STAGE.ASKED_GUJUO_WATER, invIds: [LQ_ID.GOLD_BOWL_BLESSED, LQ_ID.HOLLOW_REED] }));
-        expect(name(step)).toBe('custom:syphon the sacred pool into the blessed bowl');
+        expect(name(decide(pack(1)))).toBe('custom:fetch the Book of Binding from the gem room');
     });
 
     test('a full bowl and no book goes down the trials', () => {
@@ -515,6 +562,34 @@ describe('Legends Quest decide', () => {
     test('the potion in the pack climbs down the winch', () => {
         const step = decide(kitted({ stage: LQ_STAGE.TALK_GUJUO_POOL, invIds: [LQ_ID.BRAVERY_POTION] }));
         expect(name(step)).toBe('custom:climb down the winch into the Viyeldi caves');
+    });
+
+    // Why: the winch asks for a potion drunk at any time, and the journal goes on asking for one until the rope is climbed.
+    test('the bravery potion is drunk beside the winch, and a climb that fails needs no second one', async () => {
+        const did: string[] = [];
+        let atTheWinch = false;
+        let potion = true;
+        const spies = [
+            spyOn(shaman, 'enterShamanCave').mockResolvedValue(true),
+            spyOn(trials, 'descendToWinch').mockImplementation(async () => atTheWinch),
+            spyOn(trials, 'climbDownWinch').mockImplementation(async () => { did.push('climb'); return false; }),
+            spyOn(Inventory, 'items').mockImplementation(() => potion ? [new InvItem({ id: LQ_ID.BRAVERY_POTION, slot: 0, name: null, ops: [], count: 1, comId: 3214 })] : []),
+            spyOn(InvItem.prototype, 'interact').mockImplementation(async op => { did.push(op); potion = false; return true; })
+        ];
+        try {
+            const descend = decide(kitted({ stage: LQ_STAGE.TALK_GUJUO_POOL, invIds: [LQ_ID.BRAVERY_POTION] }));
+            if (descend.kind !== 'custom') throw new Error('Expected the descent');
+            expect(await descend.run(() => {})).toBe(false);
+            expect(did).toEqual([]);
+            atTheWinch = true;
+            expect(await descend.run(() => {})).toBe(false);
+            expect(did).toEqual(['Drink', 'climb']);
+        } finally {
+            for (const spy of spies) spy.mockRestore();
+        }
+        const again = kitted({ stage: LQ_STAGE.TALK_GUJUO_POOL, tile: LQ_TILE.WINCH });
+        expect(name(decide(again))).toBe('custom:climb down the winch into the Viyeldi caves');
+        expect(name(decide({ ...again, noProgress: 3 }))).toBe('custom:climb back out of the caves');
     });
 
     test('the lower dungeon fights the three guardians', () => {
@@ -646,6 +721,37 @@ describe('Legends Quest decide', () => {
         expect(next.kind === 'withdraw' && next.items).toEqual([{ name: 'Yommi tree seeds', id, qty: 2 }]);
     });
 
+    const withdrawn = (o: SnapOpts, shed: number[]): unknown => {
+        const next = decide(without(kitted(o), shed));
+        return next.kind === 'withdraw' ? next.items : name(next);
+    };
+
+    test.each([
+        { bankIds: [LQ_ID.GOLD_BOWL, LQ_ID.GOLD_BOWL_BLESSED], bowl: 'Blessed gold bowl', id: LQ_ID.GOLD_BOWL_BLESSED },
+        { bankIds: [LQ_ID.GOLD_BOWL], bowl: 'Gold bowl', id: LQ_ID.GOLD_BOWL }
+    ])('a banked $bowl is taken back rather than forged again', ({ bankIds, bowl, id }) => {
+        const at = { stage: LQ_STAGE.ASKED_GUJUO_WATER, invIds: [LQ_ID.GOLD_BOWL_SKETCH], bankIds };
+        expect(withdrawn(at, [LQ_ID.GOLD_BAR])).toEqual([{ name: bowl, id, qty: 1 }]);
+        expect(withdrawn({ ...at, tile: LQ_TILE.SACRED_POOL }, [LQ_ID.GOLD_BAR])).toBe('custom:cut back out of the Kharazi Jungle');
+    });
+
+    test('a bowl banked with its water in it is taken back', () => {
+        const filled = { stage: LQ_STAGE.FILLED_BOWL, invIds: [LQ_ID.BOOK_OF_BINDING], bankIds: [LQ_ID.GOLD_BOWL_BLESSED_PURE] };
+        expect(withdrawn(filled, [])).toEqual([{ name: 'Golden bowl', id: LQ_ID.GOLD_BOWL_BLESSED_PURE, qty: 1 }]);
+    });
+
+    test('a banked Book of Binding is taken back rather than bought with seven more gems', () => {
+        const book = [{ name: 'Book of binding', id: LQ_ID.BOOK_OF_BINDING, qty: 1 }];
+        const bankIds = [LQ_ID.BOOK_OF_BINDING];
+        expect(withdrawn({ stage: LQ_STAGE.FILLED_BOWL, invIds: [LQ_ID.GOLD_BOWL_BLESSED_PURE], bankIds }, GEM_IDS)).toEqual(book);
+        expect(withdrawn({ stage: LQ_STAGE.ASKED_GUJUO_WATER, invIds: [LQ_ID.GOLD_BOWL_BLESSED], bankIds }, GEM_IDS)).toEqual(book);
+    });
+
+    test('a whole trials kit is not walked to an unread bank to look for the book', () => {
+        const kit = kitted({ stage: LQ_STAGE.FILLED_BOWL, invIds: [LQ_ID.GOLD_BOWL_BLESSED_PURE], bankKnown: false, tile: LQ_TILE.SACRED_POOL });
+        expect(name(decide(kit))).toBe('custom:fetch the Book of Binding from the gem room');
+    });
+
     test('a carved pole is taken to an evil totem', () => {
         const step = decide(kitted({ stage: LQ_STAGE.COLLECTED_TOTEM, invIds: [PRAYER_POTIONS[0]!.id, LQ_ID.TOTEM_POLE] }));
         expect(name(step)).toBe('custom:replace the evil totem and kill what comes out');
@@ -659,6 +765,27 @@ describe('Legends Quest decide', () => {
     test('the gilded totem goes back to Radimus', () => {
         const step = decide(kitted({ stage: LQ_STAGE.GOT_GILDED_TOTEM, invIds: [LQ_ID.GILDED_TOTEM] }));
         expect(name(step)).toBe('custom:take the gilded totem to Radimus');
+    });
+
+    test('a lost gilded totem is looked for in the bank, and only then is Gujuo asked for another', () => {
+        const lost = (o: SnapOpts, shed: number[] = []): QuestStep => decide(without(kitted({ stage: LQ_STAGE.GOT_GILDED_TOTEM, ...o }), shed));
+        const jungle = { tile: LQ_TILE.SACRED_POOL };
+        const stored = { bankIds: [LQ_ID.GILDED_TOTEM] };
+        expect(lost(stored)).toMatchObject({ kind: 'withdraw', items: [{ id: LQ_ID.GILDED_TOTEM, qty: 1 }] });
+        for (const unsure of [stored, { bankKnown: false }]) {
+            expect(name(lost({ ...unsure, ...jungle }))).toBe('custom:cut back out of the Kharazi Jungle');
+        }
+        expect(name(lost({}, [LQ_ID.BULLROARER]))).toBe('custom:trade a copy of the map for the bull roarer');
+        expect(name(lost(jungle))).toBe('custom:collect the gilded totem from Gujuo');
+        const notGivenYet = kitted({ stage: LQ_STAGE.DEFEATED_NEZI_FINAL, bankKnown: false, ...jungle });
+        expect(name(decide(notGivenYet))).toBe('custom:collect the gilded totem from Gujuo');
+    });
+
+    // Why: `gujuo.rs2` puts the lost gift between the small talk and the goodbye, and only while the player owns none.
+    test('Gujuo is told that his gift is lost before he is thanked', () => {
+        const menu = ['Do you have any news?', 'Where are all your people?', "I've lost the tribal gift you gave me.", 'Ok thanks for your help.'];
+        expect(pickPreferred(menu, GIFT_PREFER)).toBe("I've lost the tribal gift you gave me.");
+        expect(pickPreferred(menu.filter(line => !line.includes('lost')), GIFT_PREFER)).toBe('Ok thanks for your help.');
     });
 
     test('the last stages take the four training sessions', () => {
@@ -738,6 +865,19 @@ describe('Legends Quest decide', () => {
         expect(step.kind === 'withdraw' && step.items[0]?.qty).toBe(9);
     });
 
+    // Why: the stage turns on the way down the winch, so the kit for the guardians is drawn while it still reads the potion's.
+    test('the first descent takes the fight flasks and the fight food', () => {
+        const flask = PRAYER_POTIONS[0]!;
+        const drawn = (invIds: number[]): unknown => {
+            const lean = snap({ stage: LQ_STAGE.TALK_GUJUO_POOL, invIds, bank: Array(30).fill('Lobster'), bankIds: Array(5).fill(flask.id) });
+            const step = decide({ ...lean, freeSlots: 14 });
+            return step.kind === 'withdraw' && step.items;
+        };
+        expect(drawn([LQ_ID.BRAVERY_POTION])).toMatchObject([flask]);
+        expect(drawn([LQ_ID.BRAVERY_POTION, flask.id, flask.id, flask.id])).toEqual([{ name: 'Lobster', qty: 9 }]);
+        expect(drawn([])).toEqual([{ name: 'Lobster', qty: 7 }]);
+    });
+
     // Why: a death drops the machete and the axe, and every leg past the map has to cross the band to get anywhere.
     test('a lost machete is replaced like food', () => {
         const lean = snap({
@@ -749,6 +889,23 @@ describe('Legends Quest decide', () => {
         const step = decide(lean);
         expect(step.kind).toBe('withdraw');
         expect(step.kind === 'withdraw' && step.items[0]?.name).toBe('Machete');
+    });
+
+    test('a rune scimitar takes the place of the iron one in hand, and the iron one is banked', () => {
+        const IRON_SCIMITAR = 1323;
+        const armed = (inHand: number, o: SnapOpts = {}, over: Partial<QuestSnapshot> = {}): QuestStep => {
+            const pack = kitted({ stage: LQ_STAGE.SPOKE_UNGADULU, ...o, wornIds: [inHand, ...WORN_KIT.slice(1)] });
+            return decide({ ...without(pack, [LQ_ID.PAPYRUS, LQ_ID.CHARCOAL]), attack: 40, ...over });
+        };
+        const stored = { bankIds: [LQ_ID.RUNE_SCIMITAR] };
+        expect(armed(IRON_SCIMITAR, stored)).toMatchObject({ kind: 'withdraw', items: [{ id: LQ_ID.RUNE_SCIMITAR, qty: 1 }] });
+        expect(armed(IRON_SCIMITAR, { invIds: [LQ_ID.RUNE_SCIMITAR] })).toEqual({ kind: 'equip', item: 'Rune scimitar' });
+        expect(armed(LQ_ID.RUNE_SCIMITAR, { invIds: [IRON_SCIMITAR] })).toMatchObject({ kind: 'deposit', shed: [IRON_SCIMITAR] });
+
+        const quest = 'custom:ask Gujuo where the sacred water is';
+        expect(name(armed(LQ_ID.RUNE_SCIMITAR))).toBe(quest);
+        expect(name(armed(IRON_SCIMITAR, { ...stored, tile: LQ_TILE.SACRED_POOL }))).toBe(quest);
+        expect(name(armed(IRON_SCIMITAR, stored, { noProgress: 3 }))).toBe(quest);
     });
 
     // Why: the octagram demon is level 187 with 150 hitpoints and the trials float of five lobsters is what died to him.
@@ -1000,6 +1157,54 @@ describe('Legends Quest decide', () => {
         const full = atTheGemRocks([LQ_ID.OPAL, LQ_ID.UNCUT_OPAL, LQ_ID.UNCUT_OPAL]);
         expect(name(decide({ ...full, freeSlots: 0 }))).toBe('custom:drop what the quest has no use for');
         expect(name(decide({ ...full, freeSlots: 3 }))).toBe('custom:mine a gem (6 of seven still missing)');
+    });
+
+    test('the banked gems come out in one draw, as many as the pack has room for', () => {
+        const bankIds = [LQ_ID.OPAL, LQ_ID.SAPPHIRE, LQ_ID.DIAMOND];
+        const short = { ...atTheGemRocks([LQ_ID.JADE]), bankIds: itemCounts(bankIds) };
+        const drawn = (freeSlots: number): unknown => {
+            const next = decide({ ...short, freeSlots });
+            return next.kind === 'withdraw' ? next.items.map(item => [item.id, item.qty]) : name(next);
+        };
+        expect(drawn(8)).toEqual(bankIds.map(id => [id, 1]));
+        expect(drawn(2)).toEqual(bankIds.slice(0, 2).map(id => [id, 1]));
+    });
+
+    test('the chisel is fetched with the pickaxe, before the walk to the gem rocks', () => {
+        const toolless = without(atTheGemRocks([]), [LQ_ID.CHISEL, LQ_ID.RUNE_PICKAXE]);
+        const stocked = { ...toolless, bankIds: itemCounts([LQ_ID.CHISEL, LQ_ID.RUNE_PICKAXE]) };
+        const carrying = (...ids: number[]): QuestStep => decide({ ...stocked, invIds: new Map([...toolless.invIds!, ...itemCounts(ids)]) });
+        expect(carrying()).toMatchObject({ kind: 'withdraw', items: [{ id: LQ_ID.CHISEL }] });
+        expect(carrying(LQ_ID.CHISEL)).toMatchObject({ kind: 'withdraw', items: [{ id: LQ_ID.RUNE_PICKAXE }] });
+        expect(name(carrying(LQ_ID.CHISEL, LQ_ID.RUNE_PICKAXE))).toBe('custom:mine a gem (7 of seven still missing)');
+        expect(decide(toolless)).toMatchObject({ kind: 'buy', item: 'Chisel' });
+    });
+
+    // Why: `get_ore_gem_rock` changes the rock for whoever wins the roll, and it takes 200 ticks to come back.
+    test('a gem rock another player empties ends the wait, and the next one is mined', async () => {
+        const rocks = [1, -2].map(dx => ({ id: 2111, tile: LQ_TILE.GEM_ROCKS.translate(dx, 0) }));
+        const pack: InvItem[] = [];
+        const waits: boolean[] = [];
+        const spies = [
+            spyOn(Game, 'tile').mockReturnValue(LQ_TILE.GEM_ROCKS),
+            spyOn(Traversal, 'walkResilient').mockResolvedValue(true),
+            spyOn(Execution, 'delayTicks').mockResolvedValue(undefined),
+            spyOn(Execution, 'delayUntil').mockImplementation(async predicate => { waits.push(predicate()); return waits.at(-1)!; }),
+            spyOn(Inventory, 'items').mockImplementation(() => pack),
+            spyOn(reader, 'locs').mockImplementation(() => rocks.map(({ id, tile }) =>
+                ({ id, tile, typecode: id, name: 'Rocks', distance: tile.distanceTo(LQ_TILE.GEM_ROCKS), ops: ['Mine'] }))),
+            spyOn(Loc.prototype, 'interact').mockImplementation(function (this: Loc) {
+                rocks.find(rock => rock.tile.equals(this.tile()))!.id = 450;
+                if (waits.length > 0) pack.push(new InvItem({ id: LQ_ID.UNCUT_OPAL, slot: 0, name: null, ops: [], count: 1, comId: 3214 }));
+                return true;
+            })
+        ];
+        try {
+            expect(await mineGem(() => {})).toBe(true);
+            expect(waits).toEqual([true, true]);
+        } finally {
+            for (const spy of spies) spy.mockRestore();
+        }
     });
 
     // Why: an uncut gem whose stone has not been cut yet is the chisel step's input, not junk, and dropping it re-mines the rarest roll on the rock.

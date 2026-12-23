@@ -21,6 +21,11 @@ supply half.
   sells or drops one reliably, so two vials, six doses, is the serum allowance
   for the run. Counting the conversations that need a dose (four) came first; the
   loadout followed.
+- **"You search the table but find nothing" is an answer to keep.** The bit behind it
+  is not transmitted, so the search that hears it remembers it for the session, per
+  character, and the quest asks for Tarromin by name before the swamp instead of
+  crossing to an empty table again. A pack with under three free slots gets another
+  box, and that one says nothing about the herbs.
 - **An npc's shop op does not exist while he is afflicted.** Razmire carries
   `Trade-General-Store` and `Trade-Builders-Store` only on the cured npc type, so
   "does he offer the op" is the exact oracle for "does this trip cost a dose",

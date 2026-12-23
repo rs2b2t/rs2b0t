@@ -1,11 +1,15 @@
 import { describe, expect, test } from 'bun:test';
+import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import {
     MELEE_WEAPONS,
     bankedWeapon,
+    betterWeapon,
     heldWeapon,
+    outranks,
     wieldable,
     PICKAXES,
-    bankedPickaxe
+    bankedPickaxe,
+    type MeleeWeapon
 } from '#/bot/api/ai/quests/weapons.js';
 
 const done = (): boolean => true;
@@ -84,6 +88,36 @@ describe('picking from what the account actually has', () => {
     test('a worn weapon counts as held', () => {
         expect(nameOf(heldWeapon(undefined, new Set([id('Rune scimitar')]), 60, done))).toBe('Rune scimitar');
         expect(nameOf(heldWeapon(new Map([[id('Rune scimitar'), 1]]), undefined, 60, done))).toBe('Rune scimitar');
+    });
+});
+
+describe('a weapon worth changing to', () => {
+    const named = (name: string): MeleeWeapon => MELEE_WEAPONS.find(w => w.name === name)!;
+    const beats = (name: string, inHand: string): boolean => outranks(named(name), named(inHand));
+
+    test('is of a better metal and no worse a type', () => {
+        expect(beats('Rune scimitar', 'Iron scimitar')).toBe(true);
+        expect(beats('Rune scimitar', 'Adamant longsword')).toBe(true);
+        expect(beats('Iron dagger', 'Bronze dagger')).toBe(true);
+    });
+
+    test('is never a dagger for a scimitar, nor the same metal again', () => {
+        expect(beats('Dragon dagger', 'Rune scimitar')).toBe(false);
+        expect(beats('Rune scimitar', 'Rune longsword')).toBe(false);
+        expect(beats('Adamant scimitar', 'Rune longsword')).toBe(false);
+    });
+
+    test('comes out of the pack or a bank that was read, within the Attack level', () => {
+        const snap = (over: Partial<QuestSnapshot>): QuestSnapshot => ({
+            journal: 'inProgress', stage: 1, tile: null, inv: new Map(), worn: new Set(), noProgress: 0, bankCoins: 0,
+            wornIds: new Set([named('Iron scimitar').id]), attack: 40, bankKnown: true, ...over
+        });
+        const stored = new Map([[named('Rune scimitar').id, 1]]);
+        expect(nameOf(betterWeapon(snap({ invIds: stored })))).toBe('Rune scimitar');
+        expect(nameOf(betterWeapon(snap({ bankIds: stored })))).toBe('Rune scimitar');
+        expect(betterWeapon(snap({ bankIds: stored, bankKnown: false }))).toBeNull();
+        expect(betterWeapon(snap({ bankIds: stored, attack: 39 }))).toBeNull();
+        expect(betterWeapon(snap({ bankIds: stored, wornIds: new Set([4151]) }))).toBeNull();
     });
 });
 

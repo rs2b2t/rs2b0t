@@ -21,6 +21,7 @@ import {
     serumsShort,
     SM_TOOLS
 } from './supplies.js';
+import { herbsAtHand, tableHerbs } from './table.js';
 import {
     altarLit,
     lightAltar,
@@ -45,7 +46,6 @@ import {
     PASTE_PER_SET,
     RAZMIRE_START_SCRIPT,
     readDiary,
-    searchTable,
     setsThatFit,
     shopAtRazmire,
     takeDiary,
@@ -118,7 +118,7 @@ function serumLeg(snap: QuestSnapshot, stage: number): QuestStep | null {
     if (held(snap, SM_ID.UNID_TARROMIN) > 0) {
         return custom('identify the tarromin', identifyTarromin);
     }
-    return custom('search the smashed table for herbs', searchTable);
+    return tableHerbs(serumsShort(snap, stage));
 }
 
 // Why: 5 shades are killed 150 tiles past the last bank, so the melee kit is drawn on the approach.
@@ -210,7 +210,7 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         if (recovery) return recovery;
     }
 
-    const recovery = recoverSerum(snap, supplyStage);
+    const recovery = herbsAtHand(snap, supplyStage) ? null : recoverSerum(snap, supplyStage);
     if (recovery) {
         return recovery;
     }

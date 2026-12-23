@@ -75,6 +75,11 @@
   accident and stalls the moment a leg between purchases needs the boat, so `ownsInventory` owes a
   float of its own, topped up below a low-water mark, never restored to a target, or every shop
   costs a bank trip.
+- **Only the armband needs the rival.** The lava eel and the feather ask for nothing but a started
+  quest, so while no partner is known they go before the key, the shot, the lure and the candlestick.
+  The feather waits while Grip's spare key or his keyring is carried: the strip for Entrana banks both,
+  and `~obj_gettotal` counts a banked key, so Grip issues no other. The bow waits for the feather in its
+  turn, because the Ice Queen is fought with a sword and each leg would undo the other's equipment.
 
 ## See also
 

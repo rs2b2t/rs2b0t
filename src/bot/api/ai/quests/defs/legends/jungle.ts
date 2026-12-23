@@ -10,6 +10,7 @@ import { Reach } from '../../../../walking/Reach.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import type Tile from '../../../../../geometry/Tile.js';
 import { JUNGLE_BAND, LQ_ID, LQ_LOC, LQ_NPC, LQ_TILE, inJungleBand, jungleSection, legendsArea } from './areas.js';
+import { clearHunters, goalOrQuiet, hearOut, hunter, type Heard } from './gujuoTalk.js';
 import { findSceneTarget, clearBoxes, driveBoxes, driveToEnd, driveUntil, heldId, here, modalText, offerTo, settleScene } from './scene.js';
 import { leaveCaves } from './viyeldi.js';
 
@@ -70,6 +71,7 @@ async function chopThroughBand(dz: number, done: () => boolean, log: (m: string)
         }
         const before = Game.tile();
         if (!(await plant.interact('Chop-down'))) {
+            await Execution.delayTicks(1);
             continue;
         }
         await Execution.delayUntil(() => done() || (Game.tile()?.z ?? before?.z ?? 0) !== (before?.z ?? 0), 20_000);
@@ -243,6 +245,10 @@ function findGujuo(): Npc | null {
     return Npcs.query().name(LQ_NPC.GUJUO).within(GUJUO_LEASH).nearest();
 }
 
+// Why: Gujuo steps out within 3 ticks of a swing that works, so past the roarer's own 8-tick cooldown there is nothing left to wait for.
+const SWING_MS = 5400;
+const SWINGS = 24;
+
 // Why: every Gujuo conversation ends in `npc_del`, so he's re-summoned for each one.
 // Why: the roarer only answers inside the jungle zone, and it carries an 8-tick cooldown of its own.
 
@@ -255,11 +261,15 @@ export async function summonGujuo(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     if (legendsArea(Game.tile()) === 'jungle'
-        && (Game.tile()?.z ?? 0) > 2932
-        && !(await Traversal.walkResilient(LQ_TILE.BULLROARER_SPOT, { radius: 4, attempts: 3, timeoutMs: 120_000, log }))) {
+        && (Game.tile()?.z ?? 0) > LQ_TILE.BULLROARER_SPOT.z + 1
+        && !(await Traversal.walkResilient(LQ_TILE.BULLROARER_SPOT, { radius: 1, attempts: 3, timeoutMs: 120_000, log }))) {
         return false;
     }
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < SWINGS; i++) {
+        // Why: every blow the player lands holds `%action_delay` up, and the roarer refuses to swing until that has run out.
+        if (!(await clearHunters(log))) {
+            return false;
+        }
         if (findGujuo()) {
             return true;
         }
@@ -268,12 +278,12 @@ export async function summonGujuo(log: (m: string) => void): Promise<boolean> {
             log('no bull roarer in the pack');
             return false;
         }
-        if (await roarer.interact('Swing')) {
-            await Execution.delayUntil(() => findGujuo() !== null, 12_000);
+        await roarer.interact('Swing');
+        if (await Execution.delayUntil(() => findGujuo() !== null, SWING_MS)) {
+            return true;
         }
-        if (await findSceneTarget(findGujuo, 4)) return true;
     }
-    log('twelve swings and no native answered');
+    log(`${SWINGS} swings and no native answered`);
     return false;
 }
 
@@ -289,7 +299,7 @@ export function talkGujuo(prefer: string[], goal?: () => boolean, ms = 90_000, r
 
 // Why: A missing topic and no dialogue require different recovery; conflating them repeats a cave trip without changing state.
 
-/** Why a talk with Gujuo ended: the goal landed, he never opened a dialogue, or he talked without reaching it. */
+/** Why a talk with Gujuo ended: the goal landed, he never got to say his piece, or he said it without reaching the goal. */
 export type GujuoTalk = 'goal' | 'nodialog' | 'nogoal';
 
 /** Talk to Gujuo, reporting which of the 3 ways it ended. */
@@ -299,13 +309,11 @@ export function talkGujuoStatus(
     ms = 90_000,
     required?: string
 ): (log: (m: string) => void) => Promise<GujuoTalk> {
-    return async log => {
-        if (goal?.()) {
-            return 'goal';
-        }
+    const ask = async (log: (m: string) => void): Promise<Heard> => {
         // Why: not reaching him and reaching a shaman who says nothing both mean try again where we stand, but they're different failures, and one word for both hides which.
-        if (!(await summonGujuo(log))) {
-            log('never got to Gujuo — the walk in or the summon failed, not the talk');
+        // Why: Gujuo waits 5 minutes among the trees, so whatever else is on the player goes before he is spoken to, and he is only called again if that took longer.
+        if (!(await summonGujuo(log)) || !(await clearHunters(log)) || !(await summonGujuo(log))) {
+            log('never got to Gujuo — the walk in, the summon or the animals failed, not the talk');
             return 'nodialog';
         }
         // Why: the roarer leaves him in `opplayer2`, and `[ai_opplayer2,gujuo]` walks him over and opens `gujuo_start` on its own. A Talk-to click sent into that approach sets you walking too, so both move and neither talks.
@@ -314,11 +322,16 @@ export function talkGujuoStatus(
             const status = await Reach.npcDialog({ name: LQ_NPC.GUJUO, near: Game.tile() ?? LQ_TILE.BULLROARER_SPOT, log });
             if (status !== 'done') {
                 log('Gujuo never opened a dialogue');
-                return 'nodialog';
+                return hunter() ? 'cut' : 'nodialog';
             }
         }
         // Why: `gujuo_vessel` hands the sketch through `~objbox`, which renders in the main modal and suspends the script until clicked. `driveUntil` clicks the chat modal alone, so the box would stand and the sketch never come.
-        const ok = goal ? await driveBoxes(goal, ms, prefer, log) : await driveToEnd(prefer, log, ms, required);
-        return ok ? 'goal' : 'nogoal';
+        const ok = goal ? await driveBoxes(goalOrQuiet(goal), ms, prefer, log) && goal() : await driveToEnd(prefer, log, ms, required);
+        if (ok) {
+            return 'goal';
+        }
+        // Why: every chain of his that runs to its end deletes him, so a chat gone quiet with him still standing there was cut, and only a menu left open is one without the topic.
+        return ChatDialog.options().length === 0 && findGujuo() ? 'cut' : 'nogoal';
     };
+    return async log => (goal?.() ? 'goal' : hearOut(() => hunter() !== null, () => ask(log)));
 }

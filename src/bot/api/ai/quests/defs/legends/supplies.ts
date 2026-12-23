@@ -371,25 +371,27 @@ export function sourceGems(snap: QuestSnapshot, bank?: Tile): QuestStep | null {
     if (!snap.bankKnown) {
         return scanBank(bank);
     }
-    const fromTheBank = missing.find(gem => banked(snap, gem.id) > 0);
-    if (fromTheBank) {
-        return withdraw([{ name: fromTheBank.name, id: fromTheBank.id, qty: 1 }], bank);
+    // Why: the engine shuts the bank after every step, so the banked gems come out in one, no more than the pack has slots for.
+    const stored = missing.filter(gem => banked(snap, gem.id) > 0).slice(0, Math.max(1, snap.freeSlots ?? 28));
+    if (stored.length > 0) {
+        return withdraw(stored.map(gem => ({ name: gem.name, id: gem.id, qty: 1 })), bank);
     }
     const cut = GEM_CUTS.find(gem => owned(snap, gem.cut) === 0 && (held(snap, gem.uncut) > 0 || banked(snap, gem.uncut) > 0));
+    const chisel = source(snap, { id: LQ_ID.CHISEL, name: LQ_ITEM.CHISEL }, 1, LQ_SHOP.JIMINUA, SHOP_GP.JIMINUA, bank);
     if (cut) {
         const rough = fromBank(snap, { id: cut.uncut, name: cut.uncutName }, 1);
         if (rough) {
             return rough;
         }
-        const chisel = source(snap, { id: LQ_ID.CHISEL, name: LQ_ITEM.CHISEL }, 1, LQ_SHOP.JIMINUA, SHOP_GP.JIMINUA, bank);
         if (chisel) {
             return chisel;
         }
         return { kind: 'useOn', item: LQ_ITEM.CHISEL, targetKind: 'item', target: cut.uncutName, anchor: bank ?? LQ_BANK.ARDOUGNE, product: cut.name };
     }
-    const pickaxe = sourcePickaxe(snap, bank);
-    if (pickaxe) {
-        return pickaxe;
+    // Why: the rocks are 40 tiles from the booth, so the chisel goes along with the pickaxe and a gem is cut where it was mined.
+    const tool = chisel ?? sourcePickaxe(snap, bank);
+    if (tool) {
+        return tool;
     }
     return customStep(`mine a gem (${missing.length} of seven still missing)`, mineGem);
 }

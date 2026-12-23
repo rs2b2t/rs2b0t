@@ -143,7 +143,8 @@ export async function replaceEvilTotem(log: (m: string) => void): Promise<boolea
     return false;
 }
 
-const GIFT_PREFER = ['Ok thanks for your help.', 'Do you have any news?'];
+// Why: he offers the first line only once the gift is in neither the pack nor the bank, and it is the one that brings another.
+export const GIFT_PREFER = ["I've lost the tribal gift you gave me.", 'Ok thanks for your help.', 'Do you have any news?'];
 
 /** Gujuo's thanks for the swapped totem: the gilded pole the Guild wants. */
 export const takeGildedTotem = talkGujuo(
