@@ -10,6 +10,7 @@ import Tile from '../../../../../geometry/Tile.js';
 import { settleScene } from '../../exec/prompts.js';
 import { UPASS_AREAS, UPASS_CROSSINGS, type UpassCrossing } from './route.js';
 import { UP_LOC } from './areas.js';
+import { picksRailings, sitOutFall } from './railings.js';
 import { verdictSince } from './verdict.js';
 
 // Why: Resolve the current area once instead of repeatedly scoring distance, walls, and spent crossings.
@@ -43,13 +44,14 @@ export async function areaAt(me: { x: number; z: number; level: number }): Promi
     return null;
 }
 
-/** The first crossing along the shortest chain of areas from `from` to `goal`, or null when there is none. */
-export function chainFrom(from: string, goal: string, stage = 3): UpassCrossing | null {
+/** The first crossing along the shortest chain of areas from `from` to `goal`, or null when there is none; `picks` false leaves out the two Thieving 50 railings. */
+export function chainFrom(from: string, goal: string, stage = 3, picks = true): UpassCrossing | null {
     if (from === goal) {
         return null;
     }
     const seen = new Set<string>([from]);
-    const crossings = UPASS_CROSSINGS.filter(edge => stage >= (edge.minStage ?? 0) && stage <= (edge.maxStage ?? Infinity));
+    const crossings = UPASS_CROSSINGS.filter(edge => stage >= (edge.minStage ?? 0) && stage <= (edge.maxStage ?? Infinity)
+        && (picks || edge.loc !== UP_LOC.RAILINGS_HARD));
     let frontier: { area: string; first: UpassCrossing }[] = [];
     for (const edge of crossings) {
         if (edge.from === from && !seen.has(edge.to)) {
@@ -128,7 +130,7 @@ export async function crossOnce(dest: Tile, log: (m: string) => void, stage = 3)
     if (from === goal) {
         return 'nowhere';
     }
-    const edge = chainFrom(from, goal, stage);
+    const edge = chainFrom(from, goal, stage, picksRailings());
     if (!edge) {
         log(`pass: no chain of crossings from ${from} to ${goal}`);
         return 'nowhere';
@@ -146,6 +148,7 @@ export async function crossOnce(dest: Tile, log: (m: string) => void, stage = 3)
     await Execution.delayUntil(() => verdictSince(mark) !== null, QUIET_MS);
     const said = verdictSince(mark);
     if (said === 'refused' || said === 'failed') {
+        await sitOutFall(edge.loc, mark);
         log(`pass: ${edge.op} ${edge.loc} ${said} — ${GameMessages.since(mark).map(m => m.text).slice(-2).join(' / ')}`);
         return said === 'refused' ? 'refused' : 'same';
     }
@@ -155,8 +158,8 @@ export async function crossOnce(dest: Tile, log: (m: string) => void, stage = 3)
         return verdictSince(mark) === 'failed' || verdictSince(mark) === 'refused'
             || (t !== null && t.x === edge.lands.x && t.z === edge.lands.z && t.level === edge.lands.level);
     }, edge.loc === UP_LOC.LEDGE || edge.loc === UP_LOC.PIPE_AREA2 ? 30_000
-        : said === 'crossing' || edge.loc === UP_LOC.ROCKSWING_ANCHOR ? CROSS_MS : QUIET_MS);
-    await settleScene();
+        : said === 'crossing' || edge.loc === UP_LOC.ROCKSWING_ANCHOR || edge.loc === UP_LOC.ROCK_BRIDGE ? CROSS_MS : QUIET_MS);
+    if (!(await sitOutFall(edge.loc, mark))) await settleScene();
     const now = here() ?? me;
     const landed = await areaAt(now);
     if (landed === edge.to) {

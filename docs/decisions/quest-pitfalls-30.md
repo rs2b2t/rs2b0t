@@ -11,6 +11,13 @@ traps and the seams are on the [first page](quest-pitfalls-29.md).
   ninety-five per cent each "failed" before the refusal was logged. `inOperableDistance` is
   `reachedEntity || reachedObj`, which a cardinal neighbour satisfies: walk there at radius 0 first.
 
+- **The swamp's two locks are a short cut, not the road.** `cave_railings5` turns away a Thieving level under
+  50, and a chain that knew only those railings sent such an account at the first one until it was parked.
+  Five rock bridges to the north, (2380,9634), (2387,9631), (2392,9627), (2399,9632) and (2406,9637), lead to
+  the same pipe on Agility rolls of 63% at level 1 and 90% at 50. A fall costs 5 hitpoints. From the first
+  three it ends below the ledge, from the fourth before the third, and from the last in a pocket that
+  the bridge at (2406,9632) leaves to the west.
+
 - **`nearest()` cannot tell a diagonal neighbour from a cardinal one.** Both are Chebyshev distance one, and
   `reachRectangle` takes a cardinal side and nothing else. The second cavern's ledge is six identical locs in
   a column, and the nearest one to the character was always the diagonal, so four tries from one tile

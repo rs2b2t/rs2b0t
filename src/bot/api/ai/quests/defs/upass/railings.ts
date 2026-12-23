@@ -5,6 +5,7 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs } from '../../../../locs/Locs.js';
 import { Navigator } from '../../../../../event/webwalk/Navigator.js';
 import { Reachability } from '../../../../../event/webwalk/geometry/Reachability.js';
+import { Skills } from '../../../../skills/Skills.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { settleScene } from '../../exec/prompts.js';
@@ -51,6 +52,13 @@ export const OUT_OF_CAGES: readonly Crossing[] = [
     }
 ];
 
+const PIPE: Crossing = {
+    what: 'the pipe into the loose railings',
+    via: [new Tile(2420, 9617, 0)],
+    stand: new Tile(2419, 9605, 0), at: new Tile(2417, 9605, 0),
+    loc: UP_LOC.PIPE_AREA2, op: 'Squeeze-through', lands: new Tile(2412, 9605, 0)
+};
+
 export const TO_RAILINGS: readonly Crossing[] = [
     ...OUT_OF_CAGES,
     {
@@ -63,24 +71,46 @@ export const TO_RAILINGS: readonly Crossing[] = [
         stand: new Tile(2403, 9620, 0), at: new Tile(2404, 9620, 0),
         loc: UP_LOC.RAILINGS_HARD, op: 'Pick-lock', lands: new Tile(2404, 9620, 0)
     },
-    {
-        what: 'the pipe into the loose railings',
-        via: [new Tile(2420, 9617, 0)],
-        stand: new Tile(2419, 9605, 0), at: new Tile(2417, 9605, 0),
-        loc: UP_LOC.PIPE_AREA2, op: 'Squeeze-through', lands: new Tile(2412, 9605, 0)
-    }
+    PIPE
 ];
+
+/** A rock bridge crossed to the east, or to the west with `dx` -1. */
+const bridge = (what: string, x: number, z: number, dx = 1): Crossing => ({
+    what, stand: new Tile(x - dx, z, 0), at: new Tile(x, z, 0), loc: UP_LOC.ROCK_BRIDGE, op: 'Cross', lands: new Tile(x + dx, z, 0)
+});
+
+// Why: the two railings are a short cut through the swamp. Five rock bridges lead round it to the same pipe, roll Agility and ask for no level.
+// Why: a fall costs 5 hitpoints and ends in a pocket of this chain, so the next crossing is found from there. The last bridge drops the account where the one way on is a bridge back west.
+export const OVER_BRIDGES: readonly Crossing[] = [
+    ...OUT_OF_CAGES,
+    bridge('the first rock bridge', 2380, 9634),
+    bridge('the second rock bridge', 2387, 9631),
+    bridge('the third rock bridge', 2392, 9627),
+    bridge('the fourth rock bridge', 2399, 9632),
+    bridge('the rock bridge back from a fall', 2406, 9632, -1),
+    bridge('the last rock bridge', 2406, 9637),
+    PIPE
+];
+
+/** The level `[oploc1,cave_railings5]` turns an account away under. */
+const RAILING_THIEVING = 50;
+
+/** Whether the account can pick the two railings of the swamp. */
+export const picksRailings = (): boolean => Skills.effective('thieving') >= RAILING_THIEVING;
+
+/** The crossings from the well to the loose railings that the account can make. */
+export const toRailings = (): readonly Crossing[] => picksRailings() ? TO_RAILINGS : OVER_BRIDGES;
 
 // Why: Step identity uses the name, so include the crossing index to reset attempts after each successful crossing.
 // Why: the client's flood, because `decide` is synchronous. Out of the loaded scene reads unreachable, same as "not crossed yet", so the outstanding crossing is the first whose landing can't be reached and whose stand can.
-export function outstandingCrossing(chain: readonly Crossing[] = TO_RAILINGS): Crossing | null {
+export function outstandingCrossing(chain: readonly Crossing[] = toRailings()): Crossing | null {
     const flood = { adjacentOk: false, maxSteps: 2_000 } as const;
     return chain.find(step =>
         !Reachability.canReach(step.lands, flood) && Reachability.canReach(step.stand, flood)) ?? null;
 }
 
 /** Take one crossing, the one you're in position for. */
-export async function takeNextCrossing(log: (m: string) => void, chain: readonly Crossing[] = TO_RAILINGS): Promise<boolean> {
+export async function takeNextCrossing(log: (m: string) => void, chain: readonly Crossing[] = toRailings()): Promise<boolean> {
     const step = outstandingCrossing(chain);
     if (step === null) {
         const me = Game.tile();
@@ -94,6 +124,15 @@ export async function takeNextCrossing(log: (m: string) => void, chain: readonly
 const CROSS_MS = 12_000;
 /** What a silent op gets; 3 ticks covers a teleport end to end. */
 const QUIET_MS = 1_800;
+// Why: the bridge says "and fall off it", sets the account down two ticks later and holds it for three more, and from the tiles in between there is no way on.
+const FALL_TICKS = 5;
+
+/** Waits out a fall from a rock bridge; false when there was none. */
+export async function sitOutFall(loc: number, mark: number): Promise<boolean> {
+    if (loc !== UP_LOC.ROCK_BRIDGE || verdictSince(mark) !== 'failed') return false;
+    await Execution.delayTicks(FALL_TICKS);
+    return true;
+}
 
 async function canWalkTo(to: Tile): Promise<boolean> {
     const me = Game.tile();
@@ -135,49 +174,12 @@ async function take(step: Crossing, log: (m: string) => void): Promise<boolean> 
         const t = Game.tile();
         return verdictSince(mark) === 'failed' || verdictSince(mark) === 'refused'
             || (t !== null && t.x === step.lands.x && t.z === step.lands.z && t.level === step.lands.level);
-    }, step.loc === UP_LOC.LEDGE || step.loc === UP_LOC.PIPE_AREA2 ? 30_000 : said === 'crossing' ? CROSS_MS : QUIET_MS);
-    await settleScene();
+    }, step.loc === UP_LOC.LEDGE || step.loc === UP_LOC.PIPE_AREA2 ? 30_000
+        : said === 'crossing' || step.loc === UP_LOC.ROCK_BRIDGE ? CROSS_MS : QUIET_MS);
+    if (!(await sitOutFall(step.loc, mark))) await settleScene();
     const now = Game.tile();
     const done = await canWalkTo(step.lands);
     log(`pass: ${step.what} → (${now?.x},${now?.z})${done ? '' : ' — but it did not land'}`
         + (said === null ? '' : ` [${said}]`));
     return done;
-}
-
-/**
- * Walk the cage corridor down to the loose railings, one named crossing at a time.
- * Why: a step whose landing you can already walk to has happened, so the run resumes from wherever it is; the 6 crossings are one-way and in one order.
- */
-export async function reachLooseRailings(log: (m: string) => void): Promise<boolean> {
-    // Why: a run that doesn't apply from here says so once. The outstanding step is the first whose landing can't be walked to, and if its stand can't be either you're off the chain, past its far end from the unicorn area.
-    const outstanding: Crossing[] = [];
-    for (const step of TO_RAILINGS) {
-        if (!(await canWalkTo(step.lands))) {
-            outstanding.push(step);
-        }
-    }
-    const next = outstanding[0];
-    if (next && !(await canWalkTo(next.stand))) {
-        const me = Game.tile();
-        log(`pass: (${me?.x},${me?.z}) is not on the run to the loose railings —`
-            + ` ${outstanding.length} crossing(s) outstanding and (${next.stand.x},${next.stand.z}) for ${next.what} is not walkable from here`);
-        return false;
-    }
-    for (let round = 0; round < 3; round++) {
-        let outstanding = 0;
-        for (const step of TO_RAILINGS) {
-            if (await canWalkTo(step.lands)) {
-                continue;
-            }
-            outstanding++;
-            if (!(await take(step, log))) {
-                break;
-            }
-        }
-        if (outstanding === 0) {
-            return true;
-        }
-    }
-    const last = TO_RAILINGS[TO_RAILINGS.length - 1]!;
-    return canWalkTo(last.lands);
 }
