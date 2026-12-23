@@ -2,9 +2,50 @@
 
 # Run the live wall
 
-The multibox rail reports bot count, CPU, RAM, and bot traffic. What those readings
-mean, and the rule that no missing metric is ever replaced by a guess or a zero,
-is documented in [MultiBox](../reference/multibox.md#resource-telemetry).
+## OG worlds 1, 2 and 3
+
+Open [hosted WALL](https://w1.rs2b2t.com/rs2b0t/wall) or the
+[single client](https://w1.rs2b2t.com/rs2b0t/). Create a character in
+[Manage characters](https://rs2b2t.com/account) if you need one. In WALL,
+click **+ add bot**, select the character's world and enter your game login.
+Pick a script and click **Start**.
+
+## NextGen beta
+
+The [NextGen rules](https://nextgen.rs2b2t.com/rules) allow bots. You can play
+one NextGen character at a time across all your Discord profiles, including
+manual and bot sessions. Your OG sessions and progress are separate.
+
+1. Sign in to [Manage characters](https://rs2b2t.com/account/nextgen) with Discord.
+2. Choose **Use for NextGen** on one character and click **Confirm selection**.
+   You can't switch characters during the beta. The choice and progress reset at launch.
+3. Once the login finishes syncing, click [Play NextGen](https://nextgen.rs2b2t.com/play).
+   Sign in to the [official v1 client](https://v1.rs2b2t.com/client) with that
+   character's name and usual game password.
+
+**WebSocket 403 on v1** means the gateway refused the connection before game
+login. It checks the browser origin and accepts the official v1 client origin.
+Signing in to the website won't change the origin of a local WALL. Keep your
+session cookies private. This rs2b0t build targets OG revision 289. Changing
+the world URL doesn't add NextGen revision 295 support. There is no public
+NextGen WALL or standalone bot connection in this release.
+
+## Run OG WALL from source
+
+Install [Bun](https://bun.sh) and Node 24 or later. On a fresh checkout, run
+these commands from the repository root to use the hosted OG maps without
+building a game server.
+
+```bash
+bun install --frozen-lockfile
+mkdir -p out
+assets=https://w1.rs2b2t.com/rs2b0t/bot
+curl -fsS "$assets/collision.lcnav.gz" -o out/collision.lcnav.gz
+curl -fsS "$assets/worldmap.jag" -o out/worldmap.jag
+bun tools/map/build-basemap.ts --jag out/worldmap.jag --revision 289
+```
+
+Choose one launcher. Each connects to the live OG worlds.
 
 ```bash
 bun run b0t                         # dedicated Electron viewer (default)
@@ -12,6 +53,9 @@ B0T_VIEWER=chrome bun run b0t       # dedicated Chrome; CDP listens on :9223
 B0T_VIEWER=firefox bun run b0t      # dedicated Firefox profile
 B0T_VIEWER=none bun run b0t         # proxy only; CPU/RAM unavailable
 ```
+
+The multibox rail reports bot count, CPU, RAM, and bot traffic.
+[MultiBox](../reference/multibox.md#resource-telemetry) explains the readings.
 
 Run `bun run b0t` again in another terminal to open another instance from the same
 checkout. Each launch builds the current code into a private directory and chooses
@@ -25,15 +69,30 @@ different ports. Unlock the same vault passphrase in each window. Concurrent acc
 edits preserve each other's changes; bot sessions and builds remain independent.
 `PORT=8082 bun run b0t` chooses a fixed port and fails if that port is busy.
 
-For Shield of Arrav and Heroes' Quest, run AIOQuester on both accounts in the
+For Shield of Arrav and Hero's Quest, run AIOQuester on both accounts in the
 same world. Local Electron windows with the same profile directory exchange
 partner status across ports. A waiting partner can move a selected, ready quest
 to the front of the queue when the current quest ends. A saved partner name
 alone doesn't start the other account.
 
-Active partner quests share their tile, stage and key status in the profile's
-`Quest Peers` directory. Updates expire after 15 seconds. Each process removes
-its file on normal exit. Relaunch both desktop instances to pick up these changes.
+To recover stranded pairs, open **Manage bots**, choose **All profiles**, click
+**Select visible**, then choose **Rescue quest pairs**. Check the profile count
+and click the green **Rescue quest pairs** button. Repeat in each WALL.
+The action starts idle loaded profiles with AIOQuester selected and asks active
+unmatched questers to find a replacement. It skips unloaded profiles, paused
+bots, other scripts and clients switching worlds. A live pair or open trade stays
+together. Each row shows the result.
+
+After a missed handoff, the bot can search beyond its saved partner name.
+It continues other ready quests and waits for a compatible partner if its queue
+runs out. **Skip quest** cancels the wait for this run. If there is no match,
+start an unfinished quester from the opposite gang on the same world. For
+Hero's Quest, both bots need to be at compatible stages of the Grip encounter.
+
+Active and waiting partners share quest progress, item counts and pairing
+requests in the profile's `Quest Peers` directory. Updates expire after 15 seconds.
+Each process removes its file on normal exit. Relaunch the desktop instances with
+`bun run b0t` to pick up the new controls and cross-window matching.
 
 The first launch migrates saved data from the existing localhost:8081 Electron
 storage. Older app versions keep using their old storage, so restart those windows
