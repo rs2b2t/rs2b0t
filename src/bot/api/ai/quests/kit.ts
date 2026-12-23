@@ -44,3 +44,9 @@ export function kitStep(snap: QuestSnapshot, kit: readonly Piece[] = meleeKit(sn
     const draw = off.slice(0, Math.max(1, snap.freeSlots ?? off.length));
     return draw.length > 0 ? { kind: 'withdraw', items: draw.map(({ id, name }) => ({ name, id, qty: 1 })) } : null;
 }
+
+/** The same for the account's own best weapon alone; null when it is in hand, or there is none. */
+export function weaponStep(snap: QuestSnapshot): QuestStep | null {
+    const weapon = bestHeld(snap) ?? bestBanked(snap);
+    return weapon ? kitStep(snap, [weapon]) : null;
+}

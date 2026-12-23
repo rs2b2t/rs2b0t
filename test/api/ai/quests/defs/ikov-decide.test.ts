@@ -1,10 +1,14 @@
-import { describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, mock, spyOn, test } from 'bun:test';
 
 import { reader } from '#/bot/adapter/ClientAdapter.js';
-import { ARROWS_WANTED, IKOV_NAME, IKOV_OBJ, ROOTS_WANTED } from '#/bot/api/ai/quests/defs/ikov/areas.js';
+import { ARROWS_WANTED, IKOV_NAME, IKOV_NPC, IKOV_OBJ, ROOTS_WANTED } from '#/bot/api/ai/quests/defs/ikov/areas.js';
 import { decide } from '#/bot/api/ai/quests/defs/ikov/index.js';
 import { IKOV_STAGE } from '#/bot/api/ai/quests/defs/ikov/journal.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import { Game, PLAYER_FACE_BASE } from '#/bot/api/game/Game.js';
+import { Inventory } from '#/bot/api/inventory/Inventory.js';
+import { Npc } from '#/bot/api/npcs/Npcs.js';
+import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
 
 const ARROWS = IKOV_NAME.ICE_ARROWS.toLowerCase();
 
@@ -365,7 +369,34 @@ describe('Temple of Ikov decide', () => {
         expect(label(step)).toBe(`custom:farm limpwurt roots (0/${ROOTS_WANTED})`);
     });
 
-    // Why: the crossing kit leaves the bot bare-handed, and the farm is a hundred-odd level-42 hobgoblins.
+    test.each([
+        { who: 'an unarmed one, though the armed one is nearer', onTheAccount: false, hit: IKOV_NPC.HOBGOBLIN_UNARMED },
+        { who: 'the armed one once it comes for the account', onTheAccount: true, hit: IKOV_NPC.HOBGOBLIN_ARMED }
+    ])('the farm hits $who', async ({ onTheAccount, hit }) => {
+        const camp = [
+            { id: IKOV_NPC.HOBGOBLIN_ARMED, distance: 2, faceEntity: onTheAccount ? PLAYER_FACE_BASE + 1 : -1 },
+            { id: IKOV_NPC.HOBGOBLIN_UNARMED, distance: 6, faceEntity: -1 }
+        ].map((hob, index) => ({ ...hob, index, name: 'Hobgoblin', tile: { x: 2909, z: 3294, level: 0 }, level: 28, size: 1, ops: ['Attack'], anim: -1, inCombat: false, health: 0, totalHealth: 0 }));
+        const struck: number[] = [];
+        spyOn(reader, 'npcs').mockReturnValue(camp as never);
+        spyOn(reader, 'groundItems').mockReturnValue([]);
+        spyOn(reader, 'selfSlot').mockReturnValue(1);
+        spyOn(Reachability, 'canReach').mockReturnValue(true);
+        spyOn(Inventory, 'free').mockReturnValue(20);
+        spyOn(Game, 'setAutoRetaliate').mockReturnValue(true as never);
+        spyOn(Npc.prototype, 'interact').mockImplementation(async function (this: Npc) { struck.push(this.id); return false; });
+        try {
+            const step = decide(snap(IKOV_STAGE.SPOKEN_WINELDA, {
+                inv: [[IKOV_OBJ.PENDANT_LUCIEN, 1]], invNames: [[IKOV_NAME.LOBSTER.toLowerCase(), 6]], bankCoins: 0
+            }));
+            expect(step.kind === 'custom' && await step.run(() => {})).toBe(false);
+            expect(struck).toEqual([hit]);
+        } finally {
+            mock.restore();
+        }
+    });
+
+    // Why: the crossing kit leaves the bot bare-handed, and the farm is a hundred-odd hobgoblins.
     test('a banked axe is withdrawn and wielded before the farm', () => {
         const banked = decide(snap(IKOV_STAGE.SPOKEN_WINELDA, {
             inv: [[IKOV_OBJ.PENDANT_LUCIEN, 1]],

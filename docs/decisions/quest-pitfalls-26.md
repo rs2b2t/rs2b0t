@@ -40,7 +40,7 @@ What the Fire Warrior and the hobgoblin farm paid for; the route is on the
   back false. He stands behind the door that summoned him and the path to him is
   through it, so a "down after N shots" test gated on N spun out the full guard twice
   over a corpse. `Game.inCombat()` is what proves the fight happened.
-- **The hobgoblin camp is a crowd.** Three level-42 attackers take 38 hitpoints off faster
+- **The hobgoblin camp is a crowd.** Three attackers take 38 hitpoints off faster
   than one lobster puts them back: an `eatBelowHp` of 0.55 died at twelve roots with food
   still in the pack. The farm eats at 0.75, walks back to the booth at five lobsters rather
   than three, and abandons a kill outright below 45% with nothing left to eat, the walk to
@@ -53,7 +53,8 @@ What the Fire Warrior and the hobgoblin farm paid for; the route is on the
   Ardougne coast the leg first used, and Falador West at (2946,3369) is a shorter bank run
   than Ardougne's, 206 tiles to the stand against the coast road. `wanderrange` is 3 and
   `maxrange` 5, so a retreat at (2933,3323) is well clear of the aggro the leg has to
-  break to reach a booth.
+  break to reach a booth. Nine of the ten are unarmed, level 28 on 29 hitpoints, and leave a
+  root as often as the armed level 42 one on his 49, so he waits until he comes for the account.
 - **The weapon comes out of the bank, like the armour.** The crossing kit leaves the bot
   bare-handed and the axe the yew was cut with is a poor answer to a crowd, so the farm puts
   on the best melee kit the account may wear before it falls back to that axe. Lucien has 17

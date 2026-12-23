@@ -33,7 +33,7 @@ const FARM_ARROWS = 20;
 const AXE_GP = 300;
 const CHOP_MS = 120_000;
 const PICK_MS = 20_000;
-const KILL_MS = 60_000;
+const KILL_MS = 120_000;
 const HOB_RADIUS = 20;
 /** Hitpoints fraction at which an unfed farm walks away rather than finishing the kill. */
 const FLEE_HP = 0.45;
@@ -165,14 +165,17 @@ export function starving(): boolean {
         && !IKOV_FOODS.some(food => Inventory.contains(food));
 }
 
+// Why: the camp's nine unarmed ones, level 28 on 29 hitpoints, drop a root as often as the level 42 one among them on his 49, so he is left alone until he comes for the account.
 function hobgoblin(): Npc | null {
-    return Npcs.query()
+    const camp = Npcs.query()
         .where(n => n.id === IKOV_NPC.HOBGOBLIN_ARMED || n.id === IKOV_NPC.HOBGOBLIN_UNARMED)
         .action('Attack')
         .where(n => !n.targetsAnotherPlayer())
         .where(n => sceneReachable(n.tile()))
         .within(HOB_RADIUS)
-        .nearest();
+        .results()
+        .sort((a, b) => a.distance() - b.distance());
+    return camp.find(n => n.targetsMe()) ?? camp.find(n => n.id === IKOV_NPC.HOBGOBLIN_UNARMED) ?? camp[0] ?? null;
 }
 
 async function takeRoot(log: (m: string) => void): Promise<boolean> {
@@ -260,7 +263,7 @@ function armedForMelee(): boolean {
     return worn.some(item => item.slot === AMMO_SLOT && item.count >= FARM_ARROWS);
 }
 
-// Why: the crossing kit leaves the bot bare-handed against level-42 hobgoblins, and the axe the yew was cut with is banked and is a weapon.
+// Why: the crossing kit leaves the bot bare-handed against the hobgoblins, and the axe the yew was cut with is banked and is a weapon.
 function armForTheFarm(snap: QuestSnapshot): QuestStep | null {
     // Why: a spent bow still fills the weapon slot, so it comes off before anything is picked to replace it.
     const bow = IKOV_BOWS.find(bow => snap.wornIds?.has(bow.id));
