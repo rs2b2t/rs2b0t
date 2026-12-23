@@ -7,9 +7,9 @@ the screen, so a bot's packets match a human click byte for byte.
 
 | | |
 |---|---|
-| Revision | 289 (~2004 era client and content) |
-| Supported target | [rs2b2t OG](https://rs2b2t.com), worlds 1, 2 and 3 |
-| NextGen beta | [Play in the official client](https://nextgen.rs2b2t.com/play) · [Why WALL gets HTTP 403](docs/how-to/run-the-live-wall.md#nextgen-beta) |
+| Revisions | 289 for OG, 295 for NextGen |
+| OG | [rs2b2t OG](https://rs2b2t.com), worlds 1, 2 and 3 |
+| NextGen beta | [NextGen WALL](https://v1.rs2b2t.com/rs2b0t/wall) · [Single client](https://v1.rs2b2t.com/rs2b0t/) · [Connection guide](docs/how-to/run-the-live-wall.md#nextgen-beta) |
 | Local dev engine | [LostCityRS](https://github.com/LostCityRS) Engine-TS + Content, branch 289 |
 | Unsupported targets | the pure Lost City and 2004scape projects |
 | Hosted client | https://w1.rs2b2t.com/rs2b0t |
@@ -26,9 +26,10 @@ Log in with your game password, pick a script and click **Start**. Keep the tab
 visible so the browser doesn't throttle the bots. To run the live client from
 source, follow [Run the live wall](docs/how-to/run-the-live-wall.md).
 
-**NextGen** allows bots under its [rules](https://nextgen.rs2b2t.com/rules).
-This release of rs2b0t has no public NextGen connection. [Choose your beta
-character and connect to v1](docs/how-to/run-the-live-wall.md#nextgen-beta).
+**NextGen** supports one active character at a time. [Choose your beta
+character](https://rs2b2t.com/account/nextgen), then open [NextGen WALL](https://v1.rs2b2t.com/rs2b0t/wall)
+and click **+ add NextGen character**. Use your usual game login. For local
+scripts and custom clients, see the [NextGen connection guide](docs/how-to/run-the-live-wall.md#nextgen-beta).
 
 Use **Reload script** in a profile, or select profiles in **Roster** and choose **Reload scripts**. A local `b0t` wall builds from the checkout on demand. A hosted wall uses the latest deployed build. Each selected running script starts fresh with its saved settings and current game state. Paused profiles stay paused. If a fix changes the shared client, WALL reloads each selected profile automatically, reconnects with its saved credentials, and restores its running, paused, or idle state. Local WALL can also review failures and reload the affected profiles after a regression test passes. [Failure reports](docs/reference/failure-reports.md)
 

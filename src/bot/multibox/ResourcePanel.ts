@@ -225,6 +225,10 @@ export class ResourcePanel {
         private readonly nodes: ResourcePanelNodes,
         options: ResourcePanelOptions = {}
     ) {
+        if (process.env.RS2B0T_TARGET === 'nextgen' && typeof location !== 'undefined' && location.hostname === 'v1.rs2b2t.com') {
+            this.hostTelemetry = false;
+            for (const row of [nodes.cpuRow, nodes.memoryRow]) if (row) row.hidden = true;
+        }
         this.fetchResource = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
         this.getTrafficSnapshot = options.getTrafficSnapshot ?? null;
         this.endpoint = options.endpoint ?? DEFAULT_ENDPOINT;

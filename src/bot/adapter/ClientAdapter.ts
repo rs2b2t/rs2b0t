@@ -4,7 +4,7 @@ import Skill from '#/client/shell/Skill.js';
 import { ButtonType, ComponentType } from '#/client/config/IfType.js';
 import IfType from '#/client/config/IfType.js';
 import LocType from '#/client/config/LocType.js';
-import { resolveMultiloc } from '#/client/config/resolveMultiloc.js';
+import { resolveMultiloc, resolveMultinpc } from '#/client/config/resolveMultiloc.js';
 import ObjType from '#/client/config/ObjType.js';
 import CollisionMap, { BuildArea } from '#/client/dash3d/CollisionMap.js';
 import Model from '#/client/dash3d/Model.js';
@@ -896,20 +896,22 @@ export const reader = {
                 continue;
             }
 
+            const type = npc.type && resolveMultinpc(npc.type, raw.var);
+            if (npc.type && !type) continue;
             const x = raw.mapBuildBaseX + (npc.x >> 7);
             const z = raw.mapBuildBaseZ + (npc.z >> 7);
             out.push({
                 index: raw.npcIds[i],
-                id: npc.type?.id ?? -1,
+                id: type?.id ?? -1,
                 anim: npc.primaryAnim,
                 chatMessage: npc.chatMessage,
-                name: npc.type?.name ?? null,
-                level: npc.type?.vislevel ?? -1,
-                size: npc.type?.size ?? 1,
+                name: type?.name ?? null,
+                level: type?.vislevel ?? -1,
+                size: type?.size ?? 1,
                 tile: { x, z, level: raw.minusedlevel },
-                networkTile: { x: raw.mapBuildBaseX + npc.routeX[0] + Math.floor((npc.type?.size ?? 1) / 2), z: raw.mapBuildBaseZ + npc.routeZ[0] + Math.floor((npc.type?.size ?? 1) / 2), level: raw.minusedlevel },
+                networkTile: { x: raw.mapBuildBaseX + npc.routeX[0] + Math.floor((type?.size ?? 1) / 2), z: raw.mapBuildBaseZ + npc.routeZ[0] + Math.floor((type?.size ?? 1) / 2), level: raw.minusedlevel },
                 distance: Math.max(Math.abs(x - px), Math.abs(z - pz)),
-                ops: npc.type?.op ?? [],
+                ops: type?.op ?? [],
                 inCombat: combatShowing(npc.combatCycle),
                 health: npc.health,
                 totalHealth: npc.totalHealth,

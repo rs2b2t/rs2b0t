@@ -314,7 +314,7 @@ export class RosterPanel {
         cells[1].querySelector('small')!.textContent = [profile.tab, values || (profile.slot ? '' : 'Saved profile')].filter(Boolean).join(' · ');
         cells[2].textContent = script || 'None';
         const slot = profile.slot;
-        cells[3].textContent = !slot ? `W${profile.world} (saved)` : slot.switchingWorld !== null ? `${slot.world === null ? 'World' : `W${slot.world}`} → W${slot.switchingWorld}` : slot.ingame && slot.world !== null ? `W${slot.world}` : `W${slot.targetWorld} (target)`;
+        cells[3].textContent = process.env.RS2B0T_TARGET === 'nextgen' ? 'NextGen' : !slot ? `W${profile.world} (saved)` : slot.switchingWorld !== null ? `${slot.world === null ? 'World' : `W${slot.world}`} → W${slot.switchingWorld}` : slot.ingame && slot.world !== null ? `W${slot.world}` : `W${slot.targetWorld} (target)`;
         const scriptState = slot ? slot.scriptState[0].toUpperCase() + slot.scriptState.slice(1) : '';
         const state = !slot ? 'Unloaded' : slot.switchingWorld !== null ? `Switching world · ${scriptState}` : !slot.ready ? 'Loading' : !slot.ingame ? `Logged out · ${scriptState}` : scriptState;
         const result = this.results.get(profile.username);

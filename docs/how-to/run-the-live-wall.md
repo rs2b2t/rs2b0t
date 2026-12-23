@@ -19,16 +19,42 @@ manual and bot sessions. Your OG sessions and progress are separate.
 1. Sign in to [Manage characters](https://rs2b2t.com/account/nextgen) with Discord.
 2. Choose **Use for NextGen** on one character and click **Confirm selection**.
    You can't switch characters during the beta. The choice and progress reset at launch.
-3. Once the login finishes syncing, click [Play NextGen](https://nextgen.rs2b2t.com/play).
-   Sign in to the [official v1 client](https://v1.rs2b2t.com/client) with that
-   character's name and usual game password.
+3. Wait for the login to sync. Close any other NextGen session, then open
+   [NextGen WALL](https://v1.rs2b2t.com/rs2b0t/wall). Click **+ add NextGen character**.
+   If prompted, create or unlock your local vault. Enter the selected character's
+   name and usual game password. Pick a script and click **Start**.
 
-**WebSocket 403 on v1** means the gateway refused the connection before game
-login. It checks the browser origin and accepts the official v1 client origin.
-Signing in to the website won't change the origin of a local WALL. Keep your
-session cookies private. This rs2b0t build targets OG revision 289. Changing
-the world URL doesn't add NextGen revision 295 support. There is no public
-NextGen WALL or standalone bot connection in this release.
+You can also use the [single bot client](https://v1.rs2b2t.com/rs2b0t/) or
+[play manually](https://v1.rs2b2t.com/client). The one-character limit applies
+across all three. Never paste your Discord or website cookies into a bot.
+
+### Run NextGen WALL from source
+
+Install [Bun](https://bun.sh) and Node 24 or later. From the checkout, run
+
+```bash
+bun install --frozen-lockfile
+bun run b0t:nextgen
+```
+
+Open [local NextGen WALL](http://127.0.0.1:18896/multibox.html) once the
+terminal says it's ready. Keep the terminal open. The launcher downloads the
+public v1 login key, checks the revision 295 assets and builds your local
+scripts. You don't need an AWS account, a tunnel or an engine checkout.
+
+### Connect a custom NextGen client
+
+A standalone client needs revision **295**. Use the v1 game files at
+`https://v1.rs2b2t.com`, including `/crc` and `/client/client.js`. Open
+`wss://v1.rs2b2t.com/rs2b0t/socket` for game and cache connections. The
+native endpoint accepts clients without browser Origin or Cookie headers.
+Use the normal game login for your selected character. Account restrictions
+and login limits still apply.
+
+**WebSocket 403** occurs before game login. Browser clients use the hosted
+v1 origin and its root socket. If you're running a browser UI locally, use
+the NextGen launcher above. Changing the OG server URL alone leaves the client
+on revision 289.
 
 ## Run OG WALL from source
 

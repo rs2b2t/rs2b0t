@@ -2,7 +2,7 @@ import type { LoginCoordinationRegistry } from '../runtime/LoginCoordination.js'
 import '../panel/desktopStorage.js';
 import { resolveWorldNumber, type WorldNumber } from '../../client/config/worlds.js';
 import { installVisibilityTableCache } from '../../client/dash3d/VisibilityTable.js';
-import { supportsWorldRouting } from '../../client/config/target.js';
+import { NEXTGEN, supportsWorldRouting } from '../../client/config/target.js';
 import { BUILD_INFO, formatBuildInfo } from '../runtime/buildInfo.js';
 import { installNavWorkerPool, type NavPoolHost } from '../event/webwalk/NavWorkerClient.js';
 import { installWorkerClockHub } from '../runtime/WorkerClock.js';
@@ -49,7 +49,12 @@ function boot(): void {
     const sharedLogin = (window as DesktopWall).rs2b0tLoginCoordinator;
     const ops = new DomSlotOps(rail, addTile, worldRouting, sharedLogin?.parallelism);
     const defaultWorld = worldRouting ? resolveWorldNumber(window.location.host, new URLSearchParams(window.location.search)) : 1;
-    const controller = new MultiBoxController(ops, sharedLogin, defaultWorld);
+    const controller = new MultiBoxController(ops, sharedLogin, defaultWorld, NEXTGEN);
+    if (NEXTGEN) {
+        document.title = 'rs2b0t | NextGen WALL';
+        addTile.textContent = '+ add NextGen character';
+        addTile.title = 'One NextGen character at a time. Remove the current slot to change characters.';
+    }
     let roster: RosterPanel | null = null;
     const worldWrites = new Set<string>();
     const startAll = document.getElementById('mbx-start-all') as HTMLButtonElement;
@@ -651,6 +656,7 @@ function boot(): void {
         renderersOff.disabled = empty;
         renderersOn.disabled = empty;
         const tiles = railTiles();
+        if (NEXTGEN) addTile.style.display = tiles.length ? 'none' : '';
         if (tiles.length !== snaps.length) {
             throw new Error(`rail desync: ${tiles.length} tiles vs ${snaps.length} slots`);
         }

@@ -754,8 +754,9 @@ export default class BotPanel {
         }
 
         const ingame = reader.ingame();
-        this.worldCell.textContent = this.world === null ? ingame ? 'Local engine' : 'logged out (local engine)'
-            : ingame ? `World ${this.world}` : `logged out (target World ${this.world})`;
+        this.worldCell.textContent = process.env.RS2B0T_TARGET === 'nextgen' ? ingame ? 'NextGen' : 'logged out (NextGen)'
+            : this.world === null ? ingame ? 'Local engine' : 'logged out (local engine)'
+                : ingame ? `World ${this.world}` : `logged out (target World ${this.world})`;
         const scene = reader.sceneState();
         // Ready means logged in with the scene fully built (2); showing a partial scene keeps "ingame" from reading as "safe to inject" (#445).
         this.stateCell.textContent = !ingame

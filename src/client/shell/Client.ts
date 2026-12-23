@@ -24,7 +24,7 @@ import VarpType from '#/client/config/VarpType.js';
 import VarBitType from '#/client/config/VarBitType.js';
 import IfType from '#/client/config/IfType.js';
 import { ComponentType, ButtonType } from '#/client/config/IfType.js';
-import { gameHttpUrl, TARGET } from '#/client/config/target.js';
+import { gameHttpUrl, LOGIN_REVISION, TARGET } from '#/client/config/target.js';
 import { loginExponent, loginModulus, refreshLoginKey } from '#/client/config/loginKey.js';
 
 import ClientEntity from '#/client/dash3d/ClientEntity.js';
@@ -62,7 +62,7 @@ import PixFont from '#/client/graphics/PixFont.js';
 import PixMap from '#/client/graphics/PixMap.js';
 
 import ClientStream from '#/client/io/ClientStream.js';
-import { ClientProt, CLIENT_VERSION } from '#/client/io/ClientProt.js';
+import { ClientProt } from '#/client/io/ClientProt.js';
 import Database from '#/client/io/Database.js';
 import Isaac from '#/client/io/Isaac.js';
 import JagFile from '#/client/io/JagFile.js';
@@ -602,7 +602,7 @@ export class Client extends GameShell {
             return;
         }
 
-        console.log(`RS2 user client - release #${CLIENT_VERSION}`);
+        console.log(`RS2 user client - release #${LOGIN_REVISION}`);
 
         Client.nodeId = nodeid;
         Client.memServer = members;
@@ -1917,7 +1917,7 @@ export class Client extends GameShell {
 
                 this.loginout.p1(this.out.pos + 36 + 1 + 2 + 1);
                 this.loginout.p1(255);
-                this.loginout.p2(CLIENT_VERSION);
+                this.loginout.p2(LOGIN_REVISION);
                 this.loginout.p1(Client.lowMem ? 1 : 0);
 
                 for (let i: number = 0; i < 9; i++) {

@@ -59,7 +59,8 @@ export class MultiBoxController {
     constructor(
         private ops: SlotOps,
         private loginCoordinator: LoginCoordinationRegistry = new LoginCoordinator(),
-        private defaultWorld: WorldNumber = 1
+        private defaultWorld: WorldNumber = 1,
+        private readonly singleSlot = false
     ) {}
 
     tabs(): string[] {
@@ -117,7 +118,7 @@ export class MultiBoxController {
     }
 
     private addSlot(account?: Account): Slot | null {
-        if (this.switchingWorld) return null;
+        if (this.switchingWorld || (this.singleSlot && this.slots.length)) return null;
         const acct: Account = { ...(account ?? { username: `bot${this.nextId}`, password: '' }), world: account?.world ?? this.defaultWorld };
         const username = normalizeUsername(acct.username);
         if (!username || (acct.world !== 1 && acct.world !== 2 && acct.world !== 3)) {
@@ -343,6 +344,7 @@ export class MultiBoxController {
     }
 
     async switchWorld(id: number, world: WorldNumber): Promise<boolean> {
+        if (this.singleSlot) return false;
         const slot = this.slots.find(s => s.id === id);
         if (this.switchingWorld || !slot || this.worldSwitches.has(id) || (world !== 1 && world !== 2 && world !== 3) || world === slot.account.world) return false;
         const pending = new AbortController();

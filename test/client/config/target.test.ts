@@ -43,3 +43,15 @@ test('world assignment is available only in builds with live routing', () => {
     for (const name of ['live', 'proxy', 'prod']) expect(supportsWorldRouting(name)).toBe(true);
     for (const name of ['local', '', 'unknown']) expect(supportsWorldRouting(name)).toBe(false);
 });
+
+test('NextGen accepts the public v1 client and a loopback launcher without OG overrides', () => {
+    expect(supportsWorldRouting('nextgen')).toBe(false);
+    expect(resolveTarget('nextgen', 'v1.rs2b2t.com', true)).toEqual({ wsHost: 'v1.rs2b2t.com', tls: true });
+    expect(resolveTarget('nextgen', '127.0.0.1:18896')).toEqual({ wsHost: '127.0.0.1:18896', tls: false });
+    for (const [host, tls] of [['w1.rs2b2t.com', true], ['v1.rs2b2t.com', false], ['example.org', true]] as const) {
+        expect(() => resolveTarget('nextgen', host, tls)).toThrow();
+    }
+    for (const query of ['world=1', 'nodeid=10']) {
+        expect(() => resolveTarget('nextgen', 'v1.rs2b2t.com', true, new URLSearchParams(query))).toThrow();
+    }
+});

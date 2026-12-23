@@ -1,3 +1,4 @@
+import { readVariants } from '#/client/config/variants.js';
 import fs from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -126,6 +127,8 @@ class JagArchive {
 }
 
 export class LocDef {
+    constructor(private readonly nextgen = false) {}
+
     models: Uint16Array | null = null;
     shapes: Uint8Array | null = null;
     name: string | null = null;
@@ -198,6 +201,8 @@ export class LocDef {
             }
         } else if (code === 70 || code === 71 || code === 72) {
             dat.g2s();
+        } else if (code === 77) {
+            readVariants(dat, this.nextgen);
         } else if (code === 249) {
             const count = dat.g1();
             for (let i = 0; i < count; i++) {
@@ -229,6 +234,8 @@ export class LocDef {
 }
 
 export function loadLocTypes(engineDir: string): { configs: LocDef[]; names: Map<string, number> } {
+    const pins = path.join(engineDir, '..', 'source.json');
+    const nextgen = fs.existsSync(pins) && JSON.parse(fs.readFileSync(pins, 'utf8'))['client-revision'] === 295;
     const server = new Reader(new Uint8Array(fs.readFileSync(path.join(engineDir, 'data/pack/server/loc.dat'))));
     const jag = new JagArchive(new Uint8Array(fs.readFileSync(path.join(engineDir, 'data/pack/client/config'))));
     const clientDat = jag.read('loc.dat');
@@ -243,7 +250,7 @@ export function loadLocTypes(engineDir: string): { configs: LocDef[]; names: Map
     const configs: LocDef[] = [];
     const names = new Map<string, number>();
     for (let id = 0; id < count; id++) {
-        const config = new LocDef();
+        const config = new LocDef(nextgen);
         config.decodeType(server);
         config.decodeType(client);
         config.postDecode();

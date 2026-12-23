@@ -7,13 +7,13 @@ import { startLiveProxy } from '../../tools/live-proxy.js';
 
 const cleanups: (() => void)[] = [];
 
-function fixtureRoot(): string {
+function fixtureRoot(target = 'proxy'): string {
     const root = mkdtempSync(join(tmpdir(), 'rs2b0t-routing-'));
     cleanups.push(() => rmSync(root, { recursive: true, force: true }));
     mkdirSync(join(root, 'out'));
     mkdirSync(join(root, 'public-bot'));
     writeFileSync(join(root, 'out/botclient.js'), 'fixture bundle');
-    writeFileSync(join(root, 'out/target.json'), JSON.stringify({ target: 'proxy', worldRouting: 1, botclientSha256: createHash('sha256').update('fixture bundle').digest('hex') }));
+    writeFileSync(join(root, 'out/target.json'), JSON.stringify({ target, worldRouting: 1, botclientSha256: createHash('sha256').update('fixture bundle').digest('hex') }));
     writeFileSync(join(root, 'out/collision.lcnav.gz'), 'fixture collision');
     writeFileSync(join(root, 'public-bot/multibox.html'), 'one local wall');
     writeFileSync(join(root, 'public-bot/bot.html'), 'same-origin bot');
@@ -162,7 +162,35 @@ async function launchBesideExistingProxy() {
     assert.equal(await (await fetch(`http://127.0.0.1:${first.port}/multibox.html`)).text(), 'one local wall');
 }
 
+async function nextgenTraffic() {
+    const game = Bun.serve({
+        port: 0,
+        fetch(req, server) {
+            const path = new URL(req.url).pathname;
+            if (path === '/rs2b0t/socket' && !req.headers.has('origin') && !req.headers.has('cookie') && server.upgrade(req)) return;
+            return new Response(path);
+        },
+        websocket: { message(ws, data) { ws.send(data); } }
+    });
+    cleanups.push(() => game.stop(true));
+    const root = fixtureRoot('nextgen');
+    await assert.rejects(startLiveProxy({ port: 0, root }), /Stale/);
+    const proxy = await startLiveProxy({ port: 0, root, nextgen: true, upstreams: { 1: game.url.origin, 2: '', 3: '' } });
+    cleanups.push(() => proxy.stop(true));
+    const origin = 'http://127.0.0.1:' + proxy.port;
+    assert.equal(await (await fetch(origin + '/crc')).text(), '/crc');
+    assert.equal((await fetch(origin + '/__rs2b0t/world/1/crc')).status, 404);
+    await new Promise<void>((resolve, reject) => {
+        const ws = new WebSocket(origin.replace('http:', 'ws:') + '/');
+        ws.onopen = () => ws.send('connected');
+        ws.onmessage = event => { assert.equal(event.data, 'connected'); resolve(); ws.close(); };
+        ws.onerror = reject;
+        ws.onclose = () => reject(Error('NextGen connection closed'));
+    });
+}
+
 try {
+    await nextgenTraffic();
     await launchBesideExistingProxy();
     await routeTraffic();
     await rejectStaleBundle();

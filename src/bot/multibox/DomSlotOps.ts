@@ -1,5 +1,5 @@
 import { botFrameUrl, type WorldNumber } from '../../client/config/worlds.js';
-import { supportsWorldRouting } from '../../client/config/target.js';
+import { NEXTGEN, supportsWorldRouting } from '../../client/config/target.js';
 import type { Account, RenderMode, SlotHandle, SlotOps, SlotStatus } from './types.js';
 import type { ArmourTrip, ArmourTripStatus } from '../runtime/WorldSwitch.js';
 import type { LoginCoordination } from '../runtime/LoginCoordination.js';
@@ -284,6 +284,7 @@ class DomSlotHandle implements SlotHandle {
         const wall = new URL(location.href);
         if (!this.worldRouting) wall.searchParams.delete('world');
         const url = botFrameUrl(wall, this.account.username, this.worldRouting ? this.account.world : undefined);
+        if (NEXTGEN) url.searchParams.delete('nodeid');
         if (switching) url.searchParams.set('autologin', '0');
         for (const [key, value] of this.trip?.overrides ?? []) url.searchParams.append(key, value);
         this.el.dataset.startup = 'Queued to load';
