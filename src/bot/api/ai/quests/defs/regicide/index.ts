@@ -50,6 +50,7 @@ import {
     takeSummons
 } from './isafdar.js';
 import { RG_FLAG, RG_STAGE, readRegicideProgress } from './journal.js';
+import { pendantStep } from './pendant.js';
 import { bridgeGearPending, enterTirannwn, leaveTirannwn } from './pass.js';
 import { COAL_TARGET, FOOD_TARGET, KEEP_IDS, KIT, RETURN_KIT, STILL_FOOD, bowCarried, kitShortfall, sourceCoal, sourceKit, type Supply } from './supplies.js';
 
@@ -273,7 +274,7 @@ function stageStep(snap: QuestSnapshot, area: RegicideArea, stage: number): Ques
             return inTirannwn(snap, area, custom('find the tracker at the old camp', log => askTracker(stage, log)));
         case RG_STAGE.SPOKEN_TRACKER:
             // Why: the tracker wants proof, and Iorwerth only hands the pendant over once he's been asked.
-            return inTirannwn(
+            return pendantStep(snap, area) ?? inTirannwn(
                 snap,
                 area,
                 carried(snap, RG_ITEM.PENDANT) > 0 || flag(snap, RG_FLAG.PENDANT)
