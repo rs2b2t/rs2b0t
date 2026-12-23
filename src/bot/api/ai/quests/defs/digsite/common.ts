@@ -95,7 +95,10 @@ export async function driveUntilHeld(
     const deadline = performance.now() + ms;
     while (performance.now() < deadline && !expect()) {
         if (ChatDialog.isOpen() || ChatDialog.canContinue()) {
-            await driveChoice([...prefer], log);
+            // Why: an option list nothing matches comes straight back, and going round without a tick freezes the tab.
+            if (!(await driveChoice([...prefer], log))) {
+                await Execution.delayTicks(1);
+            }
             continue;
         }
         if (Modals.isOpen()) {

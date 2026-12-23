@@ -41,7 +41,10 @@ export async function driveThroughBoxes(
             return true;
         }
         await Modals.closeIfOpen();
-        await driveUntil(expect, prefer, log, 1_500);
+        // Why: an option list nothing matches ends `driveUntil` at once, and going round without a tick freezes the tab.
+        if (!(await driveUntil(expect, prefer, log, 1_500))) {
+            await Execution.delayTicks(1);
+        }
     }
     return expect();
 }

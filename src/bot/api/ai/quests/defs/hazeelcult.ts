@@ -418,7 +418,10 @@ async function driveToComplete(log: (m: string) => void): Promise<boolean> {
         }
         if (ChatDialog.isOpen() || ChatDialog.canContinue()) {
             quiet = 0;
-            await driveChoice([], log);
+            // Why: an option list nothing matches comes straight back, and going round without a tick freezes the tab.
+            if (!(await driveChoice([], log))) {
+                await Execution.delayTicks(1);
+            }
             continue;
         }
         if (++quiet >= CHAT_QUIET_TICKS) {
