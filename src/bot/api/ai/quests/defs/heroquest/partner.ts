@@ -39,6 +39,14 @@ export function shouldFetchKey(state: { gaveKey: boolean; lureFailures: number }
     return !state.gaveKey || state.lureFailures >= LURE_RETRIES_BEFORE_REFETCH;
 }
 
+// Why: a rival's stage is its last journal read, so one that has only now shot Grip still sends the stage before his death, with the key in its pack; Katrine's armband would end the pair for good.
+
+/** Whether the rival is owed a candlestick; one whose stage is unknown is offered it. */
+function candlestickWanted({ partnerStage, partnerHasKey }: HeroHandoffInput): boolean {
+    return partnerStage === undefined || partnerStage === HERO_STAGE.PHOENIX_KILLED_GRIP
+        || partnerStage === HERO_STAGE.PHOENIX_CHARLIE && partnerHasKey === true;
+}
+
 // Why: `open_and_close_door` teleports the actor and re-shuts in 3 ticks, so the door opens for nobody else: the tradeable spare key goes over and the untradeable keyring comes off the floor.
 
 /** Who owes whom, from the snapshot alone. */
@@ -54,7 +62,7 @@ export function decideHeroHandoff(input: HeroHandoffInput): HeroHandoff | null {
         }
         // Why: The chest gives two candlesticks and refuses while one is held or banked; one is reserved for the partner.
         if (input.stage === HERO_STAGE.BLACKARM_LOOTED
-            && input.candlesticks >= 2) {
+            && input.candlesticks >= 2 && candlestickWanted(input)) {
             return 'give-candlestick';
         }
         return null;
