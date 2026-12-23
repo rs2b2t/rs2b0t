@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { blackknight, decide } from '#/bot/api/ai/quests/defs/blackknight.js';
 import { evaluate } from '#/bot/api/ai/quests/EligibilityEvaluator.js';
 import { planProvisioning } from '#/bot/api/ai/quests/engine/provisioning.js';
@@ -44,6 +44,36 @@ test('missing cabbage does not imply the potion was sabotaged', () => {
     const s = snapshot({ stage: 2, worn: new Set(['iron chainbody', 'bronze med helm']) });
     expect(decide(s)).toMatchObject({ kind: 'custom', name: 'pick cabbage' });
     expect(decide({ ...s, bank: new Map([['cabbage', 1]]) })).toEqual({ kind: 'withdraw', items: [{ name: 'Cabbage', id: 1965, qty: 1 }] });
+});
+
+describe('food past the knights', () => {
+    const LOBSTER = 379;
+    const TROUT = 333;
+    const ready = (over: Partial<QuestSnapshot> = {}): QuestSnapshot => snapshot({
+        hitpoints: 15, tile: new Tile(2946, 3369, 0), worn: new Set(['iron chainbody', 'bronze med helm']),
+        inv: new Map([['cabbage', 1]]), invIds: new Map([[1965, 1]]), bankIds: new Map([[LOBSTER, 20]]), ...over
+    });
+
+    test('an account with a small bar takes rations before it looks for the disguise', () => {
+        const step = { kind: 'withdraw', items: [{ id: LOBSTER, name: 'Lobster', qty: 8 }] };
+        expect(decide(ready())).toMatchObject(step);
+        expect(decide(ready({ worn: new Set(), inv: new Map(), invIds: new Map() }))).toMatchObject(step);
+    });
+
+    test.each([
+        { hitpoints: 35, held: 0, stage: 1, x: 2946, z: 3369, what: 'a larger bar' },
+        { hitpoints: 15, held: 3, stage: 1, x: 2946, z: 3369, what: 'enough for the way in the pack' },
+        { hitpoints: 15, held: 0, stage: 1, x: 3016, z: 3514, what: 'it at the door' },
+        { hitpoints: 15, held: 0, stage: 2, x: 3025, z: 3507, what: 'it at the grill' }
+    ])('no trip to the bank with $what', ({ hitpoints, held, stage, x, z }) => {
+        const step = decide(ready({ hitpoints, stage, tile: new Tile(x, z, 0), invIds: new Map([[1965, 1], [TROUT, held]]) }));
+        expect(step).toMatchObject({ kind: 'custom', name: stage === 1 ? 'listen at the grill' : 'sabotage the potion' });
+    });
+
+    test('a bank without food does not hold it up, and nor does the reward', () => {
+        expect(decide(ready({ bankIds: new Map() }))).toMatchObject({ kind: 'custom', name: 'listen at the grill' });
+        expect(decide(ready({ stage: 3 }))).toMatchObject({ kind: 'talk', stop: { npc: 'Sir Amik Varze' } });
+    });
 });
 
 test('confirmed sabotage claims the reward even with a spare cabbage and no disguise', () => {

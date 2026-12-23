@@ -88,6 +88,9 @@ level and up to 14 lobsters.
   who takes 193. Chronozon takes one of each elemental blast, Magic 59.
 - Two more are not in the table. The Dagannoth mother of Horror from the Deep is hurt only in the style
   of her form, and is shot from cover from Magic 13. The Fire Warrior of Ikov takes ice arrows alone.
+- Black Knights' Fortress has no foe to beat, but its level 33 knights land about ten blows of up to 4 on
+  the way to the grill and back. In the model nine accounts in ten with 10 hitpoints and no food die there,
+  one in twenty with 20, and none on two or three bites. Under 35 hitpoints the bot takes eight.
 - The content refuses spells on the Temple guardian, and runes, weapons and armour at Koschei's trial.
 - The lairs of the Ice Queen, Nazastarool, the Fire Warrior and the dagannoths and the Elemental
   Workshop's mine are multi-combat. Elsewhere one foe at a time can attack.

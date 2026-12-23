@@ -9,7 +9,7 @@ import { resolveSustainPolicy } from '#/bot/scripts/AIOQuester/AIOQuesterLogic.j
 
 /** The quests whose steps pack a fight or a road with whatever food the bank has. */
 const PACKERS = [
-    'arthur', 'biohazard', 'blackarmgang', 'chompybird', 'druid', 'druidspirit', 'elemental_workshop', 'hazeelcult', 'hero', 'hunt', 'ikov',
+    'arthur', 'biohazard', 'blackarmgang', 'blackknight', 'chompybird', 'druid', 'druidspirit', 'elemental_workshop', 'hazeelcult', 'hero', 'hunt', 'ikov',
     'itwatchtower', 'legends', 'mortton', 'priestperil', 'regicide', 'scorpcatcher', 'tbwt', 'tree', 'troll', 'upass', 'viking'
 ];
 
