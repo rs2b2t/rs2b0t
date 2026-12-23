@@ -12,7 +12,8 @@ import { replaceMap } from '#/bot/api/ai/quests/defs/legends/guild.js';
 import * as questSteps from '#/bot/api/ai/quests/exec/steps.js';
 import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
 import { Reach } from '#/bot/api/walking/Reach.js';
-import { growTotemPole } from '#/bot/api/ai/quests/defs/legends/totem.js';
+import { pickPreferred } from '#/bot/api/ai/quests/exec/primitives.js';
+import { GIFT_PREFER, growTotemPole } from '#/bot/api/ai/quests/defs/legends/totem.js';
 import { reader } from '#/bot/adapter/ClientAdapter.js';
 import { Loc } from '#/bot/api/model/Loc.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
@@ -720,6 +721,27 @@ describe('Legends Quest decide', () => {
     test('the gilded totem goes back to Radimus', () => {
         const step = decide(kitted({ stage: LQ_STAGE.GOT_GILDED_TOTEM, invIds: [LQ_ID.GILDED_TOTEM] }));
         expect(name(step)).toBe('custom:take the gilded totem to Radimus');
+    });
+
+    test('a lost gilded totem is looked for in the bank, and only then is Gujuo asked for another', () => {
+        const lost = (o: SnapOpts, shed: number[] = []): QuestStep => decide(without(kitted({ stage: LQ_STAGE.GOT_GILDED_TOTEM, ...o }), shed));
+        const jungle = { tile: LQ_TILE.SACRED_POOL };
+        const stored = { bankIds: [LQ_ID.GILDED_TOTEM] };
+        expect(lost(stored)).toMatchObject({ kind: 'withdraw', items: [{ id: LQ_ID.GILDED_TOTEM, qty: 1 }] });
+        for (const unsure of [stored, { bankKnown: false }]) {
+            expect(name(lost({ ...unsure, ...jungle }))).toBe('custom:cut back out of the Kharazi Jungle');
+        }
+        expect(name(lost({}, [LQ_ID.BULLROARER]))).toBe('custom:trade a copy of the map for the bull roarer');
+        expect(name(lost(jungle))).toBe('custom:collect the gilded totem from Gujuo');
+        const notGivenYet = kitted({ stage: LQ_STAGE.DEFEATED_NEZI_FINAL, bankKnown: false, ...jungle });
+        expect(name(decide(notGivenYet))).toBe('custom:collect the gilded totem from Gujuo');
+    });
+
+    // Why: `gujuo.rs2` puts the lost gift between the small talk and the goodbye, and only while the player owns none.
+    test('Gujuo is told that his gift is lost before he is thanked', () => {
+        const menu = ['Do you have any news?', 'Where are all your people?', "I've lost the tribal gift you gave me.", 'Ok thanks for your help.'];
+        expect(pickPreferred(menu, GIFT_PREFER)).toBe("I've lost the tribal gift you gave me.");
+        expect(pickPreferred(menu.filter(line => !line.includes('lost')), GIFT_PREFER)).toBe('Ok thanks for your help.');
     });
 
     test('the last stages take the four training sessions', () => {

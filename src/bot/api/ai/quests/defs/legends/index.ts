@@ -350,8 +350,16 @@ const GUJUO_RESCUE_PREFER = [
 
 const acceptRescue = talkGujuo(GUJUO_RESCUE_PREFER, undefined, 150_000, 'I will release Ungadulu...');
 
+/** The gilded totem out of the bank, once Gujuo has given it. */
+function bankedGift(snap: QuestSnapshot): QuestStep | null {
+    // Why: Gujuo counts the bank before he hands another over, so an unread one is scanned first.
+    return snap.stage === LQ_STAGE.GOT_GILDED_TOTEM ? fromBank(snap, { id: LQ_ID.GILDED_TOTEM, name: LQ_ITEM.GILDED_TOTEM }) : null;
+}
+
 function recoverJungleKit(snap: QuestSnapshot, stage: number): QuestStep | null {
-    const needsRoarer = stage < LQ_STAGE.GOT_GILDED_TOTEM && !held(snap, LQ_ID.GILDED_TOTEM) && !held(snap, LQ_ID.BULLROARER);
+    const gift = bankedGift(snap);
+    if (gift) return gift;
+    const needsRoarer = stage <= LQ_STAGE.GOT_GILDED_TOTEM && !held(snap, LQ_ID.GILDED_TOTEM) && !held(snap, LQ_ID.BULLROARER);
     if (needsRoarer) {
         const roarer = fromBank(snap, { id: LQ_ID.BULLROARER, name: LQ_ITEM.BULLROARER }, 1);
         if (roarer) return roarer;
@@ -682,6 +690,10 @@ function stageGrow(snap: QuestSnapshot): QuestStep {
 function stageReplace(snap: QuestSnapshot): QuestStep {
     if (held(snap, LQ_ID.GILDED_TOTEM) > 0) {
         return inTheOpen(snap, step('take the gilded totem to Radimus', handInTotem));
+    }
+    const gift = bankedGift(snap);
+    if (gift) {
+        return inTheOpen(snap, gift);
     }
     if (held(snap, LQ_ID.TOTEM_POLE) > 0) {
         // Why: replacing the totem spawns Nezikchened for the last time, and the totems stand in the Kharazi jungle where `choose` never reaches its upkeep, so the fight kit is asked for here.
