@@ -482,7 +482,7 @@ const GUJUO_POTION_PREFER = [
     'Where is the source of the spring of pure water?'
 ];
 
-const askForRecipe = talkGujuo(GUJUO_POTION_PREFER, undefined, 150_000);
+const askForRecipe = talkGujuo(GUJUO_POTION_PREFER, undefined, 150_000, 'If I went, could you help me?');
 
 const BRAVERY_MIXTURES = [
     { id: LQ_ID.SNAKEWEED_MIXTURE, herb: ARDRIGAL },

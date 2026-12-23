@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 
 import { reader, type NpcSnapshot } from '#/bot/adapter/ClientAdapter.js';
-import { LQ_ID, LQ_TILE } from '#/bot/api/ai/quests/defs/legends/areas.js';
+import { LQ_ID, LQ_STAGE, LQ_TILE } from '#/bot/api/ai/quests/defs/legends/areas.js';
 import * as combat from '#/bot/api/ai/quests/defs/legends/fight.js';
 import { hearOut, type Heard } from '#/bot/api/ai/quests/defs/legends/gujuoTalk.js';
+import { decide } from '#/bot/api/ai/quests/defs/legends/index.js';
 import { summonGujuo, talkGujuoStatus } from '#/bot/api/ai/quests/defs/legends/jungle.js';
 import { blessBowl } from '#/bot/api/ai/quests/defs/legends/shaman.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
@@ -149,6 +150,18 @@ describe('Gujuo with an animal about', () => {
         after = [blow, offer, () => { npcs = []; }];
         expect(await talkGujuoStatus([accept], undefined, 150_000, accept)(() => {})).toBe('goal');
         expect(events).toEqual(['talk', 'fight Jungle Wolf', 'talk', accept]);
+    });
+
+    // Why: `gujuo_helpme` is what moves the stage, so a recipe talk that never got to it has not happened.
+    test('the recipe talk cut short of his help is asked again', async () => {
+        const help = 'If I went, could you help me?';
+        const ask = decide({
+            journal: 'inProgress', stage: LQ_STAGE.POOL_DRIED, tile: LQ_TILE.BULLROARER_SPOT,
+            inv: new Map(), worn: new Set(), noProgress: 0, bankCoins: 0
+        });
+        after = [blow, () => { menu = ["Ok, I won't go...", help]; }, () => { npcs = []; }];
+        expect(ask.kind === 'custom' && await ask.run(() => {})).toBe(true);
+        expect(events).toEqual(['talk', 'fight Jungle Wolf', 'talk', help]);
     });
 
     test('a menu without the topic is not a cut talk', async () => {
