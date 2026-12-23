@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { MM_STAGE, MM_TILE } from '#/bot/api/ai/quests/defs/monkeymadness/areas.js';
 import {
-    arenaLeg, attackDue, demonGone, demonLeave, demonReady, ownDemon, sigilStep, stepOff, type DemonReading
+    arenaLeg, attackDue, demonEatAt, demonGone, demonLeave, demonLeaveAt, demonReady, ownDemon, sigilStep, stepOff, type DemonReading
 } from '#/bot/api/ai/quests/defs/monkeymadness/demon.js';
 import { decideMonkeyMadness } from '#/bot/api/ai/quests/defs/monkeymadness/index.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
@@ -140,11 +140,30 @@ describe('the arena is left', () => {
     });
 
     test('and is not entered without the bar, the doses, a teleport spell and the hitpoints', () => {
-        expect(demonReady(43, 43, 2, 2, 71, true)).toBeNull();
-        expect(demonReady(43, 20, 2, 2, 71, true)).toContain('prayer bar is at 20 of 43');
-        expect(demonReady(43, 43, 1, 2, 71, true)).toContain('the fight wants 2');
-        expect(demonReady(43, 43, 2, 2, 71, false)).toContain('no teleport spell');
-        expect(demonReady(43, 43, 2, 2, 62, true)).toContain('62 hitpoints');
+        expect(demonReady(43, 43, 2, 2, 71, 71, true)).toBeNull();
+        expect(demonReady(43, 20, 2, 2, 71, 71, true)).toContain('prayer bar is at 20 of 43');
+        expect(demonReady(43, 43, 1, 2, 71, 71, true)).toContain('the fight wants 2');
+        expect(demonReady(43, 43, 2, 2, 71, 71, false)).toContain('no teleport spell');
+        expect(demonReady(43, 43, 2, 2, 62, 71, true)).toContain('62/71 hitpoints');
+    });
+
+    test.each([
+        { maxHp: 45, leave: 44, eat: 44 },
+        { maxHp: 62, leave: 61, eat: 61 },
+        { maxHp: 63, leave: 62, eat: 62 },
+        { maxHp: 71, leave: 62, eat: 67 },
+        { maxHp: 99, leave: 62, eat: 79 }
+    ])('with $maxHp hitpoints at $leave of them, after eating at $eat', ({ maxHp, leave, eat }) => {
+        expect(demonLeaveAt(maxHp)).toBe(leave);
+        expect(demonEatAt(maxHp)).toBe(eat);
+    });
+
+    test('by no account that is full when it comes in', () => {
+        for (let maxHp = 45; maxHp <= 99; maxHp++) {
+            expect(demonReady(43, 43, 2, 2, maxHp, maxHp, true)).toBeNull();
+            expect(demonLeave({ ...FINE, hp: maxHp, maxHp })).toBeNull();
+        }
+        expect(demonReady(43, 43, 2, 2, 54, 55, true)).toContain('54/55 hitpoints');
     });
 });
 

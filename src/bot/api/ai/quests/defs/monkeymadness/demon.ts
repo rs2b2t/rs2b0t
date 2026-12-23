@@ -22,8 +22,10 @@ import {
 
 const TICK_MS = 600;
 const WAVE_MAX = 31;
-/** Two unprotected waves: what may already be in flight when the account leaves. */
-export const DEMON_LEAVE_HP = 2 * WAVE_MAX;
+/** What may already be in flight when the account leaves. */
+const TWO_WAVES = 2 * WAVE_MAX;
+/** Ticks from one bite to the next one the server takes (consume.rs2 `%eat_delay`). */
+const BITE_TICKS = 3;
 /** A minute under the demon's and the squad's 20 minutes. */
 const FIGHT_MS = 19 * 60_000;
 /** One dropped click on the prayer, which is waited on for 2 s; a second one ends the fight. */
@@ -64,6 +66,18 @@ export async function arrowsOff(log: Log): Promise<boolean> {
     return arrow === undefined || takeOff(arrow.id, log);
 }
 
+// Why: under the prayer the waves do nothing, so an account two of them could kill still fights, and leaves at the first hit a bite does not mend.
+
+/** The hitpoints at or under which the account leaves the arena, and does not enter it. */
+export function demonLeaveAt(maxHp: number): number {
+    return Math.min(TWO_WAVES, maxHp - 1);
+}
+
+/** The hitpoints at or under which it eats, before the sigil and in the arena: over the leave line while the maximum allows it. */
+export function demonEatAt(maxHp: number): number {
+    return Math.min(Math.max(maxHp - 20, TWO_WAVES + 5), maxHp - 1);
+}
+
 export interface DemonReading {
     hp: number;
     maxHp: number;
@@ -85,7 +99,7 @@ export interface DemonReading {
 /** Why the account leaves the arena now, or null to fight on. */
 export function demonLeave(r: DemonReading): string | null {
     const demon = `the demon at ${r.demonHp}/${DEMON_HP}`;
-    if (r.hp > 0 && r.hp <= DEMON_LEAVE_HP) return `${r.hp}/${r.maxHp} hitpoints, at or under two unprotected waves (${DEMON_LEAVE_HP})`;
+    if (r.hp > 0 && r.hp <= demonLeaveAt(r.maxHp)) return `${r.hp}/${r.maxHp} hitpoints, at or under the leave line ${demonLeaveAt(r.maxHp)}`;
     if (r.points <= 0) return `the prayer bar is empty: its waves hit up to ${WAVE_MAX} unprotected`;
     if (r.prayerOffMs > PRAYER_OFF_GRACE_MS) return `Protect from Magic has read off for ${Math.round(r.prayerOffMs)} ms with ${r.points} points`;
     if (r.doses <= 0 && r.points <= EXIT_POINTS) return `no prayer potion dose left and ${r.points} points: leaving while the prayer holds`;
@@ -97,12 +111,12 @@ export function demonLeave(r: DemonReading): string | null {
 }
 
 /** The pre-sigil check: Protect from Magic, the bar topped up, the doses, a teleport spell paid for, the hitpoints over the leave line. */
-export function demonReady(level: number, points: number, doses: number, wantDoses: number, hp: number, exit: boolean): string | null {
+export function demonReady(level: number, points: number, doses: number, wantDoses: number, hp: number, maxHp: number, exit: boolean): string | null {
     if (level < 37) return `Prayer ${level}, under Protect from Magic's 37`;
     if (points < level - dosePoints(level)) return `the prayer bar is at ${points} of ${level} before the sigil`;
     if (doses < wantDoses) return `${doses} prayer potion doses, the fight wants ${wantDoses}`;
     if (!exit) return 'no teleport spell paid for (the demon\'s every cast shuts a jewellery rub\'s menu)';
-    if (hp <= DEMON_LEAVE_HP) return `${hp} hitpoints, at or under the arena's leave line ${DEMON_LEAVE_HP}`;
+    if (hp <= demonLeaveAt(maxHp)) return `${hp}/${maxHp} hitpoints, at or under the arena's leave line ${demonLeaveAt(maxHp)}`;
     return null;
 }
 
@@ -222,6 +236,11 @@ async function leaveArena(why: string, log: Log): Promise<void> {
     }
 }
 
+/** One bite at or under the eating line; true when one was taken. */
+async function demonBite(): Promise<boolean> {
+    return Skills.effective('hitpoints') <= demonEatAt(Skills.level('hitpoints')) && eatOne();
+}
+
 function demonsInView(): Npc[] {
     return Npcs.query().where(npc => npc.id === MM_NPC.JUNGLE_DEMON).within(24).results().sort((a, b) => a.distance() - b.distance());
 }
@@ -244,6 +263,7 @@ async function fight(arm: DemonArm, log: Log): Promise<string | null> {
     let clicked = -1;
     let mark = GameMessages.mark();
     let offSince = 0;
+    let bittenAt = 0;
     let toldAt = 0;
     let cornered = '';
     while (!stopped()) {
@@ -256,6 +276,10 @@ async function fight(arm: DemonArm, log: Log): Promise<string | null> {
             await Prayer.set(prayer, true);
         }
         if (Prayer.active(prayer)) offSince = 0;
+        if (performance.now() - bittenAt >= BITE_TICKS * TICK_MS && (await demonBite())) {
+            bittenAt = performance.now();
+            lastClick = 0;
+        }
 
         const now = performance.now();
         const left = shotsLeft(arm);
@@ -275,7 +299,6 @@ async function fight(arm: DemonArm, log: Log): Promise<string | null> {
             demonHp, demonHpSeen
         });
         if (why) return why;
-        if (Skills.hpFraction() < 0.6 && (await eatOne())) lastClick = 0;
         if (now - toldAt >= 30_000) {
             log(`the Jungle Demon at ${demonHp}/${DEMON_HP}: ${hp}/${maxHp} hitpoints, ${points} prayer points, ${doses} doses, ${shots} shots, ${Math.round((now - start) / 1000)}s in`);
             toldAt = now;
@@ -362,9 +385,12 @@ async function shootDown(arm: DemonArm, log: Log): Promise<LegEnd> {
 
 /** The bars filled, Protect from Magic up, the sigil worn, and the fight at the other end of it. */
 async function throughSigil(arm: DemonArm, log: Log): Promise<LegEnd> {
+    for (let bite = 0; bite < 5 && (await demonBite()); bite++) await Execution.delayTicks(BITE_TICKS);
     for (let sip = 0; sip < 8 && (await sipPrayer(true)); sip++);
     const wantDoses = demonDoses(Prayer.max(), killTicks(arm)) - SPARE_DOSES;
-    const notReady = demonReady(Prayer.max(), Prayer.points(), heldDoses(), wantDoses, Skills.effective('hitpoints'), spellTeleportPaid(Skills.level('magic'), heldId));
+    const notReady = demonReady(
+        Prayer.max(), Prayer.points(), heldDoses(), wantDoses, Skills.effective('hitpoints'), Skills.level('hitpoints'), spellTeleportPaid(Skills.level('magic'), heldId)
+    );
     if (notReady) {
         log(`not into the arena: ${notReady}`);
         return false;

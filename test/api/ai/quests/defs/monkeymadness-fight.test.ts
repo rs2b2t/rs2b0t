@@ -30,7 +30,7 @@ const OTHER_CORNER = { x: 2740, z: 9205, level: 1 };
 const SELF = 7;
 const ME = 32768 + SELF;
 const NOBODY = -1;
-const LEVELS: Record<string, number> = { ranged: 75, magic: 75, attack: 40, prayer: 43, hitpoints: 71 };
+const LEVELS: Record<string, number> = { ranged: 75, magic: 75, attack: 40, prayer: 43 };
 
 interface Stack { id: number; count: number }
 interface Demon { index: number; hp: number; hit: boolean; x: number; z: number; face: number; owned: boolean }
@@ -43,8 +43,8 @@ const slotOf = (id: number): string => ITEMS_BY_ID.get(id)?.slot ?? 'front';
 /** The arena's server at Ranged 75: what the account does is in `acts`, in order, and `onTick` is what befalls it. */
 function server(pack: Record<number, number>, worn: readonly number[] = [], start = VARROCK) {
     const state = {
-        tick: 100, tile: { ...start }, pack: [] as Stack[], worn: new Map<string, Stack>(), points: 43, hp: 71, praying: false, mode: 2,
-        demons: [] as Demon[], target: -1, nextShot: 0, blow: 3, busyUntil: 0, sigilAt: 0, taken: false, killed: false, interrupted: false,
+        tick: 100, tile: { ...start }, pack: [] as Stack[], worn: new Map<string, Stack>(), points: 43, hp: 71, maxHp: 71, praying: false, mode: 2,
+        demons: [] as Demon[], target: -1, nextShot: 0, blow: 3, busyUntil: 0, hungryAt: 0, sigilAt: 0, taken: false, killed: false, interrupted: false,
         acts: [] as string[], said: [] as string[], onTick: () => {}
     };
     const give = (id: number, count: number): void => {
@@ -76,7 +76,9 @@ function server(pack: Record<number, number>, worn: readonly number[] = [], star
     };
     const held = (id: number): void => {
         if (id === LOBSTER) {
-            act('eat', () => { spend(id); state.hp = Math.min(state.hp + 12, 71); state.target = -1; });
+            if (state.tick < state.hungryAt) return;
+            act('eat', () => { spend(id); state.hp = Math.min(state.hp + 12, state.maxHp); state.target = -1; });
+            state.hungryAt = state.tick + 3;
         } else if (FLASKS.includes(id)) {
             act('drink', () => { spend(id); give(FLASKS[FLASKS.indexOf(id) + 1], 1); state.points = Math.min(state.points + 17, 43); state.target = -1; });
             state.busyUntil = state.tick + 3;
@@ -149,7 +151,7 @@ function server(pack: Record<number, number>, worn: readonly number[] = [], star
         ops: [null, 'Attack'], inCombat: false, health: demon.hit ? demon.hp : 0, totalHealth: demon.hit ? 170 : 0, faceEntity: demon.face
     })));
     spyOn(reader, 'toLocal').mockImplementation((x, z) => ({ lx: x, lz: z }));
-    spyOn(Skills, 'level').mockImplementation(name => LEVELS[name] ?? 1);
+    spyOn(Skills, 'level').mockImplementation(name => name === 'hitpoints' ? state.maxHp : LEVELS[name] ?? 1);
     spyOn(Skills, 'effective').mockImplementation(name => name === 'prayer' ? state.points : name === 'hitpoints' ? state.hp : Skills.level(name));
     spyOn(Quests, 'status').mockImplementation(() => state.killed ? 'complete' : 'unknown');
     spyOn(Input, 'heldOp').mockImplementation(id => { held(id); return true; });
@@ -209,6 +211,41 @@ test('a drink stops the bow, and the attack goes out again behind it', async () 
     const drinks = count(state.acts, 'drink');
     expect(drinks).toBeGreaterThan(0);
     expect(count(state.acts, 'attack 1')).toBe(1 + drinks);
+});
+
+test('hitpoints under the entry line are eaten back before the sigil', async () => {
+    const world = server(KIT);
+    const { state } = world;
+    state.hp = 45;
+    expect(await demonLeg(log(world))).toBe(true);
+    expect(count(state.acts.slice(0, state.acts.indexOf('sigil')), 'eat')).toBe(2);
+});
+
+test('a hit that a bite mends does not end the fight', async () => {
+    const world = server(KIT);
+    const { state } = world;
+    let struck = false;
+    state.onTick = () => {
+        if (struck || !state.demons.some(demon => demon.hit)) return;
+        struck = true;
+        state.hp -= 15;
+    };
+    expect(await demonLeg(log(world))).toBe(true);
+    expect(count(state.acts, 'eat')).toBe(1);
+});
+
+test('an account of 50 hitpoints wins the fight too, and leaves it at a hit no bite mends', async () => {
+    const world = server(KIT);
+    Object.assign(world.state, { hp: 50, maxHp: 50 });
+    expect(await demonLeg(log(world))).toBe(true);
+    mock.restore();
+
+    const again = server(KIT);
+    const { state } = again;
+    Object.assign(state, { hp: 50, maxHp: 50 });
+    state.onTick = () => { if (state.demons.some(demon => demon.hit)) state.hp = Math.min(state.hp, 25); };
+    expect(await demonLeg(log(again))).toBe(false);
+    expect(state.acts).toContain('teleport');
 });
 
 test('a spell is cast again for each blow, with no attack of its own in between', async () => {
