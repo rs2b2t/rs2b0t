@@ -182,6 +182,7 @@ export const MM_TILE = {
     zooCage: new Tile(2604, 3281, 0),
     arenaBelow: new Tile(2696, 9210, 0),
     crackStand: new Tile(2715, 9184, 0),
+    bonzara: new Tile(2415, 9910, 0),
     karamjaMonkeys: new Tile(2920, 3022, 0),
     shipyardGateOut: new Tile(2944, 3041, 0),
     shipyardGate: new Tile(2945, 3041, 0),
@@ -205,7 +206,14 @@ function box(t: At, x0: number, x1: number, z0: number, z1: number): boolean {
 
 /** The unpowered hangar under the Grand Tree, reached by Daero's blindfold. */
 export function inHangarOld(t: At): boolean {
-    return box(t, 2368, 2431, 9856, 9919) && t!.level === 0;
+    return box(t, 2368, 2431, 9856, 9919) && t!.level === 0 && !inCrackCave(t);
+}
+
+// Why: it lies in the old hangar's map square with no floor between them, so the hangar's device is never reached from here.
+
+/** The closed cave behind the arena's crack (mm_demon.rs2 `loc_4734`), left by a teleport or through Bonzara. */
+export function inCrackCave(t: At): boolean {
+    return box(t, 2410, 2421, 9904, 9916) && t!.level === 0;
 }
 
 /** The powered hangar the reinitialisation cutscene ends in. */
@@ -352,7 +360,7 @@ export function inKaramja(t: At): boolean {
 
 /** Everywhere the quest takes the account that no walk leaves. */
 export function inAway(t: At): boolean {
-    return inHangar(t) || inCrashIsland(t) || onAtoll(t);
+    return inHangar(t) || inCrackCave(t) || inCrashIsland(t) || onAtoll(t);
 }
 
 // Why: every pick is a substring of the menu's own text (mm_*.rs2), and a menu none matches is left rather than guessed at.
@@ -389,6 +397,8 @@ export const ELDER_GUARD: NpcStop = { npc: 'Elder Guard', anchor: MM_TILE.elderG
 export const KRUK: NpcStop = { npc: 'Kruk', anchor: MM_TILE.kruk, leash: 8, prefer: [] };
 export const MINDER: NpcStop = { npc: 'Monkey Minder', anchor: MM_TILE.zooMinder, leash: 8, prefer: [] };
 export const ZOO_MONKEY: NpcStop = { npc: 'Monkey', anchor: MM_TILE.zooCage, leash: 6, prefer: [] };
+/** Out of the crack's cave to Ape Atoll, north of the divide (mm_demon.rs2 `mm_bonzara`). */
+export const BONZARA: NpcStop = { npc: 'Bonzara', anchor: MM_TILE.bonzara, leash: 6, prefer: ['Yes'] };
 
 /** Daero's briefing topics, each opened once before "Leave..." is offered (mm_daero.rs2 `daero_p4_menu`). */
 export const DAERO_TOPICS = ['Talk about the journey...', 'Talk about the 10th squad...', 'Talk about Caranock...'];

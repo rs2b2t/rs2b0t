@@ -11,10 +11,11 @@ import { Skills } from '../../../../skills/Skills.js';
 import type { DangerZoneRect } from '../../../../../event/webwalk/data/dangerZones.js';
 import { clearBoxes } from '../../exec/prompts.js';
 import { openDialogue } from '../../exec/primitives.js';
+import { WalkOut } from '../../exec/walkout.js';
 import {
-    CHILD, CHILD_TOY_LOST, ELDER_GUARD, ELDER_GUARD_ZONES, GARKOR, KRUK, LUMDO_ATOLL, MINDER, MM_LOC, MM_NPC, MM_OBJ, MM_TILE, SLEEPING_GUARD_ZONE,
-    WAYDAR_HOME, WAYMOTTIN, ZOOKNOCK, ZOOKNOCK_ANOTHER, ZOOKNOCK_LOST, ZOO_MONKEY, inArena, inArenaBelow, inAtoll, inAtollSouth, inAtollUnder,
-    inAway, inCrashIsland, inHangar, inJail, inKrukPocket, inSleepingGuardZone, inTempleBasement, inThroneHall, inTrapDungeon,
+    BONZARA, CHILD, CHILD_TOY_LOST, ELDER_GUARD, ELDER_GUARD_ZONES, GARKOR, KRUK, LUMDO_ATOLL, MINDER, MM_LOC, MM_NPC, MM_OBJ, MM_TILE,
+    SLEEPING_GUARD_ZONE, WAYDAR_HOME, WAYMOTTIN, ZOOKNOCK, ZOOKNOCK_ANOTHER, ZOOKNOCK_LOST, ZOO_MONKEY, inArena, inArenaBelow, inAtoll, inAtollSouth,
+    inAtollUnder, inAway, inCrackCave, inCrashIsland, inHangar, inJail, inKrukPocket, inSleepingGuardZone, inTempleBasement, inThroneHall, inTrapDungeon,
     inTrapdoorBox, inWarehouseCave, inWarehouseEast, inZooCage, jailCellAt, onAtoll
 } from './areas.js';
 import { DUNGEON_FOOD_FLOOR, RAVINE_FOOD, dosePoints } from './kit.js';
@@ -40,6 +41,8 @@ const DASH_ENERGY = 2;
 const CHILD_MS = 10 * 60_000;
 const CHILD_TOY_WAIT_MS = 65_000;
 const CHILD_BANANAS = 5;
+/** Ticks the fade at the crack's and Bonzara's landing holds the player, in which the server drops a spell's click (mm_demon.rs2). */
+const LANDING_TICKS = 5;
 
 function jailGuardNear(at: Tile | null, reach = 1): boolean {
     if (!at) return false;
@@ -159,8 +162,8 @@ export async function arenaOut(log: Log): Promise<boolean> {
             if (await opLoc([open], 'Open', at, 2, log, inArenaBelow, 12_000)) break;
         }
     }
-    if (inArenaBelow(here())) {
-        await opLoc([MM_LOC.CRACK], 'Enter', MM_TILE.crackStand, 10, log, t => !inAtollUnder(t), 12_000);
+    if (inArenaBelow(here()) && (await opLoc([MM_LOC.CRACK], 'Enter', MM_TILE.crackStand, 10, log, t => !inAtollUnder(t), 12_000))) {
+        await Execution.delayTicks(LANDING_TICKS);
     }
     return !inAtollUnder(here());
 }
@@ -748,12 +751,23 @@ export async function leaveZooCage(log: Log): Promise<boolean> {
     return !inZooCage(here());
 }
 
+// Why: a human north of the divide has no walk back to Lumdo but the bridge, past the archers, while a monkey goes through the bamboo gate.
+
+/** The place on the way home where a teleport is tried first, or null. */
+export function teleportSpot(t: Tile | null, monkey: boolean): string | null {
+    if (inArena(t) || inArenaBelow(t)) return "the demon's arena";
+    if (inCrackCave(t)) return "the crack's cave";
+    return northGround(t) && !monkey ? 'the village' : null;
+}
+
 // Why: no walk leaves the hangars, Crash Island or the atoll, so the way home is the quest's own chain: down from under the atoll, Lumdo, Waydar, the hangar's device.
 
 /** From anywhere the quest strands the account, back to the mainland. */
 export async function leaveIslands(log: Log): Promise<boolean> {
-    let teleTried = heldId(MM_OBJ.BACKPACK_MONKEY) > 0;
-    const stop = onAtoll(here()) ? keeper(log) : null;
+    // Why: a teleport destroys the backpack monkey.
+    const captive = heldId(MM_OBJ.BACKPACK_MONKEY) > 0;
+    let triedAt: string | null = null;
+    const stop = onAtoll(here()) || inCrackCave(here()) ? keeper(log) : null;
     try {
         for (let hop = 0; hop < 14 && !stopped(); hop++) {
             const t = here();
@@ -762,15 +776,21 @@ export async function leaveIslands(log: Log): Promise<boolean> {
                 continue;
             }
             if (!inAway(t)) return true;
-            if (!teleTried && northGround(t) && !disguised()) {
-                // Why: a human north of the divide has no walk back to Lumdo but the bridge, past the archers, so it teleports.
-                teleTried = true;
-                if (await teleportOff(null, 'the way off the atoll from the village', log)) continue;
+            const spot = captive ? null : teleportSpot(t, disguised());
+            if (t && spot && spot !== triedAt) {
+                // Why: a click dropped in one place says nothing about the next, and Bonzara sends the account on to the village.
+                triedAt = spot;
+                log(`teleporting home from ${spot}`);
+                await clearBoxes();
+                await WalkOut.teleportOut(t, null, log);
+                if (!inAway(here())) continue;
             }
             if (jailCellAt(t)) await unjail(log);
             else if (inThroneHall(t)) await leaveHall(log);
             else if (inAtollUnder(t)) await leaveUnder(log);
-            else if (inAtoll(t)) {
+            else if (inCrackCave(t)) {
+                if (await talk(BONZARA, log, () => !inCrackCave(here()))) await Execution.delayTicks(LANDING_TICKS);
+            } else if (inAtoll(t)) {
                 if (!inAtollSouth(t) && !(await crossGate(true, log)) && !(await toSouth(log))) await Execution.delay(2000);
                 if (inAtollSouth(here())) {
                     await disguiseOff(log);
