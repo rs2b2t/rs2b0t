@@ -33,12 +33,13 @@ export function resolveConsumeAction(actions: readonly string[]): string | null 
 
 // Why: a fitting heal wins across the pack before the low-HP safety floor is considered, so a large food in an earlier slot cannot veto a later Cake bite that fits.
 
-/** Selects one eligible item and its consume operation. */
+/** Selects one eligible item and its consume operation; at `floor` hitpoints or fewer the bite need not fit. */
 export function selectSustainConsumable<T extends SustainInventoryItem>(
     items: readonly T[],
     foods: readonly string[],
     hp: number,
-    maxHp: number
+    maxHp: number,
+    floor?: number
 ): SustainSelection<T> | null {
     const allowed = new Set(foods.map(food => food.trim().toLowerCase()).filter(Boolean));
     const candidates: Array<SustainSelection<T> & { heal: number; policyFood: boolean }> = [];
@@ -61,7 +62,7 @@ export function selectSustainConsumable<T extends SustainInventoryItem>(
         ? candidates.find(candidate => hp + candidate.heal <= maxHp)
         : undefined;
     const emergency = (candidate: { heal: number }): boolean =>
-        shouldEatToUseFood({ hp, maxHp, heal: candidate.heal, foodCount: 1 });
+        shouldEatToUseFood({ hp, maxHp, heal: candidate.heal, foodCount: 1, minHp: floor });
     // The emergency floor belongs only to explicitly configured/quest food;
     // opportunistic Cakes are eligible solely when their full bite fits.
     const selected = fitting

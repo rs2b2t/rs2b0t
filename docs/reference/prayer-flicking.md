@@ -68,9 +68,13 @@ account it leaves a dialogue alone and puts the prayer down once that is over.
 
 [`prayerUpkeep()`](../../src/bot/api/ai/quests/prayer.ts) flicks the protection a quest declares
 or a fight step holds, and drinks a dose at `FLICK_FLOOR` (8 points) instead of `PRAYER_FLOOR` (25).
+A quest that declares none has `WALK_PRAYER`: Protect from Melee against the npcs that turn on it on
+the way, up once five of their hardest blows could kill the account and down with the end of the
+fight. `protectedWalk(kind, threat, walk)` holds another one while `threat()` stands near.
+
 A fight that casts its own spells calls `raiseProtection(kind)`, which holds it steadily, as each
 press would drop the spell that is waiting. One fought [from cover](quest-covers.md) against a foe
-that only swings calls `holdProtection('none')`.
+that only swings runs in `unprayed(leg)`, which keeps all of them down.
 
 ## See also
 

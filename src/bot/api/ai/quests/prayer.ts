@@ -5,6 +5,8 @@ import { Inventory } from '../../inventory/Inventory.js';
 import { Prayer, pressPrayer } from '../../prayer/Prayer.js';
 import { PrayerFlick } from '../../prayer/PrayerFlick.js';
 import { Skills } from '../../skills/Skills.js';
+import { Sustain } from '../../sustain/Sustain.js';
+import { blowsComing } from './blows.js';
 import type { QuestPrayer, ProtectionKind } from './engine/types.js';
 
 /** Points at which a dose is worth more than the swing it costs. */
@@ -33,6 +35,11 @@ export const PRAYER_POTION_IDS: readonly number[] = [2434, 139, 141, 143];
 
 /** The `optional` of a quest whose fights an account of this Attack, Strength and Defence wins on food alone. */
 export const sparedFrom = (level: number) => (): boolean => ['attack', 'strength', 'defence'].every(skill => Skills.level(skill) >= level);
+
+/** The prayer of a quest that declares none: against the npcs it walks past, and only where they could kill. */
+export const WALK_PRAYER: QuestPrayer = { protect: 'melee', optional: true };
+/** Blows from death at which it goes up. */
+const WALK_BLOWS = 5;
 
 export type PrayerAction = 'none' | 'protect' | 'drink' | 'drop';
 
@@ -146,6 +153,37 @@ export async function underProtection<T>(kind: ProtectionKind, leg: () => Promis
     }
 }
 
+/** Runs a leg with the upkeep's prayers off: a fight from where no blow lands, or one whose next click a press would drop. */
+export async function unprayed<T>(leg: () => Promise<T>): Promise<T> {
+    holdProtection('none');
+    try {
+        return await leg();
+    } finally {
+        holdProtection(null);
+    }
+}
+
+// Why: the walker pumps `Sustain` every pass, so borrowing the hook for the walk gives a per-tick check: up while the threat stands near, down when it does not, with points left for what comes after.
+// Why: the host's own hook eats, drinks and presses the prayer that is held, so the walk only names it.
+
+/** Run `walk` with a protection prayer that tracks the threat. */
+export async function protectedWalk(kind: ProtectionKind, threat: () => boolean, walk: () => Promise<boolean>): Promise<boolean> {
+    const host = Sustain.hook;
+    Sustain.set(async () => {
+        if (threat()) holdProtection(kind);
+        else if (QuestPrayerState.held === kind) await releaseProtection();
+        await (host ?? prayerUpkeep)();
+    });
+    try {
+        return await walk();
+    } finally {
+        Sustain.set(host);
+        await releaseProtection();
+    }
+}
+
+const outmatched = (): boolean => reader.inCombat() && Skills.effective('hitpoints') <= WALK_BLOWS * blowsComing();
+
 /** Spend at most one tick holding the running quest's protection prayer. True when a tick was spent. */
 export async function prayerUpkeep(): Promise<boolean> {
     const held = QuestPrayerState.held;
@@ -158,6 +196,10 @@ export async function prayerUpkeep(): Promise<boolean> {
         return false;
     }
     const name = protectionName(pray);
+    // Why: a press drops the click that waits on a door, so a strong account walks past weak foes without one.
+    if (pray === WALK_PRAYER && !PrayerFlick.running(name) && !outmatched()) {
+        return false;
+    }
     if (Prayer.max() < protectionLevel(pray)) {
         if (!QuestPrayerState.warned) {
             QuestPrayerState.warned = true;

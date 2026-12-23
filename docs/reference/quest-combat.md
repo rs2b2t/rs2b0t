@@ -91,9 +91,10 @@ in three shapes and `prayerUpkeep()` is called from each:
 | a `fight` step holds it | keep it up between swings, drink at the floor in or out of combat |
 | Prayer below the prayer's level | log once, fight on food alone |
 
-Doses join the float like food, drawn once. Declared only on the quests above, whose fights reach
-the account; one fought from cover needs none. Scorpion Catcher drives prayer inside its own
-fight loop and declares nothing here.
+Doses join the float like food, drawn once. A fight from cover needs no prayer. A quest that declares
+none still prays past the npcs that turn on it on its way, once five of their blows could kill.
+`protectedWalk` holds the prayer a walk needs for as long as its threat is near: Missiles past the
+Thrower Trolls, Magic past the blue dragons of Scorpion Catcher.
 
 ## Weapons
 

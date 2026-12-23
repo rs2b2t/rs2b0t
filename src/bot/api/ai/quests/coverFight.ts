@@ -13,7 +13,7 @@ import { Sustain } from '../../sustain/Sustain.js';
 import { Traversal } from '../../walking/Traversal.js';
 import { besideBody, bodyGap, CoverWatch, lureTile, type Cover } from './fight/covers.js';
 import { CAST_TICKS } from './fight/model.js';
-import { holdProtection, renewProtection } from './prayer.js';
+import { renewProtection, unprayed } from './prayer.js';
 import { atCover, castableStrike, castFromCover, castStrike, readyStrikes, spentRune } from './strikeCombat.js';
 
 type Log = (m: string) => void;
@@ -238,11 +238,5 @@ async function castDown({ what, cover, foe = followFoe(cover.ids), guard, stop =
 
 /** Fights one foe to its death from cover. False when it could not be finished; the quest reads its stage and goes again. */
 export async function fightFromCover(fight: CoverFight): Promise<boolean> {
-    if (!(await readyStrikes(fight.log))) return false;
-    holdProtection('none');
-    try {
-        return await castDown(fight);
-    } finally {
-        holdProtection(null);
-    }
+    return await readyStrikes(fight.log) && unprayed(() => castDown(fight));
 }

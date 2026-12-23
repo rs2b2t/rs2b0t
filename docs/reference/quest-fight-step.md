@@ -48,7 +48,9 @@ against a scripted fight.
    tick it did not spend send the attack again.
 
 The host waits to eat until a bite heals in full. On a small bar that is one hit from death, so
-the step itself eats once the account stands at the eat line.
+the step itself eats once the account stands at the eat line. Outside a fight step the host eats
+at [`biteLine`](../../src/bot/api/ai/quests/blows.ts), one hardest hit of every npc on the account
+up to three quarters of its bar.
 
 The leave is judged before the bite. Eating clears the attack, so after a bite the next look
 sends the attack again.

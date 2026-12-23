@@ -11,6 +11,7 @@ import type { QuestSnapshot } from '../../engine/types.js';
 import { HEAL_TICKS } from '../../fight/casts.js';
 import { DEFAULT_ATTACK_TICKS, foeByNpc, meleeExchange } from '../../fight/melee.js';
 import { fightAccount } from '../../fight/plan.js';
+import { unprayed } from '../../prayer.js';
 import { eastOfTitan, GRAIL_TILE, ITEM, TITAN_ID } from './areas.js';
 
 const titan = foeByNpc(TITAN_ID)!;
@@ -91,7 +92,7 @@ export async function fightTitan(log: (m: string) => void): Promise<boolean> {
     Game.setAutoRetaliate(false);
     Game.setCombatStyle('strength');
     try {
-        return await dance(log);
+        return await unprayed(() => dance(log));
     } finally {
         if (eastOfTitan(Game.tile())) await DirectNavigator.walk(GRAIL_TILE.TITAN_BACK);
     }

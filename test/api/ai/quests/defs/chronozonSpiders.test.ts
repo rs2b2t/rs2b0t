@@ -4,6 +4,7 @@ import { gunzipSync } from 'fflate';
 import { reader, type NpcSnapshot, type WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import { fightChronozon, SAFESPOT, BLASTS } from '#/bot/api/ai/quests/defs/familycrest/chronozon.js';
 import { FC_ID } from '#/bot/api/ai/quests/defs/familycrest/areas.js';
+import { QuestPrayerState } from '#/bot/api/ai/quests/prayer.js';
 import { GameMessages } from '#/bot/api/chatbox/gameMessages.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
@@ -68,6 +69,7 @@ test('moves away from an approaching spider during a blast and waits to loot a g
     });
     spyOn(Game, 'castOnNpc').mockImplementation(async spell => {
         expect(retaliate).toBe(false);
+        expect(QuestPrayerState.held).toBe('none');
         if (spider) expect(me.distanceTo(spider)).toBeGreaterThan(2);
         spells.push(spell);
         if (++casts > 1) GameMessages.record('Chronozon weakens...');

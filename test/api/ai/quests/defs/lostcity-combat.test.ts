@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { highestLostCityStrike, defeatTreeSpirit } from '#/bot/api/ai/quests/defs/lostcityCombat.js';
+import { QuestPrayerState } from '#/bot/api/ai/quests/prayer.js';
 import { reader } from '#/bot/adapter/ClientAdapter.js';
 import { Game } from '#/bot/api/game/Game.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
@@ -55,6 +56,7 @@ async function fightFixture(options: { runes?: Record<string, number>; winAfter?
             castOnNpc: async spell => {
                 expect(here).toEqual(safe);
                 expect(retaliate).toBe(false);
+                expect(QuestPrayerState.held).toBe('none');
                 cast.push(spell);
                 if (options.refuses) return false;
                 if (options.noConsumption) return true;

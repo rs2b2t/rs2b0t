@@ -14,6 +14,7 @@ import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { heldId } from '../../exec/prompts.js';
+import { unprayed } from '../../prayer.js';
 import { ANTIPOISON_IDS, FC_ID, FC_NPC, inChronozonLair } from './areas.js';
 
 const WEAKENS = /chronozon weakens/i;
@@ -156,7 +157,7 @@ export async function fightChronozon(log: (m: string) => void): Promise<boolean>
 }
 
 async function runFight(shed: number[], log: (m: string) => void): Promise<boolean> {
-    let poisonMark = GameMessages.mark();
+    const poisonMark = GameMessages.mark();
     if (!inPassage(Game.tile()) && !(await Traversal.walkResilient(GATE_APPROACH, { radius: 0, attempts: 3, timeoutMs: 300_000, log }))) return false;
     const here = Game.tile();
     if (!here) return false;
@@ -166,7 +167,11 @@ async function runFight(shed: number[], log: (m: string) => void): Promise<boole
         if (here.z > GATE_BEND.z && clearance(GATE_BEND, spiders()) > 2 && !(await walkClear(GATE_BEND, log))) return false;
     }
     await shedArmour(shed, log);
+    return unprayed(() => castDown(poisonMark, log));
+}
 
+async function castDown(since: number, log: (m: string) => void): Promise<boolean> {
+    let poisonMark = since;
     let spell = 0;
     let attempts = 0;
     let waitingSince = performance.now();

@@ -12,6 +12,7 @@ import { Npcs } from '../../../npcs/Npcs.js';
 import { Skills } from '../../../skills/Skills.js';
 import { Sustain } from '../../../sustain/Sustain.js';
 import { Traversal } from '../../../walking/Traversal.js';
+import { unprayed } from '../prayer.js';
 
 const STRIKES = ['Fire Strike', 'Earth Strike', 'Water Strike', 'Wind Strike'];
 export const TREE_SPIRIT_SAFESPOT = new Tile(2859, 9731, 0);
@@ -60,7 +61,10 @@ async function takeCover(log: (m: string) => void): Promise<boolean> {
     return false;
 }
 
-export async function defeatTreeSpirit(log: (m: string) => void, complete: () => Promise<boolean>): Promise<boolean> {
+export const defeatTreeSpirit = (log: (m: string) => void, complete: () => Promise<boolean>): Promise<boolean> =>
+    unprayed(() => castDown(log, complete));
+
+async function castDown(log: (m: string) => void, complete: () => Promise<boolean>): Promise<boolean> {
     if (EventSignal.pending()) return false;
     const retaliate = Game.autoRetaliateOn();
     Game.setAutoRetaliate(false);

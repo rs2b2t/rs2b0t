@@ -20,8 +20,9 @@ import { ContinueDialog } from '../../api/tasks/ContinueDialog.js';
 import { QuestEngine } from '../../api/ai/quests/engine/QuestEngine.js';
 import { QUEST_DEFS, defById } from '../../api/ai/quests/defs/index.js';
 import { DragonSupplies } from '../../api/ai/quests/defs/dragonslayer/supplies.js';
+import { biteLine } from '../../api/ai/quests/blows.js';
 import { QuestFood } from '../../api/ai/quests/food.js';
-import { prayerUpkeep, setQuestPrayer } from '../../api/ai/quests/prayer.js';
+import { prayerUpkeep, setQuestPrayer, WALK_PRAYER } from '../../api/ai/quests/prayer.js';
 import { QuestLoadout } from '../../api/ai/quests/gear.js';
 import { FOOD_OPTIONS } from '../../api/combat/food.js';
 import { LOADOUT_SETTING, selectedLoadout } from '../../api/loadout/loadoutSetting.js';
@@ -304,11 +305,13 @@ export default class AIOQuester extends TaskBot {
     }
 
     private selectFood(): SustainSelection<InvItem> | null {
+        const maxHp = Skills.level('hitpoints');
         return selectSustainConsumable(
             Inventory.items(),
             this.sustainPolicy().foods,
             Skills.effective('hitpoints'),
-            Skills.level('hitpoints')
+            maxHp,
+            biteLine(maxHp)
         );
     }
 
@@ -375,7 +378,7 @@ export default class AIOQuester extends TaskBot {
         if (runningId !== this.runningId) {
             if (runningId) this.questBookmark(runningId);
             const quest = runningId ? defById(runningId) : undefined;
-            setQuestPrayer(quest?.pray, m => this.log(`${quest?.record.name ?? 'quest'}: ${m}`));
+            setQuestPrayer(quest && (quest.pray ?? WALK_PRAYER), m => this.log(`${quest?.record.name ?? 'quest'}: ${m}`));
         }
         // Why: the engine reports no completion event, so the paint counts DONE rows appearing under it.
         const done = rows.filter(r => r.status === 'DONE').length;

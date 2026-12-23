@@ -8,33 +8,12 @@ import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { CoverCaster } from '../../coverFight.js';
-import type { ProtectionKind } from '../../engine/types.js';
 import { eatAtLine, packBites } from '../../exec/fight.js';
 import { afterDialogueAction, pickPreferred } from '../../exec/primitives.js';
 import type { Cover } from '../../fight/covers.js';
 import { foeByNpc, foePeakHit } from '../../fight/melee.js';
-import { holdProtection, prayerUpkeep, QuestPrayerState, releaseProtection } from '../../prayer.js';
+import { holdProtection, releaseProtection } from '../../prayer.js';
 import { readyStrikes } from '../../strikeCombat.js';
-
-// Why: a fixed on-at-A-off-at-B window is wrong at one end; the throwers are behind you before the stronghold door and prayer burnt after that is prayer the fight inside doesn't get.
-// Why: the walker pumps `Sustain` every pass, so borrowing the hook for the walk gives a per-tick check: up while something is shooting, down when nothing is.
-// Why: the host's own hook eats, drinks and presses the prayer that is held, so the walk only names it.
-
-/** Run `walk` with a protection prayer that tracks the threat. */
-export async function protectedWalk(kind: ProtectionKind, threat: () => boolean, walk: () => Promise<boolean>): Promise<boolean> {
-    const host = Sustain.hook;
-    Sustain.set(async () => {
-        if (threat()) holdProtection(kind);
-        else if (QuestPrayerState.held === kind) await releaseProtection();
-        await (host ?? prayerUpkeep)();
-    });
-    try {
-        return await walk();
-    } finally {
-        Sustain.set(host);
-        await releaseProtection();
-    }
-}
 
 export interface FightPlan {
     what: string;

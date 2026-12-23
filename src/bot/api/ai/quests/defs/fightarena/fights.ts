@@ -9,6 +9,7 @@ import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { ARENA_COVER, atCover, castFromCover, castStrike, readyStrikes, takeStrikeCover } from '../../strikeCombat.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
+import { unprayed } from '../../prayer.js';
 import { FA_NPC, pocketOf } from './areas.js';
 
 export interface ArenaFight {
@@ -68,7 +69,9 @@ async function drainWinDialogue(): Promise<void> {
 // Why: eating drops the target, so a pass that ate waits a tick before it casts, and from cover no blow lands for a protection prayer to stop.
 
 /** Run one arena fight to its win. */
-export async function runFight(fight: ArenaFight, log: (m: string) => void): Promise<FightResult> {
+export const runFight = (fight: ArenaFight, log: (m: string) => void): Promise<FightResult> => unprayed(() => castDown(fight, log));
+
+async function castDown(fight: ArenaFight, log: (m: string) => void): Promise<FightResult> {
     const cover = fight.cover ?? ARENA_COVER;
     const initial = target(fight.npcId);
     if (!fight.cover && initial && pocketOf(initial.networkTile()) !== 'arena') return 'unengaged';

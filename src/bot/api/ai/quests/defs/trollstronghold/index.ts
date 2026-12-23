@@ -20,6 +20,7 @@ import { followFoe } from '../../coverFight.js';
 import { COVERS } from '../../fight/covers.js';
 import { QUEST_RATIONS, questFoodNames } from '../../food.js';
 import { QuestLoadout, questWornGear } from '../../gear.js';
+import { protectedWalk } from '../../prayer.js';
 import { STRIKE_RUNES, STRIKE_STAVES, strikesLeft } from '../../strike.js';
 import { weaponOf } from '../../../../loadout/loadoutPlan.js';
 import {
@@ -41,7 +42,7 @@ import {
     trollZone,
     type TrollZone
 } from './areas.js';
-import { attackable, fight, protectedWalk } from './combat.js';
+import { attackable, fight } from './combat.js';
 import { beatsGuards, couldBeatGuards, shootsTrolls, trollSupplies } from './fights.js';
 import { TROLL_FLAG, TROLL_STAGE, readTrollStrongholdProgress } from './journal.js';
 

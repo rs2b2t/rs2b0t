@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { actions, reader } from '#/bot/adapter/ClientAdapter.js';
 import {
-    FLICK_FLOOR, holdProtection, PRAYER_FLOOR, PROTECTION_NAME, prayerUpkeep, prayerUpkeepAction, QuestPrayerState, raiseProtection,
-    releaseProtection, renewProtection, setQuestPrayer
+    FLICK_FLOOR, holdProtection, PRAYER_FLOOR, protectedWalk, PROTECTION_NAME, prayerUpkeep, prayerUpkeepAction, QuestPrayerState,
+    raiseProtection, releaseProtection, renewProtection, setQuestPrayer, unprayed, WALK_PRAYER
 } from '#/bot/api/ai/quests/prayer.js';
-import { Game } from '#/bot/api/game/Game.js';
+import { Game, PLAYER_FACE_BASE } from '#/bot/api/game/Game.js';
 import { InvItem } from '#/bot/api/inventory/Inventory.js';
 import { Prayer } from '#/bot/api/prayer/Prayer.js';
 import { PrayerFlick } from '#/bot/api/prayer/PrayerFlick.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
+import { Sustain } from '#/bot/api/sustain/Sustain.js';
 
 const base = {
     inCombat: true,
@@ -206,6 +208,63 @@ describe('prayerUpkeep', () => {
         holdProtection('melee', true);
         await releaseProtection();
         expect(calls.slice(1)).toEqual(['flick Protect from Melee', 'stop']);
+    });
+
+    describe('in a quest that declares no prayer', () => {
+        const ICE_WARRIOR = 125;
+        let hitpoints = 40;
+
+        beforeEach(() => {
+            hitpoints = 40;
+            setQuestPrayer(WALK_PRAYER, null);
+            spyOn(Skills, 'effective').mockImplementation(() => hitpoints);
+            spyOn(reader, 'selfSlot').mockReturnValue(7);
+            spyOn(reader, 'npcs').mockReturnValue([{
+                id: ICE_WARRIOR, index: 1, name: 'Ice warrior', tile: { x: 3049, z: 9567, level: 0 }, distance: 1, level: 57, size: 1, ops: ['Attack'],
+                anim: -1, inCombat: false, health: 0, totalHealth: 0, faceEntity: PLAYER_FACE_BASE + 7
+            }]);
+        });
+
+        test('Protect from Melee goes up once five of the blows coming could kill, and stays to the end of the fight', async () => {
+            await prayerUpkeep();
+            expect(calls).toEqual([]);
+            hitpoints = 30;
+            await prayerUpkeep();
+            hitpoints = 40;
+            await prayerUpkeep();
+            expect(calls).toEqual(['flick Protect from Melee']);
+            inCombat = false;
+            await prayerUpkeep();
+            expect(calls.slice(1)).toEqual(['stop']);
+        });
+
+        test('a prayer that something else put up is left up', async () => {
+            up = true;
+            await prayerUpkeep();
+            expect(calls).toEqual([]);
+        });
+
+        test('nothing goes up in a leg that does without', async () => {
+            hitpoints = 10;
+            expect(await unprayed(() => prayerUpkeep())).toBe(false);
+            expect(calls).toEqual([]);
+            await prayerUpkeep();
+            expect(calls).toEqual(['flick Protect from Melee']);
+        });
+    });
+
+    test('a guarded walk holds its prayer while the threat is near, and runs the hook it borrowed', async () => {
+        const held: unknown[] = [];
+        const host = async () => { held.push(QuestPrayerState.held); };
+        let near = false;
+        Sustain.set(host);
+        expect(await protectedWalk('magic', () => near, async () => {
+            for (near of [false, true, false]) await Sustain.run();
+            return true;
+        })).toBe(true);
+        expect(held).toEqual([null, 'magic', null]);
+        expect(Sustain.hook).toBe(host);
+        Sustain.set(null);
     });
 
     test('a flicked prayer drinks only near empty', async () => {
