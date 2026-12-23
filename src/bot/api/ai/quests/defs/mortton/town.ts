@@ -202,24 +202,6 @@ export async function readDiary(log: (m: string) => void): Promise<boolean> {
     return read;
 }
 
-// Why: the table hands out its 3 herbs once per player, so a search that finds nothing is a dead end.
-
-/** Search the smashed table for the 2 tarromin the serums need. */
-export async function searchTable(log: (m: string) => void): Promise<boolean> {
-    const before = Inventory.countById(SM_ID.UNID_TARROMIN);
-    const found = await promptLoc({
-        name: SM_LOC.TABLE,
-        op: 'Search',
-        near: SM_TILE.TABLE,
-        id: SM_LOC_ID.TABLE,
-        within: 8,
-        expect: () => Inventory.countById(SM_ID.UNID_TARROMIN) > before,
-        expectMs: 15_000
-    }, log);
-    await Modals.closeIfOpen();
-    return found;
-}
-
 // Why: every unid renders as "Herb", so the tarromin is picked out of the pack by id.
 
 /** Identify one held unidentified tarromin. */
