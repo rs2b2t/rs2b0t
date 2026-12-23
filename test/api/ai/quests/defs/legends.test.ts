@@ -6,6 +6,7 @@ import { decide, legends } from '#/bot/api/ai/quests/defs/legends/index.js';
 import { legendsPocket } from '#/bot/api/ai/quests/defs/legends/pockets.js';
 
 import { FOOD_FOR_SLOT, KEEP_IDS, LQ_FOODS, PRAYER_POTIONS, SHOP_GP, coinTopUp, potionTopUp } from '#/bot/api/ai/quests/defs/legends/supplies.js';
+import { mineGem } from '#/bot/api/ai/quests/defs/legends/gather.js';
 import { dropTrialRocks } from '#/bot/api/ai/quests/defs/legends/trials.js';
 import { replaceMap } from '#/bot/api/ai/quests/defs/legends/guild.js';
 import * as questSteps from '#/bot/api/ai/quests/exec/steps.js';
@@ -1060,6 +1061,54 @@ describe('Legends Quest decide', () => {
         const full = atTheGemRocks([LQ_ID.OPAL, LQ_ID.UNCUT_OPAL, LQ_ID.UNCUT_OPAL]);
         expect(name(decide({ ...full, freeSlots: 0 }))).toBe('custom:drop what the quest has no use for');
         expect(name(decide({ ...full, freeSlots: 3 }))).toBe('custom:mine a gem (6 of seven still missing)');
+    });
+
+    test('the banked gems come out in one draw, as many as the pack has room for', () => {
+        const bankIds = [LQ_ID.OPAL, LQ_ID.SAPPHIRE, LQ_ID.DIAMOND];
+        const short = { ...atTheGemRocks([LQ_ID.JADE]), bankIds: itemCounts(bankIds) };
+        const drawn = (freeSlots: number): unknown => {
+            const next = decide({ ...short, freeSlots });
+            return next.kind === 'withdraw' ? next.items.map(item => [item.id, item.qty]) : name(next);
+        };
+        expect(drawn(8)).toEqual(bankIds.map(id => [id, 1]));
+        expect(drawn(2)).toEqual(bankIds.slice(0, 2).map(id => [id, 1]));
+    });
+
+    test('the chisel is fetched with the pickaxe, before the walk to the gem rocks', () => {
+        const toolless = without(atTheGemRocks([]), [LQ_ID.CHISEL, LQ_ID.RUNE_PICKAXE]);
+        const stocked = { ...toolless, bankIds: itemCounts([LQ_ID.CHISEL, LQ_ID.RUNE_PICKAXE]) };
+        const carrying = (...ids: number[]): QuestStep => decide({ ...stocked, invIds: new Map([...toolless.invIds!, ...itemCounts(ids)]) });
+        expect(carrying()).toMatchObject({ kind: 'withdraw', items: [{ id: LQ_ID.CHISEL }] });
+        expect(carrying(LQ_ID.CHISEL)).toMatchObject({ kind: 'withdraw', items: [{ id: LQ_ID.RUNE_PICKAXE }] });
+        expect(name(carrying(LQ_ID.CHISEL, LQ_ID.RUNE_PICKAXE))).toBe('custom:mine a gem (7 of seven still missing)');
+        expect(decide(toolless)).toMatchObject({ kind: 'buy', item: 'Chisel' });
+    });
+
+    // Why: `get_ore_gem_rock` changes the rock for whoever wins the roll, and it takes 200 ticks to come back.
+    test('a gem rock another player empties ends the wait, and the next one is mined', async () => {
+        const rocks = [1, -2].map(dx => ({ id: 2111, tile: LQ_TILE.GEM_ROCKS.translate(dx, 0) }));
+        const pack: InvItem[] = [];
+        const waits: boolean[] = [];
+        const spies = [
+            spyOn(Game, 'tile').mockReturnValue(LQ_TILE.GEM_ROCKS),
+            spyOn(Traversal, 'walkResilient').mockResolvedValue(true),
+            spyOn(Execution, 'delayTicks').mockResolvedValue(undefined),
+            spyOn(Execution, 'delayUntil').mockImplementation(async predicate => { waits.push(predicate()); return waits.at(-1)!; }),
+            spyOn(Inventory, 'items').mockImplementation(() => pack),
+            spyOn(reader, 'locs').mockImplementation(() => rocks.map(({ id, tile }) =>
+                ({ id, tile, typecode: id, name: 'Rocks', distance: tile.distanceTo(LQ_TILE.GEM_ROCKS), ops: ['Mine'] }))),
+            spyOn(Loc.prototype, 'interact').mockImplementation(function (this: Loc) {
+                rocks.find(rock => rock.tile.equals(this.tile()))!.id = 450;
+                if (waits.length > 0) pack.push(new InvItem({ id: LQ_ID.UNCUT_OPAL, slot: 0, name: null, ops: [], count: 1, comId: 3214 }));
+                return true;
+            })
+        ];
+        try {
+            expect(await mineGem(() => {})).toBe(true);
+            expect(waits).toEqual([true, true]);
+        } finally {
+            for (const spy of spies) spy.mockRestore();
+        }
     });
 
     // Why: an uncut gem whose stone has not been cut yet is the chisel step's input, not junk, and dropping it re-mines the rarest roll on the rock.

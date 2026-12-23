@@ -35,8 +35,11 @@ export async function mineGem(log: (m: string) => void): Promise<boolean> {
             // Every rock is depleted; they come back on a 200-tick respawn.
             continue;
         }
+        const at = rock.tile();
+        // Why: the rock empties for whoever wins it, so once it has changed there is no gem left in it to wait for.
+        const empty = (): boolean => !Locs.query().where(l => l.id === GEM_ROCK_ID && l.tile().equals(at)).exists();
         if (await rock.interact('Mine')) {
-            await Execution.delayUntil(() => uncutHeld() > before, 20_000);
+            await Execution.delayUntil(() => uncutHeld() > before || empty(), 20_000);
         }
         await Execution.delayTicks(1);
     }
