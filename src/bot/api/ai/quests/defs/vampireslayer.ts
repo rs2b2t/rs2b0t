@@ -68,6 +68,9 @@ const COFFIN_CLOSED_ID = 2614;
 
 const COIN_FLOAT = 5000;
 const COIN_RESERVE = 2000;
+const BEER_GP = 2;
+const HAMMER_GP = 100;
+const SWORD_GP = 1000;
 
 const DRAYNOR_BANK = new Tile(3093, 3243, 0);
 // Why: a Defence 1, 29 HP account fighting on food died to the Count four times running; Protect from Melee blocks his hits, so it stands in for the levels.
@@ -173,12 +176,14 @@ function normalizePack(snap: QuestSnapshot): QuestStep | null {
         : null;
 }
 
-function sourceCoins(snap: QuestSnapshot): QuestStep | null {
+/** Coins from the bank up to the float, or nothing when the pack pays `price` and the bank is empty. */
+function sourceCoins(snap: QuestSnapshot, price: number): QuestStep | null {
     const inPack = heldCount(snap, 'Coins');
     // One 5k withdrawal covers the beer, hammer, sword and kebabs; don't cross the map to refill a couple of coins.
     if (inPack >= COIN_RESERVE) return null;
     const inBank = banked(snap, 'Coins');
-    if (inBank <= 0) return waitStep('need coins for Vampire Slayer supplies');
+    // Why: a new account may own less than the reserve, and waiting for more coins never brings any.
+    if (inBank <= 0) return inPack >= price ? null : waitStep('need coins for Vampire Slayer supplies');
     const space = inPack === 0 ? makeSpace(snap, 1) : null;
     return space ?? withdraw([{ name: 'Coins', qty: Math.min(COIN_FLOAT - inPack, inBank) }]);
 }
@@ -389,7 +394,7 @@ function stageTwo(snap: QuestSnapshot, area: VampireSlayerArea): QuestStep {
         if (banked(snap, ITEM.BEER) > 0) {
             return makeSpace(snap, 1) ?? withdraw([{ name: ITEM.BEER, qty: 1 }]);
         }
-        const coins = sourceCoins(snap);
+        const coins = sourceCoins(snap, BEER_GP);
         return coins ?? customStep('buy Dr Harlow a Beer', buyBeer);
     }
 
@@ -397,8 +402,8 @@ function stageTwo(snap: QuestSnapshot, area: VampireSlayerArea): QuestStep {
     if (garlic) return garlic;
 
     const hammer = sourceBankedOr(snap, ITEM.HAMMER, () => {
-        const coins = sourceCoins(snap);
-        return coins ?? { kind: 'buy', item: ITEM.HAMMER, qty: 1, shop: VARROCK_GENERAL, estGp: 100 };
+        const coins = sourceCoins(snap, HAMMER_GP);
+        return coins ?? { kind: 'buy', item: ITEM.HAMMER, qty: 1, shop: VARROCK_GENERAL, estGp: HAMMER_GP };
     });
     if (hammer) return hammer;
 
@@ -407,9 +412,9 @@ function stageTwo(snap: QuestSnapshot, area: VampireSlayerArea): QuestStep {
         if (weapon) return { kind: 'equip', item: weapon };
         const inBank = bankWeapon(snap);
         if (inBank) return makeSpace(snap, 1) ?? withdraw([{ name: inBank, qty: 1 }]);
-        const coins = sourceCoins(snap);
+        const coins = sourceCoins(snap, SWORD_GP);
         if (coins) return coins;
-        return { kind: 'buy', item: ITEM.SWORD, qty: 1, shop: VARROCK_SWORDS, estGp: 1000 };
+        return { kind: 'buy', item: ITEM.SWORD, qty: 1, shop: VARROCK_SWORDS, estGp: SWORD_GP };
     }
 
     const short = countFloorShortfall(snap);
