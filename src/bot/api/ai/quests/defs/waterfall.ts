@@ -1392,6 +1392,8 @@ export const waterfall: QuestModule = {
     hops: WATERFALL_HOPS,
     tools: ['glarial', 'a key', 'rope', 'book on baxtorian', 'air rune', 'earth rune', 'water rune', 'coins'],
     ownsInventory: true,
+    // Why: nothing here has to be killed, and the server's own attack click replaces a click on a door, a ladder or a coffin.
+    autoRetaliate: false,
     readStage: readWaterfallStage,
     sustain: { foods: ['Cake', 'Bread', 'Chocolate slice'], eatBelowHp: 1 },
     decide

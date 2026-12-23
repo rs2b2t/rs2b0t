@@ -110,7 +110,7 @@ const snap = (x = 3093, z = 3243, inv: [string, number][] = []): QuestSnapshot =
     stage: 2, tile: { x, z, level: 0 }
 });
 
-for (const id of ['blackknight', 'squire', 'arena', 'ball', 'horror', 'haunted']) {
+for (const id of ['blackknight', 'squire', 'arena', 'ball', 'horror', 'haunted', 'waterfall']) {
     test(`${id} keeps retaliation off for deliberate non-retaliating routes and fights`, async () => {
         const { state } = fixture();
         state.retaliate = true;
