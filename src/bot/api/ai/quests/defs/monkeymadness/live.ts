@@ -300,13 +300,19 @@ export async function disguiseOn(log: Log): Promise<boolean> {
     return wornId(MM_OBJ.GREEGREE);
 }
 
-/** Put any greegree back in the pack, eating for a slot when the pack is full (a full pack drops it). */
+/** Put a worn item back in the pack, eating for a slot when the pack is full (a full pack drops it); true once it is off. */
+export async function takeOff(id: number, log: Log): Promise<boolean> {
+    const item = Equipment.items().find(worn => worn.id === id);
+    if (!item?.name) return true;
+    if (Inventory.free() === 0) await eatOne(true);
+    if (Inventory.free() > 0 && (await Equipment.unequip(item.name))) return true;
+    log(`${item.name} would not come off`);
+    return false;
+}
+
+/** Put any greegree back in the pack. */
 export async function disguiseOff(log: Log): Promise<void> {
-    for (const item of Equipment.items()) {
-        if (!MM_GREEGREES.includes(item.id) || !item.name) continue;
-        if (Inventory.free() === 0) await eatOne(true);
-        if (!(await Equipment.unequip(item.name))) log(`${item.name} would not come off`);
-    }
+    for (const id of MM_GREEGREES) await takeOff(id, log);
 }
 
 /** Teleport off the atoll by whatever the pack pays for; true once off it. */

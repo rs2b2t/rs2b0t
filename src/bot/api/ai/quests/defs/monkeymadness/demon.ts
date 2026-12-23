@@ -14,7 +14,7 @@ import { strikeSpell } from '../../strike.js';
 import { MM_NPC, MM_OBJ, MM_QUEST, inArena } from './areas.js';
 import { leaveUnder, unjail } from './atoll.js';
 import { dosePoints, prayerDoses } from './kit.js';
-import { clickWalk, disguiseOff, eatOne, heldId, here, protect, sipPrayer, stopped, type Log } from './live.js';
+import { clickWalk, disguiseOff, eatOne, heldId, here, protect, sipPrayer, stopped, takeOff, wornId, type Log } from './live.js';
 
 // Why: the demon casts a wave every 4 ticks, up to 31 and 0 under Protect from Magic decided on the cast's tick, and inside 2 tiles half its blows are melee the prayer does not stop (mm_demon.rs2 mm_demon_attack).
 
@@ -35,12 +35,28 @@ const EXIT_POINTS = 20;
 const SPARE_DOSES = 4;
 /** Out of its melee: the demon's centre (its tile plus 1,1) is kept more than this many tiles off. */
 const MELEE_REACH = 3;
+/** Ticks from the sigil's Wear to its teleport, and two spare. */
+const SIGIL_TICKS = 12;
 
 const STRIKE_MAX: Record<string, number> = { 'Wind Strike': 2, 'Water Strike': 4, 'Earth Strike': 6, 'Fire Strike': 8 };
 
 /** Doses a held-prayer fight wants at a Prayer level: 20 points a minute for the arena's 20 minutes, less the bar, plus 4 spare. */
 export function demonDoses(prayerLevel: number): number {
     return Math.ceil((20 * 20 - prayerLevel) / dosePoints(prayerLevel)) + SPARE_DOSES;
+}
+
+// Why: only the Wear of a sigil in the pack starts its teleport (mm_demon.rs2 opheld2), and the one worn on an earlier visit stays on until it is taken off.
+
+/** What the sigil needs next: its Wear, to come off first, or to be found. */
+export function sigilStep(held: number, worn: boolean): 'wear' | 'take off' | 'missing' {
+    if (held > 0) return 'wear';
+    return worn ? 'take off' : 'missing';
+}
+
+/** Puts a sigil worn on an earlier visit back in the pack, once any teleport of its own is past. */
+export async function sigilOff(log: Log): Promise<boolean> {
+    if (await Execution.delayUntilTicks(() => inArena(here()), SIGIL_TICKS)) return true;
+    return takeOff(MM_OBJ.SIGIL, log);
 }
 
 export interface DemonReading {
@@ -112,6 +128,7 @@ export async function demonLeg(log: Log): Promise<boolean> {
         await unjail(log);
         await leaveUnder(log);
         await disguiseOff(log);
+        if (sigilStep(heldId(MM_OBJ.SIGIL), wornId(MM_OBJ.SIGIL)) === 'take off' && !(await takeOff(MM_OBJ.SIGIL, log))) return false;
         for (let sip = 0; sip < 8 && (await sipPrayer(true)); sip++);
         const exit = spellTeleportPaid(Skills.level('magic'), id => Inventory.countById(id));
         const notReady = demonReady(Prayer.max(), Prayer.points(), heldDoses(), demonDoses(Prayer.max()) - SPARE_DOSES, Skills.level('hitpoints') * Skills.hpFraction(), exit);

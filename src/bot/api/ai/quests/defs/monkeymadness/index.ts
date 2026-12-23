@@ -14,7 +14,7 @@ import {
     audienceLeg, caveLegFromStart, childLeg, denturesLeg, disguiseLeg, garkorLeg, leaveIslands, leaveZooCage, offAtoll, smithLeg, stringLeg, zooLeg,
     zooknockLeg, type ZooknockErrand
 } from './atoll.js';
-import { demonDoses, demonLeg } from './demon.js';
+import { demonDoses, demonLeg, sigilOff, sigilStep } from './demon.js';
 import { readMonkeyMadnessProgress } from './journal.js';
 import {
     ATOLL_KEEP, MM_SPENT, MM_TOOLS, atollDeposit, atollKitStep, banked, held, owned, prayerDoses, worn, type KitLine, type KitPlan
@@ -219,10 +219,15 @@ function zooStep(snap: QuestSnapshot, stage: number): QuestStep {
 }
 
 function demonStep(snap: QuestSnapshot, stage: number): QuestStep {
-    if (inArena(snap.tile)) return leg('Monkey Madness: the Jungle Demon', stage, demonLeg);
-    if (!owned(snap, MM_OBJ.SIGIL)) return atollTrip(snap, stage, [], { reserve: 1, why: 'a new sigil from Waymottin' }, zooknock(stage, 'waymottin'));
+    // Why: a refused leg is a wait, and a wait in the arena stands in front of the demon, so the leg is never refused there.
+    if (inArena(snap.tile)) return customStep('Monkey Madness: the Jungle Demon', demonLeg);
+    const sigil = sigilStep(held(snap, MM_OBJ.SIGIL), worn(snap, MM_OBJ.SIGIL));
+    if (sigil === 'take off') return leg('Monkey Madness: the worn sigil back in the pack', stage, sigilOff);
+    if (sigil === 'missing' && (inAway(snap.tile) || (snap.bankKnown && banked(snap, MM_OBJ.SIGIL) === 0))) {
+        return atollTrip(snap, stage, [], { reserve: 1, why: 'a new sigil from Waymottin' }, zooknock(stage, 'waymottin'));
+    }
     if (inArenaBelow(snap.tile) || inAway(snap.tile)) {
-        if (held(snap, MM_OBJ.SIGIL) > 0 && prayerDoses(snap.invIds) >= demonDoses(snap.prayerLevel ?? 37) - 4 && carriedRations(snap) >= 6) {
+        if (prayerDoses(snap.invIds) >= demonDoses(snap.prayerLevel ?? 37) - 4 && carriedRations(snap) >= 6) {
             return leg('Monkey Madness: the Jungle Demon', stage, demonLeg);
         }
         return leg('Monkey Madness: home for the demon kit', stage, leaveIslands);
@@ -239,7 +244,7 @@ function demonStep(snap: QuestSnapshot, stage: number): QuestStep {
 /** The whole quest, before the islands' guards: a bank step decided away from the mainland walks home first, and the floor takes the account off. */
 function atollSafe(snap: QuestSnapshot, step: QuestStep): QuestStep {
     const stage = snap.progress?.stage ?? -1;
-    if (onAtoll(snap.tile) && carriedRations(snap) < ATOLL_FOOD_FLOOR && step.kind !== 'done') {
+    if (onAtoll(snap.tile) && !inArena(snap.tile) && carriedRations(snap) < ATOLL_FOOD_FLOOR && step.kind !== 'done') {
         return leg('Monkey Madness: off the atoll (food floor)', stage, log => offAtoll(`${carriedRations(snap)} food, under ${ATOLL_FOOD_FLOOR}`, log));
     }
     if (inAway(snap.tile) && ['scanBank', 'withdraw', 'deposit', 'buy'].includes(step.kind)) {
