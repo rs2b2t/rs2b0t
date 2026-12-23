@@ -19,6 +19,7 @@ const TARGET_RSA: Record<string, { rsae: string; rsan: string }> = {
             process.env.LOCAL_RSAN ??
             '135523076496100112838368820296627333081299340012903560093710594598681655098748405760144616526347126272127045237860467661349157596468705435014708178676542187051745346055229544524388140867808854007219907874939518784380039390430841371837588073879981616508242779530473286487605800927487856120184640386127488369021'
     },
+    nextgen: { rsae: '65537', rsan: process.env.NEXTGEN_RSAN ?? '' },
     proxy: { rsae: '65537', rsan: process.env.LIVE_RSAN ?? '' },
     live: {
         rsae: '65537',
@@ -37,6 +38,7 @@ if (!(TARGET_NAME in TARGET_RSA)) {
 }
 
 const rsa = TARGET_RSA[TARGET_NAME] ?? TARGET_RSA.local;
+if (TARGET_NAME === 'nextgen' && !/^[1-9]\d{249,}$/.test(rsa.rsan)) throw Error('NextGen requires the public v1 login modulus');
 if ((TARGET_NAME === 'live' || TARGET_NAME === 'proxy' || TARGET_NAME === 'prod') && rsa.rsan === '') {
     const envVar = TARGET_NAME === 'prod' ? 'PROD_RSAN' : 'LIVE_RSAN';
     console.error(`TARGET=${TARGET_NAME} requires ${envVar} (rs2b2t rotated modulus). Aborting.`);
@@ -94,7 +96,7 @@ for (const [entry, output, workerUrlDefine] of entrypoints) {
 
     fs.writeFileSync(join(out, output), source);
     fs.writeFileSync(join(out, `${output}.map`), sourcemap);
-    if (workerUrlDefine && TARGET_NAME === 'prod') {
+    if (workerUrlDefine && (TARGET_NAME === 'prod' || TARGET_NAME === 'nextgen')) {
         const hash = createHash('sha256').update(source).digest('hex').slice(0, 10);
         define[workerUrlDefine] = JSON.stringify(`./${output}?v=${hash}`);
     }

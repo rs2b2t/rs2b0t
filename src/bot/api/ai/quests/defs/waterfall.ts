@@ -786,7 +786,7 @@ async function pebbleLeg(log: (message: string) => void): Promise<boolean> {
         return Execution.delayUntil(() => (Game.tile()?.z ?? 0) >= 9576, 8000);
     }
     if (!(await Traversal.walkResilient(GOLRIE_STAND, { radius: 2, attempts: 3, timeoutMs: 60_000, log }))) return false;
-    if (!(await talkThrough('Golrie', [], log))) return false;
+    if (!(await talkThrough('Golrie', [], log, 5000))) return false;
     return liveCount(ITEM.PEBBLE) > 0;
 }
 
@@ -1361,6 +1361,7 @@ export const waterfall: QuestModule = {
     tools: ['glarial', 'a key', 'rope', 'book on baxtorian', 'air rune', 'earth rune', 'water rune', 'coins'],
     ownsInventory: true,
     readStage: readWaterfallStage,
+    travelArea: waterfallArea,
     sustain: { foods: ['Cake', 'Bread', 'Chocolate slice'], eatBelowHp: 1 },
     decide
 };

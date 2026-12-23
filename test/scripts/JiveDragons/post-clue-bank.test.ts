@@ -45,7 +45,7 @@ test('post-clue banking replaces the entire trail pack with the configured drago
         return moved > 0;
     };
     spyOn(Bank, 'withdraw').mockImplementation((name, op) => withdraw(name, op === 'Withdraw-10' ? 10 : op === 'Withdraw-5' ? 5 : 1));
-    spyOn(Bank, 'withdrawX').mockImplementation(async (name, count) => withdraw(name, count));
+    spyOn(Bank, 'withdrawX').mockImplementation(async (name, count) => typeof name === 'string' && withdraw(name, count));
     (bot as JiveDragons).clueRestock = true;
 
     await task('BankRun').execute();

@@ -1,4 +1,4 @@
-let provider: (() => boolean) | null = null;
+let provider: ((includeHandling: boolean) => boolean) | null = null;
 /** Extra OR-clause for script-local interrupts (e.g. AIOQuester Skip or death). */
 let interrupt: (() => boolean) | null = null;
 
@@ -8,7 +8,7 @@ let interrupt: (() => boolean) | null = null;
  * @see docs/decisions/clue-host-yielding.md
  */
 export const EventSignal = {
-    setProvider(p: () => boolean): void {
+    setProvider(p: (includeHandling: boolean) => boolean): void {
         provider = p;
     },
 
@@ -20,7 +20,7 @@ export const EventSignal = {
         interrupt = p;
     },
 
-    pending(): boolean {
-        return (provider !== null && provider()) || (interrupt !== null && interrupt());
+    pending(options?: { includeHandling: boolean }): boolean {
+        return (provider !== null && provider(options?.includeHandling ?? false)) || (interrupt !== null && interrupt());
     }
 };

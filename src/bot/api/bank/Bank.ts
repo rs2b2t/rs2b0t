@@ -4,14 +4,42 @@ import { Input } from '../../input/Input.js';
 import { lockedBankAt, type BankNpcAccess, type BankObjectAccess } from './BankLocations.js';
 import { Execution } from '../execution/Execution.js';
 import { Reachability } from '../../event/webwalk/geometry/Reachability.js';
+import { WalkExecutor } from '../../event/webwalk/WalkExecutor.js';
 import { Traversal } from '../walking/Traversal.js';
 import { type Loc, Locs } from '../locs/Locs.js';
 import { Npcs } from '../npcs/Npcs.js';
 import { ChatDialog } from '../ui/dialogue/ChatDialog.js';
 import { backpackCapacity, backpackSnapshots, Inventory } from '../inventory/Inventory.js';
+import { ambiguousItemName, liveCatalog, notedId } from '../market/catalog.js';
 import { withdrawOp } from './bankOps.js';
 
 export { withdrawOp };
+
+const BANK_CERT_VARP = 115;
+
+export async function selectNoteMode(on: boolean): Promise<boolean> {
+    const selected = () => reader.varp(BANK_CERT_VARP) === Number(on);
+    if (!Bank.isOpen()) return false;
+    if (selected()) return true;
+    if (!actions.ifButton(on ? 5386 : 5387)) return false;
+    await Execution.delayUntil(() => !Bank.isOpen() || selected(), 2500);
+    return Bank.isOpen() && selected();
+}
+
+function bankRow(item: string | number): InvItemSnapshot | undefined {
+    const rows = reader.bankItems();
+    if (typeof item === 'number') return rows.find(row => row.id === item);
+    if (ambiguousItemName(item)) return undefined;
+    const name = item.toLowerCase();
+    const matches = rows.filter(row => row.name?.toLowerCase() === name);
+    return matches.length === 1 ? matches[0] : undefined;
+}
+
+async function withdrawItem(item: string, op: string): Promise<boolean> {
+    if (!await selectNoteMode(false)) return false;
+    const row = bankRow(item);
+    return !!row && clickInvButtonById(reader.bankItems(), row.id, op);
+}
 
 let pendingClose: { readonly baseline: ModalCloseObservation; readonly side: number } | null = null;
 
@@ -114,13 +142,9 @@ export const Bank = {
         if (generation < 0) {
             return false;
         }
-        await Execution.delayUntil(
-            () => !Bank.isOpen() || reader.bankSnapshotGeneration() > generation,
-            timeoutMs
-        );
-        return Bank.isOpen()
-            && reader.bankSnapshotReady()
-            && reader.bankSnapshotGeneration() > generation;
+        const refreshed = () => reader.bankSnapshotGeneration() > generation && reader.bankSnapshotReady();
+        await Execution.delayUntil(() => !Bank.isOpen() || refreshed(), timeoutMs);
+        return Bank.isOpen() && refreshed();
     },
 
     /** @internal */
@@ -159,11 +183,7 @@ export const Bank = {
 
     // bank_main:com_93/94 (5386/5387) = Note/Item; opening the bank resets to Item, so set after opening
     async setNoteMode(on: boolean): Promise<void> {
-        if (!Bank.isOpen()) {
-            return;
-        }
-        actions.ifButton(on ? 5386 : 5387);
-        await Execution.delayTicks(1);
+        await selectNoteMode(on);
     },
 
     items(): InvItemSnapshot[] {
@@ -186,67 +206,20 @@ export const Bank = {
     },
 
     withdraw(name: string, op: string = 'Withdraw-1'): boolean | Promise<boolean> {
-        return clickInvButton(reader.bankItems(), name, op);
+        return withdrawItem(name, op);
     },
 
     withdrawById(id: number, op: string = 'Withdraw-1'): boolean | Promise<boolean> {
         return clickInvButtonById(reader.bankItems(), id, op);
     },
 
-    async withdrawX(name: string, count: number): Promise<boolean> {
-        if (count <= 0) {
-            return true;
-        }
-        if (!(await bankBackpackReady())) {
-            return false;
-        }
-        const wanted = name.toLowerCase();
-        const invCount = (): number => backpackSnapshots()
-            .filter(item => item.name?.toLowerCase() === wanted)
-            .reduce((sum, item) => sum + item.count, 0);
-        const item = reader.bankItems().find(i => i.name?.toLowerCase() === wanted);
-        if (!item) {
-            return false;
-        }
-        const before = invCount();
-        const available = Math.max(0, item.count);
-        if (available === 0) {
-            return false;
-        }
-        const take = Math.min(count, available);
-        const target = before + take;
-        // Withdraw-1/5/10 skip the count dialog (more reliable than X).
-        if (take === 1 || take === 5 || take === 10) {
-            const fixedOp = item.ops.find(
-                (o): o is string => o !== null && new RegExp(`withdraw[\\s-]*${take}\\b`, 'i').test(o)
-            );
-            if (fixedOp) {
-                if (!(await clickInvButton(reader.bankItems(), name, fixedOp))) {
-                    return false;
-                }
-                return Execution.delayUntil(
-                    () => invCount() >= target || (invCount() > before && backpackFull()),
-                    4000
-                );
-            }
-        }
-        const xOp = item.ops.find((o): o is string => o !== null && /withdraw[\s-]*x/i.test(o));
-        if (!xOp) {
-            return false;
-        }
-        if (!(await clickInvButton(reader.bankItems(), name, xOp))) {
-            return false;
-        }
-        if (!(await Execution.delayUntil(() => reader.countDialogOpen(), 3000))) {
-            return false;
-        }
-        if (!actions.answerCountDialog(take)) {
-            return false;
-        }
-        return Execution.delayUntil(
-            () => invCount() >= target || (invCount() > before && backpackFull()),
-            4000
-        );
+    async withdrawX(item: string | number, count: number, form: 'unnoted' | 'noted' = 'unnoted'): Promise<boolean> {
+        if (count <= 0) return true;
+        const row = bankRow(item);
+        if (!row) return false;
+        const expected = form === 'noted' ? notedId(liveCatalog(), row.id) : row.id;
+        if (expected === null) return false;
+        return Bank.withdrawXById(row.id, count, expected);
     },
 
     // Why: in note mode the pack receives the noted obj with a different id, so `landsAsId` says what to watch for; without it the wait times out on a withdraw that worked.
@@ -257,9 +230,8 @@ export const Bank = {
         if (!(await bankBackpackReady())) {
             return false;
         }
-        const invCount = (): number => backpackSnapshots()
-            .filter(item => item.id === landsAsId)
-            .reduce((sum, item) => sum + item.count, 0);
+        if (!await selectNoteMode(landsAsId !== id)) return false;
+        const invCount = (): number => Inventory.countById(landsAsId);
         const item = reader.bankItems().find(i => i.id === id);
         if (!item) {
             return false;
@@ -280,7 +252,7 @@ export const Bank = {
             if (!(await Execution.delayUntil(() => reader.countDialogOpen(), 3000))) {
                 return false;
             }
-            if (!actions.answerCountDialog(count)) {
+            if (!actions.answerCountDialog(take)) {
                 return false;
             }
         }
@@ -298,10 +270,8 @@ export const Bank = {
         if (!(await bankBackpackReady())) {
             return false;
         }
-        const wanted = typeof name === 'string' ? name.toLowerCase() : name;
-        const matches = (i: InvItemSnapshot): boolean => typeof wanted === 'number'
-            ? i.id === wanted : i.name?.toLowerCase() === wanted;
-        const item = reader.bankItems().find(matches);
+        if (!(await selectNoteMode(false))) return false;
+        const item = bankRow(name);
         if (!item || item.count <= 0) {
             return false;
         }
@@ -311,7 +281,7 @@ export const Bank = {
         }
         const allOp = withdrawOp(item.ops, 'all');
         if (allOp) {
-            const count = (): number => backpackSnapshots().filter(matches).reduce((sum, i) => sum + i.count, 0);
+            const count = (): number => Inventory.countById(item.id);
             const before = count();
             const target = before + Math.min(want, item.count);
             if (!(await Bank.withdrawById(item.id, allOp))) {
@@ -322,7 +292,7 @@ export const Bank = {
                 4000
             );
         }
-        return typeof name === 'number' ? Bank.withdrawXById(name, want) : Bank.withdrawX(name, want);
+        return Bank.withdrawXById(item.id, want);
     },
 
     deposit(name: string, op: string = 'Deposit-1'): boolean | Promise<boolean> {
@@ -349,7 +319,12 @@ export const Bank = {
         await Bank.depositAllMatching(() => true);
     },
 
-    async depositAllMatching(match: (name: string, id: number) => boolean, log?: (msg: string) => void, batchSize: 1 | 5 = 1): Promise<void> {
+    async depositAllMatching(
+        match: (name: string, id: number) => boolean,
+        log?: (msg: string) => void,
+        batchSize: 1 | 5 = 1,
+        { stopOnStall = false } = {}
+    ): Promise<void> {
         for (let guard = 0; guard < 32; guard++) {
             let items = reader.bankSideItems();
             if (items.length === 0 && Bank.isOpen() && !reader.bankSideSnapshotReady()) {
@@ -373,7 +348,7 @@ export const Bank = {
                 return !Bank.isOpen() || [...batch.values()].some(item =>
                     !current.some(row => row.slot === item.slot && row.id === item.id && row.count === item.count));
             }, 2000);
-            if (!Bank.isOpen() || (!changed && batchSize > 1)) return;
+            if (!Bank.isOpen() || (!changed && (stopOnStall || batchSize > 1))) return;
         }
     },
 
@@ -454,7 +429,7 @@ export const Bank = {
         return openedReady(log);
     },
 
-    async openNearestAccess(access: BankObjectAccess, log?: (msg: string) => void): Promise<boolean> {
+    async openNearestAccess(access: BankObjectAccess, log?: (msg: string) => void, onWalkInterrupted?: () => void): Promise<boolean> {
         if (Bank.isOpen()) {
             return openedReady(log);
         }
@@ -487,15 +462,14 @@ export const Bank = {
             }
         }
 
-        return Bank.isOpen() ? openedReady(log) : Bank.openNearest(access.name, access.op, log);
+        return Bank.isOpen() ? openedReady(log) : Bank.openNearest(access.name, access.op, log, onWalkInterrupted);
     },
 
     /** Close the bank modal so inventory ops (Wield, Use, Bury, ...) hit the backpack again. */
     async close(timeoutMs = 3000): Promise<boolean> {
-        if (!pendingClose) {
-            if (!Bank.isOpen()) {
-                return true;
-            }
+        if (Bank.isOpen()) {
+            // Why: closeModal clears the bank synchronously, so a visible bank has reopened.
+            pendingClose = null;
             const baseline = reader.modalCloseObservation?.();
             if (baseline === null || (baseline === undefined && reader.attached?.())) {
                 return false;
@@ -510,6 +484,8 @@ export const Bank = {
                 );
             }
             pendingClose = { baseline, side };
+        } else if (!pendingClose) {
+            return true;
         }
         const pending = pendingClose;
         const closed = (): boolean => !Bank.isOpen() && (pending.side === -1 || reader.modals().side !== pending.side);
@@ -532,42 +508,61 @@ export const Bank = {
         return acknowledged && closed();
     },
 
-    async openNearest(boothName: string, op: string, log?: (msg: string) => void): Promise<boolean> {
+    async openNearest(boothName: string, op: string, log?: (msg: string) => void, onWalkInterrupted?: () => void): Promise<boolean> {
         const pick = (acts: string[]): string | undefined =>
             acts.find(a => a.toLowerCase() === op.toLowerCase()) ?? acts.find(a => /^use|^bank/i.test(a)) ?? acts[0];
+        const booths = (filter?: (l: Loc) => boolean) => Locs.query().name(boothName)
+            .where(l => l.actions().length > 0 && !lockedBankAt(l.tile()) && (!filter || filter(l)));
+        const inReach = (l: Loc) => l.distance() <= 1 && Reachability.canReach(l.tile(), { adjacentOk: true, maxSteps: 0 });
 
-        for (let attempt = 0; attempt < 6 && !Bank.isOpen(); attempt++) {
-            const booth = Locs.query().name(boothName).where(l => l.actions().length > 0 && !lockedBankAt(l.tile())).nearest();
-            if (!booth) {
+        for (let attempt = 0; attempt < 6; attempt++) {
+            if (Bank.isOpen() && await openedReady(log)) return true;
+
+            const nearest = booths(inReach).nearest() ?? booths().nearest();
+            if (!nearest) {
                 log?.(`no usable '${boothName}' in the scene`);
                 return false;
             }
 
+            const booth = nearest.distance() <= 1 ? nearest : booths()
+                .within(nearest.distance())
+                .results()
+                .find(l => Reachability.canReach(l.tile(), { adjacentOk: true })) ?? nearest;
             const chosen = pick(booth.actions());
             if (chosen) {
                 log?.(`bank: '${chosen}' '${boothName}' at ${booth.tile()} (attempt ${attempt + 1}/6)`);
                 if (await interactAndCheckBankOpen(booth, chosen, log)) {
-                    return openedReady(log);
+                    continue;
                 }
             }
 
-            if (booth.distance() > 1) {
-                const stand = bankStand(booth.tile());
+            const tile = booth.tile();
+            const current = booths(l => l.tile().equals(tile)).nearest();
+            if (!current) {
+                if (booths().within(4).nearest()) continue;
+                return false;
+            }
+            if (current.distance() > 1) {
+                const stand = bankStand(tile);
                 if (stand) {
                     log?.(`booth didn't open — stepping to the bank counter at (${stand.x}, ${stand.z})`);
-                    await Traversal.walkTo(stand, { radius: 1, timeoutMs: 15000, log });
                 } else {
                     log?.(`no reachable tile beside '${boothName}' yet — closing in`);
-                    await Traversal.walkTo(booth.tile(), { radius: 1, timeoutMs: 15000, log });
+                }
+                const arrived = await Traversal.walkTo(stand ?? tile, { radius: 1, timeoutMs: 15000, log });
+                if (!arrived && WalkExecutor.lastOutcome === 'interrupted' && onWalkInterrupted) {
+                    onWalkInterrupted();
+                    return false;
                 }
             }
 
-            const adjacent = Locs.query().name(boothName).where(l => l.actions().length > 0 && l.distance() <= 1 && !lockedBankAt(l.tile())).nearest() ?? booth;
+            const adjacent = booths(inReach).nearest() ?? booths(l => l.distance() <= 1 || l.tile().equals(tile)).nearest();
+            if (!adjacent) return false;
             const adjOp = pick(adjacent.actions());
             if (adjOp) {
                 await adjacent.interact(adjOp);
                 if (await Execution.delayUntil(() => Bank.isOpen() || ChatDialog.canContinue(), 4000)) {
-                    if (ChatDialog.canContinue() && await continueObjectBankDialog(log)) { return openedReady(log); }
+                    if (ChatDialog.canContinue()) await continueObjectBankDialog(log);
                 }
             }
         }

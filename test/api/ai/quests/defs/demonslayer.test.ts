@@ -37,6 +37,7 @@ let walks: { x: number; z: number; level: number; radius: number }[];
 
 // Why: Bun's mock.module is permanent for the process, so stub the singleton instead.
 const restoreExec = stubProps(Execution, {
+    delayUntilTicks: async condition => condition(),
     delayUntil: async (condition: () => boolean): Promise<boolean> => condition(),
     delayTicks: async (): Promise<void> => {}
 });

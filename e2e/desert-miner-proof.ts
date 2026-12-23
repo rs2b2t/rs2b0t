@@ -138,7 +138,7 @@ const SHANTAY_BANK_STAND = { x: 3308, z: 3120, level: 0 } as const;
 const MINE_ANCHOR = { x: 3323, z: 9458, level: 0 } as const;
 const FIXTURE_PASSWORD = 'test';
 const TICK_MS = 300;
-const FOOD_TARGET = 7;
+const FOOD_TARGET = 4;
 const CAKE_FORMS = ['Cake', '2/3 cake', 'Slice of cake'] as const;
 const DESERT_OUTFIT = ['Desert shirt', 'Desert robe', 'Desert boots'] as const;
 const SLAVE_OUTFIT = ["Slaves' shirt", 'Slave robe', 'Slave boots'] as const;
@@ -689,7 +689,7 @@ async function waitForRoundTrip(frame: Frame, args: Args, samples: MilestoneSamp
     let verifiedWornPickEntries = 0;
     let sawKeysAtMine = false;
     let sawPickAtMine = false;
-    let sawBankCake13 = false;
+    let sawBankCakeWithdrawal = false;
     let sawExactFoodLoad = false;
     let sawMetalRecovery = false;
     let sawWroughtRecovery = false;
@@ -750,20 +750,20 @@ async function waitForRoundTrip(frame: Frame, args: Args, samples: MilestoneSamp
             sawKeysAtMine ||= count(current.inventory, 'Metal key') > 0 && count(current.inventory, 'Wrought iron key') > 0;
             sawPickAtMine ||= count(current.equipment, 'Rune pickaxe') === 1;
         }
-        if (current.bankOpen && current.bankLoaded && count(current.bank, 'Cake') === 13) sawBankCake13 = true;
+        if (current.bankOpen && current.bankLoaded && count(current.bank, 'Cake') === 20 - FOOD_TARGET) sawBankCakeWithdrawal = true;
         if (injectedOre > 0 && current.bankOpen && current.bankLoaded && count(current.bank, 'Mithril ore') >= injectedOre + 1) {
             sawBankedOre = true;
         }
 
-        const foodReady = events.count(/food: trip ready with 7 Cake/i) >= 1;
-        const foodWithdraw = events.count(/food: withdraw 7 Cake/i) >= 1;
+        const foodReady = events.count(/food: trip ready with 4 Cake/i) >= 1;
+        const foodWithdraw = events.count(/food: withdraw 4 Cake/i) >= 1;
         sawExactFoodLoad ||= foodReady && foodWithdraw && foodCount(current.inventory) === FOOD_TARGET;
         const enteredOnce = ENTRY_CROSSINGS.every(pattern => events.count(pattern) >= 1);
         if (firstNaturalXp < 0 && enteredOnce && current.miningXp > xp0 && count(current.inventory, 'Mithril ore') > 0) {
             if (!sawExactFoodLoad) {
-                die('natural ore arrived before observing the exact 7-Cake withdrawal and ready state');
+                die('natural ore arrived before observing the exact 4-Cake withdrawal and ready state');
             }
-            if (!sawBankCake13) die('never observed the loaded Shantay bank with Cake reduced from 20 to 13');
+            if (!sawBankCakeWithdrawal) die('never observed the loaded Shantay bank with Cake reduced from 20 to 16');
             if (passPurchases < 1) die('reached mine without an observed 5-Coin Shantay pass purchase');
             if (!sawMetalRecovery || !sawWroughtRecovery) {
                 die(`reached mine without proving both key recoveries metal=${sawMetalRecovery} wrought=${sawWroughtRecovery}`);

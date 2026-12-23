@@ -15,6 +15,7 @@ import { Inventory } from '#/bot/api/inventory/Inventory.js';
 import { GroundItems } from '#/bot/api/grounditems/GroundItems.js';
 import { Locs } from '#/bot/api/locs/Locs.js';
 import { Npcs } from '#/bot/api/npcs/Npcs.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
 import { Quests } from '#/bot/api/ui/questlog/Quests.js';
 import type { GroundItem } from '#/bot/api/model/GroundItem.js';
 import type { Loc } from '#/bot/api/model/Loc.js';
@@ -24,8 +25,9 @@ import { identifyStep } from '#/bot/api/ai/clues/ClueLogic.js';
 import { bus } from '../../events/EventBus.js';
 import { ClueTrace, pushTraceRing } from '#/bot/api/ai/clues/ClueTrace.js';
 import { CASKET_IDS, CLUE_DB } from '#/bot/api/ai/clues/data/cluedb.js';
-import { challengeAnswer } from '#/bot/api/ai/clues/data/challengeAnswers.js';
+import { challengeAnswer, challengeScrollId } from '#/bot/api/ai/clues/data/challengeAnswers.js';
 import { clueGate } from '#/bot/api/ai/clues/data/clueGates.js';
+import { BRIMHAVEN_ROPESWING } from './requirements.js';
 import { KILL_ANCHORS } from '#/bot/api/ai/clues/data/killAnchors.js';
 import { DIG_ANCHORS } from '#/bot/api/ai/clues/data/digAnchors.js';
 import { ensureSpade, ensureCoordTools, ensureExtraItems, ensureGateItems } from '#/bot/api/ai/clues/AcquireTools.js';
@@ -186,8 +188,8 @@ function heldCounts(): Map<number, number> {
 // Why: a step also counts as progressed when it picks up something it needed, such as a riddle key or a tool.
 
 /** Did anything enter the pack since `before`? */
-function gainedSince(before: Map<number, number>): boolean {
-    for (const [id, count] of heldCounts()) {
+function gainedSince(before: Map<number, number>, after: Map<number, number>): boolean {
+    for (const [id, count] of after) {
         if (count > (before.get(id) ?? 0)) {
             return true;
         }
@@ -274,7 +276,10 @@ async function answerChallengeIfOpen(step: ClueStep, log: (m: string) => void): 
 // Why: shaped like fightGuardian, with upkeep pumped throughout.
 
 /** Kill the keeper of a riddle key and pick the key up. */
-async function acquireRiddleKey(kf: NonNullable<ClueRow['keyFrom']>, huntTile: NavPoint, log: (m: string) => void): Promise<boolean> {
+async function acquireRiddleKey(
+    kf: NonNullable<ClueRow['keyFrom']>, huntTile: NavPoint, log: (m: string) => void, shouldRetreat?: () => boolean
+): Promise<boolean | 'yield'> {
+    const interrupted = () => EventSignal.pending() || !!shouldRetreat?.();
     const haveKey = (): boolean => Inventory.items().some(i => i.id === kf.keyId);
     if (haveKey()) {
         return true;
@@ -301,6 +306,7 @@ async function acquireRiddleKey(kf: NonNullable<ClueRow['keyFrom']>, huntTile: N
         return Execution.delayUntil(haveKey, LOOT_WAIT_MS);
     };
 
+    if (interrupted()) return 'yield';
     if (!(await walkLeg(huntTile, log, KEY_WALK_RADIUS))) {
         log(`kill-for-key: could not reach the '${kf.npc}' spawn at (${huntTile.x},${huntTile.z}) — abandoning riddle`);
         return false;
@@ -309,9 +315,7 @@ async function acquireRiddleKey(kf: NonNullable<ClueRow['keyFrom']>, huntTile: N
     const deadline = Date.now() + KEY_HUNT_MS;
     let refused = 0;
     while (Date.now() < deadline) {
-        if (EventSignal.pending()) {
-            return false;
-        }
+        if (interrupted()) return 'yield';
         await Sustain.run();
         if (await takeKey()) {
             return true;
@@ -321,7 +325,7 @@ async function acquireRiddleKey(kf: NonNullable<ClueRow['keyFrom']>, huntTile: N
         if (!target) {
             log(`kill-for-key: no '${kf.npc}' up at (${huntTile.x},${huntTile.z}) — waiting out the respawn`);
             const waited = await sustainUntil(
-                () => findTarget() !== null || keyOnGround() !== null,
+                () => interrupted() || findTarget() !== null || keyOnGround() !== null,
                 Math.min(KEY_RESPAWN_MS, deadline - Date.now())
             );
             if (!waited) {
@@ -335,12 +339,14 @@ async function acquireRiddleKey(kf: NonNullable<ClueRow['keyFrom']>, huntTile: N
             target = findTarget() ?? target;
         }
 
+        if (interrupted()) return 'yield';
         const mark = GameMessages.mark();
         await target.interact('Attack');
         await sustainUntil(
-            () => Game.inCombat() || keyOnGround() !== null || GameMessages.sawSince(mark, ATTACK_REFUSED),
+            () => interrupted() || Game.inCombat() || keyOnGround() !== null || GameMessages.sawSince(mark, ATTACK_REFUSED),
             KEY_ENGAGE_MS
         );
+        if (interrupted()) return 'yield';
         if (GameMessages.sawSince(mark, ATTACK_REFUSED)) {
             refused++;
             if (refused === 1) {
@@ -353,11 +359,12 @@ async function acquireRiddleKey(kf: NonNullable<ClueRow['keyFrom']>, huntTile: N
         // Why: riding the fight out on the tick keeps food going in.
         // Why: falling through when we never engaged lets the loop re-send instead of parking on an op the server quietly dropped.
         await sustainUntil(
-            () => haveKey() || keyOnGround() !== null || !Game.inCombat(),
+            () => interrupted() || haveKey() || keyOnGround() !== null || !Game.inCombat(),
             Math.max(0, deadline - Date.now())
         );
     }
 
+    if (interrupted()) return 'yield';
     if (await takeKey()) {
         return true;
     }
@@ -376,7 +383,9 @@ async function reachTirannwn(step: ClueStep, log: (m: string) => void): Promise<
     await walkAcrossTirannwn(target, ARRIVE_RADIUS, log, trailWalkOpts(log));
 }
 
-async function dispatch(step: ClueStep, log: (m: string) => void, ranged?: GuardianRangedLoadout): Promise<void | GuardianStop | 'yield'> {
+async function dispatch(
+    step: ClueStep, log: (m: string) => void, ranged?: GuardianRangedLoadout, shouldRetreat?: () => boolean
+): Promise<void | GuardianStop | 'yield'> {
     await reachTirannwn(step, log);
     switch (step.type) {
         case 'search': {
@@ -386,9 +395,9 @@ async function dispatch(step: ClueStep, log: (m: string) => void, ranged?: Guard
             const kf = (step as ClueRow).keyFrom;
             if (kf) {
                 const huntTile = KILL_ANCHORS[step.id] ?? step.coord;
-                if (!(await acquireRiddleKey(kf, huntTile, log))) {
-                    return;
-                }
+                const result = await acquireRiddleKey(kf, huntTile, log, shouldRetreat);
+                if (result === 'yield') return result;
+                if (!result) return;
             }
             if (!(await walkLeg(step.coord, log))) {
                 return;
@@ -492,13 +501,18 @@ async function dispatch(step: ClueStep, log: (m: string) => void, ranged?: Guard
     }
 }
 
-function blockReason(step: ClueStep): string | null {
-    if (step.type !== 'open-casket') {
-        const gated = clueGate(step.id, quest => Quests.status(quest));
-        if (gated) {
-            return gated;
+function gateReason(step: ClueStep): string | null {
+    if (step.type === 'open-casket') return null;
+    if (step.id === BRIMHAVEN_ROPESWING.clueId) {
+        const agility = Skills.level('agility');
+        if (agility < BRIMHAVEN_ROPESWING.agility) {
+            return `Brimhaven ropeswing requires Agility ${BRIMHAVEN_ROPESWING.agility} (have ${agility})`;
         }
     }
+    return clueGate(step.id, quest => Quests.status(quest));
+}
+
+function blockReason(step: ClueStep): string | null {
     if (step.type === 'dig' && !Inventory.first(SPADE_NAME)) {
         return 'no Spade held';
     }
@@ -543,10 +557,19 @@ function needsPuzzleRoom(step: ClueStep | null): boolean {
     return step?.type === 'talk' && step.puzzle !== undefined && Inventory.countById(step.puzzle.id) === 0 && Inventory.isFull();
 }
 
-async function solveStep(step: ClueStep, log: (m: string) => void, onAttempt: (n: number) => void, ranged?: GuardianRangedLoadout): Promise<boolean | GuardianStop | 'yield'> {
+async function solveStep(
+    step: ClueStep, log: (m: string) => void, onAttempt: (n: number) => void, ranged?: GuardianRangedLoadout, shouldRetreat?: () => boolean
+): Promise<boolean | GuardianStop | 'yield'> {
     const tracked = trackedId(step);
     const before = heldCounts();
-    const progressed = (): boolean => !heldIds().includes(tracked) || (!(step.type === 'dig' && step.guardian) && gainedSince(before));
+    const challenge = challengeScrollId(tracked);
+    const progressed = (): boolean => {
+        const after = heldCounts();
+        if (!after.has(tracked)) return true;
+        // Why: A correct reply consumes the challenge even when the next clue rolls the same ID.
+        if (challenge !== null && before.has(challenge) && !after.has(challenge)) return true;
+        return !(step.type === 'dig' && step.guardian) && gainedSince(before, after);
+    };
 
     for (let attempt = 0; attempt < STEP_ATTEMPTS; attempt++) {
         if (guardianHalt !== null) return guardianHalt;
@@ -561,7 +584,7 @@ async function solveStep(step: ClueStep, log: (m: string) => void, onAttempt: (n
         onAttempt(attempt + 1);
         await drainChat();
         if (!(await answerChallengeIfOpen(step, log))) {
-            const stopped = await dispatch(step, log, ranged);
+            const stopped = await dispatch(step, log, ranged, shouldRetreat);
             if (stopped) return stopped;
         }
         if (await Execution.delayUntil(progressed, PROGRESS_MS)) {
@@ -653,7 +676,10 @@ export const ClueExecutor = {
         postKillClue = null;
     },
 
-    async solveHeldClue(log: (m: string) => void, needsBank?: () => boolean, ranged?: GuardianRangedLoadout, beforeStep?: (id: number) => 'prepare' | 'abandon' | undefined, reportAbandonment = true): Promise<ClueOutcome> {
+    async solveHeldClue(
+        log: (m: string) => void, needsBank?: () => boolean, ranged?: GuardianRangedLoadout,
+        beforeStep?: (id: number) => 'prepare' | 'abandon' | undefined, reportAbandonment = true, shouldRetreat?: () => boolean
+    ): Promise<ClueOutcome> {
         if (guardianHalt !== null) return guardianHalt;
         const tlog = (m: string): void => {
             trace.note(m);
@@ -744,9 +770,10 @@ export const ClueExecutor = {
                     return 'supplies-needed';
                 }
             }
-            const blocked = blockReason(step);
+            const gated = gateReason(step);
+            const blocked = gated ?? blockReason(step);
             if (blocked) {
-                if (acquireTries < 2 && (await tryAcquire(step, tlog))) {
+                if (!gated && acquireTries < 2 && (await tryAcquire(step, tlog))) {
                     acquireTries++;
                     continue;
                 }
@@ -763,7 +790,7 @@ export const ClueExecutor = {
                     trace.note(`attempt ${n}/${STEP_ATTEMPTS}`);
                 }
             };
-            const result = await solveStep(step, tlog, onAttempt, ranged);
+            const result = await solveStep(step, tlog, onAttempt, ranged, shouldRetreat);
             if (typeof result === 'string' && result !== 'guardian-lost') {
                 if (result === 'dead') {
                     guardianHalt = result;

@@ -21,7 +21,7 @@ export function planItemFromBank(
 }
 
 interface ProvisionPlan {
-    withdraw: { name: string; qty: number }[];
+    withdraw: { name: string; qty: number; id?: number }[];
     gather: { name: string; need: number }[];
     blocked: string[];
     satisfied: boolean;
@@ -31,21 +31,24 @@ export function planProvisioning(
     items: QuestItem[],
     inv: Map<string, number>,
     bank: Map<string, number>,
-    worn: ReadonlyMap<string, number> = new Map()
+    worn: ReadonlyMap<string, number> = new Map(),
+    ids: Pick<QuestSnapshot, 'invIds' | 'wornIds' | 'bankIds'> = {}
 ): ProvisionPlan {
     const plan: ProvisionPlan = { withdraw: [], gather: [], blocked: [], satisfied: true };
     for (const item of items) {
         const key = item.name.toLowerCase();
-        const have = (inv.get(key) ?? 0) + (worn.get(key) ?? 0);
+        const have = item.id === undefined
+            ? (inv.get(key) ?? 0) + (worn.get(key) ?? 0)
+            : (ids.invIds?.get(item.id) ?? 0) + (ids.wornIds?.has(item.id) ? 1 : 0);
         if (have >= item.qty) {
             continue;
         }
         plan.satisfied = false;
         let short = item.qty - have;
-        const banked = bank.get(key) ?? 0;
+        const banked = item.id === undefined ? bank.get(key) ?? 0 : ids.bankIds?.get(item.id) ?? 0;
         if (banked > 0) {
             const take = Math.min(short, banked);
-            plan.withdraw.push({ name: item.name, qty: take });
+            plan.withdraw.push({ name: item.name, qty: take, id: item.id });
             short -= take;
         }
         if (short > 0) {

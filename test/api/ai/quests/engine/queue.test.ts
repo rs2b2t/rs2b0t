@@ -8,6 +8,13 @@ const e = (id: string, status: QuestEligibility['status'], reasons: string[] = [
 const ORDER = ['runemysteries', 'doric', 'sheep', 'priest'];
 
 describe('nextQuest', () => {
+    test('prefers a ready partner quest even after parking, while respecting omissions and prerequisites', () => {
+        const order = ['doric', 'blackarmgang', 'hero'];
+        const elig = new Map([e('doric', 'READY'), e('blackarmgang', 'READY'), e('hero', 'BLOCKED')]);
+        const invited = (id: string) => id === 'blackarmgang' || id === 'hero';
+        expect(nextQuest(order, new Set(order), elig, new Set(['blackarmgang']), invited)).toBe('blackarmgang');
+        expect(nextQuest(order, new Set(['doric', 'hero']), elig, new Set(), invited)).toBe('doric');
+    });
     test('first READY in def order wins', () => {
         const elig = new Map([e('runemysteries', 'DONE'), e('doric', 'READY'), e('sheep', 'READY'), e('priest', 'BLOCKED', ['x'])]);
         expect(nextQuest(ORDER, new Set(ORDER), elig, new Set())).toBe('doric');

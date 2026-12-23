@@ -1,3 +1,4 @@
+import type { CustomStepProgress } from '../../engine/types.js';
 import { QUEST_RATIONS } from '../../food.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
@@ -8,26 +9,32 @@ import { Skills } from '../../../../skills/Skills.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
+import { Quests } from '../../../../ui/questlog/Quests.js';
+import { Modals } from '../../../../ui/widgets/Modals.js';
 import { Reach } from '../../../../walking/Reach.js';
 import { Traversal } from '../../../../walking/Traversal.js';
-import type Tile from '../../../../../geometry/Tile.js';
+import Tile from '../../../../../geometry/Tile.js';
 import { talkStrict } from '../../exec/primitives.js';
 import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
+import { foeByNpc, foeMaxHit } from '../../fight/melee.js';
 import { RG_ITEM, RG_LOC, RG_NPC, RG_TILE } from './areas.js';
-import { RG_STAGE } from './journal.js';
+import { parseRegicideJournal, REGICIDE, RG_STAGE } from './journal.js';
 import { pocketAt, travelTirannwn } from './pockets.js';
 
 const IORWERTH = 'Lord Iorwerth';
 const TRACKER = 'Elf Tracker';
 const MESSENGER = 'Kings messenger';
+export const MESSENGER_WAIT_MS = 1_200 * 600 + 30_000;
 /** How long the soldier gets before the decide cycle takes its turn back. */
 const FIGHT_MS = 240_000;
 /** How long one attack is left to run before it is renewed. */
 const RENEW_MS = 6_000;
 /** Below this, with an empty pack, the fight is not worth the walk back. */
 const BAIL_HP = 0.4;
+const HEAL_TIMEOUT_MS = 90_000;
 /** Idris, Essyllt and Morvran, the 3 elves of the scout ambush. */
 const SCOUT_IDS = [1186, 1187, 1188];
+const SCOUT_RETRY = new Tile(2300, 3210, 0);
 
 /** Walk anywhere in Tirannwn, crossing whatever seals the target's pocket off. */
 export async function walkTo(dest: Tile, radius: number, stage: number, log: (m: string) => void): Promise<boolean> {
@@ -57,17 +64,24 @@ function findMessenger(): Npc | null {
 // Why: `start_king_messenger_timer` is armed at login and fires 400-1200 ticks later, so the messenger comes to you wherever you stand and there's nowhere to walk to. His `ai_opplayer2` opens the conversation and hands over the scroll before you click anything.
 
 /** Wait for the King's messenger and take his scroll. */
-export async function takeSummons(log: (m: string) => void): Promise<boolean> {
-    if (heldId(RG_ITEM.SUMMONS.id) > 0) {
-        return true;
-    }
-    if (findMessenger() === null && !ChatDialog.isOpen() && !ChatDialog.canContinue()) {
+export async function takeSummons(log: (m: string) => void, waitMs = MESSENGER_WAIT_MS): Promise<boolean> {
+    const hasSummons = () => heldId(RG_ITEM.SUMMONS.id) > 0;
+    const ready = () => findMessenger() !== null || ChatDialog.isOpen() || ChatDialog.canContinue();
+    if (hasSummons()) return true;
+    if (!ready()) {
         log("waiting for the King's messenger");
-        if (!(await Execution.delayUntil(() => findMessenger() !== null || ChatDialog.isOpen() || ChatDialog.canContinue(), 180_000))) {
-            return false;
+        const woke = await Execution.delayUntil(() => EventSignal.pending() || ready() || hasSummons(), waitMs);
+        if (EventSignal.pending()) return false;
+        if (!woke) {
+            const progress = parseRegicideJournal(await Quests.journal(REGICIDE));
+            await Modals.closeIfOpen();
+            if (!progress) return false;
+            Execution.noteProgress();
+            return progress.stage >= RG_STAGE.RECEIVED_MESSAGE;
         }
     }
-    if (await driveUntil(() => heldId(RG_ITEM.SUMMONS.id) > 0, [], log, 30_000)) {
+    if (await driveUntil(hasSummons, [], log, 30_000)) {
+        Execution.noteProgress();
         return true;
     }
     // Why: he only opens the dialogue himself once, so after that the scroll is asked for by hand.
@@ -82,18 +96,23 @@ export async function briefFromLathas(log: (m: string) => void): Promise<boolean
     return talkStrict('King Lathas', [], log);
 }
 
-// Why: the scout ambush is a `[timer,spawn_idris]` armed by walking into mapsquare 35_49, 35_50 or 36_50, and normal timers only run under `canAccess()`, so this step keeps the quest journal shut while it waits. It must not walk away either, since `spawn_evil_elves` delays whenever you're more than 1 tile from Idris.
-
-/** Stand still in the forest until the elf scouts stage their ambush, then hear them out. */
+// Why: Entering 35_50 rearms the 20-30 tick Idris timer, but moving during the ambush can break it.
 export async function meetScouts(log: (m: string) => void): Promise<boolean> {
     const elfNear = (): boolean =>
         Npcs.query().where(npc => SCOUT_IDS.includes(npc.id)).within(8).nearest() !== null;
-    if (!ChatDialog.isOpen() && !ChatDialog.canContinue() && !elfNear()) {
+    const ready = () => ChatDialog.isOpen() || ChatDialog.canContinue() || elfNear();
+    const wait = () => Execution.delayUntil(() => EventSignal.pending() || ready(), 30_000);
+    if (!ready()) {
         log('waiting in the forest for the elf scouts');
-        if (!(await Execution.delayUntil(() => ChatDialog.isOpen() || ChatDialog.canContinue() || elfNear(), 90_000))) {
-            return false;
+        if (!(await wait())) {
+            const here = Game.tile();
+            if (!here || (here.x >> 6) !== 36 || pocketAt(here) !== 'isafdar-entry') return false;
+            log('crossing into 35_50 to restart the elf scout timer');
+            if (!(await walkTo(SCOUT_RETRY, 1, RG_STAGE.SPOKEN_LATHAS, log))) return false;
+            if (!ready() && !(await wait())) return false;
         }
     }
+    if (EventSignal.pending()) return false;
     // Why: the ambush is one scripted chain: Idris hails, is shot, and the pair who shot him speak, with `p_delay`s between the beats that outlast a dialogue driver's idle gap. The last line queues the elves leaving, so that's the goal.
     return driveUntil(() => !elfNear() && !ChatDialog.isOpen(), [], log, 120_000);
 }
@@ -128,8 +147,25 @@ function soldierNear(): Npc | null {
         .nearest();
 }
 
-export function shouldRetreat(): boolean {
-    return Skills.hpFraction() < BAIL_HP && !QUEST_RATIONS.some(name => Inventory.count(name) > 0);
+export function shouldRetreat(minHp = BAIL_HP): boolean {
+    return Skills.hpFraction() < minHp && !QUEST_RATIONS.some(name => Inventory.count(name) > 0);
+}
+
+function campRetryHp(): number {
+    const guard = foeByNpc(RG_NPC.CAMP_GUARD);
+    const max = Skills.level('hitpoints');
+    if (!guard || max <= 0) return BAIL_HP;
+    return Math.min(1, (Math.ceil(max * BAIL_HP) + foeMaxHit(guard)) / max);
+}
+
+async function retreatFromSoldier(log: (m: string) => void): Promise<false> {
+    if (Game.autoRetaliateOn()) Game.setAutoRetaliate(false);
+    const pocket = pocketAt(Game.tile());
+    const stage = RG_STAGE.SPOKEN_TRACKER2;
+    if (pocket === 'old-camp-west') await walkTo(RG_TILE.TRACKER, 3, stage, log);
+    if (pocket === 'catapult') await walkTo(RG_TILE.CAMP_RETREAT, 1, stage, log);
+    if (pocket === pocketAt(RG_TILE.CAMP_RETREAT)) await walkTo(RG_TILE.CAMP_FALLBACK, 1, stage, log);
+    return false;
 }
 
 // Why: the soldier is level 110 with 110 hitpoints, 95 strength and a halberd, against an account this quest only asks 56 Agility of. `Sustain.run()` is not a background task: `Traversal` calls it on every walk and a step that stands still fighting never does, so the fight runs start to finish without eating.
@@ -149,11 +185,7 @@ async function fightSoldier(log: (m: string) => void): Promise<boolean> {
         if (EventSignal.pending()) return false;
         if (shouldRetreat()) {
             log(`breaking off the fight at ${Math.round(Skills.hpFraction() * 100)}% with no food left`);
-            if (Game.autoRetaliateOn()) Game.setAutoRetaliate(false);
-            const pocket = pocketAt(Game.tile());
-            if (pocket === 'old-camp-west') await walkTo(RG_TILE.TRACKER, 3, RG_STAGE.SPOKEN_TRACKER2, log);
-            if (pocket === 'catapult') await walkTo(RG_TILE.CAMP_RETREAT, 1, RG_STAGE.SPOKEN_TRACKER2, log);
-            return false;
+            return retreatFromSoldier(log);
         }
         if (performance.now() >= renewAt) {
             if (!(await target.interact('Attack'))) {
@@ -169,13 +201,34 @@ async function fightSoldier(log: (m: string) => void): Promise<boolean> {
 // Why: 2 different soldiers can carry this stage. `spawn_tyras_guard` posts the old camp's one once, latching `^regicide_seen_guard`, while the camp entrance posts a fresh `regicide_tyras_camp_guard` on every crossing attempt, so the entrance is the fallback that always works.
 
 /** Kill the soldier that stands between the tracks and Tyras's camp. */
-export async function killSoldier(log: (m: string) => void): Promise<boolean> {
-    if (soldierNear()) {
+export async function killSoldier(log: (m: string) => void, progress: CustomStepProgress = {}): Promise<boolean> {
+    const guard = soldierNear();
+    const pocket = pocketAt(Game.tile());
+    if (guard && pocketAt(guard.tile()) === pocket) {
         return fightSoldier(log);
     }
-    if (shouldRetreat()) return false;
+    const atRetreat = pocket === pocketAt(RG_TILE.CAMP_RETREAT);
+    const restingNearCamp = atRetreat || pocket === pocketAt(RG_TILE.CAMP_FALLBACK);
+    const retryHp = restingNearCamp ? campRetryHp() : BAIL_HP;
+    const exposed = () => atRetreat && Game.inCombat();
+    while (shouldRetreat(retryHp)) {
+        if (exposed() && !EventSignal.pending()) return retreatFromSoldier(log);
+        const hp = Skills.hpFraction();
+        const before = Skills.effective('hitpoints');
+        log(`resting at ${Math.round(hp * 100)}% with no food before retrying the soldier`);
+        const changed = await Execution.delayUntil(() => EventSignal.pending() || exposed() || Skills.hpFraction() !== hp, HEAL_TIMEOUT_MS);
+        if (EventSignal.pending()) {
+            progress.interruptedHealHp = before;
+            return false;
+        }
+        if (exposed()) return retreatFromSoldier(log);
+        if (!changed || Skills.hpFraction() <= hp) return false;
+        Execution.noteProgress();
+        progress.progressAt = Date.now();
+    }
     const stage = RG_STAGE.SPOKEN_TRACKER2;
-    if (pocketAt(Game.tile()) !== 'old-camp-west') {
+    const retryCamp = pocket === 'catapult' || restingNearCamp;
+    if (pocket !== 'old-camp-west' && !retryCamp) {
         if (!(await walkTo(RG_TILE.OLD_CAMP_WEST, 1, stage, log))) {
             return false;
         }

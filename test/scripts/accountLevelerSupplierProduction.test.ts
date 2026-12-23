@@ -121,6 +121,16 @@ test('dragon suppliers can walk with banked lobsters when sharks and teleport ru
         settings: expect.objectContaining({ food: 'Lobster', leaveVia: 'walk' }) }));
 });
 
+test('a crowded secondary is skipped until its cooldown expires without blocking other sources', () => {
+    const s = { ...snapshot({ coins: 200, trout: 6 }), wilderness: true };
+    const crowded = { ...memory, cooldowns: { 'crowd:2908,3294,0': 2000 } };
+    const items = () => supplierProduction(s, crowded, () => 0).map(plan => plan.output?.item);
+    expect(items()).not.toContain('Snape grass');
+    expect(items()).toContain("Red spiders' eggs");
+    s.now = 2000;
+    expect(items()).toContain('Snape grass');
+});
+
 test('gathers and processes secondaries with owned travel supplies, food, tools and keys', () => {
     const s = snapshot({ coins: 200 });
     const products = () => plans(s).filter(plan => plan.script === 'HerbloreSecondaries').map(plan => plan.output?.item);

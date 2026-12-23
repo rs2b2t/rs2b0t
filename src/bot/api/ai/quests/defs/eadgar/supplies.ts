@@ -1,5 +1,6 @@
 import { customStep, waitStep } from '../../engine/questSteps.js';
 import { findSceneTarget } from '../../exec/prompts.js';
+import { foodForms, foodHealAmount } from '../../../../combat/food.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import Tile from '../../../../../geometry/Tile.js';
@@ -16,11 +17,13 @@ import { COMBAT_FOODS, TENZING_BOOTS, TENZING_DONE_RULES } from '../trollstrongh
 import { AXES, hasAxe } from '../treegnome/supplies.js';
 import { plannedGear, wearAll } from '../trollstronghold/index.js';
 import { guarded } from './travel.js';
+import { EADGAR_STAGE } from './journal.js';
 import {
     CHICKEN_NPC_ID,
     ER_ITEM,
     ER_TILE,
     LIQUORS,
+    UNID_RANARR,
     banked,
     questBank,
     committed,
@@ -63,12 +66,21 @@ export const AEMAD = { npc: 'Aemad', anchor: ER_TILE.AEMAD };
 export const JATIX = { npc: 'Jatix', anchor: ER_TILE.JATIX };
 export const WISTAN = { npc: 'Wistan', anchor: ER_TILE.WISTAN };
 
-export function foodNames(): string[] {
-    return questFoodNames(COMBAT_FOODS);
+function healingPerSlot(name: string): number {
+    return foodForms(name).length * foodHealAmount(name);
+}
+
+export function foodNames(stage?: number): string[] {
+    const foods = questFoodNames([...COMBAT_FOODS, 'Cake']);
+    if (stage !== undefined && (stage <= EADGAR_STAGE.SPOKE_EADGAR || stage === EADGAR_STAGE.NEEDS_ITEMS)) {
+        return foods.sort((a, b) => healingPerSlot(b) - healingPerSlot(a));
+    }
+    return foods.sort((a, b) =>
+        foodHealAmount(b) - foodHealAmount(a) || foodForms(b).length - foodForms(a).length);
 }
 
 export function foodHeld(snap: QuestSnapshot): number {
-    return foodNames().reduce((total, name) => total + heldName(snap, name), 0);
+    return foodNames().flatMap(foodForms).reduce((total, name) => total + heldName(snap, name), 0);
 }
 
 export const scanBank = (snap: QuestSnapshot): QuestStep => ({ kind: 'scanBank', bank: questBank(snap) });
@@ -76,8 +88,19 @@ export const scanBank = (snap: QuestSnapshot): QuestStep => ({ kind: 'scanBank',
 export const withdraw = (snap: QuestSnapshot, items: { name: string; qty: number; id: number }[]): QuestStep =>
     ({ kind: 'withdraw', items, bank: questBank(snap) });
 
-const take = (snap: QuestSnapshot, item: EadgarItem, qty = 1): QuestStep =>
-    withdraw(snap, [{ name: item.name, id: item.id, qty }]);
+export function returnForSupplies(snap: QuestSnapshot): QuestStep | null {
+    const bank = questBank(snap);
+    if (!bank) return null;
+    return guarded('return to Falador for supplies', log =>
+        Traversal.walkResilient(bank, { radius: 2, timeoutMs: 120_000, log }));
+}
+
+function withdrawSupplies(snap: QuestSnapshot, items: { name: string; qty: number; id?: number }[]): QuestStep {
+    return returnForSupplies(snap) ?? { kind: 'withdraw', items };
+}
+
+export const take = (snap: QuestSnapshot, item: EadgarItem, qty = 1): QuestStep =>
+    withdrawSupplies(snap, [{ name: item.name, id: item.id, qty }]);
 
 /** Bank first; null when the bank cannot help either. */
 function fromBank(snap: QuestSnapshot, item: EadgarItem, qty: number): QuestStep | null {
@@ -143,7 +166,7 @@ export function heldLiquor(snap: QuestSnapshot): EadgarItem | null {
 // Loadout
 
 function keepIds(): number[] {
-    return Object.values(ER_ITEM).map(item => item.id);
+    return [...Object.values(ER_ITEM), UNID_RANARR].map(item => item.id);
 }
 
 function keepNames(snap: QuestSnapshot): string[] {
@@ -151,7 +174,7 @@ function keepNames(snap: QuestSnapshot): string[] {
         ...Object.values(ER_ITEM).map(item => item.name),
         ...LIQUORS.map(liquor => liquor.name),
         ...AXES.map(axe => axe.name),
-        ...foodNames(),
+        ...foodNames().flatMap(foodForms),
         ...plannedGear(snap)
     ].map(name => name.toLowerCase());
 }
@@ -192,7 +215,9 @@ export function prepare(snap: QuestSnapshot, zone: EadgarZone, foodWant = FOOD_T
     }
 
     const keep = keepNames(snap);
-    if ([...snap.inv.keys()].some(name => !keep.includes(name))) {
+    if ([...snap.inv].some(([name, count]) => name === UNID_RANARR.name.toLowerCase()
+        ? count > held(snap, UNID_RANARR)
+        : !keep.includes(name))) {
         return { kind: 'deposit', keep, keepIds: keepIds(), exactKeep: true, bank: questBank(snap) };
     }
 
@@ -216,7 +241,7 @@ export function prepare(snap: QuestSnapshot, zone: EadgarZone, foodWant = FOOD_T
     }
     const have = foodHeld(snap);
     if (have < foodWant) {
-        for (const name of foodNames()) {
+        for (const name of foodNames(snap.progress?.stage ?? snap.stage)) {
             const stock = bankedName(snap, name);
             if (stock > 0) {
                 fromVault.push({ name, qty: Math.min(foodWant - have, stock), id: -1 });
@@ -225,13 +250,8 @@ export function prepare(snap: QuestSnapshot, zone: EadgarZone, foodWant = FOOD_T
         }
     }
     if (fromVault.length > 0) {
-        const bank = questBank(snap);
-        if (bank) {
-            return guarded('return to Falador for supplies', log =>
-                Traversal.walkResilient(bank, { radius: 2, timeoutMs: 120_000, log }));
-        }
         // Why: only the ranarr vial needs an exact id; food is matched by display name.
-        return { kind: 'withdraw', items: fromVault.map(item => (item.id < 0 ? { name: item.name, qty: item.qty } : item)) };
+        return withdrawSupplies(snap, fromVault.map(item => (item.id < 0 ? { name: item.name, qty: item.qty } : item)));
     }
 
     const toWear = plannedGear(snap).filter(name => hasName(snap, name));

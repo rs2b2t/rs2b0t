@@ -1,5 +1,6 @@
 import { Bank } from '../../api/bank/Bank.js';
 import { TaskBot, type Task } from '../../api/bot/Bot.js';
+import { EventSignal } from '../../api/execution/EventSignal.js';
 import { Execution } from '../../api/execution/Execution.js';
 import { Game, waitForPlayerTile } from '../../api/game/Game.js';
 import { Inventory } from '../../api/inventory/Inventory.js';
@@ -7,6 +8,8 @@ import { Locs } from '../../api/locs/Locs.js';
 import { Skills } from '../../api/skills/Skills.js';
 import { ContinueDialog } from '../../api/tasks/ContinueDialog.js';
 import { ChatDialog } from '../../api/ui/dialogue/ChatDialog.js';
+import { DirectNavigator } from '../../event/webwalk/DirectNavigator.js';
+import { Reachability } from '../../event/webwalk/geometry/Reachability.js';
 import { walkOpening } from '../../event/webwalk/walkOpening.js';
 import Tile from '../../geometry/Tile.js';
 import { XpTracker, jiveFrame, paintLevels } from '../../paint/jive.js';
@@ -18,6 +21,7 @@ import { AMULETS, BALL_OF_WOOL, StringAmulets, type Amulet } from './stringing.j
 
 /** Al Kharid: the bank stand SmelterBot uses and the tile east of the furnace. */
 const BANK_STAND = new Tile(3269, 3167, 0);
+const BANK_SEARCH_EXPANSIONS = 2048;
 const FURNACE_STAND = new Tile(3275, 3185, 0);
 const FURNACE = 'Furnace';
 const FURNACE_REACH = 8;
@@ -165,7 +169,12 @@ class BankTrip implements Task {
         const bot = this.bot;
         const jewel = bot.jewel;
         bot.setStatus('walking to the bank');
-        if (!(await walkOpening(BANK_STAND, 0, OBSTACLES, m => bot.log(`  ${m}`)))) {
+        const here = Game.tile();
+        const arrived = here && BANK_STAND.distanceTo(here) <= 32
+            && Reachability.canReach(BANK_STAND, { maxSteps: BANK_SEARCH_EXPANSIONS, adjacentOk: false })
+            && await DirectNavigator.walkTo(BANK_STAND, 0, 20_000);
+        if (EventSignal.pending()) return;
+        if (!arrived && !(await walkOpening(BANK_STAND, 0, OBSTACLES, m => bot.log(`  ${m}`)))) {
             bot.log('[crafting] walk to the bank failed, will retry');
             return;
         }

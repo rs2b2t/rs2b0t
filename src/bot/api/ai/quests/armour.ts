@@ -75,12 +75,18 @@ function protection(id: number): number {
 }
 
 const MELEE_PIECES = ITEM_DB.flatMap(item => {
+    if (item.obj === 'antidragonbreathshield') return [{ ...item, defence: 1, quest: undefined }];
     const base = METAL_ARMOUR.find(piece => item.obj === piece.obj || item.obj.startsWith(piece.obj + '_'));
     const dragon = ['dragon_chainbody', 'dragon_platelegs', 'dragon_med_helm', 'dragon_sq_shield'].includes(item.obj);
     if (!item.slot || (!base && !dragon)) return [];
     const quest = base?.obj === 'rune_platebody' ? 'Dragon Slayer' : item.obj === 'dragon_sq_shield' ? 'Legends Quest' : undefined;
     return [{ ...item, defence: base?.defence ?? 60, quest }];
 });
+
+export function rankedMeleeArmour(defence: number, completed: (quest: string) => boolean) {
+    return MELEE_PIECES.filter(item => item.defence <= defence && (!item.quest || completed(item.quest)))
+        .sort((a, b) => protection(b.id) - protection(a.id));
+}
 
 export function meleeArmourChoice(snap: QuestSnapshot, slot: ArmourSlot) {
     const defence = snap.defence ?? Skills.level('defence');

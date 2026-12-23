@@ -4,6 +4,7 @@ import type { WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import { TG_ITEM, TG_TILE } from '#/bot/api/ai/quests/defs/treegnome/areas.js';
 import { TG_STAGE } from '#/bot/api/ai/quests/defs/treegnome/journal.js';
 import { decide, treegnome } from '#/bot/api/ai/quests/defs/treegnome/index.js';
+import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { QuestLoadout } from '#/bot/api/ai/quests/gear.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 
@@ -133,6 +134,20 @@ describe('Tree Gnome Village decide', () => {
 
     test('hunts the warlord after the village is raided', () => {
         expect(name(decide(snap({ stage: TG_STAGE.RETURNED_FIRST_ORB })))).toBe('kill the Khazard warlord for the last two orbs');
+    });
+
+    test.each([TG_STAGE.RETURNED_FIRST_ORB, TG_STAGE.DEFEATED_WARLORD])('restocks after retreating from the warlord at stage %i', stage => {
+        const original = QuestFood.name;
+        try {
+            QuestFood.name = 'Cake';
+            const bank = Array(8).fill('Cake');
+            expect(decide(snap({ stage, bank }))).toEqual({
+                kind: 'withdraw', items: [{ name: 'Cake', qty: 8 }], bank: TG_TILE.BANK
+            });
+            expect(name(decide(snap({ stage, bank, inv: bank })))).toBe('kill the Khazard warlord for the last two orbs');
+        } finally {
+            QuestFood.name = original;
+        }
     });
 
     test('tells the two orbs from the one by id', () => {

@@ -38,7 +38,7 @@ export function castFromCover(spot: Tile, target: Npc): boolean {
     return Reachability.lineOfSight(spot, tile, target.size);
 }
 
-export async function readyStrikes(log: (m: string) => void): Promise<boolean> {
+export async function readyStrikes(log: (m: string) => void, freeSlot?: () => Promise<boolean>): Promise<boolean> {
     Game.setAutoRetaliate(false);
     if (!(await Execution.delayUntilTicks(() => !Game.autoRetaliateOn(), 5))) return false;
     if (Autocast.armed()) {
@@ -48,7 +48,11 @@ export async function readyStrikes(log: (m: string) => void): Promise<boolean> {
     }
     for (const item of Equipment.items()) {
         if (!item.name || /staff|amulet|cape|leather gloves|leather boots|robe|wizard/i.test(item.name)) continue;
-        if (!(await Equipment.unequip(item.name))) { log(`need room to remove ${item.name} before casting`); return false; }
+        const room = !freeSlot || !Inventory.isFull() || await freeSlot();
+        if (!room || !(await Equipment.unequip(item.name))) {
+            log(`need room to remove ${item.name} before casting`);
+            return false;
+        }
     }
     return strikeSpell(Skills.effective('magic'), rune => Inventory.count(rune), Equipment.items().flatMap(item => item.name ? [item.name] : [])) !== null;
 }

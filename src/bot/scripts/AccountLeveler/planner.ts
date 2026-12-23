@@ -9,7 +9,7 @@ import { SECONDARY_LOOT } from './loot.js';
 import { GATHER_WOODS } from './catalog.js';
 import { featherPlan, flaxPlan, supplierProduction } from './economyProduction.js';
 import { marketOrderQuantity } from './marketLots.js';
-import { crowdBlocked, gatheringFiremakingYews } from './crowding.js';
+import { crowdBlocked, finishCrowdedBatch } from './crowding.js';
 import { trainingPotionPlans } from './trainingPotions.js';
 import { hardCluePlan } from './hardClues.js';
 import { canResumeObjective, earlyMeleeStep, enabledSkills, isMeleeSkill } from './priority.js';
@@ -28,13 +28,14 @@ export const emptyMemory = (): SessionMemory => ({ objective: null, recent: [], 
 const LOST_CITY = questRecord('zanaris');
 
 export function resolveActivity(s: LevelerSnapshot, plan: ActivityPlan, memory: SessionMemory, random: () => number, chain: string[] = []): Decision {
-    if (!gatheringFiremakingYews(plan) && crowdBlocked(plan, memory, s.now)) return { kind: 'blocked', reason: plan.label + ' is on cooldown because the area was crowded' };
+    if (!finishCrowdedBatch(plan) && crowdBlocked(plan, memory, s.now)) return { kind: 'blocked', reason: plan.label + ' is on cooldown because the area was crowded', waitingForCrowd: true };
     if (chain.includes(plan.id)) return { kind: 'blocked', reason: `Supply dependency cycle: ${[...chain, plan.id].join(' -> ')}` };
     if (usesActivityCooldown(plan) && (memory.cooldowns[plan.id] ?? 0) > s.now) return { kind: 'blocked', reason: `${plan.label} is cooling down after a failed attempt` };
     let budget = 0;
     let marketNeed: { item: string; id: number; count: number } | undefined;
     const reserve = Math.max(SHOPPING_RESERVE, plan.needs.find(need => need.item === 'Coins')?.count ?? 0);
     for (const need of plan.needs) {
+        if (plan.optionalTravelFood && need.item === plan.food) continue;
         const owned = stockOf(s, requirementKey(need));
         const emptyVials = need.item === 'Vial of water' ? stockOf(s, 'Vial') : 0;
         const missing = need.count - owned - emptyVials;
@@ -59,7 +60,7 @@ export function resolveActivity(s: LevelerSnapshot, plan: ActivityPlan, memory: 
         if (unavailable && !alternative) return { kind: 'blocked', reason: `${need.item} is unavailable from its supplier this run` };
         let blockedSite: string | undefined;
         const dependency = alternative ?? producer(s, plan.objective, need, memory, random, reason => { blockedSite = reason; });
-        if (!dependency) return { kind: 'blocked', reason: `Cannot source ${need.count} ${need.item} for ${plan.label}${blockedSite ? ` (${blockedSite})` : ''}` };
+        if (!dependency) return { kind: 'blocked', reason: `Cannot source ${need.count} ${need.item} for ${plan.label}${blockedSite ? ` (${blockedSite})` : ''}`, waitingForCrowd: !!blockedSite };
         const resolved = resolveActivity(s, dependency, memory, random, [...chain, plan.id]);
         return resolved.kind === 'activity' ? { ...resolved, queue: [...resolved.queue, plan] } : resolved;
     }
@@ -191,7 +192,10 @@ export function cashSaleItem(s: LevelerSnapshot, memory: SessionMemory): string 
 export function cashDecision(s: LevelerSnapshot, memory: SessionMemory, random = Math.random): Decision {
     if (!s.bankReady) return { kind: 'refresh' };
     const lot = cashSaleItem(s, memory);
-    if (lot) return s.seersWorld ? lotSale(s, lot, ECONOMY_SALE_LOT) : { kind: 'blocked', reason: 'Waiting for a market trip to World 1' };
+    if (lot) {
+        if (!s.seersWorld) return { kind: 'blocked', reason: 'Waiting for a market trip to World 1' };
+        return lotSale(s, lot, lot === 'Air rune' ? 10_000 : ECONOMY_SALE_LOT);
+    }
     const local = { ...s, marketItem: undefined };
     const supplies = supplierProduction(local, memory, random).flatMap(plan => {
         if (!plan.output) return [];
@@ -269,6 +273,7 @@ export function planNext(s: LevelerSnapshot, memory: SessionMemory, random: () =
         if (previous) choices.push(...choices.splice(choices.indexOf(previous), 1));
     }
     const reasons: string[] = [];
+    let waitingForCrowd = false;
     const melee = earlyMeleeStep(s.levels, s.target);
     const ordered = new Set(choices.map(skill => skill && melee && isMeleeSkill(skill) ? melee.skill : skill));
     for (const objective of ordered) {
@@ -278,7 +283,7 @@ export function planNext(s: LevelerSnapshot, memory: SessionMemory, random: () =
             if (decision.kind === 'activity') return decision;
             continue;
         }
-        const method = methodFor(s, objective, memory, random);
+        const method = methodFor(s, objective, memory, random, () => { waitingForCrowd = true; });
         if (!method) { reasons.push(`No eligible method for ${objective}`); continue; }
         if (objective === 'herblore' && method.script === 'PotionMaker'
             || method.script === 'AutoFighter' && method.settings.combatStyle === 'melee' && !method.deathWalk && !method.output) {
@@ -291,7 +296,10 @@ export function planNext(s: LevelerSnapshot, memory: SessionMemory, random: () =
         }
         const decision = resolveActivity(s, method, memory, random, []);
         if (decision.kind === 'activity') return decision;
-        if (decision.kind === 'blocked') reasons.push(decision.reason);
+        if (decision.kind === 'blocked') {
+            reasons.push(decision.reason);
+            if (decision.waitingForCrowd) waitingForCrowd = true;
+        }
     }
-    return { kind: 'blocked', reason: `Train skills to ${s.target}: ${[...new Set(reasons)].join('; ')}` };
+    return { kind: 'blocked', reason: `Train skills to ${s.target}: ${[...new Set(reasons)].join('; ')}`, waitingForCrowd };
 }

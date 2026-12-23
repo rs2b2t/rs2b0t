@@ -13,17 +13,21 @@ import { processResourcePayload, unavailableResourcePayload } from './lib/Resour
 export interface LiveProxyOptions {
     port?: number;
     autoPort?: boolean;
+    nextgen?: boolean;
     root?: string;
     defaultWorld?: WorldNumber;
     upstreams?: Record<WorldNumber, string>;
 }
 
 export async function startLiveProxy(options: LiveProxyOptions = {}) {
+    const nextgen = options.nextgen === true;
+    const target = nextgen ? 'nextgen' : 'proxy';
     const PORT = options.port ?? Number(process.env.PORT ?? 8081);
     const liveHost = process.env.LIVE_HOST ?? 'w1.rs2b2t.com';
     if (!['w1.rs2b2t.com', 'w2.rs2b2t.com', 'w3.rs2b2t.com'].includes(liveHost)) throw new Error('LIVE_HOST must be an official W1, W2 or W3 host');
     const defaultWorld = options.defaultWorld ?? (liveHost === 'w3.rs2b2t.com' ? 3 : liveHost === 'w2.rs2b2t.com' ? 2 : 1);
     const upstreams = options.upstreams ?? { 1: 'https://w1.rs2b2t.com', 2: 'https://w2.rs2b2t.com', 3: 'https://w3.rs2b2t.com' };
+    const game = nextgen ? options.upstreams?.[1] ?? 'https://v1.rs2b2t.com' : null;
     const REPO = options.root ?? join(import.meta.dir, '..');
     const OUT = join(REPO, 'out');
     const BOT_HTML = join(REPO, 'public-bot', 'bot.html');
@@ -44,7 +48,7 @@ export async function startLiveProxy(options: LiveProxyOptions = {}) {
     const bundleHash = createHash('sha256')
         .update(new Uint8Array(await Bun.file(join(OUT, 'botclient.js')).arrayBuffer()))
         .digest('hex');
-    if (metadata.target !== 'proxy' || metadata.worldRouting !== 1 || metadata.botclientSha256 !== bundleHash) {
+    if (metadata.target !== target || metadata.worldRouting !== 1 || metadata.botclientSha256 !== bundleHash) {
         throw new Error('Stale proxy build metadata. Rebuild with TARGET=proxy LIVE_RSAN=<modulus> bun run build:bot');
     }
     if (!existsSync(join(OUT, 'collision.lcnav.gz'))) {
@@ -59,7 +63,7 @@ export async function startLiveProxy(options: LiveProxyOptions = {}) {
         scriptBuild ??= (async () => {
             const proc = Bun.spawn([process.execPath, 'run', 'build:bot', '--reload-scripts'], {
                 cwd: join(import.meta.dir, '..'),
-                env: { ...process.env, TARGET: 'proxy', B0T_OUT_DIR: OUT },
+                env: { ...process.env, TARGET: target, B0T_OUT_DIR: OUT },
                 stdout: 'ignore', stderr: 'inherit'
             });
             if (await proc.exited !== 0) throw new Error('Script build failed');
@@ -70,7 +74,7 @@ export async function startLiveProxy(options: LiveProxyOptions = {}) {
 
     function localBotAsset(pathname: string): string | null {
         const name = pathname.slice('/bot/'.length);
-        if (name === 'SCC1_Florestan.sf2') return existsSync(SOUNDFONT) ? SOUNDFONT : null;
+        if (!nextgen && name === 'SCC1_Florestan.sf2') return existsSync(SOUNDFONT) ? SOUNDFONT : null;
         const p = join(OUT, name);
         return existsSync(p) ? p : null;
     }
@@ -153,6 +157,11 @@ export async function startLiveProxy(options: LiveProxyOptions = {}) {
             async fetch(req, srv) {
                 const url = new URL(req.url);
 
+                if (nextgen) {
+                    const origin = req.headers.get('origin');
+                    if (url.origin !== 'http://127.0.0.1:' + srv.port || (origin && origin !== url.origin)) return new Response('Forbidden', { status: 403 });
+                    if (url.pathname.startsWith('/__rs2b0t/world')) return new Response('not found', { status: 404 });
+                }
                 if (url.pathname === '/__rs2b0t/quest-reports') return questInboxResponse(req, () => questInbox ??= openQuestInbox());
                 const prefixed = /^\/__rs2b0t\/world\/([123])(?:(\/.*)|$)/.exec(url.pathname);
                 const world = prefixed ? (Number(prefixed[1]) as WorldNumber) : defaultWorld;
@@ -161,7 +170,7 @@ export async function startLiveProxy(options: LiveProxyOptions = {}) {
                 if (reserved && !prefixed) return new Response('not found', { status: 404 });
                 if (req.headers.get('upgrade')?.toLowerCase() === 'websocket') {
                     if (gamePath !== '/') return new Response('not found', { status: 404 });
-                    const data: WsData = { live: null, buf: [], ready: false, closed: false, upstream: upstreams[world].replace(/^http/, 'ws') + '/' };
+                    const data: WsData = { live: null, buf: [], ready: false, closed: false, upstream: (game ?? upstreams[world]).replace(/^http/, 'ws') + (nextgen ? '/rs2b0t/socket' : '/') };
                     if (srv.upgrade(req, { data })) return undefined;
                     return new Response('ws upgrade failed', { status: 400 });
                 }
@@ -173,7 +182,7 @@ export async function startLiveProxy(options: LiveProxyOptions = {}) {
                 if (path === '/multibox.html') return localFile(MULTIBOX_HTML, true);
                 if (path === '/bot.html') return localFile(BOT_HTML, true);
                 if (path === '/bot/scripts.json' && req.headers.get('x-wall-reload') === '1' &&
-                    process.env.B0T_INSTANCE_DIR && process.env.LIVE_RSAN) {
+                    process.env.B0T_INSTANCE_DIR && (nextgen ? process.env.NEXTGEN_RSAN : process.env.LIVE_RSAN)) {
                     if (req.headers.get('sec-fetch-site') !== 'same-origin') return new Response('Forbidden', { status: 403 });
                     try { await rebuildScripts(); }
                     catch { return new Response('Script build failed', { status: 503 }); }
@@ -192,7 +201,7 @@ export async function startLiveProxy(options: LiveProxyOptions = {}) {
                 }
                 let upstream: Response;
                 try {
-                    upstream = await fetch(upstreams[world] + gamePath + url.search, {
+                    upstream = await fetch((game ?? upstreams[world]) + gamePath + url.search, {
                         method: req.method,
                         headers: { accept: req.headers.get('accept') ?? '*/*' },
                         redirect: 'manual'

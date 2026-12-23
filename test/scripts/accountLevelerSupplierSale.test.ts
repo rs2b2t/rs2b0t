@@ -93,6 +93,23 @@ test.each([{ id: 556, name: 'air rune' }, { id: 886, name: 'steel arrow' }])('re
     }
 });
 
+test.each([
+    { banked: 6350, quantity: 5000 },
+    { banked: 11000, quantity: 10000 },
+    { banked: 133587, quantity: 10000 }
+])('cash recovery offers $quantity air runes in one trade with $banked banked', async ({ banked, quantity }) => {
+    catalog();
+    const bank = { 'air rune': banked, '#556': banked };
+    const s = { bankReady: true, stock: bank, bankStock: bank, seersWorld: true, levels: {}, quests: {}, target: 70, wilderness: false, now: 1000 };
+    const decision = cashDecision(s, emptyMemory());
+    if (decision.kind !== 'activity') throw new Error('Expected a market sale');
+    const { settings } = decision.plan;
+    expect(settings).toEqual({ supplierOnly: true, item: 'Air rune', quantity });
+    const bot = await seller(String(settings.item), Number(settings.quantity));
+    expect(bot.dumpable([{ id: 556, count: banked }], true)).toMatchObject([{ count: quantity }]);
+    expect(bot.saleGoods(bot.dumpable([{ id: 556, count: quantity }]))).toEqual(new Map([[556, quantity]]));
+});
+
 test('a capped sale withdraws only the planned lot', async () => {
     const bot = await seller('#1751', 1000);
     expect(bot.dumpable([{ id: 1751, count: 3250 }], true)).toMatchObject([{ count: 1000 }]);

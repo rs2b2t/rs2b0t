@@ -1,6 +1,22 @@
 import { customName, nameCounts } from '../../../../lib/questSteps.js';
 import { beforeEach, describe, expect, test } from 'bun:test';
-import type { WorldTile } from '#/bot/adapter/ClientAdapter.js';
+import { reader, type WorldTile } from '#/bot/adapter/ClientAdapter.js';
+import { fight } from '#/bot/api/ai/quests/defs/trollstronghold/combat.js';
+import { foeByNpc, foeMaxHit } from '#/bot/api/ai/quests/fight/melee.js';
+import { prayerUpkeep, QuestPrayerState } from '#/bot/api/ai/quests/prayer.js';
+import { foodHealAmount } from '#/bot/api/combat/food.js';
+import { EventSignal } from '#/bot/api/execution/EventSignal.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Game } from '#/bot/api/game/Game.js';
+import { Prayer } from '#/bot/api/prayer/Prayer.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
+import { Sustain } from '#/bot/api/sustain/Sustain.js';
+import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { NPC_COMBAT_DB } from '#/bot/data/npccombatdb.js';
+import { Input } from '#/bot/input/Input.js';
+import { selectSustainConsumable } from '#/bot/scripts/AIOQuester/AIOQuesterLogic.js';
+import { stubProps } from '../../../../lib/stubSingletons.js';
 import {
     committed,
     decide,
@@ -14,7 +30,7 @@ import {
 } from '#/bot/api/ai/quests/defs/trollstronghold/index.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { QuestLoadout } from '#/bot/api/ai/quests/gear.js';
-import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
+import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 
 const BURTHORPE: WorldTile = { x: 2896, z: 3528, level: 0 };
 const ARENA: WorldTile = { x: 2912, z: 3613, level: 0 };
@@ -381,6 +397,31 @@ describe('Troll Stronghold loadout', () => {
         expect(step.kind === 'wait' && step.reason).toContain('no combat food');
     });
 
+    test('counts carried healing before topping up for the General', () => {
+        const step = decide(ready({
+            stage: TROLL_STAGE.DEFEATED_DAD, inv: ['Lobster', 'Lobster', ...Array<string>(6).fill('Bread')],
+            bank: Array<string>(40).fill('Bread')
+        }));
+        expect(step.kind === 'withdraw' && step.items).toEqual([{ name: 'Bread', qty: 6 }]);
+    });
+
+    test('leaves room for the weapon and Prison key when drawing low-healing food', () => {
+        const state = snap({
+            stage: TROLL_STAGE.DEFEATED_DAD, inv: [...COINS, 'Prayer potion(4)', 'Prayer potion(4)'],
+            worn: [ITEM.CLIMBING_BOOTS], bank: [WEAPON, ...Array<string>(40).fill('Cooked meat')]
+        });
+        const step = decide({ ...state, freeSlots: 25 });
+        expect(step.kind === 'withdraw' && step.items).toEqual([{ name: WEAPON, qty: 1 }, { name: 'Cooked meat', qty: 23 }]);
+    });
+
+    test('keeps the regular food target once the Prison key is held', () => {
+        const step = decide(ready({
+            stage: TROLL_STAGE.DEFEATED_DAD, inv: [ITEM.PRISON_KEY, ...Array<string>(8).fill('Bread')],
+            bank: Array<string>(40).fill('Bread')
+        }));
+        expect(customName(step)).toContain('unlock the troll prison');
+    });
+
     test('wearing gear is a step that can give up, not a plain equip that retries forever', () => {
         // A rune platebody also wants Dragon Slayer; the server refuses, and
         // a `kind: equip` step re-derived from the same snapshot never stops.
@@ -437,9 +478,224 @@ describe('Troll Stronghold decide', () => {
         expect(customName(decide(ready({ stage: TROLL_STAGE.STARTED, tile: ARENA })))).toContain('Dad');
     });
 
+    test.each<[string, number, string[]]>([
+        ['Mithril scimitar', 0, ['Lobster', 'Lobster', 'Lobster', 'Lobster', 'Trout', 'Trout', 'Trout', 'Trout']],
+        ['Iron scimitar', 0, Array(8).fill('Trout')],
+        ['Iron scimitar', 10, Array(8).fill('Trout')]
+    ])('re-engages Dad with %s and a %i-tick combat flag after knockback with no food left', async (weapon, combatTicks, meals) => {
+        const food = meals.map(name => ({ name, actions: () => ['Eat'] }));
+        const step = decide(ready({
+            stage: TROLL_STAGE.STARTED, flags: [TROLL_FLAG.BOOTS], tile: ARENA, inv: ['Coins', ...meals],
+            worn: [ITEM.CLIMBING_BOOTS, weapon, 'Mithril platebody', 'Adamant platelegs', 'Adamant med helm']
+        }));
+        if (step.kind !== 'custom') throw new Error(step.kind);
+        const boss = NPC_COMBAT_DB[1125];
+        const dad = {
+            id: 1125, name: boss.name, tile: ARENA, distance: 1, ops: ['Attack'], index: 1, anim: -1,
+            size: 1, level: 0, inCombat: false, health: boss.hitpoints, totalHealth: boss.hitpoints, faceEntity: -1
+        };
+        let tick = 0;
+        let combatUntil = 0;
+        let hp = 50;
+        let ateAt = -1;
+        let reengagedWithoutFood = false;
+        let conceded = false;
+        const restore = [
+            stubProps(reader, { worldTile: () => ARENA, npcs: () => [dad] }),
+            stubProps(Game, { tick: () => tick, inCombat: () => dad.inCombat || tick < combatUntil, setAutoRetaliate: () => true }),
+            stubProps(Skills, { level: skill => skill === 'hitpoints' ? 50 : 1, effective: () => hp }),
+            stubProps(EventSignal, { pending: () => hp <= 0 }),
+            stubProps(Input, { interactNpc: () => {
+                expect(tick).not.toBe(ateAt);
+                expect(dad.inCombat).toBe(false);
+                if (food.length === 0) reengagedWithoutFood = true;
+                dad.inCombat = true;
+                return true;
+            } }),
+            stubProps(Sustain, { hook: async () => {
+                const meal = selectSustainConsumable(food, trollstronghold.sustain!.foods, hp, 50);
+                if (!meal) return;
+                ateAt = tick;
+                hp += foodHealAmount(meal.item.name);
+                food.splice(food.indexOf(meal.item), 1);
+            } }),
+            stubProps(Execution, { delayTicks: async n => {
+                for (let i = 0; i < n; i++) {
+                    tick++;
+                    dad.distance = Math.max(1, dad.distance - (dad.inCombat ? 3 : 1));
+                    if (dad.inCombat && dad.distance === 1 && tick % 4 === 0) dad.health -= 6;
+                    if (dad.health >= 20 && tick % boss.attackRate === 0) {
+                        hp = Math.max(0, hp - 12);
+                        combatUntil = tick + combatTicks;
+                        dad.distance = 8;
+                        dad.inCombat = false;
+                    }
+                }
+            } }),
+            stubProps(ChatDialog, {
+                isOpen: () => dad.health < 20 && !conceded, canContinue: () => false,
+                options: () => dad.health < 20 && !conceded ? ["I'll be going now."] : [],
+                chooseOption: async () => { conceded = true; return true; }
+            })
+        ];
+        try {
+            const won = await step.run(() => {});
+            expect(food).toHaveLength(0);
+            expect(hp).toBeGreaterThan(0);
+            expect(reengagedWithoutFood).toBe(true);
+            expect(won).toBe(true);
+        } finally {
+            restore.reverse().forEach(reset => reset());
+        }
+    });
+
     test('hunts a Troll General for the prison key after Dad', () => {
         const step = decide(ready({ stage: TROLL_STAGE.DEFEATED_DAD, tile: STRONGHOLD }));
         expect(customName(step)?.toLowerCase()).toContain('prison key');
+    });
+
+    test('melee upkeep leaves Protect from Missiles up while throwers attack on the way to the General', async () => {
+        const tile = { x: 2880, z: 3696, level: 0 };
+        const step = decide(ready({ stage: TROLL_STAGE.DEFEATED_DAD, tile, inv: Array<string>(18).fill('Bread') }));
+        if (step.kind !== 'custom') throw new Error(step.kind);
+        let active: string | null = null;
+        let inCombat = false;
+        let nearby = true;
+        const thrower = {
+            id: 1130, name: 'Thrower Troll', tile: { ...tile, x: 2888 }, distance: 8, ops: [], index: 1, anim: -1,
+            size: 1, level: 67, inCombat: true, health: 95, totalHealth: 95, faceEntity: -1
+        };
+        const restore = [
+            stubProps(QuestPrayerState, { current: trollstronghold.pray!, held: null }),
+            stubProps(reader, {
+                worldTile: () => tile, npcs: () => nearby ? [thrower] : [], groundItems: () => [], inventory: () => [], inCombat: () => inCombat
+            }),
+            stubProps(Skills, { level: () => 50, effective: () => 49 }),
+            stubProps(Prayer, {
+                active: name => active === name.toLowerCase(),
+                set: async (name, on) => { active = on ? name.toLowerCase() : null; return true; }
+            }),
+            stubProps(Sustain, { hook: async () => { await prayerUpkeep(); } }),
+            stubProps(Traversal, { walkResilient: async () => {
+                await Sustain.run();
+                expect(active).toBe('protect from missiles');
+                inCombat = true;
+                await Sustain.run();
+                expect(active).toBe('protect from missiles');
+                nearby = false;
+                inCombat = false;
+                await Sustain.run();
+                expect(active).toBeNull();
+                nearby = true;
+                inCombat = true;
+                await Sustain.run();
+                expect(active).toBe('protect from missiles');
+                return false;
+            } })
+        ];
+        try {
+            expect(await step.run(() => {})).toBe(false);
+            expect(active).toBeNull();
+            await Sustain.run();
+            expect(Prayer.active('Protect from Melee')).toBe(true);
+        } finally {
+            restore.reverse().forEach(reset => reset());
+        }
+    });
+
+    async function fightGeneral(step: QuestStep, meals: string[], hp: number, hits: number[]) {
+        const tile = { x: 2831, z: 10085, level: 2 };
+        if (step.kind !== 'custom') throw new Error(step.kind);
+        const boss = foeByNpc(1115)!;
+        const general = {
+            id: 1115, name: boss.name, tile: { ...tile, z: 10086 }, distance: 1, ops: ['Attack'], index: 1, anim: -1,
+            size: 2, level: 113, inCombat: false, health: boss.hitpoints, totalHealth: boss.hitpoints, faceEntity: -1
+        };
+        const food = meals.map(name => ({ name, actions: () => ['Eat'] }));
+        const maxHp = 46;
+        let tick = 0;
+        let nextBite = 0;
+        const restore = [
+            stubProps(reader, { worldTile: () => tile, npcs: () => [general], groundItems: () => [] }),
+            stubProps(Game, { tick: () => tick, inCombat: () => general.inCombat, setAutoRetaliate: () => true }),
+            stubProps(Skills, { level: skill => skill === 'hitpoints' ? maxHp : 1, effective: skill => skill === 'hitpoints' ? hp : 1 }),
+            stubProps(EventSignal, { pending: () => hp <= 0 || !hits.length }),
+            stubProps(Input, { interactNpc: () => { general.inCombat = true; return true; } }),
+            stubProps(Sustain, { hook: async () => {
+                if (tick < nextBite) return;
+                const meal = selectSustainConsumable(food, trollstronghold.sustain!.foods, hp, maxHp);
+                if (!meal) return;
+                hp += foodHealAmount(meal.item.name);
+                food.splice(food.indexOf(meal.item), 1);
+                nextBite = tick + 3;
+            } }),
+            stubProps(Execution, { delayTicks: async n => {
+                for (let i = 0; i < n; i++) {
+                    tick++;
+                    if (general.inCombat && tick % boss.attackTicks === 0) hp -= hits.shift() ?? 0;
+                }
+            } })
+        ];
+        try {
+            await step.run(() => {});
+            expect(hits).toHaveLength(0);
+            return { hp, bread: food.length };
+        } finally {
+            restore.reverse().forEach(reset => reset());
+        }
+    }
+
+    test('keeps eating Bread below 12 missing HP before the General can land a lethal hit', async () => {
+        const meals = Array<string>(8).fill('Bread');
+        const step = decide(ready({
+            stage: TROLL_STAGE.DEFEATED_DAD, flags: [TROLL_FLAG.BOOTS], tile: { x: 2831, z: 10085, level: 2 }, inv: ['Coins', ...meals],
+            worn: [ITEM.CLIMBING_BOOTS, 'Iron scimitar', 'Mithril platebody', 'Adamant platelegs', 'Adamant med helm']
+        }));
+        const hits = [28, 0, 0, 0, 0, foeMaxHit(foeByNpc(1115)!)];
+        expect(await fightGeneral(step, meals, 46, hits)).toEqual({ hp: 8, bread: 1 });
+    });
+
+    test('a stage 20 retry can recover from 3 HP after spending eight Bread on the crossing', async () => {
+        QuestLoadout.current = null;
+        const retry = {
+            stage: TROLL_STAGE.DEFEATED_DAD, flags: [TROLL_FLAG.BOOTS, TROLL_FLAG.ENTERED_STRONGHOLD],
+            worn: ['Mithril platebody', 'Adamant platelegs', 'Adamant med helm'],
+            bank: [...COINS, 'Iron scimitar', ...Array<string>(190).fill('Bread')]
+        };
+        const draw = decide(snap(retry));
+        if (draw.kind !== 'withdraw') throw new Error(draw.kind);
+        const meals = Array<string>(draw.items.find(item => item.name === 'Bread')?.qty ?? 0).fill('Bread');
+        const step = decide(snap({
+            ...retry, tile: { x: 2820, z: 3556, level: 0 }, inv: ['Coins', ...meals],
+            worn: [...retry.worn, 'Iron scimitar', ITEM.CLIMBING_BOOTS]
+        }));
+        expect(customName(step)).toContain('Troll General');
+        const hits = [...Array<number>(10).fill(0), foeMaxHit(foeByNpc(1115)!)];
+        const result = await fightGeneral(step, meals.slice(8), 3, hits);
+        expect(result.hp).toBeGreaterThan(0);
+        expect(meals).toHaveLength(18);
+    });
+
+    test('checking for food before engaging the General keeps melee protection up', async () => {
+        let active = true;
+        const restore = [
+            stubProps(QuestPrayerState, { current: trollstronghold.pray!, held: null }),
+            stubProps(reader, { inCombat: () => false, inventory: () => [] }),
+            stubProps(Game, { tick: () => 1, setAutoRetaliate: () => true }),
+            stubProps(Skills, { level: () => 50, effective: () => 46 }),
+            stubProps(Prayer, { active: () => active, set: async (_, on) => { active = on; return true; } }),
+            stubProps(Sustain, { hook: async () => { await prayerUpkeep(); } })
+        ];
+        try {
+            await fight({
+                what: 'Troll General', protect: 'melee', guard: 1,
+                won: () => false, target: () => null, onMissing: async () => false
+            }, () => {});
+            expect(active).toBe(true);
+            expect(QuestPrayerState.held).toBeNull();
+        } finally {
+            restore.reverse().forEach(reset => reset());
+        }
     });
 
     test('goes straight to the prison once the key is in the pack', () => {

@@ -1,5 +1,5 @@
 /** GatheringBot task implementations for combat, mule, bank, cooking, tools, and gathering. */
-import { beyondLeash, shouldSoftHomeFromGatherMiss, tileWithinLeash } from '../../api/tasks/Anchor.js';
+import { beyondLeash, shouldSoftHomeFromGatherMiss, shouldWalkHomeToGatherAnchor, tileWithinLeash } from '../../api/tasks/Anchor.js';
 import type { Task } from '../../api/bot/Bot.js';
 import { EventSignal } from '../../api/execution/EventSignal.js';
 import { Execution } from '../../api/execution/Execution.js';
@@ -17,7 +17,8 @@ import { Npcs } from '../../api/npcs/Npcs.js';
 import { Traversal } from '../../api/walking/Traversal.js';
 import { isOpenableObstacle, openOp, walkOpening } from '../../event/webwalk/walkOpening.js';
 import { DirectNavigator } from '../../event/webwalk/DirectNavigator.js';
-import { stepOffCandidates } from '../../runtime/randomevents/eventEvade.js';
+import { Reachability } from '../../event/webwalk/geometry/Reachability.js';
+import { fleeCandidates, stepOffCandidates } from '../../runtime/randomevents/eventEvade.js';
 import {
     gatherHuntRadius,
     gatherSpotRangeOrigin,
@@ -269,6 +270,11 @@ export class MaintainWildernessMinerStance implements Task {
     }
 }
 
+function gatherAttacker(): Npc | null {
+    return Npcs.query().action('Attack').where(n => n.targetsMe()).nearest()
+        ?? Npcs.query().action('Attack').within(2).where(n => n.inCombat && !n.targetsAnotherPlayer()).nearest();
+}
+
 /**
  * Sticky combatCycle with no face-target attacker: wait (do not east-kite).
  * Lets burn/gather resume once the cycle drains instead of deadlocking the loop.
@@ -285,32 +291,15 @@ export class WaitStickyCombat implements Task {
             && !shouldFleeCombat({
                 inCombat: true,
                 eventPending: false,
-                hasAttacker: this.hasAttacker() || this.bot.wildernessMinerPlayerAttack()
+                hasAttacker: gatherAttacker() !== null || this.bot.wildernessMinerPlayerAttack()
             })
-        );
-    }
-
-    private hasAttacker(): boolean {
-        return (
-            Npcs.query()
-                .where(n => n.inCombat && n.targetsMe() && n.actions().includes('Attack'))
-                .nearest() !== null
-            || Npcs.query()
-                .where(
-                    n =>
-                        n.inCombat
-                        && !n.targetsAnotherPlayer()
-                        && n.actions().includes('Attack')
-                        && n.distance() <= 2
-                )
-                .nearest() !== null
         );
     }
 
     async execute(): Promise<void> {
         Game.setAutoRetaliate(false);
         this.bot.setStatus('combat: waiting clear (no attacker)');
-        await Execution.delayUntilTicks(() => !Game.inCombat() || this.hasAttacker(), 5);
+        await Execution.delayUntilTicks(() => !Game.inCombat() || gatherAttacker() !== null, 5);
     }
 }
 
@@ -332,19 +321,8 @@ export class FleeCombat implements Task {
         return shouldFleeCombat({
             inCombat: Game.inCombat(),
             eventPending: EventSignal.pending(),
-            hasAttacker: this.attacker() !== null || this.bot.wildernessMinerPlayerAttack()
+            hasAttacker: gatherAttacker() !== null || this.bot.wildernessMinerPlayerAttack()
         });
-    }
-
-    private attacker(): Npc | null {
-        return (
-            Npcs.query()
-                .where(n => n.inCombat && n.targetsMe() && n.actions().includes('Attack'))
-                .nearest() ??
-            Npcs.query()
-                .where(n => n.inCombat && !n.targetsAnotherPlayer() && n.actions().includes('Attack') && n.distance() <= 2)
-                .nearest()
-        );
     }
 
     private fleeTile(
@@ -369,7 +347,11 @@ export class FleeCombat implements Task {
         // Pure north/south kite: bias a half-step east so we don't re-enter spider packs.
         const ox = sx === 0 ? 1 : sx;
         const oz = sz;
-        return new Tile(here.x + ox * step, here.z + oz * step, here.level);
+        const preferred = new Tile(here.x + ox * step, here.z + oz * step, here.level);
+        const reachable = Reachability.routeProbe(here, 2000);
+        if (reachable(preferred)) return preferred;
+        const escape = fleeCandidates(here, at, step).find(reachable);
+        return escape ? Tile.from(escape) : preferred;
     }
 
     async execute(): Promise<void> {
@@ -391,11 +373,11 @@ export class FleeCombat implements Task {
         const playerAttack = this.bot.wildernessMinerPlayerAttack();
         // The policy exposes a live incoming-player target as a boolean; this task
         // does not retain that player's tile, so use the direction-neutral escape step.
-        const attacker = playerAttack ? null : this.attacker();
+        const attacker = playerAttack ? null : gatherAttacker();
         if (!attacker && !playerAttack) {
             // validate should have filtered this; still avoid a blind kite.
             this.bot.setStatus('combat: waiting clear (no attacker)');
-            await Execution.delayUntilTicks(() => !Game.inCombat() || this.attacker() !== null, 7);
+            await Execution.delayUntilTicks(() => !Game.inCombat() || gatherAttacker() !== null, 7);
             return;
         }
 
@@ -412,7 +394,7 @@ export class FleeCombat implements Task {
         if (Game.inCombat()) {
             // Still stuck, longer kite away from whoever is on us.
             const still = Game.tile();
-            const againAtk = this.attacker();
+            const againAtk = gatherAttacker();
             if (still && againAtk) {
                 const again = this.fleeTile(still, againAtk, FLEE_STEP_HARD);
                 this.bot.log(`combat: still in combat — second kite to ${again.x},${again.z}`);
@@ -995,8 +977,12 @@ export class BankCatch implements Task {
             this.bot.log(`bank: raw ${cookFilterLabel(this.bot.getCookFishFilter())} ${total}/${this.bot.getBankRawTarget()}`);
         };
 
+        let interrupted = false;
+        const onWalkInterrupted = () => { interrupted = true; };
+        const shouldYield = () => interrupted || EventSignal.pending({ includeHandling: true });
         this.bot.setStatus('bank: heading to bank');
-        if (!(await this.bot.openScriptBank(log))) {
+        if (!(await this.bot.openScriptBank(log, onWalkInterrupted))) {
+            if (shouldYield()) return;
             if (strict) {
                 this.bot.stopStrictBankFailure('desert camp: Shantay chest is unreachable');
                 return;
@@ -1004,12 +990,14 @@ export class BankCatch implements Task {
             this.bot.setStatus('bank: nearest bank');
             const banked = await Banking.bankNearest({
                 deposit,
+                onWalkInterrupted,
                 log,
                 afterDeposit: async () => {
                     await refreshRaw();
                 }
             });
             if (!banked) {
+                if (shouldYield()) return;
                 if (this.bot.woodcutCycle) {
                     this.bot.setStatus('Bank unreachable, retrying with logs in pack');
                     return;
@@ -1065,7 +1053,8 @@ export class BankCatch implements Task {
             }
         }
         await this.bot.woodcutCycle?.withdrawCarrier();
-        if (!(await this.bot.healMinerAtBank(log))) return;
+        const withdrawnForHealing = await this.bot.healMinerAtBank(log);
+        if (withdrawnForHealing === false) return;
 
         const routePlan = this.bot.desertCampSupplyPlanAtOpenBank();
         if (routePlan && !routePlan.ok) {
@@ -1093,7 +1082,7 @@ export class BankCatch implements Task {
             await this.bot.topUpFishingBaitAtBank(log);
         }
 
-        if (this.bot.minerFoodEnabled() && !(await this.bot.topUpMinerFoodAtBank(log, reservedRouteSlots))) {
+        if (this.bot.minerFoodEnabled() && !(await this.bot.topUpMinerFoodAtBank(log, reservedRouteSlots, withdrawnForHealing))) {
             return;
         }
 
@@ -2536,12 +2525,9 @@ export class Gather implements Task {
             // to ReturnToAnchor when we've wandered off (e.g. after bank / whirlpool flee).
             return !beyondLeash(this.bot, Game.tile(), 4);
         }
-        // Why: loc gather stays active near the anchor, so it logs "no trees/rocks" instead of idling silently.
-        // Why: it yields past leash plus slack so ReturnToAnchor can pull the bot back, the Draynor bank is only ~12 from the willows.
-        if (this.findRock() !== null) {
-            return true;
-        }
-        return !beyondLeash(this.bot, Game.tile(), 4);
+        if (!this.bot.awayFromGatherSpot()) return true;
+        if (this.bot.woodcutting() && this.bot.isNamedCamp()) return false;
+        return this.findRock() !== null;
     }
 
     private gasAt(t: Tile): boolean {
@@ -2806,16 +2792,14 @@ export class Gather implements Task {
                 );
                 return;
             }
-            // Scene-local query found nothing. Soft-home only when clearly off-camp
-            // (bank square / long wander), not the tight 8-tile disk (hunt thrash).
             const here = Game.tile();
-            const anchor = this.bot.getAnchor();
-            if (
-                here &&
-                shouldSoftHomeFromGatherMiss(anchor.distanceTo(here), this.bot.leashRadius())
-            ) {
-                this.bot.setStatus('fish: returning to camp');
-                await this.bot.walkHomeIfNeeded(m => this.bot.log(`  ${m}`));
+            const distance = here && this.bot.getAnchor().distanceTo(here);
+            const camp = this.bot.getLocation();
+            const returnHome = camp && !camp.sweep?.length
+                ? shouldWalkHomeToGatherAnchor(distance)
+                : shouldSoftHomeFromGatherMiss(distance, this.bot.leashRadius());
+            if (returnHome) {
+                await this.bot.walkHomeIfNeeded();
                 return;
             }
             const stop = this.bot.nextSweepStop();
@@ -2824,8 +2808,7 @@ export class Gather implements Task {
                 await Traversal.walkResilient(stop, { radius: 1, attempts: 2, timeoutMs: SWEEP_WALK_MS, log: m => this.bot.log(`  ${m}`) });
                 return;
             }
-            // Named: membership disk from home. Freeform: hunt from player/start.
-            if (this.bot.isNamedCamp()) {
+            if (camp) {
                 this.bot.setStatus(`fish: no spots in camp (r${this.bot.leashRadius()} of home)`);
             } else {
                 this.bot.setStatus(`fish: no spots within ${this.freeformHuntRadius()} of you/start`);

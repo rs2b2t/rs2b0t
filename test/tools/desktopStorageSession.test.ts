@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
+import type { DesktopStorage } from '../../src/bot/runtime/desktopStorage.js';
 
 const desktopRequire = createRequire(new URL('../../desktop/storage-session.cjs', import.meta.url));
 const { sharedStorage } = desktopRequire('./shared-storage.cjs');
@@ -33,12 +34,14 @@ class Frame {
     }
 }
 
-async function fixture() {
-    const directory = mkdtempSync(join(tmpdir(), 'rs2b0t-storage-session-test-'));
-    cleanups.push(() => rmSync(directory, { recursive: true, force: true }));
+async function fixture(origin = 'http://localhost:8081', shared?: string) {
+    const directory = shared ?? mkdtempSync(join(tmpdir(), 'rs2b0t-storage-session-test-'));
+    if (!shared) cleanups.push(() => rmSync(directory, { recursive: true, force: true }));
     const store = sharedStorage(join(directory, 'Shared Storage'));
     store.seed({});
-    const ipcMain = Object.assign(new EventEmitter(), { handle: () => {} });
+    type Handler = (event: { senderFrame: Frame }, message: unknown) => unknown;
+    const handlers = new Map<string, Handler>();
+    const ipcMain = Object.assign(new EventEmitter(), { handle: (id: string, fn: Handler) => handlers.set(id, fn) });
     const app = Object.assign(new EventEmitter(), { getPath: () => directory, setPath: () => {} });
     const main = new Frame(), child = new Frame(), nested = new Frame(), plain = new Frame();
     main.framesInSubtree = [main, child, nested, plain];
@@ -52,16 +55,49 @@ async function fixture() {
             : name === 'node:fs' ? { ...fs, watch: (_dir: string, callback: typeof watch) => { watch = callback; return { close() {} }; } }
                 : desktopRequire(name)
     });
-    await module.exports.prepareStorage(app).start('http://localhost:8081');
+    main.url = origin + '/bot.html';
+    await module.exports.prepareStorage(app).start(origin);
     cleanups.push(() => app.emit('quit'));
     const request = (frame: Frame, method: string, ...args: unknown[]) => {
         const event = { sender: contents, senderFrame: frame, returnValue: undefined as unknown as StorageReply };
         ipcMain.emit('rs2b0t-storage', event, method, ...args);
         return event.returnValue;
     };
-    return { main, child, nested, plain, contents, request, store, watch: () => watch('rename', 'storage.json') };
+    function preload() {
+        let bridge!: DesktopStorage;
+        runInNewContext(readFileSync(new URL('../../desktop/preload.cjs', import.meta.url), 'utf8'), {
+            queueMicrotask,
+            require: () => ({
+                contextBridge: { exposeInMainWorld: (_: string, api: DesktopStorage) => { bridge = api; } },
+                ipcRenderer: {
+                    on: () => {},
+                    sendSync: (_: string, method: string) => request(main, method),
+                    invoke: async (id: string, message: unknown) => handlers.get(id)!({ senderFrame: main }, message)
+                }
+            })
+        });
+        return bridge;
+    }
+    return { main, child, nested, plain, contents, request, store, directory, preload, watch: () => watch('rename', 'storage.json') };
 }
 const key = 'rs2b0t:set:Fisher:method';
+
+test('local WALL preloads share active partners across ports while foreign and detached frames cannot read them', async () => {
+    const one = await fixture();
+    const two = await fixture('http://localhost:8082', one.directory);
+    const remote = await fixture('https://example.org', one.directory);
+    const message = { session: 'one', activeQuest: 'hero', available: true };
+    await one.preload().exchangeQuestPeers!(message);
+    const read = two.preload().exchangeQuestPeers!;
+    expect(await read(null)).toEqual([{ message, seen: expect.any(Number) }]);
+    expect(one.store.snapshot()).toEqual({});
+    two.main.detached = true;
+    expect(await read(null)).toEqual([]);
+    two.main.detached = false;
+    two.main.url = 'http://localhost:8081/bot.html';
+    expect(await read(null)).toEqual([]);
+    expect(remote.preload().exchangeQuestPeers).toBeUndefined();
+});
 
 test('batch reads return requested values in order before the file watcher runs', async () => {
     const f = await fixture();

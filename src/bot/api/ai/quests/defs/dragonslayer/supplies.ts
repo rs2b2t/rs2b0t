@@ -409,7 +409,11 @@ export async function smithNails(need: number, log: (m: string) => void, snap: Q
     if (!(await ChatDialog.makeFromPanelMax('Nails'))) {
         return false;
     }
-    await Execution.delayUntil(() => steel() === 0, 180_000);
+    for (let remaining = steel(); remaining > 0; remaining = steel()) {
+        if (!(await Execution.delayUntil(() => steel() < remaining, 6000))) {
+            return false;
+        }
+    }
     return Inventory.count('Nails') >= need;
 }
 

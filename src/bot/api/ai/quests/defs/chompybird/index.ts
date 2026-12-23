@@ -12,7 +12,8 @@ import {
     CB_NAME,
     CB_NPC,
     CB_STAGE,
-    CB_TILE
+    CB_TILE,
+    inCave
 } from './areas.js';
 import { arrowStep, feathersNeeded, walkTo } from './arrows.js';
 import { settleScene } from '../../exec/prompts.js';
@@ -304,6 +305,7 @@ function warnReadiness(): string | null {
 export const chompybird: QuestModule = {
     record: questRecord('chompybird'),
     bank: CB_TILE.YANILLE_BANK,
+    travelArea: tile => inCave(tile) ? 'rantzCave' : 'unknown',
     ownsInventory: true,
     readProgress: readChompyProgress,
     warnReadiness,

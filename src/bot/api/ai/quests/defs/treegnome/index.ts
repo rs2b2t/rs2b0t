@@ -76,7 +76,7 @@ function stageStep(snap: QuestSnapshot, stage: number): QuestStep {
         case TG_STAGE.RETURNED_FIRST_ORB:
             return topUpFood(snap) ?? KILL_WARLORD;
         case TG_STAGE.DEFEATED_WARLORD:
-            return reclaim(snap, TG_ITEM.ORBS, KILL_WARLORD);
+            return reclaim(snap, TG_ITEM.ORBS, topUpFood(snap) ?? KILL_WARLORD);
         default:
             return waitStep(`Tree Gnome Village stage ${stage} is not implemented`);
     }

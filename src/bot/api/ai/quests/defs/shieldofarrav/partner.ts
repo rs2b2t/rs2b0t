@@ -1,5 +1,5 @@
 import { runHandoff as runPartnerHandoff } from '../../../../trade/PartnerHandoff.js';
-import type { QuestStep } from '../../engine/types.js';
+import { heldId, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
 import { SOA_ID, SOA_TILE } from './areas.js';
 import { ArravConfig, type ArravGang } from './config.js';
 import { SOA_STAGE } from './journal.js';
@@ -23,36 +23,39 @@ export interface HandoffInput {
     partnerConfigured: boolean;
     partnerStage?: number;
     partnerHasKey?: boolean;
-    /** Shield halves this session has handed over. Each one buys the pair 2 certificates. */
+    partnerCertificates?: number;
+    partnerCertTarget?: number;
     halvesGiven: number;
-    /** Whether this session has already handed a certificate over. */
     gaveCert: boolean;
 }
 
-// Why: before farming a half and after giving one away the snapshot is the same (joined, no half, no certificate); the cupboard re-arms once the half leaves the pack, so nothing durable tells them apart.
-// Why: a count, because a stockpile needs one half per 2 certificates and a flag would stop the supplier after the first.
-// Why: session scope is enough; a restart farms another half, which is correct work.
-export const ArravHandoffState = { halvesGiven: 0, gaveCert: false };
+export const ArravHandoffState: {
+    halvesGiven: number;
+    gaveCert: boolean;
+    onTrade?: (partner: string, handoff: ArravHandoff) => void;
+} = { halvesGiven: 0, gaveCert: false };
 
 /** Who owes whom. The phoenix bot mints by convention, since it reaches Straven and the curator without being given anything first. */
 export function decideHandoff(input: HandoffInput): ArravHandoff | null {
     if (!input.partnerConfigured) {
         return null;
     }
-    const target = Math.max(1, input.certTarget);
+    const target = Math.max(2, input.certTarget);
+    const bothSupplied = input.certs > 0 && (input.gaveCert || (input.partnerCertificates ?? 0) > 0);
 
     if (input.gang === 'phoenix') {
+        if (input.gaveCert && input.certs > 0) return null;
         // Why: Straven re-issues the key whenever obj_gettotal reads zero, so giving it away costs nothing.
         if (input.stage >= SOA_STAGE.PHOENIX_JOINED && input.stage < SOA_STAGE.COMPLETE && input.hasKey && input.partnerHasKey !== true
             && (input.partnerStage === undefined || input.partnerStage < SOA_STAGE.BLACKARM_JOINED)) {
             return 'give-key';
         }
-        if (input.hasOwnHalf && input.hasOtherHalf) {
+        if (bothSupplied || (input.hasOwnHalf && input.hasOtherHalf)) {
             return null;
         }
         // Why: count the pack; a stockpile in the bank can't be offered, and the withdraw that fixes that is the certificate step's job.
-        if (!input.gaveCert && input.certsHeld >= 2 && input.certs >= target) {
-            return 'give-cert';
+        if (input.certs >= target) {
+            return input.certsHeld >= 2 ? 'give-cert' : null;
         }
         if (input.hasOwnHalf) {
             return 'take-half';
@@ -63,14 +66,13 @@ export function decideHandoff(input: HandoffInput): ArravHandoff | null {
     if (input.stage === SOA_STAGE.KATRINE_TASK && !input.hasKey) {
         return 'take-key';
     }
-    if (input.hasOwnHalf) {
-        return 'give-half';
+    if (bothSupplied || (input.certs > 0 && input.partnerCertificates === undefined)) return null;
+    if (input.stage === SOA_STAGE.BLACKARM_JOINED && input.certs === 0) {
+        const needed = Math.max(2, input.partnerCertTarget ?? target);
+        if (input.partnerCertificates !== undefined && input.partnerCertificates >= needed) return 'take-cert';
+        if (!input.hasOwnHalf && input.halvesGiven * 2 >= needed) return 'take-cert';
     }
-    // Why: each half buys 2 certificates, so the supplier keeps farming until the target is covered; asking before the cupboard leg has run waits on a certificate only its own half can buy.
-    const covered = input.halvesGiven * 2 >= Math.max(1, input.certTarget);
-    if (input.stage === SOA_STAGE.BLACKARM_JOINED && input.certs === 0 && covered) {
-        return 'take-cert';
-    }
+    if (input.hasOwnHalf) return 'give-half';
     return null;
 }
 
@@ -88,19 +90,26 @@ function itemFor(handoff: ArravHandoff, gang: ArravGang): { id: number; name: st
 
 export { decideOpenTrade, OPEN_REQUEST_EVERY_MS, type OpenTradeAction } from '../../../../trade/PartnerHandoff.js';
 
-export async function runHandoff(handoff: ArravHandoff, gang: ArravGang, log: (m: string) => void): Promise<boolean> {
+export async function runHandoff(handoff: ArravHandoff, gang: ArravGang, log: (m: string) => void, snap?: QuestSnapshot): Promise<boolean> {
     const want = itemFor(handoff, gang);
+    const partner = ArravConfig.partner;
+    const onTrade = ArravHandoffState.onTrade;
     const moved = await runPartnerHandoff({
-        partner: ArravConfig.partner,
+        partner,
         rendezvous: SOA_TILE.RENDEZVOUS,
         id: want.id,
         name: want.name,
         giving: want.giving,
+        givingCount: want.giving && snap ? heldId(snap, want.id) : undefined,
         label: handoff,
         log
     });
     if (!moved) {
         return false;
+    }
+    if (onTrade) {
+        onTrade(partner, handoff);
+        return true;
     }
     if (handoff === 'give-half') {
         ArravHandoffState.halvesGiven++;
@@ -111,12 +120,13 @@ export async function runHandoff(handoff: ArravHandoff, gang: ArravGang, log: (m
     return true;
 }
 
-export function handoffStep(handoff: ArravHandoff, gang: ArravGang): QuestStep {
+export function handoffStep(handoff: ArravHandoff, gang: ArravGang, snap: QuestSnapshot): QuestStep {
+    const partner = ArravConfig.partner;
     return {
         kind: 'custom',
         cooperative: true,
         handoffAt: SOA_TILE.RENDEZVOUS,
-        name: `${handoff} with ${ArravConfig.partner}`,
-        run: log => runHandoff(handoff, gang, log)
+        name: `${handoff} with ${partner}`,
+        run: log => partner === ArravConfig.partner ? runHandoff(handoff, gang, log, snap) : Promise.resolve(false)
     };
 }

@@ -45,7 +45,7 @@ beforeEach(() => {
         spyOn(Execution, 'delayTicks').mockResolvedValue(undefined),
         spyOn(ChatDialog, 'canContinue').mockReturnValue(false),
         spyOn(Inventory, 'items').mockImplementation(items),
-        spyOn(Inventory, 'count').mockImplementation(name => pack.get(name) ?? 0),
+        spyOn(Inventory, 'count').mockImplementation(name => pack.get(String(name)) ?? 0),
         spyOn(Inventory, 'free').mockImplementation(() => 28 - items().length),
         spyOn(Skills, 'level').mockReturnValue(70),
         spyOn(Skills, 'effective').mockImplementation(name => name === 'magic' ? magic : 70),
@@ -56,6 +56,7 @@ beforeEach(() => {
         spyOn(Bank, 'count').mockImplementation(name => bank.get(name) ?? 0),
         spyOn(Bank, 'depositAllMatching').mockImplementation(async match => { for (const [name, count] of pack) if (match(name, 1)) { bank.set(name, (bank.get(name) ?? 0) + count); pack.delete(name); } }),
         spyOn(Bank, 'withdrawX').mockImplementation(async (name, count) => {
+            if (typeof name !== 'string') return false;
             const take = Math.min(count, bank.get(name) ?? 0, pack.has(name) && name !== 'Lobster' ? count : name === 'Lobster' ? Inventory.free() : Inventory.free() > 0 ? count : 0);
             if (take > 0) { pack.set(name, (pack.get(name) ?? 0) + take); bank.set(name, (bank.get(name) ?? 0) - take); }
             return take === count;

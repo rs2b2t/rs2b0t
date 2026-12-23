@@ -15,6 +15,7 @@ import {
 } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { questFoodNames } from '../../food.js';
+import { QuestLoadout } from '../../gear.js';
 import { BONE_SPAWNS, SV_ITEM, SV_NPC, SV_TILE, type ShiloItem } from './areas.js';
 
 export { banked, held, owned, worn };
@@ -106,6 +107,17 @@ export function foodHeld(snap: QuestSnapshot): number {
     return foodNames().reduce((total, name) => total + (snap.inv.get(name.toLowerCase()) ?? 0), 0);
 }
 
+export function roomForItems(snap: QuestSnapshot, slots: number): QuestStep | null {
+    if (snap.freeSlots === undefined || snap.freeSlots >= slots) return null;
+    const keep = new Set([
+        ...Object.values(SV_ITEM).map(item => item.name.toLowerCase()),
+        ...foodNames().map(name => name.toLowerCase()),
+        ...(QuestLoadout.current?.carry ?? []).map(item => item.item.toLowerCase())
+    ]);
+    if (![...snap.inv.keys()].some(name => !keep.has(name))) return null;
+    return { kind: 'deposit', exactKeep: true, keep: [...keep], bank: SV_TILE.ARDOUGNE_BANK };
+}
+
 // Why: `ownsInventory` opts out of the engine's food withdrawal, and nothing on Karamja sells food worth taking to Nazastarool, so the pack is filled at Ardougne.
 
 /** Draw `want` food from Ardougne, or null once the pack carries it. */
@@ -121,7 +133,11 @@ export function sourceFood(snap: QuestSnapshot, want: number): QuestStep | null 
     if (!stocked) {
         return waitStep(`bank has no food: none of ${foodNames().join(', ')}`);
     }
-    return withdrawFrom([{ name: stocked, qty: Math.min(want - carried, bankedByName(snap, stocked)) }]);
+    const draw = Math.min(want - carried, bankedByName(snap, stocked));
+    const room = roomForItems(snap, draw);
+    if (room) return room;
+    if (snap.freeSlots === 0) return waitStep('need a free inventory slot for food');
+    return withdrawFrom([{ name: stocked, qty: Math.min(draw, snap.freeSlots ?? draw) }]);
 }
 
 /** Only a lit candle, lit black candle or lit torch satisfies the fissure, and the shop sells the candle unlit, so the tinderbox rides along. */

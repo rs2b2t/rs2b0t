@@ -165,7 +165,8 @@ export default class TannerBot extends LoopingBot {
 
         // one slot is held back on a thread run so the stack has somewhere to land
         const free = reader.inventorySize() - Inventory.used() - (threadRun ? 1 : 0);
-        if (!(await withdrawXById(this.mode.hideId, free))) {
+        const hides = Math.min(free, this.settings.num('hidesPerTrip', free));
+        if (!(await withdrawXById(this.mode.hideId, hides))) {
             const banked = bankItemById(this.mode.hideId)?.count ?? 0;
             this.log(banked > 0
                 ? `${banked} ${this.mode.hideLabel} still in the bank — withdrawal failed, retrying.`

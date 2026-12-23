@@ -126,7 +126,7 @@ test('host preserves its original weapon ledger and bank state across a guardian
     });
     task['bankedThisSolve'] = true;
     task['hardTrail'] = true;
-    task['strippedGear'] = ['Magic shortbow'];
+    task['strippedGear'] = [{ name: 'Magic shortbow', key: 861, count: 1 }];
     task['trailWeapon'] = 'Magic shortbow';
     const equip = spyOn(Equipment, 'equip').mockResolvedValue(false);
     spyOn(Npc.prototype, 'interact').mockImplementation(function (this: Npc) {
@@ -143,7 +143,7 @@ test('host preserves its original weapon ledger and bank state across a guardian
     expect(attacks).toEqual([4]);
     expect(task['deathBlocked']).toBe(false);
     expect(task['bankedThisSolve']).toBe(true);
-    expect(task['strippedGear']).toEqual(['Magic shortbow']);
+    expect(task['strippedGear']).toEqual([{ name: 'Magic shortbow', key: 861, count: 1 }]);
     expect(equip).not.toHaveBeenCalled();
 });
 

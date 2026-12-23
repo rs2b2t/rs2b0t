@@ -1,4 +1,5 @@
 import { customStep as custom, talkTo, waitForJournal, waitStep } from '../../engine/questSteps.js';
+import { foodHealAmount } from '../../../../combat/food.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import Tile from '../../../../../geometry/Tile.js';
@@ -54,9 +55,8 @@ function foodNames(): string[] {
     return questFoodNames(COMBAT_FOODS);
 }
 
-function foodHeld(snap: QuestSnapshot): number {
-    return foodNames().reduce((total, name) => total + heldCount(snap, name), 0);
-}
+// Why: the crossing can use eight Bread (32 HP) before the General's 38 max hit.
+const GENERAL_FOOD_HP = 70;
 
 // Loadout
 
@@ -181,10 +181,12 @@ function withdraw(items: { name: string; qty: number }[]): QuestStep {
 // Why: a step that does not change the snapshot spins here forever.
 
 /** The loadout, in one pure pass; null when the pack is ready. */
-export function prepare(snap: QuestSnapshot, zone: TrollZone = 'mainland'): QuestStep | null {
+export function prepare(snap: QuestSnapshot, zone: TrollZone = 'mainland', foodHp = 0): QuestStep | null {
     const bootsReady = held(snap, ITEM.CLIMBING_BOOTS) || worn(snap, ITEM.CLIMBING_BOOTS);
+    const foods = foodNames();
+    const have = foods.reduce((total, name) => total + heldCount(snap, name), 0);
     // Past the stile a bank trip means climbing back down the secret way; only a spent pack or missing boots is worth that.
-    if (committed(zone) && bootsReady && foodHeld(snap) >= FOOD_FLOOR) {
+    if (committed(zone) && bootsReady && have >= FOOD_FLOOR) {
         if (!worn(snap, ITEM.CLIMBING_BOOTS)) {
             return wearBoots();
         }
@@ -244,15 +246,17 @@ export function prepare(snap: QuestSnapshot, zone: TrollZone = 'mainland'): Ques
         }
     }
 
-    const have = foodHeld(snap);
-    if (have < FOOD_TARGET) {
-        for (const name of foodNames()) {
-            const available = banked(snap, name);
-            if (available > 0) {
-                fromBank.push({ name, qty: Math.min(FOOD_TARGET - have, available) });
-                break;
-            }
+    const food = foods.find(name => banked(snap, name) > 0);
+    if (food) {
+        let qty = FOOD_TARGET - have;
+        if (foodHp > 0) {
+            const healing = foods.reduce((sum, name) => sum + heldCount(snap, name) * foodHealAmount(name), 0);
+            const kitSlots = fromBank.reduce((sum, item) => sum + (item.name === ITEM.COINS ? 1 : item.qty), 0);
+            const roomBeforeKey = (snap.freeSlots ?? 28) - kitSlots - 1;
+            const needed = Math.ceil((foodHp - healing) / foodHealAmount(food));
+            qty = Math.min(roomBeforeKey, Math.max(qty, needed));
         }
+        if (qty > 0) fromBank.push({ name: food, qty: Math.min(qty, banked(snap, food)) });
     }
     if (fromBank.length > 0) {
         return withdraw(fromBank);
@@ -274,8 +278,8 @@ export function prepare(snap: QuestSnapshot, zone: TrollZone = 'mainland'): Ques
         return wearBoots();
     }
 
-    if (foodHeld(snap) === 0) {
-        return waitStep(`no combat food in the bank (tried ${foodNames().join(', ')})`);
+    if (have === 0) {
+        return waitStep(`no combat food in the bank (tried ${foods.join(', ')})`);
     }
     // Missing armour is survivable; a missing weapon is not worth walking up for.
     const weapon = weaponOf(QuestLoadout.current);
@@ -553,11 +557,12 @@ export function decide(snap: QuestSnapshot): QuestStep {
         return prepare(snap, zone) ?? custom('defeat Dad in the troll arena', fightDad);
     }
     if (stage === TROLL_STAGE.DEFEATED_DAD) {
-        const prep = prepare(snap, zone);
+        const hasKey = held(snap, ITEM.PRISON_KEY);
+        const prep = prepare(snap, zone, hasKey ? 0 : GENERAL_FOOD_HP);
         if (prep) {
             return prep;
         }
-        return held(snap, ITEM.PRISON_KEY)
+        return hasKey
             ? custom('unlock the troll prison', enterPrison)
             : custom('kill a Troll General for the Prison key', huntGeneral);
     }

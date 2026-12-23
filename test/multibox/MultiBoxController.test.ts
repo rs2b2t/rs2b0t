@@ -764,3 +764,13 @@ test('cancelling a wall switch preserves its slots and allows manual additions a
     controller.startAll();
     expect(ops.handles.every(h => h.calls.includes('start'))).toBe(true);
 });
+
+test('NextGen allows one player-selected character and no OG world switching', async () => {
+    const controller = new MultiBoxController(new FakeOps(), undefined, 1, true);
+    const a = controller.add({ username: 'First', password: '' });
+    expect(a?.username).toBe('First');
+    expect(controller.add({ username: 'Second', password: '' })).toBeNull();
+    expect(await controller.switchWorld(a!.id, 2)).toBe(false);
+    controller.remove(a!.id);
+    expect(controller.add({ username: 'Second', password: '' })?.username).toBe('Second');
+});

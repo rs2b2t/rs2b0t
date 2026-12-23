@@ -7,10 +7,11 @@ import { Equipment } from '../../../equipment/Equipment.js';
 import { Execution } from '../../../execution/Execution.js';
 import { Game } from '../../../game/Game.js';
 import { Inventory } from '../../../inventory/Inventory.js';
+import { liveCatalog } from '../../../market/catalog.js';
 import { executeStep, openBankLeg } from '../exec/steps.js';
 import { IKOV_OBJ } from '../defs/ikov/areas.js';
 import { resumePreparation } from './resumePreparation.js';
-import { UNBANKABLE_IDS } from './room.js';
+import { BANK_SLOTS, UNBANKABLE_IDS } from './room.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from './types.js';
 
 type Log = (message: string) => void;
@@ -23,6 +24,7 @@ export interface QuestBankResetPort {
     openBank(module: QuestModule, log: Log): Promise<boolean>;
     closeBank(): Promise<boolean>;
     bankInventory(): Promise<RecoveryItem[] | null>;
+    bankIds?(): number[] | null;
     depositAll(): Promise<void>;
     unequip(id: number): Promise<boolean>;
     withdraw(id: number, qty: number): Promise<boolean>;
@@ -45,6 +47,7 @@ const livePort: QuestBankResetPort = {
         : openBankLeg('recovery: no reachable bank', module.bank === 'nearest' ? undefined : module.bank, log),
     closeBank: () => Bank.close(10_000),
     bankInventory: async () => await Bank.backpackReady() ? Inventory.items() : null,
+    bankIds: () => Bank.snapshotReady() ? Bank.items().map(item => item.id) : null,
     depositAll: () => Bank.depositAllMatching((_, id) => !UNBANKABLE_IDS.has(id)),
     unequip: async id => {
         const worn = reader.equipment().find(item => item.id === id);
@@ -86,6 +89,18 @@ function totals(items: RecoveryItem[]): RecoveryItem[] {
 const count = (items: RecoveryItem[], id: number): number => items.reduce((sum, item) => sum + (item.id === id ? item.count : 0), 0);
 const bankable = (item: RecoveryItem): boolean => item.count > 0 && !UNBANKABLE_IDS.has(item.id);
 
+export function bankShortfall(bank: number[], pack: RecoveryItem[], worn: RecoveryItem[] = []): number {
+    const ids = new Set(bank);
+    for (const item of pack) {
+        if (!bankable(item)) continue;
+        const id = item.noted ? liveCatalog().unnotedOf.get(item.id) : item.id;
+        if (id === undefined) return 0;
+        ids.add(id);
+    }
+    for (const item of worn) if (item.count > 0) ids.add(backpackId(item.id));
+    return Math.max(0, ids.size - BANK_SLOTS);
+}
+
 export class QuestBankReset {
     private saved: { module: QuestModule; inventory: RecoveryItem[]; equipment: RecoveryItem[] } | null = null;
     private prepared = false;
@@ -105,7 +120,7 @@ export class QuestBankReset {
         return await this.prepare(module, snap, log) && this.restore(log, readBank);
     }
 
-    async prepare(module: QuestModule, snap: QuestSnapshot, log: Log): Promise<boolean> {
+    async prepare(module: QuestModule, snap: QuestSnapshot, log: Log, makeRoom?: (log: Log) => Promise<void>): Promise<boolean> {
         if (this.saved && this.saved.module.record.id !== module.record.id) return this.fail('restore the previous quest loadout before switching quests', log);
         if (this.prepared) return true;
         if (this.port.inCombat()) return this.fail('leave combat before resetting the loadout', log);
@@ -135,18 +150,18 @@ export class QuestBankReset {
                 equipment: totals(this.port.equipment())
             };
         }
-        if (!(await this.clearLoadout(module, log))) return false;
+        if (!(await this.clearLoadout(module, log, makeRoom))) return false;
         this.prepared = true;
         this.reason = '';
         return true;
     }
 
-    async restore(log: Log, readBank?: () => void): Promise<boolean> {
+    async restore(log: Log, readBank?: () => void, makeRoom?: (log: Log) => Promise<void>): Promise<boolean> {
         const saved = this.saved;
         if (!saved) return true;
         if (this.port.inCombat()) return this.fail('leave combat before restoring the quest loadout', log);
         if (!this.restoring) {
-            if (!(await this.clearLoadout(saved.module, log))) return false;
+            if (!(await this.clearLoadout(saved.module, log, makeRoom))) return false;
             this.restoring = true;
         }
         const toEquip = saved.equipment.filter(item => count(this.port.equipment(), item.id) < item.count);
@@ -186,9 +201,17 @@ export class QuestBankReset {
         return true;
     }
 
-    private async clearLoadout(module: QuestModule, log: Log): Promise<boolean> {
+    private async clearLoadout(module: QuestModule, log: Log, makeRoom?: (log: Log) => Promise<void>): Promise<boolean> {
         if (!(await this.port.openBank(module, log))) return this.fail('cannot reach a bank for the loadout reset', log);
-        if (!(await this.port.bankInventory())) return this.fail('waiting for the bank backpack before depositing', log);
+        const pack = await this.port.bankInventory();
+        if (!pack) return this.fail('waiting for the bank backpack before depositing', log);
+        const bank = this.port.bankIds?.();
+        const short = bank ? bankShortfall(bank, pack, this.port.equipment()) : 0;
+        if (short && makeRoom) {
+            await makeRoom(log);
+            return this.clearLoadout(module, log);
+        }
+        if (short) return this.fail(`free ${short} more bank slot${short === 1 ? '' : 's'} for the loadout`, log);
         await this.port.depositAll();
         let inventory = await this.port.bankInventory();
         if (!inventory || inventory.some(bankable)) return this.fail('the bank backpack still contains items after depositing', log);

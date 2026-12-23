@@ -56,7 +56,7 @@ function combatFoodNames(): string[] {
 }
 
 function liveCombatFoodCount(): number {
-    return combatFoodNames().reduce((total, food) => total + Inventory.count(food), 0);
+    return combatFoodNames().reduce((total, food) => total + Inventory.count(food, 'unnoted'), 0);
 }
 
 function liveItem(name: string): InvItem | null {
@@ -432,6 +432,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
 export const goblindiplomacy: QuestModule = {
     record: questRecord('gobdip'),
+    travelArea: tile => inGoblinMailField(tile) ? 'goblinMailField' : 'unknown',
     bank: DRAYNOR_BANK,
     onStart: resetGoblinMailCombat,
     sustain: { foods: [FALLBACK_FOOD], eatBelowHp: 0.6 },

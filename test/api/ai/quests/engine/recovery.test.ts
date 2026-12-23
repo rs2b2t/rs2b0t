@@ -1,7 +1,19 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
+import { HERO_ID, HERO_LOC, HERO_TILE } from '#/bot/api/ai/quests/defs/heroquest/areas.js';
+import { heroquest } from '#/bot/api/ai/quests/defs/heroquest/index.js';
+import { LQ_ID, LQ_ITEM, LQ_LOC, LQ_STAGE, LQ_TILE, legendsArea } from '#/bot/api/ai/quests/defs/legends/areas.js';
+import { legends } from '#/bot/api/ai/quests/defs/legends/index.js';
+import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Loc } from '#/bot/api/model/Loc.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
+import Tile from '#/bot/geometry/Tile.js';
+import * as prompts from '#/bot/api/ai/quests/exec/prompts.js';
+import { Game } from '#/bot/api/game/Game.js';
 import { tbwt } from '#/bot/api/ai/quests/defs/tbwt/index.js';
 import { upass } from '#/bot/api/ai/quests/defs/upass/index.js';
 import { QuestBankReset, type QuestBankResetPort, type RecoveryItem } from '#/bot/api/ai/quests/engine/recovery.js';
+import { pocketAt } from '#/bot/api/ai/quests/engine/stranded.js';
 import type { QuestModule, QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 
 const item = (id: number, name: string | null, count = 1): RecoveryItem => ({ id, name, count });
@@ -73,6 +85,74 @@ class World implements QuestBankResetPort {
 const log = () => {};
 
 describe('QuestBankReset', () => {
+    test('Legends retreats from the west fire wall through the jungle before banking the black dagger', async () => {
+        const world = new World();
+        world.position = LQ_TILE.FIRE_WALL_WEST;
+        const dagger = item(LQ_ID.DEATH_DAGGER, LQ_ITEM.DEATH_DAGGER);
+        world.pack = [dagger, item(LQ_ID.MAP_COMPLETE, LQ_ITEM.MAP_COMPLETE), item(LQ_ID.MACHETE, LQ_ITEM.MACHETE), item(LQ_ID.RUNE_AXE, LQ_ITEM.RUNE_AXE)];
+        const open = world.openBank.bind(world);
+        world.openBank = async () => legendsArea(world.position) === 'mainland' && open();
+        const reset = new QuestBankReset(null, world);
+        const spies = [
+            spyOn(Game, 'tile').mockImplementation(world.tile),
+            spyOn(Execution, 'delayTicks').mockResolvedValue(undefined),
+            spyOn(Execution, 'delayUntil').mockImplementation(async done => done()),
+            spyOn(Traversal, 'walkResilient').mockImplementation(async tile => {
+                if (legendsArea(world.position) !== legendsArea(tile)) return false;
+                world.position = tile;
+                return true;
+            }),
+            spyOn(reader, 'locs').mockImplementation(() => {
+                const cave = LQ_TILE.CAVE_EXIT.equals(world.position);
+                return [{ id: 1, typecode: 1, name: cave ? LQ_LOC.CAVE_ENTRANCE : LQ_LOC.JUNGLE_BUSH,
+                    ops: [cave ? 'Walk through' : 'Chop-down'], tile: Tile.from(world.position).translate(0, 1), distance: 1 }];
+            }),
+            spyOn(Loc.prototype, 'interact').mockImplementation(op => {
+                world.position = op === 'Walk through' ? LQ_TILE.CAVE_EXIT_LANDING : Tile.from(world.position).translate(0, 2);
+                return true;
+            })
+        ];
+        try {
+            const snap = { ...snapshot(), tile: world.position, stage: LQ_STAGE.RECEIVED_DAGGER };
+            expect(await reset.tick(legends, snap, log), reset.reason).toBe(true);
+            expect(world.position).toEqual(LQ_TILE.JUNGLE_MOUTH);
+            expect(world.pack).toContainEqual(dagger);
+        } finally {
+            for (const spy of spies) spy.mockRestore();
+        }
+    });
+
+    test('Hero can also leave a partially completed exit when another quest is selected', () => {
+        for (const tile of [HERO_TILE.ARROW_SLIT, HERO_TILE.YARD, HERO_TILE.GARDEN, HERO_TILE.KITCHEN_PANEL]) {
+            expect(heroquest.resumeAt?.(tile)).toBe(true);
+            expect(pocketAt([heroquest], tile)?.leave).toBe(heroquest.exit);
+        }
+        expect(heroquest.resumeAt?.(HERO_TILE.KITCHEN_DOOR)).toBe(false);
+    });
+
+    test('Hero leaves the arrow slit before banking and restores the spare key', async () => {
+        const world = new World();
+        world.position = HERO_TILE.ARROW_SLIT;
+        world.pack = [item(HERO_ID.MISC_KEY, 'Miscellaneous key')];
+        const reset = new QuestBankReset(null, world);
+        const tile = spyOn(Game, 'tile').mockImplementation(world.tile);
+        const door = spyOn(prompts, 'crossTeleportDoor').mockImplementation(async crossing => {
+            expect(world.travel).toBe(0);
+            if (crossing.id === HERO_LOC.SIDE_DOOR) world.position = HERO_TILE.YARD;
+            if (crossing.id === HERO_LOC.KITCHEN_PANEL) world.position = HERO_TILE.KITCHEN_PANEL;
+            if (crossing.id === HERO_LOC.KITCHEN_DOOR) world.position = HERO_TILE.KITCHEN_DOOR;
+            return crossing.isFar();
+        });
+        try {
+            expect(await reset.tick(heroquest, { ...snapshot(), tile: world.position }, log)).toBe(true);
+            expect(world.position).toEqual(HERO_TILE.KITCHEN_DOOR);
+            expect(world.pack).toEqual([item(HERO_ID.MISC_KEY, 'Miscellaneous key')]);
+        } finally {
+            door.mockRestore();
+            tile.mockRestore();
+        }
+    });
+
     test('Underground Pass restores the spade without a toad that disappeared before banking', async () => {
         const world = new World();
         world.position = { x: 2655, z: 3283, level: 0 };

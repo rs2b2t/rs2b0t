@@ -13,7 +13,7 @@ export function renderRailTile(tile: HTMLElement, slot: SlotSnapshot): void {
     const running = slotIsRunning(slot);
     const local = tile.dataset.localEngine === 'true';
     if (dot.classList.contains('is-running') !== running) dot.classList.toggle('is-running', running);
-    const connected = local ? 'logged in local engine' : slot.world === null ? 'logged in; world unavailable' : `logged in World ${slot.world}`;
+    const connected = local ? process.env.RS2B0T_TARGET === 'nextgen' ? 'logged in NextGen' : 'logged in local engine' : slot.world === null ? 'logged in; world unavailable' : `logged in World ${slot.world}`;
     const title = slot.ingame ? `${connected}; script ${slot.scriptState}` : 'logged out';
     if (dot.title !== title) dot.title = title;
     setText(tile.querySelector<HTMLElement>('.mbx-name')!, slot.player ?? slot.username);

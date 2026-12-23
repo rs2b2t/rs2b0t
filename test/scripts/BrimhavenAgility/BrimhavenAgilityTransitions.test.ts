@@ -201,3 +201,21 @@ test('tags a newly assigned pillar on the first tick after idling', async () => 
     for (let i = 0; i < 4; i++) await frame();
     expect(tags).toBe(1);
 });
+
+test.each([
+    [12, 0, 17, 2783, 9573],
+    [13, -2, 14, 2799, 9568]
+])('leaving platform %i follows the route to the exit while the ladder is off screen', async (from, dx, to, x, z) => {
+    platform = from;
+    offsetX = dx;
+    const bot = new BrimhavenAgility();
+    const move = spyOn(actions, 'walkTo').mockImplementation((lx, lz) => {
+        walks.push({ x: lx, z: lz, tick: BotHost.tickCount });
+        platform = to;
+        return true;
+    });
+    try {
+        await bot.leaveArena();
+        expect(walks).toEqual([{ x, z, tick: 100 }]);
+    } finally { move.mockRestore(); }
+});

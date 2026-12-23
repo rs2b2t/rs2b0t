@@ -210,7 +210,7 @@ export default class CookBot extends TaskBot {
     firePlot(): FirePlot { return firePlotFor(this.whereName, this.bankStand, this.plotHalf); }
     refusedTiles(): NoLightTiles { return this.noLight; }
     rawCount(): number { return countRaw(Inventory.items(), this.fish); }
-    logCount(): number { return this.mode === 'fire' ? Inventory.count(this.logName) : 0; }
+    logCount(): number { return this.mode === 'fire' ? Inventory.count(this.logName, 'unnoted') : 0; }
 
     /** A Fire close enough to cook on, or null in Range mode. */
     litFire() {
@@ -280,7 +280,7 @@ class BankTrip implements Task {
         }
         const bankName = fishItem.name;
         this.bot.log(`withdrawing ${bankName}`);
-        if (!(await Bank.withdrawLoad(bankName))) {
+        if (!(await Bank.withdrawLoad(fishItem.id))) {
             this.bot.log(`could not withdraw ${bankName} — will retry`);
         }
     }
@@ -300,19 +300,19 @@ class BankTrip implements Task {
 
     /** Tinderbox plus logs, before the fish claim the rest of the pack. */
     private async stockFire(): Promise<boolean> {
-        if (Inventory.count(TINDERBOX) === 0) {
+        if (Inventory.count(TINDERBOX, 'unnoted') === 0) {
             await Bank.withdraw(TINDERBOX);
-            if (!(await Execution.delayUntilTicks(() => Inventory.count(TINDERBOX) > 0, 5))) {
+            if (!(await Execution.delayUntilTicks(() => Inventory.count(TINDERBOX, 'unnoted') > 0, 5))) {
                 this.bot.requestFinish('no tinderbox in the bank or pack');
                 return false;
             }
         }
         const logName = this.bot.logLocName();
-        const want = logsToWithdraw('fire', Inventory.count(logName));
+        const want = logsToWithdraw('fire', Inventory.count(logName, 'unnoted'));
         if (want > 0 && !(await Bank.withdrawX(logName, want))) {
             this.bot.log(`could not withdraw ${logName} — will retry`);
         }
-        if (Inventory.count(logName) === 0) {
+        if (Inventory.count(logName, 'unnoted') === 0) {
             this.bot.requestFinish(`no ${logName} left in the bank`);
             return false;
         }

@@ -302,6 +302,7 @@ describe('Dragon Slayer decide()', () => {
         const open = decide(snapshot({
             progress: { stage: DRAGON_STAGE.SAILED_TO_CRANDOR, flags: new Set(['secret-passage']) },
             wornIds: new Set([DS_ID.SHIELD]),
+            inv: new Map([['trout', 18]]),
             tile: landed
         }));
         expect((open as { name: string }).name).toContain('Elvarg');

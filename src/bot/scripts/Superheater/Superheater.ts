@@ -215,10 +215,9 @@ export default class Superheater extends BankMagicBot {
         }
         if (Bank.isOpen()) {
             await Execution.delayUntil(() => !Bank.isOpen(), 1000);
-            if (Bank.isOpen()) {
-                await Bank.close();
-            }
+            if (Bank.isOpen() && !(await Bank.close())) return false;
         }
+        if (Bank.isOpen() || !this.canSmeltOne()) return false;
         this.log(`instant bank: ${Inventory.count(oreName)} ${oreName}, ${Inventory.count(NATURE_RUNE)} ${NATURE_RUNE}s`);
         return true;
     }
@@ -320,11 +319,11 @@ class Restock implements Task {
         // Why: on a completed trip the pack holds only bars and natures, so the whole leg can go out in one pass before any wait.
         if (await this.bot.fastRestock()) {
             this.bot.countTrip();
-            this.bot.log(
-                `restocked: ${Object.entries(withdrawSet(this.bot.recipe())).map(([ore, n]) => `${n} ${ore}`).join(' + ')} + ${Inventory.count(NATURE_RUNE)} ${NATURE_RUNE}s (instant)`
-            );
+            const ore = primaryOre(this.bot.recipe());
+            this.bot.log(`restocked: ${Inventory.count(ore)} ${ore} + ${Inventory.count(NATURE_RUNE)} ${NATURE_RUNE}s (instant)`);
             return;
         }
+        if (!Bank.isOpen() || this.bot.canSmeltOne()) return;
         if (Inventory.used() > 0) {
             const before = Inventory.used();
             await Bank.depositAllMatching(name => name.toLowerCase() !== NATURE_RUNE.toLowerCase() && !(this.bot.useFireRunes && name.toLowerCase() === 'fire rune'));
@@ -486,6 +485,9 @@ class Restock implements Task {
 
 // Why: cast Superheat Item onto the primary ore once per bar at a single-cast pace; ends when the primary ore stack is gone.
 class Smelt implements Task {
+    private misses = 0;
+    private oreAtMiss = 0;
+
     constructor(private bot: Superheater) {}
 
     validate(): boolean {
@@ -513,12 +515,26 @@ class Smelt implements Task {
         const ore = Inventory.first(name);
         if (!ore) return;
         const before = Inventory.count(name);
-        if (!(await Game.castOnItem(SUPERHEAT_ITEM, ore))) {
-            this.bot.log(`cast-on-item was rejected for ${ore.name}`);
-            await Execution.delayTicks(1);
+        const attempt = before === this.oreAtMiss ? this.misses + 1 : 1;
+        const sent = await Game.castOnItem(SUPERHEAT_ITEM, ore);
+        const sentAt = performance.now();
+        await Execution.delayTicks(sent ? 3 : 1);
+        if (sent && attempt === 6) {
+            const settled = () => mustYield() || Bank.isOpen() || Inventory.count(name) !== before;
+            if (!settled()) await Execution.delayTicks(1);
+            const elapsed = performance.now() - sentAt;
+            if (!settled()) await Execution.delayUntil(settled, Math.max(0, 4 * 600 - elapsed) + this.bot.loopDelay);
+        }
+        if (mustYield() || Bank.isOpen()) return;
+        if (Inventory.count(name) < before) {
+            this.misses = 0;
+            this.bot.recordSmelt(1);
             return;
         }
-        await Execution.delayTicks(3);
-        if (Inventory.count(name) < before) this.bot.recordSmelt(1);
+        this.misses = attempt;
+        this.oreAtMiss = before;
+        this.bot.log(`Superheat on ${name} ${sent ? 'unconfirmed' : 'rejected'} (${this.misses}/6), ore=${before}, nature runes=${Inventory.count(NATURE_RUNE)}`);
+        if (this.misses === 3) await this.bot.openBank();
+        if (this.misses >= 6) this.bot.requestFinish(`Superheat did not consume ${name} after six attempts`);
     }
 }

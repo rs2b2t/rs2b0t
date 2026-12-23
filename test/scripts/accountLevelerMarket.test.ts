@@ -2,19 +2,26 @@ import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { actions, reader, type ChatLine } from '#/bot/adapter/ClientAdapter.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
 import { Banking } from '#/bot/api/bank/Banking.js';
+import { ARRANGE_SWAP_COM, BANK_INSERT_VARP } from '#/bot/api/bank/bankSort.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { Equipment } from '#/bot/api/equipment/Equipment.js';
+import { BotHost } from '#/bot/runtime/BotHost.js';
 import { SettingsBag } from '#/bot/runtime/Settings.js';
 import { ScriptRegistry } from '#/bot/runtime/ScriptRegistry.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
+import { Loc } from '#/bot/api/locs/Locs.js';
 import { resetLiveCatalog } from '#/bot/api/market/catalog.js';
 import { Trade, type TradeItem } from '#/bot/api/trade/Trade.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { Navigator } from '#/bot/event/webwalk/Navigator.js';
+import { WalkExecutor } from '#/bot/event/webwalk/WalkExecutor.js';
+import { RandomEvents } from '#/bot/runtime/randomevents/RandomEvents.js';
 import Tile from '#/bot/geometry/Tile.js';
 import { Input } from '#/bot/input/Input.js';
+import CollisionMap from '#/client/dash3d/CollisionMap.js';
 import AccountLeveler from '#/bot/scripts/AccountLeveler/AccountLeveler.js';
 import { marketOrderQuantity } from '#/bot/scripts/AccountLeveler/marketLots.js';
 import { gatheringTool, rangedArmour, rangedBow } from '#/bot/scripts/AccountLeveler/equipment.js';
@@ -263,6 +270,180 @@ test('market shopping leaves the queued activity funds available even above the 
     expect(state.offers).toEqual([500000]);
 });
 
+test.each(['maze', 'pending', 'interrupted', 'failed'])('Seers essence order after a missed Camelot cast: %s', async outcome => {
+    const { state } = scenario();
+    const bot = new AccountLeveler();
+    const plan = { id: 'seers-market-1436', label: 'Buy Rune essence from Seers Market', objective: 'runecraft',
+        script: 'SeersMarket', settings: { reserve: 200 }, needs: [], output: { item: 'Rune essence', id: 1436, count: 1000 } };
+    bot['selectAndStart'] = () => bot['enactDecision']({ kind: 'activity', plan, queue: [plan] }, {
+        levels: {}, stock: { coins: state.coins }, bankReady: true, quests: {}, target: 70, wilderness: false, now: 1000
+    });
+    const held: Record<string, number> = {};
+    let tile = new Tile(3185, 3440, 0);
+    const previous = WalkExecutor.lastOutcome;
+    const handling = RandomEvents.handling;
+    const tick = BotHost.tickCount;
+    const maze = outcome === 'maze' || outcome === 'pending';
+    state.bankOpen = true;
+    spyOn(bot['supplies'], 'deposit').mockResolvedValue();
+    spyOn(Game, 'myName').mockReturnValue(null);
+    spyOn(Game, 'tile').mockImplementation(() => tile);
+    spyOn(reader, 'worldTile').mockImplementation(() => tile);
+    spyOn(reader, 'locs').mockReturnValue([]);
+    spyOn(Skills, 'effective').mockReturnValue(45);
+    spyOn(Inventory, 'count').mockImplementation(name => held[name] ?? 0);
+    spyOn(Bank, 'withdrawX').mockImplementation(async (name, count) => { held[name] = count; return true; });
+    spyOn(Navigator, 'findPath').mockImplementation(async () => state.bankOpen
+        ? { ok: true, cost: 10, expanded: 1, hops: [], waypoints: [{ ...tile, transport: { kind: 'teleport', teleportId: 'camelot',
+            action: 'Cast', locName: '', locX: 0, locZ: 0, toTile: { x: 2757, z: 3478 }, toLevel: 0 } }] }
+        : { ok: false, reason: 'unreachable', expanded: 1 });
+    spyOn(Game, 'teleport').mockImplementation(async () => {
+        if (maze) {
+            tile = new Tile(2896, 4597, 0);
+            BotHost.tickCount++;
+            expect(RandomEvents.detect()?.kind).toBe('maze');
+            RandomEvents.handling = outcome === 'maze';
+        }
+        return true;
+    });
+    if (maze) spyOn(EventSignal, 'pending').mockRestore();
+    const walk = spyOn(Traversal, 'walkResilient').mockImplementation(async () => {
+        WalkExecutor.lastOutcome = outcome === 'interrupted' ? 'interrupted' : 'unreachable';
+        return false;
+    });
+    try {
+        await bot.loop();
+        expect(held).toEqual({ 'Air rune': 5, 'Law rune': 1 });
+        expect(state.messages).toBe(0);
+        if (outcome === 'failed') {
+            expect(bot['lastFailure']?.reason).toBe('Could not close the bank before travelling to Seers Market');
+            return;
+        }
+        expect(bot['lastFailure']).toBeUndefined();
+        expect(bot['resetCount']).toBe(0);
+        expect(bot.activeTaskName).toBe('Resuming bank travel after the runtime event');
+        if (maze) expect(EventSignal.pending()).toBe(outcome === 'pending');
+        expect(walk).toHaveBeenCalledTimes(outcome === 'interrupted' ? 1 : 0);
+    } finally {
+        BotHost.tickCount = tick;
+        RandomEvents.handling = handling;
+        WalkExecutor.lastOutcome = previous;
+    }
+});
+
+test('a bank closure during sorting still lets the buyer deposit the mould before leaving for Hard leather', async () => {
+    const { state } = scenario();
+    const bot = new AccountLeveler();
+    const leather = { id: 1743, name: 'Hard leather', cost: 3, stackable: false, members: false, equippable: false, certlink: -1, certtemplate: -1 };
+    const pack = [{ id: 1597, name: 'Necklace mould', count: 1, slot: 0, comId: 5064, ops: ['Deposit-1', null, null, 'Deposit-All'] }];
+    state.bankOpen = true;
+    state.response = 'I have no Hard leather right now.';
+    bot['shoppingChecked'] = true;
+    bot['retry'] = { id: 'craft', script: 'LeatherCrafter', objective: 'crafting', label: 'Craft', settings: {}, needs: [{ item: leather.name, count: 100 }] };
+    bot['snapshot'] = () => ({ levels: { crafting: 30 }, stock: { coins: state.coins }, bankReady: true, quests: {}, target: 70, wilderness: false, now: 1000,
+        marketItem: need => marketItemId(need, {}, 1000) });
+    spyOn(reader, 'objCatalog').mockReturnValue([leather, { ...leather, id: 1744, stackable: true, certlink: 1743, certtemplate: 799 }]);
+    spyOn(Game, 'tile').mockImplementation(() => state.walks ? SEERS_MARKET_STAND : new Tile(3269, 3166, 0));
+    spyOn(reader, 'bankComId').mockImplementation(() => state.bankOpen ? 5382 : -1);
+    spyOn(reader, 'bankSnapshotReady').mockImplementation(() => state.bankOpen);
+    spyOn(reader, 'bankItems').mockReturnValue([
+        { id: 385, name: 'Shark', slot: 0, count: 1, comId: 5382, ops: [] },
+        { id: 995, name: 'Coins', slot: 1, count: state.coins, comId: 5382, ops: [] }
+    ]);
+    spyOn(reader, 'varp').mockImplementation(id => id === BANK_INSERT_VARP ? 1 : 0);
+    spyOn(actions, 'ifButton').mockImplementation(id => {
+        expect(id).toBe(ARRANGE_SWAP_COM);
+        state.bankOpen = false;
+        return true;
+    });
+    spyOn(reader, 'inventory').mockImplementation(() => pack);
+    spyOn(reader, 'modals').mockImplementation(() => ({ main: state.bankOpen ? 5292 : -1, side: state.bankOpen ? 5063 : -1, chat: -1 }));
+    spyOn(reader, 'bankSideSnapshotReady').mockImplementation(() => state.bankOpen);
+    spyOn(reader, 'bankSideItems').mockImplementation(() => state.bankOpen ? pack : []);
+    spyOn(Banking, 'open').mockImplementation(async () => { state.bankOpen = true; return true; });
+    spyOn(Input, 'invButton').mockImplementation((id, slot, com, op) => {
+        expect([id, slot, com, op]).toEqual([1597, 0, 5064, 4]);
+        pack.pop();
+        return true;
+    });
+    spyOn(bot['supplies'], 'closeBank').mockImplementation(async () => {
+        expect(pack).toEqual([]);
+        return Bank.close();
+    });
+    await bot['selectAndStart']();
+    expect(actions.ifButton).toHaveBeenCalledTimes(1);
+    expect(actions.sayPublic).toHaveBeenCalledWith('buying 1000 Hard leather');
+});
+
+test('a timed-out Lobster trip banks at Ardougne East when the distant booth is replaced', async () => {
+    const { state } = scenario();
+    const bot = new AccountLeveler();
+    const here = new Tile(2655, 3283);
+    const local = new Tile(2656, 3283);
+    let booth = new Tile(2640, 3283);
+    spyOn(Date, 'now').mockReturnValue(1000);
+    spyOn(Game, 'myName').mockReturnValue(null);
+    const lobster = { id: 379, name: 'Lobster', cost: 150, stackable: false, members: false, equippable: false, certlink: -1, certtemplate: -1 };
+    spyOn(reader, 'objCatalog').mockReturnValue([lobster, { ...lobster, id: 380, stackable: true, certlink: 379, certtemplate: 799 }]);
+    spyOn(Game, 'tile').mockReturnValue(here);
+    spyOn(reader, 'worldTile').mockReturnValue(here);
+    const walk = spyOn(Traversal, 'walkResilient').mockImplementation(async target => here.equals(target));
+    spyOn(Bank, 'openNearest').mockRestore();
+    spyOn(reader, 'locs').mockImplementation(() => [{
+        id: 2213, typecode: 0, name: 'Bank booth', ops: ['Use-quickly'], tile: booth, distance: booth.distanceTo(here)
+    }]);
+    spyOn(Loc.prototype, 'interact').mockImplementation(function (this: Loc) {
+        state.bankOpen = this.tile().equals(local);
+        booth = local;
+        return state.bankOpen;
+    });
+    spyOn(reader, 'bankSnapshotReady').mockImplementation(() => state.bankOpen);
+    spyOn(Bank, 'setNoteMode').mockResolvedValue();
+    state.bankOpen = true;
+    spyOn(bot['supplies'], 'closeBank').mockImplementation(() => Bank.close());
+    spyOn(bot['supplies'], 'deposit').mockImplementation(async () => { expect(Bank.ready()).toBe(true); });
+    const snapshot: LevelerSnapshot = { levels: {}, stock: { coins: state.coins }, bankReady: true, quests: {}, target: 70, wilderness: false, now: 1000 };
+    expect(await bot['buyMarketSupply'](snapshot, { item: 'Lobster', id: 379, count: 1000 }, 200)).toBe(false);
+    expect(walk.mock.calls[0][0]).toEqual(SEERS_MARKET_STAND);
+    expect(Bank.ready()).toBe(true);
+    expect(state.messages).toBe(0);
+    expect(bot['session'].memory.cooldowns[MARKET_PREFIX + 379]).toBe(61000);
+});
+
+test('reopens Seers bank when the Gold bar order is unavailable', async () => {
+    const { state } = scenario();
+    const bot = new AccountLeveler();
+    state.bankOpen = true;
+    state.response = 'I have no Gold bar right now.';
+    const here = new Tile(2722, 3493);
+    const base = new Tile(2680, 3440);
+    const map = new CollisionMap();
+    const booths = [new Tile(2721, 3494), new Tile(2722, 3494)];
+    const bar = { id: 2357, name: 'Gold bar', cost: 300, stackable: false, members: false, equippable: false, certlink: -1, certtemplate: -1 };
+    spyOn(reader, 'objCatalog').mockReturnValue([bar, { ...bar, id: 2358, stackable: true, certlink: 2357, certtemplate: 799 }]);
+    spyOn(Bank, 'openNearest').mockRestore();
+    spyOn(Game, 'tile').mockReturnValue(here);
+    spyOn(reader, 'worldTile').mockReturnValue(here);
+    spyOn(reader, 'locs').mockReturnValue(booths.map(tile => ({
+        id: 2213, typecode: 0, name: 'Bank booth', ops: ['Use-quickly'], tile, distance: tile.distanceTo(here)
+    })));
+    spyOn(reader, 'toLocal').mockImplementation((x, z) => ({ lx: x - base.x, lz: z - base.z }));
+    spyOn(reader, 'collisionFlags').mockImplementation((x, z) => map.flags[CollisionMap.index(x, z)]);
+    const click = spyOn(Input, 'interactLoc').mockImplementation((x, z) => {
+        state.bankOpen = map.testLoc(here.x - base.x, here.z - base.z, x, z, 1, 1, 0);
+        return true;
+    });
+    spyOn(reader, 'bankSnapshotReady').mockImplementation(() => state.bankOpen);
+    spyOn(Bank, 'setNoteMode').mockResolvedValue();
+    spyOn(bot['supplies'], 'closeBank').mockImplementation(() => Bank.close());
+    spyOn(bot['supplies'], 'deposit').mockImplementation(async () => { expect(Bank.ready()).toBe(true); });
+    const snapshot: LevelerSnapshot = { levels: {}, stock: { coins: state.coins }, bankReady: true, quests: {}, target: 70, wilderness: false, now: 1000 };
+    expect(await bot['buyMarketSupply'](snapshot, { item: bar.name, id: bar.id, count: 1000 }, 200)).toBe(false);
+    expect(Bank.ready()).toBe(true);
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(actions.sayPublic).toHaveBeenCalledWith('buying 1000 Gold bar');
+});
+
 test.each(['recovered', 'closed again', 'event pending', 'backpack unavailable'])('Seers bank closes while depositing purchased steel notes: %s', async outcome => {
     const { state } = scenario();
     const bot = new AccountLeveler();
@@ -300,6 +481,52 @@ test.each(['recovered', 'closed again', 'event pending', 'backpack unavailable']
     expect(open).toHaveBeenCalledTimes(outcome === 'event pending' ? 1 : 2);
     expect(attempts).toBe(outcome === 'recovered' || outcome === 'closed again' ? 2 : 1);
     expect(state.offers).toEqual([20000]);
+});
+
+test('reopens Seers bank to return coins after an interrupted Rune axe order', async () => {
+    const { state } = scenario();
+    const bot = new AccountLeveler();
+    state.coins = 300000;
+    state.bankOpen = true;
+    state.open = false;
+    state.response = '1 x Rune axe = 135,000gp (135,000ea). Trade me.';
+    state.players.push({ name: 'First', distance: 2 });
+    spyOn(Game, 'tile').mockReturnValue(new Tile(2723, 3493, 0));
+    spyOn(Date, 'now').mockReturnValue(1000);
+    let pending = false;
+    spyOn(EventSignal, 'pending').mockImplementation(() => pending);
+    spyOn(Execution, 'delay').mockImplementation(async () => {
+        if (++state.delays === 1) state.chats.unshift({ type: 2, username: state.seller, text: 'Buyer, serving First first. One moment.' });
+        else pending = true;
+    });
+    spyOn(bot['supplies'], 'closeBank').mockImplementation(() => Bank.close());
+    spyOn(Banking, 'open').mockImplementation(async () => {
+        pending = false;
+        state.bankOpen = true;
+        return true;
+    });
+    spyOn(Bank, 'waitReady').mockResolvedValue(true);
+    spyOn(Bank, 'setNoteMode').mockResolvedValue();
+    spyOn(Inventory, 'countById').mockRestore();
+    spyOn(reader, 'inventory').mockImplementation(() => state.purse ? [{ id: 995, name: 'Coins', count: state.purse, slot: 0, comId: 3214, ops: [] }] : []);
+    spyOn(reader, 'bankComId').mockImplementation(() => state.bankOpen ? 5382 : -1);
+    spyOn(reader, 'modals').mockImplementation(() => ({ main: state.bankOpen ? 5292 : -1, side: state.bankOpen ? 5063 : -1, chat: -1 }));
+    spyOn(reader, 'bankSideSnapshotReady').mockImplementation(() => state.bankOpen);
+    spyOn(reader, 'bankSideItems').mockImplementation(() => state.bankOpen && state.purse
+        ? [{ id: 995, name: 'Coins', count: state.purse, slot: 0, comId: 5064, ops: ['Deposit-1', null, null, 'Deposit-All'] }] : []);
+    let attempts = 0;
+    spyOn(Input, 'invButton').mockImplementation((id, slot, com, op) => {
+        expect([id, slot, com, op, state.purse]).toEqual([995, 0, 5064, 4, 135000]);
+        if (++attempts === 1) state.bankOpen = false;
+        else state.purse = 0;
+        return true;
+    });
+    const snapshot: LevelerSnapshot = { levels: {}, stock: { coins: state.coins }, bankReady: true, quests: {}, target: 70, wilderness: false, now: 1000 };
+    expect(await bot['buyMarketSupply'](snapshot, { item: 'Rune axe', id: 1359, count: 1 }, 200)).toBe(false);
+    expect(attempts).toBe(2);
+    expect(state.purse).toBe(0);
+    expect(state.offers).toEqual([]);
+    expect(bot['session'].memory.cooldowns[MARKET_PREFIX + 1359]).toBe(61000);
 });
 
 test.each(['sold out', 'busy'])('a market %s deadline survives a leveler restart', async reason => {

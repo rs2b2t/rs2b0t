@@ -508,3 +508,22 @@ test('quest startup reports a failed frame, replacement and a claimed profile', 
     expect(results[1].message).toContain('replaced');
     expect(actions.busy).toBe(false);
 });
+
+test('rescue quest pairs wakes running questers and starts idle questers without changing selections', async () => {
+    const profiles = [profile('active', 'running'), profile('rest', 'idle'), profile('miner', 'running'), profile('paused', 'paused'), profile('away')];
+    const calls: string[] = [];
+    const clients = new Map(profiles.map(p => {
+        const c = client(p.username);
+        if (p.username !== 'miner' && p.slot) {
+            p.slot.scriptName = 'AIOQuester';
+            writeProfileScript(p.username, 'AIOQuester');
+        }
+        c.recoverQuestPairs = () => { calls.push('recover ' + p.username); return 'Searching'; };
+        c.startScript = () => calls.push('start ' + p.username);
+        return [p.username, c];
+    }));
+    const actions = new RosterActions({ profiles: () => profiles, client: p => p.slot ? clients.get(p.username)! : null, setWorld: async () => true });
+    const results = await actions.run(profiles.map(p => p.username), { kind: 'rescue' });
+    expect(results.map(r => r.state)).toEqual(['done', 'done', 'skipped', 'skipped', 'skipped']);
+    expect(calls).toEqual(['recover active', 'start rest']);
+});

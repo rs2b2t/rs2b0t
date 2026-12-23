@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { decide } from '#/bot/api/ai/quests/defs/merlinscrystal.js';
+import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { Game } from '#/bot/api/game/Game.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
 import { Loc, Locs } from '#/bot/api/locs/Locs.js';
@@ -10,6 +11,31 @@ import { reader } from '#/bot/adapter/ClientAdapter.js';
 import Tile from '#/bot/geometry/Tile.js';
 import { stubProps } from '../../../../lib/stubSingletons.js';
 import { DelayedDialogue } from './delayed-dialogue.fixture.js';
+
+test('Merlin withdraws one Bread before retrying the Lady at the lake', () => {
+    const snap: QuestSnapshot = {
+        journal: 'inProgress', stage: 4, tile: { x: 2925, z: 3405, level: 0 }, noProgress: 8,
+        inv: new Map([['bat bones', 1], ['lit black candle', 1], ['insect repellent', 1], ['coins', 999], ['trout', 8], ['tinderbox', 1]]),
+        worn: new Set(['staff of fire', 'leather gloves']),
+        bankKnown: true, bank: new Map([['bread', 309]]), bankCoins: 1623440
+    };
+    expect(decide(snap)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Bread', qty: 1 }] });
+    snap.inv.set('bread', 1);
+    expect(decide(snap)).toMatchObject({ kind: 'custom', name: 'get Excalibur (Lady of the Lake + Beggar)' });
+});
+
+for (const stage of [4, 5]) {
+    test(`Merlin stage ${stage} buys Bread only when the bank has neither Bread nor Excalibur`, () => {
+        const snap: QuestSnapshot = {
+            journal: 'inProgress', stage, noProgress: 0, worn: new Set(),
+            inv: new Map([['coins', 999], ['bat bones', 1], ['lit black candle', 1]]),
+            bankKnown: true, bank: new Map(), bankCoins: 0
+        };
+        expect(decide({ ...snap, bankKnown: false }).kind).toBe('scanBank');
+        expect(decide({ ...snap, bank: new Map([['excalibur', 1], ['bread', 1]]) })).toMatchObject({ kind: 'withdraw', items: [{ name: 'Excalibur', qty: 1 }] });
+        expect(decide(snap)).toMatchObject({ kind: 'buy', item: 'Bread', qty: 1 });
+    });
+}
 
 for (const mode of ['first test', 'beggar respawn', 'no sword option', 'delayed Lady test'] as const) {
     test(`Merlin Excalibur: ${mode}`, async () => {

@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 
-import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { reader, type InvItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
 import { Input } from '#/bot/input/Input.js';
-import { returnThroughUnicornTunnel } from '#/bot/api/ai/quests/defs/upass/area2.js';
+import { GameMessages } from '#/bot/api/chatbox/gameMessages.js';
+import { killPaladin, returnThroughUnicornTunnel } from '#/bot/api/ai/quests/defs/upass/area2.js';
 import { fillBrew, throwDoll } from '#/bot/api/ai/quests/defs/upass/doll.js';
 import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
 import { Game } from '#/bot/api/game/Game.js';
@@ -12,11 +13,16 @@ import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { Reach } from '#/bot/api/walking/Reach.js';
 import { getDampCloth } from '#/bot/api/ai/quests/defs/upass/bridge.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
+import { Sustain } from '#/bot/api/sustain/Sustain.js';
+import { resolveSustainPolicy, selectSustainConsumable } from '#/bot/scripts/AIOQuester/AIOQuesterLogic.js';
 import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
 import { WalkExecutor } from '#/bot/event/webwalk/WalkExecutor.js';
 import { Navigator } from '#/bot/event/webwalk/Navigator.js';
 import { travelTo } from '#/bot/api/ai/quests/defs/upass/pass.js';
-import { PLATFORM_LINKS, UP_LOC, UP_TILE } from '#/bot/api/ai/quests/defs/upass/areas.js';
+import { PLATFORM_LINKS, UP_ITEM, UP_LOC, UP_NPC, UP_TILE } from '#/bot/api/ai/quests/defs/upass/areas.js';
+import { decide, upass } from '#/bot/api/ai/quests/defs/upass/index.js';
+import { UP_FLAG, UP_STAGE } from '#/bot/api/ai/quests/defs/upass/journal.js';
 import { stubProps } from '../../../lib/stubSingletons.js';
 import { chainFrom } from '#/bot/api/ai/quests/defs/upass/cross.js';
 import { UPASS_AREAS, UPASS_CROSSINGS } from '#/bot/api/ai/quests/defs/upass/route.js';
@@ -117,6 +123,220 @@ test.each([true, false])('fills the bucket from inside the dwarf hut (reached ta
         expect(await fillBrew(() => {})).toBe(reached);
         if (reached) expect(await fillBrew(() => {})).toBe(true);
         expect(uses).toBe(reached ? 1 : 0);
+    } finally {
+        for (const undo of restore.reverse()) undo();
+    }
+});
+
+test("Iban's door step tries another disciple when the nearest one never engages", async () => {
+    let tile = new Tile(2153, 4649, 1);
+    const stage = UP_STAGE.FOUND_DOLL;
+    const step = decide({
+        stage, tile, journal: 'inProgress', progress: { stage, flags: new Set([UP_FLAG.DOLL_COMPLETE]) },
+        inv: new Map(), invIds: new Map([[UP_ITEM.DOLL.id, 1]]), worn: new Set(), noProgress: 0, bankCoins: 0
+    });
+    if (step.kind !== 'custom') throw new Error(step.kind);
+    expect(step.name).toBe("open Iban's temple doors");
+
+    let now = 0;
+    const attacks: number[] = [];
+    const disciples = [1, 2].map(index => ({
+        index, id: UP_NPC.DISCIPLE, name: 'Iban disciple', tile: tile.translate(-index, 0), distance: index,
+        ops: ['Attack'], health: 0, totalHealth: 0, size: 1, level: 13, anim: -1, faceEntity: -1, inCombat: false
+    }));
+    const robes = [UP_ITEM.ZAM_TOP.id, UP_ITEM.ZAM_BOTTOM.id];
+    const pack = new Set<number>([UP_ITEM.DOLL.id]);
+    const worn = new Set<number>();
+    const items = (ids: Set<number>) => [...ids].map((id, slot) => ({ id, slot, count: 1, name: null, ops: ['Wear'], comId: 3214 }));
+    const door = UP_TILE.IBAN_DOOR;
+    const restore = [
+        stubProps(performance, { now: () => now }),
+        stubProps(Execution, { delayTicks: async ticks => { now += ticks * 600; }, delayUntil: async pred => pred() }),
+        stubProps(ChatDialog, { isOpen: () => false, canContinue: () => false }),
+        stubProps(EventSignal, { pending: () => false }),
+        stubProps(Game, { tile: () => tile }),
+        stubProps(reader, {
+            worldTile: () => tile, toLocal: (x, z) => ({ lx: x - 2112, lz: z - 4608 }), collisionFlags: () => 0,
+            bankComId: () => -1, inventory: () => items(pack), equipment: () => items(worn),
+            npcs: () => disciples,
+            groundItems: () => disciples.length === 2 ? [] : robes.filter(id => !pack.has(id)).map(id => ({
+                id, name: 'Robe of zamorak', count: 1, ops: ['Take'], tile: tile.translate(-2, 0), distance: 2
+            })),
+            locs: () => [{ id: UP_LOC.IBAN_DOOR_L, typecode: UP_LOC.IBAN_DOOR_L << 14,
+                name: 'Door', ops: ['Open'], tile: door, distance: door.distanceTo(tile) }]
+        }),
+        stubProps(Input, {
+            interactNpc: index => {
+                attacks.push(index);
+                if (index === 2) disciples.pop();
+                return true;
+            },
+            takeObj: (_x, _z, id) => { pack.add(id); return true; },
+            heldOp: id => { pack.delete(id); worn.add(id); return true; },
+            interactLoc: () => {
+                expect(worn).toEqual(new Set(robes));
+                tile = door.translate(-1, 0);
+                return true;
+            }
+        }),
+        stubProps(Traversal, { walkResilient: async dest => {
+            expect(dest).toEqual(door);
+            tile = door.translate(1, 0);
+            return true;
+        } })
+    ];
+    try {
+        const entered = await step.run(() => {});
+        expect(attacks).toEqual([1, 2]);
+        expect(entered).toBe(true);
+    } finally {
+        for (const undo of restore.reverse()) undo();
+    }
+});
+
+test('eats through repeated paladin hits and picks up the crest after the kill', async () => {
+    const shelf = UP_TILE.PALADINS;
+    const respawn = new Tile(3220, 3218);
+    const foods = resolveSustainPolicy(null, upass.sustain).foods;
+    const pack: InvItemSnapshot[] = [0, 1].map(slot => ({ ...UP_ITEM.LOBSTER, slot, count: 1, ops: ['Eat'], comId: 3214 }));
+    let hp = 50;
+    let tick = 0;
+    let fighting = false;
+    const restore = [
+        stubProps(performance, { now: () => tick * 600 }),
+        stubProps(Game, { tile: () => hp > 0 ? shelf : respawn }),
+        stubProps(Skills, { level: () => 50, effective: () => hp }),
+        stubProps(reader, {
+            bankComId: () => -1, inventory: () => pack, toLocal: () => ({ lx: 25, lz: 24 }),
+            npcs: () => hp <= 0 || tick >= 40 ? [] : [{
+                index: 1, id: UP_NPC.PALADIN_JERRO, name: 'Jerro', tile: shelf.translate(1, 0), distance: 1,
+                ops: ['Attack'], health: 0, totalHealth: 0, size: 1, level: 62, anim: -1, faceEntity: -1, inCombat: fighting
+            }],
+            groundItems: () => hp > 0 && tick >= 40 ? [{
+                ...UP_ITEM.BADGE_JERRO, count: 1, ops: ['Take'], tile: shelf.translate(1, 0), distance: 1
+            }] : []
+        }),
+        stubProps(Input, {
+            interactNpc: () => { fighting = true; return true; },
+            takeObj: (_x, _z, id) => {
+                pack.push({ ...UP_ITEM.BADGE_JERRO, id, slot: 0, count: 1, ops: [], comId: 3214 });
+                return true;
+            }
+        }),
+        stubProps(ChatDialog, { isOpen: () => false, canContinue: () => false, options: () => [] }),
+        stubProps(Sustain, { hook: async () => {
+            if (selectSustainConsumable(Inventory.items(), foods, hp, 50)) {
+                pack.shift();
+                hp += 12;
+            }
+        } }),
+        stubProps(Execution, { delayTicks: async n => {
+            tick += n;
+            if (fighting && tick % 4 === 0) hp -= 6;
+        } })
+    ];
+    try {
+        const pickedUp = await killPaladin(() => {});
+        expect(Game.tile()).toEqual(shelf);
+        expect(pickedUp).toBe(true);
+        expect(pack.map(item => item.id)).toEqual([UP_ITEM.BADGE_JERRO.id]);
+    } finally {
+        for (const undo of restore.reverse()) undo();
+    }
+});
+
+test('resumes the approach to the well after eating interrupts the doll use', async () => {
+    let tile = new Tile(2141, 4647, 1);
+    let tick = 10533;
+    let approaching = false;
+    let thrown = Infinity;
+    let uses = 0;
+    const food = [{ id: 385, count: 1, name: 'Shark', ops: ['Eat'], comId: 3214, slot: 0 }];
+    const doll = { id: 1492, count: 1, name: null, ops: [], comId: 3214, slot: 1 };
+    const well = new Tile(2136, 4647, 1);
+    const restore = [
+        stubProps(performance, { now: () => tick * 600 }),
+        stubProps(Game, { tile: () => tile, tick: () => tick }),
+        stubProps(reader, {
+            bankComId: () => -1,
+            inventory: () => tick < thrown + 10 ? [...food, doll] : [],
+            locs: () => [{ id: 3359, typecode: 3359 << 14, name: 'Well', ops: [], tile: well, distance: well.distanceTo(tile) }],
+            toLocal: () => ({ lx: 24, lz: 39 })
+        }),
+        stubProps(Input, {
+            useItemOnLoc: (id, slot, _com, _x, _z, code) => {
+                expect([id, slot, code]).toEqual([1492, 1, 3359 << 14]);
+                uses++;
+                approaching = true;
+                return true;
+            },
+            heldOp: () => {
+                food.pop();
+                approaching = false;
+                return true;
+            }
+        }),
+        stubProps(ChatDialog, { canContinue: () => false, options: () => [] }),
+        stubProps(Sustain, { hook: async () => {
+            await Inventory.first(385)?.interact('Eat');
+        } }),
+        stubProps(Execution, { delayTicks: async n => {
+            tick += n;
+            if (Number.isFinite(thrown)) {
+                if (tick >= thrown + 17) tile = new Tile(2482, 9607);
+            } else if (tick >= 10559) tile = new Tile(3222, 3219);
+            else if (approaching && tile.x > 2138) tile = tile.translate(-1, 0);
+            else if (approaching) {
+                thrown = tick;
+                GameMessages.record('You throw the doll of Iban into the pit...');
+            }
+        } })
+    ];
+    try {
+        const landed = await throwDoll(() => {});
+        expect(tile).toEqual(new Tile(2482, 9607));
+        expect(landed).toBe(true);
+        expect(uses).toBe(2);
+    } finally {
+        GameMessages.reset();
+        for (const undo of restore.reverse()) undo();
+    }
+});
+
+test('a stalled doll throw keeps eating through repeated damage without claiming a win', async () => {
+    const temple = new Tile(2140, 4647, 1);
+    const respawn = new Tile(3221, 3218);
+    const foods = resolveSustainPolicy(null, upass.sustain).foods;
+    const sharks = Array.from({ length: 4 }, (_, slot) => ({ id: 385, count: 1, name: 'Shark', ops: ['Eat'], comId: 3214, slot }));
+    let tick = 0;
+    let hp = 50;
+    const restore = [
+        stubProps(performance, { now: () => tick * 600 }),
+        stubProps(Game, { tile: () => hp > 0 ? temple : respawn, tick: () => tick }),
+        stubProps(reader, {
+            bankComId: () => -1,
+            inventory: () => [...sharks, { id: UP_ITEM.DOLL.id, count: 1, name: null, ops: [], comId: 3214, slot: 4 }],
+            locs: () => [{ id: UP_LOC.IBAN_ALTAR, typecode: UP_LOC.IBAN_ALTAR << 14, name: 'Well', ops: [], tile: UP_TILE.IBAN_ALTAR, distance: 4 }],
+            toLocal: () => ({ lx: 24, lz: 39 })
+        }),
+        stubProps(Input, { useItemOnLoc: () => true }),
+        stubProps(ChatDialog, { isOpen: () => false, canContinue: () => false, options: () => [] }),
+        stubProps(Sustain, { hook: async () => {
+            if (selectSustainConsumable(Inventory.items(), foods, hp, 50)) {
+                sharks.shift();
+                hp += 20;
+            }
+        } }),
+        stubProps(Execution, { delayTicks: async n => {
+            tick += n;
+            if (tick % 9 === 0) hp -= 10;
+        } })
+    ];
+    try {
+        expect(await throwDoll(() => {})).toBe(false);
+        expect(tick).toBe(50);
+        expect(Game.tile()).toEqual(temple);
+        expect(sharks).toHaveLength(2);
     } finally {
         for (const undo of restore.reverse()) undo();
     }

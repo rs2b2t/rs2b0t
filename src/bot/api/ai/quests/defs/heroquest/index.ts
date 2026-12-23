@@ -1,12 +1,14 @@
 import { customStep, decideJournalStage, waitStep } from '../../engine/questSteps.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { questRecord } from '../../data/quests.js';
+import { QUEST_RATIONS } from '../../food.js';
 import { talkAndClose, talkUntil } from '../../exec/legs.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import {
     ACHIETTIES,
     HERO_ID,
     HERO_NAMED,
+    HERO_TILE,
     TAVERLEY_HOP_DOWN,
     TAVERLEY_HOP_UP,
     inBrimhavenHq,
@@ -55,10 +57,14 @@ function handInStep(snap: QuestSnapshot): QuestStep {
     };
 }
 
+function onArrowSlitRoute(tile: QuestSnapshot['tile']): boolean {
+    return inSideRoom(tile) || inYard(tile) || inGarden(tile) || inKitchen(tile);
+}
+
 /** The 6 Brimhaven pockets, none of which the navigator has an edge out of. */
 export function inSealedPocket(snap: QuestSnapshot): boolean {
     return inBrimhavenHq(snap.tile) || inMansion(snap.tile) || inTreasureRoom(snap.tile)
-        || inKitchen(snap.tile) || inGarden(snap.tile) || inYard(snap.tile) || inSideRoom(snap.tile);
+        || onArrowSlitRoute(snap.tile);
 }
 
 // Why: a bank, shop or booth is a walk the navigator plans, and from inside a sealed pocket every such plan reads `unreachable`. The custom legs cross their own doors; these steps can't.
@@ -93,6 +99,10 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
 
     if (anywhere(snap, HERO_ID.ARMBAND) === 0) {
         const gang = journalGang(stage) ?? heroGang();
+        const hasKey = heldId(snap, HERO_ID.MISC_KEY) > 0;
+        if (stage === HERO_STAGE.PHOENIX_CHARLIE && !hasKey && bankedId(snap, HERO_ID.MISC_KEY) > 0) {
+            return egress(snap, { kind: 'withdraw', items: [{ id: HERO_ID.MISC_KEY, name: HERO_NAMED.MISC_KEY, qty: 1 }] });
+        }
         const held = heldId(snap, HERO_ID.CANDLESTICK);
         if (stage === HERO_STAGE.PHOENIX_KILLED_GRIP || stage === HERO_STAGE.BLACKARM_LOOTED) {
             const wanted = stage === HERO_STAGE.BLACKARM_LOOTED ? 2 : 1;
@@ -101,9 +111,16 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
                 return egress(snap, { kind: 'withdraw', items: [{ id: HERO_ID.CANDLESTICK, name: HERO_NAMED.CANDLESTICK, qty: draw }] });
             }
         }
+        const needsSniper = stage === HERO_STAGE.BLACKARM_PAPERS_GIVEN && !anywhere(snap, HERO_ID.GRIP_KEYS);
+        const owesCandle = stage === HERO_STAGE.BLACKARM_LOOTED && held >= 2;
+        if (!partnerConfigured() && (needsSniper || owesCandle)) {
+            return egress(snap, { kind: 'wait', cooperative: true, reason: owesCandle
+                ? 'waiting for a Phoenix partner to collect the spare candlestick'
+                : 'waiting for a Phoenix partner to shoot Grip' });
+        }
         const handoff = decideHeroHandoff({
             gang, stage,
-            hasKey: heldId(snap, HERO_ID.MISC_KEY) > 0,
+            hasKey: hasKey && anywhere(snap, HERO_ID.GRIP_KEYS) === 0,
             candlesticks: held,
             partnerConfigured: partnerConfigured(),
             partnerStage: HeroConfig.partnerStage,
@@ -122,7 +139,7 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
             cooperative: true,
             reason: partnerConfigured()
                 ? `waiting on ${HeroConfig.partner} at stage ${stage}`
-                : 'Heroes Quest needs a rival-gang partner — set heroPartner'
+                : 'waiting for a rival-gang partner or a name in heroPartner'
         };
     }
 
@@ -135,7 +152,7 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
 
 // Why: a restart mid-leg can leave a bot in either Taverley pocket, and both doors open from the inside without a key, so the way out is never the way in.
 function egress(snap: QuestSnapshot, step: QuestStep): QuestStep {
-    if (!NEEDS_STREET.has(step.kind)) {
+    if (!NEEDS_STREET.has(step.kind) && !(step.kind === 'wait' && step.cooperative)) {
         return step;
     }
     if (inDeepDungeon(snap.tile)) {
@@ -157,6 +174,9 @@ export const heroquest: QuestModule = {
     bank: 'nearest',
     // Why: the disguise, the bow, the herb chain and the Entrana strip are bought or banked at the point of use, never provisioned up front.
     ownsInventory: true,
+    resumeAt: onArrowSlitRoute,
+    pockets: [{ name: 'Brimhaven arrow slit route', contains: onArrowSlitRoute, leave: returnToStreet }],
+    exit: returnToStreet,
     hops: [TAVERLEY_HOP_DOWN, TAVERLEY_HOP_UP],
     grind: ['Chaos druid', 'Grip', 'Ice Queen', 'Jailer'],
     tools: [
@@ -164,9 +184,12 @@ export const heroquest: QuestModule = {
         HERO_NAMED.OILY_ROD, HERO_NAMED.FISHING_BAIT, HERO_NAMED.CANDLESTICK, HERO_NAMED.MISC_KEY,
         HERO_NAMED.JAIL_KEY, HERO_NAMED.DUSTY_KEY
     ],
-    // Literals here: this object is built at import, when QuestFood.name still holds its default.
-    sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.5 },
+    sustain: { foods: QUEST_RATIONS, eatBelowHp: 0.5 },
     readProgress: readHeroQuestProgress,
+    travelArea: tile => {
+        if (onEntrana(tile)) return 'entrana';
+        return HERO_TILE.RENDEZVOUS.distanceTo(tile) <= 2 ? 'rendezvous' : 'unknown';
+    },
     // Why: Grip refuses a Black Arm attacker and only a Phoenix bot can shoot him, while the treasure door and the chest answer only to the Black Arm bot, so neither half finishes alone.
     warnReadiness: () => partnerConfigured()
         ? null

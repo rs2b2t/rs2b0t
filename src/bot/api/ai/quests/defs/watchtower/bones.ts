@@ -18,7 +18,7 @@ import { QuestFood } from '../../food.js';
 import { questDone, wieldable } from '../../weapons.js';
 import { WT_ITEM } from './areas.js';
 
-const FOOD = 12;
+export const DRAGON_FOOD_COUNT = 12;
 const bonesHeld = (): boolean => Inventory.countById(WT_ITEM.DRAGON_BONES.id) > 0;
 let bankPending = false;
 
@@ -46,7 +46,7 @@ function dragonHost(food: string, log: (message: string) => void): CombatHost {
     const hp = (): number => Skills.effective('hitpoints') / Math.max(1, Skills.level('hitpoints'));
     return {
         log, setStatus: () => {}, parkFor: log, countBankTrip: () => {},
-        style: () => 'melee', foodName: () => food, foodWithdraw: () => FOOD,
+        style: () => 'melee', foodName: () => food, foodWithdraw: () => DRAGON_FOOD_COUNT,
         weaponName: () => weapon, ammoName: () => '', spellName: () => '',
         keepExtra: () => [WT_ITEM.DRAGON_BONES.name], leaveByWalk: () => true,
         pickWeapon: available => {
@@ -56,13 +56,13 @@ function dragonHost(food: string, log: (message: string) => void): CombatHost {
         get died() { return Skills.effective('hitpoints') <= 0; },
         targetIdx: null, countKill: () => Execution.noteProgress(), countBurial: () => {},
         hpFraction: hp, panicHp: () => 0.35, retreatHp: () => 0.5,
-        hasFood: () => Inventory.count(food) > 0,
-        needEat: () => hp() < 0.65 && Inventory.count(food) > 0,
+        hasFood: () => Inventory.count(food, 'unnoted') > 0,
+        needEat: () => hp() < 0.65 && Inventory.count(food, 'unnoted') > 0,
         eatOnce: async () => {
-            const item = Inventory.first(food);
-            const before = Inventory.count(food);
+            const item = Inventory.first(food, 'unnoted');
+            const before = Inventory.count(food, 'unnoted');
             return !!item && await item.interact('Eat')
-                && await Execution.delayUntil(() => Inventory.count(food) < before, 3000);
+                && await Execution.delayUntil(() => Inventory.count(food, 'unnoted') < before, 3000);
         },
         replaceMissingShield: () => replaceMissingDragonShield(TAVERLEY_BLUE.bank, food, log, log),
         shieldReady: dragonShieldWorn,
@@ -91,8 +91,8 @@ export async function huntDragonBones(food: string, log: (message: string) => vo
             log('need a Dragonfire shield and a usable one-handed weapon for the dragon-bone hunt');
             return false;
         }
-        if (Inventory.count(food) < FOOD) {
-            log(`need ${FOOD} ${food} for the dragon-bone hunt`);
+        if (Inventory.count(food, 'unnoted') < DRAGON_FOOD_COUNT) {
+            log(`need ${DRAGON_FOOD_COUNT} ${food} for the dragon-bone hunt`);
             return false;
         }
         if (await acquireKey(host, TAVERLEY_BLUE) !== 'held' || EventSignal.pending() || host.died) return false;
@@ -109,12 +109,13 @@ export async function huntDragonBones(food: string, log: (message: string) => vo
             if (EventSignal.pending() || host.died) return false;
             if (retreat.validate()) await retreat.execute();
             if (host.needEat() && !(await host.eatOnce())) break;
-            if (!host.shieldReady?.() || Inventory.count(food) < 3 || host.hpFraction() < host.panicHp()) break;
+            if (!host.shieldReady?.() || Inventory.count(food, 'unnoted') < 3 || host.hpFraction() < host.panicHp()) break;
             if (!fight.blocksLoot()) {
                 const drop = GroundItems.query().where(item => item.id === WT_ITEM.DRAGON_BONES.id).within(12).nearest();
                 if (drop) {
                     if (Inventory.isFull() && !(await host.eatOnce())) break;
                     if (!(await drop.interact('Take')) || !(await Execution.delayUntil(bonesHeld, 6000))) break;
+                    Execution.noteProgress();
                     continue;
                 }
             }

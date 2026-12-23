@@ -3,6 +3,8 @@ import { reader } from '#/bot/adapter/ClientAdapter.js';
 import { QuestEngine, type QuestHost } from '#/bot/api/ai/quests/engine/QuestEngine.js';
 import { QuestBankReset, type QuestBankResetPort, type RecoveryItem } from '#/bot/api/ai/quests/engine/recovery.js';
 import { runemysteries } from '#/bot/api/ai/quests/defs/runemysteries.js';
+import { watchtower } from '#/bot/api/ai/quests/defs/watchtower/index.js';
+import { WalkOut } from '#/bot/api/ai/quests/exec/walkout.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
 import { Banking } from '#/bot/api/bank/Banking.js';
 import { Equipment } from '#/bot/api/equipment/Equipment.js';
@@ -44,7 +46,7 @@ function fixture() {
     spyOn(Skills, 'xp').mockReturnValue(10000);
     spyOn(Equipment, 'items').mockReturnValue([]);
     spyOn(Inventory, 'items').mockImplementation(inventory);
-    spyOn(Inventory, 'count').mockImplementation(name => inventory().filter(item => item.name?.toLowerCase() === name.toLowerCase()).reduce((sum, item) => sum + item.count, 0));
+    spyOn(Inventory, 'count').mockImplementation(name => inventory().filter(item => item.name?.toLowerCase() === String(name).toLowerCase()).reduce((sum, item) => sum + item.count, 0));
     spyOn(Inventory, 'used').mockImplementation(() => inventory().length);
     spyOn(Inventory, 'free').mockImplementation(() => 28 - inventory().length);
     spyOn(Bank, 'isOpen').mockImplementation(() => state.bank);
@@ -54,6 +56,7 @@ function fixture() {
     spyOn(Bank, 'close').mockImplementation(async () => { state.bank = false; return true; });
     spyOn(Banking, 'open').mockImplementation(async () => { state.bank = true; return true; });
     spyOn(Bank, 'withdrawX').mockImplementation(async (name, qty) => {
+        if (typeof name !== 'string') return false;
         state.withdrawals.push(name);
         if (name === 'Coins') { state.coins += qty; state.bankCoins -= qty; }
         else if (name === 'Trout') { state.trout += qty; state.bankTrout -= qty; }
@@ -85,6 +88,30 @@ function pendingPreparation(engine: QuestEngine): void {
         reset: new QuestBankReset('Trout'), phase: 'bank', tries: 0 };
 }
 
+test('Demon Slayer at combat 37 requests training before the wait watchdog fires', async () => {
+    const { engine, host, state } = fixture();
+    engine['runningId'] = 'demon';
+    engine['prepared'].add('demon');
+    engine['freshened'].add('demon');
+    engine['deposited'].add('demon');
+    engine['provisioned'].add('demon');
+    engine['bankKnown'] = true;
+    state.coins = 1000;
+    host.pickedIds = () => new Set(['demon']);
+    spyOn(Game, 'tile').mockReturnValue({ x: 3092, z: 3242, level: 0 });
+    spyOn(Quests, 'status').mockReturnValue('notStarted');
+    spyOn(reader, 'combatLevel').mockReturnValue(37);
+    spyOn(QuestBankReset.prototype, 'prepare').mockResolvedValue(true);
+    const reasons: string[] = [];
+    host.reportQuest = event => { reasons.push(event.reason); };
+    const prepare = mock(async () => 'working' as const);
+    host.prepare = prepare;
+
+    for (let tick = 0; tick < 15; tick++) await engine.execute();
+    expect(reasons).toEqual([]);
+    expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ minCombat: 42 }));
+});
+
 test('a mid-quest food request reaches preparation after the bank refresh', async () => {
     const { engine, host, state } = fixture();
     const food = { item: 'Lobster', count: 8 };
@@ -106,6 +133,120 @@ test('a missing stage ingredient survives the preparation bank refresh', async (
     host.prepare = prepare;
     await engine.execute();
     expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ items }));
+});
+
+test('Watch Tower stage 9 waits out combat after picking jangerberries before banking for Bat bones', async () => {
+    const { engine, host, state } = fixture();
+    engine['runningId'] = 'itwatchtower';
+    engine['bankKnown'] = true;
+    host.pickedIds = () => new Set(['itwatchtower']);
+    const prepare = mock(async () => 'working' as const);
+    host.prepare = prepare;
+    spyOn(watchtower, 'readProgress').mockReturnValue({ stage: 9, flags: new Set<string>() });
+    spyOn(Game, 'tile').mockReturnValue({ x: 2511, z: 3096, level: 0 });
+    const combat = spyOn(Game, 'inCombat').mockReturnValue(true);
+    spyOn(WalkOut, 'bankRoute').mockResolvedValue('routable');
+    const pack = [
+        inv(2372, 'Ogre relic', 1), inv(2376, 'Skavid map', 1), inv(995, 'Coins', 1977), inv(385, 'Shark', 8),
+        inv(2380, 'Crystal', 1), inv(33, 'Lit candle', 1), inv(2381, 'Crystal', 1), inv(405, 'Casket', 1),
+        inv(249, 'Guam leaf', 1), inv(227, 'Vial of water', 1), inv(247, 'Jangerberries', 2)
+    ];
+    spyOn(Inventory, 'items').mockImplementation(() => pack);
+    spyOn(Inventory, 'free').mockImplementation(() => pack.length ? 9 : 28);
+    spyOn(Inventory, 'used').mockImplementation(() => pack.length ? 19 : 0);
+    spyOn(reader, 'inventorySnapshotReady').mockReturnValue(true);
+    spyOn(reader, 'inventorySize').mockReturnValue(28);
+    spyOn(Bank, 'backpackReady').mockResolvedValue(true);
+    spyOn(Bank, 'depositAllMatching').mockImplementation(async () => { pack.length = 0; });
+
+    for (let tick = 0; tick < 3; tick++) await engine.execute();
+    expect(state.finished).toBe('');
+    expect(state.bank).toBe(false);
+    expect(prepare).not.toHaveBeenCalled();
+    combat.mockReturnValue(false);
+    await engine.execute();
+    expect(state.bank).toBe(true);
+    expect(prepare).toHaveBeenCalledWith(expect.objectContaining({
+        items: expect.arrayContaining([{ item: 'Bat bones', count: 1 }])
+    }));
+});
+
+test('persistent combat still stops preparation without opening the bank', async () => {
+    const { engine, state } = fixture();
+    pendingPreparation(engine);
+    spyOn(Game, 'inCombat').mockReturnValue(true);
+    spyOn(WalkOut, 'bankRoute').mockResolvedValue('routable');
+    const now = spyOn(Date, 'now').mockReturnValue(100_000);
+    await engine.execute();
+    now.mockReturnValue(105_000);
+    for (let tick = 0; tick < 3; tick++) await engine.execute();
+    expect(state.finished).toBe('');
+    now.mockReturnValue(161_000);
+    for (let tick = 0; tick < 3; tick++) await engine.execute();
+    expect(state.finished).toContain('leave combat before resetting the loadout');
+    expect(state.bank).toBe(false);
+    expect(state.preparations).toBe(0);
+});
+
+async function failedPursePreparation() {
+    const { engine, host, state } = fixture();
+    const reset = new QuestBankReset('Trout');
+    engine['runningId'] = 'tbwt';
+    engine['preparation'] = { id: 'tbwt', request: { items: [{ item: 'Agility potion(3)', count: 2 }] }, reset, phase: 'bank', tries: 0 };
+    host.pickedIds = () => new Set(['tbwt']);
+    spyOn(Quests, 'status').mockReturnValue('notStarted');
+    spyOn(reader, 'inventorySnapshotReady').mockReturnValue(true);
+    spyOn(reader, 'inventorySize').mockReturnValue(28);
+    spyOn(Bank, 'backpackReady').mockResolvedValue(true);
+    spyOn(Bank, 'depositAllMatching').mockImplementation(async () => { state.coins = state.trout = 0; });
+    const now = spyOn(Date, 'now').mockReturnValue(100_000);
+    const combat = spyOn(Game, 'inCombat').mockReturnValue(true);
+    const tile = spyOn(Game, 'tile').mockReturnValue({ x: 3093, z: 3243, level: 0 });
+    host.preparationActivity = () => 'rogues purse: herblore 34';
+    host.prepare = async () => {
+        state.bank = false;
+        state.coins = 70;
+        state.trout = 5;
+        tile.mockReturnValue({ x: 2850, z: 9477, level: 0 });
+        now.mockReturnValue(200_000);
+        combat.mockReturnValue(true);
+        throw new Error('Rogues purse preparation failed');
+    };
+    host.exitPreparation = async () => { tile.mockReturnValue({ x: 2823, z: 3120, level: 0 }); };
+    await engine.execute();
+    combat.mockReturnValue(false);
+    await engine.execute();
+    expect(reset.pending).toBe(true);
+    expect(engine['preparation']).toMatchObject({ phase: 'restore', tries: 1 });
+    return { engine, state, reset, combat, now };
+}
+
+test('TBWT leaves the Pothole and waits out combat before restoring after a failed Rogues purse activity', async () => {
+    const { engine, state, reset, combat, now } = await failedPursePreparation();
+    await engine.execute();
+    now.mockReturnValue(205_000);
+    await engine.execute();
+    expect(state.finished).toBe('');
+    expect(Game.tile()).toMatchObject({ x: 2823, z: 3120 });
+    expect(state.bank).toBe(false);
+    expect(reset.pending).toBe(true);
+    expect(engine['preparation']?.tries).toBe(1);
+    combat.mockReturnValue(false);
+    await engine.execute();
+    expect(reset.pending).toBe(false);
+    expect(engine['blocked'].get('tbwt')).toEqual(['Rogues purse preparation failed']);
+    expect(state.finished).toBe('');
+});
+
+test('persistent combat still stops TBWT restoration with the loadout saved', async () => {
+    const { engine, state, reset, now } = await failedPursePreparation();
+    await engine.execute();
+    now.mockReturnValue(261_000);
+    await engine.execute();
+    await engine.execute();
+    expect(state.finished).toBe('cannot restore Tai Bwo Wannai Trio: leave combat before restoring the quest loadout');
+    expect(state.bank).toBe(false);
+    expect(reset.pending).toBe(true);
 });
 
 test('another Restart during partial recovery preserves and restores the original loadout', async () => {
@@ -146,6 +287,7 @@ test('another Restart during partial recovery preserves and restores the origina
 test('Skip before the preparation bank succeeds stops safely instead of changing quests', async () => {
     const { engine, state } = fixture();
     pendingPreparation(engine);
+    spyOn(WalkOut, 'bankRoute').mockResolvedValue('routable');
     spyOn(QuestBankReset.prototype, 'prepare').mockImplementation(async function (this: QuestBankReset) { this.reason = 'deliver the Karamja rum before a bank reset'; return false; });
     await engine.execute();
     state.skip = true;
@@ -252,4 +394,17 @@ test('a death during preparation retains the activity in the inbox and retries t
     await engine.execute();
     expect(report).toHaveBeenCalledWith(expect.objectContaining({ reason: 'died during quest preparation', step: 'Collect lockpicks' }));
     expect(engine['preparation']).toMatchObject({ phase: 'restore', retry: true });
+});
+
+test('a failed supply order reports the preparation activity instead of the earlier bank step', async () => {
+    const { engine, host } = fixture();
+    pendingPreparation(engine);
+    spyOn(QuestBankReset.prototype, 'prepare').mockResolvedValue(true);
+    host.prepare = async () => { throw new Error('private error'); };
+    host.preparationActivity = () => 'Buy a Rune axe at Seers Market';
+    const report = mock();
+    host.reportQuest = report;
+    await engine.execute();
+    expect(report).toHaveBeenCalledWith(expect.objectContaining({ step: 'Buy a Rune axe at Seers Market' }));
+    expect(JSON.stringify(report.mock.calls)).not.toContain('private error');
 });

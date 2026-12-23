@@ -1,0 +1,84 @@
+import { createHash } from 'node:crypto';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { startLiveProxy } from './live-proxy.js';
+
+const origin = 'https://v1.rs2b2t.com';
+const files = ['collision.lcnav.gz', 'SCC1_Florestan.sf2'];
+const hash = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
+
+async function download(path: string) {
+    const response = await fetch(origin + path, { redirect: 'error', signal: AbortSignal.timeout(30000) });
+    if (!response.ok) throw Error(`NextGen ${path} returned HTTP ${response.status}`);
+    return Buffer.from(await response.arrayBuffer());
+}
+
+async function run(args: string[]) {
+    const child = Bun.spawn([process.execPath, ...args], { env: { ...process.env }, stdout: 'inherit', stderr: 'inherit' });
+    if (await child.exited !== 0) throw Error('NextGen build failed');
+}
+
+async function build(out: string, release?: string) {
+    const stock = await download('/client/client.js');
+    const modulus = /BigInt\("(\d{250,})"\),BigInt\("65537"\)/.exec(stock.toString())?.[1];
+    if (!modulus) throw Error('Cannot verify the NextGen public login key');
+    const client = hash(stock);
+    process.env.NEXTGEN_RSAN = modulus;
+    process.env.TARGET = 'nextgen';
+    process.env.B0T_OUT_DIR = out;
+    mkdirSync(out, { recursive: true });
+    if (release) {
+        const pins = JSON.parse(readFileSync(join(release, 'source.json'), 'utf8'));
+        const engine = join(release, 'engine');
+        const assets = join(engine, 'public/client');
+        if (pins['client-revision'] !== 295 || pins['engine-default-revision'] !== 295 || hash(readFileSync(join(assets, 'client.js'))) !== client) {
+            throw Error('Expected the current NextGen 295 release');
+        }
+        await run(['tools/nav/build-collision.ts', '--engine', engine, '--out', join(out, 'collision.lcnav')]);
+        copyFileSync(join(assets, files[1]), join(out, files[1]));
+        const assetsSha256 = Object.fromEntries(files.map(file => [file, hash(readFileSync(join(out, file)))]));
+        writeFileSync(join(out, 'nextgen.json'), JSON.stringify({ revision: 295, client, assetsSha256 }));
+    } else {
+        const info = JSON.parse((await download('/rs2b0t/bot/nextgen.json')).toString());
+        if (info.revision !== 295 || info.client !== client) throw Error('NextGen has changed. Wait for an updated WALL build.');
+        for (const file of files) {
+            const data = await download('/rs2b0t/bot/' + file);
+            if (hash(data) !== info.assetsSha256[file]) throw Error('NextGen asset mismatch: ' + file);
+            writeFileSync(join(out, file), data);
+        }
+    }
+    await run(['bot.bundle.ts']);
+}
+
+async function pack(release: string, dest: string) {
+    mkdirSync(dest);
+    const out = join(dest, 'bot');
+    await build(out, release);
+    for (const name of new Bun.Glob('*.map').scanSync(out)) rmSync(join(out, name));
+    for (const name of ['target.json', 'collision.lcnav']) rmSync(join(out, name));
+    copyFileSync(join(out, 'version.json'), join(dest, 'version.json'));
+    for (const [page, script] of [['multibox', 'multibox'], ['bot', 'botclient']]) {
+        const version = hash(readFileSync(join(out, script + '.js'))).slice(0, 16);
+        const html = readFileSync('public-bot/' + page + '.html', 'utf8')
+            .replace(/src="\.\/bot\/(multibox|botclient)\.js[^"]*"/, `src="./bot/${script}.js?v=${version}"`)
+            .replace(/<title>.*?<\/title>/, '<title>rs2b0t | NextGen</title>');
+        writeFileSync(join(dest, page + '.html'), html);
+    }
+}
+
+if (process.argv[2] === '--pack') {
+    if (process.argv.length !== 5) throw Error('Usage: bun tools/nextgen.ts --pack RELEASE DEST');
+    await pack(process.argv[3], process.argv[4]);
+} else {
+    const root = mkdtempSync(join(tmpdir(), 'nextgen-wall-'));
+    process.on('exit', () => rmSync(root, { recursive: true, force: true }));
+    process.env.B0T_INSTANCE_DIR = root;
+    process.env.B0T_PROFILE_DIR = join(process.env.XDG_STATE_HOME || join(homedir(), '.local/state'), 'rs2b0t/nextgen-public');
+    await build(join(root, 'out'));
+    mkdirSync(join(root, 'public-bot'));
+    for (const page of ['bot.html', 'multibox.html']) copyFileSync(join('public-bot', page), join(root, 'public-bot', page));
+    const server = await startLiveProxy({ nextgen: true, root, port: 18896 });
+    console.log('NextGen WALL is ready. Open http://127.0.0.1:18896/multibox.html');
+    for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { server.stop(true); process.exit(0); });
+}

@@ -5,6 +5,7 @@ import { questPreparationRequest } from '#/bot/api/ai/quests/engine/preparationP
 import { Bank } from '#/bot/api/bank/Bank.js';
 import { Banking } from '#/bot/api/bank/Banking.js';
 import { Equipment } from '#/bot/api/equipment/Equipment.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
 import { resetLiveCatalog } from '#/bot/api/market/catalog.js';
@@ -27,7 +28,8 @@ function fixture() {
     const rows = () => [...bank].map(([id, count], slot) => ({ id, name: itemName(id), count, slot, comId: 5382, ops: [] }));
     const stock = new Map(Object.entries(supplies.stockCounts(rows())));
     const request = questPreparationRequest(legends, null, 'notStarted', stock, bank, { stage: 0, flags: new Set() })!;
-    spyOn(Game, 'tile').mockReturnValue({ x: 2655, z: 3283, level: 0 });
+    spyOn(Execution, 'delayTicks').mockResolvedValue();
+    spyOn(Game, 'tile').mockReturnValue({ x: 2721, z: 3493, level: 0 });
     spyOn(Skills, 'level').mockReturnValue(70);
     spyOn(Quests, 'all').mockReturnValue([]);
     spyOn(Inventory, 'items').mockReturnValue([]);
@@ -54,6 +56,52 @@ function fixture() {
     return { bank, request, world, order, runtime };
 }
 
+test('Family Crest orders only missing rubies and preserves the quest coins', async () => {
+    const { bank, order, runtime, world } = fixture();
+    const request = { items: [{ item: 'Ruby', count: 2 }, { item: 'Coins', id: 995, count: 50000 }] };
+    bank.set(995, 156504);
+    spyOn(Execution, 'delayUntil').mockImplementation(async condition => condition());
+    spyOn(Bank, 'depositInventory').mockResolvedValue();
+    spyOn(Inventory, 'used').mockReturnValue(0);
+    order.mockImplementation(async ({ id, quantity }) => {
+        bank.set(id, (bank.get(id) ?? 0) + quantity);
+        return 'bought';
+    });
+    try {
+        world.mockReturnValue(3);
+        await expect(runtime.tick(request)).rejects.toThrow('Ruby');
+        expect(order).not.toHaveBeenCalled();
+        world.mockReturnValue(1);
+        for (const owned of [0, 1]) {
+            bank.set(1603, owned);
+            expect(await runtime.tick(request)).toBe('working');
+            expect(order).toHaveBeenLastCalledWith(expect.objectContaining({
+                id: 1603, world: 1, quantity: 2 - owned, exactQuantity: true, maxUnitPrice: 12000, reserve: 50000
+            }));
+            expect(await runtime.tick(request)).toBe('ready');
+        }
+        expect(order).toHaveBeenCalledTimes(2);
+    } finally {
+        runtime.stop();
+    }
+});
+
+test('Family Crest stops when Seers has no rubies', async () => {
+    const { order, runtime } = fixture();
+    const request = { items: [{ item: 'Ruby', count: 2 }] };
+    spyOn(Execution, 'delayUntil').mockImplementation(async condition => condition());
+    spyOn(Bank, 'depositInventory').mockResolvedValue();
+    spyOn(Inventory, 'used').mockReturnValue(0);
+    try {
+        expect(await runtime.tick(request)).toBe('working');
+        expect(await runtime.tick(request)).toBe('working');
+        await expect(runtime.tick(request)).rejects.toThrow('Seers Market Ruby order: unavailable');
+        expect(order).toHaveBeenCalledTimes(3);
+    } finally {
+        runtime.stop();
+    }
+});
+
 test('Legends stage 0 sources exactly one Rune axe on World 1 before preparing the lockpick', async () => {
     const { bank, request, order, runtime } = fixture();
     order.mockImplementation(async ({ id, quantity }) => {
@@ -79,7 +127,10 @@ test('Legends keeps a missing Rune axe blocked off World 1 and when sold out', a
         await expect(runtime.tick(request)).rejects.toThrow('Rune axe');
         expect(order).not.toHaveBeenCalled();
         world.mockReturnValue(1);
+        expect(await runtime.tick(request)).toBe('working');
+        expect(await runtime.tick(request)).toBe('working');
         await expect(runtime.tick(request)).rejects.toThrow('no affordable stock');
+        expect(order).toHaveBeenCalledTimes(3);
     } finally {
         runtime.stop();
     }
@@ -92,6 +143,48 @@ test('Legends bounds retries when the shop reports success but the Rune axe is m
         await runtime.tick(request);
         await runtime.tick(request);
         await expect(runtime.tick(request)).rejects.toThrow('Supplies still missing: 1 Rune axe');
+    } finally {
+        runtime.stop();
+    }
+});
+
+test('Legends rechecks stock after Seers is temporarily unavailable', async () => {
+    const { bank, request, order, runtime } = fixture();
+    try {
+        expect(await runtime.tick(request)).toBe('working');
+        bank.set(1359, 1);
+        expect(await runtime.tick({ items: [{ item: 'Rune axe', count: 1 }] })).toBe('ready');
+        expect(order).toHaveBeenCalledTimes(1);
+    } finally {
+        runtime.stop();
+    }
+});
+
+test('an ambiguous Rune axe receipt stops preparation before a second order', async () => {
+    const { request, order, runtime } = fixture();
+    order.mockResolvedValue('retry');
+    try {
+        await expect(runtime.tick(request)).rejects.toThrow('Could not verify');
+        expect(order).toHaveBeenCalledTimes(1);
+    } finally {
+        runtime.stop();
+    }
+});
+
+test.each(['bank', 'stock'])('Legends buys one axe after a transient Seers %s failure', async failure => {
+    const { bank, request, order, runtime } = fixture();
+    if (failure === 'bank') spyOn(Bank, 'backpackReady').mockResolvedValueOnce(false);
+    else order.mockResolvedValueOnce('unavailable');
+    order.mockImplementation(async ({ id, quantity }) => {
+        bank.set(id, quantity);
+        return 'bought';
+    });
+    try {
+        expect(await runtime.tick(request)).toBe('working');
+        expect(bank.has(1359)).toBe(false);
+        expect(await runtime.tick(request)).toBe('working');
+        expect(bank.get(1359)).toBe(1);
+        expect(order).toHaveBeenCalledTimes(failure === 'bank' ? 1 : 2);
     } finally {
         runtime.stop();
     }

@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test';
+import { SECONDARY_SOURCES } from '#/bot/data/herbloreSecondarySources.js';
+import { MINING_LOCATIONS } from '#/bot/data/miningLocations.js';
 import { CrowdWatch, crowdKey, spotCrowded, trainingArea } from '#/bot/scripts/AccountLeveler/crowding.js';
 import { flaxPlan } from '#/bot/scripts/AccountLeveler/economyProduction.js';
 import { alternateMine, methodFor, producer } from '#/bot/scripts/AccountLeveler/methods.js';
@@ -19,6 +21,30 @@ test('requires two individual peers to stay ten seconds, excluding self, other f
     expect(watch.observe(17000, area, area.bank, 'Player', [peer('One'), peer('Two')])).toBe(false);
     expect(sample(18)).toBe(false);
     expect(sample(40)).toBe(false);
+});
+
+test.each([...SECONDARY_SOURCES])('checks for one other player only at ground sources for $name', source => {
+    const site = trainingArea({ id: source.id, label: source.name, script: 'HerbloreSecondaries', objective: 'economy',
+        settings: { secondary: source.name }, needs: [], travel: source.bank });
+    if (source.mode !== 'loot' && source.mode !== 'loot_process') {
+        expect(site).toBeUndefined();
+        return;
+    }
+    const anchor = source.anchor!;
+    expect(site?.spot).toEqual(anchor);
+    const watch = new CrowdWatch();
+    const edge = { ...anchor, x: anchor.x + source.searchRadius };
+    const occupied = (tile = edge, here = anchor, name: string | null = 'Other') =>
+        watch.observe(1000, site!, here, 'Player', [{ name, tile }]);
+    expect(occupied(edge, source.bank!)).toBe(false);
+    expect(occupied({ ...edge, x: edge.x + 1 })).toBe(false);
+    expect(occupied({ ...edge, level: 1 })).toBe(false);
+    expect(occupied(anchor, anchor, 'PLAYER')).toBe(false);
+    expect(watch.observe(1000, site!, anchor, null, [{ name: null, index: 42, tile: anchor }], 42)).toBe(false);
+    expect(occupied()).toBe(true);
+    expect(occupied(edge, { ...edge, x: edge.x + 4 })).toBe(true);
+    expect(occupied(edge, { ...edge, x: edge.x + 5 })).toBe(false);
+    expect(occupied(anchor, anchor, null)).toBe(true);
 });
 
 test('the crowd watcher skips fishing', () => {
@@ -70,7 +96,7 @@ test.each([
     { mining: 60, hero: false, wilderness: false, desert: false }
 ])('coal rotation respects quest access, Mining level and Wilderness settings: %j', ({ mining, hero, wilderness, desert }) => {
     const s: LevelerSnapshot = { levels: { ...Object.fromEntries(enabledSkills.map(skill => [skill, 70])), mining },
-        stock: { coins: 10000, lobster: 60, 'rune pickaxe': 1 }, bankReady: true,
+        stock: { coins: 10000, shark: 4, lobster: 60, 'rune pickaxe': 1 }, bankReady: true,
         quests: { "Hero's Quest": hero, 'The Tourist Trap': desert }, target: 70, wilderness, now: 1000 };
     const memory = emptyMemory();
     const first = producer(s, 'economy', { item: 'Coal', count: 2000 }, memory, () => 0)!;
@@ -82,9 +108,11 @@ test.each([
         expect(visited.has(location)).toBe(false);
         visited.add(location);
         expect(mine.output).toEqual({ item: 'Coal', count: 2000 });
+        expect(mine.needs).toContainEqual({ item: 'Shark', count: 4, carry: 4 });
+        if (location.startsWith('Desert')) expect(mine.settings).toMatchObject({ food: 'Shark', foodWithdraw: 4 });
         if (location.startsWith('Wilderness')) {
             expect(mine.wilderness).toBe(true);
-            expect(mine.settings).toMatchObject({ food: 'Lobster', foodWithdraw: 12 });
+            expect(mine.settings).toMatchObject({ food: 'Shark', foodWithdraw: 4 });
         }
         memory.cooldowns[crowdKey(trainingArea(mine)!.spot)] = 2000;
         mine = alternateMine(s, mine, memory, () => 0);
@@ -97,7 +125,7 @@ test.each([
 });
 
 test('iron leaves the crowded Varrock and Rimmington mines for Al Kharid and packs food for its scorpions', () => {
-    const s: LevelerSnapshot = { levels: { mining: 30 }, stock: { lobster: 12 }, bankReady: true,
+    const s: LevelerSnapshot = { levels: { mining: 30 }, stock: { lobster: 4 }, bankReady: true,
         quests: {}, target: 70, wilderness: false, now: 1000 };
     const memory = emptyMemory();
     const choose = () => producer(s, 'smithing', { item: 'Iron ore', count: 9 }, memory, () => 0)!;
@@ -107,9 +135,43 @@ test('iron leaves the crowded Varrock and Rimmington mines for Al Kharid and pac
         memory.cooldowns[crowdKey(trainingArea(mine)!.spot)] = 2000;
     }
     const next = choose();
-    expect(next.settings).toMatchObject({ location: 'Al Kharid Mine', rocks: ['Iron'], food: 'Lobster', foodWithdraw: 12 });
-    expect(next.needs).toContainEqual({ item: 'Lobster', count: 12, carry: 12 });
+    expect(next.settings).toMatchObject({ location: 'Al Kharid Mine', rocks: ['Iron'], food: 'Lobster', foodWithdraw: 4 });
+    expect(next.needs).toContainEqual({ item: 'Lobster', count: 4, carry: 4 });
     expect(next.needs.some(need => need.item === 'Coins')).toBe(false);
+});
+
+test('Mining 60 cannot bypass Dwarven iron food requirements through the Mining Guild', () => {
+    const s: LevelerSnapshot = { levels: { mining: 60 }, stock: { 'rune pickaxe': 1 }, bankReady: true,
+        quests: {}, target: 70, wilderness: false, now: 1000 };
+    const memory = emptyMemory();
+    const choose = () => methodFor(s, 'mining', memory, () => 0);
+    const original = choose()!;
+    for (const mine of MINING_LOCATIONS) {
+        if (mine.name !== 'Dwarven Mine' && mine.name !== 'Mining Guild') memory.cooldowns[crowdKey(mine.spot)] = 2000;
+    }
+    expect(choose()).toBeNull();
+    expect(alternateMine(s, original, memory, () => 0)).toBeNull();
+
+    s.stock.lobster = 4;
+    expect(choose()?.settings).toMatchObject({ location: 'Dwarven Mine', rocks: ['Iron'], food: 'Lobster', foodWithdraw: 4 });
+});
+
+test('trout cannot unlock Edgeville Dungeon for a smithing iron order below combat 85', () => {
+    const s: LevelerSnapshot = { levels: { mining: 41, attack: 30, strength: 30, defence: 30, hitpoints: 31 },
+        stock: { trout: 12, 'rune pickaxe': 1 }, bankReady: true, quests: {}, target: 70, wilderness: false, now: 1000 };
+    const memory = emptyMemory();
+    const choose = () => producer(s, 'smithing', { item: 'Iron ore', count: 9 }, memory, () => 0);
+    const original = choose()!;
+    for (const mine of MINING_LOCATIONS) {
+        if (mine.name !== 'Edgeville Dungeon Mine' && mine.resources?.includes('iron')) memory.cooldowns[crowdKey(mine.spot)] = 2000;
+    }
+    expect(choose()).toBeNull();
+    expect(alternateMine(s, original, memory, () => 0)).toBeNull();
+
+    s.levels = { mining: 41, attack: 70, strength: 70, defence: 70, prayer: 40, hitpoints: 67 };
+    expect(choose()).toBeNull();
+    s.levels.hitpoints++;
+    expect(choose()).toMatchObject({ id: 'mine-iron-edgeville-dungeon-mine', output: { item: 'Iron ore', count: 1000 } });
 });
 
 test('firemaking cuts a bank lot of yews before burning, even with crowded camps or a market offer', () => {

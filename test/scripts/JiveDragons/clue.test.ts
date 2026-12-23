@@ -218,7 +218,7 @@ test('Jive deposits corpse loot at Falador before invoking the clue executor wit
         pack = pack.filter(item => !predicate(item.name ?? '', item.id));
     });
     spyOn(Bank, 'withdraw').mockImplementation(async name => { withdrawals.push(name); return false; });
-    spyOn(Bank, 'withdrawX').mockImplementation(async name => { withdrawals.push(name); return false; });
+    spyOn(Bank, 'withdrawX').mockImplementation(async name => { withdrawals.push(String(name)); return false; });
     spyOn(ClueExecutor, 'solveHeldClue').mockImplementation(async () => {
         expect(pack.map(item => item.id)).toEqual([3490]);
         events.push('solve');

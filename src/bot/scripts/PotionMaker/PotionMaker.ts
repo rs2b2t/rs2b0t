@@ -9,63 +9,33 @@ import { Paint } from '../../paint/Paint.js';
 import { ScriptRunner } from '../../runtime/ScriptRunner.js';
 import type { SettingsSchema } from '../../runtime/Settings.js';
 import { fmtDuration } from '../../paint/paintLogic.js';
-import {
-    BATCH,
-    CUSTOM,
-    HERB_OPTIONS,
-    SECONDARY_OPTIONS,
-    VIAL_OF_WATER_ID,
-    herbByName,
-    secondaryByName,
-    type HerbDef,
-    type SecondaryDef
-} from './PotionMakerLogic.js';
+import { POTION_RECIPES, legacyPotionRecipe, type PotionRecipe } from '../../data/potionRecipes.js';
+import { BATCH, VIAL_OF_WATER_ID, type HerbDef, type SecondaryDef } from './PotionMakerLogic.js';
 
 const BOOTH = { name: 'Bank booth', op: 'Use-quickly' };
 const MIXES_PER_TICK = 5;
 
 export const POTION_MAKER_SETTINGS: SettingsSchema = {
-    herb: {
+    potion: {
         type: 'string',
-        default: CUSTOM,
-        options: [...HERB_OPTIONS, CUSTOM],
-        label: 'Herb',
-        help: 'Which herb to turn into unfinished potions. Choose Custom to reveal a free-text field.'
-    },
-    herbCustom: {
-        type: 'string',
-        default: 'Guam leaf',
-        label: 'Custom herb',
-        showIf: { key: 'herb', anyOf: [CUSTOM] },
-        help: 'Shown when Herb is Custom — a clean herb name like "guam leaf" or "ranarr".'
-    },
-    secondary: {
-        type: 'string',
-        default: CUSTOM,
-        options: [...SECONDARY_OPTIONS, CUSTOM],
-        label: 'Secondary',
-        help: 'Which secondary to finish the potions with. Choose Custom to reveal a free-text field.'
-    },
-    secondaryCustom: {
-        type: 'string',
-        default: 'Eye of newt',
-        label: 'Custom secondary',
-        showIf: { key: 'secondary', anyOf: [CUSTOM] },
-        help: 'Shown when Secondary is Custom — a secondary name like "eye of newt" or "snape".'
+        default: POTION_RECIPES[0].name,
+        options: POTION_RECIPES.map(r => r.name),
+        optionLabels: Object.fromEntries(POTION_RECIPES.map(r => [r.name, `${r.name} (level ${r.level})`])),
+        label: 'Potion',
+        help: 'Uses banked unfinished potions first, then clean herbs and vials of water.'
     }
 };
 
 export default class PotionMaker extends TaskBot {
     override loopDelay = 100;
 
-    private herb: HerbDef | null = null;
-    private secondary: SecondaryDef | null = null;
+    private recipe?: PotionRecipe;
 
     herbDef(): HerbDef | null {
-        return this.herb;
+        return this.recipe?.herb ?? null;
     }
     secondaryDef(): SecondaryDef | null {
-        return this.secondary;
+        return this.recipe?.secondary ?? null;
     }
 
     batchSize(): number {
@@ -85,28 +55,20 @@ export default class PotionMaker extends TaskBot {
             8000
         );
 
-        const herbChoice = this.settings.str('herb', CUSTOM);
-        const herbRaw = herbChoice === CUSTOM ? this.settings.str('herbCustom', '') : herbChoice;
-        this.herb = herbByName(herbRaw);
-        if (!this.herb) {
-            this.log(`Unknown herb "${herbRaw}" — stopping`);
-            this.requestFinish('unknown herb');
-            return;
-        }
-
-        const secondaryChoice = this.settings.str('secondary', CUSTOM);
-        const secondaryRaw = secondaryChoice === CUSTOM ? this.settings.str('secondaryCustom', '') : secondaryChoice;
-        this.secondary = secondaryByName(secondaryRaw);
-        if (!this.secondary) {
-            this.log(`Unknown secondary "${secondaryRaw}" — stopping`);
-            this.requestFinish('unknown secondary');
+        const potion = this.settings.str('potion', POTION_RECIPES[0].name).trim().toLowerCase();
+        this.recipe = this.settings.str('herb') || this.settings.str('secondary')
+            ? legacyPotionRecipe(key => this.settings.str(key) || undefined)
+            : POTION_RECIPES.find(r => r.name.toLowerCase() === potion);
+        if (!this.recipe) {
+            this.requestFinish('unknown potion recipe');
             return;
         }
 
         this.startedAt = Date.now();
         this.xpAtStart = Skills.xp('herblore');
 
-        this.log(`PotionMaker — ${this.herb.name} + ${this.secondary.name} at the nearest bank`);
+        const { name, herb, secondary } = this.recipe;
+        this.log(`Brewing ${name} with ${herb.name} and ${secondary.name} at the nearest bank`);
         this.add(
             new RestockIngredients(this),
             new MakeUnfinished(this),
@@ -180,7 +142,7 @@ export default class PotionMaker extends TaskBot {
 
     override onPaint(ctx: CanvasRenderingContext2D): void {
         const p = Paint.begin(ctx, { dock: 'chatbox', accent: '#6aa84f' });
-        p.title(`PotionMaker — ${this.status}`);
+        p.title(`${this.recipe?.name ?? 'PotionMaker'} | ${this.status}`);
         const mins = (Date.now() - this.startedAt) / 60_000;
         const xpGained = Skills.xp('herblore') - this.xpAtStart;
         p.row(`Runtime: ${fmtDuration(mins)}`, `XP gained: ${xpGained.toLocaleString()}`, `Batches: ${this.batches}`);

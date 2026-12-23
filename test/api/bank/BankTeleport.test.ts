@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { Banking } from '#/bot/api/bank/Banking.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
 import { Navigator } from '#/bot/event/webwalk/Navigator.js';
 import { BankTeleport } from '#/bot/api/bank/BankTeleport.js';
@@ -9,6 +10,7 @@ import { Inventory, InvItem } from '#/bot/api/inventory/Inventory.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { Quests } from '#/bot/api/ui/questlog/Quests.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { RandomEvents } from '#/bot/runtime/randomevents/RandomEvents.js';
 import { stubProps } from '../../lib/stubSingletons.js';
 
 let restores: (() => void)[];
@@ -116,8 +118,8 @@ test('a partial outbound withdrawal restores the original activity pack before w
     const start = { ...held };
     restores.push(stubProps(Navigator, { findPath: async () => ({ ok: true, expanded: 1, cost: 10, hops: [],
         waypoints: [{ ...tile, transport: { teleportId: 'falador', locName: '', locX: 0, locZ: 0, action: 'Cast' } }] }) }));
-    restores.push(stubProps(Inventory, { first: name => new InvItem({ id: 555, name, count: held[name], comId: 0, slot: 0, ops: [] }) }));
-    restores.push(stubProps(Bank, { close: async () => true, withdrawX: async (name, amount) => {
+    restores.push(stubProps(Inventory, { first: name => typeof name === 'number' ? null : new InvItem({ id: 555, name, count: held[name], comId: 0, slot: 0, ops: [] }) }));
+    restores.push(stubProps(Bank, { isOpen: () => true, close: async () => true, withdrawX: async (name, amount) => {
         if (name !== 'Water rune') return false;
         held[name] += amount;
         return true;
@@ -125,4 +127,60 @@ test('a partial outbound withdrawal restores the original activity pack before w
     expect(await BankTeleport.depart({ x: 2946, z: 3369, level: 0 }, [], [], () => {})).toBe(true);
     expect(casts).toEqual([]);
     expect(held).toEqual(start);
+});
+
+test('a bank closure before the last Falador rune returns the partial cast before walking', async () => {
+    tile = { x: 2723, z: 3493, level: 0 };
+    held = { Coins: 200, Shark: 12, 'Rune pickaxe': 1 };
+    banked = { 'Law rune': 1, 'Water rune': 1, 'Air rune': 3 };
+    const runes = ['Water rune', 'Air rune'];
+    let open = true;
+    let reopens = 0;
+    restores.push(stubProps(Navigator, { findPath: async () => ({ ok: true, expanded: 1, cost: 10, hops: [],
+        waypoints: [{ ...tile, transport: { teleportId: 'falador', locName: '', locX: 0, locZ: 0, action: 'Cast' } }] }) }));
+    restores.push(stubProps(Inventory, { first: name => typeof name === 'number' || !held[name] ? null : new InvItem({ id: 555 + runes.indexOf(name), name, count: held[name], comId: 0, slot: 0, ops: [] }) }));
+    restores.push(stubProps(Banking, { open: async () => { reopens++; return open = true; } }));
+    restores.push(stubProps(Bank, {
+        isOpen: () => open, backpackReady: async () => open, close: async () => { open = false; return true; },
+        withdrawX: async (name, amount) => {
+            if (name === 'Law rune') { open = false; return false; }
+            held[name] = amount;
+            return true;
+        },
+        depositXById: async (id, amount) => {
+            if (!open) return false;
+            held[runes[id - 555]] -= amount;
+            return true;
+        }
+    }));
+    expect(await BankTeleport.depart({ x: 3027, z: 9736, level: 0 }, [], [], () => {})).toBe(true);
+    expect(reopens).toBe(1);
+    expect(open).toBe(false);
+    expect(held).toEqual({ Coins: 200, Shark: 12, 'Rune pickaxe': 1, 'Water rune': 0, 'Air rune': 0 });
+    expect(casts).toEqual([]);
+});
+
+test('a Mime interruption during the Lumbridge cast yields before trying to bank from the stage', async () => {
+    tile = { x: 2725, z: 3491, level: 0 };
+    held = { Shark: 12, Coins: 200 };
+    banked = { 'Earth rune': 1, 'Air rune': 3, 'Law rune': 1 };
+    let interrupted = false;
+    let reopens = 0;
+    restores.push(stubProps(RandomEvents, { handling: false }));
+    restores.push(stubProps(Bank, { close: async () => true, isOpen: () => false }));
+    restores.push(stubProps(Banking, { open: async () => { reopens++; return false; } }));
+    restores.push(stubProps(Navigator, { findPath: async () => ({ ok: true, expanded: 1, cost: 10, hops: [],
+        waypoints: [{ ...tile, transport: { kind: 'teleport', teleportId: 'lumbridge', locName: '', locX: 0, locZ: 0,
+            action: 'Cast', toTile: { x: 3221, z: 3218 }, toLevel: 0 } }] }) }));
+    restores.push(stubProps(Game, { teleport: async () => {
+        tile = { x: 2008, z: 4762, level: 0 };
+        expect(RandomEvents.detect()?.kind).toBe('mime');
+        RandomEvents.handling = true;
+        return true;
+    } }));
+    const alKharid = { x: 3269, z: 3167, level: 0 };
+    expect(await BankTeleport.depart(alKharid, [], [], () => {}, () => { interrupted = true; })).toBe(false);
+    expect(interrupted).toBe(true);
+    expect(reopens).toBe(0);
+    expect(held).toEqual({ Shark: 12, Coins: 200, 'Earth rune': 1, 'Air rune': 3, 'Law rune': 1 });
 });

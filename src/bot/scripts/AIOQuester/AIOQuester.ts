@@ -44,8 +44,8 @@ import {
     type SustainSelection
 } from './AIOQuesterLogic.js';
 import { QUEUE_COLOUR, blockedLines, focusRow, queueEntry, queueSummary, questClockRestarts } from './AIOQuesterPaint.js';
-import { QuestPreparation } from './preparationRuntime.js';
-import { exitQuestArena } from './agilitySupplyActivities.js';
+import { exitPreparationActivity, makeLegendsBankRoom, QuestPreparation } from './preparationRuntime.js';
+import { gameSupplyPort } from '../AccountLeveler/supplies.js';
 import { QuestPartnerships, establishedQuestGang } from './QuestPartnerships.js';
 import { PARTNER_QUESTS, type PartnershipSnapshot } from './partnerships.js';
 import { planQuestSelection } from './questSelection.js';
@@ -157,6 +157,7 @@ export default class AIOQuester extends TaskBot {
     private noProgress = 0;
     private parkedCount = 0;
 
+    private readonly blockedReports = new Set<string>();
     private skipRequested = false;
     private restartRequested = false;
     private preparation: QuestPreparation | null = null;
@@ -167,6 +168,7 @@ export default class AIOQuester extends TaskBot {
 
     private died: boolean | { preparationStep: string } = false;
     private deaths = 0;
+    private readonly health: { tick: number; hp: number; tile: ReturnType<typeof Game.tile>; combat: boolean; food: number }[] = [];
 
     private startedAt = Date.now();
     private qpAtStart: number | null = null;
@@ -187,6 +189,7 @@ export default class AIOQuester extends TaskBot {
         this.picked = planQuestSelection(new Set(selectedOptions(choices, all)), excluded, QUEST_DEFS.map(module => module.record),
             new Set(QUEST_DEFS.filter(module => Quests.status(module.record.name) === 'complete').map(module => module.record.id)), Quests.points());
 
+        this.on('tick', ({ tick }) => this.observeHealth(tick));
         this.on('chat.message', e => {
             if (DEATH_RE.test(e.text)) {
                 this.died = this.preparation ? { preparationStep: this.preparation.status } : true;
@@ -273,7 +276,7 @@ export default class AIOQuester extends TaskBot {
 
     private foodHeld(): number {
         const food = this.foodItem();
-        return food ? Inventory.count(food) : 0;
+        return food ? Inventory.count(food, 'unnoted') : 0;
     }
 
     sustainPolicy(): ResolvedSustainPolicy {
@@ -299,8 +302,10 @@ export default class AIOQuester extends TaskBot {
         const { item: food, action } = selected;
         this.status = `consuming ${food.name} (${Math.round(Skills.hpFraction() * 100)}% hp)`;
         const before = Skills.effective('hitpoints');
+        const count = Inventory.countById(food.id);
         if (!(await food.interact(action))) { return; }
-        await Execution.delayUntil(() => Skills.effective('hitpoints') > before, 3000);
+        const waitTicks = Game.inCombat() ? 1 : 2;
+        await Execution.delayUntilTicks(() => Inventory.countById(food.id) < count || Skills.effective('hitpoints') > before, waitTicks);
     }
 
     private selectFood(): SustainSelection<InvItem> | null {
@@ -320,6 +325,8 @@ export default class AIOQuester extends TaskBot {
     partnershipSnapshot(): PartnershipSnapshot {
         const name = Game.myName() ?? '';
         const progress = this.engine?.coordinationProgress();
+        const count = (id: number) => Inventory.countById(id) + (this.engine?.bankedCount(id) ?? 0);
+        const tile = this.runningId === 'hero' || this.runningId === 'blackarmgang' ? Game.tile() : null;
         const observed = establishedQuestGang('hero', progress?.get('hero')?.stage)
             ?? establishedQuestGang('blackarmgang', progress?.get('blackarmgang')?.stage);
         if (observed) {
@@ -331,11 +338,16 @@ export default class AIOQuester extends TaskBot {
             world: typeof location !== 'undefined' && location.host ? String(resolveNodeId(location.host, new URLSearchParams(location.search))) : '',
             gang: this.establishedGang ?? (name ? resolveGang(ArravConfig.gang, name) : null),
             activeQuest: this.runningId,
+            tile: tile ?? undefined,
             available: !!name && Game.ingame() && Skills.effective('hitpoints') > 0 && !this.died && !this.skipRequested && !this.restartRequested,
             tradeActive: Trade.active(),
             quests: Object.fromEntries(PARTNER_QUESTS.map(id => [id, {
                 stage: progress?.get(id)?.stage,
-                hasKey: Inventory.countById(id === 'blackarmgang' ? SOA_ID.STORE_KEY : HERO_ID.MISC_KEY) > 0,
+                hasKey: count(id === 'blackarmgang' ? SOA_ID.STORE_KEY : HERO_ID.MISC_KEY) > 0,
+                seeking: this.picked.has(id) && !!this.engine?.seekingPartner(id),
+                ...(id === 'blackarmgang'
+                    ? { certificates: count(SOA_ID.CERTIFICATE), certTarget: ArravConfig.certTarget }
+                    : { candlesticks: count(HERO_ID.CANDLESTICK), hasKeyring: count(HERO_ID.GRIP_KEYS) > 0 }),
                 eligible: progress?.get(id)?.stage !== undefined && this.picked.has(id) && this.runningId === id
                     && (!this.preparation || !!this.partnerships?.partner(id))
             }]))
@@ -343,9 +355,24 @@ export default class AIOQuester extends TaskBot {
     }
 
     waitingForPartner(id: string): boolean { return this.partnerships?.waitingForPartner(id) ?? false; }
+    recoverQuestPairs(): string {
+        if (Trade.active()) return 'Trade in progress. Kept the current partner.';
+        const id = PARTNER_QUESTS.find(quest => this.runningId === quest || this.engine?.seekingPartner(quest));
+        if (!id || !this.picked.has(id)) return 'No active or waiting partner quest.';
+        if (this.waitingForPartner(id)) return `Keeping the live pair with ${this.partnerships?.partner(id)}.`;
+        if (!this.seekPartner(id)) return 'No available partner search for this step.';
+        this.partnerships?.refresh();
+        return `Searching for a ${defById(id)?.record.name} partner in this world.`;
+    }
+
+    seekPartner(id: string, stalled = false): boolean { return this.partnerships?.seek(id, stalled) ?? false; }
+    partnerInvited(id: string): boolean { return this.partnerships?.invited(id) ?? false; }
+    partnerEvidence(id: string): Record<string, unknown> | undefined { return this.partnerships?.evidence(id); }
     partnerProgressKey(id: string): string {
         const peer = this.partnerships?.peer(id);
-        return peer && (id === 'blackarmgang' || id === 'hero') ? `${peer.session}:${peer.quests[id]?.stage ?? ''}:${peer.quests[id]?.hasKey ?? ''}` : '';
+        if (!peer || (id !== 'blackarmgang' && id !== 'hero')) return '';
+        const progress = peer.quests[id];
+        return [peer.session, progress?.stage, progress?.hasKey, progress?.certificates, progress?.candlesticks, progress?.hasKeyring].join(':');
     }
 
     private questBookmark(quest?: string): string | null {
@@ -365,6 +392,24 @@ export default class AIOQuester extends TaskBot {
         return this.picked;
     }
 
+    private observeHealth(tick: number): void {
+        if (!this.runningId || this.died) return;
+        const hp = Skills.effective('hitpoints');
+        if (this.health.at(-1)?.hp === hp) return;
+        const foods = this.sustainPolicy().foods;
+        const food = Inventory.items().filter(item => item.name && foods.includes(item.name.toLowerCase())).length;
+        this.health.push({ tick, hp, tile: Game.tile(), combat: Game.inCombat(), food });
+        if (this.health.length > 12) this.health.shift();
+    }
+
+    override failureEvidence(): Record<string, unknown> {
+        return {
+            health: this.health.slice(),
+            quest: this.runningId, stage: this.runningId ? this.engine?.coordinationProgress().get(this.runningId)?.stage ?? null : null,
+            step: this.stepDesc, stepElapsedMs: Date.now() - this.stepSince, noProgress: this.noProgress
+        };
+    }
+
     noteState(rows: QueueRow[], runningId: string | null, stepDesc: string, noProgress: number, parked: number): void {
         if (stepDesc !== this.stepDesc) {
             this.stepSince = Date.now();
@@ -373,6 +418,7 @@ export default class AIOQuester extends TaskBot {
             this.questSince = Date.now();
         }
         if (runningId !== this.runningId) {
+            this.health.length = 0;
             if (runningId) this.questBookmark(runningId);
             const quest = runningId ? defById(runningId) : undefined;
             setQuestPrayer(quest?.pray, m => this.log(`${quest?.record.name ?? 'quest'}: ${m}`));
@@ -383,6 +429,7 @@ export default class AIOQuester extends TaskBot {
         if (this.rows.length > 0 && done > wasDone) {
             this.completed += done - wasDone;
         }
+        if (rows.some(row => row.id === 'blackarmgang' && row.status === 'DONE')) this.partnerships?.completeArrav();
         this.rows = rows;
         this.runningId = runningId;
         QuestFood.name = this.foodItem();
@@ -423,7 +470,9 @@ export default class AIOQuester extends TaskBot {
 
     reportQuest(event: QuestIncident): void {
         if (ScriptRunner.state === 'stopping' || ScriptRunner.state === 'stopped') return;
-        captureFailure(event, import.meta.url);
+        if (event.status === 'blocked') this.blockedReports.add(event.occurrence);
+        if (event.status === 'recovered') this.blockedReports.delete(event.occurrence);
+        captureFailure({ ...event, evidence: { ...event.evidence, health: this.health.slice() } }, import.meta.url);
     }
 
     automaticRecovery(): boolean { return true; }
@@ -441,13 +490,18 @@ export default class AIOQuester extends TaskBot {
         this.log('Restart requested; retreating and rebuilding the current quest loadout');
     }
 
+    makeBankRoom(log: (message: string) => void): Promise<void> {
+        return makeLegendsBankRoom(gameSupplyPort(log));
+    }
+
     async prepare(request: QuestPreparationRequest): Promise<QuestPreparationResult> {
         this.preparation ??= new QuestPreparation(message => this.log(message), { restoreHooks: () => this.restoreQuestHooks() });
         return this.preparation.tick(request);
     }
 
+    preparationActivity(): string | undefined { return this.preparation?.queue[0]; }
     preparationStatus(): string { return this.preparation?.status ?? 'preparing quest requirements'; }
-    async exitPreparation(): Promise<void> { await exitQuestArena(message => this.log(message)); }
+    async exitPreparation(): Promise<void> { await exitPreparationActivity(message => this.log(message)); }
     stopPreparation(): void {
         this.preparation?.stop();
         this.preparation = null;
@@ -457,6 +511,9 @@ export default class AIOQuester extends TaskBot {
     override onResume(): void { this.preparation?.resume(); this.partnerships?.resume(); }
 
     finish(reason: string): void {
+        if (ScriptRunner.bot === this && ScriptRunner.ctx?.state === 'running' && this.blockedReports.size) {
+            ScriptRunner.ctx.restartOnRepair = this.blockedReports;
+        }
         this.requestFinish(reason);
     }
 

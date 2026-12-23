@@ -2,12 +2,14 @@ import { QUEST_RATIONS, carriedRations, rationLoadout } from '../../food.js';
 import { questPickaxes } from '../../pickaxe.js';
 import { customStep as custom, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
+import { Execution } from '../../../../execution/Execution.js';
+import { Inventory } from '../../../../inventory/Inventory.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { formatTile } from '../../engine/trace.js';
 import { BOW_IDS, drawGear, meleeCarried, wearGear } from '../upass/supplies.js';
-import { upassArea } from '../upass/areas.js';
+import { UP_ITEM, inPassCavern, pastGridTile, upassArea } from '../upass/areas.js';
 import {
     RG_ITEM,
     RG_MIXES,
@@ -37,7 +39,7 @@ import {
 } from './bomb.js';
 import { feedLazyGuard, fireCatapult, meetArianwyn, reportToIorwerth, reportToLathas } from './finish.js';
 import { managePack, type PackPlan } from './pack.js';
-import { pocketAt } from './pockets.js';
+import { pocketAt, travelTirannwn } from './pockets.js';
 import {
     askIorwerth,
     askTracker,
@@ -46,12 +48,13 @@ import {
     followTracks,
     killSoldier,
     meetScouts,
+    MESSENGER_WAIT_MS,
     shouldRetreat,
     takeSummons
 } from './isafdar.js';
 import { RG_FLAG, RG_STAGE, readRegicideProgress } from './journal.js';
-import { bridgeGearPending, enterTirannwn, leaveTirannwn } from './pass.js';
-import { COAL_TARGET, FOOD_TARGET, KEEP_IDS, KIT, RETURN_KIT, STILL_FOOD, bowCarried, kitShortfall, sourceCoal, sourceKit, type Supply } from './supplies.js';
+import { bridgeGearPending, eastOfChasm, enterTirannwn, leaveTirannwn, onShelf } from './pass.js';
+import { COAL_TARGET, FOOD_TARGET, KEEP_IDS, KIT, RETURN_KIT, STILL_FOOD, bowCarried, fromBank, kitShortfall, sourceCoal, sourceKit, type Supply } from './supplies.js';
 
 function flag(snap: QuestSnapshot, name: string): boolean {
     return snap.progress?.flags.has(name) ?? false;
@@ -94,22 +97,46 @@ const returnRun = (snap: QuestSnapshot): PackPlan => ({
     freeNeeded: FIRE_ARROW_SLOTS
 });
 
+const STRANGE_FRUIT = { id: 464, name: 'Strange fruit' };
+
+function bridgeRoom(snap: QuestSnapshot): QuestStep | null {
+    if (held(snap, UP_ITEM.LIT_ARROW) || held(snap, UP_ITEM.UNLIT_ARROW)) return null;
+    const slots = Number(!held(snap, UP_ITEM.DAMP_CLOTH)) + Number(held(snap, UP_ITEM.BRONZE_ARROW) > 1);
+    if (snap.freeSlots === undefined || snap.freeSlots >= slots) return null;
+    const armour = drawGear(snap, 'armour');
+    if (armour) return armour;
+    if (!held(snap, STRANGE_FRUIT)) return waitStep(`need ${slots} free slot(s) for the bridge fire arrow`);
+    return custom('eat a strange fruit to make room for the fire arrow', async () => {
+        const free = Inventory.free();
+        if (free >= slots) return true;
+        if (!(await Inventory.first(STRANGE_FRUIT.id, 'unnoted')?.interact('Eat'))) return false;
+        return Execution.delayUntilTicks(() => Inventory.free() > free, 3);
+    });
+}
+
 /** Into Tirannwn the only way it opens before the deed is done: the pass, and the Well of Voyage. */
 function crossIn(snap: QuestSnapshot): QuestStep {
     const carryingBomb = held(snap, RG_ITEM.BARREL_FUSED) > 0 || held(snap, RG_ITEM.BARREL_LID) > 0;
-    const kit = carryingBomb ? RETURN_KIT : KIT;
+    const kit = carryingBomb ? RETURN_KIT : KIT.filter(supply => supply.item !== RG_ITEM.BALL_OF_WOOL || !clothDone(snap));
     const area = regicideArea(snap.tile);
     // Why: shaped only on the mainland: from inside the pass a bank step aims the walk at Ardougne, the wrong side of every crossing already made.
     if (area === 'mainland') {
-        const shaped = (carryingBomb ? managePack(snap, returnRun(snap)) : null) ?? sourceKit(snap, kit);
+        const shaped = (carryingBomb ? managePack(snap, returnRun(snap)) : null)
+            ?? wearGear(snap, 'weapon')
+            ?? sourceKit(snap, kit);
         if (shaped) {
             return shaped;
         }
     }
+    const pass = upassArea(snap.tile);
     const reachedMainCavern = area === 'voyage' || area === 'pit'
-        || ['main', 'witch', 'temple', 'dwarves', 'kalrag', 'voyage'].includes(upassArea(snap.tile));
-    const required = reachedMainCavern ? kit.filter(supply => supply.item !== RG_ITEM.SHARK) : kit;
-    return readyForTirannwn(snap, required) ?? custom('walk the Underground Pass to the Well of Voyage', enterTirannwn);
+        || ['main', 'witch', 'temple', 'dwarves', 'kalrag', 'voyage'].includes(pass);
+    const returningPastWell = carryingBomb && (pass === 'area2'
+        || (pass === 'area1' && pastGridTile(snap.tile) && onShelf(snap.tile ?? null)));
+    const required = reachedMainCavern || returningPastWell ? kit.filter(supply => supply.item !== RG_ITEM.SHARK) : kit;
+    return readyForTirannwn(snap, required)
+        ?? (pass === 'area1' && eastOfChasm(snap.tile ?? null) ? bridgeRoom(snap) : null)
+        ?? custom('walk the Underground Pass to the Well of Voyage', enterTirannwn);
 }
 
 function inTirannwn(snap: QuestSnapshot, area: RegicideArea, step: QuestStep): QuestStep {
@@ -182,9 +209,10 @@ function gatherLeg(snap: QuestSnapshot): QuestStep | null {
     }
     if (!quicklimeDone(snap) && held(snap, RG_ITEM.QUICKLIME) === 0 && held(snap, RG_ITEM.LIMESTONE) === 0) {
         // Why: the quarry is on the Arandar side of the palisade and `regicideArea` still calls that Tirannwn, so the gathering leg owns it, but the walk crosses a seam. A bare `mineRock` anchors a plain `walkResilient`, which from any forest pocket answers "no path to (2323,3269): unreachable" and mines nothing.
-        return nearQuarry(snap.tile)
-            ? { kind: 'mineRock', rock: 'Limestone', item: RG_ITEM.LIMESTONE.name, qty: 1, anchor: RG_TILE.QUARRY }
-            : custom('cross out to the Arandar quarry', log => leaveTirannwn(RG_TILE.QUARRY, snap.stage ?? RG_STAGE.SPOKEN_IORWERTH2, log));
+        if (nearQuarry(snap.tile)) return { kind: 'mineRock', rock: 'Limestone', item: RG_ITEM.LIMESTONE.name, qty: 1, anchor: RG_TILE.QUARRY };
+        const step = custom('cross out to the Arandar quarry', log =>
+            travelTirannwn(RG_TILE.QUARRY, 3, RG_STAGE.SPOKEN_IORWERTH2, log, { quarryRun: step }));
+        return step;
     }
     return null;
 }
@@ -209,9 +237,12 @@ function mainlandLeg(snap: QuestSnapshot): QuestStep {
         return custom('cook the rabbit on the Ardougne range', cookRabbit);
     }
     if (!quicklimeDone(snap)) {
-        return held(snap, RG_ITEM.QUICKLIME) === 0
-            ? custom('burn the limestone to quicklime', heatQuicklime)
-            : custom('grind the quicklime into a pot', grindQuicklime);
+        if (held(snap, RG_ITEM.QUICKLIME) > 0) return custom('grind the quicklime into a pot', grindQuicklime);
+        if (held(snap, RG_ITEM.LIMESTONE) > 0) return custom('burn the limestone to quicklime', heatQuicklime);
+        return fromBank(snap, RG_ITEM.QUICKLIME_DUST, 1)
+            ?? fromBank(snap, RG_ITEM.QUICKLIME, 1)
+            ?? fromBank(snap, RG_ITEM.LIMESTONE, 1)
+            ?? crossIn(snap);
     }
     if (held(snap, RG_ITEM.BARREL_LID) > 0 || held(snap, RG_ITEM.BARREL_FUSED) > 0) {
         return held(snap, RG_ITEM.BARREL_FUSED) > 0
@@ -220,6 +251,12 @@ function mainlandLeg(snap: QuestSnapshot): QuestStep {
     }
     if (held(snap, RG_ITEM.BARREL_NAPHTHA) > 0 || countHeld(snap, RG_MIXES) > 0) {
         return custom('mix the powders into the naphtha', mixBomb);
+    }
+    if (!sulphurDone(snap)) {
+        if (!rabbitDone(snap)) {
+            return fromBank(snap, RG_ITEM.COOKED_RABBIT, 1) ?? fromBank(snap, RG_ITEM.RAW_RABBIT, 1) ?? crossIn(snap);
+        }
+        return fromBank(snap, RG_ITEM.SULPHUR_DUST, 1) ?? crossIn(snap);
     }
     if (carried(snap, RG_ITEM.COAL) < COAL_TARGET) {
         const shaped = managePack(snap, coalRun(snap));
@@ -260,8 +297,11 @@ function stageStep(snap: QuestSnapshot, area: RegicideArea, stage: number): Ques
         return gear;
     }
     switch (stage) {
-        case RG_STAGE.NOT_STARTED:
-            return outfit(snap, area) ?? custom("wait for the King's messenger", takeSummons);
+        case RG_STAGE.NOT_STARTED: {
+            const step = custom("wait for the King's messenger", log => takeSummons(log, step.waitMs));
+            step.waitMs = MESSENGER_WAIT_MS;
+            return outfit(snap, area) ?? step;
+        }
         case RG_STAGE.RECEIVED_MESSAGE:
             return outfit(snap, area) ?? custom('take the commission from King Lathas', briefFromLathas);
         case RG_STAGE.SPOKEN_LATHAS:
@@ -284,8 +324,10 @@ function stageStep(snap: QuestSnapshot, area: RegicideArea, stage: number): Ques
             return inTirannwn(snap, area, custom('search the west end of the old camp', followTracks));
         case RG_STAGE.FOUND_FOOTPRINTS:
             return inTirannwn(snap, area, custom('ask the tracker how to follow the tracks', log => askTracker(stage, log)));
-        case RG_STAGE.SPOKEN_TRACKER2:
-            return inTirannwn(snap, area, custom('kill the soldier in the dense wood', killSoldier));
+        case RG_STAGE.SPOKEN_TRACKER2: {
+            const step = custom('kill the soldier in the dense wood', log => killSoldier(log, step));
+            return inTirannwn(snap, area, step);
+        }
         case RG_STAGE.DEFEATED_GUARD:
             return inTirannwn(snap, area, custom("squeeze into King Tyras's camp", enterCamp));
         case RG_STAGE.ENTERED_CAMP:
@@ -295,6 +337,9 @@ function stageStep(snap: QuestSnapshot, area: RegicideArea, stage: number): Ques
         case RG_STAGE.KILLED_TYRAS:
             return inTirannwn(snap, area, custom('tell Lord Iorwerth the deed is done', reportToIorwerth));
         case RG_STAGE.REPORTED_IORWERTH:
+            if (area === 'pit' || area === 'voyage' || (snap.tile && inPassCavern(snap.tile))) {
+                return custom('return to Tirannwn before crossing Arandar', enterTirannwn);
+            }
             return area === 'tirannwn'
                 ? custom('leave Tirannwn through the Arandar palisade', log => leaveTirannwn(RG_TILE.ARDOUGNE_BANK, stage, log))
                 : custom('take the Ardougne road past Arianwyn', meetArianwyn);
@@ -327,6 +372,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
 export const regicide: QuestModule = {
     travelArea: tile => {
         const area = regicideArea(tile);
+        if (area === 'tirannwn' && nearQuarry(tile)) return 'quarry';
         return area === 'pass' || area === 'mainland' ? upassArea(tile) : area;
     },
     record: questRecord('regicide'),

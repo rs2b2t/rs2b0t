@@ -307,7 +307,6 @@ class Restock implements Task {
                 : `[dumper] all that is left is ${bot.refused.size} kind(s) ${bot.maker} would not take; ${bot.trades} trade(s) took ${bot.gp.toLocaleString()}gp`);
             return;
         }
-        if (pile.some(line => line.notedId !== null)) await Bank.setNoteMode(true);
         bot.setStatus(`withdrawing ${describe(pile)}`);
         if (!(await withdrawPile(pile))) {
             bot.log('[dumper] the full withdrawal did not land, rechecking the pack');

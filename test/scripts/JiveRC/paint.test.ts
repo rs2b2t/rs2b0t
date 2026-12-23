@@ -18,7 +18,7 @@ let bots: JiveRC[];
 beforeEach(() => {
     now = 1_000_000;
     xp = 101_333;
-    pack = [];
+    pack = [{ id: 1462, name: 'Nature talisman', count: 1, slot: 0, comId: 3214, ops: [] }];
     regions = [];
     bots = [];
     paintState.reset();

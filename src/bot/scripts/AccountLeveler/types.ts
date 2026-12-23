@@ -3,10 +3,12 @@ import type { WorldTile } from '../../adapter/ClientAdapter.js';
 export interface LevelerSnapshot {
     accountName?: string | null;
     levels: Record<string, number>;
+    combatLevel?: number;
     stock: Record<string, number>;
     bankStock?: Readonly<Record<string, number>>;
     bankReady: boolean;
     quests: Record<string, boolean>;
+    inProgressQuests?: readonly string[];
     questPoints?: number;
     dragonStage?: number;
     jungleStage?: number;
@@ -45,11 +47,13 @@ export interface ActivityPlan {
     output?: Requirement;
     quest?: string;
     combat?: boolean;
+    combatTarget?: number;
     meleeMilestone?: number;
     starterCombatSkill?: string;
     deathWalk?: boolean;
     wilderness?: boolean;
     food?: string;
+    optionalTravelFood?: boolean;
     prerequisiteLevels?: Record<string, number>;
 }
 
@@ -61,7 +65,7 @@ export interface SessionMemory {
     deaths: number;
 }
 
-export type Decision = { kind: 'activity'; plan: ActivityPlan; queue: ActivityPlan[] } | { kind: 'complete' } | { kind: 'refresh' } | { kind: 'blocked'; reason: string };
+export type Decision = { kind: 'activity'; plan: ActivityPlan; queue: ActivityPlan[] } | { kind: 'complete' } | { kind: 'refresh' } | { kind: 'blocked'; reason: string; waitingForCrowd?: boolean };
 
 export function stockOf(snapshot: LevelerSnapshot, item: string): number {
     return snapshot.stock[item.toLowerCase()] ?? 0;

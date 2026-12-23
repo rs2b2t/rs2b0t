@@ -4,12 +4,16 @@ import { Bank } from '#/bot/api/bank/Bank.js';
 import { Banking, openNearestBank } from '#/bot/api/bank/Banking.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
+import { Loc } from '#/bot/api/locs/Locs.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { Quests } from '#/bot/api/ui/questlog/Quests.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { Navigator } from '#/bot/event/webwalk/Navigator.js';
+import Tile from '#/bot/geometry/Tile.js';
 import { Input } from '#/bot/input/Input.js';
-import { gameSupplyPort } from '#/bot/scripts/AccountLeveler/supplies.js';
+import { gameSupplyPort, provision } from '#/bot/scripts/AccountLeveler/supplies.js';
+import { CollisionFlag } from '#/client/dash3d/CollisionFlag.js';
+import CollisionMap from '#/client/dash3d/CollisionMap.js';
 
 const restores: (() => void)[] = [];
 afterEach(() => { for (const restore of restores.splice(0).reverse()) restore(); });
@@ -83,6 +87,88 @@ test.each([1, 68])('failed bank travel never clicks a distant visible booth at F
     expect(await Banking.open()).toBe(false);
 });
 
+test.each([
+    { range: 'adjacent', replacement: new Tile(3309, 3120), opens: true },
+    { range: 'distant', replacement: new Tile(3325, 3128), opens: false }
+])('Shantay opens only a nearby chest after the first target vanishes ($range replacement)', async ({ replacement, opens }) => {
+    const stand = new Tile(3308, 3120);
+    const stale = new Tile(3325, 3136);
+    let chest = stale;
+    let open = false;
+    const clicks: Tile[] = [];
+    const logs: string[] = [];
+    const patches = [
+        spyOn(reader, 'worldTile').mockReturnValue(stand),
+        spyOn(reader, 'locs').mockImplementation(() => [{
+            id: 2693, typecode: 0, name: 'Shantay chest', ops: ['Open'], tile: chest, distance: stand.distanceTo(chest)
+        }]),
+        spyOn(Traversal, 'walkResilient').mockResolvedValue(true),
+        spyOn(Loc.prototype, 'interact').mockImplementation(function (this: Loc, op) {
+            clicks.push(this.tile());
+            open = op === 'Open' && this.distance() === 1;
+            return true;
+        }),
+        spyOn(Execution, 'delayUntil').mockImplementation(async condition => {
+            chest = replacement;
+            return condition();
+        }),
+        spyOn(reader, 'bankComId').mockImplementation(() => open ? 5382 : -1),
+        spyOn(reader, 'bankSnapshotReady').mockImplementation(() => open)
+    ];
+    restores.push(...patches.map(patch => () => patch.mockRestore()));
+
+    expect(await Banking.open({ stand, log: message => logs.push(message) }), logs.join('\n')).toBe(opens);
+    expect(clicks).toEqual(opens ? [stale, replacement] : [stale]);
+});
+
+const respawnCases = [
+    { bank: 'Draynor', booth: new Tile(3091, 3242), start: new Tile(3105, 3245), timeoutTile: new Tile(3241, 3264) },
+    { bank: 'Ardougne West', booth: new Tile(2615, 3331), start: new Tile(2619, 3332), timeoutTile: new Tile(3240, 3262) }
+].flatMap(site => ['click', 'walk'].map(during => ({ ...site, during })));
+
+test.each(respawnCases)('leveler reroutes after respawning during the $bank booth $during', async ({ booth, start, timeoutTile, during }) => {
+    const alKharid = new Tile(3268, 3169);
+    const respawn = new Tile(3222, 3218);
+    let here = start;
+    let open = false;
+    const logs: string[] = [];
+    const clicks: Tile[] = [];
+    const patches = [
+        spyOn(reader, 'worldTile').mockImplementation(() => here),
+        spyOn(reader, 'locs').mockImplementation(() => [booth, alKharid]
+            .filter(tile => tile.distanceTo(here) <= 52)
+            .map(tile => ({ id: 2213, typecode: 0, name: 'Bank booth', ops: ['Use-quickly'], tile, distance: tile.distanceTo(here) }))),
+        spyOn(Loc.prototype, 'interact').mockImplementation(function (this: Loc) {
+            clicks.push(this.tile());
+            open = this.tile().equals(alKharid) && this.tile().distanceTo(here) <= 2;
+            return true;
+        }),
+        spyOn(Execution, 'delayUntil').mockImplementation(async condition => {
+            if (during === 'click' && here === start) here = respawn;
+            return condition();
+        }),
+        spyOn(Traversal, 'walkTo').mockImplementation(async tile => {
+            if (here === start) here = respawn;
+            if (alKharid.equals(tile)) here = timeoutTile;
+            return false;
+        }),
+        spyOn(Traversal, 'walkResilient').mockImplementation(async tile => {
+            expect(here).toEqual(respawn);
+            here = Tile.from(tile);
+            return true;
+        }),
+        spyOn(reader, 'bankComId').mockImplementation(() => open ? 5382 : -1),
+        spyOn(reader, 'bankSnapshotReady').mockImplementation(() => open),
+        spyOn(Bank, 'setNoteMode').mockResolvedValue()
+    ];
+    restores.push(...patches.map(patch => () => patch.mockRestore()));
+    const opened = await gameSupplyPort(message => logs.push(message)).bank();
+    expect(opened, logs.join('\n')).toBe(true);
+    expect(clicks).toEqual([booth, alKharid]);
+    expect(Traversal.walkTo).toHaveBeenCalledTimes(during === 'click' ? 0 : 1);
+    expect(here).toMatchObject({ x: 3269, z: 3167, level: 0 });
+});
+
 test('the low-level bank opener never clicks a locked guild booth', async () => {
     fixture(10);
     const clicks: number[] = [];
@@ -95,4 +181,128 @@ test('the low-level bank opener never clicks a locked guild booth', async () => 
     restores.push(...patches.map(patch => () => patch.mockRestore()));
     expect(await Bank.openNearest('Bank booth', 'Use-quickly')).toBe(false);
     expect(clicks).toEqual([]);
+});
+
+test('leveler uses a reachable Seers booth when the first equally near counter is blocked', async () => {
+    const here = new Tile(2723, 3492);
+    const reachable = new Tile(2723, 3494);
+    const booths = [new Tile(2721, 3494), new Tile(2722, 3494), reachable];
+    const base = new Tile(2680, 3440);
+    const logs: string[] = [];
+    let open = false;
+    const patches = [
+        spyOn(reader, 'worldTile').mockReturnValue(here),
+        spyOn(reader, 'locs').mockReturnValue(booths.map(tile => ({
+            id: 2213, typecode: 0, name: 'Bank booth', ops: ['Use-quickly'], tile, distance: tile.distanceTo(here)
+        }))),
+        spyOn(reader, 'toLocal').mockImplementation((x, z) => ({ lx: x - base.x, lz: z - base.z })),
+        spyOn(reader, 'collisionFlags').mockImplementation((lx, lz) => {
+            const { x, z } = base.translate(lx, lz);
+            return z >= 3494 || (z === 3493 && x < 2723) ? CollisionFlag.WALK_SCENERY : 0;
+        }),
+        spyOn(Loc.prototype, 'interact').mockImplementation(function (this: Loc) {
+            open = this.tile().equals(reachable);
+            return true;
+        }),
+        spyOn(Navigator, 'findPath').mockResolvedValue({
+            ok: true, waypoints: [here, new Tile(2722, 3493), new Tile(2721, 3493)], cost: 2, expanded: 3, hops: []
+        }),
+        spyOn(Execution, 'delayTicks').mockResolvedValue(undefined),
+        spyOn(Execution, 'delayUntil').mockImplementation(async condition => { await Promise.resolve(); return condition(); }),
+        spyOn(reader, 'bankComId').mockImplementation(() => open ? 5382 : -1),
+        spyOn(reader, 'bankSnapshotReady').mockImplementation(() => open),
+        spyOn(Bank, 'setNoteMode').mockResolvedValue()
+    ];
+    restores.push(...patches.map(patch => () => patch.mockRestore()));
+    expect(await gameSupplyPort(message => logs.push(message)).bank(), logs.slice(-16).join('\n')).toBe(true);
+    expect(Navigator.findPath).not.toHaveBeenCalled();
+});
+
+test.each([0, 1])('leveler reopens the Seers booth straight ahead after unequipping with %i missed clicks', async misses => {
+    const here = new Tile(2722, 3493);
+    const booths = [new Tile(2721, 3494), new Tile(2722, 3494)];
+    const base = new Tile(2680, 3440);
+    const map = new CollisionMap();
+    const clicks: Tile[] = [];
+    let open = true;
+    const patches = [
+        spyOn(reader, 'worldTile').mockReturnValue(here),
+        spyOn(reader, 'locs').mockReturnValue(booths.map(tile => ({
+            id: 2213, typecode: 0, name: 'Bank booth', ops: ['Use-quickly'], tile, distance: tile.distanceTo(here)
+        }))),
+        spyOn(reader, 'toLocal').mockImplementation((x, z) => ({ lx: x - base.x, lz: z - base.z })),
+        spyOn(reader, 'collisionFlags').mockImplementation((x, z) => map.flags[CollisionMap.index(x, z)]),
+        spyOn(Input, 'interactLoc').mockImplementation((x, z) => {
+            clicks.push(base.translate(x, z));
+            open = clicks.length > misses && map.testLoc(here.x - base.x, here.z - base.z, x, z, 1, 1, 0);
+            return true;
+        }),
+        spyOn(Execution, 'delayUntil').mockImplementation(async check => check()),
+        spyOn(reader, 'bankComId').mockImplementation(() => open ? 5382 : -1),
+        spyOn(reader, 'bankSnapshotReady').mockImplementation(() => open),
+        spyOn(Bank, 'setNoteMode').mockResolvedValue()
+    ];
+    restores.push(...patches.map(patch => () => patch.mockRestore()));
+    const port = gameSupplyPort(() => {});
+    port.equipment = () => ['Rune pickaxe'];
+    port.unequip = async () => true;
+    port.deposit = async () => { expect(Bank.ready()).toBe(true); };
+    port.closeBank = async () => { open = false; return true; };
+    port.stock = () => ({ 'limpwurt root': 100 });
+    await provision({
+        id: 'stock-super-strength', label: 'Stock super strength potions', objective: 'attack', script: 'PotionMaker',
+        settings: { herb: 'Kwuarm' }, needs: [{ item: 'Limpwurt root', count: 100 }]
+    }, port);
+    expect(clicks).toEqual(Array(misses + 1).fill(booths[1]));
+});
+
+function seersBooth(misses: number, loadsOn: number) {
+    let clicks = 0;
+    let open = false;
+    const loaded = () => open && clicks >= loadsOn;
+    const patches = [
+        spyOn(reader, 'worldTile').mockReturnValue({ x: 2726, z: 3488, level: 0 }),
+        spyOn(reader, 'locs').mockReturnValue([{
+            id: 2213, typecode: 0, name: 'Bank booth', ops: ['Use-quickly'], distance: 6, tile: { x: 2721, z: 3494, level: 0 }
+        }]),
+        spyOn(Traversal, 'walkTo').mockResolvedValue(false),
+        spyOn(Loc.prototype, 'interact').mockImplementation(() => { open = ++clicks > misses; return true; }),
+        spyOn(reader, 'bankComId').mockImplementation(() => open ? 5382 : -1),
+        spyOn(reader, 'bankSnapshotReady').mockImplementation(loaded),
+        spyOn(reader, 'bankSideSnapshotReady').mockImplementation(loaded),
+        spyOn(reader, 'bankSideItems').mockReturnValue([]),
+        spyOn(reader, 'bankItems').mockImplementation(() => loaded() ? [
+            { id: 440, name: 'Iron ore', count: 9, slot: 0, comId: 5382, ops: [] },
+            { id: 453, name: 'Coal', count: 18, slot: 1, comId: 5382, ops: [] }
+        ] : []),
+        spyOn(Bank, 'setNoteMode').mockResolvedValue(),
+        spyOn(Execution, 'delayUntil').mockImplementation(async condition => {
+            if (condition()) return true;
+            if (open && !loaded()) open = false;
+            return condition();
+        })
+    ];
+    restores.push(...patches.map(patch => () => patch.mockRestore()));
+    const port = gameSupplyPort(() => {});
+    port.closeBank = async () => {
+        expect(Bank.ready()).toBe(true);
+        open = false;
+        return true;
+    };
+    return { port, clicks: () => clicks };
+}
+
+test.each([4, 5])('steel prep retries when Seers bank closes before loading after %i missed clicks', async misses => {
+    const { port, clicks } = seersBooth(misses, misses + 2);
+    await provision({
+        id: 'smelt-steel-ardougne', label: 'smelt steel at Ardougne', objective: 'smithing', script: 'SmelterBot',
+        settings: { bar: 'Steel' }, needs: [{ item: 'Iron ore', count: 9 }, { item: 'Coal', count: 18 }]
+    }, port);
+    expect(clicks()).toBe(misses + 2);
+});
+
+test('a booth that closes on every load exhausts the six attempts', async () => {
+    const { port, clicks } = seersBooth(0, Infinity);
+    expect(await port.bank()).toBe(false);
+    expect(clicks()).toBe(6);
 });

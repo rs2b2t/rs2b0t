@@ -1,5 +1,5 @@
 import { reader } from '../../adapter/ClientAdapter.js';
-import { Bank, withdrawOp } from '../../api/bank/Bank.js';
+import { Bank, selectNoteMode, withdrawOp } from '../../api/bank/Bank.js';
 import { Execution } from '../../api/execution/Execution.js';
 import { itemCounts, type Dumpable } from './logic.js';
 
@@ -29,6 +29,7 @@ export async function withdrawPile(pile: readonly Dumpable[]): Promise<boolean> 
                 }
                 break;
             }
+            if (!batch.length && !await selectNoteMode(pending.some(item => item.packId !== item.id))) return false;
             await Bank.withdrawById(row.id, all);
             batch.push(row);
         }

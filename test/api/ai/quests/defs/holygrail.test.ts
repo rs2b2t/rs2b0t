@@ -127,14 +127,35 @@ describe('Holy Grail decide', () => {
             expect(custom(step)).toContain('Draynor Manor');
         });
 
-        test('two whistles in the pack means blow at the six heads', () => {
-            const step = armedCrossing(['Holy table napkin', 'Magic whistle', 'Magic whistle']);
+        test('restocks before returning to the Titan with an empty food supply', () => {
+            const step = decide(snap({
+                stage: GRAIL_STAGE.SPOKEN_CRONE, tile: GRAIL_TILE.SIX_HEADS,
+                inv: ['Holy table napkin', 'Coins', 'Magic whistle', 'Magic whistle'],
+                worn: ['Excalibur', 'Mithril platebody', 'Adamant platelegs', 'Adamant med helm'],
+                bank: [...Array(113).fill('Trout'), ...Array(7).fill('Lobster')]
+            }), 'Trout');
+            expect(step).toEqual({ kind: 'withdraw', items: [{ name: 'Trout', qty: 8 }] });
+        });
+
+        test('two whistles and food in the pack means blow at the six heads', () => {
+            const step = armedCrossing(['Holy table napkin', 'Magic whistle', 'Magic whistle', 'Lobster']);
             expect(custom(step)).toContain('six heads');
         });
 
+        test('requests preparation when the bank is empty and accepts a partial cake on retry', () => {
+            const state = armed({
+                stage: GRAIL_STAGE.FAILED_TITAN,
+                inv: ['Holy table napkin', 'Magic whistle', 'Magic whistle']
+            });
+            expect(decide(state, 'Trout')).toMatchObject({ kind: 'wait', prepareFood: { item: 'Trout', count: 8 } });
+            state.inv.set('slice of cake', 1);
+            expect(custom(decide(state, 'Trout'))).toContain('six heads');
+        });
+
         test('stage 7 is the same errand as stage 4', () => {
-            const four = armedCrossing(['Holy table napkin', 'Magic whistle', 'Magic whistle'], GRAIL_STAGE.SPOKEN_CRONE);
-            const seven = armedCrossing(['Holy table napkin', 'Magic whistle', 'Magic whistle'], GRAIL_STAGE.FAILED_TITAN);
+            const pack = ['Holy table napkin', 'Magic whistle', 'Magic whistle', 'Lobster'];
+            const four = armedCrossing(pack, GRAIL_STAGE.SPOKEN_CRONE);
+            const seven = armedCrossing(pack, GRAIL_STAGE.FAILED_TITAN);
             expect(custom(seven)).toBe(custom(four));
         });
 

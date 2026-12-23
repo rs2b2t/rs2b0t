@@ -10,8 +10,9 @@ and takes it, trying the next spawn if it is not there.
 
 Coordinate clues need the full trio of sextant, watch and chart, obtained through a
 four-NPC chain, driven by [`data/toolAcquire.ts`](../../src/bot/api/ai/clues/data/toolAcquire.ts).
-`hasAllTrio()` and `hasCoordClueHeld()` gate it, and the chain is deadlined
-(`CHAIN_DEADLINE_MS`) so a broken link cannot hang a bot indefinitely.
+`hasAllTrio()` and `hasCoordClueHeld()` gate the chain. Between pickups, the solver
+resets the eight-minute timer whenever it holds more distinct tools than at any
+earlier point in the chain. A missing NPC reward still stops the chain immediately.
 
 ### Crossing tolls
 

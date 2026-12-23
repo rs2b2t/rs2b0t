@@ -263,6 +263,7 @@ export default class BotPanel {
 
     stopScript(): void {
         this.scriptControlVersion++;
+        if (this.runner.ctx) this.runner.ctx.restartOnRepair = undefined;
         this.runner.stop('Stop button (bot panel)');
     }
 
@@ -352,7 +353,7 @@ export default class BotPanel {
         });
     }
 
-    async reloadScript(verifiedSources?: ReadonlySet<string>): Promise<string> {
+    async reloadScript(repairs?: readonly { occurrence: string; source: string }[]): Promise<string> {
         if (!this.updates) throw new Error('Reload this profile to enable script updates.');
         if (this.checkingUpdate || this.worldSwitchPending || this.scriptChangePending || this.runner.state === 'stopping') {
             throw new Error('Script controls are busy.');
@@ -364,20 +365,27 @@ export default class BotPanel {
         const name = active ? this.runner.meta!.name : this.selectedScript;
         const selected = this.selectedScript;
         try {
-            const install = await this.updates.prepare(name, verifiedSources);
+            const matching = repairs?.filter(r => ctx?.restartOnRepair?.has(r.occurrence)) ?? [];
+            const restart = !active && this.runner.meta?.name === name && matching.length > 0;
+            const sources = repairs && new Set((restart ? matching : repairs).map(r => r.source));
+            const install = await this.updates.prepare(name, sources);
             if (version !== this.scriptControlVersion || this.runner.ctx !== ctx || selected !== this.selectedScript ||
                 this.scriptChangePending || this.worldSwitchPending || active !== isActiveState(this.runner.state) ||
-                this.runner.ctx?.state === 'stopping' ||
+                this.runner.ctx?.state === 'stopping' || (restart && !ctx?.restartOnRepair) ||
                 !ScriptRegistry.ownsBuiltin(name)) throw new Error('Script changed while checking for updates. Try again.');
-            if (!install) return 'Scripts are up to date.';
+            if (!install) {
+                if (!restart || this.runner.meta === ScriptRegistry.get(name)) return 'Scripts are up to date.';
+                this.runner.start(this.requireScript(name));
+                return 'Running the updated script.';
+            }
             if (typeof install !== 'function') {
                 const reload = this.reloadProfile;
                 if (!reload) throw new Error('Client reload is unavailable.');
-                const state = active ? this.runner.state === 'paused' ? 'paused' : 'running' : 'idle';
+                const state = active || restart ? this.runner.state === 'paused' ? 'paused' : 'running' : 'idle';
                 await this.changeScript(() => reload(install, name, state), 'Reload client');
                 return 'Reloading this profile with the updated client.';
             }
-            if (!active) {
+            if (!active && !restart) {
                 install();
                 return 'Updated scripts for the next start.';
             }
@@ -454,6 +462,7 @@ export default class BotPanel {
         if (!ScriptRegistry.get(name)) {
             return;
         }
+        if (name !== this.selectedScript && this.runner.ctx) this.runner.ctx.restartOnRepair = undefined;
         this.selectedScript = name;
         if (typeof sessionStorage !== 'undefined') {
             sessionStorage.setItem(selectedScriptKey(), name);
@@ -745,8 +754,9 @@ export default class BotPanel {
         }
 
         const ingame = reader.ingame();
-        this.worldCell.textContent = this.world === null ? ingame ? 'Local engine' : 'logged out (local engine)'
-            : ingame ? `World ${this.world}` : `logged out (target World ${this.world})`;
+        this.worldCell.textContent = process.env.RS2B0T_TARGET === 'nextgen' ? ingame ? 'NextGen' : 'logged out (NextGen)'
+            : this.world === null ? ingame ? 'Local engine' : 'logged out (local engine)'
+                : ingame ? `World ${this.world}` : `logged out (target World ${this.world})`;
         const scene = reader.sceneState();
         // Ready means logged in with the scene fully built (2); showing a partial scene keeps "ingame" from reading as "safe to inject" (#445).
         this.stateCell.textContent = !ingame

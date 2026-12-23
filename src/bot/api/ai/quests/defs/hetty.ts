@@ -197,6 +197,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
 export const hetty: QuestModule = {
     record: questRecord('hetty'),
+    travelArea: tile => HETTY.anchor.distanceTo(tile) <= HETTY.leash ? 'hetty' : 'unknown',
     bank: DRAYNOR_BANK,
     grind: ['Rat'],
     tools: ['coins', 'raw beef', 'cooked meat'],

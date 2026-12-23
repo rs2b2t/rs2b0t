@@ -65,6 +65,12 @@ function prepareStorage(app) {
             const clients = new Map();
             const tracked = new WeakSet();
             const valid = frame => frame && !frame.isDestroyed() && !frame.detached && new URL(frame.url).origin === origin;
+            const local = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(serverUrl).hostname);
+            if (local) {
+                const peers = require('./quest-peers.cjs').questPeers(join(directory, 'Quest Peers'));
+                app.on('quit', peers.close);
+                ipcMain.handle('rs2b0t-quest-peers', (event, message) => valid(event.senderFrame) ? peers.exchange(message) : []);
+            }
             function register(event) {
                 const contents = event.sender;
                 if (!tracked.has(contents)) {
@@ -119,7 +125,7 @@ function prepareStorage(app) {
                 try {
                     if (!valid(event.senderFrame) || !methods.has(method)) throw new Error('Invalid storage request');
                     register(event);
-                    const value = method === 'snapshot' ? { getItems: true } : store[method](...args);
+                    const value = method === 'snapshot' ? { getItems: true, questPeers: local } : store[method](...args);
                     event.returnValue = { value, snapshot: reads.has(method) ? undefined : refresh(event.senderFrame) };
                 } catch (error) {
                     event.returnValue = { error: error.message };

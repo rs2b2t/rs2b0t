@@ -1,8 +1,10 @@
+import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs } from '../../../../locs/Locs.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
+import { Players } from '../../../../players/Players.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { Skills } from '../../../../skills/Skills.js';
@@ -69,11 +71,10 @@ export async function enterShamanCave(log: (m: string) => void): Promise<boolean
 }
 
 // Why: "Who are you?" unlocks Gujuo's pure-water branch and must be asked before the water question.
-const UNGADULU_PREFER = ['Who are you?', 'Where do I get pure water from?'];
+const UNGADULU_PREFER = ["Attract the shaman's attention.", 'Who are you?', 'Where do I get pure water from?'];
 
 /** Talk to Ungadulu through the flames until he has named the sacred water. */
 export async function speakToUngadulu(log: (m: string) => void): Promise<boolean> {
-    // Why: From inside the ring, Investigate opens a different menu outside this driver's preference list.
     if (inOctagram(Game.tile()) && !(await leaveOctagram(log))) {
         log('cannot get out of the octagram to talk to Ungadulu through the flames');
         return false;
@@ -380,28 +381,39 @@ export async function enterOctagram(log: (m: string) => void, entry: 'water' | '
         return false;
     }
     await settleScene();
-    if (entry === 'water' && heldId(LQ_ID.GOLD_BOWL_BLESSED_PURE) > 0) {
-        const splashed = await useOnLoc(
-            LQ_ID.GOLD_BOWL_BLESSED_PURE,
-            { name: LQ_LOC.FIRE_WALL, near: LQ_TILE.FIRE_WALL_WEST, within: 2 },
-            [],
-            () => inOctagram(Game.tile()),
-            log
-        );
-        if (splashed) {
-            await settleScene();
-            return true;
+    // Why: Before the demon dies, Touch can burn us for 4 HP and cannot cross the wall.
+    if (entry === 'water') {
+        for (let attempt = 0; attempt < 2; attempt++) {
+            if (!heldId(LQ_ID.GOLD_BOWL_BLESSED_PURE)) {
+                log('no pure water in the bowl at the flames');
+                return false;
+            }
+            const splashed = await useOnLoc(
+                LQ_ID.GOLD_BOWL_BLESSED_PURE,
+                { name: LQ_LOC.FIRE_WALL, near: LQ_TILE.FIRE_WALL_WEST, within: 2 },
+                [],
+                () => inOctagram(Game.tile()),
+                log
+            );
+            if (splashed) {
+                await settleScene();
+                return true;
+            }
         }
+        log('still outside the octagram after two attempts with pure water');
+        return false;
     }
-    // Why: Chopping through the dense jungle empties the bowl, so fill it after the last crossing.
-    if (entry === 'water' && heldId(LQ_ID.GOLD_BOWL_BLESSED_PURE) === 0) {
-        log('no pure water in the bowl at the flames — the fill has to be the last thing before the cave, as crossing the band boils it off');
+    const occupied = () => Players.query().where(player => inOctagram(player.tile())).exists();
+    if (occupied()) {
+        log('waiting for the other player to leave the octagram');
+        const ready = await Execution.delayUntil(() => EventSignal.pending() || !occupied(), 100_000);
+        if (!ready || EventSignal.pending()) return false;
     }
-    // Why: After the demon dies, Touch crosses the flames without water; keep the attempt bounded because it cannot work earlier.
     const touched = await promptLoc(
         {
             name: LQ_LOC.FIRE_WALL,
             op: 'Touch',
+            refused: /the shaman looks busy/i,
             near: LQ_TILE.FIRE_WALL_WEST,
             within: 2,
             expect: () => inOctagram(Game.tile()),

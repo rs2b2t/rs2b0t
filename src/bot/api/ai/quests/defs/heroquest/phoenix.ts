@@ -22,6 +22,7 @@ import {
     STRAVEN_TASK,
     inSideRoom
 } from './areas.js';
+import { partnerConfigured } from './config.js';
 import { crossSideDoorIn, enterKitchen, pushPanel, returnToStreet } from './doors.js';
 import { HERO_STAGE } from './journal.js';
 import { kitOwned, kitStep, type Purchasable } from './shops.js';
@@ -183,6 +184,7 @@ export function phoenixArmbandStep(snap: QuestSnapshot, stage: number): QuestSte
             if (kit) {
                 return kit;
             }
+            if (!partnerConfigured()) return null;
             return { kind: 'custom', cooperative: true, name: 'shoot Grip through the arrow slit', run: snipeGrip };
         }
 

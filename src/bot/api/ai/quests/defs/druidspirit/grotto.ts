@@ -72,7 +72,7 @@ export async function leaveGrotto(log: (m: string) => void): Promise<boolean> {
     if (!(await door.interact('Exit'))) {
         return false;
     }
-    return Execution.delayUntil(() => !inside(), 15_000);
+    return driveUntil(() => !inside(), [], log, 15_000);
 }
 
 // Why: searching the grotto pool npc_adds the spirit and he despawns on a timer, so an empty grotto means search.

@@ -8,6 +8,7 @@ import {
     BURNTMEAT_TALK,
     EADGAR_TALK,
     ER_ITEM,
+    ER_TILE,
     type EadgarItem,
     SANFEW_FINISH,
     SANFEW_START,
@@ -123,8 +124,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
     const zone = eadgarZone(snap.tile);
     const prep = (foodWant?: number): QuestStep | null => prepare(snap, zone, foodWant);
 
-    // Why: every Eadgar leg walks into a cave he is only standing in once his cell has been opened.
-    if (!hasFlag(snap.progress, EADGAR_FLAG.EADGAR_FREED)) {
+    if (stage < EADGAR_STAGE.SPOKE_EADGAR && !hasFlag(snap.progress, EADGAR_FLAG.EADGAR_FREED)) {
         return prep() ?? guarded('free Mad Eadgar from the troll prison', freeEadgar);
     }
 
@@ -213,7 +213,11 @@ export const eadgar: QuestModule = {
     ],
     ownsInventory: true,
     readProgress: readEadgarProgress,
-    travelArea: eadgarZone,
+    travelArea: tile => {
+        if (ER_TILE.SANFEW.distanceTo(tile) <= 3) return 'sanfew';
+        if (tile.level === 0 && (tile.x >> 6) === 45 && (tile.z >> 6) === 54) return 'taverley';
+        return eadgarZone(tile);
+    },
     // Why: the mountain is a ranged gauntlet with nothing to fight back at, so the margin is food and the only lever is eating sooner.
     sustain: { foods: foodNames(), eatBelowHp: 0.7 },
     warnReadiness: warnEadgarReadiness,

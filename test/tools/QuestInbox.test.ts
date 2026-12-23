@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentReview, QuestReport } from '../../src/bot/runtime/QuestReports';
-import { checkFailureRepairs, listQuestReports, recordQuestReport, getQuestReport } from '../../src/bot/runtime/QuestReports';
+import { questReportSignature, checkFailureRepairs, listQuestReports, recordQuestReport, getQuestReport } from '../../src/bot/runtime/QuestReports';
 import { openQuestInbox, questInboxResponse } from '../../tools/lib/QuestInbox';
 import { questInboxCommand } from '../../tools/quest-inbox';
 
@@ -174,8 +174,8 @@ test('automatic reload acknowledges only a repaired release loaded by the same p
     ];
     const resolved: string[][] = [];
     const resolve = async (rows: { occurrence: string }[]) => resolved.push(rows.map(r => r.occurrence));
-    await checkFailureRepairs(current, async sources => {
-        expect([...sources]).toEqual(['tested', 'older']);
+    await checkFailureRepairs(current, async repairs => {
+        expect(repairs).toEqual(await pending());
         return release;
     }, pending, resolve);
     await checkFailureRepairs(current, async () => ({ ...release, source: '' }), pending, resolve);
@@ -233,7 +233,7 @@ test('shared workflow transitions preserve evidence, reject stale edits, and exp
         const signature = JSON.stringify([event.build, event.quest, event.stage, event.step, event.reason]);
         db.review(signature, 'Verified');
         const exported = await questInboxCommand(['--export-unresolved'], path);
-        expect(exported).toEqual([{ ...next(), review: db.reviewed(signature)! }]);
+        expect(exported).toEqual([{ ...next(), review: db.reviewed(signature)!, agentReview: { phase: 'reviewed', at: db.reviewed(signature)!.checkedAt } }]);
         const request = new Request('http://localhost/__rs2b0t/quest-reports?action=export-unresolved', { headers: { 'x-wall-inbox': '1' } });
         expect(await (await questInboxResponse(request, () => peer)).json()).toEqual({ reports: exported });
         expect(await move('resolve', next())).toBe(1);
@@ -285,7 +285,7 @@ test('WALL publishes the claimed issue during diagnosis and verification, includ
             expect(await observe('verifying')).toBe(pickup);
             return true;
         }, () => 'tested');
-        await observe('reviewed');
+        await observe('resolved');
     } finally { db.close(); rmSync(dir, { recursive: true }); }
 });
 
@@ -308,4 +308,70 @@ test('an abandoned pickup expires even when the database has no further writes',
         expect(db.revision()).not.toBe(etag);
         expect(db.liveSummaries()[0].agentReview?.phase).toBe('interrupted');
     } finally { clock.mockRestore(); db.close(); }
+});
+
+test('one export includes every workflow, evidence and Codex verification without closing the repaired occurrence', async () => {
+    const db = openQuestInbox(':memory:');
+    const url = 'http://localhost/__rs2b0t/quest-reports?action=';
+    const query = async (action: string) => (await questInboxResponse(new Request(url + action, { headers: { 'x-wall-inbox': '1' } }), () => db)).json();
+    try {
+        db.save(event);
+        db.save({ ...event, occurrence: 'b', status: 'recovered' });
+        db.save({ ...event, occurrence: 'c', workflow: 'archived' });
+        db.save({ ...event, occurrence: 'd', workflow: 'in-progress', reason: 'unverified' });
+        expect(db.claim('worker', Date.now())).toBe(true);
+        for (const id of ['a', 'd']) {
+            const key = questReportSignature(db.get(id)!);
+            db.startReview('worker', key, 'verifying');
+            db.recordRepair(key, 'worker', 'Review ' + id, 'source', ['test/check.test.ts'], id === 'a');
+        }
+        const pending = () => query('repairs&profile=Shadowblade&script=AIOQuester');
+        const repairs = await pending();
+        expect(repairs).toHaveLength(1);
+        const payload = JSON.stringify(repairs);
+        const request = new Request(url + 'loaded', { method: 'POST', body: payload });
+        Object.defineProperty(request, 'headers', { value: new Headers({
+            'x-wall-inbox': '1', 'content-type': 'application/json', 'content-length': String(payload.length)
+        }) });
+        expect((await questInboxResponse(request, () => db)).status).toBe(200);
+        expect(await pending()).toEqual([]);
+        const { reports } = await query('export-all');
+        expect(reports).toHaveLength(4);
+        const byId = new Map(reports.map((r: QuestReport) => [r.occurrence, r]));
+        expect(byId.get('a')).toMatchObject({ workflow: 'active', evidence: event.evidence, agentReview: { phase: 'resolved' }, review: { result: 'Review a' } });
+        expect(db.get('a')?.repairLoadedAt).toBeTruthy();
+        expect(db.get('a')?.resolvedAt).toBeUndefined();
+        expect(byId.get('b')).toMatchObject({ workflow: 'closed', status: 'recovered' });
+        expect(byId.get('c')).toMatchObject({ workflow: 'archived', evidence: event.evidence });
+        expect(byId.get('d')).toMatchObject({ workflow: 'in-progress', agentReview: { phase: 'reviewed' } });
+        expect(db.update('resolve', [db.get('a')!])).toBe(1);
+        expect(db.update('reopen', [db.get('a')!])).toBe(1);
+        expect(db.liveSummaries().find(r => r.occurrence === 'a')?.agentReview?.phase).not.toBe('resolved');
+    } finally { db.close(); }
+});
+
+test('clear archive deletes only matching archived revisions and retains shared reviews until the last occurrence is deleted', async () => {
+    const db = openQuestInbox(':memory:');
+    try {
+        db.save(event);
+        const key = questReportSignature(event);
+        db.review(key, 'shared');
+        const archived = { ...event, workflow: 'archived' as const, occurrence: 'b' };
+        const stale = { ...archived, occurrence: 'c' };
+        db.save(archived);
+        db.save(stale);
+        db.save({ ...event, workflow: 'closed', occurrence: 'd', reason: 'other issue' });
+        db.update('reopen', [stale]);
+        db.update('resolve', [db.get('c')!]);
+        db.update('archive', [db.get('c')!]);
+        expect(db.update('clear-archive', [event, archived, stale, db.get('d')!])).toBe(1);
+        expect(db.get('b')).toBeUndefined();
+        expect(db.get('c')?.workflow).toBe('archived');
+        expect(db.reviewed(key)?.result).toBe('shared');
+        db.update('resolve', [event]);
+        db.update('archive', [db.get('a')!]);
+        expect(db.update('clear-archive', db.list())).toBe(2);
+        expect(db.list().map(r => r.occurrence)).toEqual(['d']);
+        expect(db.reviewed(key)).toBeNull();
+    } finally { db.close(); }
 });

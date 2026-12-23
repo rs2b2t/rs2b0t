@@ -1,5 +1,6 @@
 import { QUEST_RATIONS } from '../../food.js';
-import { customStep as custom, decideJournalStage, waitStep } from '../../engine/questSteps.js';
+import { customStep as custom, decideJournalStage, prepareItem, waitStep } from '../../engine/questSteps.js';
+import { NO_PROGRESS_WARN } from '../../engine/watchdog.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { hasFlag } from '../../engine/types.js';
@@ -7,6 +8,7 @@ import {
     EW_ITEM,
     KNIFE_SPAWN,
     SEERS_BANK,
+    STAIRS_TOP,
     ewArea
 } from './areas.js';
 import { EW_FLAG, EW_STAGE, readElementalWorkshopProgress } from './journal.js';
@@ -34,6 +36,8 @@ import {
     smithElementalShield,
     startWaterWheel
 } from './workshop.js';
+
+const STAIR_ROOM_CENTER = STAIRS_TOP.translate(1, 0);
 
 function needSmeltMaterials(snap: QuestSnapshot): boolean {
     return held(snap, EW_ITEM.ELEMENTAL_METAL.id) === 0
@@ -64,6 +68,14 @@ function sourceKnife(snap: QuestSnapshot): QuestStep | null {
         ?? { kind: 'grabGround', item: EW_ITEM.KNIFE.name, anchor: KNIFE_SPAWN, waitIfMissing: true };
 }
 
+function keyFromBook(snap: QuestSnapshot): QuestStep {
+    if (held(snap, EW_ITEM.BATTERED_BOOK.id) === 0) {
+        return fromBank(snap, EW_ITEM.BATTERED_BOOK)
+            ?? custom('search Seers bookcase for the Battered book', searchBookcase);
+    }
+    return sourceKnife(snap) ?? custom('slash the Battered book for the key', slashBookForKey);
+}
+
 // Why: the flow runs not started, bookcase, read book, knife, slash for key, surface loadout, enter workshop, water valves and lever, crate supplies, fix bellows, light furnace, mine ore, smelt (air lever and furnace), smith shield.
 
 /** Pure decide over journal stage, flags and held items; never reads varps. */
@@ -90,24 +102,19 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         return custom('read the Battered book', readBatteredBook);
     }
 
-    // Key from book spine
-    if (held(snap, EW_ITEM.BATTERED_KEY.id) === 0 && stage < EW_STAGE.ENTERED) {
-        if (held(snap, EW_ITEM.BATTERED_BOOK.id) === 0) {
-            return fromBank(snap, EW_ITEM.BATTERED_BOOK, 1)
-                ?? custom('search Seers bookcase for the Battered book', searchBookcase);
-        }
-        const knife = sourceKnife(snap);
-        if (knife) {
-            return knife;
-        }
-        return custom('slash the Battered book for the key', slashBookForKey);
-    }
-
     // Once we have the bar or shield, finish at the workbench (or leave if missing tools).
     if (held(snap, EW_ITEM.ELEMENTAL_SHIELD.id) > 0) {
         // Making the shield completes the quest server-side; wait for journal.
         return waitStep('waiting for Elemental Workshop quest complete');
     }
+
+    const onLanding = snap.tile && STAIR_ROOM_CENTER.distanceTo(snap.tile) <= 1;
+    const needsKey = area !== 'workshop' && !onLanding && held(snap, EW_ITEM.BATTERED_KEY.id) === 0;
+    if (needsKey && stage >= EW_STAGE.SLASHED) {
+        const bankKey = fromBank(snap, EW_ITEM.BATTERED_KEY);
+        if (bankKey) return bankKey;
+    }
+    if (needsKey && stage < EW_STAGE.ENTERED) return keyFromBook(snap);
 
     if (held(snap, EW_ITEM.ELEMENTAL_METAL.id) > 0) {
         if (area !== 'workshop') {
@@ -117,7 +124,7 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
                     return load;
                 }
             }
-            return custom('re-enter the workshop to smith the shield', enterWorkshop);
+            return needsKey ? keyFromBook(snap) : custom('re-enter the workshop to smith the shield', enterWorkshop);
         }
         if (held(snap, EW_ITEM.BATTERED_BOOK.id) === 0) {
             return custom('leave workshop for the Battered book', leaveWorkshop);
@@ -130,18 +137,6 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
 
     // Surface provisioning before first entry (and when forced out for missing tools / death).
     if (area !== 'workshop') {
-        // First open needs the Battered key. After ENTERED, Push works without it
-        // (death piles often leave the key in Lumbridge, re-bank/withdraw if held).
-        if (held(snap, EW_ITEM.BATTERED_KEY.id) === 0) {
-            const bankKey = fromBank(snap, EW_ITEM.BATTERED_KEY, 1);
-            if (bankKey) {
-                return bankKey;
-            }
-            if (stage < EW_STAGE.ENTERED) {
-                return waitStep('need the Battered key to open the smithy wall');
-            }
-            // Stage already entered: enterWorkshop will Push the odd wall.
-        }
         // Before entered, journal has no machinery flags, assume all workshop work remains.
         const bellows = stage < EW_STAGE.ENTERED || needBellowsWork(snap);
         const smelt = stage < EW_STAGE.ENTERED || needSmeltMaterials(snap);
@@ -152,7 +147,7 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         if (!hasPickaxe(snap) && needSmeltMaterials(snap)) {
             return waitStep('need a pickaxe before entering the Elemental Workshop');
         }
-        return custom('enter the Elemental Workshop', enterWorkshop);
+        return needsKey ? keyFromBook(snap) : custom('enter the Elemental Workshop', enterWorkshop);
     }
 
     // Inside workshop
@@ -164,6 +159,9 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
     if (needBellowsWork(snap)) {
         const needLeather = held(snap, EW_ITEM.LEATHER.id) === 0;
         const needNeedle = held(snap, EW_ITEM.NEEDLE.id) === 0;
+        if (needLeather && snap.noProgress >= NO_PROGRESS_WARN) {
+            return prepareItem(EW_ITEM.LEATHER.name);
+        }
         if (needLeather || needNeedle) {
             return custom('search crates for leather/needle', log =>
                 searchCratesFor({ bowl: false, leather: needLeather, needle: needNeedle }, log));
@@ -200,6 +198,10 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
 export const elementalworkshop: QuestModule = {
     record: questRecord('elemental_workshop'),
     bank: SEERS_BANK,
+    travelArea: tile => {
+        if (SEERS_BANK.distanceTo(tile) <= 2) return 'seersBank';
+        return ewArea(tile) === 'workshop' ? 'workshop' : 'unknown';
+    },
     ownsInventory: true,
     tools: ['knife', 'hammer', 'needle', 'thread', 'leather', 'coal', 'battered book', 'battered key'],
     readProgress: readElementalWorkshopProgress,

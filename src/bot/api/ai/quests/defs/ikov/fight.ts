@@ -37,7 +37,7 @@ function hungry(): boolean {
 
 // Why: `Sustain.run()` does not report whether it ate, so an empty pack cannot drive the loop condition.
 function canEat(): boolean {
-    return IKOV_FOODS.some(food => Inventory.contains(food));
+    return IKOV_FOODS.some(food => Inventory.contains(food, 'unnoted'));
 }
 
 /** Every ice-arrow stack size renders under one display name, so the pack is counted by name. */
@@ -117,6 +117,7 @@ async function pickUpArrows(log: (m: string) => void): Promise<void> {
             return;
         }
         await Execution.delayTicks(2);
+        await Sustain.run();
     }
     log(`ikov: recovered arrows, ${iceArrowsHeld()} held`);
 }

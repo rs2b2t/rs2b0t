@@ -32,7 +32,7 @@ beforeEach(async () => {
     npcs = []; blocked = new Set(); attacks = []; walks = []; onWalk = () => {}; walkOK = true; interrupted = false; now = 1000; sight = false;
     restores = [
         stubProps(reader, { npcs: () => npcs, selfSlot: () => 1, inventory: () => [], equipment: () => [] }),
-        stubProps(Inventory, { count: name => ['Air rune', 'Mind rune', 'Fire rune'].includes(name) ? 100 : 0 }),
+        stubProps(Inventory, { count: name => ['Air rune', 'Mind rune', 'Fire rune'].includes(String(name)) ? 100 : 0 }),
         stubProps(Game, { tile: () => anchor, ingame: () => true, inCombat: () => false }),
         stubProps(Skills, { xp: () => 0, level: () => 10, effective: () => 10, hpFraction: () => 1 }),
         stubProps(Sustain, { set: () => {} }),

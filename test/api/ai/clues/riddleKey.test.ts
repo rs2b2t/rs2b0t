@@ -76,6 +76,7 @@ function chain<T extends FakeEntity>(supply: () => T[], onInteract: (e: T, op: s
 }
 
 const restoreReader = stubProps(reader, {
+    questStatuses: () => [{ comId: 1, name: 'Waterfall Quest', colour: 0x00f800 }],
     countDialogOpen: () => false,
     modals: () => ({ main: -1, chat: -1, side: -1 }),
     worldTile: () => ({ x: ANCHOR.x, z: ANCHOR.z, level: 0 })

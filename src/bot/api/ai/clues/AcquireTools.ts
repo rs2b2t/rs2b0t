@@ -2,6 +2,9 @@
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Game } from '#/bot/api/game/Game.js';
+import { CANT_REACH, GameMessages } from '#/bot/api/chatbox/gameMessages.js';
+import { Npcs } from '#/bot/api/npcs/Npcs.js';
+import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
 import { GroundItems } from '#/bot/api/grounditems/GroundItems.js';
@@ -23,7 +26,7 @@ const CHAIN_GUARD = 8;
 const HOP_ATTEMPTS = 4;
 const HOP_TIMEOUT_MS = 90_000;
 const HOP_ARRIVE_RADIUS = 4;
-const CHAIN_DEADLINE_MS = 480_000;
+const CHAIN_STALL_MS = 480_000;
 
 function heldTrio(): HeldTrio {
     return {
@@ -176,6 +179,33 @@ export async function ensureGateItems(
     return bought;
 }
 
+async function moveBesideProfessor(log: (m: string) => void): Promise<boolean> {
+    const here = Game.tile();
+    const npc = Npcs.query().name(PROFESSOR.npc).nearest()?.tile();
+    if (!here || !npc || npc.distanceTo(here) > PROFESSOR.leash) return false;
+    const stand = [npc.translate(1, 0), npc.translate(-1, 0), npc.translate(0, 1), npc.translate(0, -1)]
+        .sort((a, b) => a.distanceTo(here) - b.distanceTo(here))
+        .find(t => !t.equals(here) && Reachability.canStep(t, npc) && Reachability.canReach(t));
+    if (!stand) return false;
+    log(`coord-tools: approaching the professor from ${stand}`);
+    return Traversal.walkResilient(stand, { radius: 0, attempts: 1, timeoutMs: 10_000, log });
+}
+
+async function visitProfessor(purpose: 'lesson' | 'chart', log: (m: string) => void): Promise<boolean> {
+    if (!(await travelToStop(PROFESSOR, log)) || EventSignal.pending()) return false;
+    const mark = GameMessages.mark();
+    if (await talkThrough(PROFESSOR.npc, PROFESSOR.prefer, log)) return true;
+    if (EventSignal.pending() || !hasCoordClueHeld()) return false;
+    if (GameMessages.sawSince(mark, CANT_REACH)) {
+        if (!(await moveBesideProfessor(log))) return false;
+    } else if (purpose === 'chart') {
+        return false;
+    }
+    if (EventSignal.pending() || !hasCoordClueHeld() || (purpose === 'chart' && Inventory.first('Chart'))) return false;
+    log(`coord-tools: retrying the professor ${purpose}`);
+    return talkThrough(PROFESSOR.npc, PROFESSOR.prefer, log);
+}
+
 export async function ensureCoordTools(log: (m: string) => void): Promise<boolean> {
     if (hasAllTrio()) {
         return true;
@@ -184,25 +214,28 @@ export async function ensureCoordTools(log: (m: string) => void): Promise<boolea
         log('coord-tool chain needs a coordinate clue held — skipping');
         return false;
     }
-    const deadline = performance.now() + CHAIN_DEADLINE_MS;
-    for (let guard = 0; guard < CHAIN_GUARD && !hasAllTrio(); guard++) {
+    let bestCount = 0;
+    let lastProgress = performance.now();
+    for (let guard = 0; guard < CHAIN_GUARD; guard++) {
+        const held = heldTrio();
+        const need = nextCoordTool(held);
+        if (need === null) {
+            return true;
+        }
         if (EventSignal.pending()) {
             return false;
         }
-        if (performance.now() > deadline) {
-            log('coord-tools: chain exceeded its time budget — abandoning (likely a stuck door en route)');
+        const count = Object.values(held).filter(Boolean).length;
+        if (count > bestCount) {
+            bestCount = count;
+            lastProgress = performance.now();
+        } else if (performance.now() - lastProgress > CHAIN_STALL_MS) {
+            log('coord-tools: no progress collecting tools within the time budget');
             return false;
-        }
-        const need = nextCoordTool(heldTrio());
-        if (need === null) {
-            break;
         }
         if (need === 'sextant') {
             log('coord-tools: learning from the professor, then Murphy for the sextant');
-            if (await travelToStop(PROFESSOR, log)) {
-                await talkThrough(PROFESSOR.npc, PROFESSOR.prefer, log);
-            }
-            if (EventSignal.pending()) {
+            if (!(await visitProfessor('lesson', log)) || EventSignal.pending() || !hasCoordClueHeld()) {
                 return false;
             }
             if (await travelToStop(MURPHY, log)) {
@@ -230,9 +263,7 @@ export async function ensureCoordTools(log: (m: string) => void): Promise<boolea
                 log(`coord-tools: exiting the Clock Tower via (${KOJO_EXIT.x},${KOJO_EXIT.z}) to dodge the locked door`);
                 await Traversal.walkResilient(KOJO_EXIT, { radius: 1, attempts: 3, timeoutMs: 60_000, log: m => log(`  ${m}`) });
             }
-            if (await travelToStop(PROFESSOR, log)) {
-                await talkThrough(PROFESSOR.npc, PROFESSOR.prefer, log);
-            }
+            await visitProfessor('chart', log);
             await Execution.delayUntil(() => Inventory.first('Chart') !== null, TOOL_WAIT_MS);
             if (Inventory.first('Chart') === null) {
                 log('coord-tools: the professor did not yield a chart — abandoning the chain');

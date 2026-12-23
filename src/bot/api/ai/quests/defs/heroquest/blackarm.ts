@@ -29,9 +29,10 @@ import {
 } from './areas.js';
 import { crossTreasureDoorIn, crossTreasureDoorOut, enterBrimhavenHq, enterMansion, returnToStreet } from './doors.js';
 import { HERO_STAGE } from './journal.js';
+import { HeroConfig } from './config.js';
 import { HeroHandoffState, shouldFetchKey } from './partner.js';
 import { kitOwned, kitStep, type Purchasable } from './shops.js';
-import { heldId } from './state.js';
+import { bankedId, heldId } from './state.js';
 
 // Why: Garv checks all 3 worn and refuses silently otherwise, and Louie leads because Valaine restocks every 20 000 ticks to his 1 200.
 
@@ -53,6 +54,7 @@ const DISGUISE: readonly Purchasable[] = [
         id: HERO_ID.BLACK_FULL_HELM,
         name: HERO_NAMED.BLACK_FULL_HELM,
         qty: 1,
+        restockTicks: 1_000,
         sources: [{ ...HERO_SHOP.VALAINE, gp: 2_000 }]
     }
 ];
@@ -284,8 +286,14 @@ export function blackarmArmbandStep(snap: QuestSnapshot, stage: number): QuestSt
             if (heldId(snap, HERO_ID.GRIP_KEYS) > 0) {
                 return customStep('open the treasure room and the chest', lootCandlesticks);
             }
+            if (bankedId(snap, HERO_ID.GRIP_KEYS) > 0) {
+                return { kind: 'withdraw', items: [{ id: HERO_ID.GRIP_KEYS, name: HERO_NAMED.GRIP_KEYS, qty: 1 }] };
+            }
             // Why: Grip re-issues the spare whenever the bot holds none, so a bot that fetches after every trade swaps keys with its rival forever and never lures him onto the slit.
-            if (heldId(snap, HERO_ID.MISC_KEY) === 0 && shouldFetchKey()) {
+            if (heldId(snap, HERO_ID.MISC_KEY) === 0 && HeroConfig.partnerHasKey !== true && shouldFetchKey()) {
+                if (bankedId(snap, HERO_ID.MISC_KEY) > 0) {
+                    return { kind: 'withdraw', items: [{ id: HERO_ID.MISC_KEY, name: HERO_NAMED.MISC_KEY, qty: 1 }] };
+                }
                 return customStep('ask Grip for a job, which hands over his spare key', askGripForKey);
             }
             return { kind: 'custom', cooperative: true, name: 'lure Grip to the arrow slit for the rival', run: lureGripAndTakeKeyring };

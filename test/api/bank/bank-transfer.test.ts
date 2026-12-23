@@ -134,7 +134,7 @@ test('load withdrawal selects the exact herb ID and waits for the whole pack upd
 test('load withdrawal does not succeed on a bank update without backpack items', async () => {
     const state = fixture();
     spyOn(Input, 'invButton').mockImplementation(() => { state.stock = []; return true; });
-    expect(await Bank.withdrawLoad('Herb')).toBe(false);
+    expect(await Bank.withdrawLoad(199)).toBe(false);
     expect(state.pack).toEqual([]);
 });
 
@@ -142,7 +142,7 @@ test('load withdrawal skips the click when an All-capable item has no free slots
     const state = fixture();
     state.pack = Array.from({ length: 28 }, (_, slot) => item(249, 1, slot));
     const click = spyOn(Input, 'invButton');
-    expect(await Bank.withdrawLoad('Herb')).toBe(true);
+    expect(await Bank.withdrawLoad(199)).toBe(true);
     expect(click).not.toHaveBeenCalled();
 });
 

@@ -43,13 +43,16 @@ const BANK = {
 } as const;
 
 export const WOODCUTTING_LOCATIONS: WoodcuttingLocation[] = [
-    camp(
-        'Draynor (trees)',
-        new Tile(3098, 3242, 0),
-        BANK.draynor,
-        ['logs'],
-        'Normal trees near Draynor bank'
-    ),
+    {
+        ...camp(
+            'Draynor (trees)',
+            new Tile(3098, 3242, 0),
+            BANK.draynor,
+            ['logs'],
+            'Normal trees near Draynor bank'
+        ),
+        campRadius: 16
+    },
     camp(
         'Draynor Oaks',
         new Tile(3105, 3245, 0),

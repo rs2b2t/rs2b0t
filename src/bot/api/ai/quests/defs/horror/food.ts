@@ -1,9 +1,19 @@
 import { foodHealAmount } from '../../../../combat/food.js';
+import { Inventory } from '../../../../inventory/Inventory.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { FOOD_FLOAT, QUEST_FOOD_ITEMS, rationLoadout } from '../../food.js';
 
 export const isBossFood = (name: string): boolean => foodHealAmount(name) >= 12;
 export const BOSS_FOOD = QUEST_FOOD_ITEMS.filter(item => isBossFood(item.name));
+
+export function bestFood() {
+    const pack = Inventory.items();
+    for (const food of BOSS_FOOD) {
+        const item = pack.find(entry => entry.id === food.id && !entry.noted);
+        if (item) return item;
+    }
+    return null;
+}
 
 export function fightFood(snap: QuestSnapshot, inside: boolean): QuestStep | null {
     const held = (item: { name: string; id: number }) => snap.invIds?.get(item.id) ?? snap.inv.get(item.name.toLowerCase()) ?? 0;

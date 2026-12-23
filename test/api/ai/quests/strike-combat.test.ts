@@ -109,7 +109,7 @@ describe('guarded quest Strikes', () => {
     test('prepares and casts Fire Strike using the worn staff instead of fire runes', async () => {
         restore.push(
             stubProps(Skills, { effective: () => 13 }),
-            stubProps(Inventory, { count: name => /^(mind|air) rune$/i.test(name) ? runes : 0 }),
+            stubProps(Inventory, { count: name => /^(mind|air) rune$/i.test(String(name)) ? runes : 0 }),
             stubProps(Equipment, { items: () => [new InvItem({ id: 1387, name: 'Staff of fire', count: 1, slot: 3, comId: 1688, ops: [] })] }),
             stubProps(Autocast, { armed: () => false }),
             stubProps(Execution, { delayUntilTicks: async condition => condition() })

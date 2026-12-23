@@ -34,7 +34,7 @@ export async function recoverBoatFare(dest: WorldTile, missing: readonly Missing
     try {
         log("no boat fare: earning 30 coins at Luthas's plantation");
         const talk = async (): Promise<boolean> => {
-            if (EventSignal.pending() || !(await Traversal.walkTo(LUTHAS.anchor, { radius: 2, timeoutMs: 120_000, log }))) {
+            if (EventSignal.pending() || !(await Traversal.walkResilient(LUTHAS.anchor, { radius: 2, attempts: 3, timeoutMs: 120_000, log }))) {
                 return false;
             }
             return talkStrict(LUTHAS.npc, LUTHAS.prefer, log);

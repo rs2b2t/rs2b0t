@@ -110,6 +110,7 @@ export const FC_NPC = {
 export const FC_SHOP = {
     /** Aubury, air/water/earth/fire and death runes. */
     AUBURY: { npc: 'Aubury', anchor: new Tile(3253, 3401, 0) },
+    BETTY: { npc: 'Betty', anchor: new Tile(3012, 3259, 0) },
     /** Dommik, ring mould, necklace mould, chisel. */
     DOMMIK: { npc: 'Dommik', anchor: new Tile(3322, 3194, 0) },
     /** The only shop in the game holding a cut ruby, and it holds one. */

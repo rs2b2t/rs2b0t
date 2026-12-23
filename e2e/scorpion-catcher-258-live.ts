@@ -135,7 +135,7 @@ try {
     if (args.dusty) {
         bankSeed.push({ debugName: 'dusty_key', displayName: 'Dusty key', qty: 1 });
     }
-    // Why: the Taverley leg buys its own antipoison in Musa Point, which is a ferry each way, a seeded dose keeps that off the clock when the leg itself is what is being timed.
+    // Why: a seeded dose keeps the trip to Jiminua off the Taverley timer.
     if (args.antipoison) {
         bankSeed.push({ debugName: '3doseantipoison', displayName: 'Antipoison(3)', qty: 1 });
     }

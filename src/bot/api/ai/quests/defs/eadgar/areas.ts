@@ -10,6 +10,8 @@ export interface EadgarItem {
     name: string;
 }
 
+export const UNID_RANARR = { id: 207, name: 'Herb' } as const;
+
 // Why: every unfinished potion displays as "Unfinished potion", so the ranarr vial is addressed by id; a name-keyed withdraw pulls the first unf the bank lists.
 export const ER_ITEM = {
     COINS: { id: 995, name: 'Coins' },

@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { EC_ID, EC_STAGE } from '#/bot/api/ai/quests/defs/ernest/areas.js';
 import { decide, ernest } from '#/bot/api/ai/quests/defs/ernest/index.js';
 import { QUEST_DEFS } from '#/bot/api/ai/quests/defs/index.js';
+import { questPreparationRequest } from '#/bot/api/ai/quests/engine/preparationPolicy.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 import { ernestSnapshot } from './ernest-snapshot.fixture.js';
@@ -48,6 +49,15 @@ describe('Ernest the Chicken decide()', () => {
 
     test('starts with Veronica', () => {
         expect(talkTo(step({ stage: EC_STAGE.NOT_STARTED }))).toBe('Veronica');
+    });
+
+    test('goes for the manor spade without training for lobster when food is short', () => {
+        const bare = ernestSnapshot({
+            journal: 'notStarted', food: 0, invIds: [], tile: { x: 3269, z: 3167, level: 0 },
+            bank: [['coins', 4046923], ['raw shark', 171], ['raw shrimps', 8], ['cake', 3], ['bread', 3], ['chocolate slice', 2]]
+        });
+        expect(questPreparationRequest(ernest, 'Lobster', bare.journal, bare.bank)).toEqual({});
+        expect(decide({ ...bare, stage: EC_STAGE.NOT_STARTED })).toMatchObject({ kind: 'grabGround', item: 'Spade' });
     });
 
     test('goes to Oddenstein once the quest has started', () => {

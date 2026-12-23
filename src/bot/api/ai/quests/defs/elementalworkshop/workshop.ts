@@ -2,6 +2,7 @@ import { QUEST_FOOD_ITEMS } from '../../food.js';
 import { itemName } from '#/bot/data/itemName.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { reader } from '../../../../../adapter/ClientAdapter.js';
+import { Reachability } from '../../../../../event/webwalk/geometry/Reachability.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import Tile from '../../../../../geometry/Tile.js';
@@ -30,7 +31,7 @@ import {
     WORKSHOP_ARRIVAL,
     ewArea
 } from './areas.js';
-import { COAL_NEED } from './supplies.js';
+import { COAL_NEED, isSlashName, isSlashWeaponName } from './supplies.js';
 import { dropProtected } from '../../engine/dropGuard.js';
 
 const EARTH_ELEMENTAL = 'Earth elemental';
@@ -96,19 +97,9 @@ export async function readBatteredBook(log: (m: string) => void): Promise<boolea
     return true;
 }
 
-function isSlashToolName(name: string | null | undefined): boolean {
-    const n = name?.toLowerCase() ?? '';
-    return n === 'knife'
-        || n.includes('scimitar')
-        || n.includes('sword')
-        || n.includes('longsword')
-        || n.includes('dagger')
-        || n.includes('battleaxe');
-}
-
 function findHeldSlashTool(): ReturnType<typeof Inventory.items>[number] | undefined {
     return Inventory.items().find(i => i.id === EW_ITEM.KNIFE.id)
-        ?? Inventory.items().find(i => isSlashToolName(i.name));
+        ?? Inventory.items().find(i => isSlashName(i.name));
 }
 
 export async function slashBookForKey(log: (m: string) => void): Promise<boolean> {
@@ -124,7 +115,7 @@ export async function slashBookForKey(log: (m: string) => void): Promise<boolean
     let knife = findHeldSlashTool();
     // useOn needs a pack item, so a worn-only blade comes off first.
     if (!knife) {
-        const wornBlade = Equipment.items().find(i => isSlashToolName(i.name));
+        const wornBlade = Equipment.items().find(i => isSlashName(i.name));
         if (wornBlade?.name) {
             log(`removing ${wornBlade.name} so it can cut the book spine`);
             await Equipment.unequip(wornBlade.name);
@@ -143,46 +134,34 @@ export async function slashBookForKey(log: (m: string) => void): Promise<boolean
     return Execution.delayUntil(() => heldId(EW_ITEM.BATTERED_KEY.id) > before, 8_000);
 }
 
-export async function enterWorkshop(log: (m: string) => void): Promise<boolean> {
-    if (ewArea(Game.tile()) === 'workshop') {
-        return true;
-    }
-    // Stand outside the smithy; the wall loc tile is unwalkable.
-    if (!(await walkNear(SMITHY, 4, log))) {
+function stairsReachable(): boolean {
+    return Reachability.canReach(STAIRS_TOP, { maxSteps: 32 });
+}
+
+async function crossSmithyWall(log: (m: string) => void): Promise<boolean> {
+    if (!(await walkNear(SMITHY, 0, log))) {
         return false;
     }
 
-    // The "Odd looking wall" opens by oplocu with the Battered key; Push only works once it's unlocked for this player.
-    const wall = await findSceneTarget(() => Locs.query().name('Odd looking wall').within(10).nearest());
+    const key = Inventory.items().find(i => i.id === EW_ITEM.BATTERED_KEY.id);
+    if (!key) return false;
+    const wall = await findSceneTarget(() => Locs.query().name('Odd looking wall').withinOf(SMITHY, 1).nearest());
     if (!wall) {
         log('no Odd looking wall near the Seers smithy');
         return false;
     }
-    if (heldId(EW_ITEM.BATTERED_KEY.id) > 0) {
-        const key = Inventory.items().find(i => i.id === EW_ITEM.BATTERED_KEY.id);
-        if (!key) {
-            log('no Battered key to use on the Odd looking wall');
-            return false;
-        }
-        log('using the Battered key on the Odd looking wall');
-        if (!(await key.useOn(wall))) {
-            return false;
-        }
-        await Execution.delayTicks(3);
-    } else {
-        const pushable = Locs.query().name('Odd looking wall').action('Push').within(10).nearest();
-        if (pushable) {
-            log('pushing the Odd looking wall');
-            await pushable.interact('Push');
-            await Execution.delayTicks(2);
-        } else {
-            log('need the Battered key for the Odd looking wall');
-            return false;
-        }
+    log('using the Battered key on the Odd looking wall');
+    return await key.useOn(wall) && Execution.delayUntil(stairsReachable, 8_000);
+}
+
+export async function enterWorkshop(log: (m: string) => void): Promise<boolean> {
+    if (ewArea(Game.tile()) === 'workshop') {
+        return true;
+    }
+    if (!stairsReachable() && !(await crossSmithyWall(log))) {
+        return false;
     }
 
-    // Stairs are inside; walk if needed, then Climb-down into the workshop pocket.
-    await walkNear(STAIRS_TOP, 3, log);
     const stairs = await findSceneTarget(() => Locs.query().name('Staircase').action('Climb-down').within(8).nearest());
     if (!stairs) {
         log('no Staircase to Climb-down in the Seers smithy');
@@ -384,6 +363,24 @@ export async function startWaterWheel(log: (m: string) => void): Promise<boolean
     return false;
 }
 
+const CRATE_JUNK = new Set([685, 686, 687, 689]);
+const SUPPLY_CRATE = { bowl: 3394, needle: 3395, leather: 3397 } as const;
+
+async function makeRoomForCrate(log: (m: string) => void): Promise<boolean> {
+    if (Inventory.free() > 0) return true;
+    if (!Inventory.isFull()) return false;
+
+    const junk = Inventory.items().find(item =>
+        CRATE_JUNK.has(item.id) && dropProtected(item.id, 'elemental_workshop') === null && item.actions().includes('Drop')
+    );
+    if (!junk) {
+        log('no disposable crate loot to make room for workshop supplies');
+        return false;
+    }
+    log(`dropping ${itemName(junk.id, junk.name)} to make room for workshop supplies`);
+    return await junk.interact('Drop') && Execution.delayUntil(() => Inventory.free() > 0, 3_000);
+}
+
 export async function searchCratesFor(
     want: { bowl: boolean; leather: boolean; needle: boolean },
     log: (m: string) => void
@@ -401,19 +398,23 @@ export async function searchCratesFor(
         return true;
     }
 
-    const crates = [
-        ...Locs.query().name('Crate').action('Search').within(18).results(),
-        ...Locs.query().name('Boxes').action('Search').within(18).results()
-    ];
+    const crates = Locs.query().name('Crate', 'Boxes').action('Search').withinOf(CRATE_HUB, 18).results();
     if (crates.length === 0) {
         log('no Crates/Boxes to Search in the workshop');
         return false;
     }
 
-    for (const crate of crates) {
+    const targets = crates.filter(crate =>
+        (crate.id === SUPPLY_CRATE.bowl && needBowl())
+        || (crate.id === SUPPLY_CRATE.needle && needNeedle())
+        || (crate.id === SUPPLY_CRATE.leather && needLeather())
+    );
+    for (const crate of targets.length ? targets : crates) {
         if (!needBowl() && !needLeather() && !needNeedle()) {
             return true;
         }
+        if (!(await walkNear(crate.tile(), 1, log))) return false;
+        if (!(await makeRoomForCrate(log))) return false;
         const beforeBowl = heldId(EW_ITEM.STONE_BOWL.id);
         const beforeLeather = heldId(EW_ITEM.LEATHER.id);
         const beforeNeedle = heldId(EW_ITEM.NEEDLE.id);
@@ -537,17 +538,11 @@ async function _waitOutCombat(ms: number): Promise<void> {
 
 /** Prefer a wielded weapon; even maxed accounts stall forever unarmed on the rock elemental. */
 async function ensureMeleeWeapon(log: (m: string) => void): Promise<void> {
-    if (Equipment.items().some(i => {
-        const n = i.name?.toLowerCase() ?? '';
-        return n.includes('scimitar') || n.includes('sword') || n.includes('battleaxe') || n.includes('dagger');
-    })) {
+    if (Equipment.items().some(i => isSlashWeaponName(i.name))) {
         return;
     }
-    const weapon = Inventory.items().find(i => {
-        const n = i.name?.toLowerCase() ?? '';
-        return (n.includes('scimitar') || n.includes('sword') || n.includes('battleaxe') || n.includes('dagger'))
-            && i.actions().some(a => /wield|wear|equip/i.test(a));
-    });
+    const weapon = Inventory.items().find(i =>
+        isSlashWeaponName(i.name) && i.actions().some(a => /wield|wear|equip/i.test(a)));
     if (!weapon?.name) {
         log('no melee weapon in pack — fighting unarmed');
         return;

@@ -20,11 +20,13 @@ import {
 } from './areas.js';
 import { GRAIL_STAGE, readHolyGrailProgress } from './journal.js';
 import {
+    TITAN_FOODS,
     draynorWhistles,
     freePercival,
     merlinLeg,
     realmLeg,
     takeGrail,
+    titanFoodForms,
     unequipAll,
     wearArmour,
     whistleIn,
@@ -161,7 +163,14 @@ function crossingLeg(snap: QuestSnapshot, food: string | null): QuestStep {
         return arm;
     }
     // Why: 2, one for Sir Percival's ride home and one for the only way out of the realm.
-    return whistleStep(snap, 2) ?? custom("blow the whistle at Karamja's six heads", whistleIn);
+    const whistles = whistleStep(snap, 2);
+    if (whistles) return whistles;
+    if (food && !titanFoodForms(food).some(name => held(snap, name) > 0)) {
+        const qty = Math.min(FOOD_FLOAT, banked(snap, food));
+        if (qty > 0) return { kind: 'withdraw', items: [{ name: food, qty }] };
+        return { kind: 'wait', reason: 'restock food for the Black Knight Titan', prepareFood: { item: food, count: FOOD_FLOAT } };
+    }
+    return custom("blow the whistle at Karamja's six heads", whistleIn);
 }
 
 function percivalLeg(snap: QuestSnapshot): QuestStep {
@@ -229,11 +238,12 @@ export const holygrail: QuestModule = {
     record: questRecord('grail'),
     // Why: the quest crosses Camelot, Entrana, Seers', Draynor, Karamja and the Goblin Village, so no one bank is near enough to pin.
     bank: 'nearest',
+    travelArea: tile => inRenewedRealm(tile) ? 'renewedRealm' : 'unknown',
     resumeAt: tile => tile.level >= 0 && tile.level <= 2 && inFisherRealm(tile),
     food: FOOD_FLOAT,
     grind: ['Black Knight Titan'],
     tools: TOOLS,
-    sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.5 },
+    sustain: { foods: TITAN_FOODS, eatBelowHp: 0.5 },
     gather: { excalibur: excaliburPlan },
     readProgress: readHolyGrailProgress,
     warnReadiness: () => 'Holy Grail fights a level-120 Black Knight Titan (142 hp, 91 defence); the proven floor is 70 combat in rune with Lobsters',

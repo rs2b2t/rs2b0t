@@ -18,6 +18,7 @@ import { recoverBoatFare } from './karamjaRecovery.js';
  */
 export interface WalkResilientOptions {
     radius: number;
+    interruptDuringEventHandling?: boolean;
     attempts?: number;
     timeoutMs?: number;
     sceneRadius?: number;
@@ -123,17 +124,22 @@ export const Traversal = {
         let state: LadderState = initialLadderState(dist());
         let lastOutcome: LastOutcome = null;
         let unstickDir = 0;
+        let doorRetryAt: number | undefined;
         let lastProbeTerminal: WorldTile | null = null;
         let lastLoggedAt = performance.now();
 
         for (let iter = 0; iter < 100_000; iter++) {
             await Sustain.run();
-            if (EventSignal.pending()) {
+            if (EventSignal.pending({ includeHandling: opts.interruptDuringEventHandling ?? false })) {
                 log('walk interrupted by a runtime event — yielding to the runtime');
                 WalkExecutor.lastOutcome = 'interrupted';
                 return false;
             }
 
+            if (doorRetryAt !== undefined && Date.now() < doorRetryAt && !withinRadius()) {
+                await Execution.delayTicks(1);
+                continue;
+            }
             const interrupted = lastOutcome === 'interrupted';
             const { action, state: next } = advance(state, { curDist: dist(), withinRadius: withinRadius(), interrupted, lastOutcome });
             state = next;
@@ -195,6 +201,12 @@ export const Traversal = {
                 lastOutcome = null;
             } else if (action.kind === 'verify') {
                 const probe = await WalkExecutor.probeDest(dest, maxBudget);
+                if (radius === 0 && probe.doorRetryAt !== undefined && doorRetryAt === undefined) {
+                    doorRetryAt = probe.doorRetryAt;
+                    log('walkResilient: retrying once after the destination door cooldown');
+                    lastOutcome = null;
+                    continue;
+                }
                 const outcome = judgeProbe(lastProbeTerminal, probe);
                 if (probe.ok && probe.terminal) {
                     lastProbeTerminal = probe.terminal;

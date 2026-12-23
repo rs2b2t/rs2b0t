@@ -256,6 +256,34 @@ describe('watchtower decide — the tribes', () => {
         expect(step.kind === 'custom' && step.name).toMatch(/og/i);
     });
 
+    test('asks Og for the lost key without claiming to have his gold, then heads to the chest', async () => {
+        const invIds = new Map([[1275, 1], [1844, 1], [1845, 1], [385, 4]]);
+        const snap = snapshot({ progress: P(2, 'spoken-og'), tile: at(2506, 3116), invIds, inv: new Map([['shark', 4]]) });
+        const step = decide(snap);
+        expect(step).toMatchObject({ kind: 'custom', name: 'ask Og for another chest key' });
+        const options = ['I have your gold.', "I haven't got it yet.", 'I have lost the key!'];
+        let chosen: string | undefined;
+        const spies = [
+            spyOn(Reach, 'npcDialog').mockResolvedValue('done'),
+            spyOn(ChatDialog, 'isOpen').mockImplementation(() => !chosen),
+            spyOn(ChatDialog, 'canContinue').mockReturnValue(false),
+            spyOn(ChatDialog, 'options').mockImplementation(() => chosen ? [] : options),
+            spyOn(ChatDialog, 'chooseOption').mockImplementation(async value => {
+                chosen = value;
+                if (value === 'I have lost the key!') invIds.set(WT_ITEM.TOBAN_KEY.id, 1);
+                return true;
+            }),
+            spyOn(Execution, 'delayTicks').mockResolvedValue()
+        ];
+        try {
+            expect(step.kind === 'custom' && await step.run(() => {})).toBe(true);
+            expect(chosen).toBe('I have lost the key!');
+            expect(decide(snap)).toMatchObject({ name: "take the stolen gold from Toban's chest" });
+        } finally {
+            for (const spy of spies) spy.mockRestore();
+        }
+    });
+
     test('holding the key, it goes for the chest', () => {
         const step = decide(snapshot({
             progress: P(2, 'spoken-og'),
@@ -328,9 +356,10 @@ describe('watchtower decide — the tribes', () => {
         expect(step.kind === 'custom' && step.name).toMatch(/grew/i);
     });
 
-    test('once Grew has asked for the tooth, it goes for Gorad', () => {
+    test('once Grew has asked for the tooth, it goes for Gorad with food', () => {
         const step = decide(snapshot({
-            progress: P(2, 'helped-og', 'helped-toban', 'spoken-grew')
+            progress: P(2, 'helped-og', 'helped-toban', 'spoken-grew'),
+            inv: new Map([['shark', 5]]), invIds: new Map([[385, 5]])
         }));
         expect(step.kind === 'custom' && step.name).toMatch(/gorad|tooth/i);
     });

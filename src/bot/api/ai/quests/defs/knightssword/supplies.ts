@@ -1,5 +1,6 @@
 import { questPickaxe } from '../../pickaxe.js';
 import { customStep, waitStep } from '../../engine/questSteps.js';
+import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
@@ -70,6 +71,9 @@ async function fillBucket(log: (m: string) => void): Promise<boolean> {
 }
 
 async function mixDough(log: (m: string) => void): Promise<boolean> {
+    // Why: The server closes the journal at tick end, cancelling a dough prompt opened in the same tick.
+    await Execution.delayTicks(2);
+    if (EventSignal.pending()) return false;
     const flour = Inventory.first(KS_NAME.POT_OF_FLOUR);
     const water = Inventory.first(KS_NAME.BUCKET_OF_WATER);
     if (!flour || !water) {

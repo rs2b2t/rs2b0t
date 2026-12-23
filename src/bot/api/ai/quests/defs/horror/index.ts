@@ -1,4 +1,6 @@
 import { customStep as custom, decideJournalStage, talkTo } from '../../engine/questSteps.js';
+import { VARROCK_ANVIL_STAND } from '../../../../acquisition/ToolAcquire.js';
+import { nearAltar } from '../../../../altar/Altars.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
@@ -6,7 +8,7 @@ import { Quests } from '../../../../ui/questlog/Quests.js';
 import { questRecord } from '../../data/quests.js';
 import { hasFlag, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
 import { talkThrough } from '../../exec/primitives.js';
-import { GUNNJORN, HD_ID, HD_ITEM, HD_QUEST, HD_STAGE, HD_TILE, LARRISSA } from './areas.js';
+import { BETTY, GUNNJORN, HD_ID, HD_ITEM, HD_QUEST, HD_STAGE, HD_TILE, LARRISSA } from './areas.js';
 import { ensureBarcrawl } from '../../barcrawl/RunBarcrawl.js';
 import { barcrawlFunds } from './barcrawl.js';
 import { exitAfterQuest, inCavern, inLighthouse, inPostquestCavern, openWallAndDescend } from './dungeon.js';
@@ -185,6 +187,13 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
 export const horror: QuestModule = {
     autoRetaliate: false,
     record: questRecord('horror'),
+    travelArea: tile => {
+        if (VARROCK_ANVIL_STAND.distanceTo(tile) <= 1) return 'varrockAnvil';
+        if (BETTY.anchor.distanceTo(tile) <= 3) return 'betty';
+        if (HD_TILE.LIGHTHOUSE_DOOR.distanceTo(tile) <= 3) return 'lighthouseDoor';
+        if (nearAltar(tile)) return 'altar';
+        return HD_TILE.VARROCK_ARCHERY.distanceTo(tile) <= 3 ? 'varrockArchery' : 'unknown';
+    },
     // Why: no `potions` float: `prayerKit` sizes the doses for the fights at stage 4, and an early float is banked again by the nails leg.
     pray: { protect: 'melee' },
     // 4 kingdoms and a 10-bar barcrawl: pinning one booth costs a kingdom-crossing per leg.

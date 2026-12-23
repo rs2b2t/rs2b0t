@@ -1,6 +1,8 @@
 import { QuestFood } from '../../food.js';
 import { questPickaxe } from '../../pickaxe.js';
 import { prepareItem, waitStep } from '../../engine/questSteps.js';
+import { NO_PROGRESS_WARN } from '../../engine/watchdog.js';
+import { KHAZARD_SHOP } from '../seaslug/areas.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { cachedBankId as banked, heldId as held, inventoryAndBankCount as owned } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
@@ -11,7 +13,6 @@ import { watchtowerArea } from './areas.js';
 export { banked, held, owned };
 
 // Why: every shop here was read out of the engine's own configs.
-// Why: nobody in this game is called 'Shop keeper'; the shop belongs to a named NPC through param=owned_shop, and Shop.open() matches on the display name.
 export const ARDOUGNE_ADVENTURER = { npc: 'Aemad', anchor: new Tile(2613, 3294, 0) };
 export const MAGIC_GUILD = { npc: 'Magic Store owner', anchor: new Tile(2595, 3087, 1) };
 export const OGRE_HERBLORE = { npc: 'Ogre merchant', anchor: new Tile(2528, 3048, 0) };
@@ -85,7 +86,9 @@ export function sourceCoins(snap: QuestSnapshot, want: number): QuestStep | null
 }
 
 export function sourceRope(snap: QuestSnapshot): QuestStep | null {
-    return source(snap, WT_ITEM.ROPE, 1, ARDOUGNE_ADVENTURER, ROPE_PRICE);
+    const stalled = snap.noProgress >= NO_PROGRESS_WARN && snap.tile && ARDOUGNE_ADVENTURER.anchor.distanceTo(snap.tile) <= 3;
+    const atKhazard = snap.tile && KHAZARD_SHOP.anchor.distanceTo(snap.tile) <= 3;
+    return source(snap, WT_ITEM.ROPE, 1, stalled || atKhazard ? KHAZARD_SHOP : ARDOUGNE_ADVENTURER, ROPE_PRICE);
 }
 
 export function sourceDeathRune(snap: QuestSnapshot): QuestStep | null {

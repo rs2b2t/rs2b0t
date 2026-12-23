@@ -823,7 +823,7 @@ class WalkExecutorImpl {
         }
     }
 
-    async probeDest(dest: WorldTile, maxExpansions: number): Promise<{ ok: boolean; terminal: WorldTile | null }> {
+    async probeDest(dest: WorldTile, maxExpansions: number): Promise<{ ok: boolean; terminal: WorldTile | null; doorRetryAt?: number }> {
         const me = reader.worldTile();
         if (!me) {
             return { ok: false, terminal: null };
@@ -835,6 +835,10 @@ class WalkExecutorImpl {
         };
         this.resetAvoids();
         const path = await this.requestPath(me, dest, maxExpansions);
+        if (!path.ok && path.reason === 'unreachable') {
+            const doorRetryAt = this.doorRetryAt.get(`${dest.x}|${dest.z}`);
+            if (doorRetryAt !== undefined) return { ok: false, terminal: null, doorRetryAt };
+        }
         if (!path.ok || path.waypoints.length === 0) {
             return { ok: false, terminal: null };
         }

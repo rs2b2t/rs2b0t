@@ -5,6 +5,9 @@ import { reader, type WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import { Traversal, type WalkResilientOptions } from '#/bot/api/walking/Traversal.js';
 import { Banking, type OpenBankOpts } from '#/bot/api/bank/Banking.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Loc } from '#/bot/api/locs/Locs.js';
+import { Navigator } from '#/bot/event/webwalk/Navigator.js';
 import { resolveDangerZones, tileInDangerZones } from '#/bot/event/webwalk/data/dangerZones.js';
 import { PathFinder } from '#/bot/event/webwalk/PathFinder.js';
 import { loadDefaultNavEdges } from '#/bot/event/webwalk/loadTransportGraph.js';
@@ -86,6 +89,67 @@ test.skipIf(!existsSync('out/collision.lcnav.gz'))('Leveler banking preserves a 
     const outside = route.waypoints.findIndex(tile => wildernessLevelAt(tile) === 0);
     expect(outside).toBeGreaterThanOrEqual(0);
     expect(route.waypoints.slice(outside).some(tile => wildernessLevelAt(tile) > 0)).toBe(false);
+}, 20000);
+
+const airTemple = { x: 2839, z: 4830, level: 0 };
+const ruins = { x: 2983, z: 3288, level: 0 };
+const portal = { typecode: 1, id: 2465, name: 'Portal', ops: ['Use'], tile: airTemple, distance: 0 };
+
+test.each([
+    ['missing', []],
+    ['stalled', ['Use']],
+    ['loading', ['Use']],
+    ['exited', ['Use', 'bank']],
+    ['outside', ['bank']]
+] satisfies [string, string[]][])('Leveler bank routing when the portal state is %s', async (state, expected) => {
+    let here: WorldTile | null = state === 'outside' ? seers : airTemple;
+    const actions: string[] = [];
+    const restore = [
+        stubProps(reader, { worldTile: () => here, locs: () => state === 'missing' ? [] : [portal] }),
+        stubProps(Loc.prototype, { interact: action => { actions.push(action); return true; } }),
+        stubProps(Execution, { delayUntil: async condition => {
+            if (state === 'loading') here = null;
+            if (state === 'exited') here = ruins;
+            return condition();
+        } }),
+        stubProps(Banking, { open: async () => { actions.push('bank'); return true; } }),
+        stubProps(Bank, { waitReady: async () => true, setNoteMode: async () => {} })
+    ];
+    try {
+        expect(await gameSupplyPort(() => {}).bank()).toBe(state === 'outside' || state === 'exited');
+        expect(actions).toEqual(expected);
+    } finally {
+        restore.reverse().forEach(fn => fn());
+    }
+});
+
+test.skipIf(!existsSync('out/collision.lcnav.gz'))('Leveler leaves the Air altar before finding a walkable bank', async () => {
+    const finder = new PathFinder(gunzipSync(readFileSync('out/collision.lcnav.gz')));
+    loadDefaultNavEdges(finder);
+    const opts = { state: { ...emptyWorldStateData(), items: { 'Air talisman': 1, 'Rune essence': 27 } }, useTeleportCatalog: false };
+    let here = airTemple;
+    let exiting = false;
+    const logs: string[] = [];
+    const restore = [
+        stubProps(reader, { worldTile: () => here, locs: () => here === airTemple ? [portal] : [] }),
+        stubProps(Loc.prototype, { interact: action => { exiting = action === 'Use'; return exiting; } }),
+        stubProps(Execution, { delayUntil: async condition => {
+            if (exiting) here = ruins;
+            return condition();
+        } }),
+        stubProps(Navigator, { findPath: async (from, to) => finder.findPath(from, to, opts) }),
+        stubProps(Traversal, { walkResilient: async (to, options) =>
+            finder.findPath(here, to, { ...opts, avoidZones: resolveDangerZones(options.avoidZones) }).ok }),
+        stubProps(Bank, { isOpen: () => false, openNearestAccess: async () => true, waitReady: async () => true, setNoteMode: async () => {} })
+    ];
+    try {
+        expect(finder.findPath(airTemple, { x: 2725, z: 3491, level: 0 }, opts)).toMatchObject({ ok: false, reason: 'unreachable' });
+        const opened = await gameSupplyPort(message => logs.push(message)).bank();
+        expect(opened, logs.join('\n')).toBe(true);
+        expect(here).toEqual(ruins);
+    } finally {
+        restore.reverse().forEach(fn => fn());
+    }
 }, 20000);
 
 test('Banking forwards caller travel exclusions to the bank walk', async () => {

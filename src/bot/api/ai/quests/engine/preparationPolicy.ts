@@ -1,4 +1,7 @@
+import { HD_STAGE } from '../defs/horror/areas.js';
 import { isBossFood } from '../defs/horror/food.js';
+import { HD_FLAG } from '../defs/horror/journal.js';
+import { NAIL_SMITHING, NAILS_NEEDED } from '../defs/horror/supplies.js';
 import { questPickaxes } from '../pickaxe.js';
 import { Skills } from '../../../skills/Skills.js';
 import { IKOV_BOWS, IKOV_OBJ } from '../defs/ikov/areas.js';
@@ -62,7 +65,6 @@ function allowedFood(id: string, name: string): boolean {
 
 export function questFoodRequest(module: QuestModule, configured: string | null, stock: ReadonlyMap<string, number> = new Map()): QuestPreparationRequest['food'] {
     const id = module.record.id;
-    if (id === 'waterfall') return undefined;
     if (id === 'desertrescue' && !configured?.trim()) return undefined;
     const count = id === 'desertrescue' ? TOURIST_TRAP_FOOD_TARGET : FOOD_COUNTS[id] ?? module.food ?? (module.sustain ? FOOD_FLOAT : 0);
     if (count <= 0) return undefined;
@@ -74,8 +76,9 @@ export function questFoodRequest(module: QuestModule, configured: string | null,
         ?? (mixedKit ? 'Lobster' : module.sustain?.foods.find(name => allowed.includes(name)) ?? 'Trout');
     const stocked = allowed.filter(name => (stock.get(name.toLowerCase()) ?? 0) > 0)
         .sort((a, b) => foodHealAmount(b) - foodHealAmount(a));
-    const item = stocked.find(name => (stock.get(name.toLowerCase()) ?? 0) >= count)
-        ?? stocked.find(name => FISH_RECIPES.some(recipe => recipe.food === name)) ?? fallback;
+    const full = stocked.find(name => (stock.get(name.toLowerCase()) ?? 0) >= count);
+    if (id === 'waterfall' && !full) return undefined;
+    const item = full ?? stocked.find(name => FISH_RECIPES.some(recipe => recipe.food === name)) ?? fallback;
     return { item, count };
 }
 
@@ -155,6 +158,10 @@ export function questPreparationRequest(
             }
         }
     }
+    if (id === 'horror' && count('Nails') < NAILS_NEEDED
+        && (status === 'notStarted' || (progress?.stage === HD_STAGE.STARTED && !progress.flags.has(HD_FLAG.BRIDGE)))) {
+        skill('smithing', NAIL_SMITHING);
+    }
     if (id === 'ikov' && (status === 'notStarted' || (progress && progress.stage < IKOV_STAGE.KILLED_WARRIOR))) {
         const bow = IKOV_BOWS.find(({ id, name }) => stockIds ? (stockIds.get(id) ?? 0) > 0 : has(name));
         if (bow) {
@@ -174,7 +181,7 @@ export function questPreparationRequest(
         const doses = [1, 2, 3, 4].reduce((total, dose) => total + count(`Agility potion(${dose})`) * dose, 0);
         if (doses < 4) items.push({ item: 'Agility potion(3)', count: count('Agility potion(3)') + Math.ceil((4 - doses) / 3) });
     }
-    const food = questFoodRequest(module, foodName, stock);
+    const food = id === 'waterfall' || id === 'haunted' || id === 'prince' ? undefined : questFoodRequest(module, foodName, stock);
     if (food && MIXED_FOOD_KITS.has(id) && count(food.item) < food.count) {
         const portions = rationLoadout(food.count, item => allowedFood(id, item.name) ? count(item.name) : 0);
         const [best, ...rest] = portions;

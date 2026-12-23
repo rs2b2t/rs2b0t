@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { CollisionFlag } from '#/client/dash3d/CollisionFlag.js';
 import AutoFighter from '#/bot/scripts/AutoFighter/AutoFighter.js';
+import { ADVANCED_CAMPS } from '#/bot/scripts/AccountLeveler/advancedCamps.js';
 import type { Task } from '#/bot/api/bot/Bot.js';
 import { reader, type GroundItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
 import { Game } from '#/bot/api/game/Game.js';
@@ -18,7 +20,7 @@ class Fighter extends AutoFighter {
     protected override add(...tasks: Task[]): void { this.registered.push(...tasks); }
 }
 
-const anchor = new Tile(3018, 3289);
+const anchor = new Tile(3218, 3205);
 let here: Tile;
 let drops: GroundItemSnapshot[];
 let bot: Fighter;
@@ -51,18 +53,22 @@ beforeEach(async () => {
         stubProps(EventSignal, { pending: () => interrupted }),
         stubProps(Traversal, {
             walkResilient: async (_tile, options) => { walks.push(options); return walkOk; },
-            walkTo: async (_tile, options) => { walks.push(options ?? {}); if (walkOk && walkArrives) here = anchor; return walkOk; }
+            walkTo: async (tile, options) => { walks.push(options ?? {}); if (walkOk && walkArrives) here = Tile.from(tile); return walkOk; }
         })
     ];
-    bot = new Fighter();
-    bot.bindFinish(reason => { finished.push(reason); });
-    bot.bindLog(() => {});
-    bot.settings = new SettingsBag({ target: 'Chicken', spot: 'Custom coordinates', coordinates: anchor, leashRadius: 12, loot: ['Bones'], foodWithdraw: 0, panicHp: 0, solveClues: false });
-    await bot.onStart();
+    await setupFighter(12);
 });
 
+async function setupFighter(leashRadius: number, coordinates = anchor, target = 'Woman') {
+    bot = new Fighter();
+    restored.push(bot.disposeSubscriptions.bind(bot));
+    bot.bindFinish(reason => { finished.push(reason); });
+    bot.bindLog(() => {});
+    bot.settings = new SettingsBag({ target, spot: 'Custom coordinates', coordinates, leashRadius, loot: ['Bones'], foodWithdraw: 0, panicHp: 0, solveClues: false });
+    await bot.onStart();
+}
+
 afterEach(() => {
-    bot.disposeSubscriptions();
     for (const restore of restored.reverse()) restore();
 });
 
@@ -84,6 +90,55 @@ test('loot remains available inside the camp margin and on the correct floor', (
     here = new Tile(anchor.x, anchor.z, 1);
     drops = [bones(anchor.x, anchor.z, 1)];
     expect(task('LootDrops').validate()).toBe(false);
+});
+
+test('an idle delegated fighter returns from the loot margin when the only Woman is outside camp', async () => {
+    here = new Tile(3222, 3221);
+    const tile = new Tile(3236, 3210);
+    restored.push(stubProps(reader, { selfSlot: () => 1, npcs: () => [{
+        index: 2846, id: 4, name: 'Woman', anim: -1, level: 2, size: 1, tile, distance: here.distanceTo(tile),
+        ops: ['Attack'], inCombat: false, faceEntity: -1, health: 7, totalHealth: 7
+    }] }));
+    expect(task('Fight').validate()).toBe(false);
+    expect(bot.stallDetails()).toContain('outside camp');
+    expect(task('ReturnToAnchor').validate()).toBe(true);
+    await task('ReturnToAnchor').execute();
+    expect(here).toEqual(anchor);
+    expect(task('ReturnToAnchor').validate()).toBe(false);
+    expect(finished).toEqual([]);
+});
+
+test('a delegated return must land inside even a two-tile camp', async () => {
+    await setupFighter(2);
+    here = anchor.translate(3, 0);
+    walkArrives = false;
+    await task('ReturnToAnchor').execute();
+    expect(walks[0].radius).toBe(2);
+    expect(finished).toHaveLength(1);
+});
+
+test.each([
+    { location: 'inside camp', tile: new Tile(3127, 9948), blocked: false, fails: false },
+    { location: 'behind a wall', tile: new Tile(3127, 9948), blocked: true, fails: true },
+    { location: 'outside the leash', tile: new Tile(3129, 9948), blocked: false, fails: true },
+    { location: 'on another floor', tile: new Tile(3127, 9948, 1), blocked: false, fails: true }
+])('delegated spider return times out $location', async ({ tile, blocked, fails }) => {
+    const camp = ADVANCED_CAMPS.find(c => c.id === 'edgeville-dungeon-deadly-red-spiders')!;
+    const center = new Tile(camp.x, camp.z, camp.level);
+    here = new Tile(3131, 9917);
+    await setupFighter(camp.leashRadius!, center, camp.target);
+    restored.push(
+        stubProps(Traversal, { walkTo: async () => { here = tile; return false; } }),
+        stubProps(reader, {
+            worldTile: () => here,
+            toLocal: (x, z) => ({ lx: x - center.x + 50, lz: z - center.z + 50 }),
+            collisionFlags: lx => blocked && lx === 52 ? CollisionFlag.SQ_BLOCKED : CollisionFlag._OPEN
+        })
+    );
+    const returning = task('ReturnToAnchor');
+    expect(returning.validate()).toBe(true);
+    await returning.execute();
+    expect(finished).toEqual(fails ? [`Could not return to combat camp at ${center}`] : []);
 });
 
 test('a failed delegated return ends the child activity so the leveler can recover', async () => {

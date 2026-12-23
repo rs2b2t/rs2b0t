@@ -7,17 +7,20 @@ import { InvItem } from '#/bot/api/inventory/Inventory.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { Quests } from '#/bot/api/ui/questlog/Quests.js';
 import { ScriptRunner } from '#/bot/runtime/ScriptRunner.js';
-import { SettingsBag } from '#/bot/runtime/Settings.js';
-import PotionMaker from '#/bot/scripts/PotionMaker/PotionMaker.js';
+import { SettingsBag, SettingsStore } from '#/bot/runtime/Settings.js';
+import PotionMaker, { POTION_MAKER_SETTINGS } from '#/bot/scripts/PotionMaker/PotionMaker.js';
 
 const VIAL = 227;
 const GUAM = 249;
 const UNFINISHED = 91;
 const EYE = 221;
 
-afterEach(() => mock.restore());
+afterEach(() => {
+    mock.restore();
+    SettingsStore.clear('PotionMaker', 'potion');
+});
 
-async function fixture(herb = 'Guam leaf', secondary = 'Eye of newt') {
+async function fixture(settings: Record<string, unknown> = { potion: 'Attack potion' }) {
     const state = { open: false, closeFails: 0, withdrawFails: 0, ready: true, stops: [] as string[], withdrawals: [] as number[] };
     const pack = new Map<number, number>();
     const pending: (() => void)[] = [];
@@ -38,7 +41,8 @@ async function fixture(herb = 'Guam leaf', secondary = 'Eye of newt') {
         if (items[this.slot]?.id !== this.id || items[target.slot]?.id !== target.id) return false;
         const product = [
             [GUAM, VIAL, UNFINISHED], [EYE, UNFINISHED, 121],
-            [257, VIAL, 99], [231, 99, 139]
+            [257, VIAL, 99], [231, 99, 139],
+            [261, VIAL, 103], [2970, 103, 3018]
         ].find(([ingredient, solvent]) => ingredient === this.id && solvent === target.id)?.[2];
         if (!product) return false;
         pending.push(() => {
@@ -75,7 +79,7 @@ async function fixture(herb = 'Guam leaf', secondary = 'Eye of newt') {
     spyOn(Execution, 'delayTicks').mockResolvedValue(undefined);
     spyOn(ScriptRunner, 'stop').mockImplementation(reason => { state.stops.push(reason); });
     const bot = new PotionMaker();
-    bot.settings = new SettingsBag({ herb, secondary });
+    bot.settings = new SettingsBag(settings);
     bot.bindLog(() => {});
     await bot.onStart();
     return { bot, state, pack, stock, mix, bursts, limits };
@@ -274,7 +278,7 @@ test('a quest output target limits brewing to the remaining bottles', async () =
 });
 
 test('brews ten prayer potions from a loaded pack of ten waters and fourteen Ranarr', async () => {
-    const { bot, state, pack, stock, mix, bursts } = await fixture('Ranarr weed', 'Snape grass');
+    const { bot, state, pack, stock, mix, bursts } = await fixture({ potion: 'Prayer potion' });
     stock.clear();
     stock.set(231, 10);
     pack.set(257, 14);
@@ -298,7 +302,7 @@ test('rechecks remaining pairs after a partially processed batch', async () => {
 });
 
 test.each([false, true])('stops when a mix makes no inventory progress (finishing: %s)', async finishing => {
-    const { bot, state, pack } = await fixture('Ranarr weed', 'Snape grass');
+    const { bot, state, pack } = await fixture({ potion: 'Prayer potion' });
     pack.set(finishing ? 99 : VIAL, 10);
     pack.set(finishing ? 231 : 257, 10);
     const mix = spyOn(InvItem.prototype, 'useOn').mockReturnValue(true);
@@ -308,7 +312,7 @@ test.each([false, true])('stops when a mix makes no inventory progress (finishin
 });
 
 test.each([[1, 3], [3, 1]])('restocks a matched batch from %i water and %i Kwuarm', async (vials, herbs) => {
-    const { bot, stock, pack } = await fixture('Kwuarm', 'Limpwurt root');
+    const { bot, stock, pack } = await fixture({ potion: 'Super strength' });
     stock.set(VIAL, vials);
     stock.set(263, herbs);
     await bot.loop();
@@ -317,7 +321,7 @@ test.each([[1, 3], [3, 1]])('restocks a matched batch from %i water and %i Kwuar
 });
 
 test('finishes a stranded Kwuarm potion and banks the spare herbs when water runs out', async () => {
-    const { bot, state, stock, pack } = await fixture('Kwuarm', 'Limpwurt root');
+    const { bot, state, stock, pack } = await fixture({ potion: 'Super strength' });
     stock.set(VIAL, 0);
     stock.set(225, 3);
     pack.set(263, 2);
@@ -333,4 +337,44 @@ test('finishes a stranded Kwuarm potion and banks the spare herbs when water run
     expect(stock.get(157)).toBe(1);
     expect(stock.get(263)).toBe(2);
     expect(state.stops).toEqual(['no vials of water in the bank']);
+});
+
+test('the only saved choice is the potion, and Super energy brews from clean Avantoe', async () => {
+    expect(Object.keys(POTION_MAKER_SETTINGS)).toEqual(['potion']);
+    expect(POTION_MAKER_SETTINGS.potion.options).toContain('Super energy');
+    SettingsStore.save('PotionMaker', 'potion', 'Super energy');
+    sessionStorage.clear();
+    const { bot, state, stock } = await fixture(SettingsStore.resolve('PotionMaker', POTION_MAKER_SETTINGS));
+    stock.set(261, 14);
+    stock.set(2970, 14);
+    for (let i = 0; i < 10 && !state.stops.length; i++) await bot.loop();
+    expect(state.withdrawals).toEqual([VIAL, 261, 2970]);
+    expect(stock.get(3018)).toBe(14);
+});
+
+test('Super energy finishes banked Avantoe potions without needing herbs or water', async () => {
+    const { bot, stock, state } = await fixture({ potion: 'Super energy' });
+    stock.clear();
+    stock.set(103, 4);
+    stock.set(2970, 4);
+    for (let i = 0; i < 10 && !state.stops.length; i++) await bot.loop();
+    expect(state.withdrawals).toEqual([103, 2970]);
+    expect(stock.get(3018)).toBe(4);
+});
+
+test('an old custom selection opens on the matching potion until a new choice is saved', () => {
+    SettingsStore.save('PotionMaker', 'herb', 'Custom');
+    SettingsStore.save('PotionMaker', 'herbCustom', 'ranarr');
+    SettingsStore.save('PotionMaker', 'secondary', 'Snape grass');
+    expect(SettingsStore.resolve('PotionMaker', POTION_MAKER_SETTINGS)).toEqual({ potion: 'Prayer potion' });
+    SettingsStore.save('PotionMaker', 'potion', 'Super energy');
+    expect(SettingsStore.resolve('PotionMaker', POTION_MAKER_SETTINGS)).toEqual({ potion: 'Super energy' });
+    SettingsStore.clear('PotionMaker', 'potion');
+    expect(SettingsStore.resolve('PotionMaker', POTION_MAKER_SETTINGS)).toEqual({ potion: 'Attack potion' });
+});
+
+test('child activities can still override the schema defaults with a known ingredient pair', async () => {
+    const { bot } = await fixture({ potion: POTION_MAKER_SETTINGS.potion.default, herb: 'Toadflax', secondary: "Toad's legs" });
+    expect(bot.herbDef()?.unfId).toBe(3002);
+    expect(bot.secondaryDef()?.id).toBe(2152);
 });

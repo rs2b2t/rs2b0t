@@ -28,7 +28,7 @@ import {
     foodCount as countFood,
     foodForms,
     foodHealAmount,
-    isFoodItem
+    isEdibleFood
 } from '../../api/combat/food.js';
 import { ContinueDialog } from '../../api/tasks/ContinueDialog.js';
 import { Locs } from '../../api/locs/Locs.js';
@@ -199,6 +199,7 @@ import {
     type GatheringCombatPolicy
 } from './GatheringBotLogic.js';
 import {
+    MINER_FOOD_LIMIT,
     minerFoodConfig,
     minerFoodRestockNeeded,
     planMinerFoodWithdrawal,
@@ -1223,8 +1224,9 @@ export default class GatheringBot extends TaskBot {
         if (!combat.flee) {
             return false;
         }
+        const inCombat = Game.inCombat();
         return hostileAttackerNearby(
-            Npcs.query().action('Attack').within(10).results(),
+            Npcs.query().action('Attack').within(10).where(n => inCombat || n.inCombat).results(),
             10
         );
     }
@@ -1713,10 +1715,11 @@ export default class GatheringBot extends TaskBot {
         return { stand: this.location.bankStand, destination: null };
     }
 
-    async openScriptBank(log: (m: string) => void = m => this.log(`  ${m}`)): Promise<boolean> {
+    async openScriptBank(log: (m: string) => void = m => this.log(`  ${m}`), onWalkInterrupted?: () => void): Promise<boolean> {
         const loc = this.location;
         const t = this.scriptBankTarget();
         return Banking.open({
+            onWalkInterrupted,
             stand: t.stand,
             destination: t.destination ?? undefined,
             preferNearby: !this.forcedBank,
@@ -2095,6 +2098,11 @@ export default class GatheringBot extends TaskBot {
         this.status = s;
     }
     override stallDetails(): string {
+        if (this.mining()) {
+            const rocks = Locs.query().action('Mine').where(rock => this.matchesRock(rock.id)).results();
+            const nearest = rocks.sort((a, b) => a.distance() - b.distance())[0];
+            return `${this.status}, mineable=${rocks.length}, nearest=${nearest?.tile() ?? 'none'}, animating=${Game.animating()}, combat=${Game.inCombat()}`;
+        }
         return this.woodcutCycle ? `${this.status}, ${this.woodcutCycle.stallDetails()}` : this.status;
     }
     getAnchor(): Tile {
@@ -2743,7 +2751,7 @@ export default class GatheringBot extends TaskBot {
         if (this.desertCampRoute && this.fullHaulNeedsBank()) {
             this.desertCampBankTrip = true;
         }
-        const food = Inventory.items().find(i => isFoodItem(i.name, foodName));
+        const food = Inventory.items().find(i => isEdibleFood(i, foodName));
         if (!food) {
             return false;
         }
@@ -2782,14 +2790,14 @@ export default class GatheringBot extends TaskBot {
         return consumed;
     }
 
-    async healMinerAtBank(log: (message: string) => void): Promise<boolean> {
-        if (!this.mining()) return true;
+    async healMinerAtBank(log: (message: string) => void): Promise<number | false> {
+        if (!this.mining()) return 0;
         const name = this.settings.str('food', 'Lobster').trim();
-        if (!name) return true;
+        if (!name) return 0;
         const heal = foodHealAmount(name);
         const missingHp = () => Skills.level('hitpoints') - Skills.effective('hitpoints');
         const bites = Math.floor(missingHp() / heal);
-        if (bites <= 0 || Skills.effective('hitpoints') <= 0) return true;
+        if (bites <= 0 || Skills.effective('hitpoints') <= 0) return 0;
         const fail = (reason: string): false => {
             this.setStatus(`${reason} - stopped`);
             log(reason);
@@ -2803,19 +2811,23 @@ export default class GatheringBot extends TaskBot {
             if (!expected || !(await this.openScriptBank(log))) return false;
             return await this.waitBankReady(log) && await Bank.backpackReady(expected, log);
         };
+        const reserve = this.strictDesertCampBanking() ? 2 : this.minerFood ? 1 : 0;
+        let withdrawn = 0;
         for (let eaten = 0; eaten < bites && missingHp() >= heal; eaten++) {
-            if (!Inventory.items().some(item => isFoodItem(item.name, name))) {
+            if (!Inventory.items().some(item => isEdibleFood(item, name))) {
+                if (withdrawn >= MINER_FOOD_LIMIT - reserve) break;
                 if (!(await reopen())) return fail('food: bank did not open for healing');
                 const form = foodForms(name).find(form => Bank.count(form) > 0);
                 if (!form) return fail(`food: no ${name} available for bank healing`);
                 if (Inventory.free() === 0 || !(await Bank.withdrawX(form, 1))) {
                     return fail(`food: could not withdraw ${name} for bank healing`);
                 }
-                if (!(await Execution.delayUntilTicks(() => Inventory.items().some(item => isFoodItem(item.name, name)), 7))) {
+                withdrawn++;
+                if (!(await Execution.delayUntilTicks(() => Inventory.items().some(item => isEdibleFood(item, name)), 7))) {
                     return fail(`food: ${name} withdrawal did not reach the backpack`);
                 }
             }
-            const expectedFood = Inventory.items().filter(item => isFoodItem(item.name, name));
+            const expectedFood = Inventory.items().filter(item => isEdibleFood(item, name));
             if (!(await this.closeScriptBank(log, { allowForgetful: false }))) {
                 return fail('food: bank did not close for healing');
             }
@@ -2825,7 +2837,7 @@ export default class GatheringBot extends TaskBot {
             }
             if (missingHp() < heal) break;
             const hp = Skills.effective('hitpoints');
-            const food = Inventory.items().find(item => isFoodItem(item.name, name))!;
+            const food = Inventory.items().find(item => isEdibleFood(item, name))!;
             const held = countFood(Inventory.items(), name);
             if (!(await this.eatMinerFood(name)) || !(await Execution.delayUntilTicks(() => Skills.effective('hitpoints') > hp
                 && (countFood(Inventory.items(), name) < held
@@ -2839,11 +2851,11 @@ export default class GatheringBot extends TaskBot {
         if (!(await Execution.delayUntilTicks(() => !Inventory.items().some(item => this.shouldDeposit(item.name ?? '')), 6))) {
             return fail('food: bank did not accept healing leftovers');
         }
-        return true;
+        return withdrawn;
     }
 
     /** Top up the configured Miner food while BankCatch already has the bank open. */
-    async topUpMinerFoodAtBank(log: (m: string) => void, reservedSlots: number): Promise<boolean> {
+    async topUpMinerFoodAtBank(log: (m: string) => void, reservedSlots: number, withdrawn = 0): Promise<boolean> {
         const config = this.minerFood;
         if (!config) {
             return true;
@@ -2851,11 +2863,12 @@ export default class GatheringBot extends TaskBot {
         if (!(await this.waitBankReady(log))) return false;
 
         const held = this.minerFoodCount();
+        const target = Math.min(config.target, held + MINER_FOOD_LIMIT - withdrawn);
         const bankForms = this.desertCampRoute ? foodForms(config.name) : [config.name];
         const banked = bankForms.reduce((sum, form) => sum + Bank.count(form), 0);
         const reserved = Math.max(reservedSlots, this.powerMode ? 1 : 0);
         const plan = planMinerFoodWithdrawal({
-            target: config.target,
+            target,
             held,
             banked,
             freeSlots: Inventory.free(),
@@ -2868,7 +2881,7 @@ export default class GatheringBot extends TaskBot {
                     : reserved > 0
                         ? `pack needs ${plan.missing} more free slot(s) after reserving ${reserved} for supplies and gathering`
                         : `pack needs ${plan.missing} more free slot(s)`;
-            const message = `food: cannot prepare ${config.target} ${config.name} (${detail})`;
+            const message = `food: cannot prepare ${target} ${config.name} (${detail})`;
             this.setStatus(`${message} — stopped`);
             this.log(`${message}; stopping`);
             if (Bank.isOpen()) {
@@ -2880,7 +2893,7 @@ export default class GatheringBot extends TaskBot {
 
         if (plan.withdraw > 0) {
             this.setStatus(`food: withdrawing ${plan.withdraw} ${config.name}`);
-            log(`food: withdraw ${plan.withdraw} ${config.name} (${held} → ${config.target})`);
+            log(`food: withdraw ${plan.withdraw} ${config.name} (${held} → ${target})`);
             let remaining = plan.withdraw;
             for (const form of bankForms) {
                 const take = Math.min(remaining, Bank.count(form));
@@ -2906,12 +2919,12 @@ export default class GatheringBot extends TaskBot {
                 this.requestFinish(message);
                 return false;
             }
-            await Execution.delayUntilTicks(() => this.minerFoodCount() >= config.target, 7);
+            await Execution.delayUntilTicks(() => this.minerFoodCount() >= target, 7);
         }
 
         const after = this.minerFoodCount();
-        if (after < config.target) {
-            const message = `food: restock verification failed (${after}/${config.target} ${config.name})`;
+        if (after < target) {
+            const message = `food: restock verification failed (${after}/${target} ${config.name})`;
             this.setStatus(`${message} — stopped`);
             this.log(`${message}; stopping`);
             if (Bank.isOpen()) {
@@ -3000,6 +3013,7 @@ export default class GatheringBot extends TaskBot {
     private desertCampDirection(): DesertCampRouteDirection {
         const needsBank = this.fullHaulNeedsBank()
             || this.minerFoodRestockNeeded()
+            || this.desertCampRoute?.needsPassRestock()
             || (this.desertCampRoute !== null && desertCampFoodReserveDepleted(this.minerFoodCount()))
             || this.desertCampStartupBankPending
             || this.startupToolBankSyncNeeded()

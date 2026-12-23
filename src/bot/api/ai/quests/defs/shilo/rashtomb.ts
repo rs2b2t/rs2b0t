@@ -1,5 +1,8 @@
+import { foodCount } from '../../../../combat/food.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
+import { Inventory } from '../../../../inventory/Inventory.js';
+import { Skills } from '../../../../skills/Skills.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
@@ -8,6 +11,7 @@ import type { Npc } from '../../../../model/Npc.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
 import { SV_ITEM, SV_LOC, SV_NPC, SV_TILE, inDolmenRoom, type ShiloArea } from './areas.js';
 import { findSceneTarget, driveChoice, heldId, here, locNear, promptLoc, settleScene, useOnLoc } from './scene.js';
+import { foodNames } from './supplies.js';
 
 /** The doors hide themselves again about 50 ticks after the trees are searched. */
 function carvedDoors(): ReturnType<typeof locNear> {
@@ -258,6 +262,7 @@ export async function leaveTombChamber(log: (m: string) => void): Promise<boolea
 }
 
 const FIGHT_MS = 240_000;
+export const TOMB_LOW_HP = 0.6;
 
 // Why: searching the dolmen summons the next Nazastarool or, once all 3 are down, yields the remains; one step covers both since the journal can claim kills the engine has reset.
 
@@ -293,6 +298,12 @@ export async function workTheDolmen(log: (m: string) => void): Promise<boolean> 
     return fightNazastarool(log);
 }
 
+function needsRetreat(): boolean {
+    if (Skills.hpFraction() > TOMB_LOW_HP) return false;
+    const items = Inventory.items();
+    return !foodNames().some(name => foodCount(items, name) > 0);
+}
+
 async function fightNazastarool(log: (m: string) => void): Promise<boolean> {
     const deadline = performance.now() + FIGHT_MS;
     while (performance.now() < deadline) {
@@ -301,6 +312,12 @@ async function fightNazastarool(log: (m: string) => void): Promise<boolean> {
             return true;
         }
         await Sustain.run();
+        if (needsRetreat()) {
+            log('leaving Nazastarool to restock food');
+            if (Game.autoRetaliateOn()) Game.setAutoRetaliate(false);
+            await leaveTombChamber(log);
+            return false;
+        }
         if (!Game.inCombat()) {
             await target.interact('Attack');
             await Execution.delayUntil(() => Game.inCombat(), 5000);

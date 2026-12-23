@@ -49,6 +49,7 @@ const PASTE_HELD = '@str@I have spoken to Caroline and agreed to help.||'
     + "@dbl@I need to take the @dre@Swamp Paste@dbl@ to @dre@Holgart@dbl@ He's near @dre@Caroline@dbl@, they're @dre@East of Ardougne@dbl@.||";
 
 interface Options extends ProgressSnapshotOptions {
+    bankIds?: number[];
     tile?: { x: number; z: number; level: number };
     freeSlots?: number;
 }
@@ -61,6 +62,7 @@ const ON_ISLAND = { x: 2797, z: 3320, level: 0 };
 function snap(options: Options = {}): QuestSnapshot {
     return {
         ...progressSnapshot(options, () => ({ stage: options.stage ?? SS_STAGE.STARTED, flags: new Set() })),
+        bankIds: new Map(options.bankIds?.map(id => [id, 1])),
         tile: options.tile ?? ON_SHORE,
         freeSlots: options.freeSlots ?? 28
     };
@@ -248,10 +250,12 @@ describe('Sea Slug decide', () => {
         expect(customName(step)).toBe('sail ashore for a torch Bailey no longer hands over');
     });
 
-    test('stage 10 ashore takes a banked torch, else buys one from Jiminua', () => {
-        const banked = decide(snap({ stage: SS_STAGE.NEED_KENNITH_PATH, bank: ['Torch'] }));
-        expect(banked.kind === 'withdraw' && banked.items[0].name).toBe('Torch');
+    test.each([594, 596])('stage 10 ashore withdraws banked torch %i by ID', id => {
+        const banked = decide(snap({ stage: SS_STAGE.NEED_KENNITH_PATH, bank: ['Torch'], bankIds: [id] }));
+        expect(banked).toMatchObject({ kind: 'withdraw', items: [{ name: 'Torch', id, qty: 1 }] });
+    });
 
+    test('stage 10 ashore scans the bank before buying a missing torch from Jiminua', () => {
         const bought = decide(snap({ stage: SS_STAGE.NEED_KENNITH_PATH }));
         expect(bought.kind === 'buy' && bought.shop.npc).toBe('Jiminua');
 
@@ -259,11 +263,11 @@ describe('Sea Slug decide', () => {
     });
 
     test('stage 10 ashore with a full pack banks for room before withdrawing the banked torch', () => {
-        const full = decide(snap({ stage: SS_STAGE.NEED_KENNITH_PATH, bank: ['Torch'], freeSlots: 0 }));
+        const full = decide(snap({ stage: SS_STAGE.NEED_KENNITH_PATH, bank: ['Torch'], bankIds: [596], freeSlots: 0 }));
         expect(full.kind).toBe('deposit');
         expect(full.kind === 'deposit' && full.keep).toContain('torch');
 
-        const roomy = decide(snap({ stage: SS_STAGE.NEED_KENNITH_PATH, bank: ['Torch'], freeSlots: 3 }));
+        const roomy = decide(snap({ stage: SS_STAGE.NEED_KENNITH_PATH, bank: ['Torch'], bankIds: [596], freeSlots: 3 }));
         expect(roomy.kind === 'withdraw' && roomy.items[0].name).toBe('Torch');
     });
 

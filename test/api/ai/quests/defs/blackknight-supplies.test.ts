@@ -3,11 +3,14 @@ import { blackknight, decide } from '#/bot/api/ai/quests/defs/blackknight.js';
 import { evaluate } from '#/bot/api/ai/quests/EligibilityEvaluator.js';
 import { planProvisioning } from '#/bot/api/ai/quests/engine/provisioning.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
+import { executeStep } from '#/bot/api/ai/quests/exec/steps.js';
+import { Banking } from '#/bot/api/bank/Banking.js';
 import { Inventory, InvItem } from '#/bot/api/inventory/Inventory.js';
 import { Loc, Locs } from '#/bot/api/locs/Locs.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
-import { reader, type WorldTile } from '#/bot/adapter/ClientAdapter.js';
+import { reader, type InvItemSnapshot, type WorldTile } from '#/bot/adapter/ClientAdapter.js';
+import { Input } from '#/bot/input/Input.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import Tile from '#/bot/geometry/Tile.js';
 import { stubProps } from '../../../../lib/stubSingletons.js';
@@ -28,6 +31,38 @@ test('an account with 12 quest points can acquire its fortress disguise instead 
 test('the quest point requirement still applies when supplies are acquirable', () => {
     expect(evaluate(blackknight.record, { questPoints: 11, skillLevels: new Map(), completedQuests: new Set() },
         { counts: new Map(), bankKnown: true }, 'notStarted').status).toBe('BLOCKED');
+});
+
+test('startup withdraws one ordinary cabbage with the coin float already held', async () => {
+    const pack: InvItemSnapshot[] = [{ id: 995, name: 'Coins', count: 1000, slot: 0, comId: 5064, ops: [] }];
+    const row = { id: 1965, name: 'Cabbage', count: 4, slot: 1, comId: 5382, ops: ['Withdraw-1'] };
+    const plan = planProvisioning(blackknight.record.items, new Map([['coins', 1000]]), new Map([['cabbage', 4]]),
+        new Map(), { invIds: new Map([[995, 1000]]), bankIds: new Map([[1965, 4]]) });
+    const restore = [
+        stubProps(Banking, { open: async () => true }),
+        stubProps(reader, {
+            bankComId: () => 5382, bankItems: () => [row], bankSideItems: () => pack,
+            bankSideSnapshotReady: () => true, varp: () => 0, modals: () => ({ main: 5292, side: 5063, chat: -1 })
+        }),
+        stubProps(Input, { invButton: (id, slot, com, op) => {
+            if (id !== row.id || slot !== row.slot || com !== row.comId || op !== 1) return false;
+            pack.push({ ...row, count: 1, comId: 5064 });
+            return true;
+        } }),
+        stubProps(Execution, { delayUntil: async check => check() })
+    ];
+    try {
+        const ok = await executeStep({ kind: 'withdraw', bank: new Tile(3252, 3420, 0), items: plan.withdraw, leaveOpen: true }, [], () => {});
+        expect(ok).toBe(true);
+        expect(Inventory.countById(1965)).toBe(1);
+    } finally { restore.reverse().forEach(fn => fn()); }
+});
+
+test('startup gathers ordinary cabbage when only Draynor Manor cabbage is held or banked', () => {
+    const plan = planProvisioning(blackknight.record.items, new Map([['cabbage', 1]]), new Map([['cabbage', 2]]),
+        new Map(), { invIds: new Map([[1967, 1]]), bankIds: new Map([[1967, 2]]) });
+    expect(plan.withdraw).toEqual([]);
+    expect(plan.gather).toContainEqual({ name: 'Cabbage', need: 1 });
 });
 
 test('resuming without disguise checks the bank before shopping', () => {

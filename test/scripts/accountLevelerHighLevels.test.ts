@@ -36,7 +36,7 @@ const methodCases: [string, string, Record<string, unknown>][] = [
     ['cooking', 'CookBot', { fish: 'Raw swordfish' }],
     ['crafting', 'LeatherCrafter', { leatherType: 'Hard leather' }],
     ['smithing', 'SmithingBot', { bar: 'Steel', product: 'Platebody' }],
-    ['herblore', 'PotionMaker', { herb: 'Kwuarm', secondary: 'Limpwurt root' }],
+    ['herblore', 'PotionMaker', { potion: 'Super strength' }],
     ['prayer', 'BoneBurier', { boneName: 'Dragon bones' }],
     ['thieving', 'ArdyThiever', { thieveTarget: 'Knight of Ardougne' }],
     ['agility', 'EdgevilleMonkeyBars', {}],
@@ -100,6 +100,42 @@ test('combat 109 with crafting 56 sources gold after the leather market misses',
     expect(resolve()).toMatchObject({ plan: { script: 'SeersMarket', output: { item: 'Gold bar' } } });
     s.stock['cowhide'] = 26;
     expect(resolve()).toMatchObject({ plan: { script: 'TannerBot', settings: { hideType: 'Hard leather' } } });
+});
+
+test.each([
+    { emeralds: 0, count: 27 },
+    { emeralds: 13, count: 13 }
+])('crafting skips a crowded gold mine but can still smelt $count banked ore', ({ emeralds, count }) => {
+    const s = snapshot();
+    for (const skill of enabledSkills) s.levels[skill] = 70;
+    s.levels.crafting = 56;
+    s.levels.agility = 60;
+    s.stock.emerald = emeralds;
+    delete s.stock['hard leather'];
+    const memory = emptyMemory();
+    memory.objective = 'crafting';
+    memory.cooldowns['crowd:2733,3224,0'] = s.now + 30 * 60000;
+    expect(planNext(s, memory, () => 0)).toMatchObject({ kind: 'activity', plan: { objective: 'agility' } });
+    memory.cooldowns['crowd:3121,9964,0'] = s.now + 30 * 60000;
+    expect(planNext(s, memory, () => 0)).toMatchObject({ kind: 'blocked', reason: expect.stringContaining('crowd cooldown at North Brimhaven Mine') });
+    s.stock['gold ore'] = count;
+    expect(planNext(s, memory, () => 0)).toMatchObject({ plan: { script: 'SmelterBot', settings: { bar: 'Gold' } } });
+});
+
+test.each(['emerald', 'ruby'])('crafting %s amulets resumes mining when the North Brimhaven cooldown expires', gem => {
+    const s = snapshot();
+    for (const skill of enabledSkills) s.levels[skill] = 70;
+    s.levels.crafting = 56;
+    s.stock = { coins: 100000, 'rune pickaxe': 1, [gem]: 13 };
+    const memory = emptyMemory();
+    memory.cooldowns['crowd:2733,3224,0'] = s.now + 30 * 60000;
+    expect(planNext(s, memory, () => 0).kind).toBe('blocked');
+    s.now += 30 * 60000;
+    expect(planNext(s, memory, () => 0)).toMatchObject({ kind: 'activity', queue: [
+        { id: 'mine-gold-north-brimhaven-mine', output: { item: 'Gold ore', count: 13 } },
+        { script: 'SmelterBot', label: 'smelt gold at Al Kharid' },
+        { id: `craft-${gem}-amulet`, script: 'JiveCrafting', objective: 'crafting' }
+    ] });
 });
 
 test('cowhide collection stops at combat 60 even when gold cannot be sourced', () => {

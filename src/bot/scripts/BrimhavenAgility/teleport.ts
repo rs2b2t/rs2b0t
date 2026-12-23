@@ -2,7 +2,7 @@ import { Quests } from '../../api/ui/questlog/Quests.js';
 import { Bank } from '../../api/bank/Bank.js';
 import { Inventory } from '../../api/inventory/Inventory.js';
 import { Skills } from '../../api/skills/Skills.js';
-import { foodForms } from '../../api/combat/food.js';
+import { isEdibleFood, foodForms } from '../../api/combat/food.js';
 import { executeTeleportHop } from '../../event/webwalk/teleportExecute.js';
 
 const RUNES = ['Law rune', 'Water rune'];
@@ -21,7 +21,7 @@ export function returnRuneSlots(): number {
 
 export async function stockReturnTeleport(food: string): Promise<void> {
     if (!ardougneUnlocked() || !RUNES.every(name => Inventory.count(name) + Bank.count(name) >= 2)) return;
-    if (Inventory.items().filter(item => foodForms(food).includes((item.name ?? '').toLowerCase())).length > 24) {
+    if (Inventory.items().filter(item => isEdibleFood(item, food)).length > 24) {
         await Bank.depositAllMatching(name => foodForms(food).includes(name.toLowerCase()));
     }
     for (const rune of RUNES) {

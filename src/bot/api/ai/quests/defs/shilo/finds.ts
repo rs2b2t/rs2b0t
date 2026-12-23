@@ -1,7 +1,8 @@
 import { hasFlag, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
-import { QuestLoadout } from '../../gear.js';
-import { SV_ITEM, SV_TILE, type ShiloItem } from './areas.js';
-import { banked, foodNames, held, scanBank, withdrawFrom } from './supplies.js';
+import { SV_ITEM, type ShiloItem } from './areas.js';
+import { banked, held, roomForItems, scanBank, withdrawFrom } from './supplies.js';
+
+export { roomForItems as roomForFinds };
 
 /** One of Ah Za Rhoon's finds, the spot that gives it, and what that spot counts as already having it. */
 export interface AhZaRhoonFind {
@@ -63,23 +64,6 @@ export function bankedFinds(snap: QuestSnapshot, wanted: readonly AhZaRhoonFind[
 
 // Why: each spot's `inv_add` drops a find a full pack cannot take on the floor, where `~obj_gettotal` no longer counts it, so the find is lost.
 
-/** A deposit of everything but the quest's items, the food and the loadout when the pack has fewer free slots than finds; null when that would bank nothing. */
-export function roomForFinds(snap: QuestSnapshot, finds: number): QuestStep | null {
-    if (finds === 0 || snap.freeSlots === undefined || snap.freeSlots >= finds) {
-        return null;
-    }
-    const keep = new Set([
-        ...Object.values(SV_ITEM).map(item => item.name.toLowerCase()),
-        ...foodNames().map(name => name.toLowerCase()),
-        ...(QuestLoadout.current?.carry ?? []).map(item => item.item.toLowerCase())
-    ]);
-    // Why: a pack of nothing but kept items goes down as it is and eats a bite for room before each search, so this deposit can never loop.
-    if (![...snap.inv.keys()].some(name => !keep.has(name))) {
-        return null;
-    }
-    return { kind: 'deposit', exactKeep: true, keep: [...keep], bank: SV_TILE.ARDOUGNE_BANK };
-}
-
 /** Before a trip down: room for every find, then whatever of them is banked; null once the trip can go. */
 export function prepareFindsTrip(snap: QuestSnapshot, inCaves: boolean): QuestStep | null {
     const wanted = findsWanted(snap);
@@ -88,7 +72,7 @@ export function prepareFindsTrip(snap: QuestSnapshot, inCaves: boolean): QuestSt
     }
     // Why: inside the caves a bank visit is a climb out, so only a find known to be banked is worth one.
     if (!inCaves) {
-        const room = roomForFinds(snap, wanted.length);
+        const room = roomForItems(snap, wanted.length);
         if (room) {
             return room;
         }

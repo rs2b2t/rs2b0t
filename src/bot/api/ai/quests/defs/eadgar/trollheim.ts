@@ -1,5 +1,5 @@
 import { itemName } from '#/bot/data/itemName.js';
-import { customStep, waitStep } from '../../engine/questSteps.js';
+import { customStep, prepareItem } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
@@ -11,9 +11,9 @@ import { settleScene, useOnLoc } from '../../exec/prompts.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { ITEM as TROLL_ITEM, TILE as TROLL_TILE } from '../trollstronghold/areas.js';
 import { stealCellKey, unlockCell } from '../trollstronghold/index.js';
-import { ER_ITEM, ER_LOC, ER_NPC, ER_TILE, THISTLE_SPOTS, banked, held } from './areas.js';
+import { ER_ITEM, ER_LOC, ER_NPC, ER_TILE, THISTLE_SPOTS, UNID_RANARR, banked, held } from './areas.js';
 import { markEadgarFreed } from './journal.js';
-import { AEMAD, scanBank, sourceLogs, sourcePestle, sourceTinderbox, withdraw } from './supplies.js';
+import { AEMAD, returnForSupplies, scanBank, sourceLogs, sourcePestle, sourceTinderbox, take } from './supplies.js';
 
 /** `fire` from the firemaking script, Eadgar's cooking pot also displays as "Fire". */
 const FIRE_LOC = 2732;
@@ -24,9 +24,6 @@ const THISTLE_STAND = THISTLE_SPOTS[2]!;
 const invById = (id: number): ReturnType<typeof Inventory.items>[number] | undefined =>
     Inventory.items().find(item => item.id === id);
 
-const withdrawById = (snap: QuestSnapshot, id: number, name: string, qty = 1): QuestStep =>
-    withdraw(snap, [{ name, id, qty }]);
-
 /** Bank, then Aemad's counter beside the Ardougne zoo. */
 function sourceVial(snap: QuestSnapshot): QuestStep | null {
     if (held(snap, ER_ITEM.VIAL_WATER) > 0) {
@@ -36,7 +33,7 @@ function sourceVial(snap: QuestSnapshot): QuestStep | null {
         return scanBank(snap);
     }
     if (banked(snap, ER_ITEM.VIAL_WATER) > 0) {
-        return withdrawById(snap, ER_ITEM.VIAL_WATER.id, ER_ITEM.VIAL_WATER.name);
+        return take(snap, ER_ITEM.VIAL_WATER);
     }
     return { kind: 'buy', item: ER_ITEM.VIAL_WATER.name, qty: 1, shop: AEMAD, estGp: VIAL_PRICE };
 }
@@ -57,6 +54,13 @@ async function mixIds(fromId: number, ontoId: number, productId: number, log: (m
     return Execution.delayUntil(() => Inventory.countById(productId) > 0, 10_000);
 }
 
+async function identifyRanarr(): Promise<boolean> {
+    if (Inventory.countById(ER_ITEM.RANARR.id) > 0) return true;
+    const herb = invById(UNID_RANARR.id);
+    if (!herb || !(await herb.interact('Identify'))) return false;
+    return Execution.delayUntil(() => Inventory.countById(ER_ITEM.RANARR.id) > 0, 6_000);
+}
+
 // Why: every unfinished potion displays as "Unfinished potion", so this chain is addressed by object id; a name-keyed withdraw pulls the first unf the bank lists.
 
 /** A ranarr potion (unf): banked, or mixed from a banked ranarr weed and a vial. */
@@ -68,13 +72,13 @@ function sourceRanarrVial(snap: QuestSnapshot): QuestStep | null {
         return scanBank(snap);
     }
     if (banked(snap, ER_ITEM.RANARR_VIAL) > 0) {
-        return withdrawById(snap, ER_ITEM.RANARR_VIAL.id, ER_ITEM.RANARR_VIAL.name);
+        return take(snap, ER_ITEM.RANARR_VIAL);
     }
     if (held(snap, ER_ITEM.RANARR) === 0) {
-        if (banked(snap, ER_ITEM.RANARR) === 0) {
-            return waitStep('no Ranarr weed and no Unfinished potion in the bank — no shop in 2004 sells either');
-        }
-        return withdrawById(snap, ER_ITEM.RANARR.id, ER_ITEM.RANARR.name);
+        if (banked(snap, ER_ITEM.RANARR) > 0) return take(snap, ER_ITEM.RANARR);
+        if (held(snap, UNID_RANARR) > 0) return customStep('identify the ranarr', identifyRanarr);
+        if (banked(snap, UNID_RANARR) > 0) return take(snap, UNID_RANARR);
+        return returnForSupplies(snap) ?? prepareItem(ER_ITEM.RANARR.name);
     }
     return sourceVial(snap) ?? {
         kind: 'custom',

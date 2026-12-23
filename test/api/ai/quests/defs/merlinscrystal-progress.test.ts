@@ -55,6 +55,67 @@ test('Merlin retrieves banked Excalibur instead of repeating the Lady test', () 
     expect(step).toMatchObject({ kind: 'withdraw', items: [{ name: 'Excalibur', qty: 1 }] });
 });
 
+test('Merlin requests prepared Bat bones after Mordred with only quest bread left', () => {
+    const step = decide({
+        ...snapshot(4),
+        inv: new Map([['bread', 1], ['bucket', 1], ['tinderbox', 1], ['coins', 1000], ['insect repellent', 1]]),
+        worn: new Set(['silverlight']),
+        bank: new Map([['trout', 297], ['iron scimitar', 93], ['iron platebody', 1]])
+    });
+    expect(step).toMatchObject({ kind: 'wait', prepareItems: [{ item: 'Bat bones', count: 1 }] });
+});
+
+test('Merlin withdraws one prepared set of Bat bones without fighting again', () => {
+    const step = decide({ ...snapshot(4), inv: new Map(), bank: new Map([['bat bones', 2]]) });
+    expect(step).toMatchObject({ kind: 'withdraw', items: [{ name: 'Bat bones', qty: 1 }] });
+});
+
+test('Merlin checks for banked Bat bones even with Excalibur equipped', () => {
+    const step = decide({ ...snapshot(4), inv: new Map(), worn: new Set(['excalibur']), bankKnown: false });
+    expect(step.kind).toBe('scanBank');
+});
+
+test('Merlin withdraws one empty bucket before gathering wax on resume', () => {
+    const snap = {
+        ...snapshot(4),
+        tile: { x: 2807, z: 3451, level: 0 },
+        inv: new Map([['coins', 1000], ['trout', 8], ['bat bones', 1], ['kebab', 1], ['beer', 1], ['insect repellent', 1]]),
+        bank: new Map([['bucket', 3], ['insect repellent', 1]])
+    };
+    expect(decide(snap)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Bucket', qty: 1 }] });
+    snap.inv.set('bucket', 1);
+    expect(decide(snap)).toMatchObject({ kind: 'custom', name: 'gather wax for the black candle' });
+    snap.inv.delete('bucket');
+    snap.inv.set('bucket of wax', 1);
+    expect(decide(snap)).toMatchObject({ kind: 'talk', stop: { npc: 'Candle maker' } });
+});
+
+test('Merlin checks the bank before buying a missing wax bucket', () => {
+    const snap = { ...snapshot(4), worn: new Set(['excalibur']), inv: new Map([['bat bones', 1], ['coins', 1000]]) };
+    expect(decide({ ...snap, bankKnown: false }).kind).toBe('scanBank');
+    expect(decide(snap)).toMatchObject({ kind: 'buy', item: 'Bucket', qty: 1 });
+});
+
+test('Merlin buys a missing Tinderbox before lighting the black candle on resume', () => {
+    const snap = {
+        ...snapshot(4),
+        tile: { x: 2799, z: 3439, level: 0 },
+        inv: new Map([['bat bones', 1], ['black candle', 1], ['insect repellent', 1], ['coins', 1000], ['trout', 8]]),
+        bankCoins: 1623440,
+        noProgress: 8
+    };
+    expect(decide(snap)).toMatchObject({ kind: 'buy', item: 'Tinderbox', qty: 1 });
+    snap.inv.set('tinderbox', 1);
+    expect(decide(snap)).toMatchObject({ kind: 'custom', name: 'light the black candle' });
+});
+
+test('Merlin checks for a banked Tinderbox before buying one', () => {
+    const snap = { ...snapshot(4), worn: new Set(['excalibur']), inv: new Map([['bat bones', 1], ['black candle', 1]]) };
+    expect(decide({ ...snap, bankKnown: false }).kind).toBe('scanBank');
+    expect(decide({ ...snap, bank: new Map([['tinderbox', 2]]) })).toMatchObject({ kind: 'withdraw', items: [{ name: 'Tinderbox', qty: 1 }] });
+    expect(decide(snap).kind).toBe('wait');
+});
+
 test('Merlin returns to Arthur after freeing Merlin without re-gathering bones', () => {
     const step = decide({ ...snapshot(6), inv: new Map() });
     expect(step).toMatchObject({ kind: 'talk', stop: { npc: 'King Arthur' } });
