@@ -3,9 +3,9 @@ import { Game } from '../../../../game/Game.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { customStep, prepareItem } from '../../engine/questSteps.js';
-import type { QuestStep } from '../../engine/types.js';
+import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { promptLoc } from '../../exec/prompts.js';
-import { SM_ID, SM_LOC, SM_LOC_ID, SM_NAME, SM_TILE } from './areas.js';
+import { inMortton, SM_ID, SM_LOC, SM_LOC_ID, SM_NAME, SM_STAGE, SM_TILE } from './areas.js';
 
 /** What the table says to a character that has had its herbs. */
 const NOTHING_LEFT = /search the table but find nothing/i;
@@ -16,6 +16,12 @@ const emptied = new Set<string>();
 /** Whether the smashed table is known to have nothing left for this character. */
 function tableEmpty(): boolean {
     return emptied.has(Game.myName() ?? '');
+}
+
+// Why: the nearest bank is 200 tiles north through Mort Myre, and the table holds a tarromin for each of the 2 serums.
+/** Whether the player stands in town with the table's herbs still to be had. */
+export function herbsAtHand(snap: QuestSnapshot, stage: number): boolean {
+    return stage < SM_STAGE.MADE_SERUM && inMortton(snap.tile) && !tableEmpty();
 }
 
 /** The tarromin for the serums still to brew: off the smashed table, or asked for by name once it is empty. */

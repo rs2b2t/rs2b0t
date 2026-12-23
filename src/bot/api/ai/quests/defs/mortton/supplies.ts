@@ -129,24 +129,27 @@ export function serumsShort(snap: QuestSnapshot, stage: number): number {
 }
 
 export function recoverSerum(snap: QuestSnapshot, stage: number): QuestStep | null {
-    if (stage < SM_STAGE.READ_DIARY || serumsShort(snap, stage) === 0) {
+    const short = serumsShort(snap, stage);
+    if (stage < SM_STAGE.READ_DIARY || short === 0) {
         return null;
-    }
-    if (!snap.bankKnown) {
-        return scanBank;
     }
     const ingredients = [
         { id: SM_ID.TARROMIN_UNF, name: 'Unfinished potion' },
         { id: SM_ID.TARROMIN, name: 'Tarromin' },
         { id: SM_ID.UNID_TARROMIN, name: 'Herb' }
     ];
+    const herbs = ingredients.reduce((sum, item) => sum + heldId(snap, item.id), 0);
+    if (!snap.bankKnown) {
+        // Why: the bank is outside the town, and with a herb in the pack for every serum there is nothing to look for in it.
+        return herbs < short ? scanBank : null;
+    }
     const serums = stage >= SM_STAGE.MADE_SERUM ? [
         ...PERM_SERUM_BY_DOSE.map(([id, dose]) => ({ id, name: `Serum 207(p) (${dose})` })),
         ...SERUM_BY_DOSE.map(([id, dose]) => ({ id, name: `Serum 207 (${dose})` }))
     ] : [];
     const candidates = [
         ...serums,
-        ...(ingredients.some(item => heldId(snap, item.id) > 0) ? [] : ingredients)
+        ...(herbs > 0 ? [] : ingredients)
     ];
     const item = candidates.find(item => bankedId(snap, item.id) > 0);
     if (!item) {

@@ -21,7 +21,7 @@ import {
     serumsShort,
     SM_TOOLS
 } from './supplies.js';
-import { tableHerbs } from './table.js';
+import { herbsAtHand, tableHerbs } from './table.js';
 import {
     altarLit,
     lightAltar,
@@ -210,7 +210,7 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         if (recovery) return recovery;
     }
 
-    const recovery = recoverSerum(snap, supplyStage);
+    const recovery = herbsAtHand(snap, supplyStage) ? null : recoverSerum(snap, supplyStage);
     if (recovery) {
         return recovery;
     }

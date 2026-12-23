@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { SM_ID, SM_STAGE } from '#/bot/api/ai/quests/defs/mortton/areas.js';
+import { SM_ID, SM_STAGE, SM_TILE } from '#/bot/api/ai/quests/defs/mortton/areas.js';
 import { decide, mortton } from '#/bot/api/ai/quests/defs/mortton/index.js';
 import { SM_FLAG } from '#/bot/api/ai/quests/defs/mortton/journal.js';
 import { QUEST_DEFS } from '#/bot/api/ai/quests/defs/index.js';
@@ -110,10 +110,12 @@ describe('the serum chain', () => {
     });
 
     test('a character that has never brewed serum still has to make its own', () => {
-        expect(step({
+        const atTheBank = snap({
             stage: SM_STAGE.READ_DIARY,
             bankIds: [[SM_ID.SERUM4, 1], [SM_ID.UNID_TARROMIN, 37]]
-        })).toEqual({ kind: 'withdraw', items: [{ name: 'Herb', id: SM_ID.UNID_TARROMIN, qty: 1 }] });
+        });
+        atTheBank.tile = SM_TILE.VARROCK_BANK;
+        expect(decide(atTheBank)).toEqual({ kind: 'withdraw', items: [{ name: 'Herb', id: SM_ID.UNID_TARROMIN, qty: 1 }] });
     });
 
     test('a pack full of surplus logs makes room for the banked serum', () => {

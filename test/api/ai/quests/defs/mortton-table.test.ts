@@ -134,6 +134,27 @@ describe("the smashed table in Herbi Flax's house", () => {
         expect(next()).toBe(SEARCH);
     });
 
+    test('in town the table comes before the bank, whether the bank has herbs or was never read', async () => {
+        const banked = { bankIds: new Map([[SM_ID.UNID_TARROMIN, 37]]) };
+        expect(next(banked)).toBe(SEARCH);
+        expect(next({ bankKnown: false })).toBe(SEARCH);
+        expect(next({ ...banked, tile: SM_TILE.VARROCK_BANK })).toBe('withdraw');
+        expect(next({ ...banked, stage: SM_STAGE.MADE_SERUM })).toBe('withdraw');
+
+        answer = nothingLeft;
+        await search();
+        expect(next(banked)).toBe('withdraw');
+        expect(next({ bankKnown: false })).toBe('scanBank');
+    });
+
+    test('the herbs off the table are all brewed before an unread bank is looked at', () => {
+        const holding = (stage: number, ...ids: [number, number][]): string =>
+            next({ stage, bankKnown: false, invIds: new Map([...snap().invIds!, ...ids]) });
+        expect(holding(SM_STAGE.READ_DIARY, [SM_ID.UNID_TARROMIN, 2])).toBe('identify the tarromin');
+        expect(holding(SM_STAGE.MADE_SERUM, [SM_ID.SERUM3, 1], [SM_ID.UNID_TARROMIN, 1])).toBe('identify the tarromin');
+        expect(holding(SM_STAGE.MADE_SERUM, [SM_ID.UNID_TARROMIN, 1])).toBe('scanBank');
+    });
+
     // Why: a pack with fewer than 3 free slots gets a box and no herbs, and the table keeps them for the next search.
     test('a table that wants more pack room is not an empty one', async () => {
         answer = () => { box = true; };
