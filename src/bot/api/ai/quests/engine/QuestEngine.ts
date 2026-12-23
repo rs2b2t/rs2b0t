@@ -1089,6 +1089,8 @@ export class QuestEngine implements Task {
 
     private noteEngineDraw(id: string, step: QuestStep, ok: boolean, before: QuestSnapshot): void {
         if (step.kind === 'deposit' && step.room !== undefined) {
+            // Why: a deposit that never got to an open bank says nothing about what the pack can give up, so the failed-step watchdog handles it.
+            if (!ok && !(Bank.isOpen() && reader.bankSideSnapshotReady())) return;
             const names = new Map<string, number>();
             for (const item of Inventory.items()) {
                 const name = item.name ?? `obj ${item.id}`;
