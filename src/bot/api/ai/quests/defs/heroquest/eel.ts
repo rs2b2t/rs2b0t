@@ -12,6 +12,7 @@ import { combineById, talkUntil } from '../../exec/legs.js';
 import { crossTeleportDoor } from '../../exec/prompts.js';
 import { JAILER_FIGHT, takeJailKey } from '../../exec/jailer.js';
 import { fightStyle, kittedSupplies } from '../../fight/style.js';
+import { QUEST_RATIONS, roadRations } from '../../food.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import {
     GERRANT, HERO_ID, HERO_LOC, HERO_NAMED, HERO_NPC, HERO_SHOP, HERO_TILE, VELRAK,
@@ -26,7 +27,9 @@ const DRUID_MS = 600_000;
 const FISH_MS = 300_000;
 const RANGE_MS = 30_000;
 /** What the chain carries past the bank that packs a fight. */
-const EEL_KIT = [HERO_NAMED.OILY_ROD, HERO_NAMED.FISHING_BAIT, 'Lobster', 'Swordfish', 'Tuna'].map(name => name.toLowerCase());
+const EEL_KIT = [HERO_NAMED.OILY_ROD, HERO_NAMED.FISHING_BAIT, ...QUEST_RATIONS].map(name => name.toLowerCase());
+/** Hitpoints under which the knights, demons and baby dragons on the way to the lava and back can kill an account that takes no food. */
+const DUNGEON_BAR = 55;
 
 function withdraw(name: string, qty: number, id: number): QuestStep {
     return { kind: 'withdraw', items: [{ name, qty, id }] };
@@ -256,7 +259,7 @@ export function eelStep(snap: QuestSnapshot): QuestStep | null {
                 ? withdraw(HERO_NAMED.FISHING_BAIT, BAIT_TARGET, HERO_ID.FISHING_BAIT)
                 : { kind: 'buy', item: HERO_NAMED.FISHING_BAIT, qty: BAIT_TARGET, shop: HERO_SHOP.GERRANT, estGp: 2_000 };
         }
-        return keyStep(snap) ?? customStep('fish a lava eel in the Taverley dungeon', fishLavaEel);
+        return roadRations(snap, undefined, DUNGEON_BAR) ?? keyStep(snap) ?? customStep('fish a lava eel in the Taverley dungeon', fishLavaEel);
     }
     if (bankedId(snap, HERO_ID.OILY_ROD) > 0) {
         return withdraw(HERO_NAMED.OILY_ROD, 1, HERO_ID.OILY_ROD);

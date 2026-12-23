@@ -113,6 +113,35 @@ describe('Clock Tower decide', () => {
         expect(decide(snap({ progress: undefined })).kind).toBe('wait');
     });
 
+    describe('food past the ogres', () => {
+        const LOBSTER = 379;
+        const YARD = { x: 2569, z: 3249, level: 0 };
+        const CELLAR = { x: 2572, z: 9642, level: 0 };
+        const small = (options: SnapshotOptions = {}, over: Partial<QuestSnapshot> = {}): QuestSnapshot =>
+            ({ ...snap(options), hitpoints: 10, tile: YARD, bankIds: new Map([[LOBSTER, 20]]), ...over });
+
+        test('a new account takes rations before the talk, or before the cogs when it started without', () => {
+            const rations = { kind: 'withdraw', items: [{ id: LOBSTER, name: 'Lobster', qty: 8 }] };
+            expect(decide(small({ journal: 'notStarted' }))).toMatchObject(rations);
+            expect(decide(small())).toMatchObject(rations);
+        });
+
+        test.each([
+            { over: { hitpoints: 20 }, placed: ['black'], leg: 'red', what: 'a larger bar' },
+            { over: { invIds: new Map([[LOBSTER, 3]]) }, placed: ['black'], leg: 'red', what: 'enough in the pack' },
+            { over: { tile: CELLAR }, placed: ['black'], leg: 'red', what: 'the ladder behind it' },
+            { over: { bankIds: new Map() }, placed: ['black'], leg: 'red', what: 'no food in the bank' },
+            { over: {}, placed: ['black', 'red'], leg: 'blue', what: 'the ogres behind it' }
+        ])('no trip to the bank with $what', ({ over, placed, leg }) => {
+            expect(customName(decide(small({ placed }, over)))).toBe(`fetch the ${leg} cog`);
+        });
+
+        test('and none with a cog in hand', () => {
+            const step = decide(small({ invIds: [COG_OBJ.black], inv: ['Cog'] }));
+            expect(customName(step)).toBe('place the black cog');
+        });
+    });
+
     test('returns to Kojo for the reward once all four are placed', () => {
         const step = decide(snap({ placed: ['blue', 'black', 'white', 'red'] }));
 

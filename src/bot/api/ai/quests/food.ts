@@ -48,8 +48,8 @@ const SMALL_BAR = 35;
 const ONE_WAY = 3;
 
 /** The food an account with a small bar takes past the foes along a road; null for a larger bar, for a pack that holds enough, and when the bank has none. */
-export function roadRations(snap: QuestSnapshot, bank?: Tile): QuestStep | null {
-    const small = (snap.hitpoints ?? SMALL_BAR) < SMALL_BAR;
+export function roadRations(snap: QuestSnapshot, bank?: Tile, smallBar = SMALL_BAR): QuestStep | null {
+    const small = (snap.hitpoints ?? smallBar) < smallBar;
     return small && carriedRations(snap) < ONE_WAY ? drawQuestRations(snap, FOOD_FLOAT, bank) : null;
 }
 

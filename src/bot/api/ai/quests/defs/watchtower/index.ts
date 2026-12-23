@@ -1,7 +1,9 @@
 import { customStep, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { Game } from '../../../../game/Game.js';
 import { clearSpace, fitSupplies, foodCount, foodLimit, strikeKeep, WATCHTOWER_FOODS } from './loadout.js';
+import { isUnderground } from '../../exec/primitives.js';
 import { fightStyle, kittedSupplies } from '../../fight/style.js';
+import { roadRations } from '../../food.js';
 import { dragonBankPending, dragonBonesStep, inDragonLair, leaveDragonLair, refreshDragonBank, shootOn } from './bones.js';
 import { questRecord } from '../../data/quests.js';
 import { flagValue, hasFlag, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
@@ -68,6 +70,9 @@ const CITY_PURSE = 2000;
 
 // Enough to survive a respawned shaman on the way to the rock.
 const ENCLAVE_FOOD = 8;
+
+/** Hitpoints under which the ogres that hunt along the quest's roads can kill an account that takes no food. */
+const OGRE_BAR = 45;
 
 function escapePocket(area: WatchtowerArea, wanted: WatchtowerArea): QuestStep | null {
     if (area === wanted) {
@@ -477,6 +482,8 @@ function decideNext(snap: QuestSnapshot): QuestStep {
         if (kit) {
             return at(area, 'yanille', kit);
         }
+        const rations = area === 'yanille' && !isUnderground(snap.tile!) ? roadRations(snap, WT_TILE.YANILLE_BANK, OGRE_BAR) : null;
+        if (rations) return rations;
     }
 
     switch (snap.stage) {

@@ -406,6 +406,34 @@ describe('watchtower decide — the tribes', () => {
     });
 });
 
+describe('watchtower decide — food past the ogres', () => {
+    const LOBSTER = 379;
+    const small = (over: Partial<QuestSnapshot> = {}): QuestSnapshot => ({
+        ...snapshot(), stage: 2, progress: P(2, 'spoken-og'), hitpoints: 30,
+        tile: at(2612, 3092), bankIds: new Map([[LOBSTER, 20]]), ...over
+    });
+
+    test('an account with a small bar takes rations before the road', () => {
+        expect(decide(small())).toMatchObject({ kind: 'withdraw', items: [{ id: LOBSTER, name: 'Lobster', qty: 8 }] });
+        expect(decide(small({ stage: 1, progress: P(1) }))).toMatchObject({ kind: 'withdraw' });
+    });
+
+    test.each([
+        { over: { hitpoints: 45 }, what: 'a larger bar' },
+        { over: { inv: new Map([['lobster', 3]]), invIds: new Map([[LOBSTER, 3]]) }, what: 'enough in the pack' },
+        { over: { bankIds: new Map() }, what: 'no food in the bank' }
+    ])('it goes to Og with $what', ({ over }) => {
+        expect(decide(small(over))).toMatchObject({ kind: 'custom', name: 'ask Og for another chest key' });
+    });
+
+    test.each([
+        { tile: at(2576, 3027), what: "Toban's camp" },
+        { tile: at(2884, 9798), what: 'the Taverley dungeon' }
+    ])('it does not turn back for food in $what', ({ tile }) => {
+        expect(decide(small({ tile })).kind).toBe('custom');
+    });
+});
+
 describe('watchtower decide — the relic gate', () => {
     test.each(['parts', 'relic'] as const)('follows the wizard dialogue for missing %s', async outcome => {
         const option = outcome === 'parts' ? 'I have lost something the ogres gave to me.' : 'I have lost the relic you gave me.';

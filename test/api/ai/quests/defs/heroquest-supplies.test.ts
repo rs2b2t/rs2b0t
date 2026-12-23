@@ -265,6 +265,22 @@ describe('the fights of the lava eel and the feather by level', () => {
         expect(name(eelStep(snap({ ...LOW, invIds: KEYLESS, inv: RUNES })))).toContain('kill the Jailer');
     });
 
+    test('under 55 hitpoints food comes along past the demons, and is made up before the deep dungeon', () => {
+        const LOBSTER = 379;
+        const larder = new Map([[LOBSTER, 20]]);
+        const rations = { kind: 'withdraw', items: [{ id: LOBSTER, name: 'Lobster', qty: 8 }] };
+        const keyed = new Map([...KEYLESS, [HERO_ID.DUSTY_KEY, 1]]);
+        expect(eelStep(snap({ ...LOW, invIds: KEYLESS, inv: RUNES, bankIds: larder }))).toMatchObject(rations);
+        expect(eelStep(snap({ ...LOW, invIds: keyed, bankIds: larder }))).toMatchObject(rations);
+        expect(name(eelStep(snap({ ...LOW, invIds: new Map([...keyed, [LOBSTER, 3]]), bankIds: larder })))).toContain('fish a lava eel');
+        expect(name(eelStep(snap({ ...LOW, hitpoints: 55, invIds: keyed, bankIds: larder })))).toContain('fish a lava eel');
+    });
+
+    test('a pack cleared for the runes keeps that food, whatever it is', () => {
+        const pack = { inv: new Map([['trout', 8], ['bronze sword', 1]]), invIds: new Map([...KEYLESS, [333, 8], [1277, 1]]), freeSlots: 0 };
+        expect(eelStep(snap({ ...LOW, ...pack }))).toMatchObject({ kind: 'deposit', exactKeep: true, keep: expect.arrayContaining(['trout', 'oily fishing rod']) });
+    });
+
     test('a strong one puts on its own kit and goes', () => {
         expect(eelStep(snap({ ...HIGH, invIds: KEYLESS, bankIds: new Map([[1333, 1]]) }))).toMatchObject({ kind: 'withdraw', items: [{ id: 1333 }] });
         expect(name(eelStep(snap({ ...HIGH, invIds: KEYLESS, wornIds: new Set([1333]) })))).toContain('kill the Jailer');

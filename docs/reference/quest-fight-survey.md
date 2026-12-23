@@ -88,9 +88,6 @@ level and up to 14 lobsters.
   who takes 193. Chronozon takes one of each elemental blast, Magic 59.
 - Two more are not in the table. The Dagannoth mother of Horror from the Deep is hurt only in the style
   of her form, and is shot from cover from Magic 13. The Fire Warrior of Ikov takes ice arrows alone.
-- Black Knights' Fortress has no foe to beat, but its level 33 knights land about ten blows of up to 4 on
-  the way to the grill and back. In the model nine accounts in ten with 10 hitpoints and no food die there,
-  one in twenty with 20, and none on two or three bites. Under 35 hitpoints the bot takes eight.
 - The content refuses spells on the Temple guardian, and runes, weapons and armour at Koschei's trial.
 - The lairs of the Ice Queen, Nazastarool, the Fire Warrior and the dagannoths and the Elemental
   Workshop's mine are multi-combat. Elsewhere one foe at a time can attack.
@@ -98,6 +95,21 @@ level and up to 14 lobsters.
   Nazastarool, the Earth elemental, the Tyras guard) or 1000 (the Tree spirit, the Black demon, Dad, the
   dagannoths, the Fire Warrior, Koschei, the Draugen). The others keep their wounds when the account
   leaves, and heal a point every 100 ticks.
+
+## The roads that take food
+
+The walks past npcs that hunt, from the nearest bank and back, for an account that does not fight. A
+simulation on the packed ground gave how many in a hundred die at 10, 20, 30 and 40 hitpoints without
+food. With eight trout one in a hundred still dies on the way to Toban's chest at 10, and on the way to
+the lava eel all do at 10 and three at 20.
+
+| Road | Foes | 10 | 20 | 30 | 40 | Eight rations under |
+|---|---|---:|---:|---:|---:|---:|
+| Black Knights' Fortress, the grill | Black Knights | 93 | 19 | 0 | 0 | 35 |
+| Plague City, the snape grass | Hobgoblins | 55 | 0 | 0 | 0 | 35 |
+| Clock Tower, the red cog | Ogres | 8 | 0 | 0 | 0 | 20 |
+| Watchtower, Toban's chest | Ogres | 100 | 84 | 29 | 2 | 45 |
+| Hero's Quest, the lava eel | Baby blue dragons, demons | 100 | 100 | 90 | 39 | 55 |
 
 ## The levels the bot asks for
 

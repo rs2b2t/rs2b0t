@@ -1,6 +1,7 @@
 import { customStep as custom, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
+import { PACKED_FOODS, roadRations } from '../../food.js';
 import { PC_ITEM, PC_TILE, held, owned, plagueArea, worn, type PlagueArea } from './areas.js';
 import { PC_STAGE, readPlagueProgress } from './journal.js';
 import {
@@ -113,6 +114,11 @@ function waterLeg(snap: QuestSnapshot, area: PlagueArea): QuestStep {
 function cureLeg(snap: QuestSnapshot, area: PlagueArea): QuestStep | null {
     if (held(snap, PC_ITEM.HANGOVER_CURE) > 0) {
         return null;
+    }
+    // Why: level 28 hobgoblins hunt over the snape grass, and half of the new accounts that pick it without food would die there.
+    const rations = owned(snap, PC_ITEM.SNAPE_GRASS) > 0 ? null : roadRations(snap);
+    if (rations) {
+        return inEast(area, rations);
     }
     if (held(snap, PC_ITEM.CHOCOLATY_MILK) > 0) {
         return inEast(area, sourceSnapeGrass(snap) ?? mix(PC_ITEM.SNAPE_GRASS, PC_ITEM.CHOCOLATY_MILK, PC_ITEM.HANGOVER_CURE));
@@ -232,6 +238,8 @@ async function exitPlagueCity(log: (m: string) => void): Promise<boolean> {
 export const plaguecity: QuestModule = {
     record: questRecord('elena'),
     bank: PC_TILE.BANK,
+    food: 0,
+    sustain: { foods: PACKED_FOODS, eatBelowHp: 0.5 },
     ownsInventory: true,
     readProgress: readPlagueProgress,
     exit: exitPlagueCity,

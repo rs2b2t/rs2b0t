@@ -115,6 +115,33 @@ describe('plague city decide — East Ardougne', () => {
         expect(step.kind === 'useOn' && step.product).toBe(PC_ITEM.BUCKET_MILK.name);
     });
 
+    describe('food past the hobgoblins', () => {
+        const LOBSTER = 379;
+        const small = (o: Partial<QuestSnapshot> = {}): QuestSnapshot => ({
+            ...snapshot({ stage: PC_STAGE.SPOKEN_BRAVEK, invIds: carrying([PC_ITEM.COINS, 2000], [PC_ITEM.BUCKET, 1]), bankIds: new Map([[LOBSTER, 20]]), ...o }),
+            hitpoints: o.hitpoints ?? 10
+        });
+
+        test('a new account takes rations before it goes for the snape grass', () => {
+            expect(decide(small())).toMatchObject({ kind: 'withdraw', items: [{ id: LOBSTER, name: 'Lobster', qty: 8 }] });
+            expect(name(decide(small({ tile: WEST })))).toBe('walk back to East Ardougne');
+        });
+
+        test.each([
+            { over: { hitpoints: 35 }, what: 'a larger bar' },
+            { over: { invIds: carrying([PC_ITEM.COINS, 2000], [PC_ITEM.BUCKET, 1], [{ id: LOBSTER }, 3]) }, what: 'enough in the pack' },
+            { over: { invIds: carrying([PC_ITEM.COINS, 2000], [PC_ITEM.BUCKET, 1], [PC_ITEM.SNAPE_GRASS, 1]) }, what: 'the grass in the pack' },
+            { over: { bankIds: new Map([[LOBSTER, 20], [PC_ITEM.SNAPE_GRASS.id, 1]]) }, what: 'the grass in the bank' }
+        ])('no food is fetched with $what', ({ over }) => {
+            const step = decide(small(over));
+            expect(step.kind === 'useOn' && step.product).toBe(PC_ITEM.BUCKET_MILK.name);
+        });
+
+        test('nor for the rest of the quest', () => {
+            expect(decide(small({ stage: PC_STAGE.STARTED }))).toMatchObject({ kind: 'grabGround', item: PC_ITEM.DWELLBERRIES.name });
+        });
+    });
+
     test('a stocked bank fills the pack with buckets in one trip', () => {
         const step = decide(snapshot({
             stage: PC_STAGE.MUD_START,
