@@ -62,45 +62,93 @@ describe('guarded quest Strikes', () => {
         expect(await readyStrikes(() => {})).toBe(true);
         expect(armed).toBe(false);
     });
-    test('a lost arena lure runs again even when already standing at cover', async () => {
-        here = ARENA_COVER;
-        npc = makeNpc(new Tile(2597, 3168, 0), 2);
-        const route: Tile[] = [];
-        restore.push(stubProps(Traversal, { walkResilient: async tile => { here = new Tile(tile.x, tile.z, tile.level); route.push(here); return true; } }));
-        expect(await takeStrikeCover(ARENA_COVER, () => {}, () => npc)).toBe(true);
-        expect(route.map(tile => [tile.x, tile.z])).toEqual([[2598, 3167], [2598, 3169], [2594, 3169], [2594, 3167]]);
-        expect(casts).toEqual(['Wind Strike']);
-    });
-    for (const inCombat of [false, true]) test(`arena lure confirms a cast before moving when its target faces us (combat=${inCombat})`, async () => {
-        here = ARENA_COVER;
-        npc = new Npc({ ...makeNpc(new Tile(2595, 3160, 0), 2).snap, faceEntity: 32769, inCombat });
-        let queued = false;
-        const observations: number[] = [];
-        restore.push(
-            stubProps(reader, { selfSlot: () => 1 }),
-            stubProps(Game, { castOnNpc: async spell => { casts.push(spell); queued = true; return true; } }),
-            stubProps(Traversal, { walkResilient: async tile => {
-                observations.push(runes);
+    describe('the arena lure', () => {
+        let route: number[][];
+        const beastAt = (x: number, z: number, hunts = true) => {
+            npc = new Npc({ ...makeNpc(new Tile(x + 1, z + 1, 0), 2).snap, faceEntity: hunts ? 32769 : -1 });
+        };
+        beforeEach(() => {
+            here = ARENA_COVER;
+            route = [];
+            restore.push(
+                stubProps(reader, { selfSlot: () => 1 }),
+                stubProps(Execution, { delayUntilTicks: async (condition, ticks) => {
+                    for (let tick = 0; tick < ticks && !condition(); tick++) delay();
+                    return condition();
+                } }),
+                stubProps(Traversal, { walkResilient: async tile => {
+                    here = new Tile(tile.x, tile.z, tile.level);
+                    route.push([tile.x, tile.z]);
+                    return true;
+                } })
+            );
+        });
+        const lure = () => takeStrikeCover(ARENA_COVER, () => {}, () => npc);
+
+        test('runs again from the cover, off it by the north of the rock', async () => {
+            beastAt(2596, 3167);
+            expect(await lure()).toBe(true);
+            expect(route).toEqual([[2594, 3169], [2600, 3169], [2594, 3169], [2594, 3167]]);
+            expect(casts).toEqual([]);
+        });
+        test('holds its first tile until the beast has climbed to the rows of the rock', async () => {
+            let z = 3155;
+            beastAt(2600, z);
+            const leftAt: number[] = [];
+            delay = () => { if (here.x === 2600) beastAt(2600, ++z); else leftAt.push(z); };
+            restore.push(stubProps(Traversal, { walkResilient: async tile => {
+                if (here.x === 2600) leftAt.push(z);
                 here = new Tile(tile.x, tile.z, tile.level);
                 return true;
-            } })
-        );
-        delay = () => { if (queued) { runes--; queued = false; } };
-        expect(npc.targetsMe()).toBe(true);
-        expect(await takeStrikeCover(ARENA_COVER, () => {}, () => npc)).toBe(true);
-        expect(casts).toEqual(['Wind Strike']);
-        expect(observations).toEqual([150, 149, 149, 149]);
-    });
-    test('an arena lure never casts through a blocked ray even when the target faces us', async () => {
-        here = ARENA_COVER;
-        npc = new Npc({ ...makeNpc(new Tile(2595, 3160, 0), 2).snap, faceEntity: 32769 });
-        restore.push(
-            stubProps(reader, { selfSlot: () => 1 }),
-            stubProps(Reachability, { lineOfSight: () => false }),
-            stubProps(Traversal, { walkResilient: async tile => { here = new Tile(tile.x, tile.z, tile.level); return true; } })
-        );
-        expect(await takeStrikeCover(ARENA_COVER, () => {}, () => npc)).toBe(true);
-        expect(casts).toEqual([]);
+            } }));
+            expect(await lure()).toBe(true);
+            expect(leftAt).toEqual([3166]);
+            expect(casts).toEqual([]);
+        });
+        test('calls a beast that hunts nobody with one cast and stands until its runes are gone', async () => {
+            beastAt(2600, 3167, false);
+            let queued = false;
+            const observations: number[] = [];
+            restore.push(
+                stubProps(Game, { castOnNpc: async spell => { casts.push(spell); queued = true; return true; } }),
+                stubProps(Traversal, { walkResilient: async tile => {
+                    observations.push(runes);
+                    here = new Tile(tile.x, tile.z, tile.level);
+                    return true;
+                } })
+            );
+            delay = () => { if (queued) { runes--; queued = false; beastAt(2600, 3167); } };
+            expect(await lure()).toBe(true);
+            expect(casts).toEqual(['Wind Strike']);
+            expect(observations).toEqual([150, 150, 149, 149]);
+        });
+        test('walks down its column to call a beast the first tile is too far from', async () => {
+            beastAt(2603, 3153, false);
+            restore.push(stubProps(Game, { castOnNpc: async spell => { casts.push(spell); runes--; beastAt(2600, 3167); return true; } }));
+            expect(await lure()).toBe(true);
+            expect(route).toEqual([[2594, 3169], [2600, 3169], [2600, 3164], [2594, 3169], [2594, 3167]]);
+            expect(casts).toEqual(['Wind Strike']);
+        });
+        test('calls a beast again that stands still behind something', async () => {
+            beastAt(2599, 3159);
+            restore.push(stubProps(Game, { castOnNpc: async spell => { casts.push(spell); runes--; beastAt(2600, 3167); return true; } }));
+            expect(await lure()).toBe(true);
+            expect(casts).toEqual(['Wind Strike']);
+        });
+        test('never casts through a blocked ray', async () => {
+            beastAt(2594, 3159);
+            restore.push(stubProps(Reachability, { lineOfSight: () => false }));
+            expect(await lure()).toBe(true);
+            expect(casts).toEqual([]);
+        });
+        test('yields to a random event while it waits', async () => {
+            beastAt(2594, 3159);
+            let pending = false;
+            restore.push(stubProps(EventSignal, { pending: () => pending }));
+            delay = () => { pending = true; };
+            expect(await lure()).toBe(false);
+            expect(route).toEqual([[2594, 3169], [2600, 3169]]);
+        });
     });
     test('casts without requiring the player to take damage', async () => {
         expect(await castStrike(DEMON_COVER, npc, () => {})).toBe(true);
