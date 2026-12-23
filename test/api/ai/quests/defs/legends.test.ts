@@ -8,6 +8,8 @@ import { legendsPocket } from '#/bot/api/ai/quests/defs/legends/pockets.js';
 import { FOOD_FOR_SLOT, KEEP_IDS, LQ_FOODS, PRAYER_POTIONS, SHOP_GP, coinTopUp, potionTopUp } from '#/bot/api/ai/quests/defs/legends/supplies.js';
 import { mineGem } from '#/bot/api/ai/quests/defs/legends/gather.js';
 import { dropTrialRocks } from '#/bot/api/ai/quests/defs/legends/trials.js';
+import * as shaman from '#/bot/api/ai/quests/defs/legends/shaman.js';
+import * as trials from '#/bot/api/ai/quests/defs/legends/trials.js';
 import { replaceMap } from '#/bot/api/ai/quests/defs/legends/guild.js';
 import * as questSteps from '#/bot/api/ai/quests/exec/steps.js';
 import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
@@ -560,6 +562,34 @@ describe('Legends Quest decide', () => {
     test('the potion in the pack climbs down the winch', () => {
         const step = decide(kitted({ stage: LQ_STAGE.TALK_GUJUO_POOL, invIds: [LQ_ID.BRAVERY_POTION] }));
         expect(name(step)).toBe('custom:climb down the winch into the Viyeldi caves');
+    });
+
+    // Why: the winch asks for a potion drunk at any time, and the journal goes on asking for one until the rope is climbed.
+    test('the bravery potion is drunk beside the winch, and a climb that fails needs no second one', async () => {
+        const did: string[] = [];
+        let atTheWinch = false;
+        let potion = true;
+        const spies = [
+            spyOn(shaman, 'enterShamanCave').mockResolvedValue(true),
+            spyOn(trials, 'descendToWinch').mockImplementation(async () => atTheWinch),
+            spyOn(trials, 'climbDownWinch').mockImplementation(async () => { did.push('climb'); return false; }),
+            spyOn(Inventory, 'items').mockImplementation(() => potion ? [new InvItem({ id: LQ_ID.BRAVERY_POTION, slot: 0, name: null, ops: [], count: 1, comId: 3214 })] : []),
+            spyOn(InvItem.prototype, 'interact').mockImplementation(async op => { did.push(op); potion = false; return true; })
+        ];
+        try {
+            const descend = decide(kitted({ stage: LQ_STAGE.TALK_GUJUO_POOL, invIds: [LQ_ID.BRAVERY_POTION] }));
+            if (descend.kind !== 'custom') throw new Error('Expected the descent');
+            expect(await descend.run(() => {})).toBe(false);
+            expect(did).toEqual([]);
+            atTheWinch = true;
+            expect(await descend.run(() => {})).toBe(false);
+            expect(did).toEqual(['Drink', 'climb']);
+        } finally {
+            for (const spy of spies) spy.mockRestore();
+        }
+        const again = kitted({ stage: LQ_STAGE.TALK_GUJUO_POOL, tile: LQ_TILE.WINCH });
+        expect(name(decide(again))).toBe('custom:climb down the winch into the Viyeldi caves');
+        expect(name(decide({ ...again, noProgress: 3 }))).toBe('custom:climb back out of the caves');
     });
 
     test('the lower dungeon fights the three guardians', () => {

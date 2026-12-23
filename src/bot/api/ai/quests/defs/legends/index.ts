@@ -536,7 +536,9 @@ const BRAVERY_MIXTURES = [
 ];
 
 function stagePotion(snap: QuestSnapshot): QuestStep {
-    if (held(snap, LQ_ID.BRAVERY_POTION) > 0) {
+    // Why: a run without a potion beside the winch has drunk it there, so a climb that failed is tried again before another is brewed.
+    const drunk = legendsPocket(snap.tile) === 'winchRoom' && snap.noProgress < 3;
+    if (drunk || held(snap, LQ_ID.BRAVERY_POTION) > 0) {
         return descentKit(snap) ?? step('climb down the winch into the Viyeldi caves', descendLeg);
     }
     const mixtures = BRAVERY_MIXTURES.filter(mix => held(snap, mix.id) > 0);
@@ -594,10 +596,8 @@ async function drinkBravery(log: (m: string) => void): Promise<boolean> {
 }
 
 async function descendLeg(log: (m: string) => void): Promise<boolean> {
-    if (!(await drinkBravery(log))) {
-        return false;
-    }
-    if (!(await enterShamanCave(log)) || !(await descendToWinch(log))) {
+    // Why: the swig counts for good but nothing shows that it was taken, so it waits for the winch, and a descent that turns back before it has its potion yet.
+    if (!(await enterShamanCave(log)) || !(await descendToWinch(log)) || !(await drinkBravery(log))) {
         return false;
     }
     return climbDownWinch(log);
