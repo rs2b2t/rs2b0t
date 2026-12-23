@@ -18,7 +18,7 @@ import { hasFlag, type QuestModule, type QuestSnapshot, type QuestStep } from '.
 import { talkChoosingBy } from '../../exec/primitives.js';
 import { followFoe } from '../../coverFight.js';
 import { COVERS } from '../../fight/covers.js';
-import { QUEST_RATIONS, questFoodNames } from '../../food.js';
+import { PACKED_FOODS, QUEST_RATIONS, questFoodNames } from '../../food.js';
 import { QuestLoadout, questWornGear } from '../../gear.js';
 import { protectedWalk } from '../../prayer.js';
 import { STRIKE_RUNES, STRIKE_STAVES, strikesLeft } from '../../strike.js';
@@ -679,7 +679,7 @@ export const trollstronghold: QuestModule = {
     ],
     ownsInventory: true,
     readProgress: readTrollStrongholdProgress,
-    sustain: { foods: foodNames(), eatBelowHp: 0.6 },
+    sustain: { foods: PACKED_FOODS, eatBelowHp: 0.6 },
     coinFloat: COIN_FLOAT,
     warnReadiness: warnTrollStrongholdReadiness,
     decide

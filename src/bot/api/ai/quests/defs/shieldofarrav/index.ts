@@ -2,6 +2,7 @@ import { customStep, decideJournalStage } from '../../engine/questSteps.js';
 import { Game } from '../../../../game/Game.js';
 import { questRecord } from '../../data/quests.js';
 import { bankedId, heldId, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
+import { PACKED_FOODS } from '../../food.js';
 import { SOA_HOPS, SOA_ID, SOA_KIT } from './areas.js';
 import { blackarmStep } from './blackarm.js';
 import { certStep, certsBanked, certsHeld, curatorStep } from './certs.js';
@@ -105,8 +106,7 @@ export const shieldofarrav: QuestModule = {
     grind: ['Jonny the beard', 'Weaponsmaster'],
     tools: SOA_KIT,
     pray: { protect: 'melee', optional: true },
-    // Built at import, when the QuestFood setting still holds its default, so these stay literals.
-    sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.5 },
+    sustain: { foods: PACKED_FOODS, eatBelowHp: 0.5 },
     readProgress: readShieldOfArravProgress,
     // Why: the crossbows sit behind a door only Straven's key opens and joining Phoenix makes Katrine refuse you, so nobody finishes this alone.
     warnReadiness: () =>

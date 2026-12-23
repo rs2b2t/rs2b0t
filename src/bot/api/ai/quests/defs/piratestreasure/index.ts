@@ -2,6 +2,7 @@ import { customStep, decideJournalStage, talkTo as talk } from '../../engine/que
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { styleNow } from '../../fight/style.js';
+import { PACKED_FOODS } from '../../food.js';
 import { FRANK, LUTHAS, PT_ID, PT_NAME, PT_STAGE, WYDIN, ZAMBO_SHOP } from './areas.js';
 import { onKaramja, shipCrate } from './karamja.js';
 import { readPiratesTreasureProgress } from './journal.js';
@@ -98,8 +99,7 @@ export const piratestreasure: QuestModule = {
         'banana', 'coins'
     ],
     pray: { protect: 'melee', optional: true },
-    // Literals; this object is built at import, when QuestFood.name still holds its default. The host merges the configured food in.
-    sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.5 },
+    sustain: { foods: PACKED_FOODS, eatBelowHp: 0.5 },
     readProgress: readPiratesTreasureProgress,
     decide
 };

@@ -15,7 +15,7 @@ import { questRecord } from '../data/quests.js';
 import { bankedName as banked, hasName as held } from '../engine/snapshotItems.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { walkWithHops, type LadderHop, type NpcStop } from '../exec/primitives.js';
-import { roadRations } from '../food.js';
+import { PACKED_FOODS, roadRations } from '../food.js';
 import { meleeKit } from '../kit.js';
 import { FALADOR_WEST_BANK, huntStep, MEAT_NAMES, RITUAL_MEATS, ROUND_KIT, type RitualMeat } from './druidicritual/meats.js';
 
@@ -289,6 +289,7 @@ export const druidicritual: QuestModule = {
     tools: MEAT_NAMES,
     ownsInventory: true,
     pray: { protect: 'melee', optional: true },
+    sustain: { foods: PACKED_FOODS, eatBelowHp: 0.5 },
     autoRetaliate: snap => !passesFoes(snap),
     readStage: readDruidicRitualStage,
     decide

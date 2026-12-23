@@ -20,7 +20,7 @@ import { driveChoice, driveUntil, findSceneTarget, heldId, settleScene } from '.
 import { COVERS } from '../fight/covers.js';
 import { foeByNpc } from '../fight/melee.js';
 import { armedSupplies, styleNow, type FightStyle, type OpenFight } from '../fight/style.js';
-import { QUEST_RATIONS } from '../food.js';
+import { PACKED_FOODS, QUEST_RATIONS } from '../food.js';
 
 const QUEST = 'Hazeel Cult';
 
@@ -497,6 +497,9 @@ export const hazeelcult: QuestModule = {
     bank: BANK,
     hops: HOPS,
     tools: [ARMOUR_NAME.toLowerCase()],
+    // Why: Alomone's fight packs what it takes, and a quest that eats is otherwise given eight rations before it starts.
+    food: 0,
+    sustain: { foods: PACKED_FOODS, eatBelowHp: 0.5 },
     readProgress: readHazeelProgress,
     // Why: the quest ends in the mansion, but a run killed and resumed mid-fight can finish holding the armour inside the hideout, which has no walking exit.
     exit: leaveHideout,

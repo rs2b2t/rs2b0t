@@ -52,6 +52,10 @@ the step itself eats once the account stands at the eat line. Outside a fight st
 at [`biteLine`](../../src/bot/api/ai/quests/blows.ts), one hardest hit of every npc on the account
 up to three quarters of its bar.
 
+A fight step eats anything edible in the pack. The host eats the food picked for the quest, cake and
+what the module's `sustain` lists, so a module that packs by the fight lists `PACKED_FOODS`
+([`food.ts`](../../src/bot/api/ai/quests/food.ts)), less any food the quest needs as an item.
+
 The leave is judged before the bite. Eating clears the attack, so after a bite the next look
 sends the attack again.
 

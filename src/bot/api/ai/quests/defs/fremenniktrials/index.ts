@@ -2,6 +2,7 @@ import { journalStep, talkTo, waitStep } from '../../engine/questSteps.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { questRecord } from '../../data/quests.js';
 import { hasFlag, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
+import { PACKED_FOODS } from '../../food.js';
 import { BRUNDT, FT_TILE, THORVALD } from './areas.js';
 import { bardStep } from './bard.js';
 import { hunterStep } from './hunter.js';
@@ -90,7 +91,7 @@ export const fremenniktrials: QuestModule = {
     ownsInventory: true,
     grind: ['The Draugen', 'Koschei the deathless'],
     tools: ['coins', 'knife', 'axe', 'tinderbox', 'raw shark'],
-    sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.5 },
+    sustain: { foods: PACKED_FOODS, eatBelowHp: 0.5 },
     readProgress: readFremennikProgress,
     warnReadiness: readiness,
     decide

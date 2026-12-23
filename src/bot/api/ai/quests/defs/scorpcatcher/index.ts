@@ -2,7 +2,7 @@
 import { customStep, journalStep, talkTo, waitStep } from '../../engine/questSteps.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { questRecord } from '../../data/quests.js';
-import { questFoodNames } from '../../food.js';
+import { FOOD_FLOAT, PACKED_FOODS, questFoodNames } from '../../food.js';
 import { TAVERLEY_FOODS, taverleySupplies } from './supplies.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { BARCRAWL_CARD, BARCRAWL_GP } from '../../barcrawl/BarcrawlLogic.js';
@@ -15,7 +15,6 @@ import { CATCH_LEG, askTheSeer, catchTaverleyScorpion } from './legs.js';
 import { JAILER_FIGHT } from '../../exec/jailer.js';
 import { fightStyle, kittedSupplies } from '../../fight/style.js';
 import { STRIKE_RUNES } from '../../strike.js';
-import { FOOD_FLOAT } from '../../food.js';
 import { bankedId, heldId } from '../../engine/snapshotItems.js';
 
 const TOOLS = [CAGE_NAME, SC_ITEM.DUSTY_KEY, SC_ITEM.JAIL_KEY, BARCRAWL_CARD, ...ANTIPOISON_DOSES, ...STRIKE_RUNES];
@@ -109,7 +108,7 @@ export const scorpcatcher: QuestModule = {
     // Why: the 10-bar barcrawl is the only way past the outpost gate and the Karamja antipoison is 2 ferry fares on top, both from the engine's coin float.
     coinFloat: Math.max(1000, BARCRAWL_GP * 2 + ANTIPOISON_GP),
     tools: TOOLS,
-    sustain: { foods: TAVERLEY_FOODS, eatBelowHp: 0.6 },
+    sustain: { foods: PACKED_FOODS, eatBelowHp: 0.6 },
     readProgress: readScorpionProgress,
     warnReadiness,
     decide

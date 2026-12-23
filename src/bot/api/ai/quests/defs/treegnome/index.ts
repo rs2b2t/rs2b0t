@@ -8,7 +8,7 @@ import { killTheWarlord, WARLORD_FIGHT } from './combat.js';
 import { fireBallista, leaveStronghold, takeTheOrb } from './stronghold.js';
 import { armForTheWarlord, chopLogs, scanBank, sourceAxe } from './supplies.js';
 import { fightStyle, fightSupplies } from '../../fight/style.js';
-import { FOOD_FLOAT } from '../../food.js';
+import { FOOD_FLOAT, PACKED_FOODS } from '../../food.js';
 import { STRIKE_RUNES } from '../../strike.js';
 
 const BOLREN: NpcStop = {
@@ -124,6 +124,7 @@ export const treegnome: QuestModule = {
     autoRetaliate: snap => !inStronghold(snap.tile),
     bank: TG_TILE.BANK,
     food: FOOD_FLOAT,
+    sustain: { foods: PACKED_FOODS, eatBelowHp: 0.5 },
     tools: TOOLS,
     readProgress: readTreeGnomeProgress,
     exit: leaveStronghold,

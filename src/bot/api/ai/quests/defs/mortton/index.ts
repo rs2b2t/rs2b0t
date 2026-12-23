@@ -2,6 +2,7 @@ import { customStep as custom, decideJournalStage, waitStep } from '../../engine
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { flagValue } from '../../engine/types.js';
+import { PACKED_FOODS } from '../../food.js';
 import { kitStep, MELEE_KIT_WORDS } from '../../kit.js';
 import { underProtection } from '../../prayer.js';
 import { STRIKE_RUNES } from '../../strike.js';
@@ -305,6 +306,6 @@ export const mortton: QuestModule = {
     tools: [...SM_TOOLS, ...STRIKE_RUNES, ...MELEE_KIT_WORDS],
     ownsInventory: true,
     readProgress: readMorttonProgress,
-    sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.5 },
+    sustain: { foods: PACKED_FOODS, eatBelowHp: 0.5 },
     decide
 };

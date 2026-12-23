@@ -4,7 +4,7 @@ import { dropOf, fightByHand, takeDrop } from '../exec/openFight.js';
 import { findSceneTarget } from '../exec/prompts.js';
 import { foeByNpc } from '../fight/melee.js';
 import { rowRations, type PlannedFight } from '../fight/plan.js';
-import { QUEST_RATIONS } from '../food.js';
+import { PACKED_FOODS, QUEST_RATIONS } from '../food.js';
 import { questProgressAt, readQuestJournal, type JournalCache } from '../journalReader.js';
 import { matchJournal, normalizeJournal } from '../journalText.js';
 import { kitStep } from '../kit.js';
@@ -628,6 +628,7 @@ export const priestperil: QuestModule = {
     record: questRecord('priestperil'),
     bank: new Tile(3253, 3420, 0),
     food: 8,
+    sustain: { foods: PACKED_FOODS, eatBelowHp: 0.5 },
     grind: ['temple guardian', 'monk of zamorak'],
     tools: ['golden key', 'iron key', 'bucket', 'wolfbane', 'rune essence', 'pickaxe', 'coins'],
     gather: {

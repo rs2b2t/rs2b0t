@@ -14,6 +14,7 @@ import {
 } from './areas.js';
 import { arrowStep, feathersNeeded, walkTo } from './arrows.js';
 import { settleScene } from '../../exec/prompts.js';
+import { PACKED_FOODS } from '../../food.js';
 import { CookState, askKids, cookChompy, seasoningStep } from './cook.js';
 import { type BoxDrive, talkBoxes } from './dialogue.js';
 import { ChestState, catchToad, huntChompy, openChest, watchRantzShoot } from './hunt.js';
@@ -273,6 +274,7 @@ export const chompybird: QuestModule = {
     record: questRecord('chompybird'),
     bank: CB_TILE.YANILLE_BANK,
     ownsInventory: true,
+    sustain: { foods: PACKED_FOODS, eatBelowHp: 0.5 },
     readProgress: readChompyProgress,
     warnReadiness,
     decide

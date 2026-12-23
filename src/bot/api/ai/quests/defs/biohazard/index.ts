@@ -2,7 +2,7 @@ import { customStep as custom, waitForJournal, waitStep } from '../../engine/que
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { styleNow } from '../../fight/style.js';
-import { roadRations } from '../../food.js';
+import { PACKED_FOODS, roadRations } from '../../food.js';
 import {
     BIO_ITEM,
     BIO_TILE,
@@ -276,6 +276,6 @@ export const biohazard: QuestModule = {
     ownsInventory: true,
     readProgress: readBiohazardProgress,
     pray: { protect: 'melee', optional: true },
-    sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.5 },
+    sustain: { foods: PACKED_FOODS, eatBelowHp: 0.5 },
     decide
 };

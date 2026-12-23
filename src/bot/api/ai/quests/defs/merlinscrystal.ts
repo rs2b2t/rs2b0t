@@ -20,7 +20,7 @@ import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { questRecord } from '../data/quests.js';
 import { foeByNpc } from '../fight/melee.js';
 import { fightStyle, kittedSupplies, packedStyle, type FightStyle, type OpenFight } from '../fight/style.js';
-import { carriedRations, FOOD_FLOAT, QUEST_RATIONS } from '../food.js';
+import { carriedRations, FOOD_FLOAT, PACKED_FOODS, QUEST_RATIONS } from '../food.js';
 import { wieldedWeapon } from '../weapons.js';
 
 const EXCALIBUR = 'Excalibur';
@@ -702,6 +702,8 @@ export const merlinscrystal: QuestModule = {
     readStage: readMerlinStage,
     recover: tile => insideCrate(tile) ? customStep('climb out of Merlin crate', recoverCrate) : null,
     food: FOOD_FLOAT,
+    // Why: the loaf is for the Beggar.
+    sustain: { foods: PACKED_FOODS.filter(name => name !== BREAD), eatBelowHp: 0.5 },
     gather: {
         'insect repellent': () => ({ kind: 'grabGround', item: 'Insect repellent', anchor: REPELLENT_SPAWN }),
         'bread': s => breadPlan(s),

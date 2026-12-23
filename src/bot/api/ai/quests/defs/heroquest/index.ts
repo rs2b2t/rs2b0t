@@ -3,6 +3,7 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { questRecord } from '../../data/quests.js';
 import { talkAndClose, talkUntil } from '../../exec/legs.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
+import { PACKED_FOODS } from '../../food.js';
 import {
     ACHIETTIES,
     HERO_ID,
@@ -165,8 +166,7 @@ export const heroquest: QuestModule = {
         HERO_NAMED.OILY_ROD, HERO_NAMED.FISHING_BAIT, HERO_NAMED.CANDLESTICK, HERO_NAMED.MISC_KEY,
         HERO_NAMED.JAIL_KEY, HERO_NAMED.DUSTY_KEY, ...STRIKE_RUNES
     ],
-    // Literals here: this object is built at import, when QuestFood.name still holds its default.
-    sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.5 },
+    sustain: { foods: PACKED_FOODS, eatBelowHp: 0.5 },
     readProgress: readHeroQuestProgress,
     // Why: Grip refuses a Black Arm attacker and only a Phoenix bot can shoot him, while the treasure door and the chest answer only to the Black Arm bot, so neither half finishes alone.
     warnReadiness: () => partnerConfigured()

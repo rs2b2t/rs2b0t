@@ -9,6 +9,10 @@ export const QUEST_FOOD_ITEMS = ITEM_DB.filter(item => item.consumable === 'eat'
     .sort((a, b) => foodHealAmount(b.name) - foodHealAmount(a.name));
 export const QUEST_RATIONS = QUEST_FOOD_ITEMS.map(item => item.name);
 
+// Why: on a walk the host eats the one food picked for the quest, cake and what `sustain` lists, while a fight is packed with the strongest food the bank has.
+/** What a quest that packs food by the fight lists in `sustain`; Lobster leads, as the food made when the bank has none. */
+export const PACKED_FOODS: readonly string[] = ['Lobster', ...QUEST_RATIONS.filter(name => name !== 'Lobster')];
+
 type FoodItem = { id: number; name: string };
 
 export function rationLoadout(target: number, count: (item: FoodItem) => number) {

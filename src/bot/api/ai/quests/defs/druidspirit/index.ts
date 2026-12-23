@@ -1,6 +1,7 @@
 import { customStep as custom, decideJournalStage, talkTo } from '../../engine/questSteps.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
+import { PACKED_FOODS } from '../../food.js';
 import { BLOOM_MAX_COST, DREZEL, inGrotto, NS_HOPS, NS_ID, NS_STAGE } from './areas.js';
 import { askToHelp, bloomWithScroll, feedStones, journalLeg, mirrorLeg, solvePuzzle, talkFilliman } from './camp.js';
 import { bloomWithSickle, fillPouch, ghastSupplies, killGhast } from './ghasts.js';
@@ -147,6 +148,9 @@ export const druidspirit: QuestModule = {
     bank: 'nearest',
     tools: [...NS_TOOLS],
     ownsInventory: true,
+    // Why: the road and the ghasts pack what they take, and a quest that eats is otherwise given eight rations before it starts.
+    food: 0,
+    sustain: { foods: PACKED_FOODS, eatBelowHp: 0.5 },
     hops: NS_HOPS,
     readProgress: readDruidProgress,
     exit: exitAfterQuest,
