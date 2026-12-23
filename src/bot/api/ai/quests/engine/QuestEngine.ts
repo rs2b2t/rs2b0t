@@ -752,7 +752,7 @@ export class QuestEngine implements Task {
         }
 
         const loop = advancesWorld(step) && !partnerWaiting
-            ? this.loops.note(`${id}|${stageKey(snap)}`, loopState(step, snap), snap.combatXp ?? 0, Date.now()) : null;
+            ? this.loops.note(`${id}|${stageKey(snap)}`, loopState(step, snap), snap.totalXp ?? 0, Date.now()) : null;
         if (loop) {
             this.loops.reset();
             if (this.beginRecovery(id, loop)) return;
@@ -1921,7 +1921,8 @@ export class QuestEngine implements Task {
             prayerLevel: Skills.level('prayer'),
             combatLevel: reader.combatLevel(),
             freeSlots: Inventory.free(),
-            combatXp: Skills.xp('attack') + Skills.xp('strength') + Skills.xp('defence') + Skills.xp('ranged') + Skills.xp('magic') + Skills.xp('hitpoints')
+            combatXp: Skills.xp('attack') + Skills.xp('strength') + Skills.xp('defence') + Skills.xp('ranged') + Skills.xp('magic') + Skills.xp('hitpoints'),
+            totalXp: Array.from({ length: reader.skillCount() }, (_, skill) => reader.stat(skill).xp).reduce((sum, xp) => sum + xp, 0)
         };
     }
 

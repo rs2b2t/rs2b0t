@@ -4,7 +4,7 @@
 export const LOOP_ROUNDS = 20;
 export const LOOP_MS = 10 * 60_000;
 
-/** How long one stage may go on with only combat experience to show for it. */
+/** How long one stage may go on with only experience to show for it. */
 export const GRIND_MS = 90 * 60_000;
 
 /** States remembered at one stage; past it the watch starts over, which only delays a verdict. */
@@ -28,12 +28,12 @@ export class LoopWatch {
     private readonly seen = new Map<number, Rounds>();
 
     /** Notes one decision; why it is a loop, or null. `state` is the step with the pack, the worn set and the bank. */
-    note(stage: string, state: string, combatXp: number, now: number): string | null {
+    note(stage: string, state: string, xp: number, now: number): string | null {
         if (stage !== this.stage || this.seen.size >= MAX_STATES) {
             this.stage = stage;
             this.seen.clear();
         }
-        return this.verdict(`${combatXp}|${state}`, now, LOOP_MS, 'the same steps') ?? this.verdict(`grind|${state}`, now, GRIND_MS, 'the same fight');
+        return this.verdict(`${xp}|${state}`, now, LOOP_MS, 'the same steps') ?? this.verdict(`grind|${state}`, now, GRIND_MS, 'the same fight or training');
     }
 
     reset(): void {

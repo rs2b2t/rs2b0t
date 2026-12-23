@@ -75,6 +75,8 @@ export interface QuestSnapshot {
     combatLevel?: number;
     freeSlots?: number;
     combatXp?: number;
+    /** Experience in all skills together, which only the loop watch reads. */
+    totalXp?: number;
 }
 
 export { heldId, bankedId } from './snapshotItems.js';

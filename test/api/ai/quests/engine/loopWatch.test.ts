@@ -34,10 +34,10 @@ describe('LoopWatch', () => {
         for (let i = 0; i < 200; i++) expect(watch.note('1', `mine ore ${i}`, 0, i * 60_000)).toBeNull();
     });
 
-    test('a fight that gives experience is given longer, but not for ever', () => {
+    test('a fight or a training that gives experience is given longer, but not for ever', () => {
         const found = walk(new LoopWatch(), { rounds: 1000, everyMs: 60_000, xp: round => round });
         expect(found?.round).toBe(GRIND_MS / 60_000);
-        expect(found?.why).toContain('the same fight came round');
+        expect(found?.why).toContain('the same fight or training came round');
     });
 
     test('forgets everything on a reset', () => {

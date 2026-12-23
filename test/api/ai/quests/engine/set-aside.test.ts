@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { decideForMiningLevel, DORIC_ITEM } from '#/bot/api/ai/quests/defs/doric.js';
 import { runemysteries } from '#/bot/api/ai/quests/defs/runemysteries.js';
 import { blockedStep } from '#/bot/api/ai/quests/engine/questSteps.js';
 import { RETRY_WAITS_MS } from '#/bot/api/ai/quests/engine/setAside.js';
@@ -186,6 +188,25 @@ describe('steps that all work and lead nowhere', () => {
         }
         expect(world.state.log.filter(line => line.includes('came round'))).toEqual([]);
         expect(world.state.running).toBe(FIRST);
+    });
+
+    test('are left alone while they train a skill, like the copper mined and dropped for Doric', async () => {
+        const { BRONZE_PICKAXE, CLAY, COPPER } = DORIC_ITEM;
+        let xp = 0;
+        const undo = stubProps(reader, { stat: () => ({ name: 'mining', effective: 1, base: 1, xp }) });
+        const mine = (): boolean => { world.state.pack.set(COPPER.id, COPPER.qty + 1); xp += 17; return true; };
+        const drop = (): boolean => { world.state.pack.set(COPPER.id, COPPER.qty); return true; };
+        world.state.picked = [SECOND];
+        world.state.pack = new Map([[BRONZE_PICKAXE.id, 1], [CLAY.id, CLAY.qty], [COPPER.id, COPPER.qty]]);
+        world.state.decide[SECOND] = snap => {
+            const step = decideForMiningLevel(snap, 1, xp);
+            return step.kind === 'custom' ? work(step.name, step.name.startsWith('drop') ? drop : mine) : step;
+        };
+        await world.ticks(280, 5_500);
+        undo();
+        expect(world.state.ran.filter(step => step.includes('drop one surplus training Copper ore')).length).toBeGreaterThan(130);
+        expect(world.state.log.filter(line => line.includes('came round'))).toEqual([]);
+        expect(world.state.running).toBe(SECOND);
     });
 });
 

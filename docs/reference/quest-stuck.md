@@ -21,12 +21,13 @@ for the next try.
 
 Every step of a circle works and changes something, for example a key that is taken from the bank
 and banked again. `LoopWatch` remembers each step together with the pack, the worn gear, the bank and
-the combat experience at one journal stage. A state that comes round 20 times over 10 minutes or
-more is a loop.
+the experience in all skills at one journal stage. A state that comes round 20 times over 10 minutes
+or more is a loop.
 
-A fight adds experience in each round, so its states never repeat. The same check without the
-experience has a limit of 90 minutes. The tile is left out, as it differs from round to round. A new
-stage or flag starts the count again.
+A fight adds experience in each round, and so does a skill the quest trains, such as the Mining for
+Doric's iron ore. Their states never repeat. The same check without the experience has a limit of 90
+minutes. The tile is left out, as it differs from round to round. A new stage or flag starts the
+count again.
 
 ## The way back
 
