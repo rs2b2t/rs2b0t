@@ -57,17 +57,19 @@ engine facts rather than quest ones. Fifteen more came out of the runs themselve
   `reachableBank`, which picks by walking cost, chose it from Karamja and the buy step sat
   at the icon answering "no 'Bank booth' in the scene" until the run was killed. A `buy`
   step now carries the booth its module named rather than letting the walk decide.
-- **The pack is full to the last slot through the trials.** Map, machete, rune axe,
-  lockpick, pickaxe, rope, unpowered orb, five rune stacks, seven gems and the bowl is
-  twenty-one slots before a single lobster. The food float is a per-leg number rather than
-  a constant, and the gems and runes are consumed on the way in, which is what makes room
-  for the Book of Binding on the way out.
+- **The pack is full to the last slot through the trials.** Map, bull roarer, machete, rune
+  axe, coins, lockpick, pickaxe, four rune stacks, seven gems and the bowl is nineteen slots
+  before a single lobster, and the rope, the orb and its cast would be four more. Those are
+  for the gate past the gem room, so they wait in the bank until the winch is the next stop.
+  The food float is a per-leg number rather than a constant, and the gems and runes are
+  consumed on the way in, which is what makes room for the Book of Binding on the way out.
 - **Chopping into the jungle boils the golden bowl dry.** `jungle_tree` empties every
   filled state of the bowl, plain, pure, blessed or blessed-pure, before it looks at the
   tree, and the only way back into the Kharazi Jungle is a chop. So the bank and both
   counters have to be visited *before* the pool rather than after it, and a run that ends
-  up on the mainland holding water has already lost it. The module's last errand off the
-  island is the trials kit, and the fill is what waits.
+  up on the mainland holding water has already lost it. Neither the trials nor the Book of
+  Binding look at the quest's stage or ask for the water, so the book comes first, the kit
+  for the demon is the last errand off the island, and the fill is what waits.
 - **A kit that has been spent is not a kit that is missing.** The seven gems, the five wall
   runes, the lockpick and the orb are all consumed by the descent, so the checklist that
   bought them reads as "nothing in the pack, nothing in the bank" the moment the Book of

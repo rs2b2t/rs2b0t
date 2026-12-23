@@ -447,12 +447,33 @@ describe('Legends Quest decide', () => {
         expect(name(step)).toBe('custom:have Gujuo bless the golden bowl');
     });
 
-    test('a blessed bowl and no reed cuts one', () => {
-        const step = decide(kitted({ stage: LQ_STAGE.ASKED_GUJUO_WATER, invIds: [LQ_ID.GOLD_BOWL_BLESSED] }));
-        expect(name(step)).toBe('custom:cut a hollow reed at the sacred pool');
+    // Why: nothing on the way to the book asks for the water, and the trip for the fight kit after it crosses the band, which boils a filled bowl dry.
+    test('with the bowl blessed the Book of Binding comes before the reed and the water', () => {
+        const next = (ids: number[], shed: number[] = []): QuestStep =>
+            decide(without(kitted({ stage: LQ_STAGE.ASKED_GUJUO_WATER, invIds: ids }), shed));
+        const bookLeg = 'custom:fetch the Book of Binding from the gem room';
+        const blessed = [LQ_ID.GOLD_BOWL_BLESSED];
+        expect(name(next(blessed))).toBe(bookLeg);
+        expect(name(next(blessed, [LQ_ID.UNPOWERED_ORB, LQ_ID.COSMIC_RUNE, LQ_ID.WATER_RUNE, LQ_ID.ROPE]))).toBe(bookLeg);
+        expect(next(blessed, [LQ_ID.LOCKPICK])).toMatchObject({ kind: 'wait', prepareItems: [{ item: 'Lockpick', count: 1 }] });
+
+        const book = [LQ_ID.BOOK_OF_BINDING, PRAYER_POTIONS[0]!.id];
+        expect(name(next([...blessed, ...book]))).toBe('custom:cut a hollow reed at the sacred pool');
+        expect(name(next([...blessed, ...book, LQ_ID.HOLLOW_REED]))).toBe('custom:syphon the sacred pool into the blessed bowl');
+        expect(name(next([LQ_ID.GOLD_BOWL_BLESSED_PURE, ...book]))).toBe('custom:open the Book of Binding on Ungadulu');
     });
 
-    test.each([LQ_TILE.TALL_REEDS, KARAMJA])('the full trials kit leaves a slot for the reed at %o', tile => {
+    test('the way to the Book of Binding takes seven food, or what the pack has room for', () => {
+        const lobsters = (freeSlots: number): unknown => {
+            const lean = snap({ stage: LQ_STAGE.ASKED_GUJUO_WATER, invIds: [LQ_ID.GOLD_BOWL_BLESSED], bank: Array(30).fill('Lobster') });
+            const step = decide({ ...lean, freeSlots });
+            return step.kind === 'withdraw' && step.items;
+        };
+        expect(lobsters(20)).toEqual([{ name: 'Lobster', qty: 7 }]);
+        expect(lobsters(4)).toEqual([{ name: 'Lobster', qty: 3 }]);
+    });
+
+    test.each([LQ_TILE.TALL_REEDS, KARAMJA])('a pack full of the trials kit eats once and goes for the book at %o', tile => {
         const kit = [
             LQ_ID.COINS, LQ_ID.MAP_COMPLETE, LQ_ID.BULLROARER, LQ_ID.MACHETE, LQ_ID.RUNE_AXE,
             LQ_ID.GOLD_BOWL_BLESSED, 2434, 2434, LQ_ID.ROPE, LQ_ID.CHISEL, LQ_ID.RUNE_PICKAXE,
@@ -460,22 +481,16 @@ describe('Legends Quest decide', () => {
             LQ_ID.EARTH_RUNE, LQ_ID.LAW_RUNE, LQ_ID.LAW_RUNE, ...Array(3).fill(LQ_ID.COSMIC_RUNE),
             ...Array(30).fill(LQ_ID.WATER_RUNE)
         ];
-        const pack = (sharks: number, reed = false) => ({
+        const pack = (sharks: number) => ({
             ...snap({
                 stage: LQ_STAGE.ASKED_GUJUO_WATER, tile, bank: ['Shark'],
                 inv: ['Coins', ...Array(sharks).fill('Shark')],
-                invIds: [...kit, ...Array(sharks).fill(LQ_ID.SHARK), ...(reed ? [LQ_ID.HOLLOW_REED] : [])]
+                invIds: [...kit, ...Array(sharks).fill(LQ_ID.SHARK)]
             }),
-            freeSlots: 2 - sharks - Number(reed)
+            freeSlots: 2 - sharks
         });
         expect(name(decide(pack(2)))).toBe('custom:eat a shark to make room');
-        expect(name(decide(pack(1)))).toBe('custom:cut a hollow reed at the sacred pool');
-        expect(name(decide(pack(1, true)))).toBe('custom:syphon the sacred pool into the blessed bowl');
-    });
-
-    test('a reed and a blessed bowl fill it at the pool', () => {
-        const step = decide(kitted({ stage: LQ_STAGE.ASKED_GUJUO_WATER, invIds: [LQ_ID.GOLD_BOWL_BLESSED, LQ_ID.HOLLOW_REED] }));
-        expect(name(step)).toBe('custom:syphon the sacred pool into the blessed bowl');
+        expect(name(decide(pack(1)))).toBe('custom:fetch the Book of Binding from the gem room');
     });
 
     test('a full bowl and no book goes down the trials', () => {
@@ -690,10 +705,9 @@ describe('Legends Quest decide', () => {
         expect(withdrawn({ ...at, tile: LQ_TILE.SACRED_POOL }, [LQ_ID.GOLD_BAR])).toBe('custom:cut back out of the Kharazi Jungle');
     });
 
-    test('a bowl banked with its water in it is taken back once the trials are the next leg', () => {
-        const filled = { invIds: [LQ_ID.BOOK_OF_BINDING], bankIds: [LQ_ID.GOLD_BOWL_BLESSED_PURE] };
-        expect(withdrawn({ ...filled, stage: LQ_STAGE.FILLED_BOWL }, [])).toEqual([{ name: 'Golden bowl', id: LQ_ID.GOLD_BOWL_BLESSED_PURE, qty: 1 }]);
-        expect(withdrawn({ ...filled, stage: LQ_STAGE.ASKED_GUJUO_WATER }, [])).toBe('custom:hammer two gold bars into a golden bowl');
+    test('a bowl banked with its water in it is taken back', () => {
+        const filled = { stage: LQ_STAGE.FILLED_BOWL, invIds: [LQ_ID.BOOK_OF_BINDING], bankIds: [LQ_ID.GOLD_BOWL_BLESSED_PURE] };
+        expect(withdrawn(filled, [])).toEqual([{ name: 'Golden bowl', id: LQ_ID.GOLD_BOWL_BLESSED_PURE, qty: 1 }]);
     });
 
     test('a banked Book of Binding is taken back rather than bought with seven more gems', () => {

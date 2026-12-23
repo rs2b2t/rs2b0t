@@ -47,6 +47,7 @@ import {
     ORB_RUNE_KIT,
     RUNE_KIT,
     SHOP_GP,
+    bankOnly,
     banked,
     coinTopUp,
     deposit,
@@ -98,7 +99,7 @@ function inTheOpen(snap: QuestSnapshot, whenOpen: QuestStep): QuestStep {
 }
 
 // Why: Each leg has different fixed-slot costs, so food limits are set per leg from the remaining inventory space.
-const FOOD = { jungle: 4, trials: 3, fight: 9 } as const;
+const FOOD = { jungle: 4, trials: 7, fight: 9 } as const;
 
 const CHOP_KIT = [
     { item: { id: LQ_ID.RUNE_AXE, name: LQ_ITEM.RUNE_AXE }, qty: 1 },
@@ -212,13 +213,15 @@ function descentKit(snap: QuestSnapshot): QuestStep | null {
     return offIsland(snap, gateKit(snap));
 }
 
-/** Everything the trials swallow in one go, none of which can be fetched from inside. */
+// Why: the book lies short of the magic gate, so the orb, its cast and the rope wait in the bank and food goes in their slots.
+
+/** Everything the way to the Book of Binding swallows, none of which can be fetched from inside. */
 function trialsKit(snap: QuestSnapshot): QuestStep | null {
     return sourceBankOnly(snap, BANK_ONLY_KIT)
         ?? sourceFrom(snap, RUNE_KIT, LQ_SHOP.MAGIC_GUILD, SHOP_GP.MAGIC_GUILD, LEG_BANK.runes)
         ?? sourceGems(snap, LEG_BANK.karamja)
-        ?? fromShop(snap, TRIALS_KIT)
-        ?? gateKit(snap);
+        ?? bankOnly(snap, { id: LQ_ID.LOCKPICK, name: LQ_ITEM.LOCKPICK }, 1)
+        ?? sourcePickaxe(snap, LEG_BANK.karamja);
 }
 
 // Why: At level 70, three flasks keep Protect from Melee active through the three aggressive guardians.
@@ -288,11 +291,12 @@ function foodFor(snap: QuestSnapshot, stage: number): number {
     if (held(snap, LQ_ID.BOOK_OF_BINDING) > 0 || stage >= LQ_STAGE.ENTER_LOWER_DUNGEON) {
         return FOOD.fight;
     }
-    if (stage === LQ_STAGE.ASKED_GUJUO_WATER && held(snap, LQ_ID.GOLD_BOWL_BLESSED) && !held(snap, LQ_ID.HOLLOW_REED)) {
+    if (stage >= LQ_STAGE.ASKED_GUJUO_WATER) {
+        // Why: the runes and the gems for the book can leave less room than the float wants, and one slot has to stay free for what the leg picks up.
         const foodSlots = heldFood(snap) + (snap.freeSlots ?? 28) - 1;
         return Math.max(0, Math.min(FOOD.trials, foodSlots));
     }
-    return stage >= LQ_STAGE.ASKED_GUJUO_WATER ? FOOD.trials : FOOD.jungle;
+    return FOOD.jungle;
 }
 
 // Why: the blessing is a prayer roll that takes 5 points a miss and refuses below 42, so the leg needs a flask as much as the demon does; a plain bowl in the pack says it hasn't happened yet.
@@ -409,11 +413,9 @@ function drawKnown(snap: QuestSnapshot, items: readonly LqItem[]): QuestStep | n
 
 /** A bowl forged earlier and left in the bank, the one with the least left to do first. */
 function bankedBowl(snap: QuestSnapshot): QuestStep | null {
-    // Why: at stage 8 a filled bowl in the pack goes straight to the trials, past the check for their kit.
-    const filled = (snap.stage ?? 0) >= LQ_STAGE.FILLED_BOWL;
     return drawKnown(snap, [
         { id: LQ_ID.GOLD_BOWL_BLESSED, name: LQ_ITEM.GOLD_BOWL_BLESSED },
-        ...(filled ? [{ id: LQ_ID.GOLD_BOWL_BLESSED_PURE, name: LQ_ITEM.GOLD_BOWL_BLESSED_PURE }] : []),
+        { id: LQ_ID.GOLD_BOWL_BLESSED_PURE, name: LQ_ITEM.GOLD_BOWL_BLESSED_PURE },
         { id: LQ_ID.GOLD_BOWL, name: LQ_ITEM.GOLD_BOWL }
     ]);
 }
@@ -425,7 +427,7 @@ function bookOrKit(snap: QuestSnapshot): QuestStep | null {
 
 function stageBowl(snap: QuestSnapshot): QuestStep {
     if (held(snap, LQ_ID.GOLD_BOWL_BLESSED_PURE) > 0) {
-        return step('douse the flames and use the Book of Binding', bookLeg);
+        return stageBook(snap);
     }
     if (held(snap, LQ_ID.GOLD_BOWL_BLESSED) === 0 && held(snap, LQ_ID.GOLD_BOWL) === 0) {
         const forged = bankedBowl(snap);
@@ -442,17 +444,19 @@ function stageBowl(snap: QuestSnapshot): QuestStep {
     if (held(snap, LQ_ID.GOLD_BOWL) > 0) {
         return step('have Gujuo bless the golden bowl', blessBowl);
     }
+    const bookHeld = held(snap, LQ_ID.BOOK_OF_BINDING) > 0;
+    // Why: the trials ask for no water, and the trip for the fight kit after them boils a filled bowl dry, so the book comes before the pool.
+    // Why: the book is gone once the demon it calls is dead, and nothing sells the gems for another.
+    if (!bookHeld && (snap.stage ?? 0) < LQ_STAGE.DEFEATED_NEZI_FIRE) {
+        return stageBook(snap);
+    }
     // Why: `jungle_tree` evaporates a filled bowl on every chop, so the last errand off the island runs before the pool.
-    // Why: the gems and the wall runes are spent by the time the book is in the pack and gone from it once the book is read, so asking for them again sends the run back for things nothing sells.
     // Why: with the book in hand the next thing after the fill is a level-187 demon, and the bowl is still empty here, so this is the last free bank trip.
-    const errands = held(snap, LQ_ID.BOOK_OF_BINDING) > 0
-        ? upkeep(snap, FOOD.fight, FIGHT_POTS)
-        : (snap.stage ?? 0) >= LQ_STAGE.DEFEATED_NEZI_FIRE ? null : bookOrKit(snap);
-    const off = offIsland(snap, errands);
+    const off = bookHeld ? offIsland(snap, upkeep(snap, FOOD.fight, FIGHT_POTS)) : null;
     if (off) {
         return off;
     }
-    if (held(snap, LQ_ID.BOOK_OF_BINDING) > 0 && potsHeld(snap) === 0) {
+    if (bookHeld && potsHeld(snap) === 0) {
         return inTheOpen(snap, prepareItem('Prayer potion(4)', FIGHT_POTS));
     }
     if (held(snap, LQ_ID.HOLLOW_REED) === 0) {
