@@ -1,9 +1,8 @@
 import Tile from '../../geometry/Tile.js';
 
 export const STALL_TILE = new Tile(2667, 3310, 0);
-// Why: the stall and the crates hide STAND from every guard, and a guard often sees STAND_ALT.
-export const STAND = new Tile(2669, 3310, 0);
-export const STAND_ALT = new Tile(2668, 3312, 0);
+export const STAND = new Tile(2668, 3312, 0);
+export const STAND_ALT = new Tile(2669, 3310, 0);
 export const FLEE_TILE = new Tile(2655, 3298, 0);
 export const STALL_NAME = 'Baker\'s stall';
 export const STALL_OP = 'Steal from';
