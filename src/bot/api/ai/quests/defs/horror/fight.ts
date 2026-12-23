@@ -22,7 +22,7 @@ const MAGIC_TAB = 6;
 /** The attackable junior. jr1..jr3 are the 3 ticks of its spawn animation. */
 const DAGANNOTH_JR = 1347;
 
-// Why: `npc_max_dealt` zeroes every hit the current form isn't weak to, so the form's npc id from `npc_changetype` picks the spell.
+// Why: `pvm_magic_damage` zeroes every hit the current form isn't weak to, so the form's npc id from `npc_changetype` picks the spell.
 
 // The mother's 6 forms.
 export const FORM_ELEMENT: Record<number, 'Wind' | 'Water' | 'Earth' | 'Fire'> = {

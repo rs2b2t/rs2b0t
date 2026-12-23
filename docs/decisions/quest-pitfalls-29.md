@@ -88,8 +88,8 @@ the quest only happens to expose, and reaching a seam and Iban's temple are on t
   dialogue. Match the guide by id. The same holds for the four "Orb of light" and two of
   the three "Paladin's badge".
 - **The corridor traps cannot be routed around, only suspended.** `[timer,upass_trap]` is set to one tick
-  across map squares `0_37_151` and `0_38_151` and takes `hp/10 + 1` on a spear or 8% of base hitpoints on a
-  spring for every tick ended on one. Twenty trap tiles were lifted out of the map and given to the
+  across map squares `0_37_151` and `0_38_151` and takes 15% of current hitpoints + 1 on a spear or
+  20% + 1 on a spring for every tick ended on one. Twenty trap tiles were lifted out of the map and given to the
   pathfinder as avoid-zones: every route failed, and probing them one at a time showed each tile alone severs
   a route. The corridor is a single tile wide at every trap. Three runs died there with a full pack. A
   normal `[timer,…]` only runs under `canAccess()`, so an open quest journal stops all of it.

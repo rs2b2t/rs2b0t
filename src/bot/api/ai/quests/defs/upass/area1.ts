@@ -27,7 +27,7 @@ export function orbsHeld(snap: QuestSnapshot): number {
     return countHeld(snap, UP_ORBS);
 }
 
-// Why: `[timer,upass_trap]` is set to 1 tick across map squares 0_37_151 and 0_38_151 and hits for `hp/10 + 1` on a spear and `base_hp*8/100 + 1` on a spring whenever you end a tick on one, and the corridor is a single tile wide at every one of the 20 trap tiles.
+// Why: `[timer,upass_trap]` is set to 1 tick across map squares 0_37_151 and 0_38_151 and hits for `hp*15/100 + 1` on a spear and `hp*20/100 + 1` on a spring, both on current hitpoints, whenever you end a tick on one, and the corridor is a single tile wide at every one of the 20 trap tiles.
 // Why: so the corridor is crossed like the spiked grid, on an op-click with the journal held open, which suspends the timer. No plain walks: `MoveClickHandler` clears the modal on any move that isn't an op-click, and the walker re-clicks every few tiles.
 
 // Why: Op-clicks require a loc in the build area, so traverse the long corridor through its stepping stones, traps, and tablets.

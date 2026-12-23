@@ -1,5 +1,6 @@
 import { QUEST_RATIONS } from '../../food.js';
 import { Reachability } from '../../../../../event/webwalk/geometry/Reachability.js';
+import { Skills } from '../../../../skills/Skills.js';
 import { customStep as custom, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
@@ -363,5 +364,13 @@ export const upass: QuestModule = {
     readProgress: readUpassProgress,
     // Why: the corridor traps are timer damage on chokepoint tiles, and avoiding those tiles deletes 4 of the 6 routes through the orb corridor because the traps sit in the only walkable squares, so the eat threshold is high.
     sustain: { foods: QUEST_RATIONS, eatBelowHp: 0.8 },
+    // Why: `upass_ledge` rolls `stat_random(agility, 10, 260)`, and a fall lands back on the cage side of the lock and the dig.
+    warnReadiness: () => {
+        const agility = Skills.level('agility');
+        return agility < 50
+            ? `Agility ${agility}: the ledge out of the cages fails about half the time at 50 and two times in three at 30, `
+                + 'and each fall costs 5 hitpoints and the cage lock and the dig over again.'
+            : null;
+    },
     decide
 };

@@ -18,12 +18,12 @@ const REINFORCE = 'Reinforce';
 const WALL_RADIUS = 8;
 const EAT_AT_MISSING = 12;
 /** Ticks one visit to the temple is given before the step reports back. */
-const BUILD_GUARD = 3000;
+const BUILD_GUARD = 2500;
 /** Consecutive idle ticks that mean the server-side build loop has stopped. */
 const IDLE_TO_RECLICK = 3;
-// Why: the leg builds sanctity before it strikes, and the climb from cold is about 200 ticks on its own, so the budget covers both.
+// Why: the leg builds sanctity before it strikes, and a build action takes 4 ticks and can fail, so the climb from cold is about 765 ticks at Crafting 20 and the budget covers both.
 /** Ticks the sanctity climb and the altar's own 3-tick firemaking loop share. */
-const LIGHT_GUARD = 500;
+const LIGHT_GUARD = 1200;
 const OUT_OF_RESOURCES = /material resource pool/i;
 
 export const templeRepaired = (): number => reader.varp(SM_VARP.TEMPLE_REPAIRED);
@@ -135,7 +135,8 @@ export async function repairTemple(log: (m: string) => void): Promise<boolean> {
     let built = false;
     let lastSanctity = templeSanctity();
     let lastPool = templeResources();
-    for (let i = 0; i < BUILD_GUARD; i++) {
+    const started = Game.tick();
+    while (Game.tick() - started < BUILD_GUARD) {
         if (EventSignal.pending()) {
             log('yielding to a random event mid-build');
             return false;
@@ -174,8 +175,6 @@ export async function repairTemple(log: (m: string) => void): Promise<boolean> {
         }
         if (hungry()) {
             await Sustain.run();
-            idle = 0;
-            continue;
         }
         if (now - reported >= 100) {
             reported = now;
@@ -237,7 +236,12 @@ export async function lightAltar(log: (m: string) => void): Promise<boolean> {
     }
     let lastTick = -1;
     let reported = -1;
-    for (let i = 0; i < LIGHT_GUARD; i++) {
+    const started = Game.tick();
+    while (Game.tick() - started < LIGHT_GUARD) {
+        if (EventSignal.pending()) {
+            log('yielding to a random event before the altar is lit');
+            return false;
+        }
         const now = Game.tick();
         if (now === lastTick) {
             await Execution.delayTicks(1);
@@ -257,6 +261,9 @@ export async function lightAltar(log: (m: string) => void): Promise<boolean> {
         if (boxText() !== null) {
             await clearBox();
             continue;
+        }
+        if (hungry()) {
+            await Sustain.run();
         }
         if (now - reported >= 100) {
             reported = now;

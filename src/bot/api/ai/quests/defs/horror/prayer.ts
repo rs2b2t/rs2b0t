@@ -91,7 +91,8 @@ export function killTicks(magic: number, juniorFirst: boolean): number | null {
     const chance = rollChance((magic + 8) * 64, juniorFirst ? JUNIOR_DEF_ROLL : MOTHER_DEF_ROLL);
     // Why: the mother takes spells in 4 of her 6 colours, the junior in all of its one.
     const hit = juniorFirst ? tier.max[0] : tier.max.reduce((a, b) => a + b, 0) / tier.max.length;
-    const perTick = chance * hit / 2 / CAST_TICKS * (juniorFirst ? 1 : 4 / 6);
+    // Why: `pvm_magic_damage` deals the full maximum on the mother's own element, and an even roll from 0 on the junior.
+    const perTick = chance * (juniorFirst ? hit / 2 : hit * 4 / 6) / CAST_TICKS;
     return SPAWN_TICKS + Math.ceil(HITPOINTS / perTick);
 }
 

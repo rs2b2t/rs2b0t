@@ -4,7 +4,7 @@ import { questRecord } from '../../data/quests.js';
 import { bankedId, heldId, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
 import { FALADOR_WEST_BANK, BOY, EXPERIMENT_NAMES, FIRE_STAVES, SHOP_GP, THESSALIA, WH_NAME, WH_OBJ, WYDIN, ZAFF, inGarden, inShed } from './areas.js';
 import { fountainKey, killExperiment, takeBall, leaveGarden } from './garden.js';
-import { diaryWanted, dropStaleMagnet, fetchDiary, fetchMagnet, readDiary, takeDoorKey, unlockBackDoor } from './house.js';
+import { diaryWanted, fetchDiary, fetchMagnet, readDiary, takeDoorKey, unlockBackDoor } from './house.js';
 import { WH_STAGE, readWitchsHouseProgress } from './journal.js';
 
 export { WH_STAGE, parseWitchsHouseJournal, readWitchsHouseProgress } from './journal.js';
@@ -86,9 +86,6 @@ export function decide(snap: QuestSnapshot): QuestStep {
                 return { kind: 'withdraw', items: [{ name: 'Magnet', id: WH_OBJ.MAGNET, qty: 1 }], bank: FALADOR_WEST_BANK };
             }
             return custom('search the cellar cupboard for the magnet', fetchMagnet);
-        }
-        if (stage === WH_STAGE.STARTED) {
-            return custom('drop the magnet the cupboard will not replace', dropStaleMagnet);
         }
         // Why: the cheese is spent luring the mouse, so a bot caught before the magnet lands comes back holding the magnet and nothing to lure with.
         if (heldId(snap, WH_OBJ.CHEESE) === 0) {

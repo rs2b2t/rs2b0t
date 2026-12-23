@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
 import { Equipment } from '#/bot/api/equipment/Equipment.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
 import { stubProps } from '../../../lib/stubSingletons.js';
 import { UP_ITEM, UP_TILE } from '#/bot/api/ai/quests/defs/upass/areas.js';
 import { decide, upass } from '#/bot/api/ai/quests/defs/upass/index.js';
@@ -54,6 +55,20 @@ function snapshot(over: Partial<QuestSnapshot> & {
 const nameOf = (step: unknown): string => (step as { name?: string }).name ?? '';
 const kindOf = (step: unknown): string => (step as { kind: string }).kind;
 const reasonOf = (step: unknown): string => (step as { reason?: string }).reason ?? '';
+
+describe('Underground Pass readiness', () => {
+    // Why: `upass_ledge` rolls `stat_random(agility, 10, 260)`, which lands about half the time at 50.
+    test.each([[30, true], [49, true], [50, false], [80, false]])('at Agility %i the ledge warning is %p', (agility, warns) => {
+        const undo = stubProps(Skills, { level: name => name === 'agility' ? agility : 1 });
+        try {
+            const note = upass.warnReadiness?.();
+            if (warns) expect(note).toContain(`Agility ${agility}: the ledge`);
+            else expect(note).toBeNull();
+        } finally {
+            undo();
+        }
+    });
+});
 
 describe('Underground Pass decide()', () => {
     test('claims the cavern on a cold start, including the cage, platforms and dwarf camp', () => {

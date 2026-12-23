@@ -335,7 +335,7 @@ describe('Horror from the Deep module', () => {
 
 describe('Dagannoth mother forms', () => {
     test('every form the npc can take is either answerable or named immune', () => {
-        // Why: `npc_max_dealt` zeroes any hit off the current form's weakness, so a form missing from both tables stalls the fight with no message.
+        // Why: `pvm_magic_damage` zeroes any hit off the current form's weakness, so a form missing from both tables stalls the fight with no message.
         for (const id of MOTHER_IDS) {
             expect(FORM_ELEMENT[id] !== undefined || IMMUNE_FORMS.has(id)).toBe(true);
         }

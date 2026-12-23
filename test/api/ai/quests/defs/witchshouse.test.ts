@@ -95,9 +95,12 @@ describe('witchshouse gets into the house before anything else', () => {
 });
 
 describe('witchshouse unlocks the back door', () => {
-    test('a magnet carried into stage 1 is dropped so the cupboard will hand one out', () => {
-        const step = decide(snap({ stage: WH_STAGE.STARTED, worn: [WH_OBJ.GLOVES], ids: [WH_OBJ.DOOR_KEY, WH_OBJ.MAGNET] }));
-        expect(named(step)).toContain('drop the magnet');
+    // Why: `ball_journal.rs2` shows stages 1 and 2 as one page, so a magnet fresh from the cupboard still reads as stage 1.
+    test('a magnet held on the stage 1 page goes to the mouse', () => {
+        const ids = [WH_OBJ.DOOR_KEY, WH_OBJ.MAGNET];
+        const state = { stage: WH_STAGE.STARTED, worn: [WH_OBJ.GLOVES] };
+        expect(decide(snap({ ...state, ids }))).toMatchObject({ kind: 'buy', item: 'Cheese' });
+        expect(named(decide(snap({ ...state, ids: [...ids, WH_OBJ.CHEESE] })))).toContain('lure the mouse');
     });
 
     test('a banked magnet is withdrawn, since the cupboard gives none while one is owned anywhere', () => {
