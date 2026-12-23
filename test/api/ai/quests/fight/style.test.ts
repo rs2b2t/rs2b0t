@@ -2,11 +2,12 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { COVERS } from '#/bot/api/ai/quests/fight/covers.js';
 import { foeByNpc } from '#/bot/api/ai/quests/fight/melee.js';
-import { fightStyle, fightSupplies, kittedSupplies, packedStyle, stillShooting, type OpenFight } from '#/bot/api/ai/quests/fight/style.js';
+import { armedSupplies, fightStyle, fightSupplies, kittedSupplies, packedStyle, stillShooting, type OpenFight } from '#/bot/api/ai/quests/fight/style.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 
 const WARLORD: OpenFight = { melee: { foe: foeByNpc(477)!, flick: true }, cast: [{ npc: 477 }], cover: COVERS.khazardWarlord };
 const RUNE_SCIMITAR = 1333;
+const MITHRIL_SCIMITAR = 1329;
 const RUNE_PLATEBODY = 1127;
 const DAD: OpenFight = { melee: { foe: foeByNpc(1125)!, flick: true }, cast: [{ npc: 1125, hitpoints: 105, healTicks: 10 }], cover: COVERS.dad };
 
@@ -98,6 +99,22 @@ describe('fight style', () => {
 
         test('names the Magic level that wins where neither way does', () => {
             expect(fightSupplies(armed(12, 1), MORDRED)).toMatchObject({ kind: 'wait', reason: expect.stringMatching(/; Strikes win from Magic 9$/) });
+        });
+
+        test('one met on the way takes the weapon first and then food for all of them, and nothing once the pack wins them', () => {
+            const at = (lobsters: number, over: Partial<QuestSnapshot> = {}): QuestSnapshot =>
+                armed(20, 1, { ...packed(['lobster', lobsters]), freeSlots: 28 - lobsters, bank: new Map([['lobster', 50]]), ...over });
+            const drawn = (after: OpenFight[]): number => {
+                const step = armedSupplies(at(0), BAT, undefined, [], after);
+                return step?.kind === 'withdraw' ? step.items[0]!.qty as number : 0;
+            };
+            const one = drawn([]);
+            const three = drawn([BAT, BAT]);
+            expect(three).toBeGreaterThan(one);
+            expect(armedSupplies(at(one), BAT)).toBeNull();
+            expect(armedSupplies(at(one), BAT, undefined, [], [BAT, BAT])).toMatchObject({ kind: 'withdraw' });
+            expect(armedSupplies(at(three), BAT, undefined, [], [BAT, BAT])).toBeNull();
+            expect(armedSupplies(at(three, { wornIds: new Set(), invIds: new Map([[MITHRIL_SCIMITAR, 1]]) }), BAT)).toMatchObject({ kind: 'equip', item: 'Mithril scimitar' });
         });
 
         test('takes the melee kit out of the bank only for a fight by hand', () => {

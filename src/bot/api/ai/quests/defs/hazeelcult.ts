@@ -496,7 +496,6 @@ export const hazeelcult: QuestModule = {
     record: questRecord('hazeelcult'),
     bank: BANK,
     hops: HOPS,
-    food: 6,
     tools: [ARMOUR_NAME.toLowerCase()],
     readProgress: readHazeelProgress,
     // Why: the quest ends in the mansion, but a run killed and resumed mid-fight can finish holding the armour inside the hideout, which has no walking exit.
