@@ -15,6 +15,7 @@ const MAGIC_VARP = 95;
 const SELF_SLOT = 5;
 /** A rate-4 melee npc in the combat table. */
 const WARLORD = 477;
+const startTick = BotHost.tickCount;
 
 let sent: string[] = [];
 let up = false;
@@ -69,6 +70,7 @@ afterEach(() => {
     PrayerFlick.stop();
     for (let i = 0; i < 4; i++) tick();
     mock.restore();
+    BotHost.tickCount = startTick;
     Object.defineProperty(Scheduler, 'active', { configurable: true, writable: true, value: null });
 });
 
