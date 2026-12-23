@@ -96,7 +96,7 @@ export function warnReadiness(): string | null {
     const prayer = Skills.level('prayer');
     if (prayer < 37) {
         return `Scorpion Catcher: Prayer ${prayer}, 31 opens the monastery, but the blue dragons between the`
-            + ' dusty-key gate and the coffins hit 30 through Protect from Magic at 37 and 50 without it';
+            + ' dusty-key gate and the coffins breathe for up to 50, which Protect from Magic at 37 holds to 10';
     }
     return null;
 }

@@ -6,7 +6,6 @@ import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs, type Loc } from '../../../../locs/Locs.js';
 import { Npcs, talkOp, type Npc } from '../../../../npcs/Npcs.js';
-import { Prayer, PROTECT_FROM_MAGIC } from '../../../../prayer/Prayer.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import type Tile from '../../../../../geometry/Tile.js';
@@ -14,6 +13,7 @@ import { driveDialog } from '../../exec/primitives.js';
 import { takeJailKey } from '../../exec/jailer.js';
 import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
 import type { FightStyle } from '../../fight/style.js';
+import { protectedWalk } from '../../prayer.js';
 import { SC_ID, SC_TILE, VELRAK } from './areas.js';
 
 const WALK_MS = 300_000;
@@ -168,22 +168,17 @@ function inDeepDungeon(): boolean {
     return at.x <= 2880 || (at.x >= 2890 && at.x <= SC_TILE.DEEP_DUNGEON.x && at.z <= 9815);
 }
 
-// Why: blue dragons hit 30 through the corridor between the gate and the coffins and 50 when they roll through the defence check, which Protect from Magic caps at 10.
-// Why: nothing behind the coffin wall breathes and the catch in there runs for minutes, so the prayer comes down at the wall.
+/** They see four tiles, and the walk covers two a tick. */
+const DRAGON_NEAR = 8;
+const dragonNear = (): boolean => Npcs.query().name('Blue dragon').within(DRAGON_NEAR).nearest() !== null;
 
-async function dragonGuard(on: boolean, log: (m: string) => void): Promise<void> {
-    if (Prayer.active(PROTECT_FROM_MAGIC) === on) {
-        return;
-    }
-    if (await Prayer.set(PROTECT_FROM_MAGIC, on)) {
-        log(`scorpcatcher: Protect from Magic ${on ? 'on for the dragon corridor' : 'off past the coffin wall'}`);
-    }
-}
+// Why: a blue dragon breathes for 30, or 50 through a failed defence roll, and Protect from Magic caps that at 10; the demons, knights and spiders beyond them only swing, which the quest's own Protect from Melee stops.
+/** Walks the corridor between the gate and the coffins under Protect from Magic while a dragon is near. */
+const walkPastDragons = (dest: Tile, log: (m: string) => void): Promise<boolean> => protectedWalk('magic', dragonNear, () => walkTo(dest, 0, log));
 
 /** Through the dusty-key gate into the blue dragon half of Taverley Dungeon. */
 export async function enterDeepDungeon(jailer: FightStyle, log: (m: string) => void): Promise<boolean> {
     if (inDeepDungeon()) {
-        await dragonGuard(!inSecretRoom(), log);
         return true;
     }
     if (!(await fetchDustyKey(log, jailer))) {
@@ -192,7 +187,6 @@ export async function enterDeepDungeon(jailer: FightStyle, log: (m: string) => v
     if (!(await walkTo(SC_TILE.DEEP_GATE, 0, log))) {
         return false;
     }
-    await dragonGuard(true, log);
     log('scorpcatcher: unlocking the deep dungeon gate');
     return unlockWithKey(SC_ID.DUSTY_KEY, SC_ID.DEEP_GATE, inDeepDungeon, 'deep dungeon gate', log);
 }
@@ -204,14 +198,8 @@ export async function leaveDeepDungeon(log: (m: string) => void): Promise<boolea
     if (!inDeepDungeon()) {
         return true;
     }
-    if (!(await walkTo(SC_TILE.DEEP_DUNGEON, 0, log))) {
-        return false;
-    }
-    const out = await openLoc(SC_ID.DEEP_GATE, 'Open', () => !inDeepDungeon(), 'deep dungeon gate', log);
-    if (out) {
-        await dragonGuard(false, log);
-    }
-    return out;
+    return await walkPastDragons(SC_TILE.DEEP_DUNGEON, log)
+        && openLoc(SC_ID.DEEP_GATE, 'Open', () => !inDeepDungeon(), 'deep dungeon gate', log);
 }
 
 function inSecretRoom(): boolean {
@@ -224,24 +212,15 @@ function inSecretRoom(): boolean {
 /** Search the old wall by the 2 coffins, in or out of the secret room. */
 export async function crossSecretWall(inward: boolean, log: (m: string) => void): Promise<boolean> {
     if (inSecretRoom() === inward) {
-        await dragonGuard(!inward, log);
         return true;
     }
-    const stand = inward ? SC_TILE.SECRET_WALL : SC_TILE.SECRET_ROOM;
-    if (!(await walkTo(stand, 0, log))) {
+    if (!(await (inward ? walkPastDragons(SC_TILE.SECRET_WALL, log) : walkTo(SC_TILE.SECRET_ROOM, 0, log)))) {
         return false;
-    }
-    // Why: the wall teleports, so the corridor arrives in 1 tick and the prayer has to be up before the Search.
-    if (!inward) {
-        await dragonGuard(true, log);
     }
     log(`scorpcatcher: searching the old wall to get ${inward ? 'into' : 'out of'} the secret room`);
     if (!(await openLoc(SC_ID.SECRET_WALL, 'Search', () => inSecretRoom() === inward, 'old wall', log))) {
         return false;
     }
     await settleScene();
-    if (inward) {
-        await dragonGuard(false, log);
-    }
     return true;
 }
