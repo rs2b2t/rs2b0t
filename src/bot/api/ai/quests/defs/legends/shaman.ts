@@ -70,7 +70,8 @@ export async function enterShamanCave(log: (m: string) => void): Promise<boolean
 }
 
 // Why: "Who are you?" unlocks Gujuo's pure-water branch and must be asked before the water question.
-const UNGADULU_PREFER = ['Who are you?', 'Where do I get pure water from?'];
+// Why: while another player stands in the ring the flames ask first, and their only other answer is a leap into the fire.
+export const UNGADULU_PREFER = ['Who are you?', 'Where do I get pure water from?', "Attract the shaman's attention."];
 
 /** Talk to Ungadulu through the flames until he has named the sacred water. */
 export async function speakToUngadulu(log: (m: string) => void): Promise<boolean> {
