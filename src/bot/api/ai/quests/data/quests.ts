@@ -414,8 +414,8 @@ const records = [
     },
     {
         id: 'itgronigen', name: 'Observatory Quest', questPoints: 2,
-        // Why: the server gates nothing (`craft_telescope_disc` has no level check), but the quest is listed at Crafting 10 and the eligibility view should say so.
-        requirements: { skills: [{ skill: 'crafting', level: 10 }] },
+        // Why: other quest lists say Crafting 10, and the server asks for none: `craft_telescope_disc` has no level check.
+        requirements: {},
         // Why: the professor takes the planks, bar, glass and mould one stage at a time and deletes each, so a provisioning list would re-fetch items already spent.
         // Why: the module sources every one of them itself, bank first.
         items: []
@@ -644,8 +644,8 @@ const records = [
             skills: [
                 { skill: 'crafting', level: 20 },
                 { skill: 'agility', level: 32 },
-                { skill: 'smithing', level: 4 },
-                { skill: 'mining', level: 4 }
+                // Why: the bronze wire. Jiminua sells its bar, so no Mining is asked for.
+                { skill: 'smithing', level: 4 }
             ],
             quests: ['junglepotion']
         },
