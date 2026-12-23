@@ -131,7 +131,7 @@ describe('stealCakes driver', () => {
         cakeCount = 0;
         inCombat = false;
         stallStocked = true;
-        playerTile = new Tile(2668, 3312, 0);
+        playerTile = new Tile(2669, 3310, 0);
         walks = [];
         clicks = 0;
         chatHandler = null;
@@ -153,14 +153,25 @@ describe('stealCakes driver', () => {
     test('claims the stand when off it, then steals', async () => {
         playerTile = new Tile(2660, 3308, 0);
         expect(await stealCakes(opts())).toBe('stocked');
-        expect(walks[0]).toBe('2668,3312');
+        expect(walks[0]).toBe('2669,3310');
+    });
+
+    test('leaves the stand the guards see before the first click', async () => {
+        playerTile = new Tile(2668, 3312, 0);
+        const clickedFrom: string[] = [];
+        onClick = () => {
+            clickedFrom.push(`${playerTile.x},${playerTile.z}`);
+            cakeCount++;
+        };
+        expect(await stealCakes(opts({ fillTo: 2 }))).toBe('stocked');
+        expect(clickedFrom).toEqual(['2669,3310', '2669,3310']);
     });
 
     test('a fallen-short claim far from the stall does NOT click — re-claims instead', async () => {
         playerTile = new Tile(2655, 3298, 0);
         walkFails = 1;
         expect(await stealCakes(opts())).toBe('stocked');
-        expect(walks.slice(0, 2)).toEqual(['2668,3312', '2668,3312']);
+        expect(walks.slice(0, 2)).toEqual(['2669,3310', '2669,3310']);
         expect(clicks).toBe(5);
     });
 
@@ -173,7 +184,7 @@ describe('stealCakes driver', () => {
         expect(clicks).toBe(1);
     });
 
-    test('three silent refusals swap to the SE stand, then stealing resumes there', async () => {
+    test('three silent refusals swap to the north stand, then stealing resumes there', async () => {
         let refused = 0;
         onClick = () => {
             say('You attempt to steal a cake from the baker\'s stall.');
@@ -186,11 +197,11 @@ describe('stealCakes driver', () => {
         const resets: number[] = [];
         expect(await stealCakes(opts({ onReset: () => resets.push(clicks) }))).toBe('stocked');
         expect(resets).toEqual([3]);
-        expect(walks).toContain('2669,3310');
-        expect(walks[walks.length - 1]).toBe('2669,3310');
+        expect(walks).toContain('2668,3312');
+        expect(walks[walks.length - 1]).toBe('2668,3312');
     });
 
-    test('a second watched streak swaps back to the north stand', async () => {
+    test('a second watched streak swaps back to the first stand', async () => {
         let refused = 0;
         onClick = () => {
             say('You attempt to steal a cake from the baker\'s stall.');
@@ -202,8 +213,7 @@ describe('stealCakes driver', () => {
         };
         expect(await stealCakes(opts({ fillTo: 2 }))).toBe('stocked');
         const swaps = walks.filter(w => w === '2669,3310' || w === '2668,3312');
-        expect(swaps[0]).toBe('2669,3310');
-        expect(swaps[1]).toBe('2668,3312');
+        expect(swaps).toEqual(['2668,3312', '2669,3310']);
     });
 
     test('the lockout message parks clicks until the 10-tick window passes', async () => {
