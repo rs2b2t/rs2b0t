@@ -54,6 +54,8 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
 }
 
 export const ernest: QuestModule = {
+    // Why: the server answers each blow with an attack click of its own, which replaces the click on the closet door or the tube.
+    autoRetaliate: false,
     record: questRecord('haunted'),
     bank: EC_TILE.DRAYNOR_BANK,
     // Why: the record lists the 3 parts as acquirable, and the engine would call a gather fn, skipping decide(), while any is missing, fetching the oil can before Veronica is spoken to.
