@@ -151,6 +151,8 @@ const ENTRY_DOOR_STAND = new Tile(2575, 9861, 0);
 const BAXTORIAN_CRATE_STAND = new Tile(2588, 9888, 0);
 const SOUTH_DOOR_STAND = new Tile(2568, 9892, 0);
 const SOUTH_DOOR_NORTH_STAND = new Tile(2568, 9894, 0);
+const KEY_USES = 3;
+const KEY_WAIT_MS = 4000;
 const PUZZLE_DOOR_STAND = new Tile(2566, 9900, 0);
 const PUZZLE_DOOR_NORTH_STAND = new Tile(2566, 9902, 0);
 const PILLAR_STAND = new Tile(2563, 9911, 0);
@@ -869,12 +871,17 @@ async function barrelEscape(log: (message: string) => void): Promise<boolean> {
     return Execution.delayUntil(() => waterfallArea(Game.tile()) === 'mainland', 15_000);
 }
 
-async function crossKeyedDoor(stand: Tile, arrived: () => boolean, log: (message: string) => void): Promise<boolean> {
+// Why: the server drops a use sent while the last bite is still being eaten, and at the south door every tick spent waiting is a fire giant's.
+export async function crossKeyedDoor(stand: Tile, arrived: () => boolean, log: (message: string) => void): Promise<boolean> {
     if (!(await Traversal.walkResilient(stand, { radius: 1, attempts: 3, timeoutMs: 90_000, log }))) return false;
-    const door = Locs.query().where(loc => loc.id === LOC.KEYED_DOOR).within(4).nearest();
-    const key = liveItem(ITEM.BAXTORIAN_KEY);
-    if (!door || !key || !(await key.useOn(door))) return false;
-    return Execution.delayUntil(arrived, 12_000);
+    for (let use = 0; use < KEY_USES && !EventSignal.pending(); use++) {
+        const door = Locs.query().where(loc => loc.id === LOC.KEYED_DOOR).within(4).nearest();
+        const key = liveItem(ITEM.BAXTORIAN_KEY);
+        if (!door || !key || !(await key.useOn(door))) return false;
+        if (await Execution.delayUntil(arrived, KEY_WAIT_MS)) return true;
+        log('the key did nothing on the door');
+    }
+    return false;
 }
 
 async function exitWaterfallDungeon(log: (message: string) => void): Promise<boolean> {
