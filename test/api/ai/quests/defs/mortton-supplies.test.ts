@@ -1,14 +1,20 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 
-import { SM_ID, SM_STAGE } from '#/bot/api/ai/quests/defs/mortton/areas.js';
+import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { SM_ID, SM_STAGE, SM_TILE } from '#/bot/api/ai/quests/defs/mortton/areas.js';
 import {
     ashesShort,
     dosesNeeded,
     logsShort,
+    makeAshes,
     serumDoses,
     serumsShort
 } from '#/bot/api/ai/quests/defs/mortton/supplies.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { Input } from '#/bot/input/Input.js';
+import { stubProps } from '../../../../lib/stubSingletons.js';
 
 function pack(invIds: [number, number][] = []): QuestSnapshot {
     return {
@@ -94,5 +100,46 @@ describe('ashes and logs', () => {
     test('a stacked pyre retires the spare too', () => {
         expect(logsShort(pack([[SM_ID.SERUM3, 2]]), SM_STAGE.LOGS_ON_PYRE)).toBe(0);
         expect(logsShort(pack([[SM_ID.SERUM3, 2]]), SM_STAGE.LIT_PYRE)).toBe(0);
+    });
+});
+
+describe('the logs beside the Varrock bank', () => {
+    const undo: (() => void)[] = [];
+    afterEach(() => undo.splice(0).reverse().forEach(fn => fn()));
+
+    // Why: a refused click waits for nothing, and a loop that goes round on it in the same tick freezes the page until its time is up.
+    test('a refused Take is tried again on the next tick', async () => {
+        let ticks = 0;
+        let logs = 0;
+        const tries: number[] = [];
+        undo.push(
+            stubProps(performance, { now: () => ticks * 600 }),
+            stubProps(Execution, {
+                delayTicks: async n => { ticks += n; },
+                delayUntil: async (cond, ms = 6000) => {
+                    for (let i = 0; i < Math.ceil(ms / 600) && !cond(); i++) ticks++;
+                    return cond();
+                }
+            }),
+            stubProps(reader, {
+                inventory: () => Array.from({ length: logs }, (_, slot) => ({ id: SM_ID.LOGS, slot, count: 1, name: 'Logs', comId: 3214, ops: [] })),
+                inventorySize: () => 28,
+                bankComId: () => -1,
+                groundItems: () => [{ id: SM_ID.LOGS, name: 'Logs', count: 1, ops: [null, null, 'Take'], tile: SM_TILE.VARROCK_LOGS, distance: 1 }],
+                toLocal: () => ({ lx: 1, lz: 1 })
+            }),
+            stubProps(Traversal, { walkResilient: async () => true }),
+            stubProps(Input, {
+                takeObj: () => {
+                    tries.push(ticks);
+                    if (tries.length < 4) return false;
+                    logs++;
+                    return true;
+                }
+            })
+        );
+
+        expect(await makeAshes({ ashes: 0, logs: 1 })(() => {})).toBe(true);
+        expect(tries).toEqual([2, 3, 4, 5]);
     });
 });

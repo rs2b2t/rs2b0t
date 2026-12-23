@@ -292,6 +292,8 @@ export function makeAshes(want: { ashes: number; logs: number }): (log: (m: stri
             }
             if (await spawn.interact('Take')) {
                 await Execution.delayUntil(() => Inventory.countById(SM_ID.LOGS) > held, 8000);
+            } else {
+                await Execution.delayTicks(1);
             }
         }
         log(`makeAshes: gave up holding ${Inventory.countById(SM_ID.ASHES)} ashes and ${Inventory.countById(SM_ID.LOGS)} logs`);
