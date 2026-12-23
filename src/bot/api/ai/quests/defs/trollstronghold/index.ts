@@ -110,7 +110,7 @@ function wearingSlot(snap: QuestSnapshot, kinds: readonly string[]): boolean {
 function scavengedGear(snap: QuestSnapshot): string[] {
     const out: string[] = [];
     for (const { slot, kinds } of GEAR_SLOTS) {
-        if (wearingSlot(snap, kinds) || (slot === 'shield' && out.some(n => n.endsWith('2h sword')))) {
+        if (wearingSlot(snap, kinds) || (slot === 'shield' && [...out, ...snap.worn].some(n => n.endsWith('2h sword')))) {
             continue;
         }
         const pick = bestInBank(snap, kinds);

@@ -103,6 +103,11 @@ describe('the kit for them', () => {
         expect(step.kind === 'wait' && step.reason).toContain('Thieving 30');
         expect(decide(account(40, 1, 43)).kind).not.toBe('wait');
     });
+
+    test('a banked shield does not take turns with a two-handed sword', () => {
+        const step = decide(account(40, 1, 43, { worn: new Set(['climbing boots', 'rune 2h sword']), bank: nameCounts(['Rune kiteshield']) }));
+        expect(step.kind).not.toBe('withdraw');
+    });
 });
 
 test('a woken guard is fought by the account that beats him', () => {
