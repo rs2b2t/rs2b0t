@@ -113,7 +113,9 @@ the lava eel all do at 10 and three at 20.
 
 ## The levels the bot asks for
 
-Prayer 43 in this table is trained before the quest starts. Advice is one line in the log.
+Advice is one line in the log; any other Prayer 43 in this table is trained before the quest starts.
+`40s`, `50s` and so on are attack, strength and defence. An account that wins a fight in no style is
+told at the bank which food, prayer or Magic level would, and waits there.
 
 | Quest | The content asks | The bot asked | It asks |
 |---|---|---|---|
@@ -122,7 +124,7 @@ Prayer 43 in this table is trained before the quest starts. Advice is one line i
 | Fight Arena, Witch's House | nothing | Prayer 43 | nothing |
 | Dragon Slayer | 32 quest points | Prayer 43 | nothing more |
 | Hero's Quest | 55 quest points, four quests | Prayer 43 | nothing more |
-| Troll Stronghold | Agility 15 | Prayer 43; 50s advised | nothing more |
+| Troll Stronghold | Agility 15 | 50s and Prayer 43 advised | nothing more |
 | Horror from the Deep | Agility 35 | Magic 13, Prayer 43 | Magic 13, Prayer 40 |
 | The Fremennik Trials | Woodcutting and Crafting 40, Fletching 25 | Prayer 43 | Prayer 43 under 60s |
 | Underground Pass | Ranged 25 | Prayer 43, and Thieving 50 by its route | Prayer 43 under 50s |
@@ -138,10 +140,8 @@ Prayer 43 in this table is trained before the quest starts. Advice is one line i
 | Big Chompy Bird Hunting | Fletching 5, Cooking and Ranged 30 | combat 40 advised | nothing more |
 | Eadgar's Ruse | Herblore 31 | combat 40 advised | nothing more |
 | Tribal Totem | Thieving 21 | 70s advised | nothing more |
+| Dwarf Cannon | nothing | Crafting or Smithing 40 and 30 hitpoints advised | Crafting or Smithing 40 advised |
 | Scorpion Catcher | Prayer 31 | 40s and Prayer 37 advised | Prayer 37 advised |
-
-`40s`, `50s` and so on are attack, strength and defence. An account that wins a fight in no style is
-told at the bank which food, prayer or Magic level would, and waits there.
 
 ## See also
 
