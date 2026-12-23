@@ -28,6 +28,8 @@ export interface PlannedFight {
     extraHit?: number;
     /** Ticks before the foe leaves on its own. */
     lasts?: number;
+    /** Ticks in which it heals a point, for one that heals faster than the judge's margins cover. */
+    healTicks?: number;
     /** The fight flicks Protect from Melee when the account has the level. */
     flick?: boolean;
 }
@@ -79,6 +81,8 @@ function play({ plan, me }: Bout, bites: readonly number[], hp: number): Verdict
     const swing = plan.strikes ? castPhase(magic, strikeSpell(magic) ?? '', plan.foe) : meleePhase(me.fighter, plan.foe);
     if (!swing) return { ok: false, why: `no swing of the account hurts ${plan.foe.name}`, hp, left: bites };
     if (plan.extraHit) swing.perAction += ourHitChance(me.fighter, plan.foe) * plan.extraHit / 2;
+    if (plan.healTicks) swing.perAction -= swing.actionTicks / plan.healTicks;
+    if (swing.perAction <= 0) return { ok: false, why: `${plan.foe.name} heals faster than the account hurts it`, hp, left: bites };
     const result = simulateFight({
         foe: plan.foe, fighter: me.fighter, hp, maxHp: me.maxHp, phases: [swing], bites,
         eatLine: fightEatLine(me.maxHp, foePeakHit(plan.foe)), maxTicks: plan.lasts, prayer: plan.flick ? me.prayer : undefined

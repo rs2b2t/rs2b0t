@@ -61,6 +61,13 @@ describe('planning the food of a melee fight', () => {
         expect(verdict.why).toContain('runs out of time');
     });
 
+    test('a foe that heals fast takes more food, and one that heals faster than it is hurt is not beaten', () => {
+        const me = fightAccount(snap(LOW), FIGHT.foe)!;
+        expect(leastBites({ ...FIGHT, healTicks: 20 }, me, 7, 27)).toBeGreaterThan(leastBites(FIGHT, me, 7, 27)!);
+        const verdict = planFight({ ...FIGHT, healTicks: 2 }, me, Array<number>(20).fill(7));
+        expect(verdict).toMatchObject({ ok: false, why: expect.stringContaining('heals faster') });
+    });
+
     test('draws the food that heals most, and mixes when one kind runs short', () => {
         const one = rationStep(snap(LOW, [], [...Array<string>(20).fill('Trout'), ...Array<string>(20).fill('Lobster')]), FIGHT, FOODS, BANK);
         expect(one).toMatchObject({ kind: 'withdraw', items: [{ name: 'Lobster' }], bank: BANK });

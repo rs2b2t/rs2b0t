@@ -29,7 +29,8 @@ the foes still to come, so an account at Magic 1 packs what it needs and one at 
 | three paladins and three demons of the Underground Pass | 673 | 333 | 221 | 165 | 152 | 144 |
 
 Dad heals ten times as fast as the rest and leaves after 1000 ticks, so he takes Magic 15: 193 casts
-there, 101 at 30. He gives up under 20 hitpoints.
+there, 101 at 30. By hand under a flicked prayer he takes about level 31, as a weaker sword hurts him
+slower than he heals. He gives up under 20 hitpoints.
 
 [`strike.ts`](../../src/bot/api/ai/quests/strike.ts) chooses the strongest Strike the Magic level
 permits, withdraws available bank stacks, and buys the missing runes from Betty or Aubury, whoever

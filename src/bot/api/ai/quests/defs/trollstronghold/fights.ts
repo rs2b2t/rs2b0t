@@ -19,9 +19,10 @@ const GUARD: Foe = foeByNpc(1126)!;
 
 // Why: Dad gives up at the blow that leaves him under 20 hitpoints, heals a point in 10 ticks, and is gone 1000 ticks after the gate put him in the arena.
 const DAD_HITPOINTS = DAD.hitpoints - 19;
+const DAD_CLOCK = { healTicks: 10, lasts: 1000 };
 const DAD_FIGHT: OpenFight = {
-    melee: { foe: { ...DAD, hitpoints: DAD_HITPOINTS }, flick: true },
-    cast: [{ npc: DAD_ID, hitpoints: DAD_HITPOINTS, healTicks: 10, lasts: 1000 }],
+    melee: { foe: { ...DAD, hitpoints: DAD_HITPOINTS }, flick: true, ...DAD_CLOCK },
+    cast: [{ npc: DAD_ID, hitpoints: DAD_HITPOINTS, ...DAD_CLOCK }],
     cover: COVERS.dad
 };
 const GENERAL_FIGHT: OpenFight = { melee: { foe: GENERAL, flick: true }, cast: [{ npc: GENERAL_ID }], cover: COVERS.trollGeneral };

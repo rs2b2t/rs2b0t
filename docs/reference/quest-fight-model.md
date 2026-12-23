@@ -73,8 +73,8 @@ than calling the fight lost.
 
 A level floor turns away an account that food would carry through, and lets through one that
 packed none. `rationStep` asks the simulation instead. It takes a `PlannedFight` (the foe, how
-long it stays, what the quest adds to the account's hits, whether it is flicked or cast at)
-and returns the step that packs the fewest bites `judgeFight` accepts:
+long it stays and how fast it heals, what the quest adds to the account's hits, whether it is
+flicked or cast at) and returns the step that packs the fewest bites `judgeFight` accepts:
 
 1. null when the pack already wins, or while a level is unread;
 2. a prayer at an altar, for a flicked fight with the level and under ten points;

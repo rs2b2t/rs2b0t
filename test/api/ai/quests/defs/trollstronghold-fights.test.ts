@@ -23,6 +23,8 @@ import Tile from '#/bot/geometry/Tile.js';
 import { customName, nameCounts } from '../../../../lib/questSteps.js';
 
 const RUNE_SCIMITAR = 1333;
+const ADAMANT_SCIMITAR = 1331;
+const MITHRIL_SCIMITAR = 1329;
 const FALADOR = { x: 2946, z: 3369, level: 0 };
 const ARENA = { x: 2912, z: 3613, level: 0 };
 const LOBSTERS = Array<string>(8).fill('Lobster');
@@ -47,6 +49,12 @@ describe('how the account takes the trolls', () => {
     test('by hand once it wins that way on eight lobsters, and as before while a level is unread', () => {
         expect(shootsTrolls(account(40, 50, 43))).toBe(false);
         expect(shootsTrolls({ ...account(1, 50, 1), attack: undefined })).toBe(false);
+    });
+
+    test('by hand under the prayer from the level that hurts Dad faster than he heals', () => {
+        const praying = (level: number, scimitar: number): QuestSnapshot => account(level, 15, 43, { wornIds: new Set([scimitar]) });
+        expect(shootsTrolls(praying(33, ADAMANT_SCIMITAR))).toBe(false);
+        expect(shootsTrolls(praying(29, MITHRIL_SCIMITAR))).toBe(true);
     });
 
     test('with Strikes from Magic 15 at any other level', () => {

@@ -23,7 +23,7 @@ export interface OpenFight {
 }
 
 /** The fight taken with Strikes within the foe's reach. */
-export const upClose = ({ melee: { foe, flick, lasts } }: Pick<OpenFight, 'melee'>): PlannedFight => ({ foe, flick, lasts, strikes: true });
+export const upClose = ({ melee: { foe, flick, lasts, healTicks } }: Pick<OpenFight, 'melee'>): PlannedFight => ({ foe, flick, lasts, healTicks, strikes: true });
 
 /** Tiles from a stand within which a fight broken off is still under way. */
 const STILL_THERE = 15;
