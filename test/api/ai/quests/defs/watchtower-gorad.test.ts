@@ -60,6 +60,14 @@ describe('how the account goes for the tooth', () => {
         expect(await styleOf(decide(packed))).toEqual([[GORAD_FIGHT, 'cast']]);
     });
 
+    test('the relic parts stay in a pack that is cleared for the runes', () => {
+        const step = decide(account(20, 1, {
+            inv: nameCounts([WT_ITEM.RELIC_PART1.name, 'Bronze sword']), invIds: new Map([[WT_ITEM.RELIC_PART1.id, 1], [1277, 1]]), freeSlots: 2
+        }));
+        expect(step).toMatchObject({ kind: 'deposit', keep: expect.arrayContaining(['relic part 1', 'rope', 'lobster']) });
+        expect(step.kind === 'deposit' && step.keep).not.toContain('bronze sword');
+    });
+
     test('Protect from Melee wins it by hand with nothing packed', async () => {
         expect(await styleOf(decide(wearing(account(25, 43), ['Mithril scimitar'])))).toEqual([[GORAD_FIGHT, 'melee']]);
     });

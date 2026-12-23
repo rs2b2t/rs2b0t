@@ -1,6 +1,6 @@
 import { customStep, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { Game } from '../../../../game/Game.js';
-import { clearSpace, fitSupplies, foodCount, foodLimit, foodNames, WATCHTOWER_FOODS } from './loadout.js';
+import { clearSpace, fitSupplies, foodCount, foodLimit, strikeKeep, WATCHTOWER_FOODS } from './loadout.js';
 import { fightStyle, kittedSupplies } from '../../fight/style.js';
 import { dragonBankPending, dragonBonesStep, inDragonLair, leaveDragonLair, refreshDragonBank, shootOn } from './bones.js';
 import { questRecord } from '../../data/quests.js';
@@ -159,7 +159,7 @@ function stageTribes(snap: QuestSnapshot, area: WatchtowerArea): QuestStep {
                 ? at(area, 'yanille', rope)
                 : at(area, 'grewIsland', customStep('talk to Grew', talkToGrew));
         }
-        const supplies = kittedSupplies(snap, GORAD_FIGHT, WT_TILE.YANILLE_BANK, [WT_ITEM.ROPE.name, ...foodNames()].map(name => name.toLowerCase()));
+        const supplies = kittedSupplies(snap, GORAD_FIGHT, WT_TILE.YANILLE_BANK, strikeKeep());
         const style = fightStyle(snap, GORAD_FIGHT);
         return supplies
             ? at(area, 'yanille', supplies)

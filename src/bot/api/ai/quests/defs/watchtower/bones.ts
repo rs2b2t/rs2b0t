@@ -34,7 +34,7 @@ import { questDone, wieldable } from '../../weapons.js';
 import { DS_ID } from '../dragonslayer/areas.js';
 import { fetchDustyKey } from '../scorpcatcher/dungeon.js';
 import { WT_ITEM } from './areas.js';
-import { foodNames } from './loadout.js';
+import { strikeKeep } from './loadout.js';
 import { banked, held, sourceFood, withdrawFrom } from './supplies.js';
 
 const FOOD = 12;
@@ -133,7 +133,7 @@ export function dragonBonesStep(snap: QuestSnapshot, next: readonly CastFoe[]): 
     const keyed = held(snap, DUSTY_KEY.id) > 0;
     if (!keyed && banked(snap, DUSTY_KEY.id) > 0) return withdrawFrom([{ ...DUSTY_KEY, qty: 1 }]);
     const foes = [...(keyed ? [] : JAILER_FIGHT.cast), { npc: BLUE_DRAGON }, ...next];
-    const packing = strikesFor(snap, foes, [DUSTY_KEY.name, 'Jail key', 'Rope', ...foodNames()].map(name => name.toLowerCase()));
+    const packing = strikesFor(snap, foes, strikeKeep());
     if (packing) return packing;
     const larder = (snap.tile?.z ?? 0) < DUNGEON_Z ? sourceFood(snap, WALK_FOOD, 'for the way to the blue dragons') : null;
     return larder ?? (keyed ? SHOOT : customStep("fetch Velrak's dusty key", log => fetchDustyKey(log, 'cast')));

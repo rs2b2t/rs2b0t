@@ -22,6 +22,9 @@ export function foodLimit(snap: QuestSnapshot): number {
     return forGorad ? FULL_PACK : PACK_FOOD;
 }
 
+/** What stays in the pack when it is cleared for the runes of a fight. */
+export const strikeKeep = (): string[] => [...Object.values(I).map(({ name }) => name.toLowerCase()), 'dusty key', 'jail key', ...edibleNames()];
+
 const isStrikeRune = (name: string | null): boolean => STRIKE_RUNES.includes(name?.toLowerCase() ?? '');
 
 export function phaseItems(snap: QuestSnapshot): WatchtowerItem[] {

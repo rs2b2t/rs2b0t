@@ -278,6 +278,11 @@ describe('the fights of the lava eel and the feather by level', () => {
         expect(name(featherStep(snap({ ...LOW, inv: pack, invIds: new Map([[1265, 1]]) })))).toContain('shoot the Ice Queen');
     });
 
+    test('a pack cleared for her runes keeps the pickaxe', () => {
+        expect(featherStep(snap({ ...LOW, inv: new Map([['rune pickaxe', 1], ['bronze sword', 1]]), invIds: new Map([[1275, 1], [1277, 1]]), freeSlots: 0 })))
+            .toMatchObject({ kind: 'deposit', exactKeep: true, keep: expect.arrayContaining(['rune pickaxe', 'lobster']) });
+    });
+
     test('and fought by hand by one whose kit wins', () => {
         const worn = new Set([1113, 1079, 1303]);
         const pack = { inv: new Map([['lobster', 20]]), invIds: new Map([[1265, 1]]) };

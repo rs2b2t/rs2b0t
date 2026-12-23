@@ -24,6 +24,7 @@ import { HERO_ID, HERO_NAMED, HERO_NPC, HERO_SHOP, HERO_TILE, onEntrana } from '
 import { purchaseStep, type Purchasable } from './shops.js';
 import { anywhere, bankedId, foodName, heldFood, heldId, wornId } from './state.js';
 import { FOOD_FLOAT } from '../../food.js';
+import { questPickaxes } from '../../pickaxe.js';
 
 const RUNE_WEAPON: Purchasable = { id: 1303, name: 'Rune longsword', qty: 1, sources: [{ ...HERO_SHOP.SCAVVO, gp: 55_000 }] };
 
@@ -90,7 +91,7 @@ export async function killIceQueen(style: FightStyle, log: (m: string) => void):
 
 /** The kit, pickaxe, food and runes the Ice Queen takes, then the fight. */
 function iceQueenStep(snap: QuestSnapshot, mining: number): QuestStep {
-    const kit = kittedSupplies(snap, ICE_QUEEN_FIGHT, undefined, [foodName().toLowerCase(), 'pickaxe']);
+    const kit = kittedSupplies(snap, ICE_QUEEN_FIGHT, undefined, [foodName(), ...questPickaxes.map(({ name }) => name)].map(name => name.toLowerCase()));
     if (kit) return kit;
     const style = fightStyle(snap, ICE_QUEEN_FIGHT);
     const armed = style === 'melee' ? combatKitStep(snap) : null;
