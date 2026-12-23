@@ -5,21 +5,21 @@ import { customStep, journalStep, waitForJournal, waitStep } from '../../engine/
 import type { QuestModule, QuestPocket, QuestProgress, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { QUEST_RATIONS, carriedRations } from '../../food.js';
 import { PRAYER_POTION_IDS } from '../../prayer.js';
-import { prepareStrikes } from '../../strike.js';
 import {
-    MM_FLAG, MM_OBJ, MM_STAGE, MM_TILE, inArena, inArenaBelow, inAway, inCrashIsland, inHangarNew, inHangarOld, inKaramja, inShipyard, inZooCage,
+    MM_FLAG, MM_OBJ, MM_STAGE, MM_TILE, inArena, inAway, inCrashIsland, inHangarNew, inHangarOld, inKaramja, inShipyard, inZooCage,
     onAtoll
 } from './areas.js';
 import {
     audienceLeg, caveLegFromStart, childLeg, denturesLeg, disguiseLeg, garkorLeg, leaveIslands, leaveZooCage, offAtoll, smithLeg, stringLeg, zooLeg,
     zooknockLeg, type ZooknockErrand
 } from './atoll.js';
-import { demonDoses, demonLeg, sigilOff, sigilStep } from './demon.js';
+import { arenaLeg, arrowsOff, demonLeg, sigilOff, sigilStep } from './demon.js';
+import { DEMON_ARROWS, armLines, armWanted, bestArm, comesOff, couldWin, demonDoses, killTicks, lowestLevels } from './demonShot.js';
 import { readMonkeyMadnessProgress } from './journal.js';
 import {
-    ATOLL_KEEP, MM_SPENT, MM_TOOLS, atollDeposit, atollKitStep, banked, held, owned, prayerDoses, worn, type KitLine, type KitPlan
+    MM_SPENT, MM_TOOLS, atollDeposit, atollKitStep, banked, held, owned, prayerDoses, worn, type KitLine, type KitPlan
 } from './kit.js';
-import { ATOLL_FOOD_FLOOR } from './live.js';
+import { ATOLL_FOOD_FLOOR, type LegEnd } from './live.js';
 import {
     crash, daeroBrief, finish, fly, hangarTalk, monkeyBones, narnodeSeal, narnodeTalk, reinit, shipyard, startQuest, toAtoll, toHangar
 } from './mainland.js';
@@ -31,29 +31,33 @@ const failures = new Map<string, number>();
 let amuletLostTold = false;
 
 /** A custom leg, refused after it has failed `LEG_TRIES` times at this stage this run. */
-function leg(name: string, stage: number, run: (log: (m: string) => void) => Promise<boolean>): QuestStep {
+function leg(name: string, stage: number, run: (log: (m: string) => void) => Promise<LegEnd>): QuestStep {
     const key = `${name}@${stage}`;
     if ((failures.get(key) ?? 0) >= LEG_TRIES) return waitStep(`${name} failed ${LEG_TRIES} times at stage ${stage} this run (the log says why)`);
     return customStep(name, async log => {
-        const ok = await run(log);
-        if (ok) failures.delete(key);
-        else failures.set(key, (failures.get(key) ?? 0) + 1);
-        return ok;
+        const end = await run(log);
+        if (end === true) failures.delete(key);
+        else if (!end) failures.set(key, (failures.get(key) ?? 0) + 1);
+        return end !== false;
     });
 }
 
 /** Why the account is not ready for the quest, or null. */
-function unfit(levels: { prayer?: number; magic?: number; hitpoints?: number; defence?: number }): string | null {
+function unfit(levels: { prayer?: number; ranged?: number; magic?: number; hitpoints?: number; defence?: number }): string | null {
     const missing: string[] = [];
     if ((levels.prayer ?? 99) < 37) missing.push('Prayer 37 for Protect from Magic against the Jungle Demon');
-    if ((levels.magic ?? 99) < 13) missing.push('Magic 13 to cast at the demon from range');
+    if ((levels.magic ?? 99) < 25) missing.push("Magic 25 for Varrock Teleport out of the demon's arena");
+    if (!couldWin({ ranged: levels.ranged ?? 99, magic: levels.magic ?? 99, attack: 1 })) {
+        const { ranged, magic } = lowestLevels();
+        missing.push(`Ranged ${ranged} or Magic ${magic} to bring the demon down by bow or spell`);
+    }
     if ((levels.hitpoints ?? 99) < 45) missing.push("Hitpoints 45 for Ape Atoll's archers and guards");
     if ((levels.defence ?? 99) < 30) missing.push("Defence 30 for Ape Atoll's archers and guards");
     return missing.length ? `not doing Monkey Madness yet: needs ${missing.join(', ')}` : null;
 }
 
 function snapUnfit(snap: QuestSnapshot): string | null {
-    return unfit({ prayer: snap.prayerLevel, magic: snap.magic, hitpoints: snap.hitpoints, defence: snap.defence });
+    return unfit({ prayer: snap.prayerLevel, ranged: snap.ranged, magic: snap.magic, hitpoints: snap.hitpoints, defence: snap.defence });
 }
 
 function withdraw(id: number, qty = 1): QuestStep {
@@ -220,25 +224,25 @@ function zooStep(snap: QuestSnapshot, stage: number): QuestStep {
 
 function demonStep(snap: QuestSnapshot, stage: number): QuestStep {
     // Why: a refused leg is a wait, and a wait in the arena stands in front of the demon, so the leg is never refused there.
-    if (inArena(snap.tile)) return customStep('Monkey Madness: the Jungle Demon', demonLeg);
+    if (inArena(snap.tile)) return customStep('Monkey Madness: the Jungle Demon', arenaLeg);
     const sigil = sigilStep(held(snap, MM_OBJ.SIGIL), worn(snap, MM_OBJ.SIGIL));
     if (sigil === 'take off') return leg('Monkey Madness: the worn sigil back in the pack', stage, sigilOff);
     if (sigil === 'missing' && (inAway(snap.tile) || (snap.bankKnown && banked(snap, MM_OBJ.SIGIL) === 0))) {
         return atollTrip(snap, stage, [], { reserve: 1, why: 'a new sigil from Waymottin' }, zooknock(stage, 'waymottin'));
     }
-    if (inArenaBelow(snap.tile) || inAway(snap.tile)) {
-        if (prayerDoses(snap.invIds) >= demonDoses(snap.prayerLevel ?? 37) - 4 && carriedRations(snap) >= 6) {
-            return leg('Monkey Madness: the Jungle Demon', stage, demonLeg);
-        }
-        return leg('Monkey Madness: home for the demon kit', stage, leaveIslands);
+    // Why: the sigil calls the squad from anywhere, so the fight starts at a bank with its whole kit.
+    if (inAway(snap.tile)) return leg('Monkey Madness: home for the demon kit', stage, leaveIslands);
+    if (!snap.bankKnown) return { kind: 'scanBank' };
+    if (DEMON_ARROWS.some(arrow => worn(snap, arrow.id))) {
+        return packRoom(snap, 1, 'the arrows in the quiver') ?? leg('Monkey Madness: the worn arrows back in the pack', stage, arrowsOff);
     }
-    const doses = demonDoses(snap.prayerLevel ?? 37);
-    const kit = atollKitStep(snap, [{ id: MM_OBJ.SIGIL, qty: 1 }], { doses, why: 'the Jungle Demon' });
-    if (kit) return kit;
-    const keep = [...ATOLL_KEEP, MM_OBJ.SIGIL].map(id => itemName(id).toLowerCase());
-    const strikes = prepareStrikes(snap, keep);
-    if (strikes) return strikes;
-    return leg('Monkey Madness: the Jungle Demon', stage, demonLeg);
+    const levels = { ranged: snap.ranged ?? 1, magic: snap.magic ?? 1, attack: snap.attack ?? 1 };
+    const wearing = snap.wornIds ?? new Set<number>();
+    const have = (id: number): number => held(snap, id) + banked(snap, id) + (wearing.has(id) ? 1 : 0);
+    const arm = bestArm(levels, wearing, have);
+    if (!arm) return waitStep(`nothing the pack and the bank hold brings the Jungle Demon down in time: ${armWanted(levels, wearing)}`);
+    const plan: KitPlan = { doses: demonDoses(snap.prayerLevel ?? 37, killTicks(arm)), reserve: comesOff(arm, wearing).length, why: 'the Jungle Demon' };
+    return atollKitStep(snap, [{ id: MM_OBJ.SIGIL, qty: 1 }, ...armLines(arm, have)], plan) ?? leg('Monkey Madness: the Jungle Demon', stage, demonLeg);
 }
 
 /** The whole quest, before the islands' guards: a bank step decided away from the mainland walks home first, and the floor takes the account off. */
@@ -373,7 +377,8 @@ export const monkeymadness: QuestModule = {
     keepFromDrop: [MM_OBJ.ENCHANTED_BAR, MM_OBJ.BACKPACK_MONKEY, MM_OBJ.AMULET, MM_OBJ.AMULET_UNSTRUNG, MM_OBJ.TALISMAN, MM_OBJ.GREEGREE, MM_OBJ.SIGIL,
         MM_OBJ.DENTURES, MM_OBJ.MOULD, MM_OBJ.MONKEY_BONES],
     warnReadiness: () => unfit({
-        prayer: Skills.level('prayer'), magic: Skills.level('magic'), hitpoints: Skills.level('hitpoints'), defence: Skills.level('defence')
+        prayer: Skills.level('prayer'), ranged: Skills.level('ranged'), magic: Skills.level('magic'), hitpoints: Skills.level('hitpoints'),
+        defence: Skills.level('defence')
     }),
     observe: snap => [
         `mm: stage ${snap.progress?.stage ?? '?'} flags [${[...(snap.progress?.flags ?? [])].join(' ')}] at ${snap.tile ? `${snap.tile.x},${snap.tile.z},${snap.tile.level}` : '?'}`,

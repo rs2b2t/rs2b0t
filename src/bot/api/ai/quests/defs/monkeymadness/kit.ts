@@ -22,7 +22,7 @@ const COINS = 995;
 /** Coins over this are banked before a trip; nothing on the islands costs a coin. */
 const COIN_LIMIT = 10_000;
 const ANTIPOISONS: readonly number[] = [2446, 175, 177, 179, 2448, 181, 183, 185];
-const RUNES: readonly number[] = Array.from({ length: 13 }, (_, i) => 554 + i);
+export const RUNES: readonly number[] = Array.from({ length: 13 }, (_, i) => 554 + i);
 const FOOD_IDS: readonly number[] = QUEST_FOOD_ITEMS.map(item => item.id);
 const PRAYER_DOSES: readonly (readonly [number, number])[] = [[2434, 4], [139, 3], [141, 2], [143, 1]];
 
@@ -45,11 +45,16 @@ export const ATOLL_KEEP: readonly number[] = [
 ];
 const ATOLL_KEEP_SET = new Set(ATOLL_KEEP);
 
+/** The runes of one Varrock Teleport, the spell every account fit for the quest can cast. */
+export const EXIT_CAST: ReadonlyMap<number, number> = new Map([[MM_OBJ.LAW_RUNE, 1], [MM_OBJ.AIR_RUNE, 3], [MM_OBJ.FIRE_RUNE, 1]]);
+
 export interface KitLine {
     id: number;
     qty: number;
     /** Drawn when the bank has it; a trip goes without it otherwise. */
     optional?: boolean;
+    /** Any number of it takes one slot; runes always do. */
+    stack?: boolean;
 }
 
 export function held(snap: QuestSnapshot, id: number): number {
@@ -86,10 +91,10 @@ function line(id: number, qty: number): { name: string; qty: number; id: number 
 }
 
 /** What the pack holds that an islands trip does not take, or null when nothing. */
-export function packDirt(snap: QuestSnapshot): string | null {
+export function packDirt(snap: QuestSnapshot, keepToo: readonly number[] = []): string | null {
     const bad: number[] = [];
     for (const [id, count] of snap.invIds ?? []) {
-        if (count <= 0 || ATOLL_KEEP_SET.has(id)) continue;
+        if (count <= 0 || ATOLL_KEEP_SET.has(id) || keepToo.includes(id)) continue;
         if (id === COINS && count <= COIN_LIMIT) continue;
         bad.push(id);
     }
@@ -98,15 +103,15 @@ export function packDirt(snap: QuestSnapshot): string | null {
 
 // Why: a deposit that repeats without progress holds something the bank refuses, and asking again only loops.
 
-/** The bare deposit before an islands trip, or null. */
-export function atollDeposit(snap: QuestSnapshot, keepOut: readonly number[] = []): QuestStep | null {
+/** The bare deposit before an islands trip, or null; `keepToo` stays in the pack beside the islands' kit. */
+export function atollDeposit(snap: QuestSnapshot, keepOut: readonly number[] = [], keepToo: readonly number[] = []): QuestStep | null {
     if (inAway(snap.tile) || snap.noProgress >= 2) return null;
-    const dirt = packDirt(snap);
+    const dirt = packDirt(snap, keepToo);
     const spent = keepOut.some(id => held(snap, id) > 0);
     if (!dirt && !spent) return null;
     const out = new Set(keepOut);
     return {
-        kind: 'deposit', keep: [], keepIds: ATOLL_KEEP.filter(id => !out.has(id)),
+        kind: 'deposit', keep: [], keepIds: [...ATOLL_KEEP.filter(id => !out.has(id)), ...keepToo],
         reason: dirt ? `nothing but the islands' kit goes to Ape Atoll: banking ${dirt}` : "chapter 2's spent items out of the pack"
     };
 }
@@ -114,7 +119,7 @@ export function atollDeposit(snap: QuestSnapshot, keepOut: readonly number[] = [
 /** True when the pack and the body hold a way off the atoll: a charged ring, necklace or amulet, or a teleport spell's runes. */
 export function exitHeld(snap: QuestSnapshot): boolean {
     if (ESCAPE_JEWELLERY.some(jewel => owned(snap, jewel.id))) return true;
-    return (snap.magic ?? 1) >= 25 && held(snap, MM_OBJ.LAW_RUNE) >= 1 && held(snap, MM_OBJ.AIR_RUNE) >= 3 && held(snap, MM_OBJ.FIRE_RUNE) >= 1;
+    return (snap.magic ?? 1) >= 25 && [...EXIT_CAST].every(([id, qty]) => held(snap, id) >= qty);
 }
 
 // Why: a monkey has no magic tab and the arena shuts a rub's menu, so a ring or necklace and Varrock Teleport's runes go together when the bank has both.
@@ -127,8 +132,9 @@ function exitLines(snap: QuestSnapshot): KitLine[] {
         if (jewel) lines.push({ id: jewel.id, qty: 1 });
     }
     if ((snap.magic ?? 1) >= 25) {
-        for (const [id, qty] of [[MM_OBJ.LAW_RUNE, 2], [MM_OBJ.AIR_RUNE, 6], [MM_OBJ.FIRE_RUNE, 2]] as const) {
-            if (held(snap, id) < qty && banked(snap, id) >= qty - held(snap, id)) lines.push({ id, qty: qty - held(snap, id) });
+        for (const [id, qty] of EXIT_CAST) {
+            const lack = 2 * qty - held(snap, id);
+            if (lack > 0 && banked(snap, id) >= lack) lines.push({ id, qty: lack });
         }
     }
     return lines;
@@ -142,9 +148,10 @@ export interface KitPlan {
     why: string;
 }
 
-/** Slots these draws take: a stack one, none when the pack holds some of it. */
-function slotsOf(snap: QuestSnapshot, lines: readonly KitLine[]): number {
-    return lines.reduce((sum, l) => sum + (RUNES.includes(l.id) ? (held(snap, l.id) > 0 ? 0 : 1) : l.qty), 0);
+/** Slots a draw takes: a stack one, none when the pack holds some of it. */
+function slotsOf(snap: QuestSnapshot, { id, qty, stack = RUNES.includes(id) }: KitLine): number {
+    if (!stack) return qty;
+    return held(snap, id) > 0 ? 0 : 1;
 }
 
 /** The account once these are out of the bank. */
@@ -217,7 +224,8 @@ export function atollKitStep(snap: QuestSnapshot, extra: readonly KitLine[], pla
         const short = carriedRations(snap) < ATOLL_FOOD_MIN || !exitHeld(snap) || extra.some(l => !l.optional && held(snap, l.id) + (worn(snap, l.id) ? 1 : 0) < l.qty);
         return short ? { kind: 'scanBank' } : null;
     }
-    const deposit = atollDeposit(snap);
+    const own = extra.map(l => l.id);
+    const deposit = atollDeposit(snap, [], own);
     if (deposit) return deposit;
     if (!snap.bankKnown) return { kind: 'scanBank' };
     const short = extra.map(l => ({ ...l, qty: l.qty - held(snap, l.id) - (worn(snap, l.id) ? 1 : 0) })).filter(l => l.qty > 0);
@@ -226,7 +234,7 @@ export function atollKitStep(snap: QuestSnapshot, extra: readonly KitLine[], pla
     // Why: the slots of everything the trip needs are counted before the food's, so no line is dropped in silence and the food is banked down once.
     const needs: KitLine[] = [...short.filter(l => !l.optional), ...doseLines(snap, plan.doses ?? 0)];
     const likes: KitLine[] = [];
-    for (const l of exitLines(snap)) (exitHeld(afterDraw(snap, needs)) ? likes : needs).push(l);
+    for (const l of exitLines(afterDraw(snap, needs))) (exitHeld(afterDraw(snap, needs)) ? likes : needs).push(l);
     likes.push(...short.filter(l => l.optional && banked(snap, l.id) >= l.qty));
     const ready = afterDraw(snap, needs);
     if (prayerDoses(ready.invIds) < (plan.doses ?? 0)) {
@@ -242,12 +250,14 @@ export function atollKitStep(snap: QuestSnapshot, extra: readonly KitLine[], pla
     const foodKept = snap.noProgress >= 2 ? Math.max(food, ATOLL_FOOD_MIN) : ATOLL_FOOD_MIN;
     const others = Math.max(PACK_SLOTS - freeSlots(snap) - food, 0);
     let room = Math.max(PACK_SLOTS - others - (plan.reserve ?? 0) - foodKept, 0);
+    let taken = 0;
     const draw: KitLine[] = [];
     for (const l of [...needs, ...likes]) {
-        const slots = slotsOf(snap, [l]);
+        const slots = slotsOf(afterDraw(snap, draw), l);
         if (slots <= room) {
             draw.push(l);
             room -= slots;
+            taken += slots;
         } else if (needs.includes(l)) {
             return { kind: 'wait', reason: `no slot for ${l.qty} ${itemName(l.id)} (${plan.why}): the pack's other items take ${others} and ${foodKept} food stays` };
         }
@@ -255,11 +265,11 @@ export function atollKitStep(snap: QuestSnapshot, extra: readonly KitLine[], pla
     const foodFits = foodKept + room;
     if (food > foodFits) {
         return {
-            kind: 'deposit', keep: [], keepIds: ATOLL_KEEP, caps: foodCaps(snap, food - foodFits),
+            kind: 'deposit', keep: [], keepIds: [...ATOLL_KEEP, ...own], caps: foodCaps(snap, food - foodFits),
             reason: `room for ${plan.why}: ${food - foodFits} of ${food} food to the bank`
         };
     }
-    const bites = foodLines(snap, Math.min(Math.min(ATOLL_FOOD, foodFits) - food, freeSlots(snap) - slotsOf(snap, draw)));
+    const bites = foodLines(snap, Math.min(Math.min(ATOLL_FOOD, foodFits) - food, freeSlots(snap) - taken));
     if (food + bites.reduce((sum, l) => sum + l.qty, 0) < ATOLL_FOOD_MIN) {
         return { kind: 'wait', reason: `${food} food for the islands, under the ${ATOLL_FOOD_MIN} a trip needs, and the bank or the pack's room has no more (${plan.why})` };
     }

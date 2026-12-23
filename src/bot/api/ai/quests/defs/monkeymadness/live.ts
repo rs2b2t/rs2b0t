@@ -25,6 +25,9 @@ import { dosePoints, prayerDoses } from './kit.js';
 
 export type Log = (m: string) => void;
 
+/** A leg's end; 'later' is neither its success nor one of its failures. */
+export type LegEnd = boolean | 'later';
+
 export { heldId };
 
 // Why: a spell, a jewellery rub or a spirit tree destroys the backpack monkey (content: `~post_tele_checks`), and the islands' walks must never hop off them, so every walk here is a pure walk.
