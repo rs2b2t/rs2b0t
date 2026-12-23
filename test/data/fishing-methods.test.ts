@@ -5,11 +5,13 @@ import {
     FISHING_METHODS,
     FISHING_METHOD_OPTIONS,
     WHIRLPOOL_IDS,
+    cookSuccessRate,
     fishingRestockPlan,
     gearKeepNames,
     gearLabel,
     hasFishingGear,
     missingFishingGear,
+    rawFishFor,
     resolveFishMethod,
     spotMatchesMethod
 } from '#/bot/data/fishingMethods.js';
@@ -94,6 +96,25 @@ test('gear helpers: keep names, has/missing, label, restock plan', () => {
     expect(plan).toEqual([{ name: 'Fishing bait', qty: 100 }]);
 
     expect(fishingRestockPlan(rod, () => 100, () => 50)).toEqual([]);
+});
+
+test('only Swordfish and Shark burn less on an oven than on a fire', () => {
+    const odds = [
+        ['Shrimps', 1, 129, 129], ['Trout', 15, 137, 137], ['Salmon', 25, 148, 148],
+        ['Lobster', 40, 155, 155], ['Swordfish', 45, 156, 141], ['Shark', 80, 188, 163]
+    ] as const;
+    for (const [food, cooking, oven, fire] of odds) {
+        expect(cookSuccessRate(food, cooking, 'oven'), food).toBe(oven / 256);
+        expect(cookSuccessRate(food, cooking, 'fire'), food).toBe(fire / 256);
+    }
+});
+
+test('raw fish cover the burnt ones, and none are added once nothing burns', () => {
+    expect(rawFishFor(10, 'Trout', 15, 'fire')).toBe(20);
+    expect(rawFishFor(1, 'Trout', 15, 'fire')).toBe(3);
+    expect(rawFishFor(10, 'Trout', 48, 'fire')).toBe(12);
+    expect(rawFishFor(10, 'Trout', 49, 'fire')).toBe(10);
+    expect(cookSuccessRate('Shrimps', 120, 'fire')).toBe(1);
 });
 
 test('ALL_FISHING_GEAR_NAMES covers tools and bait used by methods', () => {

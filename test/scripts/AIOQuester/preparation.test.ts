@@ -119,11 +119,36 @@ test('banked raw sharks bypass fishing prerequisites when cooking is already suf
 
 test('a partial banked raw shark stack is cooked before training fishing for more', () => {
     const s = snapshot(); s.levels.fishing = 1; s.levels.cooking = 80; s.stock['raw shark'] = 10;
-    for (const count of [8, 20]) {
+    for (const [count, raw] of [[4, 7], [8, 10], [20, 10]]) {
         const result = plan(s, { food: { item: 'Shark', count } });
         expect(result.kind === 'activity' && result.plan.script).toBe('CookBot');
-        expect(result.kind === 'activity' && result.plan.needs.find(need => need.item === 'Raw shark')?.count).toBe(Math.min(count, 10));
+        expect(result.kind === 'activity' && result.plan.needs.find(need => need.item === 'Raw shark')?.count).toBe(raw);
     }
+});
+
+test.each([
+    { food: 'Trout', cooking: 15, raw: 20 },
+    { food: 'Trout', cooking: 40, raw: 13 },
+    { food: 'Lobster', cooking: 40, raw: 18 }
+])('ten $food at Cooking $cooking start from $raw raw ones', ({ food, cooking, raw }) => {
+    const s = snapshot();
+    s.levels.cooking = cooking;
+    s.stock = { coins: 100000, shrimps: 100 };
+    expect(plan(s, { items: [{ item: food, count: 10 }] })).toMatchObject({ kind: 'activity',
+        plan: { script: 'Fisher', output: { item: `Raw ${food.toLowerCase()}`, count: raw } } });
+});
+
+test('the Draynor fireplace burns more Swordfish than the coastal ranges, and a load holds 28', () => {
+    const s = snapshot();
+    Object.assign(s.levels, { fishing: 50, cooking: 45 });
+    const raw = (count: number) => {
+        const result = plan(s, { food: { item: 'Swordfish', count } });
+        return result.kind === 'activity' && [result.queue[1].settings.location, result.plan.output?.count];
+    };
+    expect(raw(10)).toEqual(['Catherby', 18]);
+    expect(raw(24)).toEqual(['Catherby', 28]);
+    s.stock = { coins: 100000 };
+    expect(raw(10)).toEqual(['Draynor', 20]);
 });
 
 

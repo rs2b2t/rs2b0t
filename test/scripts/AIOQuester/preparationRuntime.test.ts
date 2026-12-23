@@ -71,6 +71,52 @@ test('empty raw stock runs Fisher then CookBot and completes only at the request
     expect(f.s.stock.lobster).toBe(35);
 });
 
+test('burnt fish are caught again at once, without a failed attempt', async () => {
+    let cooked = 0;
+    const started: string[] = [];
+    const f = fixture((plan, s) => {
+        if (plan.script === 'Fisher') s.stock['raw trout'] = plan.output!.count;
+        else if (s.stock['raw trout'] > 0) {
+            s.stock['raw trout']--;
+            if (++cooked % 3 === 0) s.stock.trout = (s.stock.trout ?? 0) + 1;
+        }
+    });
+    const prepare = f.environment.prepare;
+    f.environment.prepare = async plan => { started.push(`${plan.script} ${plan.output?.count}`); await prepare(plan); };
+    const request = { items: [{ item: 'Trout', count: 10 }] };
+    const statuses: string[] = [];
+    let result = await f.runtime.tick(request);
+    for (let ticks = 0; ticks < 80 && result !== 'ready'; ticks++) {
+        statuses.push(f.runtime.status);
+        result = await f.runtime.tick(request);
+    }
+    expect(result).toBe('ready');
+    expect(started).toEqual(['Fisher 13', 'CookBot 10', 'Fisher 8', 'CookBot 10', 'Fisher 5', 'CookBot 10', 'Fisher 4', 'CookBot 10']);
+    expect(statuses.filter(status => status.includes('attempt'))).toEqual([]);
+});
+
+test('a cook with raw fish left, an unread bank or no safe moment keeps its method', async () => {
+    const f = fixture();
+    f.s.stock['raw trout'] = 3;
+    const request = { items: [{ item: 'Trout', count: 10 }] };
+    await f.runtime.tick(request);
+    const cook = f.runtime.child;
+    expect(cook).not.toBeNull();
+    const kept = async () => { await f.runtime.tick(request); return f.runtime.child === cook; };
+    f.s.stock['raw trout'] = 1;
+    expect(await kept()).toBe(true);
+    f.s.stock['raw trout'] = 0;
+    f.s.bankReady = false;
+    expect(await kept()).toBe(true);
+    f.s.bankReady = true;
+    f.environment.canStop = () => false;
+    expect(await kept()).toBe(true);
+    f.environment.canStop = () => true;
+    expect(await kept()).toBe(false);
+    expect(f.runtime.status).toBe('No Raw trout left to cook; checking what is still missing');
+    expect(f.stops()).toBe(1);
+});
+
 test('stalled children terminate with a bounded failure across restarts', async () => {
     const f = fixture();
     const request = { skills: [{ skill: 'prayer', level: 43 }] };

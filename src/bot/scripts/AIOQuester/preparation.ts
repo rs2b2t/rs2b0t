@@ -1,6 +1,8 @@
 import type { QuestPreparationRequest } from '../../api/ai/quests/engine/preparationTypes.js';
 import { questSupplyProducer } from './supplyProducers.js';
 import Tile from '../../geometry/Tile.js';
+import { cookLocation } from '../../api/cooking/CookLocations.js';
+import { rawFishFor } from '../../data/fishingMethods.js';
 import { FISH, WOODS } from '../AccountLeveler/catalog.js';
 import { membersReady } from '../AccountLeveler/locations.js';
 import { methodFor, producer } from '../AccountLeveler/methods.js';
@@ -64,8 +66,10 @@ export function planPreparation(snapshot: LevelerSnapshot, request: QuestPrepara
                 if (producerPlan?.script === 'CookBot' && fish && !raw) {
                     const rawItem = `Raw ${fish.food.toLowerCase()}`;
                     const banked = stockOf(s, rawItem);
+                    const surface = cookLocation(String(producerPlan.settings.location))?.surface?.kind ?? 'fire';
+                    const wanted = rawFishFor(missing, fish.food, s.levels.cooking, surface);
                     producerPlan.needs = producerPlan.needs.map(input => input.item === rawItem
-                        ? { ...input, count: Math.min(input.count, missing, banked || Infinity) } : input);
+                        ? { ...input, count: Math.min(input.count, wanted, banked || Infinity) } : input);
                 }
                 return producerPlan ? resolve(producerPlan, [...chain, plan.id]) : blocked(`Cannot source ${need.count} ${need.item} for ${plan.label}`);
             })();
