@@ -1,9 +1,13 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { BIO_ITEM, VIALS, bioArea, inGuidorQuarter, inPigeonZone } from '#/bot/api/ai/quests/defs/biohazard/areas.js';
 import { BIO_STAGE } from '#/bot/api/ai/quests/defs/biohazard/journal.js';
+import * as gear from '#/bot/api/ai/quests/defs/biohazard/gear.js';
 import { biohazard, decide } from '#/bot/api/ai/quests/defs/biohazard/index.js';
-import { FOOD } from '#/bot/api/ai/quests/defs/biohazard/supplies.js';
+import * as travel from '#/bot/api/ai/quests/defs/biohazard/travel.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import * as openFight from '#/bot/api/ai/quests/exec/openFight.js';
+import { QuestFood } from '#/bot/api/ai/quests/food.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
 import { ardougneSnapshot } from './ardougne-snapshot.fixture.js';
 
 const ARDOUGNE = { x: 2616, z: 3332, level: 0 };
@@ -24,8 +28,8 @@ const carrying = (...items: [{ id: number }, number][]): Map<number, number> =>
 
 const name = (step: QuestStep): string => (step.kind === 'custom' ? step.name : step.kind);
 
-/** What the distraction leg draws before it starts: the meal and the priest suit's float. */
-const PROVISIONED = carrying([FOOD, 5], [BIO_ITEM.COINS, 5000]);
+/** What the distraction leg draws before it starts, for an account whose levels are unread: the priest suit's float. */
+const PROVISIONED = carrying([BIO_ITEM.COINS, 5000]);
 
 const ALL_VIALS = carrying(...VIALS.map(vial => [vial, 1] as [{ id: number }, number]));
 const KIT = new Map([
@@ -141,8 +145,8 @@ describe('biohazard decide — the wall crossing', () => {
     });
 
     test("the priest suit's coins come out beside the Ardougne booth, not beside Thessalia", () => {
-        const step = decide(snapshot({ stage: BIO_STAGE.SPOKEN_JERICO, invIds: carrying([FOOD, 5]) }));
-        expect(step.kind).toBe('withdraw');
+        const step = decide(snapshot({ stage: BIO_STAGE.SPOKEN_JERICO }));
+        expect(step.kind === 'withdraw' && step.items[0]?.id).toBe(BIO_ITEM.COINS.id);
     });
 
     test('a fed tower releases the pigeons', () => {
@@ -158,10 +162,6 @@ describe('biohazard decide — the wall crossing', () => {
             .toBe("take a pigeon cage from behind Jerico's house");
     });
 
-    test('the meal comes out at Jerico, nine tiles from the booth, not at the wall', () => {
-        const bank = new Map([...PURSE, [FOOD.id, 20]]);
-        expect(decide(snapshot({ stage: BIO_STAGE.SPOKEN_JERICO, bankIds: bank })).kind).toBe('withdraw');
-    });
 
     test('an empty larder and an empty purse never block the distraction leg', () => {
         const step = decide(snapshot({ stage: BIO_STAGE.SPOKEN_JERICO, bankIds: new Map() }));
@@ -288,14 +288,14 @@ describe('biohazard decide — West Ardougne', () => {
         expect(step.kind === 'withdraw' && step.items[0]?.id).toBe(BIO_ITEM.MOURNER_KEY.id);
     });
 
-    test('a lost distillator with no key anywhere waits, as the sick mourner gives none after stage 6', () => {
+    // Why: his death adds the key whenever the pack holds none, whatever the stage.
+    test('a lost distillator with no key anywhere is a second fight with the sick mourner', () => {
         const step = decide(snapshot({
             stage: BIO_STAGE.FOUND_DISTILLATOR,
             tile: HQ,
             wornIds: new Set([BIO_ITEM.DOCTOR_GOWN.id])
         }));
-        expect(step.kind).toBe('wait');
-        expect(step.kind === 'wait' && step.reason).toContain('sick mourner');
+        expect(name(step)).toBe('take the key off the sick mourner');
     });
 
     test('a lost distillator with no gown owned searches the cupboard, which gives one at stage 7', () => {
@@ -319,6 +319,79 @@ describe('biohazard decide — West Ardougne', () => {
         }));
         expect(step.kind).toBe('deposit');
         expect(step.kind === 'deposit' && step.keepIds).toEqual(expect.arrayContaining([BIO_ITEM.DOCTOR_GOWN.id, BIO_ITEM.MOURNER_KEY.id]));
+    });
+});
+
+/** An account at the Ardougne booth with a sword on and nothing else, food and runes in the bank. */
+function account(level: number, over: Partial<QuestSnapshot> = {}): QuestSnapshot {
+    const stock: [string, number, number][] = [
+        ['lobster', LOBSTER, 100], ['mind rune', 558, 500], ['air rune', 556, 500], ['water rune', 555, 500], ['earth rune', 557, 500], ['fire rune', 554, 500]
+    ];
+    return {
+        ...snapshot({ stage: BIO_STAGE.RELEASED_PIGEONS }), worn: new Set(['bronze sword']), wornIds: new Set([1277]),
+        bank: new Map(stock.map(([item, , count]) => [item, count])), bankIds: new Map([...PURSE, ...stock.map(([, id, count]) => [id, count] as [number, number])]),
+        attack: level, strength: level, defence: level, hitpoints: Math.max(10, level + 3), magic: 1, prayer: 1, prayerLevel: 1, ...over
+    };
+}
+const LOBSTER = 379;
+const TO_WEST = "cross the wall on Omart's rope ladder";
+const drawn = (step: QuestStep): unknown => step.kind === 'withdraw' && step.items.map(({ name: item, qty }) => [item, qty]);
+
+describe('biohazard: the sick mourner', () => {
+    const food = QuestFood.name;
+    beforeEach(() => { QuestFood.name = 'Lobster'; });
+    afterEach(() => {
+        QuestFood.name = food;
+        mock.restore();
+    });
+
+    test('he is packed for before the wall, by hand on food or with Strikes', () => {
+        expect(name(decide(account(20)))).toBe(TO_WEST);
+        expect(drawn(decide(account(10)))).toEqual([['Lobster', 4]]);
+        expect(drawn(decide(account(1)))).toEqual([['Mind rune', 69], ['Air rune', 69]]);
+    });
+
+    test('the pack for him comes out at Jerico, nine tiles from the booth, with eight rations for a small bar', () => {
+        const jerico = { stage: BIO_STAGE.SPOKEN_JERICO, tile: { x: 2612, z: 3324, level: 0 } };
+        expect(drawn(decide(account(10, jerico)))).toEqual([['Lobster', 4]]);
+        expect(drawn(decide(account(20, jerico)))).toEqual([['Lobster', 8]]);
+        expect(drawn(decide(account(40, jerico)))).toEqual([['Coins', 1000]]);
+    });
+
+    test('nothing is packed once his key is won', () => {
+        expect(name(decide(account(10, { invIds: carrying([BIO_ITEM.MOURNER_KEY, 1]) })))).toBe(TO_WEST);
+    });
+
+    test('a pack that no longer beats him goes back over the wall for more', () => {
+        const inside = { stage: BIO_STAGE.POISONED_STEW, tile: HQ_TOP, wornIds: new Set([BIO_ITEM.DOCTOR_GOWN.id, 1277]) };
+        expect(name(decide(account(10, inside)))).toBe('leave for the East Ardougne side');
+        expect(name(decide(account(10, { ...inside, inv: new Map([['lobster', 4]]), invIds: carrying([{ id: LOBSTER }, 4]) })))).toBe('take the key off the sick mourner');
+        const casting = { ...inside, inv: new Map([['mind rune', 9], ['air rune', 9]]), invIds: carrying([{ id: 558 }, 9], [{ id: 556 }, 9]) };
+        expect(name(decide(account(1, casting)))).toBe('take the key off the sick mourner');
+        expect(name(decide(account(1, { ...casting, tile: WEST })))).toBe('leave for the East Ardougne side');
+    });
+
+    test('a full pack keeps eight rations until his key is won, and none after', () => {
+        const full = (...items: [{ id: number }, number][]) => decide(account(10, { freeSlots: 1, invIds: carrying([{ id: LOBSTER }, 25], ...items) }));
+        const before = full();
+        expect(before.kind === 'deposit' && [before.caps, before.keepIds?.includes(LOBSTER)]).toEqual([[{ id: LOBSTER, qty: 8 }], true]);
+        const after = full([BIO_ITEM.MOURNER_KEY, 1]);
+        expect(after.kind === 'deposit' && [after.caps, after.keepIds?.includes(LOBSTER)]).toEqual([[], false]);
+    });
+
+    test.each([
+        { what: 'by hand', level: 20, over: {}, style: 'melee' as const },
+        { what: 'from behind the beds', level: 1, over: { inv: new Map([['mind rune', 80], ['air rune', 80]]), invIds: carrying([{ id: 558 }, 80], [{ id: 556 }, 80]) }, style: 'cast' as const }
+    ])('he is fought $what, without the doctor\'s talk, and his key waited for', async ({ level, over, style }) => {
+        const counts = [0, 0, 1];
+        spyOn(gear, 'heldId').mockImplementation(() => counts.length > 1 ? counts.shift()! : counts[0]!);
+        spyOn(gear, 'wear').mockResolvedValue(true);
+        spyOn(travel, 'enterHq').mockResolvedValue(true);
+        spyOn(Execution, 'delayUntilTicks').mockImplementation(async check => check() || check());
+        const fight = spyOn(openFight, 'runOpenFight').mockResolvedValue(true);
+        const step = decide(account(level, { stage: BIO_STAGE.POISONED_STEW, tile: HQ, wornIds: new Set([BIO_ITEM.DOCTOR_GOWN.id, 1277]), ...over }));
+        expect(step.kind === 'custom' && await step.run(() => {})).toBe(true);
+        expect(fight.mock.calls.map(([, taken, ground]) => [taken, ground.anchor.level])).toEqual([[style, 1]]);
     });
 });
 

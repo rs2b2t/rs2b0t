@@ -1,5 +1,8 @@
 import { cachedBankId as bankedId, heldId, wornId } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
+import { foeByNpc } from '../../fight/melee.js';
+import { newcomerSupplies, type OpenFight } from '../../fight/style.js';
+import { QUEST_RATIONS } from '../../food.js';
 import { PT_ID, PT_NAME, PT_TILE, THESSALIA_SHOP } from './areas.js';
 
 export { bankedId, heldId, wornId };
@@ -9,7 +12,14 @@ export const COIN_TARGET = 2000;
 export const COIN_LOW = 300;
 const APRON_GP = 50;
 
-// Why: `ownsInventory` marks the quest provisioned before the engine reads `coinFloat`, so it is inert and this is the only place coins are drawn. The quest is free and nothing on it fights back, so it carries no food.
+/** The gardener who keeps the treasure from being dug up, level 3. */
+export const GARDENER: OpenFight = { melee: { foe: foeByNpc(PT_ID.GARDENER)!, flick: true }, cast: [{ npc: PT_ID.GARDENER }] };
+const DIG_KIT = [PT_NAME.SPADE, PT_NAME.COINS, ...QUEST_RATIONS].map(name => name.toLowerCase());
+
+/** The step that packs for the gardener; null for an account that beats him as it stands, which all but a new one do. */
+export const gardenerSupplies = (snap: QuestSnapshot): QuestStep | null => newcomerSupplies(snap, GARDENER, undefined, DIG_KIT);
+
+// Why: `ownsInventory` marks the quest provisioned before the engine reads `coinFloat`, so it is inert and this is the only place coins are drawn.
 
 /** Coins and whichever of the apron and spade the caller still needs. */
 export function kit(snap: QuestSnapshot, wantApron: boolean, wantSpade: boolean): QuestStep | null {

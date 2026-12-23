@@ -58,6 +58,8 @@ const FOES: Foe[] = [
     { name: 'Holthion', arena: 'iban demons', stands: COVERS.holthion.stands, spawn: [2132, 4554], size: 3, wander: 6, leash: 9, enter: [2129, 4566], holds: 1 },
     { name: 'the Ice Queen', arena: 'ice queen', stands: COVERS.iceQueen.stands, spawn: [2866, 9956], size: 1, wander: 5, leash: 7, enter: [2866, 9960], holds: 0.6 },
     { name: 'the Jailer', arena: 'jailer', stands: COVERS.jailer.stands, spawn: [2933, 9693], size: 1, wander: 5, leash: 7, enter: [2932, 9693], holds: 0.9 },
+    { name: 'the southern sick mourner', arena: 'mourner headquarters', stands: COVERS.sickMourner.stands, spawn: [2551, 3324], size: 1, wander: 1, leash: 3, enter: [2550, 3326], holds: 0.9 },
+
     { name: 'the southern Entrana zombie', arena: 'entrana zombies', stands: COVERS.entranaZombie.stands, spawn: [2846, 9756], size: 1, wander: 9, leash: 11, enter: [2822, 9774], holds: 0.68 },
     { name: 'the nearest Entrana zombie', arena: 'entrana zombies', stands: COVERS.entranaZombie.stands, spawn: [2842, 9766], size: 1, wander: 9, leash: 11, enter: [2822, 9774], holds: 0.39 },
     { name: 'the Black demon', arena: 'grand tree caves', stands: [DEMON_COVER], spawn: [2484, 9862], size: 3, wander: 5, leash: 20, enter: [2472, 9865], holds: 1 },
@@ -168,6 +170,7 @@ describe('stands past a foe\'s leash', () => {
         { name: 'the elemental of the rock mined from (2707,9905)', arena: 'elemental mine', cover: COVERS.rockElemental, spawn: [2707, 9905] as [number, number], size: 1, wander: 5, leash: 7, seen: 1 },
         { name: 'the Jogre nearest the river', arena: 'karamja jogres', cover: COVERS.jogre, spawn: [2916, 3055] as [number, number], seen: 0.9, ...JOGRE },
         { name: 'the bear west of Lumbridge', arena: 'lumbridge bear', cover: COVERS.brownBear, spawn: [3159, 3233] as [number, number], size: 2, wander: 4, leash: 6, seen: 0.9 },
+        { name: 'the northern sick mourner', arena: 'mourner headquarters', cover: COVERS.sickMourner, spawn: [2551, 3327] as [number, number], size: 1, wander: 1, leash: 3, seen: 1 },
         { name: 'Alomone', arena: 'hazeel hideout', cover: COVERS.alomone, spawn: [2609, 9670] as [number, number], size: 1, wander: 2, leash: 2, seen: 0.85 },
         { name: 'the Khazard Warlord', arena: 'khazard warlord', cover: COVERS.khazardWarlord, spawn: [2457, 3302] as [number, number], size: 1, wander: 9, leash: 10, seen: 0.7 },
         { name: 'Delrith', arena: 'delrith', cover: COVERS.delrith, spawn: [3229, 3369] as [number, number], size: 2, wander: 2, leash: 4, seen: 1 }

@@ -1,8 +1,11 @@
 import { customStep as custom, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
+import { styleNow } from '../../fight/style.js';
+import { roadRations } from '../../food.js';
 import {
     BIO_ITEM,
+    BIO_TILE,
     VIALS,
     bioArea,
     held,
@@ -26,11 +29,13 @@ import {
 } from './ardougne.js';
 import {
     HANDBACK_SLOTS,
+    SICK_MOURNER,
+    mournerPacked,
+    mournerSupplies,
     ownsAll,
     reclaim,
     scanBank,
     sourceCoins,
-    sourceFood,
     tidy
 } from './supplies.js';
 import { goMainland, goWest } from './travel.js';
@@ -61,14 +66,20 @@ function onMainland(area: BioArea, step: QuestStep): QuestStep {
     return area === 'mainland' ? step : TO_MAINLAND;
 }
 
-function inWest(area: BioArea, step: QuestStep): QuestStep {
-    return area === 'west' || area === 'hq' || area === 'hqUpstairs' ? step : TO_WEST;
+/** Over the wall, packed for the sick mourner while his key is still to be won. */
+function crossWest(snap: QuestSnapshot, area: BioArea): QuestStep {
+    const supplies = owned(snap, BIO_ITEM.MOURNER_KEY) > 0 ? null : mournerSupplies(snap);
+    return supplies ? onMainland(area, supplies) : TO_WEST;
 }
 
-// Why: the meal and the priest suit's float come out here; Jerico's house is 9 tiles from the Ardougne booth and the watchtower where the next stage ends is 60.
+function inWest(snap: QuestSnapshot, area: BioArea, step: QuestStep): QuestStep {
+    return area === 'west' || area === 'hq' || area === 'hqUpstairs' ? step : crossWest(snap, area);
+}
+
+// Why: the mourner's fight is packed and the priest suit's float drawn here; Jerico's house is 9 tiles from the Ardougne booth and the watchtower where the next stage ends is 60.
 /** The distraction leg: seed from Jerico's cupboard, birds from behind his house, then the tower. */
 function distractionStep(snap: QuestSnapshot, area: BioArea): QuestStep {
-    const kit = sourceFood(snap) ?? sourceCoins(snap, PRIEST_SUIT_GP, false);
+    const kit = mournerSupplies(snap) ?? roadRations(snap, BIO_TILE.ARDOUGNE_BANK) ?? sourceCoins(snap, PRIEST_SUIT_GP, false);
     if (kit) {
         return onMainland(area, kit);
     }
@@ -90,9 +101,9 @@ function pigeonStep(snap: QuestSnapshot): QuestStep | null {
 }
 
 /** Everything the mourner headquarters leg needs, in the order the building demands it. */
-function distillatorStep(snap: QuestSnapshot, area: BioArea, stage: number): QuestStep {
+function distillatorStep(snap: QuestSnapshot, area: BioArea): QuestStep {
     if (owned(snap, BIO_ITEM.DOCTOR_GOWN) === 0) {
-        return inWest(area, custom("search the nurse's cupboard for a doctors' gown", takeDoctorGown));
+        return inWest(snap, area, custom("search the nurse's cupboard for a doctors' gown", takeDoctorGown));
     }
     // Why: the cupboard hands nothing over while one is banked, so the banked copy is the only one this stage gets, and West Ardougne has no booth to draw it from.
     if (held(snap, BIO_ITEM.DOCTOR_GOWN) === 0 && !worn(snap, BIO_ITEM.DOCTOR_GOWN)) {
@@ -104,19 +115,19 @@ function distillatorStep(snap: QuestSnapshot, area: BioArea, stage: number): Que
         if (key) {
             return onMainland(area, key);
         }
-        // Why: mourner.rs2 only lets the sick mourner talk, and so drop his key, at stage 6, so a later key is one the pack or bank already holds.
-        return stage === BIO_STAGE.POISONED_STEW
-            ? inWest(area, custom('take the key off the sick mourner', takeMournerKey))
-            : waitStep('the gate key is in neither the pack nor the bank, and the sick mourner gives none after stage 6');
+        // Why: a pack that ran out in the fight goes back over the wall to be filled.
+        return mournerPacked(snap)
+            ? inWest(snap, area, custom('take the key off the sick mourner', log => takeMournerKey(styleNow(snap, SICK_MOURNER), log)))
+            : onMainland(area, crossWest(snap, area));
     }
-    return inWest(area, custom("search the crate for Elena's distillator", searchTheCrate));
+    return inWest(snap, area, custom("search the crate for Elena's distillator", searchTheCrate));
 }
 
 // Why: Elena returns four items individually under `inv_freespace > 1`, requiring five free slots for all of them.
 // Why: the crate gives a second distillator at stage 7 while `~obj_gettotal(distillator)` is 0, but behind the same gown-locked door and keyed gate as the first, so a lost one runs the whole headquarters leg again.
-function returnDistillatorStep(snap: QuestSnapshot, area: BioArea, stage: number): QuestStep {
+function returnDistillatorStep(snap: QuestSnapshot, area: BioArea): QuestStep {
     if (held(snap, BIO_ITEM.DISTILLATOR) === 0) {
-        return reclaim(snap, BIO_ITEM.DISTILLATOR) ?? distillatorStep(snap, area, stage);
+        return reclaim(snap, BIO_ITEM.DISTILLATOR) ?? distillatorStep(snap, area);
     }
     return onMainland(area, tidy(snap, HANDBACK_SLOTS) ?? custom('hand Elena her distillator', handOverDistillator));
 }
@@ -196,17 +207,17 @@ function stageStep(snap: QuestSnapshot, area: BioArea, stage: number): QuestStep
         case BIO_STAGE.USED_BIRDFEED:
             return onMainland(area, pigeonStep(snap) ?? custom('open the pigeon cage by the wall', releasePigeons));
         case BIO_STAGE.RELEASED_PIGEONS:
-            return TO_WEST;
+            return crossWest(snap, area);
             // Why: Apples respawn near the cauldron, so this leg does not require bank state.
         case BIO_STAGE.CLIMBED_LADDER:
             if (held(snap, BIO_ITEM.ROTTEN_APPLES) === 0) {
-                return inWest(area, custom('take the rotten apples in West Ardougne', takeRottenApples));
+                return inWest(snap, area, custom('take the rotten apples in West Ardougne', takeRottenApples));
             }
-            return inWest(area, custom("poison the mourners' stew", poisonTheStew));
+            return inWest(snap, area, custom("poison the mourners' stew", poisonTheStew));
         case BIO_STAGE.POISONED_STEW:
-            return distillatorStep(snap, area, stage);
+            return distillatorStep(snap, area);
         case BIO_STAGE.FOUND_DISTILLATOR:
-            return returnDistillatorStep(snap, area, stage);
+            return returnDistillatorStep(snap, area);
         case BIO_STAGE.GIVEN_DISTILLATOR:
             return reagentStep(snap, area)
                 ?? onMainland(area, custom('ask the chemist for touch paper', getTouchPaper));
@@ -264,6 +275,7 @@ export const biohazard: QuestModule = {
     bank: 'nearest',
     ownsInventory: true,
     readProgress: readBiohazardProgress,
+    pray: { protect: 'melee', optional: true },
     sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.5 },
     decide
 };

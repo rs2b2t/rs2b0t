@@ -45,6 +45,7 @@ in sight. The ground comes from `test/fixtures/quest-arenas.json`, which
 | Tree spirit | 1 | (2859, 9731) | 77%, with its own lure |
 | Jailer | 1 | (2934, 9691) | 94% |
 | Ice Queen | 1 | (2866, 9960) | 64% |
+| Sick mourners, West Ardougne | 1 | (2549, 3321) level 1 | 94%, and all past the northern one's leash |
 | Entrana zombie | 1 | (2841, 9767) | 39% to 68%, by its spawn |
 
 The rest are starts from which the foe stops out of sight or gets beside the account.
@@ -101,10 +102,9 @@ wanders. A caster on such stands never steps in to draw him. It goes to the near
 him, casts, and waits out what he spends out of sight: a cast every 10 ticks, with runes for 20.
 
 Delrith keeps within five tiles, so (3234, 3375) shoots him every 6 ticks and sees all he wanders.
-His own swings are not what that tile is for: two dark wizards hunt combat 40 and under on every
-tile beside him, and in single-way combat a cast of theirs refuses the attack. The tile is one past
-the eight either can see, and the walk there avoids `WIZARD_SIGHT`. Under combat 15 the young dark
-wizards hunt there too, so the quest waits for 16.
+The tile is for the two dark wizards who hunt combat 40 and under beside him, as in single-way combat
+a cast of theirs refuses the attack. It is one past the eight tiles they see, the walk there avoids
+`WIZARD_SIGHT`, and the quest waits for combat 16: up to 14 the young dark wizards hunt there too.
 
 The guard of the crossing into King Tyras's camp never wanders, so with `stays: true` he is shot from
 the full ten tiles, at (2188, 3181), every 6 ticks: a hit has nowhere to send him but out of reach.
@@ -131,8 +131,8 @@ wants Attack 20; at 20 in Attack and Strength he falls in half an hour, at 40 in
 
 ## Foes without a cover
 
-Count Draynor, Sir Mordred and Melzar stand in rooms where every tile in sight can be reached, so
-Mordred gets his Strikes [within his reach](quest-combat.md#within-the-foes-reach).
+Count Draynor, Melzar, Sir Mordred and the Weaponsmaster reach every tile that sees them, so the last
+two get their Strikes [within their reach](quest-combat.md#within-the-foes-reach).
 Kalrag cannot get at (2355, 9900), but thirty blessed spiders roam her cave and hunt an account that
 she is not hitting, and one of them on it refuses every cast at her. Those are fought in melee with
 the food the [fight model](quest-fight-model.md) asks for and a [flicked prayer](prayer-flicking.md)

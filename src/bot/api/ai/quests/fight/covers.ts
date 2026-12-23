@@ -49,6 +49,8 @@ export const COVERS = {
     rockElemental: { ids: [1023], stands: at(0, [2698, 9909]), beyond: true },
     /** The Jogres on Karamja's jungle edge, from the river bank west of them; it lies past the leash of all eight. */
     jogre: { ids: [113], stands: at(0, [2909, 3059]), beyond: true },
+    /** The two sick mourners above their headquarters, over the beds that keep both off. */
+    sickMourner: { ids: [370], stands: at(1, [2549, 3321]) },
     /** The brown bear west of Lumbridge, from the field north of its leash. */
     brownBear: { ids: [105], stands: at(0, [3161, 3241]), beyond: true },
     /** Alomone, from the west end of his room; he follows no further than three tiles. */

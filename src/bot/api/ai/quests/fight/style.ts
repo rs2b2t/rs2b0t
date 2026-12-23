@@ -3,9 +3,8 @@ import type Tile from '../../../../geometry/Tile.js';
 import { foodHealAmount } from '../../../combat/food.js';
 import type { QuestSnapshot, QuestStep } from '../engine/types.js';
 import { FOOD_FLOAT, QUEST_RATIONS, QuestFood } from '../food.js';
-import { kitStep, meleeKit } from '../kit.js';
+import { kitStep, meleeKit, weaponStep } from '../kit.js';
 import { strikeCasts, strikeLevel, strikesFor, strikesLeft } from '../strike.js';
-import { bestBanked, bestHeld } from '../weapons.js';
 import type { CastFoe } from './casts.js';
 import type { Cover } from './covers.js';
 import { spoilsSpells } from './melee.js';
@@ -103,9 +102,12 @@ export function kittedSupplies(snap: QuestSnapshot, fight: OpenFight, bank?: Til
 // Why: a trip to the bank for armour costs a strong account more than the blows it turns, so its weapon is all it is sent for.
 /** The same for fights met on the way: the account's own weapon goes on, and one that wins them with that and its pack fetches nothing more. */
 export function armedSupplies(snap: QuestSnapshot, fight: OpenFight, bank?: Tile, keep: readonly string[] = [], after: readonly OpenFight[] = []): QuestStep | null {
-    const weapon = bestHeld(snap) ?? bestBanked(snap);
-    const wield = weapon ? kitStep(snap, [weapon]) : null;
+    const wield = weaponStep(snap);
     if (wield) return wield;
     const packed = packWins(snap, [fight, ...after].map(({ melee }) => melee), QUEST_RATIONS) || (after.length === 0 && packedStyle(snap, fight));
     return packed ? null : kittedSupplies(snap, fight, bank, keep, after);
 }
+
+/** The same for a foe so weak that an account which wins as it stands does not go for its weapon either. */
+export const newcomerSupplies = (snap: QuestSnapshot, fight: OpenFight, bank?: Tile, keep: readonly string[] = []): QuestStep | null =>
+    packWins(snap, [fight.melee], QUEST_RATIONS) ? null : armedSupplies(snap, fight, bank, keep);
