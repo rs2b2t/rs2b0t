@@ -125,7 +125,7 @@ const WEAKENED: Foe = {
     ...count, hitpoints: count.hitpoints - 10, attack: count.attack - 10, strength: count.strength - 10, defence: Math.max(0, count.defence - 40)
 };
 /** Why: the Coffin adds him for 500 ticks and a few pass before the first swing, so a fight that needs longer never ends. */
-export const COUNT_FIGHT: PlannedFight = { foe: WEAKENED, extraHit: 1, lasts: 480, flick: true };
+const COUNT_FIGHT: PlannedFight = { foe: WEAKENED, extraHit: 1, lasts: 480, flick: true };
 const COUNT_STEP: FightStep = {
     kind: 'fight', npc: count.name, npcId: COUNT_DRAYNOR_ID, anchor: COFFIN, radius: 12, pray: 'melee', budgetMs: 320_000, retreat: CRYPT_STAIRS_UP
 };

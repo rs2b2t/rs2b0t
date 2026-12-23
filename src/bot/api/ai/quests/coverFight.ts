@@ -191,7 +191,7 @@ export function pickFromHerd(cover: Cover): Npc | null {
         || wounds(b) - wounds(a) || gapFrom(stand, a) - gapFrom(stand, b))[0] ?? null;
 }
 
-export interface CoverFight {
+interface CoverFight {
     what: string;
     cover: Cover;
     /** The foe to shoot; one of the cover's own kind when absent. */

@@ -30,7 +30,7 @@ export function titanTicks(snap: QuestSnapshot): number | null {
     return hurt > 0 ? titan.hitpoints / hurt : Infinity;
 }
 
-export interface TitanLook {
+interface TitanLook {
     tick: number;
     /** The account stands side by side with him. */
     beside: boolean;

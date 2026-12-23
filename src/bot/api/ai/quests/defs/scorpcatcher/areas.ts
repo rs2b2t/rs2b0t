@@ -174,5 +174,3 @@ export const VELRAK: NpcStop = {
     leash: 6,
     prefer: ['So... do you know anywhere good to explore?', 'Yes please!']
 };
-
-export const JAILER_NPC = 'Jailer';

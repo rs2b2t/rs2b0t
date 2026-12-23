@@ -20,11 +20,11 @@ const MONKEY = 132;
 
 // Why: played on the packed ground a cast lands on one of the Jogres every seven to nine ticks; 10 leaves room.
 /** A Jogre by hand with Protect from Melee flicked, or with Strikes from the river bank that none of them follows to. */
-export const JOGRE_FIGHT: OpenFight = { melee: { foe: foeByNpc(JOGRE)!, flick: true }, cast: [{ npc: JOGRE, castTicks: 10 }], cover: RIVER_BANK };
+const JOGRE_FIGHT: OpenFight = { melee: { foe: foeByNpc(JOGRE)!, flick: true }, cast: [{ npc: JOGRE, castTicks: 10 }], cover: RIVER_BANK };
 
 // Why: the Hobgoblins of level 28 leave a spear above bronze 4 times in 128, as often as a Jogre does, and have half its hitpoints.
 /** A Hobgoblin south of the Holy Lake, for a spear Tamayu takes. */
-export const HOBGOBLIN_FIGHT: OpenFight = { melee: { foe: foeByNpc(HOBGOBLIN)!, flick: true }, cast: [{ npc: HOBGOBLIN }] };
+const HOBGOBLIN_FIGHT: OpenFight = { melee: { foe: foeByNpc(HOBGOBLIN)!, flick: true }, cast: [{ npc: HOBGOBLIN }] };
 
 /** Ticks before one of these fights counts as stuck. */
 const GUARD = 2000;

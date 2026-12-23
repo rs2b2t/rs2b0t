@@ -5,13 +5,12 @@ import { newcomerSupplies, type OpenFight } from '../../fight/style.js';
 import { QUEST_RATIONS } from '../../food.js';
 import { SOA_KIT } from './areas.js';
 
-export const JONNY_NPC = 645;
 export const WEAPONSMASTER_NPC = 643;
 
 const inReach = (npc: number): OpenFight => ({ melee: { foe: foeByNpc(npc)!, flick: true }, cast: [{ npc }] });
 
 /** Jonny the beard, level 2, in the Blue Moon Inn. */
-export const JONNY = inReach(JONNY_NPC);
+export const JONNY = inReach(645);
 /** The Weaponsmaster, level 23, in a store with nothing in it to stand behind; he attacks nobody first. */
 export const WEAPONSMASTER = inReach(WEAPONSMASTER_NPC);
 

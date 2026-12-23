@@ -32,7 +32,7 @@ export interface PlannedFight {
     flick?: boolean;
 }
 
-export interface FightAccount {
+interface FightAccount {
     fighter: Fighter;
     maxHp: number;
     prayer?: PrayerSupply;
@@ -42,7 +42,7 @@ export interface FightAccount {
 const STRONGER_FOODS = ['Lobster', 'Swordfish', 'Shark'];
 const PACK = 28;
 /** Points under which a flicked fight is planned as one without prayer: it spends one every five ticks that go into a walk or a bite. */
-export const FLICK_POINTS = 10;
+const FLICK_POINTS = 10;
 
 /** The account in a snapshot as this foe meets it; null while a level is unread. */
 export function fightAccount(snap: QuestSnapshot, foe: Foe, worn: Iterable<number> = snap.wornIds ?? [], arrows?: number): FightAccount | null {

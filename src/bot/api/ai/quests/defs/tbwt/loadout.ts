@@ -10,7 +10,7 @@ export function foodNames(configured = QuestFood.name): string[] {
     const forbidden = new Set(['banana', 'sliced banana', 'raw karambwan', 'karambwan', 'cooked karambwan', 'poorly cooked karambwan']);
     return questFoodNames(TB_FOODS, configured).filter(name => !forbidden.has(name.toLowerCase()));
 }
-export const foodFormsForQuest = (configured = QuestFood.name): string[] => [...new Set(foodNames(configured).flatMap(foodForms))];
+const foodFormsForQuest = (configured = QuestFood.name): string[] => [...new Set(foodNames(configured).flatMap(foodForms))];
 
 export function loadout(snap: QuestSnapshot) {
     const stage = (flag: string): number => flagValue(snap.progress, flag) ?? 0;

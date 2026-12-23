@@ -25,7 +25,7 @@ type Shop = { npc: string; anchor: Tile };
 export { LQ_FOODS };
 
 /** Enough to cross the trials, both cave fights and the walk home. */
-export const FOOD_CARRY = 14;
+const FOOD_CARRY = 14;
 
 // Why: Buy steps fund themselves; this smaller balance covers route fares while limiting coins lost during the demon fights.
 /** Fare money for the crossings; every counter purchase funds itself at the booth. */
