@@ -835,6 +835,19 @@ describe('Legends Quest decide', () => {
         expect(step.kind === 'withdraw' && step.items[0]?.qty).toBe(9);
     });
 
+    // Why: the stage turns on the way down the winch, so the kit for the guardians is drawn while it still reads the potion's.
+    test('the first descent takes the fight flasks and the fight food', () => {
+        const flask = PRAYER_POTIONS[0]!;
+        const drawn = (invIds: number[]): unknown => {
+            const lean = snap({ stage: LQ_STAGE.TALK_GUJUO_POOL, invIds, bank: Array(30).fill('Lobster'), bankIds: Array(5).fill(flask.id) });
+            const step = decide({ ...lean, freeSlots: 14 });
+            return step.kind === 'withdraw' && step.items;
+        };
+        expect(drawn([LQ_ID.BRAVERY_POTION])).toMatchObject([flask]);
+        expect(drawn([LQ_ID.BRAVERY_POTION, flask.id, flask.id, flask.id])).toEqual([{ name: 'Lobster', qty: 9 }]);
+        expect(drawn([])).toEqual([{ name: 'Lobster', qty: 7 }]);
+    });
+
     // Why: a death drops the machete and the axe, and every leg past the map has to cross the band to get anywhere.
     test('a lost machete is replaced like food', () => {
         const lean = snap({

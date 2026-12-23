@@ -288,7 +288,8 @@ function foodFor(snap: QuestSnapshot, stage: number): number {
         return FOOD.jungle;
     }
     // Why: everything from the winch down is a fight, 3 aggressive guardians then the demon at the source, so the trials float ends where the trials do.
-    if (held(snap, LQ_ID.BOOK_OF_BINDING) > 0 || stage >= LQ_STAGE.ENTER_LOWER_DUNGEON) {
+    // Why: the stage turns on the way down the winch, past the last booth, so the potion in the pack speaks for the first descent.
+    if (held(snap, LQ_ID.BOOK_OF_BINDING) > 0 || held(snap, LQ_ID.BRAVERY_POTION) > 0 || stage >= LQ_STAGE.ENTER_LOWER_DUNGEON) {
         return FOOD.fight;
     }
     if (stage >= LQ_STAGE.ASKED_GUJUO_WATER) {
