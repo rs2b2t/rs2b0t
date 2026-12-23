@@ -54,7 +54,7 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
 }
 
 export const ernest: QuestModule = {
-    // Why: the server answers each blow with an attack click of its own, which replaces the click on the closet door or the tube.
+    // Why: nothing here has to be killed, and with the option on an account that stands still for a bite fights whatever hits it and walks after it.
     autoRetaliate: false,
     record: questRecord('haunted'),
     bank: EC_TILE.DRAYNOR_BANK,

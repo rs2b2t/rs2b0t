@@ -873,7 +873,7 @@ async function barrelEscape(log: (message: string) => void): Promise<boolean> {
     return Execution.delayUntil(() => waterfallArea(Game.tile()) === 'mainland', 15_000);
 }
 
-// Why: the server drops a use sent while the last bite is still being eaten, and at the south door every tick spent waiting is a fire giant's.
+// Why: a use that comes to nothing shows only as a door that stays shut, and at the south door every tick spent waiting for it is a fire giant's.
 export async function crossKeyedDoor(stand: Tile, arrived: () => boolean, log: (message: string) => void): Promise<boolean> {
     if (!(await Traversal.walkResilient(stand, { radius: 1, attempts: 3, timeoutMs: 90_000, log }))) return false;
     for (let use = 0; use < KEY_USES && !EventSignal.pending(); use++) {
@@ -1394,7 +1394,7 @@ export const waterfall: QuestModule = {
     hops: WATERFALL_HOPS,
     tools: ['glarial', 'a key', 'rope', 'book on baxtorian', 'air rune', 'earth rune', 'water rune', 'coins'],
     ownsInventory: true,
-    // Why: nothing here has to be killed, and the server's own attack click replaces a click on a door, a ladder or a coffin.
+    // Why: nothing here has to be killed, and with the option on an account that stands still for a bite fights whatever hits it and walks after it.
     autoRetaliate: false,
     readStage: readWaterfallStage,
     sustain: { foods: ['Cake', 'Bread', 'Chocolate slice'], eatBelowHp: 1 },
