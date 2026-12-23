@@ -9,12 +9,12 @@ import { Skills } from '../../../../skills/Skills.js';
 import { Quests } from '../../../../ui/questlog/Quests.js';
 import { clearBoxes } from '../../exec/prompts.js';
 import { WalkOut } from '../../exec/walkout.js';
-import { PRAYER_POTION_IDS, PROTECTION_NAME } from '../../prayer.js';
+import { PROTECTION_NAME } from '../../prayer.js';
 import { strikeSpell } from '../../strike.js';
 import { MM_NPC, MM_OBJ, MM_QUEST, inArena } from './areas.js';
 import { leaveUnder, unjail } from './atoll.js';
-import { dosePoints, prayerDoses } from './kit.js';
-import { clickWalk, disguiseOff, eatOne, heldId, here, protect, sipPrayer, stopped, takeOff, wornId, type Log } from './live.js';
+import { dosePoints } from './kit.js';
+import { clickWalk, disguiseOff, eatOne, heldDoses, heldId, here, protect, sipPrayer, stopped, takeOff, wornId, type Log } from './live.js';
 
 // Why: the demon casts a wave every 4 ticks, up to 31 and 0 under Protect from Magic decided on the cast's tick, and inside 2 tiles half its blows are melee the prayer does not stop (mm_demon.rs2 mm_demon_attack).
 
@@ -105,10 +105,6 @@ function demonHealth(health: number, total: number): [number, boolean] {
     return [Math.ceil(health * DEMON_HP / total), true];
 }
 
-function heldDoses(): number {
-    return prayerDoses(new Map(PRAYER_POTION_IDS.map(id => [id, heldId(id)])));
-}
-
 async function leaveArena(why: string, log: Log): Promise<boolean> {
     log(`the Jungle Demon: leaving the arena: ${why}`);
     for (let attempt = 0; attempt < 3 && inArena(here()) && !stopped(); attempt++) {
@@ -156,7 +152,7 @@ export async function demonLeg(log: Log): Promise<boolean> {
     while (performance.now() - start < FIGHT_MS && !stopped()) {
         if (!inArena(here())) break;
         await clearBoxes();
-        if (Prayer.points() <= DRINK_AT) await sipPrayer(false);
+        await sipPrayer(false, DRINK_AT);
         if (Prayer.active(magicPrayer)) offSince = 0;
         else {
             if (offSince === 0) offSince = performance.now();

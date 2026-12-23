@@ -21,7 +21,7 @@ import type { ProtectionKind, QuestPocket } from '../../engine/types.js';
 import { QUEST_FOOD_ITEMS } from '../../food.js';
 import { PRAYER_POTION_IDS, PROTECTION_NAME, PROTECT_LEVEL, prayerUpkeep } from '../../prayer.js';
 import { MM_GREEGREES, MM_OBJ, inAtollUnder, inTempleBasement, inTrapDungeon, inTrapdoorBox, inVillage, onAtoll } from './areas.js';
-import { dosePoints } from './kit.js';
+import { dosePoints, prayerDoses } from './kit.js';
 
 export type Log = (m: string) => void;
 
@@ -204,15 +204,33 @@ export async function eatOne(forSlot = false): Promise<boolean> {
     return false;
 }
 
-/** Drink a prayer dose when the bar has room for one (`topUp`) or is nearly empty; true when one was drunk. */
-export async function sipPrayer(topUp: boolean): Promise<boolean> {
-    const room = Prayer.max() - Prayer.points();
-    if (topUp ? room < dosePoints(Prayer.max()) : Prayer.points() > 10) return false;
-    const dose = Inventory.items().find(item => PRAYER_POTION_IDS.includes(item.id));
-    if (!dose) return false;
-    const before = Prayer.points();
-    if (!(await dose.interact('Drink'))) return false;
-    return Execution.delayUntil(() => Prayer.points() > before, 3000);
+/** Prayer potion doses in the pack. */
+export function heldDoses(): number {
+    return prayerDoses(new Map(PRAYER_POTION_IDS.map(id => [id, heldId(id)])));
+}
+
+/** What a Drink click did: the bar rose, the dose left the pack with its points still to come, or nothing. */
+export function sipOutcome(points: number, pointsNow: number, doses: number, dosesNow: number): 'drank' | 'taken' | 'dropped' {
+    if (pointsNow > points) return 'drank';
+    return dosesNow < doses ? 'taken' : 'dropped';
+}
+
+// Why: a potion delays the player (consume_effects.rs2 p_delay), and the server drops every click on an item or a prayer it reads in the two ticks after.
+
+/** Drink a prayer dose when the bar has room for one (`topUp`) or is down to `at` points; true when one was drunk. */
+export async function sipPrayer(topUp: boolean, at = 10): Promise<boolean> {
+    const points = Prayer.points();
+    if (topUp ? Prayer.max() - points < dosePoints(Prayer.max()) : points > at) return false;
+    const doses = heldDoses();
+    const outcome = (): ReturnType<typeof sipOutcome> => sipOutcome(points, Prayer.points(), doses, heldDoses());
+    for (let click = 0; click < 3 && outcome() === 'dropped'; click++) {
+        const dose = Inventory.items().find(item => PRAYER_POTION_IDS.includes(item.id));
+        if (!dose || !(await dose.interact('Drink'))) return false;
+        await Execution.delayUntil(() => outcome() !== 'dropped', 1800);
+    }
+    if (outcome() === 'dropped' || !(await Execution.delayUntil(() => outcome() === 'drank', 3000))) return false;
+    await Execution.delayTicks(2);
+    return true;
 }
 
 // Why: a prayer click sent behind a leftover dialogue is dropped without a word, so the click is checked and sent again.

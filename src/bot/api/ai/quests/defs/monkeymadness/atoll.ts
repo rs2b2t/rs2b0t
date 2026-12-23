@@ -11,18 +11,17 @@ import { Skills } from '../../../../skills/Skills.js';
 import type { DangerZoneRect } from '../../../../../event/webwalk/data/dangerZones.js';
 import { clearBoxes } from '../../exec/prompts.js';
 import { openDialogue } from '../../exec/primitives.js';
-import { PRAYER_POTION_IDS } from '../../prayer.js';
 import {
     CHILD, CHILD_TOY_LOST, ELDER_GUARD, ELDER_GUARD_ZONES, GARKOR, KRUK, LUMDO_ATOLL, MINDER, MM_LOC, MM_NPC, MM_OBJ, MM_TILE, SLEEPING_GUARD_ZONE,
     WAYDAR_HOME, WAYMOTTIN, ZOOKNOCK, ZOOKNOCK_ANOTHER, ZOOKNOCK_LOST, ZOO_MONKEY, inArena, inArenaBelow, inAtoll, inAtollSouth, inAtollUnder,
     inAway, inCrashIsland, inHangar, inJail, inKrukPocket, inSleepingGuardZone, inTempleBasement, inThroneHall, inTrapDungeon,
     inTrapdoorBox, inWarehouseCave, inWarehouseEast, inZooCage, jailCellAt, onAtoll
 } from './areas.js';
-import { DUNGEON_FOOD_FLOOR, RAVINE_FOOD, dosePoints, prayerDoses } from './kit.js';
+import { DUNGEON_FOOD_FLOOR, RAVINE_FOOD, dosePoints } from './kit.js';
 import { leaveHangar } from './mainland.js';
 import {
-    ATOLL_FOOD_FLOOR, atollFloor, clickWalk, disguiseOff, disguiseOn, disguised, drive, driveToEnd, eatOne, foodHeld, heldId, here, keeper, locNear, opLoc,
-    protect, searchCrate, sipPrayer, stopped, talk, teleportOff, unprotect, walk, wearAmulet, wornId, type Log
+    ATOLL_FOOD_FLOOR, atollFloor, clickWalk, disguiseOff, disguiseOn, disguised, drive, driveToEnd, eatOne, foodHeld, heldDoses, heldId, here, keeper,
+    locNear, opLoc, protect, searchCrate, sipPrayer, stopped, talk, teleportOff, unprotect, walk, wearAmulet, wornId, type Log
 } from './live.js';
 
 /** A leg's answer: null when it got where it was going, else why not. */
@@ -208,8 +207,7 @@ function greegreeOwned(): boolean {
 }
 
 function prayerHeld(): number {
-    const doses = prayerDoses(new Map(PRAYER_POTION_IDS.map(id => [id, heldId(id)])));
-    return Prayer.points() + doses * dosePoints(Prayer.max());
+    return Prayer.points() + heldDoses() * dosePoints(Prayer.max());
 }
 
 // Why: a human crosses north only by the ravine archers' knock-out (one landed attack in twenty, `mm_archer.rs2`) and the jail, so the wait is prayed and fed and stops the moment the cell holds the account.
