@@ -71,6 +71,7 @@ async function chopThroughBand(dz: number, done: () => boolean, log: (m: string)
         }
         const before = Game.tile();
         if (!(await plant.interact('Chop-down'))) {
+            await Execution.delayTicks(1);
             continue;
         }
         await Execution.delayUntil(() => done() || (Game.tile()?.z ?? before?.z ?? 0) !== (before?.z ?? 0), 20_000);

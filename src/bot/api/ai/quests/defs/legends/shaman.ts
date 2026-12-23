@@ -62,6 +62,7 @@ export async function enterShamanCave(log: (m: string) => void): Promise<boolean
             return false;
         }
         if (!(await rock.interact('Search'))) {
+            await Execution.delayTicks(1);
             continue;
         }
         await driveUntil(() => here() === 'shamanCaves', ["Yes, I'll crawl through"], log, 25_000);
@@ -309,6 +310,7 @@ export async function makeGoldenBowl(log: (m: string) => void): Promise<boolean>
             () => heldId(LQ_ID.GOLD_BOWL) > 0,
             log
         );
+        await Execution.delayTicks(1);
     }
     return heldId(LQ_ID.GOLD_BOWL) > 0;
 }
