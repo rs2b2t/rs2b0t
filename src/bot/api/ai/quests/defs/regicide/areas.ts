@@ -143,6 +143,8 @@ export type RegicideArea = 'mainland' | 'pass' | 'voyage' | 'tirannwn' | 'pit' |
 
 // Why: the pitfalls drop you into mapsquare 36_150 alongside the voyage temple, so z tells them apart: the temple sits at 9620-9635 and every spike pit below it at 9640-9660.
 const VOYAGE_MAX_Z = 9635;
+// Why: the Underground Pass ends before this column. Every other dungeon is east of it, and someone who starts the quest in one needs the bank first.
+const PASS_MAX_X = 2560;
 
 export function regicideArea(tile: QuestSnapshot['tile']): RegicideArea {
     if (!tile) {
@@ -152,11 +154,11 @@ export function regicideArea(tile: QuestSnapshot['tile']): RegicideArea {
     if (x >= 2304 && x <= 2367 && z >= 9600 && z <= 9663) {
         return z <= VOYAGE_MAX_Z ? 'voyage' : 'pit';
     }
-    if (z >= 4500) {
+    if (z >= 4500 && x < PASS_MAX_X) {
         return 'pass';
     }
-    // Why: Tirannwn is everything west and south of the Arandar palisade, the only join to the rest of the map, so the box is the 2 mapsquare columns the forest occupies plus the Arandar pass.
-    if (level === 0 && x >= 2160 && x <= 2390 && z >= 3110 && z <= 3334) {
+    // Why: Tirannwn is everything west and south of the Arandar palisade, the only join to the rest of the map, so the box is the 2 mapsquare columns the forest occupies plus the Arandar pass. The Castle Wars arena reaches into its southeast corner and is no part of it.
+    if (level === 0 && x >= 2160 && x <= 2390 && z >= 3110 && z <= 3334 && !(x >= 2368 && z < 3136)) {
         return 'tirannwn';
     }
     return 'mainland';
