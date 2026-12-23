@@ -109,13 +109,31 @@ describe('the serum chain', () => {
             .toEqual({ kind: 'withdraw', items: [{ name: 'Serum 207(p) (1)', id: SM_ID.SERUM_PERM1, qty: 1 }] });
     });
 
-    test('a character that has never brewed serum still has to make its own', () => {
-        const atTheBank = snap({
-            stage: SM_STAGE.READ_DIARY,
-            bankIds: [[SM_ID.SERUM4, 1], [SM_ID.UNID_TARROMIN, 37]]
+    describe('at the bank before the first serum', () => {
+        const HERB = { name: 'Herb', id: SM_ID.UNID_TARROMIN };
+        const drawn = (bankIds: [number, number][], invIds: [number, number][] = [], freeSlots = 14): unknown => {
+            const atTheBank = { ...snap({ stage: SM_STAGE.READ_DIARY, bankIds, invIds }), tile: SM_TILE.VARROCK_BANK, freeSlots };
+            const draw = decide(atTheBank);
+            return draw.kind === 'withdraw' ? draw.items : draw.kind;
+        };
+
+        // Why: 4 doses are owed at 3 a vial, and a second herb fetched later is another 400 tiles of swamp.
+        test('a character that has never brewed serum draws a herb for each one it has to make', () => {
+            expect(drawn([[SM_ID.SERUM4, 1], [SM_ID.UNID_TARROMIN, 37]])).toEqual([{ ...HERB, qty: 2 }]);
         });
-        atTheBank.tile = SM_TILE.VARROCK_BANK;
-        expect(decide(atTheBank)).toEqual({ kind: 'withdraw', items: [{ name: 'Herb', id: SM_ID.UNID_TARROMIN, qty: 1 }] });
+
+        test('a form that runs short is made up from the next', () => {
+            expect(drawn([[SM_ID.TARROMIN_UNF, 1], [SM_ID.UNID_TARROMIN, 37]])).toEqual([
+                { name: 'Unfinished potion', id: SM_ID.TARROMIN_UNF, qty: 1 },
+                { ...HERB, qty: 1 }
+            ]);
+            expect(drawn([[SM_ID.UNID_TARROMIN, 37]], [[SM_ID.TARROMIN, 1]])).toEqual([{ ...HERB, qty: 1 }]);
+        });
+
+        test('the last free slot is left for the vial', () => {
+            expect(drawn([[SM_ID.UNID_TARROMIN, 37]], [], 2)).toEqual([{ ...HERB, qty: 1 }]);
+            expect(drawn([[SM_ID.UNID_TARROMIN, 37]], [[SM_ID.UNID_TARROMIN, 1]], 1)).toBe('custom');
+        });
     });
 
     test('a pack full of surplus logs makes room for the banked serum', () => {
