@@ -487,6 +487,19 @@ describe('puzzle runes before the voyage west', () => {
         expect(customName(decide(snapshot({ stage: 0, inv: [[ITEM.SWORD, 28]], tile: LUMBRIDGE }))))
             .toBe('bank everything except Waterfall supplies');
     });
+
+    // Why: the step to her shop is decided afresh when a random event cuts it short, and the two boats east have cost 60 coins by then.
+    test('an account that came from the west for its runes buys them with what the boats left it', () => {
+        const landed = { stage: WATERFALL_STAGE.ENTERED_TOMB, tile: [3029, 3217] as TileTuple };
+        for (const inBank of [0, 5000]) {
+            const bank: ItemQty[] = [[ITEM.COINS, inBank]];
+            expect(decide(snapshot({ ...landed, bank, inv: [[ITEM.COINS, 932], [ITEM.ROPE, 1]] })))
+                .toMatchObject({ kind: 'buy', item: 'Air rune', qty: 6 });
+            // The first stack at the dearest price Betty asks.
+            expect(decide(snapshot({ ...landed, bank, inv: [[ITEM.COINS, 788], [ITEM.ROPE, 1], [ITEM.AIR_RUNE, 6]] })))
+                .toMatchObject({ kind: 'buy', qty: 6 });
+        }
+    });
 });
 describe('exact object-ID collisions', () => {
     test('withdraws Baxtorian key 298, not same-name Golrie key 293', () => {

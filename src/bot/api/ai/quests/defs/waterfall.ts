@@ -618,13 +618,15 @@ function runesBeforeSailing(snap: QuestSnapshot): QuestStep | null {
     if (!short) return null;
     if (!snap.bankKnown) return { kind: 'scanBank' };
     const purse = remainingWaterfallCash(snap);
+    // Why: an account that came from the west for its runes has already paid the boats east out of the same purse.
+    if (coinsHeld(snap) >= purse - BETTY_RETURN_FARE) {
+        return { kind: 'buy', item: short.rune.name, qty: short.missing, shop: BETTY_SHOP, estGp: short.missing * RUNE_UNIT_BUDGET };
+    }
     // Why: an account that has been in the tomb banks its relics before it earns coins among the men.
     if ((snap.stage ?? 0) >= WATERFALL_STAGE.ENTERED_TOMB && coinsHeld(snap) + banked(snap, ITEM.COINS) < purse) return null;
     const draw = Math.min(purse - coinsHeld(snap), banked(snap, ITEM.COINS));
     if (draw > 0) return { kind: 'withdraw', items: [{ name: ITEM.COINS.name, id: ITEM.COINS.id, qty: draw }] };
-    return ensureCoins(snap, purse, DRAYNOR_BANK) ?? {
-        kind: 'buy', item: short.rune.name, qty: short.missing, shop: BETTY_SHOP, estGp: short.missing * RUNE_UNIT_BUDGET
-    };
+    return ensureCoins(snap, purse, DRAYNOR_BANK);
 }
 
 function inventoryHasOutsideIds(snap: QuestSnapshot, keepIds: readonly number[]): boolean {
