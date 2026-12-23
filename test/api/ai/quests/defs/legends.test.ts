@@ -812,6 +812,23 @@ describe('Legends Quest decide', () => {
         expect(step.kind === 'withdraw' && step.items[0]?.name).toBe('Machete');
     });
 
+    test('a rune scimitar takes the place of the iron one in hand, and the iron one is banked', () => {
+        const IRON_SCIMITAR = 1323;
+        const armed = (inHand: number, o: SnapOpts = {}, over: Partial<QuestSnapshot> = {}): QuestStep => {
+            const pack = kitted({ stage: LQ_STAGE.SPOKE_UNGADULU, ...o, wornIds: [inHand, ...WORN_KIT.slice(1)] });
+            return decide({ ...without(pack, [LQ_ID.PAPYRUS, LQ_ID.CHARCOAL]), attack: 40, ...over });
+        };
+        const stored = { bankIds: [LQ_ID.RUNE_SCIMITAR] };
+        expect(armed(IRON_SCIMITAR, stored)).toMatchObject({ kind: 'withdraw', items: [{ id: LQ_ID.RUNE_SCIMITAR, qty: 1 }] });
+        expect(armed(IRON_SCIMITAR, { invIds: [LQ_ID.RUNE_SCIMITAR] })).toEqual({ kind: 'equip', item: 'Rune scimitar' });
+        expect(armed(LQ_ID.RUNE_SCIMITAR, { invIds: [IRON_SCIMITAR] })).toMatchObject({ kind: 'deposit', shed: [IRON_SCIMITAR] });
+
+        const quest = 'custom:ask Gujuo where the sacred water is';
+        expect(name(armed(LQ_ID.RUNE_SCIMITAR))).toBe(quest);
+        expect(name(armed(IRON_SCIMITAR, { ...stored, tile: LQ_TILE.SACRED_POOL }))).toBe(quest);
+        expect(name(armed(IRON_SCIMITAR, stored, { noProgress: 3 }))).toBe(quest);
+    });
+
     // Why: the octagram demon is level 187 with 150 hitpoints and the trials float of five lobsters is what died to him.
     test('the book in the pack raises the float to the fight numbers', () => {
         const lean = snap({

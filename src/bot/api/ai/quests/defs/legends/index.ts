@@ -24,6 +24,7 @@ import { enterGuild, handInTotem, replaceMap, startQuest, takeMachete, takeTrain
 import { fight } from './fight.js';
 import { enterJungle, getBullroarer, leaveJungle, mapJungle, talkGujuo } from './jungle.js';
 import { legendsPocket, type LegendsPocket } from './pockets.js';
+import { swapWeapon } from './swapWeapon.js';
 import { climbDownWinch, descendToGemRoom, descendToWinch, dropTrialRocks, takeBookOfBinding } from './trials.js';
 import { growTotemPole, replaceEvilTotem, takeGildedTotem } from './totem.js';
 import {
@@ -232,6 +233,7 @@ function upkeep(snap: QuestSnapshot, food: number, pots = 0): QuestStep | null {
     return coinTopUp(snap, undefined, bank)
         ?? potionTopUp(snap, pots, bank)
         ?? (heldFood(snap) < Math.ceil(food / 2) ? foodTopUp(snap, food, bank) : null)
+        ?? swapWeapon(snap, bank)
         ?? dressForCombat(snap, bank);
 }
 
