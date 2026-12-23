@@ -149,6 +149,20 @@ describe('inJungleBand', () => {
     });
 });
 
+describe('the bull roarer spot', () => {
+    test('is open jungle, off the dense band', () => {
+        expect(legendsArea(LQ_TILE.BULLROARER_SPOT)).toBe('jungle');
+        expect(inJungleBand(LQ_TILE.BULLROARER_SPOT)).toBe(false);
+    });
+
+    // Why: `[queue,bullroarer_use]` gives every animal within 10 tiles its chance to turn on the player before Gujuo gets his.
+    test('has neither of the wolves of the open ground in earshot', () => {
+        for (const wolf of [new Tile(2813, 2917, 0), new Tile(2827, 2924, 0)]) {
+            expect(LQ_TILE.BULLROARER_SPOT.distanceTo(wolf)).toBeGreaterThan(10);
+        }
+    });
+});
+
 describe('inOctagram', () => {
     test('the wall tile is outside and the tile past it is inside', () => {
         expect(inOctagram(LQ_TILE.OCTAGRAM_OUTSIDE)).toBe(false);

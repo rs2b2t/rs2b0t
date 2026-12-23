@@ -367,8 +367,9 @@ export const LQ_TILE = {
     MAP_MIDDLE: new Tile(2840, 2910, 0),
     MAP_EAST: new Tile(2900, 2910, 0),
 
-    /** Where the bullroarer is swung: open jungle, clear of the dense band. */
-    BULLROARER_SPOT: new Tile(2820, 2920, 0),
+    // Why: each bird, savage and wolf within 10 tiles of a swing has 1 chance in 6 to turn on the player and end it: 5 of them spawn that close to the open ground farther south, and 1 here.
+    /** Where the bullroarer is swung: open jungle south of the dense band, away from the wolves. */
+    BULLROARER_SPOT: new Tile(2816, 2932, 0),
 
     /** East of the mossy rocks: the only walkable neighbour on the jungle side. */
     MOSSY_ROCKS: new Tile(2783, 2936, 0),

@@ -180,6 +180,21 @@ describe('Gujuo with an animal about', () => {
         expect(events).toEqual(['Swing', 'fight Jungle Wolf', 'Swing']);
     });
 
+    test('a swing that brings nobody is followed by the next once the roarer allows it', async () => {
+        const roarer = item(LQ_ID.BULLROARER);
+        const swings: number[] = [];
+        pack = [roarer];
+        npcs = [];
+        undo.push(stubProps(roarer, {
+            interact: () => {
+                npcs = swings.push(ticks) === 3 ? [GUJUO] : [];
+                return true;
+            }
+        }));
+        expect(await summonGujuo(() => {})).toBe(true);
+        expect(swings).toEqual([0, 9, 18]);
+    });
+
     test('the bowl is offered once the animal is dead', async () => {
         const bowl = item(LQ_ID.GOLD_BOWL);
         pack = [bowl];

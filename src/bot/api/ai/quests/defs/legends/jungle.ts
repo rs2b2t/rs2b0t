@@ -244,6 +244,10 @@ function findGujuo(): Npc | null {
     return Npcs.query().name(LQ_NPC.GUJUO).within(GUJUO_LEASH).nearest();
 }
 
+// Why: Gujuo steps out within 3 ticks of a swing that works, so past the roarer's own 8-tick cooldown there is nothing left to wait for.
+const SWING_MS = 5400;
+const SWINGS = 24;
+
 // Why: every Gujuo conversation ends in `npc_del`, so he's re-summoned for each one.
 // Why: the roarer only answers inside the jungle zone, and it carries an 8-tick cooldown of its own.
 
@@ -256,11 +260,11 @@ export async function summonGujuo(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     if (legendsArea(Game.tile()) === 'jungle'
-        && (Game.tile()?.z ?? 0) > 2932
-        && !(await Traversal.walkResilient(LQ_TILE.BULLROARER_SPOT, { radius: 4, attempts: 3, timeoutMs: 120_000, log }))) {
+        && (Game.tile()?.z ?? 0) > LQ_TILE.BULLROARER_SPOT.z + 1
+        && !(await Traversal.walkResilient(LQ_TILE.BULLROARER_SPOT, { radius: 1, attempts: 3, timeoutMs: 120_000, log }))) {
         return false;
     }
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < SWINGS; i++) {
         // Why: every blow the player lands holds `%action_delay` up, and the roarer refuses to swing until that has run out.
         if (!(await clearHunters(log))) {
             return false;
@@ -273,12 +277,12 @@ export async function summonGujuo(log: (m: string) => void): Promise<boolean> {
             log('no bull roarer in the pack');
             return false;
         }
-        if (await roarer.interact('Swing')) {
-            await Execution.delayUntil(() => findGujuo() !== null, 12_000);
+        await roarer.interact('Swing');
+        if (await Execution.delayUntil(() => findGujuo() !== null, SWING_MS)) {
+            return true;
         }
-        if (await findSceneTarget(findGujuo, 4)) return true;
     }
-    log('twelve swings and no native answered');
+    log(`${SWINGS} swings and no native answered`);
     return false;
 }
 
