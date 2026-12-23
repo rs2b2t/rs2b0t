@@ -161,4 +161,52 @@ describe("the smashed table in Herbi Flax's house", () => {
         expect(await search()).toBe(false);
         expect(next()).toBe(SEARCH);
     });
+
+    describe('with a pack short of the 3 slots', () => {
+        const FOOD_OPS = ['Eat', null, null, null, 'Drop'];
+        const LOBSTER: Partial<InvItemSnapshot> = { id: 379, name: 'Lobster', ops: FOOD_OPS };
+        const RATION: Partial<InvItemSnapshot> = { id: 333, name: FOOD, ops: FOOD_OPS };
+        const held = (id: number): Partial<InvItemSnapshot> => ({ id, name: 'Something held', ops: [null, null, null, null, 'Drop'] });
+
+        /** Fill the pack to the count with what the quest keeps, the given items first. */
+        const fill = (size: number, ...first: Partial<InvItemSnapshot>[]): void => {
+            pack = Array.from({ length: size }, (_, slot) => ({ ...item(SM_ID.LOGS), ...first[slot], slot }));
+        };
+        let used: string[];
+
+        beforeEach(() => {
+            used = [];
+            answer = () => {
+                if (pack.length <= 25) gives();
+                else box = true;
+            };
+            undo.push(stubProps(Input, {
+                heldOp: (id, slot, _com, op) => {
+                    used.push(`${op === 1 ? 'Eat' : 'Drop'} ${id}`);
+                    pack = pack.filter(i => i.slot !== slot);
+                    return true;
+                }
+            }));
+        });
+
+        test('the read diary and rotten food go before any food', async () => {
+            fill(27, RATION, RATION, LOBSTER, held(SM_ID.DIARY), held(SM_ID.ROTTEN_FOOD));
+            expect(await search()).toBe(true);
+            expect(used).toEqual([`Drop ${SM_ID.DIARY}`, `Drop ${SM_ID.ROTTEN_FOOD}`]);
+        });
+
+        // Why: with the last ration gone the kit is 200 tiles away again.
+        test('then the worst food is eaten, but not the last ration', async () => {
+            fill(28, LOBSTER, RATION, LOBSTER, RATION, LOBSTER);
+            expect(await search()).toBe(true);
+            expect(used).toEqual(['Eat 333', 'Eat 379', 'Eat 379']);
+        });
+
+        test('a pack with nothing to spare is not taken to the table', async () => {
+            fill(28, RATION);
+            expect(await search()).toBe(false);
+            expect(used).toEqual([]);
+            expect(searches).toBe(0);
+        });
+    });
 });
