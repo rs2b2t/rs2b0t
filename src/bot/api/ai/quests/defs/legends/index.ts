@@ -332,7 +332,9 @@ function stageMapping(snap: QuestSnapshot): QuestStep {
     if (kit) {
         return kit;
     }
-    return step('map all three thirds of the Kharazi Jungle', mapJungle);
+    // Why: a missed sketch spends papyrus or charcoal, the counter that sells both is past the band, and the walk to it can't chop.
+    const spent = held(snap, LQ_ID.PAPYRUS) === 0 || held(snap, LQ_ID.CHARCOAL) === 0;
+    return (spent ? escapePocket(snap) : null) ?? step('map all three thirds of the Kharazi Jungle', mapJungle);
 }
 
 const GUJUO_RESCUE_PREFER = [

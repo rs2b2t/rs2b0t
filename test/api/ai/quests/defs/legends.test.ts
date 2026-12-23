@@ -340,6 +340,20 @@ describe('Legends Quest decide', () => {
         expect(name(decide({ ...blank, invIds }))).toBe('custom:map all three thirds of the Kharazi Jungle');
     });
 
+    // Why: a missed sketch in `radimus_notes.rs2` rolls against the papyrus and the charcoal, so the six of each can run out with a third still blank.
+    test.each([
+        { item: 'Papyrus', id: LQ_ID.PAPYRUS },
+        { item: 'Charcoal', id: LQ_ID.CHARCOAL }
+    ])('$item spent halfway the map is fetched from outside the jungle', ({ item, id }) => {
+        const drawing = (left: number, tile: Tile): QuestStep => {
+            const mapping = without(kitted({ stage: LQ_STAGE.STARTED, invIds: [LQ_ID.MAP], tile }), [LQ_ID.MAP_COMPLETE, id]);
+            return decide({ ...mapping, invIds: new Map([...mapping.invIds!, [id, left]]) });
+        };
+        expect(name(drawing(0, LQ_TILE.SACRED_POOL))).toBe('custom:cut back out of the Kharazi Jungle');
+        expect(drawing(0, Tile.from(KARAMJA))).toMatchObject({ kind: 'buy', item });
+        expect(name(drawing(1, LQ_TILE.SACRED_POOL))).toBe('custom:map all three thirds of the Kharazi Jungle');
+    });
+
     // Why: `radimus_notes.rs2` swaps the notes for the copy and only then advances the stage, and it clears the three section bits as it goes, so the copy in the pack with the stage still at one is a state the loop can reach, and `mapJungle` answers true in no time at all from there, which the engine hands straight back for ever.
     test('the finished copy ends the mapping whatever the stage says', () => {
         const done = kitted({ stage: LQ_STAGE.STARTED });
