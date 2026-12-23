@@ -8,8 +8,9 @@ import { bankedName, cachedBankId as banked, heldId as held, heldName, wornId as
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { GEM_CUTS, GEM_ROCKS, LQ_BANK, LQ_ID, LQ_ITEM, LQ_SHOP, LQ_SKILLS, LQ_TILE } from './areas.js';
 import { mineGem, smeltGoldBar } from './gather.js';
-import { MELEE_WEAPONS, bestBanked, packWeapon, wieldedWeapon } from '../../weapons.js';
+import { MELEE_WEAPONS } from '../../weapons.js';
 import { MELEE_ARMOUR_IDS, QUEST_ARMOUR, meleeArmourChoice, armourChoice, armourHeld, armourWorn } from '../../armour.js';
+import { armAgain, buyGear } from '../../shopGear.js';
 
 export { banked, bankedName, held, heldName, worn };
 
@@ -158,17 +159,22 @@ export function source(snap: QuestSnapshot, item: LqItem, qty: number, shop: Sho
     if (have >= qty) {
         return null;
     }
-    return fromBank(snap, item, qty)
-        ?? { kind: 'buy', item: item.name, qty: Math.max(stock, qty) - have, shop, estGp, bank };
+    const stocked = fromBank(snap, item, qty);
+    if (stocked) {
+        return stocked;
+    }
+    // Why: no counter on Karamja sells a rune axe, so asking Jiminua for one buys nothing.
+    return item.id === LQ_ID.RUNE_AXE
+        ? prepareItem(item.name, qty)
+        : { kind: 'buy', item: item.name, qty: Math.max(stock, qty) - have, shop, estGp, bank };
 }
 
-/** Bank only, nothing in the game sells this. */
+/** Bank, then the host's preparation; no shop on the way sells this. */
 export function bankOnly(snap: QuestSnapshot, item: LqItem, qty: number): QuestStep | null {
     if (owned(snap, item.id) >= qty) {
         return null;
     }
-    return fromBank(snap, item, qty)
-        ?? (item.id === LQ_ID.LOCKPICK || item.id === LQ_ID.UNPOWERED_ORB ? prepareItem(item.name, qty) : waitStep(`no ${item.name} in the pack or the bank, and no shop stocks one`));
+    return fromBank(snap, item, qty) ?? prepareItem(item.name, qty);
 }
 
 export function coinTopUp(snap: QuestSnapshot, want = COIN_CARRY, bank?: Tile): QuestStep | null {
@@ -220,21 +226,12 @@ export function potionTopUp(snap: QuestSnapshot, want: number, bank?: Tile): Que
     return null;
 }
 
-/** Equip the best melee weapon and armour the bank can dress us in, or null. */
+/** Equip the best melee weapon and armour the bank or a shop can dress us in, or null. */
 export function dressForCombat(snap: QuestSnapshot, bank?: Tile): QuestStep | null {
     // Why: the weapon is whatever tier the Attack level reaches and the account owns, so it's resolved at runtime.
-    if (!wieldedWeapon(snap)) {
-        const inPack = packWeapon(snap);
-        if (inPack) {
-            return { kind: 'equip', item: inPack.name };
-        }
-        if (!snap.bankKnown) {
-            return scanBank(bank);
-        }
-        const fromTheBank = bestBanked(snap);
-        if (fromTheBank) {
-            return withdraw([{ name: fromTheBank.name, id: fromTheBank.id, qty: 1 }], bank);
-        }
+    const weapon = armAgain(snap, bank);
+    if (weapon) {
+        return weapon;
     }
     for (const slot of ['torso', 'legs', 'hat', 'lefthand'] as const) {
         const piece = meleeArmourChoice(snap, slot) ?? armourChoice(snap, slot);
@@ -250,7 +247,7 @@ export function dressForCombat(snap: QuestSnapshot, bank?: Tile): QuestStep | nu
         if (piece) {
             return withdraw([{ name: piece.name, id: piece.id, qty: 1 }], bank);
         }
-        return waitStep(`no usable ${slot} armour in the pack or bank`);
+        return buyGear(snap, slot, bank) ?? waitStep(`no usable ${slot} armour in the pack or bank`);
     }
     if (armourChoice(snap, 'front')) {
         return null;

@@ -32,11 +32,19 @@ describe('phoenix leg', () => {
     });
 
     test('the bribe is funded before Baraek is approached', () => {
-        expect(phoenixStep(at(SOA_STAGE.SENT_TO_BARAEK))).toMatchObject({ kind: 'withdraw' });
+        expect(phoenixStep(at(SOA_STAGE.SENT_TO_BARAEK)))
+            .toMatchObject({ kind: 'withdraw', items: [{ id: SOA_ID.COINS, qty: 500 }] });
+        expect(phoenixStep(at(SOA_STAGE.SENT_TO_BARAEK, [], [], [], false)).kind).toBe('scanBank');
     });
 
     test('nineteen coins is not twenty', () => {
-        expect(phoenixStep(at(SOA_STAGE.SENT_TO_BARAEK, [], [[SOA_ID.COINS, 19]]))).toMatchObject({ kind: 'withdraw' });
+        expect(phoenixStep({ ...at(SOA_STAGE.SENT_TO_BARAEK, [], [[SOA_ID.COINS, 19]]), bankCoins: 5 }))
+            .toMatchObject({ kind: 'withdraw', items: [{ id: SOA_ID.COINS, qty: 5 }] });
+    });
+
+    test('a bribe the bank cannot cover is earned', () => {
+        const step = phoenixStep({ ...at(SOA_STAGE.SENT_TO_BARAEK, [], [[SOA_ID.COINS, 19]]), bankCoins: 0 });
+        expect(step.kind === 'custom' && step.name).toContain('earn 20 gp');
     });
 
     test('with the bribe in the pack Baraek is approached', () => {

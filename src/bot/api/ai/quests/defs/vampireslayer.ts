@@ -1,4 +1,4 @@
-import { customStep, prepareItem, talkTo, waitForJournal, waitStep } from '../engine/questSteps.js';
+import { customStep, fightStep, needCoins, needLevels, prepareItem, talkTo, waitForJournal, waitStep } from '../engine/questSteps.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
 import { findSceneTarget } from '../exec/prompts.js';
 import { Execution } from '../../../execution/Execution.js';
@@ -178,7 +178,7 @@ function sourceCoins(snap: QuestSnapshot): QuestStep | null {
     // One 5k withdrawal covers the beer, hammer, sword and kebabs; don't cross the map to refill a couple of coins.
     if (inPack >= COIN_RESERVE) return null;
     const inBank = banked(snap, 'Coins');
-    if (inBank <= 0) return waitStep('need coins for Vampire Slayer supplies');
+    if (inBank <= 0) return needCoins(COIN_RESERVE, 'need coins for Vampire Slayer supplies');
     const space = inPack === 0 ? makeSpace(snap, 1) : null;
     return space ?? withdraw([{ name: 'Coins', qty: Math.min(COIN_FLOAT - inPack, inBank) }]);
 }
@@ -414,7 +414,7 @@ function stageTwo(snap: QuestSnapshot, area: VampireSlayerArea): QuestStep {
 
     const short = countFloorShortfall(snap);
     if (short) {
-        return area === 'crypt' ? customStep('leave the crypt until the account can fight the Count', leaveCrypt) : waitStep(short);
+        return area === 'crypt' ? customStep('leave the crypt until the account can fight the Count', leaveCrypt) : trainForCount(short);
     }
     const prayer = countPrayerAction(snap, snap.prayer, prayerDoses(snap));
     if (prayer === 'drink') return customStep('drink a prayer dose before opening the Coffin', drinkPrayerDose);
@@ -423,7 +423,7 @@ function stageTwo(snap: QuestSnapshot, area: VampireSlayerArea): QuestStep {
         const potion = PRAYER_DOSES.find(name => banked(snap, name) > 0);
         return potion ? makeSpace(snap, 1) ?? withdraw([{ name: potion, qty: 1 }]) : prepareItem('Prayer potion(3)');
     }
-    return customStep('enter the crypt and defeat Count Draynor', fightCount);
+    return fightStep('enter the crypt and defeat Count Draynor', fightCount);
 }
 
 /** Why the account should not fight the Count yet; null when Protect from Melee holds or the levels are unread. */
@@ -434,6 +434,8 @@ export function countFloorShortfall(snap: QuestSnapshot): string | null {
     return `Count Draynor needs Defence ${COUNT_FLOOR.defence} and Hitpoints ${COUNT_FLOOR.hitpoints}, or Prayer ${COUNT_FLOOR.protectMelee}`
         + ` (have ${defence}, ${hitpoints}, ${prayerLevel})`;
 }
+
+const trainForCount = (short: string): QuestStep => needLevels({ defence: COUNT_FLOOR.defence, hitpoints: COUNT_FLOOR.hitpoints }, short);
 
 type CountLevels = Pick<QuestSnapshot, 'defence' | 'hitpoints' | 'prayerLevel'>;
 
@@ -482,7 +484,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
     if (snap.stage === VAMPIRE_SLAYER_STAGE.NOT_STARTED) {
         const short = countFloorShortfall(snap);
-        return short ? waitStep(short) : talkTo(MORGAN);
+        return short ? trainForCount(short) : talkTo(MORGAN);
     }
     if (snap.stage === VAMPIRE_SLAYER_STAGE.STARTED) {
         const garlic = sourceBankedOr(snap, ITEM.GARLIC, () => customStep("take garlic from Morgan's cupboard", takeGarlic));

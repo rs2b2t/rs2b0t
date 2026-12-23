@@ -740,6 +740,22 @@ async function leaveHudonMound(log: (message: string) => void): Promise<boolean>
     return Execution.delayUntil(() => waterfallArea(Game.tile()) === 'mainland', 20_000);
 }
 
+/** What the fall over the water takes, whatever the level. */
+const TREE_FALL_DAMAGE = 8;
+
+// Why: climbing the tree without a rope is a fall to the river side for a fixed 8 damage, and the only way off this bank.
+
+/** Take the fall back to the mainland. */
+async function leaveTreeBank(log: (message: string) => void): Promise<boolean> {
+    if (Skills.effective('hitpoints') <= TREE_FALL_DAMAGE) {
+        log(`the fall off the tree takes ${TREE_FALL_DAMAGE} hitpoints; waiting for more than that`);
+        return false;
+    }
+    const tree = Locs.query().where(loc => loc.id === LOC.DEAD_TREE).action('Climb').within(8).nearest();
+    if (!tree || !(await tree.interact('Climb'))) return false;
+    return Execution.delayUntil(() => waterfallArea(Game.tile()) === 'mainland', 20_000);
+}
+
 async function readBook(): Promise<boolean> {
     const book = liveItem(ITEM.BOOK);
     if (!book || !(await book.interact('Read'))) return false;
@@ -1246,7 +1262,7 @@ function stageFour(snap: QuestSnapshot, area: WaterfallArea): QuestStep {
         return customStep('swim back from Hudon mound', leaveHudonMound);
     }
     if (area === 'fallsTreeBank' && !held(snap, ITEM.ROPE)) {
-        return waitStep('Rope missing on the one-way Waterfall crossing');
+        return customStep('fall back off the tree for another rope', leaveTreeBank);
     }
     if (area === 'hudonMound' || area === 'fallsTreeBank' || area === 'fallsLedge') {
         return customStep('enter Baxtorian Falls', fallsLeg);
@@ -1276,7 +1292,7 @@ function stageFiveOrSix(snap: QuestSnapshot, stage: number, area: WaterfallArea)
         return customStep('swim back from Hudon mound', leaveHudonMound);
     }
     if (area === 'fallsTreeBank' && !held(snap, ITEM.ROPE)) {
-        return waitStep('Rope missing on the one-way Waterfall crossing');
+        return customStep('fall back off the tree for another rope', leaveTreeBank);
     }
     if (area !== 'mainland') return customStep('cross into Baxtorian Falls', fallsLeg);
     const prep = prepareDungeon(snap, false);
@@ -1308,7 +1324,7 @@ function stageEight(snap: QuestSnapshot, area: WaterfallArea): QuestStep {
         return customStep('swim back from Hudon mound', leaveHudonMound);
     }
     if (area === 'fallsTreeBank' && !held(snap, ITEM.ROPE)) {
-        return waitStep('Rope missing on the one-way Waterfall crossing');
+        return customStep('fall back off the tree for another rope', leaveTreeBank);
     }
     if (area !== 'mainland') return customStep('return to the Waterfall dungeon', fallsLeg);
     const prep = prepareDungeon(snap, true);

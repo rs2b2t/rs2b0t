@@ -1,4 +1,4 @@
-import { customStep as custom, decideJournalStage, talkTo } from '../../engine/questSteps.js';
+import { customStep as custom, decideJournalStage, fightStep, talkTo } from '../../engine/questSteps.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { BLOOM_MAX_COST, DREZEL, inGrotto, NS_HOPS, NS_ID, NS_STAGE } from './areas.js';
@@ -51,7 +51,7 @@ function ghastLoop(snap: QuestSnapshot): QuestStep {
             : (sickleStep(snap) ?? custom('bless the sickle', blessSickle));
     }
     if (heldId(snap, NS_ID.POUCH) > 0) {
-        return custom('kill a ghast', killGhast);
+        return fightStep('kill a ghast', killGhast);
     }
     if (heldId(snap, NS_ID.POUCH_EMPTY) === 0) {
         if (!snap.bankKnown) {

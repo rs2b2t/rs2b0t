@@ -1,5 +1,6 @@
 import { findSceneTarget } from '../../../walking/Reach.js';
 import type { WorldTile } from '../../../../adapter/ClientAdapter.js';
+import { EventSignal } from '../../../execution/EventSignal.js';
 import { Execution } from '../../../execution/Execution.js';
 import { Game } from '../../../game/Game.js';
 import Tile from '../../../../geometry/Tile.js';
@@ -74,6 +75,22 @@ async function ensureAt(anchor: Tile, radius: number, log: (m: string) => void):
     return Traversal.walkResilient(anchor, { radius, attempts: 3, timeoutMs: 90_000, log });
 }
 
+/** How far around a spawn its item is looked for. */
+const SPAWN_REACH = 12;
+/** A spawn's respawn, 100 ticks where the item says nothing else, and a little over. */
+const SPAWN_BACK_MS = 62_000;
+
+/**
+ * Stands by a spawn found empty until its item is back.
+ * Why: another account has often taken it first, and it lies there again before any other source is reached.
+ */
+export async function awaitSpawn({ item, anchor }: { item: string; anchor: Tile }): Promise<void> {
+    const here = Game.tile();
+    if (!here || here.level !== anchor.level || anchor.distanceTo(here) > SPAWN_REACH) return;
+    const back = (): boolean => GroundItems.query().name(item).within(SPAWN_REACH).nearest() !== null;
+    await Execution.delayUntil(() => EventSignal.pending() || Game.inCombat() || back(), SPAWN_BACK_MS);
+}
+
 export async function executeStep(step: QuestStep, hops: LadderHop[], log: (m: string) => void): Promise<boolean> {
     switch (step.kind) {
         case 'talk': {
@@ -87,7 +104,7 @@ export async function executeStep(step: QuestStep, hops: LadderHop[], log: (m: s
             // Why: re-query after the walk and Take if it's there, otherwise the gather is still outstanding.
             const tryTake = async (waitTicks = 0): Promise<boolean> => {
                 const before = Inventory.count(step.item);
-                const g = await findSceneTarget(() => GroundItems.query().name(step.item).within(12).nearest(), waitTicks);
+                const g = await findSceneTarget(() => GroundItems.query().name(step.item).within(SPAWN_REACH).nearest(), waitTicks);
                 if (!g) {
                     return false;
                 }

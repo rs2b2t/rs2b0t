@@ -537,7 +537,7 @@ for (const supply of ['food', 'prayer'] as const) {
 
 for (const scenario of [
     { name: 'unknown bank scans then withdraws banked mustHave supplies', bankKnown: false, bankCoins: 20000, coins: 0, ownsInventory: false, ticks: 3, actions: ['open', 'open', 'withdraw:Coins:1'], attempts: 1, blocked: false, held: 1 },
-    { name: 'known empty bank gives up after three parks', bankKnown: true, bankCoins: 0, coins: 0, ownsInventory: false, ticks: 3, actions: [], attempts: 0, blocked: true, held: 0 },
+    { name: 'known empty bank sets the quest aside for an item nothing sells', item: 'Excalibur', bankKnown: true, bankCoins: 0, coins: 0, ownsInventory: false, ticks: 1, actions: [], attempts: 0, blocked: true, held: 0 },
     { name: 'carried supplies need no bank scan', bankKnown: false, bankCoins: 20000, coins: 1, ownsInventory: false, ticks: 1, actions: [], attempts: 1, blocked: false, held: 1 },
     { name: 'ownsInventory keeps control without an unknown-bank scan', bankKnown: false, bankCoins: 20000, coins: 0, ownsInventory: true, ticks: 1, actions: [], attempts: 1, blocked: false, held: 0 }
 ]) {
@@ -546,7 +546,7 @@ for (const scenario of [
         const { items } = runemysteries.record;
         const { coinFloat, ownsInventory } = runemysteries;
         restores.push(() => { runemysteries.record.items = items; runemysteries.coinFloat = coinFloat; runemysteries.ownsInventory = ownsInventory; });
-        runemysteries.record.items = [{ name: 'Coins', qty: 1, kind: 'mustHave' }];
+        runemysteries.record.items = [{ name: scenario.item ?? 'Coins', qty: 1, kind: 'mustHave' }];
         runemysteries.coinFloat = 0;
         runemysteries.ownsInventory = scenario.ownsInventory;
         state.picked = new Set(['runemysteries']);

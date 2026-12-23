@@ -1,4 +1,4 @@
-import { customStep, waitStep } from '../../engine/questSteps.js';
+import { customStep, needCoins } from '../../engine/questSteps.js';
 import { CANT_REACH, GameMessages } from '../../../../chatbox/gameMessages.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
@@ -92,7 +92,7 @@ export function sourceFee(snap: QuestSnapshot): QuestStep | null {
         return null;
     }
     return fromBank(snap, FC_ID.COINS, ITEM.COINS, COIN_TRIP)
-        ?? waitStep(`no coins for the ${ENTRY_FEE}gp contest entry fee`);
+        ?? needCoins(ENTRY_FEE, `no coins for the ${ENTRY_FEE}gp contest entry fee`);
 }
 
 // Why: `need` is 1 once the contest is under way; topping a half-spent pack back to 5 would walk out of Hemenster mid-round and lose the entry at the gate.

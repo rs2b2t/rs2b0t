@@ -2,6 +2,8 @@ import { customStep, talkTo, waitForJournal } from '../engine/questSteps.js';
 import { Execution } from '../../../execution/Execution.js';
 import { Game } from '../../../game/Game.js';
 import { ChatDialog } from '../../../ui/dialogue/ChatDialog.js';
+import { Quests } from '../../../ui/questlog/Quests.js';
+import { Modals } from '../../../ui/widgets/Modals.js';
 import { Inventory, type InvItem } from '../../../inventory/Inventory.js';
 import { Skills } from '../../../skills/Skills.js';
 import { Npcs } from '../../../npcs/Npcs.js';
@@ -14,6 +16,7 @@ import { executeStep } from '../exec/steps.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { questRecord } from '../data/quests.js';
 import { QuestFood } from '../food.js';
+import { normalizeJournal } from '../journalText.js';
 import { questDone, wieldable } from '../weapons.js';
 import { farmGoblinMail, inGoblinMailField, resetGoblinMailCombat } from './goblindiplomacy/combat.js';
 import { acquireRedberries } from './goblindiplomacy/redberries.js';
@@ -316,6 +319,12 @@ export function goblinMailGatherStep(snap: QuestSnapshot, need = 1): QuestStep {
     if (heldCoins >= GOBLIN_DIPLOMACY_QUEST_COIN_RESERVE) {
         return customStep('farm goblin mail', farmGoblinMail);
     }
+    return dyeCoins(snap);
+}
+
+/** Coins for the farm and Aggie's dyes, out of the bank or earned. */
+function dyeCoins(snap: QuestSnapshot): QuestStep {
+    const heldCoins = qty(snap, 'coins');
     if (heldCoins < GOBLIN_DIPLOMACY_COIN_TARGET && snap.bankCoins > 0) {
         return {
             kind: 'withdraw',
@@ -408,6 +417,72 @@ async function makeOrangeDye(log: (m: string) => void): Promise<boolean> {
     return executeStep({ kind: 'useOn', item: 'Red dye', targetKind: 'item', target: 'Yellow dye', anchor: AGGIE_ANCHOR, product: 'Orange dye' }, [], log);
 }
 
+/** `%goblinquest`, off the journal. */
+export const GOBLIN_STAGE = { STARTED: 1, WILL_BRING: 2, GAVE_ORANGE: 3, GAVE_BLUE: 4, GAVE_BROWN: 5 } as const;
+
+// Why: earlier lines stay on the page struck through, so the newest is looked for first.
+const GOBLIN_STAGES: readonly [string, number][] = [
+    ['i gave general wartface and general bentnoze some of their original brown', GOBLIN_STAGE.GAVE_BROWN],
+    ['bring them some of their original brown goblin armour', GOBLIN_STAGE.GAVE_BLUE],
+    ['bring them some blue goblin armour', GOBLIN_STAGE.GAVE_ORANGE],
+    ['i should bring the goblins some orange goblin armour', GOBLIN_STAGE.WILL_BRING],
+    ['i should investigate', GOBLIN_STAGE.STARTED]
+];
+
+export function parseGoblinJournal(lines: readonly string[] | string): number | undefined {
+    const text = normalizeJournal(lines);
+    return GOBLIN_STAGES.find(([needle]) => text.includes(needle))?.[1];
+}
+
+async function readGoblinStage(): Promise<number | undefined> {
+    const quest = goblindiplomacy.record.name;
+    if (Quests.status(quest) !== 'inProgress') {
+        return undefined;
+    }
+    const stage = parseGoblinJournal(await Quests.journal(quest));
+    await Modals.closeIfOpen();
+    return stage;
+}
+
+/** What one dye costs at the most: 2 dyes at Aggie's, or the woad leaves and the dye. */
+const DYE_GP = 25;
+/** Aggie's price once the leaves are in the pack. */
+const AGGIE_GP = 5;
+
+// Why: the engine gathers a quest's items only before it starts, so mail or dye lost on the way is sourced here.
+
+/** The next mail or dye the generals are still owed, or null with it all in the pack. */
+function sourceArmour(snap: QuestSnapshot, stage: number): QuestStep | null {
+    const orange = stage < GOBLIN_STAGE.GAVE_ORANGE && !has(snap, 'orange goblin mail');
+    const blue = stage < GOBLIN_STAGE.GAVE_BLUE && !has(snap, 'blue goblin mail');
+    const need = Number(orange) + Number(blue) + 1;
+    if (!orange && !blue && has(snap, 'goblin mail')) {
+        return null;
+    }
+    if (!snap.bankKnown) {
+        return { kind: 'scanBank', bank: DRAYNOR_BANK };
+    }
+    const dyed = [...orange ? ['Orange goblin mail'] : [], ...blue ? ['Blue goblin mail'] : []]
+        .find(name => (snap.bank?.get(name.toLowerCase()) ?? 0) > 0);
+    if (dyed) {
+        return foodAcquisitionSpace(snap, 1) ?? { kind: 'withdraw', items: [{ name: dyed, qty: 1 }], bank: DRAYNOR_BANK };
+    }
+    const mail = qty(snap, 'goblin mail');
+    if (mail < need) {
+        return goblinMailGatherStep(snap, need - mail);
+    }
+    const dye = orange ? 'Orange dye' : 'Blue dye';
+    const supplies = bankedDyeSupplies(snap, dye);
+    if (supplies) {
+        return supplies;
+    }
+    const gp = !orange && qty(snap, 'woad leaf') >= 2 ? AGGIE_GP : DYE_GP;
+    if (qty(snap, 'coins') < gp) {
+        return dyeCoins(snap);
+    }
+    return orange ? customStep('make orange dye', makeOrangeDye) : customStep('make blue dye', makeBlueDye);
+}
+
 export function decide(snap: QuestSnapshot): QuestStep {
     if (snap.journal === 'complete') {
         resetGoblinMailCombat();
@@ -417,8 +492,9 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (snap.journal === 'notStarted') { return talkTo(BARTENDER); }
 
     const plainMail = qty(snap, 'goblin mail');
-    const orangeMail = has(snap, 'orange goblin mail');
-    const blueMail = has(snap, 'blue goblin mail');
+    const stage = snap.stage ?? GOBLIN_STAGE.STARTED;
+    const orangeMail = stage >= GOBLIN_STAGE.GAVE_ORANGE || has(snap, 'orange goblin mail');
+    const blueMail = stage >= GOBLIN_STAGE.GAVE_BLUE || has(snap, 'blue goblin mail');
 
     if (has(snap, 'orange dye') && !orangeMail && plainMail >= 1) {
         return { kind: 'useOn', item: 'Orange dye', targetKind: 'item', target: 'Goblin mail', anchor: GENERAL.anchor, product: 'Orange goblin mail' };
@@ -427,13 +503,15 @@ export function decide(snap: QuestSnapshot): QuestStep {
         return { kind: 'useOn', item: 'Blue dye', targetKind: 'item', target: 'Goblin mail', anchor: GENERAL.anchor, product: 'Blue goblin mail' };
     }
 
-    return talkTo(GENERAL);
+    const owed = stage >= GOBLIN_STAGE.WILL_BRING && stage < GOBLIN_STAGE.GAVE_BROWN ? sourceArmour(snap, stage) : null;
+    return owed ?? talkTo(GENERAL);
 }
 
 export const goblindiplomacy: QuestModule = {
     record: questRecord('gobdip'),
     bank: DRAYNOR_BANK,
     onStart: resetGoblinMailCombat,
+    readStage: readGoblinStage,
     sustain: { foods: [FALLBACK_FOOD], eatBelowHp: 0.6 },
     get tools() {
         return ['goblin mail', 'dye', 'woad', 'redberries', 'onion', 'coins', ...combatFoodNames().map(name => name.toLowerCase())];

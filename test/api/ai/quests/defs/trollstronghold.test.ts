@@ -245,15 +245,16 @@ describe('Troll Stronghold loadout', () => {
         expect(names).not.toContain('Mithril scimitar');
     });
 
-    test('with no loadout and an empty bank it says so instead of parking silently', () => {
+    test('with no loadout and no weapon in the bank it buys one', () => {
         QuestLoadout.current = null;
-        const step = decide(snap({
+        const bare = snap({
             stage: TROLL_STAGE.STARTED,
             inv: [...COINS, ...FOOD],
             worn: [ITEM.CLIMBING_BOOTS],
             bank: Array(40).fill('Lobster') as string[]
-        }));
-        expect(step.kind === 'wait' && step.reason).toContain('no melee weapon');
+        });
+        expect(decide({ ...bare, attack: 40 })).toMatchObject({ kind: 'buy', qty: 1, item: expect.stringMatching(/scimitar|sword|mace|axe/i) });
+        expect(decide({ ...bare, attack: 0 })).toMatchObject({ kind: 'wait', reason: expect.stringContaining('no melee weapon') });
     });
 
     test('withdraws every piece of loadout gear it is not already wearing', () => {

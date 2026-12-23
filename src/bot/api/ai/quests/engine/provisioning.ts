@@ -2,7 +2,7 @@
 import { itemName } from '../../../../data/itemName.js';
 import type { QuestStatus } from '../../../ui/questlog/Quests.js';
 import type { QuestItem } from '../types.js';
-import { waitStep } from './questSteps.js';
+import { needCoins } from './questSteps.js';
 import { UNBANKABLE_IDS } from './room.js';
 import { cachedBankId, heldId } from './snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from './types.js';
@@ -22,8 +22,8 @@ export function planItemFromBank(
 
 interface ProvisionPlan {
     withdraw: { name: string; qty: number }[];
-    gather: { name: string; need: number }[];
-    blocked: string[];
+    /** Every item short of what the pack, the worn set and the bank give between them. */
+    missing: { name: string; need: number }[];
     satisfied: boolean;
 }
 
@@ -33,7 +33,7 @@ export function planProvisioning(
     bank: Map<string, number>,
     worn: ReadonlyMap<string, number> = new Map()
 ): ProvisionPlan {
-    const plan: ProvisionPlan = { withdraw: [], gather: [], blocked: [], satisfied: true };
+    const plan: ProvisionPlan = { withdraw: [], missing: [], satisfied: true };
     for (const item of items) {
         const key = item.name.toLowerCase();
         const have = (inv.get(key) ?? 0) + (worn.get(key) ?? 0);
@@ -48,13 +48,7 @@ export function planProvisioning(
             plan.withdraw.push({ name: item.name, qty: take });
             short -= take;
         }
-        if (short > 0) {
-            if (item.kind === 'mustHave') {
-                plan.blocked.push(`${item.name} x${item.qty}`);
-            } else {
-                plan.gather.push({ name: item.name, need: short });
-            }
-        }
+        if (short > 0) plan.missing.push({ name: item.name, need: short });
     }
     return plan;
 }
@@ -129,7 +123,7 @@ export function gpShort(snap: { inv: Map<string, number>; bankCoins: number }, e
 
 export function buyOrWait(snap: Pick<QuestSnapshot, 'inv' | 'bankCoins'>, step: Extract<QuestStep, { kind: 'buy' }>) {
     if (gpShort(snap, step.estGp) > 0) {
-        return waitStep(`need ~${step.estGp} gp for ${step.item}`);
+        return needCoins(step.estGp, `need ~${step.estGp} gp for ${step.item}`);
     }
     return step;
 }

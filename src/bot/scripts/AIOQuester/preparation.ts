@@ -1,5 +1,5 @@
 import type { QuestPreparationRequest } from '../../api/ai/quests/engine/preparationTypes.js';
-import { questSupplyProducer } from './supplyProducers.js';
+import { coinRun, questSupplyProducer } from './supplyProducers.js';
 import Tile from '../../geometry/Tile.js';
 import { FISH, WOODS } from '../AccountLeveler/catalog.js';
 import { membersReady } from '../AccountLeveler/locations.js';
@@ -11,6 +11,12 @@ export function planPreparation(snapshot: LevelerSnapshot, request: QuestPrepara
     if (!snapshot.bankReady) return { kind: 'refresh' };
     const s = { ...snapshot, allowQuests: false };
     const blocked = (reason: string): Decision => ({ kind: 'blocked', reason });
+    const before = (plan: ActivityPlan, first: Decision): Decision => first.kind === 'activity' ? { ...first, queue: [...first.queue, plan] } : first;
+    const earn = (count: number, purpose: string): Decision => {
+        const run = coinRun(s, count);
+        return run ? { kind: 'activity', plan: run, queue: [run] }
+            : blocked(`Cannot earn the ${count - stockOf(s, 'Coins')} Coins still short for ${purpose}`);
+    };
     const train = (skill: string, level: number, chain: string[]): Decision => {
         if (!Number.isFinite(s.levels[skill]) || s.levels[skill] < 1) return blocked(`Cannot train ${skill}: skill is unavailable`);
         const locked = skill === 'herblore' ? 'Druidic Ritual' : skill === 'runecraft' ? 'Rune Mysteries Quest' : undefined;
@@ -39,8 +45,8 @@ export function planPreparation(snapshot: LevelerSnapshot, request: QuestPrepara
             if (unavailable) return blocked(`Supplier unavailable for ${need.item}`);
             if (offer) {
                 budget += purchaseBudget(offer, missing);
-                if (!canBuy) return blocked(`Not enough Coins to buy ${need.item} and keep travel funds`);
-                continue;
+                if (canBuy) continue;
+                return before(plan, earn(budget + travelFunds, need.item));
             }
             const fish = FISH.find(f => [f.food.toLowerCase(), `raw ${f.food.toLowerCase()}`].includes(need.item.toLowerCase()));
             const wood = WOODS.find(w => w.item.toLowerCase() === need.item.toLowerCase());
@@ -56,7 +62,7 @@ export function planPreparation(snapshot: LevelerSnapshot, request: QuestPrepara
                 if (raw && fish && ['Lobster', 'Shark'].includes(fish.food) && !membersReady(s)) {
                     const combat = Object.entries({ attack: 20, strength: 20, defence: 20, hitpoints: 25 }).find(([skill, level]) => s.levels[skill] < level);
                     if (combat) return train(combat[0], combat[1], [...chain, plan.id]);
-                    if (stockOf(s, 'Coins') < 200) return blocked('Need 200 Coins for the coastal fishing route');
+                    if (stockOf(s, 'Coins') < 200) return earn(200, 'the coastal fishing route');
                     return resolve({ id: 'fishing-travel-food', label: 'Food for coastal fishing travel', objective: plan.objective,
                         script: '', settings: {}, needs: [{ item: 'Shrimps', count: 12, carry: 0 }] }, [...chain, plan.id]);
                 }
@@ -69,7 +75,7 @@ export function planPreparation(snapshot: LevelerSnapshot, request: QuestPrepara
                 }
                 return producerPlan ? resolve(producerPlan, [...chain, plan.id]) : blocked(`Cannot source ${need.count} ${need.item} for ${plan.label}`);
             })();
-            return dependency.kind === 'activity' ? { ...dependency, queue: [...dependency.queue, plan] } : dependency;
+            return before(plan, dependency);
         }
         return { kind: 'activity', plan, queue: [plan] };
     };

@@ -1,4 +1,4 @@
-import { customStep, prepareItem, waitStep } from '../../engine/questSteps.js';
+import { customStep, needLevels, prepareItem, waitStep } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { ITEMS_BY_NAME } from '../../../../../data/itemIndex.js';
 import Tile from '../../../../../geometry/Tile.js';
@@ -315,7 +315,7 @@ export function runeKit(snap: QuestSnapshot, teleports = Traversal.teleportsEnab
         const law = bankedRunes(snap, HD_ID.LAW_RUNE, HD_ITEM.LAW_RUNE, LAW_RUNES);
         if (law) return law;
     }
-    const runes = snap.magic !== undefined && snap.magic < 35
+    const runes = snap.magic !== undefined && snap.magic < FIRE_BOLT
         ? [...RUNES, { id: 558, name: 'Mind rune', qty: 300 }] : RUNES;
     for (const rune of runes) {
         // Half is the top-up mark: buying the last 100 after every splash would walk the bot back to Varrock mid-quest.
@@ -358,6 +358,9 @@ export function dungeonKit(snap: QuestSnapshot, needLight: boolean): QuestStep |
     return null;
 }
 
+/** The Magic level of Fire Bolt. */
+const FIRE_BOLT = 35;
+
 // Why: a fight's prayer potions were a fixed float that counted only (4)s, so an account met the mother a dose short or with an empty bar; this asks for exactly the doses the fights ahead take, every variant counted.
 
 /**
@@ -378,7 +381,9 @@ export function prayerKit(snap: QuestSnapshot, juniorFirst: boolean, prayerLevel
         return null;
     }
     if (want > MAX_FIGHT_DOSES) {
-        return waitStep(`the cavern fights ask ${need} prayer points, ${want} doses over the ${snap.prayer} on the bar: more than the ${MAX_FIGHT_DOSES} the kit carries`);
+        const why = `the cavern fights ask ${need} prayer points, ${want} doses over the ${snap.prayer} on the bar: more than the ${MAX_FIGHT_DOSES} the kit carries`;
+        // Why: below Fire Bolt the mother falls so slowly that no pack of potions outlasts her, and one tier up a third of them does.
+        return (snap.magic ?? 0) < FIRE_BOLT ? needLevels({ magic: FIRE_BOLT }, why) : waitStep(why);
     }
     if (!snap.bankKnown) {
         return scanBank;

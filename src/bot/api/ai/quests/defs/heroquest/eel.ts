@@ -1,4 +1,4 @@
-import { customStep } from '../../engine/questSteps.js';
+import { customStep, fightStep } from '../../engine/questSteps.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
@@ -255,7 +255,7 @@ function keyStep(snap: QuestSnapshot): QuestStep | null {
     if (heldId(snap, HERO_ID.JAIL_KEY) === 0) {
         return bankedId(snap, HERO_ID.JAIL_KEY) > 0
             ? withdraw(HERO_NAMED.JAIL_KEY, 1, HERO_ID.JAIL_KEY)
-            : customStep('kill the Jailer for the jail key', killJailer);
+            : fightStep('kill the Jailer for the jail key', killJailer);
     }
     return customStep("free Velrak for the deep dungeon's key", freeVelrak);
 }

@@ -41,8 +41,8 @@ so one other answer keeps the old behaviour.
    Edgeville still offers Karamja. Up to three are sent, each through
    `executeTeleportHop`.
 3. **Park.** When nothing moved the account, the running quest parks with the
-   reason `stranded at (x,z): ...`. It's a park, not a block, so the usual three
-   parks still give up on it.
+   reason `stranded at (x,z): ...`. It's a park, so the third one
+   [sets the quest aside](quest-stuck.md#set-aside).
 
 A way out that failed is not run again from the same tile for 3 minutes. A
 stranded tile is held for 10 minutes: a bank walk that fails from it parks at
@@ -67,7 +67,9 @@ Two places stopped the run before, and now try the walk-out first:
   stops with the same reason as before.
 - **Standing in a blocked or unselected quest's `resumeAt` area.** When the tile
   lies in a declared pocket, that pocket's way out runs, then the teleport.
-  Areas no module declares as a pocket stop the run as before.
+  Areas no module declares as a pocket stop the run as before, unless the quest
+  is only [set aside](quest-stuck.md#set-aside): the account then waits there for
+  its next try.
 
 ## Declaring a pocket
 
@@ -107,5 +109,6 @@ waiting room now plan an ordinary bank walk out.
 ## See also
 
 - [Quest engine](quest-engine.md)
+- [Stuck quests](quest-stuck.md)
 - [Module shape](quest-module-shape.md)
 - [Preparation and recovery](../decisions/quest-preparation-recovery.md)

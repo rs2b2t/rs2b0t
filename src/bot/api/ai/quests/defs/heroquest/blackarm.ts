@@ -1,4 +1,5 @@
-import { customStep, waitStep } from '../../engine/questSteps.js';
+import { itemName } from '../../../../../data/itemName.js';
+import { customStep } from '../../engine/questSteps.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
@@ -31,7 +32,7 @@ import { crossTreasureDoorIn, crossTreasureDoorOut, enterBrimhavenHq, enterMansi
 import { HERO_STAGE } from './journal.js';
 import { HeroHandoffState, shouldFetchKey } from './partner.js';
 import { kitOwned, kitStep, type Purchasable } from './shops.js';
-import { heldId } from './state.js';
+import { bankedId, heldId } from './state.js';
 
 // Why: Garv checks all 3 worn and refuses silently otherwise, and Louie leads because Valaine restocks every 20 000 ticks to his 1 200.
 
@@ -244,6 +245,25 @@ export async function handInCandlestick(log: (m: string) => void): Promise<boole
         () => Inventory.countById(HERO_ID.ARMBAND) > 0, log, 60_000);
 }
 
+/** Grip's keyring from his death by the rival's arrow, then the chest behind the door it opens. */
+function candlestickLeg(snap: QuestSnapshot): QuestStep {
+    if (heldId(snap, HERO_ID.GRIP_KEYS) > 0) {
+        return customStep('open the treasure room and the chest', lootCandlesticks);
+    }
+    // Why: Grip re-issues the spare whenever the bot holds none, so a bot that fetches after every trade swaps keys with its rival forever and never lures him onto the slit.
+    if (heldId(snap, HERO_ID.MISC_KEY) === 0 && shouldFetchKey()) {
+        return customStep('ask Grip for a job, which hands over his spare key', askGripForKey);
+    }
+    return { kind: 'custom', cooperative: true, name: 'lure Grip to the arrow slit for the rival', run: lureGripAndTakeKeyring };
+}
+
+/** Draws a candlestick, or the keyring that reaches the next pair, out of the bank. */
+function bankedCandlestick(snap: QuestSnapshot): QuestStep | null {
+    if (!snap.bankKnown) return { kind: 'scanBank' };
+    const id = [HERO_ID.CANDLESTICK, HERO_ID.GRIP_KEYS].find(item => bankedId(snap, item) > 0);
+    return id !== undefined && heldId(snap, id) === 0 ? { kind: 'withdraw', items: [{ name: itemName(id), id, qty: 1 }] } : null;
+}
+
 /** The Black Arm half of the armband, from Katrine's task to her reward. */
 export function blackarmArmbandStep(snap: QuestSnapshot, stage: number): QuestStep | null {
     switch (stage) {
@@ -281,20 +301,18 @@ export function blackarmArmbandStep(snap: QuestSnapshot, stage: number): QuestSt
             return customStep('report to Grip as his new deputy', askGripForKey);
 
         case HERO_STAGE.BLACKARM_PAPERS_GIVEN:
-            if (heldId(snap, HERO_ID.GRIP_KEYS) > 0) {
-                return customStep('open the treasure room and the chest', lootCandlesticks);
-            }
-            // Why: Grip re-issues the spare whenever the bot holds none, so a bot that fetches after every trade swaps keys with its rival forever and never lures him onto the slit.
-            if (heldId(snap, HERO_ID.MISC_KEY) === 0 && shouldFetchKey()) {
-                return customStep('ask Grip for a job, which hands over his spare key', askGripForKey);
-            }
-            return { kind: 'custom', cooperative: true, name: 'lure Grip to the arrow slit for the rival', run: lureGripAndTakeKeyring };
+            return candlestickLeg(snap);
 
         case HERO_STAGE.BLACKARM_LOOTED:
+            // Why: the chest fills its pair again once neither the pack nor the bank holds one, so a candlestick lost in a death is looted like the first.
             if (heldId(snap, HERO_ID.CANDLESTICK) === 0) {
-                return waitStep('the chest is looted but no candlestick is carried');
+                return bankedCandlestick(snap) ?? candlestickLeg(snap);
             }
             return customStep('give Katrine the candlestick', handInCandlestick);
+
+        // Why: `katrine.rs2` gives a spare for the asking once the first one is neither held nor banked.
+        case HERO_STAGE.BLACKARM_ARMBAND:
+            return customStep('ask Katrine for a spare armband', handInCandlestick);
 
         default:
             return null;

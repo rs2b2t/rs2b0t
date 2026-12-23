@@ -25,6 +25,12 @@ function gang(): ArravGang {
     return cachedGang;
 }
 
+/** Why: `straven.rs2` and `katrine.rs2` never take a joined character back, so a journal under way with one gang outranks the setting. */
+function journalGang(stage: number): ArravGang | null {
+    if (stage >= SOA_STAGE.TRAMP_TOLD) return 'blackarm';
+    return stage >= SOA_STAGE.KILL_JONNY ? 'phoenix' : null;
+}
+
 /** Test seam: the gang is memoised for the process, and a test that changes the setting has to clear it. */
 export function resetGangCache(): void {
     cachedGang = null;
@@ -36,7 +42,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
 }
 
 function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
-    const mine = gang();
+    const mine = journalGang(stage) ?? gang();
     // Why: `ownsInventory` skips the engine's provisioning, so nothing else opens a booth and a banked certificate or traded store key stays invisible until one read.
     if (!snap.bankKnown) {
         return { kind: 'scanBank' };

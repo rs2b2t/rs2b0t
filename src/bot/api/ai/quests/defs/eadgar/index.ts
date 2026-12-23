@@ -1,4 +1,4 @@
-import { talkTo, waitForJournal, waitStep } from '../../engine/questSteps.js';
+import { blockedStep, talkTo, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { Quests } from '../../../../ui/questlog/Quests.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { questRecord } from '../../data/quests.js';
@@ -117,7 +117,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
         return waitStep("Eadgar's Ruse journal stage unavailable");
     }
     if (stage === EADGAR_STAGE.NOT_STARTED && Quests.status(TROLL_QUEST) !== 'complete') {
-        return waitStep("Troll Stronghold must be complete before Eadgar's Ruse");
+        return blockedStep("Troll Stronghold must be complete before Eadgar's Ruse");
     }
 
     const zone = eadgarZone(snap.tile);

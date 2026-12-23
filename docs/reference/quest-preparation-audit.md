@@ -8,6 +8,8 @@ Scope: all 63 modules in [QUEST_DEFS](../../src/bot/api/ai/quests/defs/index.ts)
 
 Requirements below distinguish recorded skill gates from extra sourcing gates. Quest prerequisites and quest-point gates remain in the records. Food counts are local targets, not proof that the same number of every food is equally safe. A blank combat requirement means no extra policy is declared in the module, not that travel is harmless.
 
+Where a row says that a module waits for an item, food or coins, the engine now looks for them first, as [Sourcing](quest-sourcing.md) describes. The quest is set aside with that reason only when nothing is left to try.
+
 | Quest ID / module | Requirements and supplies | Recovery, waits, and preparation caveats |
 | --- | --- | --- |
 | `runemysteries` / Rune Mysteries | No skills; air talisman, package, notes supplied by NPCs. | Checks bank for each handoff item, then probes Aubury/Sedridor/Duke. Preserve all three named items. |
@@ -77,8 +79,8 @@ Requirements below distinguish recorded skill gates from extra sourcing gates. Q
 ## Shared fixes the audit calls for
 
 1. Prepare from a fresh bank snapshot, worn gear, current journal stage, and actual module demands. Keep source-only skill requirements conditional on missing finished/intermediate supplies. Do not train Fishing 50 for Caleb if his fish are banked, or Fletching 65 for Ikov if the usable bow already exists.
-2. An empty food bank needs a source plan, not `wait` or silent continuation. Underground Pass and Regicide rank stocked rations by healing and accept mixed crossing kits. An empty bank falls back to sourcing lobsters for Underground Pass and sharks for Regicide.
-3. Replace bank-only waits for ordinary tools, food, potions, and craftable materials with acquisition/training work. Retain explicit partner, unsupported-branch, wilderness-disabled, and delivery waits. Item acquisition must preserve quest progress and resume the same quest after the preparation finishes.
+2. An empty food bank needs a source plan, not `wait` or silent continuation. Underground Pass and Regicide rank stocked rations by healing and accept mixed crossing kits. An empty bank falls back to sourcing lobsters for Underground Pass and sharks for Regicide. Modules that used to wait for food ask for it with `needRations`.
+3. Replace bank-only waits for ordinary tools, food, potions, and craftable materials with acquisition/training work: done in the engine for every module. Retain explicit partner, unsupported-branch, wilderness-disabled, and delivery waits. Item acquisition must preserve quest progress and resume the same quest after the preparation finishes.
 4. Keep quest-owned inventory decisions in charge inside sealed areas and after item consumption. General preparation should stock a bank before departure, or wait for a verified safe exit; it must not send an in-progress character directly to an unreachable booth.
 5. Protect exact IDs for keys, certificates, partial cages, herb/rum/vessel variants, and unique quest items. Name equality alone is unsafe. Preserve hand-in foods separately from survival food, and never drop an item merely because it is absent from the current generic tool list.
 6. Separate expected waits/custom retries from unresolved requirements. Resource-grind XP, material count, journal flags, local movement, and recovery activity are evidence of progress even when the quest stage does not change.

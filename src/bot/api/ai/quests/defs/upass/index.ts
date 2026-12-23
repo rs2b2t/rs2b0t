@@ -58,6 +58,7 @@ import {
     throwDoll
 } from './doll.js';
 import { OUT_OF_CAGES, outstandingCrossing, takeNextCrossing } from './railings.js';
+import { armAgain } from '../../shopGear.js';
 import { bowWorn, drawGear, fromBank, kitShortfall, meleeCarried, sourceKit, wearGear } from './supplies.js';
 
 function flag(snap: QuestSnapshot, name: string): boolean {
@@ -66,7 +67,8 @@ function flag(snap: QuestSnapshot, name: string): boolean {
 
 /** Everything the pass needs, drawn and worn while a bank is still reachable. */
 function outfit(snap: QuestSnapshot, area: UpassArea): QuestStep | null {
-    return area === 'mainland' ? sourceKit(snap) ?? wearGear(snap) : null;
+    if (area !== 'mainland') return null;
+    return sourceKit(snap) ?? wearGear(snap) ?? (meleeCarried(snap) ? null : armAgain(snap, UP_TILE.ARDOUGNE_BANK));
 }
 
 // Why: Koftik and the cave mouth are inside West Ardougne, which the navigator has no edge into; the wall is only crossed through the Plague City sewer with the kit already packed.
@@ -128,12 +130,13 @@ function unicornLeg(snap: QuestSnapshot, area: UpassArea): QuestStep {
     if (held(snap, UP_ITEM.UNICORN_HORN) > 0 || badgesHeld(snap) > 0) {
         return paladinLeg();
     }
-    if (held(snap, UP_ITEM.RAILING) > 0 && snap.tile?.level === 0) {
+    if (snap.tile?.level === 0) {
         const flood = { adjacentOk: false, maxSteps: 2000 };
         const back = UP_TILE.UNICORN_TUNNEL_RETURN;
-        if (back.distanceTo(snap.tile) <= 2) {
+        if (held(snap, UP_ITEM.RAILING) > 0 && back.distanceTo(snap.tile) <= 2) {
             return custom('return through the unicorn tunnel', returnThroughUnicornTunnel);
         }
+        // Why: the crushed cage is searched bare-handed, and the way to it is open only once the boulder is down.
         if (UP_TILE.UNICORN_CAGE.distanceTo(snap.tile) <= 24 && Reachability.canReach(UP_TILE.UNICORN_CAGE, flood)) {
             return custom('search the crushed cage for the unicorn horn', takeUnicornHorn);
         }

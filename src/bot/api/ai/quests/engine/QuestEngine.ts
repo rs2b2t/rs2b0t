@@ -16,24 +16,34 @@ import { Quests } from '../../../ui/questlog/Quests.js';
 import { evaluate } from '../EligibilityEvaluator.js';
 import { QUESTS } from '../data/quests.js';
 import { QUEST_DEFS, defById } from '../defs/index.js';
-import { executeStep } from '../exec/steps.js';
+import { awaitSpawn, executeStep } from '../exec/steps.js';
 import { takeLostFight } from '../exec/fight.js';
+import { fetchDeathPile, pathTiles } from '../exec/deathPile.js';
+import { FOOD_FLOAT, QuestFood, foodTarget } from '../food.js';
+import { dressAgain } from '../shopGear.js';
+import { pileRefusal, pileWanted, type DeathPile, type PileItem } from './deathPile.js';
 import { ESCAPE_DRAWS, escapeDraw } from './escapeKit.js';
+import { STASH_BANK_TILES, STASH_KIT, fightAhead, fightStash, stashBack, type StashedItem } from './fightStash.js';
+import { LoopWatch } from './loopWatch.js';
 import { NearDeathLedger } from './nearDeaths.js';
 import { WalkOut } from '../exec/walkout.js';
 import { prepareQuestRetaliation } from './retaliation.js';
 import type { BankInventorySnapshot, PlayerState, QuestEligibility, QuestRecord } from '../types.js';
 import { COIN_FLOAT, FOOD_REDRAW_KIT, coinFloatPlan, floatDrawPlan, foodRedrawPlan, planProvisioning, shouldFreshenPack, spilloverStep } from './provisioning.js';
-import { BANKED_DRAW_CAP, BANKED_DRAW_KIT, drawBankedQuestItems } from './bankedDraw.js';
+import { BANKED_DRAW_CAP, BANKED_DRAW_KIT, decisionKey, drawBankedQuestItems } from './bankedDraw.js';
 import { guardModules } from './dropGuard.js';
+import { customStep } from './questSteps.js';
 import { RoomNotes, UNBANKABLE_IDS } from './room.js';
+import { SetAsideLedger, type Retry } from './setAside.js';
+import { SourceLedger, type ItemSource } from './sourceLedger.js';
+import { prepareSource, sourceRecordItems, sourceStep, type SourceContext } from './sourcing.js';
 
 export { COIN_FLOAT };
 import { nextQuest, queueRows, type QueueRow } from './queue.js';
 import { resumePreparation } from './resumePreparation.js';
 import type { QuestIncident, QuestModule, QuestProgress, QuestSnapshot, QuestStep } from './types.js';
 import { NO_PROGRESS_PARK, NO_PROGRESS_WARN, ProgressWatchdog, progressSignature } from './watchdog.js';
-import { PRAYER_POTION, prayerUpkeep } from '../prayer.js';
+import { flasksHeld, prayerFlaskDraw, prayerUpkeep } from '../prayer.js';
 import { FAIL_WARN, StepTracker, formatDuration, formatTile, invDelta } from './trace.js';
 import { GameMessages } from '../../../chatbox/gameMessages.js';
 import { QuestBankReset } from './recovery.js';
@@ -49,9 +59,13 @@ export interface QuestHost {
     skipPending(): boolean;
     consumeSkip(): boolean;
     consumeDeath(): boolean | { preparationStep: string };
+    /** Where the account died and with what, for the death consumed last. */
+    deathPile?(): DeathPile | null;
     noteState(rows: QueueRow[], runningId: string | null, stepDesc: string, noProgress: number, parked: number): void;
     /** Why: the engine only reports it's out of work; stopping the run is the script's call. */
     finish(reason: string): void;
+    /** True when another script runs this one, which has other work to go to while a quest waits for its next try. */
+    readonly delegated?: boolean;
     reportQuest?(event: QuestIncident): void;
     automaticRecovery?(): boolean;
     restartPending?(): boolean;
@@ -77,6 +91,28 @@ const FRESH_GIVE_UP = 3;
 
 /** How long a tile whose banks the planner routed to is not asked again after another failed bank walk. */
 const ROUTABLE_RECHECK_MS = 60_000;
+
+/** Deaths at one stage before the quest is set aside. */
+const DEATH_GIVE_UP = 3;
+
+/** Deaths at one stage after which it is tried with more food and armour in every slot. */
+const HARDEN_AFTER = 2;
+const MAX_EXTRA_FOOD = 6;
+
+/** Steps spent putting lost gear back on before the quest goes on without the rest. */
+const DRESS_STEPS = 12;
+
+/** How long the quest list may leave a quest out before the queue stops waiting for it. */
+const JOURNAL_WAIT_MS = 120_000;
+
+/** Steps a way out of a quest area may take, all of them working, before it counts as going nowhere. */
+const RECOVERY_STEPS = 25;
+
+/** Errors thrown in a row before the quest is set aside instead of the script crashing. */
+const THROW_GIVE_UP = 3;
+
+/** How long to stand at the bank for the last fight to let go. */
+const COMBAT_LEAVE_MS = 8000;
 
 export const PROVISION_BANK = new Tile(3093, 3243, 0);
 
@@ -142,6 +178,16 @@ function describeStep(step: QuestStep): string {
     }
 }
 
+/** Everything a decision leaves behind when it is done, except the tile, which differs from one round to the next. */
+function loopState(step: QuestStep, snap: QuestSnapshot): string {
+    const bank = [...snap.bankIds ?? []].sort(([a], [b]) => a - b).map(([id, count]) => `${id}:${count}`).join(',');
+    return `${decisionKey(step)}|${progressSignature({ ...snap, tile: undefined, combatXp: 0 })}|bank:${bank}`;
+}
+
+function stageKey(snap: QuestSnapshot): string {
+    return `${snap.journal}|${snap.stage ?? ''}|${[...snap.progress?.flags ?? []].sort().join(',')}`;
+}
+
 function exceptionReason(reason: string, error: unknown): string {
     if (!(error instanceof Error)) return reason;
     const frames = error.stack?.split('\n').slice(1, 8) ?? [];
@@ -175,6 +221,7 @@ export class QuestEngine implements Task {
     private readonly retreated = new Set<string>();
     private readonly retreatTries = new Map<string, number>();
     private readonly recoveryTries = new Map<string, number>();
+    private readonly recoverySteps = new Map<string, number>();
     private readonly deposited = new Set<string>();
     private readonly freshened = new Set<string>();
     private readonly freshenTries = new Map<string, number>();
@@ -187,6 +234,21 @@ export class QuestEngine implements Task {
     private readonly roomNotes = new RoomNotes();
     private readonly escapeDraws = new Map<string, number>();
     private readonly nearDeaths = new NearDeathLedger();
+    private readonly sources = new SourceLedger();
+    /** Sources each quest has been through at its stage, so moving on to the next one counts as progress once. */
+    private readonly usedUp = new Map<string, Set<string>>();
+    private readonly asides = new SetAsideLedger();
+    private readonly loops = new LoopWatch();
+    /** Journal, stage and flags each quest has been seen at, so moving on is told from going back and forth. */
+    private readonly reached = new Map<string, Set<string>>();
+    /** What was worn at a death and is not back on yet, with the steps spent on it; `every` fills the other armour slots as well. */
+    private readonly gearLost = new Map<string, { worn: readonly PileItem[]; every: boolean; steps: number }>();
+    /** What the engine banked before a fight, by quest, until it is drawn again. */
+    private readonly stashes = new Map<string, readonly StashedItem[]>();
+    private readonly thrown = new Map<string, number>();
+    private journalWait: { key: string; since: number } | null = null;
+    private waitingUntil = 0;
+    private sideSteps = 0;
     /** The fight step last run, so a death noticed after it returns still counts against that step. */
     private lastFight: { id: string; desc: string } | null = null;
     private readonly blocked = new Map<string, string[]>();
@@ -216,7 +278,8 @@ export class QuestEngine implements Task {
     private readonly restartCounts = new Map<string, number>();
     private recovery: { id: string; mode: 'refresh' | 'bank'; reset: QuestBankReset; tries: number; skip?: boolean; manual?: boolean; abort?: string } | null = null;
     private preparation: {
-        id: string; request: QuestPreparationRequest; reset: QuestBankReset; progress?: QuestProgress; stageItems?: QuestPreparationRequest['items'];
+        id: string; request: QuestPreparationRequest; reset: QuestBankReset; progress?: QuestProgress;
+        stageItems?: QuestPreparationRequest['items']; stageSkills?: QuestPreparationRequest['skills'];
         phase: 'bank' | 'work' | 'restore'; tries: number; error?: string; skip?: boolean; retry?: boolean;
     } | null = null;
 
@@ -247,14 +310,26 @@ export class QuestEngine implements Task {
     }
 
     async execute(): Promise<void> {
+        const id = this.runningId;
         try {
             await this.tickQuest();
+            if (id) this.thrown.delete(id);
         } catch (error) {
-            if (this.runningId && !(error instanceof Error && error.name === 'ScriptAborted')) {
-                this.report(this.runningId, exceptionReason('quest execution threw an exception', error), 'blocked');
-            }
-            throw error;
+            if (!this.runningId || (error instanceof Error && error.name === 'ScriptAborted')) throw error;
+            this.questThrew(this.runningId, error);
         }
+    }
+
+    /** Why: an error thrown to the runner ends the script, so one quest's bug used to cost every quest behind it. */
+    private questThrew(id: string, error: unknown): void {
+        const reason = exceptionReason('quest execution threw an exception', error);
+        const count = (this.thrown.get(id) ?? 0) + 1;
+        this.thrown.set(id, count);
+        this.host.log(`${this.questName(id)}: ${reason}: ${error instanceof Error ? error.message : String(error)}`);
+        this.report(id, reason, count >= THROW_GIVE_UP ? 'blocked' : 'open');
+        if (count < THROW_GIVE_UP) return;
+        this.thrown.delete(id);
+        this.setAside(id, [reason], { report: false });
     }
 
     private async tickQuest(): Promise<void> {
@@ -270,10 +345,14 @@ export class QuestEngine implements Task {
             await this.runRecovery();
             return;
         }
-        if (this.host.consumeRestart?.() && this.runningId) {
-            this.beginRecovery(this.runningId, 'restart requested', true);
-            await this.runRecovery();
-            return;
+        if (this.host.consumeRestart?.()) {
+            if (this.runningId) {
+                this.beginRecovery(this.runningId, 'restart requested', true);
+                await this.runRecovery();
+                return;
+            }
+            // Why: nothing runs while the account waits for a retry, so the button asks for that retry now.
+            this.liftDueAsides(Infinity);
         }
         // Apply Skip before the random-event yield so a mid-walk interrupt lands on the next quest instead of spinning on EventSignal.pending().
         const skipEarly = this.host.skipPending();
@@ -318,6 +397,9 @@ export class QuestEngine implements Task {
         }
 
         const skip = this.host.consumeSkip();
+        // Why: a skip pressed as a quest ends is spent on that one, not on a quest set aside that nobody waits for.
+        const awaited = skip && this.runningId === null ? this.asides.soonest(picked) : null;
+        if (awaited?.at === this.waitingUntil) this.applyUserSkip(awaited.id, elig);
         if (skip && this.runningId !== null) {
             if (this.host.automaticRecovery?.()) {
                 this.recovery = { id: this.runningId, mode: 'bank', reset: new QuestBankReset(this.host.foodItem()), tries: 0, skip: true };
@@ -329,6 +411,7 @@ export class QuestEngine implements Task {
 
         if (await this.recoverArea(picked, elig)) return;
         this.liftStaleStrandParks();
+        if (this.runningId === null) this.liftDueAsides();
 
         const tile = Game.tile();
         const stranded = tile ? this.strands.held(tile, Date.now()) : null;
@@ -347,6 +430,11 @@ export class QuestEngine implements Task {
                         if (await this.walkOut(tile)) return;
                         this.strands.note(tile, why, Date.now());
                     }
+                    const retry = this.retryToAwait(picked.has(id) ? [id] : []);
+                    if (retry !== null) {
+                        await this.waitForRetry(this.applyBlocked(queueRows(this.order, picked, elig, this.parked, null)), retry, true);
+                        return;
+                    }
                     if (picked.has(id) && !this.blocked.get(id)?.includes('skipped by user this session')) this.report(id, why, 'blocked', 'leave quest area');
                     this.host.finish(why);
                     return;
@@ -357,8 +445,8 @@ export class QuestEngine implements Task {
                     const candidates = QUEST_DEFS.filter(module => selectable.has(module.record.id));
                     const statuses = new Map(candidates.map(({ record }) => [record.id, Quests.status(record.name)]));
                     const previous = this.previousQuest;
-                    if ((previous && statuses.get(previous) === 'unknown')
-                        || (statuses.size > 0 && [...statuses.values()].every(status => status === 'unknown'))) {
+                    if (((previous && statuses.get(previous) === 'unknown')
+                        || (statuses.size > 0 && [...statuses.values()].every(status => status === 'unknown'))) && this.journalLoading('quest list')) {
                         this.host.noteState(queueRows(this.order, picked, elig, this.parked, null), null, 'waiting for quest journal', 0, this.parked.size);
                         return;
                     }
@@ -367,23 +455,27 @@ export class QuestEngine implements Task {
                 }
                 this.runningId ??= nextQuest(this.order, selectable, elig, this.parked);
                 if (!this.runningId && this.host.prepare) {
-                    this.runningId = this.order.find(id => {
+                    const open = this.order.filter(id => {
                         const record = defById(id)?.record;
                         return selectable.has(id) && record && elig.get(id)?.status !== 'DONE'
                             && Quests.status(record.name) !== 'unknown'
                             && player.questPoints >= (record.requirements.minQuestPoints ?? 0)
                             && (record.requirements.quests ?? []).every(q => player.completedQuests.has(q));
-                    }) ?? null;
+                    });
+                    this.runningId = open.find(id => !this.parked.has(id)) ?? open[0] ?? null;
                 }
             }
         }
         const rows = this.applyBlocked(queueRows(this.order, picked, elig, this.parked, this.runningId));
 
         if (this.runningId === null) {
-            this.host.noteState(rows, null, 'queue drained', this.noProgressCount, this.parked.size);
-            for (const r of rows) {
-                this.host.log(`  ${r.name}: ${r.status}${r.reasons.length ? ' — ' + r.reasons.join('; ') : ''}`);
+            const retry = stranded === null ? this.retryToAwait(picked) : null;
+            if (retry !== null) {
+                await this.waitForRetry(rows, retry);
+                return;
             }
+            this.host.noteState(rows, null, 'queue drained', this.noProgressCount, this.parked.size);
+            this.logRows(rows);
             this.host.finish(stranded !== null
                 ? `stranded at ${formatTile(tile)} (${stranded}): no selected quest goes on from here`
                 : 'quest queue drained — nothing left to run (per-quest status logged above)');
@@ -413,9 +505,13 @@ export class QuestEngine implements Task {
         const snap = this.buildSnapshot(module, stage, progress);
         if (snap.journal === 'unknown') {
             this.host.noteState(rows, id, 'waiting for quest journal', 0, this.parked.size);
+            if (!this.journalLoading(id)) this.setAside(id, ['the quest list does not show this quest']);
             return;
         }
+        this.journalWait = null;
         this.observeProgress(id, snap);
+        this.noteAdvance(id, module, snap);
+        QuestFood.extra = this.extraFood(id, module);
         const inQuestArea = !!snap.tile && module.resumeAt?.(snap.tile) === true;
         const checkBank = snap.journal === 'inProgress' && !this.freshened.has(id)
             && (this.sessionStart || this.freshenTries.has(id));
@@ -429,14 +525,9 @@ export class QuestEngine implements Task {
         }
         this.sessionStart = false;
         if (!inQuestArea && this.host.prepare && !this.prepared.has(id) && snap.journal !== 'complete') {
-            const stock = new Map(this.lastBankCounts);
-            const stockIds = new Map(this.lastBankIdCounts);
-            for (const item of [...Inventory.items(), ...Equipment.items()]) {
-                if ('noted' in item && item.noted) continue;
-                if (item.name) stock.set(item.name.toLowerCase(), (stock.get(item.name.toLowerCase()) ?? 0) + item.count);
-                stockIds.set(item.id, (stockIds.get(item.id) ?? 0) + item.count);
-            }
-            const request = questPreparationRequest(module, this.host.foodItem(), snap.journal, stock, stockIds, snap.progress);
+            const { stock, stockIds } = this.ownedStock();
+            const asked = questPreparationRequest(module, this.host.foodItem(), snap.journal, stock, stockIds, snap.progress);
+            const request = asked && this.openRequest(asked);
             if (request && this.needsPreparation(request, stock)) {
                 this.preparation = { id, request, progress: snap.progress, reset: new QuestBankReset(this.host.foodItem()), phase: 'bank', tries: 0 };
                 await this.runPreparation();
@@ -500,6 +591,8 @@ export class QuestEngine implements Task {
             this.coinsDrawn.delete(id);
             this.clearEngineDraws(id);
             this.escapeDraws.delete(id);
+            this.gearLost.delete(id);
+            this.stashes.delete(id);
             this.blocked.delete(id);
             this.strandParks.delete(id);
             this.resetWatchdog();
@@ -529,10 +622,7 @@ export class QuestEngine implements Task {
                 } else if (!(await this.bankWalkFailed(id, module, 'could not bank the spillover'))) {
                     const tries = (this.freshenTries.get(id) ?? 0) + 1;
                     this.freshenTries.set(id, tries);
-                    if (tries >= FRESH_GIVE_UP) {
-                        this.block(id, ['could not prepare inventory: bank unreachable or deposit refused']);
-                        this.runningId = null;
-                    }
+                    if (tries >= FRESH_GIVE_UP) this.setAside(id, ['could not prepare inventory: bank unreachable or deposit refused']);
                 }
                 await Bank.waitReady(3000);
                 this.refreshBankCounts();
@@ -540,6 +630,7 @@ export class QuestEngine implements Task {
                 return;
             }
         }
+        let source: ItemSource | null = null;
         if (!inQuestArea && !this.provisioned.has(id)) {
             const plan = planProvisioning(snap.journal === 'inProgress' && this.host.prepare ? [] : module.record.items, snap.inv, this.lastBankCounts, equipmentCounts());
             // Why: restoring the float after every purchase made a 10gp gate emit withdraw Coins every tick while egg/milk/flour were outstanding.
@@ -558,13 +649,15 @@ export class QuestEngine implements Task {
             const foodItem = this.host.foodItem();
             // Only withdraw food once the bank inventory is known; a guessed shortfall forces a failed booth trip and can scramble a full pack.
             const foodReady = module.foodReady?.(snap) ?? true;
+            const foodHeld = foodItem ? snap.inv.get(foodItem.toLowerCase()) ?? 0 : 0;
+            const toDraw = plan.withdraw.reduce((total, item) => total + item.qty, 0);
+            const foodWanted = module.food ? foodTarget(module.food, foodHeld, snap.freeSlots ?? 0, toDraw) : 0;
             let foodFloat: { name: string; qty: number } | null = null;
-            if (module.food && foodItem && this.bankKnown && foodReady) {
-                const key = foodItem.toLowerCase();
+            if (foodWanted && foodItem && this.bankKnown && foodReady) {
                 const foodPlan = floatDrawPlan(
-                    snap.inv.get(key) ?? 0,
-                    this.lastBankCounts.get(key) ?? 0,
-                    module.food,
+                    foodHeld,
+                    this.lastBankCounts.get(foodItem.toLowerCase()) ?? 0,
+                    foodWanted,
                     this.foodDrawn.has(id)
                 );
                 if (foodPlan.drawn) {
@@ -573,36 +666,16 @@ export class QuestEngine implements Task {
                     foodFloat = { name: foodItem, qty: foodPlan.qty };
                 }
             }
-            let potionFloat: { name: string; qty: number } | null = null;
-            if (module.pray?.potions && this.bankKnown) {
-                const key = PRAYER_POTION.toLowerCase();
-                const potionPlan = floatDrawPlan(
-                    snap.inv.get(key) ?? 0,
-                    this.lastBankCounts.get(key) ?? 0,
-                    module.pray.potions,
-                    this.potionsDrawn.has(id)
-                );
-                if (potionPlan.drawn) {
-                    this.potionsDrawn.add(id);
-                } else if (potionPlan.qty > 0) {
-                    potionFloat = { name: PRAYER_POTION, qty: potionPlan.qty };
-                }
-            }
-            const extras = [coinFloat, foodFloat, potionFloat].filter((w): w is { name: string; qty: number } => w !== null);
-            const needsBankSnapshot = plan.blocked.length > 0 || plan.gather.length > 0 || !coinPlan.drawn
-                || (foodReady && foodItem && module.food && !this.foodDrawn.has(id) && (snap.inv.get(foodItem.toLowerCase()) ?? 0) < module.food)
-                || (module.pray?.potions && !this.potionsDrawn.has(id) && (snap.inv.get(PRAYER_POTION.toLowerCase()) ?? 0) < module.pray.potions);
+            const potions = module.pray?.potions ?? 0;
+            const flasks = flasksHeld(snap.invIds);
+            if (this.bankKnown && flasks >= potions) this.potionsDrawn.add(id);
+            const potionFloat = this.bankKnown && !this.potionsDrawn.has(id) ? prayerFlaskDraw(this.lastBankIdCounts, potions - flasks) : [];
+            const extras = [...[coinFloat, foodFloat].filter((w): w is { name: string; qty: number } => w !== null), ...potionFloat];
+            const needsBankSnapshot = plan.missing.length > 0 || !coinPlan.drawn
+                || (foodReady && foodItem && !this.foodDrawn.has(id) && foodHeld < foodWanted)
+                || (!this.potionsDrawn.has(id) && flasks < potions);
             if (!this.bankKnown && needsBankSnapshot) {
                 step = { kind: 'scanBank', bank: bankFor(module) };
-            } else if (plan.blocked.length > 0 && plan.withdraw.length === 0) {
-                this.steps.set(id, 'provision quest items');
-                this.host.log(`${module.record.name} short on items: ${plan.blocked.join(', ')} — parking`);
-                this.parkOrGiveUp(id, module.record.name, plan.blocked.map(b => `missing: ${b}`));
-                this.resetWatchdog();
-                this.runningId = null;
-                const blk = this.applyBlocked(queueRows(this.order, picked, elig, this.parked, null));
-                this.host.noteState(blk, null, `parked: ${plan.blocked.join(', ')}`, this.noProgressCount, this.parked.size);
-                return;
             } else if (plan.withdraw.length > 0 || extras.length > 0) {
                 step = { kind: 'withdraw', items: [...plan.withdraw, ...extras], bank: bankFor(module) };
             } else if (plan.satisfied) {
@@ -612,35 +685,37 @@ export class QuestEngine implements Task {
                 }
                 step = module.decide(snap);
             } else {
-                const want = plan.gather[0];
-                const gatherFn = module.gather?.[want.name.toLowerCase()];
-                if (!gatherFn) {
-                    this.host.log(`ERROR: ${module.record.name} needs '${want.name}' but has no gather fn (def bug)`);
-                    this.block(id, [`def bug: no gather for ${want.name}`]);
-                    this.runningId = null;
-                    const bug = this.applyBlocked(queueRows(this.order, picked, elig, this.parked, null));
-                    this.host.noteState(bug, null, `def bug: no gather for ${want.name}`, this.noProgressCount, this.parked.size);
-                    return;
-                }
-                step = gatherFn(snap, want.need);
+                ({ step, source } = sourceRecordItems(module, snap, plan.missing, this.sourceContext()));
             }
         } else {
             step = module.decide(snap);
         }
 
-        if (!inQuestArea) step = this.engineDraw(module, id, snap, step);
+        if (!inQuestArea) {
+            const own = this.dressStep(id, module, snap) ?? this.engineDraw(module, id, snap, step);
+            if (own !== step || !source) ({ step, source } = sourceStep(module, snap, own, this.sourceContext()));
+            step = this.stashStep(id, module, snap, step) ?? step;
+        }
 
         if (!inQuestArea && (step.kind === 'scanBank' || step.kind === 'withdraw')
             && await this.prepareResume(module, id, snap, rows, step.bank)) return;
 
-        if (step.kind === 'wait' && (step.prepareFood || step.prepareItems?.length) && this.host.prepare) {
-            this.preparation = { id, request: { food: step.prepareFood }, stageItems: step.prepareItems, progress: snap.progress, reset: new QuestBankReset(this.host.foodItem()), phase: 'bank', tries: 0 };
+        if (step.kind === 'wait' && (step.prepareFood || step.prepareItems?.length || step.prepareSkills?.length) && this.host.prepare) {
+            this.preparation = {
+                id, request: { food: step.prepareFood }, stageItems: step.prepareItems, stageSkills: step.prepareSkills,
+                progress: snap.progress, reset: new QuestBankReset(this.host.foodItem()), phase: 'bank', tries: 0
+            };
             await this.runPreparation();
             return;
         }
 
         const stepDesc = describeStep(step);
         this.steps.set(id, stepDesc);
+        if (step.kind === 'wait' && step.blocked) {
+            this.host.log(`${module.record.name}: ${step.reason}`);
+            this.setAside(id, [step.reason]);
+            return;
+        }
         const partnerWaiting = (step.kind === 'wait' || step.kind === 'custom') && step.cooperative === true
             && this.host.waitingForPartner?.(id) === true;
         const journalWait = !partnerWaiting && step.kind === 'wait' && stage === undefined && !!(module.readProgress || module.readStage);
@@ -674,6 +749,17 @@ export class QuestEngine implements Task {
                 this.beginRecovery(id, 'five minutes without quest, inventory or combat progress');
                 return;
             }
+        }
+
+        const loop = advancesWorld(step) && !partnerWaiting
+            ? this.loops.note(`${id}|${stageKey(snap)}`, loopState(step, snap), snap.totalXp ?? 0, Date.now()) : null;
+        if (loop) {
+            this.loops.reset();
+            if (this.beginRecovery(id, loop)) return;
+            this.parkOrGiveUp(id, module.record.name, [loop]);
+            this.resetWatchdog();
+            this.runningId = null;
+            return;
         }
 
         this.host.noteState(rows, id, stepDesc, this.noProgressCount, this.parked.size);
@@ -766,6 +852,7 @@ export class QuestEngine implements Task {
             this.traces.set(id, trace);
         }
         this.noteEngineDraw(id, step, ok, snap);
+        await this.noteSource(id, source, step, ok);
 
         // Why: a cooperative step may have returned because death interrupted it.
         if (await this.recoverDeathIfPending()) {
@@ -874,17 +961,21 @@ export class QuestEngine implements Task {
         try {
             if (task.phase === 'bank') {
                 this.preparationNote(task.id, 'banking before quest preparation');
+                await this.leaveCombat(module);
                 if (!(await task.reset.prepare(module, this.buildSnapshot(module), log))) {
                     if (++task.tries >= FRESH_GIVE_UP) {
+                        const why = `cannot safely prepare ${module.record.name}: ${task.reset.reason || 'could not reach the bank'}`;
                         if (await this.leaveStrand(`cannot prepare ${module.record.name}`) === 'out') task.tries = 0;
-                        else this.failQuest(task.id, `cannot safely prepare ${module.record.name}: ${task.reset.reason || 'could not reach the bank'}`);
+                        else this.dropPreparation(task, why);
                     }
                     return;
                 }
                 task.tries = 0;
                 this.refreshBankCounts(true);
-                const request = questPreparationRequest(module, this.host.foodItem(), Quests.status(module.record.name), this.lastBankCounts, this.lastBankIdCounts, task.progress) ?? task.request;
-                task.request = { ...request, food: request.food ?? task.request.food, items: [...request.items ?? [], ...task.stageItems ?? [], ...task.reset.supplies] };
+                const asked = questPreparationRequest(module, this.host.foodItem(), Quests.status(module.record.name), this.lastBankCounts, this.lastBankIdCounts, task.progress) ?? task.request;
+                const skills = [...asked.skills ?? [], ...task.stageSkills ?? []];
+                const open = this.openRequest({ food: asked.food ?? task.request.food, items: [...asked.items ?? [], ...task.stageItems ?? []] });
+                task.request = { ...open, ...(skills.length > 0 ? { skills } : {}), items: [...open.items ?? [], ...task.reset.supplies] };
                 task.phase = task.skip || task.retry ? 'restore' : 'work';
             }
             if (task.phase === 'work') {
@@ -900,7 +991,7 @@ export class QuestEngine implements Task {
             this.preparationNote(task.id, 'restoring quest inventory and equipment');
             this.forgetBankCounts();
             if (task.reset.pending && !(await task.reset.restore(log, () => this.refreshBankCounts(true)))) {
-                if (++task.tries >= FRESH_GIVE_UP) this.failQuest(task.id, `cannot restore ${module.record.name}: ${task.reset.reason}`);
+                if (++task.tries >= FRESH_GIVE_UP) this.dropPreparation(task, `cannot restore ${module.record.name}: ${task.reset.reason}`);
                 return;
             }
             this.preparation = null;
@@ -913,13 +1004,14 @@ export class QuestEngine implements Task {
             this.freshened.add(task.id);
             module.onStart?.();
             if (task.skip) this.applyUserSkip(task.id, new Map());
-            else if (task.error) {
-                this.report(task.id, 'quest preparation failed', 'blocked');
-                this.block(task.id, [task.error], false);
-                this.runningId = null;
-            } else {
+            else if (task.error) this.preparationFailed(task.id, task.error, task.request);
+            else {
                 if (task.retry) this.prepared.delete(task.id);
-                else this.prepared.add(task.id);
+                else {
+                    this.prepared.add(task.id);
+                    // Why: a host that reports ready with something still short would be asked for the same thing for ever.
+                    this.noteUnprepared([...this.shortOf(task.request), ...this.untrained(task.request)]);
+                }
                 log('requirements ready; resuming quest');
             }
         } catch (error) {
@@ -933,6 +1025,77 @@ export class QuestEngine implements Task {
         }
     }
 
+    /** Leaves a preparation the bank would not start or finish: a skip stops the run there, anything else sets the quest aside. */
+    private dropPreparation(task: { id: string; skip?: boolean }, why: string): void {
+        if (task.skip) {
+            this.failQuest(task.id, why);
+            return;
+        }
+        this.host.stopPreparation?.();
+        this.preparation = null;
+        this.setAside(task.id, [why]);
+    }
+
+    /**
+     * Why: a failed preparation used to block the quest for the session, though a shop or a spawn may have what the host could not make.
+     * Why: only what the error names is held against the host, so the rest of the request still gets its turn.
+     */
+    private preparationFailed(id: string, error: string, request: QuestPreparationRequest): void {
+        const deadly = (this.deathCounts.get(id) ?? 0) >= DEATH_GIVE_UP;
+        const short = this.shortOf(request);
+        const named = short.filter(name => error.toLowerCase().includes(name.toLowerCase()));
+        const untrained = this.untrained(request);
+        if (!deadly && (named.length > 0 || (short.length > 0 && untrained.length === 0))) {
+            this.noteUnprepared(named.length > 0 ? named : short);
+            this.host.log(`${this.questName(id)}: ${error}; looking for another source`);
+            return;
+        }
+        this.noteUnprepared(untrained);
+        this.report(id, 'quest preparation failed', 'blocked');
+        this.setAside(id, [error], { report: false, deadly });
+    }
+
+    private noteUnprepared(names: readonly string[]): void {
+        for (const name of names) this.sources.fail(prepareSource(name), Date.now());
+    }
+
+    private untrained(request: QuestPreparationRequest): string[] {
+        return (request.skills ?? []).filter(({ skill, level }) => Skills.level(skill) < level).map(({ skill }) => skill);
+    }
+
+    /** The items and food of a request the account does not own in full. */
+    private shortOf(request: QuestPreparationRequest): string[] {
+        const { stock } = this.ownedStock();
+        return [...request.items ?? [], ...(request.food ? [request.food] : [])]
+            .filter(({ item, count }) => (stock.get(item.toLowerCase()) ?? 0) < count).map(({ item }) => item);
+    }
+
+    /** A request without what the host has failed at, so one missing item does not hold up the others. */
+    private openRequest(request: QuestPreparationRequest): QuestPreparationRequest {
+        const open = (name: string): boolean => !this.sources.spent(prepareSource(name), Date.now());
+        return { ...request, items: request.items?.filter(({ item }) => open(item)), food: request.food && open(request.food.item) ? request.food : undefined };
+    }
+
+    /** What the account owns by name and by id: the bank, the pack without its notes, and what it wears. */
+    private ownedStock(): { stock: Map<string, number>; stockIds: Map<number, number> } {
+        const stock = new Map(this.lastBankCounts);
+        const stockIds = new Map(this.lastBankIdCounts);
+        for (const item of [...Inventory.items(), ...Equipment.items()]) {
+            if ('noted' in item && item.noted) continue;
+            if (item.name) stock.set(item.name.toLowerCase(), (stock.get(item.name.toLowerCase()) ?? 0) + item.count);
+            stockIds.set(item.id, (stockIds.get(item.id) ?? 0) + item.count);
+        }
+        return { stock, stockIds };
+    }
+
+    /** Why: the loadout reset refuses to strip in a fight, and three refusals in three ticks used to end the run; the walk to the bank ends the fight. */
+    private async leaveCombat(module: QuestModule): Promise<void> {
+        const tile = Game.tile();
+        if (!Game.inCombat() || !tile || module.resumeAt?.(tile)) return;
+        await executeStep({ kind: 'scanBank', bank: bankFor(module) }, module.hops ?? [], message => this.host.log(`  ${message}`));
+        await Execution.delayUntil(() => !Game.inCombat(), COMBAT_LEAVE_MS);
+    }
+
     private beginRecovery(id: string, reason: string, forceBank = false, evidence?: Record<string, unknown>): boolean {
         if (!forceBank) this.report(id, reason, 'open', this.steps.get(id), evidence);
         if (!this.host.automaticRecovery?.()) return false;
@@ -943,7 +1106,7 @@ export class QuestEngine implements Task {
         this.waitCount = 0;
         if (count > 2) {
             this.recovery = { id, mode: 'bank', manual: forceBank, reset: new QuestBankReset(this.host.foodItem()), tries: 0,
-                abort: `${reason}; refresh and bank restart exhausted; aborted for this session` };
+                abort: `${reason}; neither a refresh nor a bank restart helped` };
         } else {
             this.recovery = { id, mode: forceBank || count === 2 ? 'bank' : 'refresh', manual: forceBank, reset: new QuestBankReset(this.host.foodItem()), tries: 0 };
             this.host.log(`${defById(id)?.record.name}: ${reason}; ${this.recovery.mode} recovery (${count}/2)`);
@@ -966,14 +1129,17 @@ export class QuestEngine implements Task {
                 if (!Game.inCombat()) {
                     await Quests.journal(module.record.name);
                     await Modals.closeIfOpen();
+                    // Why: a step refused from one tile, behind a loc or another player, is refused there every time.
+                    await WalkOut.sideStep(this.sideSteps++);
                 }
             } else {
+                await this.leaveCombat(module);
                 const snap = this.buildSnapshot(module);
                 this.forgetBankCounts();
                 if (!(await task.reset.tick(module, snap, message => this.host.log(message), () => this.refreshBankCounts(true)))) {
                     if (++task.tries >= FRESH_GIVE_UP) {
                         if (await this.leaveStrand(`cannot restart ${module.record.name}`) === 'out') task.tries = 0;
-                        else this.failQuest(task.id, `cannot safely restart ${module.record.name}: ${task.reset.reason}`);
+                        else this.dropRecovery(task, `cannot safely restart ${module.record.name}: ${task.reset.reason}`);
                     }
                     return;
                 }
@@ -990,14 +1156,24 @@ export class QuestEngine implements Task {
             this.resetWatchdog();
             this.lastStepLogged = '';
             if (task.skip) this.applyUserSkip(task.id, new Map());
-            else if (task.abort) {
-                this.block(task.id, [task.abort], !task.manual);
-                this.runningId = null;
-            }
+            else if (task.abort) this.setAside(task.id, [task.abort], { report: !task.manual });
         } catch (error) {
             if (error instanceof Error && error.name === 'ScriptAborted') throw error;
-            if (++task.tries >= FRESH_GIVE_UP) this.failQuest(task.id, `cannot safely restart ${module.record.name}: ${error instanceof Error ? error.message : String(error)}`, exceptionReason('quest recovery repeatedly failed', error));
+            if (++task.tries >= FRESH_GIVE_UP) {
+                this.dropRecovery(task, `cannot safely restart ${module.record.name}: ${error instanceof Error ? error.message : String(error)}`, exceptionReason('quest recovery repeatedly failed', error));
+            }
         }
+    }
+
+    /** Why: what a half-done reset took off the account lies in the bank, where the quest's own planning finds it on the next try. */
+    private dropRecovery(task: { id: string; skip?: boolean }, why: string, reportReason = why): void {
+        if (task.skip) {
+            this.failQuest(task.id, why, reportReason);
+            return;
+        }
+        this.recovery = null;
+        this.report(task.id, reportReason, 'blocked');
+        this.setAside(task.id, [why], { report: false });
     }
 
     private async recoverDeathIfPending(): Promise<boolean> {
@@ -1019,27 +1195,28 @@ export class QuestEngine implements Task {
         if (typeof death === 'object') this.report(deadId, 'died during quest preparation', 'open', death.preparationStep);
         else this.report(deadId, 'died during quest');
         const deadModule = defById(deadId);
+        const deaths = (this.deathCounts.get(deadId) ?? 0) + 1;
+        this.deathCounts.set(deadId, deaths);
+        const pile = this.host.deathPile?.() ?? null;
+        const every = deaths >= HARDEN_AFTER;
+        if (pile || every) this.gearLost.set(deadId, { worn: pile?.worn ?? [], every, steps: 0 });
         if (this.host.automaticRecovery?.()) {
-            const deaths = (this.deathCounts.get(deadId) ?? 0) + 1;
-            this.deathCounts.set(deadId, deaths);
             this.host.stopPreparation?.();
-            if (this.recovery?.reset.pending) {
-                this.failQuest(deadId, `died while restoring ${deadModule?.record.name ?? deadId}; loadout snapshot retained, check the bank before restarting`);
-                return true;
-            }
+            if (this.recovery?.reset.pending) this.host.log(`died while restoring ${this.questName(deadId)}: going on from what is in the bank`);
             this.recovery = null;
             if (this.preparation) {
                 this.preparation.phase = 'restore';
                 this.preparation.retry = true;
-                if (deaths >= 3) this.preparation.error = '3 deaths during quest preparation';
-            } else if (deaths >= 3) {
-                this.block(deadId, ['3 deaths during this quest; aborting for this session']);
-                this.runningId = null;
+                if (deaths >= DEATH_GIVE_UP) this.preparation.error = `${deaths} deaths during quest preparation`;
+            } else if (deaths >= DEATH_GIVE_UP) {
+                this.forgetProvisioning(deadId);
+                this.setAside(deadId, [`${deaths} deaths during this quest`], { deadly: true });
                 return true;
             }
             this.prepared.delete(deadId);
             deadModule?.onStart?.();
         }
+        if (pile && deadModule && !this.preparation) await this.fetchPile(deadId, deadModule, pile, deaths);
         this.host.log(`died during ${deadModule?.record.name ?? deadId} — re-provisioning and resuming`);
         const chat = GameMessages.recent(10);
         if (chat.length > 0) {
@@ -1064,6 +1241,75 @@ export class QuestEngine implements Task {
             this.nearDeath(deadId, deadModule, fight.desc, 'died in the fight');
         }
         return true;
+    }
+
+    /** Goes back for what the account dropped when it died, unless the way there or the place itself makes that a second death. */
+    private async fetchPile(id: string, module: QuestModule, pile: DeathPile, deaths: number): Promise<void> {
+        const log = (message: string): void => this.host.log(`${module.record.name}: ${message}`);
+        await Execution.delayUntil(() => Skills.effective('hitpoints') > 0, 3000);
+        const wanted = pileWanted(pile, packIds(), module.toolIds);
+        const here = Game.tile();
+        if (!here || wanted.length === 0) return;
+        const enclosed = pocketAt(QUEST_DEFS, pile.tile) !== null || QUEST_DEFS.some(other => other.resumeAt?.(pile.tile));
+        const run = { deaths, enclosed, pathTiles: enclosed || deaths > 1 ? null : await pathTiles(here, pile.tile) };
+        const refusal = pileRefusal(pile, Date.now(), run);
+        if (refusal) {
+            log(`leaving what was dropped at ${formatTile(pile.tile)}: ${refusal}`);
+            return;
+        }
+        this.preparationNote(id, 'going back for what was dropped');
+        log(`going back to ${formatTile(pile.tile)} for ${wanted.map(item => item.name ?? `obj ${item.id}`).join(', ')}`);
+        await fetchDeathPile(pile, wanted, log);
+    }
+
+    /** Puts gear lost in a death back on before the quest goes on, or null once it is on or cannot be had. */
+    private dressStep(id: string, module: QuestModule, snap: QuestSnapshot): QuestStep | null {
+        const lost = this.gearLost.get(id);
+        if (!lost) return null;
+        const step = ++lost.steps > DRESS_STEPS ? null : dressAgain(snap, lost.worn, lost.every, bankFor(module));
+        if (step) return step;
+        this.gearLost.delete(id);
+        return null;
+    }
+
+    /** Banks what a fight does not need when a bank is close by, and draws it again once no fight is ahead. */
+    private stashStep(id: string, module: QuestModule, snap: QuestSnapshot, step: QuestStep): QuestStep | null {
+        const stashed = this.stashes.get(id);
+        if (stashed) {
+            if (fightAhead(step) || snap.freeSlots === 0) return null;
+            const back = stashBack(snap, stashed, bankFor(module));
+            if (!back) this.stashes.delete(id);
+            return back;
+        }
+        const bank = snap.tile && nearestBank(snap.tile)?.tile;
+        if (!snap.tile || !bank || bank.distanceTo(snap.tile) > STASH_BANK_TILES) return null;
+        const stash = fightStash(module, snap, step);
+        if (!stash) return null;
+        this.stashes.set(id, stash.items);
+        return customStep(`bank ${stash.items.map(item => item.name).join(', ')} before the fight`, async log =>
+            await executeStep({ kind: 'deposit', keep: [], keepIds: stash.keepIds, bank, leaveOpen: true }, [], log)
+            && (stash.purse === 0 || await executeStep({ kind: 'withdraw', items: [{ name: 'Coins', qty: stash.purse }], bank, leaveOpen: true }, [], log)));
+    }
+
+    private sourceContext(): SourceContext {
+        return { ledger: this.sources, now: Date.now(), canPrepare: this.host.prepare !== undefined, food: this.host.foodItem(), carried: Inventory.items() };
+    }
+
+    /** Why: a step cut short by a death, a skip or a random event says nothing about the place it was sent to. */
+    private async noteSource(id: string, source: ItemSource | null, step: QuestStep, ok: boolean): Promise<void> {
+        if (!source || EventSignal.pending()) return;
+        if (ok) this.sources.succeed(source);
+        else if (this.sources.fail(source, Date.now())) this.leaveSource(id, source);
+        else if (step.kind === 'grabGround') await awaitSpawn(step);
+    }
+
+    /** Why: going from one empty shop to the next takes minutes and gains nothing, which the watchdogs would take for standing still. */
+    private leaveSource(id: string, source: ItemSource): void {
+        this.host.log(`  no ${source.item} from ${source.label}: another source is next`);
+        const used = this.usedUp.get(id) ?? new Set<string>();
+        const key = `${source.item}|${source.key}`;
+        if (!used.has(key)) this.resetWatchdog();
+        this.usedUp.set(id, used.add(key));
     }
 
     /** Puts the engine's own draws ahead of the decided step: the food float once more, or the quest's banked items. */
@@ -1099,7 +1345,10 @@ export class QuestEngine implements Task {
             return;
         }
         if (step.kind !== 'withdraw') return;
-        if (step.kit === BANKED_DRAW_KIT) {
+        if (step.kit === STASH_KIT) {
+            // Why: the coins drawn mix with the purse, so only the draw itself tells that a stash is settled.
+            if (ok) this.stashes.delete(id);
+        } else if (step.kit === BANKED_DRAW_KIT) {
             if (!ok) {
                 this.bankedDrawFailed.add(id);
                 return;
@@ -1174,10 +1423,7 @@ export class QuestEngine implements Task {
         );
         if (emptied) this.freshened.add(id);
         else if (await this.bankWalkFailed(id, module, 'could not bank the pack')) this.freshenTries.set(id, tries - 1);
-        else if (tries >= FRESH_GIVE_UP) {
-            this.block(id, ['could not prepare inventory: bank unreachable or deposit refused']);
-            this.runningId = null;
-        }
+        else if (tries >= FRESH_GIVE_UP) this.setAside(id, ['could not prepare inventory: bank unreachable or deposit refused']);
         await Bank.waitReady(3000);
         this.refreshBankCounts();
         await Modals.closeIfOpen();
@@ -1222,10 +1468,7 @@ export class QuestEngine implements Task {
         await Modals.closeIfOpen();
         if (prepared) this.freshened.add(id);
         else if (await this.bankWalkFailed(id, module, 'could not bank for the resumed quest')) this.freshenTries.set(id, tries - 1);
-        else if (tries >= FRESH_GIVE_UP) {
-            this.block(id, ['could not prepare inventory: bank unreachable or deposit refused']);
-            this.runningId = null;
-        }
+        else if (tries >= FRESH_GIVE_UP) this.setAside(id, ['could not prepare inventory: bank unreachable or deposit refused']);
         return true;
     }
 
@@ -1265,7 +1508,10 @@ export class QuestEngine implements Task {
             this.steps.set(id, description);
             this.host.noteState(rows, id, description, this.noProgressCount, this.parked.size);
             this.host.log(`${module.record.name}: recovering: ${description}`);
-            if (await executeStep(step, module.hops ?? [], message => this.host.log(`  ${message}`))) {
+            const steps = (this.recoverySteps.get(id) ?? 0) + 1;
+            this.recoverySteps.set(id, steps);
+            // Why: a way out whose steps all work and lead back to the same place used to go on for ever.
+            if (await executeStep(step, module.hops ?? [], message => this.host.log(`  ${message}`)) && steps <= RECOVERY_STEPS) {
                 this.recoveryTries.delete(id);
                 this.resetWatchdog();
             } else {
@@ -1293,6 +1539,7 @@ export class QuestEngine implements Task {
             return true;
         }
         this.recoveryTries.clear();
+        this.recoverySteps.clear();
         return false;
     }
 
@@ -1392,6 +1639,9 @@ export class QuestEngine implements Task {
         const name = this.nameOf(id, elig);
         this.host.log(`skip requested — blocking ${name} for this session`);
         this.block(id, ['skipped by user this session'], false);
+        this.asides.forget(id);
+        this.gearLost.delete(id);
+        this.stashes.delete(id);
         this.parked.delete(id);
         this.parkedReasons.delete(id);
         this.parkCounts.delete(id);
@@ -1418,7 +1668,7 @@ export class QuestEngine implements Task {
         const current = { journal: snap.journal, stage: snap.stage, progress: snap.progress };
         this.observations.set(id, current);
         const incident = this.incidents.get(id);
-        if (!incident || incident.event.status !== 'open') return;
+        if (!incident) return;
         const base = incident.baseline;
         const advanced = base && base.journal !== 'unknown' && snap.journal === 'complete' && base.journal !== 'complete'
             || base?.journal === 'notStarted' && snap.journal === 'inProgress'
@@ -1426,11 +1676,44 @@ export class QuestEngine implements Task {
             || base?.progress && snap.progress && snap.stage === base.stage
                 && [...snap.progress.flags].some(flag => !base.progress!.flags.has(flag));
         if (advanced) {
-            this.report(id, `quest journal advanced to ${snap.journal}, stage ${snap.stage ?? 'unknown'}`, 'recovered');
+            if (incident.event.status === 'open') this.report(id, `quest journal advanced to ${snap.journal}, stage ${snap.stage ?? 'unknown'}`, 'recovered');
             this.incidents.delete(id);
         } else if (!base || base.journal === 'unknown' || base.stage === undefined && snap.stage !== undefined) {
             incident.baseline = current;
         }
+    }
+
+    /** Why: restarts, deaths and parks at an earlier stage say nothing about the one the quest has moved on to. */
+    private noteAdvance(id: string, module: QuestModule, snap: QuestSnapshot): void {
+        if (snap.stage === undefined && snap.journal === 'inProgress' && (module.readProgress || module.readStage)) return;
+        const seen = this.reached.get(id) ?? new Set<string>();
+        const key = stageKey(snap);
+        if (seen.has(key)) return;
+        if (seen.size > 0) {
+            this.restartCounts.delete(id);
+            this.deathCounts.delete(id);
+            this.parkCounts.delete(id);
+            this.parked.delete(id);
+            this.parkedReasons.delete(id);
+            this.asides.forget(id);
+            this.usedUp.delete(id);
+        }
+        this.reached.set(id, seen.add(key));
+    }
+
+    /** Why: a second death at one stage says the food was too little, and the float is what the engine can raise. */
+    private extraFood(id: string, module: QuestModule): number {
+        if ((this.deathCounts.get(id) ?? 0) < HARDEN_AFTER) return 0;
+        return Math.min(MAX_EXTRA_FOOD, Math.ceil((module.food ?? FOOD_FLOAT) / 2));
+    }
+
+    /** True while the quest list may still load; one that never shows a quest must not hold the queue for ever. */
+    private journalLoading(key: string): boolean {
+        const now = Date.now();
+        if (this.journalWait?.key !== key) this.journalWait = { key, since: now };
+        const loading = now - this.journalWait.since < JOURNAL_WAIT_MS;
+        if (!loading) this.journalWait = null;
+        return loading;
     }
 
     private report(id: string, reason: string, status: QuestIncident['status'] = 'open', step = this.steps.get(id), evidence?: Record<string, unknown>): void {
@@ -1492,6 +1775,61 @@ export class QuestEngine implements Task {
         this.resetWatchdog();
     }
 
+    /** Blocks a quest until its next try, or for the session once it has none left, and lets the queue move on. */
+    private setAside(id: string, reasons: string[], { report = true, deadly = false }: { report?: boolean; deadly?: boolean } = {}): void {
+        const now = Date.now();
+        this.block(id, reasons, report);
+        const until = this.asides.note(id, now, deadly);
+        const next = until === null ? 'not tried again this session' : `next try in ${formatDuration(until - now)}`;
+        this.host.log(`${this.questName(id)} set aside: ${reasons.join('; ')} (${next})`);
+        if (this.runningId === id) this.runningId = null;
+    }
+
+    /** Puts the quests whose wait is over back in the queue with a clean record. */
+    private liftDueAsides(now = Date.now()): void {
+        for (const id of this.asides.due(now)) {
+            if (!this.blocked.delete(id)) continue;
+            this.parked.delete(id);
+            this.parkedReasons.delete(id);
+            this.parkCounts.delete(id);
+            this.restartCounts.delete(id);
+            this.freshened.delete(id);
+            this.freshenTries.delete(id);
+            this.prepared.delete(id);
+            this.readinessWarned.delete(id);
+            this.usedUp.delete(id);
+            this.forgetProvisioning(id);
+            // Why: a quest that killed the account gets one more death, not three.
+            this.deathCounts.set(id, Math.min(this.deathCounts.get(id) ?? 0, DEATH_GIVE_UP - 1));
+            this.host.log(`${this.questName(id)}: trying it again`);
+        }
+    }
+
+    private logRows(rows: readonly QueueRow[]): void {
+        for (const r of rows) this.host.log(`  ${r.name}: ${r.status}${r.reasons.length ? ' — ' + r.reasons.join('; ') : ''}`);
+    }
+
+    /** The first of these quests to be tried again, if this run is to stand and wait for it. */
+    private retryToAwait(ids: Iterable<string>): Retry | null {
+        return this.host.delegated ? null : this.asides.soonest(ids);
+    }
+
+    /** Nothing else can run, so the account waits for the next quest worth another try, at a bank unless it cannot leave where it is. */
+    private async waitForRetry(rows: QueueRow[], { id, at }: Retry, stay = false): Promise<void> {
+        // Why: the runtime restarts a script that stands still for ten minutes, and a new engine would not know what this one has tried.
+        Execution.noteProgress();
+        const left = Math.max(0, at - Date.now());
+        this.host.noteState(rows, null, `next try in ${Math.max(1, Math.ceil(left / 60_000))} min: ${this.questName(id)}`, 0, this.parked.size);
+        if (this.waitingUntil === at) return;
+        this.waitingUntil = at;
+        this.logRows(rows);
+        this.host.log(`nothing else to run: trying ${this.questName(id)} again in ${formatDuration(left)}`);
+        const tile = Game.tile();
+        const bank = tile && nearestBank(tile)?.tile;
+        if (stay || !tile || (bank && bank.distanceTo(tile) <= NEARBY_BANK_RADIUS)) return;
+        await executeStep({ kind: 'scanBank' }, [], message => this.host.log(`  ${message}`));
+    }
+
     private parkAtHandoff(id: string, module: QuestModule, step: QuestStep, snap: QuestSnapshot): boolean {
         if (step.kind !== 'custom' || !step.handoffAt || !snap.tile || step.handoffAt.distanceTo(snap.tile) > 2) return false;
         this.parkOrGiveUp(id, module.record.name, [`partner handoff stalled at the meeting point: ${step.name}`]);
@@ -1508,8 +1846,7 @@ export class QuestEngine implements Task {
         const count = (this.parkCounts.get(id) ?? 0) + 1;
         this.parkCounts.set(id, count);
         if (count >= PARK_GIVE_UP) {
-            this.host.log(`${name} parked ${PARK_GIVE_UP}x with no progress — giving up`);
-            this.block(id, [...reasons, `parked ${PARK_GIVE_UP}x with no progress — giving up`]);
+            this.setAside(id, [...reasons, `parked ${PARK_GIVE_UP}x with no progress`]);
             return;
         }
         this.host.log(`parking ${name} (park ${count}/${PARK_GIVE_UP})`);
@@ -1520,7 +1857,9 @@ export class QuestEngine implements Task {
         return rows.map(r => {
             const blocked = this.blocked.get(r.id);
             if (blocked) {
-                return { ...r, status: 'BLOCKED' as const, reasons: blocked };
+                const retry = this.asides.retryAt(r.id);
+                const next = retry === null ? [] : [`next try in ${formatDuration(Math.max(0, retry - Date.now()))}`];
+                return { ...r, status: 'BLOCKED' as const, reasons: [...blocked, ...next] };
             }
             const prov = this.parkedReasons.get(r.id);
             if (prov && r.status === 'PARKED') {
@@ -1534,10 +1873,16 @@ export class QuestEngine implements Task {
         return elig.get(id)?.name ?? id;
     }
 
+    private questName(id: string): string {
+        return defById(id)?.record.name ?? id;
+    }
+
     private buildSnapshot(module: QuestModule, stage?: number, progress?: QuestProgress): QuestSnapshot {
         const inv = new Map<string, number>();
         const invIds = new Map<number, number>();
         for (const it of Inventory.items()) {
+            // Why: a noted item is used, worn or handed over by nobody, so it counts as missing until a bank turns it back.
+            if (it.noted) continue;
             if (it.name) {
                 const key = it.name.toLowerCase();
                 inv.set(key, (inv.get(key) ?? 0) + it.count);
@@ -1576,7 +1921,8 @@ export class QuestEngine implements Task {
             prayerLevel: Skills.level('prayer'),
             combatLevel: reader.combatLevel(),
             freeSlots: Inventory.free(),
-            combatXp: Skills.xp('attack') + Skills.xp('strength') + Skills.xp('defence') + Skills.xp('ranged') + Skills.xp('magic') + Skills.xp('hitpoints')
+            combatXp: Skills.xp('attack') + Skills.xp('strength') + Skills.xp('defence') + Skills.xp('ranged') + Skills.xp('magic') + Skills.xp('hitpoints'),
+            totalXp: Array.from({ length: reader.skillCount() }, (_, skill) => reader.stat(skill).xp).reduce((sum, xp) => sum + xp, 0)
         };
     }
 

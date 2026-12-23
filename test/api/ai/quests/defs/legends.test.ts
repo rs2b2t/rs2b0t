@@ -656,6 +656,27 @@ describe('Legends Quest decide', () => {
         expect(name(step)).toBe('custom:collect the gilded totem from Gujuo');
     });
 
+    test('a pole lost before the last fight is grown again', () => {
+        const growing = { invIds: [LQ_ID.GOLD_BOWL_BLESSED_PURE, LQ_ID.YOMMI_SEEDS_GERM] };
+        for (const stage of [LQ_STAGE.COLLECTED_TOTEM, LQ_STAGE.SPAWNED_NEZI_FINAL]) {
+            expect(name(decide(kitted({ stage, ...growing })))).toBe('custom:grow a Yommi tree and carve a totem pole');
+            expect(decide(kitted({ stage, ...growing, bankIds: [LQ_ID.TOTEM_POLE] }))).toMatchObject({ kind: 'withdraw', items: [{ id: LQ_ID.TOTEM_POLE }] });
+        }
+    });
+
+    test('a blessed bowl lost before the source is replaced', () => {
+        const stage = LQ_STAGE.DEFEATED_NEZI_WATER;
+        expect(decide(kitted({ stage, bankIds: [LQ_ID.GOLD_BOWL_BLESSED] }))).toMatchObject({ kind: 'withdraw', items: [{ id: LQ_ID.GOLD_BOWL_BLESSED }] });
+        expect(name(decide(kitted({ stage })))).toBe('custom:hammer two gold bars into a golden bowl');
+    });
+
+    test('a heart crystal lost before the recess is taken from the furnace again', () => {
+        const at = (invIds: number[]) => name(decide(kitted({ stage: LQ_STAGE.CRYSTAL_SMELTED, invIds, tile: { x: 2387, z: 4689, level: 0 } })));
+        expect(at([])).toBe('custom:search the lava furnace for another heart crystal');
+        expect(at([LQ_ID.HEART_CRYSTAL])).toBe("custom:charge the heart on the dragon's eye");
+        expect(at([LQ_ID.HEART_CRYSTAL_GLOW])).toBe('custom:slot the glowing heart into the recess');
+    });
+
     test('the gilded totem goes back to Radimus', () => {
         const step = decide(kitted({ stage: LQ_STAGE.GOT_GILDED_TOTEM, invIds: [LQ_ID.GILDED_TOTEM] }));
         expect(name(step)).toBe('custom:take the gilded totem to Radimus');

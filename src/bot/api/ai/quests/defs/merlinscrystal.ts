@@ -1,4 +1,4 @@
-import { customStep, talkTo, waitForJournal, waitStep } from '../engine/questSteps.js';
+import { customStep, fightStep, talkTo, waitForJournal, waitStep } from '../engine/questSteps.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
 import { Quests } from '../../../ui/questlog/Quests.js';
 import { EventSignal } from '../../../execution/EventSignal.js';
@@ -671,6 +671,31 @@ async function readMerlinStage(): Promise<number | undefined> {
     return undefined;
 }
 
+const GATHER: Record<string, (snap: QuestSnapshot) => QuestStep> = {
+    'insect repellent': () => ({ kind: 'grabGround', item: 'Insect repellent', anchor: REPELLENT_SPAWN }),
+    'bread': s => breadPlan(s),
+    'tinderbox': s => buyOrWait(s, { kind: 'buy', item: 'Tinderbox', qty: 1, shop: RIMMINGTON_SHOP, estGp: 15 }),
+    'bucket': s => buyOrWait(s, { kind: 'buy', item: 'Bucket', qty: 1, shop: RIMMINGTON_SHOP, estGp: 15 })
+};
+
+// Why: the engine gathers a quest's items only before it starts, so one lost on the way is fetched again here.
+
+/** The bank's copy of a lost item, else its shop; null while the pack holds one. */
+function refetch(snap: QuestSnapshot, item: string): QuestStep | null {
+    if (has(snap, item)) return null;
+    if (!snap.bankKnown) return { kind: 'scanBank' };
+    return (snap.bank?.get(item.toLowerCase()) ?? 0) > 0
+        ? { kind: 'withdraw', items: [{ name: item, qty: 1 }] }
+        : GATHER[item.toLowerCase()]!(snap);
+}
+
+/** The sword test, with bread for the Beggar in the pack. */
+function excaliburStep(snap: QuestSnapshot): QuestStep {
+    const bread = refetch(snap, BREAD);
+    // Why: the Lady hands a lost sword over for coins once the test is passed, so no money for bread is not the end of the leg.
+    return bread && bread.kind !== 'wait' ? bread : customStep('get Excalibur (Lady of the Lake + Beggar)', getExcalibur);
+}
+
 export function decide(snap: QuestSnapshot): QuestStep {
     if (snap.journal === 'complete') {
         mordredBriefed = false;
@@ -698,7 +723,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (snap.stage === 5) {
         return hasExcalibur
             ? customStep('summon Thrantax + break the crystal', summonAndBreak)
-            : customStep('get Excalibur (Lady of the Lake + Beggar)', getExcalibur);
+            : excaliburStep(snap);
     }
     const hasUnlit = has(snap, UNLIT_CANDLE);
     const hasLit = has(snap, LIT_CANDLE);
@@ -706,19 +731,19 @@ export function decide(snap: QuestSnapshot): QuestStep {
     const hasWax = has(snap, WAX);
 
     if (!hasBones) {
-        return customStep('kill a Giant bat for bones', killGiantBat);
+        return fightStep('kill a Giant bat for bones', killGiantBat);
     }
     if (!hasUnlit && !hasLit && !hasWax) {
-        return customStep('gather wax for the black candle', getWax);
+        return refetch(snap, BUCKET) ?? customStep('gather wax for the black candle', getWax);
     }
     if (hasWax && !hasUnlit && !hasLit) {
         return talkTo(CANDLE_MAKER);
     }
     if (hasUnlit && !hasLit) {
-        return customStep('light the black candle', lightCandle);
+        return refetch(snap, TINDERBOX) ?? customStep('light the black candle', lightCandle);
     }
     if (!hasExcalibur) {
-        return customStep('get Excalibur (Lady of the Lake + Beggar)', getExcalibur);
+        return excaliburStep(snap);
     }
     return customStep('summon Thrantax + break the crystal', summonAndBreak);
 }
@@ -729,12 +754,7 @@ export const merlinscrystal: QuestModule = {
     readStage: readMerlinStage,
     recover: tile => insideCrate(tile) ? customStep('climb out of Merlin crate', recoverCrate) : null,
     food: FOOD_FLOAT,
-    gather: {
-        'insect repellent': () => ({ kind: 'grabGround', item: 'Insect repellent', anchor: REPELLENT_SPAWN }),
-        'bread': s => breadPlan(s),
-        'tinderbox': s => buyOrWait(s, { kind: 'buy', item: 'Tinderbox', qty: 1, shop: RIMMINGTON_SHOP, estGp: 15 }),
-        'bucket': s => buyOrWait(s, { kind: 'buy', item: 'Bucket', qty: 1, shop: RIMMINGTON_SHOP, estGp: 15 })
-    },
+    gather: GATHER,
     tools: ['excalibur', 'black candle', 'lit black candle', 'bat bones', 'bucket of wax', 'bucket', 'insect repellent', 'bread', 'tinderbox', 'coins', 'rune mace'],
     decide
 };

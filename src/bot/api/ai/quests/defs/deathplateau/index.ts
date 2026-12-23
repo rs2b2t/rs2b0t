@@ -1,4 +1,4 @@
-import { customStep as custom, journalStep, waitStep } from '../../engine/questSteps.js';
+import { customStep as custom, journalStep, needCoins, prepareItem, waitStep } from '../../engine/questSteps.js';
 import { MiniMenuAction } from '#/client/shell/MiniMenuAction.js';
 import { actions, reader } from '../../../../../adapter/ClientAdapter.js';
 import { Execution } from '../../../../execution/Execution.js';
@@ -191,7 +191,7 @@ function sourceCoins(snap: QuestSnapshot, need: number): QuestStep | null {
     }
     const inBank = bankedName(snap, 'Coins');
     if (inBank <= 0) {
-        return waitStep('need coins for Death Plateau');
+        return needCoins(need, 'need coins for Death Plateau');
     }
     return makeSpace(snap, heldName(snap, 'Coins') === 0 ? 1 : 0)
         ?? withdraw([{ name: 'Coins', qty: Math.min(COIN_FLOAT, inBank) }]);
@@ -221,7 +221,7 @@ function sourceNamed(
         return depositKeep(KEEP.filter(item => item !== name.toLowerCase()), [id]);
     }
     if (inBank <= 0) {
-        return waitStep(`need ${qty}× ${name} in bank for Death Plateau`);
+        return prepareItem(name, qty, `need ${qty}× ${name} in bank for Death Plateau`);
     }
     return makeSpace(snap, short) ?? withdraw([{ name, qty: Math.min(short, inBank), id }]);
 }

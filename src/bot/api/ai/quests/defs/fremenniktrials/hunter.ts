@@ -1,4 +1,4 @@
-import { customStep, talkTo } from '../../engine/questSteps.js';
+import { fightStep, talkTo } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
@@ -63,7 +63,7 @@ export function hunterStep(snap: QuestSnapshot): QuestStep | null {
         // Sigli replaces a missing talisman.
         return talkTo(SIGLI(["What's a Draugen?", 'Yes']));
     }
-    return customStep('track and kill the Draugen', hunt);
+    return fightStep('track and kill the Draugen', hunt);
 }
 
 function lastGuide(mark: number): string | null {

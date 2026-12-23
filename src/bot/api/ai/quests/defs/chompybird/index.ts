@@ -1,4 +1,4 @@
-import { customStep as custom, decideJournalStage, waitStep } from '../../engine/questSteps.js';
+import { customStep as custom, decideJournalStage, prepareItem } from '../../engine/questSteps.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Skills } from '../../../../skills/Skills.js';
@@ -121,22 +121,23 @@ function kitStep(snap: QuestSnapshot): QuestStep | null {
 
 // Why: the chest is 100 tiles from the quest and the bank is 400, so the chest goes first and its refusal is what pays for the booth trip.
 
+// Why: `ogre_chest.rs2` refuses only while a pair is in the pack or the bank, so a pair lost since then is in the chest again.
+
 /** The rock off the ogre chest, or the pair the account already banked. */
 function bellowsStep(snap: QuestSnapshot): QuestStep | null {
     if (hasBellows(snap)) {
         return null;
     }
-    if (!ChestState.refused) {
-        return custom('take the ogre bellows from the chest', openChest);
+    if (ChestState.refused) {
+        if (!snap.bankKnown) {
+            return scanBank();
+        }
+        const banked = bankHasBellows(snap);
+        if (banked !== null) {
+            return withdraw([{ name: 'Ogre bellows', qty: 1, id: banked }]);
+        }
     }
-    if (!snap.bankKnown) {
-        return scanBank();
-    }
-    const banked = bankHasBellows(snap);
-    if (banked !== null) {
-        return withdraw([{ name: 'Ogre bellows', qty: 1, id: banked }]);
-    }
-    return waitStep('no ogre bellows in the chest or the bank');
+    return custom('take the ogre bellows from the chest', openChest);
 }
 
 /** Feathers, shafts and tips, with an axe in the pack and the melee kit on before the wolves. */
@@ -214,7 +215,8 @@ function shootingLeg(snap: QuestSnapshot): QuestStep | null {
     if (!hasArrows(snap)) {
         if (!toolsHeld(snap)) {
             // Why: Bugs stops selling once the arrows are handed over, so past that point the tools have to already exist.
-            return toolStep(snap) ?? waitStep('no knife or chisel to fletch more ogre arrows with');
+            const tool = heldId(snap, CB_ID.KNIFE) + bankedId(snap, CB_ID.KNIFE) > 0 ? CB_NAME.CHISEL : CB_NAME.KNIFE;
+            return toolStep(snap) ?? prepareItem(tool, 1, `no ${tool} to fletch more ogre arrows with`);
         }
         const fletch = fletchLeg(snap);
         if (fletch) {

@@ -12,6 +12,12 @@ import {
     sourceFood
 } from '#/bot/api/ai/quests/defs/waterfall.js';
 import Tile from '#/bot/geometry/Tile.js';
+import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Game } from '#/bot/api/game/Game.js';
+import { Loc } from '#/bot/api/model/Loc.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
+import { stubProps } from '../../../../lib/stubSingletons.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 
 interface ItemSpec {
@@ -807,11 +813,11 @@ describe('stage 5/6 dungeon loadout and dispatch', () => {
             inv: [[ITEM.AMULET, 1]]
         })))).toBe('swim back from Hudon mound');
 
-        expect(decide(snapshot({
+        expect(customName(decide(snapshot({
             stage: WATERFALL_STAGE.ENTERED_WATERFALL,
             tile: [2512, 3470],
             inv: [[ITEM.AMULET, 1]]
-        }))).toEqual({ kind: 'wait', reason: 'Rope missing on the one-way Waterfall crossing' });
+        })))).toBe('fall back off the tree for another rope');
 
         expect(customName(decide(snapshot({
             stage: WATERFALL_STAGE.ENTERED_WATERFALL,
@@ -839,11 +845,11 @@ describe('stage 4 Waterfall crossing', () => {
             inv: [[ITEM.AMULET, 1]]
         })))).toBe('swim back from Hudon mound');
 
-        expect(decide(snapshot({
+        expect(customName(decide(snapshot({
             stage: WATERFALL_STAGE.ENTERED_TOMB,
             tile: [2512, 3470],
             inv: [[ITEM.AMULET, 1]]
-        }))).toEqual({ kind: 'wait', reason: 'Rope missing on the one-way Waterfall crossing' });
+        })))).toBe('fall back off the tree for another rope');
 
         expect(customName(decide(snapshot({
             stage: WATERFALL_STAGE.ENTERED_TOMB,
@@ -993,4 +999,23 @@ describe('Waterfall module wiring', () => {
     test('eats cakes, partial cakes and stall byproducts regardless of configured food', () => {
         expect(waterfall.sustain).toEqual({ foods: ['Cake', 'Bread', 'Chocolate slice'], eatBelowHp: 1 });
     });
+});
+
+test.each([[8, false], [9, true]] as [number, boolean][])('with %i hitpoints the fall off the tree is taken: %p', async (hitpoints, taken) => {
+    let tile = new Tile(2512, 3470, 0);
+    const tree = { id: 2020, tile: new Tile(2512, 3466, 0), typecode: 2020, name: 'Dead tree', distance: 4, ops: ['Climb'] };
+    const restores = [
+        stubProps(Skills, { effective: () => hitpoints }),
+        stubProps(Game, { tile: () => tile }),
+        stubProps(reader, { locs: (() => [tree]) as never }),
+        stubProps(Loc.prototype, { interact: async () => { tile = new Tile(2527, 3413, 0); return true; } }),
+        stubProps(Execution, { delayUntil: async (condition: () => boolean) => condition() })
+    ];
+    try {
+        const step = decide(snapshot({ stage: WATERFALL_STAGE.ENTERED_WATERFALL, tile: [2512, 3470], inv: [[ITEM.AMULET, 1]] }));
+        if (step.kind !== 'custom') throw new Error('expected the tree step');
+        expect(await step.run(() => {})).toBe(taken);
+    } finally {
+        for (const restore of restores.reverse()) restore();
+    }
 });

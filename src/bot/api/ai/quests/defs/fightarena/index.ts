@@ -1,4 +1,4 @@
-import { customStep as custom, journalStep, talkTo, waitStep } from '../../engine/questSteps.js';
+import { customStep as custom, fightStep, journalStep, talkTo, waitStep } from '../../engine/questSteps.js';
 import { prepareStrikeStaff, prepareStrikes, STRIKE_RUNES, STRIKE_STAVES } from '../../strike.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { talkStrict, type NpcStop } from '../../exec/primitives.js';
@@ -68,11 +68,11 @@ const BUY_BREW = custom('buy a Khali brew', async log => {
 });
 
 // Why: `jeremy_servil_arena` is the one who queues the ogre, and Justin is the one who opens the scorpion's and Bouncer's gates.
-const FIGHT_OGRE = custom(`fight ${FA_FIGHT.ogre.what}`, log =>
+const FIGHT_OGRE = fightStep(`fight ${FA_FIGHT.ogre.what}`, log =>
     fightWithRelease(FA_FIGHT.ogre, FA_NPC.JEREMY_ARENA, log));
-const FIGHT_SCORPION = custom(`fight ${FA_FIGHT.scorpion.what}`, log =>
+const FIGHT_SCORPION = fightStep(`fight ${FA_FIGHT.scorpion.what}`, log =>
     fightWithRelease(FA_FIGHT.scorpion, FA_NPC.JUSTIN, log));
-const FIGHT_BOUNCER = custom(`fight ${FA_FIGHT.bouncer.what}`, log =>
+const FIGHT_BOUNCER = fightStep(`fight ${FA_FIGHT.bouncer.what}`, log =>
     fightWithRelease(FA_FIGHT.bouncer, FA_NPC.JUSTIN, log));
 
 // Why: the queue keeps its gear banked between quests, so a bot that walks in wearing nothing punches a level-137 dog for 116 hitpoints.

@@ -5,7 +5,8 @@ import { foodForms } from '../../../../combat/food.js';
 import { ITEMS_BY_ID, ITEMS_BY_NAME } from '../../../../../data/itemIndex.js';
 import { armourChoice, armourWorn } from '../../armour.js';
 import { bestBanked, bestHeld } from '../../weapons.js';
-import { QuestFood } from '../../food.js';
+import { QuestFood, needRations } from '../../food.js';
+import { buyGear } from '../../shopGear.js';
 import { bankedName as banked, cachedBankId as bankedId, heldId, heldName as held, wornName as worn } from '../../engine/snapshotItems.js';
 import { flagValue, hasFlag, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
 import {
@@ -321,11 +322,17 @@ export function prepare(snap: QuestSnapshot): QuestStep | null {
         const vendor = fishingVendorFor(NET.name, snap.tile);
         return { kind: 'buy', item: NET.name, qty: NET.qty, shop: { npc: vendor.keeper, anchor: vendor.stand }, estGp: FISHING_SHOP_COSTS[NET.name] };
     }
-    if (unavailable.length === 1 && unavailable[0] === SEAWEED.name) {
-        return prepareItem(SEAWEED.name, SEAWEED.qty);
-    }
     if (unavailable.length > 0) {
-        return waitStep(`bank has none of: ${unavailable.join(', ')}`);
+        const reason = `bank has none of: ${unavailable.join(', ')}`;
+        if (starving) return needRations(plan.food, reason);
+        const lost = [...armourMissing.map(({ slot }) => slot), ...(monkey && !bow ? ['bow' as const] : [])];
+        for (const slot of lost) {
+            const piece = buyGear(snap, slot, TB_TILE.ARDOUGNE_BANK);
+            if (piece) return piece;
+        }
+        if (monkey && !arrows) return prepareItem('Bronze arrow', ARROW_TARGET, reason);
+        if (unavailable.includes(SEAWEED.name)) return prepareItem(SEAWEED.name, SEAWEED.qty, reason);
+        return wantDoses ? prepareItem('Agility potion(3)', Math.ceil(AGILITY_DOSES / 3), reason) : waitStep(reason);
     }
     // What is left is a Jiminua line and the bank does not stock it.
     const shopped = missing.find(s => s.fromJiminua);

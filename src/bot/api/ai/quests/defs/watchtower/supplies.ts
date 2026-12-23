@@ -1,6 +1,6 @@
 import { QuestFood } from '../../food.js';
 import { questPickaxe } from '../../pickaxe.js';
-import { prepareItem, waitStep } from '../../engine/questSteps.js';
+import { needCoins, prepareItem } from '../../engine/questSteps.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { cachedBankId as banked, heldId as held, inventoryAndBankCount as owned } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
@@ -79,7 +79,7 @@ export function sourceCoins(snap: QuestSnapshot, want: number): QuestStep | null
     }
     const available = banked(snap, WT_ITEM.COINS.id);
     if (available <= 0) {
-        return waitStep(`need ${want} gp for Gu'Tanoth tolls and shops`);
+        return needCoins(want, `need ${want} gp for Gu'Tanoth tolls and shops`);
     }
     return withdrawFrom([{ name: WT_ITEM.COINS.name, id: WT_ITEM.COINS.id, qty: Math.min(want - held(snap, WT_ITEM.COINS.id), available) }]);
 }

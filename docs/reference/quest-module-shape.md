@@ -29,6 +29,7 @@ export interface QuestModule {
     resumeAt?: (tile: WorldTile) => boolean;
     pockets?: readonly QuestPocket[];         // places no walk leaves, with their way out
     readStage?: () => number | undefined | Promise<number | undefined>;
+    onStart?: () => void;                     // clears what the module remembers between decisions
     sustain?: QuestSustain;                   // quest-specific food and eat threshold
     warnReadiness?: () => string | null;      // soft: untested combat / power level
     decide(snap: QuestSnapshot): QuestStep;
@@ -42,6 +43,9 @@ export interface QuestModule {
 
 Because `decide()` is a pure function of the snapshot, a quest is restartable from
 any point. Kill the bot mid-quest, start it again, and it re-derives where it is.
+What a module must remember by itself is cleared in `onStart`: see
+[Stuck quests](quest-stuck.md#what-a-module-remembers). An item it cannot get by itself
+is asked for with the helpers in [Sourcing](quest-sourcing.md#steps-a-module-can-return).
 
 `recover()` handles location-specific exits before queue selection, including
 completed or unselected quests. `resumeAt()` identifies a quest's sealed areas:

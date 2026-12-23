@@ -1,5 +1,5 @@
 import { liveQuestPickaxe, questPickaxe, questPickaxes } from '../pickaxe.js';
-import { customStep as custom, waitForJournal, waitStep } from '../engine/questSteps.js';
+import { customStep as custom, fightStep, prepareItem, waitForJournal, waitStep } from '../engine/questSteps.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
 import { findSceneTarget } from '../exec/prompts.js';
 import { normalizeJournal as journalText } from '../journalText.js';
@@ -24,7 +24,7 @@ import { questRecord } from '../data/quests.js';
 import { bankedName as banked, hasName as held, heldName as heldCount, wornName as worn } from '../engine/snapshotItems.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { earnQuestCoinsStep } from '../exec/fundCoins.js';
-import { QuestFood } from '../food.js';
+import { QuestFood, needRations } from '../food.js';
 import { TOURIST_TRAP_FOOD_TARGET as FOOD_ENTRY_TARGET } from './touristtrapSupplies.js';
 
 // Why: the journal collapses the hidden transport stages 19..26 and reward choices 27..29, so the world and inventory probes below resolve those ranges.
@@ -703,7 +703,7 @@ function configuredFoodWithdrawal(
 
     const bankedFood = bankedConfiguredFoodCount(snap);
     if (carried + bankedFood < target) {
-        return waitStep(`configured Tourist Trap food '${name}' unavailable: need ${target}, carried ${carried}, banked ${bankedFood}`);
+        return needRations(target, `configured Tourist Trap food '${name}' unavailable: need ${target}, carried ${carried}, banked ${bankedFood}`);
     }
 
     let missing = target - carried;
@@ -1506,7 +1506,7 @@ function sourceConsumable(snap: QuestSnapshot, name: string, target: number): Qu
     const withdrawal = withdrawBankedShortage(snap, name, target);
     if (withdrawal) return withdrawal;
     const shopTarget = SHANTAY_TARGETS.find(item => item.name === name);
-    if (!shopTarget) return waitStep(`cannot naturally replace '${name}'`);
+    if (!shopTarget) return prepareItem(name, target);
     const purchaseCost = shopTarget.estGp! * missing;
     const coins = sourceCoins(snap, purchaseCost, `replace ${name}`);
     if (coins) return coins;
@@ -2306,7 +2306,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (stage === TOURIST_TRAP_STAGE.APPROACHED_CAPTAIN) {
         const loadout = ensureDesertExteriorLoadout(snap);
         if (loadout) return loadout;
-        return custom('provoke and defeat the Mercenary Captain', provokeAndDefeatCaptain);
+        return fightStep('provoke and defeat the Mercenary Captain', provokeAndDefeatCaptain);
     }
 
     if (stage === TOURIST_TRAP_STAGE.KILLED_CAPTAIN) {
@@ -2323,7 +2323,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
             const loadout = ensureDesertExteriorLoadout(snap);
             if (loadout) return loadout;
             if (snap.freeSlots === 0) return custom("free one slot for the captain's Metal key", freeOneRescueSlot);
-            return custom('provoke and defeat the respawned Mercenary Captain', provokeAndDefeatCaptain);
+            return fightStep('provoke and defeat the respawned Mercenary Captain', provokeAndDefeatCaptain);
         }
         const camp = ensureCampSurface(snap);
         return camp ?? custom('unlock the desert mining camp', enterCamp);

@@ -265,12 +265,39 @@ describe('Elemental Workshop decide()', () => {
         expect(step).toMatchObject({ kind: 'grabGround', item: 'Bronze pickaxe' });
     });
 
-    test('after death (ENTERED, no key on surface) still re-enters via Push when loadout is ready', () => {
-        // Journal already entered: odd wall Push works without the Battered key.
+    test('after death (ENTERED, no key on surface) cuts another key before going back in', () => {
+        // Push opens the odd wall only from the stairs side, so the way in wants the key again.
+        const lost = (invIds: [number, number][], bankIds: [number, number][] = []) => decide(snap({
+            stage: EW_STAGE.ENTERED,
+            flags: [],
+            invIds,
+            bankKnown: true,
+            bankIds,
+            bank: []
+        }));
+        expect(customName(lost([[EW_ITEM.BATTERED_BOOK.id, 1], [EW_ITEM.KNIFE.id, 1]]))).toBe('slash the Battered book for the key');
+        expect(customName(lost([[EW_ITEM.KNIFE.id, 1]]))).toBe('search Seers bookcase for the Battered book');
+        expect(lost([], [[EW_ITEM.BATTERED_KEY.id, 1]])).toMatchObject({ kind: 'withdraw', items: [{ id: EW_ITEM.BATTERED_KEY.id }] });
+    });
+
+    test('the bar held outside without the book fetches the book first', () => {
+        const step = decide(snap({
+            stage: EW_STAGE.ENTERED,
+            flags: [],
+            invIds: [[EW_ITEM.BATTERED_KEY.id, 1], [EW_ITEM.ELEMENTAL_METAL.id, 1], [EW_ITEM.HAMMER.id, 1]],
+            bankKnown: true,
+            bankIds: [],
+            bank: []
+        }));
+        expect(customName(step)).toBe('search Seers bookcase for the Battered book');
+    });
+
+    test('after death re-enters with the key when loadout is ready', () => {
         const step = decide(snap({
             stage: EW_STAGE.ENTERED,
             flags: [],
             invIds: [
+                [EW_ITEM.BATTERED_KEY.id, 1],
                 [EW_ITEM.BATTERED_BOOK.id, 1],
                 [EW_ITEM.KNIFE.id, 1],
                 [EW_ITEM.HAMMER.id, 1],
@@ -291,7 +318,7 @@ describe('Elemental Workshop decide()', () => {
 
     test('before ENTERED, missing key re-slashes the book when a knife is held', () => {
         // Journal can already be SLASHED while the key was lost before first entry,
-        // re-cut the spine rather than hard-wait (Push only works after ENTERED).
+        // re-cut the spine rather than hard-wait.
         const step = decide(snap({
             stage: EW_STAGE.SLASHED,
             invIds: [[EW_ITEM.BATTERED_BOOK.id, 1], [EW_ITEM.KNIFE.id, 1]],
@@ -447,7 +474,7 @@ describe('Elemental Workshop coal gathering', () => {
         return snap({
             stage: EW_STAGE.ENTERED,
             flags: [EW_FLAG.WATER, EW_FLAG.BELLOWS, EW_FLAG.FURNACE],
-            invIds: [[EW_ITEM.BATTERED_BOOK.id, 1], [EW_ITEM.HAMMER.id, 1], [BRONZE_PICK, 1], [STEEL_SCIM, 1]],
+            invIds: [[EW_ITEM.BATTERED_KEY.id, 1], [EW_ITEM.BATTERED_BOOK.id, 1], [EW_ITEM.HAMMER.id, 1], [BRONZE_PICK, 1], [STEEL_SCIM, 1]],
             inv: ['Battered book', 'Hammer', 'Bronze pickaxe', 'Steel scimitar', 'Lobster', 'Lobster', 'Lobster'],
             ...options
         });
@@ -510,21 +537,21 @@ describe('Elemental Workshop coal gathering', () => {
 
     test('withdraws a usable bank pickaxe before mining', () => {
         const s = gathering({ wornIds: [1275], bankIds: [[BRONZE_PICK, 1]] });
-        s.invIds = new Map([[EW_ITEM.BATTERED_BOOK.id, 1], [EW_ITEM.HAMMER.id, 1], [STEEL_SCIM, 1]]);
+        s.invIds = new Map([[EW_ITEM.BATTERED_KEY.id, 1], [EW_ITEM.BATTERED_BOOK.id, 1], [EW_ITEM.HAMMER.id, 1], [STEEL_SCIM, 1]]);
         const step = decide(s);
         expect(step.kind).toBe('withdraw');
         if (step.kind === 'withdraw') expect(step.items).toContainEqual({ name: 'Bronze pickaxe', id: BRONZE_PICK, qty: 1 });
     });
 
     test('sources a bronze pickaxe if no usable one is owned', () => {
-        const s = gathering({ invIds: [[EW_ITEM.BATTERED_BOOK.id, 1]], wornIds: [1275] });
+        const s = gathering({ invIds: [[EW_ITEM.BATTERED_KEY.id, 1], [EW_ITEM.BATTERED_BOOK.id, 1]], wornIds: [1275] });
         const step = decide(s);
         expect(step.kind).toBe('grabGround');
         if (step.kind === 'grabGround') expect(step.item).toBe('Bronze pickaxe');
     });
 
     test('uses an equipped usable pickaxe without fetching another', () => {
-        const s = gathering({ invIds: [[EW_ITEM.BATTERED_BOOK.id, 1]], wornIds: [1269] });
+        const s = gathering({ invIds: [[EW_ITEM.BATTERED_KEY.id, 1], [EW_ITEM.BATTERED_BOOK.id, 1]], wornIds: [1269] });
         expect(decide(s).kind).toBe('mineRock');
     });
 
@@ -542,7 +569,7 @@ describe('Elemental Workshop coal gathering', () => {
 
     test('leaves the workshop to gather coal while preserving elemental ore', () => {
         expect(customName(decide(gathering({ tile: WORKSHOP, invIds: [[EW_ITEM.ELEMENTAL_ORE.id, 1]] })))).toBe('leave workshop for Coal');
-        const step = decide(gathering({ freeSlots: 0, invIds: [[EW_ITEM.ELEMENTAL_ORE.id, 1], [BRONZE_PICK, 1]] }));
+        const step = decide(gathering({ freeSlots: 0, invIds: [[EW_ITEM.BATTERED_KEY.id, 1], [EW_ITEM.ELEMENTAL_ORE.id, 1], [BRONZE_PICK, 1]] }));
         expect(step.kind).toBe('deposit');
         if (step.kind === 'deposit') expect(step.keepIds).toContain(EW_ITEM.ELEMENTAL_ORE.id);
     });

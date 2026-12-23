@@ -9,6 +9,7 @@ import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { GroundItems, type GroundItem } from '../../../../grounditems/GroundItems.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
+import { Players } from '../../../../players/Players.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
@@ -55,6 +56,22 @@ export async function fountainKey(log: (m: string) => void): Promise<boolean> {
     return took && held(WH_OBJ.SHED_KEY) > 0;
 }
 
+/** How long to stand at the shed door for another player's fight to end. */
+const SHED_BUSY_MS = 90_000;
+
+// Why: the server refuses the key while any other player is in the shed, and the door tile is out of the witch's sight.
+
+/** Wait for the shed to empty; false if it is still taken. */
+async function shedFree(log: (m: string) => void): Promise<boolean> {
+    const taken = (): boolean => Players.query().where(player => inShed(player.tile())).nearest() !== null;
+    if (!taken()) {
+        return true;
+    }
+    log('another player is in the shed, waiting at the door');
+    await Execution.delayUntil(() => !taken() || EventSignal.pending(), SHED_BUSY_MS);
+    return !taken();
+}
+
 // Why: Before stage 6, plain Open is locked; using the leaf key also spawns the shapeshifter.
 
 /** Cross the shed door with the key, which is also what spawns the first form. */
@@ -66,7 +83,7 @@ async function enterShed(log: (m: string) => void): Promise<boolean> {
         log('no shed key in the pack. The witch deletes it when she catches you');
         return false;
     }
-    if (!(await walkGarden(GARDEN_SHED, log))) return false;
+    if (!(await walkGarden(GARDEN_SHED, log)) || !(await shedFree(log))) return false;
     return crossTeleportDoor({
         id: WH_LOC.SHED_DOOR,
         stand: WH_TILE.SHED_DOOR,

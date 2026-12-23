@@ -1,4 +1,4 @@
-import { customStep, waitStep } from '../../engine/questSteps.js';
+import { customStep, fightStep, needLevels } from '../../engine/questSteps.js';
 import { armourHeld, armourWorn, meleeArmourChoice } from '../../armour.js';
 import { bestBanked, bestHeld } from '../../weapons.js';
 import { Skills } from '../../../../skills/Skills.js';
@@ -231,7 +231,7 @@ export function featherStep(snap: QuestSnapshot): QuestStep | null {
             return { kind: 'withdraw', items: [{ name: HERO_NAMED.ICE_GLOVES, qty: 1, id: HERO_ID.ICE_GLOVES }] };
         }
         const mining = Skills.level('mining');
-        if (mining < 50) return waitStep('50 Mining is required to clear the Ice Queen rockslide');
+        if (mining < 50) return needLevels({ mining: 50 }, '50 Mining is required to clear the Ice Queen rockslide');
         const kit = combatKitStep(snap);
         if (kit) {
             return kit;
@@ -241,7 +241,7 @@ export function featherStep(snap: QuestSnapshot): QuestStep | null {
         if (heldFood(snap) < FOOD_TARGET) {
             return { kind: 'withdraw', items: [{ name: foodName(), qty: FOOD_TARGET }] };
         }
-        return customStep('kill the Ice Queen for her gloves', killIceQueen);
+        return fightStep('kill the Ice Queen for her gloves', killIceQueen);
     }
     if (hasEntranaSpillover(snap)) {
         return { kind: 'deposit', keep: entranaKeep(), bank: HERO_TILE.DRAYNOR_BANK, exactKeep: true };

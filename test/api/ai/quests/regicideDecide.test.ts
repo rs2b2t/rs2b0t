@@ -99,8 +99,13 @@ describe('Regicide decide()', () => {
         expect(name(decide({ ...state, tile: RG_TILE.ISAFDAR_ENTRY }))).toContain('elf scouts');
     });
 
-    test.each([ARDOUGNE, PASS])('food is still required before the main cavern at %j', tile => {
-        const step = decide(snapshot({ stage: RG_STAGE.SPOKEN_LATHAS, tile, carried: KIT.slice(0, -1) }));
+    test('food is asked for in Ardougne, where the kit is still packed', () => {
+        const step = decide(snapshot({ stage: RG_STAGE.SPOKEN_LATHAS, tile: ARDOUGNE, carried: KIT.slice(0, -1) }));
+        expect(step).toMatchObject({ kind: 'wait', reason: expect.stringContaining('need food'), prepareFood: { count: expect.any(Number) } });
+    });
+
+    test('food is still required in the pass before the main cavern', () => {
+        const step = decide(snapshot({ stage: RG_STAGE.SPOKEN_LATHAS, tile: PASS, carried: KIT.slice(0, -1) }));
         expect(step).toMatchObject({ kind: 'wait', reason: expect.stringContaining('1x food') });
     });
 

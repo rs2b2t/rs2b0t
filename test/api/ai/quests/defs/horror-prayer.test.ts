@@ -137,10 +137,11 @@ describe('prayerKit', () => {
         });
     });
 
-    test('a fight asking more than the kit carries waits', () => {
+    test('a fight asking more than the kit carries trains Magic to the tier that ends it sooner', () => {
         const step = prayerKit(snap({ prayer: 0, magic: 13, bankIds: [[P4, 50]] }), false, 43);
         expect(dosesFor(fightPrayerNeed(13, 43, false), 0, 43)).toBeGreaterThan(MAX_FIGHT_DOSES);
-        expect(step?.kind).toBe('wait');
+        expect(step).toMatchObject({ kind: 'wait', prepareSkills: [{ skill: 'magic', level: 35 }] });
+        expect(dosesFor(fightPrayerNeed(35, 43, true), 0, 43)).toBeLessThanOrEqual(MAX_FIGHT_DOSES);
     });
 
     test('an unread bank is scanned first', () => {

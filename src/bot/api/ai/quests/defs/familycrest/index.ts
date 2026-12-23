@@ -1,5 +1,5 @@
 import { questPickaxe } from '../../pickaxe.js';
-import { customStep as custom, decideJournalStage, talkTo, waitStep } from '../../engine/questSteps.js';
+import { customStep as custom, decideJournalStage, fightStep, prepareItem, talkTo, waitStep } from '../../engine/questSteps.js';
 import { bankedId } from '../../engine/snapshotItems.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Reach } from '../../../../walking/Reach.js';
@@ -173,14 +173,14 @@ function missingFish(snap: QuestSnapshot): FcItem[] {
     return CALEB_FISH.filter(fish => held(snap, fish.id) === 0);
 }
 
-/** Source from bank, then shop, or return a wait step with the exact shortfall. */
+/** Source from bank, then shop. */
 function source(
     snap: QuestSnapshot,
     item: FcItem,
     qty: number,
     bank: Tile,
-    shop?: { npc: string; anchor: Tile },
-    estGp?: number
+    shop: { npc: string; anchor: Tile },
+    estGp: number
 ): QuestStep | null {
     const short = qty - held(snap, item.id);
     if (short <= 0) {
@@ -190,10 +190,7 @@ function source(
     if (fromTheBank) {
         return fromTheBank;
     }
-    if (shop) {
-        return { kind: 'buy', item: item.name, qty: short, shop, estGp: estGp ?? 5000 };
-    }
-    return waitStep(`need ${short}x ${item.name} — none in the bank and nothing sells it`);
+    return { kind: 'buy', item: item.name, qty: short, shop, estGp };
 }
 
 // Why: the top-up is a third of the buy quantity; against `BLAST_MINIMUM` (one cast each) the teleport kit's 30 fire runes pass and the kill phase runs dry after 6 Fire Blasts.
@@ -301,7 +298,7 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
     const needAvan = stage >= FC_STAGE.SPOKEN_JOHNATHON && unaccounted.includes(FC_ID.CREST_FROM_AVAN);
     const fightPending = stage === FC_STAGE.CURED_JOHNATHON && unaccounted.includes(FC_ID.CREST_FROM_CHRONOZON);
     if (fightPending && inChronozonLair(snap.tile)) {
-        return custom('kill Chronozon with the four blasts', fightChronozon);
+        return fightStep('kill Chronozon with the four blasts', fightChronozon);
     }
     if (!snap.bankKnown && (needCaleb || needAvan || fightPending)) {
         return { kind: 'scanBank' };
@@ -451,7 +448,7 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
                 return { kind: 'useOn', item: 'Chisel', targetKind: 'item', target: uncut.name, anchor: LEG_BANK.gold, product: FC_ITEM.RUBY };
             }
             if (snap.noProgress >= 2) {
-                return waitStep(`need ${rubyShort}x Ruby — none in the bank, and the Ardougne gem merchant stocks one`);
+                return prepareItem(FC_ITEM.RUBY, outstanding, `need ${rubyShort}x Ruby — none in the bank, and the Ardougne gem merchant stocks one`);
             }
             return { kind: 'buy', item: FC_ITEM.RUBY, qty: rubyShort, shop: SHOP.GEM_MERCHANT, estGp: RUBY_GP };
         }
@@ -491,7 +488,7 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         if (heldName(snap, FC_ITEM.COINS) > 0) {
             return deposit(WILDERNESS_KEEP, LEG_BANK.chronozon);
         }
-        return custom('kill Chronozon with the four blasts', fightChronozon);
+        return fightStep('kill Chronozon with the four blasts', fightChronozon);
     }
 
     return waitStep(`no plan for Family Crest stage ${stage}`);
