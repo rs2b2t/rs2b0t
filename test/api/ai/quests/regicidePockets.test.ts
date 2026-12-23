@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 
 import { reader } from '#/bot/adapter/ClientAdapter.js';
-import { RG_ITEM, RG_TILE } from '#/bot/api/ai/quests/defs/regicide/areas.js';
+import { RG_ITEM, RG_TILE, type RegicideItem } from '#/bot/api/ai/quests/defs/regicide/areas.js';
 import { decide } from '#/bot/api/ai/quests/defs/regicide/index.js';
 import { ARDOUGNE, FOREST_STAGE, GATE_STAGE, planRoute, pocketAt, travelTirannwn } from '#/bot/api/ai/quests/defs/regicide/pockets.js';
 import { eastOfChasm, enterTirannwn } from '#/bot/api/ai/quests/defs/regicide/pass.js';
@@ -215,6 +215,92 @@ describe('the pitfall on the return to Iorwerth', () => {
         const ok = await travelTirannwn(across, 0, RG_STAGE.ENTERED_CAMP, () => {});
         expect(jumps).toEqual(outcome === 'heal' ? [30, 16] : [30]);
         expect(ok).toBe(outcome === 'heal');
+    });
+});
+
+describe('the stage 11 limestone run', () => {
+    afterEach(() => mock.restore());
+
+    const bank = new Tile(2275, 3262);
+    const across = new Tile(2279, 3262);
+    const stage = RG_STAGE.SPOKEN_IORWERTH2;
+    const supplies: RegicideItem[] = [RG_ITEM.CLOTH, RG_ITEM.POT, RG_ITEM.BARREL_TAR, RG_ITEM.RAW_RABBIT, RG_ITEM.SULPHUR_DUST, RG_ITEM.PICKAXE];
+    const travelStep = (tile: Tile, pack: RegicideItem[]) => {
+        spyOn(reader, 'inventory').mockReturnValue(pack.map((i, slot) => item(i.id, i.name, slot)));
+        const step = decide({
+            journal: 'inProgress', stage, tile, noProgress: 0, bankCoins: 0, worn: new Set(['dragon longsword']),
+            inv: new Map(pack.map(i => [i.name.toLowerCase(), 1])), invIds: new Map(pack.map(i => [i.id, 1]))
+        });
+        if (step.kind !== 'custom') throw new Error(step.kind);
+        return step;
+    };
+
+    const route = (maxHp: number, interrupt = false) => {
+        let tile = bank;
+        let hp = 16;
+        let interrupted = false;
+        const jumps: number[] = [];
+        spyOn(Game, 'tile').mockImplementation(() => tile);
+        spyOn(EventSignal, 'pending').mockImplementation(() => interrupted || hp === 0);
+        spyOn(Skills, 'level').mockReturnValue(maxHp);
+        spyOn(Skills, 'effective').mockImplementation(() => hp);
+        spyOn(reader, 'locs').mockImplementation(() => REGICIDE_SEAMS.map(s => ({
+            id: s.locId, name: s.loc, typecode: 0, ops: [s.op], tile: new Tile(s.x, s.z),
+            distance: tile.distanceTo(new Tile(s.x, s.z))
+        })));
+        spyOn(Loc.prototype, 'interact').mockImplementation(function (this: Loc, op) {
+            const seam = REGICIDE_SEAMS.find(s => s.locId === this.id && s.x === this.tile().x && s.z === this.tile().z)!;
+            const to = seam.sides.find(s => s.pocket !== pocketAt(tile))!;
+            if (op === 'Jump' && (tile.equals(bank) || tile.equals(across))) jumps.push(hp);
+            tile = new Tile(to.stand.x, to.stand.z);
+            return true;
+        });
+        spyOn(Execution, 'delayUntil').mockImplementation(async ready => {
+            if (!ready() && tile.equals(bank)) {
+                if (interrupt) interrupted = true;
+                else hp++;
+            }
+            return ready();
+        });
+        spyOn(Traversal, 'walkResilient').mockImplementation(async dest => {
+            if (hp === 0) return false;
+            if (RG_TILE.QUARRY.equals(dest)) hp -= 1 + 7;
+            if (tile.equals(RG_TILE.QUARRY)) hp -= 8;
+            if (hp === 0) return false;
+            tile = Tile.from(dest);
+            return true;
+        });
+
+        return jumps;
+    };
+
+    test('survives the quarry hits without food and can jump back immediately', async () => {
+        const jumps = route(80);
+        const step = travelStep(bank, supplies);
+        expect(await step.run(() => {})).toBe(true);
+        expect(Game.tile()).toEqual(RG_TILE.QUARRY);
+        const exit = travelStep(RG_TILE.QUARRY, [...supplies, RG_ITEM.LIMESTONE]);
+        const escaped = await exit.run(() => {});
+        expect(Skills.effective('hitpoints')).toBeGreaterThan(15);
+        expect(escaped).toBe(true);
+        expect(Game.tile()).toEqual(RG_TILE.ARDOUGNE_BANK);
+        expect(jumps).toEqual([32, 16]);
+        expect(step.progressAt).toBeDefined();
+    });
+
+    test('an interrupted rest leaves the player outside the quarry', async () => {
+        const jumps = route(80, true);
+        const step = travelStep(bank, supplies);
+        expect(await step.run(() => {})).toBe(false);
+        expect(jumps).toEqual([]);
+        expect(step.interruptedHealHp).toBe(16);
+    });
+
+    test('a player carrying food can cross below the reserve', async () => {
+        const jumps = route(20);
+        const step = travelStep(bank, [...supplies, RG_ITEM.SHARK]);
+        expect(await step.run(() => {})).toBe(true);
+        expect(jumps).toEqual([16]);
     });
 });
 

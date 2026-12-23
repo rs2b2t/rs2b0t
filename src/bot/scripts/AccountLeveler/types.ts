@@ -65,7 +65,7 @@ export interface SessionMemory {
     deaths: number;
 }
 
-export type Decision = { kind: 'activity'; plan: ActivityPlan; queue: ActivityPlan[] } | { kind: 'complete' } | { kind: 'refresh' } | { kind: 'blocked'; reason: string };
+export type Decision = { kind: 'activity'; plan: ActivityPlan; queue: ActivityPlan[] } | { kind: 'complete' } | { kind: 'refresh' } | { kind: 'blocked'; reason: string; waitingForCrowd?: boolean };
 
 export function stockOf(snapshot: LevelerSnapshot, item: string): number {
     return snapshot.stock[item.toLowerCase()] ?? 0;

@@ -4,7 +4,7 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
-import { LQ_ID, LQ_ITEM, LQ_NPC, LQ_STAGE, inOctagram, legendsArea, type LegendsArea } from './areas.js';
+import { GEM_ROCKS, LQ_ID, LQ_ITEM, LQ_NPC, LQ_STAGE, inOctagram, legendsArea, type LegendsArea } from './areas.js';
 import {
     askGujuoForWater,
     askForSeeds,
@@ -62,6 +62,7 @@ import {
     potionTopUp,
     potsHeld,
     provision,
+    replacementOrb,
     sourceBankOnly,
     sourceFrom,
     sourceGems,
@@ -212,11 +213,15 @@ function descentKit(snap: QuestSnapshot): QuestStep | null {
 
 /** Everything the trials swallow in one go, none of which can be fetched from inside. */
 function trialsKit(snap: QuestSnapshot): QuestStep | null {
-    return sourceBankOnly(snap, BANK_ONLY_KIT)
+    const kit = sourceBankOnly(snap, BANK_ONLY_KIT)
         ?? sourceFrom(snap, RUNE_KIT, LQ_SHOP.MAGIC_GUILD, SHOP_GP.MAGIC_GUILD, LEG_BANK.runes)
         ?? sourceGems(snap, LEG_BANK.karamja)
         ?? fromShop(snap, TRIALS_KIT)
         ?? gateKit(snap);
+    if (kit?.kind === 'withdraw' && held(snap, LQ_ID.CHISEL) && GEM_ROCKS.every(gem => held(snap, gem.id))) {
+        return { ...kit, room: { caps: [{ id: LQ_ID.CHISEL, qty: 0 }] } };
+    }
+    return kit;
 }
 
 // Why: At level 70, three flasks keep Protect from Melee active through the three aggressive guardians.
@@ -502,10 +507,14 @@ function stagePotion(snap: QuestSnapshot): QuestStep {
     if (open) {
         return open;
     }
-    if (legendsArea(snap.tile) === 'jungle') {
-        return step('cut back out of the Kharazi Jungle', leaveJungle);
+    const herbs = mixtures.length ? mixtures.map(mix => mix.herb) : [SNAKE_WEED, ARDRIGAL];
+    const missingHerbs = herbs.filter(herb => !held(snap, herb.id) && !held(snap, herb.unidId));
+    const needsVial = !mixtures.length && !held(snap, LQ_ID.VIAL_WATER);
+    if ((snap.freeSlots ?? 28) < missingHerbs.length + Number(needsVial)) {
+        const spareRunes = RUNE_KIT.map(({ item }) => item.id).filter(id => held(snap, id));
+        if (spareRunes.length) return deposit(LEG_BANK.karamja, spareRunes);
     }
-    for (const herb of mixtures.length ? mixtures.map(mix => mix.herb) : [SNAKE_WEED, ARDRIGAL]) {
+    for (const herb of herbs) {
         if (held(snap, herb.id) > 0) {
             continue;
         }
@@ -515,6 +524,9 @@ function stagePotion(snap: QuestSnapshot): QuestStep {
         return step(`pick the ${herb.name}`, pickHerb(herb));
     }
     const vial = fromShop(snap, BRAVERY_KIT);
+    if (vial?.kind === 'withdraw' && held(snap, LQ_ID.CHISEL)) {
+        return { ...vial, room: { caps: [{ id: LQ_ID.CHISEL, qty: 0 }] } };
+    }
     if (vial) {
         return vial;
     }
@@ -670,7 +682,13 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (snap.journal === 'inProgress' && (snap.stage ?? 0) < LQ_STAGE.COMPLETE && held(snap, LQ_ID.SWAMP_ROCK) > 0) {
         return step('drop the trial rocks', dropTrialRocks);
     }
-    return makeRoom(snap, choose(snap));
+    const chosen = choose(snap);
+    if (snap.journal === 'inProgress' && snap.stage === LQ_STAGE.RECEIVED_DAGGER
+        && held(snap, LQ_ID.HOLY_FORCE) && legendsArea(snap.tile) === 'mainland') {
+        const orb = replacementOrb(snap, chosen);
+        if (orb) return orb;
+    }
+    return makeRoom(snap, chosen);
 }
 
 function choose(snap: QuestSnapshot): QuestStep {
@@ -785,6 +803,7 @@ async function crossAndRouse(log: (m: string) => void): Promise<boolean> {
 export const legends: QuestModule = {
     record: questRecord('legends'),
     bank: LEG_BANK.karamja,
+    exit: async log => await leaveCaves(log) && await leaveJungle(log),
     ownsInventory: true,
     coinFloat: 0,
     readProgress: readLegendsProgress,

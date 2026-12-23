@@ -385,3 +385,18 @@ describe("hero's quest module", () => {
         expect(heroquest.warnReadiness?.()).toBeNull();
     });
 });
+
+test('Black Arm keeps both candlesticks available when the partner goes offline', () => {
+    expect(decide(snap({ stage: HERO_STAGE.BLACKARM_LOOTED, invIds: new Map([[1577, 2]]) })))
+        .toMatchObject({ kind: 'wait', cooperative: true });
+});
+
+test('a spare key waits for an available Phoenix before luring Grip', () => {
+    expect(decide(snap({ stage: HERO_STAGE.BLACKARM_PAPERS_GIVEN, invIds: new Map([[1586, 1]]) })))
+        .toMatchObject({ kind: 'wait', cooperative: true });
+});
+
+test('Black Arm can still loot with the keyring when the sniper has left', () => {
+    expect(decide(snap({ stage: HERO_STAGE.BLACKARM_PAPERS_GIVEN, invIds: new Map([[1588, 1]]) })))
+        .toMatchObject({ name: 'open the treasure room and the chest' });
+});

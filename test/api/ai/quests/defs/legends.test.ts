@@ -911,6 +911,30 @@ describe('Legends Quest decide', () => {
         expect(step).toMatchObject({ kind: 'wait', prepareItems: [{ item: 'Unpowered orb', count: 1 }] });
     });
 
+    test('after the dagger trade, use a banked orb first and keep normal preparation when the loadout fits', () => {
+        const state = snap({
+            stage: LQ_STAGE.RECEIVED_DAGGER,
+            invIds: [LQ_ID.HOLY_FORCE, LQ_ID.RUNE_AXE, LQ_ID.MACHETE, LQ_ID.LOCKPICK, LQ_ID.MAP_COMPLETE, LQ_ID.BULLROARER],
+            inv: ['Coins', ...Array(9).fill('Swordfish')],
+            bankIds: [1785, 401]
+        });
+        const prepare = { kind: 'wait', prepareItems: [{ item: 'Unpowered orb', count: 1 }] };
+        expect(decide(state)).toMatchObject(prepare);
+        const bankIds = itemCounts([1785, 401, ...Array.from({length: 285}, (_, i) => 5000 + i)]);
+        expect(decide({ ...state, bankIds, freeSlots: 2 })).toMatchObject(prepare);
+        bankIds.set(LQ_ID.UNPOWERED_ORB, 1);
+        expect(decide({ ...state, bankIds })).toMatchObject({ kind: 'withdraw', items: [{ id: LQ_ID.UNPOWERED_ORB, qty: 1 }] });
+    });
+
+    test('a fare below the coin floor does not bank the pipe and ash before smelting', () => {
+        const state = snap({
+            stage: LQ_STAGE.RECEIVED_DAGGER,
+            invIds: [LQ_ID.HOLY_FORCE, 1785, 1781, 1783],
+            bank: ['Coins']
+        });
+        expect(decide({ ...state, freeSlots: 0 })).toMatchObject({ kind: 'custom', name: 'smelt molten glass' });
+    });
+
     // Why: the Holy Force trade happens inside the octagram, and the descent it is followed by has not been paid for yet.
     test('a leg that starts beside Ungadulu still fetches the descent kit', () => {
         const octagram = { x: 2792, z: 9327, level: 0 };

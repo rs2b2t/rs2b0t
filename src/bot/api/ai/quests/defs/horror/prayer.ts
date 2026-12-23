@@ -1,3 +1,5 @@
+import { SPELL_DB } from '../../../../../data/spelldb.js';
+
 // Why: the junior and the mother are both summoned by talking to Jossik, and the junior's death spawns the mother at once (`horror_dagannoth.rs2` queue_defeat_dagjr -> spawn_dagmother), so the bar has to cover both before the first talk.
 
 /** Prayer potions by doses, most first. */
@@ -70,12 +72,15 @@ const LEAVE_POINTS = 3;
 const MOTHER_DEF_ROLL = 1140;
 const JUNIOR_DEF_ROLL = 640;
 
-// Why: `fight.ts` casts one tier for every element, so these are its tiers' maxima (Wind, Water, Earth, Fire); the junior only ever gets Wind.
-const TIER_MAX: readonly { level: number; max: readonly number[] }[] = [
-    { level: 59, max: [13, 14, 15, 16] },
-    { level: 35, max: [9, 10, 11, 12] },
-    { level: 13, max: [2, 4, 6, 8] }
+const TIERS = [
+    { suffix: 'blast', wind: SPELL_DB['Wind Blast'].level, fire: SPELL_DB['Fire Blast'].level, max: [13, 14, 15, 16] },
+    { suffix: 'bolt', wind: SPELL_DB['Wind Bolt'].level, fire: SPELL_DB['Fire Bolt'].level, max: [9, 10, 11, 12] },
+    { suffix: 'strike', wind: SPELL_DB['Wind Strike'].level, fire: SPELL_DB['Fire Strike'].level, max: [2, 4, 6, 8] }
 ];
+
+export function fightTier(magic: number, junior: boolean) {
+    return TIERS.find(t => magic >= (junior ? t.wind : t.fire));
+}
 
 /** The content's hit roll: randominc(attack) > randominc(defence). */
 function rollChance(att: number, def: number): number {
@@ -84,7 +89,7 @@ function rollChance(att: number, def: number): number {
 
 /** Expected ticks to kill the junior (`juniorFirst`) or the mother at a Magic level, or null when nothing castable hurts her. */
 export function killTicks(magic: number, juniorFirst: boolean): number | null {
-    const tier = TIER_MAX.find(t => magic >= t.level);
+    const tier = fightTier(magic, juniorFirst);
     if (!tier) {
         return null;
     }

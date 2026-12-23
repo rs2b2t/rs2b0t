@@ -1,8 +1,9 @@
 import { customStep, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { Game } from '../../../../game/Game.js';
+import { TAVERLEY_BLUE } from '../../../../combat/hunting/sites.js';
 import { clearSpace, fitSupplies, foodCount, WATCHTOWER_FOODS } from './loadout.js';
 import { drawQuestRations, FOOD_FLOAT, QuestFood } from '../../food.js';
-import { dragonBankPending, huntDragonBones, inDragonLair, leaveDragonLair, refreshDragonBank } from './bones.js';
+import { DRAGON_FOOD_COUNT, dragonBankPending, huntDragonBones, inDragonLair, leaveDragonLair, refreshDragonBank } from './bones.js';
 import { questRecord } from '../../data/quests.js';
 import { flagValue, hasFlag, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
 import { CRYSTALS, RELIC_PARTS, WT_ITEM, WT_TILE, watchtowerArea, type WatchtowerArea } from './areas.js';
@@ -125,10 +126,17 @@ function askAboutRelic(area: WatchtowerArea): QuestStep {
     }));
 }
 
+function tribeRations(snap: QuestSnapshot, area: WatchtowerArea): QuestStep | null {
+    if (area !== 'yanille' || foodCount(snap) > 0) return null;
+    return drawQuestRations(snap, FOOD_FLOAT, WT_TILE.YANILLE_BANK);
+}
+
 function stageTribes(snap: QuestSnapshot, area: WatchtowerArea): QuestStep {
     const progress = snap.progress;
 
     if (!hasFlag(progress, 'helped-og')) {
+        const food = tribeRations(snap, area);
+        if (food) return food;
         if (held(snap, WT_ITEM.STOLEN_GOLD.id) > 0 || !hasFlag(progress, 'spoken-og')) {
             return at(area, 'yanille', customStep('talk to Og', talkToOg));
         }
@@ -140,17 +148,14 @@ function stageTribes(snap: QuestSnapshot, area: WatchtowerArea): QuestStep {
 
     if (!hasFlag(progress, 'helped-toban')) {
         if (held(snap, WT_ITEM.DRAGON_BONES.id) > 0 || !hasFlag(progress, 'spoken-toban')) {
-            if (area === 'yanille' && foodCount(snap) === 0) {
-                const food = drawQuestRations(snap, FOOD_FLOAT, WT_TILE.YANILLE_BANK);
-                if (food) return food;
-            }
-            return at(area, 'tobanCamp', customStep('talk to Toban', talkToToban));
+            return tribeRations(snap, area) ?? at(area, 'tobanCamp', customStep('talk to Toban', talkToToban));
         }
         let bones = bankOnly(snap, WT_ITEM.DRAGON_BONES);
         if (bones?.kind === 'wait') {
-            const food = [QuestFood.name || 'Lobster', 'Lobster', 'Swordfish', 'Tuna']
-                .find(name => (snap.inv.get(name.toLowerCase()) ?? 0) + (snap.bank?.get(name.toLowerCase()) ?? 0) >= 12)
-                ?? (QuestFood.name || 'Lobster');
+            const preferred = QuestFood.name || 'Lobster';
+            const food = [preferred, ...WATCHTOWER_FOODS]
+                .find(name => (snap.inv.get(name.toLowerCase()) ?? 0) + (snap.bank?.get(name.toLowerCase()) ?? 0) >= DRAGON_FOOD_COUNT)
+                ?? preferred;
             bones = { kind: 'custom', name: 'kill a blue dragon for Dragon bones', run: log => huntDragonBones(food, log) };
         }
         return bones
@@ -160,10 +165,17 @@ function stageTribes(snap: QuestSnapshot, area: WatchtowerArea): QuestStep {
 
     if (!hasFlag(progress, 'helped-grew')) {
         if (held(snap, WT_ITEM.OGRE_TOOTH.id) > 0 || !hasFlag(progress, 'spoken-grew')) {
+            const food = tribeRations(snap, area);
+            if (food) return food;
             const rope = needRope(snap, area);
             return rope
                 ? at(area, 'yanille', rope)
                 : at(area, 'grewIsland', customStep('talk to Grew', talkToGrew));
+        }
+        if (foodCount(snap) === 0) {
+            return at(area, 'yanille', drawQuestRations(snap, FOOD_FLOAT, WT_TILE.YANILLE_BANK) ?? {
+                kind: 'wait', reason: 'restock food for Gorad', prepareFood: { item: QuestFood.name || 'Lobster', count: FOOD_FLOAT }
+            });
         }
         return at(area, 'tobanCamp', customStep("knock out one of Gorad's teeth", killGorad));
     }
@@ -540,7 +552,11 @@ export const watchtower: QuestModule = {
     record: questRecord('itwatchtower'),
     onStart: resetRelicRecovery,
     bank: WT_TILE.YANILLE_BANK,
-    travelArea: tile => WT_TILE.YANILLE_BANK.distanceTo(tile) <= 2 ? 'yanilleBank' : 'unknown',
+    travelArea: tile => {
+        if (WT_TILE.YANILLE_BANK.distanceTo(tile) <= 2) return 'yanilleBank';
+        if (TAVERLEY_BLUE.bank.distanceTo(tile) <= 3) return 'faladorBank';
+        return 'unknown';
+    },
     ownsInventory: true,
     resumeAt: tile => inDragonLair(tile) || escapePocket(watchtowerArea(tile), 'yanille') !== null,
     recover: tile => inDragonLair(tile) ? customStep('leave the dragon lair', leaveDragonLair) : escapePocket(watchtowerArea(tile), 'yanille'),

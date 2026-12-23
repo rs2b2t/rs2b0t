@@ -144,17 +144,14 @@ async function crossSmithyWall(log: (m: string) => void): Promise<boolean> {
     }
 
     const key = Inventory.items().find(i => i.id === EW_ITEM.BATTERED_KEY.id);
-    const wall = await findSceneTarget(() => {
-        const walls = Locs.query().name('Odd looking wall').withinOf(SMITHY, 1);
-        return (key ? walls : walls.action('Push')).nearest();
-    });
+    if (!key) return false;
+    const wall = await findSceneTarget(() => Locs.query().name('Odd looking wall').withinOf(SMITHY, 1).nearest());
     if (!wall) {
         log('no Odd looking wall near the Seers smithy');
         return false;
     }
-    log(key ? 'using the Battered key on the Odd looking wall' : 'pushing the Odd looking wall');
-    const sent = key ? await key.useOn(wall) : await wall.interact('Push');
-    return sent && Execution.delayUntil(stairsReachable, 8_000);
+    log('using the Battered key on the Odd looking wall');
+    return await key.useOn(wall) && Execution.delayUntil(stairsReachable, 8_000);
 }
 
 export async function enterWorkshop(log: (m: string) => void): Promise<boolean> {

@@ -538,7 +538,10 @@ export const Bank = {
 
             const tile = booth.tile();
             const current = booths(l => l.tile().equals(tile)).nearest();
-            if (!current) return false;
+            if (!current) {
+                if (booths().within(4).nearest()) continue;
+                return false;
+            }
             if (current.distance() > 1) {
                 const stand = bankStand(tile);
                 if (stand) {

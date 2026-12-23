@@ -31,6 +31,7 @@ import { SettingsBag } from '#/bot/runtime/Settings.js';
 import { ScriptRegistry } from '#/bot/runtime/ScriptRegistry.js';
 import { ScriptAborted, ScriptContext } from '#/bot/runtime/ScriptContext.js';
 import { ScriptRunner } from '#/bot/runtime/ScriptRunner.js';
+import { StallGuard } from '#/bot/runtime/StallGuard.js';
 import { Supervisor } from '#/bot/runtime/Supervisor.js';
 import * as failures from '#/bot/runtime/captureFailure.js';
 
@@ -84,21 +85,22 @@ test.each([false, true])('an expired combat session keeps its clue unless progre
 
 const fundedBank = { id: 995, name: 'Coins', count: 100000, slot: 0, comId: 5382, ops: [] };
 
-test('an unconfirmed Superheat cast that lands between loops counts before the stall check', async () => {
+function ironBatch(bars: number, tile = { x: 2725, z: 3490, level: 0 }) {
     const bot = new AccountLeveler();
     const child = new Superheater();
     const plan = { id: 'superheat-iron', label: 'Superheat Iron bars', script: 'Superheater', objective: 'smithing',
         settings: { bar: 'Iron' }, needs: [{ item: 'Nature rune', count: 27 }, { item: 'Iron ore', count: 27 }] };
     const item = { count: 1, comId: 3214, ops: [] };
     const pack = [
-        { ...item, slot: 0, id: 561, name: 'Nature rune', count: 50 },
-        ...Array.from({ length: 27 }, (_, i) => ({ ...item, slot: i + 1, id: 440, name: 'Iron ore' }))
+        { ...item, slot: 0, id: 561, name: 'Nature rune', count: 50 - bars },
+        ...Array.from({ length: 27 }, (_, i) => ({ ...item, slot: i + 1,
+            ...(i < bars ? { id: 2351, name: 'Iron bar' } : { id: 440, name: 'Iron ore' }) }))
     ];
     let now = 1000000;
     const cast = spyOn(Game, 'castOnItem').mockResolvedValue(true);
     const patches = [
         cast, spyOn(Date, 'now').mockImplementation(() => now), spyOn(performance, 'now').mockImplementation(() => now),
-        spyOn(Game, 'tile').mockReturnValue({ x: 2725, z: 3490, level: 0 }),
+        spyOn(Game, 'tile').mockReturnValue(tile),
         spyOn(Game, 'sceneReady').mockReturnValue(true), spyOn(Game, 'myName').mockReturnValue(null),
         spyOn(Game, 'openSideTab').mockResolvedValue(true), spyOn(Game, 'inCombat').mockReturnValue(false),
         spyOn(Skills, 'level').mockReturnValue(55), spyOn(Skills, 'xp').mockReturnValue(0),
@@ -109,26 +111,133 @@ test('an unconfirmed Superheat cast that lands between loops counts before the s
         spyOn(ChatDialog, 'isOpen').mockReturnValue(false), spyOn(ChatDialog, 'canContinue').mockReturnValue(false),
         spyOn(Execution, 'delayUntil').mockResolvedValue(true), spyOn(Execution, 'delayTicks').mockResolvedValue()
     ];
+    return {
+        bot, child, pack, cast, item,
+        advance(ms: number) { now += ms; },
+        async start() {
+            await bot.onStart();
+            bot['session'].start(plan, now);
+            await bot['travelAndTrain'](plan, { name: plan.script, description: '', create: () => child });
+        },
+        restore() {
+            bot.onStop();
+            bot.disposeSubscriptions();
+            for (const patch of patches) patch.mockRestore();
+        }
+    };
+}
+
+test('an unconfirmed Superheat cast that lands between loops counts before the stall check', async () => {
+    const { bot, pack, cast, item, start, advance, restore } = ironBatch(0);
     try {
-        bot['session'].start(plan, now);
-        await bot['travelAndTrain'](plan, { name: plan.script, description: '', create: () => child });
-        now += 179900;
+        await start();
+        advance(179900);
         await bot.loop();
         expect(bot['detail']).toContain('[Superheater] Superheat on Iron ore unconfirmed (1/6)');
         pack[0].count--;
         pack[1] = { ...item, slot: 1, id: 2351, name: 'Iron bar' };
-        now += 500;
+        advance(500);
         await bot.loop();
         expect(bot['lastFailure']).toBeUndefined();
         expect(cast).toHaveBeenCalledTimes(2);
 
-        now += 180001;
+        advance(180001);
         await bot.loop();
         expect(bot['lastFailure']?.reason).toBe('no progress for three minutes');
         expect(cast).toHaveBeenCalledTimes(2);
     } finally {
-        bot.onStop();
-        for (const patch of patches) patch.mockRestore();
+        restore();
+    }
+});
+
+test('a ten-minute frame gap after three Iron bars resumes casting without a watchdog restart', async () => {
+    const tile = { x: 3252, z: 3420, level: 0 };
+    const { bot, child, pack, item, cast, start, advance, restore } = ironBatch(0, tile);
+    const previous = Scheduler.active;
+    const lastPump = Scheduler['lastPumpAt'];
+    const shifts = Scheduler.gapShifts;
+    const detect = spyOn(RandomEvents, 'detect').mockReturnValue(null);
+    const position = spyOn(reader, 'worldTile').mockReturnValue(tile);
+    const restart = spyOn(StallGuard, 'requestRestart').mockImplementation(() => {});
+    const ctx = new ScriptContext();
+    Scheduler.active = ctx;
+    try {
+        await start();
+        Supervisor.resetProgress();
+        cast.mockImplementation(async (_spell, { slot }) => {
+            pack[0].count--;
+            pack[slot] = { ...item, slot, id: 2351, name: 'Iron bar' };
+            return true;
+        });
+        for (let i = 0; i < 3; i++) {
+            advance(child.loopDelay);
+            expect(Supervisor.intercept(ctx, bot)).toBeNull();
+            await bot.loop();
+        }
+        expect(Inventory.count('Iron bar')).toBe(3);
+        expect(Inventory.count('Iron ore')).toBe(24);
+        expect(Inventory.count('Nature rune')).toBe(47);
+        Scheduler['lastPumpAt'] = performance.now();
+        ctx.nextLoopAt = performance.now() + bot.loopDelay;
+        advance(600_000);
+        Scheduler['pump']();
+        advance(ctx.nextLoopAt - performance.now());
+        await Supervisor.intercept(ctx, bot)?.run();
+        expect(restart.mock.calls).toEqual([]);
+        await bot.loop();
+        expect(Inventory.count('Iron bar')).toBe(4);
+    } finally {
+        Scheduler.active = previous;
+        Scheduler['lastPumpAt'] = lastPump;
+        Scheduler.gapShifts = shifts;
+        restart.mockRestore();
+        position.mockRestore();
+        detect.mockRestore();
+        restore();
+        Supervisor.resetProgress();
+    }
+});
+
+test.each([false, true])('Iron retries exclude frame gaps once, including during a scene hold (%p)', async held => {
+    const { bot, child, cast, start, advance, restore } = ironBatch(13, { x: 3252, z: 3420, level: 0 });
+    const previous = Scheduler.active;
+    const lastPump = Scheduler['lastPumpAt'];
+    const shifts = Scheduler.gapShifts;
+    const open = spyOn(child, 'openBank').mockResolvedValue(true);
+    const detect = spyOn(RandomEvents, 'detect').mockReturnValue(null);
+    const ctx = new ScriptContext();
+    ctx.loopInFlight = true;
+    Scheduler.active = ctx;
+    function frame(ms: number) {
+        advance(ms);
+        Scheduler['pump']();
+    }
+    try {
+        await start();
+        Supervisor.resetProgress();
+        Scheduler['lastPumpAt'] = performance.now();
+        for (let i = 0; i < 3; i++) frame(1000);
+        await bot.loop();
+        frame(118_000);
+        await bot.loop();
+        expect(bot['detail']).toBe('[Superheater] Superheat on Iron ore unconfirmed (2/6), ore=14, nature runes=37');
+        if (held) ctx.loopHeldAt = performance.now();
+        frame(59_889);
+        expect(Supervisor.intercept(ctx, bot)).toBeNull();
+        await bot.loop();
+        expect(bot['lastFailure']).toBeUndefined();
+        expect(cast).toHaveBeenCalledTimes(3);
+        expect(open).toHaveBeenCalledTimes(1);
+        expect(bot['session'].stalled(Date.now() + 176_000)).toBe(false);
+        expect(bot['session'].stalled(Date.now() + 178_000)).toBe(true);
+    } finally {
+        Scheduler.active = previous;
+        Scheduler['lastPumpAt'] = lastPump;
+        Scheduler.gapShifts = shifts;
+        open.mockRestore();
+        detect.mockRestore();
+        restore();
+        Supervisor.resetProgress();
     }
 });
 
@@ -1089,6 +1198,75 @@ test('repeated combat preparation failure abandons the plan, not the account lev
         expect(bot['session'].memory.cooldowns[plan.id]).toBeGreaterThan(now);
         expect(bot['session'].memory.objective).toBe('attack');
     } finally { bot.onStop(); for (const patch of patches) patch.mockRestore(); }
+});
+
+test.each([
+    { target: 70, smithing: 69, crafting: 56, agility: 70, fletching: 60, emeralds: 13, plan: { objective: 'fletching', id: 'gather-maple-logs-seers-maples' } },
+    { target: 70, smithing: 69, crafting: 56, agility: 70, plan: { objective: 'smithing' } },
+    { target: 70, smithing: 70, crafting: 56, agility: 70, plan: { objective: 'crafting' } },
+    { target: 70, smithing: 69, crafting: 70, agility: 70, plan: { objective: 'smithing' } },
+    { target: 50, smithing: 50, crafting: 50, agility: 14, plan: { objective: 'agility', id: 'gnome-course' } }
+])('the watchdog allows crowd cooldown rechecks for %j', async ({ target, smithing, crafting, agility, fletching = target, emeralds = 0, plan }) => {
+    const bot = new AccountLeveler();
+    let now = 1_000_000;
+    const until = now + 30 * 60_000;
+    const memory = bot['session'].memory;
+    memory.objective = agility < target ? 'agility' : 'smithing';
+    if (agility < target) memory.cooldowns['crowd:2474,3436,0'] = until;
+    if (smithing < target) memory.cooldowns['crowd:3188,3425,0'] = until;
+    if (crafting < target) memory.cooldowns['crowd:2733,3224,0'] = until;
+    const levels = Object.fromEntries(enabledSkills.map(skill => [skill, target]));
+    levels.agility = agility;
+    levels.smithing = smithing;
+    levels.crafting = crafting;
+    levels.fletching = fletching;
+    const stock = { coins: 1000000, lobster: 100, hammer: 1, 'steel bar': 2, 'rune pickaxe': 1, emerald: emeralds };
+    let tile = agility < target ? { x: 2448, z: 3482, level: 1 } : { x: 3185, z: 3436, level: 0 };
+    if (fletching < target) {
+        memory.objective = 'fletching';
+        memory.cooldowns['crowd:2728,3501,0'] = until;
+        Object.assign(stock, { knife: 1, 'rune axe': 1, 'maple logs': 3 });
+        tile = { x: 2721, z: 3493, level: 0 };
+    }
+    const snapshot = () => ({ levels, stock, bankReady: true, quests: {}, allowQuests: false, target, wilderness: true, now });
+    const previous = Scheduler.active;
+    const patches = [
+        spyOn(performance, 'now').mockImplementation(() => now),
+        spyOn(Date, 'now').mockImplementation(() => now),
+        spyOn(RandomEvents, 'detect').mockReturnValue(null),
+        spyOn(reader, 'worldTile').mockReturnValue(tile),
+        spyOn(Bank, 'close').mockResolvedValue(true)
+    ];
+    try {
+        const ctx = new ScriptContext();
+        Scheduler.active = ctx;
+        Supervisor.resetProgress();
+        while (now < until) {
+            expect(Supervisor.intercept(ctx, bot)).toBeNull();
+            const decision = planNext(snapshot(), memory, () => 0);
+            if (decision.kind !== 'blocked') throw new Error('Expected a crowd cooldown');
+            if (agility < target) expect(decision.reason).toBe('Train skills to 50: gnome course is on cooldown because the area was crowded');
+            if (smithing < target) expect(decision.reason).toContain('No eligible method for smithing');
+            if (fletching < target) expect(decision.reason).toContain('Cannot source 28 Maple logs for fletch maple logs (crowd cooldown at Seers Maples)');
+            if (crafting < target) expect(decision.reason).toContain(`Cannot source ${emeralds || 27} Gold ore for smelt gold at Ardougne (crowd cooldown at North Brimhaven Mine)`);
+            await bot['enactDecision'](decision, snapshot());
+            expect(bot['waitingUntil']).toBe(now + 30_000);
+            now = bot['waitingUntil'];
+        }
+        expect(Supervisor.intercept(ctx, bot)).toBeNull();
+        expect(planNext(snapshot(), memory, () => 0)).toMatchObject({ kind: 'activity', plan });
+        memory.cooldowns['crowd:3121,9964,0'] = now + 30 * 60_000;
+        levels.mining = 0;
+        for (let i = 0; i < 21; i++) {
+            await bot['enactDecision'](planNext(snapshot(), memory), snapshot());
+            now += 30_000;
+        }
+        expect(Supervisor.intercept(ctx, bot)?.label).toBe('watchdog recovery');
+    } finally {
+        Scheduler.active = previous;
+        for (const patch of patches) patch.mockRestore();
+        Supervisor.resetProgress();
+    }
 });
 
 test('blocked supplies are rechecked and training starts when supplies arrive', async () => {

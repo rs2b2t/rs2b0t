@@ -2,7 +2,7 @@ import { journalStep, talkTo, waitStep } from '../../engine/questSteps.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { questRecord } from '../../data/quests.js';
 import { hasFlag, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
-import { BRUNDT, FT_TILE, THORVALD } from './areas.js';
+import { ASKELADDEN, BRUNDT, FT_TILE, THORVALD } from './areas.js';
 import { bardStep } from './bard.js';
 import { draugenArea, hunterStep } from './hunter.js';
 import { merchantStep } from './merchant.js';
@@ -83,6 +83,8 @@ export const fremenniktrials: QuestModule = {
     record: questRecord('viking'),
     travelArea: tile => {
         if (FT_TILE.SEERS_BANK.distanceTo(tile) <= 4) return 'seersBank';
+        if (FT_TILE.RUFUS.distanceTo(tile) <= 3) return 'rufus';
+        if (ASKELADDEN([]).anchor.distanceTo(tile) <= 2) return 'askeladden';
         return draugenArea(tile);
     },
     pray: { protect: 'melee', potions: 2 },

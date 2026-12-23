@@ -1,4 +1,11 @@
 import { Game } from '#/bot/api/game/Game.js';
+import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { Input } from '#/bot/input/Input.js';
+import { Sustain } from '#/bot/api/sustain/Sustain.js';
+import { EventSignal } from '#/bot/api/execution/EventSignal.js';
+import { decide, TROLL_STAGE } from '#/bot/api/ai/quests/defs/trollstronghold/index.js';
+import { foeByNpc, foeMaxHit } from '#/bot/api/ai/quests/fight/melee.js';
+import { foodHealAmount } from '#/bot/api/combat/food.js';
 import { stubProps } from '../../lib/stubSingletons.js';
 import { expect, test } from 'bun:test';
 import { Execution } from '#/bot/api/execution/Execution.js';
@@ -175,6 +182,84 @@ test('AIOQuester does not consume a stale selection after inventory changes', as
         Skills.level = original.level;
         Execution.delayUntil = original.delayUntil;
     }
+});
+
+async function replayGeneral(start: {
+    tick: number; hp: number; maxHp: number; name: string; id: number; count: number;
+    nextBite: number; gap: number; hits: Record<number, number>;
+}) {
+    const bot = new AIOQuester();
+    bot['runningId'] = 'troll';
+    const { name, id, count, maxHp, hits } = start;
+    const end = Math.max(...Object.keys(hits).map(Number));
+    const tile = { x: 2830, z: 10086, level: 2 };
+    const pack = Array.from({ length: count }, (_, slot) => ({ slot, id, name, count: 1, comId: 3214, ops: ['Eat'] }));
+    const step = decide({
+        journal: 'inProgress', stage: TROLL_STAGE.DEFEATED_DAD, tile, noProgress: 0, bankCoins: 0,
+        inv: new Map([[name.toLowerCase(), count], ['coins', 488]]), worn: new Set(['climbing boots', 'iron scimitar'])
+    });
+    if (step.kind !== 'custom') throw new Error(step.kind);
+    let { tick, hp, nextBite } = start;
+    let eating = false;
+    const bites: number[] = [];
+    const wait = async (done: () => boolean, ticks: number) => {
+        for (let i = 0; i < ticks && tick < end && !done(); i++) {
+            tick++;
+            if (eating && tick >= nextBite && hp > 0) {
+                bites.push(tick);
+                pack.shift();
+                hp += foodHealAmount(name);
+                nextBite = tick + start.gap;
+            }
+            eating = false;
+            hp = Math.max(0, hp - (hits[tick] ?? 0));
+        }
+        return done();
+    };
+    const restore = [
+        stubProps(reader, { worldTile: () => tile, inventory: () => pack, groundItems: () => [], npcs: () => [] }),
+        stubProps(Game, { tick: () => tick, inCombat: () => true, setAutoRetaliate: () => true }),
+        stubProps(Skills, { level: skill => skill === 'hitpoints' ? maxHp : 1, effective: skill => skill === 'hitpoints' ? hp : 1 }),
+        stubProps(EventSignal, { pending: () => tick >= end || hp === 0 }),
+        stubProps(Input, { heldOp: () => { eating = true; return true; } }),
+        stubProps(Sustain, { hook: () => bot.eatOnce() }),
+        stubProps(Execution, {
+            delayUntil: (done, ms = 6000) => wait(done, Math.ceil(ms / 600)),
+            delayUntilTicks: wait,
+            delayTicks: async n => { await wait(() => false, n); }
+        })
+    ];
+    try {
+        await step.run(() => {});
+        expect(tick).toBe(end);
+        return { hp, food: pack.length, bites };
+    } finally {
+        restore.reverse().forEach(reset => reset());
+    }
+}
+
+test('an overlapping Troll General hit and Bread heal leave time to eat before the next swing', async () => {
+    const result = await replayGeneral({
+        tick: 10523, hp: 25, maxHp: 49, name: 'Bread', id: 2309, count: 10,
+        nextBite: 0, gap: 3, hits: { 10524: 24, 10528: 5 }
+    });
+    expect(result).toEqual({ hp: 4, food: 8, bites: [10524, 10527] });
+});
+
+test('a refused Trout bite leaves both remaining chances to eat before the lethal General hit', async () => {
+    const result = await replayGeneral({
+        tick: 25113, hp: 17, maxHp: 51, name: 'Trout', id: 333, count: 4,
+        nextBite: 25115, gap: 2, hits: { 25118: 24 }
+    });
+    expect(result).toEqual({ hp: 7, food: 2, bites: [25115, 25117] });
+});
+
+test('eating Trout every two ticks from 40 HP survives even a maximum final General hit', async () => {
+    const result = await replayGeneral({
+        tick: 25105, hp: 40, maxHp: 51, name: 'Trout', id: 333, count: 6,
+        nextBite: 25107, gap: 2, hits: { 25106: 22, 25111: 15, 25118: foeMaxHit(foeByNpc(1115)!) }
+    });
+    expect(result).toEqual({ hp: 7, food: 0, bites: [25107, 25109, 25111, 25113, 25115, 25117] });
 });
 
 test('quest evidence retains health changes before the respawn', () => {

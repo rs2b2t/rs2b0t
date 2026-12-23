@@ -2,6 +2,9 @@ import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { reader, type InvItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
+import { Game } from '#/bot/api/game/Game.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
+import { SettingsBag } from '#/bot/runtime/Settings.js';
 import { Input } from '#/bot/input/Input.js';
 import RuneCrafter, { BankTrip } from '#/bot/scripts/RuneCrafter/RuneCrafter.js';
 
@@ -87,4 +90,22 @@ test('a ready bank that refuses the air runes still stops before withdrawing ess
     expect(finishes[0]).toContain('would not deposit (Air rune)');
     expect(click).toHaveBeenCalled();
     expect(click.mock.calls.every(call => call[0] === 556)).toBe(true);
+});
+
+test('a recipient resuming inside the altar stops before dropping noted essence', async () => {
+    const { bot, finishes, pack } = fixture();
+    bot.settings = new SettingsBag({ mode: 'Mule Recipient' });
+    pack.push({ id: 1437, name: 'Rune essence', noted: true, count: 1000, slot: 2, comId: 3214, ops: [null, null, null, null, 'Drop'] });
+    spyOn(Game, 'sceneReady').mockReturnValue(true);
+    spyOn(Game, 'tile').mockReturnValue({ x: 2845, z: 4834, level: 0 });
+    spyOn(Skills, 'level').mockReturnValue(50);
+    spyOn(Input, 'heldOp').mockImplementation((_id, slot) => { pack.splice(slot, 1); return true; });
+    try {
+        await bot.onStart();
+        await bot.loop();
+        expect(pack.find(item => item.id === 1437)?.count).toBe(1000);
+        expect(finishes).toHaveLength(1);
+    } finally {
+        bot.disposeSubscriptions();
+    }
 });

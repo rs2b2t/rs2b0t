@@ -1,7 +1,9 @@
 import { prepareItem, waitStep } from '../../engine/questSteps.js';
+import { buyOrWait } from '../../engine/provisioning.js';
 import { Equipment, gearKey } from '../../../../equipment/Equipment.js';
 import { fishingVendorFor, FISHING_SHOP_COSTS } from '../../../../acquisition/ToolAcquire.js';
 import { foodForms } from '../../../../combat/food.js';
+import { SHORTBOW } from '../../../../../data/bows.js';
 import { ITEMS_BY_ID, ITEMS_BY_NAME } from '../../../../../data/itemIndex.js';
 import { armourChoice, armourWorn } from '../../armour.js';
 import { bestBanked, bestHeld } from '../../weapons.js';
@@ -132,15 +134,19 @@ function gearCount(snap: QuestSnapshot, name: string, source: 'inv' | 'bank'): n
 /** The bow this run draws: what is worn or carried, else the best one the bank holds and the account can wield. */
 export function bowChoice(snap: QuestSnapshot): string | null {
     const usable = TB_BOWS.filter(bow => (snap.ranged ?? 99) >= bow.ranged);
-    return usable.find(bow => worn(snap, bow.name) || gearCount(snap, bow.name, 'inv') > 0)?.name
-        ?? usable.find(bow => gearCount(snap, bow.name, 'bank') > 0)?.name
-        ?? null;
+    const carried = usable.find(bow => worn(snap, bow.name) || gearCount(snap, bow.name, 'inv') > 0);
+    if (carried && arrowChoice(snap, carried.name)) return carried.name;
+    const bank = usable.find(bow => gearCount(snap, bow.name, 'bank') > 0);
+    if (bank && arrowChoice(snap, bank.name)) return bank.name;
+    return carried?.name ?? bank?.name ?? null;
 }
 
 /** The arrows this run fires: what is worn or carried, else the first the bank holds. */
-export function arrowChoice(snap: QuestSnapshot): string | null {
-    return TB_ARROWS.find(name => worn(snap, name) || held(snap, name) > 0)
-        ?? TB_ARROWS.find(name => banked(snap, name) > 0)
+export function arrowChoice(snap: QuestSnapshot, bow: string): string | null {
+    const level = TB_BOWS.find(b => b.name === bow)?.ranged ?? 0;
+    const usable = TB_ARROWS.filter(arrow => arrow.minBowLevel <= level);
+    return usable.find(({ name }) => worn(snap, name) || held(snap, name) > 0)?.name
+        ?? usable.find(({ name }) => banked(snap, name) > 0)?.name
         ?? null;
 }
 
@@ -221,7 +227,8 @@ export function prepare(snap: QuestSnapshot): QuestStep | null {
     const melee = jogre ? bestHeld(snap) ?? bestBanked(snap) : null;
     const bow = monkey ? bowChoice(snap) : null;
     const equippedBow = jogre && !melee ? TB_BOWS.find(b => worn(snap, b.name)) : undefined;
-    const arrows = monkey || equippedBow ? arrowChoice(snap) : null;
+    const plannedBow = monkey ? bow ?? SHORTBOW.name : equippedBow?.name;
+    const arrows = plannedBow ? arrowChoice(snap, plannedBow) : null;
     const kit = [melee?.name, bow, arrows].filter((name): name is string => Boolean(name));
     const rangedReady = !monkey || Boolean(bow && arrows);
     const armour = TB_ARMOUR_SLOTS.map(slot => ({ slot, piece: armourChoice(snap, slot) }));
@@ -284,11 +291,12 @@ export function prepare(snap: QuestSnapshot): QuestStep | null {
             unavailable.push(s.name);
         }
     }
-    if (monkey && !bow) {
+    const buyBow = monkey && !bow && arrows !== null && (snap.ranged ?? 99) >= SHORTBOW.level;
+    if (monkey && !bow && !buyBow) {
         unavailable.push(`any bow this account can draw at Ranged ${snap.ranged ?? '?'}`);
     }
     if (monkey && !arrows) {
-        unavailable.push('any arrows');
+        unavailable.push(`arrows usable with ${plannedBow}`);
     }
     for (const name of gearMissing) {
         if (gearCount(snap, name, 'bank') > 0) {
@@ -317,7 +325,7 @@ export function prepare(snap: QuestSnapshot): QuestStep | null {
         fromBank.push({ name: TB_NAME.COINS, qty: COIN_TARGET });
     }
     const suppliesSlots = fromBank.reduce((total, item) => {
-        const stackable = item.name === TB_NAME.COINS || TB_ARROWS.includes(item.name);
+        const stackable = item.name === TB_NAME.COINS || TB_ARROWS.some(arrow => arrow.name === item.name);
         return total + (stackable ? (held(snap, item.name) > 0 ? 0 : 1) : item.qty);
     }, 0);
     if (suppliesSlots + plan.minFree > (snap.freeSlots ?? 28)) {
@@ -347,6 +355,12 @@ export function prepare(snap: QuestSnapshot): QuestStep | null {
     }
     if (unavailable.length > 0) {
         return waitStep(`bank has none of: ${unavailable.join(', ')}`);
+    }
+    if (buyBow) {
+        return buyOrWait(snap, {
+            kind: 'buy', item: SHORTBOW.name, qty: 1, estGp: 150, bank: TB_TILE.ARDOUGNE_BANK,
+            shop: { npc: TB_NPC.HICKTON, anchor: TB_TILE.HICKTON }
+        });
     }
     // What is left is a Jiminua line and the bank does not stock it.
     const shopped = missing.find(s => s.fromJiminua);

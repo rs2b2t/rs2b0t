@@ -12,6 +12,7 @@ import { Locs } from '../../../../locs/Locs.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
+import { itemName } from '../../../../../data/itemName.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { fight } from '../trollstronghold/combat.js';
 import { talkThrough } from '../../exec/primitives.js';
@@ -20,7 +21,7 @@ import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { HERO_ID, HERO_NAMED, HERO_NPC, HERO_SHOP, HERO_TILE, onEntrana } from './areas.js';
 import { purchaseStep, type Purchasable } from './shops.js';
 import { anywhere, bankedId, foodName, heldId, wornId } from './state.js';
-import { carriedRations, FOOD_FLOAT, rationLoadout } from '../../food.js';
+import { carriedRations, FOOD_FLOAT, QUEST_FOOD_ITEMS, rationLoadout } from '../../food.js';
 
 const RUNE_WEAPON: Purchasable = { id: 1303, name: 'Rune longsword', qty: 1, sources: [{ ...HERO_SHOP.SCAVVO, gp: 55_000 }] };
 
@@ -29,14 +30,18 @@ const FIREBIRD_MS = 90_000;
 const ICE_QUEEN_TICKS = 600;
 const PLANK_TRIES = 6;
 
-/** Everything Entrana's monks allow: the gloves carry no `armour_*` category, coins and food never did. */
-function entranaKeep(): string[] {
-    return [HERO_NAMED.ICE_GLOVES.toLowerCase(), 'coins', foodName().toLowerCase()];
-}
+const ENTRANA_TOOLS = [HERO_ID.ARMBAND, HERO_ID.DUSTY_KEY, HERO_ID.JAIL_KEY, HERO_ID.GRIP_KEYS, HERO_ID.LAVA_EEL];
+const ENTRANA_ALLOWED = [...ENTRANA_TOOLS, ...QUEST_FOOD_ITEMS.map(item => item.id)];
 
-function hasEntranaSpillover(snap: QuestSnapshot): boolean {
-    const keep = entranaKeep();
-    return [...snap.inv.keys()].some(name => !keep.includes(name));
+function entranaDeposit(snap: QuestSnapshot): QuestStep | null {
+    const keepIds = [HERO_ID.ICE_GLOVES, HERO_ID.COINS, ...ENTRANA_ALLOWED.filter(id => heldId(snap, id) > 0)];
+    const keep = new Set(keepIds.map(id => itemName(id).toLowerCase()));
+    keep.add(foodName().toLowerCase());
+    if (![...snap.inv.keys()].some(name => !keep.has(name))) return null;
+    return {
+        kind: 'deposit', bank: HERO_TILE.DRAYNOR_BANK, exactKeep: true, keep: [...keep],
+        keepIds, fullBankTools: ENTRANA_TOOLS
+    };
 }
 
 // Why: The engine lowercases `inv` and `worn`, so compare normalized names or stripped equipment appears present.
@@ -249,9 +254,8 @@ export function featherStep(snap: QuestSnapshot): QuestStep | null {
         }
         return customStep('kill the Ice Queen for her gloves', killIceQueen);
     }
-    if (hasEntranaSpillover(snap)) {
-        return { kind: 'deposit', keep: entranaKeep(), bank: HERO_TILE.DRAYNOR_BANK, exactKeep: true };
-    }
+    const deposit = entranaDeposit(snap);
+    if (deposit) return deposit;
     if (wearingAnythingElse(snap)) {
         return customStep('strip the Entrana-restricted equipment', unequipAll);
     }

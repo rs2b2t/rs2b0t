@@ -87,6 +87,40 @@ test.each([1, 68])('failed bank travel never clicks a distant visible booth at F
     expect(await Banking.open()).toBe(false);
 });
 
+test.each([
+    { range: 'adjacent', replacement: new Tile(3309, 3120), opens: true },
+    { range: 'distant', replacement: new Tile(3325, 3128), opens: false }
+])('Shantay opens only a nearby chest after the first target vanishes ($range replacement)', async ({ replacement, opens }) => {
+    const stand = new Tile(3308, 3120);
+    const stale = new Tile(3325, 3136);
+    let chest = stale;
+    let open = false;
+    const clicks: Tile[] = [];
+    const logs: string[] = [];
+    const patches = [
+        spyOn(reader, 'worldTile').mockReturnValue(stand),
+        spyOn(reader, 'locs').mockImplementation(() => [{
+            id: 2693, typecode: 0, name: 'Shantay chest', ops: ['Open'], tile: chest, distance: stand.distanceTo(chest)
+        }]),
+        spyOn(Traversal, 'walkResilient').mockResolvedValue(true),
+        spyOn(Loc.prototype, 'interact').mockImplementation(function (this: Loc, op) {
+            clicks.push(this.tile());
+            open = op === 'Open' && this.distance() === 1;
+            return true;
+        }),
+        spyOn(Execution, 'delayUntil').mockImplementation(async condition => {
+            chest = replacement;
+            return condition();
+        }),
+        spyOn(reader, 'bankComId').mockImplementation(() => open ? 5382 : -1),
+        spyOn(reader, 'bankSnapshotReady').mockImplementation(() => open)
+    ];
+    restores.push(...patches.map(patch => () => patch.mockRestore()));
+
+    expect(await Banking.open({ stand, log: message => logs.push(message) }), logs.join('\n')).toBe(opens);
+    expect(clicks).toEqual(opens ? [stale, replacement] : [stale]);
+});
+
 const respawnCases = [
     { bank: 'Draynor', booth: new Tile(3091, 3242), start: new Tile(3105, 3245), timeoutTile: new Tile(3241, 3264) },
     { bank: 'Ardougne West', booth: new Tile(2615, 3331), start: new Tile(2619, 3332), timeoutTile: new Tile(3240, 3262) }

@@ -13,7 +13,7 @@ import { driveDialog } from '../../exec/primitives.js';
 import { settleScene } from '../../exec/prompts.js';
 import { holdProtection, QuestPrayerState } from '../../prayer.js';
 import { HD_ID, HD_TILE } from './areas.js';
-import { PRAYER_DOSES, shouldDrink, shouldTopUpEat } from './prayer.js';
+import { fightTier, PRAYER_DOSES, shouldDrink, shouldTopUpEat } from './prayer.js';
 import { leaveForSupplies } from './dungeon.js';
 import { bestFood } from './food.js';
 
@@ -44,15 +44,8 @@ export const IMMUNE_FORMS = new Set([RANGED_FORM, MELEE_FORM]);
 
 export const MOTHER_IDS = [1348, 1349, 1350, 1351, 1352, 1353, 1354, 1355, 1356];
 
-/** Best tier the account can cast, highest first. */
-const TIERS: readonly { suffix: string; level: number }[] = [
-    { suffix: 'blast', level: 59 },
-    { suffix: 'bolt', level: 35 },
-    { suffix: 'strike', level: 13 }
-];
-
-export function spellTier(magic: number): string | null {
-    return TIERS.find(t => magic >= t.level)?.suffix ?? null;
+export function spellTier(magic: number, junior = false): string | null {
+    return fightTier(magic, junior)?.suffix ?? null;
 }
 
 const byIds = (ids: readonly number[]): Npc | null =>
@@ -338,7 +331,7 @@ async function fightLoop(plan: FightPlan, log: (m: string) => void): Promise<boo
 /** Kill the junior. It only becomes attackable on the 4th tick of its spawn. */
 export async function fightJunior(log: (m: string) => void): Promise<boolean> {
     const magic = Skills.level('magic');
-    const tier = spellTier(magic);
+    const tier = spellTier(magic, true);
     if (!tier) {
         log(`magic ${magic} cannot cast any combat spell`);
         return false;

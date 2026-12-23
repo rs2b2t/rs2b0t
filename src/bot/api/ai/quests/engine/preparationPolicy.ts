@@ -1,4 +1,7 @@
+import { HD_STAGE } from '../defs/horror/areas.js';
 import { isBossFood } from '../defs/horror/food.js';
+import { HD_FLAG } from '../defs/horror/journal.js';
+import { NAIL_SMITHING, NAILS_NEEDED } from '../defs/horror/supplies.js';
 import { questPickaxes } from '../pickaxe.js';
 import { Skills } from '../../../skills/Skills.js';
 import { IKOV_BOWS, IKOV_OBJ } from '../defs/ikov/areas.js';
@@ -154,6 +157,10 @@ export function questPreparationRequest(
                 if (!has('Oily fishing rod', 'Blamish oil')) skill('herblore', 25);
             }
         }
+    }
+    if (id === 'horror' && count('Nails') < NAILS_NEEDED
+        && (status === 'notStarted' || (progress?.stage === HD_STAGE.STARTED && !progress.flags.has(HD_FLAG.BRIDGE)))) {
+        skill('smithing', NAIL_SMITHING);
     }
     if (id === 'ikov' && (status === 'notStarted' || (progress && progress.stage < IKOV_STAGE.KILLED_WARRIOR))) {
         const bow = IKOV_BOWS.find(({ id, name }) => stockIds ? (stockIds.get(id) ?? 0) > 0 : has(name));

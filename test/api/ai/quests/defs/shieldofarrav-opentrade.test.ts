@@ -15,6 +15,7 @@ import { arravSnapshot } from './shieldofarrav-snapshot.fixture.js';
 afterEach(() => {
     mock.restore();
     ArravHandoffState.halvesGiven = 0;
+    ArravHandoffState.gaveCert = false;
     ArravConfig.gang = 'random';
     ArravConfig.partner = '';
     resetGangCache();
@@ -117,4 +118,27 @@ describe('decideOpenTrade', () => {
         expect(decideOpenTrade({ ...base, nowMs: 90_000 })).toBe('give-up');
         expect(decideOpenTrade({ ...base, nowMs: 90_001, partnerNear: false })).toBe('give-up');
     });
+});
+
+test.each([false, true])('an open confirm screen records a certificate only if it left the pack, delivered=%s', async delivered => {
+    ArravConfig.gang = 'phoenix';
+    ArravConfig.partner = 'Partner';
+    ArravHandoffState.gaveCert = false;
+    resetGangCache();
+    const step = decide(arravSnapshot(SOA_TILE.RENDEZVOUS, SOA_STAGE.PHOENIX_JOINED, [], [[769, 2]]));
+    if (step.kind !== 'custom') throw new Error(step.kind);
+    let open = true;
+    spyOn(Trade, 'active').mockImplementation(() => open);
+    spyOn(Trade, 'onConfirmScreen').mockReturnValue(true);
+    spyOn(Trade, 'partner').mockReturnValue('Partner');
+    spyOn(Trade, 'myOffer').mockReturnValue([{ id: 769, count: 1, name: 'Certificate' }]);
+    spyOn(Trade, 'theirOffer').mockReturnValue([]);
+    spyOn(Trade, 'accept').mockImplementation(async () => { open = false; return true; });
+    spyOn(Execution, 'delayTicks').mockResolvedValue(undefined);
+    spyOn(Execution, 'delayUntil').mockImplementation(async ready => ready());
+    spyOn(Execution, 'delayUntilTicks').mockImplementation(async ready => ready());
+    spyOn(Inventory, 'used').mockReturnValue(3);
+    spyOn(Inventory, 'countById').mockImplementation(() => open || delivered ? 1 : 2);
+    expect(await step.run(() => {})).toBe(delivered);
+    expect(ArravHandoffState.gaveCert).toBe(delivered);
 });

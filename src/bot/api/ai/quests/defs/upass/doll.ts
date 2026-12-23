@@ -381,21 +381,35 @@ export async function throwDoll(log: (m: string) => void): Promise<boolean> {
     }
     // Why: no walk first. The temple floor isn't in the collision pack, so any radius approach reports unreachable from where you stand; a use-on-loc leaves the pathing to the server, which can see the floor.
     const altar = await findSceneTarget(() => locById(UP_LOC.IBAN_ALTAR, null, 16));
-    const doll = Inventory.items().find(item => item.id === UP_ITEM.DOLL.id);
-    if (!altar || !doll) {
-        log(`missing ${altar ? 'the doll of Iban' : 'the well of the damned'}`);
+    if (!altar) {
+        log('missing the well of the damned');
         return false;
     }
     const mark = GameMessages.mark();
-    if (!(await doll.useOn(altar))) {
-        log('the doll would not go on the well');
-        return false;
+    const deadline = performance.now() + 30_000;
+    while (performance.now() < deadline && insideIbanTemple(Game.tile())) {
+        const doll = Inventory.first(UP_ITEM.DOLL.id);
+        if (!doll || !(await doll.useOn(altar))) {
+            log(doll ? 'the doll would not go on the well' : 'missing the doll of Iban');
+            return false;
+        }
+        let last = Game.tile();
+        let moved = Game.tick();
+        const done = await driveBoxes(() => {
+            const tile = Game.tile();
+            const area = upassArea(tile);
+            if (area === 'mainland' || (area === 'area2' && !Inventory.contains(UP_ITEM.DOLL.id))) return true;
+            if (!tile || !insideIbanTemple(tile)) return false;
+            if (!last || !Tile.from(tile).equals(last)) {
+                last = tile;
+                moved = Game.tick();
+            }
+            return Game.tick() - moved >= 3 && Inventory.contains(UP_ITEM.DOLL.id)
+                && !GameMessages.sawSince(mark, /^You throw the doll of Iban into the pit/i);
+        }, deadline - performance.now(), [], log);
+        if (!done) break;
+        if (!insideIbanTemple(Game.tile())) return upassArea(Game.tile()) === 'area2';
     }
-    const landed = await driveBoxes(() => {
-        const area = upassArea(Game.tile());
-        return area === 'mainland' || (area === 'area2' && heldId(UP_ITEM.DOLL.id) === 0);
-    }, 30_000, [], log);
-    if (landed) return upassArea(Game.tile()) === 'area2';
     const said = GameMessages.since(mark).map(m => m.text).filter(t => !t.startsWith('get ')).slice(-3).join(' / ');
     log(`could not confirm the doll throw, heard ${said || 'nothing'}`);
     return false;

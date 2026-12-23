@@ -423,7 +423,9 @@ describe('Underground Pass decide()', () => {
             { x: 2460, z: 9693, level: 0 },
             { x: 2446, z: 9697, level: 0 }
         ]) {
-            expect(nameOf(decide(snapshot({ stage: UP_STAGE.PASSED_BRIDGE, tile })))).toContain('grid');
+            const state = { stage: UP_STAGE.PASSED_BRIDGE, tile };
+            expect(nameOf(decide(snapshot({ ...state, carried: [UP_ITEM.ROPE.id] })))).toContain('grid');
+            expect(nameOf(decide(snapshot(state)))).toContain('bridge lever');
         }
     });
 
@@ -464,6 +466,36 @@ describe('Underground Pass decide()', () => {
             expect(nameOf(decide(snapshot({ ...state, tile: UP_TILE.TUNNEL_TO_DWARVES }))))
                 .toContain(count === 3 ? 'sealed chest' : 'kill a demon');
         }
+    });
+
+    test('stage three re-entry checks the bank before declaring a melee weapon missing', () => {
+        const state = {
+            stage: UP_STAGE.ENTERED_SECOND_AREA, flags: [UP_FLAG.STARTED, UP_FLAG.ARROW_PARTS],
+            tile: { x: 3211, z: 3508, level: 0 },
+            carried: [1359, [995, 877], [954, 3], [882, 10], 590, 952, 1925, [1901, 8], 841] satisfies Stack[],
+            carriedNames: ['rune axe', 'shortbow'], wornNames: ['adamant platebody', 'adamant platelegs'], wornIdList: [1123, 1073]
+        };
+        expect(decide(snapshot({ ...state, bankKnown: false }))).toMatchObject({ kind: 'scanBank', bank: UP_TILE.ARDOUGNE_BANK });
+        expect(decide(snapshot({ ...state, banked: [1333], bank: new Map([[WEAPON, 1]]) }))).toMatchObject({
+            kind: 'withdraw', items: [{ name: 'Rune scimitar', qty: 1 }]
+        });
+        expect(reasonOf(decide(snapshot(state)))).toContain('melee weapon');
+        const armed = snapshot({
+            ...state, bankKnown: false, wornNames: [...state.wornNames, WEAPON], wornIdList: [1123, 1073, 1333]
+        });
+        expect(nameOf(decide(armed))).toBe('cross the wall into West Ardougne');
+    });
+
+    test('stage three re-entry draws food without topping up two ropes and nine arrows', () => {
+        const invIds = counts([1359, [995, 796], 841, 1623, [560, 66], [882, 9], 590, 952, 1925, [954, 2], [454, 26], [884, 396]]);
+        const snap = snapshot({
+            stage: UP_STAGE.ENTERED_SECOND_AREA, flags: [UP_FLAG.STARTED, UP_FLAG.ARROW_PARTS],
+            tile: { x: 2614, z: 3297, level: 0 }, invIds, wornNames: ['black sword'], wornIdList: [1159, 1283, 1123, 1073],
+            banked: [[995, 2249313], [882, 681], [1891, 575]]
+        });
+        expect(decide(snap)).toMatchObject({ kind: 'withdraw', items: [{ id: 1891, qty: 8 }], bank: UP_TILE.ARDOUGNE_BANK });
+        invIds.set(1891, 8);
+        expect(nameOf(decide({ ...snap, tile: ARDOUGNE }))).toBe('cross the wall into West Ardougne');
     });
 
     test('stage seven replaces a lost spade before re-entering the pass', () => {

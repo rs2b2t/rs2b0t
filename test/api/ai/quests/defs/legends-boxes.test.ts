@@ -3,9 +3,10 @@ import { afterAll, beforeEach, expect, test } from 'bun:test';
 import { InvItem, Inventory } from '#/bot/api/inventory/Inventory.js';
 import { ARDRIGAL } from '#/bot/api/ai/quests/data/jungleHerbs.js';
 import { LQ_ID, LQ_TILE } from '#/bot/api/ai/quests/defs/legends/areas.js';
-import { askForSeeds, finishBraveryPotion } from '#/bot/api/ai/quests/defs/legends/shaman.js';
+import { askForSeeds, finishBraveryPotion, speakToUngadulu, summonDemon } from '#/bot/api/ai/quests/defs/legends/shaman.js';
 import { actions, reader } from '#/bot/adapter/ClientAdapter.js';
 import { Game } from '#/bot/api/game/Game.js';
+import { Loc } from '#/bot/api/model/Loc.js';
 import { Npc } from '#/bot/api/model/Npc.js';
 import { Reach } from '#/bot/api/walking/Reach.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
@@ -221,6 +222,83 @@ test('bravery potion resumes the main mix and result boxes when chat is empty', 
         expect(await finishBraveryPotion(ARDRIGAL, mixture.id, () => {})).toBe(true);
         expect(pack.map(i => i.id)).toEqual([739]);
         expect(chain).toBeEmpty();
+    } finally {
+        undo.forEach(fn => fn());
+    }
+});
+
+test.each([true, false])('the fire wall prompts for attention before Ungadulu questions (questions offered: %p)', async questions => {
+    chain = [];
+    const tile = LQ_TILE.FIRE_WALL_WEST;
+    const attention = "Attract the shaman's attention.";
+    const who = 'Who are you?';
+    const water = 'Where do I get pure water from?';
+    const menus = [['Leap out of the flaming octagram.', attention]];
+    if (questions) menus.push([water, who], [water]);
+    const choices: string[] = [];
+    const undo = [
+        stubProps(Game, { tile: () => tile }),
+        stubProps(Traversal, { walkResilient: async () => true }),
+        stubProps(reader, { locs: () => [{ typecode: 0, id: 1, name: 'Fire Wall', ops: ['Investigate'], tile, distance: 0 }] }),
+        stubProps(Loc.prototype, { interact: async op => op === 'Investigate' }),
+        stubProps(ChatDialog, {
+            isOpen: () => menus.length > 0,
+            options: () => menus[0] ?? [],
+            chooseOption: async selected => {
+                choices.push(selected ?? '');
+                menus.shift();
+                return true;
+            }
+        })
+    ];
+    try {
+        const log: string[] = [];
+        const result = await speakToUngadulu(m => log.push(m));
+        expect(choices, log.join('\n')).toEqual(questions ? [attention, who, water] : [attention]);
+        expect(result).toBe(questions);
+    } finally {
+        undo.forEach(fn => fn());
+    }
+});
+
+test.each([true, false])('a refused bowl crossing never falls back to Touch before the demon fight (wall clears: %p)', async clears => {
+    chain = [];
+    let tile = LQ_TILE.FIRE_WALL_WEST;
+    const events: string[] = [];
+    const bowl = new InvItem({ id: 726, slot: 4, count: 1, name: '', comId: 3214, ops: [] });
+    const book = new InvItem({ id: 730, slot: 13, count: 1, name: '', comId: 3214, ops: [] });
+    let summoned = false;
+    const undo = [
+        stubProps(performance, { now: () => ticks * 600 }),
+        stubProps(Execution, { delayUntil: async (done, ms = 6000) => {
+            if (!done()) ticks += ms / 600;
+            return done();
+        } }),
+        stubProps(Game, { tile: () => tile }),
+        stubProps(Traversal, { walkResilient: async () => true }),
+        stubProps(Inventory, { items: () => [bowl, book] }),
+        stubProps(reader, {
+            locs: () => [{ typecode: 0, id: 2908, name: 'Fire Wall', ops: ['Touch', 'Investigate'], tile, distance: 0 }],
+            npcs: () => [{ id: 1, index: 1, name: summoned ? 'Nezikchened' : 'Ungadulu', anim: -1, level: 0, size: 1,
+                tile: LQ_TILE.UNGADULU, distance: 3, ops: [], inCombat: false, health: 1, totalHealth: 1, faceEntity: -1 }]
+        }),
+        stubProps(Loc.prototype, { interact: op => { events.push(op); return true; } }),
+        stubProps(bowl, { useOn: target => {
+            if (!(target instanceof Loc) || target.id !== 2908) return false;
+            events.push('splash');
+            if (clears && events.length === 2) tile = LQ_TILE.OCTAGRAM_INSIDE;
+            return true;
+        } }),
+        stubProps(book, { useOn: target => {
+            summoned = target instanceof Npc && target.name === 'Ungadulu';
+            return summoned;
+        } })
+    ];
+    try {
+        const result = await summonDemon(() => {});
+        expect(events, `${ticks * 600}ms at the wall`).toEqual(['splash', 'splash']);
+        expect(result).toBe(clears);
+        expect(summoned).toBe(clears);
     } finally {
         undo.forEach(fn => fn());
     }

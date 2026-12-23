@@ -245,8 +245,8 @@ describe('tbwt ranged kit', () => {
         expect(bowChoice(snap({ bank: bows, ranged: 31 }))).toBe('Maple shortbow');
     });
 
-    test('a bow already worn is the one used, whatever the bank holds', () => {
-        expect(bowChoice(snap({ bank: bows, worn: ['Willow longbow'] }))).toBe('Willow longbow');
+    test('keeps a worn bow that can fire the available arrows', () => {
+        expect(bowChoice(snap({ bank: bows, worn: ['Willow longbow', 'Mithril arrow'] }))).toBe('Willow longbow');
     });
 
     test('nothing wieldable reads as no bow at all', () => {
@@ -254,14 +254,83 @@ describe('tbwt ranged kit', () => {
         expect(bowChoice(snap())).toBeNull();
     });
 
-    test('arrows fall back down the tiers', () => {
-        expect(arrowChoice(snap({ bank: [['Rune arrow', 500], ['Adamant arrow', 500]] }))).toBe('Adamant arrow');
-        expect(arrowChoice(snap({ bank: [['Rune arrow', 500]] }))).toBe('Rune arrow');
-        expect(arrowChoice(snap({ bank: [['Bronze arrow', 500]] }))).toBe('Bronze arrow');
-        expect(arrowChoice(snap())).toBeNull();
+    test('arrows fall back down the tiers the bow can fire', () => {
+        expect(arrowChoice(snap({ bank: [['Rune arrow', 500], ['Adamant arrow', 500]] }), 'Magic shortbow')).toBe('Adamant arrow');
+        expect(arrowChoice(snap({ bank: [['Rune arrow', 500]] }), 'Yew shortbow')).toBe('Rune arrow');
+        expect(arrowChoice(snap({ worn: ['Rune arrow'], bank: [['Mithril arrow', 500]] }), 'Maple longbow')).toBe('Mithril arrow');
+        expect(arrowChoice(snap({ bank: [['Steel arrow', 500]] }), 'Oak shortbow')).toBe('Steel arrow');
+        expect(arrowChoice(snap({ bank: [['Bronze arrow', 500]] }), 'Shortbow')).toBe('Bronze arrow');
+        expect(arrowChoice(snap(), 'Shortbow')).toBeNull();
     });
 
     const sandwich = { lubufu: TB_LUBUFU.COMPLETE, tiadeche: TB_TIADECHE.REQUEST_MANUAL, tamayu: TB_TAMAYU.COMPLETE, tinsay: TB_TINSAY.FETCH_SANDWICH };
+
+    test('the monkey hunt replaces worn Rune arrows with Iron before firing a Shortbow', () => {
+        const armour = ['Adamant full helm', 'Rune platebody', 'Rune platelegs'];
+        const state = snap({
+            ...sandwich, agility: true, spear: true,
+            worn: [...armour, 'Shortbow', 'Rune arrow'],
+            inv: [['seaweed', 1], ['shark', 6], ['coins', 395], ['dragon longsword', 1], ['raw karambwanji', 9]],
+            invIds: [[2372, 1], [2376, 1], [385, 6], [2396, 1], [1275, 1], [3150, 9], [401, 1], [995, 395], [1305, 1], [1540, 1]],
+            bank: [['Yew shortbow', 1295], ['Steel arrow', 801], ['Iron arrow', 762], ['Bronze arrow', 9]],
+            bankIds: [[68, 1295], [886, 801], [884, 762], [882, 9]]
+        });
+        state.tile = { x: 2837, z: 3031, level: 0 };
+        expect(decide(state)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Iron arrow', qty: 200 }] });
+        expect(decide(withOneDrawn(state, 884, 'Iron arrow'))).toMatchObject({ kind: 'custom', name: 'wear Iron arrow' });
+        const worn = new Set([...armour, 'Shortbow', 'Iron arrow'].map(name => name.toLowerCase()));
+        const inv = new Map(state.inv).set('rune arrow', 60);
+        expect(decide({ ...state, worn, inv })).toMatchObject({ kind: 'custom', name: 'shoot a monkey for its corpse' });
+    });
+
+    test('the monkey hunt buys a shortbow when the bank only has unstrung yew shortbows', () => {
+        const armour = ['Adamant full helm', 'Rune platebody', 'Rune platelegs'];
+        const state = snap({
+            ...sandwich, agility: true, spear: true, ranged: 60,
+            worn: [...armour, 'Dragon longsword', 'Dragonfire shield', 'Rune arrow'],
+            inv: [['seaweed', 1], ['shark', 6], ['coins', 339]],
+            invIds: [[401, 1], [385, 6], [995, 339]],
+            bank: [['Yew shortbow', 1295], ['Steel arrow', 801], ['Iron arrow', 762]],
+            bankIds: [[68, 1295], [886, 801], [884, 762]]
+        });
+        state.tile = { x: 2615, z: 3332, level: 0 };
+        expect(decide({ ...state, bankKnown: false }).kind).toBe('scanBank');
+        expect(decide(state)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Iron arrow', qty: 200 }] });
+        state.worn.delete('rune arrow');
+        state.worn.add('iron arrow');
+        expect(decide(state)).toMatchObject({ kind: 'buy', item: 'Shortbow', qty: 1, shop: { npc: 'Hickton' } });
+        expect(decide(withOneDrawn(state, 841, 'Shortbow'))).toMatchObject({ kind: 'custom', name: 'wear Shortbow' });
+        const worn = new Set([...armour, 'Shortbow', 'Iron arrow'].map(name => name.toLowerCase()));
+        expect(decide({ ...state, worn })).toMatchObject({ kind: 'custom', name: 'shoot a monkey for its corpse' });
+    });
+
+    test('the monkey hunt waits if the only arrows are too strong for a Shortbow', () => {
+        const state = snap({
+            ...sandwich, worn: [...TB_ARMOUR, 'Rune arrow'],
+            bank: [['Steel arrow', 801]],
+            inv: DRESSED.inv, invIds: [[401, 1]]
+        });
+        expect(decide(state)).toMatchObject({ kind: 'wait', reason: expect.stringContaining('Shortbow') });
+        state.worn.add('shortbow');
+        expect(decide(state)).toMatchObject({ kind: 'wait', reason: expect.stringContaining('Shortbow') });
+    });
+
+    test('the monkey hunt draws a stronger bow when only Rune arrows are available', () => {
+        const state = snap({
+            ...sandwich, worn: [...TB_ARMOUR, 'Shortbow', 'Rune arrow'],
+            bank: [['Yew shortbow', 1]], bankIds: [[857, 1]],
+            inv: DRESSED.inv, invIds: [[401, 1]]
+        });
+        expect(decide(state)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Yew shortbow', id: 857, qty: 1 }] });
+    });
+
+    test('the monkey hunt waits when the shortbow is unaffordable', () => {
+        const state = snap({
+            ...sandwich, worn: [...TB_ARMOUR, 'Iron arrow'],
+            inv: [['seaweed', 1], ['lobster', 6], ['coins', 20]], invIds: [[401, 1], [379, 6], [995, 20]]
+        });
+        expect(decide({ ...state, bankCoins: 0 })).toMatchObject({ kind: 'wait', reason: expect.stringContaining('gp') });
+    });
 
     test('the monkey hunt withdraws the strung Magic shortbow and proceeds to wear it', async () => {
         const state = snap({

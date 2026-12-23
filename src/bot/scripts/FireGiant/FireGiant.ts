@@ -53,6 +53,7 @@ const BANK_HEAL_TO = 0.9;
 
 const RE_ENGAGE_MS = 4000;
 const TAKEN_SKIP_MS = 15_000;
+const EMPTY_SAFESPOT_MS = 3 * 60_000;
 
 const LOOT_BURST_MAX = 8;
 const LOOT_SKIP_MS = 30_000;
@@ -959,7 +960,25 @@ class Fight implements Task {
     private engagedHealth = -1;
     private skip = new Map<number, number>();
     private specialRetryAt = 0;
+    private emptySince: number | null = null;
+    private lastEmptyPoll = 0;
     constructor(private bot: FireGiant, private readonly useSpecial: boolean) {}
+
+    private async waitForGiants(now: number): Promise<void> {
+        this.bot.setStatus('waiting for a free fire giant');
+        if (this.emptySince === null || now - this.lastEmptyPoll > 10_000) this.emptySince = now;
+        this.lastEmptyPoll = now;
+        if (now - this.emptySince < EMPTY_SAFESPOT_MS) return;
+
+        this.emptySince = null;
+        if (!retreated && !SAFESPOT.equals(SAFESPOT_FALLBACK) && sameRoom(SAFESPOT, SAFESPOT_FALLBACK)) {
+            retreated = true;
+            this.bot.log(`no free fire giants at ${SAFESPOT}, trying ${SAFESPOT_FALLBACK}`);
+            await quickReturnToSafespot(this.bot);
+            return;
+        }
+        ScriptRunner.fail(`no free fire giants at ${activeSafespot()} for ${EMPTY_SAFESPOT_MS / 60_000} minutes`);
+    }
 
     private async attack(giant: Npc, continuing = false): Promise<boolean> {
         let sendAttack = !continuing;
@@ -988,7 +1007,7 @@ class Fight implements Task {
         if (usesSafespot() && !atSafespot()) {
             return false;
         }
-        return fieldGiants().length > 0;
+        return usesSafespot() || fieldGiants().length > 0;
     }
     async execute(): Promise<void> {
         this.bot.setStatus('fighting fire giants');
@@ -998,6 +1017,7 @@ class Fight implements Task {
                 return;
             }
             const giants = fieldGiants();
+            if (giants.length) this.emptySince = null;
             const killed = this.targetIdx !== null && !giants.some(g => g.index === this.targetIdx);
             const recoverArrows = killed && usingArrows() && !Inventory.isFull();
             // Hand back to the loop so BankRun can restock, this inner cycle
@@ -1099,7 +1119,10 @@ class Fight implements Task {
             const candidates = giants.filter(g => inAttackRange(g) && (!usesSafespot() || (this.skip.get(g.index) ?? 0) < now));
             const target = candidates.sort((a, b) => pickOrder({ targetsMe: a.targetsMe(), x: a.tile().x, distance: a.distance() }, { targetsMe: b.targetsMe(), x: b.tile().x, distance: b.distance() }, usesSafespot()))[0];
             if (!target) {
-                if (!giants.length) return;
+                if (!giants.length) {
+                    if (usesSafespot()) await this.waitForGiants(now);
+                    return;
+                }
                 await Execution.delayTicks(1);
                 continue;
             }

@@ -38,6 +38,9 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
 function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
     const mine = gang();
+    if (ArravConfig.awaitingReplacement) {
+        return { kind: 'wait', cooperative: true, reason: ArravConfig.partner ? `waiting for ${ArravConfig.partner} to accept help` : 'waiting for a replacement to finish the certificate trade' };
+    }
     if (mine === 'phoenix' && inPhoenixHq(snap.tile) && heldId(snap, SOA_ID.SHIELD_PHOENIX) > 0) {
         return customStep('leave the Phoenix hideout with the shield half', leaveHideout);
     }
@@ -66,6 +69,11 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         return customStep('recover the Phoenix weapon-store key', recoverStoreKey);
     }
 
+    if (mine === 'blackarm' && stage === SOA_STAGE.BLACKARM_JOINED && certsHeld(snap) + certsBanked(snap) > 0
+        && ArravConfig.partnerCertificates === 0 && ArravHandoffState.halvesGiven * 2 >= (ArravConfig.partnerCertTarget ?? 2)) {
+        return { kind: 'wait', cooperative: true, reason: `waiting for ${ArravConfig.partner} to mint certificates` };
+    }
+
     const handoff = decideHandoff({
         gang: mine,
         stage,
@@ -78,14 +86,21 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         partnerConfigured: ArravConfig.partner.trim().length > 0,
         partnerStage: ArravConfig.partnerStage,
         partnerHasKey: ArravConfig.partnerHasKey,
+        partnerCertificates: ArravConfig.partnerCertificates,
+        partnerCertTarget: ArravConfig.partnerCertTarget,
         halvesGiven: ArravHandoffState.halvesGiven,
         gaveCert: ArravHandoffState.gaveCert
     });
     if (handoff) {
-        return handoffStep(handoff, mine);
+        return handoffStep(handoff, mine, snap);
     }
 
-    const certs = certStep(snap, mine);
+    if (mine === 'phoenix' && ArravConfig.partnerStage !== undefined && ArravConfig.partnerStage < SOA_STAGE.BLACKARM_JOINED
+        && certsHeld(snap) + certsBanked(snap) > 0 && !ArravHandoffState.gaveCert) {
+        return { kind: 'wait', cooperative: true, reason: `waiting for ${ArravConfig.partner} to join Black Arm` };
+    }
+    const joined = stage === SOA_STAGE.PHOENIX_JOINED || stage === SOA_STAGE.BLACKARM_JOINED;
+    const certs = joined ? certStep(snap, mine) : null;
     if (certs) {
         return certs;
     }

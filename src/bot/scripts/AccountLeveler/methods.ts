@@ -280,9 +280,9 @@ function withFood(s: LevelerSnapshot, plan: ActivityPlan): ActivityPlan {
     return { ...plan, food, needs: [...plan.needs, { item: food, count: 24, carry: 12 }] };
 }
 
-export function methodFor(s: LevelerSnapshot, objective: string, memory: SessionMemory, random: () => number): ActivityPlan | null {
+export function methodFor(s: LevelerSnapshot, objective: string, memory: SessionMemory, random: () => number, onCrowded?: () => void): ActivityPlan | null {
     const selected = (objective === 'prayer' ? bankedPrayerPlan(s) : null) ?? selectMethod(s, objective, memory, random);
-    const plan = selected && locateMethod(s, selected, memory, random);
+    const plan = selected && locateMethod(s, selected, memory, random, onCrowded);
     let next = plan?.script === 'RoguesPurse' ? s.target : nextMilestone(s, objective);
     if (plan?.meleeMilestone !== undefined && plan.settings.meleeStyle === objective) {
         next = Math.min(plan.meleeMilestone, next ?? plan.meleeMilestone);

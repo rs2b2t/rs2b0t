@@ -2,16 +2,19 @@ import { reader } from '../../../../../adapter/ClientAdapter.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
+import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs } from '../../../../locs/Locs.js';
 import type { Loc } from '../../../../model/Loc.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal, type WalkResilientOptions } from '../../../../walking/Traversal.js';
 import Tile from '../../../../../geometry/Tile.js';
+import type { CustomStepProgress } from '../../engine/types.js';
 import { findSceneTarget } from '../../exec/prompts.js';
+import { QUEST_FOOD_ITEMS } from '../../food.js';
 import { REGICIDE_POCKETS, REGICIDE_SEAMS } from './seams.js';
 
-export type TirannwnTravelOptions = Pick<WalkResilientOptions, 'useTeleportCatalog' | 'policy'>;
+export type TirannwnTravelOptions = Pick<WalkResilientOptions, 'useTeleportCatalog' | 'policy'> & { quarryRun?: CustomStepProgress };
 
 export interface RegicideSeam {
     /** `forest` needs quest stage 8; `gate` southbound needs stage 13. The rest are always open. */
@@ -129,22 +132,32 @@ const CROSS_FAILS = 3;
 /** `regicide_trap_hand_holds`, the way out of a spike pit. */
 const HAND_HOLDS = 3927;
 const PIT_DAMAGE = 15;
+// Why: Reserve 16 HP for combat at the quarry on top of the return pitfall.
+const QUARRY_DAMAGE = 16;
 
-async function readyToJump(log: (m: string) => void): Promise<boolean> {
+async function readyToJump(log: (m: string) => void, quarryRun?: CustomStepProgress): Promise<boolean> {
     let hp = Skills.effective('hitpoints');
-    while (hp <= PIT_DAMAGE) {
-        if (hp <= 0 || Skills.level('hitpoints') <= PIT_DAMAGE || EventSignal.pending()) return false;
+    while (!EventSignal.pending()) {
+        const noFood = quarryRun && !Inventory.items().some(item => !item.noted && QUEST_FOOD_ITEMS.some(food => food.id === item.id));
+        const damage = PIT_DAMAGE + (noFood ? QUARRY_DAMAGE : 0);
+        if (hp > damage) return true;
+        if (hp <= 0 || Skills.level('hitpoints') <= damage) return false;
         await Sustain.run();
         if (Skills.effective('hitpoints') === hp) {
             log(`resting at ${hp} HP before the pitfall`);
             await Execution.delayUntil(() => EventSignal.pending() || Skills.effective('hitpoints') !== hp, 90_000);
         }
         const next = Skills.effective('hitpoints');
-        if (next <= hp || EventSignal.pending()) return false;
+        if (EventSignal.pending()) {
+            if (quarryRun) quarryRun.interruptedHealHp = hp;
+            return false;
+        }
+        if (next <= hp) return false;
         Execution.noteProgress();
+        if (quarryRun) quarryRun.progressAt = Date.now();
         hp = next;
     }
-    return !EventSignal.pending();
+    return false;
 }
 
 // Why: `pocketAt` returns undefined outside Tirannwn, while the graph calls that region ARDOUGNE; normalize them before checking arrival.
@@ -212,7 +225,10 @@ async function crossSeam(leg: SeamLeg, log: (m: string) => void, options: Tirann
             log(`no ${leg.seam.loc} at (${leg.seam.x},${leg.seam.z}) — retrying`);
             continue;
         }
-        if (leg.seam.kind === 'pit' && !(await readyToJump(log))) return 'unsafe';
+        if (leg.seam.kind === 'pit') {
+            const quarryRun = leg.to.pocket === 'quarry' ? options.quarryRun : undefined;
+            if (!(await readyToJump(log, quarryRun))) return 'unsafe';
+        }
         if (!(await loc.interact(leg.seam.op))) {
             continue;
         }

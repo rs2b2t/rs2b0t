@@ -96,6 +96,7 @@ export interface HandoffSpec {
     /** Display name of that object, for the offer click. */
     name: string;
     giving: boolean;
+    givingCount?: number;
     /** Log prefix, e.g. `give-key`. */
     label: string;
     log: (m: string) => void;
@@ -111,7 +112,7 @@ export async function runHandoff(spec: HandoffSpec): Promise<boolean> {
     // Why: an item moved into the offer is gone from the pack view, so a give is believed only once the window is shut and the pack reads back.
 
     // Why: the baseline is taken with no window open, because declining an open trade to grab one kills the partner's handshake.
-    const before = Trade.active() ? null : Inventory.countById(id);
+    const before = Trade.active() ? spec.givingCount ?? null : Inventory.countById(id);
     const packReadable = (): boolean => Inventory.used() > 0;
     const landed = (): boolean => {
         const now = Inventory.countById(id);

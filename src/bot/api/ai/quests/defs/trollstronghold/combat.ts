@@ -51,7 +51,6 @@ class Protection {
 
 // Why: a fixed on-at-A-off-at-B window is wrong at one end; the throwers are behind you before the stronghold door and prayer burnt after that is prayer the fight inside doesn't get.
 // Why: the walker pumps `Sustain` every pass, so borrowing the hook for the walk gives a per-tick check: up while something is shooting, down when nothing is.
-// Why: the host's own hook (eating) still runs first; a prayer already holding costs nothing, food does.
 
 /** Run `walk` with a protection prayer that tracks the threat. */
 export async function protectedWalk(
@@ -62,19 +61,19 @@ export async function protectedWalk(
 ): Promise<boolean> {
     const guard = new Protection(kind);
     const host = Sustain.hook;
-    let armed = false;
+    const previousProtection = QuestPrayerState.held;
     Sustain.set(async () => {
         // The crossing drains too, so the same rule applies out here.
         if (guard.usable && needsSip(Prayer.points(), Prayer.max()) && (await sipPrayer(log))) {
             return;
         }
-        if (threat()) {
-            if (!armed && (await guard.hold())) {
-                armed = true;
+        const nearby = threat();
+        if (QuestPrayerState.current) holdProtection(nearby ? kind : previousProtection);
+        if (nearby) {
+            if (await guard.hold()) {
                 log(`holding Protect from ${kind === 'missiles' ? 'Missiles' : kind}`);
             }
-        } else if (armed) {
-            armed = false;
+        } else if (guard.up()) {
             await guard.clear();
             log(`dropping Protect from ${kind === 'missiles' ? 'Missiles' : kind} — nothing in range`);
         }
@@ -84,6 +83,7 @@ export async function protectedWalk(
         return await walk();
     } finally {
         Sustain.set(host);
+        holdProtection(previousProtection);
         await guard.clear();
     }
 }

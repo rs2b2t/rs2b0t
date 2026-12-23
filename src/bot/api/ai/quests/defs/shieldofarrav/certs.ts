@@ -62,26 +62,14 @@ export function curatorStep(snap: QuestSnapshot, gang: ArravGang): QuestStep | n
 export function certStep(snap: QuestSnapshot, gang: ArravGang): QuestStep | null {
     const held = certsHeld(snap);
     const banked = certsBanked(snap);
-    const target = Math.max(1, ArravConfig.certTarget);
-    // Why: only the phoenix bot reaches Straven and the curator unaided, so only it mints and only it is held to the stockpile target.
-    // Why: Solo accounts cannot produce a second certificate, so do not wait for partner stock.
-    const minting = gang === 'phoenix' && ArravConfig.partner.trim().length > 0;
-    // Why: test the total across pack and bank; a predicate that flips as certificates move makes the deposit and the withdraw undo each other every tick.
-    // Why: handing the partner its certificate ends minting whatever the total reads, since giving one away drops it below target again.
-    const doneMinting = !minting || ArravHandoffState.gaveCert || held + banked >= target;
-
-    if (doneMinting) {
-        if (held > 0) {
-            return customStep('claim the reward from King Roald', redeemCertificate);
-        }
-        if (banked > 0) {
-            // Why: withdraw 2 while a partner is owed one: redeem one, trade the other, and a trade can only offer from the pack.
-            const owed = ArravConfig.partner.trim().length > 0 && !ArravHandoffState.gaveCert && gang === 'phoenix';
-            const qty = owed ? Math.min(2, banked) : 1;
-            return {
-                kind: 'withdraw',
-                items: [{ name: 'Certificate', qty, id: SOA_ID.CERTIFICATE }]
-            };
+    if (gang === 'blackarm' && ArravConfig.partnerCertificates === 0 && !ArravHandoffState.gaveCert) return null;
+    const owed = gang === 'phoenix' && !!ArravConfig.partner.trim() && !ArravHandoffState.gaveCert
+        && !ArravConfig.partnerCertificates;
+    if (!owed && held > 0) return customStep('claim the reward from King Roald', redeemCertificate);
+    if (!owed || held + banked >= Math.max(2, ArravConfig.certTarget)) {
+        const qty = owed ? 2 - held : 1;
+        if (qty > 0 && banked >= qty) {
+            return { kind: 'withdraw', items: [{ name: 'Certificate', qty, id: SOA_ID.CERTIFICATE }] };
         }
         return null;
     }

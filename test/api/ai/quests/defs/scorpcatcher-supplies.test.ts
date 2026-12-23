@@ -6,6 +6,8 @@ import {
     TAVERLEY_FOOD_HP, TAVERLEY_FOODS, foodHealHeld, taverleySupplies
 } from '#/bot/api/ai/quests/defs/scorpcatcher/supplies.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
+import { QuestFood } from '#/bot/api/ai/quests/food.js';
+import { SHOP_DB } from '#/bot/data/shopdb.js';
 
 import { snap } from './scorpcatcher-snapshot.fixture.js';
 
@@ -57,6 +59,28 @@ describe('Scorpion Catcher Taverley supplies', () => {
         expect(step?.kind).toBe('buy');
         expect(step?.kind === 'buy' && step.item).toBe(SC_ITEM.ANTIPOISON);
         expect(step?.kind === 'buy' && step.estGp).toBe(ANTIPOISON_GP);
+    });
+
+    test.each([
+        { food: 'Bread', x: 2902, z: 3147 },
+        { food: 'Cake', x: 2905, z: 3145 }
+    ])('stage 2 at Musa Point targets a shop that stocks Antipoison(3) with %o', ({ food, x, z }) => {
+        const s = stocked([['coins', 1058], ['swordfish', 5], [food.toLowerCase(), 8]]);
+        s.tile = { x, z, level: 0 };
+        const previous = QuestFood.name;
+        QuestFood.name = food;
+        try {
+            const step = decide(s);
+            if (step.kind !== 'buy') throw new Error(`expected antipoison purchase, got ${step.kind}`);
+            expect(step.item).toBe('Antipoison(3)');
+            expect(step.qty).toBe(1);
+            const sellers = Object.values(SHOP_DB).filter(shop =>
+                shop.items.some(item => item.name === step.item && item.baseline >= step.qty));
+            expect(sellers.flatMap(shop => shop.keepers)).toContain(step.shop.npc);
+            expect(step.shop.anchor).toMatchObject({ x: 2767, z: 3122, level: 0 });
+        } finally {
+            QuestFood.name = previous;
+        }
     });
 
     test('a run restarted underground carries on without the check', () => {

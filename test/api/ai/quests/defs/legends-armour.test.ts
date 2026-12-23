@@ -35,6 +35,31 @@ test('stage 0 withdraws and equips the Dragonfire shield when it is the only shi
     expect(dressForCombat(state)).toBeNull();
 });
 
+test('stage 0 equips the shield and resumes provisioning without a usable helm', () => {
+    spyOn(Skills, 'level').mockReturnValue(70);
+    spyOn(Quests, 'status').mockImplementation(name => name === 'Lost City' ? 'complete' : 'unknown');
+    const invIds = new Map([[954, 2], [882, 9], [861, 1], [995, 5000], [379, 4]]);
+    const wornIds = new Set([1305, 1127, 1093]);
+    const bankIds = new Map([[579, 1], [1506, 1], [3057, 1], [1540, 1], [2890, 1]]);
+    const state = snap({ journal: 'notStarted', stage: 0, tile: { x: 2945, z: 3368, level: 0 },
+        inv: new Map([['coins', 5000], ['lobster', 4]]), invIds, wornIds, bankIds });
+
+    expect(decide(state)).toMatchObject({ kind: 'withdraw', items: [{ id: 1540, qty: 1 }] });
+    bankIds.delete(1540);
+    invIds.set(1540, 1);
+    expect(decide(state)).toEqual({ kind: 'equip', item: 'Dragonfire shield' });
+    invIds.delete(1540);
+    wornIds.add(1540);
+    expect(decide(state)).toMatchObject({ kind: 'buy', item: 'Soul rune' });
+});
+
+test('checks the bank and takes a usable helm before skipping the slot', () => {
+    spyOn(Skills, 'level').mockReturnValue(40);
+    const state = snap({ wornIds: new Set([1333, 1127, 1093, 1540]), bankIds: new Map([[1163, 1]]) });
+    expect(dressForCombat({ ...state, bankKnown: false })?.kind).toBe('scanBank');
+    expect(dressForCombat(state)).toMatchObject({ kind: 'withdraw', items: [{ id: 1163, qty: 1 }] });
+});
+
 test('withdraws lower armor when Rune is not owned', () => {
     spyOn(Skills, 'level').mockReturnValue(70);
     const step = dressForCombat(snap({ bankIds: new Map([[1111, 1]]) }));

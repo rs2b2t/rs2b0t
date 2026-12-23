@@ -9,6 +9,10 @@ import { DirectNavigator } from '#/bot/event/webwalk/DirectNavigator.js';
 import Tile from '#/bot/geometry/Tile.js';
 import { Input } from '#/bot/input/Input.js';
 import { SettingsBag } from '#/bot/runtime/Settings.js';
+import { RandomEvents } from '#/bot/runtime/randomevents/RandomEvents.js';
+import { ScriptContext } from '#/bot/runtime/ScriptContext.js';
+import { ScriptRunner } from '#/bot/runtime/ScriptRunner.js';
+import { Supervisor } from '#/bot/runtime/Supervisor.js';
 import FireGiant from '#/bot/scripts/FireGiant/FireGiant.js';
 import { DEFAULT_MELEE_TILE, DEFAULT_SAFESPOT } from '#/bot/scripts/FireGiant/FireGiantLogic.js';
 import { stubProps } from '../../lib/stubSingletons.js';
@@ -27,6 +31,66 @@ function giant(index: number, x: number, z: number): NpcSnapshot {
         tile, distance: DEFAULT_SAFESPOT.distanceTo(tile), ops: ['Attack'], inCombat: false, health: 0, totalHealth: 0
     };
 }
+
+test.each([
+    { label: 'reports a persistently empty room before the watchdog restarts', spawnTick: null, fallback: true },
+    { label: 'waits for a normal respawn in place', spawnTick: 20, fallback: false },
+    { label: 'attacks a free giant from the fallback after a long wait', spawnTick: 320, fallback: true }
+])('ranged safespot $label', async ({ spawnTick, fallback }) => {
+    const bot = new FireGiant();
+    let now = 1_000_000;
+    let here = new Tile(2568, 9892);
+    const walks: Tile[] = [];
+    const attacks: number[] = [];
+    const failures: string[] = [];
+    const targets: NpcSnapshot[] = [];
+    const food = Array.from({ length: 4 }, (_, slot) => ({ id: 379, name: 'Lobster', count: 1, slot, comId: 1, ops: ['Eat'] }));
+    const restores = [
+        stubProps(performance, { now: () => now }),
+        stubProps(reader, {
+            ingame: () => true, sceneState: () => 2, worldTile: () => here,
+            selfSlot: () => 0, chatContinueComId: () => -1, inventorySize: () => 28,
+            inventory: () => food, equipment: () => [
+                { id: 861, name: 'Magic shortbow', count: 1, slot: 3, comId: 1, ops: [] },
+                { id: 892, name: 'Rune arrow', count: 20194, slot: 13, comId: 1, ops: [] }
+            ],
+            npcs: () => targets, groundItems: () => []
+        }),
+        stubProps(Game, { combatMode: () => 1 }),
+        stubProps(Quests, { status: () => 'complete' }),
+        stubProps(Skills, { xp: () => 0, level: () => 99, effective: () => 99, hpFraction: () => 1 }),
+        stubProps(Execution, { delayUntil: async check => check() }),
+        stubProps(RandomEvents, { detect: () => null }),
+        stubProps(ScriptRunner, { fail: reason => { failures.push(reason); } }),
+        stubProps(DirectNavigator, { walk: dest => { here = Tile.from(dest); walks.push(here); return true; } }),
+        stubProps(Input, { interactNpc: index => { attacks.push(index); return false; } })
+    ];
+    bot.settings = new SettingsBag({ combatStyle: 'range', bow: 'Magic shortbow', ammo: 'Rune arrow', useSpecial: false });
+    bot.bindLog(() => {});
+    try {
+        await bot.onStart();
+        const ctx = new ScriptContext();
+        Supervisor.resetProgress();
+        expect(bot.failureEvidence()).toMatchObject({ action: 'starting', food: 4, ammo: 20194, target: null, giants: [] });
+        if (spawnTick !== null) targets.push(giant(2, 2572, 9892), { ...giant(3, 2567, 9889), faceEntity: 32769 });
+        let recovery = Supervisor.intercept(ctx, bot);
+        for (let tick = 0; tick <= 1000 && !recovery && !failures.length && !attacks.length; tick++) {
+            if (tick === spawnTick) targets.push(giant(1, 2568, 9889));
+            await bot.loop();
+            now += 600;
+            recovery = Supervisor.intercept(ctx, bot);
+        }
+        expect(recovery).toBeNull();
+        expect(walks).toEqual(fallback ? [new Tile(2568, 9893)] : []);
+        expect(attacks).toEqual(spawnTick === null ? [] : [1]);
+        expect(failures).toEqual(spawnTick === null ? [expect.stringMatching(/no .*fire giant/i)] : []);
+        expect(bot.kills()).toBe(0);
+    } finally {
+        bot.disposeSubscriptions();
+        for (const restore of restores.reverse()) restore();
+        Supervisor.resetProgress();
+    }
+});
 
 test.each([
     { ammo: 'Iron arrow', remaining: 30 },

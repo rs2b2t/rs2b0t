@@ -2,12 +2,14 @@ import { QUEST_RATIONS, carriedRations, rationLoadout } from '../../food.js';
 import { questPickaxes } from '../../pickaxe.js';
 import { customStep as custom, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
+import { Execution } from '../../../../execution/Execution.js';
+import { Inventory } from '../../../../inventory/Inventory.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { formatTile } from '../../engine/trace.js';
 import { BOW_IDS, drawGear, meleeCarried, wearGear } from '../upass/supplies.js';
-import { inPassCavern, upassArea } from '../upass/areas.js';
+import { UP_ITEM, inPassCavern, pastGridTile, upassArea } from '../upass/areas.js';
 import {
     RG_ITEM,
     RG_MIXES,
@@ -37,7 +39,7 @@ import {
 } from './bomb.js';
 import { feedLazyGuard, fireCatapult, meetArianwyn, reportToIorwerth, reportToLathas } from './finish.js';
 import { managePack, type PackPlan } from './pack.js';
-import { pocketAt } from './pockets.js';
+import { pocketAt, travelTirannwn } from './pockets.js';
 import {
     askIorwerth,
     askTracker,
@@ -51,7 +53,7 @@ import {
     takeSummons
 } from './isafdar.js';
 import { RG_FLAG, RG_STAGE, readRegicideProgress } from './journal.js';
-import { bridgeGearPending, enterTirannwn, leaveTirannwn } from './pass.js';
+import { bridgeGearPending, eastOfChasm, enterTirannwn, leaveTirannwn, onShelf } from './pass.js';
 import { COAL_TARGET, FOOD_TARGET, KEEP_IDS, KIT, RETURN_KIT, STILL_FOOD, bowCarried, fromBank, kitShortfall, sourceCoal, sourceKit, type Supply } from './supplies.js';
 
 function flag(snap: QuestSnapshot, name: string): boolean {
@@ -95,6 +97,23 @@ const returnRun = (snap: QuestSnapshot): PackPlan => ({
     freeNeeded: FIRE_ARROW_SLOTS
 });
 
+const STRANGE_FRUIT = { id: 464, name: 'Strange fruit' };
+
+function bridgeRoom(snap: QuestSnapshot): QuestStep | null {
+    if (held(snap, UP_ITEM.LIT_ARROW) || held(snap, UP_ITEM.UNLIT_ARROW)) return null;
+    const slots = Number(!held(snap, UP_ITEM.DAMP_CLOTH)) + Number(held(snap, UP_ITEM.BRONZE_ARROW) > 1);
+    if (snap.freeSlots === undefined || snap.freeSlots >= slots) return null;
+    const armour = drawGear(snap, 'armour');
+    if (armour) return armour;
+    if (!held(snap, STRANGE_FRUIT)) return waitStep(`need ${slots} free slot(s) for the bridge fire arrow`);
+    return custom('eat a strange fruit to make room for the fire arrow', async () => {
+        const free = Inventory.free();
+        if (free >= slots) return true;
+        if (!(await Inventory.first(STRANGE_FRUIT.id, 'unnoted')?.interact('Eat'))) return false;
+        return Execution.delayUntilTicks(() => Inventory.free() > free, 3);
+    });
+}
+
 /** Into Tirannwn the only way it opens before the deed is done: the pass, and the Well of Voyage. */
 function crossIn(snap: QuestSnapshot): QuestStep {
     const carryingBomb = held(snap, RG_ITEM.BARREL_FUSED) > 0 || held(snap, RG_ITEM.BARREL_LID) > 0;
@@ -109,10 +128,15 @@ function crossIn(snap: QuestSnapshot): QuestStep {
             return shaped;
         }
     }
+    const pass = upassArea(snap.tile);
     const reachedMainCavern = area === 'voyage' || area === 'pit'
-        || ['main', 'witch', 'temple', 'dwarves', 'kalrag', 'voyage'].includes(upassArea(snap.tile));
-    const required = reachedMainCavern ? kit.filter(supply => supply.item !== RG_ITEM.SHARK) : kit;
-    return readyForTirannwn(snap, required) ?? custom('walk the Underground Pass to the Well of Voyage', enterTirannwn);
+        || ['main', 'witch', 'temple', 'dwarves', 'kalrag', 'voyage'].includes(pass);
+    const returningPastWell = carryingBomb && (pass === 'area2'
+        || (pass === 'area1' && pastGridTile(snap.tile) && onShelf(snap.tile ?? null)));
+    const required = reachedMainCavern || returningPastWell ? kit.filter(supply => supply.item !== RG_ITEM.SHARK) : kit;
+    return readyForTirannwn(snap, required)
+        ?? (pass === 'area1' && eastOfChasm(snap.tile ?? null) ? bridgeRoom(snap) : null)
+        ?? custom('walk the Underground Pass to the Well of Voyage', enterTirannwn);
 }
 
 function inTirannwn(snap: QuestSnapshot, area: RegicideArea, step: QuestStep): QuestStep {
@@ -185,9 +209,10 @@ function gatherLeg(snap: QuestSnapshot): QuestStep | null {
     }
     if (!quicklimeDone(snap) && held(snap, RG_ITEM.QUICKLIME) === 0 && held(snap, RG_ITEM.LIMESTONE) === 0) {
         // Why: the quarry is on the Arandar side of the palisade and `regicideArea` still calls that Tirannwn, so the gathering leg owns it, but the walk crosses a seam. A bare `mineRock` anchors a plain `walkResilient`, which from any forest pocket answers "no path to (2323,3269): unreachable" and mines nothing.
-        return nearQuarry(snap.tile)
-            ? { kind: 'mineRock', rock: 'Limestone', item: RG_ITEM.LIMESTONE.name, qty: 1, anchor: RG_TILE.QUARRY }
-            : custom('cross out to the Arandar quarry', log => leaveTirannwn(RG_TILE.QUARRY, snap.stage ?? RG_STAGE.SPOKEN_IORWERTH2, log));
+        if (nearQuarry(snap.tile)) return { kind: 'mineRock', rock: 'Limestone', item: RG_ITEM.LIMESTONE.name, qty: 1, anchor: RG_TILE.QUARRY };
+        const step = custom('cross out to the Arandar quarry', log =>
+            travelTirannwn(RG_TILE.QUARRY, 3, RG_STAGE.SPOKEN_IORWERTH2, log, { quarryRun: step }));
+        return step;
     }
     return null;
 }
@@ -347,6 +372,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
 export const regicide: QuestModule = {
     travelArea: tile => {
         const area = regicideArea(tile);
+        if (area === 'tirannwn' && nearQuarry(tile)) return 'quarry';
         return area === 'pass' || area === 'mainland' ? upassArea(tile) : area;
     },
     record: questRecord('regicide'),

@@ -5,6 +5,7 @@ import { RG_ITEM, RG_TILE } from '#/bot/api/ai/quests/defs/regicide/areas.js';
 import { decide, regicide } from '#/bot/api/ai/quests/defs/regicide/index.js';
 import { RG_FLAG, RG_STAGE } from '#/bot/api/ai/quests/defs/regicide/journal.js';
 import { ARROW_TARGET, COAL_TARGET, FOOD_TARGET, RETURN_KIT, ROPE_TARGET, STILL_FOOD, WOOL_TARGET } from '#/bot/api/ai/quests/defs/regicide/supplies.js';
+import { UP_TILE } from '#/bot/api/ai/quests/defs/upass/areas.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 import { NO_PROGRESS_PARK, ProgressWatchdog, progressSignature } from '#/bot/api/ai/quests/engine/watchdog.js';
 
@@ -136,7 +137,7 @@ describe('Regicide decide()', () => {
         expect(name(decide({ ...state, tile: RG_TILE.ISAFDAR_ENTRY }))).toContain('elf scouts');
     });
 
-    test.each([ARDOUGNE, PASS])('food is still required before the main cavern at %j', tile => {
+    test.each([ARDOUGNE, PASS, UP_TILE.AREA2_LANDING])('food is still required on the first trip before the main cavern at %j', tile => {
         const step = decide(snapshot({ stage: RG_STAGE.SPOKEN_LATHAS, tile, carried: KIT.slice(0, -1) }));
         expect(step).toMatchObject({ kind: 'wait', reason: expect.stringContaining('1x food') });
     });
@@ -359,6 +360,31 @@ describe('Regicide bomb chain', () => {
         expect(name(decide({ ...drawn, worn: new Set(['dragon longsword']), wornIds: new Set([1305]) }))).toContain('Underground Pass');
     });
 
+    test('stage 11 resumes gathering before optional purchases at Aemad park the quest', () => {
+        const state = snapshot({
+            stage: 11, tile: { x: 2615, z: 3294, level: 0 }, mining: 41, ranged: 5,
+            carried: [[995, 295], 1275, 843, 3224, 1931, 3220, 405, 3230, [954, 2], [882, 9], 590, 233, 952, [385, 7]],
+            inv: new Map([['coins', 295]]), bankCoins: 199699, banked: [[995, 199699], [385, 505]],
+            wornIds: new Set([1305]), wornNames: ['dragon longsword']
+        });
+        const failures = new ProgressWatchdog();
+        const signature = progressSignature(state);
+        let step = decide(state);
+        while (step.kind === 'buy' && state.noProgress < NO_PROGRESS_PARK) {
+            state.noProgress = failures.noteFailure(signature, signature);
+            if (state.noProgress < NO_PROGRESS_PARK) step = decide(state);
+        }
+        expect(step).toMatchObject({ kind: 'withdraw', items: [{ id: 385, qty: 1 }] });
+        const restocked = { ...state, tile: ARDOUGNE, noProgress: 0, invIds: new Map(state.invIds).set(385, 8) };
+        expect(name(decide(restocked))).toContain('Underground Pass');
+    });
+
+    test('stage 11 still stocks enough rope to spend one and meet the pass minimum', () => {
+        const state = snapshot({ stage: 11, tile: ARDOUGNE, carried: [...KIT, [954, 1]], noProgress: 7 });
+        expect(decide(state)).toMatchObject({ kind: 'buy', item: 'Rope', qty: 2 });
+        expect(decide({ ...state, bankIds: counts([954]) })).toMatchObject({ kind: 'withdraw', items: [{ id: 954, qty: 1 }] });
+    });
+
     test('with no banked limestone, resumes gathering through the pass without replacing woven wool', () => {
         const state = snapshot({
             stage: 11, tile: ARDOUGNE,
@@ -515,6 +541,27 @@ describe('room for the coal', () => {
 
 // Why: the still leaves coal and a full food float in the pack, and `sourceKit` only ever adds, so the walk back crossed with no room and `make_clotharrow` answered "You don't have space to do that." at the bridge, an hour from the nearest bank.
 describe('shaping the pack for the walk back', () => {
+    const returnPack: Stack[] = [3219, [954, 2], [882, 9], 3228, 590, 952, 861];
+    const withoutFood = (carried = returnPack) => snapshot({
+        stage: RG_STAGE.SPOKEN_IORWERTH2, tile: UP_TILE.AREA2_LANDING,
+        carried, wornIds: new Set([1305]), wornNames: ['dragon longsword'], banked: [[1891, 1004]]
+    });
+
+    test.each([UP_TILE.AREA2_LANDING, UP_TILE.UNICORN_TUNNEL_RETURN, UP_TILE.TEMPLE_DOOR])(
+        'stage 11 continues with the bomb after spending the last ration past the well at %j', tile => {
+            expect(decide({ ...withoutFood(), tile })).toMatchObject({ kind: 'custom', name: expect.stringContaining('Underground Pass') });
+        }
+    );
+
+    test.each([PASS, UP_TILE.WELL])('the return crossing still needs food before descending the well at %j', tile => {
+        expect(decide({ ...withoutFood(), tile })).toMatchObject({ kind: 'wait', reason: expect.stringContaining('1x food') });
+    });
+
+    test('the return crossing still needs a spade at the second cavern landing', () => {
+        const state = withoutFood(returnPack.filter(item => item !== RG_ITEM.SPADE.id));
+        expect(decide(state)).toMatchObject({ kind: 'wait', reason: expect.stringContaining('Spade') });
+    });
+
     const LEFTOVERS: Stack[] = [
         RG_ITEM.BARREL_FUSED.id, RG_ITEM.SPADE.id, [RG_ITEM.ROPE.id, ROPE_TARGET], RG_ITEM.SHORTBOW.id,
         [RG_ITEM.BRONZE_ARROW.id, ARROW_TARGET], RG_ITEM.TINDERBOX.id, [RG_ITEM.SHARK.id, FOOD_TARGET],

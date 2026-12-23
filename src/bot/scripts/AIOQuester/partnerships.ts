@@ -6,7 +6,17 @@ export const PARTNER_QUESTS: readonly PartnerQuest[] = ['blackarmgang', 'hero'];
 const FRESH_MS = 15_000;
 
 type QuestMap<T> = Partial<Record<PartnerQuest, T>>;
-export interface PartnershipProgress { eligible: boolean; stage?: number; hasKey?: boolean }
+export interface PartnershipProgress {
+    eligible: boolean;
+    stage?: number;
+    hasKey?: boolean;
+    certificates?: number;
+    certTarget?: number;
+    candlesticks?: number;
+    hasKeyring?: boolean;
+    seeking?: boolean;
+    stalledSession?: string;
+}
 export interface PartnershipSnapshot {
     name: string;
     world: string;
@@ -41,6 +51,12 @@ function member(value: unknown): value is PartnershipMember {
         const progress = quests[quest];
         return (progress === undefined || record(progress) && typeof progress.eligible === 'boolean'
             && (progress.stage === undefined || typeof progress.stage === 'number' && Number.isFinite(progress.stage))
+            && (progress.stalledSession === undefined || typeof progress.stalledSession === 'string')
+            && (progress.seeking === undefined || typeof progress.seeking === 'boolean')
+            && (progress.hasKeyring === undefined || typeof progress.hasKeyring === 'boolean')
+            && (progress.candlesticks === undefined || typeof progress.candlesticks === 'number' && Number.isSafeInteger(progress.candlesticks) && progress.candlesticks >= 0)
+            && (progress.certificates === undefined || typeof progress.certificates === 'number' && Number.isSafeInteger(progress.certificates) && progress.certificates >= 0)
+            && (progress.certTarget === undefined || typeof progress.certTarget === 'number' && Number.isSafeInteger(progress.certTarget) && progress.certTarget > 0)
             && (progress.hasKey === undefined || typeof progress.hasKey === 'boolean'))
             && (claims[quest] === undefined || typeof claims[quest] === 'string')
             && (overrides[quest] === undefined || typeof overrides[quest] === 'string');
@@ -54,11 +70,24 @@ function needsPartner(peer: PartnershipMember, quest: PartnerQuest): boolean {
 }
 
 function eligible(peer: PartnershipMember, quest: PartnerQuest): boolean {
-    return !!peer.quests[quest]?.eligible && needsPartner(peer, quest);
+    const progress = peer.quests[quest];
+    return needsPartner(peer, quest) && ((peer.activeQuest === quest && !!progress?.eligible)
+        || (peer.activeQuest === null && !!progress?.seeking && progress.stage !== undefined));
+}
+
+function heroPhaseMatches(a: PartnershipMember, b: PartnershipMember): boolean {
+    const phoenix = (a.gang === 'phoenix' ? a : b).quests.hero;
+    const black = (a.gang === 'blackarm' ? a : b).quests.hero;
+    if (phoenix?.stage === undefined || black?.stage === undefined) return true;
+    if (phoenix.stage === 5 && phoenix.candlesticks) return false;
+    if (black.stage === 12 && black.candlesticks === 1) return false;
+    if (phoenix.stage === 5) return black.stage === 12 || (black.stage === 11 && !!black.hasKeyring);
+    return black.stage !== 12 && !black.hasKeyring;
 }
 
 function rivals(a: PartnershipMember, b: PartnershipMember, quest: PartnerQuest): boolean {
     return a.session !== b.session && normalize(a.name) !== normalize(b.name)
+        && a.quests[quest]?.stalledSession !== b.session && b.quests[quest]?.stalledSession !== a.session
         && a.available && b.available && !!a.world && a.world === b.world
         && a.gang !== null && b.gang !== null && a.gang !== b.gang
         && (!a.overrides[quest] || normalize(a.overrides[quest]) === normalize(b.name))
@@ -66,7 +95,9 @@ function rivals(a: PartnershipMember, b: PartnershipMember, quest: PartnerQuest)
 }
 
 function compatible(a: PartnershipMember, b: PartnershipMember, quest: PartnerQuest): boolean {
-    return a.activeQuest === quest && b.activeQuest === quest && eligible(a, quest) && eligible(b, quest) && rivals(a, b, quest);
+    if (!eligible(a, quest) || !eligible(b, quest) || !rivals(a, b, quest)) return false;
+    if (a.claims[quest] === b.session && b.claims[quest] === a.session) return true;
+    return !a.tradeActive && !b.tradeActive && (quest !== 'hero' || heroPhaseMatches(a, b));
 }
 
 export class PartnerCoordinator {
@@ -75,13 +106,48 @@ export class PartnerCoordinator {
     private self: PartnershipMember | null = null;
     private partners: QuestMap<string> = {};
     private readonly overrides: QuestMap<string>;
+    private readonly cooldown: QuestMap<{ session: string; until: number }> = {};
 
     constructor(readonly session: string, overrides: QuestMap<string> = {}, private readonly startedAt = Date.now()) {
         this.overrides = Object.fromEntries(Object.entries(overrides).map(([key, value]) => [key, value.trim()]));
     }
 
+    reserveArrav(partner: string): void { this.overrides.blackarmgang = partner; }
+
+    waitingArravRival(previous: string, now: number): string | null {
+        const self = this.self;
+        if (!self?.available || self.activeQuest !== 'blackarmgang') return null;
+        const free = { ...self, overrides: { ...self.overrides, blackarmgang: '' } };
+        const roster = this.roster(now);
+        return roster.find(peer => {
+            const progress = peer.quests.blackarmgang;
+            return peer.activeQuest === null && progress?.seeking && progress.certificates === 0
+                && (peer.gang === 'phoenix' ? progress.stage === 9 : progress.stage === 22 || progress.stage === 23)
+                && normalize(peer.name) !== normalize(previous) && !peer.tradeActive && !peer.claims.blackarmgang
+                && !roster.some(other => other.claims.blackarmgang === peer.session)
+                && rivals(free, peer, 'blackarmgang');
+        })?.name ?? null;
+    }
+
+    seek(quest: PartnerQuest, now: number, stalled = false): boolean {
+        const self = this.self;
+        if (!self?.available || self.tradeActive || !needsPartner(self, quest)) return false;
+        const peer = this.peer(quest, now);
+        if (peer && (!stalled || peer.tradeActive)) return false;
+        if (peer) {
+            this.cooldown[quest] = { session: peer.session, until: now + 60_000 };
+            const progress = self.quests[quest];
+            if (progress) progress.stalledSession = peer.session;
+        }
+        delete this.overrides[quest];
+        delete self.overrides[quest];
+        delete self.claims[quest];
+        return true;
+    }
+
     receive(value: unknown, now: number): void {
         if (!member(value) || value.session === this.session) return;
+        this.desktopPeers.delete(value.session);
         this.peers.set(value.session, { value: structuredClone(value), seen: now });
     }
 
@@ -90,6 +156,7 @@ export class PartnerCoordinator {
         this.desktopPeers.clear();
         for (const { message, seen } of rows) {
             if (!member(message) || message.session === this.session || !Number.isFinite(seen) || seen > now || now - seen > FRESH_MS) continue;
+            if ((this.peers.get(message.session)?.seen ?? -Infinity) >= seen) continue;
             this.peers.set(message.session, { value: message, seen });
             this.desktopPeers.add(message.session);
         }
@@ -104,6 +171,10 @@ export class PartnerCoordinator {
         const roster = this.roster(now);
         for (const quest of PARTNER_QUESTS) {
             if (self.tradeActive && self.activeQuest === quest && previous?.world === self.world && this.partners[quest]) continue;
+            const cooldown = this.cooldown[quest];
+            const progress = self.quests[quest];
+            if (cooldown && cooldown.until <= now) delete this.cooldown[quest];
+            else if (cooldown && progress) progress.stalledSession = cooldown.session;
             const claims = this.match(roster, quest);
             const claim = claims.get(this.session);
             if (claim) self.claims[quest] = claim;
@@ -119,7 +190,8 @@ export class PartnerCoordinator {
     invited(quest: PartnerQuest, now: number): boolean {
         const self = this.self;
         if (!self || self.tradeActive || !needsPartner(self, quest)) return false;
-        return this.roster(now).some(peer => peer.activeQuest === quest && !peer.tradeActive && eligible(peer, quest)
+        return this.roster(now).some(peer => !peer.tradeActive && eligible(peer, quest)
+            && (quest !== 'hero' || heroPhaseMatches(self, peer) || this.peer(quest, now)?.session === peer.session)
             && (!peer.claims[quest] || peer.claims[quest] === self.session) && rivals(self, peer, quest));
     }
 
@@ -128,6 +200,13 @@ export class PartnerCoordinator {
         if (!self) return null;
         const other = this.roster(now).find(peer => peer.session === self.claims[quest]);
         return other && compatible(self, other, quest) && other.claims[quest] === self.session ? other : null;
+    }
+
+    partnerActivity(quest: PartnerQuest, now: number): string | null {
+        const name = normalize(this.partner(quest));
+        if (!name) return null;
+        return this.roster(now).find(peer => peer.available && peer.world === this.self?.world
+            && normalize(peer.name) === name && peer.session !== this.session)?.activeQuest ?? null;
     }
 
     hasLivePartner(quest: PartnerQuest, now: number): boolean { return this.peer(quest, now) !== null; }

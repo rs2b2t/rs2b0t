@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { reader, type InvItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
 import { Input } from '#/bot/input/Input.js';
+import { GameMessages } from '#/bot/api/chatbox/gameMessages.js';
 import { killPaladin, returnThroughUnicornTunnel } from '#/bot/api/ai/quests/defs/upass/area2.js';
 import { fillBrew, throwDoll } from '#/bot/api/ai/quests/defs/upass/doll.js';
 import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
@@ -12,6 +13,7 @@ import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { Reach } from '#/bot/api/walking/Reach.js';
 import { getDampCloth } from '#/bot/api/ai/quests/defs/upass/bridge.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
 import { Sustain } from '#/bot/api/sustain/Sustain.js';
 import { resolveSustainPolicy, selectSustainConsumable } from '#/bot/scripts/AIOQuester/AIOQuesterLogic.js';
 import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
@@ -203,6 +205,7 @@ test('eats through repeated paladin hits and picks up the crest after the kill',
     const restore = [
         stubProps(performance, { now: () => tick * 600 }),
         stubProps(Game, { tile: () => hp > 0 ? shelf : respawn }),
+        stubProps(Skills, { level: () => 50, effective: () => hp }),
         stubProps(reader, {
             bankComId: () => -1, inventory: () => pack, toLocal: () => ({ lx: 25, lz: 24 }),
             npcs: () => hp <= 0 || tick >= 40 ? [] : [{
@@ -242,6 +245,64 @@ test('eats through repeated paladin hits and picks up the crest after the kill',
     }
 });
 
+test('resumes the approach to the well after eating interrupts the doll use', async () => {
+    let tile = new Tile(2141, 4647, 1);
+    let tick = 10533;
+    let approaching = false;
+    let thrown = Infinity;
+    let uses = 0;
+    const food = [{ id: 385, count: 1, name: 'Shark', ops: ['Eat'], comId: 3214, slot: 0 }];
+    const doll = { id: 1492, count: 1, name: null, ops: [], comId: 3214, slot: 1 };
+    const well = new Tile(2136, 4647, 1);
+    const restore = [
+        stubProps(performance, { now: () => tick * 600 }),
+        stubProps(Game, { tile: () => tile, tick: () => tick }),
+        stubProps(reader, {
+            bankComId: () => -1,
+            inventory: () => tick < thrown + 10 ? [...food, doll] : [],
+            locs: () => [{ id: 3359, typecode: 3359 << 14, name: 'Well', ops: [], tile: well, distance: well.distanceTo(tile) }],
+            toLocal: () => ({ lx: 24, lz: 39 })
+        }),
+        stubProps(Input, {
+            useItemOnLoc: (id, slot, _com, _x, _z, code) => {
+                expect([id, slot, code]).toEqual([1492, 1, 3359 << 14]);
+                uses++;
+                approaching = true;
+                return true;
+            },
+            heldOp: () => {
+                food.pop();
+                approaching = false;
+                return true;
+            }
+        }),
+        stubProps(ChatDialog, { canContinue: () => false, options: () => [] }),
+        stubProps(Sustain, { hook: async () => {
+            await Inventory.first(385)?.interact('Eat');
+        } }),
+        stubProps(Execution, { delayTicks: async n => {
+            tick += n;
+            if (Number.isFinite(thrown)) {
+                if (tick >= thrown + 17) tile = new Tile(2482, 9607);
+            } else if (tick >= 10559) tile = new Tile(3222, 3219);
+            else if (approaching && tile.x > 2138) tile = tile.translate(-1, 0);
+            else if (approaching) {
+                thrown = tick;
+                GameMessages.record('You throw the doll of Iban into the pit...');
+            }
+        } })
+    ];
+    try {
+        const landed = await throwDoll(() => {});
+        expect(tile).toEqual(new Tile(2482, 9607));
+        expect(landed).toBe(true);
+        expect(uses).toBe(2);
+    } finally {
+        GameMessages.reset();
+        for (const undo of restore.reverse()) undo();
+    }
+});
+
 test('a stalled doll throw keeps eating through repeated damage without claiming a win', async () => {
     const temple = new Tile(2140, 4647, 1);
     const respawn = new Tile(3221, 3218);
@@ -251,7 +312,7 @@ test('a stalled doll throw keeps eating through repeated damage without claiming
     let hp = 50;
     const restore = [
         stubProps(performance, { now: () => tick * 600 }),
-        stubProps(Game, { tile: () => hp > 0 ? temple : respawn }),
+        stubProps(Game, { tile: () => hp > 0 ? temple : respawn, tick: () => tick }),
         stubProps(reader, {
             bankComId: () => -1,
             inventory: () => [...sharks, { id: UP_ITEM.DOLL.id, count: 1, name: null, ops: [], comId: 3214, slot: 4 }],
@@ -273,6 +334,7 @@ test('a stalled doll throw keeps eating through repeated damage without claiming
     ];
     try {
         expect(await throwDoll(() => {})).toBe(false);
+        expect(tick).toBe(50);
         expect(Game.tile()).toEqual(temple);
         expect(sharks).toHaveLength(2);
     } finally {

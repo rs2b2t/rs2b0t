@@ -98,3 +98,14 @@ test('partner snapshots distinguish the exact Arrav and Hero key IDs', () => {
         expect(bot.partnershipSnapshot().quests.hero?.hasKey).toBe(true);
     } finally { count.mockRestore(); }
 });
+
+test('the partner can see a split certificate stockpile and the Phoenix target', () => {
+    const bot = new AIOQuester();
+    const engine = bot['engine'] = new QuestEngine(bot);
+    const count = spyOn(Inventory, 'countById').mockImplementation(id => id === 769 ? 1 : 0);
+    try {
+        engine['lastBankIdCounts'].set(769, 3);
+        engine['bankKnown'] = true;
+        expect(bot.partnershipSnapshot().quests.blackarmgang).toMatchObject({ certificates: 4, certTarget: 2 });
+    } finally { count.mockRestore(); }
+});

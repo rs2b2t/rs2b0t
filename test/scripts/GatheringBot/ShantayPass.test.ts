@@ -1,5 +1,5 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
-import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { actions, reader } from '#/bot/adapter/ClientAdapter.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
@@ -35,20 +35,35 @@ function scenario(opensAt: number, interrupted = false, menuDelay = 0, menuAt = 
     spyOn(Inventory, 'free').mockReturnValue(2);
     spyOn(Inventory, 'count').mockImplementation(name => name === 'Coins' ? 5 - 5 * passes : passes);
     spyOn(Inventory, 'contains').mockImplementation(name => name === 'Shantay pass' && passes > 0);
-    spyOn(ChatDialog, 'isOpen').mockImplementation(() => talks >= opensAt && gap === 0 && !passes);
+    spyOn(reader, 'modals').mockImplementation(() => ({
+        main: -1, side: -1, chat: talks >= opensAt && gap === 0 && !passes ? 1 : -1
+    }));
     spyOn(ChatDialog, 'canContinue').mockImplementation(() => greeting && ChatDialog.isOpen());
     spyOn(ChatDialog, 'continue').mockImplementation(async () => {
         greeting = false;
         gap = menuDelay;
         return true;
     });
-    spyOn(ChatDialog, 'options').mockImplementation(() => talks >= menuAt && ChatDialog.isOpen() && !greeting ? [option] : []);
-    spyOn(ChatDialog, 'chooseOption').mockImplementation(async choice => {
-        if (choice !== option) return false;
+    spyOn(reader, 'chatOptions').mockImplementation(() => talks >= menuAt && ChatDialog.isOpen() && !greeting ? [{ comId: 2, text: option }] : []);
+    const select = spyOn(actions, 'ifButton').mockImplementation(comId => {
+        if (comId !== 2) return false;
         passes++;
         return true;
     });
-    return { route, stop, counts: () => [talks, passes] };
+    const closeWithoutPass = () => {
+        gap = Infinity;
+        return true;
+    };
+    return { route, stop, counts: () => [talks, passes], select, closeWithoutPass };
+}
+
+function wearDesertOutfit() {
+    spyOn(reader, 'equipment').mockReturnValue([
+        { slot: 3, id: 1275, name: 'Rune pickaxe', count: 1, ops: [], comId: 0 },
+        { slot: 4, id: 1833, name: 'Desert shirt', count: 1, ops: [], comId: 0 },
+        { slot: 7, id: 1835, name: 'Desert robe', count: 1, ops: [], comId: 0 },
+        { slot: 10, id: 1837, name: 'Desert boots', count: 1, ops: [], comId: 0 }
+    ]);
 }
 
 test('a missed first Talk-to at Shantay retries against the current NPC and buys one pass', async () => {
@@ -81,7 +96,7 @@ test('a missed Talk-to and a stalled greeting share the three attempts', async (
     expect(stop).toHaveBeenCalledTimes(1);
 });
 
-test('Shantay does not restart the conversation after submitting the purchase', async () => {
+test('Shantay does not restart the conversation while the submitted purchase is still open', async () => {
     const { route, stop, counts } = scenario(1);
     const choose = spyOn(ChatDialog, 'chooseOption').mockImplementation(async () => {
         spyOn(ChatDialog, 'options').mockReturnValue([]);
@@ -90,6 +105,52 @@ test('Shantay does not restart the conversation after submitting the purchase', 
     expect(await route['buyPass']()).toBe(false);
     expect(choose).toHaveBeenCalledTimes(1);
     expect(counts()).toEqual([1, 0]);
+    expect(stop).toHaveBeenCalledTimes(1);
+});
+
+test('surface provisioning retries a closed pass menu when all five coins remain', async () => {
+    const { route, stop, counts, select, closeWithoutPass } = scenario(1);
+    spyOn(Game, 'tile').mockReturnValue({ x: 3304, z: 3122, level: 0 });
+    wearDesertOutfit();
+    select.mockImplementationOnce(closeWithoutPass);
+    const ready = await route['finishShantayProvisioning']();
+    expect(stop.mock.calls).toEqual([]);
+    expect(ready).toBe(true);
+    expect(counts()).toEqual([2, 1]);
+    expect(Inventory.count('Coins')).toBe(0);
+});
+
+test('a missed Talk-to and closed purchases share the three attempts', async () => {
+    const { route, stop, counts, select, closeWithoutPass } = scenario(2);
+    select.mockImplementation(closeWithoutPass);
+    expect(await route['buyPass']()).toBe(false);
+    expect(counts()).toEqual([3, 0]);
+    expect(select).toHaveBeenCalledTimes(2);
+    expect(stop).toHaveBeenCalledTimes(1);
+});
+
+test('a delayed pass after the menu closes does not trigger a second purchase', async () => {
+    const { route, stop, counts, select, closeWithoutPass } = scenario(1);
+    select.mockImplementationOnce(closeWithoutPass);
+    let ticks = 0;
+    spyOn(Execution, 'delayTicks').mockImplementation(async n => { ticks += n; });
+    spyOn(Inventory, 'contains').mockImplementation(name => name === 'Shantay pass' && ticks >= 6);
+    spyOn(Inventory, 'count').mockImplementation(name => name === 'Coins' && ticks < 6 ? 5 : 0);
+    expect(await route['buyPass']()).toBe(true);
+    expect(counts()[0]).toBe(1);
+    expect(select).toHaveBeenCalledTimes(1);
+    expect(stop).not.toHaveBeenCalled();
+});
+
+test('Shantay does not retry a closed purchase once the coins have been taken', async () => {
+    const { route, stop, counts, select, closeWithoutPass } = scenario(1);
+    select.mockImplementationOnce(() => {
+        spyOn(Inventory, 'count').mockReturnValue(0);
+        return closeWithoutPass();
+    });
+    expect(await route['buyPass']()).toBe(false);
+    expect(counts()).toEqual([1, 0]);
+    expect(select).toHaveBeenCalledTimes(1);
     expect(stop).toHaveBeenCalledTimes(1);
 });
 
@@ -104,12 +165,7 @@ test('Shantay can go quiet between the greeting and the five-coin pass option', 
 test('surface provisioning retries when Shantay closes the greeting before showing the pass menu', async () => {
     const { route, stop, counts } = scenario(1, false, Infinity, 2);
     spyOn(Game, 'tile').mockReturnValue({ x: 3303, z: 3121, level: 0 });
-    spyOn(reader, 'equipment').mockReturnValue([
-        { slot: 3, id: 1275, name: 'Rune pickaxe', count: 1, ops: [], comId: 0 },
-        { slot: 4, id: 1833, name: 'Desert shirt', count: 1, ops: [], comId: 0 },
-        { slot: 7, id: 1835, name: 'Desert robe', count: 1, ops: [], comId: 0 },
-        { slot: 10, id: 1837, name: 'Desert boots', count: 1, ops: [], comId: 0 }
-    ]);
+    wearDesertOutfit();
     const ready = await route['finishShantayProvisioning']();
     expect(stop.mock.calls).toEqual([]);
     expect(ready).toBe(true);

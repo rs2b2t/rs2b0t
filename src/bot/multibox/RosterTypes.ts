@@ -7,6 +7,7 @@ export interface RosterClient {
     configureScript(script: string, values: Record<string, string> | null, start: boolean): Promise<void>;
     startScript(): void;
     reloadScript?(): Promise<string>;
+    recoverQuestPairs?(): string;
     stopScript(): void;
     travelTo(destination: string): Promise<void>;
     editSettings(): Promise<void>;

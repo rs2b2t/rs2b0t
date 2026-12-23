@@ -21,6 +21,7 @@ import { AMULETS, BALL_OF_WOOL, StringAmulets, type Amulet } from './stringing.j
 
 /** Al Kharid: the bank stand SmelterBot uses and the tile east of the furnace. */
 const BANK_STAND = new Tile(3269, 3167, 0);
+const BANK_SEARCH_EXPANSIONS = 2048;
 const FURNACE_STAND = new Tile(3275, 3185, 0);
 const FURNACE = 'Furnace';
 const FURNACE_REACH = 8;
@@ -168,7 +169,9 @@ class BankTrip implements Task {
         const bot = this.bot;
         const jewel = bot.jewel;
         bot.setStatus('walking to the bank');
-        const arrived = Reachability.canReach(BANK_STAND, { maxSteps: 32, adjacentOk: false })
+        const here = Game.tile();
+        const arrived = here && BANK_STAND.distanceTo(here) <= 32
+            && Reachability.canReach(BANK_STAND, { maxSteps: BANK_SEARCH_EXPANSIONS, adjacentOk: false })
             && await DirectNavigator.walkTo(BANK_STAND, 0, 20_000);
         if (EventSignal.pending()) return;
         if (!arrived && !(await walkOpening(BANK_STAND, 0, OBSTACLES, m => bot.log(`  ${m}`)))) {

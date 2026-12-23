@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
 import { reader } from '#/bot/adapter/ClientAdapter.js';
 import { LoopingBot } from '#/bot/api/bot/Bot.js';
 import { bus, type EventMap } from '#/bot/api/events/EventBus.js';
@@ -7,6 +7,7 @@ import { BotHost } from '#/bot/runtime/BotHost.js';
 import { RandomEvents } from '#/bot/runtime/randomevents/RandomEvents.js';
 import { Scheduler } from '#/bot/runtime/Scheduler.js';
 import { ScriptRunner } from '#/bot/runtime/ScriptRunner.js';
+import { StallGuard } from '#/bot/runtime/StallGuard.js';
 import { Supervisor } from '#/bot/runtime/Supervisor.js';
 
 /** Counts how many loop bodies are inside the parked await at once. */
@@ -89,6 +90,48 @@ test('a resume does not start a second loop on top of the one still parked', asy
 
     expect(bot.maxInFlight).toBe(1);
     expect(bot.entries).toBe(1);
+});
+
+test('the stall guard excludes the initial wait for a tile but still catches a hung onStart', async () => {
+    stubIngame();
+    reader.worldTile = () => null;
+    const clock = performance.now;
+    let now = 1_000_000;
+    performance.now = () => now;
+    const restart = spyOn(StallGuard, 'requestRestart').mockImplementation(() => {});
+    const pending = Promise.withResolvers<void>();
+    let starts = 0;
+    class Probe extends LoopingBot {
+        override onStart() { starts++; return pending.promise; }
+        override loop() {}
+    }
+    function advancePastStallLimit() {
+        for (let i = 0; i < 901; i++) {
+            now += 1000;
+            BotHost.onFrame();
+            StallGuard['onFrame']();
+        }
+    }
+
+    try {
+        BotHost.onFrame();
+        ScriptRunner.start({ name: 'Startup probe', description: '', create: () => new Probe() });
+        advancePastStallLimit();
+        expect(ScriptRunner.ctx?.loopCount).toBe(0);
+        expect(starts).toBe(0);
+        expect(restart.mock.calls).toEqual([]);
+
+        stubIngame();
+        await frame();
+        expect(starts).toBe(1);
+        advancePastStallLimit();
+        expect(restart).toHaveBeenCalledWith(expect.stringContaining('no loop progress'));
+    } finally {
+        pending.resolve();
+        await settle();
+        restart.mockRestore();
+        performance.now = clock;
+    }
 });
 
 test('a scene load followed by a random event resumes the loop once for the combined duration', async () => {

@@ -624,7 +624,8 @@ describe('shilo decide — the tomb', () => {
     test('pushed south of the doors, the dolmen step crosses back on its own', () => {
         const step = decide(snapshot({
             progress: progress(SV_STAGE.UNLOCKED_TOMBDOOR),
-            invIds: carrying(),
+            invIds: carrying([379, 4]),
+            inv: new Map([['lobster', 4]]),
             wornIds: new Set([SV_ITEM.DEAD_BEADS.id]),
             tile: at(2892, 9480)
         }));
@@ -633,10 +634,34 @@ describe('shilo decide — the tomb', () => {
 });
 
 describe('shilo decide — the boss and the ending', () => {
+    test('out of food after two guardians, it leaves through the gate and restocks before returning', () => {
+        const next = (tile: ReturnType<typeof at>, food = 0) => decide(snapshot({
+            progress: progress(SV_STAGE.UNLOCKED_TOMBDOOR, ['found-door', 'bones-placed:3', 'naza:2']),
+            tile,
+            wornIds: new Set([SV_ITEM.DEAD_BEADS.id]),
+            inv: new Map([['lobster', food]]),
+            bank: FOOD_BANK
+        }));
+        expect(name(next(at(2891, 9487)))).toBe('leave the tomb chamber');
+        expect(name(next(at(2929, 9515)))).toBe('open the ancient gate back out');
+        expect(name(next(at(2929, 9525)))).toBe("unlock Rashiliyia's tomb exit");
+        expect(withdrawn(next(KARAMJA))).toEqual([{ name: 'Lobster', qty: 8 }]);
+        expect(name(next(at(2891, 9487), 8))).toBe('search the tomb dolmen');
+    });
+
+    test('after the final guardian it can collect the remains with no food', () => {
+        const step = decide(snapshot({
+            progress: progress(SV_STAGE.UNLOCKED_TOMBDOOR, ['bones-placed:3', 'naza:3']),
+            tile: at(2891, 9487)
+        }));
+        expect(name(step)).toBe('search the tomb dolmen');
+    });
+
     test('in the chamber it works the dolmen, which summons or yields', () => {
         const step = decide(snapshot({
             progress: progress(SV_STAGE.UNLOCKED_TOMBDOOR),
-            invIds: carrying(),
+            invIds: carrying([379, 4]),
+            inv: new Map([['lobster', 4]]),
             wornIds: new Set([SV_ITEM.DEAD_BEADS.id]),
             tile: at(2892, 9487)
         }));
@@ -646,7 +671,8 @@ describe('shilo decide — the boss and the ending', () => {
     test('in the entry corridor it passes the gate; on the ledge it climbs down', () => {
         const gate = decide(snapshot({
             progress: progress(SV_STAGE.UNLOCKED_TOMBDOOR),
-            invIds: carrying(),
+            invIds: carrying([379, 4]),
+            inv: new Map([['lobster', 4]]),
             wornIds: new Set([SV_ITEM.DEAD_BEADS.id]),
             tile: at(2929, 9525)
         }));
@@ -654,7 +680,8 @@ describe('shilo decide — the boss and the ending', () => {
 
         const ledge = decide(snapshot({
             progress: progress(SV_STAGE.UNLOCKED_TOMBDOOR),
-            invIds: carrying(),
+            invIds: carrying([379, 4]),
+            inv: new Map([['lobster', 4]]),
             wornIds: new Set([SV_ITEM.DEAD_BEADS.id]),
             tile: at(2929, 9515)
         }));

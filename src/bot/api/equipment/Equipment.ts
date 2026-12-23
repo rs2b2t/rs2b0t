@@ -62,9 +62,10 @@ export const Equipment = {
         return equip(() => reader.equipment().some(item => item.id === id), () => Inventory.first(id, 'unnoted'));
     },
 
-    async unequip(name: string): Promise<boolean> {
-        const wanted = name.toLowerCase();
-        const worn = reader.equipment().find(i => i.name?.toLowerCase() === wanted);
+    async unequip(item: string | number): Promise<boolean> {
+        const wanted = typeof item === 'number' ? item : item.toLowerCase();
+        const find = () => reader.equipment().find(i => typeof wanted === 'number' ? i.id === wanted : i.name?.toLowerCase() === wanted);
+        const worn = find();
         if (!worn) {
             return true;
         }
@@ -75,6 +76,6 @@ export const Equipment = {
         }
 
         await Input.invButton(worn.id, worn.slot, worn.comId, opIndex + 1);
-        return Execution.delayUntil(() => !Equipment.contains(name), 3000);
+        return Execution.delayUntil(() => !find(), 3000);
     }
 };

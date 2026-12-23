@@ -7,23 +7,34 @@ import type { QuestModule, QuestStep } from '#/bot/api/ai/quests/engine/types.js
 import { GT_STAGE } from '#/bot/api/ai/quests/defs/grandtree/areas.js';
 import { grandtree } from '#/bot/api/ai/quests/defs/grandtree/index.js';
 import { ikov } from '#/bot/api/ai/quests/defs/ikov/index.js';
+import { legends } from '#/bot/api/ai/quests/defs/legends/index.js';
 import { seaslug } from '#/bot/api/ai/quests/defs/seaslug/index.js';
 import { upass } from '#/bot/api/ai/quests/defs/upass/index.js';
 import { UP_ITEM } from '#/bot/api/ai/quests/defs/upass/areas.js';
 import { runemysteries } from '#/bot/api/ai/quests/defs/runemysteries.js';
+import { Bank } from '#/bot/api/bank/Bank.js';
+import { Banking } from '#/bot/api/bank/Banking.js';
 import { Equipment } from '#/bot/api/equipment/Equipment.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
 import { InvItem } from '#/bot/api/inventory/Inventory.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
+import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
 import { Quests, type QuestStatus } from '#/bot/api/ui/questlog/Quests.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { Navigator } from '#/bot/event/webwalk/Navigator.js';
 import { QuestBankReset } from '#/bot/api/ai/quests/engine/recovery.js';
 import * as questSteps from '#/bot/api/ai/quests/exec/steps.js';
+import { itemName } from '#/bot/data/itemName.js';
 import Tile from '#/bot/geometry/Tile.js';
 import { Input } from '#/bot/input/Input.js';
+import { ScriptActivity } from '#/bot/runtime/ScriptActivity.js';
+import { ScriptRegistry } from '#/bot/runtime/ScriptRegistry.js';
+import { VIAL_FOUNTAIN } from '#/bot/scripts/AccountLeveler/vials.js';
+import { QuestPreparation } from '#/bot/scripts/AIOQuester/preparationRuntime.js';
+import AIOQuester from '#/bot/scripts/AIOQuester/AIOQuester.js';
+import { herbByUnidId } from '#/bot/scripts/HerbCleaner/HerbCleanerLogic.js';
 import { essencePack, item, mockStartupBank } from '../startup-bank.fixture.js';
 
 let owned = runemysteries.ownsInventory;
@@ -353,6 +364,583 @@ for (const status of ['notStarted', 'inProgress'] as const) {
         expect(state.bank.pack).toHaveLength(28);
     });
 }
+
+function mockLegendsBank({state, rows, host}: ReturnType<typeof questAtBank>, worn: InvItemSnapshot[] = []) {
+    host.makeBankRoom = AIOQuester.prototype.makeBankRoom;
+    spyOn(reader, 'inventorySnapshotReady').mockReturnValue(true);
+    spyOn(reader, 'inventorySize').mockReturnValue(28);
+    spyOn(reader, 'inventory').mockImplementation(() => state.bank.pack.map(row => ({...row, comId: 3214, ops: ['Identify']})));
+    spyOn(Bank, 'close').mockImplementation(async () => { state.bank.open = false; return true; });
+    let generation = 1;
+    spyOn(reader, 'bankSnapshotGeneration').mockImplementation(() => generation);
+    const withdraw = spyOn(Bank, 'withdrawXById').mockImplementation(async (id, qty) => {
+        const index = rows.findIndex(row => row.id === id && row.count >= qty);
+        if (index < 0) return false;
+        rows[index].count -= qty;
+        if (!rows[index].count) rows.splice(index, 1);
+        for (let i = 0; i < qty; i++) state.bank.pack.push(item(id, itemName(id), state.bank.pack.length));
+        generation++;
+        return true;
+    });
+    spyOn(Input, 'heldOp').mockImplementation((id, slot) => {
+        const clean = herbByUnidId(id)!;
+        state.bank.pack[slot] = item(clean.id, clean.name, slot);
+        return true;
+    });
+    spyOn(Input, 'invButton').mockImplementation((id, _slot, com) => {
+        if (com === 1688) {
+            worn.pop();
+            state.bank.pack.push(item(id, itemName(id), 0));
+            return true;
+        }
+        const count = state.bank.pack.reduce((n, row) => n + (row.id === id ? row.count : 0), 0);
+        const stack = rows.find(row => row.id === id);
+        if (stack) stack.count += count;
+        else if (rows.length === 288) return false;
+        else rows.push({...item(id, itemName(id), rows.length), count});
+        state.bank.pack = state.bank.pack.filter(row => row.id !== id);
+        generation++;
+        return true;
+    });
+    return withdraw;
+}
+
+test('Legends replaces the spent orb after the dagger trade when the loadout exceeds the bank by four slots', async () => {
+    const stock = [[1755, 1], [1127, 1], [1197, 2], [1785, 1], [401, 2], [1925, 5], [564, 61], [555, 867], [954, 1]];
+    const f = questAtBank(legends, 276, stock.map(([id, count], slot) => ({...item(id, itemName(id), slot + 1), count})));
+    const {engine, host, state, rows} = f;
+    Object.assign(rows.find(row => row.id === 385)!, item(373, 'Swordfish', stock.length + 1));
+    state.tile = new Tile(2852, 2954, 0);
+    const pack = [995, ...Array(7).fill(373), 722, 736, 736, 736, 715, 975, 1359, 716, 730, 2434, 385, 385, 1755, 1275, 727, 748, 1523];
+    state.bank.pack = pack.map((id, slot) => item(id, itemName(id), slot));
+    state.bank.pack[0].count = 1346;
+    const worn = [2613, 1305, 1127, 1197, 1093].map((id, slot) => item(id, itemName(id), slot));
+    spyOn(Equipment, 'items').mockImplementation(() => worn.map(row => new InvItem(row)));
+    spyOn(reader, 'equipment').mockReturnValue(worn);
+    spyOn(Quests, 'points').mockReturnValue(107);
+    spyOn(Quests, 'status').mockImplementation(name => name === legends.record.name ? 'inProgress' : 'complete');
+    spyOn(legends, 'readProgress').mockImplementation(async () => ({stage: 20, flags: new Set(['told-ungadulu', 'crystals-placed:0'])}));
+    engine['freshened'].add('legends');
+    mockLegendsBank(f, worn);
+    const report = mock();
+    host.reportQuest = report;
+    const replace = (from: number, to: number) => {
+        const slot = state.bank.pack.findIndex(row => row.id === from);
+        expect(slot).toBeGreaterThanOrEqual(0);
+        state.bank.pack[slot] = item(to, itemName(to), slot);
+    };
+    spyOn(reader, 'locs').mockImplementation(() => ['Range', 'Furnace'].map((name, id) =>
+        ({id, name, typecode: id, tile: state.tile, distance: 1, ops: []})));
+    let menu = false;
+    spyOn(InvItem.prototype, 'useOn').mockImplementation(function (this: InvItem, target) {
+        if (this.id === 401 && target.name === 'Range') replace(401, 1781);
+        else if (this.id === 1783 && target.name === 'Furnace') {
+            replace(1783, 1925);
+            replace(1781, 1775);
+        } else if (this.id === 1785 && target.id === 1775) menu = true;
+        else return false;
+        return true;
+    });
+    spyOn(ChatDialog, 'isMakeMenu').mockImplementation(() => menu);
+    spyOn(ChatDialog, 'makeOne').mockImplementation(async product => {
+        if (!menu || product !== 'Orb') return false;
+        menu = false;
+        replace(1775, 567);
+        return true;
+    });
+    const execute = questSteps.executeStep;
+    const run = spyOn(questSteps, 'executeStep').mockImplementation(async (step, hops, log) => {
+        if (step.kind === 'grabGround' && step.item === 'Bucket of sand') {
+            expect(state.bank.pack.length).toBeLessThan(28);
+            state.bank.pack.push(item(1783, step.item, state.bank.pack.length));
+            return true;
+        }
+        if (step.kind === 'withdraw' && step.items[0].id === 564) return true;
+        return execute(step, hops, log);
+    });
+    for (let i = 0; i < 12; i++) {
+        await engine.execute();
+        const step = run.mock.calls.at(-1)?.[0];
+        if (report.mock.calls.length || (step?.kind === 'withdraw' && step.items[0].id === 564)) break;
+    }
+    expect(report.mock.calls.map(([event]) => event.reason)).toEqual([]);
+    expect(run.mock.calls.at(-1)?.[0]).toMatchObject({kind: 'withdraw', items: [{id: 564, qty: 3}]});
+    expect(state.bank.pack.map(row => row.id)).toEqual([...pack.filter(id => id !== 1755), 567]);
+    expect(rows.find(row => row.id === 1785)?.count).toBe(1);
+    expect(rows.find(row => row.id === 1925)?.count).toBe(6);
+    expect(worn.map(row => row.id)).toEqual([2613, 1305, 1127, 1197, 1093]);
+});
+
+test.each(['startup', 'provision', 'oversized stack'])('Legends banks the glassblowing pipe at Seers with Rogues purse: %s', async phase => {
+    const stock = [[1359, 1], [1523, 1], [564, 64], [373, 12], [213, 1], [217, 44], [1533, phase === 'oversized stack' ? 28 : 8], [1534, 38]];
+    const {engine, host, state, rows} = questAtBank(legends, 288, stock.map(([id, count], slot) =>
+        ({...item(id, itemName(id), slot + 1), count})));
+    state.tile = new Tile(2721, 3493, 0);
+    spyOn(Quests, 'points').mockReturnValue(107);
+    spyOn(Quests, 'all').mockReturnValue([]);
+    const withdraw = mockLegendsBank({engine, host, state, rows});
+    const report = mock();
+    host.reportQuest = report;
+    if (phase === 'provision') {
+        state.bank.pack = [];
+        host.prepare = async () => 'working';
+        for (let i = 0; i < 4 && engine['preparation']?.phase !== 'work'; i++) await engine.execute();
+        expect(engine['preparation']?.phase).toBe('work');
+    }
+    state.bank.open = false;
+    state.bank.pack = [item(1785, itemName(1785), 0)];
+    const start = spyOn(ScriptActivity.prototype, 'start').mockResolvedValue();
+    const runtime = new QuestPreparation(() => {});
+    host.prepare = request => runtime.tick(request);
+    try {
+        for (let i = 0; i < 4 && !start.mock.calls.length && !report.mock.calls.length; i++) await engine.execute();
+        if (phase === 'oversized stack') {
+            expect(report).toHaveBeenCalledWith(expect.objectContaining({
+                status: 'blocked', reason: 'cannot safely prepare Legends Quest: free 1 more bank slot for the loadout'
+            }));
+            expect(withdraw).not.toHaveBeenCalled();
+            expect(state.bank.pack.map(row => row.id)).toEqual([1785]);
+            return;
+        }
+        expect(report.mock.calls.map(([event]) => event.reason)).toEqual([]);
+        expect(withdraw.mock.calls).toEqual([[1533, 8], [385, 6]]);
+        expect(state.bank.pack.map(row => row.id)).toEqual(Array(6).fill(385));
+        expect(rows).toHaveLength(288);
+        expect(rows.map(row => [row.id, row.count])).toEqual(expect.arrayContaining([[1534, 46], [1785, 1]]));
+        expect(start).toHaveBeenCalledWith(expect.objectContaining({name: 'QuestGroundSupply'}), {item: 'Bucket of sand'});
+    } finally {
+        runtime.stop();
+    }
+});
+
+test.each(['startup', 'provision', 'leftover food', 'no merge', 'unconfirmed'])('Legends banks sand at Ardougne and keeps the soda ash for smelting: %s', async phase => {
+    const stock = [[1359, 1], [1523, 1], [564, 64], [1785, 1], [401, 3], [373, 12], [213, 1], [217, 44],
+        [1534, 46], [1929, 1], [1925, 3], [1825, 2], [phase === 'no merge' ? 1827 : 1823, 4]];
+    const fixture = questAtBank(legends, 288, stock.map(([id, count], slot) => ({...item(id, itemName(id), slot + 1), count})));
+    const {engine, host, state, rows} = fixture;
+    rows.find(row => row.id === 385)!.count = 6;
+    state.tile = new Tile(2615, 3332, 0);
+    spyOn(Quests, 'points').mockReturnValue(107);
+    spyOn(Quests, 'all').mockReturnValue([]);
+    const withdraw = mockLegendsBank(fixture);
+    const transfer = spyOn(Input, 'useItemOnItem').mockImplementation((skin, from, _, water, to) => {
+        if (state.bank.open || skin !== 1825 || water !== 1929 || state.bank.pack[from]?.id !== skin || state.bank.pack[to]?.id !== water) return false;
+        if (phase === 'unconfirmed') return true;
+        state.bank.pack[from] = item(1823, itemName(1823), from);
+        state.bank.pack[to] = item(1925, itemName(1925), to);
+        return true;
+    });
+    const report = mock();
+    host.reportQuest = report;
+    if (phase === 'provision' || phase === 'leftover food') {
+        state.bank.pack = [];
+        host.prepare = async () => 'working';
+        for (let i = 0; i < 4 && engine['preparation']?.phase !== 'work'; i++) await engine.execute();
+        expect(engine['preparation']?.phase).toBe('work');
+    }
+    state.bank.open = false;
+    state.bank.pack = [item(1783, itemName(1783), 0)];
+    if (phase === 'leftover food') {
+        rows.find(row => row.id === 385)!.count -= 2;
+        state.bank.pack.push(item(385, 'Shark', 1), item(385, 'Shark', 2));
+    }
+    const start = spyOn(ScriptActivity.prototype, 'start').mockResolvedValue();
+    const runtime = new QuestPreparation(() => {});
+    host.prepare = request => runtime.tick(request);
+    try {
+        for (let i = 0; i < 4 && !start.mock.calls.length && !report.mock.calls.length; i++) await engine.execute();
+        if (phase === 'unconfirmed') {
+            expect(transfer).toHaveBeenCalledTimes(1);
+            expect(start).not.toHaveBeenCalled();
+            expect(Input.invButton).not.toHaveBeenCalled();
+            expect(state.bank.pack.map(row => row.id)).toEqual([1783, 1929, 1825]);
+            return;
+        }
+        if (phase === 'no merge') {
+            expect(report).toHaveBeenCalledWith(expect.objectContaining({
+                status: 'blocked', step: 'banking before quest preparation',
+                reason: 'cannot safely prepare Legends Quest: free 1 more bank slot for the loadout'
+            }));
+            expect(withdraw).not.toHaveBeenCalled();
+            expect(state.bank.pack.map(row => row.id)).toEqual([1783]);
+            return;
+        }
+        expect(report.mock.calls.map(([event]) => event.reason)).toEqual([]);
+        expect(transfer).toHaveBeenCalledTimes(1);
+        expect(rows).toHaveLength(288);
+        expect(rows.map(row => [row.id, row.count])).toEqual(expect.arrayContaining([
+            [1783, 1], [1925, 4], [1823, 5], [1825, 1], [401, 2], [213, 1], [217, 44], [385, 6]
+        ]));
+        expect(start).toHaveBeenCalledWith(expect.objectContaining({name: 'QuestGlassSupply'}), {item: 'Soda ash'});
+        expect(state.bank.pack.map(row => row.id)).toEqual([401]);
+        state.bank.pack = [item(1781, itemName(1781), 0)];
+        await engine.execute();
+        await engine.execute();
+        expect(start).toHaveBeenLastCalledWith(expect.objectContaining({name: 'QuestGlassSupply'}), {item: 'Molten glass'});
+        expect(state.bank.pack.map(row => row.id)).toEqual([1781, 1783]);
+        expect(rows).toHaveLength(287);
+        state.bank.pack = [item(1775, itemName(1775), 0), item(1925, itemName(1925), 1)];
+        await engine.execute();
+        await engine.execute();
+        expect(start).toHaveBeenLastCalledWith(expect.objectContaining({name: 'QuestGlassSupply'}), {item: 'Unpowered orb'});
+        expect(state.bank.pack.map(row => row.id)).toEqual([1785, 1775]);
+        expect(rows.find(row => row.id === 1925)?.count).toBe(5);
+        expect(report).not.toHaveBeenCalled();
+    } finally {
+        runtime.stop();
+    }
+});
+
+test('Legends resumes banking when the first waterskin transfer after each fountain refill has no effect', async () => {
+    const f = questAtBank(legends, 285, [item(1925, itemName(1925), 1), item(1823, itemName(1823), 2)]);
+    const {engine, host, state, rows} = f;
+    const withdraw = mockLegendsBank(f);
+    state.tile = new Tile(2945, 3368, 0);
+    state.bank.open = false;
+    state.bank.pack = [231, 231, 231, 231, 1829, 1829, 1827, 1827, 1823, 1929].map((id, slot) => item(id, itemName(id), slot));
+    spyOn(Quests, 'points').mockReturnValue(107);
+    spyOn(reader, 'locs').mockReturnValue([{id: 512, name: 'Fountain', typecode: 2, ops: [], tile: VIAL_FOUNTAIN, distance: 1}]);
+    spyOn(reader, 'toLocal').mockReturnValue({lx: 50, lz: 50});
+    let fresh = false;
+    let missedPack: number[] | undefined;
+    spyOn(Input, 'useItemOnLoc').mockImplementation((id, slot) => {
+        if (state.bank.open || id !== 1925 || state.bank.pack[slot]?.id !== id) return false;
+        state.tile = new Tile(2949, 3380, 0);
+        state.bank.pack[slot] = item(1929, itemName(1929), slot);
+        fresh = true;
+        return true;
+    });
+    spyOn(Input, 'useItemOnItem').mockImplementation((skin, from, _, water, to) => {
+        if (state.bank.open || ![1825, 1827, 1829].includes(skin) || water !== 1929
+            || state.bank.pack[from]?.id !== skin || state.bank.pack[to]?.id !== water) return false;
+        if (fresh) {
+            missedPack ??= state.bank.pack.map(row => row.id);
+            fresh = false;
+            return true;
+        }
+        state.bank.pack[from] = item(skin - 2, itemName(skin - 2), from);
+        state.bank.pack[to] = item(1925, itemName(1925), to);
+        return true;
+    });
+    const report = mock();
+    host.reportQuest = report;
+    host.prepare = async () => 'working';
+    for (let i = 0; i < 4 && engine['preparation']?.phase !== 'work'; i++) await engine.execute();
+    expect(missedPack).toEqual([231, 231, 231, 231, 1829, 1829, 1825, 1827, 1823, 1929]);
+    expect(report.mock.calls).toEqual([]);
+    expect(engine['preparation']?.phase).toBe('work');
+    expect(withdraw).not.toHaveBeenCalled();
+    expect(state.bank.pack).toEqual([]);
+    expect(rows.map(row => [row.id, row.count])).toEqual(expect.arrayContaining([[231, 4], [1823, 6], [1925, 2]]));
+});
+
+test.each([
+    'provision', 'restore', 'one charge', 'oversized', 'unconfirmed', 'skin only', 'interrupted first skin', 'interrupted restore',
+    'interrupted after full skin', 'interrupted restore after full skin', 'missing merge'
+])('Legends handles snape grass at a full bank during prayer preparation: %s', async phase => {
+    const stock = [[1359, 1], [1523, 1], [564, 64], [1785, 1], [1783, 1], [401, 3], [373, 12], [213, 1], [217, 44],
+        [1534, 46], [257, 179], [229, 194], [1925, 4], [1823, 5], [1825, 1], [1827, 2], [1829, 2], [1831, 2]];
+    const f = questAtBank(legends, 288, stock.map(([id, count], slot) => ({...item(id, itemName(id), slot + 1), count})));
+    const {engine, host, state, rows} = f;
+    state.bank.pack = [];
+    state.tile = new Tile(2615, 3332, 0);
+    spyOn(Quests, 'points').mockReturnValue(107);
+    spyOn(Quests, 'all').mockReturnValue([]);
+    const withdraw = mockLegendsBank(f);
+    host.prepare = async () => 'working';
+    for (let i = 0; i < 4 && engine['preparation']?.phase !== 'work'; i++) await engine.execute();
+    expect(engine['preparation']?.phase).toBe('work');
+    if (phase !== 'restore') {
+        Object.assign(rows.find(row => row.id === 1783)!, {id: 567, name: itemName(567)});
+        rows.find(row => row.id === 401)!.count--;
+        rows.find(row => row.id === 1925)!.count++;
+    }
+    if (phase === 'oversized') rows.find(row => row.id === 1829)!.count = 21;
+    state.tile = new Tile(3012, 3359, 0);
+    state.bank.open = false;
+    state.bank.pack = Array.from({length: 4}, (_, slot) => item(231, itemName(231), slot));
+    spyOn(reader, 'locs').mockReturnValue([{id: 512, name: 'Fountain', typecode: 2, ops: [], tile: VIAL_FOUNTAIN, distance: 1}]);
+    spyOn(reader, 'toLocal').mockReturnValue({lx: 50, lz: 50});
+    spyOn(Input, 'useItemOnLoc').mockImplementation((id, slot) => {
+        if (state.bank.open || (id !== 1925 && id !== 229)) return false;
+        const filled = id === 1925 ? 1929 : 227;
+        state.bank.pack[slot] = item(filled, itemName(filled), slot);
+        return true;
+    });
+    const interrupted = phase.startsWith('interrupted') || phase === 'missing merge';
+    const afterFullSkin = phase.endsWith('after full skin');
+    let interruptAgain = afterFullSkin;
+    const interruptTransfer = () => {
+        spyOn(EventSignal, 'pending').mockReturnValueOnce(true);
+        return true;
+    };
+    const transfer = spyOn(Input, 'useItemOnItem').mockImplementation((skin, from, _, water, to) => {
+        if (state.bank.open || ![1825, 1827, 1829].includes(skin) || water !== 1929
+            || state.bank.pack[from]?.id !== skin || state.bank.pack[to]?.id !== water) return false;
+        if (phase === 'unconfirmed' && skin === 1827) return true;
+        if (interruptAgain && skin === 1829) {
+            interruptAgain = false;
+            return interruptTransfer();
+        }
+        const filled = phase === 'one charge' ? skin - 2 : 1823;
+        state.bank.pack[from] = item(filled, itemName(filled), from);
+        if (phase === 'skin only') return true;
+        state.bank.pack[to] = item(1925, itemName(1925), to);
+        return true;
+    });
+    if (interrupted) transfer.mockImplementationOnce(interruptTransfer);
+    spyOn(ScriptRegistry, 'get').mockImplementation(name => ({name, description: '', create: () => { throw new Error('Unexpected script start'); }}));
+    const start = spyOn(ScriptActivity.prototype, 'start').mockResolvedValue();
+    const finish = mock();
+    const runtime = new QuestPreparation(() => {});
+    host.finish = finish;
+    host.prepare = async request => {
+        if (phase === 'restore') throw new Error('Interrupted after gathering snape grass');
+        return runtime.tick(request);
+    };
+    host.preparationActivity = () => runtime.queue[0];
+    try {
+        for (let i = 0; i < 7 && !start.mock.calls.length && !finish.mock.calls.length && engine['preparation']; i++) {
+            await engine.execute();
+            if (interrupted && i === 0) {
+                expect(state.bank.pack.map(row => row.id)).toEqual([231, 231, 231, 231, 1829, 1829, 1827, 1827, 1825, 1929]);
+                expect(rows).toHaveLength(285);
+                if (phase === 'interrupted restore') host.consumeSkip = () => true;
+                if (phase === 'missing merge') Object.assign(rows.find(row => row.id === 1823)!, {id: 5001, name: 'Other'});
+            }
+            if (afterFullSkin && i === 1) {
+                expect(state.bank.pack.map(row => row.id)).toEqual([231, 231, 231, 231, 1829, 1829, 1827, 1827, 1823, 1929]);
+                expect(rows).toHaveLength(285);
+                if (phase === 'interrupted restore after full skin') host.consumeSkip = () => true;
+            }
+            if (phase === 'unconfirmed' || phase === 'skin only') break;
+        }
+        if (phase === 'missing merge') {
+            expect(finish).toHaveBeenCalledWith('cannot restore Legends Quest: free 2 more bank slots for the loadout');
+            expect(transfer).toHaveBeenCalledTimes(1);
+            expect(state.bank.pack.map(row => row.id)).toEqual([231, 231, 231, 231, 1829, 1829, 1827, 1827, 1825, 1929]);
+            return;
+        }
+        if (phase === 'oversized') {
+            expect(finish).toHaveBeenCalledWith('cannot restore Legends Quest: free 1 more bank slot for the loadout');
+            expect(withdraw).not.toHaveBeenCalled();
+            expect(state.bank.pack.map(row => row.id)).toEqual([231, 231, 231, 231]);
+            return;
+        }
+        expect(finish.mock.calls).toEqual([]);
+        if (phase === 'unconfirmed' || phase === 'skin only') {
+            expect(transfer.mock.calls.map(([skin]) => skin)).toEqual(phase === 'skin only' ? [1829] : [1829, 1829, 1827, 1827]);
+            expect(Input.invButton).not.toHaveBeenCalled();
+            expect(start).not.toHaveBeenCalled();
+            return;
+        }
+        const interruptions = afterFullSkin ? 2 : interrupted ? 1 : 0;
+        expect(transfer).toHaveBeenCalledTimes(phase === 'one charge' ? 11 : 5 + interruptions);
+        expect(state.bank.pack).toEqual([]);
+        expect(rows.map(row => [row.id, row.count])).toEqual(expect.arrayContaining([
+            [231, 4], [257, 179], [1925, phase === 'restore' ? 4 : 5], [1823, 10], [1831, 2]
+        ]));
+        if (phase === 'restore' || phase.startsWith('interrupted restore')) {
+            if (phase === 'restore') expect(engine['blocked'].get('legends')).toEqual(['Interrupted after gathering snape grass']);
+            expect(start).not.toHaveBeenCalled();
+            expect(engine['preparation']).toBeNull();
+            expect(rows).toHaveLength(286);
+            return;
+        }
+        expect(runtime.queue[0]).toBe('Brew Prayer potion(3): 4 Prayer potion(3)');
+        expect(start).toHaveBeenCalledWith(expect.objectContaining({name: 'PotionMaker'}), expect.objectContaining({outputId: 139, outputCount: 4}));
+        expect(rows.map(row => [row.id, row.count])).toEqual(expect.arrayContaining([[227, 4], [229, 190]]));
+        expect(rows).toHaveLength(287);
+    } finally {
+        runtime.stop();
+    }
+});
+
+function sandTrip({hp, slots, sharks, damage}: {hp: number; slots: number; sharks: number; damage: number[]}) {
+    const openBank = Banking.open;
+    const walk = Traversal.walkResilient;
+    const stock = [[1359, 1], [1523, 1], [564, 64], [1785, 1], [373, 12], [379, 4], [401, 1]];
+    const fixture = questAtBank(legends, slots, stock.map(([id, count], slot) => ({...item(id, itemName(id), slot + 1), count})));
+    const {engine, host, state, rows} = fixture;
+    rows.find(row => row.id === 385)!.count = sharks;
+    state.tile = new Tile(2721, 3493, 0);
+    state.bank.pack = [];
+    mockLegendsBank(fixture);
+    spyOn(Quests, 'points').mockReturnValue(107);
+    spyOn(Quests, 'all').mockReturnValue([]);
+    spyOn(Skills, 'effective').mockImplementation(skill => skill === 'hitpoints' ? hp : 60);
+    spyOn(reader, 'inventory').mockImplementation(() => state.bank.pack.map(row => ({...row, comId: 3214, ops: ['Eat']})));
+    spyOn(Input, 'heldOp').mockImplementation((id, slot) => {
+        if (state.bank.open || id !== 385 || state.bank.pack[slot]?.id !== id) return false;
+        state.bank.pack.splice(slot, 1);
+        hp += 20;
+        return true;
+    });
+    const walks: {x: number; z: number; hp: number; food: number}[] = [];
+    const incidents: string[] = [];
+    const runtime = new QuestPreparation(() => {});
+    host.prepare = request => runtime.tick(request);
+    host.reportQuest = event => incidents.push(`${event.reason} at ${event.step}`);
+    let death: ReturnType<QuestHost['consumeDeath']> = false;
+    host.consumeDeath = () => death;
+    spyOn(EventSignal, 'pending').mockImplementation(() => hp === 0);
+    spyOn(reader, 'worldTile').mockImplementation(() => state.tile);
+    spyOn(Traversal, 'walkResilient').mockImplementation(walk);
+    spyOn(Traversal, 'walkTo').mockImplementation(async ({x, z, level}) => {
+        walks.push({x, z, hp, food: state.bank.pack.filter(row => row.id === 385).length});
+        hp -= damage[walks.length - 1] ?? 0;
+        state.tile = hp === 0 ? new Tile(2490, 3217, 0) : new Tile(x, z, level);
+        if (hp === 0) {
+            death = {preparationStep: runtime.status};
+            runtime.interrupt('player died');
+        }
+        return hp > 0;
+    });
+    spyOn(ScriptActivity.prototype, 'start').mockResolvedValue();
+    return {engine, state, runtime, rows, walks, incidents, openBank, hurt: (amount: number) => { hp -= amount; }};
+}
+
+test('Legends eats on the first walk to collect sand when starting at 2 HP in Seers', async () => {
+    const {engine, runtime, walks, incidents} = sandTrip({hp: 2, slots: 288, sharks: 6, damage: [2]});
+    try {
+        for (let i = 0; i < 4 && !walks.length; i++) await engine.execute();
+        expect(incidents).toEqual([]);
+        expect(runtime.queue[0]).toBe('Collect Bucket of sand: 1 Bucket of sand');
+        expect(walks).toEqual([{x: 2461, z: 3178, hp: 22, food: 5}]);
+    } finally {
+        runtime.stop();
+    }
+});
+
+test('Legends eats on both sand walks when HP first drops after leaving the bank', async () => {
+    const {engine, state, runtime, rows, walks, incidents, openBank, hurt} = sandTrip({hp: 40, slots: 235, sharks: 607, damage: [29, 2]});
+    try {
+        for (let i = 0; i < 4 && !walks.length; i++) await engine.execute();
+        expect(state.tile).toEqual(new Tile(2461, 3178, 0));
+        hurt(9);
+        state.bank.pack.push(item(1783, 'Bucket of sand', state.bank.pack.length));
+        await engine.execute();
+        spyOn(Banking, 'open').mockImplementation(openBank);
+        spyOn(Bank, 'openNearestAccess').mockImplementation(async () => { state.bank.open = true; return true; });
+        await engine.execute();
+        expect(incidents).toEqual([]);
+        expect(walks).toMatchObject([{hp: 40, food: 6}, {hp: 42, food: 4}]);
+        expect(rows.find(row => row.id === 1783)?.count).toBe(1);
+    } finally {
+        runtime.stop();
+    }
+});
+
+test('sand preparation stays at the bank at 2 HP without food', async () => {
+    const fixture = questAtBank(legends, 2, []);
+    fixture.rows.pop();
+    fixture.state.bank.pack = [];
+    mockLegendsBank(fixture);
+    spyOn(Quests, 'all').mockReturnValue([]);
+    spyOn(Skills, 'effective').mockImplementation(skill => skill === 'hitpoints' ? 2 : 60);
+    spyOn(ScriptActivity.prototype, 'start').mockResolvedValue();
+    const runtime = new QuestPreparation(() => {});
+    try {
+        await expect(runtime.tick({items: [{item: 'Bucket of sand', count: 1}]})).rejects.toThrow('Need food');
+        expect(Traversal.walkResilient).not.toHaveBeenCalled();
+    } finally {
+        runtime.stop();
+    }
+});
+
+test.each(['provision', 'restore'])('Legends frees a slot for the Yanille lockpick during %s', async phase => {
+    const {engine, host, state, rows} = questAtBank(legends, 287, [
+        item(1359, 'Rune axe', 1), item(946, 'Knife', 2), {...item(199, 'Herb', 3), count: 3},
+        {...item(249, 'Guam leaf', 4), count: 76}
+    ]);
+    rows.find(row => row.id === 385)!.count = 7;
+    state.tile = new Tile(2946, 3369, 0);
+    state.bank.pack = [item(1590, itemName(1590), 0)];
+    spyOn(Quests, 'points').mockReturnValue(107);
+    spyOn(Quests, 'all').mockReturnValue([]);
+    const withdraw = mockLegendsBank({engine, state, rows, host});
+    host.prepare = async () => 'working';
+    for (let i = 0; i < 4 && engine['preparation']?.phase !== 'work'; i++) await engine.execute();
+    expect(rows).toHaveLength(288);
+    expect(engine['preparation']?.phase).toBe('work');
+
+    state.tile = new Tile(2611, 3091, 0);
+    state.bank.open = false;
+    state.bank.pack = [946, 1523, ...Array(5).fill(385)].map((id, slot) => item(id, itemName(id), slot));
+    const start = spyOn(ScriptActivity.prototype, 'start').mockResolvedValue();
+    const runtime = new QuestPreparation(() => {});
+    const finish = mock();
+    host.finish = finish;
+    host.prepare = async request => {
+        if (phase === 'restore') throw new Error('Interrupted after collecting the lockpick');
+        return runtime.tick(request);
+    };
+    try {
+        for (let i = 0; i < 6 && !start.mock.calls.length && !finish.mock.calls.length; i++) {
+            await engine.execute();
+            if (engine['blocked'].has('legends')) break;
+        }
+        expect(finish.mock.calls).toEqual([]);
+        if (phase === 'provision') {
+            expect(runtime.queue[0]).toBe('Collect Glassblowing pipe: 1 Glassblowing pipe');
+            expect(start).toHaveBeenCalledWith(expect.objectContaining({name: 'QuestGroundSupply'}), {item: 'Glassblowing pipe'});
+            expect(withdraw.mock.calls).toEqual([[199, 3]]);
+            expect(rows).toHaveLength(288);
+            expect(state.bank.pack).toEqual([]);
+        } else {
+            expect(engine['blocked'].get('legends')).toEqual(['Interrupted after collecting the lockpick']);
+            expect(engine['preparation']).toBeNull();
+            expect(withdraw.mock.calls).toEqual([[199, 3], [1590, 1]]);
+            expect(rows).toHaveLength(287);
+            expect(state.bank.pack.map(row => row.id)).toEqual([1590]);
+        }
+        expect(rows.map(row => [row.id, row.count])).toEqual(expect.arrayContaining([[946, 2], [1523, 1], [385, 12], [249, 79]]));
+    } finally {
+        runtime.stop();
+    }
+});
+
+test.each([45, 24])('Legends makes three bank slots only with enough identifiable herbs at Herblore %i', async level => {
+    const stock = [[1359, 1], [564, 64], [199, 3], [249, 76], [205, 1], [255, 245],
+        [207, 1], [257, 178], [209, 2], [259, 2], [213, 1], [217, 44], [1533, 8], [1534, 38]];
+    const {engine, host, state, rows} = questAtBank(legends, 287, stock.map(([id, count], slot) =>
+        ({...item(id, itemName(id), slot + 1), count})));
+    Object.assign(rows.find(row => row.id === 385)!, {id: 373, name: 'Swordfish', count: 11});
+    rows[0].count = 816952;
+    state.tile = new Tile(2946, 3369, 0);
+    spyOn(Quests, 'points').mockReturnValue(107);
+    state.bank.open = false;
+    const pack = [995, 1590, 1591, ...Array(7).fill(385), 373];
+    state.bank.pack = pack.map((id, slot) => item(id, itemName(id), slot));
+    state.bank.pack[0].count = 8290;
+    const worn = [{...item(1580, 'Ice gloves', 9), comId: 1688, ops: ['Remove']}];
+    spyOn(Equipment, 'items').mockImplementation(() => worn.map(row => new InvItem(row)));
+    spyOn(reader, 'equipment').mockImplementation(() => worn);
+    spyOn(Skills, 'effective').mockImplementation(skill => skill === 'herblore' ? level : 60);
+    const withdraw = mockLegendsBank({engine, state, rows, host}, worn);
+    const report = mock();
+    host.reportQuest = report;
+    const prepare = mock(async () => 'working' as const);
+    host.prepare = prepare;
+    for (let i = 0; i < 4 && !prepare.mock.calls.length; i++) await engine.execute();
+    if (level === 24) {
+        expect(report).toHaveBeenCalledWith(expect.objectContaining({
+            status: 'blocked', reason: 'cannot safely prepare Legends Quest: free 3 more bank slots for the loadout'
+        }));
+        expect(withdraw).not.toHaveBeenCalled();
+        expect(Input.invButton).not.toHaveBeenCalled();
+        return;
+    }
+    expect(report.mock.calls.map(([event]) => event.reason)).toEqual([]);
+    expect(prepare).toHaveBeenCalledWith(expect.objectContaining({
+        items: expect.arrayContaining([expect.objectContaining({id: 1580, count: 1}), expect.objectContaining({id: 385, count: 7})])
+    }));
+    expect(withdraw.mock.calls).toEqual([[205, 1], [207, 1], [209, 2]]);
+    expect(rows).toHaveLength(288);
+    expect(rows.map(row => [row.id, row.count])).toEqual(expect.arrayContaining([
+        [995, 825242], [1590, 1], [1591, 1], [385, 7], [373, 12], [1580, 1], [255, 246], [257, 179], [259, 4]
+    ]));
+});
 
 test.each([
     {slots: 288, short: 15, open: true},

@@ -1,4 +1,4 @@
-import { ESSENCE, ESSENCE_ID, offeredEssence } from '../../data/runeEssence.js';
+import { ESSENCE, ESSENCE_ID, NOTED_ESSENCE_ID, offeredEssence } from '../../data/runeEssence.js';
 import { itemName } from '#/bot/data/itemName.js';
 import { TaskBot, type Task } from '../../api/bot/Bot.js';
 import { Execution } from '../../api/execution/Execution.js';
@@ -565,6 +565,10 @@ class MuleDropJunk implements Task {
         for (let guard = 0; guard < 28; guard++) {
             const item = this.junk()[0];
             if (!item) { break; }
+            if (item.noted || item.id === NOTED_ESSENCE_ID) {
+                this.bot.requestFinish(`RuneCrafter: bank the noted ${itemName(item.id, item.name)} before receiving essence`);
+                return;
+            }
             this.bot.log(`dropping ${itemName(item.id, item.name)} — it blocks a full essence delivery`);
             const before = Inventory.used();
             if (!(await item.interact('Drop'))) { await Execution.delayTicks(1); return; }

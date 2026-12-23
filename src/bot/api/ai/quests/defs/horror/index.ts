@@ -1,4 +1,5 @@
 import { customStep as custom, decideJournalStage, talkTo } from '../../engine/questSteps.js';
+import { VARROCK_ANVIL_STAND } from '../../../../acquisition/ToolAcquire.js';
 import { nearAltar } from '../../../../altar/Altars.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Traversal } from '../../../../walking/Traversal.js';
@@ -187,6 +188,7 @@ export const horror: QuestModule = {
     autoRetaliate: false,
     record: questRecord('horror'),
     travelArea: tile => {
+        if (VARROCK_ANVIL_STAND.distanceTo(tile) <= 1) return 'varrockAnvil';
         if (BETTY.anchor.distanceTo(tile) <= 3) return 'betty';
         if (HD_TILE.LIGHTHOUSE_DOOR.distanceTo(tile) <= 3) return 'lighthouseDoor';
         if (nearAltar(tile)) return 'altar';

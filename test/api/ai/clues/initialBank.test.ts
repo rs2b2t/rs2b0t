@@ -144,7 +144,7 @@ test('restores Entrana gear at the default bank without caller preparation', asy
     spyOn(ClueExecutor, 'solveHeldClue').mockImplementation(async () => { events.push('solve'); return 'abandon'; });
     const task = new SolveClue({ ...host, prepareInitialBank });
     task['bankedThisSolve'] = true;
-    task['strippedGear'] = ['Rune platebody'];
+    task['strippedGear'] = [{ name: 'Rune platebody', key: 'Rune platebody', count: 1 }];
     await task.execute();
     expect(events).toEqual(['solve', 'walk:3094,3493', 'open:3094,3493']);
 });

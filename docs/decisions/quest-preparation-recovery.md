@@ -58,18 +58,39 @@ Coins stay banked and are redrawn through the quest's normal coin allowance.
 ## Partner quests
 
 Blank Arrav and Heroes partner settings enable automatic matching between active
-AIOQuester clients sharing the same browser origin. A BroadcastChannel exchanges
-character, world, gang, quest stage, key possession and reciprocal claims. Explicit names override
-matching. Paused, dead, disconnected and unrelated-quest clients cannot take a new
-pair; heartbeats expire after fifteen seconds. This does not discover bots in a
-separate browser profile or on another machine.
+AIOQuester clients on the same game world. Browser clients use BroadcastChannel.
+Desktop walls also exchange progress through the shared desktop profile. Explicit
+names get the first attempt. An unmatched handoff that times out opens a search
+for a replacement without editing the saved preference. Only active or waiting
+clients can accept a match. Paused, dead and disconnected clients cannot take
+a new pair. Heartbeats expire after fifteen seconds.
+
+A waiting quest yields to other ready work. When its queue drains, the bot stays
+available for invitations until it finds a match or the user skips or stops it.
+Hero's Quest pairs the Grip fight separately from the candlestick exchange.
+A Black Arm bot with both candlesticks waits for a Phoenix recipient.
+
+After a successful Arrav trade, each character remembers the partner, shield halves
+given and certificate delivery across restarts. The reservation clears on quest
+completion. A replacement that has traded takes precedence on restart until the
+user changes the saved name. A reservation alone does not count as a live partner.
+
+Arrav partners share certificate counts and the Phoenix stockpile target. Phoenix
+reserves at least two certificates and verifies delivery before redeeming its own.
+Black Arm can accept the certificate after a restart even if it already collected
+another shield half. Once the pair splits the certificates, either bot can help
+an extra waiting rival before redeeming. An unanswered offer expires after 15
+seconds. The failure report shows the named partner's current quest when visible.
+A completed Phoenix cannot collect a fresh half. A stranded Black Arm still
+needs a store key for the crossbow task and a
+certificate after joining, or an unfinished Phoenix partner to run the trades.
 
 Quest journal stages take precedence over the configured gang. Partners keep their
 pair through a trade. Stage and key announcements prevent obsolete key handoffs.
-A Phoenix bot retrieves or replaces its missing key before asking for a shield half. A
-cooperative step with a live active counterpart gets ten minutes without either
-local quest/inventory progress or a partner stage change before normal recovery.
-Heartbeats alone do not renew that timeout.
+A Phoenix bot retrieves or replaces its missing key before asking for a shield half.
+After ten minutes without progress on either side, a bot can look for another
+partner. It can retry the stalled pairing after a minute. Heartbeats alone do
+not reset the timer. An open trade keeps the pair together.
 
 The preparation suppliers also support whole Cakes from the Ardougne stall,
 Seaweed from its coastal spawn, and Bat bones from Giant bats without burial.

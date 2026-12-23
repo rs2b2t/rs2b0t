@@ -3,6 +3,7 @@ import { Execution } from '../../../../execution/Execution.js';
 import type { JungleHerb } from '../../data/jungleHerbs.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs } from '../../../../locs/Locs.js';
+import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { GEM_CUTS, LQ_ID, LQ_TILE } from './areas.js';
 import { heldId, promptLoc, settleScene, useOnLoc } from './scene.js';
@@ -11,6 +12,17 @@ import { heldId, promptLoc, settleScene, useOnLoc } from './scene.js';
 const GEM_ROCK_ID = 2111;
 
 const MINE_MS = 240_000;
+
+export async function blowOrb(): Promise<boolean> {
+    const pipe = Inventory.first('Glassblowing pipe');
+    const glass = Inventory.first('Molten glass');
+    if (!pipe || !glass) return false;
+    const before = Inventory.count('Unpowered orb');
+    if (!ChatDialog.isMakeMenu() && !(await pipe.useOn(glass))) return false;
+    return await Execution.delayUntil(() => ChatDialog.isMakeMenu(), 5000)
+        && await ChatDialog.makeOne('Orb')
+        && Execution.delayUntil(() => Inventory.count('Unpowered orb') > before, 8000);
+}
 
 function uncutHeld(): number {
     return GEM_CUTS.reduce((sum, gem) => sum + heldId(gem.uncut), 0);

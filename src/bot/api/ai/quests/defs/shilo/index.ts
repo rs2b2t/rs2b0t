@@ -29,6 +29,7 @@ import {
 import { prepareFindsTrip } from './finds.js';
 import { SV_STAGE, readShiloProgress } from './journal.js';
 import {
+    TOMB_LOW_HP,
     climbRashRocks,
     enterRashTomb,
     leaveRashTomb,
@@ -322,6 +323,11 @@ function stageBoss(snap: QuestSnapshot, area: ShiloArea): QuestStep {
         }
         return inTheOpenOrIn(area, 'berviriusTomb', step("lay the remains on Bervirius' dolmen", deliverCorpse));
     }
+    const collecting = area === 'rashInner' && hasFlag(snap.progress, 'naza:3');
+    if (!collecting && foodHeld(snap) === 0) {
+        const exit = escapePocket(area);
+        if (exit) return exit;
+    }
     if (area === 'rashInner') {
         return step('search the tomb dolmen', workTheDolmen);
     }
@@ -409,7 +415,7 @@ export const shilo: QuestModule = {
     ownsInventory: true,
     readProgress: readShiloProgress,
     // This object is built at import, before the food setting is read; the host merges the configured food in.
-    sustain: { foods: [...FOOD_FALLBACKS], eatBelowHp: 0.6 },
+    sustain: { foods: [...FOOD_FALLBACKS], eatBelowHp: TOMB_LOW_HP },
     decide
 };
 

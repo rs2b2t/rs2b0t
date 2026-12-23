@@ -2,7 +2,7 @@ import { customName } from '../../../../lib/questSteps.js';
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { reader, type WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
-import { Inventory, InvItem } from '#/bot/api/inventory/Inventory.js';
+import { Inventory } from '#/bot/api/inventory/Inventory.js';
 import { Loc } from '#/bot/api/locs/Locs.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { itemName } from '#/bot/data/itemName.js';
@@ -293,8 +293,7 @@ describe('Elemental Workshop decide()', () => {
         expect(step).toMatchObject({ kind: 'grabGround', item: 'Bronze pickaxe' });
     });
 
-    test('after death (ENTERED, no key on surface) still re-enters via Push when loadout is ready', () => {
-        // Journal already entered: odd wall Push works without the Battered key.
+    test('cuts a replacement key after losing it outside the workshop', () => {
         const step = decide(snap({
             stage: EW_STAGE.ENTERED,
             flags: [],
@@ -314,12 +313,10 @@ describe('Elemental Workshop decide()', () => {
             bankIds: [],
             bank: []
         }));
-        expect(customName(step)).toBe('enter the Elemental Workshop');
+        expect(customName(step)).toBe('slash the Battered book for the key');
     });
 
     test('before ENTERED, missing key re-slashes the book when a knife is held', () => {
-        // Journal can already be SLASHED while the key was lost before first entry,
-        // re-cut the spine rather than hard-wait (Push only works after ENTERED).
         const step = decide(snap({
             stage: EW_STAGE.SLASHED,
             invIds: [[EW_ITEM.BATTERED_BOOK.id, 1], [EW_ITEM.KNIFE.id, 1]],
@@ -576,14 +573,14 @@ describe('Elemental Workshop re-entry', () => {
         let tile = start;
         const wall = { x: 2709, z: 3495, level: 0 };
         const landing = { x: 2709, z: 3497, level: 0 };
-        const invIds: [number, number][] = [[2886, 1], [946, 1], [2347, 1], [453, 4], [1275, 1], [385, 4], [1734, 1]];
-        if (hasKey) invIds.push([2887, 1]);
-        const step = decide(snap({
+        const invIds: [number, number][] = [[946, 1], [385, 8], [2347, 1], [453, 4], [1275, 1], [1734, 1]];
+        if (hasKey) invIds.push([2886, 1], [2887, 1]);
+        const current = () => decide(snap({
             stage: EW_STAGE.ENTERED, flags: [EW_FLAG.WATER], tile, mining: 41,
-            invIds, inv: ['Shark', 'Shark', 'Shark', 'Shark'], wornIds: [1333]
+            invIds, inv: invIds.flatMap(([id, count]) => Array(count).fill(itemName(id))),
+            wornIds: [1161, 1731, 1305, 1127, 1540, 1079, 3105], worn: ['Dragon longsword'],
+            freeSlots: 28 - invIds.reduce((n, [, qty]) => n + qty, 0)
         }));
-        expect(customName(step)).toBe('enter the Elemental Workshop');
-        if (step.kind !== 'custom') throw new Error(step.kind);
 
         spyOn(reader, 'worldTile').mockImplementation(() => tile);
         spyOn(reader, 'toLocal').mockImplementation((x, z) => ({ lx: x - wall.x, lz: z - wall.z }));
@@ -594,6 +591,7 @@ describe('Elemental Workshop re-entry', () => {
             return z === 2 ? 0 : CollisionFlag.SQ_BLOCKED;
         });
         spyOn(reader, 'locs').mockReturnValue([
+            { id: 3389, typecode: 0, name: 'Bookcase', tile: { x: 2716, z: 3481, level: 0 }, distance: 1, ops: ['Search'] },
             { id: 3391, typecode: 0, name: 'Odd looking wall', tile: wall, distance: 1, ops: ['Push'] },
             { id: 3415, typecode: 0, name: 'Staircase', tile: landing, distance: 2, ops: ['Climb-down'] }
         ]);
@@ -601,16 +599,21 @@ describe('Elemental Workshop re-entry', () => {
             tile = dest;
             return true;
         });
-        const key = new InvItem({ ...EW_ITEM.BATTERED_KEY, count: 1, slot: 3, comId: 0, ops: [] });
-        spyOn(Inventory, 'items').mockReturnValue(hasKey ? [key] : []);
-        let remaining = Infinity;
-        const open = () => {
-            remaining = crossingTicks;
+        spyOn(reader, 'bankComId').mockReturnValue(-1);
+        spyOn(reader, 'inventory').mockImplementation(() => invIds.map(([id, count], slot) => ({
+            id, count, slot, name: itemName(id), comId: 0, ops: []
+        })));
+        spyOn(Input, 'useItemOnItem').mockImplementation((id, _slot, _com, target) => {
+            if (id === 946 && target === 2886) invIds.push([2887, 1]);
             return true;
-        };
-        const use = spyOn(key, 'useOn').mockImplementation(open);
+        });
+        let remaining = Infinity;
+        const use = spyOn(Input, 'useItemOnLoc').mockImplementation((id, _slot, _com, x, z) => {
+            if (id === 2887 && x === 0 && z === 0) remaining = crossingTicks;
+            return true;
+        });
         const interact = spyOn(Loc.prototype, 'interact').mockImplementation(action => {
-            if (action === 'Push') return open();
+            if (action === 'Search') invIds.push([2886, 1]);
             if (action === 'Climb-down' && tile.x === 2709 && [3496, 3497].includes(tile.z)) tile = WORKSHOP;
             return true;
         });
@@ -623,7 +626,12 @@ describe('Elemental Workshop re-entry', () => {
             for (let i = 0; i < 10 && !ready(); i++) advance(1);
             return ready();
         });
-        return { run: () => step.run(() => {}), walk, use, interact };
+        const run = () => {
+            const step = current();
+            if (step.kind !== 'custom') throw new Error(step.kind);
+            return step.run(() => {});
+        };
+        return { run, walk, use, interact, current };
     }
 
     test('waits for the key to carry the player through the wall before climbing', async () => {
@@ -633,10 +641,15 @@ describe('Elemental Workshop re-entry', () => {
         expect(scene.interact.mock.calls).toEqual([['Climb-down']]);
     });
 
-    test('pushes the unlocked wall without a key after banking', async () => {
-        const scene = entry(SEERS, { hasKey: false });
+    test('recovers a lost book and key at the outside wall and returns to the running water wheel', async () => {
+        const scene = entry({ x: 2709, z: 3495, level: 0 }, { hasKey: false });
         expect(await scene.run()).toBe(true);
-        expect(scene.interact.mock.calls).toEqual([['Push'], ['Climb-down']]);
+        expect(customName(scene.current())).toBe('slash the Battered book for the key');
+        expect(await scene.run()).toBe(true);
+        expect(customName(scene.current())).toBe('enter the Elemental Workshop');
+        expect(await scene.run()).toBe(true);
+        expect(scene.interact.mock.calls).toEqual([['Search'], ['Climb-down']]);
+        expect(customName(scene.current())).toBe('search crates for leather/needle');
     });
 
     test('does not click the stairs when the wall stays shut', async () => {
@@ -646,8 +659,17 @@ describe('Elemental Workshop re-entry', () => {
         expect(scene.interact).not.toHaveBeenCalled();
     });
 
+    test('distinguishes the stair enclosure from the adjacent street', () => {
+        const next = (x: number) => decide(snap({
+            stage: EW_STAGE.ENTERED, tile: { x, z: 3497, level: 0 },
+            invIds: [[2886, 1], [2893, 1], [2347, 1], [946, 1]]
+        }));
+        expect(customName(next(2708))).toBe('slash the Battered book for the key');
+        expect(customName(next(2711))).toBe('re-enter the workshop to smith the shield');
+    });
+
     test('resumes on the stair landing without crossing back out', async () => {
-        const scene = entry({ x: 2709, z: 3497, level: 0 });
+        const scene = entry({ x: 2709, z: 3497, level: 0 }, { hasKey: false });
         expect(await scene.run()).toBe(true);
         expect(scene.walk).not.toHaveBeenCalled();
         expect(scene.use).not.toHaveBeenCalled();
@@ -749,7 +771,7 @@ describe('Elemental Workshop coal gathering', () => {
             expect(step.kind).toBe('mineRock');
             if (step.kind === 'mineRock') expect(step.qty).toBe(4 - count);
         }
-        s.invIds = new Map([...s.invIds!, [EW_ITEM.COAL.id, 4]]);
+        s.invIds = new Map([...s.invIds!, [EW_ITEM.COAL.id, 4], [EW_ITEM.BATTERED_KEY.id, 1]]);
         expect(customName(decide(s))).toBe('enter the Elemental Workshop');
     });
 
@@ -817,9 +839,11 @@ describe('Elemental Workshop coal gathering', () => {
         if (step.kind === 'deposit') expect(step.keepIds).toContain(EW_ITEM.ELEMENTAL_ORE.id);
     });
 
-    test('returns with an existing elemental bar without gathering coal', () => {
+    test('recovers the key before returning with an existing elemental bar without gathering coal', () => {
         const s = gathering({ mining: 20 });
         s.invIds = new Map([...s.invIds!, [EW_ITEM.ELEMENTAL_METAL.id, 1]]);
+        expect(customName(decide(s))).toBe('slash the Battered book for the key');
+        s.invIds = new Map([...s.invIds!, [EW_ITEM.BATTERED_KEY.id, 1]]);
         expect(customName(decide(s))).toBe('re-enter the workshop to smith the shield');
     });
 });

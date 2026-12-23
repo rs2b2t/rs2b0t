@@ -5,6 +5,7 @@ import { RandomEvents } from './randomevents/RandomEvents.js';
 import { Traversal } from '../api/walking/Traversal.js';
 import { bus } from '../api/events/EventBus.js';
 import { WalkExecutor } from '../event/webwalk/WalkExecutor.js';
+import { Scheduler } from './Scheduler.js';
 import { ScriptAborted, type ScriptContext } from './ScriptContext.js';
 import { StallGuard } from './StallGuard.js';
 
@@ -23,6 +24,10 @@ class SupervisorImpl {
 
     constructor() {
         bus.on('skill.xp', () => (this.lastProgressAt = performance.now()));
+        bus.on('script.loopResumed', ({ heldMs }) => {
+            const progress = Math.max(this.lastProgressAt, Scheduler.active?.lastReportedProgressAt ?? 0);
+            this.lastProgressAt = Math.min(performance.now(), progress + heldMs);
+        });
     }
 
     resetProgress(): void {
@@ -89,7 +94,6 @@ class SupervisorImpl {
             const now = performance.now();
             const heldMs = now - ctx.loopHeldAt;
             ctx.loopHeldAt = null;
-            this.lastProgressAt = Math.min(now, this.lastProgressAt + heldMs);
             bus.emit('script.loopResumed', { heldMs, event: ctx.activeEvent });
         }
         if (ctx.activeEvent !== null) {

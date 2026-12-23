@@ -18,7 +18,7 @@ import { QuestFood } from '../../food.js';
 import { questDone, wieldable } from '../../weapons.js';
 import { WT_ITEM } from './areas.js';
 
-const FOOD = 12;
+export const DRAGON_FOOD_COUNT = 12;
 const bonesHeld = (): boolean => Inventory.countById(WT_ITEM.DRAGON_BONES.id) > 0;
 let bankPending = false;
 
@@ -46,7 +46,7 @@ function dragonHost(food: string, log: (message: string) => void): CombatHost {
     const hp = (): number => Skills.effective('hitpoints') / Math.max(1, Skills.level('hitpoints'));
     return {
         log, setStatus: () => {}, parkFor: log, countBankTrip: () => {},
-        style: () => 'melee', foodName: () => food, foodWithdraw: () => FOOD,
+        style: () => 'melee', foodName: () => food, foodWithdraw: () => DRAGON_FOOD_COUNT,
         weaponName: () => weapon, ammoName: () => '', spellName: () => '',
         keepExtra: () => [WT_ITEM.DRAGON_BONES.name], leaveByWalk: () => true,
         pickWeapon: available => {
@@ -91,8 +91,8 @@ export async function huntDragonBones(food: string, log: (message: string) => vo
             log('need a Dragonfire shield and a usable one-handed weapon for the dragon-bone hunt');
             return false;
         }
-        if (Inventory.count(food, 'unnoted') < FOOD) {
-            log(`need ${FOOD} ${food} for the dragon-bone hunt`);
+        if (Inventory.count(food, 'unnoted') < DRAGON_FOOD_COUNT) {
+            log(`need ${DRAGON_FOOD_COUNT} ${food} for the dragon-bone hunt`);
             return false;
         }
         if (await acquireKey(host, TAVERLEY_BLUE) !== 'held' || EventSignal.pending() || host.died) return false;
@@ -115,6 +115,7 @@ export async function huntDragonBones(food: string, log: (message: string) => vo
                 if (drop) {
                     if (Inventory.isFull() && !(await host.eatOnce())) break;
                     if (!(await drop.interact('Take')) || !(await Execution.delayUntil(bonesHeld, 6000))) break;
+                    Execution.noteProgress();
                     continue;
                 }
             }

@@ -44,7 +44,8 @@ import {
     type SustainSelection
 } from './AIOQuesterLogic.js';
 import { QUEUE_COLOUR, blockedLines, focusRow, queueEntry, queueSummary, questClockRestarts } from './AIOQuesterPaint.js';
-import { exitPreparationActivity, QuestPreparation } from './preparationRuntime.js';
+import { exitPreparationActivity, makeLegendsBankRoom, QuestPreparation } from './preparationRuntime.js';
+import { gameSupplyPort } from '../AccountLeveler/supplies.js';
 import { QuestPartnerships, establishedQuestGang } from './QuestPartnerships.js';
 import { PARTNER_QUESTS, type PartnershipSnapshot } from './partnerships.js';
 import { planQuestSelection } from './questSelection.js';
@@ -301,8 +302,10 @@ export default class AIOQuester extends TaskBot {
         const { item: food, action } = selected;
         this.status = `consuming ${food.name} (${Math.round(Skills.hpFraction() * 100)}% hp)`;
         const before = Skills.effective('hitpoints');
+        const count = Inventory.countById(food.id);
         if (!(await food.interact(action))) { return; }
-        await Execution.delayUntil(() => Skills.effective('hitpoints') > before, 3000);
+        const waitTicks = Game.inCombat() ? 1 : 2;
+        await Execution.delayUntilTicks(() => Inventory.countById(food.id) < count || Skills.effective('hitpoints') > before, waitTicks);
     }
 
     private selectFood(): SustainSelection<InvItem> | null {
@@ -322,7 +325,7 @@ export default class AIOQuester extends TaskBot {
     partnershipSnapshot(): PartnershipSnapshot {
         const name = Game.myName() ?? '';
         const progress = this.engine?.coordinationProgress();
-        const hasKey = (id: number) => Inventory.countById(id) > 0 || !!this.engine?.hasBankedItem(id);
+        const count = (id: number) => Inventory.countById(id) + (this.engine?.bankedCount(id) ?? 0);
         const tile = this.runningId === 'hero' || this.runningId === 'blackarmgang' ? Game.tile() : null;
         const observed = establishedQuestGang('hero', progress?.get('hero')?.stage)
             ?? establishedQuestGang('blackarmgang', progress?.get('blackarmgang')?.stage);
@@ -340,7 +343,11 @@ export default class AIOQuester extends TaskBot {
             tradeActive: Trade.active(),
             quests: Object.fromEntries(PARTNER_QUESTS.map(id => [id, {
                 stage: progress?.get(id)?.stage,
-                hasKey: hasKey(id === 'blackarmgang' ? SOA_ID.STORE_KEY : HERO_ID.MISC_KEY),
+                hasKey: count(id === 'blackarmgang' ? SOA_ID.STORE_KEY : HERO_ID.MISC_KEY) > 0,
+                seeking: this.picked.has(id) && !!this.engine?.seekingPartner(id),
+                ...(id === 'blackarmgang'
+                    ? { certificates: count(SOA_ID.CERTIFICATE), certTarget: ArravConfig.certTarget }
+                    : { candlesticks: count(HERO_ID.CANDLESTICK), hasKeyring: count(HERO_ID.GRIP_KEYS) > 0 }),
                 eligible: progress?.get(id)?.stage !== undefined && this.picked.has(id) && this.runningId === id
                     && (!this.preparation || !!this.partnerships?.partner(id))
             }]))
@@ -348,11 +355,24 @@ export default class AIOQuester extends TaskBot {
     }
 
     waitingForPartner(id: string): boolean { return this.partnerships?.waitingForPartner(id) ?? false; }
+    recoverQuestPairs(): string {
+        if (Trade.active()) return 'Trade in progress. Kept the current partner.';
+        const id = PARTNER_QUESTS.find(quest => this.runningId === quest || this.engine?.seekingPartner(quest));
+        if (!id || !this.picked.has(id)) return 'No active or waiting partner quest.';
+        if (this.waitingForPartner(id)) return `Keeping the live pair with ${this.partnerships?.partner(id)}.`;
+        if (!this.seekPartner(id)) return 'No available partner search for this step.';
+        this.partnerships?.refresh();
+        return `Searching for a ${defById(id)?.record.name} partner in this world.`;
+    }
+
+    seekPartner(id: string, stalled = false): boolean { return this.partnerships?.seek(id, stalled) ?? false; }
     partnerInvited(id: string): boolean { return this.partnerships?.invited(id) ?? false; }
     partnerEvidence(id: string): Record<string, unknown> | undefined { return this.partnerships?.evidence(id); }
     partnerProgressKey(id: string): string {
         const peer = this.partnerships?.peer(id);
-        return peer && (id === 'blackarmgang' || id === 'hero') ? `${peer.session}:${peer.quests[id]?.stage ?? ''}:${peer.quests[id]?.hasKey ?? ''}` : '';
+        if (!peer || (id !== 'blackarmgang' && id !== 'hero')) return '';
+        const progress = peer.quests[id];
+        return [peer.session, progress?.stage, progress?.hasKey, progress?.certificates, progress?.candlesticks, progress?.hasKeyring].join(':');
     }
 
     private questBookmark(quest?: string): string | null {
@@ -409,6 +429,7 @@ export default class AIOQuester extends TaskBot {
         if (this.rows.length > 0 && done > wasDone) {
             this.completed += done - wasDone;
         }
+        if (rows.some(row => row.id === 'blackarmgang' && row.status === 'DONE')) this.partnerships?.completeArrav();
         this.rows = rows;
         this.runningId = runningId;
         QuestFood.name = this.foodItem();
@@ -467,6 +488,10 @@ export default class AIOQuester extends TaskBot {
         this.restartRequested = true;
         this.preparation?.interrupt('restart requested');
         this.log('Restart requested; retreating and rebuilding the current quest loadout');
+    }
+
+    makeBankRoom(log: (message: string) => void): Promise<void> {
+        return makeLegendsBankRoom(gameSupplyPort(log));
     }
 
     async prepare(request: QuestPreparationRequest): Promise<QuestPreparationResult> {

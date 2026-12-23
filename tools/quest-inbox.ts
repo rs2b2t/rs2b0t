@@ -32,13 +32,14 @@ async function diagnoseFailure(sample: unknown): Promise<Review> {
 }
 
 export async function questInboxCommand(args: string[], path = questInboxPath(), diagnose = diagnoseFailure, verify = verifyTests, fingerprint = repairSource) {
-    if (args.length > 1 || args.some(s => !['--monitor', '--reviews', '--export-unresolved'].includes(s))) throw Error('Usage: bun run failure:inbox [--monitor | --reviews | --export-unresolved]');
+    if (args.length > 1 || args.some(s => !['--monitor', '--reviews', '--export-all', '--export-unresolved'].includes(s))) throw Error('Usage: bun run failure:inbox [--monitor | --reviews | --export-all | --export-unresolved]');
     if (!existsSync(path)) return [];
     const monitor = args.includes('--monitor');
     const db = openQuestInbox(path, !monitor);
     const owner = crypto.randomUUID();
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     try {
+        if (args.includes('--export-all')) return db.exportAll();
         if (args.includes('--export-unresolved')) return db.exportUnresolved();
         if (monitor && !db.claim(owner, Date.now())) return [];
         const groups = new Map<string, FailureReport[]>();
@@ -55,7 +56,7 @@ export async function questInboxCommand(args: string[], path = questInboxPath(),
                 if (review) result.push({ signature: JSON.parse(key), ...review });
                 continue;
             }
-            const unresolved = rows.filter(isUnresolved);
+            const unresolved = rows.filter(r => isUnresolved(r) && !(monitor && r.repairLoadedAt));
             if (!unresolved.length) continue;
             const latest = [...unresolved].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
             const sample = { affectedProfiles: new Set(unresolved.map(r => r.profile)).size, occurrences: rows.length, report: db.get(latest.occurrence) };

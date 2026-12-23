@@ -35,6 +35,33 @@ afterEach(() => {
 
 /** A shop trades from one tile and gains no xp, and both are the only progress the wedge check can see. */
 describe('Supervisor wedge', () => {
+    test('a frame gap preserves idle time since the last progress reported between loops', () => {
+        const bot = new Stall();
+        const lastPump = Scheduler['lastPumpAt'];
+        const shifts = Scheduler.gapShifts;
+        RandomEvents.detect = () => null;
+        at(1_000_000);
+        Supervisor.resetProgress();
+        const ctx = new ScriptContext();
+        ctx.loopInFlight = true;
+        Scheduler.active = ctx;
+        try {
+            expect(Supervisor.intercept(ctx, bot)).toBeNull();
+            at(1_120_000);
+            Execution.noteProgress();
+            Scheduler['lastPumpAt'] = 1_180_000;
+            at(1_180_000 + WEDGE_MS + 20);
+            Scheduler['pump']();
+            at(1_120_000 + 2 * WEDGE_MS);
+            expect(Supervisor.intercept(ctx, bot)).toBeNull();
+            at(1_120_000 + 2 * WEDGE_MS + 1);
+            expect(Supervisor.intercept(ctx, bot)?.label).toBe('watchdog recovery');
+        } finally {
+            Scheduler['lastPumpAt'] = lastPump;
+            Scheduler.gapShifts = shifts;
+        }
+    });
+
     test('a long random event excludes only the time the runtime held the loop', () => {
         const bot = new Stall();
         at(1000000);

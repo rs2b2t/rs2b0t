@@ -91,14 +91,15 @@ export function fromBank(snap: QuestSnapshot, item: UpassItem, qty: number): Que
 export const KIT: readonly {
     item: UpassItem;
     qty: number;
+    reentryMin?: number;
     reason: string;
     /** Set only where a counter sells it, so a dry bank is not the end of the road. */
     shop?: { npc: string; anchor: Tile };
     unitGp?: number;
 }[] = [
     // Why: `upass_rock_ropeswing` deletes the rope before it rolls agility, so a failed swing costs one and drops you in the swamp.
-    { item: UP_ITEM.ROPE, qty: 3, reason: 'the rock swing east, which eats one per attempt', shop: AEMAD, unitGp: ROPE_GP },
-    { item: UP_ITEM.BRONZE_ARROW, qty: PASS_ARROW_TARGET, reason: 'the fire arrow', shop: AEMAD, unitGp: 6 },
+    { item: UP_ITEM.ROPE, qty: 3, reentryMin: 1, reason: 'the rock swing east, which eats one per attempt', shop: AEMAD, unitGp: ROPE_GP },
+    { item: UP_ITEM.BRONZE_ARROW, qty: PASS_ARROW_TARGET, reentryMin: 1, reason: 'the fire arrow', shop: AEMAD, unitGp: 6 },
     { item: UP_ITEM.TINDERBOX, qty: 1, reason: 'lighting the cloth arrow and burning the tomb', shop: AEMAD, unitGp: 2 },
     // Why: from inside the slave cages the only reachable thing is the mud, `upass_mud` takes a spade and nothing else, and every route south to the unicorn is behind it.
     { item: UP_ITEM.SPADE, qty: 1, reason: 'the filled-in tunnel out of the slave cages' },
@@ -150,8 +151,9 @@ function sourceBow(snap: QuestSnapshot): QuestStep | null {
 }
 
 /** The next missing piece of kit, or null once the pack is ready to go underground. */
-export function sourceKit(snap: QuestSnapshot): QuestStep | null {
-    for (const { item, qty, shop, unitGp } of KIT) {
+export function sourceKit(snap: QuestSnapshot, reentry = false): QuestStep | null {
+    for (const { item, qty, reentryMin, shop, unitGp } of KIT) {
+        if (reentry && reentryMin !== undefined && carried(snap, item) >= reentryMin) continue;
         if (item.id === UP_ITEM.LOBSTER.id) {
             const food = drawQuestRations(snap, qty, UP_TILE.ARDOUGNE_BANK);
             if (food) return food;
@@ -176,8 +178,7 @@ export function sourceKit(snap: QuestSnapshot): QuestStep | null {
 
 /** What the kit is still short of, for the stop message. */
 export function kitShortfall(snap: QuestSnapshot, reentry = false): string[] {
-    const kit = reentry ? KIT.map(supply => supply.item === UP_ITEM.BRONZE_ARROW || supply.item === UP_ITEM.ROPE
-        ? { ...supply, qty: 1 } : supply) : KIT;
+    const kit = reentry ? KIT.map(supply => ({ ...supply, qty: supply.reentryMin ?? supply.qty })) : KIT;
     const have = (item: UpassItem) => item.id === UP_ITEM.LOBSTER.id ? carriedRations(snap) : carried(snap, item);
     const short = kit.filter(({ item, qty }) => have(item) < qty)
         .map(({ item, qty, reason }) => `${qty}x ${item.id === UP_ITEM.LOBSTER.id ? 'food' : item.name} (${reason}), have ${have(item)}`);
@@ -263,11 +264,11 @@ export function plannedGear(snap: QuestSnapshot, slots: 'all' | 'weapon' = 'all'
 /** Draw and wear the melee kit; refusals are shed. */
 export function wearGear(snap: QuestSnapshot, slots: 'all' | 'weapon' = 'all'): QuestStep | null {
     const names = plannedGear(snap, slots);
+    if (!snap.bankKnown && (names.length > 0 || !meleeCarried(snap))) {
+        return scanBank();
+    }
     if (names.length === 0) {
         return null;
-    }
-    if (!snap.bankKnown) {
-        return scanBank();
     }
     const toDraw = names.filter(name => heldNamed(snap, name) === 0 && bankedNamed(snap, name) > 0);
     if (slots === 'all' && snap.freeSlots !== undefined && snap.freeSlots < toDraw.length) {

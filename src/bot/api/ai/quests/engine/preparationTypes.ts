@@ -1,4 +1,5 @@
 export interface QuestPreparationRequest {
+    allowHerbCleaning?: boolean;
     minCombat?: number;
     skills?: readonly { skill: string; level: number }[];
     items?: readonly { item: string; id?: number; count: number }[];

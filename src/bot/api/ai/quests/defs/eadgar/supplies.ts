@@ -1,5 +1,6 @@
 import { customStep, waitStep } from '../../engine/questSteps.js';
 import { findSceneTarget } from '../../exec/prompts.js';
+import { foodForms, foodHealAmount } from '../../../../combat/food.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import Tile from '../../../../../geometry/Tile.js';
@@ -16,6 +17,7 @@ import { COMBAT_FOODS, TENZING_BOOTS, TENZING_DONE_RULES } from '../trollstrongh
 import { AXES, hasAxe } from '../treegnome/supplies.js';
 import { plannedGear, wearAll } from '../trollstronghold/index.js';
 import { guarded } from './travel.js';
+import { EADGAR_STAGE } from './journal.js';
 import {
     CHICKEN_NPC_ID,
     ER_ITEM,
@@ -64,12 +66,21 @@ export const AEMAD = { npc: 'Aemad', anchor: ER_TILE.AEMAD };
 export const JATIX = { npc: 'Jatix', anchor: ER_TILE.JATIX };
 export const WISTAN = { npc: 'Wistan', anchor: ER_TILE.WISTAN };
 
-export function foodNames(): string[] {
-    return questFoodNames(COMBAT_FOODS);
+function healingPerSlot(name: string): number {
+    return foodForms(name).length * foodHealAmount(name);
+}
+
+export function foodNames(stage?: number): string[] {
+    const foods = questFoodNames([...COMBAT_FOODS, 'Cake']);
+    if (stage !== undefined && (stage <= EADGAR_STAGE.SPOKE_EADGAR || stage === EADGAR_STAGE.NEEDS_ITEMS)) {
+        return foods.sort((a, b) => healingPerSlot(b) - healingPerSlot(a));
+    }
+    return foods.sort((a, b) =>
+        foodHealAmount(b) - foodHealAmount(a) || foodForms(b).length - foodForms(a).length);
 }
 
 export function foodHeld(snap: QuestSnapshot): number {
-    return foodNames().reduce((total, name) => total + heldName(snap, name), 0);
+    return foodNames().flatMap(foodForms).reduce((total, name) => total + heldName(snap, name), 0);
 }
 
 export const scanBank = (snap: QuestSnapshot): QuestStep => ({ kind: 'scanBank', bank: questBank(snap) });
@@ -163,7 +174,7 @@ function keepNames(snap: QuestSnapshot): string[] {
         ...Object.values(ER_ITEM).map(item => item.name),
         ...LIQUORS.map(liquor => liquor.name),
         ...AXES.map(axe => axe.name),
-        ...foodNames(),
+        ...foodNames().flatMap(foodForms),
         ...plannedGear(snap)
     ].map(name => name.toLowerCase());
 }
@@ -230,7 +241,7 @@ export function prepare(snap: QuestSnapshot, zone: EadgarZone, foodWant = FOOD_T
     }
     const have = foodHeld(snap);
     if (have < foodWant) {
-        for (const name of foodNames()) {
+        for (const name of foodNames(snap.progress?.stage ?? snap.stage)) {
             const stock = bankedName(snap, name);
             if (stock > 0) {
                 fromVault.push({ name, qty: Math.min(foodWant - have, stock), id: -1 });

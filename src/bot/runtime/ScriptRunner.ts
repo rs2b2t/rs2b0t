@@ -199,7 +199,10 @@ class ScriptRunnerImpl {
                 } else {
                     ctx.addLog('warn', holdWarnMessage(reason));
                 }
-                await Execution.delayUntil(loopReadyOrDetached, 0);
+                await Execution.delayUntil(() => {
+                    ctx.progress();
+                    return loopReadyOrDetached();
+                }, 0);
                 ctx.addLog(
                     'info',
                     reason === 'logged-out'

@@ -1,4 +1,5 @@
 import { isRosterScript, type RosterClient } from '../multibox/RosterTypes.js';
+import { ScriptRunner } from '../runtime/ScriptRunner.js';
 import { ScriptRegistry } from '../runtime/ScriptRegistry.js';
 import { SettingsStore } from '../runtime/Settings.js';
 import type BotPanel from './BotPanel.js';
@@ -23,6 +24,13 @@ export function createRosterClient(panel: BotPanel): RosterClient {
         configureScript: async (script, values, start) => { requireScript(script); await panel.configureScript(script, values, start); },
         startScript: () => panel.startRosterScript(),
         reloadScript: () => panel.reloadScript(),
+        recoverQuestPairs() {
+            const bot = ScriptRunner.bot;
+            if (ScriptRunner.state !== 'running' || !bot || !('recoverQuestPairs' in bot) || typeof bot.recoverQuestPairs !== 'function') {
+                throw new Error('Start the updated AIOQuester first.');
+            }
+            return bot.recoverQuestPairs();
+        },
         stopScript: () => panel.stopScript(),
         travelTo: destination => panel.travelTo(destination),
         editSettings: () => panel.editRosterSettings()

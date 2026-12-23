@@ -128,11 +128,46 @@ describe('Horror from the Deep — the bridge', () => {
         expect(s.kind === 'buy' && s.item).toBe('Hammer');
     });
 
+    test('prepares Smithing 34 only while the bridge still needs nails', () => {
+        const smithing = { skill: 'smithing', level: 34 };
+        const stock = new Map([['steel bar', 4]]);
+        expect(questPreparationRequest(horror, null, 'notStarted', stock)?.skills).toContainEqual(smithing);
+        stock.set('nails', 8);
+        expect(questPreparationRequest(horror, null, 'notStarted', stock)?.skills).not.toContainEqual(smithing);
+        const progress = { stage: HD_STAGE.STARTED, flags: new Set<string>() };
+        const resume = () => questPreparationRequest(horror, null, 'inProgress', new Map([['nails', 7]]), undefined, progress);
+        expect(resume()?.skills).toContainEqual(smithing);
+        progress.flags.add(HD_FLAG.BRIDGE);
+        expect(resume()?.skills).not.toContainEqual(smithing);
+    });
+
+    test('stops before withdrawing or hammering steel below Smithing 34', () => {
+        const level = spyOn(Skills, 'effective').mockImplementation(skill => skill === 'smithing' ? 33 : 99);
+        try {
+            const atAnvil = {
+                ...snap({ tile: { x: 3188, z: 3425, level: 0 } }),
+                inv: new Map([['coins', 20000], ['swordfish', 4], ['hammer', 1], ['steel bar', 4]]),
+                invIds: new Map([[995, 20000], [373, 4], [2347, 1], [2353, 4]]), freeSlots: 18
+            };
+            const blocked = { kind: 'wait', reason: expect.stringContaining('Smithing 34') };
+            expect(decide(atAnvil)).toMatchObject(blocked);
+            expect(step({ bankIds: [[HD_ID.STEEL_BAR, 4]] })).toMatchObject(blocked);
+            level.mockReturnValue(34);
+            expect(decide(atAnvil)).toMatchObject({ kind: 'custom', name: 'smith 8 nails' });
+        } finally {
+            level.mockRestore();
+        }
+    });
+
     test('smiths the nails before fetching the planks', () => {
         // Strict order on purpose: the smithing leg banks the pack to make room
         // for ore, and a plank banked mid-leg is a plank fetched twice.
-        const s = step(started);
-        expect(customName(s)).toContain('nails');
+        const level = spyOn(Skills, 'effective').mockReturnValue(34);
+        try {
+            expect(customName(step(started))).toContain('nails');
+        } finally {
+            level.mockRestore();
+        }
     });
 
     test('keeps the configured cakes through ore cleanup and heads to the mine', async () => {
@@ -224,6 +259,29 @@ describe('Horror from the Deep — the key and the door', () => {
 
     test('talks to Larrissa once key and load are both in', () => {
         expect(talkTo(step({ ...bridged, invIds: [[HD_ID.KEY, 1]] }))).toBe('Larrissa');
+    });
+
+    test('Magic 31 and Prayer 44 can prepare both fights before entering the lighthouse', () => {
+        const ready = {
+            ...snap({ ...bridged, flags: [HD_FLAG.BRIDGE, HD_FLAG.KEY], food: 8, tile: { x: 2655, z: 3283, level: 0 } }),
+            magic: 31, prayer: 44, prayerLevel: 44, freeSlots: 2,
+            wornIds: new Set([1478, 1387, 426, 428]),
+            invIds: new Map([
+                [3848, 1], [590, 1], [1925, 1], [1205, 1], [882, 5], [556, 224], [555, 120], [557, 120],
+                [554, 130], [560, 80], [562, 80], [558, 300], [405, 1], [1939, 1], [1775, 1], [379, 8],
+                [995, 18998], [2347, 1], [1275, 1]
+            ])
+        };
+        expect(decide(ready)).toMatchObject({ kind: 'wait', prepareItems: [{ item: 'Prayer potion(3)', count: 4 }] });
+        const banked = { ...ready, bankIds: new Map([[139, 4]]) };
+        const room = decide(banked);
+        expect(room.kind).toBe('deposit');
+        if (room.kind !== 'deposit') return;
+        const invIds = new Map([...ready.invIds].filter(([id]) => room.keepIds?.includes(id)));
+        const cleared = { ...banked, invIds, freeSlots: ready.freeSlots + ready.invIds.size - invIds.size };
+        expect(decide(cleared)).toMatchObject({ kind: 'withdraw', items: [{ id: 139, qty: 4 }] });
+        invIds.set(139, 4);
+        expect(talkTo(decide({ ...cleared, freeSlots: cleared.freeSlots - 4, bankIds: new Map() }))).toBe('Larrissa');
     });
 });
 

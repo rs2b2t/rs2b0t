@@ -77,6 +77,10 @@ interface FailureDiagnostic { at: number; activity: string; phase: string; reaso
 
 class BankTravelInterrupted extends Error {}
 
+function allowHerbCleaning(snapshot: LevelerSnapshot): boolean {
+    return !snapshot.supplierOnly && snapshot.mode === 'Train skills';
+}
+
 function interruptBankTravel(): void {
     throw new BankTravelInterrupted();
 }
@@ -812,7 +816,7 @@ export default class AccountLeveler extends LoopingBot {
             this.unavailableItems.clear();
             this.stock.invalidate();
             this.setStatus(`waiting for another method: ${decision.reason}; rechecking in ${Math.ceil((this.waitingUntil - now) / 1000)}s`);
-            await Bank.close();
+            if (await Bank.close() && decision.waitingForCrowd) Execution.noteProgress();
             return;
         }
         const plan = decision.plan;
@@ -876,7 +880,9 @@ export default class AccountLeveler extends LoopingBot {
             if (!(await this.supplies.closeBank(plan.travel, keep))) throw new Error('Could not leave the bank for Seers Market');
             this.report({ id: 'bank:start', message: 'Market lot ready in the bank', state: 'done' });
         } else {
-            await provision(plan, this.supplies, event => this.report(event), { shopCooldowns: this.session.memory.cooldowns });
+            await provision(plan, this.supplies, event => this.report(event), {
+                shopCooldowns: this.session.memory.cooldowns, allowHerbCleaning: allowHerbCleaning(snapshot)
+            });
         }
         await this.recoverNearbyDrops(plan);
         await this.travelAndTrain(plan, meta);
@@ -980,7 +986,7 @@ export default class AccountLeveler extends LoopingBot {
         const spendable = stockOf(snapshot, 'Coins') - reserve;
         if (spendable < 1) return false;
         this.setStatus(`Checking Seers Market for ${need.count} ${need.item}`);
-        await this.supplies.deposit({ retryClosedBank: true });
+        await this.supplies.deposit({ retryClosedBank: true, allowHerbCleaning: allowHerbCleaning(snapshot) });
         const keep = [...queue, ...this.pendingPlans].flatMap(plan => plan.needs);
         if (!(await this.supplies.closeBank(SEERS_MARKET_STAND, keep))) throw new Error('Could not close the bank before travelling to Seers Market');
         const result = await buyMarketItem({ id: need.id, quantity: need.count, world: 1, reserve, maxUnitPrice, log: message => this.setDetail(message) });

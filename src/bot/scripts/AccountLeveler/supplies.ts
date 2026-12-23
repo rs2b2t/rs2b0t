@@ -71,7 +71,7 @@ export function stockCounts(items: readonly CountedItem[]): Record<string, numbe
 
 export interface SupplyPort {
     bank(): Promise<boolean>;
-    deposit(options?: { retryClosedBank?: boolean }): Promise<void>;
+    deposit(options?: { retryClosedBank?: boolean; allowHerbCleaning?: boolean }): Promise<void>;
     stock(): Record<string, number>;
     held(name: string): number;
     worn(name: string): number;
@@ -106,18 +106,33 @@ async function leaveRuneTemple(log: (message: string) => void): Promise<boolean>
     }, 15_000);
 }
 
-export async function makeBankRoom(port: SupplyPort): Promise<void> {
-    if (!Bank.snapshotReady() || !reader.bankSideSnapshotReady()) return;
+export async function makeBankRoom(port: SupplyPort, { allowRoguesPurse = false } = {}): Promise<boolean> {
+    if (!Bank.snapshotReady() || !reader.bankSideSnapshotReady()) return false;
     const bank = new Map(Bank.items().map(item => [item.id, item.count]));
     const pack = Inventory.items();
-    const short = bankShortfall([...bank.keys()], pack);
-    if (!short) return;
-    const herbs = eligibleHerbs(Skills.effective('herblore'), [])
-        .filter(h => h.unidId < 300 && bank.has(h.id) && bank.has(h.unidId) && !pack.some(item => item.id === h.unidId))
+    const short = bankShortfall([...bank.keys()], pack, Equipment.items());
+    if (!short) return false;
+    const candidates = eligibleHerbs(Skills.effective('herblore'), [])
+        .filter(h => bank.has(h.id) && bank.has(h.unidId) && !pack.some(item => item.id === h.unidId))
         .map(h => ({ ...h, count: bank.get(h.unidId)! }))
-        .sort((a, b) => a.count - b.count).slice(0, short);
-    if (herbs.length < short || herbs.reduce((n, h) => n + h.count, 0) > Inventory.free()) return;
+        .sort((a, b) => a.count - b.count);
+    const herbs = candidates.filter(h => h.unidId < 300).slice(0, short);
+    if (!herbs.length && short === 1 && allowRoguesPurse && Quests.status('Jungle Potion') === 'complete') {
+        const purse = candidates.find(h => h.key === 'rogues purse');
+        if (purse) herbs.push(purse);
+    }
+    if (herbs.length < short) return false;
     const interrupted = () => EventSignal.pending() || reader.countDialogOpen();
+    const slots = herbs.reduce((n, h) => n + h.count, 0);
+    const free = Inventory.free();
+    if (slots > free) {
+        const mergeable = pack.filter(item => !item.noted && bank.has(item.id) && !UNBANKABLE_IDS.has(item.id));
+        if (slots > free + mergeable.length || interrupted()) return false;
+        const ids = new Set(mergeable.map(item => item.id));
+        const generation = Bank.snapshotGeneration();
+        await Bank.depositAllMatching((_, id) => ids.has(id), port.log, 1, { stopOnStall: true });
+        if (!await Bank.waitSnapshotAfter(generation) || !reader.bankSideSnapshotReady() || Inventory.free() < slots) return false;
+    }
     for (const herb of herbs) {
         port.log(`Making bank space by identifying ${herb.count} ${herb.name}`);
         if (interrupted() || !await port.withdraw('#' + herb.unidId, herb.count) || Inventory.countById(herb.unidId) !== herb.count) {
@@ -139,6 +154,7 @@ export async function makeBankRoom(port: SupplyPort): Promise<void> {
     }
     if (interrupted() || !await port.bank()) throw new Error('Could not reopen the bank after identifying herbs');
     await port.deposit({ retryClosedBank: true });
+    return true;
 }
 
 export function gameSupplyPort(log: (message: string) => void, onWalkInterrupted?: () => void): SupplyPort {
@@ -158,17 +174,13 @@ export function gameSupplyPort(log: (message: string) => void, onWalkInterrupted
             await Bank.setNoteMode(false);
             return true;
         },
-        async deposit({ retryClosedBank = false } = {}) {
+        async deposit({ retryClosedBank = false, allowHerbCleaning = false } = {}) {
             if (!reader.bankSideSnapshotReady() && !await Bank.backpackReady() && Bank.isOpen()) {
                 throw new Error('Bank backpack did not load before deposit');
             }
             const pack = Inventory.items();
-            if (Bank.snapshotReady() && reader.bankSideSnapshotReady()) {
-                const short = bankShortfall(Bank.items().map(item => item.id), pack);
-                if (short) throw new BankDepositError(`Free ${short} more bank slot${short === 1 ? '' : 's'} to deposit the inventory`);
-            }
             const signatureOf = (items: CountedItem[]) => JSON.stringify(items.map(item => [item.id, item.count]));
-            const signature = signatureOf(pack);
+            let signature = signatureOf(pack);
             if (signature !== stalledPack) stalls = 0;
             stalledPack = '';
             const bankableSlots = () => Inventory.items().filter(item => !UNBANKABLE_IDS.has(item.id)).length;
@@ -177,6 +189,11 @@ export function gameSupplyPort(log: (message: string) => void, onWalkInterrupted
             let retriedClosure = false;
             let retriedStall = false;
             while (true) {
+                if (Bank.snapshotReady() && reader.bankSideSnapshotReady()) {
+                    const short = bankShortfall(Bank.items().map(item => item.id), Inventory.items());
+                    if (short && allowHerbCleaning && await makeBankRoom(this)) return;
+                    if (short) throw new BankDepositError(`Free ${short} more bank slot${short === 1 ? '' : 's'} to deposit the inventory`);
+                }
                 const generation = bankableSlots() ? Bank.snapshotGeneration() : -1;
                 const mark = GameMessages.mark();
                 await Bank.depositAllMatching((_, id) => !UNBANKABLE_IDS.has(id), log, 1, { stopOnStall: true });
@@ -194,13 +211,16 @@ export function gameSupplyPort(log: (message: string) => void, onWalkInterrupted
                 if (!deposited && remaining < pending && reader.bankSideSnapshotReady()) continue;
                 if (!retryClosedBank) break;
                 if (Bank.isOpen()) {
-                    if (deposited || retriedStall || !await Bank.close()) break;
+                    if (deposited || retriedStall || !await closeForDeparture(log)) break;
                     retriedStall = true;
                 } else {
                     if (retriedClosure) break;
                     retriedClosure = true;
                 }
                 if (interrupted() || !await this.bank() || !await Bank.backpackReady() || interrupted()) break;
+                const reopened = signatureOf(Inventory.items());
+                if (reopened !== signature) stalls = 0;
+                signature = reopened;
             }
             if (deposited) throw new Error('Bank inventory did not refresh after deposit');
             if (!interrupted() && Bank.isOpen() && reader.bankSideSnapshotReady()) {
@@ -329,6 +349,7 @@ function rebaseConsumables(plan: ActivityPlan, stock: Record<string, number>): v
 
 export interface ProvisionOptions {
     bestEffort?: boolean;
+    allowHerbCleaning?: boolean;
     shopCooldowns?: Record<string, number>;
 }
 
@@ -381,7 +402,7 @@ export async function provision(plan: ActivityPlan, port: SupplyPort, onProgress
         }
         report('bank:start', 'Banking equipment and checking the shopping list');
         await bank(port);
-        await port.deposit({ retryClosedBank: true });
+        await port.deposit({ retryClosedBank: true, allowHerbCleaning: options.allowHerbCleaning });
     }
     report('bank:start', 'Bank inventory checked', undefined, 'done');
     const travelCoinsOnly = plan.id === 'pick-and-spin-flax' || plan.id === 'craft-air-runes'
@@ -560,7 +581,7 @@ export async function provision(plan: ActivityPlan, port: SupplyPort, onProgress
             report(id, `Banking purchases from ${stop.keeper}`);
             if (!dragonShop) {
                 await bank(port);
-                await port.deposit({ retryClosedBank: true });
+                await port.deposit({ retryClosedBank: true, allowHerbCleaning: options.allowHerbCleaning });
             }
             const stock = port.stock();
             if (batch.some(({ need, banked }) => (stock[requirementKey(need).toLowerCase()] ?? 0) > banked)) Execution.noteProgress();

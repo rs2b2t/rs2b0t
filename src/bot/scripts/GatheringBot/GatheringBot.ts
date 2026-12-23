@@ -3013,6 +3013,7 @@ export default class GatheringBot extends TaskBot {
     private desertCampDirection(): DesertCampRouteDirection {
         const needsBank = this.fullHaulNeedsBank()
             || this.minerFoodRestockNeeded()
+            || this.desertCampRoute?.needsPassRestock()
             || (this.desertCampRoute !== null && desertCampFoodReserveDepleted(this.minerFoodCount()))
             || this.desertCampStartupBankPending
             || this.startupToolBankSyncNeeded()

@@ -6,6 +6,9 @@ import { Banking } from '#/bot/api/bank/Banking.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Inventory, InvItem } from '#/bot/api/inventory/Inventory.js';
 import { decide as decideHorror } from '#/bot/api/ai/quests/defs/horror/index.js';
+import { decide as decideLegends } from '#/bot/api/ai/quests/defs/legends/index.js';
+import { LQ_ID } from '#/bot/api/ai/quests/defs/legends/areas.js';
+import { Quests } from '#/bot/api/ui/questlog/Quests.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { executeStep } from '#/bot/api/ai/quests/exec/steps.js';
 import { depositForRoom } from '#/bot/api/ai/quests/exec/room.js';
@@ -21,7 +24,7 @@ const GOLD_BAR = 2357;
 const VIAL = 227;
 const PESTLE = 233;
 const LOBSTER = 379;
-const STACKS = new Set([COINS, 554, 555, 556, 557, 560, 562, 563, 882]);
+const STACKS = new Set([COINS, 554, 555, 556, 557, 560, 562, 563, 564, 882]);
 const NAMES = new Map([[COINS, 'Coins'], [SHARK, 'Shark'], [BAR, 'Bronze bar'], [ONION, 'Onion'], [ROPE, 'Rope'],
     [GOLD_BAR, 'Gold bar'], [VIAL, 'Vial of water'], [PESTLE, 'Pestle and mortar'], [LOBSTER, 'Lobster'], [1265, 'Bronze pickaxe'], [1267, 'Iron pickaxe']]);
 
@@ -106,6 +109,97 @@ describe('depositForRoom', () => {
 
 describe('room rules on the bank steps', () => {
     const bank = new Tile(2614, 3093, 0);
+
+    test.each([0, 1])('Legends banks the chisel only for a new Law rune stack at stage 10 (held %i)', async held => {
+        const status = spyOn(Quests, 'status').mockImplementation(name => name === 'Lost City' ? 'complete' : 'unknown');
+        restores.push(() => status.mockRestore());
+        const invIds = new Map([
+            [995, 1137], [722, 1], [564, 3], [555, 30], [557, 1], [715, 1], [975, 1], [1359, 1],
+            [716, 1], [held ? 563 : 143, 1], [1271, 1], [139, 2], [379, 2], [566, 1], [558, 1],
+            [1607, 1], [1601, 1], [1603, 1], [1605, 1], [1609, 1], [1523, 1], [567, 1], [1611, 1],
+            [1755, 1], [1613, 1], [954, 1]
+        ]);
+        const pack = [...invIds].flatMap(([id, count]) => STACKS.has(id) ? [{ id, count }] : ones(id, count));
+        const { state, countById } = fakeBank(pack, { 563: 24077, 379: 12 });
+        expect(Inventory.free()).toBe(0);
+        const decide = () => decideLegends({
+            journal: 'inProgress', stage: 10, tile: { x: 2853, z: 2954, level: 0 }, noProgress: 0,
+            inv: new Map([['coins', countById(COINS)], ['lobster', countById(LOBSTER)]]),
+            invIds: new Map(state.pack.map(({ id }) => [id, countById(id)])), freeSlots: Inventory.free(),
+            worn: new Set(), wornIds: new Set([2673, 1305, 1127, 1191, 1079]), attack: 60, mining: 52,
+            bankKnown: true, bankIds: state.bank, bank: new Map([['lobster', 12]]), bankCoins: 7209593
+        });
+        const step = decide();
+        if (step.kind !== 'withdraw') throw new Error(`expected a withdrawal, got ${step.kind}`);
+        expect(step.items).toEqual([{ id: LQ_ID.LAW_RUNE, name: 'Law rune', qty: 2 - held }]);
+        expect(await executeStep({ ...step, bank, leaveOpen: true }, [], keepLog)).toBe(true);
+        expect(countById(LQ_ID.LAW_RUNE)).toBe(2);
+        expect(state.bank.get(LQ_ID.CHISEL) ?? 0).toBe(1 - held);
+        expect(countById(LOBSTER)).toBe(2);
+        expect(decide()).toMatchObject({ kind: 'custom', name: 'fetch the Book of Binding from the gem room' });
+    });
+
+    test('Legends banks spare wall runes before picking Snake weed with a full pack at stage 15', async () => {
+        const invIds = new Map([
+            [722, 1], [564, 3], [555, 30], [557, 1], [715, 1], [975, 1], [1359, 1], [716, 1],
+            [736, 3], [1271, 1], [727, 1], [139, 4], [566, 1], [558, 1], [730, 1], [379, 5],
+            [1523, 1], [567, 1], [563, 2], [954, 1], [995, 5000]
+        ]);
+        const pack = [...invIds].flatMap(([id, count]) => STACKS.has(id) || id === LQ_ID.YOMMI_SEEDS_GERM ? [{ id, count }] : ones(id, count));
+        const { state, countById } = fakeBank(pack, { 139: 21, 227: 22, 379: 7, 557: 1776, 558: 372, 563: 24075 });
+        const decide = () => decideLegends({
+            journal: 'inProgress', stage: 15, tile: { x: 2761, z: 3016, level: 0 }, noProgress: 8,
+            inv: new Map([['coins', countById(COINS)], ['lobster', countById(LOBSTER)]]),
+            invIds: new Map(state.pack.map(({ id }) => [id, countById(id)])), freeSlots: Inventory.free(),
+            worn: new Set(), wornIds: new Set([2673, 1305, 1127, 1191, 1079]), attack: 60, mining: 52,
+            bankKnown: true, bankIds: state.bank, bank: new Map([['lobster', 7]]), bankCoins: 7205730
+        });
+        expect(Inventory.free()).toBe(0);
+        const step = decide();
+        expect(step).toMatchObject({ kind: 'deposit' });
+        if (step.kind !== 'deposit') return;
+        expect(await executeStep({ ...step, leaveOpen: true }, [], keepLog)).toBe(true);
+        expect(Inventory.free()).toBe(4);
+        for (const [id, count] of invIds) {
+            expect(countById(id)).toBe([557, 558, 563, 566].includes(id) ? 0 : count);
+        }
+        expect(decide()).toMatchObject({ kind: 'custom', name: 'pick the Snake weed' });
+        state.pack.push(...ones(LQ_ID.SNAKE_WEED, 1));
+        expect(decide()).toMatchObject({ kind: 'custom', name: 'pick the Ardrigal' });
+        state.pack.push(...ones(LQ_ID.ARDRIGAL, 1));
+        expect(decide()).toMatchObject({ kind: 'withdraw', items: [{ id: VIAL, qty: 1 }] });
+    });
+
+    test.each([0, 1])('Legends banks the chisel only when the stage 15 vial needs room (%i free)', async free => {
+        const status = spyOn(Quests, 'status').mockImplementation(name => name === 'Lost City' ? 'complete' : 'unknown');
+        restores.push(() => status.mockRestore());
+        const invIds = new Map([
+            [1523, 1], [567, 1], [564, 3], [555, 30], [722, 1], [995, 1020], [715, 1], [975, 1],
+            [1359, 1], [716, 1], [139, 4], [1275, 1], [736, 3], [143, 1], [730, 1], [727, 1],
+            [1526, 1], [1528, 1], [385, 5], [1755, 1], [954, 1]
+        ]);
+        if (free) invIds.delete(143);
+        const pack = [...invIds].flatMap(([id, count]) => STACKS.has(id) || id === LQ_ID.YOMMI_SEEDS_GERM ? [{ id, count }] : ones(id, count));
+        const { state, countById } = fakeBank(pack, { 227: 1, 1755: 1, 385: 283, 139: 15 });
+        const decide = () => decideLegends({
+            journal: 'inProgress', stage: 15, tile: { x: 2853, z: 2954, level: 0 }, noProgress: 8,
+            inv: new Map([['coins', countById(COINS)], ['shark', countById(SHARK)]]),
+            invIds: new Map(state.pack.map(({ id }) => [id, countById(id)])), freeSlots: Inventory.free(),
+            worn: new Set(), wornIds: new Set([1159, 1305, 1127, 1197, 1079]), attack: 60, mining: 52,
+            bankKnown: true, bankIds: state.bank, bank: new Map([['shark', 283]]), bankCoins: 224243
+        });
+        expect(Inventory.free()).toBe(free);
+        const step = decide();
+        if (step.kind !== 'withdraw') throw new Error(`expected a withdrawal, got ${step.kind}`);
+        expect(step.items).toEqual([{ id: VIAL, name: 'Vial of water', qty: 1 }]);
+        expect(await executeStep({ ...step, bank, leaveOpen: true }, [], keepLog)).toBe(true);
+        expect(state.bank.get(LQ_ID.CHISEL)).toBe(2 - free);
+        expect(countById(VIAL)).toBe(1);
+        for (const [id, count] of invIds) {
+            expect(countById(id)).toBe(id === LQ_ID.CHISEL ? free : count);
+        }
+        expect(decide()).toMatchObject({ kind: 'useOn', item: 'Snake weed', target: 'Vial of water' });
+    });
 
     test.each([
         { held: 0, sharks: 15, kept: 8, free: 6 },

@@ -120,7 +120,7 @@ export class QuestBankReset {
         return await this.prepare(module, snap, log) && this.restore(log, readBank);
     }
 
-    async prepare(module: QuestModule, snap: QuestSnapshot, log: Log): Promise<boolean> {
+    async prepare(module: QuestModule, snap: QuestSnapshot, log: Log, makeRoom?: (log: Log) => Promise<void>): Promise<boolean> {
         if (this.saved && this.saved.module.record.id !== module.record.id) return this.fail('restore the previous quest loadout before switching quests', log);
         if (this.prepared) return true;
         if (this.port.inCombat()) return this.fail('leave combat before resetting the loadout', log);
@@ -150,18 +150,18 @@ export class QuestBankReset {
                 equipment: totals(this.port.equipment())
             };
         }
-        if (!(await this.clearLoadout(module, log))) return false;
+        if (!(await this.clearLoadout(module, log, makeRoom))) return false;
         this.prepared = true;
         this.reason = '';
         return true;
     }
 
-    async restore(log: Log, readBank?: () => void): Promise<boolean> {
+    async restore(log: Log, readBank?: () => void, makeRoom?: (log: Log) => Promise<void>): Promise<boolean> {
         const saved = this.saved;
         if (!saved) return true;
         if (this.port.inCombat()) return this.fail('leave combat before restoring the quest loadout', log);
         if (!this.restoring) {
-            if (!(await this.clearLoadout(saved.module, log))) return false;
+            if (!(await this.clearLoadout(saved.module, log, makeRoom))) return false;
             this.restoring = true;
         }
         const toEquip = saved.equipment.filter(item => count(this.port.equipment(), item.id) < item.count);
@@ -201,12 +201,16 @@ export class QuestBankReset {
         return true;
     }
 
-    private async clearLoadout(module: QuestModule, log: Log): Promise<boolean> {
+    private async clearLoadout(module: QuestModule, log: Log, makeRoom?: (log: Log) => Promise<void>): Promise<boolean> {
         if (!(await this.port.openBank(module, log))) return this.fail('cannot reach a bank for the loadout reset', log);
         const pack = await this.port.bankInventory();
         if (!pack) return this.fail('waiting for the bank backpack before depositing', log);
         const bank = this.port.bankIds?.();
         const short = bank ? bankShortfall(bank, pack, this.port.equipment()) : 0;
+        if (short && makeRoom) {
+            await makeRoom(log);
+            return this.clearLoadout(module, log);
+        }
         if (short) return this.fail(`free ${short} more bank slot${short === 1 ? '' : 's'} for the loadout`, log);
         await this.port.depositAll();
         let inventory = await this.port.bankInventory();

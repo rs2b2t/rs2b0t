@@ -6,10 +6,12 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Locs, type Loc } from '../../../../locs/Locs.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
+import { Sustain } from '../../../../sustain/Sustain.js';
 import { Reach } from '../../../../walking/Reach.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { talkStrict, talkThrough } from '../../exec/primitives.js';
 import { WT_ITEM, WT_LOC, WT_NPC, WT_TILE, watchtowerArea } from './areas.js';
+import { edibleNames } from './loadout.js';
 import { settleScene } from './scene.js';
 
 export const JANGERBERRY_TARGET = 2;
@@ -22,8 +24,7 @@ export async function talkToOg(log: (m: string) => void): Promise<boolean> {
     if ((await Reach.npcDialog({ name: WT_NPC.OG, near: WT_TILE.OG, log })) !== 'done') {
         return false;
     }
-    // The unmatched option here is "I have come to kill you."
-    return talkStrict(WT_NPC.OG, ['I seek entrance to the city of ogres.', 'I have your gold.', 'I have lost the key!', 'I have lost the relic part you gave me.'], log);
+    return talkStrict(WT_NPC.OG, ['I seek entrance to the city of ogres.', 'I have lost the key!', 'I have lost the relic part you gave me.'], log);
 }
 
 async function enterTobanCamp(log: (m: string) => void): Promise<boolean> {
@@ -233,6 +234,7 @@ const GORAD_FIGHT_TICKS = 400;
 const RESWING_TICKS = 8;
 
 async function fightGorad(log: (m: string) => void): Promise<boolean> {
+    const foods = new Set(edibleNames());
     let swung = -1;
     let swungAt = -RESWING_TICKS;
     for (let tick = 0; tick < GORAD_FIGHT_TICKS; tick++) {
@@ -242,6 +244,14 @@ async function fightGorad(log: (m: string) => void): Promise<boolean> {
         if (EventSignal.pending()) {
             return false;
         }
+        if (!Inventory.items().some(item => !item.noted && foods.has(item.name?.toLowerCase() ?? ''))) {
+            log("out of food, leaving Toban's camp to restock");
+            await leaveTobanCamp(log);
+            return false;
+        }
+        const now = Game.tick();
+        await Sustain.run();
+        if (Game.tick() !== now) continue;
         const npcs = Npcs.query().action('Attack').within(12).results();
         const pick = goradSwing(npcs.map(npc => ({ index: npc.index, name: npc.name ?? '', onUs: npc.targetsMe() })), reader.selfFaceEntity(), Game.inCombat());
         const target = pick === null ? null : npcs.find(npc => npc.index === pick);

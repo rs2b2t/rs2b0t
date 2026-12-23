@@ -51,3 +51,34 @@ test('desktop peer exchange removes a paused account without dropping other acco
     a.close();
     expect(b.exchange(null, 4000)).toEqual([]);
 });
+
+test('a queue waiting for a replacement is visible across walls and leaves on pause', () => {
+    const dir = directory();
+    const a = questPeers(dir), b = questPeers(dir);
+    const state = snapshot('Arizona', 'blackarm');
+    state.activeQuest = null;
+    state.quests.blackarmgang = { eligible: false, stage: 22, seeking: true };
+    const first = new PartnerCoordinator('a').update(state, 1000);
+    a.exchange(first, 1000);
+    expect(b.exchange(null, 1000)).toEqual([{ message: first, seen: 1000 }]);
+    a.exchange({ ...first, available: false }, 2000);
+    expect(b.exchange(null, 2000)).toEqual([]);
+    a.close();
+    b.close();
+});
+
+test('clients without BroadcastChannel see local contenders before claiming a remote partner', () => {
+    const dir = directory();
+    const a = questPeers(dir), b = questPeers(dir);
+    const bots = ['Arizona', 'Boston', 'Chicago', 'Denver'].map((name, i) => ({
+        coordinator: new PartnerCoordinator(name),
+        state: snapshot(name, i < 2 ? 'blackarm' : 'phoenix'),
+        wall: i < 2 ? a : b
+    }));
+    for (let now = 1000; now <= 10000; now += 1000) {
+        for (const { coordinator, state, wall } of bots) {
+            coordinator.receiveDesktop(wall.exchange(coordinator.update(state, now), now), now);
+        }
+    }
+    expect(bots.map(({ coordinator }) => coordinator.peer('blackarmgang', 10000)?.name)).toEqual(['Chicago', 'Denver', 'Arizona', 'Boston']);
+});

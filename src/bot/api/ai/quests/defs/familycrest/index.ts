@@ -501,6 +501,7 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
 
 export const familycrest: QuestModule = {
     travelArea: tile => {
+        if (LEG_BANK.mine.distanceTo(tile) <= 2) return 'ardougneBank';
         if (SHOP.BETTY.anchor.distanceTo(tile) <= 3) return 'betty';
         return SHOP.GEM_MERCHANT.anchor.distanceTo(tile) <= 3 ? 'gemMerchant' : 'unknown';
     },

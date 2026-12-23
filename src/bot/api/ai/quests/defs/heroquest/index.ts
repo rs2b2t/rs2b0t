@@ -8,6 +8,7 @@ import {
     ACHIETTIES,
     HERO_ID,
     HERO_NAMED,
+    HERO_TILE,
     TAVERLEY_HOP_DOWN,
     TAVERLEY_HOP_UP,
     inBrimhavenHq,
@@ -110,6 +111,13 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
                 return egress(snap, { kind: 'withdraw', items: [{ id: HERO_ID.CANDLESTICK, name: HERO_NAMED.CANDLESTICK, qty: draw }] });
             }
         }
+        const needsSniper = stage === HERO_STAGE.BLACKARM_PAPERS_GIVEN && !anywhere(snap, HERO_ID.GRIP_KEYS);
+        const owesCandle = stage === HERO_STAGE.BLACKARM_LOOTED && held >= 2;
+        if (!partnerConfigured() && (needsSniper || owesCandle)) {
+            return egress(snap, { kind: 'wait', cooperative: true, reason: owesCandle
+                ? 'waiting for a Phoenix partner to collect the spare candlestick'
+                : 'waiting for a Phoenix partner to shoot Grip' });
+        }
         const handoff = decideHeroHandoff({
             gang, stage,
             hasKey: hasKey && anywhere(snap, HERO_ID.GRIP_KEYS) === 0,
@@ -131,7 +139,7 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
             cooperative: true,
             reason: partnerConfigured()
                 ? `waiting on ${HeroConfig.partner} at stage ${stage}`
-                : 'Heroes Quest needs a rival-gang partner — set heroPartner'
+                : 'waiting for a rival-gang partner or a name in heroPartner'
         };
     }
 
@@ -144,7 +152,7 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
 
 // Why: a restart mid-leg can leave a bot in either Taverley pocket, and both doors open from the inside without a key, so the way out is never the way in.
 function egress(snap: QuestSnapshot, step: QuestStep): QuestStep {
-    if (!NEEDS_STREET.has(step.kind)) {
+    if (!NEEDS_STREET.has(step.kind) && !(step.kind === 'wait' && step.cooperative)) {
         return step;
     }
     if (inDeepDungeon(snap.tile)) {
@@ -178,7 +186,10 @@ export const heroquest: QuestModule = {
     ],
     sustain: { foods: QUEST_RATIONS, eatBelowHp: 0.5 },
     readProgress: readHeroQuestProgress,
-    travelArea: tile => onEntrana(tile) ? 'entrana' : 'unknown',
+    travelArea: tile => {
+        if (onEntrana(tile)) return 'entrana';
+        return HERO_TILE.RENDEZVOUS.distanceTo(tile) <= 2 ? 'rendezvous' : 'unknown';
+    },
     // Why: Grip refuses a Black Arm attacker and only a Phoenix bot can shoot him, while the treasure door and the chest answer only to the Black Arm bot, so neither half finishes alone.
     warnReadiness: () => partnerConfigured()
         ? null

@@ -8,6 +8,7 @@ import { executeStep } from '#/bot/api/ai/quests/exec/steps.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { QuestLoadout } from '#/bot/api/ai/quests/gear.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
+import { foodHealAmount } from '#/bot/api/combat/food.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
 import { Prayer } from '#/bot/api/prayer/Prayer.js';
@@ -16,6 +17,7 @@ import { Sustain } from '#/bot/api/sustain/Sustain.js';
 import { Quests } from '#/bot/api/ui/questlog/Quests.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { Input } from '#/bot/input/Input.js';
+import { resolveSustainPolicy, selectSustainConsumable } from '#/bot/scripts/AIOQuester/AIOQuesterLogic.js';
 
 const FALADOR: WorldTile = { x: 2946, z: 3369, level: 0 };
 const ARDOUGNE: WorldTile = { x: 2616, z: 3332, level: 0 };
@@ -240,6 +242,65 @@ describe("Eadgar's Ruse decide — the quest legs", () => {
         expect(talkedTo(decide(ready({ stage: EADGAR_STAGE.SPOKE_BURNTMEAT_FIRST })))).toBe('Eadgar');
     });
 
+    const partial = { id: 1893, name: '2/3 cake' };
+    const slice = { id: 1895, name: 'Slice of cake' };
+
+    function eatFrom(meals: EadgarItem[], maxHp: number) {
+        const { foods } = resolveSustainPolicy(QuestFood.name, eadgar.sustain);
+        return (hp: number) => {
+            const pack = meals.map(({ name }, slot) => ({ name, slot, actions: () => ['Eat'] }));
+            const meal = selectSustainConsumable(pack, foods, hp, maxHp);
+            if (!meal) return 0;
+            const { slot, name } = meal.item;
+            if (name === 'Cake') meals[slot] = partial;
+            else if (name === '2/3 cake') meals[slot] = slice;
+            else meals.splice(slot, 1);
+            return foodHealAmount(name);
+        };
+    }
+
+    test('the first climb breaks healing ties by bite size and later trips still prefer trout to cake', () => {
+        const bank: Stack[] = [[{ id: 333, name: 'Trout' }, 20], [{ id: 1891, name: 'Cake' }, 20]];
+        const first = ready({ stage: EADGAR_STAGE.STARTED, food: 0, bank, bankFood: 8 });
+        expect(decide(first)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Lobster', qty: 8 }] });
+        const later = ready({ stage: EADGAR_STAGE.NEEDS_PARROT, food: 0, bank });
+        expect(decide(later)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Trout', qty: 8 }] });
+    });
+
+    test('stage 15 reaches the Burntmeat step after using 56 HP of food on the climb', () => {
+        Quests.status = () => 'complete';
+        QuestFood.name = 'Trout';
+        const trout = { id: 333, name: 'Trout' };
+        const cake = { id: 1891, name: 'Cake' };
+        const bank: Stack[] = [[ER_ITEM.COINS, 2101137], [trout, 919], [cake, 534], [{ id: 2309, name: 'Bread' }, 189]];
+        const worn = [ER_ITEM.CLIMBING_BOOTS];
+        const draw = decide(snap({ stage: EADGAR_STAGE.NOT_STARTED, bank, worn }));
+        if (draw.kind !== 'withdraw') throw new Error(draw.kind);
+        const meals = draw.items.filter(item => item.name !== 'Coins').flatMap(({ name, qty }) =>
+            Array<EadgarItem>(qty).fill(bank.find(([item]) => item.name === name)![0]));
+        const eat = eatFrom(meals, 46);
+        const stocked = (stage: number) => ready({ stage, bank, food: 0, inv: meals.map((item): Stack => [item, 1]) });
+        expect(talkedTo(decide(stocked(EADGAR_STAGE.NOT_STARTED)))).toBe('Sanfew');
+        expect(talkedTo(decide(stocked(EADGAR_STAGE.STARTED)))).toBe('Eadgar');
+        let healed = 0;
+        while (healed < 56 && meals.length) {
+            const bite = eat(39);
+            expect(bite).toBeGreaterThan(0);
+            healed += bite;
+        }
+        expect(healed).toBe(56);
+        const step = customName(decide({ ...stocked(EADGAR_STAGE.SPOKE_EADGAR), tile: CAVE }));
+        const hits = new Map([[28435, 4], [28437, 7], [28439, 1], [28441, 4], [28443, 7], [28444, 7],
+            [28446, 2], [28448, 2], [28450, 5], [28457, 2], [28465, 5]]);
+        let hp = 46;
+        for (let tick = 28428; tick <= 28465 && hp > 0; tick++) {
+            hp -= hits.get(tick) ?? 0;
+            if (hp > 0 && tick % 3 === 0) hp += eat(hp);
+        }
+        expect({ step, survived: hp > 0 }).toEqual({ step: 'talk to Burntmeat', survived: true });
+        expect(draw.items).toEqual([{ name: 'Coins', id: 995, qty: 1000 }, { name: 'Cake', qty: 8 }]);
+    });
+
     test('stage 30 sources the parrot supplies from the reported Edgeville state', () => {
         const kit = (...inv: readonly Stack[]): QuestStep => decide(ready({
             stage: EADGAR_STAGE.NEEDS_PARROT, tile: { x: 3109, z: 3507, level: 0 },
@@ -259,6 +320,43 @@ describe("Eadgar's Ruse decide — the quest legs", () => {
 
         expect(customName(kit([ER_ITEM.PINEAPPLE_CHUNKS, 1], [ER_ITEM.VODKA, 1]))).toContain('catch a parrot');
         expect(talkedTo(kit([ER_ITEM.DRUNK_PARROT, 1]))).toBe('Eadgar');
+    });
+
+    test('stage 30 can retry Eadgar after eight bites without a foodless walk back to Falador', () => {
+        QuestFood.name = 'Bread';
+        const bread = { id: 2309, name: 'Bread' };
+        const cake = { id: 1891, name: 'Cake' };
+        const stage = EADGAR_STAGE.NEEDS_PARROT;
+        const bank: Stack[] = [[bread, 33], [cake, 728], [partial, 44], [slice, 40]];
+        const draw = decide(ready({ stage, food: 0, inv: [[bread, 2]], bank }));
+        if (draw.kind !== 'withdraw') throw new Error(draw.kind);
+        const meals = [bread, bread, ...draw.items.flatMap(({ name, qty }) =>
+            Array<EadgarItem>(qty).fill(bank.find(([item]) => item.name === name)![0]))];
+        const eat = eatFrom(meals, 38);
+        for (let bite = 0; bite < 8; bite++) expect(eat(32)).toBe(4);
+        const retry = snap({
+            stage, bank, tile: { x: 2870, z: 3685, level: 0 }, worn: [ER_ITEM.CLIMBING_BOOTS],
+            inv: [[ER_ITEM.COINS, 994], [ER_ITEM.KNIFE, 1], [ER_ITEM.DRUNK_PARROT, 1], ...meals.map((item): Stack => [item, 1])]
+        });
+        const step = customName(decide(retry));
+        const hits = new Map([[30424, 6], [30426, 6], [30429, 5], [30430, 7], [30431, 4], [30433, 8], [30438, 2]]);
+        let hp = 38;
+        for (let tick = 30424; tick <= 30438; tick++) {
+            hp -= hits.get(tick) ?? 0;
+            if (tick % 3 === 0) hp += eat(hp);
+        }
+        expect({ step, survived: hp > 0 }).toEqual({ step: 'talk to Eadgar', survived: true });
+        expect(draw.items).toEqual([{ name: 'Cake', qty: 6 }]);
+    });
+
+    test('stage 30 keeps partially eaten cakes and tops up with stronger food first', () => {
+        QuestFood.name = 'Bread';
+        const pack = ready({
+            stage: EADGAR_STAGE.NEEDS_PARROT, food: 0, bankFood: 12,
+            inv: [[{ id: 1893, name: '2/3 cake' }, 1], [{ id: 1895, name: 'Slice of cake' }, 1]],
+            bank: [[{ id: 1891, name: 'Cake' }, 728]]
+        });
+        expect(decide(pack)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Lobster', qty: 6 }] });
     });
 
     test.each(['in flight', 'settled'])('stage 30 dices the pineapple with the journal close %s', async close => {
@@ -451,6 +549,46 @@ describe("Eadgar's Ruse decide — the quest legs", () => {
             bank: [[ER_ITEM.DIRTY_ROBE, 1]]
         }));
         expect(step.kind === 'withdraw' && step.items[0]?.id).toBe(ER_ITEM.DIRTY_ROBE.id);
+    });
+
+    test('the stage 70 robe trip leaves food for the stage 80 return after 56 HP of healing', () => {
+        QuestFood.name = 'Trout';
+        const trout = { id: 333, name: 'Trout' };
+        const cake = { id: 1891, name: 'Cake' };
+        const bank: Stack[] = [[trout, 880], [cake, 534], [ER_ITEM.TINDERBOX, 1]];
+        const robe = ready({
+            stage: EADGAR_STAGE.NEEDS_ITEMS, flags: [EADGAR_FLAG.NEED_CLOTHES],
+            inv: [[ER_ITEM.DIRTY_ROBE, 1]], food: 0, bank
+        });
+        const draw = decide(robe);
+        if (draw.kind !== 'withdraw') throw new Error(draw.kind);
+        const meals = draw.items.flatMap(({ name, qty }) =>
+            Array<EadgarItem>(qty).fill(bank.find(([item]) => item.name === name)![0]));
+        const pack = meals.map((item): Stack => [item, 1]);
+        expect(talkedTo(decide(ready({
+            stage: EADGAR_STAGE.NEEDS_ITEMS, flags: [EADGAR_FLAG.NEED_CLOTHES],
+            inv: [[ER_ITEM.DIRTY_ROBE, 1], ...pack], food: 0, bank
+        })))).toBe('Eadgar');
+        const back = ready({ stage: EADGAR_STAGE.NEEDS_POTION, tile: CAVE, flags: [], inv: pack, food: 0, bank });
+        expect(customName(decide(back))).toBe('return to Falador for supplies');
+
+        const eat = eatFrom(meals, 51);
+        let healed = 0;
+        while (healed < 56 && meals.length) {
+            const bite = eat(44);
+            expect(bite).toBeGreaterThan(0);
+            healed += bite;
+        }
+        expect(healed).toBe(56);
+        const hits = new Map([[8346, 6], [8348, 4], [8351, 13], [8354, 7], [8355, 1],
+            [8358, 3], [8362, 5], [8365, 3], [8369, 2]]);
+        let hp = 44;
+        for (let tick = 8345; tick <= 8369 && hp > 0; tick++) {
+            hp -= hits.get(tick) ?? 0;
+            if (tick % 3 === 0) hp += eat(hp);
+        }
+        expect(hp).toBeGreaterThan(0);
+        expect(draw.items).toEqual([{ name: 'Cake', qty: 8 }]);
     });
 
     test('stage 80 uses Protect from Missiles on the walk back for a banked tinderbox', async () => {

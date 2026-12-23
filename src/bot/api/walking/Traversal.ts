@@ -124,6 +124,7 @@ export const Traversal = {
         let state: LadderState = initialLadderState(dist());
         let lastOutcome: LastOutcome = null;
         let unstickDir = 0;
+        let doorRetryAt: number | undefined;
         let lastProbeTerminal: WorldTile | null = null;
         let lastLoggedAt = performance.now();
 
@@ -135,6 +136,10 @@ export const Traversal = {
                 return false;
             }
 
+            if (doorRetryAt !== undefined && Date.now() < doorRetryAt && !withinRadius()) {
+                await Execution.delayTicks(1);
+                continue;
+            }
             const interrupted = lastOutcome === 'interrupted';
             const { action, state: next } = advance(state, { curDist: dist(), withinRadius: withinRadius(), interrupted, lastOutcome });
             state = next;
@@ -196,6 +201,12 @@ export const Traversal = {
                 lastOutcome = null;
             } else if (action.kind === 'verify') {
                 const probe = await WalkExecutor.probeDest(dest, maxBudget);
+                if (radius === 0 && probe.doorRetryAt !== undefined && doorRetryAt === undefined) {
+                    doorRetryAt = probe.doorRetryAt;
+                    log('walkResilient: retrying once after the destination door cooldown');
+                    lastOutcome = null;
+                    continue;
+                }
                 const outcome = judgeProbe(lastProbeTerminal, probe);
                 if (probe.ok && probe.terminal) {
                     lastProbeTerminal = probe.terminal;

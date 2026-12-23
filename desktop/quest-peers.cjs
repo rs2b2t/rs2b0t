@@ -18,7 +18,7 @@ function questPeers(directory) {
     function exchange(message, now = Date.now()) {
         let removed = false;
         if (message && typeof message.session === 'string' && JSON.stringify(message).length <= 2048) {
-            if (message.available && ['blackarmgang', 'hero'].includes(message.activeQuest)) {
+            if (message.available && ['blackarmgang', 'hero'].some(id => message.activeQuest === id || message.quests?.[id]?.seeking === true)) {
                 local.set(message.session, { message, seen: now });
             } else removed = local.delete(message.session);
         }
@@ -52,7 +52,7 @@ function questPeers(directory) {
             }
             read = now;
         }
-        return peers;
+        return peers.concat([...local.values()].filter(row => row.message.session !== message?.session));
     }
 
     return { exchange, close };
