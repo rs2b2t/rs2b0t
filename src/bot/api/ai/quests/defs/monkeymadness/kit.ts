@@ -142,10 +142,75 @@ export interface KitPlan {
     why: string;
 }
 
-/**
- * The next bank step that readies the pack for the islands, or null once it is ready.
- * Why: the food is sized to the room the extra lines, the potions and the reserve leave, so a kit never asks for a slot the pack does not have.
- */
+/** Slots these draws take: a stack one, none when the pack holds some of it. */
+function slotsOf(snap: QuestSnapshot, lines: readonly KitLine[]): number {
+    return lines.reduce((sum, l) => sum + (RUNES.includes(l.id) ? (held(snap, l.id) > 0 ? 0 : 1) : l.qty), 0);
+}
+
+/** The account once these are out of the bank. */
+function afterDraw(snap: QuestSnapshot, lines: readonly KitLine[]): QuestSnapshot {
+    const invIds = new Map(snap.invIds);
+    const bankIds = new Map(snap.bankIds);
+    for (const { id, qty } of lines) {
+        invIds.set(id, (invIds.get(id) ?? 0) + qty);
+        bankIds.set(id, (bankIds.get(id) ?? 0) - qty);
+    }
+    return { ...snap, invIds, bankIds };
+}
+
+/** The bank's potions that bring the pack to `doses`, the fullest first. */
+function doseLines(snap: QuestSnapshot, doses: number): KitLine[] {
+    const lines: KitLine[] = [];
+    let lack = doses - prayerDoses(snap.invIds);
+    for (const [id, each] of PRAYER_DOSES) {
+        const qty = Math.min(Math.ceil(lack / each), banked(snap, id));
+        if (qty <= 0) continue;
+        lines.push({ id, qty });
+        lack -= qty * each;
+    }
+    return lines;
+}
+
+/** What a trip takes only when there is room, one slot a line: potions up to `ATOLL_PRAYER`, then an antipoison. */
+function spareLines(snap: QuestSnapshot): KitLine[] {
+    const potions = PRAYER_POTION_IDS.flatMap(id => Array.from({ length: Math.min(banked(snap, id), ATOLL_PRAYER) }, () => ({ id, qty: 1 })));
+    const lines = potions.slice(0, Math.max(ATOLL_PRAYER - PRAYER_POTION_IDS.reduce((sum, id) => sum + held(snap, id), 0), 0));
+    const antidote = ANTIPOISONS.some(id => held(snap, id) > 0) ? undefined : ANTIPOISONS.find(id => banked(snap, id) > 0);
+    return antidote === undefined ? lines : [...lines, { id: antidote, qty: 1 }];
+}
+
+/** The bank's food for `bites` more slots, the best first. */
+function foodLines(snap: QuestSnapshot, bites: number): KitLine[] {
+    const lines: KitLine[] = [];
+    for (const { id } of QUEST_FOOD_ITEMS) {
+        const qty = Math.min(bites, banked(snap, id));
+        if (qty <= 0) continue;
+        lines.push({ id, qty });
+        bites -= qty;
+    }
+    return lines;
+}
+
+/** Deposit caps that bank `surplus` of the food held, the worst first. */
+function foodCaps(snap: QuestSnapshot, surplus: number): { id: number; qty: number }[] {
+    const caps: { id: number; qty: number }[] = [];
+    for (const { id } of [...QUEST_FOOD_ITEMS].reverse()) {
+        const shed = Math.min(held(snap, id), surplus);
+        if (shed <= 0) continue;
+        caps.push({ id, qty: held(snap, id) - shed });
+        surplus -= shed;
+    }
+    return caps;
+}
+
+/** One withdrawal of these lines, an item named twice drawn once. */
+function drawStep(lines: readonly KitLine[]): QuestStep {
+    const total = new Map<number, number>();
+    for (const { id, qty } of lines) total.set(id, (total.get(id) ?? 0) + qty);
+    return { kind: 'withdraw', items: [...total].map(([id, qty]) => line(id, qty)) };
+}
+
+/** The next bank step that readies the pack for the islands, or null once it is ready. */
 export function atollKitStep(snap: QuestSnapshot, extra: readonly KitLine[], plan: KitPlan): QuestStep | null {
     if (inAway(snap.tile)) {
         // Why: no bank is reached from the hangars or the islands, so only a kit under the floor sends the account home for one.
@@ -155,87 +220,49 @@ export function atollKitStep(snap: QuestSnapshot, extra: readonly KitLine[], pla
     const deposit = atollDeposit(snap);
     if (deposit) return deposit;
     if (!snap.bankKnown) return { kind: 'scanBank' };
-    const draw: { name: string; qty: number; id: number }[] = [];
-    let room = freeSlots(snap) - (plan.reserve ?? 0);
-    const take = (id: number, qty: number): void => {
-        const stack = RUNES.includes(id);
-        const slots = stack ? (held(snap, id) > 0 ? 0 : 1) : qty;
-        if (qty <= 0 || slots > room) return;
-        draw.push(line(id, qty));
-        room -= slots;
-    };
-    for (const l of extra) {
-        const need = l.qty - held(snap, l.id) - (worn(snap, l.id) ? 1 : 0);
-        if (need <= 0) continue;
-        const have = banked(snap, l.id);
-        if (have <= 0) {
-            if (l.optional) continue;
-            return { kind: 'wait', reason: `${itemName(l.id)} for the islands (${plan.why}) is in neither the pack nor the bank` };
-        }
-        take(l.id, Math.min(need, have));
+    const short = extra.map(l => ({ ...l, qty: l.qty - held(snap, l.id) - (worn(snap, l.id) ? 1 : 0) })).filter(l => l.qty > 0);
+    const missing = short.find(l => !l.optional && banked(snap, l.id) < l.qty);
+    if (missing) return { kind: 'wait', reason: `${itemName(missing.id)} for the islands (${plan.why}) is in neither the pack nor the bank` };
+    // Why: the slots of everything the trip needs are counted before the food's, so no line is dropped in silence and the food is banked down once.
+    const needs: KitLine[] = [...short.filter(l => !l.optional), ...doseLines(snap, plan.doses ?? 0)];
+    const likes: KitLine[] = [];
+    for (const l of exitLines(snap)) (exitHeld(afterDraw(snap, needs)) ? likes : needs).push(l);
+    likes.push(...short.filter(l => l.optional && banked(snap, l.id) >= l.qty));
+    const ready = afterDraw(snap, needs);
+    if (prayerDoses(ready.invIds) < (plan.doses ?? 0)) {
+        return { kind: 'wait', reason: `${plan.doses} prayer potion doses for ${plan.why}, and the pack and the bank hold fewer` };
     }
-    for (const l of exitLines(snap)) take(l.id, l.qty);
-    const potions = PRAYER_POTION_IDS.reduce((sum, id) => sum + held(snap, id), 0);
-    const wantDoses = plan.doses ?? 0;
-    let potionDraw = Math.max(ATOLL_PRAYER - potions, 0);
-    if (prayerDoses(snap.invIds) < wantDoses) potionDraw = Math.max(potionDraw, Math.ceil((wantDoses - prayerDoses(snap.invIds)) / 4));
-    const antidote = ANTIPOISONS.some(id => held(snap, id) > 0) ? 0 : 1;
-    // Why: the food is fitted last, round the potions and the antipoison it leaves room for.
-    const food = carriedRations(snap);
-    const foodRoom = room - Math.min(potionDraw, PRAYER_POTION_IDS.reduce((s, id) => s + banked(snap, id), 0)) - (antidote && ANTIPOISONS.some(id => banked(snap, id) > 0) ? 1 : 0);
-    const foodWant = Math.max(Math.min(ATOLL_FOOD, food + Math.max(foodRoom, 0)), ATOLL_FOOD_MIN) - food;
-    if (foodWant > 0 && food < ATOLL_FOOD) {
-        let left = foodWant;
-        for (const item of QUEST_FOOD_ITEMS) {
-            const qty = Math.min(left, banked(snap, item.id), room);
-            if (qty <= 0) continue;
-            draw.push({ name: item.name, qty, id: item.id });
-            room -= qty;
-            left -= qty;
-            if (left <= 0) break;
-        }
-        if (food + (foodWant - left) < ATOLL_FOOD_MIN) {
-            return draw.length
-                ? { kind: 'withdraw', items: draw }
-                : { kind: 'wait', reason: `${food} food for the islands, under the ${ATOLL_FOOD_MIN} a trip needs, and the bank has no more (${plan.why})` };
-        }
-    }
-    for (const id of PRAYER_POTION_IDS) {
-        if (potionDraw <= 0) break;
-        const qty = Math.min(potionDraw, banked(snap, id), room);
-        if (qty <= 0) continue;
-        draw.push(line(id, qty));
-        room -= qty;
-        potionDraw -= qty;
-    }
-    if (antidote) {
-        const id = ANTIPOISONS.find(a => banked(snap, a) > 0);
-        if (id !== undefined && room > 0) draw.push(line(id, 1));
-    }
-    if (prayerDoses(snap.invIds) + draw.reduce((s, d) => s + prayerDoses(new Map([[d.id, d.qty]])), 0) < wantDoses) {
-        return { kind: 'wait', reason: `${wantDoses} prayer potion doses for ${plan.why}, and the pack and the bank hold fewer` };
-    }
-    if (draw.length) return { kind: 'withdraw', items: draw };
-    if (!exitHeld(snap)) {
+    if (!exitHeld(ready)) {
         return { kind: 'wait', reason: `no way off Ape Atoll: a charged Ring of dueling, Games necklace or Amulet of glory, or Varrock Teleport's runes (${plan.why})` };
     }
-    return roomStep(snap, plan.reserve ?? 0, `what the islands hand over (${plan.why})`);
-}
+    likes.push(...spareLines(ready));
 
-/** Free `need` slots by banking surplus food down to the trip's floor, or null. */
-export function roomStep(snap: QuestSnapshot, need: number, why: string): QuestStep | null {
-    if (inAway(snap.tile) || snap.noProgress >= 2 || freeSlots(snap) >= need) return null;
-    let lack = need - freeSlots(snap);
-    const caps: { id: number; qty: number }[] = [];
-    for (const item of [...QUEST_FOOD_ITEMS].reverse()) {
-        const n = held(snap, item.id);
-        if (n <= 0 || lack <= 0) continue;
-        const spare = Math.max(0, carriedRations(snap) - ATOLL_FOOD_MIN);
-        const shed = Math.min(n, lack, spare);
-        if (shed <= 0) continue;
-        caps.push({ id: item.id, qty: n - shed });
-        lack -= shed;
+    const food = carriedRations(snap);
+    // Why: a deposit that repeats without progress holds food the bank refuses, so the kit is then fitted round it.
+    const foodKept = snap.noProgress >= 2 ? Math.max(food, ATOLL_FOOD_MIN) : ATOLL_FOOD_MIN;
+    const others = Math.max(PACK_SLOTS - freeSlots(snap) - food, 0);
+    let room = Math.max(PACK_SLOTS - others - (plan.reserve ?? 0) - foodKept, 0);
+    const draw: KitLine[] = [];
+    for (const l of [...needs, ...likes]) {
+        const slots = slotsOf(snap, [l]);
+        if (slots <= room) {
+            draw.push(l);
+            room -= slots;
+        } else if (needs.includes(l)) {
+            return { kind: 'wait', reason: `no slot for ${l.qty} ${itemName(l.id)} (${plan.why}): the pack's other items take ${others} and ${foodKept} food stays` };
+        }
     }
-    if (!caps.length) return null;
-    return { kind: 'deposit', keep: [], keepIds: ATOLL_KEEP, caps, reason: `room for ${why}: ${freeSlots(snap)} free, ${need} wanted` };
+    const foodFits = foodKept + room;
+    if (food > foodFits) {
+        return {
+            kind: 'deposit', keep: [], keepIds: ATOLL_KEEP, caps: foodCaps(snap, food - foodFits),
+            reason: `room for ${plan.why}: ${food - foodFits} of ${food} food to the bank`
+        };
+    }
+    const bites = foodLines(snap, Math.min(Math.min(ATOLL_FOOD, foodFits) - food, freeSlots(snap) - slotsOf(snap, draw)));
+    if (food + bites.reduce((sum, l) => sum + l.qty, 0) < ATOLL_FOOD_MIN) {
+        return { kind: 'wait', reason: `${food} food for the islands, under the ${ATOLL_FOOD_MIN} a trip needs, and the bank or the pack's room has no more (${plan.why})` };
+    }
+    const lines = [...draw, ...bites];
+    return lines.length ? drawStep(lines) : null;
 }
