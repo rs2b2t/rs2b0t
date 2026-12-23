@@ -143,5 +143,6 @@ the crystal respawns, then proceeds to King Arthur instead of repeating the alta
 - [Prayer flicking](prayer-flicking.md)
 - [Quest covers](quest-covers.md)
 - [Quest fight model](quest-fight-model.md)
+- [Quest fight survey](quest-fight-survey.md)
 - [Quest provisioning](quest-provisioning.md)
 - [Quest engine](quest-engine.md)

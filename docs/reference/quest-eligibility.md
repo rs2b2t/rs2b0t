@@ -39,3 +39,4 @@ Harness recipes and bank seeding: [Testing](../reference/seeding-test-accounts.m
 ## See also
 
 - [Quest engine](quest-engine.md)
+- [Quest fight survey](quest-fight-survey.md)
