@@ -1,13 +1,20 @@
 import { afterAll, afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 
+import { reader } from '#/bot/adapter/ClientAdapter.js';
 import { HERO_ID, HERO_TILE } from '#/bot/api/ai/quests/defs/heroquest/areas.js';
 import { HeroConfig, resetHeroGangCache } from '#/bot/api/ai/quests/defs/heroquest/config.js';
+import { farmHarralander } from '#/bot/api/ai/quests/defs/heroquest/eel.js';
 import { decide } from '#/bot/api/ai/quests/defs/heroquest/index.js';
 import { HERO_STAGE } from '#/bot/api/ai/quests/defs/heroquest/journal.js';
 import { resetHeroHandoffState } from '#/bot/api/ai/quests/defs/heroquest/partner.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
+import { EventSignal } from '#/bot/api/execution/EventSignal.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { Input } from '#/bot/input/Input.js';
+import { stubProps } from '../../../../lib/stubSingletons.js';
 import { heroSnapshot } from './heroquest-snapshot.fixture.js';
 
 type Stack = [number, number];
@@ -128,6 +135,38 @@ describe('without a rival the account goes on alone', () => {
     test('and out of the mansion first', () => {
         const inside = decide(snap(HERO_STAGE.BLACKARM_PAPERS_GIVEN, OIL, { tile: HERO_TILE.CABINET_STAND }));
         expect(nameOf(inside)).toBe('leave the sealed Brimhaven pocket');
+    });
+});
+
+describe('the herb a druid drops', () => {
+    const undo: (() => void)[] = [];
+    afterEach(() => undo.splice(0).reverse().forEach(fn => fn()));
+
+    // Why: a refused click waits for nothing, and a loop that goes round on it in the same tick freezes the page until its time is up.
+    test('is tried again on the next tick after a refused Take', async () => {
+        let ticks = 0;
+        const tries: number[] = [];
+        const held = () => tries.length > 3 ? [{ id: HERO_ID.UNID_HARRALANDER, slot: 0, count: 1, name: 'Herb', comId: 3214, ops: [] }] : [];
+        undo.push(
+            stubProps(performance, { now: () => ticks * 600 }),
+            stubProps(EventSignal, { pending: () => false }),
+            stubProps(Execution, {
+                delayTicks: async n => { ticks += n; },
+                delayUntil: async cond => cond()
+            }),
+            stubProps(reader, {
+                inventory: held,
+                inventorySize: () => 28,
+                bankComId: () => -1,
+                groundItems: () => [{ id: HERO_ID.UNID_HARRALANDER, name: 'Herb', count: 1, ops: [null, null, 'Take'], tile: HERO_TILE.CHAOS_DRUIDS, distance: 1 }],
+                toLocal: () => ({ lx: 1, lz: 1 })
+            }),
+            stubProps(Traversal, { walkResilient: async () => true }),
+            stubProps(Input, { takeObj: () => tries.push(ticks) > 3 })
+        );
+
+        expect(await farmHarralander(() => {})).toBe(true);
+        expect(tries).toEqual([0, 1, 2, 3]);
     });
 });
 

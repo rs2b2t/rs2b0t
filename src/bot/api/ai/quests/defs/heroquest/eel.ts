@@ -75,6 +75,8 @@ export async function farmHarralander(log: (m: string) => void): Promise<boolean
         if (herb) {
             if (await herb.interact('Take')) {
                 await Execution.delayUntil(done, 6_000);
+            } else {
+                await Execution.delayTicks(1);
             }
             continue;
         }
