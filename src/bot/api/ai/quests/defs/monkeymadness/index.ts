@@ -90,6 +90,10 @@ function woolStep(snap: QuestSnapshot): QuestStep {
     return { kind: 'buy', item: 'Ball of wool', qty: 1, shop: { npc: 'Aemad', anchor: MM_TILE.aemad }, estGp: 5 };
 }
 
+// Why: Zooknock works only with all three parts, so the bar goes along from the first flight on and saves a second trip.
+
+const GOLD: readonly KitLine[] = [{ id: MM_OBJ.GOLD_BAR, qty: 1 }];
+
 /** Slots the amulet's parts still to come take on the atoll. */
 function partsSlots(snap: QuestSnapshot, flags: ReadonlySet<string>): number {
     let n = 0;
@@ -104,14 +108,15 @@ function partsSlots(snap: QuestSnapshot, flags: ReadonlySet<string>): number {
 function decideItems(snap: QuestSnapshot, stage: number, flags: ReadonlySet<string>): QuestStep {
     const made = held(snap, MM_OBJ.ENCHANTED_BAR) > 0 || owned(snap, MM_OBJ.AMULET_UNSTRUNG) || owned(snap, MM_OBJ.AMULET);
     if (!flags.has(MM_FLAG.AMULET_DONE) && !made) {
-        if (!flags.has(MM_FLAG.GOLD) && held(snap, MM_OBJ.GOLD_BAR) === 0) {
+        const noGold = !flags.has(MM_FLAG.GOLD) && held(snap, MM_OBJ.GOLD_BAR) === 0;
+        if (noGold && !onAtoll(snap.tile)) {
             if (!snap.bankKnown) return { kind: 'scanBank' };
             if (banked(snap, MM_OBJ.GOLD_BAR) === 0) return waitStep("a gold bar for Zooknock's amulet: the bank holds none (smith or buy one)");
         }
         for (const [flag, id] of [[MM_FLAG.DENTURES, MM_OBJ.DENTURES], [MM_FLAG.MOULD, MM_OBJ.MOULD]] as const) {
             if (!flags.has(flag) && held(snap, id) === 0 && banked(snap, id) > 0 && !inAway(snap.tile)) return withdraw(id);
         }
-        const gold: KitLine[] = flags.has(MM_FLAG.GOLD) ? [] : [{ id: MM_OBJ.GOLD_BAR, qty: 1 }];
+        const gold = flags.has(MM_FLAG.GOLD) ? [] : GOLD;
         const plan: KitPlan = { reserve: partsSlots(snap, flags), why: "the amulet's parts" };
         if (!flags.has(MM_FLAG.DENTURES) && held(snap, MM_OBJ.DENTURES) === 0) {
             return atollTrip(snap, stage, gold, plan, leg('Monkey Madness: the denture crate', stage, denturesLeg));
@@ -119,6 +124,7 @@ function decideItems(snap: QuestSnapshot, stage: number, flags: ReadonlySet<stri
         if (!flags.has(MM_FLAG.MOULD) && held(snap, MM_OBJ.MOULD) === 0) {
             return atollTrip(snap, stage, gold, plan, leg('Monkey Madness: the mould under the warehouse', stage, caveLegFromStart));
         }
+        if (noGold && onAtoll(snap.tile)) return leg('Monkey Madness: home for the gold bar', stage, leaveIslands);
         return atollTrip(snap, stage, gold, plan, zooknock(stage, 'give'));
     }
     if (!owned(snap, MM_OBJ.AMULET)) {
@@ -281,16 +287,14 @@ function decideStage(snap: QuestSnapshot, progress: QuestProgress): QuestStep {
             if (onAtoll(snap.tile)) return leg('Monkey Madness: Garkor', stage, log => garkorLeg(false, log));
             const why = snapUnfit(snap);
             if (why) return waitStep(why);
-            const kit = atollKitStep(snap, [], { why: 'the glider south' });
+            const kit = atollKitStep(snap, GOLD, { reserve: 2, why: 'the glider south' });
             if (kit) return kit;
             return inHangarNew(snap.tile) ? leg("Monkey Madness: Waydar's glider", stage, fly) : leg("Monkey Madness: Daero's blindfold", stage, toHangar);
         }
         case MM_STAGE.GARKOR:
-            return atollTrip(snap, stage, [], { why: 'Garkor' }, leg('Monkey Madness: Garkor', stage, log => garkorLeg(false, log)));
-        case MM_STAGE.ZOOKNOCK: {
-            const gold: KitLine[] = held(snap, MM_OBJ.GOLD_BAR) > 0 ? [] : [{ id: MM_OBJ.GOLD_BAR, qty: 1, optional: true }];
-            return atollTrip(snap, stage, gold, { reserve: 2, why: 'Zooknock' }, zooknock(stage, 'give'));
-        }
+            return atollTrip(snap, stage, GOLD, { reserve: 2, why: 'Garkor' }, leg('Monkey Madness: Garkor', stage, log => garkorLeg(false, log)));
+        case MM_STAGE.ZOOKNOCK:
+            return atollTrip(snap, stage, GOLD, { reserve: 2, why: 'Zooknock' }, zooknock(stage, 'give'));
         case MM_STAGE.ITEMS:
             return decideItems(snap, stage, flags);
         case MM_STAGE.DISGUISE:

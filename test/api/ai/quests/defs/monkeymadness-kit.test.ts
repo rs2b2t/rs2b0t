@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
+import { MM_FLAG, MM_STAGE, MM_TILE } from '#/bot/api/ai/quests/defs/monkeymadness/areas.js';
+import { decideMonkeyMadness } from '#/bot/api/ai/quests/defs/monkeymadness/index.js';
 import { atollKitStep, prayerDoses, type KitLine, type KitPlan } from '#/bot/api/ai/quests/defs/monkeymadness/kit.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 
@@ -138,5 +140,41 @@ describe("the islands' kit", () => {
         const account = new Account({ [LOBSTER]: 28 }, { [GOLD_BAR]: 1, [RING]: 1 });
         account.noProgress = 2;
         expect(kinds(account.prepare(GOLD, { why: "the amulet's parts" }))).toEqual(['wait']);
+    });
+});
+
+describe("the gold bar for Zooknock's amulet", () => {
+    const DENTURES = 4006;
+    const ENCHANTED_BAR = 4007;
+    const MOULD = 4020;
+    const LUNCH = { [LOBSTER]: 12, [RING]: 1 };
+
+    function decide(stage: number, pack: Record<number, number>, over: Partial<QuestSnapshot> = {}, flags: string[] = []): QuestStep {
+        return decideMonkeyMadness({ ...new Account(pack, STOCKED).snap(), progress: { stage, flags: new Set(flags) }, ...over });
+    }
+
+    test.each([{ at: 'FLY', stage: MM_STAGE.FLY }, { at: 'GARKOR', stage: MM_STAGE.GARKOR }, { at: 'ZOOKNOCK', stage: MM_STAGE.ZOOKNOCK }])('goes with the kit at $at', ({ stage }) => {
+        expect(decide(stage, {})).toMatchObject({ kind: 'withdraw', items: expect.arrayContaining([{ name: 'Gold bar', id: GOLD_BAR, qty: 1 }]) });
+    });
+
+    test('a bank without one is said before the first flight', () => {
+        const bankIds = new Map(new Account({}, STOCKED).bank);
+        bankIds.delete(GOLD_BAR);
+        expect(decide(MM_STAGE.FLY, LUNCH, { bankIds })).toMatchObject({ kind: 'wait', reason: expect.stringContaining('Gold bar') });
+    });
+
+    test('on the atoll without one the other two parts come first, then the way home', () => {
+        const there = { tile: { ...MM_TILE.garkor }, bankKnown: false };
+        expect(decide(MM_STAGE.ITEMS, LUNCH, there)).toMatchObject({ kind: 'custom', name: 'Monkey Madness: the denture crate' });
+        expect(decide(MM_STAGE.ITEMS, { ...LUNCH, [DENTURES]: 1 }, there)).toMatchObject({ kind: 'custom', name: 'Monkey Madness: the mould under the warehouse' });
+        const home = { kind: 'custom', name: 'Monkey Madness: home for the gold bar' };
+        expect(decide(MM_STAGE.ITEMS, { ...LUNCH, [DENTURES]: 1, [MOULD]: 1 }, there)).toMatchObject(home);
+        expect(decide(MM_STAGE.ITEMS, LUNCH, there, [MM_FLAG.DENTURES, MM_FLAG.MOULD])).toMatchObject(home);
+    });
+
+    test('nobody goes home for a bar that Zooknock has', () => {
+        const there = { tile: { ...MM_TILE.garkor }, bankKnown: false };
+        expect(decide(MM_STAGE.ITEMS, { ...LUNCH, [DENTURES]: 1, [MOULD]: 1 }, there, [MM_FLAG.GOLD])).toMatchObject({ name: 'Monkey Madness: Zooknock (give)' });
+        expect(decide(MM_STAGE.ITEMS, { ...LUNCH, [ENCHANTED_BAR]: 1, [MOULD]: 1 }, there)).toMatchObject({ name: "Monkey Madness: the temple's Wall of flame" });
     });
 });
