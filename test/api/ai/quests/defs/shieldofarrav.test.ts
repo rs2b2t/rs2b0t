@@ -202,6 +202,20 @@ describe('shield of arrav decide', () => {
         expect(step).toMatchObject({ kind: 'withdraw' });
     });
 
+    // Why: King Roald tells anybody who has joined neither gang that the name on the certificate isn't theirs.
+    for (const [gang, stage, name] of [
+        ['phoenix', SOA_STAGE.NOT_STARTED, 'ask Reldo for a quest'],
+        ['phoenix', SOA_STAGE.KILL_JONNY, 'kill Jonny the beard for the report'],
+        ['blackarm', SOA_STAGE.TRAMP_TOLD, 'ask Katrine to join the Black Arm Gang']
+    ] as const) {
+        test(`a certificate is kept until the ${gang} path has joined its gang, stage ${stage}`, () => {
+            withGang(gang);
+            const certificate = new Map([[SOA_ID.CERTIFICATE, 1]]);
+            expect(decide(snap({ stage, invIds: certificate }))).toMatchObject({ kind: 'custom', name });
+            expect(decide(snap({ stage, bankIds: certificate }))).toMatchObject({ kind: 'custom', name });
+        });
+    }
+
     test('a configured partner keeps the gang leg running', () => {
         withGang('phoenix');
         ArravConfig.partner = 'Someone';

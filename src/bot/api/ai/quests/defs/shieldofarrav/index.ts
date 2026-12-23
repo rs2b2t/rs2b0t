@@ -80,7 +80,9 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         return handoffStep(handoff, mine);
     }
 
-    const certs = certStep(snap, mine);
+    // Why: the king pays members of either gang only, so a certificate from another player waits until the account has joined one.
+    const joined = stage === SOA_STAGE.PHOENIX_JOINED || stage === SOA_STAGE.BLACKARM_JOINED;
+    const certs = joined ? certStep(snap, mine) : null;
     if (certs) {
         return certs;
     }
