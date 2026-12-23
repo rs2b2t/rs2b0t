@@ -80,7 +80,7 @@ export function weaponsStep(snap: QuestSnapshot, fremennikDone: boolean): QuestS
     return { kind: 'buy', item: w.name, qty: need, shop, estGp };
 }
 
-/** Cyreg's three planks: the bank, else the Barbarian Outpost spawns. */
+/** The planks Cyreg checks for: the bank, else the Barbarian Outpost spawns. */
 export function planksStep(snap: QuestSnapshot): QuestStep | null {
     const need = PLANKS - heldId(snap, MY_ID.PLANK);
     if (need <= 0) return null;

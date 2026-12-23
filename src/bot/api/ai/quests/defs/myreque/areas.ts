@@ -31,7 +31,8 @@ export const MY_AGILITY = 25;
 export const POUCH_MIN = 5;
 // Why: each ghast that hunts the account in Mort Myre spends a charge (`druid_pouch_activate`), so the pouch leaves for Mort'ton with headroom over Cyreg's five.
 export const POUCH_WANT = 11;
-export const PLANKS = 3;
+// Why: Cyreg takes three planks, but since the December 2026 content update he checks the pack for six ("I need three and you need three").
+export const PLANKS = 6;
 export const BOAT_FARE = 10;
 /** Coins drawn when the pack is short of the fare. */
 export const FARE_DRAW = 40;
