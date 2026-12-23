@@ -9,6 +9,7 @@ import { nearestSpade } from '../fishingcontest/areas.js';
 import { KHAZARD_SHOP } from '../seaslug/areas.js';
 import { PASS_ARROW_TARGET, UP_ITEM, UP_TILE, banked, carried, held, type UpassItem } from './areas.js';
 import { FOOD_FLOAT, QUEST_FOOD_ITEMS, carriedRations, drawQuestRations } from '../../food.js';
+import { Skills } from '../../../../skills/Skills.js';
 
 export { PASS_ARROW_TARGET as ARROW_TARGET } from './areas.js';
 // Why: the grid crossing and the orb corridor alone cost 8 lobsters, and the traps below are timer damage you walk into. Koftik, the paladins and Nilhoof give a dozen food between them, but as separate stacks that each take a slot, so the float covers the trapped stretches.
@@ -167,6 +168,24 @@ export function sourceKit(snap: QuestSnapshot): QuestStep | null {
         }
     }
     return sourceBow(snap);
+}
+
+/** Free slots the bridge and the shop want: the damp cloth, the wrapped arrow and the change. */
+const ROPE_ROOM = 3;
+
+/** Ropes that see nineteen accounts in twenty over the swing, or 0 where the kit's three do. */
+function swingRopes(): number {
+    const agility = Skills.level('agility');
+    if (agility < 1 || agility >= 30) return 0;
+    return agility < 10 ? 6 : agility < 20 ? 5 : 4;
+}
+
+// Why: the swing fails three times in five at Agility 1, and an account out of ropes has no way east. They are packed last, as food and runes that found no room would keep it out of the pass.
+/** The step that packs ropes past the kit's three on a low Agility level; null when there are enough of them, or no room. */
+export function spareRopes(snap: QuestSnapshot): QuestStep | null {
+    const room = Math.max(0, (snap.freeSlots ?? 0) - ROPE_ROOM);
+    const qty = Math.min(swingRopes(), carried(snap, UP_ITEM.ROPE) + room);
+    return fromBank(snap, UP_ITEM.ROPE, qty) ?? buyAt(snap, UP_ITEM.ROPE, qty, AEMAD, ROPE_GP);
 }
 
 /** What the kit is still short of, for the stop message. */

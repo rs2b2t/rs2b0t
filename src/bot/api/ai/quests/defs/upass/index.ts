@@ -60,7 +60,7 @@ import {
 } from './doll.js';
 import { KALRAG_BY_FOOD, passStyle, passSupplies } from './fights.js';
 import { OUT_OF_CAGES, outstandingCrossing, takeNextCrossing } from './railings.js';
-import { bowWorn, drawGear, fromBank, kitShortfall, meleeCarried, sourceKit, wearGear } from './supplies.js';
+import { bowWorn, drawGear, fromBank, kitShortfall, meleeCarried, sourceKit, spareRopes, wearGear } from './supplies.js';
 
 function flag(snap: QuestSnapshot, name: string): boolean {
     return snap.progress?.flags.has(name) ?? false;
@@ -68,7 +68,7 @@ function flag(snap: QuestSnapshot, name: string): boolean {
 
 /** Everything the pass needs, drawn and worn while a bank is still reachable. */
 function outfit(snap: QuestSnapshot, area: UpassArea): QuestStep | null {
-    return area === 'mainland' ? sourceKit(snap) ?? wearGear(snap) ?? passSupplies(snap) : null;
+    return area === 'mainland' ? sourceKit(snap) ?? wearGear(snap) ?? passSupplies(snap) ?? spareRopes(snap) : null;
 }
 
 // Why: Koftik and the cave mouth are inside West Ardougne, which the navigator has no edge into; the wall is only crossed through the Plague City sewer with the kit already packed.
@@ -253,7 +253,7 @@ function reentryStep(snap: QuestSnapshot, area: UpassArea, stage: number): Quest
         if (short) {
             return area === 'mainland' ? outfit(snap, area) ?? short : custom('return to East Ardougne for pass supplies', crossToEast);
         }
-        return area === 'mainland' ? passSupplies(snap) ?? custom('cross the wall into West Ardougne', crossToWest)
+        return area === 'mainland' ? passSupplies(snap) ?? spareRopes(snap) ?? custom('cross the wall into West Ardougne', crossToWest)
             : custom('enter the underground pass', enterCave);
     }
     if (area === 'area1') {

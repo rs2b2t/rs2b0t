@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
 import { Equipment } from '#/bot/api/equipment/Equipment.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
 import { stubProps } from '../../../lib/stubSingletons.js';
 import { UP_ITEM, UP_TILE } from '#/bot/api/ai/quests/defs/upass/areas.js';
 import { decide, upass } from '#/bot/api/ai/quests/defs/upass/index.js';
@@ -262,6 +263,41 @@ describe('Underground Pass decide()', () => {
         expect(kindOf(step)).toBe('buy');
         expect((step as { item: string }).item).toBe(UP_ITEM.ROPE.name);
         expect((step as { shop: { npc: string } }).shop.npc).toBe('Aemad');
+    });
+
+    describe('spare ropes, as each failed swing eats one', () => {
+        const packs = (agility: number, over: Parameters<typeof snapshot>[0]) => {
+            const restore = stubProps(Skills, { level: skill => skill === 'agility' ? agility : 60 });
+            try {
+                return decide(snapshot({ carried: KIT, flags: [UP_FLAG.STARTED], freeSlots: 9, ...over }));
+            } finally {
+                restore();
+            }
+        };
+        const drawn = (qty: number) => ({ kind: 'withdraw', items: [{ name: 'Rope', id: UP_ITEM.ROPE.id, qty }] });
+        const stock: Stack[] = [[UP_ITEM.ROPE.id, 20]];
+
+        test.each([{ agility: 1, spare: 3 }, { agility: 10, spare: 2 }, { agility: 20, spare: 1 }])('Agility $agility takes $spare past the three', ({ agility, spare }) => {
+            expect(packs(agility, { banked: stock })).toMatchObject(drawn(spare));
+        });
+
+        test('from Agility 30 the three of the kit do', () => {
+            expect(nameOf(packs(30, { banked: stock }))).toContain('cross the wall');
+        });
+
+        test('they leave the bridge its two slots and one for the change', () => {
+            expect(packs(1, { banked: stock, freeSlots: 4 })).toMatchObject(drawn(1));
+            expect(nameOf(packs(1, { banked: stock, freeSlots: 3 }))).toContain('cross the wall');
+        });
+
+        test('a bank without them buys them, and a broke account goes with three', () => {
+            expect(packs(1, { carried: [...KIT, [UP_ITEM.COINS.id, 500]] })).toMatchObject({ kind: 'buy', item: 'Rope', qty: 3, shop: { npc: 'Aemad' } });
+            expect(nameOf(packs(1, {}))).toContain('cross the wall');
+        });
+
+        test('a return trip takes them too', () => {
+            expect(packs(1, { stage: UP_STAGE.ENTERED_MAIN_AREA, banked: stock })).toMatchObject(drawn(3));
+        });
     });
 
     // Why: Lowe is the supported fallback when the bank has no bow.
