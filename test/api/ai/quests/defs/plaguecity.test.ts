@@ -107,6 +107,11 @@ describe('plague city decide — East Ardougne', () => {
         expect(step).toMatchObject({ kind: 'grabGround', item: 'Dwellberries' });
     });
 
+    test('an account already at the dwellberry spawn waits there, however often the walks cleared the tries', () => {
+        expect(decide(snapshot({ stage: PC_STAGE.STARTED, tile: { x: 2645, z: 3497, level: 0 } }))).toMatchObject({ kind: 'grabGround', item: 'Dwellberries' });
+        expect(decide(snapshot({ stage: PC_STAGE.STARTED, tile: { x: 2660, z: 3497, level: 0 } })).kind).not.toBe('grabGround');
+    });
+
     test('banked groceries are withdrawn rather than bought', () => {
         const step = decide(snapshot({
             stage: PC_STAGE.STARTED,
