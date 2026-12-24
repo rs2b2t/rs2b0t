@@ -69,22 +69,29 @@ async function fillBucket(log: (m: string) => void): Promise<boolean> {
     );
 }
 
+// Why: the server drops a use sent while the last action still holds the account, and says nothing; the menu opens within a tick or two of one that landed.
+const DOUGH_USES = 3;
+const DOUGH_MENU_MS = 4000;
+
 async function mixDough(log: (m: string) => void): Promise<boolean> {
-    const flour = Inventory.first(KS_NAME.POT_OF_FLOUR);
-    const water = Inventory.first(KS_NAME.BUCKET_OF_WATER);
-    if (!flour || !water) {
-        log('no flour or water in the pack to mix');
-        return false;
+    const mixed = (): boolean => Inventory.countById(KS_ID.PASTRY_DOUGH) > 0;
+    for (let use = 1; use <= DOUGH_USES; use++) {
+        const flour = Inventory.first(KS_NAME.POT_OF_FLOUR);
+        const water = Inventory.first(KS_NAME.BUCKET_OF_WATER);
+        if (!flour || !water) {
+            log('no flour or water in the pack to mix');
+            return false;
+        }
+        if (!(await flour.useOn(water))) {
+            return false;
+        }
+        if (await Execution.delayUntil(() => mixed() || ChatDialog.isOpen() || ChatDialog.canContinue(), DOUGH_MENU_MS)) {
+            // dough_interface offers bread / pastry / pizza / pitta; only pastry makes a shell.
+            return driveUntil(mixed, ['Pastry dough'], log);
+        }
+        log(`the flour on the water got no answer (${use}/${DOUGH_USES})`);
     }
-    if (!(await flour.useOn(water))) {
-        return false;
-    }
-    // dough_interface offers bread / pastry / pizza / pitta; only pastry makes a shell.
-    return driveUntil(
-        () => Inventory.countById(KS_ID.PASTRY_DOUGH) > 0,
-        ['Pastry dough'],
-        log
-    );
+    return false;
 }
 
 // Why: the Range carries no ops; cooking is `[oplocu,_cooking_oven]`, a use-on like filling the bucket.
