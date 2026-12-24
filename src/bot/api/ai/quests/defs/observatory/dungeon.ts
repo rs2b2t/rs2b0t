@@ -1,3 +1,4 @@
+import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import Tile from '../../../../../geometry/Tile.js';
@@ -127,10 +128,12 @@ async function clearGuard(log: (m: string) => void): Promise<boolean> {
     }, log);
 }
 
+const GATE_LOCKED = /the gate is locked/i;
+
 // Why: `@open_keep_gate` teleports you 1 tile across the gate and re-adds the loc 3 ticks later, so the crossing is checked by tile.
 // Why: from the north it refuses with "The gate is locked." until the key sets `%itkeepgatelock`; from the south it always opens.
 
-/** Cross the keep gate southwards. False when it is still locked and the pack holds no key. */
+/** Cross the keep gate southwards, fetching the key when it is still locked and the pack holds none. */
 export async function enterKeep(log: (m: string) => void): Promise<boolean> {
     const here = Game.tile();
     if (here && inKeep(here)) {
@@ -147,6 +150,7 @@ export async function enterKeep(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     const key = Inventory.items().find(item => item.id === OBS_ID.KEEP_KEY);
+    const mark = GameMessages.mark();
     if (key) {
         log('observatory: unlocking the keep gate with the keep key');
         if (!(await key.useOn(shut))) {
@@ -158,16 +162,20 @@ export async function enterKeep(log: (m: string) => void): Promise<boolean> {
             return false;
         }
     }
-    const crossed = await driveUntil(() => {
+    const inside = (): boolean => {
         const t = Game.tile();
         return t !== null && inKeep(t);
-    }, [], log, 8000);
-    // Why: "The gate is locked." is a chat line the click doesn't report, so the tile is the only test of whether the key is needed.
-    if (!crossed && !key) {
-        log('observatory: the keep gate is locked — fetching the keep key');
-        await fetchKeepKey(log);
+    };
+    // Why: "The gate is locked." is a chat line the click doesn't report; without it only the tile tells, after the full wait.
+    await driveUntil(() => inside() || GameMessages.sawSince(mark, GATE_LOCKED), [], log, 8000);
+    if (inside()) {
+        return true;
     }
-    return crossed;
+    if (key) {
+        return false;
+    }
+    log('observatory: the keep gate is locked — fetching the keep key');
+    return await fetchKeepKey(log) && enterKeep(log);
 }
 
 /** Cross back out; from inside, the gate opens for anyone. */
