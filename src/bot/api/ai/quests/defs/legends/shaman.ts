@@ -431,7 +431,8 @@ export async function summonDemon(log: (m: string) => void): Promise<boolean> {
     if (!(await offerTo(LQ_ID.BOOK_OF_BINDING, shaman, log))) {
         return false;
     }
-    return Execution.delayUntil(() => Npcs.query().name(LQ_NPC.NEZIKCHENED).within(12).exists(), 25_000);
+    // Why: The server adds the demon only after the 3 pages behind the book are clicked away; waiting without clicking loses the whole budget.
+    return driveBoxes(() => Npcs.query().name(LQ_NPC.NEZIKCHENED).within(12).exists(), 25_000, [], log);
 }
 
 const SEEDS_PREFER = [
