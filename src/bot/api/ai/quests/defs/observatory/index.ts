@@ -156,10 +156,10 @@ export function warnObservatoryReadiness(): string | null {
 export const observatory: QuestModule = {
     record: questRecord('itgronigen'),
     bank: OBS_TILE.BANK,
-    food: 8,
-    tools: [...OBSERVATORY_TOOLS],
     foodAgain: snap => observatoryFoodAgain(snap),
     journalIgnoresPack: true,
+    food: 8,
+    tools: [...OBSERVATORY_TOOLS],
     readStage: readObservatoryStage,
     warnReadiness: warnObservatoryReadiness,
     decide
