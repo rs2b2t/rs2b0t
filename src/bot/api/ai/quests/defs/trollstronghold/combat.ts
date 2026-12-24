@@ -224,7 +224,7 @@ export async function fight(plan: FightPlan, log: (m: string) => void): Promise<
     }
 }
 
-async function drainDialogue(
+export async function drainDialogue(
     prefer: readonly string[],
     onChosen: ((chosen: string) => void) | undefined,
     log: (m: string) => void

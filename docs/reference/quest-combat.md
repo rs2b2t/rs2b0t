@@ -21,6 +21,22 @@ two forms use ordinary Strike casts. Casting disables retaliation and staff auto
 melee equipment, and checks position, range and line of sight before each cast. Lost City keeps
 its existing Tree Spirit lure.
 
+Troll Stronghold fights Dad, one Troll General and both prison guards from
+[cover tiles](../../src/bot/api/ai/quests/defs/trollstronghold/cover.ts) when the carried runes are
+expected to finish the troll. One Strike from a lure tile draws him to the cover. The supply is
+optional and comes from the bank alone. `strikeSupplies` counts the casts each troll takes at the
+Magic level, adds a quarter, and leaves out the last trolls when the stock runs short. Short runes,
+blows taken on the cover, or a troll who stays out of sight return the fight to melee under
+Protect from Melee.
+
+The server keeps the number of the combat style when the weapon changes. The third style is defensive
+on a staff and on bare hands, where a Strike pays Defence experience. `readyStrikes` leaves that style
+before the first cast, and Troll Stronghold restores it with the weapon.
+
+A Dad who has reset refuses every spell. The Arena Exit then sets another one on the player, and
+the fight goes on with him. If a random event interrupts a fight, the armour and weapon are still
+in the pack, and `redressStep` puts them back on before any other step.
+
 ## Prayer
 
 A quest declaring `pray: { protect, potions }` holds that protection prayer through its fights.

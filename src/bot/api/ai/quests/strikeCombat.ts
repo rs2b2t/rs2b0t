@@ -38,6 +38,20 @@ export function castFromCover(spot: Tile, target: Npc): boolean {
     return Reachability.lineOfSight(spot, tile, target.size);
 }
 
+/** Worn pieces that come off before casting, since metal armour makes most Strikes splash. */
+export function strikeHindrances(): string[] {
+    return Equipment.items().flatMap(item => item.name && !/staff|amulet|cape|leather gloves|leather boots|robe|wizard/i.test(item.name) ? [item.name] : []);
+}
+
+// Why: the server keeps the style's number when the weapon changes, and the third one is defensive on a staff and on bare hands.
+// Why: a Strike that hits in a defensive style pays Defence experience, which ruins a 1 Defence account for good.
+
+/** Leave a style that would be defensive while casting. True once no Strike can train Defence. */
+async function offensiveStyle(): Promise<boolean> {
+    if (Game.combatMode() <= 1) return true;
+    return Game.setCombatMode(0) && Execution.delayUntilTicks(() => Game.combatMode() <= 1, 5);
+}
+
 export async function readyStrikes(log: (m: string) => void): Promise<boolean> {
     Game.setAutoRetaliate(false);
     if (!(await Execution.delayUntilTicks(() => !Game.autoRetaliateOn(), 5))) return false;
@@ -46,10 +60,10 @@ export async function readyStrikes(log: (m: string) => void): Promise<boolean> {
         actions.ifButton(AUTO_TOGGLE_COM);
         if (!(await Execution.delayUntilTicks(() => !Autocast.armed(), 5))) return false;
     }
-    for (const item of Equipment.items()) {
-        if (!item.name || /staff|amulet|cape|leather gloves|leather boots|robe|wizard/i.test(item.name)) continue;
-        if (!(await Equipment.unequip(item.name))) { log(`need room to remove ${item.name} before casting`); return false; }
+    for (const name of strikeHindrances()) {
+        if (!(await Equipment.unequip(name))) { log(`need room to remove ${name} before casting`); return false; }
     }
+    if (!(await offensiveStyle())) { log('could not leave the defensive style, so not casting'); return false; }
     return strikeSpell(Skills.effective('magic'), rune => Inventory.count(rune), Equipment.items().flatMap(item => item.name ? [item.name] : [])) !== null;
 }
 
@@ -68,6 +82,37 @@ export async function takeStrikeCover(spot: Tile, log: (m: string) => void, lure
         }
     }
     return atCover(spot);
+}
+
+// Why: the world walker plans before it moves, and those ticks are a blow with the target already on the way.
+
+/** Run straight to a cover in the same scene. */
+export async function runToCover(spot: Tile): Promise<boolean> {
+    let last: Tile | null = null;
+    for (let tick = 0; tick < 30; tick++) {
+        if (atCover(spot)) return true;
+        const at = reader.serverTile() ?? Game.tile();
+        const here = at && new Tile(at.x, at.z, at.level);
+        if (here && (!last || last.equals(here))) await DirectNavigator.walk(spot);
+        last = here;
+        await Execution.delayTicks(1);
+    }
+    return atCover(spot);
+}
+
+// Why: `castStrike` holds its tile until the cast settles; a lure turns back the tick the runes are gone.
+
+/** Cast one Strike from `stand` and run back to `spot`. True once the target is struck and the cover taken. */
+export async function lureStrike(spot: Tile, stand: Tile, find: () => Npc | null, log: (m: string) => void): Promise<boolean> {
+    if (!(await takeStrikeCover(stand, log))) return false;
+    const spell = strikeSpell(Skills.effective('magic'), rune => Inventory.count(rune), Equipment.items().flatMap(item => item.name ? [item.name] : []));
+    const target = find();
+    const before = Inventory.count('Mind rune');
+    let struck = false;
+    if (spell && target && !EventSignal.pending() && castFromCover(stand, target) && await Game.castOnNpc(spell, target)) {
+        struck = await Execution.delayUntilTicks(() => Inventory.count('Mind rune') < before, 8);
+    }
+    return await runToCover(spot) && struck;
 }
 
 export async function castStrike(spot: Tile, target: Npc, log: (m: string) => void): Promise<boolean> {
