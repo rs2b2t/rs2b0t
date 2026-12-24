@@ -160,11 +160,13 @@ export const NARNODE: NpcStop = {
     prefer: ['You seem worried, what\'s up?', 'I\'d be happy to help!', ...NARNODE_TRANSLATION]
 };
 
+// Why: after the demon he calls his guard, and king_narnode.rs2 shuts the chat for 7 ticks and then for 5 more before the speech that moves the quest.
 export const NARNODE_UNDER: NpcStop = {
     npc: 'King Narnode Shareen',
     anchor: GT_TILE.narnodeUnder,
     leash: 8,
-    prefer: []
+    prefer: [],
+    gapMs: 6_000
 };
 
 export const HAZELMERE: NpcStop = {
