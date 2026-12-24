@@ -6,9 +6,10 @@ export const CASES: readonly Case[] = [
         id: 'magic-axe-hut-live',
         harness: 'magic-axe-hut-live.ts',
         covers: { scripts: ['MagicAxeHut'] },
-        status: 'unvetted',
+        status: 'vetted',
+        provenAt: '43319ed2',
         budgetMin: 20,
-        note: 'East Ardougne start with only a rune scimitar equipped and lobsters, super potions, prayer potions and a lockpick banked: provisions, takes the Deserted Keep lever, picks the hut door and reports combat XP.'
+        note: 'East Ardougne start with only a rune scimitar equipped and lobsters, super potions, prayer potions and a lockpick banked: provisions with the default 5 super potions, takes the Deserted Keep lever, picks the hut door and reports combat XP. Proven: 1139 combat XP in 3 min and a 2 min default-settings pass fighting at (3191,3958).'
     },
     {
         id: 'shades-of-mortton-expedition',
