@@ -76,8 +76,8 @@ const RETREAT_GIVE_UP = 4;
 /** Bank trips to try emptying the pack before a quest starts on whatever it is carrying. */
 const FRESH_GIVE_UP = 3;
 
-/** Steps to spend on a blade for the fights, one to draw it and one to wield it; a refused wield must not hold the quest. */
-const ARM_TRIES = 2;
+/** Steps to spend on a blade for the fights: one to draw it, one to wield it and one to try again; a refused wield must not hold the quest. */
+const ARM_TRIES = 3;
 
 /** How long a tile whose banks the planner routed to is not asked again after another failed bank walk. */
 const ROUTABLE_RECHECK_MS = 60_000;
@@ -526,7 +526,8 @@ export class QuestEngine implements Task {
         }
 
         let step: QuestStep;
-        if (!inQuestArea && !this.deposited.has(id)) {
+        const arm = inQuestArea || this.provisioned.has(id) ? null : this.armStep(module, id, snap);
+        if (!arm && !inQuestArea && !this.deposited.has(id)) {
             const foodName = this.host.foodItem()?.toLowerCase();
             const keep = [
                 ...module.record.items.map(i => i.name.toLowerCase()),
@@ -556,7 +557,9 @@ export class QuestEngine implements Task {
                 return;
             }
         }
-        if (!inQuestArea && !this.provisioned.has(id)) {
+        if (arm) {
+            step = arm;
+        } else if (!inQuestArea && !this.provisioned.has(id)) {
             const plan = planProvisioning(snap.journal === 'inProgress' && this.host.prepare ? [] : module.record.items, snap.inv, this.lastBankCounts, equipmentCounts());
             // Why: restoring the float after every purchase made a 10gp gate emit withdraw Coins every tick while egg/milk/flour were outstanding.
             const coinPlan = coinFloatPlan(
@@ -604,9 +607,7 @@ export class QuestEngine implements Task {
                     potionFloat = { name: PRAYER_POTION, qty: potionPlan.qty };
                 }
             }
-            const arm = module.melee && (this.armTries.get(id) ?? 0) < ARM_TRIES ? bladeForHand(snap) : null;
-            const blade = arm && !arm.inPack ? { name: arm.blade.name, id: arm.blade.id, qty: 1 } : null;
-            const extras = [coinFloat, foodFloat, potionFloat, blade].filter((w): w is { name: string; qty: number; id?: number } => w !== null);
+            const extras = [coinFloat, foodFloat, potionFloat].filter((w): w is { name: string; qty: number } => w !== null);
             const needsBankSnapshot = plan.blocked.length > 0 || plan.gather.length > 0 || !coinPlan.drawn
                 || (foodReady && foodItem && module.food && !this.foodDrawn.has(id) && (snap.inv.get(foodItem.toLowerCase()) ?? 0) < module.food)
                 || (module.pray?.potions && !this.potionsDrawn.has(id) && (snap.inv.get(PRAYER_POTION.toLowerCase()) ?? 0) < module.pray.potions);
@@ -622,11 +623,7 @@ export class QuestEngine implements Task {
                 this.host.noteState(blk, null, `parked: ${plan.blocked.join(', ')}`, this.noProgressCount, this.parked.size);
                 return;
             } else if (plan.withdraw.length > 0 || extras.length > 0) {
-                if (blade) this.armTries.set(id, (this.armTries.get(id) ?? 0) + 1);
                 step = { kind: 'withdraw', items: [...plan.withdraw, ...extras], bank: bankFor(module) };
-            } else if (arm) {
-                this.armTries.set(id, (this.armTries.get(id) ?? 0) + 1);
-                step = { kind: 'equip', item: arm.blade.name };
             } else if (plan.satisfied) {
                 // Why: with food held back the quest isn't provisioned yet, and closing the block here would retire it for the run.
                 if (foodReady) {
@@ -1108,6 +1105,19 @@ export class QuestEngine implements Task {
             foods: foodItem ? [foodItem] : []
         });
         return draw ? { ...draw, bank: bankFor(module) } : step;
+    }
+
+    /** The next step to a blade in an idle hand before a melee quest is provisioned, null when there is none to take. */
+    private armStep(module: QuestModule, id: string, snap: QuestSnapshot): QuestStep | null {
+        const tries = this.armTries.get(id) ?? 0;
+        const arm = module.melee && tries < ARM_TRIES ? bladeForHand(snap) : null;
+        if (!arm) return null;
+        this.armTries.set(id, tries + 1);
+        // Why: the staff that left the hand, or a blade the server refused, would cost a pack slot for the whole quest, so the spillover deposit looks again.
+        this.deposited.delete(id);
+        return arm.inPack
+            ? { kind: 'equip', item: arm.blade.name }
+            : { kind: 'withdraw', items: [{ name: arm.blade.name, id: arm.blade.id, qty: 1 }], bank: bankFor(module) };
     }
 
     private noteEngineDraw(id: string, step: QuestStep, ok: boolean, before: QuestSnapshot): void {

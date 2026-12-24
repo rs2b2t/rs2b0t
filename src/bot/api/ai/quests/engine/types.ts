@@ -185,7 +185,7 @@ export interface QuestModule {
     // Why: declared only on the quests whose fights threaten the account; a level-2 goblin isn't worth the points.
     /** Protection prayer to hold through this quest's fights, and the doses it carries. */
     pray?: QuestPrayer;
-    /** The quest has a plain melee fight, so the first bank visit also draws the best blade for a hand that is empty or holds a staff. */
+    /** The quest has a plain melee fight, so a hand that is empty or holds a staff gets the best owned blade before the supplies are drawn. */
     melee?: boolean;
     /** Lost fights and deaths in one fight step inside a day before the quest is held out of the queue, default 2. */
     maxNearDeaths?: number;

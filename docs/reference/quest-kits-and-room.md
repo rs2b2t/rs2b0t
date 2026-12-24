@@ -114,15 +114,17 @@ Death, completion and skip reset it.
 ## Blade for the fights
 
 The pack is banked when a quest starts, blade included, and what is worn stays worn. So an account
-that last cast spells came to a melee fight with its staff. With `melee` set, provisioning looks at
-the hand once:
+that last cast spells came to a melee fight with its staff. With `melee` set, the engine looks at the
+hand before it provisions:
 
 - empty, or a staff with no runes in the pack: the best blade of pack and bank that the account may
   wield is drawn and wielded;
 - any other weapon stays, even when the bank holds a better one.
 
-It spends two steps on this at most, so a refused wield does not hold the quest. Leave the flag out
-where a fight is cast or no weapon may come along, and for a module that owns its inventory.
+It spends three steps on this at most, so a refused wield does not hold the quest. The staff, or a
+blade that could not be wielded, goes back to the bank before the supplies are drawn. Leave the flag
+out where a fight is cast or no weapon may come along, and for a module that arms itself or owns its
+inventory.
 
 ## Drop guard
 

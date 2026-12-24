@@ -925,31 +925,51 @@ test('only a step that worked and changed the pack is done, so that nothing need
     expect(engine.takeStepDone()).toBe(false);
 });
 
-test('a melee quest draws and wields a banked blade before it starts, and a refused wield does not hold it', async () => {
-    const { engine, state, host } = fixture();
-    const { items } = runemysteries.record;
-    const { coinFloat, melee } = runemysteries;
-    restores.push(() => { runemysteries.record.items = items; runemysteries.coinFloat = coinFloat; runemysteries.melee = melee; });
-    runemysteries.record.items = [];
-    runemysteries.coinFloat = 0;
-    runemysteries.melee = true;
-    state.picked = new Set(['runemysteries']);
-    const steps: string[] = [];
-    host.noteState = (_rows, _id, desc) => { steps.push(desc); };
-    let drawn = false;
-    const blade = { id: 1333, name: 'Rune scimitar', count: 1, slot: 0, comId: 3214, ops: ['Wield'] };
-    const spies = [
-        spyOn(Bank, 'items').mockImplementation(() => drawn ? [] : [blade]),
-        spyOn(Bank, 'withdrawXById').mockImplementation(async () => { drawn = true; return true; }),
-        spyOn(Inventory, 'items').mockImplementation(() => drawn ? [new InvItem(blade)] : []),
-        spyOn(Equipment, 'items').mockReturnValue([new InvItem({ id: 1381, name: 'Staff of air', count: 1, slot: 3, comId: 1688, ops: [] })]),
-        spyOn(Equipment, 'equip').mockResolvedValue(false)
-    ];
-    restores.push(...spies.map(spy => () => spy.mockRestore()));
-    state.bankOpen = true;
-    engine['refreshBankCounts']();
-    state.bankOpen = false;
-    engine['provisioned'].delete('runemysteries');
-    await execute(engine, 3);
-    expect(steps.filter(step => !step.startsWith('checking'))).toEqual(['withdraw Rune scimitar×1', 'equip Rune scimitar', 'gather ore']);
-});
+for (const scenario of [
+    { name: 'the staff that left the hand', draws: [true], wields: [true], hand: 'Rune scimitar', steps: ['withdraw Rune scimitar', 'equip Rune scimitar', 'banking spillover', 'withdraw Coins'] },
+    { name: 'a blade the server refuses', draws: [true], wields: [false, false], hand: 'Staff of air', steps: ['withdraw Rune scimitar', 'equip Rune scimitar', 'equip Rune scimitar', 'banking spillover', 'withdraw Coins'] },
+    { name: 'the staff after a draw that failed once', draws: [false, true], wields: [true], hand: 'Rune scimitar', steps: ['withdraw Rune scimitar', 'withdraw Rune scimitar', 'equip Rune scimitar', 'banking spillover', 'withdraw Coins'] }
+]) {
+    test(`a melee quest arms an idle hand and banks ${scenario.name} before it draws its supplies`, async () => {
+        const { engine, state, host } = fixture();
+        const { items } = runemysteries.record;
+        const { coinFloat, melee } = runemysteries;
+        restores.push(() => { runemysteries.record.items = items; runemysteries.coinFloat = coinFloat; runemysteries.melee = melee; });
+        runemysteries.record.items = [];
+        runemysteries.coinFloat = 1000;
+        runemysteries.melee = true;
+        state.picked = new Set(['runemysteries']);
+        const steps: string[] = [];
+        host.noteState = (_rows, _id, desc) => { steps.push(desc.replace(/×\d+$/, '')); };
+        const obj = (id: number, name: string, count = 1) => ({ id, name, count, slot: 3, comId: 3214, ops: ['Wield'] });
+        const bank = [obj(1333, 'Rune scimitar'), obj(995, 'Coins', 5000)];
+        const pack: typeof bank = [];
+        const hand = [obj(1381, 'Staff of air')];
+        const move = (from: typeof bank, to: typeof bank, id: number) => { to.push(...from.splice(from.findIndex(item => item.id === id), 1)); };
+        const draws = [...scenario.draws], wields = [...scenario.wields];
+        const spies = [
+            spyOn(Bank, 'items').mockImplementation(() => bank),
+            spyOn(Bank, 'withdrawXById').mockImplementation(async id => { const ok = draws.shift() ?? true; if (ok) move(bank, pack, id); return ok; }),
+            spyOn(Bank, 'withdrawX').mockImplementation(async () => { move(bank, pack, 995); return true; }),
+            spyOn(Bank, 'backpackReady').mockResolvedValue(true),
+            spyOn(Modals, 'closeIfOpen').mockImplementation(async () => { state.bankOpen = false; }),
+            spyOn(Bank, 'depositAllMatching').mockImplementation(async match => {
+                for (const item of pack.filter(item => match(item.name, item.id))) move(pack, bank, item.id);
+            }),
+            spyOn(Inventory, 'items').mockImplementation(() => pack.map(item => new InvItem(item))),
+            spyOn(Equipment, 'items').mockImplementation(() => hand.map(item => new InvItem(item))),
+            spyOn(Equipment, 'equip').mockImplementation(async () => { const ok = wields.shift() ?? true; if (ok) { move(hand, pack, 1381); move(pack, hand, 1333); } return ok; })
+        ];
+        restores.push(...spies.map(spy => () => spy.mockRestore()));
+        state.bankOpen = true;
+        engine['refreshBankCounts']();
+        state.bankOpen = false;
+        engine['provisioned'].delete('runemysteries');
+        await execute(engine, scenario.steps.length);
+        expect(steps.filter(step => !step.startsWith('checking'))).toEqual(scenario.steps);
+        expect(hand.map(item => item.name)).toEqual([scenario.hand]);
+        expect(pack.map(item => item.name)).toEqual(['Coins']);
+        await engine.execute();
+        expect(steps.at(-1)).toBe('gather ore');
+    });
+}
