@@ -162,6 +162,12 @@ describe('the iron bars and the pickaxe, fetched on roads the quest walks anyway
         expect(decide({ stage: KS_STAGE.LOOKING_PORTRAIT, bankIds, invIds: PORTRAIT })).toMatchObject({ kind: 'withdraw' });
     });
 
+    test('with the portrait in the pack and an empty bank they are dug before Thurgo is asked', () => {
+        const at = (invIds: [number, number][]) => decide({ stage: KS_STAGE.LOOKING_PORTRAIT, invIds: [...PORTRAIT, ...invIds] });
+        expect(at([])).toMatchObject({ kind: 'grabGround', item: 'Bronze pickaxe' });
+        expect(at([[BRONZE_PICKAXE, 1]])).toMatchObject({ kind: 'mineRock', rock: 'Iron' });
+    });
+
     test('below the levels the quest walks on and waits only where the bars are asked for', () => {
         const low = (stage: number, invIds: [number, number][]) => decideAt(snap({ stage, invIds }), 10, 1);
         expect(talkTo(low(KS_STAGE.SPOKEN_THURGO, [[BRONZE_PICKAXE, 1]]))).toBe('Squire');

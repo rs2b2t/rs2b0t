@@ -28,7 +28,7 @@ const LOOK: QuestStep = { kind: 'scanBank' };
 
 /** One running quest whose module reads its stage off the journal; `events` holds what reached the server, in order. */
 function fixture(decide: (snap: QuestSnapshot, work: QuestStep) => QuestStep, ignoresPack = false) {
-    const state = { now: 100_000, bankOpen: false, bankCoins: 5000, coins: 0, death: false, event: false, short: false, events: [] as string[] };
+    const state = { now: 100_000, bankOpen: false, bankCoins: 5000, coins: 0, death: false, event: false, bank: 'pays' as 'pays' | 'refuses' | 'pays half' | 'says yes', events: [] as string[] };
     const work: QuestStep = { kind: 'custom', name: 'talk', run: async () => { state.events.push(state.bankOpen ? 'talk behind the bank' : 'talk'); return true; } };
     const host: QuestHost = {
         log: () => {}, verbose: () => false, foodItem: () => null,
@@ -60,10 +60,10 @@ function fixture(decide: (snap: QuestSnapshot, work: QuestStep) => QuestStep, ig
         }),
         spyOn(Bank, 'withdrawX').mockImplementation(async (_, qty) => {
             state.events.push('draw');
-            if (state.short) return false;
-            state.bankCoins -= qty;
-            state.coins += qty;
-            return true;
+            const moved = state.bank === 'pays' ? qty : state.bank === 'pays half' ? qty / 2 : 0;
+            state.bankCoins -= moved;
+            state.coins += moved;
+            return state.bank === 'pays' || state.bank === 'says yes';
         }),
         spyOn(Modals, 'close').mockImplementation(async () => {
             if (state.bankOpen) state.events.push('close');
@@ -154,8 +154,22 @@ describe('the journal after a step that only moves the pack', () => {
 
     test('is opened again after a draw that failed', async () => {
         const { engine, state } = fixture((snap, work) => coins(snap) < 1000 ? DRAW : work, true);
-        state.short = true;
+        state.bank = 'refuses';
         await passes(engine, 2);
+        expect(state.events.filter(event => event === 'journal').length).toBe(2);
+    });
+
+    test('is opened again after a draw that came up short', async () => {
+        const { engine, state } = fixture((snap, work) => coins(snap) < 1000 ? DRAW : work, true);
+        state.bank = 'pays half';
+        await passes(engine, 2);
+        expect(state.events.filter(event => event === 'journal').length).toBe(2);
+    });
+
+    test('is opened again when draw after draw changes nothing', async () => {
+        const { engine, state } = fixture((snap, work) => coins(snap) < 1000 ? DRAW : work, true);
+        state.bank = 'says yes';
+        await passes(engine, 3);
         expect(state.events.filter(event => event === 'journal').length).toBe(2);
     });
 
