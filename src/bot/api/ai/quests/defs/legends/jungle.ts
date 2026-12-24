@@ -92,16 +92,19 @@ async function walkToCrossing(dz: number, log: (m: string) => void): Promise<boo
         return false;
     }
     // Why: the crossing's start is the side the player came from: just inside the mouth when leaving northwards, the mouth itself when entering.
-    const side = dz > 0 ? LQ_TILE.JUNGLE_INSIDE : LQ_TILE.JUNGLE_MOUTH;
-    if (Math.max(Math.abs(me.x - side.x), Math.abs(me.z - side.z)) <= 1) {
-        return false;
+    // Why: every open tile of the band is joined to one side only, so the other side is tried when the first has no way.
+    const sides = dz > 0 ? [LQ_TILE.JUNGLE_INSIDE, LQ_TILE.JUNGLE_MOUTH] : [LQ_TILE.JUNGLE_MOUTH, LQ_TILE.JUNGLE_INSIDE];
+    for (const side of sides) {
+        if (Math.max(Math.abs(me.x - side.x), Math.abs(me.z - side.z)) <= 1) {
+            continue;
+        }
+        log(`no jungle plant to cut from (${me.x},${me.z}): walking to (${side.x},${side.z}) to cross at the mouth's column`);
+        if (await Traversal.walkResilient(side, { radius: 1, attempts: 2, timeoutMs: 120_000, log })) {
+            await settleScene();
+            return true;
+        }
     }
-    log(`no jungle plant ahead or beside (${me.x},${me.z}): walking to (${side.x},${side.z}) to cross at the mouth's column`);
-    if (!(await Traversal.walkResilient(side, { radius: 1, attempts: 4, timeoutMs: 240_000, log }))) {
-        return false;
-    }
-    await settleScene();
-    return true;
+    return false;
 }
 
 async function chopThroughBand(dz: number, done: () => boolean, log: (m: string) => void): Promise<boolean> {
@@ -125,6 +128,11 @@ async function chopThroughBand(dz: number, done: () => boolean, log: (m: string)
             const now = Game.tile();
             return done() || (!!now && !!before && (now.x !== before.x || now.z !== before.z));
         }, 20_000);
+        // Why: rows 2937 and 2938 are open floor in places, (2814,2938) for one, where the only plants stand diagonally and answer "This way is blocked off".
+        const now = Game.tile();
+        if (!done() && now && before && now.x === before.x && now.z === before.z) {
+            await walkToCrossing(dz, log);
+        }
     }
     await dropLogs();
     return done();
