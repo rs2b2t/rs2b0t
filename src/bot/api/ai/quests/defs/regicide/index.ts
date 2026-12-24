@@ -254,6 +254,14 @@ function bombLeg(snap: QuestSnapshot, area: RegicideArea): QuestStep {
     return crossIn(snap);
 }
 
+const EAT_BELOW = 0.7;
+
+// Why: `killSoldier` breaks off hurt and without food, and the forest has no bank: an account that stays there waits for hitpoints that come back one a minute, then meets him again with nothing to eat.
+// Why: judged on the line the quest eats at and not on the one he is left at, so the walk out is not given up half way for one more hitpoint.
+
+/** Too hurt to meet the soldier with a pack that holds nothing to eat. */
+const starved = (snap: QuestSnapshot): boolean => carriedRations(snap) === 0 && Skills.hpFraction() < EAT_BELOW;
+
 function stageStep(snap: QuestSnapshot, area: RegicideArea, stage: number): QuestStep {
     if (area === 'pass' && bridgeGearPending()) return custom('restore gear after the bridge shot', enterTirannwn);
     const gear = drawGear(snap, 'weapon');
@@ -286,6 +294,9 @@ function stageStep(snap: QuestSnapshot, area: RegicideArea, stage: number): Ques
         case RG_STAGE.FOUND_FOOTPRINTS:
             return inTirannwn(snap, area, custom('ask the tracker how to follow the tracks', log => askTracker(stage, log)));
         case RG_STAGE.SPOKEN_TRACKER2:
+            if (area === 'tirannwn' && starved(snap)) {
+                return custom('leave Tirannwn for food before the soldier', log => leaveTirannwn(RG_TILE.ARDOUGNE_BANK, stage, log));
+            }
             return inTirannwn(snap, area, custom('kill the soldier in the dense wood', killSoldier));
         case RG_STAGE.DEFEATED_GUARD:
             return inTirannwn(snap, area, custom("squeeze into King Tyras's camp", enterCamp));
@@ -338,7 +349,7 @@ export const regicide: QuestModule = {
         || (snap.stage !== undefined && snap.stage !== RG_STAGE.SPOKEN_TRACKER2)
         || !shouldRetreat(),
     // Why: the forest's traps are timer damage taken while crossing a chokepoint, a failed pitfall jump is a flat 15 and the tripwires poison, so the eat threshold is high.
-    sustain: { foods: QUEST_RATIONS, eatBelowHp: 0.7 },
+    sustain: { foods: QUEST_RATIONS, eatBelowHp: EAT_BELOW },
     warnReadiness: () =>
         `Regicide needs Underground Pass complete, Agility 56 and Crafting 10, and burns about ${COAL_TARGET} coal at the still.`,
     // Why: `no inventory change` alone hid a ground-decor refusal and a missing letter, so a parked leg says where it is, what it carries that the step is keyed on, and what the server last said. The refusal is almost always already in the chat.

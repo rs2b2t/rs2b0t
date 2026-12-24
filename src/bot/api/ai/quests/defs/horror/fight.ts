@@ -46,6 +46,14 @@ export const IMMUNE_FORMS = new Set([RANGED_FORM, MELEE_FORM]);
 
 export const MOTHER_IDS = [1348, 1349, 1350, 1351, 1352, 1353, 1354, 1355, 1356];
 
+// Why: `[queue,spawn_dagmother]` holds the player from the junior's death until she stands as 1351, and a prayer click or a dose the server reads while it does changes nothing.
+
+/** Her entrance: the 3 forms she walks in as. */
+const ENTRANCE_IDS = new Set([1348, 1349, 1350]);
+/** The entrance takes 7 ticks; past this the prayer is tried whatever she looks like. */
+const ENTRANCE_TICKS = 12;
+const HANDOVER_CLICKS = 3;
+
 /** Best tier the account can cast. */
 export function spellTier(magic: number): string | null {
     return TIERS.find(t => magic >= t.level)?.suffix ?? null;
@@ -287,7 +295,8 @@ async function fightLoop(plan: FightPlan, log: (m: string) => void): Promise<boo
                     pointUpkeepAt(plan.handover);
                     next = new Protection(plan.handover);
                     holdProtection(plan.handover);
-                    await next.hold();
+                    await Execution.delayUntilTicks(() => !ENTRANCE_IDS.has(mother()?.id ?? 0), ENTRANCE_TICKS);
+                    for (let click = 0; click < HANDOVER_CLICKS && !next.up(); click++) await next.hold();
                     if (!next.up() || !(await fillPrayer())) {
                         return await leaveForSupplies(log);
                     }

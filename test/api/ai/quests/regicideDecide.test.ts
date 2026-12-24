@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 
 import { QuestLoadout } from '#/bot/api/ai/quests/gear.js';
 import { RG_ITEM, RG_TILE } from '#/bot/api/ai/quests/defs/regicide/areas.js';
@@ -6,6 +6,7 @@ import { decide, regicide } from '#/bot/api/ai/quests/defs/regicide/index.js';
 import { RG_FLAG, RG_STAGE } from '#/bot/api/ai/quests/defs/regicide/journal.js';
 import { ARROW_TARGET, COAL_TARGET, FOOD_TARGET, RETURN_KIT, ROPE_TARGET, STILL_FOOD, WOOL_TARGET } from '#/bot/api/ai/quests/defs/regicide/supplies.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
 
 // Why: decide() reads only a snapshot, so the routing table is testable end to end without a client.
 type Stack = number | [number, number];
@@ -61,6 +62,29 @@ function snapshot(over: Partial<QuestSnapshot> & {
 
 const name = (step: QuestStep): string =>
     step.kind === 'custom' ? step.name : step.kind === 'wait' ? `wait: ${step.reason}` : step.kind;
+
+describe('Regicide and the soldier in the dense wood', () => {
+    const NO_FOOD = KIT.filter(stack => !Array.isArray(stack) || stack[0] !== RG_ITEM.SHARK.id);
+
+    test.each([
+        ['hurt and without food goes out for more', 0.35, NO_FOOD, 'leave Tirannwn for food before the soldier'],
+        ['on the way out keeps going when a hitpoint comes back', 0.45, NO_FOOD, 'leave Tirannwn for food before the soldier'],
+        ['well enough meets him without food', 0.9, NO_FOOD, 'kill the soldier in the dense wood'],
+        ['hurt with food left eats and meets him', 0.35, KIT, 'kill the soldier in the dense wood']
+    ])('an account %s', (_what, hp, carried, expected) => {
+        const health = spyOn(Skills, 'hpFraction').mockReturnValue(hp);
+        try {
+            expect(name(decide(snapshot({ stage: RG_STAGE.SPOKEN_TRACKER2, carried })))).toBe(expected);
+        } finally {
+            health.mockRestore();
+        }
+    });
+
+    test('an account on the mainland draws its food before it goes back in', () => {
+        const step = decide(snapshot({ stage: RG_STAGE.SPOKEN_TRACKER2, carried: NO_FOOD, tile: ARDOUGNE, banked: [[RG_ITEM.SHARK.id, 100]] }));
+        expect(step.kind).toBe('withdraw');
+    });
+});
 
 describe('Regicide decide()', () => {
     test('a finished journal is done', () => {
