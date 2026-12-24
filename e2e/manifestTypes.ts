@@ -7,7 +7,7 @@ export const SCRIPT_NAMES = [
     'CoalTrucks', 'CookBot', 'DartFletcher', 'DoorOpener', 'DragonfireShield', 'DuelArena', 'EdgevilleMonkeyBars',
     'EssMiner', 'FireGiant', 'Firemaker', 'FlaxAIO', 'FlaxPicker', 'FlaxRunner',
     'FlaxSpinner', 'FlourCollector', 'GatheringBot', 'GemCutter', 'GnomeMagicChopper', 'HerbCleaner',
-    'HerbloreSecondaries', 'HillGiant', 'JiveBalls', 'JiveCaskets', 'JiveChests', 'JiveCrafting', 'JiveDemons', 'JiveDragons', 'JiveEnchanter', 'JiveKQ', 'JiveMarketDumper', 'LeatherCrafter', 'MarketMaker', 'MossGiant',
+    'HerbloreSecondaries', 'HillGiant', 'JiveBalls', 'JiveCaskets', 'JiveChests', 'JiveCrafting', 'JiveDemons', 'JiveDragons', 'JiveEnchanter', 'JiveKQ', 'JiveMarketDumper', 'LeatherCrafter', 'MagicAxeHut', 'MarketMaker', 'MossGiant',
     'MuleCrafter', 'MuleDepot', 'JiveRC', 'PotionMaker', 'RangingGuild', 'RockCrab', 'RoguesPurse',
     'RuneCrafter', 'ShadesOfMortton', 'ShopBuyout', 'ShopRunner', 'SmelterBot', 'SmithingBot', 'Superheater',
     'TannerBot', 'ThievingBot', 'TickWoodcutter', 'VialFiller', 'WalkToBot', 'WanderLooter', 'WildyAgility', 'Alcher'

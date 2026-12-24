@@ -222,6 +222,11 @@ class RandomEventsImpl {
     private lastCheckTick = -1;
     private lastPending = false;
 
+    /** True while a random event is detected or the handler owns the player; tick listeners must send nothing. */
+    busy(): boolean {
+        return this.handling || this.pending();
+    }
+
     /** True when a random is active but not inside its handler. */
     pending(): boolean {
         if (this.handling) {
