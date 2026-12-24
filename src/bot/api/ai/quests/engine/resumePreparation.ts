@@ -79,10 +79,11 @@ export function resumePreparation(
     const keepIds: number[] = [];
     const caps: { id: number; qty: number }[] = [];
     const isMaterial = (id: number, name: string) => materials.has(name) || (questIds.has(id) && !FOODS.includes(name));
+    // Why: `food: 0` says the engine draws none, not that the account may carry none, so what it brought along stays up to the usual float.
     const allowedFood = foodAllowance([...totals].flatMap(([id, item]) =>
         item.name && !item.noted && !spent.has(id) && foods.has(item.name) && !isMaterial(id, item.name) && !UNTRADEABLE_IDS.includes(id)
             ? [{ id, name: item.name, count: item.count }] : []
-    ), module.food ?? FOOD_FLOAT);
+    ), module.food || FOOD_FLOAT);
     for (const [id, item] of totals) {
         if (item.noted) continue;
         const name = item.name;
