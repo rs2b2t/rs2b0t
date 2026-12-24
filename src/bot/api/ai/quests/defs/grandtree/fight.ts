@@ -16,7 +16,7 @@ import { climbToPillars, leaveCaves } from './legs.js';
 
 type Log = (m: string) => void;
 
-// Why: the usual cover lies 20 tiles past the demon, who has time for three hits of up to 16 on the way.
+// Why: the usual cover lies 19 steps from the landing on the far side of the demon, who has time for about three hits of up to 16 on the way.
 const DEMON_WALK_COST = 3 * 16;
 
 /** An account the walk past the demon could kill; it fights him from beside the landing instead. */
@@ -37,6 +37,12 @@ export function demonCover(body: { z: number }): Tile {
     return body.z === DEMON_CORNER.z - 2 ? DEMON_SOUTH : DEMON_REFUGE;
 }
 
+/** The tile for where he stands now; null when he is gone. */
+function coverFromDemon(): Tile | null {
+    const target = demon();
+    return target && demonCover(bodyOrigin(target.networkTile(), target.size));
+}
+
 /** Ticks of clicks towards the cover: Glough's speech lets the account go nine ticks after the demon is there. */
 const ASIDE_TICKS = 40;
 
@@ -45,9 +51,8 @@ const ASIDE_TICKS = 40;
 /** Step out of the demon's reach; null when he is gone or the way was shut. */
 export async function stepAside(log: Log): Promise<Tile | null> {
     for (let tick = 0; tick < ASIDE_TICKS && !EventSignal.pending(); tick++) {
-        const target = demon();
-        if (!target) return null;
-        const cover = demonCover(bodyOrigin(target.networkTile(), target.size));
+        const cover = coverFromDemon();
+        if (!cover) return null;
         if (atCover(cover)) return cover;
         await DirectNavigator.walk(cover);
         await Execution.delayTicks(1);
@@ -55,6 +60,9 @@ export async function stepAside(log: Log): Promise<Tile | null> {
     log('could not step out of the Black Demon\'s reach');
     return null;
 }
+
+/** `glough.rs2` adds the demon for 1,000 ticks. */
+const DEMON_STAYS_TICKS = 1000;
 
 /** Ticks the demon gets before the fight counts as stuck; it has 157 hitpoints and 152 defence. */
 const DEMON_GUARD = 1200;
@@ -121,9 +129,10 @@ export async function fightBlackDemon(low: boolean, log: Log): Promise<boolean> 
     }
     const cover = low ? await stepAside(log) : DEMON_COVER;
     if (!cover) return false;
+    // Why: a step that keeps failing ends in the engine's recovery, which walks the account out past him, so this wait lasts until he is gone.
     if (cover.equals(DEMON_REFUGE)) {
-        log('the Black Demon stands too far south for a cast: waiting out of his reach');
-        await Execution.delayTicks(10);
+        log('the Black Demon stands too far south for a cast: waiting out of his reach until he leaves');
+        await Execution.delayUntilTicks(() => EventSignal.pending() || !coverFromDemon()?.equals(DEMON_REFUGE), DEMON_STAYS_TICKS);
         return false;
     }
     const result = await runFight({ what: 'Black Demon', npcId: GT_NPC.BLACK_DEMON, guard: DEMON_GUARD, cover }, log);

@@ -86,7 +86,13 @@ describe('stepping out of the demon\'s reach', () => {
         restore = [
             stubProps(reader, { serverTile: () => here, worldTile: () => here, npcs: () => demon }),
             stubProps(EventSignal, { pending: () => false }),
-            stubProps(Execution, { delayTicks: async n => { ticks += n; } }),
+            stubProps(Execution, {
+                delayTicks: async n => { ticks += n; },
+                delayUntilTicks: async (condition, most) => {
+                    for (let tick = 0; tick < most && !condition(); tick++) ticks++;
+                    return condition();
+                }
+            }),
             stubProps(DirectNavigator, { walk: async tile => {
                 clicks.push(new Tile(tile.x, tile.z, 0));
                 if (held-- <= 0) here = clicks[clicks.length - 1]!;
@@ -131,6 +137,20 @@ describe('stepping out of the demon\'s reach', () => {
         expect([walks, casts]).toEqual([[], [DEMON_CORNER]]);
         expect(await fightBlackDemon(false, () => {})).toBe(false);
         expect([walks, casts]).toEqual([[DEMON_COVER], [DEMON_CORNER]]);
+    });
+
+    test('with him too far south for a cast it waits out of his reach until he is gone', async () => {
+        held = 0;
+        restore.push(
+            stubProps(reader, { npcs: () => ticks < 600 ? body(2487, 9861) : [] }),
+            stubProps(Game, { tile: () => here, setAutoRetaliate: () => true, autoRetaliateOn: () => false, castOnNpc: async () => { throw new Error('cast'); } }),
+            stubProps(Autocast, { armed: () => false }),
+            stubProps(Equipment, { items: () => [] }),
+            stubProps(Inventory, { count: () => 100, items: () => [] }),
+            stubProps(Skills, { effective: () => 20, level: () => 20 })
+        );
+        expect(await fightBlackDemon(true, () => {})).toBe(false);
+        expect([here, ticks]).toEqual([DEMON_REFUGE, 600]);
     });
 
     test('it stops when he is gone, and when the way stays shut', async () => {
