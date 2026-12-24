@@ -1120,6 +1120,14 @@ export const CASES: readonly Case[] = [
         status: 'unvetted'
     },
     {
+        id: 'herbcleaner-bank-live',
+        harness: 'herbcleaner-bank-live.ts',
+        covers: { scripts: ['HerbCleaner'] },
+        status: 'unvetted',
+        budgetMin: 5,
+        note: 'Varrock West stocked with guam and marrentill: reports cleaned herbs/min, bank trips and instant-leg hits. Requires ENGINE_DIR for an isolated client deployment.'
+    },
+    {
         id: 'herbcleaner-empty-bank-live',
         harness: 'herbcleaner-empty-bank-live.ts',
         covers: { scripts: ['HerbCleaner'] },
