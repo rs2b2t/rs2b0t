@@ -165,11 +165,14 @@ describe('the live legs of a low account', () => {
             loc(TG_LOC.LADDER_DOWN, 'Ladder', new Tile(2503, 3252, 1), 'Climb-down'),
             loc(TG_LOC.FRONT_DOOR, 'Door', TG_TILE.OUTSIDE_FRONT_DOOR, 'Open')
         ];
-        const eaten: number[] = [];
+        const eaten: number[] = [], health: number[] = [];
+        let hp = 4;
+        restore.push(stubProps(Skills, { effective: () => hp }), stubProps(Sustain, { run: async () => { bites++; hp = Math.min(20, hp + 4); } }));
         restore.push(stubProps(Loc.prototype, { interact: async function (this: Loc, op: string) {
             const id = this.snap.id;
             used.push(`${op} ${id}`);
             eaten.push(bites);
+            health.push(hp);
             if (id === TG_LOC.CRUMBLED_WALL) here = new Tile(2509, 3255, 0);
             if (id === TG_LOC.LADDER_UP) here = new Tile(2503, 3254, 1);
             if (id === TG_LOC.CHEST_SHUT) locs = locs.map(old => old.id === id ? loc(TG_LOC.CHEST_OPEN, 'Chest', new Tile(2506, 3259, 1), 'Search') : old);
@@ -184,8 +187,8 @@ describe('the live legs of a low account', () => {
             TG_LOC.CRUMBLED_WALL, TG_LOC.INNER_DOOR, TG_LOC.LADDER_UP, TG_LOC.CHEST_SHUT, TG_LOC.CHEST_OPEN, TG_LOC.LADDER_DOWN, TG_LOC.FRONT_DOOR
         ]);
         expect(attacked).toBe(0);
-        // It ate before the ladder and again beside the open chest.
-        expect(eaten[2]).toBeGreaterThan(eaten[1]!);
+        // It ate to the full before the ladder and again beside the open chest.
+        expect(health[2]).toBe(20);
         expect(eaten[4]).toBeGreaterThan(eaten[3]!);
         expect(here).toEqual(TG_TILE.OUTSIDE_FRONT_DOOR);
     });

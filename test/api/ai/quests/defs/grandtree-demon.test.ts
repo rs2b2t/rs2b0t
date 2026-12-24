@@ -1,13 +1,23 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { reader, type NpcSnapshot } from '#/bot/adapter/ClientAdapter.js';
 import { GT_NPC, GT_STAGE, GT_TILE } from '#/bot/api/ai/quests/defs/grandtree/areas.js';
-import { DEMON_CORNER, DEMON_REFUGE, DEMON_SOUTH, demonCover, isLow, stepAside } from '#/bot/api/ai/quests/defs/grandtree/fight.js';
+import { DEMON_CORNER, DEMON_REFUGE, DEMON_SOUTH, demonCover, fightBlackDemon, isLow, stepAside } from '#/bot/api/ai/quests/defs/grandtree/fight.js';
 import { decide, grandtree } from '#/bot/api/ai/quests/defs/grandtree/index.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
+import { DEMON_COVER } from '#/bot/api/ai/quests/strikeCombat.js';
+import { Equipment } from '#/bot/api/equipment/Equipment.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
+import { Game } from '#/bot/api/game/Game.js';
+import { Inventory } from '#/bot/api/inventory/Inventory.js';
+import { Autocast } from '#/bot/api/magic/Autocast.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
+import { Sustain } from '#/bot/api/sustain/Sustain.js';
+import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { DirectNavigator } from '#/bot/event/webwalk/DirectNavigator.js';
+import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
 import Tile from '#/bot/geometry/Tile.js';
 import { customName } from '../../../../lib/questSteps.js';
 import { stubProps } from '../../../../lib/stubSingletons.js';
@@ -97,6 +107,30 @@ describe('stepping out of the demon\'s reach', () => {
         expect(demonCover({ z: 9862 })).toBe(DEMON_REFUGE);
         demon = body(2489, 9863);
         expect(await stepAside(() => {})).toEqual(DEMON_SOUTH);
+    });
+
+    test('a low account casts from the corner, and any other walks past him first', async () => {
+        demon = body(2486, 9865);
+        const walks: Tile[] = [], casts: Tile[] = [];
+        restore.push(
+            stubProps(Game, {
+                tile: () => here, tick: () => ticks, inCombat: () => false, setAutoRetaliate: () => true, autoRetaliateOn: () => false,
+                castOnNpc: async () => { casts.push(here); return false; }
+            }),
+            stubProps(Autocast, { armed: () => false }),
+            stubProps(Equipment, { items: () => [] }),
+            stubProps(Inventory, { count: () => 100, items: () => [] }),
+            stubProps(Skills, { effective: () => 20, level: () => 20 }),
+            stubProps(Sustain, { run: async () => {} }),
+            stubProps(ChatDialog, { isOpen: () => false, canContinue: () => false }),
+            stubProps(Reachability, { lineOfSight: () => true }),
+            stubProps(Execution, { delayUntilTicks: async condition => condition() }),
+            stubProps(Traversal, { walkResilient: async tile => { walks.push(tile as Tile); return false; } })
+        );
+        expect(await fightBlackDemon(true, () => {})).toBe(false);
+        expect([walks, casts]).toEqual([[], [DEMON_CORNER]]);
+        expect(await fightBlackDemon(false, () => {})).toBe(false);
+        expect([walks, casts]).toEqual([[DEMON_COVER], [DEMON_CORNER]]);
     });
 
     test('it stops when he is gone, and when the way stays shut', async () => {

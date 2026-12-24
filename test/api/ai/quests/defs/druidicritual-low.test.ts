@@ -148,6 +148,19 @@ describe('the live legs', () => {
         expect(openings).toBe(6);
     });
 
+    test('only a low account opens the door past the suits', async () => {
+        restore.push(stubProps(Inventory, { contains: item => RAW.includes(item), first: () => null }));
+        const dip = async (combat: number): Promise<number> => {
+            openings = 0;
+            npcs = [];
+            here = new Tile(2888, 9831, 0);
+            const step = decide(low({ inv: RAW, invIds: [CAKE], tile: DUNGEON, combat }));
+            expect(step.kind === 'custom' && await step.run(() => {})).toBe(false);
+            return openings;
+        };
+        expect([await dip(20), await dip(51)]).toEqual([3, 1]);
+    });
+
     test('the account eats while it fights the bear', async () => {
         npcs = [npc(1, 105, 'Bear', new Tile(2889, 9831, 0))];
         const hunt = decide(low());
