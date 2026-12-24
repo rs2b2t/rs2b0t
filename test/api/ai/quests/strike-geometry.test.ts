@@ -44,7 +44,8 @@ describe.skipIf(!present)('quest Strike packed geometry', () => {
         const next = naive(collision, 0, src.x, src.z, dest.x, dest.z, size, size, 1, 1, 0, CollisionType.NORMAL)[0];
         const dx = Math.sign(((next >> 14) & 0x3fff) - src.x);
         const dz = Math.sign((next & 0x3fff) - src.z);
-        for (const [x, z] of [[dx, dz], [dx, 0], [0, dz]]) {
+        // Why: the engine's takeStep tries the diagonal for a body of one tile only.
+        for (const [x, z] of size === 1 ? [[dx, dz], [dx, 0], [0, dz]] : [[dx, 0], [0, dz]]) {
             if ((x || z) && canTravel(collision, 0, src.x, src.z, x, z, size, 0, CollisionType.NORMAL)) return { x: src.x + x, z: src.z + z };
         }
         return src;
@@ -94,6 +95,12 @@ describe.skipIf(!present)('quest Strike packed geometry', () => {
                 expect(npc.z).toBeGreaterThanOrEqual(9864);
             }
             expect(sight(DEMON_CORNER, npc, 3)).toBe(true);
+        }
+        // Out of a spell's reach for good, which is why the account waits there until he leaves.
+        for (const from of stands.filter(tile => demonCover(tile) === DEMON_REFUGE)) {
+            let npc = from;
+            for (let tick = 0; tick < 1000; tick++) npc = step(npc, DEMON_REFUGE, 3);
+            expect(demonCover(npc), `from ${from.x},${from.z} at ${npc.x},${npc.z}`).toBe(DEMON_REFUGE);
         }
     });
     describe('the Khazard warlord from the edge of his ring', () => {
