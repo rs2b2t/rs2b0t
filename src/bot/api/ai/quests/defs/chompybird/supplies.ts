@@ -60,10 +60,15 @@ export function makeSpace(snap: QuestSnapshot, slots: number): QuestStep | null 
     }
     const keep = keepList();
     const spillover = [...snap.inv.keys()].some(name => !keep.some(k => name.includes(k)));
-    if (!spillover) {
-        return null;
+    if (spillover) {
+        return { kind: 'deposit', keep, bank: CB_TILE.YANILLE_BANK };
     }
-    return { kind: 'deposit', keep, bank: CB_TILE.YANILLE_BANK };
+    // Why: a pack that arrives full of the chosen food has no junk to bank, and the achey tree, the wolf, the chest and the toads all refuse a full pack; the loadout draws `FOOD_TARGET` back.
+    const food = selectedFood();
+    if (food && held(snap, food) > FOOD_TARGET) {
+        return { kind: 'deposit', keep: keep.filter(name => name !== food.toLowerCase()), bank: CB_TILE.YANILLE_BANK };
+    }
+    return null;
 }
 
 // Why: `ownsInventory` retires the engine's provisioning, so coins, food and the axe are this module's own bank trip.
