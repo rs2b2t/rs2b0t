@@ -1,6 +1,6 @@
 import { customStep, prepareItem, waitStep } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
-import { ITEMS_BY_NAME } from '../../../../../data/itemIndex.js';
+import { ITEMS_BY_ID, ITEMS_BY_NAME } from '../../../../../data/itemIndex.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
@@ -18,6 +18,7 @@ import {
     ARCHERY_SHOP, GENERAL_SHOP, HD_ID, HD_ITEM, HD_LOC, HD_TILE, RUNE_SHOP, SWORD_SHOP
 } from './areas.js';
 import { countDoses, doseDraw, dosesFor, fightPrayerNeed, MAX_FIGHT_DOSES } from './prayer.js';
+import { castsWith, RUNE_ID, runesReady } from './runes.js';
 
 export { bankedId, heldId };
 
@@ -37,9 +38,15 @@ export const PLANKS_NEEDED = 2;
 /** 4 steel nails per plank, quest_horror.rs2 checks each half separately. */
 export const NAILS_NEEDED = 8;
 
+interface KitRune {
+    id: number;
+    name: string;
+    qty: number;
+}
+
 // Why: Carry about 60 casts plus one of each elemental rune for the strange wall; Aubury restocks depleted runes one at a time.
 // Why: with nav teleports on the air stack also pays hops, 3 per standard and 5 for Camelot over about 30 hops, so the headroom keeps routing out of the fight's supply.
-const RUNES: readonly { id: number; name: string; qty: number }[] = [
+const RUNES: readonly KitRune[] = [
     { id: HD_ID.AIR_RUNE, name: HD_ITEM.AIR_RUNE, qty: 350 },
     { id: HD_ID.WATER_RUNE, name: HD_ITEM.WATER_RUNE, qty: 120 },
     { id: HD_ID.EARTH_RUNE, name: HD_ITEM.EARTH_RUNE, qty: 120 },
@@ -315,16 +322,28 @@ export function runeKit(snap: QuestSnapshot, teleports = Traversal.teleportsEnab
         const law = bankedRunes(snap, HD_ID.LAW_RUNE, HD_ITEM.LAW_RUNE, LAW_RUNES);
         if (law) return law;
     }
-    const runes = snap.magic !== undefined && snap.magic < 35
-        ? [...RUNES, { id: 558, name: 'Mind rune', qty: 300 }] : RUNES;
-    for (const rune of runes) {
-        // Half is the top-up mark: buying the last 100 after every splash would walk the bot back to Varrock mid-quest.
-        if (heldId(snap, rune.id) < rune.qty / 2) {
-            return bankedRunes(snap, rune.id, rune.name, rune.qty)
-                ?? buy(rune.name, rune.qty - heldId(snap, rune.id), RUNE_SHOP, 20_000);
-        }
-    }
-    return null;
+    // Half is the top-up mark: buying the last 100 after every splash would walk the bot back to Varrock mid-quest.
+    const low = spellRunes(snap).find(rune => heldId(snap, rune.id) < rune.qty / 2);
+    return low ? topUp(snap, low) : null;
+}
+
+const spellRunes = (snap: QuestSnapshot): readonly KitRune[] => snap.magic !== undefined && snap.magic < 35
+    ? [...RUNES, { id: HD_ID.MIND_RUNE, name: HD_ITEM.MIND_RUNE, qty: 300 }] : RUNES;
+
+const topUp = (snap: QuestSnapshot, rune: KitRune): QuestStep => bankedRunes(snap, rune.id, rune.name, rune.qty)
+    ?? buy(rune.name, rune.qty - heldId(snap, rune.id), RUNE_SHOP, 20_000);
+
+// Why: half a stack of Chaos runes leaves a bolt caster 16 for the junior, who takes about 30, so the cavern fights price their runes apart from the kit's half mark.
+
+/** The rune the cavern fights are short of, back up to the kit's stack; null once they are paid for or the kit is full. */
+export function fightRunes(snap: QuestSnapshot, juniorFirst: boolean): QuestStep | null {
+    const worn = [...snap.wornIds ?? []].flatMap(id => ITEMS_BY_ID.get(id)?.name ?? []);
+    const held = (rune: string): number => heldId(snap, RUNE_ID[rune] ?? -1);
+    if (runesReady({ magic: snap.magic ?? 0, worn, held }, juniorFirst)) return null;
+    // The kit lists the runes that decide the number of casts last.
+    const short = [...spellRunes(snap)].reverse()
+        .find(rune => castsWith(snap.magic ?? 0, rune.id) && heldId(snap, rune.id) < rune.qty);
+    return short ? topUp(snap, short) : null;
 }
 
 // Why: the order makes the 2 Varrock shops and 2 ground-spawn errands happen once each; `needLight` goes false once the lamp is lit, past which tinderbox, tar and glass are spent and re-sourcing them is a wasted trip.

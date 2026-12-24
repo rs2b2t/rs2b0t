@@ -1,6 +1,7 @@
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { edibleNames } from './loadout.js';
+import type Tile from '../../../../../geometry/Tile.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
@@ -81,9 +82,24 @@ async function safeToContinue(log: (m: string) => void): Promise<boolean> {
     return false;
 }
 
+/** The tick each spot's shaman was last dissolved at. */
+const dissolvedAt = new Map<Tile, number>();
+const SHAMAN_RESPAWN_TICKS = 102;
+
+// Why: a visit's length is what its food pays for, and a round begun anew at the first spot after every kill walks almost twice as far.
+
+/** The shamans' spots, nearest first, with those just emptied last. */
+function shamanRound(): Tile[] {
+    const here = Game.tile();
+    const now = Game.tick();
+    const emptied = (spot: Tile): number => Number(now - (dissolvedAt.get(spot) ?? -Infinity) < SHAMAN_RESPAWN_TICKS);
+    const away = (spot: Tile): number => (here ? spot.distanceTo(here) : 0);
+    return [...WT_TILE.SHAMANS].sort((a, b) => emptied(a) - emptied(b) || away(a) - away(b));
+}
+
 export async function dissolveShamans(log: (m: string) => void): Promise<boolean> {
     if (EventSignal.pending() || !(await safeToContinue(log)) || !(await enterEnclave(log))) return false;
-    for (const spot of WT_TILE.SHAMANS) {
+    for (const spot of shamanRound()) {
         if (!(await safeToContinue(log)) || Inventory.countById(WT_ITEM.MAGIC_OGRE_POTION.id) === 0) return false;
         if (!(await Traversal.walkResilient(spot, { radius: 2, attempts: 2, timeoutMs: 90_000, log }))) {
             if (EventSignal.pending()) return false;
@@ -96,6 +112,7 @@ export async function dissolveShamans(log: (m: string) => void): Promise<boolean
         const mark = GameMessages.mark();
         if (!(await potion.useOn(shaman))) return false;
         if (!(await Execution.delayUntil(() => GameMessages.sawSince(mark, /the ogre dissolves into spirit form/i), 8000))) return false;
+        dissolvedAt.set(spot, Game.tick());
         if (EventSignal.pending()) return false;
         if (await Execution.delayUntil(() => ChatDialog.isOpen() || ChatDialog.canContinue(), 8000)) {
             await driveDialog([], log);

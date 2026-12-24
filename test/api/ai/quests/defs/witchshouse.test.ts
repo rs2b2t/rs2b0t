@@ -73,6 +73,12 @@ describe('witchshouse gets into the house before anything else', () => {
         expect(named(decide(snap({ stage: WH_STAGE.STARTED })))).toContain('flower pot');
     });
 
+    test('a full pack is banked down before the flower pot, food and tools kept', () => {
+        const full = { ...snap({ stage: WH_STAGE.STARTED }), freeSlots: 0 };
+        expect(decide(full)).toMatchObject({ kind: 'deposit', room: 4, roomKeep: { foodFloor: 12 } });
+        expect(named(decide({ ...full, freeSlots: 1 }))).toContain('flower pot');
+    });
+
     test('a door key lost at the shed stage is replaced before the garden', () => {
         const step = decide(snap({ stage: WH_STAGE.UNLOCKED_DOOR, ids: [] }));
         expect(named(step)).toContain('flower pot');

@@ -37,6 +37,27 @@ A Dad who has reset refuses every spell. The Arena Exit then sets another one on
 the fight goes on with him. If a random event interrupts a fight, the armour and weapon are still
 in the pack, and `redressStep` puts them back on before any other step.
 
+## Dagannoth cavern
+
+Horror from the Deep casts at the junior and the mother from one tile, `HD_TILE.SAFESPOT` beside the
+injured Jossik. Both walk straight at the player and catch on the cavern's edge 2 tiles north of it.
+Protect from Missiles makes the mother give up her ranged attack to walk at the player, so she does
+nothing from there. This was measured against the 289 server content, and
+[`horror-safespot.test.ts`](../../test/api/ai/quests/defs/horror-safespot.test.ts) walks both over the
+packed map from the tiles the server puts them down on. A junior put down on Jossik himself is beside
+the tile, so his fight keeps Protect from Melee.
+
+[`fight.ts`](../../src/bot/api/ai/quests/defs/horror/fight.ts) returns to the tile when moved off it
+and casts only with the target in range and sight. It waits through the colours no spell touches. If
+the tile cannot be reached, or no spell goes off for 40 ticks while one is wanted, that fight goes on
+in the open, where a staff also fights the mother's melee colour. A defensive style is left before
+anything is cast.
+
+[`runes.ts`](../../src/bot/api/ai/quests/defs/horror/runes.ts) keeps 24 casts for the mother, six for
+each of her four spell colours, and the junior gets the strongest Wind spell the rest pays for. Runes
+for both fights are topped up before the junior is summoned. An account that runs short leaves the
+lighthouse for more.
+
 ## Prayer
 
 A quest declaring `pray: { protect, potions }` holds that protection prayer through its fights.

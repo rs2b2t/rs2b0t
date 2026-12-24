@@ -64,6 +64,23 @@ test('a verified kill finishes the dialogue and yields after one shaman', async 
     expect(Execution.noteProgress).toHaveBeenCalledTimes(1);
     expect(Game.setAutoRetaliate).toHaveBeenCalledWith(false);
 });
+test('the round takes the nearest shaman, and does not go back to a spot it has just emptied', async () => {
+    fixture();
+    let here = { x: 2588, z: 9410, level: 0 };
+    let tick = 1000;
+    spyOn(Game, 'tile').mockImplementation(() => here);
+    spyOn(Game, 'tick').mockImplementation(() => tick);
+    spyOn(Traversal, 'walkResilient').mockImplementation(async spot => { here = { x: spot.x, z: spot.z, level: 0 }; tick += 10; return true; });
+    const round = [];
+    for (let i = 0; i < 6; i++) {
+        expect(await dissolveShamans(() => {})).toBe(true);
+        round.push([here.x, here.z]);
+    }
+    expect(round).toEqual([[2592, 9436], [2582, 9437], [2577, 9451], [2599, 9461], [2607, 9451], [2606, 9438]]);
+    tick += 200;
+    expect(await dissolveShamans(() => {})).toBe(true);
+    expect([here.x, here.z]).toEqual([2606, 9438]);
+});
 test.each(['food', 'hp', 'free'] as const)('low %s retreats without another potion attempt', async key => {
     const state = fixture(); state[key] = 1;
     expect(await dissolveShamans(() => {})).toBe(false);

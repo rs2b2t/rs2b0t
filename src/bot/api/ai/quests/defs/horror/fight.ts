@@ -12,10 +12,12 @@ import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { driveDialog } from '../../exec/primitives.js';
 import { settleScene } from '../../exec/prompts.js';
 import { holdProtection, QuestPrayerState } from '../../prayer.js';
+import { atCover, castFromCover, disarmAutocast, runToCover } from '../../strikeCombat.js';
 import { HD_ID, HD_TILE } from './areas.js';
-import { PRAYER_DOSES, shouldDrink, shouldTopUpEat } from './prayer.js';
+import { PRAYER_DOSES, shouldDrink, shouldTopUpEat, TIERS } from './prayer.js';
 import { leaveForSupplies } from './dungeon.js';
 import { BOSS_FOOD } from './food.js';
+import { canHurtMother, juniorSpell, motherSpell, RUNE_ID, type Caster, type Element } from './runes.js';
 
 const MAGIC_TAB = 6;
 
@@ -25,7 +27,7 @@ const DAGANNOTH_JR = 1347;
 // Why: `pvm_magic_damage` zeroes every hit the current form isn't weak to, so the form's npc id from `npc_changetype` picks the spell.
 
 // The mother's 6 forms.
-export const FORM_ELEMENT: Record<number, 'Wind' | 'Water' | 'Earth' | 'Fire'> = {
+export const FORM_ELEMENT: Record<number, Element> = {
     1348: 'Wind',
     1349: 'Wind',
     1350: 'Wind',
@@ -44,13 +46,7 @@ export const IMMUNE_FORMS = new Set([RANGED_FORM, MELEE_FORM]);
 
 export const MOTHER_IDS = [1348, 1349, 1350, 1351, 1352, 1353, 1354, 1355, 1356];
 
-/** Best tier the account can cast, highest first. */
-const TIERS: readonly { suffix: string; level: number }[] = [
-    { suffix: 'blast', level: 59 },
-    { suffix: 'bolt', level: 35 },
-    { suffix: 'strike', level: 13 }
-];
-
+/** Best tier the account can cast. */
 export function spellTier(magic: number): string | null {
     return TIERS.find(t => magic >= t.level)?.suffix ?? null;
 }
@@ -196,12 +192,36 @@ function hungry(): boolean {
     return max > 0 && Skills.effective('hitpoints') <= Math.max(max * 0.6, max - EAT_AT_MISSING);
 }
 
+const caster = (): Caster => ({
+    magic: Skills.level('magic'),
+    worn: Equipment.items().flatMap(item => item.name ? [item.name] : []),
+    held: rune => Inventory.countById(RUNE_ID[rune] ?? -1)
+});
+
+/** The runes every spell takes one of, so their number falls by one with each spell that goes off. */
+const castsLeft = (): number =>
+    [HD_ID.DEATH_RUNE, HD_ID.CHAOS_RUNE, HD_ID.MIND_RUNE].reduce((sum, id) => sum + Inventory.countById(id), 0);
+
+/** Ticks a spell is wanted on the safe tile and none goes off before the fight is taken into the open. */
+const STALL_TICKS = 40;
+
+// Why: the server keeps the style's number when the weapon changes, and the third one is defensive on a staff.
+// Why: a spell that hits in a defensive style pays Defence experience, which ruins a 1 Defence account for good.
+
+/** Leave a style that would be defensive while casting. True once no spell can train Defence. */
+async function offensiveStyle(): Promise<boolean> {
+    if (Game.combatMode() <= 1) return true;
+    return Game.setCombatMode(0) && Execution.delayUntilTicks(() => Game.combatMode() <= 1, 5);
+}
+
 interface FightPlan {
     what: string;
     /** The thing to hit, or null when it has to be summoned again. */
     target: () => Npc | null;
-    /** The element its current form takes damage from, or null while immune. */
-    element: (npc: Npc) => string | null;
+    /** The spell its current form takes damage from, or null while immune. */
+    spell: (npc: Npc) => string | null;
+    /** False once the runes this fight may use are spent. */
+    supplied: () => boolean;
     // Why: melee keeps swinging on its own, so it's issued once per form and re-issued only when combat drops; re-clicking spends the tick's one action.
 
     /** True while this form should be hit with the wielded weapon instead of a spell. */
@@ -220,6 +240,7 @@ interface FightPlan {
 
 // Why: the server runs one op per tick and drops the rest, so it's one action per tick in the order pray, eat, cast.
 // Why: eating first spends every damaged tick on food and the prayer never re-arms; prayer is a no-op once the varp says it's up, so it goes first.
+// Why: the mother never gets beside `HD_TILE.SAFESPOT`, and Protect from Missiles makes her give up her ranged attack to walk at the player; the junior does only when he is put down on Jossik, which is why his fight keeps Protect from Melee. A cast without sight or a melee swing would walk off the tile.
 
 /** Run one fight to its win condition. */
 async function fightLoop(plan: FightPlan, log: (m: string) => void): Promise<boolean> {
@@ -239,10 +260,23 @@ async function fightLoop(plan: FightPlan, log: (m: string) => void): Promise<boo
     let swings = 0;
     let meleeing = -1;
     let starting = true;
+    let safe = true;
+    let taken = false;
+    let idle = 0;
+    let runes = Infinity;
+    const takeOpen = (why: string): void => {
+        safe = false;
+        log(`${plan.what}: ${why}, fighting on in the open`);
+    };
     try {
         if (plan.target()) {
             holdProtection(plan.protect);
             await prayers.hold();
+        }
+        // Why: an armed autocast follows each cast with its own spell, out of the runes kept for the mother.
+        if (!(await disarmAutocast())) {
+            log('could not turn autocast off, so not casting');
+            return false;
         }
         await Game.openSideTab(MAGIC_TAB);
         Game.setAutoRetaliate(false);
@@ -289,6 +323,15 @@ async function fightLoop(plan: FightPlan, log: (m: string) => void): Promise<boo
                 await Execution.delayTicks(1);
                 continue;
             }
+            if (safe && !atCover(HD_TILE.SAFESPOT) && !hungry()) {
+                if (!(await runToCover(HD_TILE.SAFESPOT))) {
+                    takeOpen('cannot reach the safe tile');
+                } else if (!taken) {
+                    taken = true;
+                    log(`${plan.what}: casting from the safe tile (${HD_TILE.SAFESPOT.x},${HD_TILE.SAFESPOT.z})`);
+                }
+                continue;
+            }
             if (starting) {
                 starting = false;
                 if (!bestFood() || !castingGearReady() || !(await fillPrayer())) return await leaveForSupplies(log);
@@ -302,7 +345,20 @@ async function fightLoop(plan: FightPlan, log: (m: string) => void): Promise<boo
                 await Execution.delayTicks(1);
                 continue;
             }
-            if (plan.melee?.(target)) {
+            // Why: the last spell may still be in the air, so the runes are only judged when the next one is due.
+            if (now - lastCast >= CAST_TICKS && !plan.supplied()) {
+                log(`too few runes left for the ${plan.what}`);
+                return await leaveForSupplies(log);
+            }
+            if (!(await offensiveStyle())) {
+                if (++refused >= 5) {
+                    log('could not leave the defensive style, so not casting');
+                    return false;
+                }
+                await Execution.delayTicks(1);
+                continue;
+            }
+            if (!safe && plan.melee?.(target)) {
                 // Already swinging at this form: the op stands, so don't re-target.
                 if (target.index === meleeing && Game.inCombat()) {
                     await Execution.delayTicks(1);
@@ -319,15 +375,21 @@ async function fightLoop(plan: FightPlan, log: (m: string) => void): Promise<boo
                 continue;
             }
             meleeing = -1;
-            const element = plan.element(target);
-            if (element && now - lastCast >= CAST_TICKS) {
-                if (await Game.castOnNpc(element, target)) {
+            const spell = plan.spell(target);
+            if (safe && spell) {
+                const left = castsLeft();
+                idle = left < runes ? 0 : idle + 1;
+                runes = left;
+                if (idle >= STALL_TICKS) takeOpen(`no spell has gone off for ${STALL_TICKS} ticks`);
+            }
+            if (spell && now - lastCast >= CAST_TICKS && (!safe || castFromCover(HD_TILE.SAFESPOT, target))) {
+                if (await Game.castOnNpc(spell, target)) {
                     lastCast = now;
                     casts++;
                     refused = 0;
                 } else if (++refused >= 5) {
                     // A cast that never selects is silent: no message, no animation.
-                    log(`could not select ${element} — magic level or runes short`);
+                    log(`could not select ${spell} — magic level or runes short`);
                     return false;
                 }
             }
@@ -336,8 +398,10 @@ async function fightLoop(plan: FightPlan, log: (m: string) => void): Promise<boo
         return plan.won();
     } finally {
         holdProtection(null);
-        Game.setAutoRetaliate(true);
+        // Why: once handed over the mother is there, and hitting back would walk the player off the safe tile.
         if (!handedOver) {
+            // Why: hitting back in a defensive style pays Defence experience.
+            if (Game.combatMode() <= 1 && !cavernBossPresent()) Game.setAutoRetaliate(true);
             if (next) await next.clear();
             await prayers.clear();
         }
@@ -347,15 +411,15 @@ async function fightLoop(plan: FightPlan, log: (m: string) => void): Promise<boo
 /** Kill the junior. It only becomes attackable on the 4th tick of its spawn. */
 export async function fightJunior(log: (m: string) => void): Promise<boolean> {
     const magic = Skills.level('magic');
-    const tier = spellTier(magic);
-    if (!tier) {
+    if (!spellTier(magic)) {
         log(`magic ${magic} cannot cast any combat spell`);
         return false;
     }
     return fightLoop({
         what: 'dagannoth junior',
         target: junior,
-        element: () => `Wind ${tier}`,
+        spell: () => juniorSpell(caster()),
+        supplied: () => juniorSpell(caster()) !== null,
         won: () => mother() !== null,
         summonDelay: 6,
         protect: 'melee',
@@ -370,8 +434,7 @@ export async function fightJunior(log: (m: string) => void): Promise<boolean> {
 /** Kill the Dagannoth mother. */
 export async function fightMother(log: (m: string) => void): Promise<boolean> {
     const magic = Skills.level('magic');
-    const tier = spellTier(magic);
-    if (!tier) {
+    if (!spellTier(magic)) {
         log(`magic ${magic} cannot cast any combat spell`);
         return false;
     }
@@ -380,13 +443,14 @@ export async function fightMother(log: (m: string) => void): Promise<boolean> {
         what: 'Dagannoth mother',
         target: mother,
         melee: npc => staff && npc.id === MELEE_FORM,
-        element: npc => {
+        spell: npc => {
             const form = FORM_ELEMENT[npc.id];
             if (!form && !IMMUNE_FORMS.has(npc.id)) {
                 log(`unexpected dagannoth form ${npc.id}`);
             }
-            return form ? `${form} ${tier}` : null;
+            return form ? motherSpell(caster(), form) : null;
         },
+        supplied: () => canHurtMother(caster()),
         // Why: the casket lands in the pack and the completion teleport leaves the cavern, so either proves the win; a full pack only gets the teleport.
         won: () => Inventory.countById(HD_ID.CASKET) > 0 || (Game.tile()?.z ?? 0) >= 9984,
         summonDelay: 8,

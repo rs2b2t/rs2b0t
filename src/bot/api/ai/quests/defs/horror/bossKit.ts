@@ -13,7 +13,7 @@ import { ZAFF } from '../witchshouse/areas.js';
 import { HD_ID } from './areas.js';
 import { leaveForSupplies } from './dungeon.js';
 import { countDoses, dosesFor, PRAYER_DOSES, MELEE_PRAYER_LEVEL, MISSILES_PRAYER_LEVEL } from './prayer.js';
-import { prayerKit } from './supplies.js';
+import { fightRunes, prayerKit } from './supplies.js';
 
 const STAFF = [1381, 1387, 1383, 1385, 1389, 1379, 772];
 const BATTLESTAFF = [1397, 1393, 1395, 1399, 1391, 3053];
@@ -25,7 +25,7 @@ const AMULETS = [1727, 1478, 616, 1704, 1706, 1708, 1710, 1712, 1731];
 
 const CAVERN_ITEMS = [HD_ID.KEY, HD_ID.COINS, HD_ID.TINDERBOX, HD_ID.MOLTEN_GLASS, HD_ID.SWAMP_TAR,
     HD_ID.DAGGER, HD_ID.ARROW, HD_ID.LAW_RUNE, HD_ID.DEATH_RUNE, HD_ID.CHAOS_RUNE, HD_ID.FIRE_RUNE,
-    HD_ID.EARTH_RUNE, HD_ID.AIR_RUNE, HD_ID.WATER_RUNE, 558, ...BOSS_FOOD.map(f => f.id), ...PRAYER_DOSES.map(p => p.id)];
+    HD_ID.EARTH_RUNE, HD_ID.AIR_RUNE, HD_ID.WATER_RUNE, HD_ID.MIND_RUNE, ...BOSS_FOOD.map(f => f.id), ...PRAYER_DOSES.map(p => p.id)];
 
 function makeRoom(snap: QuestSnapshot, inside: boolean): QuestStep {
     if (inside) return exitForKit();
@@ -91,5 +91,8 @@ export function bossKit(snap: QuestSnapshot, junior: boolean, inside: boolean): 
     if (inside && step && step.kind !== 'custom' && !(step.kind === 'wait' && !step.prepareItems && !step.prepareFood)) return exitForKit();
     const slots = step?.kind === 'withdraw' ? step.items.reduce((n, item) => n + item.qty, 0) : Number(step?.kind === 'buy');
     if (slots > (snap.freeSlots ?? 28)) return makeRoom(snap, inside);
-    return step;
+    if (step) return step;
+    // Why: runes join a stack the pack already has, so their number asks no slots of `makeRoom`.
+    const runes = fightRunes(snap, junior);
+    return runes && inside ? exitForKit() : runes;
 }

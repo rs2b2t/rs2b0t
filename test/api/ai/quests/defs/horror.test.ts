@@ -210,6 +210,12 @@ describe('Horror from the Deep — the key and the door', () => {
         expect(customName(step(bridged))).toContain('barcrawl');
     });
 
+    test('frees slots for the card and the key before Gunnjorn, who refuses a full pack', () => {
+        const full = { ...snap(bridged), freeSlots: 0 };
+        expect(horror.decide(full)).toMatchObject({ kind: 'deposit', room: 2 });
+        expect(customName(horror.decide({ ...full, freeSlots: 2 }))).toContain('barcrawl');
+    });
+
     test('draws coin for the tour before walking it', () => {
         const s = step({ ...bridged, invIds: [[HD_ID.COINS, 10]] });
         expect(s.kind).toBe('withdraw');

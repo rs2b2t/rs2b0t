@@ -1,6 +1,7 @@
 import { customStep as custom, talkTo, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { prepareStrikes, STRIKE_CASTS, STRIKE_RUNES } from '../../strike.js';
 import { questRecord } from '../../data/quests.js';
+import { QUEST_FOOD_ITEMS } from '../../food.js';
 import { bankedId, heldId, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
 import { FALADOR_WEST_BANK, BOY, EXPERIMENT_NAMES, FIRE_STAVES, SHOP_GP, THESSALIA, WH_NAME, WH_OBJ, WYDIN, ZAFF, inGarden, inShed } from './areas.js';
 import { fountainKey, killExperiment, takeBall, leaveGarden } from './garden.js';
@@ -15,6 +16,21 @@ export { DiaryState, resetDiaryState } from './house.js';
 const WH_FOOD = 12;
 const STAFF_GP = 2000;
 const KEEP = ['door key', 'key', 'magnet', 'cheese', 'ball', 'diary', 'leather gloves', 'coins', ...STRIKE_RUNES, ...FIRE_STAVES.map(staff => staff.name.toLowerCase())];
+
+const FOOD_IDS = QUEST_FOOD_ITEMS.map(item => item.id);
+/** Slots for the door key, the magnet, the diary and the shed key. */
+const PICKUPS = 4;
+
+// Why: the plant, the cupboard and the fountain add their item only to a pack with room, and never say that room is what is missing.
+
+/** Bank for the pickups' slots when the pack is full, or null. */
+function pickupRoom(snap: QuestSnapshot): QuestStep | null {
+    if (snap.freeSlots !== 0 || inGarden(snap.tile) || inShed(snap.tile)) return null;
+    return {
+        kind: 'deposit', keep: KEEP, keepIds: FOOD_IDS, bank: FALADOR_WEST_BANK, room: PICKUPS,
+        roomKeep: { foods: FOOD_IDS, foodFloor: WH_FOOD }, reason: "room for the witch's keys and diary"
+    };
+}
 
 function fireStaff(snap: QuestSnapshot): QuestStep | null {
     if ((snap.magic ?? 1) < 13 || FIRE_STAVES.some(staff => snap.wornIds?.has(staff.id) || snap.worn.has(staff.name.toLowerCase()))) return null;
@@ -65,7 +81,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
     }
     // Why: every remaining step is behind the front door, whose `oploc1` reads the key out of the pack.
     if (heldId(snap, WH_OBJ.DOOR_KEY) === 0) {
-        return custom("look under the witch's flower pot for the door key", takeDoorKey);
+        return pickupRoom(snap) ?? custom("look under the witch's flower pot for the door key", takeDoorKey);
     }
     if (stage >= WH_STAGE.DEFEATED) {
         return custom('take the ball from the shed', takeBall);

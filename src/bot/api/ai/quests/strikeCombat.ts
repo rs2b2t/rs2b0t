@@ -52,14 +52,18 @@ async function offensiveStyle(): Promise<boolean> {
     return Game.setCombatMode(0) && Execution.delayUntilTicks(() => Game.combatMode() <= 1, 5);
 }
 
+/** Turn autocast off, since the server follows every cast by hand with the armed spell. True once it is off. */
+export async function disarmAutocast(): Promise<boolean> {
+    if (!Autocast.armed()) return true;
+    if (!(await Game.openSideTab(0))) return false;
+    actions.ifButton(AUTO_TOGGLE_COM);
+    return Execution.delayUntilTicks(() => !Autocast.armed(), 5);
+}
+
 export async function readyStrikes(log: (m: string) => void): Promise<boolean> {
     Game.setAutoRetaliate(false);
     if (!(await Execution.delayUntilTicks(() => !Game.autoRetaliateOn(), 5))) return false;
-    if (Autocast.armed()) {
-        if (!(await Game.openSideTab(0))) return false;
-        actions.ifButton(AUTO_TOGGLE_COM);
-        if (!(await Execution.delayUntilTicks(() => !Autocast.armed(), 5))) return false;
-    }
+    if (!(await disarmAutocast())) return false;
     for (const name of strikeHindrances()) {
         if (!(await Equipment.unequip(name))) { log(`need room to remove ${name} before casting`); return false; }
     }

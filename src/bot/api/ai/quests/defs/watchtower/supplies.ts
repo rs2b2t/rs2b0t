@@ -1,3 +1,4 @@
+import { foodPoolHeal } from '../../fight/model.js';
 import { QuestFood } from '../../food.js';
 import { questPickaxe } from '../../pickaxe.js';
 import { prepareItem, waitStep } from '../../engine/questSteps.js';
@@ -5,8 +6,9 @@ import Tile from '../../../../../geometry/Tile.js';
 import { cachedBankId as banked, heldId as held, inventoryAndBankCount as owned } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { WT_ITEM, WT_TILE, type WatchtowerItem } from './areas.js';
-import { clearSpace, fitSupplies, foodCount, foodNames, phaseItems } from './loadout.js';
+import { bankSurplus, clearSpace, fitSupplies, foodCount, foodNames, phaseItems, QUEST_RATION } from './loadout.js';
 import { watchtowerArea } from './areas.js';
+import { visitFood } from './visit.js';
 
 export { banked, held, owned };
 
@@ -144,6 +146,42 @@ export function sourceFood(snap: QuestSnapshot, want: number): QuestStep | null 
         }
     }
     return { kind: 'wait', reason: 'restock food for the shaman enclave', prepareFood: { item: QuestFood.name || 'Lobster', count: want } };
+}
+
+/** Slots a frail account's pack keeps free for the crystals and the robe the enclave gives. */
+const VISIT_ROOM = 3;
+/** Bites taken on the way to the enclave, which are no reason to walk back to Yanille. */
+const VISIT_SLACK = 3;
+
+// Why: the Nightshade comes first, as its cave wants slots for the map, a light and the flower.
+// Why: the potion counts its kills between visits, so a pack that cannot hold a whole visit's food still goes in.
+
+/** Food for the enclave: the quest's ration, or every slot the visit can spare for an account it costs more. */
+export function sourceEnclaveFood(snap: QuestSnapshot): QuestStep | null {
+    const short = visitFood(snap) - foodPoolHeal(snap.inv, foodNames());
+    if (short <= 0 || held(snap, WT_ITEM.NIGHTSHADE.id) === 0) {
+        return sourceFood(snap, QUEST_RATION);
+    }
+    const slack = carriedFood(snap) >= QUEST_RATION ? VISIT_SLACK : 0;
+    const room = (snap.freeSlots ?? 28) - VISIT_ROOM;
+    const surplus = bankSurplus(snap, VISIT_ROOM);
+    if (!surplus && room <= slack) {
+        return sourceFood(snap, QUEST_RATION);
+    }
+    if (!snap.bankKnown) {
+        return scanBank();
+    }
+    const stock = foodNames().map(name => ({ name, count: snap.bank?.get(name.toLowerCase()) ?? 0 })).filter(food => food.count > 0);
+    const best = stock[0];
+    if (!best) {
+        return sourceFood(snap, QUEST_RATION);
+    }
+    const heal = foodPoolHeal(new Map([[best.name.toLowerCase(), 1]]), [best.name]);
+    const wanted = Math.min(Math.ceil(short / heal), stock.reduce((n, food) => n + food.count, 0));
+    if (wanted <= slack) {
+        return null;
+    }
+    return surplus ?? withdrawFrom([{ name: best.name, qty: Math.min(wanted, room, best.count) }]);
 }
 
 // Why: the bank supplies the kit in one go; sourcing item by item costs a trip each from wherever the quest has got to.

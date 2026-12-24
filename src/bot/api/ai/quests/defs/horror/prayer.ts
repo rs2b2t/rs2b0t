@@ -58,7 +58,7 @@ export const MISSILES_PRAYER_LEVEL = 40;
 /** Both protections drain one point per 5 ticks at prayer bonus 0 (`prayer.rs2` [timer,prayer_drain]). */
 const DRAIN_TICKS = 5;
 /** Kill time and drain are priced 1.5x: a run of misses is another colour or two. */
-const MARGIN = 1.5;
+export const MARGIN = 1.5;
 /** One cast as the cast loop takes them: the 5-tick spell and the loop's own latency. */
 const CAST_TICKS = 6;
 /** Spawn walk-in before either can be cast at. */
@@ -70,11 +70,19 @@ const LEAVE_POINTS = 3;
 const MOTHER_DEF_ROLL = 1140;
 const JUNIOR_DEF_ROLL = 640;
 
-// Why: `fight.ts` casts one tier for every element, so these are its tiers' maxima (Wind, Water, Earth, Fire); the junior only ever gets Wind.
-const TIER_MAX: readonly { level: number; max: readonly number[] }[] = [
-    { level: 59, max: [13, 14, 15, 16] },
-    { level: 35, max: [9, 10, 11, 12] },
-    { level: 13, max: [2, 4, 6, 8] }
+export interface SpellTier {
+    suffix: string;
+    /** The level of its Fire spell, so one tier answers every element. */
+    level: number;
+    /** The hardest hits of its Wind, Water, Earth and Fire spells. */
+    max: readonly number[];
+}
+
+/** The tiers the cavern fights cast, best first; the junior only ever gets Wind. */
+export const TIERS: readonly SpellTier[] = [
+    { suffix: 'blast', level: 59, max: [13, 14, 15, 16] },
+    { suffix: 'bolt', level: 35, max: [9, 10, 11, 12] },
+    { suffix: 'strike', level: 13, max: [2, 4, 6, 8] }
 ];
 
 /** The content's hit roll: randominc(attack) > randominc(defence). */
@@ -82,9 +90,14 @@ function rollChance(att: number, def: number): number {
     return att > def ? 1 - (def + 2) / (2 * (att + 1)) : att / (2 * (def + 1));
 }
 
+/** Expected casts of a tier's Wind spell to kill the junior. */
+export function juniorCasts(magic: number, tier: SpellTier): number {
+    return HITPOINTS / (rollChance((magic + 8) * 64, JUNIOR_DEF_ROLL) * tier.max[0]! / 2);
+}
+
 /** Expected ticks to kill the junior (`juniorFirst`) or the mother at a Magic level, or null when nothing castable hurts her. */
 export function killTicks(magic: number, juniorFirst: boolean): number | null {
-    const tier = TIER_MAX.find(t => magic >= t.level);
+    const tier = TIERS.find(t => magic >= t.level);
     if (!tier) {
         return null;
     }
