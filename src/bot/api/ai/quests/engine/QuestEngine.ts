@@ -1113,7 +1113,7 @@ export class QuestEngine implements Task {
         const arm = module.melee && tries < ARM_TRIES ? bladeForHand(snap) : null;
         if (!arm) return null;
         this.armTries.set(id, tries + 1);
-        // Why: the staff that left the hand, or a blade the server refused, would cost a pack slot for the whole quest, so the spillover deposit looks again.
+        // Why: the staff that left the hand, or a blade the server refused, would cost a pack slot until the quest ends, so the spillover deposit looks again.
         this.deposited.delete(id);
         return arm.inPack
             ? { kind: 'equip', item: arm.blade.name }
