@@ -7,7 +7,7 @@ import { DirectNavigator } from '../../../../../event/webwalk/DirectNavigator.js
 import Tile from '../../../../../geometry/Tile.js';
 import { driveUntil, findSceneTarget, heldId } from '../../exec/prompts.js';
 import type { QuestSnapshot } from '../../engine/types.js';
-import { UP_ITEM, UP_LOC, UP_TILE, insideIbanTemple } from './areas.js';
+import { UP_ITEM, UP_LOC, UP_TILE, insideIbanTemple, upassArea } from './areas.js';
 import { locById } from './bridge.js';
 
 type At = QuestSnapshot['tile'];
@@ -22,7 +22,6 @@ export const WELL_THROWS = 3;
 
 // Why: the doors' script runs on past the forcemove before "Join the damned, mortal!", and a use sent inside it is dropped.
 const DOOR_SETTLE_TICKS = 4;
-const POLL_MS = 200;
 const WATCH_MS = 6_000;
 const START_GRACE_MS = 1_800;
 const STILL_MS = 1_200;
@@ -140,7 +139,7 @@ async function watchThrow(mark: number): Promise<WellOutcome | null> {
     let movedAt = sent;
     let faceAt = 0;
     while (performance.now() - sent < WATCH_MS) {
-        await Execution.delay(POLL_MS);
+        await Execution.delayTicks(1);
         await floorEat();
         const now = performance.now();
         const here = Game.tile();
@@ -195,9 +194,18 @@ export async function throwIntoWell(log: (m: string) => void): Promise<boolean> 
         const out = await watchThrow(mark);
         const at = Game.tile();
         if (out === 'thrown') {
-            log(`the doll went into the Well of the Damned (throw ${throwNo})`);
-            await driveUntil(() => !insideIbanTemple(Game.tile()), [], log, 15_000);
-            return true;
+            // Why: a death on the way takes the doll too, so only the second cavern, where the well's script lands the player, confirms it.
+            await driveUntil(() => {
+                const area = upassArea(Game.tile());
+                return area === 'mainland' || area === 'area2';
+            }, [], log, 30_000);
+            if (upassArea(Game.tile()) === 'area2') {
+                log(`the doll went into the Well of the Damned (throw ${throwNo})`);
+                return true;
+            }
+            const end = Game.tile();
+            log(`throw ${throwNo}: the doll is gone, but the player is at (${end?.x},${end?.z}), not in the second cavern`);
+            return false;
         }
         if (out === 'cut short') {
             log(`throw ${throwNo} of ${WELL_THROWS}: the walk stopped at (${at?.x},${at?.z})`);
