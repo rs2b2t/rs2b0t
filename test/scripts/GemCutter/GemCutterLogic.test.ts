@@ -2,12 +2,15 @@ import { describe, expect, test } from 'bun:test';
 import {
     CRUSHED_GEMSTONE_ID,
     CHISEL_ID,
+    EMPTY_CONFIRMATIONS,
+    EmptyConfirmations,
     GEM_OPTIONS,
     GEMS,
     eligibleGems,
     gemById,
     gemByCutId,
-    gemByUncutId
+    gemByUncutId,
+    opIndex
 } from '#/bot/scripts/GemCutter/GemCutterLogic.js';
 
 describe('eligibleGems — level boundaries and ordering', () => {
@@ -128,5 +131,57 @@ describe('constants', () => {
     });
     test('CRUSHED_GEMSTONE_ID matches content', () => {
         expect(CRUSHED_GEMSTONE_ID).toBe(1633);
+    });
+});
+
+describe('opIndex — bank button matching', () => {
+    test('finds the 1-based index of the matching op', () => {
+        expect(opIndex(['Withdraw-1', 'Withdraw-5', 'Withdraw-All', 'Withdraw-X'], /withdraw[\s-]*all/i)).toBe(3);
+        expect(opIndex(['Deposit-1', 'Deposit-All'], /deposit[\s-]*all/i)).toBe(2);
+    });
+
+    test('returns -1 when nothing matches or the op is null', () => {
+        expect(opIndex([null, 'Withdraw-1'], /withdraw[\s-]*all/i)).toBe(-1);
+        expect(opIndex([], /deposit/i)).toBe(-1);
+    });
+});
+
+describe('EmptyConfirmations — three settled misses before a gem is retired', () => {
+    test('needs three consecutive misses to confirm empty', () => {
+        const empty = new EmptyConfirmations();
+        expect(EMPTY_CONFIRMATIONS).toBe(3);
+        expect(empty.miss('sapphire')).toBe(1);
+        expect(empty.isConfirmed('sapphire')).toBe(false);
+        expect(empty.miss('sapphire')).toBe(2);
+        expect(empty.isConfirmed('sapphire')).toBe(false);
+        expect(empty.miss('sapphire')).toBe(3);
+        expect(empty.isConfirmed('sapphire')).toBe(true);
+    });
+
+    test('seeing stock resets the streak but keeps an earlier confirmation', () => {
+        const empty = new EmptyConfirmations();
+        empty.miss('ruby');
+        empty.miss('ruby');
+        expect(empty.streak('ruby')).toBe(2);
+        empty.present('ruby');
+        expect(empty.streak('ruby')).toBe(0);
+        expect(empty.miss('ruby')).toBe(1);
+        expect(empty.isConfirmed('ruby')).toBe(false);
+
+        empty.miss('ruby');
+        empty.miss('ruby');
+        expect(empty.isConfirmed('ruby')).toBe(true);
+        empty.present('ruby');
+        expect(empty.isConfirmed('ruby')).toBe(true);
+    });
+
+    test('streaks are tracked per gem', () => {
+        const empty = new EmptyConfirmations();
+        empty.miss('opal');
+        empty.miss('opal');
+        empty.miss('jade');
+        expect(empty.streak('opal')).toBe(2);
+        expect(empty.streak('jade')).toBe(1);
+        expect(empty.isConfirmed('jade')).toBe(false);
     });
 });

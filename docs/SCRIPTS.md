@@ -650,6 +650,7 @@ Banks at the nearest bank, withdraws uncut gems and a chisel, cuts every gem you
 | Setting | Type | Default | Notes |
 |---|---|---|---|
 | `gems` | string[] | `[]` | Gems to cut — one of: Sapphire, Emerald, Ruby, Diamond, Dragonstone, Opal, Jade, Red topaz |
+| `fastBank` | boolean | `true` | Instant bank leg |
 
 ### JiveCrafting
 
