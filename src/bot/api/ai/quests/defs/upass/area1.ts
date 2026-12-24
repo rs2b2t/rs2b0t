@@ -7,7 +7,6 @@ import { Locs } from '../../../../locs/Locs.js';
 import type Tile from '../../../../../geometry/Tile.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
-import { driveDialog } from '../../exec/primitives.js';
 import { driveUntil, heldId, settleScene } from '../../exec/prompts.js';
 import type { QuestSnapshot } from '../../engine/types.js';
 import { UP_ITEM, UP_LOC, UP_ORBS, UP_TILE, countHeld, type UpassItem } from './areas.js';
@@ -106,6 +105,10 @@ async function corridorHop(
 
 // Why: the disarm is a `stat_random(thieving, 160, 300)` roll and a fail springs the log (stun, forced move, damage), so retry inside the step; once per decide cycle would walk the corridor between every roll.
 const DISARM_ATTEMPTS = 5;
+const DISARM_YES = ["Yes, I'll give it a go"];
+const TRAP_VERDICT = /resetting|fail, activating the trap/i;
+/** How long the log holds you: the walk under it, the throw, the stun and the damage. */
+const LOG_STUN_TICKS = 6;
 
 /** The hanging-log trap yields the first orb once disarmed. */
 export async function takeTrappedOrb(log: (m: string) => void): Promise<boolean> {
@@ -143,11 +146,12 @@ export async function takeTrappedOrb(log: (m: string) => void): Promise<boolean>
                 return false;
             }
         }
-        // Why: the trap opens with `~mesbox`, a main modal `driveDialog` can't dismiss, so the "do you want to disarm it?" choice underneath is never answered. Close the modal first, then drive the choice.
+        // Why: the search can't run under the journal the walk was made with, so that comes down first.
         const mark = GameMessages.mark();
         await Modals.closeIfOpen();
-        await driveDialog(["Yes, I'll give it a go"], log);
-        if (await driveUntil(() => heldId(UP_ITEM.ORB1.id) > 0, [], log, 12_000)) {
+        // Why: a failure throws you 5 tiles back, so the box can open seconds after the click; it is answered until the trap has given its verdict.
+        await driveUntil(() => heldId(UP_ITEM.ORB1.id) > 0 || GameMessages.sawSince(mark, TRAP_VERDICT), DISARM_YES, log, 15_000);
+        if (heldId(UP_ITEM.ORB1.id) > 0) {
             return true;
         }
         // Why: once the orb's bit is set the trap answers "you hear it resetting" instead, which is the only way to tell "already burned" from "the roll failed": the bit isn't on the wire and the trap respawns 50 ticks after it's taken.
@@ -156,7 +160,7 @@ export async function takeTrappedOrb(log: (m: string) => void): Promise<boolean>
             return true;
         }
         log(`the log trap sprang on attempt ${attempt + 1}`);
-        await Execution.delayTicks(3);
+        await Execution.delayTicks(LOG_STUN_TICKS);
     }
     return false;
 }
