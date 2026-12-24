@@ -4,6 +4,8 @@ import { Game } from '../../api/game/Game.js';
 import { Inventory, type InvItem } from '../../api/inventory/Inventory.js';
 import { Bank } from '../../api/bank/Bank.js';
 import { openNearestBank } from '../../api/bank/Banking.js';
+import { actions, reader } from '../../adapter/ClientAdapter.js';
+import { Input } from '../../input/Input.js';
 import { Skills } from '../../api/skills/Skills.js';
 import { Paint } from '../../paint/Paint.js';
 import { ScriptRunner } from '../../runtime/ScriptRunner.js';
@@ -15,6 +17,7 @@ import {
     IDENTIFY_OP,
     eligibleHerbs,
     herbByUnidId,
+    opIndex,
     type HerbDef
 } from './HerbCleanerLogic.js';
 
@@ -26,6 +29,12 @@ export const HERB_CLEANER_SETTINGS: SettingsSchema = {
         options: HERB_OPTIONS,
         label: 'Herbs to clean',
         help: 'check specific herbs to restrict the run; leave all unchecked to clean every herb your Herblore level allows — the bot deposits everything from your pack into the bank each cycle, including non-herbs, so start with nothing valuable carried'
+    },
+    fastBank: {
+        type: 'boolean',
+        default: true,
+        label: 'Instant bank leg',
+        help: 'deposit the pack, withdraw a full load of grimy herbs and close in one bank pass; a miss falls back to the confirmed route for that trip'
     }
 };
 
@@ -42,6 +51,7 @@ export default class HerbCleaner extends TaskBot {
     private startedAt = Date.now();
     private xpAtStart = 0;
     private refused = false;
+    private fastBank = true;
 
     override async onStart(): Promise<void> {
         await Execution.delayUntil(
@@ -58,6 +68,7 @@ export default class HerbCleaner extends TaskBot {
 
         this.startedAt = Date.now();
         this.xpAtStart = Skills.xp('herblore');
+        this.fastBank = this.settings.bool('fastBank', true);
 
         this.on('chat.message', e => {
             if (CANNOT_IDENTIFY.test(e.text)) {
@@ -143,6 +154,73 @@ export default class HerbCleaner extends TaskBot {
     /** How many eligible unidentified items sit in the pack. */
     countEligibleUnids(): number {
         return Inventory.items().filter(i => herbByUnidId(i.id) !== null && this.eligible.some(h => h.unidId === i.id)).length;
+    }
+
+    /** Why: bank requests are handled in send order, so deposit-all, the Withdraw-Alls and close can all go without a wait. */
+    async fastBankTrip(): Promise<boolean> {
+        if (!this.fastBank) {
+            return false;
+        }
+        const side = reader.bankSideItems();
+        if (side.length === 0) {
+            return false;
+        }
+        // Why: unidentified herbs are separate count-1 rows, and one Deposit-All takes every copy of that id, so send one click per item id rather than per row.
+        const deposits = new Map<number, { id: number; slot: number; comId: number; op: number }>();
+        for (const item of side) {
+            const op = opIndex(item.ops, /deposit[\s-]*all/i);
+            if (op === -1) {
+                return false;
+            }
+            if (!deposits.has(item.id)) {
+                deposits.set(item.id, { id: item.id, slot: item.slot, comId: item.comId, op });
+            }
+        }
+        // Why: an absent herb is only proof once the bank list has settled; deciding off a loading list would mark a stocked herb empty.
+        const bank = Bank.items();
+        const draws: { id: number; slot: number; comId: number; op: number; herb: HerbDef }[] = [];
+        for (const herb of this.targets()) {
+            const item = bank.find(i => i.id === herb.unidId && i.count > 0);
+            if (!item) {
+                if (Bank.snapshotReady()) {
+                    this.markEmpty(herb);
+                }
+                continue;
+            }
+            const op = opIndex(item.ops, /withdraw[\s-]*all/i);
+            if (op === -1) {
+                return false;
+            }
+            draws.push({ id: item.id, slot: item.slot, comId: item.comId, op, herb });
+        }
+        if (draws.length === 0) {
+            return false;
+        }
+
+        const beforeUsed = Inventory.used();
+        for (const deposit of deposits.values()) {
+            Input.invButton(deposit.id, deposit.slot, deposit.comId, deposit.op);
+        }
+        for (const draw of draws) {
+            Input.invButton(draw.id, draw.slot, draw.comId, draw.op);
+        }
+        actions.closeModal();
+
+        if (!(await Execution.delayUntil(() => this.countEligibleUnids() > 0, 1500))) {
+            this.log('instant bank missed: the withdrawal did not land — using the confirmed route');
+            return false;
+        }
+        if (Bank.isOpen()) {
+            await Execution.delayUntil(() => !Bank.isOpen(), 1000);
+            if (Bank.isOpen()) {
+                await Bank.close();
+            }
+        }
+
+        const withdrew = this.countEligibleUnids();
+        const herbs = [...new Set(draws.map(d => d.herb.name))].join(', ');
+        this.log(`instant bank: banked ${beforeUsed - (Inventory.used() - withdrew)} items, took ${withdrew} grimy (${herbs})`);
+        return true;
     }
 
     override onPaint(ctx: CanvasRenderingContext2D): void {
@@ -233,6 +311,20 @@ class BankTrip implements Task {
         if (!(await Bank.waitReady()) || !(await Bank.backpackReady())) {
             this.bot.log('bank contents are still loading, retrying');
             return;
+        }
+
+        // Why: on a trip that emptied the pack there is nothing to coordinate, so the whole leg goes out in one send-order pass before any wait.
+        if (await this.bot.fastBankTrip()) {
+            this.bot.countTrip();
+            this.bot.log(`banked @ ${bank.name} (instant)`);
+            return;
+        }
+        // Why: a missed instant pass may have closed the bank, so the confirmed route needs it open again.
+        if (!Bank.isOpen()) {
+            const reopened = await openNearestBank(this.bot);
+            if (!reopened) {
+                return;
+            }
         }
 
         const beforeDeposit = Inventory.used();
