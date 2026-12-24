@@ -77,8 +77,13 @@ describe('what a low account takes along', () => {
     });
 
     test('an account of more than twice the level of the skeletons is left as it was', () => {
+        expect(decide(low({ bankIds, combat: 50 })).kind).toBe('withdraw');
         expect(customName(decide(low({ bankIds, combat: 51 })))).toBe('hunt Bear for Raw bear meat');
         expect(customName(decide(low({ bankIds, combat: 51, inv: RAW })))).toBe('dip Raw bear meat in the Cauldron of Thunder');
+    });
+
+    test('it eats whatever food it drew', () => {
+        expect(druidicritual.sustain?.foods).toContain('Cake');
     });
 
     test('it answers no blow on the way to the cauldron, and every blow of the bear', () => {
@@ -137,9 +142,9 @@ describe('the live legs', () => {
     });
     afterEach(() => { for (const undo of restore.reverse()) undo(); });
 
-    test('the third opening lets the account in, and neither suit is fought', async () => {
+    test('the third opening lets the account in, and it eats before each and fights neither suit', async () => {
         expect(await slipPastSuits(() => {})).toBe(true);
-        expect([openings, fought, npcs.length]).toEqual([3, 0, 2]);
+        expect([openings, bites, fought, npcs.length]).toEqual([3, 3, 0, 2]);
     });
 
     test('a door that never opens gives up after six openings', async () => {

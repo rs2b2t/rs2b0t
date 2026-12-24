@@ -186,6 +186,7 @@ describe('Clock Tower decide', () => {
 describe('Clock Tower supplies', () => {
     const LOBSTER = 379;
     const CAKE = 1891;
+    const SHARK = 385;
     const TOWER = { x: 2569, z: 3249, level: 0 };
     const low = (options: SnapshotOptions = {}, bankIds: [number, number][] = [[LOBSTER, 50]]): QuestSnapshot =>
         ({ ...snap(options), hitpoints: 12, tile: TOWER, bankIds: new Map(bankIds) });
@@ -204,6 +205,8 @@ describe('Clock Tower supplies', () => {
         expect(step.kind === 'withdraw' && step.items[0].name).toBe('Cake');
         const strong = decide({ ...low({ journal: 'notStarted' }, [[LOBSTER, 50], [CAKE, 50]]), hitpoints: 20 });
         expect(strong.kind === 'withdraw' && strong.items[0].name).toBe('Lobster');
+        const large = decide(low({ journal: 'notStarted' }, [[SHARK, 50], [LOBSTER, 50]]));
+        expect(large.kind === 'withdraw' && large.items[0].name).toBe('Lobster');
     });
 
     test('it goes without when the bank has no food, and fills up what it carries only at the start', () => {

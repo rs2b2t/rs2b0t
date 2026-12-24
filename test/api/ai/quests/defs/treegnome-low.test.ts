@@ -138,8 +138,26 @@ describe('the live legs of a low account', () => {
         } }));
         expect(await shootTheWarlord(() => {})).toBe(true);
         expect(casts).toEqual(Array(4).fill(RING_EDGE));
+        expect(tick).toBeGreaterThanOrEqual(3 * 5);
         expect(tick).toBeLessThan(4 * 5 + 5);
         expect(attacked).toBe(0);
+    });
+
+    test('hurt, it eats and casts from outside the ring only', async () => {
+        runes = 2;
+        restore.push(stubProps(Skills, { effective: () => 9 }));
+        expect(await shootTheWarlord(() => {})).toBe(false);
+        expect(casts).toEqual([RING_OUTSIDE, RING_OUTSIDE]);
+        expect(bites).toBeGreaterThan(0);
+    });
+
+    test('leaves the ring before it answers a box', async () => {
+        here = RING_EDGE;
+        let open = true;
+        restore.push(stubProps(ChatDialog, { isOpen: () => open, canContinue: () => { expect(here).toEqual(RING_OUTSIDE); open = false; return false; } }));
+        runes = 1;
+        expect(await shootTheWarlord(() => {})).toBe(false);
+        expect(open).toBe(false);
     });
 
     test('ends outside his ring, and asks for runes, when the last spell is cast', async () => {

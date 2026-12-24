@@ -229,10 +229,19 @@ describe('an account the warlord would kill in melee', () => {
         expect(name(decide(low({ stage: TG_STAGE.FINDING_TRACKERS, bankIds })))).toBe('fire the gnome ballista at the stronghold');
     });
 
+    test('takes food it can eat before the next blow of a commander, and eats it', () => {
+        const bankIds = [...Array<number>(8).fill(CAKE), ...Array<number>(8).fill(LOBSTER)];
+
+        expect(decide(low({ ...start, inv: load, bankIds }))).toMatchObject({ items: [{ id: LOBSTER }] });
+        expect(decide(low({ ...start, inv: load, bankIds }, { hitpoints: 16 }))).toMatchObject({ items: [{ id: CAKE }] });
+        expect(treegnome.sustain?.foods).toContain('Cake');
+    });
+
     test('casts at the warlord, and fetches runes when it has none for a spell', () => {
         for (const stage of [TG_STAGE.RETURNED_FIRST_ORB, TG_STAGE.DEFEATED_WARLORD]) {
             expect(name(decide(low({ stage, ...runes })))).toBe('cast at the Khazard warlord for the last two orbs');
             expect(decide(low({ stage }))).toMatchObject({ kind: 'buy', item: 'Mind rune', shop: { npc: 'Betty' } });
+            expect(decide(low({ stage, free: 0, inv: [...runes.inv, 'Bones'] })).kind).toBe('deposit');
         }
     });
 
