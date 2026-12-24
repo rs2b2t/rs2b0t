@@ -46,6 +46,10 @@ server reads both presses before a single npc moves, so nothing gets through, an
 anew. Only an account that is not attacking pays, a point every five ticks: a press would drop its
 walk to a door.
 
+Another client's port of this, on the live server over a link of 270 ms, had both presses and the
+attack read in one tick: the Jungle Demon took 174 blows in 932 ticks with no hitpoint and no point
+lost, and Nezikchened 59 blows the same way.
+
 ## When the account casts
 
 A spell waits for the account's delay, and any press drops it, so a fight that casts presses its

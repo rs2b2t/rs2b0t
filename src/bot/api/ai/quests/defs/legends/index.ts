@@ -219,8 +219,8 @@ function trialsKit(snap: QuestSnapshot): QuestStep | null {
         ?? gateKit(snap);
 }
 
-// Why: the demon opens on a tenth of the bar, and a flicked prayer spends points only until it finds his beat, so the doses are for that and for a second foe on the account.
-const FIGHT_POTS = 2;
+// Why: the demon opens on a tenth of the bar, and a flicked prayer spends points only until it finds his beat, so one dose, about 18 points, is enough and the flask's other three are for a second foe on the account or a beat it loses.
+const FIGHT_POTS = 1;
 
 // Why: Summoning drains 90% Prayer, so reserve a potion slot before filling remaining space with food.
 
