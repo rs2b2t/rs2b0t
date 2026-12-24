@@ -36,7 +36,7 @@ beforeEach(() => {
     };
     restores = [
         spyOn(performance, 'now').mockImplementation(() => clock),
-        spyOn(Execution, 'delayTicks').mockImplementation(async ticks => { clock += ticks * 600; return true; }),
+        spyOn(Execution, 'delayTicks').mockImplementation(async ticks => { clock += ticks * 600; }),
         spyOn(Execution, 'delayUntil').mockImplementation(async (cond, ms = 0) => {
             if (cond()) return true;
             clock += ms;

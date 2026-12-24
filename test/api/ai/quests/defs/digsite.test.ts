@@ -72,7 +72,7 @@ describe('Digsite decide — gates', () => {
 });
 
 describe('Digsite decide — the shopping round after the Curator', () => {
-    const PURSE = Array.from({ length: 200 }, () => DIG_ID.COINS);
+    const PURSE: number[] = Array.from({ length: 200 }, () => DIG_ID.COINS);
     const KIT = [DIG_ID.VIAL, DIG_ID.PESTLE, DIG_ID.TINDERBOX, DIG_ID.CHISEL, DIG_ID.CUP_OF_TEA];
     const stamped = (invIds: number[], bankIds: number[] = []): QuestStep =>
         decide(snap({ stage: DIG_STAGE.STAMPING, invIds: [DIG_ID.STAMPED_LETTER, ...invIds], bankIds }));
