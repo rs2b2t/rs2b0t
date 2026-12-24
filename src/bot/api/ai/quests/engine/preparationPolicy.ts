@@ -31,6 +31,8 @@ const SUPPLIES: Readonly<Record<string, readonly Supply[]>> = {
     legends: supplies('Rune axe', 'Lockpick', 'Unpowered orb', ['Cosmic rune', 3], ['Prayer potion(4)', 3])
 };
 const FOOD_COUNTS: Readonly<Record<string, number>> = {
+    // Why: only a low account carries food through Clock Tower, and the module draws it.
+    cog: 0,
     squire: 8, haunted: 8, hunt: 8, blackarmgang: 8, gobdip: 8, demon: 8,
     blackknight: 8, druid: 8, zanaris: 8, itwatchtower: 8, junglepotion: 8,
     tbwt: TB_FOOD_TARGET, zombiequeen: 8, elemental_workshop: 8, troll: 8, eadgar: 8,

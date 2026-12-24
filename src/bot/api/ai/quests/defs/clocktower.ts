@@ -519,8 +519,6 @@ export const clocktower: QuestModule = {
     bank: BANK,
     hops: HOPS,
     tools: ['cog', 'rat poison', 'bucket', 'bucket of water'],
-    // Why: only a low account carries food, and it draws its own, so preparation has none to fetch.
-    food: 0,
     sustain: { foods: QUEST_RATIONS, eatBelowHp: 0.5 },
     // Why: nothing here has to be killed, and with the option on an account that stands still for a bite fights whatever hits it and walks after it.
     autoRetaliate: false,
