@@ -100,6 +100,7 @@ export const scorpcatcher: QuestModule = {
     food: FOOD_FLOAT,
     // Why: the 10-bar barcrawl is the only way past the outpost gate and the Karamja antipoison is 2 ferry fares on top, both from the engine's coin float.
     coinFloat: Math.max(1000, BARCRAWL_GP * 2 + ANTIPOISON_GP),
+    melee: true,
     tools: [CAGE_NAME, SC_ITEM.DUSTY_KEY, SC_ITEM.JAIL_KEY, BARCRAWL_CARD, ...ANTIPOISON_DOSES],
     sustain: { foods: TAVERLEY_FOODS, eatBelowHp: 0.6 },
     readProgress: readScorpionProgress,

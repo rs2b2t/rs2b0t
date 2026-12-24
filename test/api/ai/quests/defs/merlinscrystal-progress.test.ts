@@ -62,5 +62,5 @@ test('Merlin returns to Arthur after freeing Merlin without re-gathering bones',
 
 test('Merlin breaks the bound crystal without replacing consumed bones', () => {
     const step = decide({ ...snapshot(5), inv: new Map([['excalibur', 1]]) });
-    expect(step).toMatchObject({ kind: 'custom', name: 'summon Thrantax + break the crystal' });
+    expect(step).toMatchObject({ kind: 'custom', name: 'break the crystal' });
 });

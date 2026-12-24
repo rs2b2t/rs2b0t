@@ -59,6 +59,7 @@ import {
 import { handleSpecialCrossing } from './exec/specialCrossing.js';
 import { handleDungeonEntry } from './exec/dungeonEntry.js';
 import {
+    awaitLevelScene,
     awaitTransportLoc,
     findTransportLoc,
     matchesTransportLanding,
@@ -860,6 +861,12 @@ class WalkExecutorImpl {
         let walkClickMark: number | null = null;
         /** Player tile when that walk was issued. CANT_REACH only counts if still here. */
         let walkClickAt: WorldTile | null = null;
+        /** True while that click's map flag should still stand somewhere ahead of us. */
+        let walkFlagged = false;
+        const flagAhead = (from: WorldTile): boolean => {
+            const flag = reader.mapFlag();
+            return flag !== null && (flag.x !== from.x || flag.z !== from.z);
+        };
         /** Server tick of last tile change (stall = no move for pathFollow.stallTicks). */
         let lastMoveTick = BotHost.tickCount;
         const follow = this.pathFollow;
@@ -903,6 +910,14 @@ class WalkExecutorImpl {
                 walkClickMark = null;
                 walkClickAt = null;
                 return 'repath';
+            }
+
+            // Why: a server that takes no walk click (a script still holds the player) clears the map flag, and the flag of a click it took stands until arrival.
+            if (walkClickAt !== null && walkFlagged && reader.mapFlag() === null && !reader.inCombat()) {
+                log(`server refused the walk click toward path idx ${clickIdx} — clicking again`);
+                walkClickMark = null;
+                walkClickAt = null;
+                clickIdx = -1;
             }
 
             if (isArrived(me, dest, radius, Reachability.arrivalProbe())) {
@@ -1035,6 +1050,7 @@ class WalkExecutorImpl {
                         if (Input.walk(local.lx, local.lz)) {
                             walkClickMark = mark;
                             walkClickAt = { x: me.x, z: me.z, level: me.level };
+                            walkFlagged = flagAhead(me);
                             this.publishClientWalkSegment(me, tiles[recover]!);
                             clickIdx = recover;
                             clicks++;
@@ -1142,6 +1158,7 @@ class WalkExecutorImpl {
                     if (ok) {
                         walkClickMark = mark;
                         walkClickAt = { x: me.x, z: me.z, level: me.level };
+                        walkFlagged = flagAhead(me);
                         this.publishClientWalkSegment(me, t);
                     }
                     return ok;
@@ -1330,7 +1347,8 @@ class WalkExecutorImpl {
             if (crossed) {
                 if (transport.toLevel !== undefined) {
                     // docs/decisions/level-change-lag.md
-                    await Execution.delayTicks(2);
+                    if (this.pathFollow.stairsOnScene) await awaitLevelScene();
+                    else await Execution.delayTicks(2);
                 }
                 log(`${transport.action} ${transport.locName} at (${transport.locX},${transport.locZ}) ok`);
                 await this.settleShortcutLanding(transport, step, log);

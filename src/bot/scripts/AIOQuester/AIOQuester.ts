@@ -5,6 +5,7 @@ import { resolveNodeId } from '../../../client/config/worlds.js';
 import { TaskBot, type Task } from '../../api/bot/Bot.js';
 import { EventSignal } from '../../api/execution/EventSignal.js';
 import { Execution } from '../../api/execution/Execution.js';
+import { setPathFollowDefaults, type PathFollowOverrides } from '../../event/webwalk/pathFollowPolicy.js';
 import { Trade } from '../../api/trade/Trade.js';
 import { SOA_ID } from '../../api/ai/quests/defs/shieldofarrav/areas.js';
 import { HERO_ID } from '../../api/ai/quests/defs/heroquest/areas.js';
@@ -63,6 +64,12 @@ const QUEST_OPTION_IDS = QUEST_DEFS
     .sort((a, b) => QUEST_OPTION_LABELS[a].localeCompare(QUEST_OPTION_LABELS[b]));
 
 const FALLBACK_FOOD = 'Lobster';
+
+/** From a finished step to the next: time to read the rest of the tick's packets, and still early enough for the click to make the next tick. */
+const NEXT_STEP_MS = 100;
+
+/** Quests lead through doors and up stairs all the time, so their walks go on as soon as the door is open or the new level is there. */
+const QUEST_WALKS: PathFollowOverrides = { doorStepTicks: 0, stairsOnScene: true };
 
 /** Panel pixels the button row needs, held back from any list that fills the panel. */
 const FOOTER_H = 26;
@@ -208,6 +215,7 @@ export default class AIOQuester extends TaskBot {
         applyLegendsSettings({ reward: this.settings.str('legendsReward', 'Prayer') });
         // Why: the server runs one op per tick and drops the rest, so a pass spends its tick on food or on prayer, never both, and food wins, as the fight it is losing is measured in hitpoints.
         this.restoreQuestHooks();
+        setPathFollowDefaults(QUEST_WALKS);
 
         const queueNames = QUEST_DEFS.filter(d => this.picked.has(d.record.id)).map(d => d.record.name);
         this.log(`AIOQuester, queue: ${queueNames.join(', ') || '(none)'}`);
@@ -224,6 +232,11 @@ export default class AIOQuester extends TaskBot {
         this.add(market, new ContinueDialog(), new EatFood(this), this.engine);
     }
 
+    override async loop(): Promise<number | void> {
+        await super.loop();
+        if (this.engine?.takeStepDone()) return NEXT_STEP_MS;
+    }
+
     private restoreQuestHooks(): void {
         Sustain.set(async () => {
             if (this.shouldEat()) {
@@ -238,6 +251,7 @@ export default class AIOQuester extends TaskBot {
 
     override async onStop(): Promise<void> {
         TamayuMarket.offer = undefined;
+        setPathFollowDefaults(null);
         this.partnerships?.stop();
         this.partnerships = null;
         this.engine = null;

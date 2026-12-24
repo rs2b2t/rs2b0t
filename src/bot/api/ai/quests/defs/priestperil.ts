@@ -573,6 +573,7 @@ export const priestperil: QuestModule = {
     bank: new Tile(3253, 3420, 0),
     food: 8,
     grind: ['temple guardian', 'monk of zamorak'],
+    melee: true,
     tools: ['golden key', 'iron key', 'bucket', 'wolfbane', 'rune essence', 'pickaxe', 'coins'],
     gather: {
         'bucket': gatherBucket

@@ -25,6 +25,7 @@ export interface QuestModule {
     gather?: Record<string, (snap, need) => QuestStep>;
     tools?: string[];
     ownsInventory?: boolean;                  // module manages every loadout itself
+    melee?: boolean;                          // plain melee fight: arm an idle hand first
     recover?: (tile: WorldTile) => QuestStep | null;
     resumeAt?: (tile: WorldTile) => boolean;
     pockets?: readonly QuestPocket[];         // places no walk leaves, with their way out

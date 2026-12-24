@@ -32,8 +32,9 @@ export { COIN_FLOAT };
 import { nextQuest, queueRows, type QueueRow } from './queue.js';
 import { resumePreparation } from './resumePreparation.js';
 import type { QuestIncident, QuestModule, QuestProgress, QuestSnapshot, QuestStep } from './types.js';
-import { NO_PROGRESS_PARK, NO_PROGRESS_WARN, ProgressWatchdog, progressSignature } from './watchdog.js';
+import { NO_PROGRESS_PARK, NO_PROGRESS_WARN, ProgressWatchdog, carriedSignature, progressSignature } from './watchdog.js';
 import { PRAYER_POTION, prayerUpkeep } from '../prayer.js';
+import { bladeForHand } from '../weapons.js';
 import { FAIL_WARN, StepTracker, formatDuration, formatTile, invDelta } from './trace.js';
 import { GameMessages } from '../../../chatbox/gameMessages.js';
 import { QuestBankReset } from './recovery.js';
@@ -74,6 +75,9 @@ const RETREAT_GIVE_UP = 4;
 
 /** Bank trips to try emptying the pack before a quest starts on whatever it is carrying. */
 const FRESH_GIVE_UP = 3;
+
+/** Steps to spend on a blade for the fights: one to draw it, one to wield it and one to try again; a refused wield must not hold the quest. */
+const ARM_TRIES = 3;
 
 /** How long a tile whose banks the planner routed to is not asked again after another failed bank walk. */
 const ROUTABLE_RECHECK_MS = 60_000;
@@ -180,6 +184,7 @@ export class QuestEngine implements Task {
     private readonly freshenTries = new Map<string, number>();
     private readonly foodDrawn = new Set<string>();
     private readonly potionsDrawn = new Set<string>();
+    private readonly armTries = new Map<string, number>();
     private readonly coinsDrawn = new Set<string>();
     private readonly foodRedrawn = new Set<string>();
     private readonly bankedDraws = new Map<string, Map<number, number>>();
@@ -211,6 +216,7 @@ export class QuestEngine implements Task {
     private readonly tracker = new StepTracker();
     private tick = 0;
     private failStreak = 0;
+    private stepDone = false;
     private readonly prepared = new Set<string>();
     private readonly deathCounts = new Map<string, number>();
     private readonly restartCounts = new Map<string, number>();
@@ -246,7 +252,17 @@ export class QuestEngine implements Task {
         return !ChatDialog.canContinue() && Game.tile() !== null;
     }
 
+    // Why: a talk ends a tick after its last page, and a changed pack is the result a step waited for; a step that only walked or clicked may still need the tick.
+
+    /** True once after a step whose result is in; the next one may start in the same tick. */
+    takeStepDone(): boolean {
+        const done = this.stepDone;
+        this.stepDone = false;
+        return done;
+    }
+
     async execute(): Promise<void> {
+        this.stepDone = false;
         try {
             await this.tickQuest();
         } catch (error) {
@@ -510,7 +526,8 @@ export class QuestEngine implements Task {
         }
 
         let step: QuestStep;
-        if (!inQuestArea && !this.deposited.has(id)) {
+        const arm = inQuestArea || this.provisioned.has(id) ? null : this.armStep(module, id, snap);
+        if (!arm && !inQuestArea && !this.deposited.has(id)) {
             const foodName = this.host.foodItem()?.toLowerCase();
             const keep = [
                 ...module.record.items.map(i => i.name.toLowerCase()),
@@ -540,7 +557,9 @@ export class QuestEngine implements Task {
                 return;
             }
         }
-        if (!inQuestArea && !this.provisioned.has(id)) {
+        if (arm) {
+            step = arm;
+        } else if (!inQuestArea && !this.provisioned.has(id)) {
             const plan = planProvisioning(snap.journal === 'inProgress' && this.host.prepare ? [] : module.record.items, snap.inv, this.lastBankCounts, equipmentCounts());
             // Why: restoring the float after every purchase made a 10gp gate emit withdraw Coins every tick while egg/milk/flour were outstanding.
             const coinPlan = coinFloatPlan(
@@ -808,6 +827,7 @@ export class QuestEngine implements Task {
 
         if (advancesWorld(step) && !partnerWaiting) {
             const after = this.buildSnapshot(module, stage, progress);
+            this.stepDone = ok && (step.kind === 'talk' || carriedSignature(after) !== carriedSignature(snap));
             const signature = progressSignature(after);
             const combatActive = this.combatAdvancing(after);
             if (combatActive) {
@@ -1087,6 +1107,19 @@ export class QuestEngine implements Task {
         return draw ? { ...draw, bank: bankFor(module) } : step;
     }
 
+    /** The next step to a blade in an idle hand before a melee quest is provisioned, null when there is none to take. */
+    private armStep(module: QuestModule, id: string, snap: QuestSnapshot): QuestStep | null {
+        const tries = this.armTries.get(id) ?? 0;
+        const arm = module.melee && tries < ARM_TRIES ? bladeForHand(snap) : null;
+        if (!arm) return null;
+        this.armTries.set(id, tries + 1);
+        // Why: the staff that left the hand, or a blade the server refused, would cost a pack slot until the quest ends, so the spillover deposit looks again.
+        this.deposited.delete(id);
+        return arm.inPack
+            ? { kind: 'equip', item: arm.blade.name }
+            : { kind: 'withdraw', items: [{ name: arm.blade.name, id: arm.blade.id, qty: 1 }], bank: bankFor(module) };
+    }
+
     private noteEngineDraw(id: string, step: QuestStep, ok: boolean, before: QuestSnapshot): void {
         if (step.kind === 'deposit' && step.room !== undefined) {
             const names = new Map<string, number>();
@@ -1120,6 +1153,7 @@ export class QuestEngine implements Task {
         this.foodRedrawn.delete(id);
         this.bankedDraws.delete(id);
         this.bankedDrawFailed.delete(id);
+        this.armTries.delete(id);
         this.roomNotes.clear();
     }
 

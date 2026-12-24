@@ -380,6 +380,7 @@ export const demonslayer: QuestModule = {
         'bucket of water': fillBucket,
         'bones': () => customStep('grind bones', grindGoblins)
     },
+    melee: true,
     tools: ['key', 'silverlight', 'bucket', 'bones', 'coins'],
     decide
 };

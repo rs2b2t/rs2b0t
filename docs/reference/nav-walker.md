@@ -78,6 +78,9 @@ the destination is unreachable, reporting `'arrived' | 'closest' |
 `classifyReason` separates "ran out of budget" from "failed", so a caller can tell a
 slow route from an impossible one.
 
+A walk click that the server refuses, while a script still holds the player, is no stall: the server
+clears the map flag (`reader.mapFlag()`), and the walker clicks again at its next look.
+
 ## Tuning constants
 
 The top of [`WalkExecutor.ts`](../../src/bot/event/webwalk/WalkExecutor.ts) is a block of bare

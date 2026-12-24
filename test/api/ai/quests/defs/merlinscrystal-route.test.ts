@@ -17,10 +17,12 @@ import { stubProps } from '../../../../lib/stubSingletons.js';
 const ALTAR = new Tile(3239, 3607, 0);
 const SYMBOL = new Tile(2780, 3515, 0);
 const TOWER = new Tile(2769, 3493, 0);
+/** The jeweller's door in Port Sarim, where the beggar hands Excalibur over. */
+const BEGGAR = new Tile(3016, 3246, 0);
 
-for (const scenario of ['round trip', 'blocked outbound', 'blocked return', 'retry at altar']) {
+for (const scenario of ['round trip', 'blocked outbound', 'blocked return', 'retry at altar', 'bound crystal still whole']) {
     test(`Merlin's altar route stays safe: ${scenario}`, async () => {
-        let tile = scenario === 'retry at altar' ? ALTAR : new Tile(2767, 3494, 2);
+        let tile = scenario === 'retry at altar' ? ALTAR : BEGGAR;
         const walks: { from: Tile; dest: Tile; options?: WalkResilientOptions }[] = [];
         const walk: typeof Traversal.walkResilient = async (dest, options) => {
             walks.push({ from: tile, dest: Tile.from(dest), options });
@@ -53,11 +55,12 @@ for (const scenario of ['round trip', 'blocked outbound', 'blocked return', 'ret
             })
         ];
         try {
-            const step = decide({ journal: 'inProgress', stage: 4, inv: new Map([['excalibur', 1], ['lit black candle', 1], ['bat bones', 1]]), worn: new Set(), noProgress: 0, bankCoins: 0 });
+            const bound = scenario === 'bound crystal still whole';
+            const step = decide({ journal: 'inProgress', stage: bound ? 5 : 4, inv: new Map([['excalibur', 1], ['lit black candle', 1], ['bat bones', 1]]), worn: new Set(), noProgress: 0, bankCoins: 0 });
             if (step.kind !== 'custom') throw new Error('expected summoning step');
             await step.run(() => {});
             const journeys = walks.filter(walk => [ALTAR, SYMBOL, TOWER].some(tile => tile.equals(walk.dest)));
-            expect(journeys.length).toBe(scenario === 'blocked outbound' ? 1 : scenario === 'retry at altar' ? 3 : 2);
+            expect(journeys.map(walk => walk.dest)).toEqual(bound ? [TOWER] : scenario === 'blocked outbound' ? [ALTAR] : [ALTAR, SYMBOL]);
             const pack = 'out/collision.lcnav.gz';
             const finder = existsSync(pack) ? new PathFinder(gunzipSync(readFileSync(pack))) : null;
             if (finder) loadDefaultNavEdges(finder);

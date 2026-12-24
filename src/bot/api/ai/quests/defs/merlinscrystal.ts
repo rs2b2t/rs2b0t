@@ -552,21 +552,16 @@ async function getExcalibur(log: (m: string) => void): Promise<boolean> {
     return Inventory.contains(EXCALIBUR);
 }
 
-async function summonAndBreak(log: (m: string) => void): Promise<boolean> {
-    const outcome = await tryBreakCrystal(log);
-    if (outcome === 'fail') {
+async function breakCrystal(log: (m: string) => void): Promise<boolean> {
+    if ((await tryBreakCrystal(log)) !== 'broke') {
         return false;
     }
     await descendTower(log);
-    if (outcome === 'broke') {
-        if (!(await gotoNpc(KING_ARTHUR, [], log))) {
-            return false;
-        }
-        await talkThrough('King Arthur', KING_ARTHUR.prefer, log);
-        return true;
+    if (!(await gotoNpc(KING_ARTHUR, [], log))) {
+        return false;
     }
-    await summonThrantax(log);
-    return false;
+    await talkThrough('King Arthur', KING_ARTHUR.prefer, log);
+    return true;
 }
 
 export async function tryBreakCrystal(log: (m: string) => void): Promise<'broke' | 'need-summon' | 'fail'> {
@@ -606,6 +601,7 @@ export async function tryBreakCrystal(log: (m: string) => void): Promise<'broke'
 }
 
 async function summonThrantax(log: (m: string) => void): Promise<boolean> {
+    await descendTower(log);
     if (!(await Traversal.walkTo(CHAOS_ALTAR_STAND, { radius: 2, timeoutMs: 600_000, avoidZones: ALTAR_AVOID_ZONES, log }))) {
         return false;
     }
@@ -697,7 +693,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
     }
     if (snap.stage === 5) {
         return hasExcalibur
-            ? customStep('summon Thrantax + break the crystal', summonAndBreak)
+            ? customStep('break the crystal', breakCrystal)
             : customStep('get Excalibur (Lady of the Lake + Beggar)', getExcalibur);
     }
     const hasUnlit = has(snap, UNLIT_CANDLE);
@@ -720,7 +716,8 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (!hasExcalibur) {
         return customStep('get Excalibur (Lady of the Lake + Beggar)', getExcalibur);
     }
-    return customStep('summon Thrantax + break the crystal', summonAndBreak);
+    // Why: until Thrantax is bound a dark force protects the crystal, so the altar comes straight after Excalibur and the tower last.
+    return customStep('summon Thrantax', summonThrantax);
 }
 
 export const merlinscrystal: QuestModule = {
@@ -735,6 +732,7 @@ export const merlinscrystal: QuestModule = {
         'tinderbox': s => buyOrWait(s, { kind: 'buy', item: 'Tinderbox', qty: 1, shop: RIMMINGTON_SHOP, estGp: 15 }),
         'bucket': s => buyOrWait(s, { kind: 'buy', item: 'Bucket', qty: 1, shop: RIMMINGTON_SHOP, estGp: 15 })
     },
+    melee: true,
     tools: ['excalibur', 'black candle', 'lit black candle', 'bat bones', 'bucket of wax', 'bucket', 'insect repellent', 'bread', 'tinderbox', 'coins', 'rune mace'],
     decide
 };
