@@ -101,6 +101,8 @@ export const fishingcontest: QuestModule = {
     tools: TOOLS,
     // Literals; this object is built at import, when QuestFood.name still holds its default.
     sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.5 },
+    // Why: nothing here has to be killed, and with the option on an account that stands still for a dig or a bite fights whatever hits it and walks after it.
+    autoRetaliate: false,
     readStage: readFishingContestStage,
     warnReadiness: () =>
         'Fishing Contest walks over White Wolf Mountain — its level 64 and 73 wolves stay aggressive below 146 combat',
