@@ -58,6 +58,13 @@ Twelve, and only the first three are quest facts.
   called "Ogre spit-roast"; `chompybird_spitroast_empty` is the only one with an `oplocu`.
   The cabbage patch is the opposite problem. It carries no `name=` at all, so the client
   menu reads null and a name query finds nothing. Both are matched by loc id.
+- **The wolves by the toad pool do come to you.** Their hunt is `cowardly`: it takes any
+  account below twice their level (combat 128) within two tiles. Wolves and ogres only
+  melee, so `pray: { protect: 'melee' }` takes every blow from Prayer 43 up. It declares
+  no potions, since a kill is over long before the points are.
+- **A Drop sent while the account is delayed is thrown away.** The toad stays in the pack
+  and nothing says so. One lost click used to fail the whole bait step, and the next try
+  began with the walk back; it is clicked up to three times now.
 
 ## See also
 
