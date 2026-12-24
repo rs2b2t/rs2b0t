@@ -9,6 +9,7 @@ import { Locs } from '../../../locs/Locs.js';
 import { Npcs, talkOp, type Npc } from '../../../npcs/Npcs.js';
 import { Traversal } from '../../../walking/Traversal.js';
 import type { WorldTile } from '../../../../adapter/ClientAdapter.js';
+import { DIALOG_GAP_MS, talkGapMs } from './talkPauses.js';
 
 export { talkOp };
 
@@ -184,9 +185,6 @@ export async function gotoNpc(stop: NpcStop, hops: LadderHop[], log: (m: string)
     return npcNear();
 }
 
-/** A page turn's worth of quiet; a scene that walks an npc about wants its stop to name more. */
-const DIALOG_GAP_MS = 1500;
-
 export async function afterDialogueAction(advanced: boolean, fallbackTicks: number): Promise<void> {
     if (advanced && (ChatDialog.canContinue() || ChatDialog.options().length > 0)) return;
     await Execution.delayTicks(fallbackTicks);
@@ -251,7 +249,7 @@ export async function openDialogue(npcName: string, log: (m: string) => void): P
     return true;
 }
 
-export async function talkThrough(npcName: string, prefer: string[], log: (m: string) => void, gapMs?: number): Promise<boolean> {
+export async function talkThrough(npcName: string, prefer: string[], log: (m: string) => void, gapMs = talkGapMs(npcName)): Promise<boolean> {
     if (!(await openDialogue(npcName, log))) {
         return false;
     }
