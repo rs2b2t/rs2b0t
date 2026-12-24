@@ -33,8 +33,8 @@ const AGGIE_BLUE: NpcStop = { npc: 'Aggie', anchor: AGGIE_ANCHOR, leash: 6, pref
 const WYSON: NpcStop = { npc: 'Wyson the gardener', anchor: new Tile(3027, 3379, 0), leash: 10, prefer: ["I'm looking for woad leaves.", 'How about 20 coins?'] };
 
 const WOAD_GP = 20;
-/** The woad ahead of time must not eat the berries' and Aggie's coins: 25 for 3 berries, 5 for each dye. */
-const WOAD_AHEAD_GP = WOAD_GP + 25 + 15;
+// Why: the shop step for the berries turns back with fewer than 60 coins, so the woad is bought ahead of them only by a purse that keeps those.
+const WOAD_AHEAD_GP = WOAD_GP + 60;
 
 const ONION_PATCH = new Tile(3188, 3267, 0);
 const VARROCK_FUNDING_MAN = new Tile(3240, 3405, 0);
@@ -351,6 +351,14 @@ function bankedDyeSupplies(snap: QuestSnapshot, dye: 'Orange dye' | 'Blue dye'):
         : null;
 }
 
+// Why: the quest wants the blue dye as well, so what the bank holds for it comes out in the same visit and the woad is not bought twice.
+function orangeDyeStep(snap: QuestSnapshot): QuestStep {
+    const blueToo = !has(snap, 'blue dye');
+    return bankedDyeSupplies(snap, 'Orange dye')
+        ?? (blueToo ? bankedDyeSupplies(snap, 'Blue dye') : null)
+        ?? customStep('make orange dye', log => makeOrangeDye(log, blueToo));
+}
+
 async function buyWoad(log: (m: string) => void): Promise<boolean> {
     if (!(await gotoNpc(WYSON, [], log))) {
         return false;
@@ -434,14 +442,6 @@ async function makeOrangeDye(log: (m: string) => void, blueToo = false): Promise
         return Execution.delayUntil(() => Inventory.contains('Yellow dye'), 8000);
     }
     return executeStep({ kind: 'useOn', item: 'Red dye', targetKind: 'item', target: 'Yellow dye', anchor: AGGIE_ANCHOR, product: 'Orange dye' }, [], log);
-}
-
-// Why: the quest wants the blue dye as well, so what the bank holds for it comes out in the same visit and the woad is not bought twice.
-function orangeDyeStep(snap: QuestSnapshot): QuestStep {
-    const blueToo = !has(snap, 'blue dye');
-    return bankedDyeSupplies(snap, 'Orange dye')
-        ?? (blueToo ? bankedDyeSupplies(snap, 'Blue dye') : null)
-        ?? customStep('make orange dye', log => makeOrangeDye(log, blueToo));
 }
 
 export function decide(snap: QuestSnapshot): QuestStep {

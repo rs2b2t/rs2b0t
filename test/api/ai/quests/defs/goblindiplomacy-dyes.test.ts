@@ -84,7 +84,7 @@ describe('the dyes of Goblin Diplomacy', () => {
     });
 
     test('a purse too small for the woad on top leaves it for after the orange dye, as before', async () => {
-        const { visits } = await gatherDyes([['coins', 50]], GOBLIN_VILLAGE);
+        const { visits } = await gatherDyes([['coins', 79]], GOBLIN_VILLAGE);
         expect(visits).toEqual(['Wydin', 'Onion', 'Aggie', 'Wyson the gardener', 'Aggie']);
     });
 

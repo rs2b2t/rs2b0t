@@ -1,3 +1,4 @@
+import type { WorldTile } from '../../../../../adapter/ClientAdapter.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
@@ -11,7 +12,7 @@ const RESTOCK_TICKS = 100;
 const SPAWNS = [new Tile(3267, 3371, 0), new Tile(3271, 3366, 0), new Tile(3278, 3374, 0)];
 
 /** True beside the bushes southeast of Varrock, where nobody walks to the shop first. */
-export function nearRedberrySpawns(here: Tile | null): boolean {
+export function nearRedberrySpawns(here: WorldTile | null): boolean {
     return here !== null && here.level === 0 && SPAWNS[0]!.distanceTo(here) <= 24;
 }
 
