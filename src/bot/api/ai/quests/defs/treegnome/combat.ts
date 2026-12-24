@@ -166,7 +166,7 @@ export async function killTheWarlord(log: (m: string) => void): Promise<boolean>
     }, log);
 }
 
-/** The levels at which rune armour and a rune scimitar beat him without a prayer. */
+/** The levels at which rune armour, a rune scimitar and eight lobsters beat him nine times in ten without a prayer, by the server's hit rolls. */
 const WARLORD_LEVEL = 40;
 
 /** An account he would kill in melee: it casts at him, and runs past his commanders. */

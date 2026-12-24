@@ -172,7 +172,7 @@ async function reachChestFloor(low: boolean, log: (m: string) => void): Promise<
     return climbLadder(TG_TILE.LADDER_STAND, TG_LOC.LADDER_UP, 'Climb-up', () => inChestFloor(Game.tile()), log);
 }
 
-// Why: a commander hits for up to 5 every four ticks and lets go of who is more than four tiles from where he stands, so he costs the run a few blows and a fight would cost a low account its life.
+// Why: a commander hits for up to 5 every four ticks and lets go of who is more than four tiles from where he spawns, so he costs the run a few blows and a fight would cost a low account its life.
 
 /** Breach to orb: the leg reports the orb, and the next pass walks it out. A low account runs past both commanders. */
 export async function takeTheOrb(low: boolean, log: (m: string) => void): Promise<boolean> {
