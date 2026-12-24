@@ -67,6 +67,18 @@ export const KNOWN_DANGER_ZONES: readonly KnownDangerZone[] = [
             { minX: 3108, maxX: 3134, minZ: 3236, maxZ: 3262, level: 0 },
             { minX: 3114, maxX: 3140, minZ: 3235, maxZ: 3261, level: 0 }
         ]
+    },
+    {
+        id: 'baxtorian-moss-giants',
+        label: 'Moss giants south of Baxtorian Falls',
+        automatic: true,
+        avoidAtOrBelowCombat: 84,
+        allowWhenEndpointInside: true,
+        help:
+            'Four level-42 moss giants hunt players between Baxtorian Falls and East Ardougne. '
+            + 'Avoid as transit for combat 84 and below, but permit fights inside.',
+        // Why: each giant wanders 3 tiles from its spawn and hunts 2 tiles further, up to twice its own level; the road round them is at most 25 tiles longer.
+        rects: [{ minX: 2544, maxX: 2561, minZ: 3396, maxZ: 3414, level: 0 }]
     }
 ];
 

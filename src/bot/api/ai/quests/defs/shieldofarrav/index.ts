@@ -25,6 +25,14 @@ function gang(): ArravGang {
     return cachedGang;
 }
 
+// Why: Katrine's task needs a key that only a Phoenix partner can hand over, and Phoenix takes an account that has nobody.
+function certificateAlone(snap: QuestSnapshot, stage: number): boolean {
+    return ArravConfig.gang === 'random'
+        && ArravConfig.partner.trim().length === 0
+        && stage < SOA_STAGE.TRAMP_TOLD
+        && certsHeld(snap) + certsBanked(snap) > 0;
+}
+
 /** Test seam: the gang is memoised for the process, and a test that changes the setting has to clear it. */
 export function resetGangCache(): void {
     cachedGang = null;
@@ -36,7 +44,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
 }
 
 function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
-    const mine = gang();
+    const mine = certificateAlone(snap, stage) ? 'phoenix' : gang();
     // Why: `ownsInventory` skips the engine's provisioning, so nothing else opens a booth and a banked certificate or traded store key stays invisible until one read.
     if (!snap.bankKnown) {
         return { kind: 'scanBank' };
@@ -80,7 +88,9 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         return handoffStep(handoff, mine);
     }
 
-    const certs = certStep(snap, mine);
+    // Why: the king pays members of either gang only, so a certificate from another player waits until the account has joined one.
+    const joined = stage === SOA_STAGE.PHOENIX_JOINED || stage === SOA_STAGE.BLACKARM_JOINED;
+    const certs = joined ? certStep(snap, mine) : null;
     if (certs) {
         return certs;
     }

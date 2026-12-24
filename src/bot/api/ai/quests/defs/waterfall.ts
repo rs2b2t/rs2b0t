@@ -106,6 +106,9 @@ const LOC = {
 } as const;
 
 const ARDOUGNE_BANK = new Tile(2616, 3332, 0);
+const DRAYNOR_BANK = new Tile(3093, 3243, 0);
+/** East of White Wolf Mountain, from where the way to the falls leads through Port Sarim. */
+const EAST_SIDE_X = 2880;
 const AEMAD_SHOP = { npc: 'Aemad', anchor: new Tile(2614, 3293, 0) };
 const BETTY_SHOP = { npc: 'Betty', anchor: new Tile(3012, 3259, 0) };
 const ARDOUGNE_MAN = new Tile(2614, 3318, 0);
@@ -148,6 +151,8 @@ const ENTRY_DOOR_STAND = new Tile(2575, 9861, 0);
 const BAXTORIAN_CRATE_STAND = new Tile(2588, 9888, 0);
 const SOUTH_DOOR_STAND = new Tile(2568, 9892, 0);
 const SOUTH_DOOR_NORTH_STAND = new Tile(2568, 9894, 0);
+const KEY_USES = 3;
+const KEY_WAIT_MS = 4000;
 const PUZZLE_DOOR_STAND = new Tile(2566, 9900, 0);
 const PUZZLE_DOOR_NORTH_STAND = new Tile(2566, 9902, 0);
 const PILLAR_STAND = new Tile(2563, 9911, 0);
@@ -286,7 +291,7 @@ function remainingWaterfallCash(snap: QuestSnapshot): number {
         (total, rune) => total + Math.max(0, RUNE_TARGET - owned(snap, rune)) * RUNE_UNIT_BUDGET,
         0
     );
-    // Why: stage 0 can't buy runes yet, and a restart beside Betty still needs the later fare since the quest leaves and comes back west.
+    // Why: an account that starts in the west sails to Betty and back later, and one in the east pays the ship west out of the same fare.
     const runeFare = runes > 0 ? BETTY_RETURN_FARE : 0;
     return CASH_FLOAT + rope + runes + runeFare;
 }
@@ -603,6 +608,27 @@ function sourcePuzzleRunes(snap: QuestSnapshot): QuestStep | null {
     return { kind: 'buy', item: rune.name, qty: missing, shop: BETTY_SHOP, estGp: missing * RUNE_UNIT_BUDGET };
 }
 
+// Why: Betty's shop stands beside the ship west, and every other stop lies beyond it.
+// Why: runes left for the dungeon trip cost two more voyages in the middle of the quest, some 730 tiles.
+
+/** The puzzle runes for an account that has yet to sail west; null when it owns them, is there already or has no room. */
+function runesBeforeSailing(snap: QuestSnapshot): QuestStep | null {
+    if (!snap.tile || snap.tile.x < EAST_SIDE_X || (snap.freeSlots ?? 28) < RUNES.length + 1) return null;
+    const short = RUNES.map(rune => ({ rune, missing: RUNE_TARGET - owned(snap, rune) })).find(entry => entry.missing > 0);
+    if (!short) return null;
+    if (!snap.bankKnown) return { kind: 'scanBank' };
+    const purse = remainingWaterfallCash(snap);
+    // Why: an account that came from the west for its runes has already paid the boats east out of the same purse.
+    if (coinsHeld(snap) >= purse - BETTY_RETURN_FARE) {
+        return { kind: 'buy', item: short.rune.name, qty: short.missing, shop: BETTY_SHOP, estGp: short.missing * RUNE_UNIT_BUDGET };
+    }
+    // Why: an account that has been in the tomb banks its relics before it earns coins among the men.
+    if ((snap.stage ?? 0) >= WATERFALL_STAGE.ENTERED_TOMB && coinsHeld(snap) + banked(snap, ITEM.COINS) < purse) return null;
+    const draw = Math.min(purse - coinsHeld(snap), banked(snap, ITEM.COINS));
+    if (draw > 0) return { kind: 'withdraw', items: [{ name: ITEM.COINS.name, id: ITEM.COINS.id, qty: draw }] };
+    return ensureCoins(snap, purse, DRAYNOR_BANK);
+}
+
 function inventoryHasOutsideIds(snap: QuestSnapshot, keepIds: readonly number[]): boolean {
     if (snap.invIds) {
         return [...snap.invIds.keys()].some(id => !keepIds.includes(id));
@@ -847,12 +873,17 @@ async function barrelEscape(log: (message: string) => void): Promise<boolean> {
     return Execution.delayUntil(() => waterfallArea(Game.tile()) === 'mainland', 15_000);
 }
 
-async function crossKeyedDoor(stand: Tile, arrived: () => boolean, log: (message: string) => void): Promise<boolean> {
+// Why: a use that comes to nothing shows only as a door that stays shut, and at the south door every tick spent waiting for it is a fire giant's.
+export async function crossKeyedDoor(stand: Tile, arrived: () => boolean, log: (message: string) => void): Promise<boolean> {
     if (!(await Traversal.walkResilient(stand, { radius: 1, attempts: 3, timeoutMs: 90_000, log }))) return false;
-    const door = Locs.query().where(loc => loc.id === LOC.KEYED_DOOR).within(4).nearest();
-    const key = liveItem(ITEM.BAXTORIAN_KEY);
-    if (!door || !key || !(await key.useOn(door))) return false;
-    return Execution.delayUntil(arrived, 12_000);
+    for (let use = 0; use < KEY_USES && !EventSignal.pending(); use++) {
+        const door = Locs.query().where(loc => loc.id === LOC.KEYED_DOOR).within(4).nearest();
+        const key = liveItem(ITEM.BAXTORIAN_KEY);
+        if (!door || !key || !(await key.useOn(door))) return false;
+        if (await Execution.delayUntil(arrived, KEY_WAIT_MS)) return true;
+        log('the key did nothing on the door');
+    }
+    return false;
 }
 
 async function exitWaterfallDungeon(log: (message: string) => void): Promise<boolean> {
@@ -1321,6 +1352,8 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (snap.stage === undefined) return waitStep('Waterfall Quest journal stage unavailable');
 
     const area = waterfallArea(snap.tile);
+    const runes = snap.stage < WATERFALL_STAGE.RAISED_FLOOR ? runesBeforeSailing(snap) : null;
+    if (runes) return runes;
     switch (snap.stage) {
         case WATERFALL_STAGE.NOT_STARTED:
             return stageZero(snap, area);
@@ -1356,10 +1389,13 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
 export const waterfall: QuestModule = {
     record: questRecord('waterfall'),
-    bank: ARDOUGNE_BANK,
+    // Why: a pack is emptied before the quest starts, and doing that at East Ardougne sails past Betty without the coins for her runes.
+    bank: 'nearest',
     hops: WATERFALL_HOPS,
     tools: ['glarial', 'a key', 'rope', 'book on baxtorian', 'air rune', 'earth rune', 'water rune', 'coins'],
     ownsInventory: true,
+    // Why: nothing here has to be killed, and with the option on an account that stands still for a bite fights whatever hits it and walks after it.
+    autoRetaliate: false,
     readStage: readWaterfallStage,
     sustain: { foods: ['Cake', 'Bread', 'Chocolate slice'], eatBelowHp: 1 },
     decide

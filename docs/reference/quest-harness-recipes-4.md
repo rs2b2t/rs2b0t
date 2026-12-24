@@ -68,9 +68,10 @@ Three details govern this harness:
   branch, so the other half is only reachable on a resume, or with this flag.
 
 - **Stats are set to 70, not `~maxme`.** A maxed account hides reach and damage
-  problems, and nothing in Draynor Manor is aggressive anyway, the only
-  guaranteed damage in the quest is the 1 hp piranha bite from searching the
-  fountain before it has been poisoned.
+  problems. At 70 the only guaranteed damage in the quest is the 1 hp piranha
+  bite from searching the fountain before it has been poisoned. Up to combat 50
+  the level-25 skeleton in the closet attacks too, and the undead trees at the
+  front door hit anybody who passes, so a low-level run needs its food.
 - **The harness defaults to :8890.** Ernest is free-to-play; the shared bank
   seed helper uses noted deposits and verifies the food float before starting.
 

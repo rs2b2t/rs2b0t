@@ -21,6 +21,12 @@ two forms use ordinary Strike casts. Casting disables retaliation and staff auto
 melee equipment, and checks position, range and line of sight before each cast. Lost City keeps
 its existing Tree Spirit lure.
 
+The arena's beasts are two tiles wide, and the server steps such a body east or west first and
+north or south after that, never diagonally. One that chases from the south slides along under the
+rock and ends beside the cover, or below it out of sight. The lure calls the beast from
+`2600,3169` and holds that tile until the beast stands on the rows of the rock, 3166 to 3169.
+For a beast out of a spell's reach the account goes down that column, casts and comes back.
+
 ## Prayer
 
 A quest declaring `pray: { protect, potions }` holds that protection prayer through its fights.

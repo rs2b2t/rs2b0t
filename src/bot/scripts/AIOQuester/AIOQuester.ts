@@ -105,7 +105,7 @@ export const AIO_SETTINGS: SettingsSchema = {
         options: [...ARRAV_GANG_OPTIONS],
         label: 'Shield of Arrav gang',
         group: 'Shield of Arrav',
-        help: 'which gang to join; random picks one from a hash of the character name, so the same character always picks the same gang'
+        help: 'which gang to join; random picks one from a hash of the character name, so the same character always picks the same gang, except that a character with a certificate and no partner joins Phoenix'
     },
     arravPartner: {
         type: 'string',

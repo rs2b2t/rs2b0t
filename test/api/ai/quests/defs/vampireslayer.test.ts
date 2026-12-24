@@ -141,6 +141,16 @@ describe('Vampire Slayer stake and supply recovery', () => {
         expect(step.kind === 'buy' && step.item).toBe('Hammer');
     });
 
+    test('an account with less than the reserve and an empty bank still buys what it can pay', () => {
+        expect(customName(decide(snap({ stage: 2, inv: Array(25).fill('Coins') })))).toBe('buy Dr Harlow a Beer');
+
+        const hammer = decide(snap({ stage: 2, inv: ['Stake', 'Garlic', ...Array(150).fill('Coins')] }));
+        expect(hammer.kind === 'buy' && hammer.item).toBe('Hammer');
+
+        const poor = decide(snap({ stage: 2, inv: ['Stake', 'Garlic', 'Hammer', ...Array(150).fill('Coins')] }));
+        expect(poor.kind === 'wait' && poor.reason).toBe('need coins for Vampire Slayer supplies');
+    });
+
     test('recovers banked beer before buying a replacement', () => {
         const step = decide(snap({ stage: 2, bank: ['Beer'] }));
         expect(step.kind === 'withdraw' && step.items).toEqual([{ name: 'Beer', qty: 1 }]);

@@ -1,4 +1,4 @@
-import { actions, reader } from '../../../adapter/ClientAdapter.js';
+import { actions, reader, type WorldTile } from '../../../adapter/ClientAdapter.js';
 import Tile from '../../../geometry/Tile.js';
 import { DirectNavigator } from '../../../event/webwalk/DirectNavigator.js';
 import { Reachability } from '../../../event/webwalk/geometry/Reachability.js';
@@ -17,7 +17,13 @@ import { Traversal } from '../../walking/Traversal.js';
 import { strikeSpell } from './strike.js';
 
 export const ARENA_COVER = new Tile(2594, 3167, 0);
-export const ARENA_LURE = [new Tile(2598, 3167, 0), new Tile(2598, 3169, 0), new Tile(2594, 3169, 0), ARENA_COVER];
+const ARENA_CORNER = new Tile(2594, 3169, 0);
+/** Where the beast is called from and waited for, then round the north of the rock to the cover. */
+export const ARENA_LURE = [new Tile(2600, 3169, 0), ARENA_CORNER, ARENA_COVER];
+/** Ticks the first lure tile is held; the beast needs some twenty from the far end of the arena. */
+const DRAW_TICKS = 40;
+/** Ticks a cast may go unanswered, or a beast stand still, before it is called again. */
+const IDLE_TICKS = 6;
 export const DEMON_COVER = new Tile(2472, 9865, 0);
 export const EXPERIMENT_COVER = new Tile(2936, 3465, 0);
 export const EXPERIMENT_TRAP = new Tile(2937, 3466, 0);
@@ -27,9 +33,21 @@ export const atCover = (tile: Tile): boolean => {
     return here !== null && tile.equals(here);
 };
 
-export function castFromCover(spot: Tile, target: Npc): boolean {
+function bodyTile(target: Npc): WorldTile {
     const centre = target.networkTile();
-    const tile = { ...bodyOrigin(centre, target.size), level: centre.level };
+    return { ...bodyOrigin(centre, target.size), level: centre.level };
+}
+
+// Why: the server steps a body wider than one tile east or west while it can, then north or south, never diagonally.
+// Why: a beast that chases from the rows south of the rock slides past under it and comes up beside the cover.
+
+/** Whether a beast with its south-west corner here runs into the rock when it follows the account to the cover. */
+export function arenaDrawn(tile: { x: number; z: number }): boolean {
+    return tile.x >= 2596 && tile.z >= 3166 && tile.z <= 3169;
+}
+
+export function castFromCover(spot: Tile, target: Npc): boolean {
+    const tile = bodyTile(target);
     const distance = Math.max(tile.x - spot.x, spot.x - tile.x - target.size + 1,
         tile.z - spot.z, spot.z - tile.z - target.size + 1);
     if (tile.level !== spot.level || distance > 10 || distance < 1) return false;
@@ -37,6 +55,10 @@ export function castFromCover(spot: Tile, target: Npc): boolean {
     if (spot.equals(EXPERIMENT_COVER) && !EXPERIMENT_TRAP.equals(tile)) return false;
     return Reachability.lineOfSight(spot, tile, target.size);
 }
+
+/** The Strike the pack and the worn staff pay for; null when none. */
+const castableStrike = (): string | null =>
+    strikeSpell(Skills.effective('magic'), rune => Inventory.count(rune), Equipment.items().flatMap(item => item.name ? [item.name] : []));
 
 export async function readyStrikes(log: (m: string) => void): Promise<boolean> {
     Game.setAutoRetaliate(false);
@@ -50,29 +72,64 @@ export async function readyStrikes(log: (m: string) => void): Promise<boolean> {
         if (!item.name || /staff|amulet|cape|leather gloves|leather boots|robe|wizard/i.test(item.name)) continue;
         if (!(await Equipment.unequip(item.name))) { log(`need room to remove ${item.name} before casting`); return false; }
     }
-    return strikeSpell(Skills.effective('magic'), rune => Inventory.count(rune), Equipment.items().flatMap(item => item.name ? [item.name] : [])) !== null;
+    return castableStrike() !== null;
+}
+
+const walkOnto = (tile: Tile, log: (m: string) => void): Promise<boolean> =>
+    Traversal.walkResilient(tile, { radius: 0, attempts: 2, timeoutMs: 30_000, log });
+
+/** Turns the beast on the account with one cast, from the first tile down the lure's column that sees it. */
+async function callBeast(beast: Npc, log: (m: string) => void): Promise<boolean> {
+    const from = Array.from({ length: 10 }, (_, down) => ARENA_LURE[0]!.translate(0, -down)).find(tile => castFromCover(tile, beast));
+    const spell = castableStrike();
+    if (!from || !spell || (!atCover(from) && !(await walkOnto(from, log)))) return false;
+    const before = Inventory.count('Mind rune');
+    if (!(await Game.castOnNpc(spell, beast))) return false;
+    // Why: a step before the runes are gone cancels the cast, and each tick after that is one more within the beast's reach.
+    return Execution.delayUntilTicks(() => Inventory.count('Mind rune') < before, 5);
+}
+
+/** Holds the first lure tile until the rock will stop the beast. False when a random event cuts in. */
+async function drawBeast(find: () => Npc | null, log: (m: string) => void): Promise<boolean> {
+    const hold = ARENA_LURE[0]!;
+    let last: WorldTile | null = null;
+    let stepped = 0;
+    let called = -IDLE_TICKS - 1;
+    for (let tick = 0; tick < DRAW_TICKS; tick++) {
+        if (EventSignal.pending()) return false;
+        await Sustain.run();
+        const beast = find();
+        if (!beast) return true;
+        const body = bodyTile(beast);
+        if (body.x !== last?.x || body.z !== last.z) stepped = tick;
+        last = body;
+        const hunting = beast.targetsMe();
+        if (hunting && arenaDrawn(body)) return true;
+        const idle = tick - (hunting ? Math.max(stepped, called) : called);
+        if (idle > IDLE_TICKS && await callBeast(beast, log)) called = tick;
+        else if (atCover(hold) || !(await walkOnto(hold, log))) await Execution.delayTicks(1);
+    }
+    log('the beast did not come round to the rock');
+    return true;
 }
 
 export async function takeStrikeCover(spot: Tile, log: (m: string) => void, lureTarget?: () => Npc | null): Promise<boolean> {
     if (atCover(spot) && !lureTarget) return true;
-    const route = spot.equals(ARENA_COVER) ? ARENA_LURE : [spot];
-    for (const tile of route) {
+    const here = reader.serverTile() ?? Game.tile();
+    // Why: the short way off the cover, past the south of the rock, leads beside a beast that stands there.
+    const lure = here && here.x <= ARENA_CORNER.x ? [ARENA_CORNER, ...ARENA_LURE] : ARENA_LURE;
+    for (const tile of spot.equals(ARENA_COVER) ? lure : [spot]) {
         if (EventSignal.pending()) return false;
         await Sustain.run();
-        if (!(await Traversal.walkResilient(tile, { radius: 0, attempts: 2, timeoutMs: 30_000, log }))) return false;
-        if (tile.equals(ARENA_LURE[0]!)) {
-            const target = lureTarget?.();
-            if (target && castFromCover(tile, target)) {
-                if (!(await castStrike(tile, target, log))) return false;
-            }
-        }
+        if (!(await walkOnto(tile, log))) return false;
+        if (tile.equals(ARENA_LURE[0]!) && lureTarget && !(await drawBeast(lureTarget, log))) return false;
     }
     return atCover(spot);
 }
 
 export async function castStrike(spot: Tile, target: Npc, log: (m: string) => void): Promise<boolean> {
     if (EventSignal.pending() || Game.autoRetaliateOn() || !atCover(spot) || !castFromCover(spot, target)) return false;
-    const spell = strikeSpell(Skills.effective('magic'), rune => Inventory.count(rune), Equipment.items().flatMap(item => item.name ? [item.name] : []));
+    const spell = castableStrike();
     if (!spell) { log('out of Strike runes; holding cover'); return false; }
     const before = Inventory.count('Mind rune');
     let settled = false;

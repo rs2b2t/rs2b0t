@@ -1,12 +1,15 @@
+import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
+import { Skills } from '../../../../skills/Skills.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import type Tile from '../../../../../geometry/Tile.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
-import { GroundItems } from '../../../../grounditems/GroundItems.js';
+import { GroundItems, type GroundItem } from '../../../../grounditems/GroundItems.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { findSceneTarget, promptLoc, settleScene, useOnLoc } from '../../exec/prompts.js';
+import { healToFull } from '../waterfall.js';
 import { EC_ID, EC_NAME, EC_TILE } from './areas.js';
 
 const held = (id: number): number => Inventory.countById(id);
@@ -86,6 +89,46 @@ export async function leaveCloset(log: (m: string) => void): Promise<boolean> {
     return crossClosetDoor('out', log);
 }
 
+/** The tube lies in the closet again 100 ticks after somebody took it. */
+const TUBE_RESPAWN_MS = 70_000;
+/** Two blows of the closet skeleton, at 3 hitpoints each, and some to spare. */
+const CLOSET_HP = 10;
+
+const tubeInCloset = (): GroundItem | null => GroundItems.query()
+    .name(EC_NAME.RUBBER_TUBE)
+    .where(item => inCloset(item.tile()))
+    .nearest();
+
+// Why: the skeleton attacks whoever stands in the closet but does not see through its shut door. The tube shows through it, so eating and waiting belong out here.
+
+/** Stand fed at the closet door until the tube lies behind it. */
+async function awaitTube(log: (m: string) => void): Promise<boolean> {
+    if (!(await Traversal.walkResilient(EC_TILE.CLOSET_STAND, { radius: 2, attempts: 3, timeoutMs: 180_000, log }))) {
+        log('could not reach the closet door');
+        return false;
+    }
+    if (Skills.effective('hitpoints') < CLOSET_HP) {
+        await healToFull(log, 'Closet door');
+    }
+    if (!(await findSceneTarget(tubeInCloset))) {
+        log('somebody took the rubber tube, waiting outside the closet for its respawn');
+        await Execution.delayUntil(() => tubeInCloset() !== null || EventSignal.pending(), TUBE_RESPAWN_MS);
+    }
+    return tubeInCloset() !== null;
+}
+
+/** Take the tube with a single click, which walks the three tiles to it as well. */
+async function takeTube(log: (m: string) => void): Promise<boolean> {
+    const tube = tubeInCloset();
+    if (!tube || !(await tube.interact('Take'))) {
+        log('the rubber tube was gone before it could be taken');
+        return false;
+    }
+    await Execution.delayUntil(() => held(EC_ID.RUBBER_TUBE) > 0 || tubeInCloset() === null, 8000);
+    // The ground item can vanish a tick before the pack shows it.
+    return Execution.delayUntil(() => held(EC_ID.RUBBER_TUBE) > 0, 1200);
+}
+
 export async function fetchRubberTube(log: (m: string) => void): Promise<boolean> {
     if (held(EC_ID.RUBBER_TUBE) > 0) {
         return crossClosetDoor('out', log);
@@ -100,17 +143,16 @@ export async function fetchRubberTube(log: (m: string) => void): Promise<boolean
         return false;
     }
     await Sustain.run();
+    if (!(await awaitTube(log))) {
+        return false;
+    }
     if (!(await crossClosetDoor('in', log))) {
         log('the closet door did not open to the key');
         return false;
     }
-    await settleScene();
-    if (!(await takeSpawn(EC_ID.RUBBER_TUBE, EC_NAME.RUBBER_TUBE, EC_TILE.RUBBER_TUBE_SPAWN, log))) {
-        // Leaving matters more than the tube; stranded in here, every later leg burns its budget failing to walk out.
-        await crossClosetDoor('out', log);
-        return false;
-    }
-    return crossClosetDoor('out', log);
+    const taken = await takeTube(log);
+    // Leaving matters more than the tube; stranded in here, every later leg burns its budget failing to walk out.
+    return (await crossClosetDoor('out', log)) && taken;
 }
 
 // Why: `[oploc1,hauntedfountain]` runs 2 `~chatplayer` lines before the `inv_add`, so the gauge only lands once the dialogue has been continued twice.
