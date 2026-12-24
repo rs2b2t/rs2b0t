@@ -3,6 +3,14 @@ import type { Case } from './manifestTypes.js';
 /** Every case the e2e suite can run. The runner iterates this; nothing globs the directory. */
 export const CASES: readonly Case[] = [
     {
+        id: 'gemcutter-bank-live',
+        harness: 'gemcutter-bank-live.ts',
+        covers: { scripts: ['GemCutter'] },
+        status: 'unvetted',
+        budgetMin: 5,
+        note: 'Varrock West stocked with 1500 uncut sapphires and a chisel: default settings (instant bank leg, three-check empty confirmation) report gems/min and Crafting XP/hr. FAST_BANK=0 runs the confirmed route for a baseline.'
+    },
+    {
         id: 'shades-of-mortton-expedition',
         harness: 'shades-of-mortton-live.ts',
         covers: { scripts: ['ShadesOfMortton'] },
