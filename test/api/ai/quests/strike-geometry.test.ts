@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ARENA_COVER, DEMON_COVER, EXPERIMENT_COVER, EXPERIMENT_TRAP } from '#/bot/api/ai/quests/strikeCombat.js';
+import { DEMON_CORNER, DEMON_REFUGE, demonCover } from '#/bot/api/ai/quests/defs/grandtree/fight.js';
 import { hasLineOfSightLocal } from '#/bot/event/webwalk/geometry/lineOfSight.js';
 import CollisionEngine from '#/bot/event/webwalk/rsmod/CollisionEngine.js';
 import { canTravel } from '#/bot/event/webwalk/rsmod/StepValidator.js';
@@ -65,6 +66,33 @@ describe.skipIf(!present)('quest Strike packed geometry', () => {
             expect(npc.x - DEMON_COVER.x).toBeGreaterThan(1);
         }
         expect(sight(DEMON_COVER, npc, 3)).toBe(true);
+    });
+    test('the demon never comes beside the tile a low account picks for his row', () => {
+        const beside = (npc: Point, tile: Point): boolean => {
+            const dx = Math.max(npc.x - tile.x, tile.x - npc.x - 2, 0), dz = Math.max(npc.z - tile.z, tile.z - npc.z - 2, 0);
+            return dx + dz <= 1;
+        };
+        const stands: Point[] = [{ x: 2479, z: 9867 }];
+        for (const at of stands) for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const next = { x: at.x + x, z: at.z + z };
+            if (stands.some(tile => tile.x === next.x && tile.z === next.z)) continue;
+            if (canTravel(collision, 0, at.x, at.z, x, z, 3, 0, CollisionType.NORMAL)) stands.push(next);
+        }
+        expect(stands.length).toBeGreaterThan(50);
+        for (const from of stands) {
+            expect(beside(from, DEMON_REFUGE)).toBe(false);
+            const cover = demonCover(from);
+            if (cover === DEMON_REFUGE) continue;
+            expect(beside(from, cover), `from ${from.x},${from.z}`).toBe(false);
+        }
+        for (const z of [9865, 9866]) {
+            let npc: Point = { x: 2486, z };
+            for (let tick = 0; tick < 1000; tick++) {
+                npc = step(npc, DEMON_CORNER, 3);
+                expect(npc.z).toBeGreaterThanOrEqual(9864);
+            }
+            expect(sight(DEMON_CORNER, npc, 3)).toBe(true);
+        }
     });
     test('the small experiment stays trapped north-east of the casting tile', () => {
         let npc: Point = EXPERIMENT_TRAP;
