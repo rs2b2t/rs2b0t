@@ -39,6 +39,8 @@ interface PathFollowConfig {
     transportApproachChebyshev: number;
     /** Server ticks between a door showing open and the step through it (default 1, 0 steps on the open frame). */
     doorStepTicks: number;
+    /** Go on after a stair as soon as the client shows the new level, not after two ticks (default false). */
+    stairsOnScene: boolean;
 }
 
 export interface PathFollowOverrides {
@@ -46,6 +48,7 @@ export interface PathFollowOverrides {
     deviationChebyshev?: number;
     transportApproachChebyshev?: number;
     doorStepTicks?: number;
+    stairsOnScene?: boolean;
 }
 
 /** Resolve follow stickiness: walk opts, then the script's defaults, then Global settings, then the shipped defaults. */
@@ -68,6 +71,7 @@ export function resolvePathFollowConfig(over?: PathFollowOverrides | null): Path
             PATH_CORRIDOR,
             want.transportApproachChebyshev ?? DEFAULT_TRANSPORT_APPROACH_CHEBYSHEV
         ),
-        doorStepTicks: Math.max(0, Math.floor(want.doorStepTicks ?? DEFAULT_DOOR_STEP_TICKS))
+        doorStepTicks: Math.max(0, Math.floor(want.doorStepTicks ?? DEFAULT_DOOR_STEP_TICKS)),
+        stairsOnScene: want.stairsOnScene ?? false
     };
 }

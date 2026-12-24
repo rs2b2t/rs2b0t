@@ -59,6 +59,7 @@ import {
 import { handleSpecialCrossing } from './exec/specialCrossing.js';
 import { handleDungeonEntry } from './exec/dungeonEntry.js';
 import {
+    awaitLevelScene,
     awaitTransportLoc,
     findTransportLoc,
     matchesTransportLanding,
@@ -1346,7 +1347,8 @@ class WalkExecutorImpl {
             if (crossed) {
                 if (transport.toLevel !== undefined) {
                     // docs/decisions/level-change-lag.md
-                    await Execution.delayTicks(2);
+                    if (this.pathFollow.stairsOnScene) await awaitLevelScene();
+                    else await Execution.delayTicks(2);
                 }
                 log(`${transport.action} ${transport.locName} at (${transport.locX},${transport.locZ}) ok`);
                 await this.settleShortcutLanding(transport, step, log);

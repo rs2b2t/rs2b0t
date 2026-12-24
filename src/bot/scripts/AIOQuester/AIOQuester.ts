@@ -65,8 +65,8 @@ const QUEST_OPTION_IDS = QUEST_DEFS
 
 const FALLBACK_FOOD = 'Lobster';
 
-/** A quest crosses a door every few steps, so it goes through on the frame the door opens. */
-const QUEST_WALKS: PathFollowOverrides = { doorStepTicks: 0 };
+/** Quests lead through doors and up stairs all the time, so their walks go on as soon as the door is open or the new level is there. */
+const QUEST_WALKS: PathFollowOverrides = { doorStepTicks: 0, stairsOnScene: true };
 
 /** Panel pixels the button row needs, held back from any list that fills the panel. */
 const FOOTER_H = 26;

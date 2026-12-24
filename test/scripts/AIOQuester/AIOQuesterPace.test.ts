@@ -9,18 +9,18 @@ let restore: () => void;
 beforeEach(() => { restore = snapshotQuestConfig(); });
 afterEach(() => restore());
 
-test('its walks go through a door on the frame it opens, and only while it runs', async () => {
+test('its walks lose no tick at doors and stairs, and only while it runs', async () => {
     const login = spyOn(Execution, 'delayUntil').mockResolvedValue(true);
     const bot = new AIOQuester();
     bot.bindLog(() => {});
     bot.settings = new SettingsBag(SettingsStore.resolve('AIOQuester', AIO_SETTINGS));
     try {
         await bot.onStart();
-        expect(resolvePathFollowConfig().doorStepTicks).toBe(0);
+        expect(resolvePathFollowConfig()).toMatchObject({ doorStepTicks: 0, stairsOnScene: true });
     } finally {
         await bot.onStop();
         bot.disposeSubscriptions();
         login.mockRestore();
     }
-    expect(resolvePathFollowConfig().doorStepTicks).toBe(1);
+    expect(resolvePathFollowConfig()).toMatchObject({ doorStepTicks: 1, stairsOnScene: false });
 });
