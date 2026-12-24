@@ -4,12 +4,14 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ARENA_COVER, DEMON_COVER, EXPERIMENT_COVER, EXPERIMENT_TRAP } from '#/bot/api/ai/quests/strikeCombat.js';
 import { DEMON_CORNER, DEMON_REFUGE, demonCover } from '#/bot/api/ai/quests/defs/grandtree/fight.js';
+import { outOfReach, RING_EDGE, RING_OUTSIDE } from '#/bot/api/ai/quests/defs/treegnome/ring.js';
 import { hasLineOfSightLocal } from '#/bot/event/webwalk/geometry/lineOfSight.js';
 import CollisionEngine from '#/bot/event/webwalk/rsmod/CollisionEngine.js';
 import { canTravel } from '#/bot/event/webwalk/rsmod/StepValidator.js';
 import { changeLocCollision } from '#/bot/event/webwalk/rsmod/collision.js';
 import { CollisionType } from '#/bot/event/webwalk/rsmod/flags.js';
 import { Reader, bridgedLevel, forEachLoc, loadLocTypes, loadMapsquares, packCoord, parseLands } from '../../../../tools/nav/lib.js';
+import { playMany, type Ground } from './defs/warlord.fixture.js';
 
 const engine = process.env.ENGINE_DIR ?? join(homedir(), 'code/rs2b2t-engine');
 const pathfinder = join(engine, 'src/engine/routefinder/NaivePathFinder.ts');
@@ -22,7 +24,7 @@ describe.skipIf(!present)('quest Strike packed geometry', () => {
     beforeAll(async () => {
         naive = (await import(pathfinder)).findNaivePath;
         const types = loadLocTypes(engine).configs;
-        for (const square of loadMapsquares(engine).filter(s => (s.mx === 40 && s.mz === 49) || (s.mx === 38 && s.mz === 154) || (s.mx === 45 && s.mz === 54))) {
+        for (const square of loadMapsquares(engine).filter(s => (s.mx === 40 && s.mz === 49) || (s.mx === 38 && s.mz === 154) || (s.mx === 38 && s.mz === 51) || (s.mx === 45 && s.mz === 54))) {
             const ox = square.mx * 64, oz = square.mz * 64;
             const lands = parseLands(new Reader(square.land));
             for (let level = 0; level < 4; level++) for (let x = 0; x < 64; x++) for (let z = 0; z < 64; z++) {
@@ -93,6 +95,35 @@ describe.skipIf(!present)('quest Strike packed geometry', () => {
             }
             expect(sight(DEMON_CORNER, npc, 3)).toBe(true);
         }
+    });
+    describe('the Khazard warlord from the edge of his ring', () => {
+        const ground: Ground = {
+            can: (at, dx, dz) => canTravel(collision, 0, at.x, at.z, dx, dz, 1, 0, CollisionType.NORMAL),
+            sight: (from, to) => sight(from, to, 1),
+            path: (at, to) => {
+                const next = naive(collision, 0, at.x, at.z, to.x, to.z, 1, 1, 1, 1, 0, CollisionType.NORMAL)[0];
+                return { x: (next >> 14) & 0x3fff, z: next & 0x3fff };
+            }
+        };
+        test('one step takes the account out of his reach and back', () => {
+            expect([outOfReach(RING_EDGE), outOfReach(RING_OUTSIDE)]).toEqual([false, true]);
+            expect([ground.can(RING_EDGE, 0, -1), ground.can(RING_OUTSIDE, 0, 1)]).toEqual([true, true]);
+        });
+        test('he dies in nine minutes at Magic 13 without a blow', () => {
+            const fights = playMany(100, ground);
+            expect(fights).toMatchObject({ ended: 100, blows: 0 });
+            expect(fights.middle).toBeLessThan(750);
+            expect(fights.slow).toBeLessThan(900);
+            expect(fights.casts).toBeLessThan(100);
+        });
+        test('clicks read a tick late cost a blow in one fight of ten', () => {
+            const fights = playMany(100, ground, { late: 0.05 });
+            expect(fights.ended).toBe(100);
+            expect(fights.blows).toBeLessThan(10);
+        });
+        test('a hurt account casts from outside only, and still ends it', () => {
+            expect(playMany(20, ground, { hurt: true })).toMatchObject({ ended: 20, blows: 0 });
+        });
     });
     test('the small experiment stays trapped north-east of the casting tile', () => {
         let npc: Point = EXPERIMENT_TRAP;

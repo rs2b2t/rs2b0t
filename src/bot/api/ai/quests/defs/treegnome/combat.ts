@@ -1,15 +1,24 @@
 import { afterDialogueAction } from '../../exec/primitives.js';
+import { reader } from '../../../../../adapter/ClientAdapter.js';
+import { DirectNavigator } from '../../../../../event/webwalk/DirectNavigator.js';
+import { Reachability } from '../../../../../event/webwalk/geometry/Reachability.js';
+import { Equipment } from '../../../../equipment/Equipment.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
+import { Inventory } from '../../../../inventory/Inventory.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { Prayer } from '../../../../prayer/Prayer.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Traversal } from '../../../../walking/Traversal.js';
+import type { QuestSnapshot } from '../../engine/types.js';
 import { heldId, settleScene } from '../../exec/prompts.js';
+import { strikeSpell } from '../../strike.js';
+import { readyStrikes } from '../../strikeCombat.js';
 import { TG_ITEM, TG_TILE } from './areas.js';
+import { away, outOfReach, RING_EDGE, RING_OUTSIDE, RingFight, WARLORD_MAX_HIT } from './ring.js';
 
 const WARLORD_ID = 477;
 const COMMANDER_ID = 478;
@@ -155,6 +164,82 @@ export async function killTheWarlord(log: (m: string) => void): Promise<boolean>
         guard: WARLORD_GUARD,
         won: () => heldId(TG_ITEM.ORBS.id) > 0
     }, log);
+}
+
+/** The levels at which rune armour and a rune scimitar beat him without a prayer. */
+const WARLORD_LEVEL = 40;
+
+/** An account he would kill in melee: it casts at him, and runs past his commanders. */
+export function isLow({ attack = 99, defence = 99, hitpoints = 99, prayerLevel = 99 }: QuestSnapshot): boolean {
+    return attack < WARLORD_LEVEL || hitpoints < WARLORD_LEVEL || (defence < WARLORD_LEVEL && prayerLevel < PROTECT_LEVEL);
+}
+
+/** Twenty minutes; at Magic 13 nine fights in ten take under nine. */
+const RING_GUARD = 2000;
+/** From the edge to the far side of the ring. */
+const RING_RADIUS = 24;
+/** Ticks the spent runes' last spell may still need to kill him. */
+const LAST_SPELL_TICKS = 6;
+const level0 = (spot: { x: number; z: number }) => ({ ...spot, level: 0 });
+
+function bestStrike(): string | null {
+    const worn = Equipment.items().flatMap(item => item.name ? [item.name] : []);
+    return strikeSpell(Skills.effective('magic'), rune => Inventory.count(rune), worn);
+}
+
+/** Cast at the warlord from the edge of his ring until his death hands the orbs over. */
+export async function shootTheWarlord(log: (m: string) => void): Promise<boolean> {
+    const won = () => heldId(TG_ITEM.ORBS.id) > 0;
+    if (won()) return true;
+    // Why: the armour it takes off may fill the pack, and a full pack drops the orbs; the next pass banks it.
+    if (!(await readyStrikes(log)) || Inventory.isFull()) return false;
+    if (!(await Traversal.walkResilient(RING_OUTSIDE, { radius: 0, attempts: 3, timeoutMs: 240_000, log }))) return false;
+    await settleScene();
+    const fight = new RingFight((from, to) => Reachability.lineOfSight(level0(from), level0(to)));
+    const started = Game.tick();
+    let last = -1, casts = 0, castAt = started, runes = Inventory.count('Mind rune');
+    while (Game.tick() - started < RING_GUARD) {
+        const tick = Game.tick();
+        if (tick === last) {
+            await Execution.delayTicks(1);
+            continue;
+        }
+        last = tick;
+        const here = reader.serverTile() ?? Game.tile();
+        if (won()) {
+            log(`Khazard warlord: down after ${casts} casts`);
+            await drainDialogue();
+            return true;
+        }
+        if (!here || away(here, RING_OUTSIDE) > 6) return false;
+        const lord = target(WARLORD_ID, RING_RADIUS);
+        const left = Inventory.count('Mind rune');
+        if (left < runes) {
+            casts++;
+            castAt = tick;
+            if (lord) fight.cast(tick, away(here, lord.networkTile()));
+            Execution.noteProgress();
+        }
+        runes = left;
+        const spell = bestStrike();
+        // Why: a box, a random event and a bite all cost ticks, and a tick lost inside the ring can be a blow, so they wait for the tile outside.
+        if (!lord || !spell || EventSignal.pending() || ChatDialog.isOpen()) {
+            if (!outOfReach(here)) await DirectNavigator.walk(RING_OUTSIDE);
+            else if (EventSignal.pending()) return false;
+            else if (ChatDialog.isOpen()) await drainDialogue();
+            else if (!spell && tick - castAt > LAST_SPELL_TICKS) return false;
+            continue;
+        }
+        if (outOfReach(here)) await Sustain.run();
+        if (Game.tick() !== tick) continue;
+        const hurt = Skills.effective('hitpoints') <= WARLORD_MAX_HIT;
+        const move = fight.next({ tick, here, lord: lord.networkTile(), onMe: lord.targetsMe(), hurt });
+        if (move === 'cast') await Game.castOnNpc(spell, lord);
+        if (move === 'in') await DirectNavigator.walk(RING_EDGE);
+        if (move === 'out') await DirectNavigator.walk(RING_OUTSIDE);
+    }
+    log(`Khazard warlord: gave up after ${casts} casts`);
+    return false;
 }
 
 // Why: opening the chest and climbing the wall both run `~npc_retaliate`, and a commander swinging at the bot walks it off every stand the leg depends on.

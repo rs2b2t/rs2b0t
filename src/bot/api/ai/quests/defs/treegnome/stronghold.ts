@@ -4,6 +4,8 @@ import Tile from '../../../../../geometry/Tile.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { Locs, type Loc } from '../../../../locs/Locs.js';
+import { Skills } from '../../../../skills/Skills.js';
+import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
@@ -84,7 +86,7 @@ export async function fireBallista(log: (m: string) => void): Promise<boolean> {
     return answerCoordinates(log);
 }
 
-async function climbCrumbledWall(log: (m: string) => void): Promise<boolean> {
+async function climbCrumbledWall(low: boolean, log: (m: string) => void): Promise<boolean> {
     if (!(await Traversal.walkResilient(TG_TILE.WALL_STAND, { ...WALK, radius: 1, log }))) {
         return false;
     }
@@ -104,7 +106,7 @@ async function climbCrumbledWall(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     await settleScene();
-    return clearCommander(log);
+    return low || clearCommander(log);
 }
 
 // Why: the diagonal door is not a baked edge, so the last tile is a scene step the pathfinder never sees.
@@ -117,6 +119,7 @@ async function crossInnerDoor(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     await Execution.delayTicks(2);
+    await Sustain.run();
     await DirectNavigator.walkTo(TG_TILE.LADDER_STAND, 0, 15_000);
     if (!inLadderRoom(Game.tile())) {
         log('the stronghold inner door did not let us through');
@@ -145,25 +148,38 @@ async function climbLadder(stand: Tile, id: number, op: string, arrived: () => b
     return true;
 }
 
-async function reachChestFloor(log: (m: string) => void): Promise<boolean> {
+/** Eat until no food fits any more; the ladder room is out of the hall commander's reach. */
+async function eatUp(): Promise<void> {
+    for (let hp = -1; hp !== Skills.effective('hitpoints');) {
+        hp = Skills.effective('hitpoints');
+        await Sustain.run();
+        // `consume.rs2` holds the next bite back for three ticks.
+        if (hp !== Skills.effective('hitpoints')) await Execution.delayTicks(3);
+    }
+}
+
+async function reachChestFloor(low: boolean, log: (m: string) => void): Promise<boolean> {
     if (inChestFloor(Game.tile())) {
         return true;
     }
-    if (!inLadderRoom(Game.tile()) && !inKhazardHall(Game.tile()) && !(await climbCrumbledWall(log))) {
+    if (!inLadderRoom(Game.tile()) && !inKhazardHall(Game.tile()) && !(await climbCrumbledWall(low, log))) {
         return false;
     }
     if (inKhazardHall(Game.tile()) && !(await crossInnerDoor(log))) {
         return false;
     }
+    if (low) await eatUp();
     return climbLadder(TG_TILE.LADDER_STAND, TG_LOC.LADDER_UP, 'Climb-up', () => inChestFloor(Game.tile()), log);
 }
 
-/** Breach to orb: the leg reports the orb, and the next pass walks it out. */
-export async function takeTheOrb(log: (m: string) => void): Promise<boolean> {
+// Why: a commander hits for up to 5 every four ticks and lets go of who is more than four tiles from where he stands, so he costs the run a few blows and a fight would cost a low account its life.
+
+/** Breach to orb: the leg reports the orb, and the next pass walks it out. A low account runs past both commanders. */
+export async function takeTheOrb(low: boolean, log: (m: string) => void): Promise<boolean> {
     if (heldId(TG_ITEM.ORB.id) > 0) {
         return true;
     }
-    if (!(await reachChestFloor(log)) || !(await clearCommander(log))) {
+    if (!(await reachChestFloor(low, log)) || !(low || await clearCommander(log))) {
         return false;
     }
     if (!(await Traversal.walkResilient(TG_TILE.CHEST_STAND, { ...WALK, log }))) {
@@ -187,10 +203,12 @@ export async function takeTheOrb(log: (m: string) => void): Promise<boolean> {
             return false;
         }
     }
+    if (low) await Sustain.run();
     if (!(await chest.interact('Search'))) {
         return false;
     }
-    return driveUntil(() => heldId(TG_ITEM.ORB.id) > 0, [], log, 12_000);
+    // Why: every four ticks beside the chest are a blow, so a low account does not wait for the next pass to walk it out.
+    return await driveUntil(() => heldId(TG_ITEM.ORB.id) > 0, [], log, 12_000) && (!low || leaveStronghold(log));
 }
 
 /** The front door opens from the inside only, and it is the one way out. */
