@@ -1,3 +1,4 @@
+import { liveQuestPickaxe, questPickaxe, questPickaxes } from '../pickaxe.js';
 import { customStep as custom, waitForJournal, waitStep } from '../engine/questSteps.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
 import { findSceneTarget } from '../exec/prompts.js';
@@ -288,6 +289,14 @@ const ITEM = {
     ANA_BARREL: 'Ana in a barrel',
 } as const;
 
+const PICKAXE_NAMES = questPickaxes.map(p => p.name);
+const carriedCampPick = () => liveQuestPickaxe({ wield: true, carriedOnly: true })?.name;
+
+function wearingCampPick(snap: QuestSnapshot): boolean {
+    const pick = questPickaxe(snap, { wield: true, carriedOnly: true });
+    return !!pick && (worn(snap, pick.name) || !!snap.wornIds?.has(pick.id));
+}
+
 const DESERT_OUTFIT = [ITEM.DESERT_SHIRT, ITEM.DESERT_ROBE, ITEM.DESERT_BOOTS] as const;
 const SLAVE_OUTFIT = [ITEM.SLAVE_SHIRT, ITEM.SLAVE_ROBE, ITEM.SLAVE_BOOTS] as const;
 const SLAVE_OUTFIT_DROP_IDS = [1844, 1845, 1846] as const;
@@ -556,7 +565,7 @@ function scanBank(): QuestStep {
 function preparationKeep(): string[] {
     return [
         ITEM.COINS,
-        ITEM.PICKAXE,
+        ...PICKAXE_NAMES,
         ITEM.KEBAB,
         ...configuredFoodForms(),
         ...DESERT_OUTFIT,
@@ -581,7 +590,7 @@ function preparationKeep(): string[] {
 function rescueKeep(): string[] {
     return [
         ITEM.COINS,
-        ITEM.PICKAXE,
+        ...PICKAXE_NAMES,
         ITEM.KEBAB,
         ...configuredFoodForms(),
         ...DESERT_OUTFIT,
@@ -724,9 +733,9 @@ function preparationAcquisitionStep(snap: QuestSnapshot): QuestStep | null {
         return earnQuestCoinsStep(1000, 'Tourist Trap');
     }
 
-    if (ownedNow(snap, ITEM.PICKAXE) < 1) {
-        const bankPick = withdrawBankedShortage(snap, ITEM.PICKAXE, 1);
-        if (bankPick) return bankPick;
+    const pick = questPickaxe(snap, { wield: true });
+    if (!pick?.carried) {
+        if (pick) return makePreparationSpace(snap, 1) ?? bankStep([{ name: pick.name, qty: 1 }]);
         const space = makePreparationSpace(snap, 1);
         return space ?? { kind: 'buy', item: ITEM.PICKAXE, qty: 1, shop: BOB_AXES, estGp: 2 };
     }
@@ -793,20 +802,20 @@ async function ensureEquipment(required: readonly string[], allowed: readonly st
 }
 
 async function wearDesertLoadout(log: (m: string) => void): Promise<boolean> {
-    return ensureEquipment([...DESERT_OUTFIT, ITEM.PICKAXE], [...DESERT_OUTFIT, ITEM.PICKAXE], log);
+    return ensureEquipment([...DESERT_OUTFIT, carriedCampPick() ?? ITEM.PICKAXE], [...DESERT_OUTFIT, ...PICKAXE_NAMES], log);
 }
 
 async function wearDesertOutfitForSpace(log: (m: string) => void): Promise<boolean> {
-    return ensureEquipment(DESERT_OUTFIT, [...DESERT_OUTFIT, ITEM.PICKAXE], log);
+    return ensureEquipment(DESERT_OUTFIT, [...DESERT_OUTFIT, ...PICKAXE_NAMES], log);
 }
 
 async function wearSlaveLoadout(log: (m: string) => void): Promise<boolean> {
     // A pickaxe is the one weapon the camp equipment search allows.
-    return ensureEquipment([...SLAVE_OUTFIT, ITEM.PICKAXE], [...SLAVE_OUTFIT, ITEM.PICKAXE], log);
+    return ensureEquipment([...SLAVE_OUTFIT, carriedCampPick() ?? ITEM.PICKAXE], [...SLAVE_OUTFIT, ...PICKAXE_NAMES], log);
 }
 
 async function wearSlaveDisguiseOnly(log: (m: string) => void): Promise<boolean> {
-    return ensureEquipment(SLAVE_OUTFIT, [...SLAVE_OUTFIT, ITEM.PICKAXE], log);
+    return ensureEquipment(SLAVE_OUTFIT, [...SLAVE_OUTFIT, ...PICKAXE_NAMES], log);
 }
 
 async function waitOutCombat(timeoutMs: number): Promise<boolean> {
@@ -876,8 +885,8 @@ async function leaveCamp(log: (m: string) => void): Promise<boolean> {
     // Why: the outer gate only rejects slave clothing, so swap to the full desert outfit if it survived and otherwise strip the slave disguise before leaving.
     const hasFullDesertOutfit = DESERT_OUTFIT.every(item => Equipment.contains(item) || Inventory.contains(item));
     const safelyDressed = hasFullDesertOutfit
-        ? await ensureEquipment(DESERT_OUTFIT, [...DESERT_OUTFIT, ITEM.PICKAXE], log)
-        : await ensureEquipment([], [...DESERT_OUTFIT, ITEM.PICKAXE], log);
+        ? await ensureEquipment(DESERT_OUTFIT, [...DESERT_OUTFIT, ...PICKAXE_NAMES], log)
+        : await ensureEquipment([], [...DESERT_OUTFIT, ...PICKAXE_NAMES], log);
     if (!safelyDressed) return false;
     if (!(await interactLoc(
         LOC.CAMP_GATE,
@@ -1195,7 +1204,7 @@ async function recoverSlaveOutfitFromRowdy(log: (m: string) => void): Promise<bo
 
 async function freePunishmentRockSlots(log: (m: string) => void): Promise<boolean> {
     const rockSlots = Math.max(0, 15 - punishmentRockCount());
-    if (!Equipment.contains(ITEM.PICKAXE) && !Inventory.contains(ITEM.PICKAXE)) {
+    if (!carriedCampPick()) {
         if (Inventory.free() < 1 && !(await dropPunishmentJunkUntil(1, log))) return false;
         const spawn = GroundItems.query().name(ITEM.PICKAXE).within(20).nearest();
         if (!spawn || !(await spawn.interact('Take'))) {
@@ -1204,8 +1213,9 @@ async function freePunishmentRockSlots(log: (m: string) => void): Promise<boolea
         }
         if (!(await Execution.delayUntil(() => Inventory.contains(ITEM.PICKAXE), 8000))) return false;
     }
-    if (!Equipment.contains(ITEM.PICKAXE) && !(await Equipment.equip(ITEM.PICKAXE))) {
-        log('could not wield the punishment-mine Bronze pickaxe');
+    const pick = carriedCampPick();
+    if (!pick || (!Equipment.contains(pick) && !(await Equipment.equip(pick)))) {
+        log('could not wield the punishment-mine pickaxe');
         return false;
     }
     return Inventory.free() >= rockSlots || dropPunishmentJunkUntil(rockSlots, log);
@@ -1213,7 +1223,7 @@ async function freePunishmentRockSlots(log: (m: string) => void): Promise<boolea
 
 async function escapeUndergroundJail(log: (m: string) => void): Promise<boolean> {
     if (!liveHasSlaveOutfit() && !(await recoverSlaveOutfitFromRowdy(log))) return false;
-    if (!Equipment.contains(ITEM.PICKAXE)
+    if (!Equipment.contains(carriedCampPick() ?? ITEM.PICKAXE)
         || (punishmentRockCount() < 15 && Inventory.free() < 15 - punishmentRockCount())) {
         if (!(await freePunishmentRockSlots(log))) return false;
     }
@@ -1347,6 +1357,9 @@ async function forgePrototypeTip(log: (m: string) => void): Promise<boolean> {
 }
 
 async function fletchPrototypeDart(log: (m: string) => void): Promise<boolean> {
+    // Why: the server applies the journal close at tick end, cancelling any feather dialogue opened in that tick.
+    await Execution.delayTicks(2);
+    if (EventSignal.pending()) return false;
     const feathers = Inventory.first(ITEM.FEATHER);
     const tip = Inventory.first(ITEM.DART_TIP);
     if (!feathers || !tip || Inventory.count(ITEM.FEATHER) < 10) return false;
@@ -1424,7 +1437,7 @@ function safeRecoveryRoute(area: TouristTrapArea): QuestStep | null {
 function criticalSlotKeep(): string[] {
     return [
         ITEM.COINS,
-        ITEM.PICKAXE,
+        ...PICKAXE_NAMES,
         ITEM.KEBAB,
         ...configuredFoodForms(),
         ...DESERT_OUTFIT,
@@ -1997,7 +2010,8 @@ function sourceDesertOutfitCopies(snap: QuestSnapshot, target: number): QuestSte
 }
 
 function sourcePickaxe(snap: QuestSnapshot): QuestStep | null {
-    if (ownedNow(snap, ITEM.PICKAXE) > 0) return null;
+    const pick = questPickaxe(snap, { wield: true });
+    if (pick?.carried) return null;
     const route = safeRecoveryRoute(touristTrapArea(snap.tile));
     if (route) return route;
     const north = routeNorth(snap);
@@ -2007,9 +2021,9 @@ function sourcePickaxe(snap: QuestSnapshot): QuestStep | null {
         const space = makeCriticalItemSpace(snap);
         if (space) return space;
     }
-    if (banked(snap, ITEM.PICKAXE) > 0) {
+    if (pick) {
         const space = makePreparationSpace(snap, 1);
-        return space ?? bankStep([{ name: ITEM.PICKAXE, qty: 1 }]);
+        return space ?? bankStep([{ name: pick.name, qty: 1 }]);
     }
     const coins = sourceCoins(snap, 2, 'replace the Tourist Trap pickaxe');
     if (coins) return coins;
@@ -2024,7 +2038,7 @@ function ensureDesertExteriorLoadout(snap: QuestSnapshot): QuestStep | null {
     if (pickaxe) return pickaxe;
     const south = routeSouth(snap);
     if (south) return south;
-    if (!DESERT_OUTFIT.every(item => worn(snap, item)) || !worn(snap, ITEM.PICKAXE)) {
+    if (!DESERT_OUTFIT.every(item => worn(snap, item)) || !wearingCampPick(snap)) {
         return custom('wear the camp-safe desert loadout', wearDesertLoadout);
     }
     return null;
@@ -2094,7 +2108,7 @@ function ensureMineEntrance(snap: QuestSnapshot): QuestStep | null {
     if (!hasOutfit(snap, SLAVE_OUTFIT)) {
         return custom('replace the slave disguise', replaceLostSlaveOutfit);
     }
-    if (!SLAVE_OUTFIT.every(item => worn(snap, item)) || !worn(snap, ITEM.PICKAXE)) {
+    if (!SLAVE_OUTFIT.every(item => worn(snap, item)) || !wearingCampPick(snap)) {
         return custom('wear the slave disguise', wearSlaveLoadout);
     }
     return custom('open the slave-only mine doors', enterMine);
@@ -2219,7 +2233,7 @@ export function observeTouristTrap(snap: QuestSnapshot, step: QuestStep): readon
         `tt: stage=${snap.stage ?? '?'} journal=${snap.journal} area=${area} tile=${tile} free=${snap.freeSlots ?? '?'} bankKnown=${snap.bankKnown === true}`,
         `tt: food=${food ?? '(disabled)'}:${configuredFoodCount(snap)} `
             + `pass=${heldCount(snap, ITEM.PASS)} coins=${heldCount(snap, ITEM.COINS)} `
-            + `pick=${ownedNow(snap, ITEM.PICKAXE)} metalKey=${heldCount(snap, ITEM.METAL_KEY)} `
+            + `pick=${questPickaxe(snap, { wield: true, carriedOnly: true })?.name ?? 'none'} metalKey=${heldCount(snap, ITEM.METAL_KEY)} `
             + `bedabinKey=${heldCount(snap, ITEM.BEDABIN_KEY)} pineapple=${heldCount(snap, ITEM.PINEAPPLE)} `
             + `anaBarrel=${heldCount(snap, ITEM.ANA_BARREL)} barrel=${heldCount(snap, ITEM.BARREL)}`,
         `tt: desertWorn=${desertWorn}/${DESERT_OUTFIT.length} slaveOwned=${slaveOwned}/${SLAVE_OUTFIT.length} `
@@ -2276,7 +2290,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (stage === TOURIST_TRAP_STAGE.NOT_STARTED) {
         const prep = preparationStep(snap);
         if (prep) return prep;
-        if (!DESERT_OUTFIT.every(item => worn(snap, item)) || !worn(snap, ITEM.PICKAXE)) {
+        if (!DESERT_OUTFIT.every(item => worn(snap, item)) || !wearingCampPick(snap)) {
             return custom('wear the desert quest loadout', wearDesertLoadout);
         }
         const south = routeSouth(snap);
@@ -2494,7 +2508,7 @@ export const touristtrap: QuestModule = {
     record: questRecord('desertrescue'),
     bank: DRAYNOR_BANK,
     grind: ['Mercenary Captain'],
-    tools: ['bronze pickaxe'],
+    tools: ['pickaxe'],
     ownsInventory: true,
     resumeAt: tile => touristTrapRescueHoldsRun(lastReadStage, () => Inventory.contains(ITEM.ANA_BARREL), touristTrapArea(tile)),
     sustain: { foods: [ITEM.KEBAB], eatBelowHp: 0.5 },

@@ -8,7 +8,6 @@ const args = positionalArgs(process.argv.slice(2), 'http://localhost:8888');
 const base = args[0];
 const tag = Date.now().toString(36).slice(-6);
 const users = [`rnd${tag}a`, `rnd${tag}b`] as const;
-const PASSPHRASE = 'renderer-e2e';
 const SAMPLE_MS = 6000;
 
 interface Snap { id: number; username: string; ingame: boolean; tab: string; mode: string; drawn: number }
@@ -22,13 +21,8 @@ try {
     await page.goto(`${base}/multibox.html`);
     await page.waitForFunction(() => Boolean((globalThis as never as Mbx).multibox), undefined, { timeout: 30000 });
 
-    for (const [i, user] of users.entries()) {
+    for (const user of users) {
         await page.click('#mbx-add');
-        if (i === 0) {
-            await page.fill('#mbx-vault-pass', PASSPHRASE);
-            await page.fill('#mbx-vault-confirm', PASSPHRASE);
-            await page.click('#mbx-vault-go');
-        }
         await page.fill('#mbx-new-user', user);
         await page.fill('#mbx-new-pass', 'test');
         await page.click('#mbx-new-go');

@@ -1,3 +1,5 @@
+import { TamayuMarket } from '../../api/ai/quests/defs/tbwt/index.js';
+import { TamayuSpearMarket } from './TamayuSpearMarket.js';
 import { DEATH_ITEM } from '../../api/ai/quests/defs/deathplateau/areas.js';
 import { resolveNodeId } from '../../../client/config/worlds.js';
 import { TaskBot, type Task } from '../../api/bot/Bot.js';
@@ -23,7 +25,10 @@ import { prayerUpkeep, setQuestPrayer } from '../../api/ai/quests/prayer.js';
 import { QuestLoadout } from '../../api/ai/quests/gear.js';
 import { FOOD_OPTIONS } from '../../api/combat/food.js';
 import { LOADOUT_SETTING, selectedLoadout } from '../../api/loadout/loadoutSetting.js';
+import type { QuestIncident } from '../../api/ai/quests/engine/types.js';
 import type { QueueRow } from '../../api/ai/quests/engine/queue.js';
+import { desktopStorage } from '../../runtime/desktopStorage.js';
+import { captureFailure } from '../../runtime/captureFailure.js';
 import { ScriptRunner } from '../../runtime/ScriptRunner.js';
 import { LEGENDS_REWARD_OPTIONS } from '../../api/ai/quests/defs/legends/config.js';
 import type { SettingsSchema } from '../../runtime/Settings.js';
@@ -92,7 +97,7 @@ export const AIO_SETTINGS: SettingsSchema = {
         default: FALLBACK_FOOD,
         options: FOOD_OPTIONS,
         label: 'Food',
-        help: 'Preferred food; quests with fixed kits use their required food. Missing food is gathered and cooked, including training the required skills.'
+        help: 'Quests choose the strongest stocked food that fills the trip. This setting supplies the fallback when the bank has no suitable food.'
     },
     arravGang: {
         type: 'string',
@@ -156,10 +161,11 @@ export default class AIOQuester extends TaskBot {
     private restartRequested = false;
     private preparation: QuestPreparation | null = null;
     private engine: QuestEngine | null = null;
+    private foodChoice?: { quest: string; configured: string; bank?: ReadonlyMap<string, number>; item: string };
     private partnerships: QuestPartnerships | null = null;
     private establishedGang: ArravGang | null = null;
 
-    private died = false;
+    private died: boolean | { preparationStep: string } = false;
     private deaths = 0;
 
     private startedAt = Date.now();
@@ -183,7 +189,7 @@ export default class AIOQuester extends TaskBot {
 
         this.on('chat.message', e => {
             if (DEATH_RE.test(e.text)) {
-                this.died = true;
+                this.died = this.preparation ? { preparationStep: this.preparation.status } : true;
                 this.deaths++;
                 this.preparation?.interrupt('player died');
                 this.partnerships?.refresh();
@@ -205,7 +211,7 @@ export default class AIOQuester extends TaskBot {
 
         const queueNames = QUEST_DEFS.filter(d => this.picked.has(d.record.id)).map(d => d.record.name);
         this.log(`AIOQuester, queue: ${queueNames.join(', ') || '(none)'}`);
-        this.engine = new QuestEngine(this);
+        this.engine = new QuestEngine(this, this.questBookmark());
         this.partnerships = new QuestPartnerships({
             arravPartner: this.settings.str('arravPartner', ''),
             heroPartner: this.settings.str('heroPartner', ''),
@@ -213,7 +219,9 @@ export default class AIOQuester extends TaskBot {
             log: message => this.log(message)
         });
         this.partnerships.start();
-        this.add(new ContinueDialog(), new EatFood(this), this.engine);
+        const market = new TamayuSpearMarket(message => this.log(message));
+        TamayuMarket.offer = () => market.offer();
+        this.add(market, new ContinueDialog(), new EatFood(this), this.engine);
     }
 
     private restoreQuestHooks(): void {
@@ -225,13 +233,15 @@ export default class AIOQuester extends TaskBot {
             await prayerUpkeep();
         });
         // A death must release the active quest operation before the engine can recover it.
-        EventSignal.setInterrupt(() => this.skipRequested || this.restartRequested || this.died);
+        EventSignal.setInterrupt(() => this.skipRequested || this.restartRequested || !!this.died);
     }
 
     override async onStop(): Promise<void> {
+        TamayuMarket.offer = undefined;
         this.partnerships?.stop();
         this.partnerships = null;
         this.engine = null;
+        this.foodChoice = undefined;
         this.stopPreparation();
         DragonSupplies.wildernessPlanks = true;
         EventSignal.setInterrupt(null);
@@ -242,7 +252,19 @@ export default class AIOQuester extends TaskBot {
     foodItem(): string | null {
         const configured = this.settings.str('food', FALLBACK_FOOD);
         const module = this.runningId ? defById(this.runningId) : undefined;
-        return module ? questFoodRequest(module, configured)?.item ?? configured : configured;
+        if (!module) return configured;
+        const bank = this.engine?.bankStock;
+        const previous = this.foodChoice;
+        if (previous?.quest === module.record.id && previous.configured === configured && previous.bank === bank) return previous.item;
+        const stock = new Map(bank);
+        for (const item of Inventory.items()) {
+            if (!item.name || item.noted) continue;
+            const name = item.name.toLowerCase();
+            stock.set(name, (stock.get(name) ?? 0) + item.count);
+        }
+        const item = questFoodRequest(module, configured, stock)?.item ?? configured;
+        this.foodChoice = { quest: module.record.id, configured, bank, item };
+        return item;
     }
 
     verbose(): boolean {
@@ -326,6 +348,19 @@ export default class AIOQuester extends TaskBot {
         return peer && (id === 'blackarmgang' || id === 'hero') ? `${peer.session}:${peer.quests[id]?.stage ?? ''}:${peer.quests[id]?.hasKey ?? ''}` : '';
     }
 
+    private questBookmark(quest?: string): string | null {
+        const name = Game.myName()?.trim().toLowerCase();
+        if (!name) return null;
+        try {
+            const store = desktopStorage ?? globalThis.localStorage;
+            const key = `rs2b0t:aioquester:${name}:quest`;
+            if (quest) store?.setItem(key, quest);
+            return quest ?? store?.getItem(key) ?? null;
+        } catch {
+            return null;
+        }
+    }
+
     pickedIds(): Set<string> {
         return this.picked;
     }
@@ -338,6 +373,7 @@ export default class AIOQuester extends TaskBot {
             this.questSince = Date.now();
         }
         if (runningId !== this.runningId) {
+            if (runningId) this.questBookmark(runningId);
             const quest = runningId ? defById(runningId) : undefined;
             setQuestPrayer(quest?.pray, m => this.log(`${quest?.record.name ?? 'quest'}: ${m}`));
         }
@@ -379,10 +415,15 @@ export default class AIOQuester extends TaskBot {
         return s;
     }
 
-    consumeDeath(): boolean {
+    consumeDeath(): boolean | { preparationStep: string } {
         const d = this.died;
         this.died = false;
         return d;
+    }
+
+    reportQuest(event: QuestIncident): void {
+        if (ScriptRunner.state === 'stopping' || ScriptRunner.state === 'stopped') return;
+        captureFailure(event, import.meta.url);
     }
 
     automaticRecovery(): boolean { return true; }

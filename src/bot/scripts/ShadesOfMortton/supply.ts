@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 import { SM_NPC, SM_TILE } from '../../api/ai/quests/defs/mortton/areas.js';
 import { driveOnce } from '../../api/ai/quests/defs/mortton/town.js';
 import { AXES } from '../../api/acquisition/Tools.js';
@@ -58,7 +59,7 @@ export class Supplies {
     async pack(order: readonly (readonly [number, number])[]): Promise<boolean> {
         for (const [id, qty] of order) {
             if (qty > 0 && !(await this.take(id, qty))) {
-                this.log(`Could not withdraw ${qty} of item ${id}`);
+                this.log(`Could not withdraw ${qty} of ${itemName(id)}`);
                 return false;
             }
         }

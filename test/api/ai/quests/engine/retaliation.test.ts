@@ -2,6 +2,8 @@ import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { reader } from '#/bot/adapter/ClientAdapter.js';
 import { runemysteries } from '#/bot/api/ai/quests/defs/runemysteries.js';
 import { defById } from '#/bot/api/ai/quests/defs/index.js';
+import { RG_TILE } from '#/bot/api/ai/quests/defs/regicide/areas.js';
+import { RG_STAGE } from '#/bot/api/ai/quests/defs/regicide/journal.js';
 import { prepareQuestRetaliation } from '#/bot/api/ai/quests/engine/retaliation.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { QuestEngine, type QuestHost } from '#/bot/api/ai/quests/engine/QuestEngine.js';
@@ -136,6 +138,22 @@ for (const [id, safe] of [
         expect(state.toggles).toEqual([false, true]);
     });
 }
+
+test('Regicide keeps retaliation off through a journal gap and soldier retry after breaking contact', async () => {
+    const { state } = fixture();
+    const quest = defById('regicide')!;
+    const retreat = { ...snap(), tile: RG_TILE.CAMP_ENTRANCE, stage: RG_STAGE.SPOKEN_TRACKER2 };
+    const hp = spyOn(Skills, 'hpFraction').mockReturnValue(0.35);
+    spyOn(reader, 'inventory').mockReturnValue([]);
+
+    expect(await prepareQuestRetaliation(quest, { ...retreat, stage: undefined })).toBe(true);
+    expect(state.retaliate).toBe(false);
+    expect(await prepareQuestRetaliation(quest, retreat)).toBe(true);
+    expect(state.retaliate).toBe(false);
+    hp.mockReturnValue(0.65);
+    expect(await prepareQuestRetaliation(quest, retreat)).toBe(true);
+    expect(state.retaliate).toBe(true);
+});
 
 test('Lost City still retaliates against zombies while collecting its axe', async () => {
     const { state } = fixture();

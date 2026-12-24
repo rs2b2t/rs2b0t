@@ -1,0 +1,8 @@
+[
+    {"name": "Rune pickaxe", "id": 1275, "level": 41, "attackLevel": 40, "cost": 32000, "stock": 1},
+    {"name": "Adamant pickaxe", "id": 1271, "level": 31, "attackLevel": 30, "cost": 3200, "stock": 2},
+    {"name": "Mithril pickaxe", "id": 1273, "level": 21, "attackLevel": 20, "cost": 1300, "stock": 3},
+    {"name": "Steel pickaxe", "id": 1269, "level": 6, "attackLevel": 5, "cost": 500, "stock": 4},
+    {"name": "Iron pickaxe", "id": 1267, "level": 1, "attackLevel": 1, "cost": 140, "stock": 5},
+    {"name": "Bronze pickaxe", "id": 1265, "level": 1, "attackLevel": 1, "cost": 1, "stock": 6}
+]

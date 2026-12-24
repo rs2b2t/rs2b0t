@@ -65,7 +65,7 @@ const BANK_SEED: BankSeedItem[] = [
     { debugName: 'coins', displayName: 'Coins', qty: 2_000_000 },
     { debugName: 'lobster', displayName: 'Lobster', qty: 40 },
     { debugName: 'shortbow', displayName: 'Shortbow', qty: 1 },
-    { debugName: 'bronze_arrow', displayName: 'Bronze arrow', qty: 50 },
+    { debugName: 'bronze_arrow', displayName: 'Bronze arrow', qty: 10 },
     { debugName: 'tinderbox', displayName: 'Tinderbox', qty: 1 },
     { debugName: 'spade', displayName: 'Spade', qty: 1 },
     { debugName: 'bucket_empty', displayName: 'Bucket', qty: 1 },
@@ -105,7 +105,7 @@ const STAGE_TELE: Record<number, { x: number; z: number; level: number }> = {
 // the kit the module would otherwise withdraw, an inside-the-pass stage is handed its pack directly.
 const PACK_SEED: { debugName: string; qty: number }[] = [
     { debugName: 'shortbow', qty: 1 },
-    { debugName: 'bronze_arrow', qty: 50 },
+    { debugName: 'bronze_arrow', qty: 10 },
     { debugName: 'tinderbox', qty: 1 },
     { debugName: 'spade', qty: 1 },
     { debugName: 'bucket_empty', qty: 1 },

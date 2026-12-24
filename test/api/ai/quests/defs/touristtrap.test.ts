@@ -1,4 +1,5 @@
 import { customName } from '../../../../lib/questSteps.js';
+import { stubProps } from '../../../../lib/stubSingletons.js';
 import { afterEach, describe, expect, test } from 'bun:test';
 import {
     decide,
@@ -9,13 +10,17 @@ import {
     runSurfaceRescueCheckpoint,
     strictTouristTrapChoice,
     TOURIST_TRAP_STAGE,
+    touristtrap,
     touristTrapArea,
     type SurfaceRescueOperations
 } from '#/bot/api/ai/quests/defs/touristtrap.js';
-import type { WorldTile } from '#/bot/adapter/ClientAdapter.js';
+import { actions, reader, type WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Quests } from '#/bot/api/ui/questlog/Quests.js';
+import { Input } from '#/bot/input/Input.js';
 import { GameMessages } from '#/bot/api/chatbox/gameMessages.js';
 
 const tile = (x: number, z: number, level = 0): WorldTile => ({ x, z, level });
@@ -652,6 +657,21 @@ describe('Tourist Trap disguise and rescue restart matrix', () => {
         expect(customName(decide(snapshot))).toBe('wear the camp-safe desert loadout');
         snapshot.worn = new Set(DESERT_WORN.map(name => name.toLowerCase()));
         expect(customName(decide(snapshot))).toBe('unlock the desert mining camp');
+    });
+
+    test('stage 19 upgrades bronze to the best pickaxe it can wield', () => {
+        const state = {
+            ...snap({
+                stage: 19, tile: MAINLAND, worn: DESERT_WORN,
+                inv: [['Metal key', 1], ['Shantay pass', 1], ...SLAVE_OUTFIT.map(name => [name, 1] as const)],
+                bank: [['Rune pickaxe', 1], ['Steel pickaxe', 1]]
+            }),
+            mining: 50, attack: 5
+        };
+        expect(decide(state)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Steel pickaxe', qty: 1 }] });
+        expect(decide({ ...state, attack: 40 })).toMatchObject({ kind: 'withdraw', items: [{ name: 'Rune pickaxe', qty: 1 }] });
+        const equipped = snap({ stage: 1, tile: CAPTAIN, worn: [...DESERT_OUTFIT, 'Rune pickaxe'] });
+        expect(customName(decide({ ...equipped, mining: 41, attack: 40 }))).toBe('provoke the Mercenary Captain');
     });
 
     test('stage 19 replaces a missing pickaxe before spending another Shantay pass', () => {
@@ -1309,6 +1329,71 @@ describe('Tourist Trap survival accounting', () => {
         }));
         expect(customName(step)).toBe('earn 8 gp (Al Kharid Man + Kebabs)');
     });
+});
+
+test('stage 14 lets the journal close on the server before opening the feather dialogue', async () => {
+    const tip = { id: 1853, name: 'Prototype dart tip', slot: 0, count: 1, comId: 3214, ops: [] };
+    const feather = { ...tip, id: 314, name: 'Feather', slot: 1, count: 10 };
+    const dart = { ...tip, id: 1849, name: 'Prototype dart' };
+    let main = 1;
+    let closePending = false;
+    let usePending = false;
+    let pages = 0;
+    let finished = false;
+    const tick = () => {
+        if (usePending) pages = 3;
+        usePending = false;
+        if (closePending) pages = 0;
+        closePending = false;
+    };
+    const restores = [
+        stubProps(Quests, {
+            status: () => 'inProgress',
+            journal: async () => ["I've made the prototype dart tip, I should now add feathers to it."]
+        }),
+        stubProps(reader, {
+            bankComId: () => -1,
+            inventory: () => finished ? [dart] : [tip, feather],
+            modals: () => ({ main, side: -1, chat: pages || -1 }),
+            chatContinueComId: () => pages || -1,
+            chatOptions: () => []
+        }),
+        stubProps(actions, {
+            closeModal: () => {
+                main = -1;
+                closePending = true;
+                return true;
+            }
+        }),
+        stubProps(Input, {
+            useItemOnItem: (from, _slot, _com, to) => {
+                if (from !== 314 || to !== 1853) return false;
+                usePending = true;
+                return true;
+            },
+            continueDialog: () => {
+                if (--pages === 0) finished = true;
+                return true;
+            }
+        }),
+        stubProps(Execution, {
+            delayTicks: async () => tick(),
+            delayUntil: async check => {
+                if (check()) return true;
+                tick();
+                return check();
+            }
+        })
+    ];
+    try {
+        const stage = await touristtrap.readStage?.();
+        const step = decide(snap({ stage, tile: tile(3171, 3047), inv: [[tip.name, 1], [feather.name, 10]] }));
+        if (step.kind !== 'custom') throw new Error('expected prototype step');
+        expect(await step.run(() => {})).toBe(true);
+        expect(finished).toBe(true);
+    } finally {
+        restores.reverse().forEach(restore => restore());
+    }
 });
 
 describe('Tourist Trap prototype forge attempts', () => {

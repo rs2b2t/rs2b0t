@@ -16,9 +16,7 @@ import Tile from '#/bot/geometry/Tile.js';
 import { SettingsBag } from '#/bot/runtime/Settings.js';
 import JiveDemons from '#/bot/scripts/JiveDemons/JiveDemons.js';
 import JiveDragons from '#/bot/scripts/JiveDragons/JiveDragons.js';
-import { BRIMHAVEN_IRON } from '#/bot/scripts/JiveDragons/sites.js';
-import JiveKBD from '#/bot/scripts/JiveKBD/JiveKBD.js';
-import { KBD_LAIR } from '#/bot/scripts/JiveKBD/sites.js';
+import { BRIMHAVEN_IRON, KBD_LAIR } from '#/bot/scripts/JiveDragons/sites.js';
 import { restoreScenario } from './scheduler.fixture.js';
 
 export const SHIELD = 'Dragonfire shield';
@@ -65,6 +63,7 @@ export async function safetyScenario(kind: 'dragons' | 'kbd' | 'demons', setting
     spyOn(Reachability, 'lineOfSight').mockReturnValue(true);
     spyOn(Reachability, 'canReach').mockReturnValue(true);
     spyOn(Bank, 'isOpen').mockImplementation(() => state.open);
+    spyOn(Bank, 'backpackReady').mockImplementation(async () => state.open && state.loaded);
     spyOn(Bank, 'loaded').mockImplementation(() => state.loaded);
     spyOn(Bank, 'openNearest').mockImplementation(async () => { state.open = state.openAllowed; return state.open; });
     spyOn(Bank, 'close').mockImplementation(async () => { state.open = false; return true; });
@@ -94,7 +93,7 @@ export async function safetyScenario(kind: 'dragons' | 'kbd' | 'demons', setting
         state.open = false;
         return true;
     });
-    const bot = kind === 'kbd' ? new JiveKBD() : kind === 'demons' ? new JiveDemons() : new JiveDragons();
+    const bot = kind === 'demons' ? new JiveDemons() : new JiveDragons();
     bot.bindLog(() => {});
     bot.settings = new SettingsBag({ site: site.key, combatStyle: 'mage', solveClues: false, ...settings });
     await bot.onStart();

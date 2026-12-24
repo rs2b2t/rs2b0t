@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { reader } from '#/bot/adapter/ClientAdapter.js';
 import Tile from '#/bot/geometry/Tile.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
@@ -34,7 +35,9 @@ beforeEach(() => {
     const man = new Npc({ index: 1, id: 24, name: 'Man', anim: -1, level: 2,
         size: 1, tile: manTile, networkTile: manTile, distance: 1, ops: ['Pickpocket'],
         inCombat: false, health: 10, totalHealth: 10, faceEntity: -1 });
-    restore = [];
+    const previousFood = QuestFood.name;
+    QuestFood.name = 'Cake';
+    restore = [() => { QuestFood.name = previousFood; }];
     restore.push(
         stubProps(reader, { worldTile: () => here, serverTile: () => here, npcs: () => [man.snap] }),
         stubProps(Game, { inCombat: () => combat }),
@@ -143,6 +146,24 @@ test('tops off the last HP with cake before a dangerous dungeon sprint', async (
     expect(bites).toBe(1);
 });
 
+
+test('uses a carried lobster to heal before the dungeon at level 1 Thieving', async () => {
+    level = 1;
+    QuestFood.name = 'Lobster';
+    let hp = 4;
+    const lobster = new InvItem({ id: 379, name: 'Lobster', count: 1, slot: 0, comId: 3214, ops: ['Eat'] });
+    restore.push(
+        stubProps(Inventory, { items: () => hp === 4 ? [lobster] : [] }),
+        stubProps(Skills, { effective: () => hp }),
+        stubProps(InvItem.prototype, { interact: async action => {
+            expect(action).toBe('Eat');
+            hp = 10;
+            return true;
+        } })
+    );
+    expect(await healToFull(() => {}, 'Waterfall dungeon entry')).toBe(true);
+    expect(hp).toBe(10);
+});
 
 function healingFood(id: number): InvItem {
     return new InvItem({ id, name: id === 1891 ? 'Cake' : id === 1893 ? '2/3 cake' : 'Slice of cake',

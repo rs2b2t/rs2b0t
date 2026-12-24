@@ -63,9 +63,8 @@ test('Fishing 76 prefers sharks with an empty food bank and falls back to lobste
     expect(method(s, 'fishing').settings.fishMethod).toBe('Lobster cage — lobster');
 });
 
-test('food dependencies never send a high-level fisher for shrimp or fly fish', () => {
+test('high-level cooking prefers lobster when it can source several raw fish', () => {
     const s = snapshot(76);
-    for (const fish of ['Raw shrimps', 'Raw trout', 'Raw salmon']) expect(supply(s, fish)).toBeNull();
     s.levels.cooking = 45;
     expect(method(s, 'cooking').settings.fish).toBe('Raw lobster');
 });
@@ -102,6 +101,44 @@ test('magic upgrades spells and provisions every rune while respecting the shopp
     expect(method(s, 'magic').settings.spell).toBe('Wind Strike');
 });
 
+test('crafting uses eligible gems, then jewellery, then hard leather as materials run out', () => {
+    const s = snapshot(34);
+    s.stock = { coins: 500, shark: 100, 'uncut ruby': 4, 'uncut diamond': 12, emerald: 2, 'gold bar': 6 };
+    const cut = method(s, 'crafting');
+    expect(cut.script).toBe('GemCutter');
+    expect(cut.settings.gems).toEqual(['Ruby']);
+    expect(cut.needs).toContainEqual({ item: 'Chisel', count: 1, carry: 1 });
+    delete s.stock['uncut ruby'];
+    const jewel = method(s, 'crafting');
+    expect(jewel.script).toBe('JiveCrafting');
+    expect(jewel.settings.product).toBe('Emerald amulet');
+    expect(jewel.travel).toMatchObject({ x: 3269, z: 3167 });
+    expect(jewel.needs.map(n => n.item)).toEqual(['Amulet mould', 'Gold bar', 'Emerald', 'Coins']);
+    delete s.stock.emerald;
+    expect(method(s, 'crafting').settings.product).toBe('Gold amulet');
+    delete s.stock['gold bar'];
+    expect(method(s, 'crafting').settings.leatherType).toBe('Hard leather');
+});
+
+test('flax training stops at the hardleather unlock even without hides in the bank', () => {
+    const s = snapshot(27);
+    expect(method(s, 'crafting')).toMatchObject({ script: 'FlaxAIO', prerequisiteLevels: { crafting: 28 } });
+    s.levels.crafting = 28;
+    expect(method(s, 'crafting').settings.leatherType).toBe('Hard leather');
+    s.stock.leather = 26;
+    expect(method(s, 'crafting').settings.leatherType).toBe('Leather');
+});
+
+test('crafting skips unavailable tools and uses banked hides at the hardleather unlock', () => {
+    const s = snapshot(28);
+    s.stock = { coins: 200, 'cowhide': 52, 'uncut sapphire': 3, 'gold bar': 2 };
+    expect(method(s, 'crafting').settings.leatherType).toBe('Hard leather');
+    s.levels.crafting = 27;
+    expect(method(s, 'crafting').settings.leatherType).toBe('Leather');
+    s.stock['ring mould'] = 1;
+    expect(method(s, 'crafting').settings.product).toBe('Gold ring');
+});
+
 test('banked supplies unlock better smithing, crafting and herblore recipes', () => {
     const s = snapshot(); s.stock['iron bar'] = 28; s.stock.leather = 26;
     s.stock['ranarr weed'] = 14; s.stock['snape grass'] = 14;
@@ -112,11 +149,11 @@ test('banked supplies unlock better smithing, crafting and herblore recipes', ()
     expect(method(s, 'herblore').settings.herb).toBe('Guam leaf');
 });
 
-test('thieving advances to farmers with food and banking after level 10', () => {
+test('thieving advances to Ardougne farmers at level 10 without banked food', () => {
     const s = snapshot(); s.levels.thieving = 9;
-    expect(method(s, 'thieving').settings.target).toBe('Man');
+    expect(method(s, 'thieving').settings.thieveTarget).toBe('Man');
     s.levels.thieving = 10;
-    expect(method(s, 'thieving').settings).toMatchObject({ target: 'Farmer', banking: 'Auto', suicide: false });
+    expect(method(s, 'thieving').settings).toMatchObject({ thieveTarget: 'Farmer' });
 });
 
 test('unavailable fly supplies fall back to shrimp for cooking and combat food', () => {

@@ -48,13 +48,12 @@ export function decideHeroHandoff(input: HeroHandoffInput): HeroHandoff | null {
     }
     if (input.gang === 'blackarm') {
         // Why: Grip re-issues the spare whenever `~obj_gettotal` reads 0, so giving it away costs nothing.
-        if (input.stage >= HERO_STAGE.BLACKARM_PAPERS_GIVEN && input.stage < HERO_STAGE.BLACKARM_ARMBAND && input.hasKey && input.partnerHasKey !== true
+        if (input.stage === HERO_STAGE.BLACKARM_PAPERS_GIVEN && input.hasKey && input.partnerHasKey !== true
             && (input.partnerStage === undefined || input.partnerStage < HERO_STAGE.PHOENIX_KILLED_GRIP)) {
             return 'give-key';
         }
         // Why: The chest gives two candlesticks and refuses while one is held or banked; one is reserved for the partner.
-        if (input.stage >= HERO_STAGE.BLACKARM_LOOTED
-            && input.stage < HERO_STAGE.BLACKARM_ARMBAND
+        if (input.stage === HERO_STAGE.BLACKARM_LOOTED
             && input.candlesticks >= 2) {
             return 'give-candlestick';
         }
@@ -105,6 +104,7 @@ export function heroHandoffStep(handoff: HeroHandoff): QuestStep {
     return {
         kind: 'custom',
         cooperative: true,
+        handoffAt: HERO_TILE.RENDEZVOUS,
         name: `${handoff} with ${HeroConfig.partner}`,
         run: log => runHeroHandoff(handoff, log)
     };

@@ -1,3 +1,4 @@
+import { liveQuestPickaxe } from '../pickaxe.js';
 import { customStep, journalStep, talkTo } from '../engine/questSteps.js';
 import { findSceneTarget } from '../exec/prompts.js';
 import { Execution } from '../../../execution/Execution.js';
@@ -482,22 +483,14 @@ async function mineEssence(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     if (!inEssMine(here.x, here.z)) {
-        if (!Inventory.items().some(i => /pickaxe/i.test(i.name ?? ''))) {
-            for (const pick of ['Bronze pickaxe', 'Iron pickaxe', 'Steel pickaxe']) {
-                await executeStep({ kind: 'withdraw', items: [{ name: pick, qty: 1 }], bank: VARROCK_EAST_BANK }, HOPS, log);
-                if (Inventory.items().some(i => /pickaxe/i.test(i.name ?? ''))) {
-                    break;
-                }
-            }
-            // Why: Bob's Axes stocks 5 bronze pickaxes in Lumbridge, so an empty bank costs a short walk instead of the essence round.
-            if (!Inventory.items().some(i => /pickaxe/i.test(i.name ?? ''))) {
-                log('priestperil: no pickaxe held or banked — buying a Bronze pickaxe from Bob');
-                await executeStep({ kind: 'buy', item: 'Bronze pickaxe', qty: 1, shop: BOB, estGp: 10 }, HOPS, log);
-            }
-            if (!Inventory.items().some(i => /pickaxe/i.test(i.name ?? ''))) {
-                log('priestperil: Bob sold no pickaxe — cannot mine essence yet');
-                return false;
-            }
+        if (!(await openBankLeg('no bank for a mining pickaxe', VARROCK_EAST_BANK, log)) || !(await Bank.waitReady())) return false;
+        const pick = liveQuestPickaxe();
+        const ready = !pick || pick.carried || await Bank.withdrawXById(pick.id, 1);
+        await Bank.close();
+        if (!ready) return false;
+        if (!pick) {
+            await executeStep({ kind: 'buy', item: 'Bronze pickaxe', qty: 1, shop: BOB, estGp: 10 }, HOPS, log);
+            if (!liveQuestPickaxe({ carriedOnly: true })) return false;
         }
         if (!(await walkTo(AUBURY_TILE, 4, log))) {
             return false;

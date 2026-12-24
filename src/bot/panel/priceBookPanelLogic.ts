@@ -28,7 +28,7 @@ export function displayRows(book: PriceBook, cat: Catalog): DisplayRow[] {
         const item = cat.byId.get(row.id);
         return {
             id: row.id,
-            name: item ? displayName(cat, row.id) : `item ${row.id}`,
+            name: displayName(cat, row.id),
             category: item ? shelfOf(item) : 'Other',
             popular: item ? isPopular(item) : false,
             mid: row.mid,

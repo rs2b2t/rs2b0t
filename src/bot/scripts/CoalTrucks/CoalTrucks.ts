@@ -240,7 +240,7 @@ export default class CoalTrucks extends LoopingBot {
         }
         if (result === 'wrong-item') {
             this.status = 'wrong item used — stopped';
-            ScriptRunner.stop('CoalTrucks: the truck refused the item we used on it');
+            ScriptRunner.fail('CoalTrucks: the truck refused the item we used on it');
             return;
         }
         // Same race as the pull: the message can beat the inventory by a tick, and a true
@@ -296,7 +296,7 @@ export default class CoalTrucks extends LoopingBot {
         if (!(await Bank.openBooth(SEERS_BANK, BOOTH.name, BOOTH.op, m => this.log(`  ${m}`)))) {
             if (++this.bankFails >= MAX_BANK_FAILS) {
                 this.status = 'cannot reach the bank — stopped';
-                ScriptRunner.stop('CoalTrucks: could not open the Seers bank');
+                ScriptRunner.fail('CoalTrucks: could not open the Seers bank');
                 return;
             }
             this.log('could not open the bank — will retry');
@@ -327,7 +327,7 @@ export default class CoalTrucks extends LoopingBot {
         const fromBank = bestPickaxe(Skills.level('mining'), name => Bank.count(name) > 0);
         if (!fromBank) {
             this.status = 'no pickaxe — stopped';
-            ScriptRunner.stop('CoalTrucks: no usable pickaxe held or banked');
+            ScriptRunner.fail('CoalTrucks: no usable pickaxe held or banked');
             return;
         }
         if (await Bank.withdraw(fromBank)) {

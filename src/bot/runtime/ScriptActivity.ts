@@ -27,17 +27,18 @@ export class ScriptActivity {
 
     async start(meta: ScriptMeta, overrides: Record<string, unknown>): Promise<void> {
         if (this.child || this.inFlight) throw new Error('An activity is already running');
-        const child = meta.create();
+        const settings = new SettingsBag({
+            ...Object.fromEntries(Object.entries(meta.settingsSchema ?? {}).map(([key, value]) => [key, value.default])),
+            ...overrides
+        });
+        const child = meta.create(settings);
         if (!(child instanceof LoopingBot)) throw new Error(`${meta.name} cannot run as an activity`);
         this.child = child;
         this.outcome = null;
         this.interrupted = false;
         this.nextAt = 0;
         this.nextTick = 0;
-        child.settings = new SettingsBag({
-            ...Object.fromEntries(Object.entries(meta.settingsSchema ?? {}).map(([key, value]) => [key, value.default])),
-            ...overrides
-        });
+        child.settings = settings;
         child.bindLog(message => this.log(`[${meta.name}] ${message}`));
         child.bindFinish(reason => {
             this.outcome = { kind: 'finished', reason };

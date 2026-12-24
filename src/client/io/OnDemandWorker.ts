@@ -54,6 +54,7 @@ type WorkerScope = {
 };
 
 const worker = self as unknown as WorkerScope;
+const RETRY_CYCLES = 50;
 
 const CRC32_POLYNOMIAL = 0xedb88320;
 const crctable = new Int32Array(256);
@@ -305,6 +306,7 @@ class WorkerOnDemand {
 
         await this.dbReady;
 
+        if (this.stream?.closed) this.resetStream();
         this.cycle++;
         this.active = true;
 
@@ -332,7 +334,7 @@ class WorkerOnDemand {
                 loading = true;
                 req.cycle++;
 
-                if (req.cycle > 50) {
+                if (req.cycle > RETRY_CYCLES) {
                     req.cycle = 0;
                     await this.send(req);
                 }
@@ -344,7 +346,7 @@ class WorkerOnDemand {
                 loading = true;
                 req.cycle++;
 
-                if (req.cycle > 50) {
+                if (req.cycle > RETRY_CYCLES) {
                     req.cycle = 0;
                     await this.send(req);
                 }
@@ -355,9 +357,7 @@ class WorkerOnDemand {
             this.packetCycle++;
 
             if (this.packetCycle > 750) {
-                this.stream?.close();
-                this.stream = null;
-                this.partAvailable = 0;
+                this.resetStream();
             }
         } else {
             this.packetCycle = 0;
@@ -588,9 +588,19 @@ class WorkerOnDemand {
                 this.partAvailable = 0;
             }
         } catch (_e) {
-            this.stream?.close();
-            this.stream = null;
-            this.partAvailable = 0;
+            this.resetStream();
+        }
+    }
+
+    private resetStream(): void {
+        this.stream?.close();
+        this.stream = null;
+        this.current = null;
+        this.partAvailable = 0;
+        this.packetCycle = 0;
+        for (const req of this.pending) {
+            req.data = null;
+            req.cycle = RETRY_CYCLES;
         }
     }
 
@@ -643,9 +653,7 @@ class WorkerOnDemand {
             this.noTimeoutCycle = 0;
             this.setFailCount(-10000);
         } catch (_e) {
-            this.stream?.close();
-            this.stream = null;
-            this.partAvailable = 0;
+            this.resetStream();
             this.setFailCount(this.failCount + 1);
         }
     }

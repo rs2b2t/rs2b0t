@@ -87,7 +87,7 @@ describe("Melzar's Maze route", () => {
         expect(MAZE_LEGS[legFromPosition({ x: 2929, z: 3250, level: 1 })]).toMatchObject({ kind: 'kill', npcId: MAZE_NPC.GHOST });
         expect(MAZE_LEGS[legFromPosition({ x: 2925, z: 3251, level: 2 })]).toMatchObject({ kind: 'kill', npcId: MAZE_NPC.SKELETON });
         expect(MAZE_LEGS[legFromPosition({ x: 2932, z: 9641, level: 0 })]).toMatchObject({ kind: 'kill', npcId: MAZE_NPC.ZOMBIE });
-        // Why: the Dwarven Mine anvil where the nails leg ends is z=9813, which a bare cellar test reads as the maze basement.
+        // Why: the Dwarven Mine near the ore route is z=9813, which a bare cellar test reads as the maze basement.
         expect(legFromPosition({ x: 3012, z: 9813, level: 0 })).toBe(0);
         // Duke Horacio's floor of Lumbridge castle, where the shield leg ends.
         expect(legFromPosition({ x: 3212, z: 3220, level: 1 })).toBe(0);

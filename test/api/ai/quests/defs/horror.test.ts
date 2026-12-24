@@ -1,13 +1,21 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
 
+import { reader } from '#/bot/adapter/ClientAdapter.js';
 import { HD_ID, HD_STAGE } from '#/bot/api/ai/quests/defs/horror/areas.js';
 import { decide, horror } from '#/bot/api/ai/quests/defs/horror/index.js';
 import { FORM_ELEMENT, IMMUNE_FORMS, MOTHER_IDS, spellTier } from '#/bot/api/ai/quests/defs/horror/fight.js';
+import { questPreparationRequest } from '#/bot/api/ai/quests/engine/preparationPolicy.js';
 import { HD_FLAG } from '#/bot/api/ai/quests/defs/horror/journal.js';
 import { kit, NAILS_NEEDED, PLANKS_NEEDED, runeKit } from '#/bot/api/ai/quests/defs/horror/supplies.js';
 import { QUEST_DEFS } from '#/bot/api/ai/quests/defs/index.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
+import { unnotedCounts } from '#/bot/api/ai/quests/engine/retainLoadout.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import * as steps from '#/bot/api/ai/quests/exec/steps.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { item, mockStartupBank } from '../startup-bank.fixture.js';
 
 // QuestFood is a live module-level object several quest defs read, so restore it
 // or this file silently changes whichever test file bun runs next.
@@ -35,6 +43,7 @@ function snap(options: {
     const stage = options.stage ?? HD_STAGE.NOT_STARTED;
     const flags = new Set(options.flags ?? []);
     const kitted: [number, number][] = [
+        [2434, 3],
         [HD_ID.COINS, 50_000],
         [HD_ID.HAMMER, 1],
         [HD_ID.TINDERBOX, 1],
@@ -54,7 +63,8 @@ function snap(options: {
         inv: new Map([['lobster', options.food ?? 15]]),
         invIds: new Map([...kitted, ...(options.invIds ?? [])]),
         worn: new Set(),
-        wornIds: new Set(),
+        wornIds: new Set([1381, 579]),
+        magic: 66, prayerLevel: 50, prayer: 50,
         noProgress: 0,
         bankCoins: 2_000_000,
         stage,
@@ -123,6 +133,37 @@ describe('Horror from the Deep — the bridge', () => {
         // for ore, and a plank banked mid-leg is a plank fetched twice.
         const s = step(started);
         expect(customName(s)).toContain('nails');
+    });
+
+    test('keeps the configured cakes through ore cleanup and heads to the mine', async () => {
+        const food = QuestFood.name;
+        try {
+            QuestFood.name = 'Cake';
+            const bank = mockStartupBank([
+                { ...item(995, 'Coins', 0), count: 20_000 }, item(2347, 'Hammer', 1), item(1275, 'Rune pickaxe', 2),
+                ...Array.from({ length: 4 }, (_, i) => item(1891, 'Cake', i + 3)), item(1887, 'Cake tin', 7)
+            ]);
+            bank.open = true;
+            spyOn(steps, 'openBankLeg').mockResolvedValue(true);
+            spyOn(Execution, 'delayUntil').mockImplementation(async condition => condition());
+            spyOn(Skills, 'effective').mockReturnValue(60);
+            spyOn(reader, 'locs').mockReturnValue([]);
+            const walk = spyOn(Traversal, 'walkResilient').mockResolvedValue(false);
+            for (let pass = 0; pass < 2; pass++) {
+                const invIds = unnotedCounts(bank.pack);
+                const next = decide({
+                    ...snap({ bankIds: [[1891, 731]] }), invIds,
+                    inv: new Map([['cake', invIds.get(1891) ?? 0]]), freeSlots: 28 - bank.pack.length
+                });
+                expect(next).toMatchObject({ kind: 'custom', name: 'smith 8 nails' });
+                if (next.kind === 'custom') await next.run(() => {});
+            }
+            expect(bank.deposits).toEqual([1887]);
+            expect(walk).toHaveBeenCalledTimes(1);
+        } finally {
+            QuestFood.name = food;
+            mock.restore();
+        }
     });
 
     test('fetches planks once the nails are in', () => {
@@ -230,6 +271,48 @@ describe('Horror from the Deep — the lighthouse and the cavern', () => {
     test('walks back to the lighthouse when a death drops it mainland-side', () => {
         const s = step({ stage: HD_STAGE.DEFEATED_DAGJR, tile: { x: 3222, z: 3218, level: 0 } });
         expect(s.kind).toBe('custom');
+    });
+});
+
+describe('Dagannoth boss kit', () => {
+    const stage = HD_STAGE.DEFEATED_DAGJR;
+    test('packs the strongest eight available across stacks and banks the cakes', () => {
+        const bankIds: [number, number][] = [[391, 2], [385, 10]];
+        const withCake = step({ stage, food: 0, invIds: [[1891, 12]], bankIds });
+        expect(withCake).toMatchObject({ kind: 'deposit', caps: [{ id: 1891, qty: 0 }] });
+        expect(step({ stage, food: 0, bankIds })).toMatchObject({ kind: 'withdraw', items: [{ id: 391, qty: 2 }] });
+        expect(step({ stage, food: 0, invIds: [[391, 2]], bankIds: [[385, 10]] })).toMatchObject({
+            kind: 'withdraw', items: [{ id: 385, qty: 6 }]
+        });
+    });
+
+    test('preparation excludes cake even when it is configured and plentiful', () => {
+        const request = questPreparationRequest(horror, 'Cake', 'inProgress', new Map([['cake', 100], ['shark', 3], ['lobster', 5]]));
+        expect(request?.food).toEqual({ item: 'Shark', count: 3 });
+        expect(request?.items).toContainEqual({ item: 'Lobster', count: 5 });
+    });
+
+    test('restores prayer before the first lighthouse entry and exits a depleted cavern', () => {
+        expect(decide({ ...snap({ stage: HD_STAGE.STARTED, flags: [HD_FLAG.BRIDGE], invIds: [[HD_ID.KEY, 1]] }), prayer: 49 }))
+            .toMatchObject({ kind: 'custom', name: 'restore full prayer at an altar' });
+        expect(decide({ ...snap({ stage, tile: CAVERN, invIds: [[2434, 0]] }), prayer: 0 }))
+            .toMatchObject({ kind: 'custom', name: 'leave the lighthouse to prepare for the cavern fight' });
+        expect(decide({ ...snap({ stage, tile: CAVERN }), prayerLevel: 39 })).toMatchObject({ kind: 'wait', reason: 'the cavern fight requires Prayer 40' });
+    });
+
+    test('gets basic casting gear when the bank has none', () => {
+        expect(decide({ ...snap({ stage }), wornIds: new Set() })).toMatchObject({ kind: 'buy', item: 'Staff of air' });
+        expect(decide({ ...snap({ stage }), wornIds: new Set([1381]) })).toMatchObject({ kind: 'buy', item: 'Wizards hat' });
+    });
+
+    test('replaces melee gear with a usable staff and casting robes', () => {
+        const base = snap({ stage, bankIds: [[1381, 1], [1405, 1], [1035, 1], [3387, 1]] });
+        expect(decide({ ...base, attack: 25, defence: 25, wornIds: new Set([1305, 1127]) }))
+            .toMatchObject({ kind: 'withdraw', items: [{ id: 1381 }] });
+        expect(decide({ ...base, attack: 25, defence: 25, wornIds: new Set([1381, 1127]) }))
+            .toMatchObject({ kind: 'withdraw', items: [{ id: 1035 }] });
+        expect(decide({ ...snap({ stage, tile: CAVERN }), wornIds: new Set([1381, 1127]) }))
+            .toMatchObject({ kind: 'custom', name: 'remove Rune platebody for spellcasting' });
     });
 });
 

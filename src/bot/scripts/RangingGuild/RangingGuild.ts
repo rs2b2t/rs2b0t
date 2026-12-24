@@ -502,6 +502,8 @@ export default class RangingGuild extends LoopingBot {
         if (this.delegated) {
             if (failed) throw new Error(`RangingGuild: ${reason}`);
             this.requestFinish(`RangingGuild: ${reason}`);
+        } else if (failed) {
+            ScriptRunner.fail(`RangingGuild: ${reason}`);
         } else {
             ScriptRunner.stop(`RangingGuild: ${reason}`);
         }

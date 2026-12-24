@@ -12,7 +12,7 @@ export class MarketSeller extends JiveMarketDumper {
     private lot?: Dumpable;
     private readonly item?: string;
 
-    constructor(private readonly supplierOnly = false, item?: string) {
+    constructor(private readonly supplierOnly = false, item?: string, private readonly limit = Infinity) {
         super();
         this.item = item?.trim().toLowerCase();
     }
@@ -36,7 +36,7 @@ export class MarketSeller extends JiveMarketDumper {
             if (!banked) return rows.filter(line => line.id === this.lot?.id && line.count === this.lot.count);
             const lot = rows.find(line => isSupplierLot(line)
                 && (!this.item || [line.name.toLowerCase(), line.displayName.toLowerCase(), '#' + line.id].includes(this.item)));
-            this.lot = lot && { ...lot, count: saleQuantity(lot.name, lot.count, true) };
+            this.lot = lot && { ...lot, count: Math.min(this.limit, saleQuantity(lot.name, lot.count, true)) };
             return this.lot ? [this.lot] : [];
         }
         return rows.flatMap(line => {

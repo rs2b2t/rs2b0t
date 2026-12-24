@@ -16,7 +16,7 @@ export type RosterCommand =
     | { kind: 'copy'; script: string; source: string; start?: boolean }
     | { kind: 'travel'; destination: string }
     | { kind: 'world'; world: WorldNumber }
-    | { kind: 'start' | 'stop' };
+    | { kind: 'start' | 'stop' | 'reload' | 'quest' };
 
 export interface RosterResult {
     username: string;
@@ -27,15 +27,16 @@ export interface RosterResult {
 export interface RosterHooks {
     profiles(): RosterProfile[];
     client(profile: RosterProfile): RosterClient | null;
+    load?(profile: RosterProfile): SlotSnapshot | null;
     setWorld(profile: RosterProfile, world: WorldNumber): Promise<boolean>;
 }
 
 type FindProfile = (username: string) => RosterProfile | undefined;
 
 interface PendingTarget {
-    deadline: number;
-    timeout(): void;
-    check(find: FindProfile): boolean;
+    deadline?: number;
+    timeout?(): void;
+    check(find: FindProfile): void;
 }
 
 function active(state: string): boolean {
@@ -143,14 +144,49 @@ export class RosterActions {
             return profiles.get(username);
         };
         for (const target of this.pending) {
-            if (performance.now() >= target.deadline) {
-                target.timeout();
-                continue;
+            if (target.deadline !== undefined) {
+                if (performance.now() >= target.deadline) {
+                    target.timeout?.();
+                    continue;
+                }
+                wakeAt = Math.min(wakeAt, target.deadline);
             }
-            wakeAt = Math.min(wakeAt, target.deadline);
             if (pollClients) target.check(find);
         }
         if (this.pending.size) this.watcher = setTimeout(() => this.poll(nextPoll), Math.max(0, Math.ceil(wakeAt - performance.now())));
+    }
+
+    private watch(target: PendingTarget): void {
+        this.pending.add(target);
+        this.watcher ??= setTimeout(() => this.poll(), 100);
+    }
+
+    private unwatch(target: PendingTarget): void {
+        this.pending.delete(target);
+        if (!this.pending.size) {
+            clearTimeout(this.watcher);
+            this.watcher = undefined;
+        }
+    }
+
+    private waitForStartup(username: string, id: number): Promise<SlotSnapshot> {
+        return new Promise((resolve, reject) => {
+            const target: PendingTarget = {
+                check: find => {
+                    try {
+                        const current = find(username);
+                        if (!current?.slot || current.slot.id !== id) throw new Error('Client was removed or replaced during startup.');
+                        if (current.slot.startupFailed) throw new Error('Client startup failed. Reload the profile and retry.');
+                        if (!current.slot.ready && current.slot.switchingWorld === null) return;
+                        resolve(current.slot);
+                    } catch (error) {
+                        reject(error);
+                    }
+                    this.unwatch(target);
+                }
+            };
+            this.watch(target);
+        });
     }
 
     private withClient(profile: RosterProfile, client: RosterClient, operation: () => Promise<void>): Promise<void> {
@@ -159,11 +195,7 @@ export class RosterActions {
             const finish = (success: boolean, error?: unknown): void => {
                 if (settled) return;
                 settled = true;
-                this.pending.delete(target);
-                if (!this.pending.size) {
-                    clearTimeout(this.watcher);
-                    this.watcher = undefined;
-                }
+                this.unwatch(target);
                 if (success) resolve();
                 else reject(error);
             };
@@ -187,8 +219,7 @@ export class RosterActions {
                 timeout: () => cancel('Timed out waiting for the script action.'),
                 check
             };
-            this.pending.add(target);
-            this.watcher ??= setTimeout(() => this.poll(), 100);
+            this.watch(target);
             try {
                 operation().then(() => {
                     if (!settled && check(name => this.profiles().find(p => p.username === name))) finish(true);
@@ -204,6 +235,18 @@ export class RosterActions {
         const skip = (message: string): RosterResult => ({ username, state: 'skipped', message });
         const profile = this.profiles().find(p => p.username === username);
         if (!profile) return skip('Profile is no longer available.');
+        if (command.kind === 'quest') {
+            const slot = profile.slot ?? this.hooks.load?.(profile);
+            if (!slot) return skip('Could not load this profile. Check whether another WALL has it open.');
+            const ready = slot.ready ? slot : await this.waitForStartup(username, slot.id);
+            if (ready.switchingWorld !== null) return skip('World switch in progress.');
+            if (active(ready.scriptState)) return skip('Script is already active.');
+            const current = { ...profile, slot: ready };
+            const client = this.hooks.client(current);
+            if (!client) throw new Error('Client script controls are unavailable.');
+            await this.withClient(current, client, () => client.configureScript('AIOQuester', null, true));
+            return done(ready.ingame ? 'AIOQuester started.' : 'AIOQuester started. Waiting for login.');
+        }
         if (command.kind === 'copy' && command.source === username) return skip('Source profile.');
         if (profile.slot?.switchingWorld !== null && profile.slot?.switchingWorld !== undefined) return skip('World switch in progress.');
         if (command.kind === 'world') {
@@ -228,6 +271,10 @@ export class RosterActions {
             if (!profile.slot?.ingame) return skip('Log in before travelling.');
             await this.withClient(profile, client, () => client.travelTo(command.destination));
             return done(`WalkTo started: ${command.destination}.`);
+        }
+        if (command.kind === 'reload') {
+            if (!client.reloadScript) return skip('Reload this profile to enable script updates.');
+            return done(await client.reloadScript());
         }
         if (command.kind === 'start') {
             if (profile.slot && active(profile.slot.scriptState)) return skip('Script is already active.');

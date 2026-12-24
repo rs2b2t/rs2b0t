@@ -18,7 +18,8 @@ import { SV_ITEM } from '../defs/shilo/areas.js';
 import { TB_ID, TB_POTION_IDS, TB_SPEAR_IDS } from '../defs/tbwt/areas.js';
 import { UP_ITEM } from '../defs/upass/areas.js';
 import { WT_ITEM } from '../defs/watchtower/areas.js';
-import { FOOD_FLOAT } from '../food.js';
+import { foodAllowance } from './retainLoadout.js';
+import { FOOD_FLOAT, QUEST_RATIONS } from '../food.js';
 import type { QuestModule, QuestSnapshot } from './types.js';
 
 const ids = (items: Record<string, { id: number }>): number[] => Object.values(items).map(item => item.id);
@@ -37,7 +38,7 @@ const MATERIAL_FOOD: Record<string, Readonly<Record<string, number>>> = {
 };
 const EQUIPMENT_IDS = new Set(ITEM_DB.filter(item => item.slot).map(item => item.id));
 const PROTECTED_IDS = new Set([...UNTRADEABLE_IDS, 995, ...EQUIPMENT_IDS]);
-const FOODS = ['trout', 'salmon', 'tuna', 'lobster', 'swordfish', 'shark'];
+const FOODS = QUEST_RATIONS.map(name => name.toLowerCase());
 
 export function resumePreparation(
     module: QuestModule,
@@ -77,11 +78,15 @@ export function resumePreparation(
 
     const keepIds: number[] = [];
     const caps: { id: number; qty: number }[] = [];
-    let remainingFood = module.food ?? FOOD_FLOAT;
+    const isMaterial = (id: number, name: string) => materials.has(name) || (questIds.has(id) && !FOODS.includes(name));
+    const allowedFood = foodAllowance([...totals].flatMap(([id, item]) =>
+        item.name && !item.noted && !spent.has(id) && foods.has(item.name) && !isMaterial(id, item.name) && !UNTRADEABLE_IDS.includes(id)
+            ? [{ id, name: item.name, count: item.count }] : []
+    ), module.food ?? FOOD_FLOAT);
     for (const [id, item] of totals) {
         if (item.noted) continue;
         const name = item.name;
-        const material = name !== null && (materials.has(name) || (questIds.has(id) && !FOODS.includes(name)));
+        const material = name !== null && isMaterial(id, name);
         const edible = name !== null && foods.has(name);
         const tool = name !== null && tools.some(tool => name.includes(tool));
         const spareGear = EQUIPMENT_IDS.has(id) && item.slots > 1 && item.count === item.slots && !questIds.has(id) && !material && !tool;
@@ -89,10 +94,9 @@ export function resumePreparation(
             || tool || / rune$|potion|antipoison|antifire/.test(name))) {
             keepIds.push(id);
         }
-        const target = name !== null && materialFood.has(name) ? materialFood.get(name) : edible && !material ? remainingFood : spareGear ? 1 : undefined;
+        const target = name !== null && materialFood.has(name) ? materialFood.get(name) : allowedFood.get(id) ?? (spareGear ? 1 : undefined);
         if (target !== undefined && !UNTRADEABLE_IDS.includes(id)) {
             const qty = Math.min(item.count, target);
-            if (edible && !material) remainingFood -= qty;
             if (qty < item.count) caps.push({ id, qty });
         }
     }

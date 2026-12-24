@@ -1,3 +1,5 @@
+import { Locs } from '../../../../locs/Locs.js';
+import { Traversal } from '../../../../walking/Traversal.js';
 import { Game } from '../../../../game/Game.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
@@ -60,12 +62,25 @@ export async function dropBoulder(log: (m: string) => void): Promise<boolean> {
     }, [], log, 15_000);
 }
 
+export async function returnThroughUnicornTunnel(log: (m: string) => void): Promise<boolean> {
+    const stand = UP_TILE.UNICORN_TUNNEL_RETURN;
+    if (!(await Traversal.walkResilient(stand, { radius: 0, attempts: 2, ...Traversal.pureWalk, log }))) return false;
+    const entrance = stand.translate(0, -1);
+    const door = Locs.query().where(loc => loc.id === UP_LOC.UNICORN_DOOR_L && entrance.equals(loc.tile()))
+        .action('Pass-through').nearest();
+    if (!door || !(await door.interact('Pass-through'))) return false;
+    return driveUntil(() => {
+        const p = Game.tile();
+        return p?.level === 0 && p.z === 9610 && (p.x === 2376 || p.x === 2401);
+    }, [], log, 12_000);
+}
+
 /** All that is left of the unicorn is the horn the blood well wants. */
 export async function takeUnicornHorn(log: (m: string) => void): Promise<boolean> {
     if (heldId(UP_ITEM.UNICORN_HORN.id) > 0) {
         return true;
     }
-    if (!(await walkTo(UP_TILE.UNICORN_CAGE, 3, log))) {
+    if (!(await Traversal.walkResilient(UP_TILE.UNICORN_CAGE, { radius: 3, attempts: 2, ...Traversal.pureWalk, log }))) {
         return false;
     }
     const cage = await findSceneTarget(() => locById(UP_LOC.UNICORN_CAGE, null, 8));

@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 import { reader } from '../../adapter/ClientAdapter.js';
 import { LoopingBot } from '../../api/bot/Bot.js';
 import { Execution } from '../../api/execution/Execution.js';
@@ -665,7 +666,7 @@ export default class JiveKQ extends LoopingBot {
         const before = Inventory.countById(drop.id);
         if (await drop.interact('Take') && await Execution.delayUntilTicks(() => Inventory.countById(drop.id) > before, 2)) {
             const count = Inventory.countById(drop.id) - before;
-            const name = drop.name ?? String(drop.id);
+            const name = itemName(drop.id, drop.name);
             this.recoveredItems.push({ owner: casualty.name, id: drop.id, count, at: Date.now() });
             const key = `Recovered for ${casualty.name}: ${name}`;
             this.lootCounts.set(key, (this.lootCounts.get(key) ?? 0) + count);

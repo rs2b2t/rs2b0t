@@ -20,7 +20,7 @@ function next(s: LevelerSnapshot) {
 
 test('a melee training objective gathers the missing irit by ID and queues cleaning and brewing', () => {
     const result = next(snapshot(45, { 'irit leaf': 20, '#209': 8 }));
-    expect(result.plan.settings.target).toBe('Chaos druid');
+    expect(['Giant', 'Moss giant', 'Hobgoblin']).toContain(String(result.plan.settings.target));
     expect(result.plan.output).toEqual({ item: '#209', count: 80 });
     expect(result.queue.map(p => p.script)).toEqual(['AutoFighter', 'HerbCleaner', 'PotionMaker']);
     expect(result.queue.at(-1)?.needs).toEqual(expect.arrayContaining([

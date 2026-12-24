@@ -12,7 +12,7 @@ export function fail(msg: string): never {
     process.exit(1);
 }
 
-const DEPLOYED = ['botclient.js', 'botclient.js.map', 'navworker.js', 'navworker.js.map'];
+const DEPLOYED = ['navworker.js', 'navworker.js.map'];
 
 export function deploySharedBundles(base: string): void {
     const engine = process.env.ENGINE_DIR ?? `${homedir()}/code/rs2b2t-engine`;
@@ -24,7 +24,7 @@ export function deploySharedBundles(base: string): void {
     if (build.exitCode !== 0) {
         fail(`deploy: build:bot failed\n${build.stderr.toString()}`);
     }
-    const copy = Bun.spawnSync(['cp', ...DEPLOYED.map(file => `out/${file}`), botDir + '/']);
+    const copy = Bun.spawnSync(['sh', 'tools/copy-wall-client.sh', botDir, ...DEPLOYED.map(file => `out/${file}`)]);
     if (copy.exitCode !== 0) {
         fail(`deploy: could not copy the bundles into ${botDir}`);
     }

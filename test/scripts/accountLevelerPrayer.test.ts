@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { bankedPrayerPlan, babyDragonPrayerPlan } from '#/bot/scripts/AccountLeveler/prayer.js';
-import { emptyMemory, enabledSkills, resolveActivity } from '#/bot/scripts/AccountLeveler/planner.js';
+import { emptyMemory, enabledSkills, planNext, resolveActivity } from '#/bot/scripts/AccountLeveler/planner.js';
 import type { LevelerSnapshot } from '#/bot/scripts/AccountLeveler/types.js';
 import { methodFor } from '#/bot/scripts/AccountLeveler/methods.js';
 
@@ -11,6 +11,25 @@ const snapshot = (): LevelerSnapshot => ({
 });
 const blue = 'taverley-baby-blue-dragons';
 const red = 'brimhaven-baby-red-dragons';
+
+test('Prayer at 50 yields to other unfinished skills even with banked bones and a saved Prayer objective', () => {
+    const s = snapshot();
+    s.target = 70;
+    s.allowQuests = false;
+    s.stock['big bones'] = 20;
+    s.stock['raw shrimps'] = 28;
+    s.levels.cooking = 1;
+    s.levels.prayer = 49;
+    const memory = { ...emptyMemory(), objective: 'prayer' };
+    const next = () => planNext(s, memory, () => 0);
+    expect(next()).toMatchObject({ plan: { script: 'BoneBurier' } });
+    s.levels.prayer = 50;
+    expect(next()).toMatchObject({ plan: { objective: 'cooking' } });
+    s.levels.cooking = s.target;
+    expect(next()).toMatchObject({ plan: { script: 'BoneBurier' } });
+    s.levels.prayer = s.target;
+    expect(next().kind).toBe('complete');
+});
 
 test.each([['Dragon bones', 'dragon bones'], ['Babydragon bones', 'babydragon bones'], ['Big bones', 'big bones']])('buries even one owned %s using its exact item name', (name, key) => {
     const s = snapshot();

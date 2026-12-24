@@ -78,7 +78,7 @@ describe('pickaxe and clay', () => {
     });
 
     test('a worn pickaxe counts', () => {
-        expect(sourcePickaxe(snap([], [], { wornIds: new Set([1271]) }))).toBeNull();
+        expect(sourcePickaxe(snap([], [], { wornIds: new Set([1271]), mining: 31 }))).toBeNull();
     });
 
     test('no pickaxe wanted once the soft clay exists', () => {

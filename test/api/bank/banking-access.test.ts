@@ -75,8 +75,8 @@ test('visible Canifis booths cannot bypass Priest in Peril', async () => {
     expect(f.here()).toMatchObject({ x: 2616, z: 3332, level: 0 });
 });
 
-test('failed bank travel returns without trying the inaccessible booth still in the scene', async () => {
-    fixture(40);
+test.each([1, 68])('failed bank travel never clicks a distant visible booth at Fishing %i', async fishing => {
+    fixture(40, fishing);
     const walk = spyOn(Traversal, 'walkResilient').mockResolvedValue(false);
     const open = spyOn(Bank, 'openNearestAccess').mockImplementation(async () => { throw new Error('must not open after failed travel'); });
     restores.push(() => walk.mockRestore(), () => open.mockRestore());

@@ -5,6 +5,7 @@ import { ADVANCED_CAMPS } from '#/bot/scripts/AccountLeveler/advancedCamps.js';
 import type { CombatCamp } from '#/bot/scripts/AccountLeveler/combat.js';
 import { levelerTravelZones } from '#/bot/scripts/AccountLeveler/travel.js';
 import { PathFinder } from '#/bot/event/webwalk/PathFinder.js';
+import { recordsHaveSlashTool } from '#/bot/event/webwalk/slashTool.js';
 import { loadDefaultNavEdges } from '#/bot/event/webwalk/loadTransportGraph.js';
 import { emptyWorldStateData, type WorldStateData } from '#/bot/event/webwalk/worldStateData.js';
 import { resolveDangerZones } from '#/bot/event/webwalk/data/dangerZones.js';
@@ -12,6 +13,10 @@ import type { NavPoint } from '#/bot/event/webwalk/types.js';
 import { hasContentSource, sourceWorld } from '../lib/contentWorld.js';
 
 const expected: Record<string, { npcIds: number[]; maxThreat: number }> = {
+    'lava-maze-hill-giants': { npcIds: [117], maxThreat: 82 },
+    'lava-maze-black-knights': { npcIds: [179], maxThreat: 82 },
+    'lava-maze-lesser-demons': { npcIds: [82], maxThreat: 82 },
+    'wilderness-greater-demons': { npcIds: [83], maxThreat: 92 },
     'brimhaven-pirates': { npcIds: [183], maxThreat: 28 },
     'brimhaven-thieves': { npcIds: [8], maxThreat: 28 },
     'falador-west-guards': { npcIds: [9], maxThreat: 28 },
@@ -35,6 +40,7 @@ const expected: Record<string, { npcIds: number[]; maxThreat: number }> = {
     'brimhaven-dungeon-fire-giants': { npcIds: [110], maxThreat: 86 }
 };
 const variants: Record<number, [number, number]> = {
+    83: [92, 87], 117: [28, 35], 179: [33, 42],
     63: [34, 35], 124: [51, 54],
     8: [16, 17], 9: [21, 22], 32: [20, 22], 52: [48, 50], 82: [82, 79], 110: [86, 111], 112: [42, 60],
     114: [53, 60], 115: [53, 60], 183: [23, 20], 475: [19, 22], 476: [19, 22], 862: [83, 80],
@@ -64,7 +70,7 @@ function campState(camp: CombatCamp): WorldStateData {
         (supply.equip ? state.worn : state.items)[supply.item] = supply.carry ?? supply.count;
     }
     state.entranaRestrictedGear = true;
-    state.canSlashWeb = false;
+    state.canSlashWeb = recordsHaveSlashTool(state.items, state.worn);
     return state;
 }
 

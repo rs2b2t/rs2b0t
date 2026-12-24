@@ -30,6 +30,29 @@ const supplies = () => ({ ...emptyWorldStateData(), skills: { agility: 12, woodc
 describe.skipIf(!existsSync(packPath))('dungeon collision routes', () => {
     const finder = existsSync(packPath) ? new PathFinder(gunzipSync(readFileSync(packPath))) : undefined;
     if (finder) loadDefaultNavEdges(finder);
+    test('a fresh start inside the Law altar routes through the portal and ferry to Draynor', () => {
+        const start = { x: 2464, z: 4828, level: 0 };
+        const route = finder!.findPath(start, bank, {
+            state: { ...emptyWorldStateData(), members: true }, useTeleportCatalog: false
+        });
+        expect(route.ok).toBe(true);
+        if (!route.ok) return;
+        expect(route.hops[0]).toMatchObject({ locId: 2472, action: 'Use', to: { x: 2858, z: 3378, level: 0 } });
+        expect(route.hops.slice(1).map(hop => hop.kind)).toEqual(['ship', 'gangplank']);
+    });
+    test('reaches the Yanille lockpick without one and routes back to the bank', () => {
+        const yanille = { x: 2613, z: 3091, level: 0 };
+        const lockpick = { x: 2615, z: 9571, level: 0 };
+        const state = { ...emptyWorldStateData(), members: true, canSlashWeb: true, items: { Knife: 1 }, skills: { agility: 57, thieving: 50 } };
+        const options = { state, useTeleportCatalog: false };
+        const out = finder!.findPath(yanille, lockpick, options);
+        expect(out.ok && out.hops.map(h => h.locId)).toEqual(expect.arrayContaining([733, 2303, 2321, 1728]));
+        expect(out.ok && out.hops.some(h => h.locId === 2559)).toBe(false);
+        const back = finder!.findPath(lockpick, yanille, options);
+        expect(back.ok && back.waypoints.find(w => w.transport?.locId === 1729)?.transport?.toTile).toEqual({ x: 2621, z: 9496 });
+        expect(out.ok && out.waypoints.find(w => w.transport?.locId === 1728)?.transport?.toTile).toEqual({ x: 2620, z: 9566 });
+        expect(finder!.findPath(yanille, lockpick, { ...options, state: { ...state, skills: { agility: 56, thieving: 82 } } }).ok).toBe(false);
+    });
     test.each([moss, fire, worker])('routes from a mainland bank to %j and back', camp => {
         const out = finder!.findPath(bank, camp, { state: supplies(), useTeleportCatalog: false });
         expect(out.ok).toBe(true);

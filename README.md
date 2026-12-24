@@ -20,6 +20,8 @@ the screen, so a bot's packets match a human click byte for byte.
 Log in with an rs2b2t account, pick a script, run. Keep the tab visible, a backgrounded
 tab is throttled by the browser, which starves every bot in it.
 
+Use **Reload script** in a profile, or select profiles in **Roster** and choose **Reload scripts**. A local `b0t` wall builds from the checkout on demand. A hosted wall uses the latest deployed build. Each selected running script starts fresh with its saved settings and current game state. Paused profiles stay paused. If a fix changes the shared client, WALL reloads each selected profile automatically, reconnects with its saved credentials, and restores its running, paused, or idle state. Local WALL can also review failures and reload the affected profiles after a regression test passes. [Failure reports](docs/reference/failure-reports.md)
+
 ## What it does
 
 | | |

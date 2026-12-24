@@ -1,6 +1,6 @@
 import type { ActivityPlan, SessionMemory } from './types.js';
 
-export function usesActivityCooldown(plan: ActivityPlan): boolean { return plan.objective === 'economy' || plan.combat === true || !!plan.quest || plan.script === 'ReclaimLawTalisman' || plan.script === 'RangingGuild' || plan.id.startsWith('stock-super-'); }
+export function usesActivityCooldown(plan: ActivityPlan): boolean { return plan.objective === 'economy' || plan.combat === true || !!plan.quest || plan.script === 'ReclaimLawTalisman' || plan.script === 'RoguesPurse' || plan.script === 'RangingGuild' || plan.id.startsWith('stock-super-'); }
 
 export class LevelerSession {
     plan: ActivityPlan | null = null;
@@ -12,20 +12,26 @@ export class LevelerSession {
 
     constructor(readonly memory: SessionMemory) {}
 
-    start(plan: ActivityPlan, now: number, random: () => number): void {
+    start(plan: ActivityPlan, now: number): void {
         this.plan = plan;
         this.memory.objective = plan.objective;
         this.memory.attempted[plan.objective] = now;
-        this.remainingMs = (10 + Math.min(1, Math.max(0, random())) * 10) * 60000;
-        this.progressAt = now;
-        this.progress = '';
+        this.remainingMs = 10 * 60 * 60_000;
+        this.resetProgress(now);
         this.sampledAt = null;
     }
 
-    observe(signature: string, now: number): void {
-        if (signature === this.progress) return;
+    resetProgress(now: number): void {
+        this.progressAt = now;
+        this.progress = '';
+    }
+
+    observe(signature: string, now: number): boolean {
+        if (signature === this.progress) return false;
+        const changed = this.progress !== '';
         this.progress = signature;
         this.progressAt = now;
+        return changed;
     }
 
     stalled(now: number): boolean { return now - this.progressAt > 180000; }

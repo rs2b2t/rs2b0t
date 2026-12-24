@@ -60,9 +60,9 @@ test('failed guild sessions cool down and choose lower combat camps until retry 
     const session = new LevelerSession(emptyMemory());
     const plan = methodFor(s, 'ranged', session.memory, () => 0)!;
     expect(plan.script).toBe('RangingGuild');
-    session.start(plan, 0, () => 0);
+    session.start(plan, 0);
     expect(session.failure(100)).toBe('reset');
-    session.start(plan, 200, () => 0);
+    session.start(plan, 200);
     expect(session.failure(300)).toBe('rotate');
     expect(methodFor(s, 'ranged', session.memory, () => 0)?.script).toBe('AutoFighter');
     s.now = 1000000;

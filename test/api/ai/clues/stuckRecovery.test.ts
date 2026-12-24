@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { bus } from '#/bot/api/events/EventBus.js';
 import { actions, reader, type InvItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
 import { ClueExecutor } from '#/bot/api/ai/clues/ClueExecutor.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
@@ -61,8 +62,16 @@ test('a stalled clue closes the blocking interface and completes after one reset
 
 test('a second stalled attempt abandons instead of resetting forever', async () => {
     spyOn(Traversal, 'walkResilient').mockImplementation(async () => { walks++; return false; });
-    expect(await ClueExecutor.solveHeldClue(log)).toBe('reset-needed');
-    expect(await ClueExecutor.solveHeldClue(log)).toBe('abandon');
+    const reported = mock();
+    const off = bus.on('activity.failure', reported);
+    try {
+        expect(await ClueExecutor.solveHeldClue(log)).toBe('reset-needed');
+        expect(reported).not.toHaveBeenCalled();
+        expect(await ClueExecutor.solveHeldClue(log)).toBe('abandon');
+        expect(reported).toHaveBeenCalledTimes(1);
+        expect(reported).toHaveBeenCalledWith(expect.objectContaining({ kind: 'clue', clueId: 2713,
+            evidence: expect.objectContaining({ attempt: 4, trace: expect.any(Array) }) }));
+    } finally { off(); }
     expect(resets).toBe(1);
     expect(walks).toBe(8);
     expect(pack.some(i => i.id === 2713)).toBe(true);

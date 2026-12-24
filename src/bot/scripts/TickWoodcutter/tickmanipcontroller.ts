@@ -1,6 +1,7 @@
 import type { Observation, Tree } from './types.js';
 
 const FLETCH_ANIM = 1248;
+const RECOVERY_TICKS = 100;
 const isAxeAnim = (seq: number): boolean => seq >= 867 && seq <= 879;
 
 /** Services the controller needs; it knows nothing about bank, shop or paint. */
@@ -10,8 +11,7 @@ export interface TickManipHost {
     findTree(current: Tree | null): Tree | null;
     inReach(tree: Tree): boolean;
     clickTree(tree: Tree): void;
-    walkToTree(tree: Tree): Promise<unknown>;
-    dropExtra(): void;
+    dropExtra?(): void;
     sendBatch(tree: Tree, tick: number): boolean;
     log(message: string): void;
     setStatus(message: string): void;
@@ -35,13 +35,20 @@ export class TickManipController {
     private recoveryUntil = 0;
     private quietUntil = 0;
     private seen = -1;
-    private walking = false;
+    private lastXp = -1;
+    private lastGain = -1;
+    private working = false;
+    private resyncs = 0;
     private batches = 0;
     private fletches = 0;
     private batchGaps: number[] = [];
     private lastBatchTick = -1;
 
     constructor(private readonly host: TickManipHost) {}
+
+    get hasTarget(): boolean {
+        return this.tree !== null;
+    }
 
     tick(obs: Observation | null): void {
         if (!obs) {
@@ -52,11 +59,25 @@ export class TickManipController {
         if (tick === this.seen) {
             return;
         }
-        const skipped = this.seen >= 0 && tick - this.seen > 1;
+        const elapsed = tick - this.seen;
+        const skipped = this.seen >= 0 && elapsed > 1;
+        const xp = this.host.woodcuttingXp();
+        if (xp !== this.lastXp || elapsed > 8 || tick < this.seen) {
+            this.lastGain = tick;
+            this.lastXp = xp;
+        }
         this.seen = tick;
-        if (skipped || obs.gapMs < 200 || obs.gapMs > 1200 || this.host.nowMs() - obs.at > 250) {
+        this.working = isAxeAnim(obs.anim);
+        if (tick - Math.max(this.lastGain, this.recoveryUntil) >= RECOVERY_TICKS) {
             this.resetCycle(tick);
-            return;
+            this.recoveryUntil = tick + RECOVERY_TICKS;
+            this.missStreak = 0;
+            this.host.setStatus('No woodcutting XP for 60s, chopping normally for 60s');
+        }
+        if (skipped || obs.gapMs < 200 || obs.gapMs > 1200 || this.host.nowMs() - obs.at > 250) {
+            this.resyncs++;
+            this.resetCycle(tick);
+            if (tick >= this.recoveryUntil) return;
         }
 
         const target = this.host.findTree(this.tree);
@@ -75,7 +96,7 @@ export class TickManipController {
             this.host.log(`target changed -> ${key}`);
         }
         this.tree = target;
-        const working = isAxeAnim(obs.anim);
+        const working = this.working;
         const inReach = this.host.inReach(target);
 
         if (!this.initialized || (!inReach && !working && !this.flight)) {
@@ -83,13 +104,9 @@ export class TickManipController {
                 this.initialized = true;
                 this.nextBatch = Math.max(this.nextBatch, tick + 1);
             } else {
-                if (tick - this.approachTick >= 8 && !this.walking) {
+                if (tick - this.approachTick >= 8) {
                     this.approachTick = tick;
-                    this.walking = true;
-                    void this.host.walkToTree(target).finally(() => {
-                        this.walking = false;
-                        this.host.clickTree(target);
-                    });
+                    this.host.clickTree(target);
                 }
                 if (working || inReach) {
                     this.initialized = true;
@@ -109,7 +126,7 @@ export class TickManipController {
 
         if (this.flight) {
             if (!this.flight.acked) {
-                if (this.host.woodcuttingXp() > this.flight.xp) {
+                if (xp > this.flight.xp) {
                     this.flight.acked = true;
                 } else if (obs.anim === FLETCH_ANIM || isAxeAnim(obs.anim)) {
                     this.flight.acked = true;
@@ -122,7 +139,7 @@ export class TickManipController {
                 this.misses++;
                 this.missStreak++;
                 this.flight = null;
-                this.recoveryUntil = tick + (this.missStreak >= 3 ? 100 : 12);
+                this.recoveryUntil = tick + (this.missStreak >= 3 ? RECOVERY_TICKS : 12);
                 this.quietUntil = now + 1800;
                 if (this.missStreak >= 3) {
                     this.missStreak = 0;
@@ -138,7 +155,7 @@ export class TickManipController {
             }
         }
 
-        if (tick >= this.nextBatch && now >= this.quietUntil) {
+        if (inReach && tick >= this.nextBatch && now >= this.quietUntil) {
             this.batch(target, tick);
         }
     }
@@ -164,13 +181,14 @@ export class TickManipController {
     }
 
     private batch(tree: Tree, tick: number): void {
-        this.host.dropExtra();
+        this.host.dropExtra?.();
         if (!this.host.sendBatch(tree, tick)) {
             this.nextBatch = tick + 1;
             return;
         }
         if (this.lastBatchTick >= 0) {
             this.batchGaps.push(tick - this.lastBatchTick);
+            if (this.batchGaps.length > 10) this.batchGaps.shift();
         }
         this.lastBatchTick = tick;
         this.batches++;
@@ -182,14 +200,16 @@ export class TickManipController {
         return {
             batches: this.batches,
             fletches: this.fletches,
-            gaps: [...this.batchGaps].slice(-10),
+            gaps: [...this.batchGaps],
+            resyncs: this.resyncs,
+            ticksWithoutXp: this.seen - this.lastGain,
             misses: this.misses,
             initialized: this.initialized,
             nextBatch: this.nextBatch,
             treeKey: this.treeKey,
             flight: this.flight ? this.flight.sent : null,
             recoveryUntil: this.recoveryUntil,
-            working: false
+            working: this.working
         };
     }
 }

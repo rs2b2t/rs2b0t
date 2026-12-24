@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory, type InvItem } from '../../../../inventory/Inventory.js';
@@ -120,7 +121,7 @@ async function useHeld(itemId: number, targetId: number, expect: () => boolean, 
     const item = liveItem(itemId);
     const target = liveItem(targetId);
     if (!item || !target) {
-        log(`murder: cannot use ${itemId} on ${targetId} — one of them is not in the pack`);
+        log(`murder: cannot use ${itemName(itemId)} on ${itemName(targetId)} — one of them is not in the pack`);
         return false;
     }
     if (!(await item.useOn(target))) {

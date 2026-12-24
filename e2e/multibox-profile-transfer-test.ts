@@ -9,7 +9,6 @@ import { fail, launchBrowser } from './lib/harness.js';
 import { serializeProfileFile } from '../src/bot/multibox/ProfileTransfer.js';
 
 const PORT = 8791;
-const PASSPHRASE = 'transfer-e2e';
 
 type Mbx = { multibox: { profiles(): string[] } };
 
@@ -48,13 +47,16 @@ try {
     await page.waitForSelector('#mbx-settings-overlay:not([hidden])');
     console.log('settings opened');
 
-    await page.click('#mbx-export-profile');
-    await page.waitForSelector('#mbx-vault-pass');
-    await page.fill('#mbx-vault-pass', PASSPHRASE);
-    await page.fill('#mbx-vault-confirm', PASSPHRASE);
+    const help = page.getByText('About profile unlock', { exact: true });
+    await help.focus();
+    await page.getByRole('tooltip').waitFor({ state: 'visible' });
+    await help.press('Escape');
+    await page.getByRole('tooltip').waitFor({ state: 'hidden' });
+    await help.hover();
+    await page.getByText(/Anyone using this/).first().waitFor({ state: 'visible', timeout: 2500 });
     const [download] = await Promise.all([
-        page.waitForEvent('download', { timeout: 15_000 }),
-        page.click('#mbx-vault-go')
+        page.waitForEvent('download', { timeout: 5000 }),
+        page.click('#mbx-export-profile')
     ]);
     const exported = await download.path();
     if (!exported) {
@@ -115,7 +117,32 @@ try {
         fail('settings button is not after turn-all-renderers-on');
     }
     console.log(`imported ${names.join(', ')} with script settings`);
-    console.log('PASS: settings export/import');
+    await page.reload();
+    await page.click('#mbx-add');
+    await page.getByText('import_alice', { exact: true }).first().waitFor();
+    if (await page.locator('#mbx-vault').isVisible()) fail('Remembered profiles requested a passphrase');
+    await page.keyboard.press('Escape');
+    await page.click('#mbx-settings');
+    await page.getByRole('button', { name: 'Ask every time', exact: true }).click();
+    await page.fill('#mbx-vault-pass', 'transfer-e2e');
+    await page.fill('#mbx-vault-confirm', 'transfer-e2e');
+    await page.click('#mbx-vault-go');
+    await page.locator('#mbx-vault').waitFor({ state: 'hidden' });
+    await page.reload();
+    await page.click('#mbx-add');
+    const migration = page.locator('#mbx-vault');
+    await migration.getByRole('button', { name: 'About profile unlock' }).click();
+    await migration.getByRole('tooltip').waitFor({ state: 'visible' });
+    const shared = page.getByLabel('Ask every time');
+    if (!await shared.isChecked()) fail('Shared-device preference lost on reload');
+    await shared.uncheck();
+    await page.fill('#mbx-vault-pass', 'transfer-e2e');
+    await page.click('#mbx-vault-go');
+    await page.getByText('import_alice', { exact: true }).first().waitFor();
+    await page.reload();
+    await page.click('#mbx-add');
+    await page.getByText('import_alice', { exact: true }).first().waitFor();
+    console.log('PASS: profile export, import, automatic unlock and shared-device preference');
 } finally {
     await browser.close();
     server.stop(true);

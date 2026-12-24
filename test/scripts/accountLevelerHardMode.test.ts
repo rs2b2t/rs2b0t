@@ -39,7 +39,7 @@ test('a retained clue returns to planning without failing or retrying the old fa
     spyOn(Game, 'inCombat').mockReturnValue(false);
     bot['snapshot'] = () => s;
     bot['phase'] = 'train';
-    bot['session'].start(plan, Date.now(), () => 0);
+    bot['session'].start(plan, Date.now());
     bot['pendingPlans'] = [plan];
     bot['activity'].outcome = { kind: 'finished', reason: 'Clue retained for prerequisite training' };
     try {
@@ -71,7 +71,7 @@ test.each([
     bot['eat'] = async () => {};
     bot['observe'] = () => {};
     bot['phase'] = 'train';
-    bot['session'].start(plan, Date.now(), () => 0);
+    bot['session'].start(plan, Date.now());
     try {
         await bot.loop();
         expect(work).toHaveBeenCalledTimes(1);

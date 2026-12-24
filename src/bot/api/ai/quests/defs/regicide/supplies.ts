@@ -1,10 +1,13 @@
+import { questPickaxe, questPickaxes } from '../../pickaxe.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { buyOrWait } from '../../engine/provisioning.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { RG_ITEM, RG_TILE, banked, carried, type RegicideItem } from './areas.js';
-import { FOOD_FLOAT } from '../../food.js';
+import { FOOD_FLOAT, QUEST_FOOD_ITEMS, carriedRations, drawQuestRations } from '../../food.js';
+import { PASS_ARROW_TARGET } from '../upass/areas.js';
 import { BOW_IDS, bowWorn } from '../upass/supplies.js';
 import { ITEM_DB } from '../../../../../data/itemdb.js';
+import { nearestSpade } from '../fishingcontest/areas.js';
 
 const BOW_LEVELS: Readonly<Record<string, number>> = { oak: 5, willow: 20, maple: 30, yew: 40, magic: 50, ogre: 30 };
 
@@ -36,8 +39,7 @@ export const FOOD_TARGET = FOOD_FLOAT;
 export const WOOL_TARGET = 4;
 /** 3 ropes: the swing spends one per attempt, and the walk back in takes it a second time. */
 export const ROPE_TARGET = 3;
-/** Arrows stack, so the float is free; one is spent per shot at the bridge stay rope, hit or miss. */
-export const ARROW_TARGET = 50;
+export { PASS_ARROW_TARGET as ARROW_TARGET } from '../upass/areas.js';
 /** Food carried through the coal run and the walk to Rimmington, where there is no bank. */
 export const STILL_FOOD = 4;
 // Why: 12 is 2 clean distillations at 6 apiece. 18 was 3, and coal doesn't stack, so with the bomb chain and the food alongside it the pack ran out of room and the mining step kept swinging at a full inventory.
@@ -108,11 +110,11 @@ export const KIT: readonly Supply[] = [
     },
     {
         item: RG_ITEM.BRONZE_ARROW,
-        qty: ARROW_TARGET,
+        qty: PASS_ARROW_TARGET,
         reason: 'the fire arrow, one spent per shot whether it lands or not',
         min: 1,
         shop: ARDOUGNE_STORE,
-        estGp: 600
+        estGp: PASS_ARROW_TARGET * 12
     },
     {
         item: RG_ITEM.TINDERBOX,
@@ -137,12 +139,11 @@ export const KIT: readonly Supply[] = [
         estGp: 150
     },
     // Why: past the well the pass drops into the slave cages, and the only op that leaves that pocket is `upass_mud`, which takes a spade and nothing else. The ledge reads as a second way out, but no tile of the cage pocket stands beside it.
-    // Why: drawn, never bought: the 4 shops that stock a spade are Karamja, Shilo, Rellekka and the lighthouse, none of them on this side of the map, so a `shop` here sends the run to Aemad's for something he's never sold.
     { item: RG_ITEM.SPADE, qty: 1, reason: 'the filled-in tunnel out of the slave cages' },
     { item: RG_ITEM.SHARK, qty: FOOD_TARGET, reason: 'the traps, the soldiers and the elf warriors', min: 1 }
 ];
 
-export const KEEP_IDS: readonly number[] = [...Object.values(RG_ITEM).map(item => item.id), ...BOW_IDS];
+export const KEEP_IDS: readonly number[] = [...Object.values(RG_ITEM).map(item => item.id), ...QUEST_FOOD_ITEMS.map(item => item.id), ...BOW_IDS, ...questPickaxes.map(p => p.id)];
 
 // Why: the walk back in carries the crossings and the food and nothing that built the bomb: the wool is already cloth, the limestone already dust, and the pickaxe and pestle have no rock or lump left to work. The full kit would be 9 slots of dead weight beside a barrel bomb that has to fit too.
 const RETURN_IDS = new Set<number>([
@@ -156,6 +157,16 @@ export const RETURN_KIT: readonly Supply[] = KIT.filter(supply => RETURN_IDS.has
 /** The next missing piece of kit, or null once the pack is ready for Tirannwn. */
 export function sourceKit(snap: QuestSnapshot, kit: readonly Supply[] = KIT): QuestStep | null {
     for (const supply of kit) {
+        if (supply.item.id === RG_ITEM.SHARK.id) {
+            const food = drawQuestRations(snap, supply.qty, RG_TILE.ARDOUGNE_BANK);
+            if (food) return food;
+            continue;
+        }
+        if (supply.item.id === RG_ITEM.PICKAXE.id) {
+            const pick = questPickaxe(snap);
+            if (pick?.carried) continue;
+            if (pick) return withdraw([{ name: pick.name, id: pick.id, qty: 1 }]);
+        }
         if (supply.item.id === RG_ITEM.SHORTBOW.id) {
             if (bowCarried(snap)) continue;
             if (!snap.bankKnown) return scanBank();
@@ -169,6 +180,9 @@ export function sourceKit(snap: QuestSnapshot, kit: readonly Supply[] = KIT): Qu
         const drawn = fromBank(snap, supply.item, supply.qty);
         if (drawn) {
             return drawn;
+        }
+        if (supply.item.id === RG_ITEM.SPADE.id) {
+            return { kind: 'grabGround', item: supply.item.name, anchor: nearestSpade(snap.tile), waitIfMissing: true };
         }
         if (supply.shop && supply.estGp !== undefined) {
             return buyOrWait(snap, {
@@ -185,10 +199,12 @@ export function sourceKit(snap: QuestSnapshot, kit: readonly Supply[] = KIT): Qu
 
 /** What the kit is still short of, for the stop message. */
 export function kitShortfall(snap: QuestSnapshot, kit: readonly Supply[] = KIT): string[] {
-    return kit.filter(supply => supply.item.id === RG_ITEM.SHORTBOW.id
+    const heldPick = questPickaxe(snap, { carriedOnly: true });
+    const have = (item: RegicideItem) => item.id === RG_ITEM.SHARK.id ? carriedRations(snap) : carried(snap, item);
+    return kit.filter(supply => supply.item.id === RG_ITEM.PICKAXE.id ? !heldPick : supply.item.id === RG_ITEM.SHORTBOW.id
         ? !bowCarried(snap)
-        : carried(snap, supply.item) < (supply.min ?? supply.qty)).map(
-        supply => supply.item.id === RG_ITEM.SHORTBOW.id ? 'a bow (firing the bridge stay rope), have none' : `${supply.min ?? supply.qty}x ${supply.item.name} (${supply.reason}), have ${carried(snap, supply.item)}`
+        : have(supply.item) < (supply.min ?? supply.qty)).map(
+        supply => supply.item.id === RG_ITEM.SHORTBOW.id ? 'a bow (firing the bridge stay rope), have none' : `${supply.min ?? supply.qty}x ${supply.item.id === RG_ITEM.SHARK.id ? 'food' : supply.item.name} (${supply.reason}), have ${have(supply.item)}`
     );
 }
 
@@ -201,5 +217,7 @@ export function sourceCoal(snap: QuestSnapshot): QuestStep | null {
     if (drawn) {
         return drawn;
     }
+    const pick = sourceKit(snap, KIT.filter(s => s.item.id === RG_ITEM.PICKAXE.id));
+    if (pick) return pick;
     return { kind: 'mineRock', rock: 'Coal', item: RG_ITEM.COAL.name, qty: COAL_TARGET, anchor: COAL_ROCKS };
 }

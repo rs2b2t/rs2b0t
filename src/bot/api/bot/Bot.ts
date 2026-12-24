@@ -72,6 +72,7 @@ export abstract class AbstractBot {
 
     recoveryAnchor?(): Tile | null;
     stallDetails?(): string;
+    failureEvidence?(): Record<string, unknown>;
 
     grindTargets(): string[] {
         return [];

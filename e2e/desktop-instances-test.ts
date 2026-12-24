@@ -6,10 +6,10 @@ import type { SettingsStore } from '../src/bot/runtime/Settings.js';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { _electron, type ElectronApplication } from 'playwright-core';
 
 import { ownedService } from './lib/ownedService.mjs';
@@ -20,7 +20,9 @@ if (process.versions.bun) {
 }
 
 const root = resolve(import.meta.dirname, '..');
-const profiles = mkdtempSync(join(tmpdir(), 'rs2b0t-desktop-e2e-'));
+const tempRoot = tmpdir();
+const realTempRoot = realpathSync(tempRoot);
+const profiles = mkdtempSync(join(tempRoot, 'rs2b0t-desktop-e2e-'));
 const proofDir = join(root, 'out/e2e/desktop-instances');
 const require = createRequire(import.meta.url);
 const executablePath: string = require('../desktop/node_modules/electron');
@@ -35,6 +37,11 @@ const snapshotHash = () =>
             .digest('hex')
         : null;
 const originalHash = snapshotHash();
+
+function portablePaths(text: string): string {
+    return text.replaceAll(realTempRoot + sep, '$TMPDIR/').replaceAll(tempRoot + sep, '$TMPDIR/')
+        .replaceAll('$TMPDIR//', '$TMPDIR/').replaceAll(root + sep, './');
+}
 
 async function launchProxy() {
     const env: NodeJS.ProcessEnv = { ...process.env, B0T_VIEWER: 'none' };
@@ -70,7 +77,7 @@ async function launchProxy() {
 async function launchDesktop(port: number, profile: string) {
     const env: Record<string, string> = Object.fromEntries(Object.entries({ ...process.env, B0T_PROFILE_DIR: profile, B0T_RUNTIME_DIR: join(builds.get(port)!, 'electron') }).filter((entry): entry is [string, string] => entry[1] !== undefined));
     delete env.ELECTRON_RUN_AS_NODE;
-    const app = await _electron.launch({ ...ownedService(executablePath, env), args: [join(root, 'desktop'), `--server=http://localhost:${port}/multibox.html`] });
+    const app = await _electron.launch({ ...ownedService(executablePath, env), args: ['--use-mock-keychain', join(root, 'desktop'), `--server=http://localhost:${port}/multibox.html`] });
     apps.push(app);
     const paths = await app.evaluate(({ app }) => ({ userData: app.getPath('userData'), sessionData: app.getPath('sessionData') }));
     assert.notEqual(paths.userData, profile);
@@ -112,11 +119,8 @@ app.on('window-all-closed', () => app.quit());`
     await app.close();
 }
 
-async function unlock(page: import('playwright-core').Page, setup = false) {
+async function unlock(page: import('playwright-core').Page) {
     await page.locator('#mbx-add').click();
-    await page.locator('#mbx-vault-pass').fill('fixture-passphrase');
-    if (setup) await page.locator('#mbx-vault-confirm').fill('fixture-passphrase');
-    await page.locator('#mbx-vault-go').click();
     await page.locator('.mbx-chooser-overlay:not([hidden]) .mbx-chooser-list').waitFor();
     await page.keyboard.press('Escape');
 }
@@ -265,7 +269,7 @@ try {
     await seedLegacyProfile(join(profiles, 'shared'));
     const firstDesktop = await launchDesktop(first.port, join(profiles, 'shared'));
     assert.equal(await firstDesktop.page.evaluate(() => localStorage.getItem('rs2b0t:legacy-proof')), 'migrated');
-    await unlock(firstDesktop.page, true);
+    await unlock(firstDesktop.page);
     await firstDesktop.page.evaluate(() => localStorage.setItem('rs2b0t:instance-proof', 'first'));
     const secondDesktop = await launchDesktop(second.port, join(profiles, 'shared'));
     await unlock(secondDesktop.page);
@@ -361,6 +365,8 @@ try {
     assert.equal(await firstDesktop.page.evaluate(() => localStorage.getItem('rs2b0t:instance-proof')), 'second');
     const reopened = await launchDesktop(first.port, join(profiles, 'shared'));
     assert.equal(await reopened.page.evaluate(() => localStorage.getItem('rs2b0t:instance-proof')), 'second', 'profile did not persist across restarts');
+    await unlock(reopened.page);
+    assert.ok(await reopened.page.evaluate(() => (window as unknown as { multibox: { profiles(): string[] } }).multibox.profiles().includes('legacy-fixture')));
     await reopened.app.close();
     await firstDesktop.app.close();
     await stopProxy(first);
@@ -394,8 +400,9 @@ try {
             'private builds and browser caches removed on shutdown'
         ]
     };
-    writeFileSync(join(proofDir, 'proof.json'), JSON.stringify(proof, null, 2) + '\n');
-    console.log(JSON.stringify(proof, null, 2));
+    const report = JSON.stringify(proof, (_, value) => typeof value === 'string' ? portablePaths(value) : value, 2);
+    writeFileSync(join(proofDir, 'proof.json'), report + '\n');
+    console.log(report);
 } finally {
     for (const app of apps.reverse()) await app.close().catch(() => {});
     for (const child of launchers) {
@@ -405,6 +412,6 @@ try {
             await exited;
         }
     }
-    for (const [index, log] of logs.entries()) writeFileSync(join(proofDir, `launcher-${index + 1}.log`), log);
+    for (const [index, log] of logs.entries()) writeFileSync(join(proofDir, `launcher-${index + 1}.log`), portablePaths(log));
     rmSync(profiles, { recursive: true, force: true });
 }

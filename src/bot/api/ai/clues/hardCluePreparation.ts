@@ -91,7 +91,7 @@ export async function stockHardWeapon(entrana: boolean, remember: (name: string)
     return true;
 }
 
-export async function stockHardSupplies(reserveSlots: number, bankableItems: readonly string[], minimumSharks = MIN_SHARKS): Promise<boolean> {
+export async function stockHardSupplies(reserveSlots: number, bankableItems: readonly string[], minimumSharks = MIN_SHARKS, optionalItems: readonly string[] = []): Promise<boolean> {
     if (!Bank.ready()) return false;
     if (!Inventory.items().some(i => SUPERANTI.some(d => d.id === i.id))) {
         const dose = SUPERANTI.find(d => Bank.countById(d.id) > 0);
@@ -103,6 +103,10 @@ export async function stockHardSupplies(reserveSlots: number, bankableItems: rea
     const availableTarget = Math.min(minimumSharks, Inventory.count('Shark') + Bank.countById(SHARK_ID));
     if ((target() ?? 0) < availableTarget) {
         await Bank.depositAllMatching(name => bankableItems.includes(name));
+    }
+    for (const name of optionalItems) {
+        if (target() !== null) break;
+        if (Inventory.count(name) > 0) await Bank.depositAllMatching(item => item === name);
     }
     const want = target();
     if (want === null) return false;

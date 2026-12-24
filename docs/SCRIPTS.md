@@ -12,13 +12,13 @@
 ## Contents
 
 - [Agility](#agility) — 4
-- [Combat](#combat) — 16
+- [Combat](#combat) — 15
 - [Cooking](#cooking) — 2
 - [Crafting](#crafting) — 8
 - [Firemaking](#firemaking) — 1
 - [Fishing](#fishing) — 1
 - [Fletching](#fletching) — 2
-- [General](#general) — 1
+- [General](#general) — 2
 - [Herblore](#herblore) — 5
 - [Magic](#magic) — 3
 - [Minigames](#minigames) — 1
@@ -84,7 +84,7 @@ Runs the Wilderness Agility Course, eats while running, and on death banks (food
 | Setting | Type | Default | Notes |
 |---|---|---|---|
 | `loadout` | string | `""` | Loadout — one of:  |
-| `food` | string | `""` | Food (overrides loadout) — one of: Shark, Lobster, Swordfish, Tuna, Salmon, Trout, Pike, Bass, Herring, Sardine, Anchovies, Shrimps, Cooked meat, Cooked chicken, Bread, Stew, Cake, Chocolate cake, Plain pizza, Meat pizza, Anchovy pizza, Pineapple pizza, Redberry pie, Meat pie, Apple pie |
+| `food` | string | `""` | Food (overrides loadout) — one of: Manta ray, Sea turtle, Shark, Cod, Mackerel, Curry, Lobster, Swordfish, Tuna, Salmon, Trout, Pike, Bass, Herring, Sardine, Anchovies, Shrimps, Cooked meat, Cooked chicken, Bread, Stew, Cake, Chocolate cake, Plain pizza, Meat pizza, Anchovy pizza, Pineapple pizza, Redberry pie, Meat pie, Apple pie |
 | `foodWithdraw` | number (1–28) | `28` | Food to withdraw |
 | `minFood` | number (0–28) | `1` | Bank below food count |
 | `acquireFoodAtStart` | boolean | `true` | Acquire food at start |
@@ -183,7 +183,7 @@ Brimhaven moss giant island: range/mage/melee walk-and-fight (multicombat, safes
 | `customAmmo` | string | `""` | Custom ammunition |
 | `ammoWithdraw` | number (1–5000) | `500` | Projectiles per bank trip |
 | `lootAmmo` | boolean | `true` | Loot & re-equip ammo |
-| `food` | string | `"Lobster"` | Food — one of: Shark, Lobster, Swordfish, Tuna, Salmon, Trout, Pike, Bass, Herring, Sardine, Anchovies, Shrimps, Cooked meat, Cooked chicken, Bread, Stew, Cake, Chocolate cake, Plain pizza, Meat pizza, Anchovy pizza, Pineapple pizza, Redberry pie, Meat pie, Apple pie |
+| `food` | string | `"Lobster"` | Food — one of: Manta ray, Sea turtle, Shark, Cod, Mackerel, Curry, Lobster, Swordfish, Tuna, Salmon, Trout, Pike, Bass, Herring, Sardine, Anchovies, Shrimps, Cooked meat, Cooked chicken, Bread, Stew, Cake, Chocolate cake, Plain pizza, Meat pizza, Anchovy pizza, Pineapple pizza, Redberry pie, Meat pie, Apple pie |
 | `foodWithdraw` | number (1–27) | `20` | Food to withdraw per bank run |
 | `lootCake` | boolean | `false` | Loot & eat slice of cake |
 | `panicHp` | number (1–98) | `25` | Panic-to-bank below HP% |
@@ -192,6 +192,32 @@ Brimhaven moss giant island: range/mage/melee walk-and-fight (multicombat, safes
 | `buryBones` | boolean | `false` | Bury big bones |
 | `fieldTile` | tile | `{"x":2698,"z":3206,"level":0}` | Field / fight tile (Brimhaven island) |
 | `bankTile` | tile | `{"x":2655,"z":3283,"level":0}` | Bank stand tile (Ardougne S, by the pier) |
+
+### CagedGreaterDemons
+
+Train Ranged or Magic on the four caged greater demons in the Gu'Tanoth Ogre Enclave. Bank at Yanille for food, arrows or runes. Entry requires Watch Tower.
+
+- Tags: `gutanoth`, `demons`, `safespot`, `members`, `banking`
+
+| Setting | Type | Default | Notes |
+|---|---|---|---|
+| `combatStyle` | string | `"range"` | Combat style — one of: range, mage |
+| `bow` | string | `"Maple shortbow"` | Bow — one of: Shortbow, Longbow, Oak shortbow, Oak longbow, Willow shortbow, Willow longbow, Maple shortbow, Maple longbow, Yew shortbow, Yew longbow, Magic shortbow, Magic longbow |
+| `rangeStyle` | string | `"rapid"` | Ranged style — one of: accurate, rapid, longrange |
+| `ammo` | string | `"Iron arrow"` | Ammo — one of: Bronze arrow, Iron arrow, Steel arrow, Mithril arrow, Adamant arrow, Rune arrow, Dragon arrow |
+| `ammoWithdraw` | number (1–5000) | `500` | Ammo per bank trip |
+| `staff` | string | `"Staff of fire"` | Staff — one of: Staff, Magic staff, Staff of air, Staff of water, Staff of earth, Staff of fire, Battlestaff, Air battlestaff, Water battlestaff, Earth battlestaff, Fire battlestaff, Mystic air staff, Mystic water staff, Mystic earth staff, Mystic fire staff |
+| `spell` | string | `"Fire Strike"` | Autocast spell — one of: Wind Strike, Water Strike, Earth Strike, Fire Strike, Wind Bolt, Water Bolt, Earth Bolt, Fire Bolt, Wind Blast, Water Blast, Earth Blast, Fire Blast, Wind Wave, Water Wave, Earth Wave, Fire Wave |
+| `runesWithdraw` | number (1–2000) | `150` | Casts of runes per bank trip |
+| `loadout` | string | `""` | Loadout — one of:  |
+| `foodWithdraw` | number (1–27) | `20` | Food to withdraw per bank run |
+| `panicHp` | number (1–98) | `30` | Panic-to-bank below HP% |
+| `retreatHp` | number (0–99) | `50` | Retreat to a safespot below HP% |
+| `healTo` | number (10–100) | `90` | Heal to HP% before heading back |
+| `teleStock` | number (0–10) | `2` | Spare escape casts |
+| `runeBuffer` | number (0–2000) | `300` | Spare runes per type |
+| `leaveVia` | string | `"teleport"` | Leave the dungeon by — one of: Watchtower teleport, Walk out of the Enclave |
+| `logDetail` | string | `"Normal"` | Log detail — one of: Normal, Verbose |
 
 ### ChaosDruidKiller
 
@@ -284,6 +310,7 @@ Waterfall Dungeon fire giants: range/mage safespot or melee, enters by raft + ro
 | Setting | Type | Default | Notes |
 |---|---|---|---|
 | `combatStyle` | string | `"melee"` | Combat style — one of: melee, mage, range |
+| `useSpecial` | boolean | `true` | Use special attacks |
 | `meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence, minimum |
 | `staff` | string | `"Staff of air"` | Staff — one of: Staff, Magic staff, Staff of air, Staff of water, Staff of earth, Staff of fire, Battlestaff, Air battlestaff, Water battlestaff, Earth battlestaff, Fire battlestaff, Mystic air staff, Mystic water staff, Mystic earth staff, Mystic fire staff |
 | `spell` | string | `"Wind Strike"` | Autocast spell — one of: Wind Strike, Water Strike, Earth Strike, Fire Strike, Wind Bolt, Water Bolt, Earth Bolt, Fire Bolt, Wind Blast, Water Blast, Earth Blast, Fire Blast, Wind Wave, Water Wave, Earth Wave, Fire Wave |
@@ -307,38 +334,6 @@ Waterfall Dungeon fire giants: range/mage safespot or melee, enters by raft + ro
 | `escapeTele` | string | `"Barrel (free)"` | Way out — one of: Barrel (free), Camelot, Ardougne, Falador, Varrock |
 | `teleStock` | number (1–10) | `2` | Spare escape casts |
 | `bankTile` | tile | `{"x":2725,"z":3491,"level":0}` | Bank stand tile |
-
-### GreenDragon
-
-Wilderness green dragons N of Edgeville: melee/mage w/ anti-dragon shield, banks bones + hides, sips super attack/strength mid-fight
-
-- Tags: `wilderness`, `dragons`, `hides`, `potions`
-
-| Setting | Type | Default | Notes |
-|---|---|---|---|
-| `combatStyle` | string | `"melee"` | Combat style — one of: melee, mage |
-| `meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence, minimum |
-| `useSpecial` | boolean | `true` | Use special attacks |
-| `weapon` | string | `"Rune scimitar"` | Weapon — one of: Bronze scimitar, Iron scimitar, Steel scimitar, Black scimitar, Mithril scimitar, Adamant scimitar, Rune scimitar, Bronze sword, Iron sword, Steel sword, Black sword, Mithril sword, Adamant sword, Rune sword, Bronze longsword, Iron longsword, Steel longsword, Black longsword, Mithril longsword, Adamant longsword, Rune longsword, Dragon longsword, Bronze dagger, Iron dagger, Steel dagger, Black dagger, Mithril dagger, Adamant dagger, Rune dagger, Dragon dagger, Dragon dagger(p), Dragon battleaxe, Rune mace, Dragon mace |
-| `staff` | string | `"Staff of fire"` | Staff — one of: Staff, Magic staff, Staff of air, Staff of water, Staff of earth, Staff of fire, Battlestaff, Air battlestaff, Water battlestaff, Earth battlestaff, Fire battlestaff, Mystic air staff, Mystic water staff, Mystic earth staff, Mystic fire staff |
-| `spell` | string | `"Fire Strike"` | Autocast spell — one of: Wind Strike, Water Strike, Earth Strike, Fire Strike, Wind Bolt, Water Bolt, Earth Bolt, Fire Bolt, Wind Blast, Water Blast, Earth Blast, Fire Blast, Wind Wave, Water Wave, Earth Wave, Fire Wave |
-| `runesWithdraw` | number (1–1000) | `150` | Casts of runes per bank trip |
-| `shield` | string | `"Dragonfire shield"` | Anti-dragon shield — one of: Dragonfire shield |
-| `usePotions` | boolean | `true` | Drink super attack / strength |
-| `loadout` | string | `""` | Loadout — one of:  |
-| `food` | string | `""` | Food |
-| `foodWithdraw` | number (1–27) | `20` | Food to withdraw per bank run |
-| `panicHp` | number (1–98) | `30` | Escape below HP% |
-| `foodReserve` | number (0–27) | `4` | Food kept back from slot-freeing |
-| `solveClues` | boolean | `true` | Solve clue drops |
-| `escape` | string | `"Flee to bank"` | Escape mode — one of: Flee to bank, Teleport to Varrock |
-| `loot` | string[] | `["Adamant full helm","Adamantite ore","Chaos talisman","Coins","Dragon bones","Dragon spear","Dragonhide","Fire rune","Half of a key","Herb","Law rune","Mithril axe","Mithril kiteshield","Mithril spear","Nature rune","Nature talisman","Rune dagger","Rune javelin","Rune spear","Shield left half","Steel battleaxe","Steel platelegs","Uncut diamond","Uncut emerald","Uncut ruby","Uncut sapphire","Water rune","Adamant platebody","Adamantite bar","Blood rune","Chocolate cake","Death rune","Mithril 2h sword","Mithril battleaxe","Mithril javelin","Rune arrow","Rune dart","Rune longsword"]` | Loot to pick up (drop table) — one of: Adamant full helm, Adamantite ore, Bass, Chaos talisman, Coins, Dragon bones, Dragon spear, Dragonhide, Fire rune, Half of a key, Herb, Law rune, Mithril axe, Mithril kiteshield, Mithril spear, Nature rune, Nature talisman, Rune dagger, Rune javelin, Rune spear, Shield left half, Steel battleaxe, Steel platelegs, Uncut diamond, Uncut emerald, Uncut ruby, Uncut sapphire, Water rune, Adamant platebody, Adamantite bar, Blood rune, Chocolate cake, Death rune, Mithril 2h sword, Mithril battleaxe, Mithril javelin, Rune arrow, Rune dart, Rune longsword |
-| `buryBones` | boolean | `false` | Bury dragon bones |
-| `bankCommonJunk` | boolean | `true` | Also grab shared gems/junk |
-| `target` | string | `"Green dragon"` | Wilderness dragon — one of: Green dragon, Red dragon |
-| `anchorTile` | tile | `{"x":3096,"z":3814,"level":0}` | Green dragon field tile |
-| `bankTile` | tile | `{"x":3094,"z":3493,"level":0}` | Bank stand tile (Edgeville) |
-| `logDetail` | string | `"Normal"` | Log detail — one of: Normal, Verbose |
 
 ### HillGiant
 
@@ -393,9 +388,9 @@ Taverley Dungeon black demons: mage or range from a derived safespot in the pock
 
 ### JiveDragons
 
-Taverley Dungeon blue or black dragons, or the Heroes' Guild dragon fought through its fence: mage or range from a derived safespot, or melee with the Dragonfire shield. Opens the dusty-key gate, fetching the key off Velrak when the bank has none.
+Hunt the King Black Dragon in a group with melee or magic, swarm Wilderness red dragons with an optional cannon, hunt Wilderness green dragons, or hunt Taverley Dungeon blue or black dragons, or the Heroes' Guild dragon fought through its fence: mage or range from a derived safespot, or melee with the Dragonfire shield. Opens the dusty-key gate, fetching the key off Velrak when the bank has none.
 
-- Tags: `taverley`, `heroes guild`, `dragons`, `safespot`, `members`, `banking`, `clues`
+- Tags: `kbd`, `taverley`, `heroes guild`, `dragons`, `safespot`, `members`, `banking`, `clues`
 
 | Setting | Type | Default | Notes |
 |---|---|---|---|
@@ -415,13 +410,15 @@ Taverley Dungeon blue or black dragons, or the Heroes' Guild dragon fought throu
 | `usePotions` | boolean | `true` | Drink super sets |
 | `prayMelee` | boolean | `true` | Pray Protect from Melee on the metal dragons |
 | `loadout` | string | `""` | Loadout — one of:  |
-| `food` | string | `""` | Food |
+| `food` | string | `"Best available food"` | Food — one of: Best available food, Loadout or site default, Manta ray, Sea turtle, Shark, Cod, Mackerel, Curry, Lobster, Swordfish, Tuna, Salmon, Trout, Pike, Bass, Herring, Sardine, Anchovies, Shrimps, Cooked meat, Cooked chicken, Bread, Stew, Cake, Chocolate cake, Plain pizza, Meat pizza, Anchovy pizza, Pineapple pizza, Redberry pie, Meat pie, Apple pie |
 | `foodWithdraw` | number (1–27) | `20` | Food to withdraw per bank run |
 | `panicHp` | number (1–98) | `30` | Panic-to-bank below HP% |
 | `retreatHp` | number (0–99) | `50` | Retreat to a safespot below HP% |
 | `foodReserve` | number (0–27) | `4` | Food kept back from slot-freeing |
 | `healTo` | number (10–100) | `90` | Heal to HP% before heading back |
 | `loot` | string[] | `["Adamant full helm","Adamantite ore","Chaos talisman","Dragon bones","Dragon spear","Dragonhide","Fire rune","Half of a key","Herb","Law rune","Mithril axe","Mithril kiteshield","Mithril spear","Nature rune","Nature talisman","Rune dagger","Rune javelin","Rune spear","Shield left half","Steel battleaxe","Steel platelegs","Uncut diamond","Uncut emerald","Uncut ruby","Uncut sapphire","Water rune"]` | Loot to pick up (drop table) — one of: Adamant full helm, Adamantite ore, Bass, Chaos talisman, Coins, Dragon bones, Dragon spear, Dragonhide, Fire rune, Half of a key, Herb, Law rune, Mithril axe, Mithril kiteshield, Mithril spear, Nature rune, Nature talisman, Rune dagger, Rune javelin, Rune spear, Shield left half, Steel battleaxe, Steel platelegs, Uncut diamond, Uncut emerald, Uncut ruby, Uncut sapphire, Water rune |
+| `lootKbd` | string[] | `["Adamant axe","Adamant javelin","Adamant platebody","Adamantite bar","Air rune","Amulet of strength","Blood rune","Bronze arrow","Chaos talisman","Coal","Coins","Death rune","Dragon bones","Dragon med helm","Dragon spear","Dragonhide","Dragonstone","Fire rune","Half of a key","Iron arrow","Iron ore","Law rune","Mithril battleaxe","Nature rune","Nature talisman","Oyster pearls","Rune 2h sword","Rune arrow","Rune axe","Rune battleaxe","Rune javelin","Rune kiteshield","Rune longsword","Rune spear","Rune sq shield","Runite bar","Shark","Shield left half","Silver ore","Steel arrow","Uncut diamond","Uncut emerald","Uncut ruby","Uncut sapphire","Yew logs"]` | KBD loot to pick up — one of: Adamant axe, Adamant javelin, Adamant platebody, Adamantite bar, Air rune, Amulet of strength, Blood rune, Bronze arrow, Chaos talisman, Coal, Coins, Death rune, Dragon bones, Dragon med helm, Dragon spear, Dragonhide, Dragonstone, Fire rune, Half of a key, Iron arrow, Iron ore, Law rune, Mithril battleaxe, Nature rune, Nature talisman, Oyster pearls, Rune 2h sword, Rune arrow, Rune axe, Rune battleaxe, Rune javelin, Rune kiteshield, Rune longsword, Rune spear, Rune sq shield, Runite bar, Shark, Shield left half, Silver ore, Steel arrow, Uncut diamond, Uncut emerald, Uncut ruby, Uncut sapphire, Yew logs |
+| `kbdAntipoison` | number (1–4) | `1` | Superantipoison flasks per trip |
 | `lootBlack` | string[] | `["Adamant dart(p)","Adamant javelin","Adamant platebody","Adamantite bar","Air rune","Blood rune","Chaos talisman","Death rune","Dragon bones","Dragon med helm","Dragon spear","Dragonhide","Dragonstone","Fire rune","Half of a key","Law rune","Mithril 2h sword","Mithril axe","Mithril battleaxe","Mithril kiteshield","Nature rune","Nature talisman","Rune 2h sword","Rune arrow","Rune battleaxe","Rune javelin","Rune kiteshield","Rune knife","Rune longsword","Rune spear","Rune sq shield","Runite bar","Shield left half","Silver ore","Steel arrow","Uncut diamond","Uncut emerald","Uncut ruby","Uncut sapphire"]` | Loot to pick up (drop table) — one of: Adamant dart(p), Adamant javelin, Adamant platebody, Adamantite bar, Air rune, Blood rune, Chaos talisman, Chocolate cake, Coins, Death rune, Dragon bones, Dragon med helm, Dragon spear, Dragonhide, Dragonstone, Fire rune, Half of a key, Law rune, Mithril 2h sword, Mithril axe, Mithril battleaxe, Mithril kiteshield, Nature rune, Nature talisman, Rune 2h sword, Rune arrow, Rune battleaxe, Rune javelin, Rune kiteshield, Rune knife, Rune longsword, Rune spear, Rune sq shield, Runite bar, Shield left half, Silver ore, Steel arrow, Uncut diamond, Uncut emerald, Uncut ruby, Uncut sapphire |
 | `lootEnclave` | string[] | `["Adamant full helm","Adamant platelegs","Adamantite ore","Chaos rune","Chaos talisman","Death rune","Dragon bones","Dragon spear","Dragonhide","Fire rune","Gold bar","Half of a key","Herb","Law rune","Mithril axe","Mithril kiteshield","Mithril spear","Nature rune","Nature talisman","Rune dagger","Rune full helm","Rune javelin","Rune spear","Shield left half","Steel 2h sword","Steel axe","Steel battleaxe","Steel platelegs","Uncut diamond","Uncut emerald","Uncut ruby","Uncut sapphire","Water rune"]` | Loot to pick up (drop table) — one of: Adamant full helm, Adamant platelegs, Adamantite ore, Ashes, Bass, Chaos rune, Chaos talisman, Coins, Death rune, Dragon bones, Dragon spear, Dragonhide, Fire rune, Gold bar, Half of a key, Herb, Law rune, Mithril axe, Mithril kiteshield, Mithril spear, Nature rune, Nature talisman, Rune dagger, Rune full helm, Rune javelin, Rune spear, Shield left half, Steel 2h sword, Steel axe, Steel battleaxe, Steel platelegs, Thread, Tuna, Uncut diamond, Uncut emerald, Uncut ruby, Uncut sapphire, Water rune |
 | `lootIron` | string[] | `["Adamant 2h sword","Adamant axe","Adamant battleaxe","Adamant javelin","Adamant sq shield","Adamantite bar","Blood rune","Chaos talisman","Coins","Death rune","Dragon bones","Dragon med helm","Dragon platelegs","Dragon spear","Dragonstone","Half of a key","Iron bar","Law rune","Nature rune","Nature talisman","Rune 2h sword","Rune arrow","Rune battleaxe","Rune dart(p)","Rune javelin","Rune kiteshield","Rune knife","Rune med helm","Rune spear","Rune sq shield","Runite bar","Shield left half","Silver ore","Soul rune","Steel arrow","Super strength(1)","Uncut diamond","Uncut emerald","Uncut ruby","Uncut sapphire"]` | Loot to pick up (drop table) — one of: Adamant 2h sword, Adamant axe, Adamant battleaxe, Adamant javelin, Adamant sq shield, Adamantite bar, Blood rune, Bolts, Chaos talisman, Coins, Curry, Death rune, Dragon bones, Dragon med helm, Dragon platelegs, Dragon spear, Dragonstone, Half of a key, Iron bar, Law rune, Nature rune, Nature talisman, Rune 2h sword, Rune arrow, Rune battleaxe, Rune dart(p), Rune javelin, Rune kiteshield, Rune knife, Rune med helm, Rune spear, Rune sq shield, Runite bar, Shield left half, Silver ore, Soul rune, Steel arrow, Super strength(1), Uncut diamond, Uncut emerald, Uncut ruby, Uncut sapphire |
@@ -434,7 +431,7 @@ Taverley Dungeon blue or black dragons, or the Heroes' Guild dragon fought throu
 | `prayerDoses` | number (0–6) | `3` | Prayer potion flasks per trip |
 | `axe` | string | `"Rune axe"` | Axe for the vines — one of: Rune axe, Adamant axe, Mithril axe, Steel axe, Iron axe, Bronze axe |
 | `solveClues` | boolean | `true` | Solve clue drops |
-| `site` | string | `"taverley-blue"` | Dragon site — one of: taverley-blue, taverley-black, heroes-blue, gutanoth-blue, brimhaven-iron, brimhaven-steel |
+| `site` | string | `"taverley-blue"` | Dragon site — one of: taverley-blue, taverley-black, heroes-blue, gutanoth-blue, brimhaven-iron, brimhaven-steel, King Black Dragon, Wilderness red dragons, Wilderness green dragons |
 | `rotateSpawns` | boolean | `false` | Alternate blue dragon spawns |
 | `stand` | number (1–6) | `1` | Stand |
 | `safespot1` | tile | `{"x":2901,"z":9809,"level":0}` | Safespot 1 |
@@ -445,34 +442,35 @@ Taverley Dungeon blue or black dragons, or the Heroes' Guild dragon fought throu
 | `leaveVia` | string | `"teleport"` | Leave the lair by — one of: The escape teleport this site names, Walk out |
 | `teleStock` | number (0–10) | `2` | Spare escape casts |
 | `logDetail` | string | `"Normal"` | Log detail — one of: Normal, Verbose |
-
-### JiveKBD
-
-King Black Dragon with magic from the alcove beside the lair exit lever, wearing the Dragonfire shield against the far fire. Walks the wilderness from Edgeville to the Lava Maze ladder, drinks a Superantipoison before the lever spiders, and teleports to Varrock to bank.
-
-- Tags: `kbd`, `dragon`, `safespot`, `wilderness`, `members`, `banking`
-
-| Setting | Type | Default | Notes |
-|---|---|---|---|
-| `staff` | string | `"Staff of fire"` | Staff — one of: Staff, Magic staff, Staff of air, Staff of water, Staff of earth, Staff of fire, Battlestaff, Air battlestaff, Water battlestaff, Earth battlestaff, Fire battlestaff, Mystic air staff, Mystic water staff, Mystic earth staff, Mystic fire staff |
-| `spell` | string | `"Fire Strike"` | Autocast spell — one of: Wind Strike, Water Strike, Earth Strike, Fire Strike, Wind Bolt, Water Bolt, Earth Bolt, Fire Bolt, Wind Blast, Water Blast, Earth Blast, Fire Blast, Wind Wave, Water Wave, Earth Wave, Fire Wave |
-| `runesWithdraw` | number (1–2000) | `150` | Casts of runes per bank trip |
-| `runeBuffer` | number (0–2000) | `300` | Spare runes per type |
-| `loadout` | string | `""` | Loadout — one of:  |
-| `foodWithdraw` | number (1–27) | `20` | Food to withdraw per bank run |
-| `dosesWithdraw` | number (1–4) | `1` | Superantipoison flasks per trip |
-| `panicHp` | number (1–98) | `30` | Panic-to-bank below HP% |
-| `retreatHp` | number (0–99) | `50` | Retreat to a safespot below HP% |
-| `foodReserve` | number (0–27) | `4` | Food kept back from slot-freeing |
-| `healTo` | number (10–100) | `90` | Heal to HP% before heading back |
-| `loot` | string[] | `["Adamant axe","Adamant javelin","Adamant platebody","Adamantite bar","Air rune","Amulet of strength","Blood rune","Bronze arrow","Chaos talisman","Coal","Coins","Death rune","Dragon bones","Dragon med helm","Dragon spear","Dragonhide","Dragonstone","Fire rune","Half of a key","Iron arrow","Iron ore","Law rune","Mithril battleaxe","Nature rune","Nature talisman","Oyster pearls","Rune 2h sword","Rune arrow","Rune axe","Rune battleaxe","Rune javelin","Rune kiteshield","Rune longsword","Rune spear","Rune sq shield","Runite bar","Shark","Shield left half","Silver ore","Steel arrow","Uncut diamond","Uncut emerald","Uncut ruby","Uncut sapphire","Yew logs"]` | Loot to pick up (drop table) — one of: Adamant axe, Adamant javelin, Adamant platebody, Adamantite bar, Air rune, Amulet of strength, Blood rune, Bronze arrow, Chaos talisman, Coal, Coins, Death rune, Dragon bones, Dragon med helm, Dragon spear, Dragonhide, Dragonstone, Fire rune, Half of a key, Iron arrow, Iron ore, Law rune, Mithril battleaxe, Nature rune, Nature talisman, Oyster pearls, Rune 2h sword, Rune arrow, Rune axe, Rune battleaxe, Rune javelin, Rune kiteshield, Rune longsword, Rune spear, Rune sq shield, Runite bar, Shark, Shield left half, Silver ore, Steel arrow, Uncut diamond, Uncut emerald, Uncut ruby, Uncut sapphire, Yew logs |
-| `bankCommonJunk` | boolean | `true` | Also grab shared gems/junk |
-| `site` | string | `"kbd-lair"` | Lair — one of: kbd-lair |
-| `safespot1` | tile | `{"x":2717,"z":9801,"level":0}` | Safespot 1 |
-| `safespot2` | tile | `{"x":2716,"z":9801,"level":0}` | Safespot 2 |
-| `bankTile` | tile | `{"x":3094,"z":3493,"level":0}` | Bank stand tile |
-| `teleStock` | number (0–10) | `2` | Spare escape casts |
-| `logDetail` | string | `"Normal"` | Log detail — one of: Normal, Verbose |
+| `kbd_combatStyle` | string | `"mage"` | Combat style — one of: mage, melee |
+| `kbd_meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence, minimum |
+| `kbd_weapon` | string | `"Best available"` | Weapon — one of: Best available, Bronze scimitar, Iron scimitar, Steel scimitar, Black scimitar, Mithril scimitar, Adamant scimitar, Rune scimitar, Bronze sword, Iron sword, Steel sword, Black sword, Mithril sword, Adamant sword, Rune sword, Bronze longsword, Iron longsword, Steel longsword, Black longsword, Mithril longsword, Adamant longsword, Rune longsword, Dragon longsword, Bronze dagger, Iron dagger, Steel dagger, Black dagger, Mithril dagger, Adamant dagger, Rune dagger, Dragon dagger, Dragon dagger(p), Dragon battleaxe, Rune mace, Dragon mace |
+| `kbd_staff` | string | `"Staff of fire"` | Staff — one of: Staff, Magic staff, Staff of air, Staff of water, Staff of earth, Staff of fire, Battlestaff, Air battlestaff, Water battlestaff, Earth battlestaff, Fire battlestaff, Mystic air staff, Mystic water staff, Mystic earth staff, Mystic fire staff |
+| `kbd_spell` | string | `"Fire Strike"` | Autocast spell — one of: Wind Strike, Water Strike, Earth Strike, Fire Strike, Wind Bolt, Water Bolt, Earth Bolt, Fire Bolt, Wind Blast, Water Blast, Earth Blast, Fire Blast, Wind Wave, Water Wave, Earth Wave, Fire Wave |
+| `kbd_runesWithdraw` | number (1–2000) | `150` | Casts of runes per bank trip |
+| `kbd_runeBuffer` | number (0–2000) | `300` | Spare runes per type |
+| `kbd_useSpecial` | boolean | `true` | Use special attacks |
+| `kbd_usePotions` | boolean | `true` | Drink super sets |
+| `kbd_prayMelee` | boolean | `true` | Pray Protect from Melee against KBD |
+| `kbd_safespot1` | tile | `{"x":2901,"z":9809,"level":0}` | Safespot 1 |
+| `kbd_safespot2` | tile | `{"x":2904,"z":9808,"level":0}` | Safespot 2 |
+| `kbd_meleeTile` | tile | `{"x":2900,"z":9808,"level":0}` | Melee anchor tile |
+| `wild_combatStyle` | string | `"melee"` | Combat style — one of: melee, mage |
+| `wild_meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence, minimum |
+| `wild_useSpecial` | boolean | `true` | Use special attacks |
+| `wild_weapon` | string | `"Rune scimitar"` | Weapon — one of: Bronze scimitar, Iron scimitar, Steel scimitar, Black scimitar, Mithril scimitar, Adamant scimitar, Rune scimitar, Bronze sword, Iron sword, Steel sword, Black sword, Mithril sword, Adamant sword, Rune sword, Bronze longsword, Iron longsword, Steel longsword, Black longsword, Mithril longsword, Adamant longsword, Rune longsword, Dragon longsword, Bronze dagger, Iron dagger, Steel dagger, Black dagger, Mithril dagger, Adamant dagger, Rune dagger, Dragon dagger, Dragon dagger(p), Dragon battleaxe, Rune mace, Dragon mace |
+| `wild_staff` | string | `"Staff of fire"` | Staff — one of: Staff, Magic staff, Staff of air, Staff of water, Staff of earth, Staff of fire, Battlestaff, Air battlestaff, Water battlestaff, Earth battlestaff, Fire battlestaff, Mystic air staff, Mystic water staff, Mystic earth staff, Mystic fire staff |
+| `wild_spell` | string | `"Fire Strike"` | Autocast spell — one of: Wind Strike, Water Strike, Earth Strike, Fire Strike, Wind Bolt, Water Bolt, Earth Bolt, Fire Bolt, Wind Blast, Water Blast, Earth Blast, Fire Blast, Wind Wave, Water Wave, Earth Wave, Fire Wave |
+| `wild_runesWithdraw` | number (1–1000) | `150` | Casts of runes per bank trip |
+| `wild_shield` | string | `"Dragonfire shield"` | Anti-dragon shield — one of: Dragonfire shield |
+| `wild_usePotions` | boolean | `true` | Drink super attack / strength |
+| `wild_escape` | string | `"Flee to bank"` | Escape mode — one of: Flee to bank, Teleport to Varrock |
+| `wild_loot` | string[] | `["Adamant full helm","Adamantite ore","Chaos talisman","Coins","Dragon bones","Dragon spear","Dragonhide","Fire rune","Half of a key","Herb","Law rune","Mithril axe","Mithril kiteshield","Mithril spear","Nature rune","Nature talisman","Rune dagger","Rune javelin","Rune spear","Shield left half","Steel battleaxe","Steel platelegs","Uncut diamond","Uncut emerald","Uncut ruby","Uncut sapphire","Water rune","Adamant platebody","Adamantite bar","Blood rune","Chocolate cake","Death rune","Mithril 2h sword","Mithril battleaxe","Mithril javelin","Rune arrow","Rune dart","Rune longsword"]` | Loot to pick up (drop table) — one of: Adamant full helm, Adamantite ore, Bass, Chaos talisman, Coins, Dragon bones, Dragon spear, Dragonhide, Fire rune, Half of a key, Herb, Law rune, Mithril axe, Mithril kiteshield, Mithril spear, Nature rune, Nature talisman, Rune dagger, Rune javelin, Rune spear, Shield left half, Steel battleaxe, Steel platelegs, Uncut diamond, Uncut emerald, Uncut ruby, Uncut sapphire, Water rune, Adamant platebody, Adamantite bar, Blood rune, Chocolate cake, Death rune, Mithril 2h sword, Mithril battleaxe, Mithril javelin, Rune arrow, Rune dart, Rune longsword |
+| `wild_useCannon` | boolean | `false` | Use dwarf multicannon |
+| `wild_cannonballs` | number (1–10000) | `200` | Cannonballs per trip |
+| `wild_bankTile` | tile | `{"x":2616,"z":3332,"level":0}` | Bank stand tile (Ardougne West) |
+| `wild_anchorTile` | tile | `{"x":3096,"z":3814,"level":0}` | Green dragon field tile |
+| `wild_greenBankTile` | tile | `{"x":3094,"z":3493,"level":0}` | Bank stand tile (Edgeville) |
 
 ### JiveKQ
 
@@ -769,16 +767,27 @@ Spam-attaches feathers to stackable dart tips at the five-action-per-tick server
 
 ### AccountLeveler
 
-Randomly rotates between unfinished combat and skilling tasks up to level 70 and completes their supply and quest prerequisites. Optional Hard clue farming repeatedly hunts hellhounds, solves trails, and prepares supported quest and skill requirements while retaining the clue. Buys or gathers supplies and recovers from death. Wilderness training and clue steps follow the Wilderness setting. The dedicated Seers Market supplier gathers and sells goods in lots of 1,000 on World 1.
+Randomly rotates between unfinished combat and skilling tasks up to level 70 and completes their supply and quest prerequisites. Optional Hard clue farming repeatedly hunts hellhounds, solves trails, and prepares supported quest and skill requirements while retaining the clue. Buys or gathers supplies and recovers from death. Wilderness training and clue steps follow the Wilderness setting.
 
 - Tags: `training`, `combat`, `skilling`, `quests`, `clues`, `banking`, `death-recovery`
 
 | Setting | Type | Default | Notes |
 |---|---|---|---|
 | `mode` | string | `"Train skills"` | Goal — one of: Train skills, Hard clue farming |
-| `supplierOnly` | boolean | `false` | Supply Seers Market only |
+| `supplierOnly` | boolean | `false` | Legacy Seers supplier |
 | `supplySeers` | boolean | `true` | Supply Seers after target |
 | `targetLevel` | number (2–70) | `70` | Target level |
+| `wilderness` | boolean | `true` | Allow Wilderness |
+
+### AutoGatherer
+
+Gather and bank resources with available skills and equipment. Optionally sell surplus at Seers Market on World 1.
+
+- Tags: `gathering`, `supplies`, `banking`, `market`
+
+| Setting | Type | Default | Notes |
+|---|---|---|---|
+| `sellSurplus` | boolean | `false` | Sell at Seers Market |
 | `wilderness` | boolean | `true` | Allow Wilderness |
 
 ## Herblore
@@ -923,7 +932,7 @@ Mines the selected rock types, then banks the ore or drops the whole haul in a b
 | `customLocation` | tile | `{"x":3200,"z":3200,"level":0}` | Custom position (x,z) |
 | `bank` | boolean | `true` | Bank haul |
 | `bankLocation` | string | `"Auto"` | Bank location — one of: Auto, Nearest, Varrock East, Varrock West, Al Kharid, Draynor, Falador East, Falador West, Edgeville, Seers, Catherby, Yanille, Ardougne West, Ardougne East, Canifis, Shilo Village, Zanaris, Fishing Guild, Legends Guild, Shantay Pass, Mage Arena, Grand Tree, Duel Arena |
-| `food` | string | `"Lobster"` | Food — one of: Shark, Lobster, Swordfish, Tuna, Salmon, Trout, Pike, Bass, Herring, Sardine, Anchovies, Shrimps, Cooked meat, Cooked chicken, Bread, Stew, Cake, Chocolate cake, Plain pizza, Meat pizza, Anchovy pizza, Pineapple pizza, Redberry pie, Meat pie, Apple pie |
+| `food` | string | `"Lobster"` | Food — one of: Manta ray, Sea turtle, Shark, Cod, Mackerel, Curry, Lobster, Swordfish, Tuna, Salmon, Trout, Pike, Bass, Herring, Sardine, Anchovies, Shrimps, Cooked meat, Cooked chicken, Bread, Stew, Cake, Chocolate cake, Plain pizza, Meat pizza, Anchovy pizza, Pineapple pizza, Redberry pie, Meat pie, Apple pie |
 | `foodWithdraw` | number (0–27) | `0` | Food to withdraw |
 | `tickManip` | string | `"Off"` | Tick manip — one of: Off |
 | `muleMode` | string | `"Off"` | Mule mode — one of: Off, Gatherer, Mule, Cooker, Supplier |
@@ -1106,7 +1115,7 @@ All-in-one quest completer — queues the implemented quests (empty selection = 
 | `quests` | string[] | `[]` | Quest queue — one of: Big Chompy Bird Hunting, Biohazard, Black Knight's Fortress, Clock Tower, Cook's Assistant, Death Plateau, Demon Slayer, Digsite Quest, Doric's Quest, Dragon Slayer, Druidic Ritual, Dwarf Cannon, Eadgar's Ruse, Elemental Workshop, Ernest the Chicken, Family Crest, Fight Arena, Fishing Contest, Gertrude's Cat, Goblin Diplomacy, Hazeel Cult, Hero's Quest, Holy Grail, Horror from the Deep, Imp Catcher, Jungle Potion, Legends Quest, Lost City, Merlin's Crystal, Monk's Friend, Murder Mystery, Nature Spirit, Observatory Quest, Pirate's Treasure, Plague City, Priest in Peril, Prince Ali Rescue, Regicide, Romeo & Juliet, Rune Mysteries Quest, Scorpion Catcher, Sea Slug Quest, Shades of Mortton, Sheep Herder, Sheep Shearer, Shield of Arrav, Shilo Village, Tai Bwo Wannai Trio, Temple of Ikov, The Fremennik Trials, The Grand Tree, The Knight's Sword, The Restless Ghost, The Tourist Trap, Tree Gnome Village, Tribal Totem, Troll Stronghold, Underground Pass, Vampire Slayer, Watch Tower, Waterfall Quest, Witch's House, Witch's Potion |
 | `gatherWildernessPlanks` | boolean | `true` | Gather Wilderness planks |
 | `loadout` | string | `""` | Loadout — one of:  |
-| `food` | string | `"Lobster"` | Food — one of: Shark, Lobster, Swordfish, Tuna, Salmon, Trout, Pike, Bass, Herring, Sardine, Anchovies, Shrimps, Cooked meat, Cooked chicken, Bread, Stew, Cake, Chocolate cake, Plain pizza, Meat pizza, Anchovy pizza, Pineapple pizza, Redberry pie, Meat pie, Apple pie |
+| `food` | string | `"Lobster"` | Food — one of: Manta ray, Sea turtle, Shark, Cod, Mackerel, Curry, Lobster, Swordfish, Tuna, Salmon, Trout, Pike, Bass, Herring, Sardine, Anchovies, Shrimps, Cooked meat, Cooked chicken, Bread, Stew, Cake, Chocolate cake, Plain pizza, Meat pizza, Anchovy pizza, Pineapple pizza, Redberry pie, Meat pie, Apple pie |
 | `arravGang` | string | `"random"` | Shield of Arrav gang — one of: random, phoenix, blackarm |
 | `arravPartner` | string | `""` | Shield of Arrav partner |
 | `arravCerts` | number (1–50) | `2` | Shield of Arrav certificates |
@@ -1249,13 +1258,13 @@ Baker's-stall cake thiever — steals on the golden stand, resets nearby when wa
 
 ### ArdyThiever
 
-Low-level East Ardougne pickpocket bot — steals cake for food, pickpockets Guard/Knight/Paladin/Hero, flees (kites) or fights the guard per the guardResponse setting, banks loot + junk, grabs ground coins, solves clue drops
+Pickpockets East Ardougne targets from men through heroes, steals cake for food from Thieving 5, flees or fights guards, banks loot, picks up ground coins and solves clue drops
 
 - Tags: `ardougne`, `thieving`, `banking`, `clues`, `afk`
 
 | Setting | Type | Default | Notes |
 |---|---|---|---|
-| `thieveTarget` | string | `"Guard"` | Pickpocket target — one of: Guard, Knight of Ardougne, Paladin, Hero |
+| `thieveTarget` | string | `"Guard"` | Pickpocket target — one of: Man, Farmer, Warrior woman, Guard, Knight of Ardougne, Paladin, Hero |
 | `guardResponse` | string | `"Flee"` | Guard response — one of: Flee, Fight |
 | `panicHp` | number (0–100) | `25` | Panic below HP% (no food) |
 | `restUntilHp` | number (0–100) | `60` | Regen to HP% when bank empty |
@@ -1293,7 +1302,7 @@ Pickpockets an NPC (Man by default), eats after failed steals, and optionally ba
 
 ### ClueSolver
 
-Solves the easy clue scroll (or opens the casket) in your pack — banks everything except clue/food/spade at the nearest bank, walks the trail, opens the reward. Idles until you hand it a clue.
+Solves the clue scroll or opens the casket in your pack. Wears the best available defensive armour on trails that allow it. Buys missing trail supplies at W1 Seers Market and returns to the original world. Orders 50 superantipoison flasks when out.
 
 - Tags: `clues`, `banking`, `utility`
 
@@ -1386,7 +1395,7 @@ Chops the chosen tree type, then banks logs, drops them, or burns a full load (c
 | `customLocation` | tile | `{"x":3200,"z":3200,"level":0}` | Custom position (x,z) |
 | `bank` | boolean | `true` | Bank haul |
 | `bankLocation` | string | `"Auto"` | Bank location — one of: Auto, Nearest, Varrock East, Varrock West, Al Kharid, Draynor, Falador East, Falador West, Edgeville, Seers, Catherby, Yanille, Ardougne West, Ardougne East, Canifis, Shilo Village, Zanaris, Fishing Guild, Legends Guild, Shantay Pass, Mage Arena, Grand Tree, Duel Arena |
-| `tickManip` | string | `"Off"` | Tick manip — one of: Off |
+| `tickManip` | string | `"Off"` | Tick manip — one of: Off, 3-tick knife and log |
 | `burnMode` | string | `"Off"` | Burn mode — one of: Off, Chop then burn |
 | `fireSpot` | string | `"Auto"` | Fire spot — one of: Auto, Varrock East, Varrock West, Draynor, Seers |
 | `muleMode` | string | `"Off"` | Mule mode — one of: Off, Gatherer, Mule, Cooker, Supplier |

@@ -24,7 +24,7 @@ import { chooseTarget, isHostileAttacker, requiredThieving, targetSpot } from '.
 import type { SettingsSchema } from '../../runtime/Settings.js';
 import { countMatching, matchesAny, shouldBank, shouldEat, shouldPanic, slotsMatching } from '../../api/inventory/packRules.js';
 import { foodHealAmount } from '../../api/combat/food.js';
-import { CAKE_ITEMS } from '../../api/thieving/cakeStallData.js';
+import { CAKE_ITEMS, STAND } from '../../api/thieving/cakeStallData.js';
 import { stealCakes } from '../../api/thieving/CakeStall.js';
 import { SolveClue } from '../../api/ai/clues/SolveClue.js';
 import { paintClueProgress } from '../../api/ai/clues/cluePaint.js';
@@ -39,11 +39,12 @@ const FLEE_TILE = new Tile(2655, 3298, 0);
 const ENGAGE_RADIUS = 5;
 const OBSTACLE = ['door', 'gate'];
 const FOOD = CAKE_ITEMS;
+const CAKE_STALL_LEVEL = 5;
 const LOOT = ['coins', 'chaos rune', 'death rune', 'blood rune', 'nature rune', 'jug of wine', 'fire orb', 'gold ore', 'clue scroll', 'body talisman', 'steel arrow', 'iron ore'];
 const TARGET_OPTIONS = ARDOUGNE_PICKPOCKET_TARGETS;
 
 export const SETTINGS: SettingsSchema = {
-    thieveTarget: { type: 'string', default: 'Guard', options: TARGET_OPTIONS, label: 'Pickpocket target', help: 'the bot knows each target\'s market spot — no anchor to place' },
+    thieveTarget: { type: 'string', default: 'Guard', options: TARGET_OPTIONS, label: 'Pickpocket target', help: "Walk to the target's Ardougne pickpocket spot." },
     guardResponse: { type: 'string', default: 'Flee', options: ['Flee', 'Fight'], label: 'Guard response', help: 'caught at the stall: Flee kites the guard off the market; Fight kills it (bring combat stats)' },
 
     panicHp: { type: 'number', default: 25, min: 0, max: 100, label: 'Panic below HP% (no food)' },
@@ -88,7 +89,7 @@ function lootSlots(): number {
     return slotsMatching(Inventory.items(), LOOT);
 }
 
-function nearMarket(): boolean {
+function nearTarget(): boolean {
     const here = Game.tile();
     return here !== null && ANCHOR.distanceTo(here) <= LEASH + 6;
 }
@@ -392,7 +393,7 @@ class EatFood implements Task {
 
 class PanicRetreat implements Task {
     constructor(private bot: ArdyThiever) {}
-    validate(): boolean { return nearMarket() && shouldPanic(Skills.hpFraction(), PANIC_AT, foodCount()); }
+    validate(): boolean { return shouldPanic(Skills.hpFraction(), PANIC_AT, foodCount()); }
     async execute(): Promise<void> {
         this.bot.setStatus('panic: no food — retreating to the bank');
         await Traversal.walkTo(BANK_STAND, { radius: 2, timeoutMs: 90000, log: m => this.bot.log(`  ${m}`) });
@@ -412,7 +413,7 @@ class PanicRetreat implements Task {
 
 class BankRun implements Task {
     constructor(private bot: ArdyThiever) {}
-    validate(): boolean { return nearMarket() && shouldBank(lootSlots(), BANK_AT, Inventory.isFull()); }
+    validate(): boolean { return nearTarget() && shouldBank(lootSlots(), BANK_AT, Inventory.isFull()); }
     async execute(): Promise<void> {
         this.bot.setStatus('banking the loot');
         await Traversal.walkTo(BANK_STAND, { radius: 2, timeoutMs: 90000, log: m => this.bot.log(`  ${m}`) });
@@ -433,11 +434,14 @@ class BankRun implements Task {
 class RestockCakes implements Task {
     constructor(private bot: ArdyThiever) {}
     validate(): boolean {
-        return nearMarket() && !this.bot.inRealCombat() && !Inventory.isFull() && foodCount() <= RESTOCK_AT;
+        return Skills.level('thieving') >= CAKE_STALL_LEVEL && !this.bot.inRealCombat()
+            && !Inventory.isFull() && foodCount() <= Math.min(RESTOCK_AT, FOOD_TARGET - 1);
     }
     async execute(): Promise<void> {
         this.bot.setStatus('restocking at the Baker\'s stall');
         this.bot.log(`restocking cake (have ${foodCount()})`);
+        const here = Game.tile();
+        if (here && STAND.distanceTo(here) > 30 && !await Traversal.walkResilient(STAND, { radius: 1, log: m => this.bot.log(m) })) return;
         await stealCakes({
             fillTo: FOOD_TARGET,
             abort: () => EventSignal.pending() || this.bot.died || ChatDialog.canContinue() || this.bot.inRealCombat(),
@@ -472,7 +476,8 @@ class Pickpocket implements Task {
         if (this.bot.stunned() && needEat()) {
             return false;
         }
-        return !this.bot.inRealCombat() && foodCount() > RESTOCK_AT && !Inventory.isFull() && this.candidates().length > 0;
+        const safeWithoutFood = Skills.level('thieving') < CAKE_STALL_LEVEL && Skills.effective('hitpoints') >= 3 && Skills.hpFraction() >= PANIC_AT;
+        return !this.bot.inRealCombat() && (safeWithoutFood || foodCount() > 0) && !Inventory.isFull() && this.candidates().length > 0;
     }
 
     async execute(): Promise<void> {
@@ -523,7 +528,7 @@ class ReturnToAnchor implements Task {
         return here !== null && ANCHOR.distanceTo(here) > LEASH + 6;
     }
     async execute(): Promise<void> {
-        this.bot.setStatus('heading to the market');
+        this.bot.setStatus(`heading to ${TARGET}`);
         const here = Game.tile();
         if (here && ANCHOR.distanceTo(here) > 30) {
             await Traversal.walkResilient(ANCHOR, { radius: 3, attempts: 6, timeoutMs: 240_000, log: m => this.bot.log(`  ${m}`) });

@@ -1,7 +1,9 @@
+import { QUEST_RATIONS } from '../../food.js';
+import { Reachability } from '../../../../../event/webwalk/geometry/Reachability.js';
 import { customStep as custom, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
-import { UP_ITEM, UP_TILE, carried, held, insideIbanTemple, insideWitchHouse, pastGridTile, upassArea, worn, type UpassArea } from './areas.js';
+import { UP_ITEM, UP_TILE, carried, held, inDwarvesCave, inPassCavern, insideIbanTemple, insideWitchHouse, pastGridTile, upassArea, worn, type UpassArea } from './areas.js';
 import { UP_FLAG, UP_STAGE, readUpassProgress } from './journal.js';
 import {
     armFireArrow,
@@ -18,12 +20,16 @@ import {
     startQuest
 } from './bridge.js';
 import { sweepOrbs } from './area1.js';
+import { climbUnicornTunnel, climbWell, eastOfChasm, onShelf } from '../regicide/pass.js';
 import { crossGrid } from './grid.js';
 import {
     badgesHeld,
     crossTheTemple,
+    enterMainCavern,
     crushUnicorn,
-    takeRailing
+    takeRailing,
+    takeUnicornHorn,
+    returnThroughUnicornTunnel
 } from './area2.js';
 import {
     ascendFromDwarves,
@@ -34,6 +40,7 @@ import {
     distractWitch,
     leaveWitchHouse,
     lootWitchChest,
+    reclaimDoll,
     wearGauntlets
 } from './cavern.js';
 import {
@@ -50,8 +57,8 @@ import {
     searchCages,
     throwDoll
 } from './doll.js';
-import { outstandingCrossing, takeNextCrossing } from './railings.js';
-import { bowWorn, drawGear, kitShortfall, meleeCarried, sourceKit, wearGear } from './supplies.js';
+import { OUT_OF_CAGES, outstandingCrossing, takeNextCrossing } from './railings.js';
+import { bowWorn, drawGear, fromBank, kitShortfall, meleeCarried, sourceKit, wearGear } from './supplies.js';
 
 function flag(snap: QuestSnapshot, name: string): boolean {
     return snap.progress?.flags.has(name) ?? false;
@@ -71,8 +78,8 @@ function inWest(snap: QuestSnapshot, area: UpassArea, step: QuestStep): QuestSte
 }
 
 // Why: the cave mouth is the last point with a bank behind it, so a pack short of the kit stops here and says what's missing.
-function readyToDescend(snap: QuestSnapshot): QuestStep | null {
-    const missing = kitShortfall(snap);
+function readyToDescend(snap: QuestSnapshot, reentry = false): QuestStep | null {
+    const missing = kitShortfall(snap, reentry);
     // Why: 3 paladins at level 62, 3 demons and Kalrag stand between the bridge and the end, with no bank past the cave mouth, so the fire arrow's bow alone can't win it.
     if (!meleeCarried(snap)) {
         missing.push('a melee weapon (the paladins, the demons and Kalrag), have none');
@@ -89,8 +96,14 @@ function bridgeLeg(snap: QuestSnapshot, area: UpassArea): QuestStep {
         return waitStep(`bridge leg reached from ${area}`);
     }
     if (carried(snap, UP_ITEM.LIT_ARROW) === 0) {
-        if (held(snap, UP_ITEM.DAMP_CLOTH) === 0 && held(snap, UP_ITEM.UNLIT_ARROW) === 0) {
-            return custom('take the damp cloth from Koftik', getDampCloth);
+        if (held(snap, UP_ITEM.UNLIT_ARROW) === 0) {
+            const needsCloth = held(snap, UP_ITEM.DAMP_CLOTH) === 0;
+            // Why: make_clotharrow checks for space before consuming the cloth unless this is the last arrow.
+            const slots = Number(needsCloth) + Number(held(snap, UP_ITEM.BRONZE_ARROW) > 1);
+            if (snap.freeSlots !== undefined && snap.freeSlots < slots) {
+                return drawGear(snap, 'armour') ?? waitStep(`need ${slots} free slot(s) for the bridge fire arrow`);
+            }
+            if (needsCloth) return custom('take the damp cloth from Koftik', getDampCloth);
         }
         return custom('wrap and light a fire arrow', makeFireArrow);
     }
@@ -112,9 +125,20 @@ function orbLeg(snap: QuestSnapshot): QuestStep {
 
 // Why: stages 3 and 4 are one leg because the journal can't tell them apart, both print "I must work my way deeper into these caverns" and differ only in which line is struck through. The horn is what the snapshot can see, so it ends the step.
 function unicornLeg(snap: QuestSnapshot, area: UpassArea): QuestStep {
-    if (held(snap, UP_ITEM.UNICORN_HORN) > 0 || badgesHeld(snap) > 0 || area !== 'area2') {
+    if (held(snap, UP_ITEM.UNICORN_HORN) > 0 || badgesHeld(snap) > 0) {
         return paladinLeg();
     }
+    if (held(snap, UP_ITEM.RAILING) > 0 && snap.tile?.level === 0) {
+        const flood = { adjacentOk: false, maxSteps: 2000 };
+        const back = UP_TILE.UNICORN_TUNNEL_RETURN;
+        if (back.distanceTo(snap.tile) <= 2) {
+            return custom('return through the unicorn tunnel', returnThroughUnicornTunnel);
+        }
+        if (UP_TILE.UNICORN_CAGE.distanceTo(snap.tile) <= 24 && Reachability.canReach(UP_TILE.UNICORN_CAGE, flood)) {
+            return custom('search the crushed cage for the unicorn horn', takeUnicornHorn);
+        }
+    }
+    if (area !== 'area2') return paladinLeg();
     if (held(snap, UP_ITEM.RAILING) === 0) {
         // Why: 6 crossings stand between the well's corridor and that cage, and the engine recognises "the same step" by description alone, so one step for all of them never resets the attempt counter and the watchdog parks it. Each crossing is its own step.
         const next = outstandingCrossing();
@@ -133,14 +157,14 @@ function paladinLeg(): QuestStep {
 }
 
 function dwarfLeg(area: UpassArea): QuestStep {
-    if (area !== 'dwarves') {
+    if (!inDwarvesCave(area)) {
         return custom('climb down the wall tunnel to the dwarves', descendToDwarves);
     }
     return custom('ask Nilhoof about the way through', askNilhoof);
 }
 
 function witchLeg(snap: QuestSnapshot, area: UpassArea): QuestStep {
-    if (area === 'dwarves') {
+    if (inDwarvesCave(area)) {
         return held(snap, UP_ITEM.TINDERBOX) === 0
             ? custom('take a tinderbox from Klank', askKlank)
             : custom('climb back up out of the dwarves cave', ascendFromDwarves);
@@ -173,7 +197,7 @@ function dollLeg(snap: QuestSnapshot, area: UpassArea): QuestStep {
     // Why: the 4 elements sit in 4 pockets joined by one-way tunnels, so each names the pocket it needs and the step that gets there.
     if (!flag(snap, UP_FLAG.ASHES_ON_DOLL)) {
         // Why: the camp and Kalrag's cave are one pocket, so a resume on her side is already down here; naming only the camp sends it back down a tunnel it's standing below.
-        if (area !== 'dwarves' && area !== 'kalrag') {
+        if (!inDwarvesCave(area)) {
             return custom('climb down the wall tunnel to the dwarves', descendToDwarves);
         }
         if (held(snap, UP_ITEM.GAUNTLETS) === 0) {
@@ -184,14 +208,12 @@ function dollLeg(snap: QuestSnapshot, area: UpassArea): QuestStep {
             : custom("soak and burn Iban's tomb", burnTomb);
     }
     // Why: the collision pack floods the dwarf camp, Iban's tomb, Kalrag and both wall-tunnel exits into one pocket, so take the blood while already down here. Kalrag only gives it with the doll in the pack and the stage still `found`.
-    if (!flag(snap, UP_FLAG.BLOOD_ON_DOLL) && (area === 'dwarves' || area === 'kalrag')) {
-        return custom('kill Kalrag with the doll in hand', killKalrag);
+    if (inDwarvesCave(area)) {
+        return flag(snap, UP_FLAG.BLOOD_ON_DOLL)
+            ? custom('climb back up out of the dwarves cave', ascendFromDwarves)
+            : custom('kill Kalrag with the doll in hand', killKalrag);
     }
     if (!flag(snap, UP_FLAG.DOVE_ON_DOLL)) {
-        // Why: taking the blood leaves you on Kalrag's tile, which classifies as `kalrag`, and a guard naming only `dwarves` walks off to a level-1 cage from level 0. Both names are one pocket and both climb out.
-        if (area === 'dwarves' || area === 'kalrag') {
-            return custom('climb back up out of the dwarves cave', ascendFromDwarves);
-        }
         return held(snap, UP_ITEM.GAUNTLETS) > 0 && !worn(snap, UP_ITEM.GAUNTLETS)
             ? custom("wear Klank's gauntlets", wearGauntlets)
             : custom('search the soulless cages for the dove', searchCages);
@@ -202,10 +224,7 @@ function dollLeg(snap: QuestSnapshot, area: UpassArea): QuestStep {
             : custom('open the sealed chest for the shadow', openSealedChest);
     }
     if (!flag(snap, UP_FLAG.BLOOD_ON_DOLL)) {
-        return area === 'kalrag' || area === 'dwarves'
-            ? custom('kill Kalrag with the doll in hand', killKalrag)
-            // Why: the pack floods Klank, Nilhoof and Kalrag into one level-0 pocket, and the tunnel beside Kalrag is on no bridge the platform graph knows, so routing at it strands you.
-            : custom('climb down the wall tunnel to the dwarves', descendToDwarves);
+        return custom('climb down the wall tunnel to the dwarves', descendToDwarves);
     }
     return custom("open Iban's temple doors", openIbanDoor);
 }
@@ -226,16 +245,52 @@ function finishLeg(area: UpassArea): QuestStep {
     }
 }
 
+function reentryStep(snap: QuestSnapshot, area: UpassArea, stage: number): QuestStep | null {
+    if (area === 'mainland' || area === 'westardougne') {
+        const short = readyToDescend(snap, true);
+        if (short) {
+            return area === 'mainland' ? outfit(snap, area) ?? short : custom('return to East Ardougne for pass supplies', crossToEast);
+        }
+        return area === 'mainland' ? custom('cross the wall into West Ardougne', crossToWest)
+            : custom('enter the underground pass', enterCave);
+    }
+    if (area === 'area1') {
+        if (!pastGridTile(snap.tile)) return custom('cross the spiked grid', crossGrid);
+        if (stage >= UP_STAGE.ENTERED_SECOND_AREA && !onShelf(snap.tile ?? null)) return custom('climb the well into the second cavern', climbWell);
+        if (stage >= UP_STAGE.ENTERED_MAIN_AREA) return custom('pass the unlocked temple doors', enterMainCavern);
+    }
+    if (area === 'gridpit' && snap.tile && UP_TILE.GRID_PIT.distanceTo(snap.tile) <= 2) {
+        return custom('climb out of the pit and cross the spiked grid', crossGrid);
+    }
+    if (stage >= UP_STAGE.ENTERED_MAIN_AREA && (area === 'area2' || area === 'gridpit')) {
+        const crossing = outstandingCrossing(OUT_OF_CAGES);
+        return crossing ? custom(`cross ${crossing.what}`, log => takeNextCrossing(log, OUT_OF_CAGES))
+            : custom('take the unicorn tunnel to the temple shelf', climbUnicornTunnel);
+    }
+    return null;
+}
+
 function stageStep(snap: QuestSnapshot, area: UpassArea, stage: number): QuestStep {
 // Why: The doll chest pocket's only exit is absent from the nav pack, so leave it explicitly.
     if (insideWitchHouse(snap.tile)) {
         return custom("let yourself out of Kardia's house", leaveWitchHouse);
     }
     // Why: Keep the bow equipped through the rope shot and reserve inventory space for the orb sweep; equip melee gear only after the robe-only door.
+    const underway = stage >= UP_STAGE.PASSED_BRIDGE && stage < UP_STAGE.DEFEATED_IBAN;
+    if (underway && area === 'area1' && eastOfChasm(snap.tile ?? null)) return bridgeLeg(snap, area);
     const bare = flag(snap, UP_FLAG.DOLL_COMPLETE) && stage < UP_STAGE.DEFEATED_IBAN;
     const gear = stage >= UP_STAGE.PASSED_BRIDGE && !bare ? drawGear(snap) : null;
     if (gear) {
         return gear;
+    }
+    const needsDoll = (stage === UP_STAGE.FOUND_DOLL || stage === UP_STAGE.CONFRONTED_IBAN) && held(snap, UP_ITEM.DOLL) === 0;
+    if (needsDoll && area === 'mainland' && snap.bankKnown && (snap.freeSlots ?? 1) > 0) {
+        const draw = fromBank(snap, UP_ITEM.DOLL, 1);
+        if (draw) return draw;
+    }
+    if (underway) {
+        const entry = reentryStep(snap, area, stage);
+        if (entry) return entry;
     }
     switch (stage) {
         case UP_STAGE.NOT_STARTED:
@@ -256,7 +311,15 @@ function stageStep(snap: QuestSnapshot, area: UpassArea, stage: number): QuestSt
             return witchLeg(snap, area);
         case UP_STAGE.FOUND_DOLL:
         case UP_STAGE.CONFRONTED_IBAN:
+            if (needsDoll) {
+                return inDwarvesCave(area)
+                    ? custom('reclaim the doll from Nilhoof', reclaimDoll)
+                    : custom('climb down the wall tunnel to the dwarves', descendToDwarves);
+            }
             if (flag(snap, UP_FLAG.DOLL_COMPLETE)) {
+                if (inDwarvesCave(area)) {
+                    return custom('climb back up out of the dwarves cave', ascendFromDwarves);
+                }
                 return insideIbanTemple(snap.tile)
                     ? custom('throw the doll into the pit of the damned', throwDoll)
                     : custom("open Iban's temple doors", openIbanDoor);
@@ -287,12 +350,18 @@ export function decide(snap: QuestSnapshot): QuestStep {
 }
 
 export const upass: QuestModule = {
+    resumeAt: inPassCavern,
+    travelArea: tile => {
+        const area = upassArea(tile);
+        if (area !== 'area1' || !pastGridTile(tile)) return area;
+        return onShelf(tile) ? 'temple-shelf' : 'orb-corridor';
+    },
     record: questRecord('upass'),
     pray: { protect: 'melee', potions: 2 },
     bank: UP_TILE.ARDOUGNE_BANK,
     ownsInventory: true,
     readProgress: readUpassProgress,
     // Why: the corridor traps are timer damage on chokepoint tiles, and avoiding those tiles deletes 4 of the 6 routes through the orb corridor because the traps sit in the only walkable squares, so the eat threshold is high.
-    sustain: { foods: [UP_ITEM.LOBSTER.name], eatBelowHp: 0.8 },
+    sustain: { foods: QUEST_RATIONS, eatBelowHp: 0.8 },
     decide
 };

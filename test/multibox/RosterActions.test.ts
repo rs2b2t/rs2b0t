@@ -465,3 +465,46 @@ test('removing a profile cancels its pending editor and releases the roster', as
     expect(stopped).toBe(true);
     expect(actions.busy).toBe(false);
 });
+
+test('bulk quest starts selected idle and saved profiles with their own settings', async () => {
+    const profiles = [profile('idle', 'idle'), profile('saved'), profile('paused', 'paused'), profile('active', 'running'), profile('other')];
+    const clients = new Map(profiles.map(p => [p.username, client(p.username)]));
+    const started: string[] = [];
+    for (const [name, c] of clients) {
+        replaceScriptSettings(name, 'AIOQuester', { arravPartner: name + ' a', heroPartner: name + ' b' });
+        c.startScript = () => { started.push(name); };
+    }
+    const actions = new RosterActions({
+        profiles: () => profiles, client: p => clients.get(p.username)!, setWorld: async () => false,
+        load: p => {
+            expect(p.username).toBe('saved');
+            p.slot = { ...profile('saved', 'idle').slot!, ready: false, ingame: false };
+            return p.slot;
+        }
+    });
+    const batch = actions.run(['idle', 'saved', 'paused', 'active'], { kind: 'quest' });
+    expect(started).toEqual(['idle']);
+    profiles[1].slot!.ready = true;
+    const results = await batch;
+    expect(results.map(r => r.state)).toEqual(['done', 'done', 'skipped', 'skipped']);
+    expect(results[1].message).toContain('Waiting for login');
+    expect(started).toEqual(['idle', 'saved']);
+    for (const { username } of profiles) {
+        expect(readScriptSettings(username, 'AIOQuester')).toEqual({ arravPartner: username + ' a', heroPartner: username + ' b' });
+        expect(readProfileScript(username)).toBe(started.includes(username) ? 'AIOQuester' : '');
+    }
+});
+
+test('quest startup reports a failed frame, replacement and a claimed profile', async () => {
+    const profiles = [profile('timeout', 'idle'), profile('replaced', 'idle'), profile('claimed')];
+    for (const p of profiles) if (p.slot) p.slot.ready = false;
+    const actions = new RosterActions({ profiles: () => profiles, client: () => null, load: () => null, setWorld: async () => false });
+    const batch = actions.run(profiles.map(p => p.username), { kind: 'quest' });
+    profiles[0].slot!.startupFailed = true;
+    profiles[1].slot!.id++;
+    const results = await batch;
+    expect(results.map(r => r.state)).toEqual(['failed', 'failed', 'skipped']);
+    expect(results[0].message).toMatch(/startup failed/i);
+    expect(results[1].message).toContain('replaced');
+    expect(actions.busy).toBe(false);
+});

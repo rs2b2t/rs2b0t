@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { join } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright-core';
 import { CLUE_DB } from '#/bot/api/ai/clues/data/cluedb.js';
 import { PACK_UNREACHABLE } from '#/bot/api/ai/clues/data/unreachable.js';
@@ -299,7 +300,9 @@ try {
 
     const rank: Record<Verdict, number> = { stuck: 0, abandon: 1, slow: 2, pass: 3 };
     results.sort((a, b) => rank[a.verdict] - rank[b.verdict] || a.id - b.id);
-    fs.writeFileSync('/Users/elliottriplett/code/rs2b0t/out/clue-sweep.json', JSON.stringify(results, null, 1));
+    const out = join(import.meta.dir, '../../out');
+    fs.mkdirSync(out, { recursive: true });
+    fs.writeFileSync(join(out, 'clue-sweep.json'), JSON.stringify(results, null, 1));
     const by = (v: Verdict) => results.filter(r => r.verdict === v);
     console.log('\n==== LIVE CLUE SWEEP ====');
     for (const r of results) {

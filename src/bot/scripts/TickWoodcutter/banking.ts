@@ -1,3 +1,4 @@
+import { reader } from '../../adapter/ClientAdapter.js';
 import { Bank } from '../../api/bank/Bank.js';
 import { Banking } from '../../api/bank/Banking.js';
 import { Execution } from '../../api/execution/Execution.js';
@@ -31,13 +32,25 @@ export async function closeBank(): Promise<void> {
     }
 }
 
-/** Deposit product logs (keep one normal Logs carrier) then withdraw any missing kit pieces. */
+/** Bank surplus logs and restock the chopping kit. */
 export async function restockKit(stand: Tile, log: (m: string) => void, preferred?: string): Promise<boolean> {
     if (!(await openBank(stand, log))) {
         return false;
     }
-    const keep = (preferred ?? 'Logs').toLowerCase();
-    await Bank.depositAllMatching(name => isFletchableLogName(name) && (name?.toLowerCase() ?? '') !== keep);
+    if (!(await Execution.delayUntil(() => reader.bankSideSnapshotReady(), 4000))) {
+        await closeBank();
+        return false;
+    }
+    const carrier = findCarrier(preferred);
+    await Bank.depositAllMatching((name, id) => isFletchableLogName(name) && id !== carrier?.id);
+    if (carrier && !(await Bank.depositXById(carrier.id, Inventory.countById(carrier.id) - 1))) {
+        await closeBank();
+        return false;
+    }
+    if (Inventory.items().some(item => isFletchableLogName(item.name) && item.id !== carrier?.id)) {
+        await closeBank();
+        return false;
+    }
 
     if (!hasAxe()) {
         for (const name of AXE_NAMES) {

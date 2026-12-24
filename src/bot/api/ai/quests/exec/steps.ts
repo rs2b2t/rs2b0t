@@ -105,11 +105,15 @@ export async function executeStep(step: QuestStep, hops: LadderHop[], log: (m: s
             return tryTake(step.waitIfMissing ? 2 : 0);
         }
         case 'pickLoc': {
-            const before = Inventory.count(step.item);
-            const loc = Locs.query().name(step.loc).action(step.op).within(10).nearest();
-            if (!loc) {
-                return ensureAt(step.anchor, 2, log);
+            const find = () => Locs.query().name(step.loc).action(step.op).within(10).nearest();
+            let loc = find();
+            if (!loc && await ensureAt(step.anchor, 2, log)) {
+                loc = await findSceneTarget(find);
             }
+            if (!loc) {
+                return false;
+            }
+            const before = Inventory.count(step.item);
             if (!(await loc.interact(step.op))) {
                 return false;
             }

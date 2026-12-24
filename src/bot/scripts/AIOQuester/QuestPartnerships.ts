@@ -1,6 +1,7 @@
 import { ArravConfig, type ArravGang } from '../../api/ai/quests/defs/shieldofarrav/config.js';
 import { ArravHandoffState } from '../../api/ai/quests/defs/shieldofarrav/partner.js';
 import { resetHeroHandoffState } from '../../api/ai/quests/defs/heroquest/partner.js';
+import { journalGang } from '../../api/ai/quests/defs/heroquest/journal.js';
 import { HeroConfig } from '../../api/ai/quests/defs/heroquest/config.js';
 import { PARTNER_QUESTS, PartnerCoordinator, type PartnerQuest, type PartnershipMember, type PartnershipSnapshot } from './partnerships.js';
 
@@ -26,10 +27,7 @@ export function establishedQuestGang(id: string, stage: number | undefined): Arr
         if (stage >= 8 && stage <= 9) return 'phoenix';
         if (stage >= 21 && stage <= 23) return 'blackarm';
     }
-    if (id === 'hero') {
-        if (stage >= 2 && stage <= 6) return 'phoenix';
-        if (stage >= 7 && stage <= 13) return 'blackarm';
-    }
+    if (id === 'hero') return journalGang(stage);
     return null;
 }
 

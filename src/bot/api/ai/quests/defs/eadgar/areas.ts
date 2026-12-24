@@ -90,7 +90,7 @@ export const ER_TILE = {
     RACK: new Tile(2828, 10095, 0),
     STOREROOM_DOOR_OUT: new Tile(2869, 10084, 0),
     STOREROOM_DOOR_IN: new Tile(2869, 10085, 0),
-    GOUTWEED_CRATE: new Tile(2856, 10075, 0),
+    GOUTWEED_CRATE: new Tile(2856, 10074, 0),
     PETE: new Tile(2611, 3285, 0),
     /** West of the hatch: the loc is a wall on the west edge of (2611,3287), which is not walkable. */
     AVIARY_HATCH: new Tile(2610, 3287, 0),

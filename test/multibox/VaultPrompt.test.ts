@@ -41,6 +41,7 @@ describe('VaultPrompt', () => {
     test('set face: mismatch errors, match encrypts and resolves true', async () => {
         const { vault, prompt } = make();
         const p = prompt.ensureUnlocked();
+        await until(() => !prompt.el.hidden);
         expect(prompt.el.hidden).toBe(false);
         expect(q('#mbx-vault-confirm')).not.toBeNull();
         q<HTMLInputElement>('#mbx-vault-pass').value = 'pw';
@@ -60,12 +61,15 @@ describe('VaultPrompt', () => {
         await seed.upsert({ username: 'alice', password: 'a' });
         const { vault, prompt } = make();
         const p = prompt.ensureUnlocked();
+        await until(() => !prompt.el.hidden);
         expect(q('#mbx-vault-confirm')).toBeNull();
         q<HTMLInputElement>('#mbx-vault-pass').value = 'nope';
         submit();
         await until(() => q('.mbx-vault-error').textContent === 'wrong passphrase');
         q<HTMLInputElement>('#mbx-vault-pass').value = 'pw';
         submit();
+        await until(() => q('button')?.textContent === 'Continue');
+        q('button').click();
         expect(await p).toBe(true);
         expect(vault.list()).toEqual([{ username: 'alice', password: 'a', tab: 'Main' }]);
     });
@@ -91,10 +95,12 @@ describe('VaultPrompt', () => {
         await seed.setup('pw');
         const { vault, prompt } = make();
         const p = prompt.ensureUnlocked();
+        await until(() => !prompt.el.hidden);
         q('#mbx-vault-reset').click();
         expect(vault.status()).toBe('locked');
         q('#mbx-vault-reset').click();
         expect(vault.status()).toBe('empty');
+        await until(() => !prompt.el.hidden);
         expect(q('#mbx-vault-confirm')).not.toBeNull();
         prompt.el.click();
         await p;

@@ -1,6 +1,8 @@
+import { Game } from '../../../../game/Game.js';
 import { questProgressAt, readQuestJournal, type JournalCache } from '../../journalReader.js';
 import { matchJournal, normalizeJournal } from '../../journalText.js';
 import type { QuestProgress } from '../../engine/types.js';
+import type { HeroGang } from './config.js';
 import { HERO_NAME } from './areas.js';
 
 /** `%heroquest`, numbered as `quest_hero.constant` numbers it. */
@@ -22,6 +24,12 @@ export const HERO_STAGE = {
     COMPLETE: 14
 } as const;
 
+export function journalGang(stage: number): HeroGang | null {
+    if (stage >= HERO_STAGE.PHOENIX_SPOKEN && stage <= HERO_STAGE.PHOENIX_ARMBAND) return 'phoenix';
+    if (stage >= HERO_STAGE.BLACKARM_SPOKEN && stage <= HERO_STAGE.BLACKARM_ARMBAND) return 'blackarm';
+    return null;
+}
+
 // Why: colour tags become a space, so no needle may span a tag boundary, and every needle below opens with one because "she gave me" contains "he gave me".
 function normalize(lines: readonly string[] | string): string {
     const body = normalizeJournal(lines);
@@ -33,6 +41,9 @@ const STAGES: readonly [string, number][] = [
     [' quest complete!', HERO_STAGE.COMPLETE],
     [' in reward she gave me a master thief', HERO_STAGE.BLACKARM_ARMBAND],
     [' to prove my skills', HERO_STAGE.PHOENIX_ARMBAND],
+    [" i gave scarface pete's candlestick to katrine", HERO_STAGE.BLACKARM_ARMBAND],
+    [' i gave straven scarface', HERO_STAGE.PHOENIX_ARMBAND],
+    [' with the help of a phoenix gang member who killed grip', HERO_STAGE.BLACKARM_LOOTED],
     [' after rewarding the player who assisted me', HERO_STAGE.BLACKARM_LOOTED],
     [' i can move around the hideout', HERO_STAGE.BLACKARM_PAPERS_GIVEN],
     // Why: "presented myself to" is the struck-through line at every later stage, and it doesn't contain this.
@@ -40,6 +51,7 @@ const STAGES: readonly [string, number][] = [
     [' disguise myself as', HERO_STAGE.BLACKARM_PAPERS],
     [' speak to other gang members', HERO_STAGE.BLACKARM_HQ],
     [' say the password she gave me', HERO_STAGE.BLACKARM_SPOKEN],
+    [' a rival gang member collected a candlestick for me', HERO_STAGE.PHOENIX_KILLED_GRIP],
     [' as soon as they have given me my', HERO_STAGE.PHOENIX_KILLED_GRIP],
     [' help me get through this door', HERO_STAGE.PHOENIX_CHARLIE],
     [' speak to charlie round the back', HERO_STAGE.PHOENIX_ALFONSE],
@@ -63,14 +75,29 @@ export function parseHeroQuestJournal(lines: readonly string[] | string): QuestP
     return matchJournal(normalize(lines), STAGES, FLAGS);
 }
 
-/** A failed read is not evidence the quest went backwards. */
-const cache: JournalCache<QuestProgress> = {};
+let owner: string | null = null;
+let cache: JournalCache<QuestProgress> = {};
 
-/** Test seam: the last good read is memoised for the process. */
 export function resetHeroQuestProgress(): void {
-    cache.lastGood = undefined;
+    owner = null;
+    cache = {};
 }
 
-export function readHeroQuestProgress(): Promise<QuestProgress | undefined> {
-    return readQuestJournal(HERO_NAME, HERO_STAGE, parseHeroQuestJournal, questProgressAt, cache);
+export async function readHeroQuestProgress(): Promise<QuestProgress | undefined> {
+    const name = Game.myName();
+    if (!name || owner !== name) {
+        owner = name;
+        cache = {};
+    }
+    const accountCache = cache;
+    const previous = accountCache.lastGood;
+    const progress = await readQuestJournal(HERO_NAME, HERO_STAGE, parseHeroQuestJournal, questProgressAt, accountCache);
+    if (progress?.stage === HERO_STAGE.NOT_STARTED) {
+        accountCache.lastGood = undefined;
+    } else if (progress && previous && progress.stage < previous.stage
+        && (progress.stage === HERO_STAGE.STARTED || journalGang(progress.stage) === journalGang(previous.stage))) {
+        accountCache.lastGood = { ...progress, stage: previous.stage };
+        return accountCache.lastGood;
+    }
+    return progress;
 }

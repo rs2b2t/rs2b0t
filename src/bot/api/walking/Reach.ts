@@ -56,6 +56,7 @@ interface ReachEntityOpts<T extends ReachEntity> {
     find: () => T | null;
     op: string;
     expect: () => boolean;
+    onDispatch?: (sent: boolean) => void;
     /** Probe the scene for a shut door instead of waiting on the server's verdict. */
     openWhenUnreachable?: boolean;
     expectMs?: number;
@@ -230,7 +231,10 @@ export const Reach = {
             async () => {
                 if (opts.expect()) { return true; }
                 const entity = opts.find();
-                return entity ? await entity.interact(opts.op) : false;
+                if (!entity) return false;
+                const sent = await entity.interact(opts.op);
+                opts.onDispatch?.(sent);
+                return sent;
             },
             opts.expect,
             opts.expectMs ?? 5000,

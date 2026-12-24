@@ -1,5 +1,7 @@
 import { DirectNavigator } from '../../../../../event/webwalk/DirectNavigator.js';
 import { Execution } from '../../../../execution/Execution.js';
+import { Bank } from '../../../../bank/Bank.js';
+import { Inventory } from '../../../../inventory/Inventory.js';
 import { Game } from '../../../../game/Game.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
@@ -221,6 +223,18 @@ const BOULDERS: readonly { id: number; from: LegendsPocket; north: Tile; to: Leg
 // Why: a missed swing answers with the scratch line and changes nothing else, so waiting on the crossing alone spends the per-swing budget on every miss: 20 of those is 5 minutes per boulder.
 const SCRATCHED = /only succeed in scratching the rock/;
 
+export async function dropTrialRocks(): Promise<boolean> {
+    if (Bank.isOpen() && !await Bank.close()) return false;
+    let count = Inventory.countById(LQ_ID.SWAMP_ROCK);
+    while (count > 0) {
+        const rock = Inventory.items().find(item => item.id === LQ_ID.SWAMP_ROCK);
+        if (!rock || !await rock.interact('Drop')) return false;
+        if (!await Execution.delayUntil(() => Inventory.countById(LQ_ID.SWAMP_ROCK) < count, 3000)) return false;
+        count = Inventory.countById(LQ_ID.SWAMP_ROCK);
+    }
+    return true;
+}
+
 /** Smash one trial boulder and land on the far side of it. */
 async function mineBoulder(boulder: (typeof BOULDERS)[number], reverse: boolean, log: (m: string) => void): Promise<boolean> {
     const want = reverse ? boulder.from : boulder.to;
@@ -235,7 +249,7 @@ async function mineBoulder(boulder: (typeof BOULDERS)[number], reverse: boolean,
     for (let i = 0; i < MINE_ATTEMPTS; i++) {
         if (pocket() === want) {
             await settleScene();
-            return true;
+            return dropTrialRocks();
         }
         const rock = locById(boulder.id, 6, 'Smash-to-bits');
         if (!rock) {

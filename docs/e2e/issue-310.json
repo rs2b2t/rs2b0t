@@ -1,7 +1,7 @@
 {
   "issue": 310,
   "testedCommit": "2624b0c7561ed0e91a5500184e72bf89ff3b23c3",
-  "command": "ENGINE_DIR=/Users/elliottriplett/code/rs2b2t-engine bun e2e/flour-collector-310-live.ts --base http://localhost:8890 --minutes 8",
+  "command": "ENGINE_DIR=../rs2b2t-engine bun e2e/flour-collector-310-live.ts --base http://localhost:8890 --minutes 8",
   "result": "PASS",
   "observations": {
     "BEFORE": {

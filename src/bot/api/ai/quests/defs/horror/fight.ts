@@ -2,7 +2,8 @@ import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { Prayer } from '../../../../prayer/Prayer.js';
 import { Reach } from '../../../../walking/Reach.js';
-import { Sustain } from '../../../../sustain/Sustain.js';
+import { ITEM_BONUS_DB } from '../../../../../data/itembonusdb.js';
+import { Equipment } from '../../../../equipment/Equipment.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
@@ -10,10 +11,11 @@ import { Skills } from '../../../../skills/Skills.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { driveDialog } from '../../exec/primitives.js';
 import { settleScene } from '../../exec/prompts.js';
-import { QuestPrayerState } from '../../prayer.js';
+import { holdProtection, QuestPrayerState } from '../../prayer.js';
 import { HD_ID, HD_TILE } from './areas.js';
-import { MISSILES_PRAYER_LEVEL, PRAYER_DOSES, shouldDrink, shouldTopUpEat } from './prayer.js';
-import { meleeReady, meleeWeaponName } from './supplies.js';
+import { PRAYER_DOSES, shouldDrink, shouldTopUpEat } from './prayer.js';
+import { leaveForSupplies } from './dungeon.js';
+import { BOSS_FOOD } from './food.js';
 
 const MAGIC_TAB = 6;
 
@@ -54,59 +56,68 @@ export function spellTier(magic: number): string | null {
 }
 
 const byIds = (ids: readonly number[]): Npc | null =>
-    Npcs.query().where(n => ids.includes(n.id)).nearest();
+    Npcs.query().where(n => ids.includes(n.id) && !n.targetsAnotherPlayer()).nearest();
 
 const mother = (): Npc | null => byIds(MOTHER_IDS);
 const junior = (): Npc | null => byIds([DAGANNOTH_JR]);
 
+export const cavernBossPresent = (): boolean => mother() !== null || junior() !== null;
+
+function castingGearReady(): boolean {
+    const gear = Equipment.items();
+    return gear.some(item => /staff/i.test(item.name ?? ''))
+        && gear.every(item => (ITEM_BONUS_DB[item.id]?.magicAttack ?? 0) >= 0);
+}
+
+function bestFood() {
+    const pack = Inventory.items();
+    for (const food of BOSS_FOOD) {
+        const item = pack.find(entry => entry.id === food.id && !entry.noted);
+        if (item) return item;
+    }
+    return null;
+}
+
 const doseItem = () => Inventory.items().find(item => PRAYER_DOSES.some(p => p.id === item.id));
 
-/** At most a bar's worth of drinks or a pack's worth of bites. */
-const TOP_UP_TRIES = 28;
+async function drinkDose(): Promise<boolean> {
+    const before = Prayer.points();
+    const dose = doseItem();
+    return !!dose && await dose.interact('Drink') && await Execution.delayUntilTicks(() => Prayer.points() > before, 3);
+}
 
-// Why: whatever Jossik summons attacks at once, so the bar and the hitpoints are filled from the pack before the talk, not mid-fight.
+async function fillPrayer(): Promise<boolean> {
+    while (!Prayer.full()) {
+        if (!(await drinkDose())) return false;
+    }
+    return true;
+}
 
-/** Drink doses into the bar until one would spill, then eat to near full. */
-async function topUp(log: (m: string) => void): Promise<void> {
-    let drunk = 0;
-    let eaten = 0;
-    for (let i = 0; i < TOP_UP_TRIES; i++) {
-        const dose = doseItem();
-        if (Prayer.max() >= MISSILES_PRAYER_LEVEL && dose && shouldDrink(Prayer.points(), Prayer.max())) {
-            const before = Prayer.points();
-            if (!(await dose.interact('Drink'))) {
-                break;
-            }
-            await Execution.delayUntilTicks(() => Prayer.points() > before, 3);
-            drunk++;
-            continue;
-        }
-        const food = Inventory.items().find(item => item.actions().includes('Eat'));
-        if (food && shouldTopUpEat(Skills.effective('hitpoints'), Skills.level('hitpoints'))) {
-            const before = Skills.effective('hitpoints');
-            if (!(await food.interact('Eat'))) {
-                break;
-            }
-            await Execution.delayUntilTicks(() => Skills.effective('hitpoints') > before, 3);
-            eaten++;
-            continue;
-        }
-        break;
+async function readyToSummon(): Promise<boolean> {
+    while (shouldTopUpEat(Skills.effective('hitpoints'), Skills.level('hitpoints'))) {
+        const before = Skills.effective('hitpoints');
+        const food = bestFood();
+        if (!food || !(await food.interact('Eat'))
+            || !(await Execution.delayUntilTicks(() => Skills.effective('hitpoints') > before, 3))) return false;
     }
-    if (drunk + eaten > 0) {
-        log(`topped up before Jossik: ${drunk} doses, ${eaten} bites (prayer ${Prayer.points()}/${Prayer.max()}, `
-            + `hp ${Skills.effective('hitpoints')}/${Skills.level('hitpoints')})`);
-    }
+    return castingGearReady() && bestFood() !== null && await fillPrayer();
 }
 
 // Why: at stage 4 this queues the junior and at stage 5 the mother; neither respawns on its own, so it's how a death resumes.
 
 /** Talk to Jossik to queue the next dagannoth. */
-async function pokeJossik(log: (m: string) => void): Promise<boolean> {
+async function pokeJossik(protection: Protection, log: (m: string) => void): Promise<boolean> {
     if (!(await Traversal.walkResilient(HD_TILE.JOSSIK, { radius: 3, attempts: 4, timeoutMs: 120_000, log }))) {
         return false;
     }
     await settleScene();
+    if (!(await readyToSummon())) {
+        log('need casting gear, boss food and full prayer before talking to Jossik');
+        return false;
+    }
+    holdProtection(protection.kind);
+    await protection.hold();
+    if (!protection.up()) return false;
     const status = await Reach.entityOp({
         find: () => Npcs.query().name('Jossik').nearest(),
         op: 'Talk-to',
@@ -146,7 +157,7 @@ class Protection {
     private readonly prayer: string;
     arms = 0;
 
-    constructor(private readonly kind: ProtectKind) {
+    constructor(readonly kind: ProtectKind) {
         this.prayer = PROTECT[kind].name;
         this.usable = Skills.level('prayer') >= PROTECT[kind].level;
     }
@@ -182,7 +193,7 @@ const EAT_AT_MISSING = 12;
 
 function hungry(): boolean {
     const max = Skills.level('hitpoints');
-    return max > 0 && Skills.effective('hitpoints') <= max - EAT_AT_MISSING;
+    return max > 0 && Skills.effective('hitpoints') <= Math.max(max * 0.6, max - EAT_AT_MISSING);
 }
 
 interface FightPlan {
@@ -198,7 +209,7 @@ interface FightPlan {
     won: () => boolean;
     /** Ticks to wait after re-summoning before looking again. */
     summonDelay: number;
-/** Protection prayer matching this dagannoth's attack style. */
+    /** Protection prayer matching this dagannoth's attack style. */
     protect: ProtectKind;
     // Why: `spawn_dagmother` puts the mother straight into `applayer2`, and re-arming in the next step costs a quest-engine round trip she spends ranging for up to 24 a hit.
 
@@ -214,29 +225,38 @@ interface FightPlan {
 async function fightLoop(plan: FightPlan, log: (m: string) => void): Promise<boolean> {
     const prayers = new Protection(plan.protect);
     if (!prayers.usable) {
-        log(`prayer below ${PROTECT[plan.protect].level} — the ${plan.what} will land hits this fight`);
+        log(`need Prayer ${PROTECT[plan.protect].level} for the ${plan.what}`);
+        return false;
     }
     pointUpkeepAt(plan.protect);
-    // Prayer first, tab second. Whatever is already attacking doesn't wait for an interface.
-    await prayers.hold();
-    // The spellbook root is only walkable once its tab is built, so open it before the first form change.
-    await Game.openSideTab(MAGIC_TAB);
-    Game.setAutoRetaliate(false);
     let casts = 0;
     let refused = 0;
     let lastTick = -1;
     let lastCast = -CAST_TICKS;
     let reported = -1;
+    let next: Protection | null = null;
     let handedOver = false;
     let swings = 0;
     let meleeing = -1;
+    let starting = true;
     try {
+        if (plan.target()) {
+            holdProtection(plan.protect);
+            await prayers.hold();
+        }
+        await Game.openSideTab(MAGIC_TAB);
+        Game.setAutoRetaliate(false);
         for (let i = 0; i < plan.guard; i++) {
             if (plan.won()) {
                 log(`the ${plan.what} is dead (${casts} casts, ${swings} melee attacks, ${prayers.arms} prayer re-arms)`);
                 if (plan.handover) {
                     pointUpkeepAt(plan.handover);
-                    await new Protection(plan.handover).hold();
+                    next = new Protection(plan.handover);
+                    holdProtection(plan.handover);
+                    await next.hold();
+                    if (!next.up() || !(await fillPrayer())) {
+                        return await leaveForSupplies(log);
+                    }
                     handedOver = true;
                 }
                 return true;
@@ -249,31 +269,37 @@ async function fightLoop(plan: FightPlan, log: (m: string) => void): Promise<boo
             lastTick = now;
             const target = plan.target();
             if (!target) {
-                await topUp(log);
-                if (!(await pokeJossik(log))) {
+                if (!(await pokeJossik(prayers, log))) {
                     return false;
                 }
+                starting = false;
                 await Execution.delayUntilTicks(() => plan.target() !== null || plan.won(), plan.summonDelay);
                 continue;
             }
+            holdProtection(plan.protect);
             if (now - reported >= 40) {
                 reported = now;
                 log(`${plan.what}: form ${target.id} hp=${Skills.effective('hitpoints')}/${Skills.level('hitpoints')}`
                     + ` prayer=${prayers.active()} (${Prayer.points()}) casts=${casts} swings=${swings}`);
             }
-            if (prayers.usable && !prayers.up() && Prayer.points() > 0) {
+            if (!prayers.up()) {
+                if (Prayer.points() <= 0 && !(await drinkDose())) return await leaveForSupplies(log);
                 await prayers.hold();
+                if (!prayers.up()) return await leaveForSupplies(log);
+                await Execution.delayTicks(1);
                 continue;
             }
-            const dose = prayers.usable ? doseItem() : undefined;
-            if (dose && shouldDrink(Prayer.points(), Prayer.max())) {
-                const before = Prayer.points();
-                await dose.interact('Drink');
-                await Execution.delayUntilTicks(() => Prayer.points() > before, 3);
+            if (starting) {
+                starting = false;
+                if (!bestFood() || !castingGearReady() || !(await fillPrayer())) return await leaveForSupplies(log);
+            } else if (shouldDrink(Prayer.points(), Prayer.max()) && doseItem()) {
+                if (!(await drinkDose())) return await leaveForSupplies(log);
                 continue;
             }
             if (hungry()) {
-                await Sustain.run();
+                const food = bestFood();
+                if (!food || !(await food.interact('Eat'))) return await leaveForSupplies(log);
+                await Execution.delayTicks(1);
                 continue;
             }
             if (plan.melee?.(target)) {
@@ -309,8 +335,10 @@ async function fightLoop(plan: FightPlan, log: (m: string) => void): Promise<boo
         }
         return plan.won();
     } finally {
+        holdProtection(null);
         Game.setAutoRetaliate(true);
         if (!handedOver) {
+            if (next) await next.clear();
             await prayers.clear();
         }
     }
@@ -324,15 +352,9 @@ export async function fightJunior(log: (m: string) => void): Promise<boolean> {
         log(`magic ${magic} cannot cast any combat spell`);
         return false;
     }
-    // It takes damage from anything, so a wielded weapon beats a spell: no cast delay, no runes, no 5-tick cap.
-    const melee = meleeReady();
-    log(melee
-        ? `meleeing the junior with the ${meleeWeaponName()}`
-        : `no melee weapon wielded — casting Wind ${tier} at the junior`);
     return fightLoop({
         what: 'dagannoth junior',
         target: junior,
-        melee: () => melee,
         element: () => `Wind ${tier}`,
         won: () => mother() !== null,
         summonDelay: 6,
@@ -353,14 +375,11 @@ export async function fightMother(log: (m: string) => void): Promise<boolean> {
         log(`magic ${magic} cannot cast any combat spell`);
         return false;
     }
-    const melee = meleeReady();
-    log(melee
-        ? `meleeing form ${MELEE_FORM} with the ${meleeWeaponName()}; form ${RANGED_FORM} still has to be prayed through`
-        : `no melee weapon wielded — forms ${MELEE_FORM} and ${RANGED_FORM} will be prayed through`);
+    const staff = Equipment.items().some(item => /staff/i.test(item.name ?? ''));
     return fightLoop({
         what: 'Dagannoth mother',
         target: mother,
-        melee: npc => melee && npc.id === MELEE_FORM,
+        melee: npc => staff && npc.id === MELEE_FORM,
         element: npc => {
             const form = FORM_ELEMENT[npc.id];
             if (!form && !IMMUNE_FORMS.has(npc.id)) {

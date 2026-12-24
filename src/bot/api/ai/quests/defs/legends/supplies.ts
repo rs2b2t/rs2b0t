@@ -1,4 +1,6 @@
-import { customStep, waitStep } from '../../engine/questSteps.js';
+import { QUEST_RATIONS as LQ_FOODS, QUEST_FOOD_ITEMS } from '../../food.js';
+import { questPickaxe, questPickaxes } from '../../pickaxe.js';
+import { customStep, prepareItem, waitStep } from '../../engine/questSteps.js';
 import { RUNE_LEGS } from '../../../../../data/runeLegs.js';
 import type Tile from '../../../../../geometry/Tile.js';
 import { Skills } from '../../../../skills/Skills.js';
@@ -7,7 +9,7 @@ import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { GEM_CUTS, GEM_ROCKS, LQ_BANK, LQ_ID, LQ_ITEM, LQ_SHOP, LQ_SKILLS, LQ_TILE } from './areas.js';
 import { mineGem, smeltGoldBar } from './gather.js';
 import { MELEE_WEAPONS, bestBanked, packWeapon, wieldedWeapon } from '../../weapons.js';
-import { QUEST_ARMOUR, armourChoice, armourHeld, armourWorn } from '../../armour.js';
+import { MELEE_ARMOUR_IDS, QUEST_ARMOUR, meleeArmourChoice, armourChoice, armourHeld, armourWorn } from '../../armour.js';
 
 export { banked, bankedName, held, heldName, worn };
 
@@ -20,7 +22,7 @@ type Shop = { npc: string; anchor: Tile };
 
 // Why: best first, since `foodTopUp` takes the first of these the bank holds and the float has to outlast Nezikchened 3 times and 3 aggressive guardians. The rest are fallbacks in descending heal.
 /** What the float is drawn from, in the order it is preferred. */
-export const LQ_FOODS = ['Shark', 'Swordfish', 'Lobster', 'Tuna'] as const;
+export { LQ_FOODS };
 
 /** Enough to cross the trials, both cave fights and the walk home. */
 export const FOOD_CARRY = 14;
@@ -57,14 +59,7 @@ export const ARMOUR: readonly LqItem[] = [
     { id: 1704, name: 'Amulet of glory' }
 ];
 
-export const PICKAXES: readonly LqItem[] = [
-    { id: LQ_ID.RUNE_PICKAXE, name: 'Rune pickaxe' },
-    { id: LQ_ID.ADAMANT_PICKAXE, name: 'Adamant pickaxe' },
-    { id: LQ_ID.MITHRIL_PICKAXE, name: 'Mithril pickaxe' },
-    { id: LQ_ID.STEEL_PICKAXE, name: 'Steel pickaxe' },
-    { id: LQ_ID.IRON_PICKAXE, name: 'Iron pickaxe' },
-    { id: LQ_ID.BRONZE_PICKAXE, name: 'Bronze pickaxe' }
-];
+export const PICKAXES: readonly LqItem[] = questPickaxes;
 
 export function owned(snap: QuestSnapshot, id: number): number {
     return held(snap, id) + (worn(snap, id) ? 1 : 0);
@@ -102,6 +97,7 @@ export const KEEP_IDS: readonly number[] = [
     ...MELEE_WEAPONS.map(w => w.id),
     ...ARMOUR.map(a => a.id),
     ...QUEST_ARMOUR.map(a => a.id),
+    ...MELEE_ARMOUR_IDS,
     ...PRAYER_POTIONS.map(p => p.id),
     LQ_ID.COINS
 ];
@@ -109,16 +105,11 @@ export const KEEP_IDS: readonly number[] = [
 // Why: Trials return three rock items, so calculate withdrawals from available slots.
 
 /** Food ids excluded from junk deposits. */
-const FOOD_IDS: readonly number[] = [LQ_ID.SHARK, LQ_ID.SWORDFISH, LQ_ID.LOBSTER, LQ_ID.TUNA];
+const FOOD_IDS: readonly number[] = QUEST_FOOD_ITEMS.map(item => item.id);
 
 // Why: a slot is bought with the worst food held, the opposite order to the float, to keep the heal that has to outlast the demon.
 /** The food to eat for a slot, worst first. */
-export const FOOD_FOR_SLOT: readonly { id: number; name: string }[] = [
-    { id: LQ_ID.TUNA, name: LQ_ITEM.TUNA },
-    { id: LQ_ID.LOBSTER, name: LQ_ITEM.LOBSTER },
-    { id: LQ_ID.SWORDFISH, name: LQ_ITEM.SWORDFISH },
-    { id: LQ_ID.SHARK, name: LQ_ITEM.SHARK }
-];
+export const FOOD_FOR_SLOT = [...QUEST_FOOD_ITEMS].reverse();
 
 /** Everything in the pack this quest has no use for, random-event gifts included. */
 export function junkIds(snap: QuestSnapshot): number[] {
@@ -177,7 +168,7 @@ export function bankOnly(snap: QuestSnapshot, item: LqItem, qty: number): QuestS
         return null;
     }
     return fromBank(snap, item, qty)
-        ?? waitStep(`no ${item.name} in the pack or the bank, and no shop stocks one`);
+        ?? (item.id === LQ_ID.LOCKPICK || item.id === LQ_ID.UNPOWERED_ORB ? prepareItem(item.name, qty) : waitStep(`no ${item.name} in the pack or the bank, and no shop stocks one`));
 }
 
 export function coinTopUp(snap: QuestSnapshot, want = COIN_CARRY, bank?: Tile): QuestStep | null {
@@ -213,35 +204,20 @@ export function foodTopUp(snap: QuestSnapshot, want = FOOD_CARRY, bank?: Tile): 
     return take > 0 ? withdraw([{ name: food, qty: take }], bank) : null;
 }
 
-// Why: Prayer doses must last through the level-187 Nezikchened fight.
-
-/** Withdraw prayer potions up to `want` doses' worth of flasks. */
-/** Prayer doses in the pack. */
 export function potsHeld(snap: QuestSnapshot): number {
-    return PRAYER_POTIONS.reduce((sum, pot) => sum + held(snap, pot.id), 0);
-}
-
-/** Prayer doses the bank could still hand over. */
-export function potsBanked(snap: QuestSnapshot): number {
-    return PRAYER_POTIONS.reduce((sum, pot) => sum + banked(snap, pot.id), 0);
+    return PRAYER_POTIONS.reduce((sum, pot, i) => sum + held(snap, pot.id) * (4 - i), 0);
 }
 
 export function potionTopUp(snap: QuestSnapshot, want: number, bank?: Tile): QuestStep | null {
-    if (want <= 0) {
-        return null;
+    if (want <= 0) return null;
+    const short = want * 4 - potsHeld(snap);
+    if (short <= 0) return null;
+    if (!snap.bankKnown) return scanBank(bank);
+    for (const [i, pot] of PRAYER_POTIONS.entries()) {
+        const qty = Math.min(Math.ceil(short / (4 - i)), banked(snap, pot.id), Math.max(1, snap.freeSlots ?? 28));
+        if (qty > 0) return withdraw([{ ...pot, qty }], bank);
     }
-    const have = PRAYER_POTIONS.reduce((sum, pot) => sum + held(snap, pot.id), 0);
-    if (have >= want) {
-        return null;
-    }
-    if (!snap.bankKnown) {
-        return scanBank(bank);
-    }
-    const pot = PRAYER_POTIONS.find(p => banked(snap, p.id) > 0);
-    if (!pot) {
-        return null;
-    }
-    return withdraw([{ name: pot.name, id: pot.id, qty: Math.min(want - have, banked(snap, pot.id)) }], bank);
+    return null;
 }
 
 /** Equip the best melee weapon and armour the bank can dress us in, or null. */
@@ -261,7 +237,7 @@ export function dressForCombat(snap: QuestSnapshot, bank?: Tile): QuestStep | nu
         }
     }
     for (const slot of ['torso', 'legs', 'hat', 'lefthand'] as const) {
-        const piece = armourChoice(snap, slot);
+        const piece = meleeArmourChoice(snap, slot) ?? armourChoice(snap, slot);
         if (piece && armourWorn(snap, piece)) {
             continue;
         }
@@ -290,18 +266,18 @@ export function dressForCombat(snap: QuestSnapshot, bank?: Tile): QuestStep | nu
 }
 
 export function hasPickaxe(snap: QuestSnapshot): boolean {
-    return PICKAXES.some(p => owned(snap, p.id) > 0);
+    return !!questPickaxe(snap, { carriedOnly: true });
 }
 
 /** Bank first, then Obli's bronze pickaxe, mining 52 is met by anything. */
 export function sourcePickaxe(snap: QuestSnapshot, bank?: Tile): QuestStep | null {
-    if (hasPickaxe(snap)) {
+    const inBank = questPickaxe(snap);
+    if (inBank?.carried) {
         return null;
     }
     if (!snap.bankKnown) {
         return scanBank(bank);
     }
-    const inBank = PICKAXES.find(p => banked(snap, p.id) > 0);
     if (inBank) {
         return withdraw([{ name: inBank.name, id: inBank.id, qty: 1 }], bank);
     }

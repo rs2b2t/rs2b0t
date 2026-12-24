@@ -1,3 +1,4 @@
+import { Execution } from '../../../../execution/Execution.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { Game } from '../../../../game/Game.js';
@@ -13,6 +14,7 @@ import { DirectNavigator } from '../../../../../event/webwalk/DirectNavigator.js
 import { UP_ITEM, UP_LOC, UP_NPC, UP_TILE, insideWitchHouse } from './areas.js';
 import { driveThroughBoxes, locById, walkTo } from './bridge.js';
 import { chestForm } from './chest.js';
+export { ascendFromDwarves } from './pass.js';
 
 async function talkTo(npcId: number, name: string, near: Tile, prefer: string[], log: (m: string) => void): Promise<boolean> {
     if (!(await walkTo(near, 2, log))) {
@@ -45,23 +47,25 @@ export async function descendToDwarves(log: (m: string) => void): Promise<boolea
     return driveThroughBoxes(() => (Game.tile()?.z ?? 0) > 9700, [], log, 20_000);
 }
 
-/** Back up the tunnel to the level-1 platforms. */
-export async function ascendFromDwarves(log: (m: string) => void): Promise<boolean> {
-    if (!(await walkTo(UP_TILE.TUNNEL_FROM_DWARVES, 3, log))) {
-        return false;
-    }
-    const tunnel = await findSceneTarget(() => locById(UP_LOC.TUNNEL_UP, null, 8));
-    const op = tunnel?.actions()[0];
-    if (!tunnel || !op || !(await tunnel.interact(op))) {
-        log('no wall tunnel up out of the dwarves cave');
-        return false;
-    }
-    return driveUntil(() => (Game.tile()?.level ?? 0) === 1, [], log, 15_000);
-}
-
 /** Nilhoof points at the witch and moves the stage on. */
 export const askNilhoof = (log: (m: string) => void): Promise<boolean> =>
     talkTo(UP_NPC.NILHOOF, 'Nilhoof', UP_TILE.NILHOOF, [], log);
+
+export async function reclaimDoll(log: (m: string) => void): Promise<boolean> {
+    const hasDoll = () => heldId(UP_ITEM.DOLL.id) > 0;
+    if (hasDoll()) return true;
+    if (Inventory.isFull()) {
+        const vial = Inventory.items().find(item => item.name === 'Vial');
+        const food = Inventory.items().find(item => item.actions().includes('Eat'));
+        const freed = vial ? await vial.interact('Drop') : await food?.interact('Eat');
+        if (!freed || !(await Execution.delayUntil(() => Inventory.free() > 0, 3000))) {
+            log('need one free slot to reclaim the doll from Nilhoof');
+            return false;
+        }
+    }
+    await askNilhoof(log);
+    return hasDoll();
+}
 
 /** Klank hands over a tinderbox, and the gauntlets once the doll is found. */
 export const askKlank = (log: (m: string) => void): Promise<boolean> =>

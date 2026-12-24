@@ -135,7 +135,9 @@ export class MultiBoxController {
         let handle: SlotHandle | undefined;
         let slot: Slot;
         try {
-            handle = this.ops.spawn(acct);
+            handle = this.ops.spawn(acct, async world => {
+                if (!await this.switchWorld(slot.id, world)) throw new Error(slot.worldSwitchError ?? `Switch to World ${world} cancelled or busy`);
+            });
             const loginCoordination = this.loginCoordinator.register();
             handle.setLoginCoordination(loginCoordination);
             if (account) handle.setCredentials(acct.username, acct.password);

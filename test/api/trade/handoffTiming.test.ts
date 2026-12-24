@@ -13,7 +13,7 @@ test('accepts the confirm screen on arrival and returns once the received item l
     const accepts: number[] = [];
     const confirm = () => accepts.length === 1 && tick >= 2;
     const received = () => accepts.length === 2 && tick > accepts[1];
-    spyOn(Traversal, 'walkResilient').mockResolvedValue(true);
+    const walk = spyOn(Traversal, 'walkResilient').mockResolvedValue(true);
     spyOn(Trade, 'partner').mockReturnValue('Partner');
     spyOn(Trade, 'active').mockImplementation(() => accepts.length === 0 || confirm());
     spyOn(Trade, 'onConfirmScreen').mockImplementation(confirm);
@@ -31,6 +31,7 @@ test('accepts the confirm screen on arrival and returns once the received item l
 
     expect(await runHandoff({ partner: 'Partner', rendezvous: new Tile(1, 1, 0), id: 1,
         name: 'Key', giving: false, label: 'receive', log: () => {} })).toBe(true);
+    expect(walk).not.toHaveBeenCalled();
     expect(accepts).toEqual([0, 2]);
     expect(tick).toBe(3);
 });

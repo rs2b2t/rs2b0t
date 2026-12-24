@@ -77,6 +77,8 @@ describe('displayRows', () => {
     test('an id missing from the catalog still renders', () => {
         const orphan = { ...BOOK, rows: [{ id: 9999, mid: 5, cap: 1, buying: true, selling: true }] };
         expect(displayRows(orphan, CAT)[0].name).toBe('item 9999');
+        orphan.rows[0].id = 4039;
+        expect(displayRows(orphan, CAT)[0].name).toBe('Zamorak banner');
     });
 });
 

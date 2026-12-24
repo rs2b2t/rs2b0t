@@ -1,7 +1,7 @@
 {
   "issue": 279,
   "testedCommit": "5b423ccaa000b99bbb0b9a900e337755c6684d4e",
-  "command": "ENGINE_DIR=/Users/elliottriplett/code/rs2b2t-engine bun e2e/leather-thread-279-live.ts --base http://localhost:8890 --minutes 6",
+  "command": "ENGINE_DIR=../rs2b2t-engine bun e2e/leather-thread-279-live.ts --base http://localhost:8890 --minutes 6",
   "result": "PASS",
   "observations": {
     "BEFORE": {

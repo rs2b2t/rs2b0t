@@ -7,7 +7,7 @@ import * as loader from '#/bot/runtime/loader.js';
 import BotPanel from '#/bot/panel/BotPanel.js';
 import { Credentials } from '#/bot/runtime/Credentials.js';
 import { TARGET, resolveTarget } from '#/client/config/target.js';
-import { attach, detach } from '#/bot/adapter/ClientAdapter.js';
+import { attach, detach, reader } from '#/bot/adapter/ClientAdapter.js';
 
 // Why: the URL is process-global and `boxId()` reads it per call, so a `?box=alice` left behind re-namespaces every later `boxKey()` in the run.
 const setURL = (url: string): void =>
@@ -58,7 +58,22 @@ test('sidebar omits chat and low-value status rows', () => {
 
     const status = sections.find(section => title(section) === 'status');
     expect(status).toBeDefined();
-    expect(Array.from(status!.querySelectorAll('.rs2b0t-key'), node => node.textContent)).toEqual(['state', 'world', 'player', 'tile', 'modals']);
+    expect(Array.from(status!.querySelectorAll('.rs2b0t-key'), node => node.textContent)).toEqual(['state', 'world', 'tile', 'modals']);
+    expect(root.querySelector('.rs2b0t-title + .rs2b0t-meta .rs2b0t-player')?.textContent).toBe('player: -');
+});
+
+test('the current player appears below Reload script beside the build', () => {
+    const root = document.createElement('div');
+    const host = { selfTestMissing: [], addDrawListener: () => {} } as unknown as BotHostImpl;
+    const player = spyOn(reader, 'localPlayerName').mockReturnValue('Player One');
+    try {
+        new BotPanel(root, host, undefined, ScriptRunner, { prepare: async () => null });
+        const title = root.querySelector('.rs2b0t-title')!;
+        expect(title.querySelector('button')?.textContent).toBe('Reload script');
+        expect(title.nextElementSibling?.querySelector('.rs2b0t-build + .rs2b0t-player')?.textContent).toBe('player: Player One');
+    } finally {
+        player.mockRestore();
+    }
 });
 
 test('global settings can reveal and hide a password without saving edits', () => {
@@ -428,6 +443,26 @@ test.each(['local', 'session'])('restores a NatureCrafter selection from %s stor
         ScriptRunner.stop('test teardown');
         ScriptRegistry.unregister('JiveRC');
         ScriptRegistry.unregister('Legacy selection fallback');
+        if (previous) ScriptRegistry.register(previous);
+    }
+});
+
+test('a WALL frame restores the old KBD selection and mage settings before the roster opens', () => {
+    setURL(PLAIN_URL + '?box=alice');
+    const previous = ScriptRegistry.get('JiveDragons');
+    ScriptRegistry.register({ name: 'JiveDragons', description: '', create: () => { throw new Error('unused'); } });
+    localStorage.setItem('rs2b0t:alice:selectedScript', 'JiveKBD');
+    sessionStorage.removeItem('rs2b0t:alice:selectedScript');
+    localStorage.setItem('rs2b0t:alice:set:JiveKBD:staff', 'Staff of air');
+    try {
+        const root = document.createElement('div');
+        const panel = new BotPanel(root, { selfTestMissing: [], addDrawListener: () => {} } as unknown as BotHostImpl);
+        expect(panel.selectedScriptName()).toBe('JiveDragons');
+        expect(localStorage.getItem('rs2b0t:alice:set:JiveDragons:site')).toBe('kbd-lair');
+        expect(localStorage.getItem('rs2b0t:alice:set:JiveDragons:kbd_combatStyle')).toBe('mage');
+        expect(localStorage.getItem('rs2b0t:alice:set:JiveDragons:kbd_staff')).toBe('Staff of air');
+    } finally {
+        ScriptRegistry.unregister('JiveDragons');
         if (previous) ScriptRegistry.register(previous);
     }
 });

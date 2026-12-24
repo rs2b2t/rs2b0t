@@ -1,3 +1,4 @@
+import { QUEST_RATIONS } from '../../food.js';
 import { customStep as custom, decideJournalStage, waitStep } from '../../engine/questSteps.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
@@ -12,7 +13,6 @@ import { EW_FLAG, EW_STAGE, readElementalWorkshopProgress } from './journal.js';
 import {
     COAL_NEED,
     bestBankWeapon,
-    bestHeldPickaxe,
     fromBank,
     hasHeldSlashTool,
     hasPickaxe,
@@ -184,7 +184,7 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
 
     // Mine / smelt
     if (held(snap, EW_ITEM.ELEMENTAL_ORE.id) === 0) {
-        if (!hasPickaxe(snap) && !bestHeldPickaxe(snap)) {
+        if (!hasPickaxe(snap)) {
             return custom('leave workshop for a pickaxe', leaveWorkshop);
         }
         return custom('mine Elemental ore from the Earth elemental', mineElementalOre);
@@ -203,7 +203,7 @@ export const elementalworkshop: QuestModule = {
     ownsInventory: true,
     tools: ['knife', 'hammer', 'needle', 'thread', 'leather', 'coal', 'battered book', 'battered key'],
     readProgress: readElementalWorkshopProgress,
-    sustain: { foods: ['Swordfish', 'Lobster', 'Salmon', 'Trout'], eatBelowHp: 0.45 },
+    sustain: { foods: QUEST_RATIONS, eatBelowHp: 0.45 },
     warnReadiness: warnElementalWorkshopReadiness,
     decide
 };

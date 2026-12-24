@@ -178,8 +178,13 @@ export async function reportToLathas(log: (m: string) => void): Promise<boolean>
 }
 
 /** Koftik by the bridge hands over the damp cloth. */
-export function getDampCloth(log: (m: string) => void): Promise<boolean> {
-    return talkAt(UP_NPC.KOFTIK_BRIDGE, UP_TILE.KOFTIK_BRIDGE, ['Not to worry'], log);
+export async function getDampCloth(log: (m: string) => void): Promise<boolean> {
+    const received = () => heldId(UP_ITEM.DAMP_CLOTH.id) > 0;
+    if (received()) return true;
+    if (!(await talkAt(UP_NPC.KOFTIK_BRIDGE, UP_TILE.KOFTIK_BRIDGE, ['Not to worry'], log))) return false;
+    if (await Execution.delayUntilTicks(received, 3)) return true;
+    log('Koftik dialogue ended without a damp cloth in the pack');
+    return false;
 }
 
 /** Damp cloth on a bronze arrow, then the tinderbox on the result. */

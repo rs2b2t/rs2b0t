@@ -15,6 +15,10 @@ export function waitStep(reason: string): Extract<QuestStep, { kind: 'wait' }> {
     return { kind: 'wait', reason };
 }
 
+export function prepareItem(item: string, count = 1): Extract<QuestStep, { kind: 'wait' }> {
+    return { kind: 'wait', reason: `gather ${item} for the quest`, prepareItems: [{ item, count }] };
+}
+
 export function waitForJournal() {
     return waitStep('quest journal not loaded');
 }

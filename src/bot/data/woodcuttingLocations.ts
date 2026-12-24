@@ -92,14 +92,17 @@ export const WOODCUTTING_LOCATIONS: WoodcuttingLocation[] = [
         ['maple'],
         'North of Seers bank'
     ),
-    camp(
-        'Seers Yews (cemetery)',
-        // Previous 2735,3462 was party-room area; church/cemetery is further SW.
-        new Tile(2708, 3462, 0),
-        BANK.seers,
-        ['yew'],
-        'Church/cemetery SW of Seers (not party room)'
-    ),
+    {
+        ...camp(
+            'Seers Yews (cemetery)',
+            // Previous 2735,3462 was party-room area; church/cemetery is further SW.
+            new Tile(2708, 3462, 0),
+            BANK.seers,
+            ['yew'],
+            'Church/cemetery SW of Seers (not party room)'
+        ),
+        campRadius: 16
+    },
     camp(
         'Edgeville Yews',
         new Tile(3087, 3470, 0),

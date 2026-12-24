@@ -3,7 +3,7 @@ import type Tile from '../../geometry/Tile.js';
 /** Live scenery target the raw batch clicks. */
 export type Tree = {
     id: number;
-    snap: { ops: (string | null)[] };
+    snap: { width?: number; ops: (string | null)[] };
     tile(): Tile;
     distance(): number;
     interact(action: string): boolean | Promise<boolean>;

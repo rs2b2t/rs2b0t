@@ -65,6 +65,7 @@ function snap(options: {
         tile: options.tile === undefined ? VARROCK : options.tile,
         // Why: the quest arms itself from the bank, so a fixture with no Attack level can wield nothing.
         attack: options.attack ?? 60,
+        mining: 40,
         freeSlots: options.freeSlots ?? 20
     };
 }
@@ -566,6 +567,39 @@ describe('Family Crest endgame', () => {
                 [FC_ID.CREST_FROM_CALEB, 1], [FC_ID.CREST_FROM_AVAN, 1], [FC_ID.CREST_FROM_CHRONOZON, 1]
             ]
         })))).toContain('combine');
+    });
+
+    test('resumes with two banked fragments and withdraws them together after the third drops', () => {
+        const brothers: [number, number][] = [[FC_ID.CREST_FROM_CALEB, 1], [FC_ID.CREST_FROM_AVAN, 1]];
+        const resumed = { stage: FC_STAGE.SPOKEN_JOHNATHON, dropFragments: true, bankIds: brothers,
+            invIds: [[FC_ID.ANTIPOISON_3, 1] as [number, number]] };
+        expect(decide(snap({ ...resumed, bankKnown: false })).kind).toBe('scanBank');
+        expect(customName(decide(snap(resumed)))).toContain('cure Johnathon');
+        expect(customName(decide(snap({ ...resumed, stage: FC_STAGE.CURED_JOHNATHON,
+            bankKnown: false, tile: { x: 3089, z: 9932, level: 0 } })))).toContain('Chronozon');
+
+        const afterFight = { ...resumed, stage: FC_STAGE.CURED_JOHNATHON,
+            invIds: [[FC_ID.CREST_FROM_CHRONOZON, 1] as [number, number]] };
+        expect(decide(snap({ ...afterFight, freeSlots: 1 }))).toMatchObject({
+            kind: 'deposit', keepIds: expect.arrayContaining([FC_ID.CREST_FROM_CHRONOZON])
+        });
+        expect(decide(snap(afterFight))).toMatchObject({ kind: 'withdraw', items: [
+            { id: FC_ID.CREST_FROM_CALEB, qty: 1 }, { id: FC_ID.CREST_FROM_AVAN, qty: 1 }
+        ] });
+        expect(customName(decide(snap({ ...afterFight, bankIds: [], invIds: [...afterFight.invIds, ...brothers] }))))
+            .toContain('combine');
+    });
+
+    test('recovers only the missing brother when the demon fragment is banked', () => {
+        expect(customName(decide(snap({ stage: FC_STAGE.CURED_JOHNATHON, dropFragments: true,
+            bankIds: [[FC_ID.CREST_FROM_CALEB, 2], [FC_ID.CREST_FROM_CHRONOZON, 1]] })))).toContain('Avan');
+    });
+
+    test('withdraws an already assembled crest for delivery', () => {
+        expect(decide(snap({ stage: FC_STAGE.CURED_JOHNATHON, dropFragments: true,
+            bankIds: [[FC_ID.FAMILY_CREST, 1]] }))).toMatchObject({
+            kind: 'withdraw', items: [{ id: FC_ID.FAMILY_CREST, qty: 1 }]
+        });
     });
 
     test('a fragment lost after Caleb sends the bot back for a replacement', () => {

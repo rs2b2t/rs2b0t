@@ -1,3 +1,4 @@
+import { itemName } from '#/bot/data/itemName.js';
 import { CANT_LIGHT } from '../../../../firemaking/Firemaking.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
@@ -26,7 +27,7 @@ export async function combine(useId: number, targetId: number, productId: number
     const use = Inventory.items().find(i => i.id === useId);
     const target = Inventory.items().find(i => i.id === targetId);
     if (!use || !target) {
-        log(`pack is missing item ${use ? targetId : useId}`);
+        log(`pack is missing ${itemName(use ? targetId : useId)}`);
         return false;
     }
     if (!(await use.useOn(target))) {
@@ -245,8 +246,6 @@ export function makeSandwich(log: Log): Promise<boolean> {
 export function pasteBones(log: Log): Promise<boolean> {
     return combine(TB_ID.BURNT_JOGRE_BONES, TB_ID.KARAMBWANJI_PASTE, TB_ID.PASTY_JOGRE_BONES, log);
 }
-
-// Why: the monkey deflects every melee swing while the quest is live (`opnpc2,monkey`), so the bow is worn from the start.
 
 // Why: Jogre bones fall from every corpse but a spear falls 4 times in 129, so `kills` lets a hunt outlast one kill.
 

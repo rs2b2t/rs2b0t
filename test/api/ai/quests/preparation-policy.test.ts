@@ -49,7 +49,34 @@ describe('quest preparation policy', () => {
         expect(questPreparationRequest(module, null, 'inProgress')?.items).toBeUndefined();
     });
 
-    test('prepares the food accepted by strict quest loadouts despite the configured food', () => {
+    test.each(['upass', 'regicide', 'ikov', 'legends', 'eadgar', 'tbwt', 'itwatchtower', 'desertrescue', 'hero', 'elemental_workshop', 'blackarmgang'])(
+        '%s selects the strongest food that can fill its trip', id => {
+            const module = moduleFor(id, { food: 8 });
+            const bank = stock([['manta ray', 1], ['shark', 40], ['lobster', 900]]);
+            expect(questPreparationRequest(module, 'Lobster', 'notStarted', bank)?.food?.item).toBe('Shark');
+            bank.set('manta ray', 30);
+            expect(questPreparationRequest(module, 'Lobster', 'notStarted', bank)?.food?.item).toBe('Manta ray');
+        }
+    );
+
+    test('keeps the redberry pie for Thurgo and gathers the shortfall of a stocked fish', () => {
+        const bank = stock([['redberry pie', 10], ['swordfish', 5]]);
+        expect(questPreparationRequest(moduleFor('squire'), 'Redberry pie', 'notStarted', bank)?.food).toEqual({ item: 'Swordfish', count: 8 });
+    });
+
+    test('prepares ten bronze arrows for the Underground Pass bridge', () => {
+        expect(questPreparationRequest(moduleFor('upass'), 'Lobster', 'notStarted')?.items)
+            .toContainEqual({ item: 'Bronze arrow', count: 10 });
+    });
+
+    test('a mixed Underground Pass kit covers the trip without acquiring more fish', () => {
+        const bank = stock([['shark', 3], ['swordfish', 5]]);
+        const request = questPreparationRequest(moduleFor('upass'), 'Lobster', 'inProgress', bank);
+        expect(request?.food).toEqual({ item: 'Shark', count: 3 });
+        expect(request?.items).toContainEqual({ item: 'Swordfish', count: 5 });
+    });
+
+    test('keeps the original crossing foods as acquisition defaults for an empty bank', () => {
         expect(questPreparationRequest(moduleFor('upass'), 'Trout', 'notStarted')?.food).toEqual({ item: 'Lobster', count: 8 });
         expect(questPreparationRequest(moduleFor('regicide'), 'Trout', 'notStarted')?.food).toEqual({ item: 'Shark', count: 8 });
     });
