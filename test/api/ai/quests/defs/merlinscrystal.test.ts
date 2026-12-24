@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { SHOP_DB } from '#/bot/data/shopdb.js';
-import { breadPlan } from '#/bot/api/ai/quests/defs/merlinscrystal.js';
+import { breadPlan, merlinscrystal } from '#/bot/api/ai/quests/defs/merlinscrystal.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 
 function snap(coins: number): QuestSnapshot {
@@ -13,6 +13,28 @@ function snap(coins: number): QuestSnapshot {
         bankCoins: 0
     };
 }
+
+describe('the tinderbox and the bucket', () => {
+    const gather = (item: string, noProgress = 0) => merlinscrystal.gather![item]!({ ...snap(100), noProgress }, 1);
+
+    test('both are bought in Catherby, from a shop that restocks them', () => {
+        for (const [item, name] of [['tinderbox', 'Tinderbox'], ['bucket', 'Bucket']] as const) {
+            const step = gather(item);
+            expect(step).toMatchObject({ kind: 'buy', item: name, qty: 1, shop: { npc: 'Arhein', anchor: { x: 2803, z: 3430, level: 0 } } });
+            const shop = Object.values(SHOP_DB).find(shop => shop.keepers.includes('Arhein'));
+            expect(shop?.items.find(stock => stock.name === name)?.baseline).toBeGreaterThan(0);
+        }
+    });
+
+    test('Rimmington stays the second choice when Arhein sold nothing twice over', () => {
+        expect(gather('tinderbox', 1)).toMatchObject({ shop: { npc: 'Arhein' } });
+        expect(gather('tinderbox', 2)).toMatchObject({ shop: { npc: 'Shop keeper', anchor: { x: 2947, z: 3216 } } });
+    });
+
+    test('an account without coins waits, as before', () => {
+        expect(merlinscrystal.gather!['bucket']!(snap(0), 1).kind).toBe('wait');
+    });
+});
 
 describe('breadPlan', () => {
     test('buys Bread from a shop that restocks it', () => {

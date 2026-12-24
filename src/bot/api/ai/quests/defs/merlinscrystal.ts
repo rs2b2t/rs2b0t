@@ -82,7 +82,11 @@ const BEEHIVE_STAND = new Tile(2758, 3444, 0);
 const REPELLENT_SPAWN = new Tile(2807, 3450, 0);
 const BAT_ANCHOR = new Tile(2589, 3478, 0);
 const BAKER_SHOP = { npc: 'Baker', anchor: new Tile(2669, 3310, 0) };
+// Why: Arhein stands beside the crate the quest hides in, 435 tiles nearer than Rimmington, but he keeps 2 tinderboxes for everybody.
+const ARHEIN_STORE = { npc: 'Arhein', anchor: new Tile(2803, 3430, 0) };
 const RIMMINGTON_SHOP = { npc: 'Shop keeper', anchor: new Tile(2947, 3216, 0) };
+/** Visits without a sale after which Rimmington is tried instead. */
+const ARHEIN_GIVE_UP = 2;
 
 async function wieldWeapon(log: (m: string) => void): Promise<void> {
     if (Equipment.contains(WEAPON) || !Inventory.contains(WEAPON)) {
@@ -95,6 +99,11 @@ async function wieldWeapon(log: (m: string) => void): Promise<void> {
 
 export function breadPlan(snap: QuestSnapshot, _thievingLevel = 0, _passesUsed = 0): QuestStep {
     return buyOrWait(snap, { kind: 'buy', item: 'Bread', qty: 1, shop: BAKER_SHOP, estGp: 20 });
+}
+
+function hardwarePlan(snap: QuestSnapshot, item: 'Tinderbox' | 'Bucket'): QuestStep {
+    const shop = snap.noProgress < ARHEIN_GIVE_UP ? ARHEIN_STORE : RIMMINGTON_SHOP;
+    return buyOrWait(snap, { kind: 'buy', item, qty: 1, shop, estGp: 15 });
 }
 
 async function driveDialogue(prefer: string[], log: (m: string) => void, maxPages = 60): Promise<boolean> {
@@ -732,8 +741,8 @@ export const merlinscrystal: QuestModule = {
     gather: {
         'insect repellent': () => ({ kind: 'grabGround', item: 'Insect repellent', anchor: REPELLENT_SPAWN }),
         'bread': s => breadPlan(s),
-        'tinderbox': s => buyOrWait(s, { kind: 'buy', item: 'Tinderbox', qty: 1, shop: RIMMINGTON_SHOP, estGp: 15 }),
-        'bucket': s => buyOrWait(s, { kind: 'buy', item: 'Bucket', qty: 1, shop: RIMMINGTON_SHOP, estGp: 15 })
+        'tinderbox': s => hardwarePlan(s, 'Tinderbox'),
+        'bucket': s => hardwarePlan(s, 'Bucket')
     },
     tools: ['excalibur', 'black candle', 'lit black candle', 'bat bones', 'bucket of wax', 'bucket', 'insect repellent', 'bread', 'tinderbox', 'coins', 'rune mace'],
     decide
