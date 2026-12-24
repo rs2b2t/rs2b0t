@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ITEM_DB } from '#/bot/data/itemdb.js';
+import { QUEST_DEFS } from '#/bot/api/ai/quests/defs/index.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import {
     MELEE_WEAPONS,
@@ -138,6 +139,12 @@ describe('a blade for an idle hand', () => {
         for (const held of ['Iron sword', 'Rune 2h sword', 'Magic shortbow', 'Excalibur']) {
             expect(pick(snap([held], [], ['Rune scimitar']))).toBeNull();
         }
+    });
+
+    test('only a quest that neither arms itself nor owns its inventory asks for it', () => {
+        const armed = QUEST_DEFS.filter(module => module.melee);
+        expect(armed.map(module => module.record.id).sort()).toEqual(['arthur', 'demon', 'hazeelcult', 'itgronigen', 'priestperil', 'scorpcatcher']);
+        expect(armed.some(module => module.ownsInventory)).toBe(false);
     });
 
     test('a staff stays while the pack has runes to cast with', () => {
