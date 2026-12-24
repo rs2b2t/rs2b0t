@@ -3,6 +3,7 @@ import { Execution } from '../../../../execution/Execution.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
 import { questRecord } from '../../data/quests.js';
+import { dropProtected } from '../../engine/dropGuard.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { LQ_ID, LQ_ITEM, LQ_NPC, LQ_STAGE, inOctagram, legendsArea, type LegendsArea } from './areas.js';
 import {
@@ -57,6 +58,7 @@ import {
     heldFood,
     ditchIds,
     junkHeld,
+    junkIds,
     owned,
     PRAYER_POTIONS,
     potionTopUp,
@@ -239,6 +241,16 @@ function upkeep(snap: QuestSnapshot, food: number, pots = 0): QuestStep | null {
 /** Free slots at or below which a bank trip empties the pack of junk on its way past. */
 const JUNK_RESERVE = 4;
 
+/** Kinds of another job's goods that are worth a walk to the bank; fewer than that is a random event's gift. */
+const STRAY_KINDS = 3;
+
+// Why: the quest owns its pack, so no spillover step runs before it, and a run resumed away from a bank with another job's goods aboard threw all of them on the ground.
+
+/** The full pack is another job's, and a bank can be walked to from here. A bank trip that got nowhere twice leaves the drop as the way out. */
+function bankTheStrays(snap: QuestSnapshot): boolean {
+    return legendsArea(snap.tile) === 'mainland' && snap.noProgress < 2 && junkIds(snap).length >= STRAY_KINDS;
+}
+
 /** Make room: at the booth the step was going to anyway, or on the ground. */
 function makeRoom(snap: QuestSnapshot, chosen: QuestStep): QuestStep {
     // Why: Deposit before bank or shop errands when useful junk is present; otherwise the planner could repeat a no-op deposit.
@@ -250,7 +262,11 @@ function makeRoom(snap: QuestSnapshot, chosen: QuestStep): QuestStep {
         return chosen;
     }
     // Why: a pack with spent kit in it is already being dropped by the step above, and 2 drops racing each other shed one item a pass.
-    const junk = spentNow(snap).length > 0 ? [] : ditchIds(snap);
+    const spent = spentNow(snap).length > 0;
+    if (!spent && bankTheStrays(snap)) {
+        return chosen.kind === 'scanBank' || chosen.kind === 'deposit' ? chosen : deposit();
+    }
+    const junk = spent ? [] : ditchIds(snap).filter(id => dropProtected(id, 'legends') === null);
     if (junk.length > 0) {
         return step('drop what the quest has no use for', ditch(junk));
     }
