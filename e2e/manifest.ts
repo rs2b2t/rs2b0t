@@ -3,6 +3,14 @@ import type { Case } from './manifestTypes.js';
 /** Every case the e2e suite can run. The runner iterates this; nothing globs the directory. */
 export const CASES: readonly Case[] = [
     {
+        id: 'magic-axe-hut-live',
+        harness: 'magic-axe-hut-live.ts',
+        covers: { scripts: ['MagicAxeHut'] },
+        status: 'unvetted',
+        budgetMin: 20,
+        note: 'East Ardougne start with only a rune scimitar equipped and lobsters, super potions, prayer potions and a lockpick banked: provisions, takes the Deserted Keep lever, picks the hut door and reports combat XP.'
+    },
+    {
         id: 'shades-of-mortton-expedition',
         harness: 'shades-of-mortton-live.ts',
         covers: { scripts: ['ShadesOfMortton'] },
