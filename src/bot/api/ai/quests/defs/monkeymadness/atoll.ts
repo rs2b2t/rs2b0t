@@ -45,6 +45,7 @@ const CHILD_BANANAS = 5;
 /** Ticks the fade after the trapdoor, the crack or Bonzara holds the player; the server drops every click in them (mm_temple.rs2, mm_demon.rs2). */
 const LANDING_TICKS = 5;
 const TRAPDOOR_TRIES = 3;
+const BRIDGE_CROSSINGS = 3;
 /** The temple trapdoor's climb lands about 3 s after its click; one still above ground by now was dropped. */
 const CLIMB_MS = 4000;
 
@@ -267,11 +268,23 @@ async function toNorth(log: Log): Promise<Why> {
     return unjail(log);
 }
 
+// Why: an archer's or a guard's knock-out can still land on the bridge and puts the player into the jail, from where only the ladder leads back up.
+
 /** North to south by the one-way bridge: its ladder up, along it, and off its end. */
 async function toSouth(log: Log): Promise<boolean> {
-    if (here()?.level !== 2 && !(await opLoc([MM_LOC.BRIDGE_LADDER], 'Climb-up', MM_TILE.bridgeFoot, 3, log, t => t.level === 2))) return false;
-    await walk(MM_TILE.bridgeWalk, 1, log);
-    return opLoc([MM_LOC.JUMP_SQUARE], 'Jump off', MM_TILE.bridgeEnd, 3, log, t => t.level === 0 && inAtollSouth(t), 10_000);
+    const up = (): boolean => here()?.level === 2;
+    const south = (t: Tile | null): boolean => t !== null && t.level === 0 && inAtollSouth(t);
+    for (let crossing = 1; crossing <= BRIDGE_CROSSINGS && !stopped(); crossing++) {
+        if (await unjail(log)) return false;
+        if (!up() && !(await opLoc([MM_LOC.BRIDGE_LADDER], 'Climb-up', MM_TILE.bridgeFoot, 3, log, t => t.level === 2)) && !inJail(here())) return false;
+        if (up()) {
+            await walk(MM_TILE.bridgeWalk, 1, log);
+            if (up() && (await opLoc([MM_LOC.JUMP_SQUARE], 'Jump off', MM_TILE.bridgeEnd, 3, log, south, 10_000))) return true;
+        }
+        if (up() || south(here())) return south(here());
+        log(`taken off the bridge south to ${here()} (crossing ${crossing} of ${BRIDGE_CROSSINGS}): to its ladder again`);
+    }
+    return false;
 }
 
 function northGround(t: Tile | null): boolean {
