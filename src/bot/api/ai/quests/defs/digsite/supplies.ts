@@ -345,6 +345,8 @@ export async function digUntil(zone: DigZone, want: () => boolean, log: (m: stri
     }
     const deadline = performance.now() + DIG_MS;
     let refusals = 0;
+    // Why: two ticks let the scene fill in after a walk; between two digs on one tile nothing has changed, and a talisman takes twenty of them.
+    let settled = false;
     while (performance.now() < deadline && !want()) {
         if (EventSignal.pending()) {
             return want();
@@ -357,7 +359,10 @@ export async function digUntil(zone: DigZone, want: () => boolean, log: (m: stri
             log('no trowel in the pack to dig with');
             return false;
         }
-        await settleScene();
+        if (!settled) {
+            await settleScene();
+        }
+        settled = false;
         const soil = locByIds(DIG_SOIL_IDS, 2, l => {
             const t = l.tile();
             return t.x >= zone.minX && t.x <= zone.maxX && t.z >= zone.minZ && t.z <= zone.maxZ;
@@ -381,7 +386,7 @@ export async function digUntil(zone: DigZone, want: () => boolean, log: (m: stri
         if (want() || GameMessages.sawSince(mark, DUG_THROUGH)) {
             refusals = 0;
             // Why: the find lands 6 ticks after that message and you're delayed until it does, so a trowel clicked on the message is dropped and the loop pays a full timeout.
-            await Execution.delayUntil(() => want() || GameMessages.sawSince(mark, DIG_SETTLED), 12_000);
+            settled = await Execution.delayUntil(() => want() || GameMessages.sawSince(mark, DIG_SETTLED), 12_000);
         } else if (++refusals >= 3) {
             for (const line of GameMessages.since(mark)) {
                 log(`dig refused: ${line.text}`);
