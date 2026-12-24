@@ -27,11 +27,21 @@ export function carriedRations(snap: QuestSnapshot): number {
     return QUEST_FOOD_ITEMS.reduce((total, item) => total + (snap.invIds?.get(item.id) ?? 0), 0);
 }
 
-export function drawQuestRations(snap: QuestSnapshot, target: number, bank: Tile): QuestStep | null {
+// Why: a food is eaten once its whole heal fits, so a low account fed on sharks waits until the next hit can kill it.
+
+/** The rations in the order to draw them: the largest that is eaten before a hit of `hit` could kill, then ever larger ones. */
+function rationsAgainst(snap: QuestSnapshot, hit: number): FoodItem[] {
+    const room = hit > 0 ? (snap.hitpoints ?? 99) - hit : Infinity;
+    const large = QUEST_FOOD_ITEMS.filter(item => foodHealAmount(item.name) > room);
+    return [...QUEST_FOOD_ITEMS.filter(item => !large.includes(item)), ...large.reverse()];
+}
+
+/** Top the pack up to `target` foods from the bank; `hit` is the hardest hit of what the food is for. */
+export function drawQuestRations(snap: QuestSnapshot, target: number, bank: Tile, hit = 0): QuestStep | null {
     const missing = target - carriedRations(snap);
     if (missing <= 0) return null;
     if (!snap.bankKnown) return { kind: 'scanBank', bank };
-    for (const item of QUEST_FOOD_ITEMS) {
+    for (const item of rationsAgainst(snap, hit)) {
         const qty = Math.min(missing, snap.bankIds?.get(item.id) ?? 0);
         if (qty > 0) return { kind: 'withdraw', items: [{ ...item, qty }], bank };
     }

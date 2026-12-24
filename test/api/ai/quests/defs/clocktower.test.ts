@@ -2,6 +2,7 @@ import { customName } from '../../../../lib/questSteps.js';
 import { describe, expect, test } from 'bun:test';
 
 import { COG_OBJ, COG_STAGE, clocktower, decide, parseClockTowerJournal } from '#/bot/api/ai/quests/defs/clocktower.js';
+import { questFoodRequest } from '#/bot/api/ai/quests/engine/preparationPolicy.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { progressSnapshot, type ProgressSnapshotOptions } from './progress-snapshot.fixture.js';
 
@@ -182,7 +183,60 @@ describe('Clock Tower decide', () => {
     });
 });
 
+describe('Clock Tower supplies', () => {
+    const LOBSTER = 379;
+    const CAKE = 1891;
+    const SHARK = 385;
+    const TOWER = { x: 2569, z: 3249, level: 0 };
+    const low = (options: SnapshotOptions = {}, bankIds: [number, number][] = [[LOBSTER, 50]]): QuestSnapshot =>
+        ({ ...snap(options), hitpoints: 12, tile: TOWER, bankIds: new Map(bankIds) });
+
+    test('an account the ogres could kill takes food before it speaks to Kojo', () => {
+        const step = decide(low({ journal: 'notStarted' }));
+
+        expect(step.kind).toBe('withdraw');
+        expect(step.kind === 'withdraw' && step.items[0]).toEqual({ id: LOBSTER, name: 'Lobster', qty: 8 });
+        expect(decide({ ...low({ journal: 'notStarted' }), hitpoints: 21 }).kind).toBe('talk');
+    });
+
+    test('it takes the food it can eat before the next hit kills it, not the largest', () => {
+        const step = decide(low({ journal: 'notStarted' }, [[LOBSTER, 50], [CAKE, 50]]));
+
+        expect(step.kind === 'withdraw' && step.items[0].name).toBe('Cake');
+        const strong = decide({ ...low({ journal: 'notStarted' }, [[LOBSTER, 50], [CAKE, 50]]), hitpoints: 20 });
+        expect(strong.kind === 'withdraw' && strong.items[0].name).toBe('Lobster');
+        const large = decide(low({ journal: 'notStarted' }, [[SHARK, 50], [LOBSTER, 50]]));
+        expect(large.kind === 'withdraw' && large.items[0].name).toBe('Lobster');
+    });
+
+    test('it goes without when the bank has no food, and fills up what it carries only at the start', () => {
+        expect(decide(low({ journal: 'notStarted' }, [])).kind).toBe('talk');
+        const step = decide(low({ journal: 'notStarted', invIds: [CAKE] }));
+        expect(step.kind === 'withdraw' && step.items[0].qty).toBe(7);
+        expect(customName(decide(low({ placed: ['black'], invIds: [CAKE] })))).toBe('fetch the red cog');
+    });
+
+    test('it draws again above ground while the red cog is still to fetch, and never climbs out for it', () => {
+        expect(decide(low({ placed: ['black'] })).kind).toBe('withdraw');
+        expect(customName(decide({ ...low({ placed: ['black'] }), tile: { x: 2600, z: 9630, level: 0 } }))).toBe('fetch the red cog');
+        expect(customName(decide(low({ placed: ['black', 'red'] })))).toBe('fetch the blue cog');
+    });
+
+    test('takes a banked bucket along from the bank the quest starts at', () => {
+        const step = decide(snap({ journal: 'notStarted', bank: ['Bucket'] }));
+
+        expect(step.kind === 'withdraw' && step.items[0].name).toBe('Bucket');
+        expect(decide(snap({ journal: 'notStarted', bank: ['Bucket'], inv: ['Bucket'] })).kind).toBe('talk');
+    });
+});
+
 describe('Clock Tower module', () => {
+    test('asks preparation for no food and lets nothing pull the account off its route', () => {
+        expect(questFoodRequest(clocktower, 'Lobster')).toBeUndefined();
+        expect(clocktower.sustain?.foods).toContain('Cake');
+        expect(clocktower.autoRetaliate).toBe(false);
+    });
+
     test('leaves the bucket off the record, so a resume past the black cog fetches no water', () => {
         expect(clocktower.record.items).toEqual([]);
     });

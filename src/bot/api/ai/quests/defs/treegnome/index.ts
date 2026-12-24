@@ -4,10 +4,11 @@ import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.j
 import type { NpcStop } from '../../exec/primitives.js';
 import { LOGS_WANTED, TG_ITEM, TG_NPC, TG_TILE, held, inStronghold, type TgItem } from './areas.js';
 import { TG_STAGE, readTreeGnomeProgress } from './journal.js';
-import { killTheWarlord } from './combat.js';
+import { isLow, killTheWarlord, shootTheWarlord } from './combat.js';
 import { fireBallista, leaveStronghold, takeTheOrb } from './stronghold.js';
-import { armForTheWarlord, chopLogs, scanBank, sourceAxe, topUpFood } from './supplies.js';
-import { FOOD_FLOAT } from '../../food.js';
+import { armForTheWarlord, canStrike, chopLogs, rations, roomForOrb, scanBank, sourceAxe, TOOLS, topUpFood } from './supplies.js';
+import { carriedRations, FOOD_FLOAT, QUEST_RATIONS } from '../../food.js';
+import { prepareStrikes } from '../../strike.js';
 
 const BOLREN: NpcStop = {
     npc: TG_NPC.BOLREN,
@@ -29,8 +30,21 @@ const MONTAI: NpcStop = {
 };
 
 const LEAVE = custom('walk out of the Khazard stronghold', leaveStronghold);
-const TAKE_ORB = custom("search the Khazard chest for the gnomes' orb", takeTheOrb);
 const KILL_WARLORD = custom('kill the Khazard warlord for the last two orbs', killTheWarlord);
+const SHOOT_WARLORD = custom('cast at the Khazard warlord for the last two orbs', shootTheWarlord);
+
+const takeOrb = (snap: QuestSnapshot): QuestStep =>
+    custom("search the Khazard chest for the gnomes' orb", log => takeTheOrb(isLow(snap), log));
+
+/** The run past the commanders costs a low account a few blows, so it does not set out without food. */
+function fetchOrb(snap: QuestSnapshot): QuestStep {
+    return roomForOrb(snap) ?? (isLow(snap) && carriedRations(snap) === 0 ? rations(snap) : null) ?? takeOrb(snap);
+}
+
+function hunt(snap: QuestSnapshot): QuestStep {
+    if (!isLow(snap)) return topUpFood(snap) ?? roomForOrb(snap) ?? KILL_WARLORD;
+    return (canStrike(snap) ? null : prepareStrikes(snap, TOOLS)) ?? roomForOrb(snap) ?? SHOOT_WARLORD;
+}
 
 function logsLeg(snap: QuestSnapshot): QuestStep {
     if (held(snap, TG_ITEM.LOGS) >= LOGS_WANTED) {
@@ -61,7 +75,8 @@ function reclaim(snap: QuestSnapshot, item: TgItem, earn: QuestStep): QuestStep 
 function stageStep(snap: QuestSnapshot, stage: number): QuestStep {
     switch (stage) {
         case TG_STAGE.NOT_STARTED:
-            return talkTo(BOLREN);
+            // Why: the axe shop is by the bank in Ardougne, and asked for by Montai it costs the walk back there from the battlefield.
+            return (held(snap, TG_ITEM.LOGS) < LOGS_WANTED ? sourceAxe(snap) : null) ?? talkTo(BOLREN);
         case TG_STAGE.STARTED:
         case TG_STAGE.GAVE_LOGS:
             return talkTo(MONTAI);
@@ -70,13 +85,13 @@ function stageStep(snap: QuestSnapshot, stage: number): QuestStep {
         case TG_STAGE.FINDING_TRACKERS:
             return custom('fire the gnome ballista at the stronghold', fireBallista);
         case TG_STAGE.BALLISTA_FIRED:
-            return TAKE_ORB;
+            return fetchOrb(snap);
         case TG_STAGE.RETRIEVED_ORB:
-            return reclaim(snap, TG_ITEM.ORB, TAKE_ORB);
+            return reclaim(snap, TG_ITEM.ORB, fetchOrb(snap));
         case TG_STAGE.RETURNED_FIRST_ORB:
-            return topUpFood(snap) ?? KILL_WARLORD;
+            return hunt(snap);
         case TG_STAGE.DEFEATED_WARLORD:
-            return reclaim(snap, TG_ITEM.ORBS, KILL_WARLORD);
+            return reclaim(snap, TG_ITEM.ORBS, hunt(snap));
         default:
             return waitStep(`Tree Gnome Village stage ${stage} is not implemented`);
     }
@@ -99,22 +114,29 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
 function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
     if (inStronghold(snap.tile)) {
-        return chestBusiness(snap, stage) ? TAKE_ORB : LEAVE;
+        return chestBusiness(snap, stage) ? takeOrb(snap) : LEAVE;
     }
     // Why: the kit comes out on the opening bank trip; arming at the first fight walks the battlefield back to Ardougne for it.
-    return armForTheWarlord(snap) ?? stageStep(snap, stage);
+    // Why: the runes for the warlord are sold in Port Sarim, so bought at his stage they cost the walk there and back a second time.
+    const kit = !isLow(snap) ? armForTheWarlord(snap)
+        : stage === TG_STAGE.NOT_STARTED ? prepareStrikes(snap, TOOLS) ?? rations(snap) : null;
+    return kit ?? stageStep(snap, stage);
 }
 
 /** Proven floor 70 melee in rune with Protect from Melee; 50 is the next probe. */
 function warnReadiness(): string | null {
-    return 'Tree Gnome Village ends on a level 112 warlord with 170 hitpoints — 70 melee in rune took him without a hit landing.';
+    return 'Tree Gnome Village ends on a level 112 warlord with 170 hitpoints — 70 melee in rune took him without a hit landing;'
+        + ' under 40 the account casts Strikes at him from the edge of his reach, some 60 of them at Magic 13 and two loads of runes at 1.';
 }
 
 export const treegnome: QuestModule = {
     record: questRecord('tree'),
     bank: TG_TILE.BANK,
     food: FOOD_FLOAT,
-    tools: ['logs', 'axe', 'orb of protection', 'gnome amulet'],
+    sustain: { foods: QUEST_RATIONS, eatBelowHp: 0.5 },
+    // Why: with the option on, a low account that stops for a door or a bite turns to fight the commander it is running from.
+    autoRetaliate: snap => !isLow(snap),
+    tools: TOOLS,
     readProgress: readTreeGnomeProgress,
     exit: leaveStronghold,
     warnReadiness,

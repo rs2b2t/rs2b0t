@@ -4,9 +4,10 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs } from '../../../../locs/Locs.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
-import { FOOD_FLOAT, QuestFood } from '../../food.js';
+import { drawQuestRations, FOOD_FLOAT, QUEST_RATIONS, QuestFood } from '../../food.js';
 import { questWornGear } from '../../gear.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
+import { STRIKE_RUNES, strikeSpell } from '../../strike.js';
 import { selectTieredGear } from '../../tieredGear.js';
 import { settleScene } from '../../exec/prompts.js';
 import { LOGS_WANTED, TG_ITEM, TG_NPC, TG_TILE } from './areas.js';
@@ -74,6 +75,27 @@ export function topUpFood(snap: QuestSnapshot): QuestStep | null {
     }
     const want = Math.min(FOOD_TARGET - (snap.inv.get(key) ?? 0), stock);
     return { kind: 'withdraw', items: [{ name, qty: want }], bank: TG_TILE.BANK };
+}
+
+/** `[khazard_commander]` has strength 45 and no bonus. */
+const COMMANDER_HIT = 5;
+
+/** Food a low account eats before the commanders' next blow could kill it. */
+export const rations = (snap: QuestSnapshot): QuestStep | null => drawQuestRations(snap, FOOD_FLOAT, TG_TILE.BANK, COMMANDER_HIT);
+
+export const TOOLS = ['logs', 'axe', 'orb of protection', 'gnome amulet', ...STRIKE_RUNES];
+
+/** Whether the pack still pays for a Strike. */
+export const canStrike = (snap: QuestSnapshot): boolean =>
+    strikeSpell(snap.magic ?? 1, rune => snap.inv.get(rune.toLowerCase()) ?? 0, [...snap.worn]) !== null;
+
+// Why: `inv_add` lays the orb on the ground when the pack is full, and the search or the fight would start over with a pack as full as before.
+
+/** Bank what the quest has no use for when no slot is free for an orb, and the food too when there is nothing else. */
+export function roomForOrb(snap: QuestSnapshot): QuestStep | null {
+    if ((snap.freeSlots ?? 28) > 0) return null;
+    const keep = [...TOOLS, 'coins', ...QUEST_RATIONS.map(name => name.toLowerCase())];
+    return { kind: 'deposit', keep: [...snap.inv.keys()].some(name => !keep.includes(name)) ? keep : TOOLS, bank: TG_TILE.BANK, exactKeep: true };
 }
 
 const CHOP_MS = 25_000;

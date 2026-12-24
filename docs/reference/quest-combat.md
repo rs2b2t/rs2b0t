@@ -15,6 +15,17 @@ runes are short, it can buy a Staff of fire from Zaff. A complete rune supply or
 staff funds keeps the rune path available. Casting and provisioning both account for the
 equipped staff's elemental runes.
 
+The Black Demon hits for up to 16 and stands between the landing and the root passage, so an
+account of 48 hitpoints or fewer casts from a corner two steps from the landing, `2492,9865`,
+instead. The rocks north of it stop him two tiles short. That holds while the south-west tile of
+his body is on row 9864 or north of it; `demonCover` names a second tile for row 9863 and a
+refuge without a line of sight for the rows below, where the account waits until he leaves.
+
+The Khazard warlord has no such corner. He drops a target more than eleven tiles from where he
+spawns and does not follow it, but hit from out there he runs for the far side of his ring. So a low
+account casts from the last tile inside, `2458,3291`, and steps back over the line as he comes:
+`defs/treegnome/ring.ts` holds the rule, and `strike-geometry.test.ts` plays it on the packed map.
+
 Fight Arena lures around the northern rock, Grand Tree uses the root passage, and Witch's
 House uses the southern gap for the bear and a northeast corner lure for the wolf. Its first
 two forms use ordinary Strike casts. Casting disables retaliation and staff autocast, removes

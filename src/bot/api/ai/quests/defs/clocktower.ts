@@ -12,6 +12,7 @@ import { Locs, type Loc } from '../../../locs/Locs.js';
 import { Quests } from '../../../ui/questlog/Quests.js';
 import { Traversal } from '../../../walking/Traversal.js';
 import { questRecord } from '../data/quests.js';
+import { carriedRations, drawQuestRations, FOOD_FLOAT, QUEST_RATIONS } from '../food.js';
 import { hasFlag, type QuestModule, type QuestProgress, type QuestSnapshot, type QuestStep } from '../engine/types.js';
 import { isUnderground, walkWithHops, type LadderHop, type NpcStop } from '../exec/primitives.js';
 import { driveUntil, heldId, settleScene, useOnLoc } from '../exec/prompts.js';
@@ -433,6 +434,35 @@ function placeLeg(colour: Colour): (log: (m: string) => void) => Promise<boolean
     };
 }
 
+/** The hardest hit of the level 53 ogres round the red cog. */
+const OGRE_HIT = 7;
+// Why: the worst of a thousand simulated walks past the ogres cost 14 hitpoints, so an account that can lose those and still take a hit needs no food.
+const NO_FOOD_HITPOINTS = 14 + OGRE_HIT;
+
+/** Food for an account the ogres could kill; null when it needs none or the bank has none. */
+function rations(snap: QuestSnapshot): QuestStep | null {
+    return (snap.hitpoints ?? NO_FOOD_HITPOINTS) < NO_FOOD_HITPOINTS ? drawQuestRations(snap, FOOD_FLOAT, BANK, OGRE_HIT) : null;
+}
+
+/** An account that ate its last food goes back for more before the red cog, but never climbs out of the dungeon for it. */
+function outOfRations(snap: QuestSnapshot): boolean {
+    return carriedRations(snap) === 0 && !(snap.tile && isUnderground(snap.tile));
+}
+
+const TAKE_BUCKET: QuestStep = { kind: 'withdraw', items: [{ name: BUCKET, qty: 1 }] };
+
+function bankedBucket(snap: QuestSnapshot): boolean {
+    return (snap.bank?.get(BUCKET.toLowerCase()) ?? 0) > 0;
+}
+
+// Why: the quest starts from the bank, and the black cog is first, so a bucket left there is a second walk to the bank and back.
+
+/** What the pack still lacks before the walk to Kojo; a bank nobody has read is only read for the food. */
+function packForTheTower(snap: QuestSnapshot): QuestStep | null {
+    const wet = snap.inv.has(BUCKET.toLowerCase()) || snap.inv.has(WATER.toLowerCase());
+    return rations(snap) ?? (!wet && bankedBucket(snap) ? TAKE_BUCKET : null);
+}
+
 function heldCog(snap: QuestSnapshot): Colour | null {
     for (const colour of FETCH_ORDER) {
         if ((snap.invIds?.get(COG_OBJ[colour]) ?? 0) > 0) {
@@ -448,8 +478,8 @@ export function gatherWater(snap: QuestSnapshot): QuestStep {
         if (snap.bankKnown !== true) {
             return { kind: 'scanBank' };
         }
-        if ((snap.bank?.get(BUCKET.toLowerCase()) ?? 0) > 0) {
-            return { kind: 'withdraw', items: [{ name: BUCKET, qty: 1 }] };
+        if (bankedBucket(snap)) {
+            return TAKE_BUCKET;
         }
         return { kind: 'grabGround', item: BUCKET, anchor: BUCKET_SPAWN, waitIfMissing: true };
     }
@@ -459,7 +489,7 @@ export function gatherWater(snap: QuestSnapshot): QuestStep {
 export function decide(snap: QuestSnapshot): QuestStep {
     const journal = journalStep(snap.journal);
     if (journal) return journal;
-    if (snap.journal === 'notStarted') { return talkTo(KOJO); }
+    if (snap.journal === 'notStarted') { return packForTheTower(snap) ?? talkTo(KOJO); }
 
     const progress = snap.progress;
     if (progress === undefined) { return waitStep('Clock Tower journal stage unavailable'); }
@@ -475,6 +505,9 @@ export function decide(snap: QuestSnapshot): QuestStep {
     const next = FETCH_ORDER.find(colour => !hasFlag(progress, `placed-${colour}`));
     if (next === undefined) { return talkTo(KOJO); }
 
+    const food = !hasFlag(progress, 'placed-red') && outOfRations(snap) ? rations(snap) : null;
+    if (food) { return food; }
+
     if (next === 'black' && !snap.inv.has(WATER.toLowerCase())) {
         return gatherWater(snap);
     }
@@ -486,6 +519,9 @@ export const clocktower: QuestModule = {
     bank: BANK,
     hops: HOPS,
     tools: ['cog', 'rat poison', 'bucket', 'bucket of water'],
+    sustain: { foods: QUEST_RATIONS, eatBelowHp: 0.5 },
+    // Why: nothing here has to be killed, and with the option on an account that stands still for a bite fights whatever hits it and walks after it.
+    autoRetaliate: false,
     readProgress: readClockTowerProgress,
     decide
 };

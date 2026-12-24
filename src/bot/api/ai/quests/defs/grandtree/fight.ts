@@ -1,3 +1,6 @@
+import { DirectNavigator } from '../../../../../event/webwalk/DirectNavigator.js';
+import { bodyOrigin } from '../../../../combat/hunting/logic.js';
+import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import Tile from '../../../../../geometry/Tile.js';
@@ -5,12 +8,61 @@ import { Locs } from '../../../../locs/Locs.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { findSceneTarget, driveUntil, settleScene } from '../../exec/prompts.js';
-import { DEMON_COVER, readyStrikes } from '../../strikeCombat.js';
+import type { QuestSnapshot } from '../../engine/types.js';
+import { atCover, DEMON_COVER, readyStrikes } from '../../strikeCombat.js';
 import { runFight } from '../fightarena/fights.js';
 import { GT_LOC, GT_NPC, GT_TILE, inCaves } from './areas.js';
 import { climbToPillars, leaveCaves } from './legs.js';
 
 type Log = (m: string) => void;
+
+// Why: the usual cover lies 19 steps from the landing on the far side of the demon, who has time for about three hits of up to 16 on the way.
+const DEMON_WALK_COST = 3 * 16;
+
+/** An account the walk past the demon could kill; it fights him from beside the landing instead. */
+export const isLow = (snap: QuestSnapshot): boolean => (snap.hitpoints ?? 99) <= DEMON_WALK_COST;
+
+// Why: the server moves an npc east or west first and never round a corner, so from where the speech leaves him the rocks stop him two tiles short.
+
+/** The corner two steps from the landing, good while the south-west tile of his body is on row 9864 or north of it. */
+export const DEMON_CORNER = new Tile(2492, 9865, 0);
+/** Where he stops short when he has come down to row 9863. */
+export const DEMON_SOUTH = new Tile(2490, 9860, 0);
+/** A tile he can stand beside from nowhere; no spell reaches him from it either. */
+export const DEMON_REFUGE = new Tile(2487, 9859, 0);
+
+/** The tile he cannot reach the account on, by the south-west tile of his body. */
+export function demonCover(body: { z: number }): Tile {
+    if (body.z >= DEMON_CORNER.z - 1) return DEMON_CORNER;
+    return body.z === DEMON_CORNER.z - 2 ? DEMON_SOUTH : DEMON_REFUGE;
+}
+
+/** The tile for where he stands now; null when he is gone. */
+function coverFromDemon(): Tile | null {
+    const target = demon();
+    return target && demonCover(bodyOrigin(target.networkTile(), target.size));
+}
+
+/** Ticks of clicks towards the cover: Glough's speech lets the account go nine ticks after the demon is there. */
+const ASIDE_TICKS = 40;
+
+// Why: the server drops a click it gets during the speech, and the demon strikes two ticks after it, so one goes out every tick.
+
+/** Step out of the demon's reach; null when he is gone or the way was shut. */
+export async function stepAside(log: Log): Promise<Tile | null> {
+    for (let tick = 0; tick < ASIDE_TICKS && !EventSignal.pending(); tick++) {
+        const cover = coverFromDemon();
+        if (!cover) return null;
+        if (atCover(cover)) return cover;
+        await DirectNavigator.walk(cover);
+        await Execution.delayTicks(1);
+    }
+    log('could not step out of the Black Demon\'s reach');
+    return null;
+}
+
+/** `glough.rs2` adds the demon for 1,000 ticks. */
+const DEMON_STAYS_TICKS = 1000;
 
 /** Ticks the demon gets before the fight counts as stuck; it has 157 hitpoints and 152 defence. */
 const DEMON_GUARD = 1200;
@@ -57,7 +109,7 @@ export async function descendTrapdoor(log: Log): Promise<boolean> {
 // Why: `ai_timer` deletes the demon once you're more than 17 tiles away and only stage 130 re-runs the cutscene, so after wandering off you climb out and drop in again.
 
 /** Take the trapdoor, sit through Glough's speech, kill the demon. */
-export async function fightBlackDemon(log: Log): Promise<boolean> {
+export async function fightBlackDemon(low: boolean, log: Log): Promise<boolean> {
     if (!(await readyStrikes(log))) return false;
     const dropping = !inCaves(here());
     if (!(await descendTrapdoor(log))) {
@@ -75,6 +127,14 @@ export async function fightBlackDemon(log: Log): Promise<boolean> {
         await leaveCaves(log);
         return false;
     }
-    const result = await runFight({ what: 'Black Demon', npcId: GT_NPC.BLACK_DEMON, guard: DEMON_GUARD, cover: DEMON_COVER }, log);
+    const cover = low ? await stepAside(log) : DEMON_COVER;
+    if (!cover) return false;
+    // Why: a step that keeps failing ends in the engine's recovery, which walks the account out past him, so this wait lasts until he is gone.
+    if (cover.equals(DEMON_REFUGE)) {
+        log('the Black Demon stands too far south for a cast: waiting out of his reach until he leaves');
+        await Execution.delayUntilTicks(() => EventSignal.pending() || !coverFromDemon()?.equals(DEMON_REFUGE), DEMON_STAYS_TICKS);
+        return false;
+    }
+    const result = await runFight({ what: 'Black Demon', npcId: GT_NPC.BLACK_DEMON, guard: DEMON_GUARD, cover }, log);
     return result === 'won';
 }

@@ -48,9 +48,9 @@ describe('food on the free quests', () => {
     });
 });
 
-// Why: a members quest earns its float by fighting or by eating on the walk, and these three do neither: no grind, no combat step and no sustain list, so the withdrawal was slots the quest never used. The ones that do fight, and the two that carry a documented traversal ration, keep theirs.
+// Why: a members quest earns its float by fighting or by eating on the walk, and these two do neither: no grind, no combat step and no sustain list, so the withdrawal was slots the quest never used. Clock Tower draws its own, at low hitpoints only. The ones that do fight, and the two that carry a documented traversal ration, keep theirs.
 describe('food on the members quests', () => {
-    const NO_COMBAT_NO_SUSTAIN = ['cog', 'totem', 'seaslug'];
+    const NO_COMBAT_NO_SUSTAIN = ['totem', 'seaslug'];
 
     test('a quest that neither fights nor eats carries no float', () => {
         for (const id of NO_COMBAT_NO_SUSTAIN) {
@@ -59,6 +59,12 @@ describe('food on the members quests', () => {
             expect(module!.food, `${id} still asks for food`).toBeUndefined();
             expect(module!.sustain, `${id} would eat it if it had it`).toBeUndefined();
         }
+    });
+
+    test('Clock Tower has something to eat and carries no float', () => {
+        const module = QUEST_DEFS.find(m => m.record.id === 'cog');
+        expect(module?.food).toBeUndefined();
+        expect(module?.sustain).toBeDefined();
     });
 
     test('the ones that fight keep theirs', () => {

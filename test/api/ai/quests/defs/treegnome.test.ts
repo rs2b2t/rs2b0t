@@ -21,6 +21,7 @@ interface Options {
     bankIds?: number[];
     bankKnown?: boolean;
     tile?: WorldTile;
+    free?: number;
 }
 
 function tally<T>(values: T[]): Map<T, number> {
@@ -47,7 +48,7 @@ function snap(options: Options = {}): QuestSnapshot {
         bankIds: tally(options.bankIds ?? []),
         bankKnown: options.bankKnown ?? true,
         tile: options.tile ?? { ...TG_TILE.BANK },
-        freeSlots: 20
+        freeSlots: options.free ?? 20
     };
 }
 
@@ -71,7 +72,30 @@ describe('Tree Gnome Village decide', () => {
     });
 
     test('opens with King Bolren', () => {
-        expect(talker(decide(snap({ journal: 'notStarted', stage: TG_STAGE.NOT_STARTED })))).toBe('King Bolren');
+        expect(talker(decide(snap({ journal: 'notStarted', stage: TG_STAGE.NOT_STARTED, invIds: [1349] })))).toBe('King Bolren');
+    });
+
+    // Why: asked for by Montai only, the axe costs the walk from the battlefield back to Ardougne.
+    test('fetches the axe before the first talk, unless it carries the logs already', () => {
+        const start = { journal: 'notStarted', stage: TG_STAGE.NOT_STARTED } as const;
+
+        expect(decide(snap({ ...start, bankIds: [1349] }))).toMatchObject({ kind: 'withdraw', items: [{ id: 1349 }] });
+        expect(decide(snap(start))).toMatchObject({ kind: 'buy', item: 'Iron axe' });
+        expect(talker(decide(snap({ ...start, invIds: logs(6) })))).toBe('King Bolren');
+    });
+
+    // Why: `inv_add` lays the orb on the ground when the pack is full.
+    test('frees a slot before the chest and before the warlord', () => {
+        for (const stage of [TG_STAGE.BALLISTA_FIRED, TG_STAGE.RETRIEVED_ORB, TG_STAGE.RETURNED_FIRST_ORB, TG_STAGE.DEFEATED_WARLORD]) {
+            const step = decide(snap({ stage, free: 0, inv: ['Bones', 'Lobster', 'Mind rune', 'Iron axe', 'Gnome amulet'] }));
+
+            expect(step).toMatchObject({ kind: 'deposit', bank: TG_TILE.BANK, exactKeep: true });
+            expect(step.kind === 'deposit' && ['lobster', 'mind rune', 'gnome amulet'].every(item => step.keep.includes(item))).toBe(true);
+            expect(step.kind === 'deposit' && step.keep.includes('bones')).toBe(false);
+        }
+        const fed = decide(snap({ stage: TG_STAGE.BALLISTA_FIRED, free: 0, inv: Array.from({ length: 28 }, () => 'Lobster') }));
+
+        expect(fed.kind === 'deposit' && fed.keep.includes('lobster')).toBe(false);
     });
 
     test('reports to Montai once Bolren has sent us north', () => {
@@ -178,13 +202,75 @@ describe('Tree Gnome Village decide', () => {
     });
 });
 
+describe('an account the warlord would kill in melee', () => {
+    const CAKE = 1891;
+    const LOBSTER = 379;
+    const runes = { inv: ['Mind rune', 'Air rune', 'Air rune'] };
+    const low = (options: Options = {}, levels: Partial<QuestSnapshot> = {}): QuestSnapshot =>
+        ({ ...snap(options), attack: 20, defence: 20, hitpoints: 20, prayerLevel: 20, magic: 1, ...levels });
+    const start = { journal: 'notStarted', stage: TG_STAGE.NOT_STARTED } as const;
+    const load = [...Array<string>(150).fill('Mind rune'), ...Array<string>(150).fill('Air rune')];
+
+    test('takes the runes, food and an axe along from the opening bank trip, and no melee kit', () => {
+        const bank = ['Rune scimitar', ...load];
+        const bankIds = [1349, ...Array<number>(8).fill(CAKE), ...Array<number>(8).fill(LOBSTER)];
+
+        expect(decide(low({ ...start, bank, bankIds }))).toMatchObject({ kind: 'withdraw', items: [{ name: 'Mind rune', qty: 150 }, { name: 'Air rune', qty: 150 }] });
+        expect(decide(low({ ...start, inv: load, bank, bankIds }))).toMatchObject({ kind: 'withdraw', items: [{ qty: 8 }] });
+        expect(decide(low({ ...start, inv: load, invIds: Array<number>(8).fill(CAKE), bank, bankIds }))).toMatchObject({ kind: 'withdraw', items: [{ id: 1349 }] });
+        expect(talker(decide(low({ ...start, inv: load, invIds: [1349, ...Array<number>(8).fill(CAKE)], bank, bankIds })))).toBe('King Bolren');
+    });
+
+    test('goes back for food only with none left, and only before the chest', () => {
+        const bankIds = Array<number>(20).fill(CAKE);
+
+        expect(decide(low({ stage: TG_STAGE.BALLISTA_FIRED, bankIds })).kind).toBe('withdraw');
+        expect(name(decide(low({ stage: TG_STAGE.BALLISTA_FIRED, bankIds, invIds: [CAKE] })))).toBe("search the Khazard chest for the gnomes' orb");
+        expect(name(decide(low({ stage: TG_STAGE.FINDING_TRACKERS, bankIds })))).toBe('fire the gnome ballista at the stronghold');
+    });
+
+    test('takes food it can eat before the next blow of a commander, and eats it', () => {
+        const bankIds = [...Array<number>(8).fill(CAKE), ...Array<number>(8).fill(LOBSTER)];
+
+        expect(decide(low({ ...start, inv: load, bankIds }))).toMatchObject({ items: [{ id: LOBSTER }] });
+        expect(decide(low({ ...start, inv: load, bankIds }, { hitpoints: 16 }))).toMatchObject({ items: [{ id: CAKE }] });
+        expect(treegnome.sustain?.foods).toContain('Cake');
+    });
+
+    test('casts at the warlord, and fetches runes when it has none for a spell', () => {
+        for (const stage of [TG_STAGE.RETURNED_FIRST_ORB, TG_STAGE.DEFEATED_WARLORD]) {
+            expect(name(decide(low({ stage, ...runes })))).toBe('cast at the Khazard warlord for the last two orbs');
+            expect(decide(low({ stage }))).toMatchObject({ kind: 'buy', item: 'Mind rune', shop: { npc: 'Betty' } });
+            expect(decide(low({ stage, free: 0, inv: [...runes.inv, 'Bones'] })).kind).toBe('deposit');
+        }
+    });
+
+    test('is one under 40 in Attack or Hitpoints, or in Defence without Protect from Melee', () => {
+        const casts = (levels: Partial<QuestSnapshot>): boolean =>
+            name(decide(low({ stage: TG_STAGE.RETURNED_FIRST_ORB, ...runes }, { attack: 40, defence: 40, hitpoints: 40, ...levels })))!.startsWith('cast');
+
+        expect(casts({})).toBe(false);
+        expect(casts({ attack: 39 })).toBe(true);
+        expect(casts({ hitpoints: 39 })).toBe(true);
+        expect(casts({ defence: 1 })).toBe(true);
+        expect(casts({ defence: 1, prayerLevel: 43 })).toBe(false);
+    });
+
+    test('answers no blow, where a strong account does', () => {
+        const retaliates = treegnome.autoRetaliate as (snap: QuestSnapshot) => boolean;
+
+        expect(retaliates(low())).toBe(false);
+        expect(retaliates(snap())).toBe(true);
+    });
+});
+
 describe('Tree Gnome Village module', () => {
     test('leaves the logs off the record, so a resume past Montai chops nothing', () => {
         expect(treegnome.record.items).toEqual([]);
     });
 
     test('keeps the logs, the axe and both orbs off the deposit list', () => {
-        for (const tool of ['logs', 'axe', 'orb of protection']) {
+        for (const tool of ['logs', 'axe', 'orb of protection', 'mind rune']) {
             expect(treegnome.tools).toContain(tool);
         }
     });
