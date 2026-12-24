@@ -1120,6 +1120,15 @@ export const CASES: readonly Case[] = [
         status: 'unvetted'
     },
     {
+        id: 'herbcleaner-bank-live',
+        harness: 'herbcleaner-bank-live.ts',
+        covers: { scripts: ['HerbCleaner'] },
+        status: 'vetted',
+        provenAt: '0364dbab',
+        budgetMin: 5,
+        note: 'Varrock West stocked with 1200 guam and 1200 marrentill: default settings (instant bank leg, highest tier first) proved 700 cleaned in 120 s (350/min, 24/25 instant trips) against 560 (280/min) with FAST_BANK=0.'
+    },
+    {
         id: 'herbcleaner-empty-bank-live',
         harness: 'herbcleaner-empty-bank-live.ts',
         covers: { scripts: ['HerbCleaner'] },
