@@ -140,6 +140,7 @@ export const observatory: QuestModule = {
     food: 8,
     tools: [...OBSERVATORY_TOOLS],
     readStage: readObservatoryStage,
+    journalIgnoresPack: true,
     warnReadiness: warnObservatoryReadiness,
     decide
 };

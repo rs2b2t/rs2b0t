@@ -416,6 +416,7 @@ export const digsite: QuestModule = {
     // Literals: this object is built at import, when QuestFood.name still holds its default.
     sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.5 },
     readProgress: readDigsiteProgress,
+    journalIgnoresPack: true,
     observe: (snap, step) => [
         `stage ${snap.progress?.stage ?? snap.stage ?? '?'} · ${region(snap)} · flags [${[...(snap.progress?.flags ?? [])].join(', ')}]`,
         `step '${step.kind === 'custom' ? step.name : step.kind}' · teaWanted=${DigsiteState.teaWanted}`

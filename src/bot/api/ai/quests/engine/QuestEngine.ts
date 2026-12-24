@@ -64,6 +64,22 @@ export interface QuestHost {
     partnerProgressKey?(id: string): string;
 }
 
+/** What the journal said, for the next pass when the step since can't have changed it. */
+interface JournalReading {
+    id: string;
+    stage?: number;
+    progress?: QuestProgress;
+    /** When the page was really opened. */
+    at: number;
+    step: string;
+}
+
+// Why: these change what is carried, banked or worn and nothing else; talking, using and custom steps can move the quest.
+const PACK_STEPS: ReadonlySet<QuestStep['kind']> = new Set(['withdraw', 'deposit', 'buy', 'equip', 'grabGround', 'mineRock', 'pickLoc']);
+
+/** How long a reading may stand in for the page over a row of such steps. */
+const JOURNAL_KEEP_MS = 180_000;
+
 const PARK_GIVE_UP = 3;
 
 const WAIT_PARK = 15;
@@ -160,6 +176,7 @@ export class QuestEngine implements Task {
     private readonly failedWatchdog = new ProgressWatchdog();
     private pendingFailure?: { signature: string; stage?: number; step: string; evidence?: Record<string, unknown> };
     private noProgressCount = 0;
+    private journalKept: JournalReading | null = null;
     private combatIdleSince: number | null = null;
     private combatXp = 0;
     private progressKey = '';
@@ -258,6 +275,9 @@ export class QuestEngine implements Task {
     }
 
     private async tickQuest(): Promise<void> {
+        // Why: taken here, so a pass that ends early for a death, an event or a recovery never leaves an old reading behind.
+        const kept = this.journalKept;
+        this.journalKept = null;
         // Death participates in EventSignal, so consume it before checking that signal.
         if (await this.recoverDeathIfPending()) {
             return;
@@ -286,8 +306,11 @@ export class QuestEngine implements Task {
         if (!skipEarly && Bank.isOpen()) {
             await Bank.waitReady(3000);
             this.refreshBankCounts();
-            await Modals.close();
-            return;
+            // Why: a kept reading means the last pass only looked into the bank, and this one draws from it without opening it again.
+            if (!kept) {
+                await Modals.close();
+                return;
+            }
         }
 
         // Why: quest-complete scrolls and similar leftovers sit on main and block the next decide() tick.
@@ -407,8 +430,10 @@ export class QuestEngine implements Task {
                 this.host.log(`${module.record.name}: ${note}`);
             }
         }
-        const progress = await module.readProgress?.();
-        const stage = progress ? progress.stage : await module.readStage?.();
+        const reading = kept?.id === id ? kept : null;
+        const readAt = reading?.at ?? Date.now();
+        const progress = reading ? reading.progress : await module.readProgress?.();
+        const stage = reading ? reading.stage : progress ? progress.stage : await module.readStage?.();
         this.coordination.set(id, { stage });
         const snap = this.buildSnapshot(module, stage, progress);
         if (snap.journal === 'unknown') {
@@ -465,7 +490,7 @@ export class QuestEngine implements Task {
 
         // Why: a fight shaped as a step returns here every pass, so this is the only place its prayer can be held.
         // Why: the server runs one op per tick, so a pass that prays yields instead of also swinging.
-        if (await prayerUpkeep()) {
+        if (!Bank.isOpen() && await prayerUpkeep()) {
             return;
         }
 
@@ -740,6 +765,8 @@ export class QuestEngine implements Task {
         const bankAwareStep: QuestStep = runStep.kind === 'withdraw' || runStep.kind === 'deposit'
             ? { ...runStep, leaveOpen: true }
             : runStep;
+        // Why: the bank is only still open for a draw or a deposit; anything else needs the screen.
+        if (Bank.isOpen() && runStep.kind !== 'withdraw' && runStep.kind !== 'deposit') await Modals.close();
         const startedAt = Date.now();
         let dialogueMismatch: string | undefined;
         let tradeTimeout: string | undefined;
@@ -800,10 +827,12 @@ export class QuestEngine implements Task {
                 + `over ${formatDuration(this.tracker.elapsed(Date.now()))}`);
         }
 
+        const read = stage !== undefined || !(module.readProgress || module.readStage);
+        const scanned = ok && read && runStep.kind === 'scanBank' && reading?.step !== stepDesc;
         if (Bank.isOpen()) {
             await Bank.waitReady(3000);
             this.refreshBankCounts();
-            await Modals.close();
+            if (!scanned) await Modals.close();
         }
 
         if (advancesWorld(step) && !partnerWaiting) {
@@ -833,6 +862,12 @@ export class QuestEngine implements Task {
                 this.resetWatchdog();
                 this.runningId = null;
             }
+        }
+
+        const packOnly = ok && read && module.journalIgnoresPack === true && PACK_STEPS.has(runStep.kind)
+            && this.noProgressCount === 0 && Date.now() - readAt < JOURNAL_KEEP_MS;
+        if ((scanned || packOnly) && this.runningId === id && !this.recovery) {
+            this.journalKept = { id, stage, progress, at: readAt, step: stepDesc };
         }
 
         this.refreshBankCounts();

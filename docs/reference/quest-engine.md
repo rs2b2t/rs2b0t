@@ -87,9 +87,21 @@ alongside the stage. They arrive on the snapshot as `snap.progress`, so
 `decide()` stays a pure function; `hasFlag` and `flagValue` in
 [`engine/types.ts`](../../src/bot/api/ai/quests/engine/types.ts) read them.
 [`defs/watchtower/journal.ts`](../../src/bot/api/ai/quests/defs/watchtower/journal.ts) is
-the worked example. Opening the journal every decide tick is correct but
-expensive; cache or re-read only when inventory / coarse status / a confirmed
-message changes if you need fewer flashes.
+the worked example.
+
+The engine opens the page before every decision, with two exceptions, both good for the
+next pass only and dropped by a failed step, a death or a recovery:
+
+- **After a `scanBank`.** Looking into the bank moves no quest, so the last reading stands,
+  and the bank stays open for the draw the look was made for. Any other step shuts it first.
+- **After a step that only moves the pack** (`withdraw`, `deposit`, `buy`, `equip`,
+  `grabGround`, `mineRock`, `pickLoc`), for a module that sets `journalIgnoresPack: true`,
+  as long as the step changed something and the page was opened less than three minutes ago.
+
+Set `journalIgnoresPack` only after reading the quest's `*_journal.rs2`: many print a line by
+`inv_total` or `~obj_gettotal`, and it is safe only when the module reads the same stage and
+the same flags off both versions. Elemental Workshop's made bar, for one, is a flag read off
+such a line.
 
 The name maps remain convenient for ordinary items. Use the ID maps for objects
 whose display names collide. A `withdraw` item can include `id`, and a `deposit`

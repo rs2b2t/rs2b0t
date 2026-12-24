@@ -134,6 +134,7 @@ export const witchshouse: QuestModule = {
     grind: [...EXPERIMENT_NAMES],
     tools: KEEP,
     readProgress: readWitchsHouseProgress,
+    journalIgnoresPack: true,
     sustain: { foods: ['Lobster', 'Swordfish', 'Trout'], eatBelowHp: 0.6 },
     // Why: neither spawns anywhere and the record calls both acquirable, so with an empty bank the engine had no route to either and blocked the quest.
     gather: {

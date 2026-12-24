@@ -137,5 +137,6 @@ export const knightssword: QuestModule = {
     // Why: this object is built at import, when QuestFood.name still holds its default; the host merges the configured food in.
     sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.6 },
     readProgress: readKnightsSwordProgress,
+    journalIgnoresPack: true,
     decide
 };

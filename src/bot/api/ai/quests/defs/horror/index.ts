@@ -195,6 +195,7 @@ export const horror: QuestModule = {
     sustain: { foods: BOSS_FOOD.map(item => item.name), eatBelowHp: 0.6 },
     warnReadiness: warnHorrorReadiness,
     readProgress: readHorrorProgress,
+    journalIgnoresPack: true,
     recover: tile => inPostquestCavern(tile) || (inLighthouse(tile) && Quests.status(HD_QUEST) === 'complete')
         ? custom('leave the lighthouse for the mainland', exitAfterQuest) : null,
     exit: exitAfterQuest,
