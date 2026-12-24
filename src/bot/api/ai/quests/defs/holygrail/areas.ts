@@ -140,6 +140,11 @@ export function inFisherRealm(t: WorldTile | null | undefined): boolean {
     return inBlightedRealm(t) || inRenewedRealm(t);
 }
 
+/** True on Karamja, where the six heads stand and a ship lies between the account and every bank it can use. */
+export function onKaramja(t: WorldTile | null | undefined): boolean {
+    return within(t, 2700, 3010, 2870, 3245);
+}
+
 // Why: the barricades and the blocked column at x 2791 split the blighted realm in 2 with the titan's tile as the only join, so which side we're on says whether the fight is still owed.
 // Why: the pocket's west edge steps east as z falls, so no rectangle fits; these bands sit in the gap between the 2 components on every row.
 
