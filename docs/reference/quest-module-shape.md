@@ -28,8 +28,8 @@ export interface QuestModule {
     recover?: (tile: WorldTile) => QuestStep | null;
     resumeAt?: (tile: WorldTile) => boolean;
     pockets?: readonly QuestPocket[];         // places no walk leaves, with their way out
-    readStage?: () => number | undefined | Promise<number | undefined>;
     journalIgnoresPack?: boolean;             // the journal reads the same whatever is carried
+    readStage?: () => number | undefined | Promise<number | undefined>;
     sustain?: QuestSustain;                   // quest-specific food and eat threshold
     warnReadiness?: () => string | null;      // soft: untested combat / power level
     decide(snap: QuestSnapshot): QuestStep;

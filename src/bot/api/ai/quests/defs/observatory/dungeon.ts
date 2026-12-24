@@ -12,6 +12,8 @@ import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/pro
 import { attackable, fight } from '../trollstronghold/combat.js';
 import { OBS_ID, OBS_LOC, OBS_LOC_NAME, OBS_QUEST, OBS_TILE } from './areas.js';
 
+const GATE_LOCKED = /the gate is locked/i;
+
 const walk = (to: Tile, log: (m: string) => void, radius = 0): Promise<boolean> =>
     Traversal.walkResilient(to, { radius, attempts: 3, timeoutMs: 180_000, log });
 
@@ -127,8 +129,6 @@ async function clearGuard(log: (m: string) => void): Promise<boolean> {
         guard: 300
     }, log);
 }
-
-const GATE_LOCKED = /the gate is locked/i;
 
 // Why: `@open_keep_gate` teleports you 1 tile across the gate and re-adds the loc 3 ticks later, so the crossing is checked by tile.
 // Why: from the north it refuses with "The gate is locked." until the key sets `%itkeepgatelock`; from the south it always opens.
