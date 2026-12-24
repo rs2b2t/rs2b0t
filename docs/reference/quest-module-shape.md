@@ -56,10 +56,11 @@ stranded account takes; see [stranded walk-out](quest-stranded.md).
 ## When the journal is opened
 
 The engine reads the journal before every decision, with two exceptions, both good for the
-next pass only and dropped by a failed step, a death or a recovery:
+next pass only and dropped by a failed step, a random event, a death or a recovery:
 
 - **After a `scanBank`.** Looking into the bank moves no quest, so the last reading stands,
-  and the bank stays open for the draw the look was made for. Any other step shuts it first.
+  and the bank stays open for the draw the look was made for. Any other step, and the yield
+  to a random event, shuts it first.
 - **After a step that only moves the pack** (`withdraw`, `deposit`, `buy`, `equip`,
   `grabGround`, `mineRock`, `pickLoc`), for a module that sets `journalIgnoresPack: true`,
   as long as the step changed something and the page was opened less than three minutes ago.
