@@ -1,21 +1,30 @@
 import { TaskBot, type Task } from '../../api/bot/Bot.js';
+import { actions, reader } from '../../adapter/ClientAdapter.js';
 import { Execution } from '../../api/execution/Execution.js';
 import { Game } from '../../api/game/Game.js';
+import { Input } from '../../input/Input.js';
 import { Inventory, type InvItem } from '../../api/inventory/Inventory.js';
 import { Bank } from '../../api/bank/Bank.js';
-import { openNearestBank } from '../../api/bank/Banking.js';
+import { openBankAccess } from '../../api/bank/Banking.js';
+import { nearestBank, type BankLocation } from '../../api/bank/BankLocations.js';
 import { Skills } from '../../api/skills/Skills.js';
 import { Paint } from '../../paint/Paint.js';
+import { Traversal } from '../../api/walking/Traversal.js';
 import { ScriptRunner } from '../../runtime/ScriptRunner.js';
 import type { SettingsSchema } from '../../runtime/Settings.js';
 import { fmtDuration } from '../../paint/paintLogic.js';
 import {
     CHISEL_ID,
+    EMPTY_CONFIRMATIONS,
+    EmptyConfirmations,
     GEM_OPTIONS,
     eligibleGems,
     gemByUncutId,
+    opIndex,
     type GemDef
 } from './GemCutterLogic.js';
+
+const BOOTH = { name: 'Bank booth', op: 'Use-quickly' };
 
 
 export const GEM_CUTTER_SETTINGS: SettingsSchema = {
@@ -25,6 +34,12 @@ export const GEM_CUTTER_SETTINGS: SettingsSchema = {
         options: GEM_OPTIONS,
         label: 'Gems to cut',
         help: 'check specific gems to restrict the run; leave all unchecked to cut every gem your Crafting level allows — the bot deposits everything from your pack into the bank each cycle, including non-gems, so start with nothing valuable carried'
+    },
+    fastBank: {
+        type: 'boolean',
+        default: true,
+        label: 'Instant bank leg',
+        help: 'deposit the pack, withdraw a full load of uncut gems and close in one bank pass; a miss falls back to the confirmed route for that trip'
     }
 };
 
@@ -33,13 +48,16 @@ export default class GemCutter extends TaskBot {
 
     private eligible: GemDef[] = [];
     private deniedKeys = new Set<string>();
-    private confirmedEmpty = new Set<string>(); // gems confirmed empty in bank
+    private readonly empty = new EmptyConfirmations(); // gems confirmed empty after 3 settled bank checks
     private plannedLevel = -1;
     private trips = 0;
     private status = 'starting';
     private startedAt = Date.now();
     private xpAtStart = 0;
     private refused = false;
+    private fastBank = true;
+    private bank: BankLocation | null = null;
+    private bankAccess: { name: string; op: string } = BOOTH;
 
     override async onStart(): Promise<void> {
         await Execution.delayUntil(
@@ -56,6 +74,7 @@ export default class GemCutter extends TaskBot {
 
         this.startedAt = Date.now();
         this.xpAtStart = Skills.xp('crafting');
+        this.fastBank = this.settings.bool('fastBank', true);
 
         this.on('chat.message', e => {
             if (e.text.includes('You need a Crafting level of') && e.text.includes('to cut')) {
@@ -76,10 +95,10 @@ export default class GemCutter extends TaskBot {
             this.plannedLevel = level;
             this.refreshEligible();
         }
-        // Stop after the bank confirms every eligible gem is empty.
-        const remaining = this.eligible.filter(g => !this.confirmedEmpty.has(g.key));
+        // Stop after the bank confirms every eligible gem is empty (three settled checks each).
+        const remaining = this.eligible.filter(g => !this.empty.isConfirmed(g.key));
         if (remaining.length === 0) {
-            this.log('All selected gems confirmed empty in bank — stopping');
+            this.log(`All selected gems confirmed empty in bank (${EMPTY_CONFIRMATIONS} checks each) — no eligible gems left, stopping`);
             this.requestFinish('all gems confirmed empty in bank');
             return;
         }
@@ -97,7 +116,10 @@ export default class GemCutter extends TaskBot {
         this.status = s;
     }
     targets(): GemDef[] {
-        return this.eligible.filter(g => !this.confirmedEmpty.has(g.key));
+        return this.eligible.filter(g => !this.empty.isConfirmed(g.key));
+    }
+    emptyStreak(gem: GemDef): number {
+        return this.empty.streak(gem.key);
     }
     countTrip(): void {
         this.trips++;
@@ -116,9 +138,124 @@ export default class GemCutter extends TaskBot {
         this.refused = false;
         return r;
     }
-    markEmpty(gem: GemDef): void {
-        this.confirmedEmpty.add(gem.key);
-        this.log(`${gem.name} confirmed empty in bank — skipping on future trips`);
+    /** Why: a single missing read can be a stale bank list, so only three consecutive settled misses retire the gem. */
+    noteMissing(gem: GemDef, why: string): void {
+        if (this.empty.isConfirmed(gem.key)) {
+            return;
+        }
+        const streak = this.empty.miss(gem.key);
+        if (streak >= EMPTY_CONFIRMATIONS) {
+            this.log(`${gem.name} confirmed empty in bank (${streak}/${EMPTY_CONFIRMATIONS} checks) — skipping on future trips`);
+        } else {
+            this.log(`${gem.name} ${why} (${streak}/${EMPTY_CONFIRMATIONS}) — checking again next trip`);
+        }
+    }
+    notePresent(gem: GemDef): void {
+        this.empty.present(gem.key);
+    }
+
+    /** Why: bank requests are handled in send order, so the deposit-alls, the Withdraw-Alls and the close can all go without a wait between them. */
+    async fastBankTrip(): Promise<boolean> {
+        if (!this.fastBank || !Bank.ready()) {
+            return false;
+        }
+        const side = reader.bankSideItems();
+        if (side.length === 0) {
+            return false;
+        }
+        const deposits = new Map<number, { id: number; slot: number; comId: number; op: number }>();
+        for (const item of side) {
+            if (item.id === CHISEL_ID) {
+                continue;
+            }
+            const op = opIndex(item.ops, /deposit[\s-]*all/i);
+            if (op === -1) {
+                return false;
+            }
+            if (!deposits.has(item.id)) {
+                deposits.set(item.id, { id: item.id, slot: item.slot, comId: item.comId, op });
+            }
+        }
+
+        const bank = Bank.items();
+        let chisel: { id: number; slot: number; comId: number; op: number } | null = null;
+        if (Inventory.countById(CHISEL_ID) === 0) {
+            const row = bank.find(i => i.id === CHISEL_ID && i.count > 0);
+            if (!row) {
+                return false;
+            }
+            const op = opIndex(row.ops, /withdraw[\s-]*1\b/i);
+            if (op === -1) {
+                return false;
+            }
+            chisel = { id: row.id, slot: row.slot, comId: row.comId, op };
+        }
+        const draws: { id: number; slot: number; comId: number; op: number; gem: GemDef }[] = [];
+        const missing: GemDef[] = [];
+        for (const gem of this.targets()) {
+            const item = bank.find(i => i.id === gem.uncutId && i.count > 0);
+            if (!item) {
+                missing.push(gem);
+                continue;
+            }
+            const op = opIndex(item.ops, /withdraw[\s-]*all/i);
+            if (op === -1) {
+                return false;
+            }
+            draws.push({ id: item.id, slot: item.slot, comId: item.comId, op, gem });
+        }
+        // Why: with nothing drawn the confirmed route runs the same trip and records the misses, so they are not counted twice.
+        if (draws.length === 0) {
+            return false;
+        }
+
+        const beforeUsed = Inventory.used();
+        for (const deposit of deposits.values()) {
+            Input.invButton(deposit.id, deposit.slot, deposit.comId, deposit.op);
+        }
+        if (chisel) {
+            Input.invButton(chisel.id, chisel.slot, chisel.comId, chisel.op);
+        }
+        for (const draw of draws) {
+            Input.invButton(draw.id, draw.slot, draw.comId, draw.op);
+        }
+        actions.closeModal();
+
+        if (!(await Execution.delayUntil(() => this.countEligibleUncuts() > 0, 1500))) {
+            this.log('instant bank missed: the withdrawal did not land — using the confirmed route');
+            return false;
+        }
+        if (Bank.isOpen()) {
+            await Execution.delayUntil(() => !Bank.isOpen(), 1000);
+            if (Bank.isOpen()) {
+                await Bank.close();
+            }
+        }
+
+        const withdrew = this.countEligibleUncuts();
+        for (const draw of draws) {
+            this.notePresent(draw.gem);
+        }
+        for (const gem of missing) {
+            this.noteMissing(gem, 'not in the bank list');
+        }
+        const names = [...new Set(draws.map(d => d.gem.name))].join(', ');
+        this.log(`instant bank: banked ${beforeUsed - (Inventory.used() - withdrew)} items, took ${withdrew} uncut (${names})`);
+        return true;
+    }
+
+    /** Why: resolve the bank once and reuse it each trip, like Superheater, so repeated trips neither re-rank banks nor re-walk. */
+    bankForTrip(here: { x: number; z: number; level: number }): BankLocation | null {
+        if (!this.bank) {
+            this.bank = nearestBank(here);
+            if (this.bank) {
+                this.bankAccess = this.bank.access ?? BOOTH;
+            }
+        }
+        return this.bank;
+    }
+    cachedBankAccess(): { name: string; op: string } {
+        return this.bankAccess;
     }
     /** The first eligible uncut gem in the pack, lowest level first. */
     peekCuttable(): { item: InvItem; gem: GemDef } | null {
@@ -197,22 +334,26 @@ class Cut implements Task {
 
         // Queue chisel actions against the highest uncut slot.
         const startXp = Skills.xp('crafting');
-        const maxSpam = 60; // packet-burst cap
+        // Why: each click consumes one gem, so clamping the burst to the held count drops the rejected clicks a 60-click cap queued once the pack was already converting.
+        const maxSpam = Math.min(60, Inventory.countById(targetGem.uncutId));
 
         for (let i = 0; i < maxSpam; i++) {
-            if (Inventory.countById(targetGem.uncutId) === 0) break;
             if (Inventory.countById(CHISEL_ID) === 0) break; // chisel broke
             chisel.useOn(targetItem); // queue without waiting
         }
 
-        // Wait for the server to award XP.
+        // Why: waiting only on XP timed out for the full 3 s when the last burst landed after the final gem converted, so also settle when no uncut gems remain.
         await Execution.delayUntil(
-            () => Skills.xp('crafting') > startXp,
+            () => Skills.xp('crafting') > startXp || this.bot.countEligibleUncuts() === 0,
             3000
         );
 
         if (this.bot.takeRefusal()) {
             this.bot.deny(targetGem);
+        }
+        // Why: nothing left to cut, so skip the settle tick and hand straight over to the bank trip.
+        if (this.bot.countEligibleUncuts() === 0) {
+            return;
         }
         await Execution.delayTicks(1);
     }
@@ -226,14 +367,49 @@ class BankTrip implements Task {
     }
 
     async execute(): Promise<void> {
-        const bank = await openNearestBank(this.bot);
-        if (!bank) return;
+        const here = Game.tile();
+        const bank = here ? this.bot.bankForTrip(here) : null;
+        if (!bank) {
+            this.bot.log('no reachable bank');
+            return;
+        }
+
+        this.bot.setStatus(`banking at ${bank.name}`);
+        const near = here !== null && bank.tile.level === here.level && bank.tile.distanceTo(here) <= 4;
+        if (!near) {
+            if (!(await Traversal.walkResilient(bank.tile, {
+                radius: 3,
+                attempts: 4,
+                timeoutMs: 180_000,
+                log: m => this.bot.log(`  ${m}`)
+            }))) {
+                this.bot.log('walk to the bank failed — retrying');
+                return;
+            }
+        }
+
+        // Why: openBankAccess already awaits the bank item list (openedReady -> waitReady), and the fast pass falls back to the confirmed route when the side backpack snapshot is not up yet, so no extra per-trip readiness waits.
+        const access = this.bot.cachedBankAccess();
+        if (!(await openBankAccess(bank, access, m => this.bot.log(`  ${m}`)))) {
+            this.bot.log('could not open the bank — retrying');
+            return;
+        }
+
+        if (await this.bot.fastBankTrip()) {
+            this.bot.countTrip();
+            this.bot.log(`banked @ ${bank.name} (instant)`);
+            return;
+        }
+        // Why: a missed instant pass may have closed the bank, so the confirmed route needs it open again.
+        if (!Bank.isOpen() && !(await openBankAccess(bank, access, m => this.bot.log(`  ${m}`)))) {
+            this.bot.log('could not reopen the bank — retrying');
+            return;
+        }
 
         this.bot.log('bank opened, starting withdraw/deposit cycle');
 
         // 1. Deposit everything EXCEPT chisel
         this.bot.log('depositing inventory (keeping chisel)');
-        if (!(await Bank.waitReady()) || !(await Bank.backpackReady())) return;
         const occupied = Inventory.used();
         await Bank.depositAllMatching((_name, id) => id !== CHISEL_ID);
         const deposited = occupied - Inventory.used();
@@ -249,12 +425,16 @@ class BankTrip implements Task {
             this.bot.log('got chisel');
         }
 
-        // 3. Withdraw gems
+        // 3. Withdraw gems; each gem needs EMPTY_CONFIRMATIONS settled trips with no stock before it is retired.
         let withdrew = 0;
+        const missedThisTrip = new Set<string>();
         for (const gem of this.bot.targets()) {
             if (!Bank.ready() || Inventory.free() <= 0) break;
             if (Bank.countById(gem.uncutId) === 0) {
-                this.bot.markEmpty(gem);
+                if (!missedThisTrip.has(gem.key)) {
+                    missedThisTrip.add(gem.key);
+                    this.bot.noteMissing(gem, 'not in the bank');
+                }
                 continue;
             }
             const want = Inventory.free();
@@ -262,10 +442,15 @@ class BankTrip implements Task {
             this.bot.log(`trying to withdraw ${want} ${gem.name} (have ${before})`);
             if (!(await Bank.withdrawXById(gem.uncutId, want))) {
                 this.bot.log(`withdraw ${gem.name} did not complete, retrying next trip`);
+                if (!missedThisTrip.has(gem.key)) {
+                    missedThisTrip.add(gem.key);
+                    this.bot.noteMissing(gem, 'withdraw failed');
+                }
                 break;
             }
             const got = Inventory.countById(gem.uncutId) - before;
             withdrew += got;
+            this.bot.notePresent(gem);
             this.bot.log(`withdrew ${got} ${gem.name}`);
         }
 
@@ -280,6 +465,9 @@ class BankTrip implements Task {
         } else if (this.bot.targets().length === 0) {
             this.bot.log('nothing to deposit and the bank has no eligible gems — stopping');
             this.bot.requestFinish('bank has no eligible gems');
+        } else {
+            const pending = this.bot.targets().map(g => `${g.name} ${this.bot.emptyStreak(g)}/${EMPTY_CONFIRMATIONS}`).join(', ');
+            this.bot.log(`bank had no eligible uncut gems — rechecking before quitting (${pending})`);
         }
     }
 }
