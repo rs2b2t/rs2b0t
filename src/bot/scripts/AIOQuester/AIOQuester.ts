@@ -65,6 +65,9 @@ const QUEST_OPTION_IDS = QUEST_DEFS
 
 const FALLBACK_FOOD = 'Lobster';
 
+/** From a finished step to the next: time to read the rest of the tick's packets, and still early enough for the click to make the next tick. */
+const NEXT_STEP_MS = 100;
+
 /** Quests lead through doors and up stairs all the time, so their walks go on as soon as the door is open or the new level is there. */
 const QUEST_WALKS: PathFollowOverrides = { doorStepTicks: 0, stairsOnScene: true };
 
@@ -227,6 +230,11 @@ export default class AIOQuester extends TaskBot {
         const market = new TamayuSpearMarket(message => this.log(message));
         TamayuMarket.offer = () => market.offer();
         this.add(market, new ContinueDialog(), new EatFood(this), this.engine);
+    }
+
+    override async loop(): Promise<number | void> {
+        await super.loop();
+        if (this.engine?.takeStepDone()) return NEXT_STEP_MS;
     }
 
     private restoreQuestHooks(): void {

@@ -908,3 +908,19 @@ test('keeps a dialogue mismatch from the failed quest step after the menu closes
     expect(events[0].evidence.trace).toContainEqual({ step: 'talk to Radimus', ok: false, ms: 0, dialogueMismatch: mismatch });
     expect(JSON.stringify(events)).not.toContain('unrelated raw sublog');
 });
+
+test('only a step that worked and changed the pack is done, so that nothing needs a tick before the next one', async () => {
+    const { engine, state } = fixture();
+    state.ok = true;
+    state.gain = true;
+    await engine.execute();
+    expect(engine.takeStepDone()).toBe(true);
+    expect(engine.takeStepDone()).toBe(false);
+    state.gain = false;
+    await engine.execute();
+    expect(engine.takeStepDone()).toBe(false);
+    state.ok = false;
+    state.gain = true;
+    await engine.execute();
+    expect(engine.takeStepDone()).toBe(false);
+});

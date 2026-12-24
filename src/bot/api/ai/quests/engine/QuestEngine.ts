@@ -32,7 +32,7 @@ export { COIN_FLOAT };
 import { nextQuest, queueRows, type QueueRow } from './queue.js';
 import { resumePreparation } from './resumePreparation.js';
 import type { QuestIncident, QuestModule, QuestProgress, QuestSnapshot, QuestStep } from './types.js';
-import { NO_PROGRESS_PARK, NO_PROGRESS_WARN, ProgressWatchdog, progressSignature } from './watchdog.js';
+import { NO_PROGRESS_PARK, NO_PROGRESS_WARN, ProgressWatchdog, carriedSignature, progressSignature } from './watchdog.js';
 import { PRAYER_POTION, prayerUpkeep } from '../prayer.js';
 import { FAIL_WARN, StepTracker, formatDuration, formatTile, invDelta } from './trace.js';
 import { GameMessages } from '../../../chatbox/gameMessages.js';
@@ -211,6 +211,7 @@ export class QuestEngine implements Task {
     private readonly tracker = new StepTracker();
     private tick = 0;
     private failStreak = 0;
+    private stepDone = false;
     private readonly prepared = new Set<string>();
     private readonly deathCounts = new Map<string, number>();
     private readonly restartCounts = new Map<string, number>();
@@ -246,7 +247,17 @@ export class QuestEngine implements Task {
         return !ChatDialog.canContinue() && Game.tile() !== null;
     }
 
+    // Why: a talk ends a tick after its last page, and a changed pack is the result a step waited for; a step that only walked or clicked may still need the tick.
+
+    /** True once after a step whose result is in; the next one may start in the same tick. */
+    takeStepDone(): boolean {
+        const done = this.stepDone;
+        this.stepDone = false;
+        return done;
+    }
+
     async execute(): Promise<void> {
+        this.stepDone = false;
         try {
             await this.tickQuest();
         } catch (error) {
@@ -808,6 +819,7 @@ export class QuestEngine implements Task {
 
         if (advancesWorld(step) && !partnerWaiting) {
             const after = this.buildSnapshot(module, stage, progress);
+            this.stepDone = ok && (step.kind === 'talk' || carriedSignature(after) !== carriedSignature(snap));
             const signature = progressSignature(after);
             const combatActive = this.combatAdvancing(after);
             if (combatActive) {
