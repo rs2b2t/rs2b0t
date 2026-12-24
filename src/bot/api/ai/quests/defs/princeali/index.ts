@@ -134,7 +134,7 @@ export const princeali: QuestModule = {
     record: questRecord('prince'),
     bank: PA_TILE.DRAYNOR_BANK,
     ownsInventory: true,
-    // Why: only an account the jail guards hunt draws food, in guardRations, so nobody is sent to fetch any for this quest.
+    // Why: only a low account draws food for the jail guards, in guardRations, so nobody is sent to fetch any for this quest.
     food: 0,
     sustain: { foods: QUEST_RATIONS, eatBelowHp: 0.5 },
     readProgress: readPrinceProgress,

@@ -4,7 +4,7 @@ import { Execution } from '../../../../execution/Execution.js';
 import { gotoNpc, talkStrict } from '../../exec/primitives.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { KELI_PRINT, LEELA_STOP, OSMAN_FORGE, PA_ITEM, PA_SHOP, PA_TILE } from './areas.js';
-import { guardRations, hunted, talkInHouse } from './guards.js';
+import { guardRations, needsCover, talkInHouse } from './guards.js';
 import { PRINCE_STAGE } from './journal.js';
 import { banked, buyItem, fromBank, grabItem, held, heldItem, owned, withdrawFrom } from './supplies.js';
 
@@ -94,7 +94,7 @@ export function takeKeyPrint(snap: QuestSnapshot): QuestStep | null {
     if (held(snap, PA_ITEM.SOFT_CLAY.id) === 0) {
         return null;
     }
-    if (!hunted(snap.combatLevel)) {
+    if (!needsCover(snap.combatLevel)) {
         return talkTo(KELI_PRINT);
     }
     return guardRations(snap)

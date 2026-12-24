@@ -15,8 +15,10 @@ import { PA_TILE } from './areas.js';
 
 // Why: four level-26 jail guards hunt round the house Lady Keli and Joe stand in, 5 tiles from their posts, and a blow shuts the talk or the box of whoever they hit.
 
-/** The highest combat level the jail guards hunt: twice their own 26. */
-const GUARD_HUNT = 52;
+// Why: the guards hunt every level (`check_nottoostrong=off`), so the line is a choice: it is the one under which the walker keeps off them, and above it the quest keeps the steps it had.
+
+/** The highest combat level that shuts itself in; the `draynor-jail-guards` danger zone ends at the same one. */
+const COVER_LEVEL = 50;
 const JAIL_GUARD = { npc: 'Jail guard', npcId: 917 } as const;
 
 // Why: the map gives the house one door and puts no guard's post inside, and no npc opens a door, so a shut one leaves at most the guard who came in with the account.
@@ -28,19 +30,19 @@ export const DOOR_OUTSIDE = new Tile(3128, 3247, 0);
 
 const SHUT_TRIES = 2;
 const TALK_ROUNDS = 3;
-/** Food under which a hunted account draws some more before it goes in. */
+/** Food under which a low account draws some more before it goes in. */
 const ENOUGH_FOOD = 3;
 
-/** True for an account the jail guards attack on sight; an unread level counts as one they leave alone. */
-export function hunted(combatLevel: number | undefined): boolean {
-    return combatLevel !== undefined && combatLevel <= GUARD_HUNT;
+/** True for an account that meets the jail guards behind a shut door; an unread level counts as a strong one. */
+export function needsCover(combatLevel: number | undefined): boolean {
+    return combatLevel !== undefined && combatLevel <= COVER_LEVEL;
 }
 
-/** Food for the guards, or null for an account they leave alone, one with enough, a full pack and a bank without any. */
+/** Food for the guards, or null for a strong account, one with enough, a full pack and a bank without any. */
 export function guardRations(snap: QuestSnapshot): QuestStep | null {
     const carried = carriedRations(snap);
     const room = (snap.freeSlots ?? 28) - 1;
-    if (!hunted(snap.combatLevel) || carried >= ENOUGH_FOOD || room <= 0) {
+    if (!needsCover(snap.combatLevel) || carried >= ENOUGH_FOOD || room <= 0) {
         return null;
     }
     return drawQuestRations(snap, Math.min(FOOD_FLOAT, carried + room), PA_TILE.DRAYNOR_BANK);

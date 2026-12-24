@@ -10,7 +10,7 @@ import { talkStrict } from '../../exec/primitives.js';
 import { driveUntil, heldId, settleScene } from '../../exec/prompts.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { BARTENDER, JOE_BEER, NED_ROPE, PA_ITEM, PA_LOC, PA_NPC, PA_TILE } from './areas.js';
-import { DOOR_OUTSIDE, enterHouse, guardRations, hunted, talkInHouse } from './guards.js';
+import { DOOR_OUTSIDE, enterHouse, guardRations, needsCover, talkInHouse } from './guards.js';
 import { PRINCE_STAGE } from './journal.js';
 import { fromBank, held, heldItem, nedStep } from './supplies.js';
 
@@ -23,8 +23,8 @@ const ROPES_AFTER_TIE = 1;
 const KELI_BLOCK_RADIUS = 12;
 const TIE_MS = 12_000;
 // Why: the tie is a message box and its Continue, 2 ticks, and a guard whose blow shuts the box swings every 5, so most tries come off between two blows.
-const HUNTED_TIE_MS = 4_000;
-const HUNTED_TIE_TRIES = 6;
+const LOW_TIE_MS = 4_000;
+const LOW_TIE_TRIES = 6;
 
 function stageOf(snap: QuestSnapshot): number {
     return snap.stage ?? PRINCE_STAGE.PREP_FINISHED;
@@ -70,7 +70,7 @@ function missingKit(snap: QuestSnapshot): QuestStep | null {
 }
 
 export function decideJailbreak(snap: QuestSnapshot): QuestStep {
-    const low = hunted(snap.combatLevel);
+    const low = needsCover(snap.combatLevel);
     if (stageOf(snap) === PRINCE_STAGE.PREP_FINISHED) {
         const beers = sourceBeers(snap);
         if (beers || !low) {
@@ -92,8 +92,8 @@ async function tieKeli(log: (m: string) => void, low: boolean): Promise<boolean>
     if (!low) {
         return ropeKeli(log, TIE_MS, false);
     }
-    for (let i = 0; i < HUNTED_TIE_TRIES && !EventSignal.pending(); i++) {
-        if (await ropeKeli(log, HUNTED_TIE_MS, true)) {
+    for (let i = 0; i < LOW_TIE_TRIES && !EventSignal.pending(); i++) {
+        if (await ropeKeli(log, LOW_TIE_MS, true)) {
             return true;
         }
         if (heldId(PA_ITEM.ROPE.id) === 0) {

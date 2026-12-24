@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 
 import { PA_ITEM } from '#/bot/api/ai/quests/defs/princeali/areas.js';
-import { guardRations, hunted } from '#/bot/api/ai/quests/defs/princeali/guards.js';
+import { guardRations, needsCover } from '#/bot/api/ai/quests/defs/princeali/guards.js';
 import { princeali } from '#/bot/api/ai/quests/defs/princeali/index.js';
 import { decideJailbreak } from '#/bot/api/ai/quests/defs/princeali/jailbreak.js';
 import { PRINCE_STAGE } from '#/bot/api/ai/quests/defs/princeali/journal.js';
 import { takeKeyPrint } from '#/bot/api/ai/quests/defs/princeali/key.js';
 import { questFoodRequest } from '#/bot/api/ai/quests/engine/preparationPolicy.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import { QUEST_RATIONS } from '#/bot/api/ai/quests/food.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
@@ -18,6 +19,7 @@ import { Skills } from '#/bot/api/skills/Skills.js';
 import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
 import { Reach } from '#/bot/api/walking/Reach.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { knownDangerZone } from '#/bot/event/webwalk/data/dangerZones.js';
 import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
 import Tile from '#/bot/geometry/Tile.js';
 import { customName, talkTarget } from '../../../../lib/questSteps.js';
@@ -44,20 +46,22 @@ describe('who the jail guards change the quest for', () => {
     const clay: [number, number][] = [[I.SOFT_CLAY.id, 1]];
     const beers: [number, number][] = [[I.BEER.id, 3]];
 
-    test('an account over twice their level talks to Lady Keli and Joe as before', () => {
-        expect(hunted(52)).toBe(true);
-        expect(hunted(53)).toBe(false);
-        expect(talkTarget(takeKeyPrint(at(S.SPOKEN_OSMAN, 53, clay))!)).toBe('Lady Keli');
-        expect(talkTarget(decideJailbreak(at(S.PREP_FINISHED, 53, beers)))).toBe('Joe');
-        expect(guardRations(at(S.GUARD_DRUNK, 53, [], [[LOBSTER, 100]]))).toBeNull();
+    test('an account above the level the walker keeps off them talks to Lady Keli and Joe as before', () => {
+        const line = knownDangerZone('draynor-jail-guards')!.avoidAtOrBelowCombat!;
+        expect(needsCover(line)).toBe(true);
+        expect(needsCover(line + 1)).toBe(false);
+        expect(needsCover(undefined)).toBe(false);
+        expect(talkTarget(takeKeyPrint(at(S.SPOKEN_OSMAN, 51, clay))!)).toBe('Lady Keli');
+        expect(talkTarget(decideJailbreak(at(S.PREP_FINISHED, 51, beers)))).toBe('Joe');
+        expect(guardRations(at(S.GUARD_DRUNK, 51, [], [[LOBSTER, 100]]))).toBeNull();
     });
 
-    test('a hunted one shuts itself in for both talks', () => {
+    test('a low one shuts itself in for both talks', () => {
         expect(customName(takeKeyPrint(at(S.SPOKEN_OSMAN, 20, clay))!)).toContain("Lady Keli's key");
         expect(customName(decideJailbreak(at(S.PREP_FINISHED, 20, beers)))).toContain('Joe');
     });
 
-    test('a hunted one takes food along when the bank has some', () => {
+    test('a low one takes food along when the bank has some', () => {
         for (const [stage, pack] of [[S.PREP_FINISHED, beers], [S.GUARD_DRUNK, KIT]] as const) {
             expect(decideJailbreak(at(stage, 20, [...pack], [[LOBSTER, 100]])))
                 .toMatchObject({ kind: 'withdraw', items: [{ name: 'Lobster', qty: 8 }] });
@@ -71,6 +75,13 @@ describe('who the jail guards change the quest for', () => {
         expect(guardRations(at(S.GUARD_DRUNK, 20, [], [[LOBSTER, 100]], 4))).toMatchObject({ items: [{ qty: 3 }] });
         expect(guardRations(at(S.GUARD_DRUNK, 20, [], [[LOBSTER, 100]], 1))).toBeNull();
         expect(decideJailbreak(at(S.TIED_KELI, 20, KIT, [[LOBSTER, 100]])).kind).toBe('custom');
+    });
+
+    test('whatever food was drawn is eaten, and nothing the quest needs is', () => {
+        const foods = princeali.sustain?.foods ?? [];
+        const parts: string[] = Object.values(PA_ITEM).map(item => item.name);
+        expect(QUEST_RATIONS.filter(food => !foods.includes(food))).toEqual([]);
+        expect(foods.filter(food => parts.includes(food))).toEqual([]);
     });
 
     test('nobody is sent to make food for this quest', () => {
@@ -154,7 +165,7 @@ async function run(step: QuestStep | null): Promise<boolean> {
 }
 
 describe('inside the jail house', () => {
-    test("a hunted account talks behind the shut door, and again when a guard's blow cut the talk short", async () => {
+    test("a low account talks behind the shut door, and again when a guard's blow cut the talk short", async () => {
         const w = house({ pack: [{ id: I.SOFT_CLAY.id, count: 1 }], blows: 1 });
         expect(await run(takeKeyPrint(at(S.SPOKEN_OSMAN, 20, [[I.SOFT_CLAY.id, 1]])))).toBe(true);
         expect(w.talks.length).toBe(2);
@@ -171,7 +182,7 @@ describe('inside the jail house', () => {
         expect(w.doorOpen).toBe(false);
     });
 
-    test('an account the guards leave alone uses its rope once a pass and leaves the door as it is', async () => {
+    test('a strong account uses its rope once a pass and leaves the door as it is', async () => {
         const w = house({ pack: [{ id: I.ROPE.id, count: 2 }], blows: 1 });
         await run(decideJailbreak(at(S.GUARD_DRUNK, 80, KIT)));
         expect(w.ropeUses).toBe(1);
