@@ -5,14 +5,14 @@
 
 # Bundled scripts
 
-- Scripts: 79. Categories: 22.
+- Scripts: 80. Categories: 22.
 - Source: [`src/bot/scripts/`](../src/bot/scripts/). API: [scripting API](API.md).
 - Settings are the parameters the panel exposes before a script starts.
 
 ## Contents
 
 - [Agility](#agility) — 4
-- [Combat](#combat) — 15
+- [Combat](#combat) — 16
 - [Cooking](#cooking) — 2
 - [Crafting](#crafting) — 8
 - [Firemaking](#firemaking) — 1
@@ -481,6 +481,34 @@ Four-player Kalphite Queen trips with a shared dragon mace and magic shortbow lo
 | Setting | Type | Default | Notes |
 |---|---|---|---|
 | `team` | string | `""` | Four account names |
+
+### MagicAxeHut
+
+Narrow melee XP camp fighter: the Wilderness magic axe hut, the Taverley Dungeon magic axes or the Waterfall Dungeon fire giants. A two-batch timer-clear prayer cycle keeps Ultimate Strength, Incredible Reflexes and Protect from Melee up without spending prayer points, with super attack/strength upkeep, minimum-of-melee style, and a continuous weapon-speed attack loop.
+
+- Tags: `combat`, `melee`, `magic-axe`, `prayer-flick`, `xp`
+
+| Setting | Type | Default | Notes |
+|---|---|---|---|
+| `spot` | string | `"Magic axe hut"` | Camp — one of: Magic axe hut, Taverley dungeon, Fire giant dungeon, Start position, Custom |
+| `target` | string | `"Magic axe"` | Monster (custom only) — one of: Magic axe, Fire giant |
+| `coordinates` | tile | `{"x":3191,"z":3960,"level":0}` | Custom spot (x,z) |
+| `leashRadius` | number (1–30) | `6` | Leash radius (tiles) |
+| `roamRadius` | number (0–20) | `12` | Roam radius when the leash is empty |
+| `meleeStyle` | string | `"minimum"` | Melee style — one of: minimum, attack, strength, defence, controlled |
+| `prayerFlick` | string | `"Protect"` | Prayer mode — one of: Protect, Always, Off, Same tick, Two-tick |
+| `usePotions` | boolean | `true` | Drink super attack/strength |
+| `useSpecial` | boolean | `false` | Use special attacks |
+| `loadout` | string | `""` | Loadout — one of:  |
+| `banking` | string | `"Auto"` | Bank when out of supplies — one of: Off, Auto, Ardougne |
+| `bankLocation` | string | `"Nearest"` | Bank location — one of: Nearest, Varrock East, Varrock West, Al Kharid, Draynor, Falador East, Falador West, Edgeville, Seers, Catherby, Yanille, Ardougne West, Ardougne East, Canifis, Shilo Village, Zanaris, Fishing Guild, Legends Guild, Shantay Pass, Mage Arena, Grand Tree, Duel Arena |
+| `bankEveryMinutes` | number (0–120) | `0` | Bank every N minutes |
+| `food` | string | `""` | Emergency food |
+| `foodQuantity` | number (0–20) | `6` | Food quantity |
+| `eatAtHp` | number (10–90) | `50` | Eat at HP % |
+| `superQuantity` | number (0–9) | `5` | Super potion quantity |
+| `prayerQuantity` | number (0–8) | `1` | Prayer potion quantity |
+| `diagnostics` | boolean | `false` | Timing diagnostics |
 
 ### MossGiant
 
