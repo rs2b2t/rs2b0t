@@ -3,8 +3,11 @@ import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
+import { Input } from '../../../../../input/Input.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
+import { opIndex } from '../../../../model/Interactable.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
+import { FreeHold } from '../../../../prayer/freeHold.js';
 import { Prayer } from '../../../../prayer/Prayer.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { clearBoxes } from '../../exec/prompts.js';
@@ -266,16 +269,26 @@ async function fight(arm: DemonArm, log: Log): Promise<string | null> {
     let bittenAt = 0;
     let toldAt = 0;
     let cornered = '';
+    /** The demon the bow is on, attacked again behind every renewal. */
+    let struck: Npc | null = null;
+    // Why: a renewal drops a spell that waits for its turn, so none is sent from a cast's click until its runes are gone.
+    const castWaits = (): boolean => arm.spell !== undefined && lastClick > lastShot && performance.now() - lastClick < (arm.every + 3) * TICK_MS;
+    FreeHold.start(prayer, {
+        quiet: castWaits,
+        after: () => {
+            if (struck) Input.interactNpc(struck.index, opIndex(struck.snap.ops, 'Attack'));
+        }
+    });
     while (!stopped()) {
         if (!inArena(here())) return `already out of it, with the demon at ${demonHp}/${DEMON_HP}`;
         // Why: the demon is put down only once Garkor's line is continued, and a level's message would stand over the fight.
         await clearBoxes();
         if (await sipPrayer(false, DRINK_AT)) lastClick = 0;
-        if (!Prayer.active(prayer)) {
+        if (!FreeHold.up(prayer)) {
             offSince ||= performance.now();
             await Prayer.set(prayer, true);
         }
-        if (Prayer.active(prayer)) offSince = 0;
+        if (FreeHold.up(prayer)) offSince = 0;
         if (performance.now() - bittenAt >= BITE_TICKS * TICK_MS && (await demonBite())) {
             bittenAt = performance.now();
             lastClick = 0;
@@ -310,6 +323,7 @@ async function fight(arm: DemonArm, log: Log): Promise<string | null> {
         }
         const demon = ownDemon(demonsInView(), refused);
         if (!demon) {
+            struck = null;
             const gone = demonGone(met >= 0, ++unseen, demonHp, arm.maxHit);
             if (gone === 'dead') {
                 log(`the Jungle Demon is down after ${Math.round((now - start) / 1000)}s, with ${shots} shots and ${doses} doses left`);
@@ -342,6 +356,7 @@ async function fight(arm: DemonArm, log: Log): Promise<string | null> {
             demonHpSeen = true;
         }
         if (at && at.distanceTo(centre) <= MELEE_REACH && cornered !== `${at} ${centre}`) {
+            struck = null;
             await clickWalk(stepOff(at, centre), () => (here()?.distanceTo(centre) ?? 0) > MELEE_REACH + 1, 4000);
             const then = here();
             // Why: with no way off from here the account shoots on, and the hitpoints' leave line stands.
@@ -352,8 +367,13 @@ async function fight(arm: DemonArm, log: Log): Promise<string | null> {
         if (demonHp > 0 && attackDue(arm, performance.now(), lastClick, lastShot)) {
             mark = GameMessages.mark();
             clicked = demon.index;
-            if (arm.spell) await Game.castOnNpc(arm.spell, demon);
-            else await demon.interact('Attack');
+            if (arm.spell) {
+                FreeHold.renew();
+                await Game.castOnNpc(arm.spell, demon);
+            } else {
+                struck = demon;
+                await demon.interact('Attack');
+            }
             lastClick = performance.now();
         }
         await Execution.delayTicks(1);
@@ -376,7 +396,12 @@ async function killCounted(): Promise<boolean> {
 /** The fight, then a teleport straight out however it ended; true when the journal counts the kill. */
 async function shootDown(arm: DemonArm, log: Log): Promise<LegEnd> {
     log(`the Jungle Demon: Protect from Magic held, ${arm.name} (max ${arm.maxHit}, ${Math.round(arm.hit * 100)} in 100 land), ${shotsLeft(arm)} shots for a kill priced at ${arm.shots}, ${heldDoses()} doses`);
-    const why = await fight(arm, log);
+    let why: string | null;
+    try {
+        why = await fight(arm, log);
+    } finally {
+        await FreeHold.end();
+    }
     const won = !why && (await killCounted());
     if (stopped()) return 'later';
     await leaveArena(won ? 'the Jungle Demon is dead' : why ?? "the demon is gone and the journal has not moved: the kill was not this account's", log);

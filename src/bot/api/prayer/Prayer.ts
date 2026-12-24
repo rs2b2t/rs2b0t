@@ -39,6 +39,12 @@ function def(name: string): PrayerDef | null {
     return PRAYERS[name.trim().toLowerCase()] ?? null;
 }
 
+/** Press a prayer's button and return at once; the server's varp says a tick later whether it took. */
+export function pressPrayer(name: string): boolean {
+    const d = def(name);
+    return d !== null && actions.ifButton(d.com);
+}
+
 /**
  * Prayer points and the protection prayers.
  * @see docs/reference/api-skills.md#prayer

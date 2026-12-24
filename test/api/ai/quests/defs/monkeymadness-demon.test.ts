@@ -22,8 +22,8 @@ const KITESHIELD = 1201;
 const STACKS = [LAW, AIR, FIRE, 558, RUNE_ARROW];
 const ARENA = { x: 2702, z: 9173, level: 1 };
 const VARROCK = { x: 3185, z: 3440, level: 0 };
-/** Ranged 75's kit: the bow, 110 arrows for the 84 the kill is priced at, a potion over its 2 doses, and Varrock Teleport twice. */
-const KIT = { [SIGIL]: 1, [BOW]: 1, [RUNE_ARROW]: 110, [LAW]: 2, [AIR]: 6, [FIRE]: 2, [RING]: 1, [POTION]: 4, [LOBSTER]: 16 };
+/** Ranged 75's kit: the bow, 110 arrows for the 84 the kill is priced at, the spare potion and one more, and Varrock Teleport twice. */
+const KIT = { [SIGIL]: 1, [BOW]: 1, [RUNE_ARROW]: 110, [LAW]: 2, [AIR]: 6, [FIRE]: 2, [RING]: 1, [POTION]: 2, [LOBSTER]: 18 };
 
 const counts = (items: Record<number, number>): Map<number, number> => new Map(Object.entries(items).map(([id, n]) => [Number(id), n]));
 
@@ -70,22 +70,22 @@ describe("the Jungle Demon's kit", () => {
     test('is the arm, its shots, the doses of its price and a teleport, then the sigil is worn from the bank', () => {
         const step = decide({ pack: { [SIGIL]: 1 }, bank: { [BOW]: 1, [RUNE_ARROW]: 900, [LAW]: 50, [AIR]: 90, [FIRE]: 90, [RING]: 1, [POTION]: 9, [LOBSTER]: 99 } });
         const drawn = step.kind === 'withdraw' ? Object.fromEntries(step.items.map(({ id, qty }) => [id, qty])) : {};
-        expect(drawn).toEqual({ [BOW]: 1, [RUNE_ARROW]: 110, [LAW]: 2, [AIR]: 6, [FIRE]: 2, [RING]: 1, [POTION]: 4, [LOBSTER]: 17 });
+        expect(drawn).toEqual({ [BOW]: 1, [RUNE_ARROW]: 110, [LAW]: 2, [AIR]: 6, [FIRE]: 2, [RING]: 1, [POTION]: 2, [LOBSTER]: 18 });
         expect(decide({ pack: KIT })).toMatchObject(FIGHT);
         expect(decide({ pack: KIT, tile: { ...MM_TILE.garkor } })).toMatchObject({ name: 'Monkey Madness: home for the demon kit' });
     });
 
     test('leaves the slots of what comes off for the bow', () => {
         const worn = [PLATEBODY, KITESHIELD, 1079, 1163];
-        const full = { ...KIT, [LOBSTER]: 17 };
+        const full = { ...KIT, [LOBSTER]: 19 };
         expect(decide({ pack: full })).toMatchObject(FIGHT);
         const step = decide({ pack: full, worn });
         const caps = step.kind === 'deposit' ? step.caps : [];
         const keepIds = step.kind === 'deposit' ? step.keepIds : [];
-        expect(caps).toEqual([{ id: LOBSTER, qty: 13 }]);
+        expect(caps).toEqual([{ id: LOBSTER, qty: 15 }]);
         expect(keepIds).toContain(BOW);
         expect(keepIds).toContain(RUNE_ARROW);
-        expect(decide({ pack: { ...full, [LOBSTER]: 13 }, worn })).toMatchObject(FIGHT);
+        expect(decide({ pack: { ...full, [LOBSTER]: 15 }, worn })).toMatchObject(FIGHT);
     });
 
     test('is not begun with nothing that wins: the wait names what would', () => {

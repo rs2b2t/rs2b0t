@@ -8,6 +8,7 @@ import { Game } from '../../../../game/Game.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs, type Loc } from '../../../../locs/Locs.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
+import { FreeHold } from '../../../../prayer/freeHold.js';
 import { Prayer } from '../../../../prayer/Prayer.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
@@ -20,7 +21,7 @@ import { openDialogue, type NpcStop } from '../../exec/primitives.js';
 import type { ProtectionKind, QuestPocket } from '../../engine/types.js';
 import { QUEST_FOOD_ITEMS } from '../../food.js';
 import { PRAYER_POTION_IDS, PROTECTION_NAME, PROTECT_LEVEL, prayerUpkeep } from '../../prayer.js';
-import { MM_GREEGREES, MM_OBJ, inAtollUnder, inTempleBasement, inTrapDungeon, inTrapdoorBox, inVillage, onAtoll } from './areas.js';
+import { MM_GREEGREES, MM_OBJ, MM_TILE, inAtollUnder, inTempleBasement, inTrapDungeon, inTrapdoorBox, inVillage, onAtoll } from './areas.js';
 import { dosePoints, prayerDoses } from './kit.js';
 
 export type Log = (m: string) => void;
@@ -242,7 +243,7 @@ export async function sipPrayer(topUp: boolean, at = 10): Promise<boolean> {
 export async function protect(kind: ProtectionKind, log: Log): Promise<boolean> {
     const name = PROTECTION_NAME[kind];
     for (let click = 0; click < 3; click++) {
-        if (Prayer.active(name)) return true;
+        if (FreeHold.up(name)) return true;
         if (Prayer.max() < PROTECT_LEVEL[kind]) return false;
         if (Prayer.points() <= 0 && !(await sipPrayer(false))) {
             log(`${name}: no prayer points and no dose`);
@@ -267,12 +268,22 @@ export function protectionAt(t: WorldTile | null): ProtectionKind | null {
     return null;
 }
 
+/** Tiles from either end of the trap dungeon's walk within which its clicks are on a ladder or on Zooknock. */
+const ENDS = 10;
+
+/** Between the trap dungeon's two ends, where every click is a plain walk and a press on the prayer costs none of them. */
+export function inCorridor(t: WorldTile | null): boolean {
+    return t !== null && inTrapDungeon(t) && MM_TILE.ladderUp.distanceTo(t) > ENDS && MM_TILE.zooknock.distanceTo(t) > ENDS;
+}
+
 // Why: the walker runs `Sustain` every step, so the keeper rides on it: food at 60%, the zone's protection up and drunk for, chained to the host's own upkeep.
+// Why: the trap dungeon's walk is some 1,100 ticks there and back, and Protect from Melee held plainly over it is 225 points.
 
 /** Hold the atoll's upkeep for a leg; the returned function ends it. */
 export function keeper(log: Log): () => Promise<void> {
     const host = Sustain.hook;
     let current: ProtectionKind | null = null;
+    FreeHold.start(PROTECTION_NAME.melee, { quiet: () => !inCorridor(here()) });
     Sustain.set(async () => {
         if (host) await host();
         if (Skills.hpFraction() < ATOLL_EAT) await eatOne();
@@ -281,11 +292,12 @@ export function keeper(log: Log): () => Promise<void> {
         current = want;
         if (want && Prayer.max() >= PROTECT_LEVEL[want]) {
             if (Prayer.points() <= 10) await sipPrayer(false);
-            if (!Prayer.active(PROTECTION_NAME[want])) await protect(want, log);
+            if (!FreeHold.up(PROTECTION_NAME[want])) await protect(want, log);
         }
     });
     return async () => {
         Sustain.set(host);
+        await FreeHold.end();
         if (current) await unprotect(current);
     };
 }

@@ -26,6 +26,8 @@ const BAD_LUCK = 2.33;
 const KILL_TICKS_MAX = 1700;
 /** Ticks the prayer is held before the first shot: the sigil's delay, its cutscene and Garkor's line. */
 const CUTSCENE_TICKS = 60;
+/** Ticks a point of a renewed prayer is priced at. */
+const RENEWED_POINT_TICKS = 20;
 export const SPARE_DOSES = 4;
 const DEFAULT_RATE = 4;
 
@@ -199,8 +201,10 @@ export function lowestLevels(): { ranged: number; magic: number } {
     return lowest ??= { ranged: first('ranged'), magic: first('magic') };
 }
 
+// Why: the prayer is renewed through the fight and costs nothing while the ticks are kept, so the kill is priced at a point every 20 ticks for the ones that are not; before the first shot it is held plainly.
+
 /** Prayer potion doses that hold Protect from Magic through a kill of `ticks`: what it drains over the bar, and a potion spare. */
 export function demonDoses(prayerLevel: number, ticks: number): number {
-    const points = Math.ceil((ticks + CUTSCENE_TICKS) / PRAYER_DRAIN_TICKS) - prayerLevel;
+    const points = Math.ceil(ticks / RENEWED_POINT_TICKS) + Math.ceil(CUTSCENE_TICKS / PRAYER_DRAIN_TICKS) - prayerLevel;
     return Math.max(Math.ceil(points / dosePoints(prayerLevel)), 0) + SPARE_DOSES;
 }

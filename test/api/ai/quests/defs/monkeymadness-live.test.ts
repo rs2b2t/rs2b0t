@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 
 import { actions, reader } from '#/bot/adapter/ClientAdapter.js';
-import { protect, sipOutcome, sipPrayer } from '#/bot/api/ai/quests/defs/monkeymadness/live.js';
+import { MM_TILE } from '#/bot/api/ai/quests/defs/monkeymadness/areas.js';
+import { inCorridor, keeper, protect, sipOutcome, sipPrayer } from '#/bot/api/ai/quests/defs/monkeymadness/live.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
+import { Game } from '#/bot/api/game/Game.js';
 import { Inventory, type InvItem } from '#/bot/api/inventory/Inventory.js';
 import { Prayer } from '#/bot/api/prayer/Prayer.js';
 import { Modals } from '#/bot/api/ui/widgets/Modals.js';
+import { BotHost } from '#/bot/runtime/BotHost.js';
 
 afterEach(() => mock.restore());
 
@@ -100,5 +103,40 @@ describe('a protection prayer', () => {
         const state = server({ points: 40, doses: 0, late: 3 });
         expect(await protect('missiles', () => {})).toBe(true);
         expect(state).toMatchObject({ clicks: 1, praying: true });
+    });
+});
+
+// Why: a press drops the click on the ladder or on Zooknock, so the renewals stay off both ends of the walk.
+describe('the trap dungeon is walked under a renewed prayer', () => {
+    test.each([
+        ['at the foot of the ladder', MM_TILE.ladderUp, false],
+        ['ten tiles along', MM_TILE.ladderUp.translate(-10, 0), false],
+        ['past them', MM_TILE.ladderUp.translate(-11, 0), true],
+        ['beside Zooknock', MM_TILE.zooknock.translate(3, 0), false],
+        ['in the village above', MM_TILE.ladderDown, false]
+    ])('%s: %s', (_, tile, renewed) => {
+        expect(inCorridor(tile)).toBe(renewed);
+    });
+
+    test('for the length of the leg and no longer', async () => {
+        const listen = spyOn(BotHost, 'addTickListener');
+        spyOn(Prayer, 'active').mockReturnValue(true);
+        spyOn(Prayer, 'points').mockReturnValue(40);
+        spyOn(Prayer, 'set').mockResolvedValue(true);
+        spyOn(reader, 'modals').mockReturnValue({ main: -1, chat: -1, side: -1 } as ReturnType<typeof reader.modals>);
+        const press = spyOn(actions, 'ifButton').mockReturnValue(true);
+        let at = MM_TILE.ladderUp;
+        spyOn(Game, 'tile').mockImplementation(() => at);
+        const stop = keeper(() => {});
+        const tick = listen.mock.calls[0][0];
+        tick();
+        expect(press).not.toHaveBeenCalled();
+        at = at.translate(-20, 0);
+        tick();
+        expect(press).toHaveBeenCalledTimes(2);
+        spyOn(Execution, 'delayTicks').mockResolvedValue();
+        await stop();
+        tick();
+        expect(press).toHaveBeenCalledTimes(2);
     });
 });

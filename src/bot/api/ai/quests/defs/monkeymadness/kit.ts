@@ -10,8 +10,8 @@ import { MM_GREEGREES, MM_OBJ, inAway } from './areas.js';
 export const ATOLL_FOOD = 18;
 /** Food below which a trip to the islands is not started. */
 export const ATOLL_FOOD_MIN = 10;
-/** Prayer potions a trip takes when the bank has them: Protect from Missiles in the ravine, Protect from Melee under the temple and in the trap dungeon. */
-export const ATOLL_PRAYER = 4;
+/** Prayer potions a trip takes when the bank has them: Protect from Missiles in the ravine and Protect from Melee under the temple. The trap dungeon's walk renews its own and hardly drinks. */
+export const ATOLL_PRAYER = 2;
 /** Food under which the trap dungeon's walk in turns back. */
 export const DUNGEON_FOOD_FLOOR = 4;
 // Why: the ravine wait, then about 4 of the jail guards' punches of a fifth of the hitpoints each on the way out of the cell.

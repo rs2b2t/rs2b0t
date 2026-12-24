@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import {
     armLines, armWanted, bestArm, comesOff, couldWin, demonDoses, killTicks, lowestLevels, repriced, shotsPaid, type DemonArm
 } from '#/bot/api/ai/quests/defs/monkeymadness/demonShot.js';
+import { dosePoints } from '#/bot/api/ai/quests/defs/monkeymadness/kit.js';
 
 const MAGIC_SHORTBOW = 861;
 const YEW_SHORTBOW = 857;
@@ -128,9 +129,16 @@ describe('the arm the account takes', () => {
     });
 });
 
+// Why: the renewed prayer cost no point over a kill of 932 ticks, so a point every 20 is for ticks that come late.
 test('the doses follow the kill, with a potion to spare', () => {
-    expect(demonDoses(43, 252)).toBe(6);
-    expect(demonDoses(43, 537)).toBe(9);
-    expect(demonDoses(43, 1415)).toBe(19);
+    expect(demonDoses(43, 252)).toBe(4);
+    expect(demonDoses(43, 537)).toBe(4);
+    expect(demonDoses(43, 1415)).toBe(7);
+    expect(demonDoses(37, 600)).toBe(5);
+    expect(demonDoses(70, 1500)).toBe(5);
     expect(demonDoses(99, 252)).toBe(4);
+});
+
+test('a kill of 400 ticks is paid for with the spare potion, even with the prayer held plainly', () => {
+    expect(43 + demonDoses(43, 400) * dosePoints(43)).toBeGreaterThanOrEqual((400 + 60) / 5);
 });
