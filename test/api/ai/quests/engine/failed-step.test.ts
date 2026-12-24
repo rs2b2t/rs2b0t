@@ -924,3 +924,32 @@ test('only a step that worked and changed the pack is done, so that nothing need
     await engine.execute();
     expect(engine.takeStepDone()).toBe(false);
 });
+
+test('a melee quest draws and wields a banked blade before it starts, and a refused wield does not hold it', async () => {
+    const { engine, state, host } = fixture();
+    const { items } = runemysteries.record;
+    const { coinFloat, melee } = runemysteries;
+    restores.push(() => { runemysteries.record.items = items; runemysteries.coinFloat = coinFloat; runemysteries.melee = melee; });
+    runemysteries.record.items = [];
+    runemysteries.coinFloat = 0;
+    runemysteries.melee = true;
+    state.picked = new Set(['runemysteries']);
+    const steps: string[] = [];
+    host.noteState = (_rows, _id, desc) => { steps.push(desc); };
+    let drawn = false;
+    const blade = { id: 1333, name: 'Rune scimitar', count: 1, slot: 0, comId: 3214, ops: ['Wield'] };
+    const spies = [
+        spyOn(Bank, 'items').mockImplementation(() => drawn ? [] : [blade]),
+        spyOn(Bank, 'withdrawXById').mockImplementation(async () => { drawn = true; return true; }),
+        spyOn(Inventory, 'items').mockImplementation(() => drawn ? [new InvItem(blade)] : []),
+        spyOn(Equipment, 'items').mockReturnValue([new InvItem({ id: 1381, name: 'Staff of air', count: 1, slot: 3, comId: 1688, ops: [] })]),
+        spyOn(Equipment, 'equip').mockResolvedValue(false)
+    ];
+    restores.push(...spies.map(spy => () => spy.mockRestore()));
+    state.bankOpen = true;
+    engine['refreshBankCounts']();
+    state.bankOpen = false;
+    engine['provisioned'].delete('runemysteries');
+    await execute(engine, 3);
+    expect(steps.filter(step => !step.startsWith('checking'))).toEqual(['withdraw Rune scimitar×1', 'equip Rune scimitar', 'gather ore']);
+});

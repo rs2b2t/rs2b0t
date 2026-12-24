@@ -34,6 +34,7 @@ import { resumePreparation } from './resumePreparation.js';
 import type { QuestIncident, QuestModule, QuestProgress, QuestSnapshot, QuestStep } from './types.js';
 import { NO_PROGRESS_PARK, NO_PROGRESS_WARN, ProgressWatchdog, carriedSignature, progressSignature } from './watchdog.js';
 import { PRAYER_POTION, prayerUpkeep } from '../prayer.js';
+import { bladeForHand } from '../weapons.js';
 import { FAIL_WARN, StepTracker, formatDuration, formatTile, invDelta } from './trace.js';
 import { GameMessages } from '../../../chatbox/gameMessages.js';
 import { QuestBankReset } from './recovery.js';
@@ -74,6 +75,9 @@ const RETREAT_GIVE_UP = 4;
 
 /** Bank trips to try emptying the pack before a quest starts on whatever it is carrying. */
 const FRESH_GIVE_UP = 3;
+
+/** Steps to spend on a blade for the fights, one to draw it and one to wield it; a refused wield must not hold the quest. */
+const ARM_TRIES = 2;
 
 /** How long a tile whose banks the planner routed to is not asked again after another failed bank walk. */
 const ROUTABLE_RECHECK_MS = 60_000;
@@ -180,6 +184,7 @@ export class QuestEngine implements Task {
     private readonly freshenTries = new Map<string, number>();
     private readonly foodDrawn = new Set<string>();
     private readonly potionsDrawn = new Set<string>();
+    private readonly armTries = new Map<string, number>();
     private readonly coinsDrawn = new Set<string>();
     private readonly foodRedrawn = new Set<string>();
     private readonly bankedDraws = new Map<string, Map<number, number>>();
@@ -599,7 +604,9 @@ export class QuestEngine implements Task {
                     potionFloat = { name: PRAYER_POTION, qty: potionPlan.qty };
                 }
             }
-            const extras = [coinFloat, foodFloat, potionFloat].filter((w): w is { name: string; qty: number } => w !== null);
+            const arm = module.melee && (this.armTries.get(id) ?? 0) < ARM_TRIES ? bladeForHand(snap) : null;
+            const blade = arm && !arm.inPack ? { name: arm.blade.name, id: arm.blade.id, qty: 1 } : null;
+            const extras = [coinFloat, foodFloat, potionFloat, blade].filter((w): w is { name: string; qty: number; id?: number } => w !== null);
             const needsBankSnapshot = plan.blocked.length > 0 || plan.gather.length > 0 || !coinPlan.drawn
                 || (foodReady && foodItem && module.food && !this.foodDrawn.has(id) && (snap.inv.get(foodItem.toLowerCase()) ?? 0) < module.food)
                 || (module.pray?.potions && !this.potionsDrawn.has(id) && (snap.inv.get(PRAYER_POTION.toLowerCase()) ?? 0) < module.pray.potions);
@@ -615,7 +622,11 @@ export class QuestEngine implements Task {
                 this.host.noteState(blk, null, `parked: ${plan.blocked.join(', ')}`, this.noProgressCount, this.parked.size);
                 return;
             } else if (plan.withdraw.length > 0 || extras.length > 0) {
+                if (blade) this.armTries.set(id, (this.armTries.get(id) ?? 0) + 1);
                 step = { kind: 'withdraw', items: [...plan.withdraw, ...extras], bank: bankFor(module) };
+            } else if (arm) {
+                this.armTries.set(id, (this.armTries.get(id) ?? 0) + 1);
+                step = { kind: 'equip', item: arm.blade.name };
             } else if (plan.satisfied) {
                 // Why: with food held back the quest isn't provisioned yet, and closing the block here would retire it for the run.
                 if (foodReady) {
@@ -1132,6 +1143,7 @@ export class QuestEngine implements Task {
         this.foodRedrawn.delete(id);
         this.bankedDraws.delete(id);
         this.bankedDrawFailed.delete(id);
+        this.armTries.delete(id);
         this.roomNotes.clear();
     }
 

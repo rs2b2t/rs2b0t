@@ -439,6 +439,7 @@ export const goblindiplomacy: QuestModule = {
         return ['goblin mail', 'dye', 'woad', 'redberries', 'onion', 'coins', ...combatFoodNames().map(name => name.toLowerCase())];
     },
     grind: ['Goblin'],
+    melee: true,
     gather: {
         'goblin mail': goblinMailGatherStep,
         'orange dye': snap => bankedDyeSupplies(snap, 'Orange dye') ?? (customStep('make orange dye', makeOrangeDye)),

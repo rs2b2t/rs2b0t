@@ -1,11 +1,14 @@
 import { describe, expect, test } from 'bun:test';
+import { ITEM_DB } from '#/bot/data/itemdb.js';
+import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import {
     MELEE_WEAPONS,
     bankedWeapon,
     heldWeapon,
     wieldable,
     PICKAXES,
-    bankedPickaxe
+    bankedPickaxe,
+    bladeForHand
 } from '#/bot/api/ai/quests/weapons.js';
 
 const done = (): boolean => true;
@@ -108,5 +111,38 @@ describe('pickaxes ride the same tiers', () => {
 
     test('a pickaxe is never offered as a weapon to fight with', () => {
         expect(MELEE_WEAPONS.some(w => w.name.includes('pickaxe'))).toBe(false);
+    });
+});
+
+describe('a blade for an idle hand', () => {
+    const id = (name: string): number => ITEM_DB.find(r => r.name === name)!.id;
+    const snap = (worn: string[], pack: string[], bank: string[], attack = 40): QuestSnapshot => ({
+        journal: 'notStarted', noProgress: 0, bankCoins: 0, bankKnown: true, attack,
+        inv: new Map(pack.map(name => [name.toLowerCase(), 1])), invIds: new Map(pack.map(name => [id(name), 1])),
+        worn: new Set(worn.map(name => name.toLowerCase())), wornIds: new Set(worn.map(id)),
+        bankIds: new Map(bank.map(name => [id(name), 1]))
+    });
+    const pick = (s: QuestSnapshot) => {
+        const arm = bladeForHand(s);
+        return arm && [arm.blade.name, arm.inPack];
+    };
+
+    test('an empty hand and a staff get the best blade of pack and bank', () => {
+        expect(pick(snap([], ['Iron scimitar'], ['Adamant scimitar', 'Rune mace']))).toEqual(['Rune mace', false]);
+        expect(pick(snap(['Staff of air'], ['Rune scimitar'], ['Adamant scimitar']))).toEqual(['Rune scimitar', true]);
+        expect(pick(snap(['Staff of air'], [], ['Rune scimitar', 'Steel longsword'], 5))).toEqual(['Steel longsword', false]);
+        expect(pick(snap([], [], []))).toBeNull();
+    });
+
+    test('a hand that holds a weapon keeps it', () => {
+        for (const held of ['Iron sword', 'Rune 2h sword', 'Magic shortbow', 'Excalibur']) {
+            expect(pick(snap([held], [], ['Rune scimitar']))).toBeNull();
+        }
+    });
+
+    test('a staff stays while the pack has runes to cast with', () => {
+        const mage = snap(['Staff of air'], [], ['Rune scimitar']);
+        mage.inv.set('mind rune', 100);
+        expect(pick(mage)).toBeNull();
     });
 });

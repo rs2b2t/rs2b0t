@@ -125,6 +125,23 @@ export function bestBanked(snap: QuestSnapshot): MeleeWeapon | null {
     return snap.bankKnown ? bankedWeapon(snap.bankIds, attackOf(snap), questDone) : null;
 }
 
+/** The hand needs a blade when it is empty, or holds a staff with no runes in the pack to cast with. */
+function handIdle(snap: QuestSnapshot): boolean {
+    const hand = ITEM_DB.find(r => r.slot === 'righthand' && (snap.wornIds?.has(r.id) ?? false));
+    return !hand || (/staff/i.test(hand.name) && ![...snap.inv.keys()].some(name => name.endsWith(' rune')));
+}
+
+// Why: a blade or a bow already in the hand stays, as which of two weapons suits the account is its owner's choice.
+
+/** The best owned blade for an idle hand, and whether the pack has it already; null when the hand is armed or nothing is owned. */
+export function bladeForHand(snap: QuestSnapshot): { blade: MeleeWeapon; inPack: boolean } | null {
+    if (!handIdle(snap)) return null;
+    const held = packWeapon(snap);
+    const banked = bestBanked(snap);
+    const blade = MELEE_WEAPONS.find(w => w.id === held?.id || w.id === banked?.id);
+    return blade ? { blade, inPack: blade.id === held?.id } : null;
+}
+
 // Why: some fight loops resolve a weapon with no snapshot to hand, so the live pack, worn set and bank stand in for one.
 
 /** The best weapon this account may wield, read from the live pack and worn set. */
