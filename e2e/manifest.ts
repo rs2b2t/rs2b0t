@@ -104,6 +104,14 @@ export const CASES: readonly Case[] = [
         note: 'Two fresh local accounts negotiate a no-stake obstacle duel, dig clue3554, forfeit, open the casket outside and bank the reward. Both players retain their starting HP. Saves logs and screenshots.'
     },
     {
+        id: 'potionmaker-throughput-live',
+        harness: 'potionmaker-throughput-live.ts',
+        covers: { scripts: ['PotionMaker'] },
+        status: 'unvetted',
+        budgetMin: 5,
+        note: 'Varrock West stocked with 1200 guam, vials of water and eye of newt: default settings (instant bank leg) report potions/min and Herblore XP/hr. FAST_BANK=0 runs the confirmed route for a baseline.'
+    },
+    {
         id: 'potionmaker-empty-secondary-live',
         harness: 'potionmaker-empty-secondary-live.ts',
         covers: { scripts: ['PotionMaker'] },
