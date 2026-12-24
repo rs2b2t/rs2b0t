@@ -8,10 +8,15 @@ import { takeFromHouse } from './east.js';
 export const AEMAD = { npc: 'Aemad', anchor: PC_TILE.AEMAD };
 export const JATIX = { npc: 'Jatix', anchor: PC_TILE.JATIX };
 export const WYDIN = { npc: 'Wydin', anchor: PC_TILE.WYDIN };
+export const HECKEL = { npc: 'Heckel Funch', anchor: PC_TILE.HECKEL };
 
 const ROPE_PRICE = 60;
 const PESTLE_PRICE = 40;
 const CHOCOLATE_PRICE = 60;
+/** Headroom over the 2 to 6 coins the grocer asks for each of his three. */
+const GROCERY_PRICE = 10;
+/** Visits without a sale after which the groceries are found elsewhere. */
+const GROCER_GIVE_UP = 2;
 
 /** One float for all 3 shops, with headroom over their asking prices. */
 const PURSE = 2000;
@@ -130,6 +135,26 @@ export function sourceBucket(snap: QuestSnapshot, qty = BUCKET_TARGET): QuestSte
 
 export const sourceDwellberries = (snap: QuestSnapshot): QuestStep | null =>
     takeSpawn(snap, PC_ITEM.DWELLBERRIES, 1, PC_TILE.DWELLBERRIES);
+
+// Why: Heckel Funch in the Grand Tree is as far from Edmond as the dwellberry spawn and sells chocolate dust and milk besides, which saves the cows, Taverley and Port Sarim.
+// Why: the dwellberries are bought last, so holding them says the visit is over, whatever he had left on the shelf.
+
+/** Chocolate dust, milk and dwellberries in one stop at the gnomes' grocer; null once that is over, or with no coins for it. */
+export function sourceGroceries(snap: QuestSnapshot): QuestStep | null {
+    const over = [PC_ITEM.DWELLBERRIES, PC_ITEM.CHOCOLATY_MILK, PC_ITEM.HANGOVER_CURE].some(item => held(snap, item) > 0);
+    const list = [PC_ITEM.CHOCOLATE_DUST, PC_ITEM.BUCKET_MILK, PC_ITEM.DWELLBERRIES];
+    const coins = held(snap, PC_ITEM.COINS) + banked(snap, PC_ITEM.COINS);
+    if (over || snap.noProgress >= GROCER_GIVE_UP || coins < list.length * GROCERY_PRICE) {
+        return null;
+    }
+    for (const item of list) {
+        const step = buyItem(snap, item, 1, HECKEL, GROCERY_PRICE);
+        if (step) {
+            return step;
+        }
+    }
+    return null;
+}
 
 export const sourceSnapeGrass = (snap: QuestSnapshot): QuestStep | null =>
     takeSpawn(snap, PC_ITEM.SNAPE_GRASS, 1, PC_TILE.SNAPE_GRASS);

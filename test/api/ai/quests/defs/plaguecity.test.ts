@@ -69,7 +69,7 @@ describe('plague city decide — East Ardougne', () => {
     });
 
     test('stage 1 fetches dwellberries, then hands them to Alrena', () => {
-        const fetch = decide(snapshot({ stage: PC_STAGE.STARTED }));
+        const fetch = decide(snapshot({ stage: PC_STAGE.STARTED, bankIds: new Map() }));
         expect(fetch.kind).toBe('grabGround');
         expect(fetch.kind === 'grabGround' && fetch.item).toBe(PC_ITEM.DWELLBERRIES.name);
         const give = decide(snapshot({ stage: PC_STAGE.STARTED, invIds: carrying([PC_ITEM.DWELLBERRIES, 1]) }));
@@ -82,6 +82,37 @@ describe('plague city decide — East Ardougne', () => {
             bankIds: new Map([[PC_ITEM.DWELLBERRIES.id, 3]])
         }));
         expect(step.kind).toBe('withdraw');
+    });
+
+    test('one stop at the gnomes grocer brings the dwellberries, the chocolate and the milk', () => {
+        const purse: [{ id: number }, number] = [PC_ITEM.COINS, 2000];
+        const shop = (...items: [{ id: number }, number][]) => decide(snapshot({ stage: PC_STAGE.STARTED, invIds: carrying(purse, ...items) }));
+        const heckel = { npc: 'Heckel Funch', anchor: { x: 2493, z: 3488, level: 1 } };
+        expect(shop()).toMatchObject({ kind: 'buy', item: 'Chocolate dust', qty: 1, shop: heckel });
+        expect(shop([PC_ITEM.CHOCOLATE_DUST, 1])).toMatchObject({ kind: 'buy', item: 'Bucket of milk', qty: 1, shop: heckel });
+        expect(shop([PC_ITEM.CHOCOLATE_DUST, 1], [PC_ITEM.BUCKET_MILK, 1])).toMatchObject({ kind: 'buy', item: 'Dwellberries', qty: 1, shop: heckel });
+    });
+
+    test('the cure is finished before Alrena gets her dwellberries and before the first way through the sewer', () => {
+        const at = (...items: [{ id: number }, number][]) =>
+            decide(snapshot({ stage: PC_STAGE.STARTED, invIds: carrying([PC_ITEM.COINS, 2000], [PC_ITEM.DWELLBERRIES, 1], ...items) }));
+        expect(at([PC_ITEM.CHOCOLATE_DUST, 1], [PC_ITEM.BUCKET_MILK, 1])).toMatchObject({ kind: 'useOn', product: 'Chocolaty milk' });
+        expect(at([PC_ITEM.CHOCOLATY_MILK, 1])).toMatchObject({ kind: 'grabGround', item: 'Snape grass' });
+        expect(at([PC_ITEM.CHOCOLATY_MILK, 1], [PC_ITEM.SNAPE_GRASS, 1])).toMatchObject({ kind: 'useOn', product: 'Hangover cure' });
+        expect(name(at([PC_ITEM.HANGOVER_CURE, 1]))).toBe('give Alrena the dwellberries');
+    });
+
+    test('a grocer who sells nothing leaves the dwellberries to their spawn and the cure to Bravek', () => {
+        const step = decide(snapshot({ stage: PC_STAGE.STARTED, noProgress: 2 }));
+        expect(step).toMatchObject({ kind: 'grabGround', item: 'Dwellberries' });
+    });
+
+    test('banked groceries are withdrawn rather than bought', () => {
+        const step = decide(snapshot({
+            stage: PC_STAGE.STARTED,
+            bankIds: new Map([[PC_ITEM.COINS.id, 500], [PC_ITEM.CHOCOLATE_DUST.id, 4]])
+        }));
+        expect(step).toMatchObject({ kind: 'withdraw', items: [{ name: 'Chocolate dust', qty: 1 }] });
     });
 
     test('stage 2 asks Edmond about the way in', () => {
