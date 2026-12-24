@@ -175,8 +175,15 @@ describe('the iron bars and the pickaxe, fetched on roads the quest walks anyway
             expect(talkTo(at(KS_STAGE.SPOKEN_RELDO, PIE))).toBe('Thurgo');
             expect(talkTo(at(KS_STAGE.GIVEN_PIE, []))).toBe('Thurgo');
             expect(talkTo(at(KS_STAGE.SPOKEN_THURGO, []))).toBe('Squire');
-            expect(talkTo(at(KS_STAGE.LOOKING_PORTRAIT, PORTRAIT))).toBe('Thurgo');
         }
+        expect(talkTo(decide({ stage: KS_STAGE.LOOKING_PORTRAIT, bankKnown: false, invIds: [...PORTRAIT, ...SMITH_KIT] }))).toBe('Thurgo');
+    });
+
+    test('a run that starts with the portrait looks into the bank for what is missing before it walks to Thurgo', () => {
+        const at = (invIds: [number, number][]) => decide({ stage: KS_STAGE.LOOKING_PORTRAIT, bankKnown: false, invIds: [...PORTRAIT, ...invIds] });
+        expect(at([]).kind).toBe('scanBank');
+        expect(at([[KS_ID.IRON_BAR, 2]]).kind).toBe('scanBank');
+        expect(at([[BRONZE_PICKAXE, 1]]).kind).toBe('scanBank');
     });
 });
 

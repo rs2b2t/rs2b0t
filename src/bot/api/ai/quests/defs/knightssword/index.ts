@@ -38,6 +38,10 @@ function swordStep(snap: QuestSnapshot): QuestStep | null {
 /** Thurgo with a held portrait and what he will want next, a banked portrait withdrawn, else Sir Vyvin's cupboard. */
 function portraitStep(snap: QuestSnapshot, miningLevel: number, smithingLevel: number): QuestStep {
     if (heldId(snap, KS_ID.PORTRAIT) > 0) {
+        // Why: a run that starts here has read no bank, and `materials` would open one after Thurgo for the same things.
+        if (!snap.bankKnown && (heldId(snap, KS_ID.IRON_BAR) < 2 || pickaxeAt(snap, miningLevel))) {
+            return { kind: 'scanBank' };
+        }
         // Why: this is the last time the quest is in Falador, and from Thurgo the bars are a 400 to 530 tile round trip.
         return smithKitFromBank(snap, miningLevel) ?? smithKitFromGround(snap, miningLevel, smithingLevel) ?? talk(THURGO);
     }
