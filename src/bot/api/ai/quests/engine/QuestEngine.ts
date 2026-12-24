@@ -298,6 +298,8 @@ export class QuestEngine implements Task {
         // Apply Skip before the random-event yield so a mid-walk interrupt lands on the next quest instead of spinning on EventSignal.pending().
         const skipEarly = this.host.skipPending();
         if (!skipEarly && EventSignal.pending()) {
+            // Why: a look into the bank leaves it open for the draw, and the event handler can't use one thing on another behind it.
+            if (Bank.isOpen()) await Modals.close();
             await Execution.delayTicks(1);
             return;
         }

@@ -28,7 +28,7 @@ const LOOK: QuestStep = { kind: 'scanBank' };
 
 /** One running quest whose module reads its stage off the journal; `events` holds what reached the server, in order. */
 function fixture(decide: (snap: QuestSnapshot, work: QuestStep) => QuestStep, ignoresPack = false) {
-    const state = { now: 100_000, bankOpen: false, bankCoins: 5000, coins: 0, death: false, short: false, events: [] as string[] };
+    const state = { now: 100_000, bankOpen: false, bankCoins: 5000, coins: 0, death: false, event: false, short: false, events: [] as string[] };
     const work: QuestStep = { kind: 'custom', name: 'talk', run: async () => { state.events.push(state.bankOpen ? 'talk behind the bank' : 'talk'); return true; } };
     const host: QuestHost = {
         log: () => {}, verbose: () => false, foodItem: () => null,
@@ -47,7 +47,7 @@ function fixture(decide: (snap: QuestSnapshot, work: QuestStep) => QuestStep, ig
     restores.push(() => { Object.assign(runemysteries, original); });
     const spies = [
         spyOn(Date, 'now').mockImplementation(() => state.now),
-        spyOn(EventSignal, 'pending').mockReturnValue(false),
+        spyOn(EventSignal, 'pending').mockImplementation(() => state.event),
         spyOn(reader, 'modals').mockReturnValue({ main: -1, side: -1, chat: -1 }),
         spyOn(Bank, 'isOpen').mockImplementation(() => state.bankOpen),
         spyOn(Bank, 'loaded').mockReturnValue(true),
@@ -129,6 +129,19 @@ describe('the bank after a look into it', () => {
         state.bankOpen = false;
         await passes(engine, 1);
         expect(state.events[0]).toBe('journal');
+    });
+});
+
+describe('a random event between the look and the draw', () => {
+    test('finds the bank shut, and the draw needs no second look', async () => {
+        const { engine, state } = fixture(lookDrawTalk);
+        await passes(engine, 1);
+        state.event = true;
+        await passes(engine, 1);
+        expect(state.bankOpen).toBe(false);
+        state.event = false;
+        await passes(engine, 1);
+        expect(state.events).toEqual(['journal', 'open', 'close', 'journal', 'open', 'draw', 'close']);
     });
 });
 
