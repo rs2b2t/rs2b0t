@@ -4,6 +4,7 @@ import { normalizeJournal as normalize } from '../journalText.js';
 import { DirectNavigator } from '../../../../event/webwalk/DirectNavigator.js';
 import { Reachability } from '../../../../event/webwalk/geometry/Reachability.js';
 import Tile from '../../../../geometry/Tile.js';
+import { EventSignal } from '../../../execution/EventSignal.js';
 import { Execution } from '../../../execution/Execution.js';
 import { Game } from '../../../game/Game.js';
 import { GameMessages } from '../../../chatbox/gameMessages.js';
@@ -106,6 +107,9 @@ const FOUND_NOTHING = /you find nothing/i;
 
 /** Long enough for the server to walk the yard's full width before the 4-tick search starts. */
 const CRATE_SEARCH_MS = 30_000;
+/** A repeated search starts beside the crate, so it only waits for the search itself. */
+const CRATE_RETRY_MS = 8_000;
+const CRATE_TRIES = 3;
 
 // Why: talking freezes both boys beside the player, where their gap can stay 2 until the player moves.
 const BROTHER_GAP = 3;
@@ -327,18 +331,24 @@ async function walkVia(waypoints: readonly Tile[], log: (m: string) => void): Pr
     return true;
 }
 
+// Why: every search ends in the kitten or "You find nothing.", so a crate that gave neither was never searched, and passing over the right one costs a second round of the yard.
 async function searchCrate(spot: Tile, found: () => boolean, log: (m: string) => void): Promise<void> {
-    const crate = Npcs.query().where(n => n.id === CRATE_NPC).withinOf(spot, 0).nearest();
-    if (!crate) {
-        log(`gertrudescat: no crate standing at (${spot.x},${spot.z})`);
-        return;
+    for (let attempt = 0; attempt < CRATE_TRIES && !EventSignal.pending(); attempt++) {
+        const crate = Npcs.query().where(n => n.id === CRATE_NPC).withinOf(spot, 0).nearest();
+        if (!crate) {
+            log(`gertrudescat: no crate standing at (${spot.x},${spot.z})`);
+            return;
+        }
+        log(`gertrudescat: searching the crate at (${spot.x},${spot.z})`);
+        const mark = GameMessages.mark();
+        const answered = (): boolean => found() || GameMessages.sawSince(mark, FOUND_NOTHING);
+        if (await crate.interact('Search')
+            && await driveUntil(answered, [], log, attempt === 0 ? CRATE_SEARCH_MS : CRATE_RETRY_MS)) {
+            return;
+        }
+        log(`gertrudescat: the crate at (${spot.x},${spot.z}) gave no answer`);
+        await Execution.delayTicks(1);
     }
-    log(`gertrudescat: searching the crate at (${spot.x},${spot.z})`);
-    const mark = GameMessages.mark();
-    if (!(await crate.interact('Search'))) {
-        return;
-    }
-    await driveUntil(() => found() || GameMessages.sawSince(mark, FOUND_NOTHING), [], log, CRATE_SEARCH_MS);
 }
 
 // Why: this runs the tick after Gerrant's shop closes, and a half-shut shop screen swallows the use with no refusal; the pack is untouched and the wait times out.
