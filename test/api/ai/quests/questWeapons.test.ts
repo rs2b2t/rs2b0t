@@ -1,5 +1,7 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { ITEM_DB } from '#/bot/data/itemdb.js';
+import { Equipment } from '#/bot/api/equipment/Equipment.js';
+import { InvItem } from '#/bot/api/inventory/Inventory.js';
 import { QUEST_DEFS } from '#/bot/api/ai/quests/defs/index.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import {
@@ -123,8 +125,8 @@ describe('a blade for an idle hand', () => {
         worn: new Set(worn.map(name => name.toLowerCase())), wornIds: new Set(worn.map(id)),
         bankIds: new Map(bank.map(name => [id(name), 1]))
     });
-    const pick = (s: QuestSnapshot) => {
-        const arm = bladeForHand(s);
+    const pick = (s: QuestSnapshot, hand: string | null = [...s.worn][0] ?? null) => {
+        const arm = bladeForHand(s, hand);
         return arm && [arm.blade.name, arm.inPack];
     };
 
@@ -138,6 +140,21 @@ describe('a blade for an idle hand', () => {
     test('a hand that holds a weapon keeps it', () => {
         for (const held of ['Iron sword', 'Rune 2h sword', 'Magic shortbow', 'Excalibur']) {
             expect(pick(snap([held], [], ['Rune scimitar']))).toBeNull();
+        }
+    });
+
+    // Why: the whip has no item record and neither have the metal boots, so neither may be read off the worn ids.
+    test('the hand is read from its slot, so a weapon without an item record counts and boots do not', () => {
+        const worn = (id: number, name: string, slot: number) => new InvItem({ id, name, count: 1, slot, comId: 1688, ops: [] });
+        const equipment = spyOn(Equipment, 'items');
+        try {
+            const bank = snap([], [], ['Rune scimitar']);
+            equipment.mockReturnValue([worn(4131, 'Rune boots', 10)]);
+            expect(bladeForHand(bank)).toMatchObject({ blade: { name: 'Rune scimitar' }, inPack: false });
+            equipment.mockReturnValue([worn(4151, 'Abyssal whip', 3)]);
+            expect(bladeForHand(bank)).toBeNull();
+        } finally {
+            equipment.mockRestore();
         }
     });
 
