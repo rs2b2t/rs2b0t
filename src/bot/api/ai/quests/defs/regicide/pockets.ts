@@ -47,6 +47,15 @@ for (const pocket of REGICIDE_POCKETS) {
     }
 }
 
+const forestStands = new Set(
+    REGICIDE_SEAMS.filter(seam => seam.kind === 'forest').flatMap(seam => seam.sides.map(side => `${side.stand.x},${side.stand.z}`))
+);
+
+/** On a tile a Dense forest puts an account down on. */
+export function besideForest(tile: { x: number; z: number; level: number } | null | undefined): boolean {
+    return !!tile && tile.level === 0 && forestStands.has(`${tile.x},${tile.z}`);
+}
+
 /** Which pocket a Tirannwn tile sits in, or undefined for anything the palisade doesn't seal in. */
 export function pocketAt(tile: { x: number; z: number; level: number } | null | undefined): string | undefined {
     if (!tile || tile.level !== 0) {
@@ -123,6 +132,8 @@ const STAND_MS = 45_000;
 const LOCAL_WALK = { useTeleportCatalog: false, policy: { useTeleports: false } } as const;
 /** Refused crossings tolerated across one journey before the destination is called unreachable. */
 const CROSS_FAILS = 3;
+// Why: `_regicide_cross_over` moves the account across with `p_exactmove` and then holds it with `p_delay(3)`, and the server throws away a step or an op it reads meanwhile. The next forest's op, sent at once, was lost and its wait ran out CROSS_MS.
+const FOREST_HOLD_TICKS = 4;
 /** `regicide_trap_hand_holds`, the way out of a spike pit. */
 const HAND_HOLDS = 3927;
 
@@ -212,6 +223,9 @@ export async function travelTirannwn(dest: Tile, radius: number, stage: number, 
     let crossFails = 0;
     for (let hop = 0; hop < MAX_LEGS; hop++) {
         const here = Game.tile();
+        if (hop > 0 && besideForest(here)) {
+            await Execution.delayTicks(FOREST_HOLD_TICKS);
+        }
         if (here && here.level === dest.level && dest.distanceTo(here) <= radius) {
             return true;
         }

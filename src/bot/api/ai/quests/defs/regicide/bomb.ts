@@ -10,12 +10,15 @@ import type { Loc } from '../../../../model/Loc.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { Traversal } from '../../../../walking/Traversal.js';
+import { slotForGift } from '../../exec/giftSlot.js';
 import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
 import { RG_ITEM, RG_LOC, RG_NPC, RG_SULPHUR_LOCS, RG_TILE } from './areas.js';
 import { RG_STAGE } from './journal.js';
 import { walkTo } from './isafdar.js';
 
 const GRIND_MS = 12_000;
+// Why: the outer formations stand in front of the others beside the seep, so the nearest one can be out of reach.
+const SULPHUR_TRIES = 3;
 
 // Why: `reachRectangle` requires a cardinal side; nearest otherwise ties the usable seep with an unreachable diagonal one.
 // @see docs/decisions/quest-pitfalls-30.md
@@ -109,13 +112,19 @@ export async function takeSulphur(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     await settleScene();
-    const before = heldId(RG_ITEM.SULPHUR.id);
-    const rock = Locs.query().where(loc => RG_SULPHUR_LOCS.includes(loc.id)).action('Take').within(12).nearest();
-    if (!rock || !(await rock.interact('Take'))) {
-        log('no sulphur formation within reach of the swamp');
+    if (!(await slotForGift('the sulphur', log))) {
         return false;
     }
-    return Execution.delayUntil(() => heldId(RG_ITEM.SULPHUR.id) > before, 10_000);
+    const before = heldId(RG_ITEM.SULPHUR.id);
+    const rocks = Locs.query().where(loc => RG_SULPHUR_LOCS.includes(loc.id)).action('Take').within(12).results()
+        .sort((a, b) => a.distance() - b.distance()).slice(0, SULPHUR_TRIES);
+    for (const rock of rocks) {
+        if (await rock.interact('Take') && await Execution.delayUntil(() => heldId(RG_ITEM.SULPHUR.id) > before, 10_000)) {
+            return true;
+        }
+    }
+    log(`no sulphur from ${rocks.length} formation(s) beside the swamp`);
+    return false;
 }
 
 // Why: `[opheldu,regicide_sulphar]` and `[opheldu,regicide_quicklime]` are declared on the lump, so the pestle is the item used and the lump the target. The client can't tell which way round a pair was declared, so a refusal sends the other direction.
