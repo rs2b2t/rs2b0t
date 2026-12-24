@@ -106,7 +106,7 @@ describe('observatory errand order', () => {
         expect(s.kind === 'grabGround' && s.anchor).toEqual(OBS_TILE.SEAWEED_SPAWN);
     });
 
-    test('held seaweed goes on the range on the way home', () => {
+    test('held seaweed goes on the fire on the way home', () => {
         const s = step({
             ...empty,
             inv: { [OBS_ID.BUCKET_OF_SAND]: 1, [OBS_ID.PLANK]: 3, [OBS_ID.SEAWEED]: 1, [OBS_ID.BRONZE_BAR]: 1 }

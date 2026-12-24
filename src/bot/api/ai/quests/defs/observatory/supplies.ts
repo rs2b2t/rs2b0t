@@ -74,7 +74,7 @@ export function oreShort(snap: QuestSnapshot): boolean {
     return heldId(snap, OBS_ID.COPPER_ORE) === 0 || heldId(snap, OBS_ID.TIN_ORE) === 0;
 }
 
-// Why: both the Range and the Furnace carry `forceapproach=east`, which names the only side that works and rotates with the placement.
+// Why: the Furnace carries `forceapproach=east`, which names the only side that works and rotates with the placement.
 // Why: from anywhere else the use-on is silently dropped, so a radius-2 walk is a coin flip.
 
 /** Use a held item on a loc from an exact tile. */
@@ -121,19 +121,19 @@ export function sand(snap: QuestSnapshot): QuestStep {
         ?? { kind: 'grabGround', item: OBS_ITEM.BUCKET_OF_SAND, anchor: OBS_TILE.SAND_SPAWN, waitIfMissing: true };
 }
 
-/** `cooking_generic_seaweed` always succeeds and burns to the same ash, so one weed is one soda ash. */
+/** `cooking_generic_seaweed` always succeeds, on a fire as on a range, and burns to the same ash, so one weed is one soda ash. */
 export const cookSeaweed = (log: (m: string) => void): Promise<boolean> => useOnLocFrom(
-    OBS_TILE.RANGE_STAND,
+    OBS_TILE.FIRE_STAND,
     OBS_ID.SEAWEED,
-    OBS_LOC_NAME.RANGE,
+    OBS_LOC_NAME.FIRE,
     () => Inventory.countById(OBS_ID.SODA_ASH) > 0,
     log
 );
 
 // Why: nothing sells soda ash or seaweed, and the shore Horror from the Deep walks to is the nearest one off an islet.
-// Why: it cooks down on the Ardougne range the furnace leg passes on the way home.
+// Why: it cooks down on the camp fire the road to the Ardougne furnace passes.
 
-/** Seaweed off the shore, then the range that turns it into soda ash. */
+/** Seaweed off the shore, then the fire that turns it into soda ash. */
 export function sodaAsh(snap: QuestSnapshot): QuestStep {
     if (heldId(snap, OBS_ID.SEAWEED) > 0) {
         return customStep('cook seaweed into soda ash', cookSeaweed);
