@@ -10,11 +10,11 @@ import {
 } from '#/bot/scripts/HerbCleaner/HerbCleanerLogic.js';
 
 describe('eligibleHerbs — level boundaries and ordering', () => {
-    test('every herb the player can identify is included, lowest level first', () => {
+    test('every herb the player can identify is included, highest level first', () => {
         const result = eligibleHerbs(99, []);
         expect(result.length).toBe(HERBS.length);
         for (let i = 1; i < result.length; i++) {
-            expect(result[i - 1].level).toBeLessThanOrEqual(result[i].level);
+            expect(result[i - 1].level).toBeGreaterThanOrEqual(result[i].level);
         }
     });
 
@@ -35,7 +35,7 @@ describe('eligibleHerbs — level boundaries and ordering', () => {
 
     test('a non-empty selection restricts to the named herbs, case-insensitively', () => {
         const result = eligibleHerbs(99, ['GUAM LEAF', 'ranarr weed']);
-        expect(result.map(h => h.name)).toEqual(['Guam leaf', 'Ranarr weed']);
+        expect(result.map(h => h.name)).toEqual(['Ranarr weed', 'Guam leaf']);
     });
 
     test('unknown selections add nothing', () => {
