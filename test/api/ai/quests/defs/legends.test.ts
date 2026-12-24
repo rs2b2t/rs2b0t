@@ -5,7 +5,7 @@ import { FERTILE_SOILS, LQ_LOC_ID, LQ_ID, LQ_STAGE, LQ_TILE, inJungleBand, inOct
 import { decide, legends } from '#/bot/api/ai/quests/defs/legends/index.js';
 import { legendsPocket } from '#/bot/api/ai/quests/defs/legends/pockets.js';
 
-import { FOOD_FOR_SLOT, KEEP_IDS, LQ_FOODS, PRAYER_POTIONS, SHOP_GP, coinTopUp, potionTopUp } from '#/bot/api/ai/quests/defs/legends/supplies.js';
+import { FOOD_FOR_SLOT, KEEP_IDS, LQ_FOODS, PRAYER_POTIONS, SHOP_GP, coinTopUp, potionTopUp, sourceGoldBars } from '#/bot/api/ai/quests/defs/legends/supplies.js';
 import { dropTrialRocks } from '#/bot/api/ai/quests/defs/legends/trials.js';
 import { replaceMap } from '#/bot/api/ai/quests/defs/legends/guild.js';
 import * as questSteps from '#/bot/api/ai/quests/exec/steps.js';
@@ -1149,9 +1149,22 @@ describe('the module', () => {
         for (const id of [LQ_ID.MAP, LQ_ID.MAP_COMPLETE, LQ_ID.BULLROARER, LQ_ID.GOLD_BOWL_BLESSED_PURE,
             LQ_ID.BOOK_OF_BINDING, LQ_ID.YOMMI_SEEDS_GERM, LQ_ID.HEART_CRYSTAL_GLOW, LQ_ID.DEATH_DAGGER,
             LQ_ID.HOLY_FORCE, LQ_ID.TOTEM_POLE, LQ_ID.GILDED_TOTEM, LQ_ID.RUNE_AXE, LQ_ID.LOCKPICK,
-            LQ_ID.UNPOWERED_ORB, LQ_ID.COSMIC_RUNE]) {
+            LQ_ID.UNPOWERED_ORB, LQ_ID.COSMIC_RUNE, LQ_ID.GOLD_ORE, 1704, 1706, 1708, 1710, 1712]) {
             expect(KEEP_IDS).toContain(id);
         }
+    });
+
+    test('gold ore in the bank is smelted before any is mined', () => {
+        expect(sourceGoldBars(snap({ bankIds: [LQ_ID.GOLD_ORE, LQ_ID.GOLD_ORE, LQ_ID.GOLD_ORE] })))
+            .toMatchObject({ kind: 'withdraw', items: [{ id: LQ_ID.GOLD_ORE, qty: 2 }] });
+        expect(sourceGoldBars(snap({ invIds: [LQ_ID.GOLD_BAR], bankIds: [LQ_ID.GOLD_ORE, LQ_ID.GOLD_ORE] })))
+            .toMatchObject({ kind: 'withdraw', items: [{ id: LQ_ID.GOLD_ORE, qty: 1 }] });
+    });
+
+    test('the ore of both bars is mined on one crossing', () => {
+        expect(sourceGoldBars(snap({ invIds: [LQ_ID.RUNE_PICKAXE] }))).toMatchObject({ kind: 'mineRock', item: 'Gold ore', qty: 2 });
+        expect(sourceGoldBars(snap({ invIds: [LQ_ID.RUNE_PICKAXE, LQ_ID.GOLD_BAR] }))).toMatchObject({ kind: 'mineRock', item: 'Gold ore', qty: 1 });
+        expect(sourceGoldBars(snap({ invIds: [LQ_ID.GOLD_BAR, LQ_ID.GOLD_BAR] }))).toBeNull();
     });
 
     test('the record lists everything with no counter and no rock', () => {
