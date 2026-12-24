@@ -140,7 +140,7 @@ export function inFisherRealm(t: WorldTile | null | undefined): boolean {
     return inBlightedRealm(t) || inRenewedRealm(t);
 }
 
-/** True on Karamja, where the six heads stand and a ship lies between the account and every bank it can use. */
+/** True on Karamja, where the six heads stand and a ship lies between the account and every bank it can use; the box takes in Rimmington and Mudskipper Point as well. */
 export function onKaramja(t: WorldTile | null | undefined): boolean {
     return within(t, 2700, 3010, 2870, 3245);
 }

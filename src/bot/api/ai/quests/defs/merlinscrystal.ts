@@ -85,7 +85,7 @@ const BAKER_SHOP = { npc: 'Baker', anchor: new Tile(2669, 3310, 0) };
 // Why: Arhein stands beside the crate the quest hides in, 435 tiles nearer than Rimmington, but he keeps 2 tinderboxes for everybody.
 const ARHEIN_STORE = { npc: 'Arhein', anchor: new Tile(2803, 3430, 0) };
 const RIMMINGTON_SHOP = { npc: 'Shop keeper', anchor: new Tile(2947, 3216, 0) };
-/** Visits without a sale after which Rimmington is tried instead. */
+/** Tries in a row without a sale after which Rimmington is tried instead. */
 const ARHEIN_GIVE_UP = 2;
 
 async function wieldWeapon(log: (m: string) => void): Promise<void> {
