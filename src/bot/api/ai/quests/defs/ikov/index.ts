@@ -165,7 +165,8 @@ function guardiansPendantStep(snap: QuestSnapshot): QuestStep | null {
         return null;
     }
     if (!haveFearPendant(snap)) {
-        return talkTo(LUCIEN_START);
+        // Why: an unread bank may hold it, so nothing says yet that it is missing.
+        return snap.bankKnown ? talkTo(LUCIEN_START) : null;
     }
     if (snap.wornIds?.has(IKOV_OBJ.PENDANT_LUCIEN) === true) {
         return null;
