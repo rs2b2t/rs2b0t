@@ -430,6 +430,19 @@ export const reader = {
         };
     },
 
+    /** Where the last walk click leads. It goes on arrival, and when the server refuses the click. */
+    mapFlag(): WorldTile | null {
+        if (!raw || raw.minimapFlagX === 0) {
+            return null;
+        }
+
+        return {
+            x: raw.mapBuildBaseX + raw.minimapFlagX,
+            z: raw.mapBuildBaseZ + raw.minimapFlagZ,
+            level: raw.minusedlevel
+        };
+    },
+
     /**
      * Hint-arrow tile (type 2–6), or null when no tile hint is active.
      * Used by Brimhaven Agility Arena for the active ticket pillar.
