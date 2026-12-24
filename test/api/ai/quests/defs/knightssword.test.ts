@@ -40,6 +40,9 @@ function snap(options: BankOptions & {
 const decide = (options: Parameters<typeof snap>[0] = {}): QuestStep =>
     decideAt(snap(options), MAX_MINING, 15);
 
+/** What Thurgo's sword needs besides the blurite. */
+const SMITH_KIT: [number, number][] = [[KS_ID.IRON_BAR, 2], [BRONZE_PICKAXE, 1]];
+
 const talkTo = (step: QuestStep): string | undefined =>
     step.kind === 'talk' ? step.stop.npc : undefined;
 
@@ -93,7 +96,7 @@ describe("The Knight's Sword decide()", () => {
     test('reports back to the Squire for the portrait lead', () => {
         // The cupboard is gated on %squire >= 5, which only squire_status_report
         // sets, so the portrait cannot be fetched early.
-        expect(talkTo(decide({ stage: KS_STAGE.SPOKEN_THURGO }))).toBe('Squire');
+        expect(talkTo(decide({ stage: KS_STAGE.SPOKEN_THURGO, invIds: SMITH_KIT }))).toBe('Squire');
     });
 
     test('fetches the portrait at stage 5', () => {
@@ -111,7 +114,7 @@ describe("The Knight's Sword decide()", () => {
     });
 
     test('takes a held portrait to Thurgo', () => {
-        const step = decide({ stage: KS_STAGE.LOOKING_PORTRAIT, invIds: [[KS_ID.PORTRAIT, 1]] });
+        const step = decide({ stage: KS_STAGE.LOOKING_PORTRAIT, invIds: [[KS_ID.PORTRAIT, 1], ...SMITH_KIT] });
         expect(talkTo(step)).toBe('Thurgo');
     });
 
@@ -122,6 +125,57 @@ describe("The Knight's Sword decide()", () => {
             const step = decide({ stage, invIds: [[KS_ID.PORTRAIT, 1]] });
             const banking = step.kind === 'deposit';
             expect(banking).toBe(false);
+        }
+    });
+});
+
+describe('the iron bars and the pickaxe, fetched on roads the quest walks anyway', () => {
+    const PIE: [number, number][] = [[KS_ID.REDBERRY_PIE, 1]];
+    const PORTRAIT: [number, number][] = [[KS_ID.PORTRAIT, 1]];
+
+    test('come out of the bank in one visit while the pie is still in Varrock', () => {
+        expect(decide({ stage: KS_STAGE.SPOKEN_RELDO, bankIds: [[KS_ID.IRON_BAR, 5], [1275, 1]] })).toEqual({
+            kind: 'withdraw',
+            items: [{ name: 'Iron bar', qty: 2, id: KS_ID.IRON_BAR }, { name: 'Rune pickaxe', qty: 1, id: 1275 }]
+        });
+    });
+
+    test('do not turn the pie round once it has left Varrock, nor a baked one', () => {
+        const bankIds: [number, number][] = [[KS_ID.IRON_BAR, 5], [1275, 1]];
+        const onTheRoad = decide({ stage: KS_STAGE.SPOKEN_RELDO, bankIds, invIds: [[KS_ID.BUCKET_OF_WATER, 1], [KS_ID.PIE_DISH, 1]] });
+        expect(onTheRoad).toMatchObject({ kind: 'buy', item: 'Pot of flour' });
+        expect(talkTo(decide({ stage: KS_STAGE.SPOKEN_RELDO, bankIds, invIds: PIE }))).toBe('Thurgo');
+    });
+
+    test('are dug and smelted between Thurgo and the Squire when the bank has none', () => {
+        const at = (invIds: [number, number][]) => decide({ stage: KS_STAGE.SPOKEN_THURGO, invIds });
+        expect(at([])).toMatchObject({ kind: 'grabGround', item: 'Bronze pickaxe' });
+        expect(at([[BRONZE_PICKAXE, 1]])).toMatchObject({ kind: 'mineRock', rock: 'Iron' });
+        expect(at([[BRONZE_PICKAXE, 1], [KS_ID.IRON_ORE, 8]])).toMatchObject({ kind: 'custom', name: 'smelt iron bars' });
+        expect(talkTo(at(SMITH_KIT))).toBe('Squire');
+    });
+
+    test('left in the bank, they are not worth a walk from Thurgo but are drawn in Falador', () => {
+        const bankIds: [number, number][] = [[KS_ID.IRON_BAR, 2], [BRONZE_PICKAXE, 1]];
+        expect(talkTo(decide({ stage: KS_STAGE.SPOKEN_THURGO, bankIds }))).toBe('Squire');
+        expect(decide({ stage: KS_STAGE.LOOKING_PORTRAIT, bankIds })).toMatchObject({ name: 'take the portrait' });
+        expect(decide({ stage: KS_STAGE.LOOKING_PORTRAIT, bankIds, invIds: PORTRAIT })).toMatchObject({ kind: 'withdraw' });
+    });
+
+    test('below the levels the quest walks on and waits only where the bars are asked for', () => {
+        const low = (stage: number, invIds: [number, number][]) => decideAt(snap({ stage, invIds }), 10, 1);
+        expect(talkTo(low(KS_STAGE.SPOKEN_THURGO, [[BRONZE_PICKAXE, 1]]))).toBe('Squire');
+        expect(talkTo(low(KS_STAGE.LOOKING_PORTRAIT, [[BRONZE_PICKAXE, 1], ...PORTRAIT]))).toBe('Thurgo');
+        expect(low(KS_STAGE.LOOKING_BLURITE, [[BRONZE_PICKAXE, 1]]).kind).toBe('wait');
+    });
+
+    test('an account that carries them, or whose bank was never read, walks as before', () => {
+        for (const known of [true, false]) {
+            const at = (stage: number, invIds: [number, number][]) => decide({ stage, bankKnown: known, invIds: [...invIds, ...(known ? SMITH_KIT : [])] });
+            expect(talkTo(at(KS_STAGE.SPOKEN_RELDO, PIE))).toBe('Thurgo');
+            expect(talkTo(at(KS_STAGE.GIVEN_PIE, []))).toBe('Thurgo');
+            expect(talkTo(at(KS_STAGE.SPOKEN_THURGO, []))).toBe('Squire');
+            expect(talkTo(at(KS_STAGE.LOOKING_PORTRAIT, PORTRAIT))).toBe('Thurgo');
         }
     });
 });

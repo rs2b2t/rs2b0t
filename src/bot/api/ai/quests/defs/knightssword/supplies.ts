@@ -136,6 +136,12 @@ const combine = (item: string, target: string, product: string): QuestStep =>
 // Why: the chain is read backwards from the pie, so a part-built chain resumes at the right rung.
 // Why: nothing in the game sells a redberry pie and there is no ground spawn, so it has to be baked.
 
+/** Whether the pie is past its Varrock errands, the bucket of water and the dish. */
+export function pieLeftVarrock(snap: QuestSnapshot): boolean {
+    return [KS_ID.BUCKET_OF_WATER, KS_ID.PASTRY_DOUGH, KS_ID.PIE_SHELL, KS_ID.UNCOOKED_PIE, KS_ID.BURNT_PIE]
+        .some(id => heldId(snap, id) > 0);
+}
+
 /** The next rung of the redberry-pie chain. */
 export function pie(snap: QuestSnapshot): QuestStep {
     if (heldId(snap, KS_ID.REDBERRY_PIE) > 0) {
@@ -243,6 +249,34 @@ export function ironBarsAt(snap: QuestSnapshot, miningLevel: number, smithingLev
     }
     return pickaxeAt(snap, miningLevel)
         ?? { kind: 'mineRock', rock: 'Iron', item: KS_NAME.IRON_ORE, qty: ORE_PER_TRIP, anchor: KS_TILE.IRON_ROCKS };
+}
+
+// Why: Thurgo takes one blurite ore and two iron bars and never asks when they were made (`quest_squire.rs2`), so they can ride along on a road the quest walks anyway.
+
+/** The bars and the pickaxe the bank holds, in one withdrawal; null when it holds neither or was never read. */
+export function smithKitFromBank(snap: QuestSnapshot, miningLevel: number): QuestStep | null {
+    if (!snap.bankKnown) {
+        return null;
+    }
+    const items: { name: string; qty: number; id: number }[] = [];
+    const bars = Math.min(2 - heldId(snap, KS_ID.IRON_BAR), bankedId(snap, KS_ID.IRON_BAR));
+    if (bars > 0) {
+        items.push({ name: KS_NAME.IRON_BAR, qty: bars, id: KS_ID.IRON_BAR });
+    }
+    const pick = questPickaxe(snap, { mining: miningLevel });
+    if (pick && !pick.carried) {
+        items.push({ name: pick.name, qty: 1, id: pick.id });
+    }
+    return items.length > 0 ? withdraw(items) : null;
+}
+
+// Why: it never waits, since an account below the levels still has the portrait to fetch, and never banks, since the nearest bank from here may be the wrong way.
+
+/** The next step to the bars and the pickaxe from rocks, furnace and spawn; null with both in the pack or none to be had. */
+export function smithKitFromGround(snap: QuestSnapshot, miningLevel: number, smithingLevel: number): QuestStep | null {
+    const bars = heldId(snap, KS_ID.IRON_BAR) < 2 ? ironBarsAt(snap, miningLevel, smithingLevel) : null;
+    const offered = [bars, pickaxeAt(snap, miningLevel)];
+    return offered.find(step => step !== null && !['wait', 'scanBank', 'withdraw'].includes(step.kind)) ?? null;
 }
 
 export const pickaxe = (snap: QuestSnapshot): QuestStep | null => pickaxeAt(snap, Skills.level('mining'));
