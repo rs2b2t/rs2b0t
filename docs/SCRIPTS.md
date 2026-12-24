@@ -826,6 +826,7 @@ Brews up to 14 potions per bank trip. Select a herb and secondary from the dropd
 | `herbCustom` | string | `"Guam leaf"` | Custom herb |
 | `secondary` | string | `"Custom"` | Secondary — one of: Toad's legs, Eye of newt, Red spiders' eggs, Limpwurt root, Snape grass, Unicorn horn dust, White berries, Dragon scale dust, Wine of zamorak, Jangerberries, Custom |
 | `secondaryCustom` | string | `"Eye of newt"` | Custom secondary |
+| `fastBank` | boolean | `true` | Instant bank leg |
 
 ### RoguesPurse
 

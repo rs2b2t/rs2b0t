@@ -1,6 +1,8 @@
 import { TaskBot, type Task } from '../../api/bot/Bot.js';
+import { actions, reader, type InvItemSnapshot } from '../../adapter/ClientAdapter.js';
 import { Execution } from '../../api/execution/Execution.js';
 import { Game } from '../../api/game/Game.js';
+import { Input } from '../../input/Input.js';
 import { Inventory } from '../../api/inventory/Inventory.js';
 import { Bank } from '../../api/bank/Bank.js';
 import { openBankAccess, openNearestBank } from '../../api/bank/Banking.js';
@@ -52,6 +54,12 @@ export const POTION_MAKER_SETTINGS: SettingsSchema = {
         label: 'Custom secondary',
         showIf: { key: 'secondary', anyOf: [CUSTOM] },
         help: 'Shown when Secondary is Custom — a secondary name like "eye of newt" or "snape".'
+    },
+    fastBank: {
+        type: 'boolean',
+        default: true,
+        label: 'Instant bank leg',
+        help: 'deposit the pack and take the next batch in one bank pass; a miss falls back to the confirmed route for that trip'
     }
 };
 
@@ -78,6 +86,7 @@ export default class PotionMaker extends TaskBot {
     private startedAt = Date.now();
     private xpAtStart = 0;
     private pendingBankGeneration: number | null = null;
+    private fastBank = true;
 
     override async onStart(): Promise<void> {
         await Execution.delayUntil(
@@ -105,6 +114,7 @@ export default class PotionMaker extends TaskBot {
 
         this.startedAt = Date.now();
         this.xpAtStart = Skills.xp('herblore');
+        this.fastBank = this.settings.bool('fastBank', true);
 
         this.log(`PotionMaker — ${this.herb.name} + ${this.secondary.name} at the nearest bank`);
         this.add(
@@ -178,6 +188,144 @@ export default class PotionMaker extends TaskBot {
         return this.waitForDeposit();
     }
 
+    fastBankEnabled(): boolean {
+        return this.fastBank;
+    }
+
+    private opOf(ops: readonly (string | null)[], re: RegExp): number {
+        const index = ops.findIndex(op => op !== null && re.test(op));
+        return index === -1 ? -1 : index + 1;
+    }
+
+    private async fastWithdraw(item: InvItemSnapshot, count: number): Promise<boolean> {
+        const before = Inventory.countById(item.id);
+        if (before >= count) {
+            return true;
+        }
+        const take = Math.min(count - before, item.count);
+        if (take <= 0) {
+            return false;
+        }
+        const fixed = take === 1 || take === 5 || take === 10
+            ? this.opOf(item.ops, new RegExp(`withdraw[\\s-]*${take}\\b`, 'i'))
+            : -1;
+        const op = fixed !== -1 ? fixed : this.opOf(item.ops, /withdraw[\s-]*x/i);
+        if (op === -1 || !Input.invButton(item.id, item.slot, item.comId, op)) {
+            return false;
+        }
+        if (fixed === -1) {
+            if (!(await Execution.delayUntil(() => reader.countDialogOpen(), 3000))) {
+                return false;
+            }
+            if (!actions.answerCountDialog(take)) {
+                return false;
+            }
+        }
+        return Execution.delayUntil(
+            () => Inventory.countById(item.id) >= before + take || Inventory.free() === 0,
+            3000
+        );
+    }
+
+    /** Why: the pack deposit and the next batch withdrawal are handled in send order, so they can go in one bank pass instead of a wait per stack and a separate trip back to the booth. */
+    async fastRestock(): Promise<boolean> {
+        const herb = this.herb;
+        if (!this.fastBank || !herb || !Bank.isOpen() || !Bank.ready()) {
+            return false;
+        }
+        const batch = this.batchSize();
+        if (batch <= 0) {
+            return false;
+        }
+
+        const seen = new Set<number>();
+        const deposits: { id: number; slot: number; comId: number; op: number }[] = [];
+        for (const item of reader.bankSideItems()) {
+            if (seen.has(item.id)) {
+                continue;
+            }
+            const op = this.opOf(item.ops, /deposit[\s-]*all/i);
+            if (op === -1) {
+                return false;
+            }
+            seen.add(item.id);
+            deposits.push({ id: item.id, slot: item.slot, comId: item.comId, op });
+        }
+
+        const generation = Bank.snapshotGeneration();
+        for (const deposit of deposits) {
+            Input.invButton(deposit.id, deposit.slot, deposit.comId, deposit.op);
+        }
+        if (deposits.length > 0 && !(await Bank.waitSnapshotAfter(generation))) {
+            return false;
+        }
+        if (!Bank.isOpen() || !Bank.ready()) {
+            return false;
+        }
+
+        // Why: a half-made batch leaves unfinished potions in the bank, and taking those back is one draw instead of a vial and a herb.
+        const bank = Bank.items();
+        const unfinished = bank.find(i => i.id === herb.unfId && i.count > 0);
+        if (unfinished) {
+            if (!(await this.fastWithdraw(unfinished, batch))) {
+                return false;
+            }
+            actions.closeModal();
+            this.countBatch();
+            this.log(`instant bank: took ${Inventory.countById(herb.unfId)} unfinished ${herb.name}`);
+            return true;
+        }
+
+        const vials = bank.find(i => i.id === VIAL_OF_WATER_ID && i.count > 0);
+        const herbRow = bank.find(i => i.id === herb.id && i.count > 0);
+        if (!vials || !herbRow) {
+            return false;
+        }
+        const pairs = Math.min(batch, vials.count, herbRow.count);
+        if (pairs <= 0) {
+            return false;
+        }
+        if (!(await this.fastWithdraw(vials, pairs)) || !(await this.fastWithdraw(herbRow, pairs))) {
+            return false;
+        }
+        actions.closeModal();
+        if (!(await Execution.delayUntil(
+            () => Inventory.countById(VIAL_OF_WATER_ID) >= pairs && Inventory.countById(herb.id) >= pairs,
+            2000
+        ))) {
+            this.log('instant bank missed: the withdrawal did not land — using the confirmed route');
+            return false;
+        }
+        this.countBatch();
+        this.log(`instant bank: took ${Inventory.countById(VIAL_OF_WATER_ID)} vials of water + ${Inventory.countById(herb.id)} ${herb.name}`);
+        return true;
+    }
+
+    /** Why: the secondary draw needs one Withdraw-X, so the close can go straight after it with a single confirmation. */
+    async fastSecondary(): Promise<boolean> {
+        const herb = this.herb;
+        const secondary = this.secondary;
+        if (!this.fastBank || !herb || !secondary || !Bank.isOpen() || !Bank.ready()) {
+            return false;
+        }
+        const unfinished = Inventory.countById(herb.unfId);
+        if (unfinished <= 0) {
+            return false;
+        }
+        const needed = Math.min(BATCH, unfinished) - Inventory.countById(secondary.id);
+        if (needed <= 0) {
+            actions.closeModal();
+            return true;
+        }
+        const row = Bank.items().find(i => i.id === secondary.id && i.count > 0);
+        if (!row || !(await this.fastWithdraw(row, needed))) {
+            return false;
+        }
+        actions.closeModal();
+        this.log(`instant bank: took ${Inventory.countById(secondary.id)} ${secondary.name}`);
+        return true;
+    }
+
     override onPaint(ctx: CanvasRenderingContext2D): void {
         const p = Paint.begin(ctx, { dock: 'chatbox', accent: '#6aa84f' });
         p.title(`PotionMaker — ${this.status}`);
@@ -222,6 +370,10 @@ class RestockIngredients implements Task {
         }
 
         if (!Bank.isOpen() && !(await openNearestBank(this.bot))) return;
+
+        if (await this.bot.fastRestock()) {
+            return;
+        }
 
         if (!(await this.bot.depositInventory())) {
             this.bot.log('bank stock did not reload after the deposit, retrying');
@@ -325,43 +477,67 @@ class FinishPotions implements Task {
         if (!herb || !secondary) {
             return;
         }
+        // Why: the banker is resolved through openNearestBank even when no secondary draw is needed, so NPC banks (Legends Guild) and the walk to them stay on the shared path.
         const bank = await openNearestBank(this.bot, `withdrawing ${secondary.name}`);
-        if (!bank) return;
-
-        if (!(await this.bot.waitForDeposit())) {
-            return;
-        }
-        if (!Bank.ready()) {
-            await Bank.close();
+        if (!bank) {
             return;
         }
         const needed = Math.max(0, Math.min(BATCH, Inventory.countById(herb.unfId)) - Inventory.countById(secondary.id));
-        if (needed > 0 && Bank.countById(secondary.id) === 0) {
-            this.bot.log(`no ${secondary.name} in the bank — stopping at the booth holding the batch`);
-            await Bank.close();
-            this.bot.requestFinish(`no ${secondary.name} in the bank`);
-            return;
-        }
-        if (needed > 0 && !(await Bank.withdrawXById(secondary.id, needed))) {
-            await Bank.close();
-            this.bot.log(`could not withdraw ${secondary.name} (${++this.failedSecondaryWithdraws}/3)`);
-            if (this.failedSecondaryWithdraws >= 3) {
-                this.bot.log(`withdrawing ${secondary.name} failed three times — stopping`);
-                this.bot.requestFinish(`could not withdraw ${secondary.name}`);
+        if (needed > 0) {
+            if (this.bot.fastBankEnabled() && (await this.bot.fastSecondary())) {
+                // fastSecondary closes the booth itself, so fall straight through to the mixing.
+            } else {
+                if (!(await this.bot.waitForDeposit())) {
+                    return;
+                }
+                if (!Bank.ready()) {
+                    await Bank.close();
+                    return;
+                }
+                if (Bank.countById(secondary.id) === 0) {
+                    this.bot.log(`no ${secondary.name} in the bank — stopping at the booth holding the batch`);
+                    await Bank.close();
+                    this.bot.requestFinish(`no ${secondary.name} in the bank`);
+                    return;
+                }
+                if (!(await Bank.withdrawXById(secondary.id, needed))) {
+                    await Bank.close();
+                    this.bot.log(`could not withdraw ${secondary.name} (${++this.failedSecondaryWithdraws}/3)`);
+                    if (this.failedSecondaryWithdraws >= 3) {
+                        this.bot.log(`withdrawing ${secondary.name} failed three times — stopping`);
+                        this.bot.requestFinish(`could not withdraw ${secondary.name}`);
+                    }
+                    return;
+                }
+                this.failedSecondaryWithdraws = 0;
+                if (!(await Bank.close())) {
+                    this.bot.log('bank would not close — retrying the trip');
+                    return;
+                }
             }
-            return;
-        }
-        this.failedSecondaryWithdraws = 0;
-        if (!(await Bank.close())) {
+        } else if (Bank.isOpen() && !(await Bank.close())) {
+            // Why: a failed close from the previous trip can leave the booth up with the secondary already held, and mixing needs it shut.
             this.bot.log('bank would not close — retrying the trip');
             return;
         }
 
         this.bot.setStatus(`finishing ${herb.name} potions`);
-        if (!(await this.bot.mixBatch(secondary.id, herb.unfId, `${secondary.name} with unfinished potions`))) return;
+        if (!(await this.bot.mixBatch(secondary.id, herb.unfId, `${secondary.name} with unfinished potions`))) {
+            return;
+        }
+
+        // Why: the next fused restock deposits the finished batch as part of its own bank pass, so the extra booth visit is skipped.
+        if (this.bot.fastBankEnabled()) {
+            this.bot.setStatus(`finished the batch — ${Inventory.countById(herb.unfId)} unfinished left`);
+            return;
+        }
 
         this.bot.setStatus('banking finished potions');
-        if (!(await openBankAccess(bank, BOOTH, m => this.bot.log(`  ${m}`)))) {
+        const tailBank = bank ?? (await openNearestBank(this.bot, 'banking finished potions'));
+        if (!tailBank) {
+            return;
+        }
+        if (!(await openBankAccess(tailBank, BOOTH, m => this.bot.log(`  ${m}`)))) {
             this.bot.log('could not open the bank — retrying');
             return;
         }
