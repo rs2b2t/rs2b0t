@@ -87,6 +87,9 @@ export async function protectedWalk(
     }
 }
 
+/** The tick a prayer potion keeps the player busy (`prayer_potion_consume_messages`: `message_delay` 1). */
+export const SIP_BUSY_TICKS = 1;
+
 export function needsSip(points: number, max: number): boolean {
     return max > 0 && points < max * PRAYER_SIP_AT;
 }
@@ -107,6 +110,8 @@ async function sipPrayer(log: (m: string) => void): Promise<boolean> {
     const drank = await Execution.delayUntil(() => Prayer.points() > before, 3000);
     if (drank) {
         log(`sipped ${pot.name} — prayer ${before} → ${Prayer.points()}`);
+        // Why: the potion's `p_delay(1)` lands after the points rise, and a prayer click in that tick is answered with the varp unchanged.
+        await Execution.delayTicks(SIP_BUSY_TICKS);
     }
     return drank;
 }

@@ -355,16 +355,18 @@ describe('Regicide endgame', () => {
         expect(name(decide(snapshot({ stage: RG_STAGE.KILLED_TYRAS })))).toContain('Lord Iorwerth');
     });
 
+    const LETTER: Stack[] = [...KIT, RG_ITEM.MESSAGE.id];
+
     test('the letter is carried out through the palisade', () => {
-        expect(name(decide(snapshot({ stage: RG_STAGE.REPORTED_IORWERTH })))).toContain('Arandar');
+        expect(name(decide(snapshot({ stage: RG_STAGE.REPORTED_IORWERTH, carried: LETTER })))).toContain('Arandar');
     });
 
     test('on the mainland the Ardougne road is walked for Arianwyn', () => {
-        expect(name(decide(snapshot({ stage: RG_STAGE.REPORTED_IORWERTH, tile: ARDOUGNE })))).toContain('Arianwyn');
+        expect(name(decide(snapshot({ stage: RG_STAGE.REPORTED_IORWERTH, tile: ARDOUGNE, carried: LETTER })))).toContain('Arianwyn');
     });
 
     test('once Arianwyn has spoken, the letter goes to King Lathas', () => {
-        expect(name(decide(snapshot({ stage: RG_STAGE.SPOKEN_ARIANWYN, tile: ARDOUGNE })))).toContain('King Lathas');
+        expect(name(decide(snapshot({ stage: RG_STAGE.SPOKEN_ARIANWYN, tile: ARDOUGNE, carried: LETTER })))).toContain('King Lathas');
     });
 });
 

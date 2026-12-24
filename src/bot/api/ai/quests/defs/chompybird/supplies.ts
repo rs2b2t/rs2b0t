@@ -1,3 +1,4 @@
+import { waitStep } from '../../engine/questSteps.js';
 import { QuestFood } from '../../food.js';
 import { bankedName as banked, cachedBankId as bankedId, heldId, heldName as held } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
@@ -112,6 +113,31 @@ export function loadoutStep(snap: QuestSnapshot, wantAxe = true): QuestStep | nu
         return { kind: 'buy', item: 'Bronze axe', qty: 1, shop: BOB_AXES, estGp: 100 };
     }
     return null;
+}
+
+/** Below this much food the wolf leg tops the pack up first. */
+export const WOLF_FOOD_FLOOR = 3;
+
+// Why: the loadout draws food only into an empty pack, so a wolf could be fought on the last bite or two and the next fight on nothing.
+
+/** Food back up to the target before a Feldip wolf while the pack is under the floor; a wait when none is held or banked. */
+export function wolfFoodStep(snap: QuestSnapshot): QuestStep | null {
+    const food = selectedFood();
+    if (!food) {
+        return null;
+    }
+    const have = held(snap, food);
+    if (have >= WOLF_FOOD_FLOOR) {
+        return null;
+    }
+    if (!snap.bankKnown) {
+        return scanBank();
+    }
+    const take = Math.min(FOOD_TARGET - have, banked(snap, food));
+    if (take <= 0) {
+        return have > 0 ? null : waitStep(`no ${food} in the pack or the bank for the Feldip wolves`);
+    }
+    return makeSpace(snap, 1) ?? withdraw([{ name: food, qty: take }]);
 }
 
 // Why: Bugs only sells the pair while the quest sits at stage 5, so every later leg relies on the account's own knife and chisel.

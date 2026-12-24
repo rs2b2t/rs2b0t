@@ -1,3 +1,4 @@
+import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
@@ -12,6 +13,7 @@ import { findSceneTarget, driveUntil, heldId } from '../../exec/prompts.js';
 import { RG_ITEM, RG_LOC, RG_NPC, RG_TILE } from './areas.js';
 import { RG_STAGE } from './journal.js';
 import { walkTo } from './isafdar.js';
+import { CatapultState } from './rabbit.js';
 
 // Why: Arianwyn appears at (2584,3296) only while the message is held, so stop there explicitly before entering the castle.
 const ARIANWYN_ZONE = new Tile(2586, 3299, 0);
@@ -38,7 +40,11 @@ export async function feedLazyGuard(log: (m: string) => void): Promise<boolean> 
     if (!(await rabbit.useOn(guard))) {
         return false;
     }
-    return driveUntil(() => heldId(RG_ITEM.COOKED_RABBIT.id) === 0, [], log, 30_000);
+    if (!(await driveUntil(() => heldId(RG_ITEM.COOKED_RABBIT.id) === 0, [], log, 30_000))) {
+        return false;
+    }
+    CatapultState.refused = false;
+    return true;
 }
 
 // Why: the firing is a 2-minute cutscene that walks you round the catapult, teleports you into an instanced copy of the camp to watch the tent burn and puts you back at (2183,3185), so the oracle is the bomb leaving the pack.
@@ -54,11 +60,15 @@ export async function fireCatapult(log: (m: string) => void): Promise<boolean> {
         log(`missing ${catapult ? 'the fused barrel bomb' : 'the catapult'}`);
         return false;
     }
+    const mark = GameMessages.mark();
     if (!(await bomb.useOn(catapult))) {
         return false;
     }
     if (!(await driveUntil(() => heldId(RG_ITEM.BARREL_FUSED.id) === 0, [], log, 30_000))) {
-        log('the catapult would not take the bomb');
+        // Why: "Oi! Don't mess with that." is the guard with no rabbit to eat; `regicide_cross_over3` forgets a rabbit fed on an earlier visit, so the next decide catches and cooks another.
+        CatapultState.refused = true;
+        const said = GameMessages.since(mark).map(m => m.text).slice(-2).join(' / ');
+        log(`the catapult would not take the bomb${said ? ` — it said: ${said}` : ''}`);
         return false;
     }
     // Why: the cutscene teleports twice and ends with a 3-tick animation lock, so the next leg waits for the forest floor before it starts.

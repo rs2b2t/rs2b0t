@@ -87,7 +87,9 @@ export const RG_LOC = {
     LIMESTONE2: 4028,
     LIMESTONE3: 4027,
     GATE_LEFT: 3945,
-    GATE_RIGHT: 3944
+    GATE_RIGHT: 3944,
+    /** The plain fire the elf camp keeps burning; a raw rabbit cooks on it. */
+    CAMP_FIRE: 2732
 } as const;
 
 export const RG_SULPHUR_LOCS: readonly number[] = [RG_LOC.SULPHUR1, RG_LOC.SULPHUR2, RG_LOC.SULPHUR3];
@@ -130,13 +132,24 @@ export const RG_TILE = {
     FURNACE: new Tile(2193, 3147, 0),
     QUARTERMASTER: new Tile(2190, 3155, 0),
     QUARRY: new Tile(2323, 3269, 0),
-    RABBITS: new Tile(2230, 3238, 0),
+    /** The elf camp's fire beside Lord Iorwerth. */
+    CAMP_FIRE: new Tile(2204, 3250, 0),
 
     ARANDAR_SOUTH: new Tile(2384, 3331, 0),
     ARANDAR_NORTH: new Tile(2384, 3337, 0),
     STILL: new Tile(2927, 3211, 0),
     CHEMIST: new Tile(2934, 3210, 0)
 } as const;
+
+// Why: the rabbit spawns at (2230,3238) sit in a sealed grove no pocket holds, so a walk there routes out through the palisade. These clusters each sit inside a pocket, most spawns first.
+export const RG_RABBIT_SITES: readonly Tile[] = [
+    new Tile(2189, 3223, 0),
+    new Tile(2207, 3196, 0),
+    new Tile(2241, 3163, 0),
+    new Tile(2185, 3278, 0),
+    new Tile(2295, 3176, 0),
+    new Tile(2279, 3219, 0)
+];
 
 /** Where you are, at the coarse grain the module's legs branch on. */
 export type RegicideArea = 'mainland' | 'pass' | 'voyage' | 'tirannwn' | 'pit' | 'unknown';

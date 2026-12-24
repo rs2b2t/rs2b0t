@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { reader, type WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import { ER_ITEM, type EadgarItem } from '#/bot/api/ai/quests/defs/eadgar/areas.js';
 import { decide, eadgar } from '#/bot/api/ai/quests/defs/eadgar/index.js';
@@ -94,6 +94,10 @@ const talkedTo = (step: QuestStep): string | null => {
 };
 
 const realStatus = Quests.status;
+
+// Why: the food is one setting shared by every test file, and a file that runs later expects its default.
+const chosenFood = QuestFood.name;
+afterAll(() => { QuestFood.name = chosenFood; });
 
 afterEach(() => mock.restore());
 
@@ -487,5 +491,16 @@ describe("Eadgar's Ruse decide — the quest legs", () => {
             inv: [[ER_ITEM.RAW_CHICKEN, 2], [ER_ITEM.GRAIN, 10]]
         });
         expect(talkedTo(decide(midScarecrow))).toBe('Eadgar');
+    });
+});
+
+describe("Eadgar's Ruse walk food over the Thrower Trolls", () => {
+    test('does not set out on a pack the bank could not fill', () => {
+        const step = decide(ready({ food: 5 }));
+        expect(step.kind === 'wait' && step.reason).toContain('Thrower Trolls');
+    });
+
+    test('a full float sets out', () => {
+        expect(talkedTo(decide(ready()))).toBe('Eadgar');
     });
 });
