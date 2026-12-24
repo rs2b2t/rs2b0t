@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { GT_STAGE, GT_TILE } from '#/bot/api/ai/quests/defs/grandtree/areas.js';
 import { KARAMJA_FARE, decide, karamjaFare } from '#/bot/api/ai/quests/defs/grandtree/index.js';
-import { charlieGone } from '#/bot/api/ai/quests/defs/grandtree/legs.js';
+import { charlieGone, heardOut } from '#/bot/api/ai/quests/defs/grandtree/legs.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 
 const STRONGHOLD = { x: 2466, z: 3497, level: 0 };
@@ -78,5 +78,29 @@ describe('The Grand Tree Charlie respawn', () => {
         expect(charlieGone({ x: jail.x, z: jail.z, level: 0 }, false)).toBe(false);
         expect(charlieGone({ x: jail.x + 20, z: jail.z, level: jail.level }, false)).toBe(false);
         expect(charlieGone(null, false)).toBe(false);
+    });
+});
+
+describe('The Grand Tree jail', () => {
+    test("the King's silence after he opens the cell is not the end of his talk", () => {
+        let at = 0;
+        let outside = false;
+        let talking = true;
+        const done = heardOut(() => outside, () => talking, () => at);
+        const run = (out: boolean, talk: boolean, ticks: number): void => {
+            outside = out;
+            talking = talk;
+            for (let i = 0; i < ticks; i++) {
+                expect(done()).toBe(false);
+                at += 600;
+            }
+        };
+        run(false, true, 20); // Glough, the ladder, Charlie, the King at the cell
+        run(true, false, 5); // out of the cell: three ticks, and two for the way to the client and back
+        run(true, true, 10); // what sets the stage
+        talking = false;
+        expect(done()).toBe(false);
+        at += 5_000;
+        expect(done()).toBe(true);
     });
 });
