@@ -1,6 +1,7 @@
 import { customStep, talkTo, waitForJournal, waitStep } from '../engine/questSteps.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
 import { findSceneTarget } from '../exec/prompts.js';
+import { EventSignal } from '../../../execution/EventSignal.js';
 import { Execution } from '../../../execution/Execution.js';
 import { Game } from '../../../game/Game.js';
 import Tile from '../../../../geometry/Tile.js';
@@ -9,9 +10,12 @@ import { Quests } from '../../../ui/questlog/Quests.js';
 import { GroundItems } from '../../../grounditems/GroundItems.js';
 import { Locs } from '../../../locs/Locs.js';
 import { Npcs } from '../../../npcs/Npcs.js';
+import { Sustain } from '../../../sustain/Sustain.js';
 import { Traversal } from '../../../walking/Traversal.js';
 import { DirectNavigator } from '../../../../event/webwalk/DirectNavigator.js';
 import { questRecord } from '../data/quests.js';
+import { carriedRations, drawQuestRations, FOOD_FLOAT, QUEST_RATIONS } from '../food.js';
+import { heldWeapon, questDone } from '../weapons.js';
 import { bankedName as banked, hasName as held } from '../engine/snapshotItems.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { walkWithHops, type LadderHop, type NpcStop } from '../exec/primitives.js';
@@ -75,6 +79,10 @@ const CAULDRON_DOOR_INSIDE = new Tile(2890, 9831, 0);
 const CAULDRON_INSIDE = new Tile(2892, 9831, 0);
 const CAULDRON_ID = 2142;
 const SUIT_OF_ARMOUR_ID = 453;
+/** Two openings for the two suits, one to get in, and as many again for clicks that came to nothing. */
+const DOOR_OPENINGS = 6;
+/** Two minutes for one animal. */
+const FIGHT_TICKS = 200;
 
 const DRUIDIC_RITUAL_HOPS: LadderHop[] = [
     {
@@ -137,12 +145,45 @@ function acquisitionSpace(snap: QuestSnapshot, slots: number): QuestStep | null 
     };
 }
 
+// Why: an npc hunts accounts of up to twice its own level, so the level 25 skeletons on the way to the cauldron leave an account above 50 alone.
+
+/** An account the dungeon's skeletons hunt: it takes food and its best weapon to the bear, and walks past what it need not kill. */
+const isLow = (snap: QuestSnapshot): boolean => (snap.combatLevel ?? 99) <= 50;
+/** The hardest hit of the bear, the skeletons and the suits of armour. */
+const HARDEST_HIT = 3;
+
+/** The best weapon the account may wield, wherever it is, when it is not in its hand. */
+function armForBear(snap: QuestSnapshot): QuestStep | null {
+    const owned = new Map([...(snap.bankIds ?? []), ...(snap.invIds ?? [])]);
+    const best = heldWeapon(owned, snap.wornIds, snap.attack ?? 1, questDone);
+    if (!best || snap.wornIds?.has(best.id)) {
+        return null;
+    }
+    return (snap.invIds?.get(best.id) ?? 0) > 0
+        ? { kind: 'equip', item: best.name }
+        : { kind: 'withdraw', items: [{ name: best.name, qty: 1, id: best.id }], bank: FALADOR_WEST_BANK };
+}
+
+/** Food for the bear and for the dungeon, from the bank between the two, with room left for the meats. */
+function rations(snap: QuestSnapshot): QuestStep | null {
+    const draw = carriedRations(snap) > 0 ? null : drawQuestRations(snap, FOOD_FLOAT, FALADOR_WEST_BANK, HARDEST_HIT);
+    return draw && (acquisitionSpace(snap, FOOD_FLOAT + RITUAL_MEATS.length) ?? draw);
+}
+
 async function takeMeatDrop(meat: RitualMeat): Promise<boolean> {
     const drop = GroundItems.query().name(meat.raw).within(15).nearest();
     if (!drop || !(await drop.interact('Take'))) {
         return false;
     }
     return Execution.delayUntil(() => Inventory.contains(meat.raw), 8000);
+}
+
+/** Wait out a fight, eating on the way: at low levels the bear takes more hitpoints than the account has. */
+async function fightUntil(over: () => boolean): Promise<void> {
+    for (let tick = 0; tick < FIGHT_TICKS && !over() && !EventSignal.pending(); tick++) {
+        await Sustain.run();
+        await Execution.delayTicks(1);
+    }
 }
 
 async function huntMeat(meat: RitualMeat, log: (message: string) => void): Promise<boolean> {
@@ -159,7 +200,7 @@ async function huntMeat(meat: RitualMeat, log: (message: string) => void): Promi
         return true;
     }
     if (Game.inCombat()) {
-        await Execution.delayUntil(() => !Game.inCombat(), 120_000);
+        await fightUntil(() => !Game.inCombat());
         return takeMeatDrop(meat);
     }
     const target = await findSceneTarget(() => Npcs.query()
@@ -176,7 +217,7 @@ async function huntMeat(meat: RitualMeat, log: (message: string) => void): Promi
     if (!(await target.interact('Attack'))) {
         return false;
     }
-    await Execution.delayUntil(() => GroundItems.query().name(meat.raw).within(15).nearest() !== null || !target.valid(), 120_000);
+    await fightUntil(() => GroundItems.query().name(meat.raw).within(15).nearest() !== null || !target.valid());
     return takeMeatDrop(meat);
 }
 
@@ -209,7 +250,32 @@ async function fightLivingSuit(log: (message: string) => void): Promise<boolean>
     return true;
 }
 
-async function enterCauldronRoom(log: (message: string) => void): Promise<boolean> {
+const awakeSuits = (): number => Npcs.query().where(n => n.id === SUIT_OF_ARMOUR_ID).within(10).count();
+
+/** The tile in the doorway, where the server puts an account it lets in. */
+const onThreshold = (): boolean => Game.tile()?.x === CAULDRON_DOOR_INSIDE.x - 1;
+
+// Why: each of the first two openings from outside only wakes a suit, and the script never asks whether one fell, so the third lets the account in.
+
+/** Open the door until it lets the account in, and leave the suits it wakes where they are. */
+export async function slipPastSuits(log: (message: string) => void): Promise<boolean> {
+    for (let opening = 0; opening < DOOR_OPENINGS && !inCauldronRoom(); opening++) {
+        await Sustain.run();
+        const awake = awakeSuits();
+        const door = Locs.query().name('Prison door').action('Open').within(5).nearest();
+        if (!door || !(await door.interact('Open'))) {
+            return false;
+        }
+        log('opening the Prison door past the suits of armour');
+        await Execution.delayUntilTicks(() => onThreshold() || awakeSuits() > awake, 5);
+        if (onThreshold()) {
+            await DirectNavigator.walkTo(CAULDRON_DOOR_INSIDE, 0, 3000);
+        }
+    }
+    return inCauldronRoom();
+}
+
+async function enterCauldronRoom(leaveSuits: boolean, log: (message: string) => void): Promise<boolean> {
     if (inCauldronRoom()) {
         return true;
     }
@@ -221,6 +287,9 @@ async function enterCauldronRoom(log: (message: string) => void): Promise<boolea
         if (!(await Traversal.walkResilient(CAULDRON_DOOR_OUTSIDE, { radius: 1, attempts: 3, timeoutMs: 120_000, log }))) {
             return false;
         }
+    }
+    if (leaveSuits) {
+        return slipPastSuits(log);
     }
     if (await fightLivingSuit(log)) {
         return false;
@@ -260,14 +329,14 @@ async function enterCauldronRoom(log: (message: string) => void): Promise<boolea
     return Traversal.walkResilient(CAULDRON_INSIDE, { radius: 1, attempts: 3, timeoutMs: 60_000, log });
 }
 
-async function dipMeat(meat: RitualMeat, log: (message: string) => void): Promise<boolean> {
+async function dipMeat(meat: RitualMeat, leaveSuits: boolean, log: (message: string) => void): Promise<boolean> {
     if (Inventory.contains(meat.enchanted)) {
         return true;
     }
     if (!Inventory.contains(meat.raw)) {
         return false;
     }
-    if (!(await enterCauldronRoom(log))) {
+    if (!(await enterCauldronRoom(leaveSuits, log))) {
         return false;
     }
     const cauldron = Locs.query()
@@ -296,6 +365,10 @@ async function leaveDungeon(log: (message: string) => void): Promise<boolean> {
     return walkWithHops(DUNGEON_SURFACE, 2, DRUIDIC_RITUAL_HOPS, log);
 }
 
+function dipStep(snap: QuestSnapshot, meat: RitualMeat): QuestStep {
+    return customStep(`dip ${meat.raw} in the Cauldron of Thunder`, log => dipMeat(meat, isLow(snap), log));
+}
+
 function stageTwo(snap: QuestSnapshot): QuestStep {
     const allEnchantedHeld = RITUAL_MEATS.every(meat => held(snap, meat.enchanted));
     if (allEnchantedHeld) {
@@ -311,7 +384,7 @@ function stageTwo(snap: QuestSnapshot): QuestStep {
             return customStep('leave the dungeon to recover missing ritual meat', leaveDungeon);
         }
         if (rawHeld) {
-            return { kind: 'custom', name: `dip ${rawHeld.raw} in the Cauldron of Thunder`, run: log => dipMeat(rawHeld, log) };
+            return dipStep(snap, rawHeld);
         }
     }
 
@@ -333,11 +406,12 @@ function stageTwo(snap: QuestSnapshot): QuestStep {
         }
         const space = acquisitionSpace(snap, 1);
         const meat = missingHeld[0];
-        return space ?? { kind: 'custom', name: `hunt ${meat.npc} for ${meat.raw}`, run: log => huntMeat(meat, log) };
+        const kit = isLow(snap) && meat.npc === 'Bear' ? armForBear(snap) ?? rations(snap) : null;
+        return space ?? kit ?? { kind: 'custom', name: `hunt ${meat.npc} for ${meat.raw}`, run: log => huntMeat(meat, log) };
     }
 
     if (rawHeld) {
-        return { kind: 'custom', name: `dip ${rawHeld.raw} in the Cauldron of Thunder`, run: log => dipMeat(rawHeld, log) };
+        return (isLow(snap) ? rations(snap) : null) ?? dipStep(snap, rawHeld);
     }
     return waitStep('ritual meat state is incomplete');
 }
@@ -367,6 +441,14 @@ export function decide(snap: QuestSnapshot): QuestStep {
     return waitStep(`unrecognized Druidic Ritual stage ${snap.stage}`);
 }
 
+// Why: nothing in the dungeon has to be killed, and with the option on an account that stands still at the door or for a bite fights whatever hits it.
+
+/** A low account in the dungeon, or on its way there with every meat in the pack. */
+function passesFoes(snap: QuestSnapshot): boolean {
+    return isLow(snap) && (druidicRitualArea(snap.tile) === 'dungeon'
+        || (snap.stage === DRUIDIC_RITUAL_STAGE.SPOKEN_TO_SANFEW && RITUAL_MEATS.every(meat => heldForm(snap, meat))));
+}
+
 export const druidicritual: QuestModule = {
     record: questRecord('druid'),
     hops: DRUIDIC_RITUAL_HOPS,
@@ -374,6 +456,8 @@ export const druidicritual: QuestModule = {
     grind: ['Bear', 'Giant rat', 'Chicken', 'Cow', 'Suit of armour'],
     tools: KEEP_ITEMS,
     ownsInventory: true,
+    sustain: { foods: QUEST_RATIONS, eatBelowHp: 0.5 },
+    autoRetaliate: snap => !passesFoes(snap),
     readStage: readDruidicRitualStage,
     decide
 };
