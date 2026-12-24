@@ -161,6 +161,39 @@ export async function takeTrappedOrb(log: (m: string) => void): Promise<boolean>
     return false;
 }
 
+/** How long an orb another player has taken is waited for. Why: a floor item is back within 100 ticks. */
+const ORB_BACK_TICKS = 116;
+/** How far off a floor item is sure to be shown: the 3 zones around the player's own. */
+const ORB_SIGHT = 24;
+
+function orbLies(orb: UpassItem): boolean {
+    return GroundItems.query().where(item => item.id === orb.id).within(STONE_SEARCH).nearest() !== null;
+}
+
+/** The floor orbs that are off their tiles though you would see them from `here`, and that you don't hold. */
+export function orbsAway(here: { x: number; z: number }, orbs: readonly UpassItem[], holds: (orb: UpassItem) => boolean, lies: (orb: UpassItem) => boolean): UpassItem[] {
+    return orbs.filter(orb => {
+        const site = ORB_SITES.find(at => at.orb.id === orb.id);
+        return site !== undefined && !site.fromTrap && cheb(here, site.tile) <= ORB_SIGHT && !holds(orb) && !lies(orb);
+    });
+}
+
+/**
+ * Wait for floor orbs another player has just taken to come back, or until half your hitpoints are gone.
+ * Why: the floor orbs are shared, burned ones included, so an orb off its tile says nothing about your own furnace; without the wait the sweep reads it as burned and the well throws you out.
+ */
+async function awaitOrbs(orbs: readonly UpassItem[], log: (m: string) => void): Promise<void> {
+    const away = (): UpassItem[] => {
+        const here = Game.tile();
+        return here === null ? [] : orbsAway(here, orbs, orb => heldId(orb.id) > 0, orbLies);
+    };
+    if (away().length === 0) {
+        return;
+    }
+    log(`orb ${away().map(orb => orb.id).join(', ')} is off its tile, somebody has just taken it: waiting for it to come back`);
+    await Execution.delayUntilTicks(() => away().length === 0 || Skills.effective('hitpoints') * 2 < Skills.level('hitpoints'), ORB_BACK_TICKS);
+}
+
 // Why: nothing records which orbs are dark: the varp is untransmitted and the journal only says "after destroying four orbs" once the well has been used. An orb neither in the pack nor on its floor tile has gone into the furnace.
 export async function takeGroundOrb(orb: UpassItem, tile: Tile, log: (m: string) => void): Promise<boolean> {
     if (heldId(orb.id) > 0) {
@@ -168,19 +201,26 @@ export async function takeGroundOrb(orb: UpassItem, tile: Tile, log: (m: string)
     }
     // Why: all 4 orbs display as "Orb of light", so the ground pile is matched on id.
     const findDrop = () => GroundItems.query().where(item => item.id === orb.id).within(STONE_SEARCH).nearest();
-    const took = await corridorHop(
-        tile,
-        `the Orb of light at (${tile.x},${tile.z})`,
-        () => findDrop() !== null,
-        async () => {
-            const drop = findDrop();
-            return drop !== null && drop.interact('Take');
-        },
-        () => heldId(orb.id) > 0,
-        log
-    );
-    if (took) {
-        return true;
+    for (let attempt = 0; attempt < 2; attempt++) {
+        await awaitOrbs([orb], log);
+        const took = await corridorHop(
+            tile,
+            `the Orb of light at (${tile.x},${tile.z})`,
+            () => findDrop() !== null,
+            async () => {
+                const drop = findDrop();
+                return drop !== null && drop.interact('Take');
+            },
+            () => heldId(orb.id) > 0,
+            log
+        );
+        if (took) {
+            return true;
+        }
+        // Why: an orb that lies there and could not be reached is no matter of waiting; one taken on the way is waited for once more.
+        if (!near(tile, ORB_SIGHT) || findDrop() !== null) {
+            break;
+        }
     }
     // Why: an orb absent from its floor tile has gone into the furnace; absent from across the corridor only means the client hasn't loaded that far.
     if (near(tile, 8) && findDrop() === null) {
@@ -238,6 +278,10 @@ export async function sweepOrbs(log: (m: string) => void): Promise<boolean> {
         if (!took) {
             log(`could not settle the orb at (${site.tile.x},${site.tile.z})`);
             return false;
+        }
+        if (site.fromTrap) {
+            // Why: 2 Ogres stand where the next 2 orbs lie, and none of the cavern's monsters reaches the trap's pocket, so the wait is spent here.
+            await awaitOrbs([UP_ITEM.ORB2, UP_ITEM.ORB3], log);
         }
         // Why: the corridor traps are the only damage source down here and a death mid-sweep leaves no sign in the log, so say what's left after each site.
         log(`orb sweep: ${Skills.effective('hitpoints')}/${Skills.level('hitpoints')} hp, ${Inventory.free()} free`);
