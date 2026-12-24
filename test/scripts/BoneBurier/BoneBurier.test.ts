@@ -6,6 +6,7 @@ import { Bank } from '#/bot/api/bank/Bank.js';
 import { Inventory, type InvItem } from '#/bot/api/inventory/Inventory.js';
 import { ScriptRunner } from '#/bot/runtime/ScriptRunner.js';
 import { SettingsBag } from '#/bot/runtime/Settings.js';
+import { Input } from '#/bot/input/Input.js';
 import BoneBurier from '#/bot/scripts/BoneBurier/BoneBurier.js';
 
 const original = {
@@ -14,16 +15,19 @@ const original = {
     delayUntil: Execution.delayUntil,
     bankIsOpen: Bank.isOpen,
     bankLoaded: Bank.loaded,
-    bankSnapshotReady: Bank.snapshotReady,
     bankItems: Bank.items,
     bankCount: Bank.count,
     bankSetNoteMode: Bank.setNoteMode,
     bankWithdraw: Bank.withdraw,
     inventoryCount: Inventory.count,
     inventoryFirst: Inventory.first,
+    inventoryItems: Inventory.items,
+    delayTicks: Execution.delayTicks,
+    delay: Execution.delay,
     inventoryFree: Inventory.free,
     inventorySize: reader.inventorySize,
-    stop: ScriptRunner.stop
+    stop: ScriptRunner.stop,
+    invButton: Input.invButton
 };
 
 let bankOpen: boolean;
@@ -44,8 +48,8 @@ async function restock(instance: BoneBurier): Promise<void> {
     await (instance as unknown as { restock(): Promise<void> }).restock();
 }
 
-async function buryOne(instance: BoneBurier): Promise<void> {
-    await (instance as unknown as { buryOne(): Promise<void> }).buryOne();
+async function buryLoad(instance: BoneBurier): Promise<void> {
+    await (instance as unknown as { buryLoad(): Promise<void> }).buryLoad();
 }
 
 beforeEach(() => {
@@ -68,7 +72,6 @@ beforeEach(() => {
     Execution.delayUntil = async condition => condition();
     Bank.isOpen = () => bankOpen;
     Bank.loaded = () => bankItems.length > 0;
-    Bank.snapshotReady = () => false;
     Bank.items = () => bankItems;
     Bank.count = name => bankItems.find(item => item.name?.toLowerCase() === name.toLowerCase())?.count ?? 0;
     Bank.setNoteMode = async () => {};
@@ -80,8 +83,27 @@ beforeEach(() => {
     Inventory.count = () => boneCount;
     Inventory.free = () => 28 - boneCount;
     reader.inventorySize = () => 28;
+    Inventory.items = () => Array.from({ length: boneCount }, (_, slot) => ({
+        id: 526, name: 'Bones', count: 1, slot, comId: 3214,
+        actions: () => ['Bury'],
+        interact: async (op: string) => {
+            if (op === 'Bury' && boneCount > 0) {
+                boneCount--;
+                return true;
+            }
+            return false;
+        }
+    })) as unknown as InvItem[];
+    Execution.delayTicks = async () => {};
+    Execution.delay = async () => {};
     ScriptRunner.stop = () => {
         stops++;
+    };
+    Input.invButton = (id, _slot, _comId, _op) => {
+        const item = bankItems.find(row => row.id === id);
+        withdrawals.push({ name: item?.name ?? String(id), op: 'Withdraw-All' });
+        boneCount = 28;
+        return true;
     };
 });
 
@@ -91,16 +113,19 @@ afterEach(() => {
     Execution.delayUntil = original.delayUntil;
     Bank.isOpen = original.bankIsOpen;
     Bank.loaded = original.bankLoaded;
-    Bank.snapshotReady = original.bankSnapshotReady;
     Bank.items = original.bankItems;
     Bank.count = original.bankCount;
     Bank.setNoteMode = original.bankSetNoteMode;
     Bank.withdraw = original.bankWithdraw;
     Inventory.count = original.inventoryCount;
     Inventory.first = original.inventoryFirst;
+    Inventory.items = original.inventoryItems;
     Inventory.free = original.inventoryFree;
     reader.inventorySize = original.inventorySize;
+    Execution.delayTicks = original.delayTicks;
+    Execution.delay = original.delay;
     ScriptRunner.stop = original.stop;
+    Input.invButton = original.invButton;
 });
 
 test('withdraws only the exact configured bone name', async () => {
@@ -127,21 +152,6 @@ test('closes the bank and stops when the configured bones run out', async () => 
     expect(stops).toBe(1);
 });
 
-test('finishing a single delegated baby bone returns to the leveler without stopping it', async () => {
-    const instance = bot('Babydragon bones');
-    const finished: string[] = [];
-    instance.bindFinish(reason => finished.push(reason));
-    boneCount = 1;
-    bankItems = [{ id: 995, count: 100, slot: 0, name: 'Coins', comId: 5382, ops: ['Withdraw-All'] }];
-    Inventory.first = () => ({ interact: async () => { boneCount--; return true; } }) as unknown as InvItem;
-    await instance.loop();
-    await instance.loop();
-    expect(boneCount).toBe(0);
-    expect(finished).toHaveLength(1);
-    expect(finished[0]).toContain('Babydragon bones');
-    expect(stops).toBe(0);
-});
-
 test('deposits the whole pack on restock, even when it is already full', async () => {
     bankItems = [
         { id: 526, count: 100, slot: 0, name: 'Bones', comId: 5382, ops: ['Withdraw-1', 'Withdraw-All'] }
@@ -157,37 +167,55 @@ test('deposits the whole pack on restock, even when it is already full', async (
     expect(withdrawals).toEqual([{ name: 'Bones', op: 'Withdraw-All' }]);
 });
 
-test('closes the bank before burying and records progress', async () => {
+test('the instant pass withdraws and closes without the slow route', async () => {
+    bankItems = [
+        { id: 526, count: 100, slot: 0, name: 'Bones', comId: 5382, ops: ['Withdraw-1', 'Withdraw-All'] }
+    ];
+    let slow = 0;
+    Bank.withdraw = async () => { slow++; boneCount = 28; return true; };
+
+    await restock(bot('Bones'));
+
+    expect(slow).toBe(0);
+    expect(boneCount).toBe(28);
+    expect(bankOpen).toBe(false);
+    expect(withdrawals).toEqual([{ name: 'Bones', op: 'Withdraw-All' }]);
+});
+test('a missed instant pass reopens the bank and falls back', async () => {
+    bankItems = [
+        { id: 526, count: 100, slot: 0, name: 'Bones', comId: 5382, ops: ['Withdraw-All'] }
+    ];
+    Input.invButton = () => true;
+    let slow = 0;
+    Bank.withdraw = async () => { slow++; boneCount = 28; return true; };
+
+    await restock(bot('Bones'));
+
+    expect(slow).toBe(1);
+    expect(boneCount).toBe(28);
+    expect(bankOpen).toBe(true);
+});
+test('falls back to the confirmed withdraw when the bank has no Withdraw-All', async () => {
+    bankItems = [
+        { id: 526, count: 100, slot: 0, name: 'Bones', comId: 5382, ops: ['Withdraw-1'] }
+    ];
+    let slow = 0;
+    Bank.withdraw = async () => { slow++; boneCount = 28; return true; };
+
+    await restock(bot('Bones'));
+
+    expect(slow).toBe(1);
+    expect(boneCount).toBe(28);
+});
+test('closes the bank and buries the whole load in batches', async () => {
     bankOpen = true;
     boneCount = 3;
-    Inventory.first = () => ({
-        interact: async (op: string) => {
-            expect(op).toBe('Bury');
-            boneCount--;
-            return true;
-        },
-        actions: () => ['Bury']
-    }) as unknown as InvItem;
     const instance = bot();
 
-    await buryOne(instance);
+    await buryLoad(instance);
 
     expect(bankOpen).toBe(false);
-    expect(boneCount).toBe(2);
-    expect((instance as unknown as { burials: number }).burials).toBe(1);
+    expect(boneCount).toBe(0);
+    expect((instance as unknown as { burials: number }).burials).toBe(3);
     expect(stops).toBe(0);
-});
-
-test('finishes immediately on a synchronized empty bank', async () => {
-    Bank.snapshotReady = () => true;
-    await restock(bot());
-    expect(stops).toBe(1);
-    expect(withdrawals).toEqual([]);
-});
-
-test('missing snapshots do not count as exhausted stock', async () => {
-    const instance = bot();
-    for (let i = 0; i < 4; i++) await restock(instance);
-    expect(stops).toBe(0);
-    expect(withdrawals).toEqual([]);
 });

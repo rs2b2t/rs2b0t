@@ -1101,6 +1101,7 @@ Bank-standing Prayer trainer — withdraws full loads of an exact bone name and 
 | Setting | Type | Default | Notes |
 |---|---|---|---|
 | `boneName` | string | `"Bones"` | Bone name (exact) |
+| `fastBank` | boolean | `true` | Instant bank leg |
 
 ## Quest
 
