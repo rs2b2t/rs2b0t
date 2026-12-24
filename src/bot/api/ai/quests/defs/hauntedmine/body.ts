@@ -3,6 +3,7 @@ import { foodHealAmount } from '../../../../combat/food.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
+import { FreeHold } from '../../../../prayer/freeHold.js';
 import { Prayer } from '../../../../prayer/Prayer.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { PRAYER_DOSES } from '../horror/prayer.js';
@@ -69,7 +70,7 @@ export function legFloor(log: Log): boolean {
 
 /** Run on, after waiting a bounded while for `floor` energy. */
 export async function runOn(floor = 0): Promise<void> {
-    if (floor > 0) await Execution.delayUntil(() => Game.energy() >= floor, 180_000);
+    if (floor > 0) await Execution.delayUntil(() => Game.energy() >= floor, 240_000);
     if (!Game.runEnabled()) {
         actions.setRun(true);
         await Execution.delayUntil(() => Game.runEnabled(), 1200);
@@ -82,9 +83,12 @@ export function canPray(): boolean {
     return Prayer.max() >= HM_LEVEL.PROTECT;
 }
 
+/** Protect from Missiles is up. */
+export const protectedNow = (): boolean => FreeHold.up(PROTECT_MISSILES);
+
 /** Protect from Missiles on when it can be prayed; true when it is on. */
 export async function protect(): Promise<boolean> {
-    if (Prayer.active(PROTECT_MISSILES)) return true;
+    if (protectedNow()) return true;
     if (!canPray() || Prayer.points() < 1) return false;
     return Prayer.set(PROTECT_MISSILES, true);
 }

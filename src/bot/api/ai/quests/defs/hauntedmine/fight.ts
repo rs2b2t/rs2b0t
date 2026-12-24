@@ -9,6 +9,7 @@ import { Game } from '../../../../game/Game.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import type { Npc } from '../../../../model/Npc.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
+import { FreeHold } from '../../../../prayer/freeHold.js';
 import { Prayer } from '../../../../prayer/Prayer.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
@@ -17,7 +18,7 @@ import {
     CAST_RANGE, CORNER_MARKS, HM_ID, HM_LOC, HM_NPC, HM_ROOM_BLOCKERS, HM_STAGE, HM_TILE, cheb, inCartLane, inFightZone, onBossLevel, underCrane,
     type HmExit
 } from './areas.js';
-import { PROTECT_MISSILES, bitesOf, eatAt, hitpoints, packIds, protect, topUpPrayer } from './body.js';
+import { PROTECT_MISSILES, bitesOf, eatAt, hitpoints, packIds, protect, protectedNow, topUpPrayer } from './body.js';
 import { readHauntedProgress } from './journal.js';
 import { navTo, where } from './nav.js';
 import { opLocNear } from './puzzle.js';
@@ -176,7 +177,7 @@ async function stepIn(to: Tile, log: Log, eatLine: number): Promise<boolean> {
         if (eatLine > 0) {
             await eatAt(eatLine);
             const { hp } = hitpoints();
-            if (hp > 0 && hp <= leaveLine(peakOf(Prayer.active(PROTECT_MISSILES)))) return false;
+            if (hp > 0 && hp <= leaveLine(peakOf(protectedNow()))) return false;
         }
         const cur = Game.tile();
         if (cur && cur.x === to.x && cur.z === to.z) return true;
@@ -243,6 +244,13 @@ async function ghostDead(): Promise<boolean> {
 
 /** The fight from the cutscene's end: cast from a tile that sees him, eat at the line, and leave by the rules. */
 async function fightTreus(exit: HmExit | null, idx: { at: number }, log: Log): Promise<FightEnd> {
+    // Why: a press on the prayer drops a cast that waits for its turn, a swing's walk and the clicks of the way out.
+    let clicking = false;
+    FreeHold.start(PROTECT_MISSILES, { quiet: () => clicking });
+    const leave = (): Promise<boolean> => {
+        clicking = true;
+        return leaveRoom(exit, log);
+    };
     const tally: HmTally = newTally();
     const bad = new Set<string>();
     const start = now();
@@ -256,7 +264,7 @@ async function fightTreus(exit: HmExit | null, idx: { at: number }, log: Log): P
             log(`hauntedmine: Treus Dayth is dead (${tally.dealt} damage in ${tally.fired} fired casts, ${tally.eaten} bites)`);
             return 'won';
         }
-        const peak = peakOf(Prayer.active(PROTECT_MISSILES));
+        const peak = peakOf(protectedNow());
         const eatLine = fightEatLine(peak, max);
         if (await eatAt(eatLine)) tally.eaten++;
         await topUpPrayer();
@@ -272,11 +280,11 @@ async function fightTreus(exit: HmExit | null, idx: { at: number }, log: Log): P
             if (await ghostDead()) return 'won';
             if (tally.dealt >= TREUS_HP) {
                 log(`hauntedmine: ${tally.dealt} damage dealt and no credit: his last blow landed while he floated`);
-                await leaveRoom(exit, log);
+                await leave();
                 return 'uncredited';
             }
             log(`hauntedmine: Treus Dayth out of sight for ${Math.round(absent / 1000)}s after ${tally.dealt} damage`);
-            await leaveRoom(exit, log);
+            await leave();
             return 'alive';
         }
         const { hp } = hitpoints();
@@ -284,7 +292,7 @@ async function fightTreus(exit: HmExit | null, idx: { at: number }, log: Log): P
             : leaveReason({ tally, hp, bites: bitesOf(packIds()), peak, idleMs: now() - lastCast });
         if (why) {
             log(`hauntedmine: leaving Treus Dayth (${why}; ${tally.dealt} damage, ${tally.sent} sent, ${tally.fired} fired, ${tally.eaten} bites)`);
-            return (await leaveRoom(exit, log)) ? 'out' : 'alive';
+            return (await leave()) ? 'out' : 'alive';
         }
         if (!ghost || ghost.id !== HM_NPC.TREUS) {
             // Floating between corners: wait where every corner is in sight.
@@ -295,8 +303,10 @@ async function fightTreus(exit: HmExit | null, idx: { at: number }, log: Log): P
         }
         if (barLeft(tally) <= HM_FIGHT.FINISH_SHARE && tally.unfired >= MELEE_AFTER_UNFIRED) {
             // His last hitpoints, where no cast reaches him: a swing from beside him.
+            clicking = true;
             await ghost.interact('Attack');
             await Execution.delayTicks(3);
+            clicking = false;
             continue;
         }
         const stand = castStand(ghost, bad);
@@ -312,17 +322,23 @@ async function fightTreus(exit: HmExit | null, idx: { at: number }, log: Log): P
         const spell = chooseSpell(Skills.level('magic'), rune => fightStock(packIds(), exit, wielded()).get(rune.toLowerCase()) ?? 0, wielded());
         if (!spell) {
             log('hauntedmine: no runes left for a cast past the teleport out');
-            return (await leaveRoom(exit, log)) ? 'out' : 'alive';
+            return (await leave()) ? 'out' : 'alive';
         }
         const mx = Skills.xp('magic');
         const hx = Skills.xp('hitpoints');
         const target = ghost.networkTile();
-        if (!(await Game.castOnNpc(spell, ghost))) {
+        FreeHold.renew();
+        clicking = true;
+        const sent = await Game.castOnNpc(spell, ghost);
+        if (sent) {
+            lastCast = now();
+            await Execution.delayUntil(() => Skills.xp('magic') > mx, 3600);
+        }
+        clicking = false;
+        if (!sent) {
             await Execution.delayTicks(1);
             continue;
         }
-        lastCast = now();
-        await Execution.delayUntil(() => Skills.xp('magic') > mx, 3600);
         await Execution.delayTicks(1);
         tallyCast(tally, Skills.xp('magic') - mx, Skills.xp('hitpoints') - hx);
         if (tally.unfired >= TARGET_UNFIRED) {
@@ -332,7 +348,7 @@ async function fightTreus(exit: HmExit | null, idx: { at: number }, log: Log): P
         await Execution.delayUntil(() => now() - lastCast >= 3000, 3000);
     }
     log("hauntedmine: Treus Dayth's time ran out");
-    return (await leaveRoom(exit, log)) ? 'out' : 'alive';
+    return (await leave()) ? 'out' : 'alive';
 }
 
 
@@ -367,7 +383,13 @@ export async function bossStep(log: Log): Promise<void> {
         await clearBoxes();
         return;
     }
-    const end = await fightTreus(exit, idx, log);
+    let end: FightEnd;
+    try {
+        end = await fightTreus(exit, idx, log);
+    } finally {
+        await FreeHold.end();
+    }
+    if (end !== 'alive' && Prayer.active(PROTECT_MISSILES)) await Prayer.set(PROTECT_MISSILES, false);
     if (end === 'won') await takeKeyAfter(log);
 }
 

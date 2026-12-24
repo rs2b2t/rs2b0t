@@ -1,9 +1,16 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { actions } from '#/bot/adapter/ClientAdapter.js';
 import {
-    HM_STAGE, LEVERS, crossesLane, crossesTrack, laneGo, leverBit, leversToPull, placeOf, route, trackGo
+    HM_STAGE, HM_TILE, LEVERS, crossesLane, crossesTrack, laneGo, leverBit, leversToPull, placeOf, route, trackGo
 } from '#/bot/api/ai/quests/defs/hauntedmine/areas.js';
 import { parseHauntedJournal } from '#/bot/api/ai/quests/defs/hauntedmine/journal.js';
-import { exitFor, leaveReason, newTally, tallyCast, walkOutNeed } from '#/bot/api/ai/quests/defs/hauntedmine/rules.js';
+import { dashEnergy, dashReady } from '#/bot/api/ai/quests/defs/hauntedmine/puzzle.js';
+import { TREUS, exitFor, leaveReason, newTally, priceTreus, tallyCast, walkOutNeed } from '#/bot/api/ai/quests/defs/hauntedmine/rules.js';
+import { fighterVs, wornBonuses } from '#/bot/api/ai/quests/fight/melee.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Game } from '#/bot/api/game/Game.js';
+
+afterEach(() => mock.restore());
 
 const t = (x: number, z: number) => ({ x, z, level: 0 });
 
@@ -90,7 +97,45 @@ describe('haunted mine points', () => {
     });
 });
 
+describe('the dash to the lift', () => {
+    test.each([[0, 16], [30, 22], [42, 24], [64, 29], [90, 29], [-4, 16]])('at %i kg takes %i percent', (kg, energy) => {
+        expect(dashEnergy(37, kg)).toBe(energy);
+    });
+
+    test('is waited for on the corner before the ghost, and only then run', async () => {
+        let energy = 17;
+        let running = true;
+        const runAt: number[] = [];
+        spyOn(Game, 'tile').mockReturnValue(HM_TILE.LIFT_DASH);
+        spyOn(Game, 'weight').mockReturnValue(42);
+        spyOn(Game, 'energy').mockImplementation(() => energy);
+        spyOn(Game, 'runEnabled').mockImplementation(() => running);
+        spyOn(actions, 'setRun').mockImplementation(on => {
+            running = on;
+            if (on) runAt.push(energy);
+            return true;
+        });
+        spyOn(Execution, 'delayUntil').mockImplementation(async until => {
+            for (let i = 0; i < 40 && !until(); i++) energy++;
+            return until();
+        });
+        await dashReady(() => {});
+        expect(runAt).toEqual([24]);
+    });
+});
+
 describe('treus dayth rules', () => {
+    // Why: at a point every five ticks these 340 ticks asked for 72, and the account was sent home for potions it does not use.
+    test('Prayer 40 pays the renewed prayer from the bar alone', () => {
+        const wielded = ['staff of air'];
+        const price = priceTreus({
+            fighter: fighterVs({ attack: 40, strength: 1, defence: 40, magic: 55 }, wornBonuses([1381]), TREUS),
+            hp: 55, maxHp: 55, bites: Array(16).fill(20), wielded,
+            stock: new Map([['fire rune', 400], ['chaos rune', 60], ['mind rune', 60]]),
+            prayer: { points: 40, level: 40, doses: 0 }
+        });
+        expect(price).toEqual({ ok: true, why: '', pray: true });
+    });
     test('the exit is the one the pack pays, a staff paying its air', () => {
         const pack = new Map([[563, 2], [554, 2], [556, 6]]);
         expect(exitFor(pack, [], 40)?.name).toBe('Varrock Teleport');

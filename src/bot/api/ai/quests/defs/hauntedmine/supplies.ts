@@ -15,8 +15,8 @@ import { HM_FIGHT, TREUS, exitCost, exitFor, fightStock, kitSpell, priceTreus } 
 export const FOOD_ASK = 16;
 /** Under this many bites outside, food is drawn before the walk in. */
 const FOOD_LOW = 6;
-/** Three four-dose potions for an account that prays Protect from Missiles. */
-const PRAYER_DOSES_ASK = 12;
+/** One four-dose potion for an account that prays Protect from Missiles, renewed through the fight. */
+const PRAYER_DOSES_ASK = 4;
 /** Casts of the exit spell the kit carries: the fight tries the teleport twice. */
 const EXIT_KIT_CASTS = HM_FIGHT.EXIT_CASTS;
 const STAFF_OF_AIR = 1381;

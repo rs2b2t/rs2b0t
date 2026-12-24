@@ -2,12 +2,14 @@ import { actions, reader } from '../../../../../adapter/ClientAdapter.js';
 import type Tile from '../../../../../geometry/Tile.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { Execution } from '../../../../execution/Execution.js';
+import { Game } from '../../../../game/Game.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs } from '../../../../locs/Locs.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { clearBoxes, driveBoxes, findSceneTarget, heldId } from '../../exec/prompts.js';
 import { CONTROLS, EDGES, HM_ID, HM_LOC, HM_TILE, LEVERS, cheb, leverBit, leversToPull } from './areas.js';
 import { runOn } from './body.js';
+import { walkInMine } from './lane.js';
 import { hop, navTo, where } from './nav.js';
 
 type Log = (m: string) => void;
@@ -154,6 +156,29 @@ export async function takeFromCart(log: Log): Promise<void> {
     }
 }
 
+/** Tiles from the dash's corner past the ghost's square to the lift. */
+const DASH_TILES = 37;
+/** Kilograms taken for an account whose weight has not come yet. */
+const UNREAD_KG = 40;
+
+/** Run energy, in percent, that `tiles` take at `kg`: a running tick costs 67 + 67 x kg/64 of 10,000, and 3 are spare. */
+export function dashEnergy(tiles: number, kg: number): number {
+    const tick = 67 + Math.floor(67 * Math.min(Math.max(kg, 0), 64) / 64);
+    return Math.min(Math.ceil(Math.ceil(tiles / 2) * tick / 100) + 3, 100);
+}
+
+// Why: the ghost shuts the valve 25 ticks after the account crosses its square, not after the valve opens, so the wait for run energy belongs on the corner before it. Run from the valve on 25 percent, the 60 tiles ran a load of 30 kg or more dry.
+
+/** Walks to the corner before the ghost's square, waits there for the energy the dash takes at the account's weight, and runs from then on. */
+export async function dashReady(log: Log): Promise<void> {
+    if (Game.runEnabled()) actions.setRun(false);
+    await walkInMine(HM_TILE.LIFT_DASH, log);
+    const kg = Game.weight() || UNREAD_KG;
+    const need = dashEnergy(DASH_TILES, kg);
+    if (Game.energy() < need) log(`hauntedmine: ${Game.energy()}% run energy at ${kg} kg: waiting for the ${need}% the dash to the lift takes`);
+    await runOn(need);
+}
+
 /**
  * The valve and the lift: the Zealot's key on the valve (which also sets stage 4 from 3), the run to the lift, and down. A lift that does
  * not respond (a ghost closed the valve first) has the valve turned again, unlocked now, once.
@@ -176,8 +201,7 @@ export async function lift(log: Log): Promise<void> {
             log(`hauntedmine: the valve did not open (the server said '${said(mark)}')`);
             return;
         }
-        // Why: the lift is some thirty tiles from the valve, inside the 25 ticks before the mischievous ghost may shut it.
-        await runOn(25);
+        await dashReady(log);
         if (await hop(down, log)) return;
         if ((await where()) !== 'lowLift') return;
         log('hauntedmine: the lift did not go down: the valve again');

@@ -37,6 +37,9 @@ export const HM_FIGHT = {
     GHOST_MOVE_TICKS: 10,
     /** The machinery's blow as priced: every float resets its timer, one blow in four more than its own five ticks. */
     BLOW_TICKS: 4,
+    /** The same under Protect from Missiles, and the ticks a point of it is priced at: 63 fights elsewhere took a blow every 5.5 ticks and 5 points at most. */
+    PRAYED_BLOW_TICKS: 5,
+    PRAYED_POINT_TICKS: 25,
     /** Casts the kit carries runes for. */
     KIT_CASTS: 45
 } as const;
@@ -221,7 +224,7 @@ export interface HmPrice {
     pray: boolean;
 }
 
-function sim(input: HmPriceInput, foe: Foe): { res: FightSimResult; phases: FightPhase[] } {
+function sim(input: HmPriceInput, foe: Foe, blowTicks: number): { res: FightSimResult; phases: FightPhase[] } {
     const peak = foePeakHit(foe);
     const bites = [...input.bites];
     let hp = input.hp > 0 ? input.hp : input.maxHp;
@@ -231,7 +234,7 @@ function sim(input: HmPriceInput, foe: Foe): { res: FightSimResult; phases: Figh
     const phases = castPlan(input.stock, input.wielded, Math.max(input.fighter.magic, 1), chooseSpell, 400)
         .map(p => ({ ...p, actionTicks: CAST_TICKS + HM_FIGHT.GHOST_MOVE_TICKS }));
     const res = simulateFight({
-        foe: { ...foe, attackTicks: HM_FIGHT.BLOW_TICKS }, fighter: input.fighter, hp, maxHp: input.maxHp, phases, bites,
+        foe: { ...foe, attackTicks: blowTicks }, fighter: input.fighter, hp, maxHp: input.maxHp, phases, bites,
         eatLine: fightEatLine(peak, input.maxHp), maxTicks: HM_FIGHT.MAX_TICKS
     });
     return { res, phases };
@@ -260,16 +263,16 @@ function judgeKit(input: HmPriceInput, foe: Foe, res: FightSimResult, phases: re
 /** Treus Dayth priced on the pack: unprayed first, then under Protect from Missiles while the bar and the doses last the fight. */
 export function priceTreus(input: HmPriceInput): HmPrice {
     if (input.maxHp <= 0 || input.fighter.magic <= 0) return { ok: true, why: 'levels unread', pray: false };
-    const plain = sim(input, TREUS);
+    const plain = sim(input, TREUS, HM_FIGHT.BLOW_TICKS);
     if (plain.phases.length === 0) return { ok: false, why: 'the pack pays no combat cast at him', pray: false };
     const why = judgeKit(input, TREUS, plain.res, plain.phases);
     if (!why) return { ok: true, why: '', pray: false };
     if (!input.prayer) return { ok: false, why, pray: false };
-    const prayed = sim(input, TREUS_PRAYED);
+    const prayed = sim(input, TREUS_PRAYED, HM_FIGHT.PRAYED_BLOW_TICKS);
     const pwhy = judgeKit(input, TREUS_PRAYED, prayed.res, prayed.phases);
     const p = input.prayer;
     const points = Math.min(p.points, p.level) + p.doses * (7 + Math.floor(p.level / 4));
-    const need = Math.floor(prayed.res.ticks / 5) + 4;
+    const need = Math.floor(prayed.res.ticks / HM_FIGHT.PRAYED_POINT_TICKS) + 4;
     if (!pwhy && points >= need) return { ok: true, why: '', pray: true };
     return {
         ok: false,

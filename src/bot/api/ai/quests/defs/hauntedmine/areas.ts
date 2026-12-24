@@ -101,6 +101,8 @@ export const HM_TILE = {
     ZEALOT_STAND: new Tile(3444, 3257, 0),
     VARROCK_BANK: new Tile(3253, 3420, 0),
     VALVE: new Tile(2808, 4496, 0),
+    /** The last corner on the way from the valve to the lift before the square that sets the mischievous ghost off. */
+    LIFT_DASH: new Tile(2806, 4516, 0),
     FUNGUS_CAVE: new Tile(2785, 4491, 0),
     POINTS: new Tile(2769, 4522, 0),
     CART_START: new Tile(2778, 4506, 0),
