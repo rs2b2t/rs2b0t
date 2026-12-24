@@ -33,6 +33,11 @@ import {
 /** One pickpocketing session ropes both winches. */
 const ROPE_TARGET = 2;
 
+/** Coins in hand that let the shopping start; the whole kit costs about 30. */
+const SHOPPING_GP = 200;
+/** Trips to the herblore counter that may fail before the quest goes on and leaves it to the step that needs the vial. */
+const HERBLORE_MISSES = 3;
+
 function withdraw(name: string, qty: number, id: number): QuestStep {
     return { kind: 'withdraw', items: [{ name, qty, id }], bank: DIG_TILE.VARROCK_BANK };
 }
@@ -67,6 +72,70 @@ function tinderboxStep(snap: QuestSnapshot): QuestStep | null {
     return fromBank(snap, DIG_ID.TINDERBOX, DIG_ITEM.TINDERBOX) ?? buy(DIG_ITEM.TINDERBOX, 1, SHOP.GENERAL, 200);
 }
 
+function chiselStep(snap: QuestSnapshot): QuestStep | null {
+    if (heldId(snap, DIG_ID.CHISEL) > 0) {
+        return null;
+    }
+    return fromBank(snap, DIG_ID.CHISEL, DIG_ITEM.CHISEL) ?? buy(DIG_ITEM.CHISEL, 1, SHOP.GENERAL, 200);
+}
+
+function teaStep(snap: QuestSnapshot): QuestStep | null {
+    if (heldId(snap, DIG_ID.CUP_OF_TEA) > 0) {
+        return null;
+    }
+    return fromBank(snap, DIG_ID.CUP_OF_TEA, DIG_ITEM.CUP_OF_TEA) ?? buy(DIG_ITEM.CUP_OF_TEA, 1, SHOP.TEA, 200);
+}
+
+/** Tinderbox, chisel and tea, in the order the counters lie on the way back to the site. */
+function varrockKit(snap: QuestSnapshot): QuestStep | null {
+    return tinderboxStep(snap) ?? chiselStep(snap) ?? teaStep(snap);
+}
+
+/** What a later step would draw from the bank. The Examiner hands the trowel over himself. */
+const BANKABLE: readonly { id: number; name: string; qty: number }[] = [
+    { id: DIG_ID.ROPE, name: DIG_ITEM.ROPE, qty: ROPE_TARGET },
+    { id: DIG_ID.SPECIMEN_JAR, name: DIG_ITEM.SPECIMEN_JAR, qty: 1 },
+    { id: DIG_ID.SPECIMEN_BRUSH, name: DIG_ITEM.SPECIMEN_BRUSH, qty: 1 },
+    { id: DIG_ID.CHISEL, name: DIG_ITEM.CHISEL, qty: 1 },
+    { id: DIG_ID.TINDERBOX, name: DIG_ITEM.TINDERBOX, qty: 1 },
+    { id: DIG_ID.VIAL, name: DIG_ITEM.VIAL, qty: 1 },
+    { id: DIG_ID.PESTLE, name: DIG_ITEM.PESTLE, qty: 1 },
+    { id: DIG_ID.CUP_OF_TEA, name: DIG_ITEM.CUP_OF_TEA, qty: 1 }
+];
+
+// Why: the letter takes everybody to Varrock once. From there the counters are 753 tiles more than the straight way back; fetched at the steps that need them they are three trips from the site, 1911 tiles.
+// Why: the guide refuses every first pan until he has had his tea (`[oploc1,panning_point]`), so it is wanted for certain.
+
+/** Everything the later stages would leave the site for, while the quest is in Varrock anyway; null when the pack has it or the purse is too thin. */
+function shoppingRound(snap: QuestSnapshot): QuestStep | null {
+    const banked = BANKABLE.filter(item => heldId(snap, item.id) === 0 && bankedId(snap, item.id) > 0);
+    if (banked.length > 0) {
+        return {
+            kind: 'withdraw',
+            items: banked.map(item => ({ ...item, qty: Math.min(item.qty, bankedId(snap, item.id)) })),
+            bank: DIG_TILE.VARROCK_BANK
+        };
+    }
+    if (heldId(snap, DIG_ID.COINS) < SHOPPING_GP) {
+        return null;
+    }
+    const needVial = heldId(snap, DIG_ID.VIAL) === 0;
+    const needPestle = heldId(snap, DIG_ID.PESTLE) === 0;
+    if ((needVial || needPestle) && DigsiteState.herbloreMisses < HERBLORE_MISSES) {
+        return earlyHerbloreKit(needVial, needPestle);
+    }
+    return varrockKit(snap);
+}
+
+function earlyHerbloreKit(needVial: boolean, needPestle: boolean): QuestStep {
+    const step = herbloreKit(needVial, needPestle);
+    return custom(step.name, async log => {
+        const bought = await step.run(log);
+        DigsiteState.herbloreMisses = bought ? 0 : DigsiteState.herbloreMisses + 1;
+        return bought;
+    });
+}
+
 function trowelStep(snap: QuestSnapshot): QuestStep | null {
     if (heldId(snap, DIG_ID.TROWEL) > 0) {
         return null;
@@ -81,7 +150,8 @@ function panningGate(snap: QuestSnapshot): QuestStep | null {
     if (!DigsiteState.teaWanted || heldId(snap, DIG_ID.CUP_OF_TEA) > 0) {
         return null;
     }
-    return fromBank(snap, DIG_ID.CUP_OF_TEA, DIG_ITEM.CUP_OF_TEA) ?? buy(DIG_ITEM.CUP_OF_TEA, 1, SHOP.TEA, 200);
+    // Why: a quest taken up after the letter has to go to Varrock for the tea, and the general store there is 90 tiles more, against 475 for the chisel later.
+    return heldId(snap, DIG_ID.COINS) < SHOPPING_GP ? teaStep(snap) : varrockKit(snap);
 }
 
 function panFor(id: number, label: string): QuestStep {
@@ -120,10 +190,7 @@ function thirdExamPlan(snap: QuestSnapshot): QuestStep {
         return studyWithStudents(DIG_STAGE.THIRD_EXAM);
     }
     if (heldId(snap, DIG_ID.UNCUT_OPAL) > 0) {
-        if (heldId(snap, DIG_ID.CHISEL) === 0) {
-            return fromBank(snap, DIG_ID.CHISEL, DIG_ITEM.CHISEL) ?? buy(DIG_ITEM.CHISEL, 1, SHOP.GENERAL, 200);
-        }
-        return { kind: 'useOn', item: DIG_ITEM.CHISEL, targetKind: 'item', target: DIG_ITEM.UNCUT_OPAL, anchor: DIG_TILE.STUDENTS, product: DIG_ITEM.OPAL };
+        return chiselStep(snap) ?? { kind: 'useOn', item: DIG_ITEM.CHISEL, targetKind: 'item', target: DIG_ITEM.UNCUT_OPAL, anchor: DIG_TILE.STUDENTS, product: DIG_ITEM.OPAL };
     }
     return fromBank(snap, DIG_ID.OPAL, DIG_ITEM.OPAL)
         ?? fromBank(snap, DIG_ID.UNCUT_OPAL, DIG_ITEM.UNCUT_OPAL)
@@ -252,7 +319,7 @@ function plan(snap: QuestSnapshot, stage: number, underground: boolean): QuestSt
 
         case DIG_STAGE.STAMPING:
             if (heldId(snap, DIG_ID.STAMPED_LETTER) > 0) {
-                return surface(talkToExaminer('hand the stamped letter to the Examiner'));
+                return surface(shoppingRound(snap) ?? talkToExaminer('hand the stamped letter to the Examiner'));
             }
             if (heldId(snap, DIG_ID.PLAIN_LETTER) > 0) {
                 return surface(stampLetter());
@@ -345,7 +412,7 @@ export const digsite: QuestModule = {
     bank: DIG_TILE.VARROCK_BANK,
     // Why: 9 of the 10 items are stolen, panned, dug or mixed at the stage that needs them, which the engine's up-front provisioning can't express.
     ownsInventory: true,
-    tools: ['coins', 'trowel', 'specimen jar', 'specimen brush', 'panning tray', 'rope', 'vial', 'pestle and mortar', 'tinderbox', 'chisel'],
+    tools: ['coins', 'trowel', 'specimen jar', 'specimen brush', 'panning tray', 'rope', 'vial', 'pestle and mortar', 'tinderbox', 'chisel', 'cup of tea'],
     // Literals: this object is built at import, when QuestFood.name still holds its default.
     sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.5 },
     readProgress: readDigsiteProgress,

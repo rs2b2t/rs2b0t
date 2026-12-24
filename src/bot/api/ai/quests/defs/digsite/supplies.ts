@@ -32,13 +32,15 @@ export const SHOP = {
 
 // Why: the panning invite is a `%itexam_bits` bit the client never sees and the guide's greeting wraps across components, so the pan attempt itself is the oracle.
 
-/** What the last refused pan taught this session. */
+/** What the last refused pan taught this session, and how often the early trip to the herblore counter came to nothing. */
 export const DigsiteState = {
-    teaWanted: false
+    teaWanted: false,
+    herbloreMisses: 0
 };
 
 export function resetDigsiteState(): void {
     DigsiteState.teaWanted = false;
+    DigsiteState.herbloreMisses = 0;
 }
 
 // Why: `ownsInventory` opts the module out of the engine's coin and food withdrawal, so both are drawn here.
@@ -74,7 +76,7 @@ export function buy(item: string, qty: number, shop: { npc: string; anchor: Tile
 // Why: Jatix is 400 tiles from the site and the only counter in reach that stocks either, so one trip buys both.
 
 /** The vial and the pestle, from the nearest herblore counter, in a single visit. */
-export function herbloreKit(needVial: boolean, needPestle: boolean): QuestStep {
+export function herbloreKit(needVial: boolean, needPestle: boolean): Extract<QuestStep, { kind: 'custom' }> {
     const wanted = [needVial ? DIG_ITEM.VIAL : '', needPestle ? DIG_ITEM.PESTLE : ''].filter(Boolean);
     return {
         kind: 'custom',

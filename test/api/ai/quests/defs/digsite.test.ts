@@ -1,5 +1,5 @@
 import { itemCounts } from '../../../../lib/questSteps.js';
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 
 import { DIG_ID, DIG_TILE } from '#/bot/api/ai/quests/defs/digsite/areas.js';
 import { decide, digsite } from '#/bot/api/ai/quests/defs/digsite/index.js';
@@ -7,6 +7,8 @@ import { DIG_STAGE } from '#/bot/api/ai/quests/defs/digsite/journal.js';
 import { DigsiteState, resetDigsiteState } from '#/bot/api/ai/quests/defs/digsite/supplies.js';
 import { QUEST_DEFS } from '#/bot/api/ai/quests/defs/index.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import { Game } from '#/bot/api/game/Game.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
 
 interface SnapOpts {
     journal?: QuestSnapshot['journal'];
@@ -66,6 +68,74 @@ describe('Digsite decide — gates', () => {
     test('an unread bank is read before anything else', () => {
         const step = decide(snap({ stage: DIG_STAGE.FIRST_EXAM, bankKnown: false }));
         expect(step.kind).toBe('scanBank');
+    });
+});
+
+describe('Digsite decide — the shopping round after the Curator', () => {
+    const PURSE = Array.from({ length: 200 }, () => DIG_ID.COINS);
+    const KIT = [DIG_ID.VIAL, DIG_ID.PESTLE, DIG_ID.TINDERBOX, DIG_ID.CHISEL, DIG_ID.CUP_OF_TEA];
+    const stamped = (invIds: number[], bankIds: number[] = []): QuestStep =>
+        decide(snap({ stage: DIG_STAGE.STAMPING, invIds: [DIG_ID.STAMPED_LETTER, ...invIds], bankIds }));
+
+    test('fetches everything the site does not have before the letter goes back', () => {
+        const bought: string[] = [];
+        const pack = [...PURSE];
+        for (let i = 0; i < 6; i++) {
+            const step = stamped(pack);
+            if (step.kind === 'buy') {
+                bought.push(step.item);
+                pack.push({ Tinderbox: DIG_ID.TINDERBOX, Chisel: DIG_ID.CHISEL, 'Cup of tea': DIG_ID.CUP_OF_TEA }[step.item]!);
+            } else {
+                bought.push(label(step));
+                pack.push(DIG_ID.VIAL, DIG_ID.PESTLE);
+            }
+            if (label(step).includes('Examiner')) break;
+        }
+        expect(bought).toEqual([
+            'custom:buy Vial and Pestle and mortar from Jatix', 'Tinderbox', 'Chisel', 'Cup of tea',
+            'custom:hand the stamped letter to the Examiner'
+        ]);
+    });
+
+    test('draws what the bank holds in one visit, and never more than it holds', () => {
+        const step = stamped(PURSE, [DIG_ID.ROPE, ...KIT]);
+        expect(step.kind).toBe('withdraw');
+        if (step.kind !== 'withdraw') return;
+        expect(step.items.map(item => [item.id, item.qty])).toEqual([
+            [DIG_ID.ROPE, 1], [DIG_ID.CHISEL, 1], [DIG_ID.TINDERBOX, 1], [DIG_ID.VIAL, 1], [DIG_ID.PESTLE, 1], [DIG_ID.CUP_OF_TEA, 1]
+        ]);
+    });
+
+    test('an account that has it all, or no coins for it, hands the letter over as before', () => {
+        const over = 'custom:hand the stamped letter to the Examiner';
+        expect(label(stamped([...PURSE, ...KIT]))).toBe(over);
+        expect(label(stamped([DIG_ID.COINS]))).toBe(over);
+    });
+
+    test('three failed trips to the herblore counter leave it to the step that needs the vial', async () => {
+        const walk = spyOn(Traversal, 'walkResilient').mockImplementation(async () => false);
+        const tile = spyOn(Game, 'tile').mockImplementation(() => null);
+        try {
+            for (let i = 0; i < 3; i++) {
+                const step = stamped(PURSE);
+                expect(label(step)).toBe('custom:buy Vial and Pestle and mortar from Jatix');
+                if (step.kind === 'custom') expect(await step.run(() => {})).toBe(false);
+            }
+        } finally {
+            walk.mockRestore();
+            tile.mockRestore();
+        }
+        expect(stamped(PURSE)).toMatchObject({ kind: 'buy', item: 'Tinderbox' });
+    });
+
+    test('a quest taken up at the river buys the chisel in the same walk as the tea', () => {
+        DigsiteState.teaWanted = true;
+        const river = (invIds: number[]) => decide(snap({
+            stage: DIG_STAGE.FIRST_EXAM, flags: ['green-answered', 'purple-answered'], invIds: [...PURSE, ...invIds]
+        }));
+        expect(river([])).toMatchObject({ kind: 'buy', item: 'Tinderbox' });
+        expect(river([DIG_ID.TINDERBOX])).toMatchObject({ kind: 'buy', item: 'Chisel' });
+        expect(river([DIG_ID.TINDERBOX, DIG_ID.CHISEL])).toMatchObject({ kind: 'buy', item: 'Cup of tea' });
     });
 });
 
