@@ -21,6 +21,7 @@ interface Options {
     bankIds?: number[];
     bankKnown?: boolean;
     tile?: WorldTile;
+    free?: number;
 }
 
 function tally<T>(values: T[]): Map<T, number> {
@@ -47,7 +48,7 @@ function snap(options: Options = {}): QuestSnapshot {
         bankIds: tally(options.bankIds ?? []),
         bankKnown: options.bankKnown ?? true,
         tile: options.tile ?? { ...TG_TILE.BANK },
-        freeSlots: 20
+        freeSlots: options.free ?? 20
     };
 }
 
@@ -71,7 +72,30 @@ describe('Tree Gnome Village decide', () => {
     });
 
     test('opens with King Bolren', () => {
-        expect(talker(decide(snap({ journal: 'notStarted', stage: TG_STAGE.NOT_STARTED })))).toBe('King Bolren');
+        expect(talker(decide(snap({ journal: 'notStarted', stage: TG_STAGE.NOT_STARTED, invIds: [1349] })))).toBe('King Bolren');
+    });
+
+    // Why: asked for by Montai only, the axe costs the walk from the battlefield back to Ardougne.
+    test('fetches the axe before the first talk, unless it carries the logs already', () => {
+        const start = { journal: 'notStarted', stage: TG_STAGE.NOT_STARTED } as const;
+
+        expect(decide(snap({ ...start, bankIds: [1349] }))).toMatchObject({ kind: 'withdraw', items: [{ id: 1349 }] });
+        expect(decide(snap(start))).toMatchObject({ kind: 'buy', item: 'Iron axe' });
+        expect(talker(decide(snap({ ...start, invIds: logs(6) })))).toBe('King Bolren');
+    });
+
+    // Why: `inv_add` lays the orb on the ground when the pack is full.
+    test('frees a slot before the chest and before the warlord', () => {
+        for (const stage of [TG_STAGE.BALLISTA_FIRED, TG_STAGE.RETRIEVED_ORB, TG_STAGE.RETURNED_FIRST_ORB, TG_STAGE.DEFEATED_WARLORD]) {
+            const step = decide(snap({ stage, free: 0, inv: ['Bones', 'Lobster', 'Iron axe', 'Gnome amulet'] }));
+
+            expect(step).toMatchObject({ kind: 'deposit', bank: TG_TILE.BANK, exactKeep: true });
+            expect(step.kind === 'deposit' && ['lobster', 'gnome amulet'].every(item => step.keep.includes(item))).toBe(true);
+            expect(step.kind === 'deposit' && step.keep.includes('bones')).toBe(false);
+        }
+        const fed = decide(snap({ stage: TG_STAGE.BALLISTA_FIRED, free: 0, inv: Array.from({ length: 28 }, () => 'Lobster') }));
+
+        expect(fed.kind === 'deposit' && fed.keep.includes('lobster')).toBe(false);
     });
 
     test('reports to Montai once Bolren has sent us north', () => {

@@ -6,7 +6,7 @@ import { LOGS_WANTED, TG_ITEM, TG_NPC, TG_TILE, held, inStronghold, type TgItem 
 import { TG_STAGE, readTreeGnomeProgress } from './journal.js';
 import { killTheWarlord } from './combat.js';
 import { fireBallista, leaveStronghold, takeTheOrb } from './stronghold.js';
-import { armForTheWarlord, chopLogs, scanBank, sourceAxe, topUpFood } from './supplies.js';
+import { armForTheWarlord, chopLogs, roomForOrb, scanBank, sourceAxe, TOOLS, topUpFood } from './supplies.js';
 import { FOOD_FLOAT } from '../../food.js';
 
 const BOLREN: NpcStop = {
@@ -61,7 +61,8 @@ function reclaim(snap: QuestSnapshot, item: TgItem, earn: QuestStep): QuestStep 
 function stageStep(snap: QuestSnapshot, stage: number): QuestStep {
     switch (stage) {
         case TG_STAGE.NOT_STARTED:
-            return talkTo(BOLREN);
+            // Why: the axe shop is by the bank in Ardougne, and asked for by Montai it costs the walk back there from the battlefield.
+            return (held(snap, TG_ITEM.LOGS) < LOGS_WANTED ? sourceAxe(snap) : null) ?? talkTo(BOLREN);
         case TG_STAGE.STARTED:
         case TG_STAGE.GAVE_LOGS:
             return talkTo(MONTAI);
@@ -70,13 +71,13 @@ function stageStep(snap: QuestSnapshot, stage: number): QuestStep {
         case TG_STAGE.FINDING_TRACKERS:
             return custom('fire the gnome ballista at the stronghold', fireBallista);
         case TG_STAGE.BALLISTA_FIRED:
-            return TAKE_ORB;
+            return roomForOrb(snap) ?? TAKE_ORB;
         case TG_STAGE.RETRIEVED_ORB:
-            return reclaim(snap, TG_ITEM.ORB, TAKE_ORB);
+            return reclaim(snap, TG_ITEM.ORB, roomForOrb(snap) ?? TAKE_ORB);
         case TG_STAGE.RETURNED_FIRST_ORB:
-            return topUpFood(snap) ?? KILL_WARLORD;
+            return topUpFood(snap) ?? roomForOrb(snap) ?? KILL_WARLORD;
         case TG_STAGE.DEFEATED_WARLORD:
-            return reclaim(snap, TG_ITEM.ORBS, KILL_WARLORD);
+            return reclaim(snap, TG_ITEM.ORBS, roomForOrb(snap) ?? KILL_WARLORD);
         default:
             return waitStep(`Tree Gnome Village stage ${stage} is not implemented`);
     }
@@ -114,7 +115,7 @@ export const treegnome: QuestModule = {
     record: questRecord('tree'),
     bank: TG_TILE.BANK,
     food: FOOD_FLOAT,
-    tools: ['logs', 'axe', 'orb of protection', 'gnome amulet'],
+    tools: TOOLS,
     readProgress: readTreeGnomeProgress,
     exit: leaveStronghold,
     warnReadiness,

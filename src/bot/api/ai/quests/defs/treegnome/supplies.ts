@@ -4,7 +4,7 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs } from '../../../../locs/Locs.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
-import { FOOD_FLOAT, QuestFood } from '../../food.js';
+import { FOOD_FLOAT, QUEST_RATIONS, QuestFood } from '../../food.js';
 import { questWornGear } from '../../gear.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { selectTieredGear } from '../../tieredGear.js';
@@ -74,6 +74,17 @@ export function topUpFood(snap: QuestSnapshot): QuestStep | null {
     }
     const want = Math.min(FOOD_TARGET - (snap.inv.get(key) ?? 0), stock);
     return { kind: 'withdraw', items: [{ name, qty: want }], bank: TG_TILE.BANK };
+}
+
+export const TOOLS = ['logs', 'axe', 'orb of protection', 'gnome amulet'];
+
+// Why: `inv_add` lays the orb on the ground when the pack is full, and the search or the fight would start over with a pack as full as before.
+
+/** Bank what the quest has no use for when no slot is free for an orb, and the food too when there is nothing else. */
+export function roomForOrb(snap: QuestSnapshot): QuestStep | null {
+    if ((snap.freeSlots ?? 28) > 0) return null;
+    const keep = [...TOOLS, 'coins', ...QUEST_RATIONS.map(name => name.toLowerCase())];
+    return { kind: 'deposit', keep: [...snap.inv.keys()].some(name => !keep.includes(name)) ? keep : TOOLS, bank: TG_TILE.BANK, exactKeep: true };
 }
 
 const CHOP_MS = 25_000;
