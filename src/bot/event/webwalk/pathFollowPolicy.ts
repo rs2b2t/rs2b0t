@@ -22,6 +22,14 @@ export const DEFAULT_TRANSPORT_APPROACH_CHEBYSHEV = 4;
 /** Default server ticks between a door showing open and the step through it. */
 export const DEFAULT_DOOR_STEP_TICKS = 1;
 
+// Why: a script's walks start in many places (its steps, the shared helpers, the walker's own hops), so an option on each call would miss most of them.
+let scriptDefaults: PathFollowOverrides = {};
+
+/** Follow options for every walk of the running script that does not name its own; null puts the shipped ones back. */
+export function setPathFollowDefaults(over: PathFollowOverrides | null): void {
+    scriptDefaults = over ?? {};
+}
+
 interface PathFollowConfig {
     /** Server ticks without a tile change before repath (default 5). */
     stallTicks: number;
@@ -40,8 +48,9 @@ export interface PathFollowOverrides {
     doorStepTicks?: number;
 }
 
-/** Resolve follow stickiness: walk opts, then Global settings, then defaults. */
+/** Resolve follow stickiness: walk opts, then the script's defaults, then Global settings, then the shipped defaults. */
 export function resolvePathFollowConfig(over?: PathFollowOverrides | null): PathFollowConfig {
+    const want: PathFollowOverrides = { ...scriptDefaults, ...over };
     let gStall = DEFAULT_PATH_STALL_TICKS;
     let gDev = DEFAULT_PATH_DEVIATION_CHEBYSHEV;
     try {
@@ -52,13 +61,13 @@ export function resolvePathFollowConfig(over?: PathFollowOverrides | null): Path
     // Detached tests and pre-settings boot use defaults.
     }
     return {
-        stallTicks: Math.max(1, over?.stallTicks ?? gStall),
-        deviationChebyshev: Math.max(1, over?.deviationChebyshev ?? gDev),
+        stallTicks: Math.max(1, want.stallTicks ?? gStall),
+        deviationChebyshev: Math.max(1, want.deviationChebyshev ?? gDev),
         // Never below the corridor snap, see DEFAULT_TRANSPORT_APPROACH_CHEBYSHEV.
         transportApproachChebyshev: Math.max(
             PATH_CORRIDOR,
-            over?.transportApproachChebyshev ?? DEFAULT_TRANSPORT_APPROACH_CHEBYSHEV
+            want.transportApproachChebyshev ?? DEFAULT_TRANSPORT_APPROACH_CHEBYSHEV
         ),
-        doorStepTicks: Math.max(0, Math.floor(over?.doorStepTicks ?? DEFAULT_DOOR_STEP_TICKS))
+        doorStepTicks: Math.max(0, Math.floor(want.doorStepTicks ?? DEFAULT_DOOR_STEP_TICKS))
     };
 }
