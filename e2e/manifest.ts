@@ -107,9 +107,10 @@ export const CASES: readonly Case[] = [
         id: 'potionmaker-throughput-live',
         harness: 'potionmaker-throughput-live.ts',
         covers: { scripts: ['PotionMaker'] },
-        status: 'unvetted',
+        status: 'vetted',
+        provenAt: '4ce70ddc',
         budgetMin: 5,
-        note: 'Varrock West stocked with 1200 guam, vials of water and eye of newt: default settings (instant bank leg) report potions/min and Herblore XP/hr. FAST_BANK=0 runs the confirmed route for a baseline.'
+        note: 'Varrock West stocked with 1200 guam, vials of water and eye of newt: default instant bank leg proved 238 potions in 180 s (79.0/min, 35 instant legs), at parity with FAST_BANK=0 (238, 79.0/min) since the mixBatch refactor made mixing ticks the bottleneck.'
     },
     {
         id: 'potionmaker-empty-secondary-live',
