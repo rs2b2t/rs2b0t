@@ -128,6 +128,16 @@ describe('QuestBankReset', () => {
         expect(world.worn).toEqual([item(89, 'Boots of lightness')]);
     });
 
+    test('a worn 10th squad sigil is banked and never put on again', async () => {
+        const world = new World();
+        world.worn.push(item(4035, '10th squad sigil'));
+        const reset = new QuestBankReset(null, world);
+        expect(await reset.tick(moduleFor(), snapshot(), log)).toBe(true);
+        expect(world.worn.map(row => row.id)).toEqual([1333, 882]);
+        expect(world.pack.map(row => row.id)).not.toContain(4035);
+        expect(world.bank).toContainEqual(item(4035, '10th squad sigil'));
+    });
+
     test('restores worn items in one batch and captures stock before closing the bank', async () => {
         const world = new World();
         world.worn.push(item(1189, 'Bronze kiteshield'), item(1129, 'Leather body'));
