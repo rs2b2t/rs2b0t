@@ -18,6 +18,7 @@ import { Skills } from '../../api/skills/Skills.js';
 import { Sustain } from '../../api/sustain/Sustain.js';
 import { ContinueDialog } from '../../api/tasks/ContinueDialog.js';
 import { QuestEngine } from '../../api/ai/quests/engine/QuestEngine.js';
+import { AREA_GROUPS } from '../../api/ai/quests/data/areaGroups.js';
 import { QUEST_DEFS, defById } from '../../api/ai/quests/defs/index.js';
 import { DragonSupplies } from '../../api/ai/quests/defs/dragonslayer/supplies.js';
 import { QuestFood } from '../../api/ai/quests/food.js';
@@ -62,6 +63,10 @@ const QUEST_OPTION_IDS = QUEST_DEFS
     .map(def => def.record.id)
     .sort((a, b) => QUEST_OPTION_LABELS[a].localeCompare(QUEST_OPTION_LABELS[b]));
 
+const AREA_OPTION_LABELS: Record<string, string> = Object.fromEntries(
+    AREA_GROUPS.map(group => [group.id, group.quests.map(id => QUEST_OPTION_LABELS[id]).join(' + ')])
+);
+
 const FALLBACK_FOOD = 'Lobster';
 
 /** Panel pixels the button row needs, held back from any list that fills the panel. */
@@ -89,6 +94,14 @@ export const AIO_SETTINGS: SettingsSchema = {
         },
         label: 'Quest queue',
         help: '+ Do queues a quest; - Skip leaves it out. The queue adds prerequisites and quests for missing quest points, respects explicit skips, and trains missing requirements.'
+    },
+    sameArea: {
+        type: 'string[]',
+        default: [],
+        options: AREA_GROUPS.map(group => group.id),
+        optionLabels: AREA_OPTION_LABELS,
+        label: 'Work same-area quests together',
+        help: 'While a quest of a ticked combination runs, its other quests that are in the queue run alongside: one bank visit for all of them, then the turn goes to the shortest walk. Tick none to run the queue one quest at a time.'
     },
     gatherWildernessPlanks: { type: 'boolean', default: true, label: 'Gather Wilderness planks', help: 'Dragon Slayer gathers missing planks in the Wilderness; disable to require banked planks' },
     loadout: LOADOUT_SETTING,
@@ -211,7 +224,7 @@ export default class AIOQuester extends TaskBot {
 
         const queueNames = QUEST_DEFS.filter(d => this.picked.has(d.record.id)).map(d => d.record.name);
         this.log(`AIOQuester, queue: ${queueNames.join(', ') || '(none)'}`);
-        this.engine = new QuestEngine(this, this.questBookmark());
+        this.engine = new QuestEngine(this, this.questBookmark(), this.settings.list('sameArea', []));
         this.partnerships = new QuestPartnerships({
             arravPartner: this.settings.str('arravPartner', ''),
             heroPartner: this.settings.str('heroPartner', ''),
