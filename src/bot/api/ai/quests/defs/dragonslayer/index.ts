@@ -27,6 +27,7 @@ import { DS_ID, DS_ITEM, DS_LOC, DS_NPC, SHIP_PRICE, SHIP_REPAIR, WORMBRAIN_PRIC
 import { DRAGON_STAGE, describeJournal, readDragonProgress } from './journal.js';
 import { MazeRun, heldById, inMaze, leaveMaze, lootChest, mazeSceneLoaded } from './maze.js';
 import { SUPPLY_GATHERS, SUPPLY_TOOLS, atPlankSpawns, smithNails } from './supplies.js';
+import { demonRunes } from './demon.js';
 import { nearestPlace, shortestRoad, type ErrandRoad, type Place } from './road.js';
 import { grabFromWormbrain } from './wormbrain.js';
 
@@ -804,7 +805,7 @@ function mapPieces(snap: QuestSnapshot): QuestStep {
         return talkTo(DUKE);
     }
     if (next === 'maze') {
-        return custom("Melzar's Maze", log => maze.step(log));
+        return (inMaze(snap.tile) ? null : demonRunes(snap)) ?? custom("Melzar's Maze", log => maze.step(log));
     }
     if (next === 'oracle') {
         // Why: asking her sets dragon_oracle to 2, which is what prints the rhyme, and going through her door sets it to 3, which stops printing it.
