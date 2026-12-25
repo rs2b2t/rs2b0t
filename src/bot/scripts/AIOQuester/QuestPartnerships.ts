@@ -85,7 +85,10 @@ export class QuestPartnerships {
                 } else resetHeroHandoffState();
                 this.paired[quest] = identity;
             }
-            if (partner !== (this.last[quest] ?? '')) this.options.log?.(`${quest}: ${partner ? `partner ${partner}` : 'waiting for an opposite-gang partner'}`);
+            if (partner !== (this.last[quest] ?? '')) {
+                const done = this.coordinator.namedPartnerDone(quest) ? 'the named partner has completed the quest, ' : '';
+                this.options.log?.(`${quest}: ${done}${partner ? `partner ${partner}` : 'waiting for an opposite-gang partner'}`);
+            }
             this.last[quest] = partner;
         }
     }
