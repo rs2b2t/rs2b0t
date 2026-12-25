@@ -1,8 +1,10 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 
 import { reader, type InvItemSnapshot, type LocSnapshot } from '#/bot/adapter/ClientAdapter.js';
-import { MM_LOC, MM_TILE, inAtollSouth, inJail } from '#/bot/api/ai/quests/defs/monkeymadness/areas.js';
-import { go } from '#/bot/api/ai/quests/defs/monkeymadness/atoll.js';
+import { ELDER_GUARD_ZONES, MM_LOC, MM_OBJ, MM_TILE, inAtollSouth, inJail } from '#/bot/api/ai/quests/defs/monkeymadness/areas.js';
+import { audienceLeg, go } from '#/bot/api/ai/quests/defs/monkeymadness/atoll.js';
+import { searchCrate } from '#/bot/api/ai/quests/defs/monkeymadness/live.js';
+import { Equipment } from '#/bot/api/equipment/Equipment.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
@@ -75,4 +77,72 @@ test('gives the bridge up after its third knock-out', async () => {
     const state = server(9);
     expect(await go(LADDER_DOWN, 1, quiet)).toContain('bridge south was not crossed');
     expect(state.did.filter(id => id === MM_LOC.BRIDGE_LADDER)).toHaveLength(3);
+});
+
+const GATE = { id: MM_LOC.BAMBOO_GATES[0], tile: new Tile(2719, 2766, 0), op: 'Open', to: new Tile(2720, 2764, 0) };
+
+/** The bridge and the gate as quest_mm.rs2 has them for a monkey: its square refuses the jump, the gate opens unless `shut`. */
+function monkey(shut: boolean) {
+    const state = server(0);
+    const worn = new Set<number>([MM_OBJ.GREEGREE, MM_OBJ.AMULET]);
+    const refused: number[] = [];
+    spyOn(reader, 'equipment').mockImplementation(() => [...worn].map((id, slot): InvItemSnapshot => ({ slot, id, name: `${id}`, count: 1, ops: ['Remove'], comId: 1 })));
+    spyOn(reader, 'inventorySize').mockReturnValue(28);
+    spyOn(Equipment, 'unequip').mockImplementation(async name => worn.delete(Number(name)));
+    spyOn(reader, 'locs').mockImplementation(() => [...LOCS, GATE].filter(loc => loc.tile.level === state.tile.level && loc.tile.distanceTo(state.tile) < 20).map(
+        ({ id, tile, op }): LocSnapshot => ({ id, typecode: id, name: 'Loc', ops: [op], tile, distance: tile.distanceTo(state.tile) })));
+    spyOn(Input, 'interactLoc').mockImplementation((_x, _z, id) => {
+        if ((id === MM_LOC.JUMP_SQUARE && worn.has(MM_OBJ.GREEGREE)) || (id === GATE.id && shut)) {
+            refused.push(id);
+            return true;
+        }
+        const loc = [...LOCS, GATE].find(l => l.id === id);
+        if (!loc) return false;
+        state.did.push(id);
+        state.tile = loc.to;
+        return true;
+    });
+    return { state, worn, refused };
+}
+
+test('a monkey goes south by the bamboo gate, not by the bridge that refuses it', async () => {
+    const { state, worn, refused } = monkey(false);
+    expect(await go(LADDER_DOWN, 1, quiet)).toBeNull();
+    expect(state.did).toEqual([GATE.id]);
+    expect(refused).toEqual([]);
+    expect(worn.has(MM_OBJ.GREEGREE)).toBe(true);
+});
+
+test('where the gate stays shut the greegree comes off before the jump', async () => {
+    const { state, worn, refused } = monkey(true);
+    expect(await go(LADDER_DOWN, 1, quiet)).toBeNull();
+    expect(state.did).toEqual([MM_LOC.BRIDGE_LADDER, MM_LOC.JUMP_SQUARE]);
+    expect(refused).toEqual([GATE.id]);
+    expect(worn.has(MM_OBJ.GREEGREE)).toBe(false);
+});
+
+test("refused at the hall's door the account walks to Kruk's ladder round the elder guards", async () => {
+    const { state } = monkey(false);
+    state.tile = MM_TILE.elderGuard;
+    const walks: { to: Tile; avoid: unknown }[] = [];
+    spyOn(Traversal, 'walkResilient').mockImplementation(async (dest, opts) => {
+        walks.push({ to: Tile.from(dest), avoid: opts?.avoidZones });
+        return false;
+    });
+    expect(await audienceLeg(quiet)).toBe(false);
+    const toLadder = walks.filter(walk => walk.to.equals(MM_TILE.westLadder));
+    expect(toLadder[0]?.avoid).toEqual(expect.arrayContaining([...ELDER_GUARD_ZONES]));
+});
+
+test.each([{ cut: 0, found: true }, { cut: 2, found: true }, { cut: 3, found: false }])('a crate whose question was cut off $cut times: found $found', async ({ cut, found }) => {
+    const state = server(0);
+    const crate = MM_TILE.mouldCrate;
+    state.tile = new Tile(crate.x, crate.z - 1, 0);
+    let searches = 0;
+    spyOn(reader, 'inventorySize').mockReturnValue(28);
+    spyOn(reader, 'locs').mockReturnValue([{ id: MM_LOC.MOULD_CRATE, typecode: 1, name: 'Crate', ops: ['Search'], tile: crate, distance: 1 }]);
+    spyOn(reader, 'inventory').mockImplementation(() => (searches > cut ? [{ slot: 0, id: MM_OBJ.MOULD, name: 'Mould', count: 1, ops: [], comId: 1 }] : []));
+    spyOn(Input, 'interactLoc').mockImplementation(() => { searches++; return true; });
+    expect(await searchCrate(MM_LOC.MOULD_CRATE, crate, 4, MM_OBJ.MOULD, quiet)).toBe(found);
+    expect(searches).toBe(Math.min(cut + 1, 3));
 });

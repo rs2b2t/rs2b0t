@@ -268,6 +268,14 @@ async function toNorth(log: Log): Promise<Why> {
     return unjail(log);
 }
 
+// Why: quest_mm.rs2 [oploc1,mm_jumping_square] refuses the jump to a monkey, which has the bamboo gate instead, so the bridge is left to a human.
+
+/** From the village to the south: the bamboo gate with a greegree, else the bridge. */
+async function crossSouth(log: Log): Promise<boolean> {
+    if (greegreeOwned() && (await crossGate(true, log))) return true;
+    return toSouth(log);
+}
+
 // Why: an archer's or a guard's knock-out can still land on the bridge and puts the player into the jail, from where only the ladder leads back up.
 
 /** North to south by the one-way bridge: its ladder up, along it, and off its end. */
@@ -278,6 +286,7 @@ async function toSouth(log: Log): Promise<boolean> {
         if (await unjail(log)) return false;
         if (!up() && !(await opLoc([MM_LOC.BRIDGE_LADDER], 'Climb-up', MM_TILE.bridgeFoot, 3, log, t => t.level === 2)) && !inJail(here())) return false;
         if (up()) {
+            await disguiseOff(log);
             await walk(MM_TILE.bridgeWalk, 1, log);
             if (up() && (await opLoc([MM_LOC.JUMP_SQUARE], 'Jump off', MM_TILE.bridgeEnd, 3, log, south, 10_000))) return true;
         }
@@ -311,7 +320,7 @@ export async function go(dest: Tile, radius: number, log: Log): Promise<Why> {
     if (northGround(t) !== northGround(dest) && dest.level === 0 && inAtoll(dest)) {
         if (northGround(dest)) {
             if ((why = await toNorth(log))) return `into the village from the south: ${why}`;
-        } else if (!(await toSouth(log))) {
+        } else if (!(await crossSouth(log))) {
             return 'the one-way bridge south was not crossed';
         }
     }
@@ -337,6 +346,8 @@ async function toKruk(log: Log): Promise<boolean> {
     if (inKrukPocket(here())) return true;
     if (here()?.level !== 2) {
         if (!(await crossGate(false, log))) return false;
+        // Why: refused at the hall's door the account stands between the two elder guards, whose bodies the collision data does not see.
+        await walk(MM_TILE.westLadder, 2, log, [SLEEPING_GUARD_ZONE, ...ELDER_GUARD_ZONES]);
         if (!(await opLoc([MM_LOC.LADDER_WEST_WATCHTOWER], 'Climb-up', MM_TILE.westLadder, 2, log, t => t.level === 2))) return false;
     }
     if ((here()?.distanceTo(MM_TILE.eastLadderTop) ?? 99) > 2) await walk(MM_TILE.eastTowerStand, 1, log);
@@ -825,7 +836,7 @@ export async function leaveIslands(log: Log): Promise<boolean> {
             else if (inCrackCave(t)) {
                 if (await talk(BONZARA, log, () => !inCrackCave(here()))) await Execution.delayTicks(LANDING_TICKS);
             } else if (inAtoll(t)) {
-                if (!inAtollSouth(t) && !(await crossGate(true, log)) && !(await toSouth(log))) await Execution.delay(2000);
+                if (!inAtollSouth(t) && !(await crossSouth(log))) await Execution.delay(2000);
                 if (inAtollSouth(here())) {
                     await disguiseOff(log);
                     await talk(LUMDO_ATOLL, log, () => inCrashIsland(here()), 60_000);
