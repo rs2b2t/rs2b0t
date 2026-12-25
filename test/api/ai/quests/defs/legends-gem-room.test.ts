@@ -19,6 +19,8 @@ let bookOnFloor: boolean;
 /** What the server knows: the gems it has counted. */
 let counted: Set<number>;
 let searches: number;
+let eaten: number;
+const SHARK = 385;
 
 const item = (id: number, slot: number): InvItem => {
     const held = new InvItem({ id, slot, count: 1, name: '', comId: 3214, ops: [] });
@@ -36,6 +38,16 @@ const item = (id: number, slot: number): InvItem => {
     return held;
 };
 
+const shark = (slot: number): InvItem => {
+    const held = new InvItem({ id: SHARK, slot, count: 1, name: 'Shark', comId: 3214, ops: ['Eat'] });
+    held.interact = async (): Promise<boolean> => {
+        eaten++;
+        pack = pack.filter(entry => entry !== held);
+        return true;
+    };
+    return held;
+};
+
 const scene = {
     name: () => scene,
     where: () => scene,
@@ -47,6 +59,9 @@ const floor = {
     within: () => floor,
     nearest: () => bookOnFloor ? {
         interact: async (): Promise<boolean> => {
+            if (pack.length >= 28) {
+                return true; // the server leaves the book where it lies
+            }
             bookOnFloor = false;
             pack.push(item(LQ_ID.BOOK_OF_BINDING, 27));
             return true;
@@ -57,13 +72,14 @@ const floor = {
 const restore = [
     stubProps(Execution, {
         delayTicks: async (): Promise<void> => {},
-        delayUntil: async (fn: () => boolean): Promise<boolean> => fn()
+        delayUntil: async (fn: () => boolean): Promise<boolean> => fn(),
+        delayUntilTicks: async (fn: () => boolean): Promise<boolean> => fn()
     }),
     stubProps(Sustain, { run: async (): Promise<void> => {} }),
     stubProps(Modals, { isOpen: () => false }),
     stubProps(ChatDialog, { isOpen: () => false, canContinue: () => false, options: () => [], texts: () => [] }),
     stubProps(Traversal, { walkResilient: async () => true }),
-    stubProps(Inventory, { items: () => pack }),
+    stubProps(Inventory, { items: () => pack, isFull: () => pack.length >= 28 }),
     stubProps(Locs, { query: () => scene as unknown as ReturnType<typeof Locs.query> }),
     stubProps(GroundItems, { query: () => floor as unknown as ReturnType<typeof GroundItems.query> }),
     stubProps(Reach, {
@@ -86,6 +102,7 @@ beforeEach(() => {
     bookOnFloor = false;
     counted = new Set();
     searches = 0;
+    eaten = 0;
 });
 
 const quiet = (): void => {};
@@ -102,6 +119,14 @@ test('gems that all counted before stay in the pack, and a search of the rock ca
     expect(await takeBookOfBinding(quiet)).toBe(true);
     expect(book()).toBe(true);
     expect(searches).toBe(1);
+});
+
+test('a full pack eats one piece of food for the book', async () => {
+    counted = new Set(GEM_ROCKS.map(gem => gem.id));
+    pack = [...pack, ...Array.from({ length: 28 - pack.length }, (_, i) => shark(pack.length + i))];
+    expect(await takeBookOfBinding(quiet)).toBe(true);
+    expect(book()).toBe(true);
+    expect(eaten).toBe(1);
 });
 
 test('no gem left in the pack and no book on the floor: the rock is searched too', async () => {

@@ -12,6 +12,7 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import type Tile from '../../../../../geometry/Tile.js';
 import { GEM_ROCKS, LQ_ID, LQ_LOC, LQ_LOC_ID, LQ_TILE, WALL_RUNES, inOctagram, legendsArea } from './areas.js';
 import { legendsPocket, type LegendsPocket } from './pockets.js';
+import { FOOD_FOR_SLOT } from './supplies.js';
 import { clearBoxes, driveBoxes, driveUntil, heldId, locNear, modalText, promptLoc, settleScene, useOnLoc } from './scene.js';
 
 /** Which sealed pocket of the cave complex we are standing in. */
@@ -476,6 +477,19 @@ async function callBook(log: (m: string) => void): Promise<boolean> {
     return called;
 }
 
+/** Eat the worst food held, for the slot. */
+export async function eatOne(log: (m: string) => void): Promise<boolean> {
+    const held = Inventory.items();
+    const worst = FOOD_FOR_SLOT.find(f => held.some(item => item.id === f.id));
+    const food = worst ? held.find(item => item.id === worst.id) : undefined;
+    if (!food) {
+        log('no food left to eat for the slot');
+        return false;
+    }
+    if (!(await food.interact('Eat'))) return false;
+    return Execution.delayUntilTicks(() => Inventory.items().every(item => item.slot !== food.slot || item.id !== food.id), 2);
+}
+
 function findBook(): GroundItem | null {
     return GroundItems.query().where(item => item.id === LQ_ID.BOOK_OF_BINDING).within(20).nearest();
 }
@@ -501,6 +515,10 @@ export async function takeBookOfBinding(log: (m: string) => void): Promise<boole
         return false;
     }
     if (!(await Traversal.walkResilient(LQ_TILE.BOOK_SPAWN, { radius: 2, attempts: 3, timeoutMs: 60_000, log }))) {
+        return false;
+    }
+    // Why: gems that all counted before stay in the pack, and in this room the server keeps a dropped one there too, so food makes the slot.
+    if (Inventory.isFull() && !(await eatOne(log))) {
         return false;
     }
     const book = findBook();

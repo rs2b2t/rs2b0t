@@ -25,7 +25,7 @@ import { enterGuild, handInTotem, replaceMap, startQuest, takeMachete, takeTrain
 import { fight } from './fight.js';
 import { enterJungle, getBullroarer, leaveJungle, mapJungle, talkGujuo } from './jungle.js';
 import { legendsPocket, type LegendsPocket } from './pockets.js';
-import { climbDownWinch, descendToGemRoom, descendToWinch, dropTrialRocks, takeBookOfBinding } from './trials.js';
+import { climbDownWinch, descendToGemRoom, descendToWinch, dropTrialRocks, eatOne, takeBookOfBinding } from './trials.js';
 import { growTotemPole, replaceEvilTotem, takeGildedTotem } from './totem.js';
 import {
     banishSourceDemon,
@@ -275,19 +275,6 @@ function makeRoom(snap: QuestSnapshot, chosen: QuestStep): QuestStep {
     const spare = heldFood(snap) - Math.ceil(foodFor(snap, snap.stage ?? 0) / 2);
     const worst = FOOD_FOR_SLOT.find(f => held(snap, f.id) > 0);
     return spare > 0 && worst ? step(`eat a ${worst.name.toLowerCase()} to make room`, eatOne) : chosen;
-}
-
-/** Eat the worst food held, for the slot. */
-async function eatOne(log: (m: string) => void): Promise<boolean> {
-    const held = Inventory.items();
-    const worst = FOOD_FOR_SLOT.find(f => held.some(item => item.id === f.id));
-    const food = worst ? held.find(item => item.id === worst.id) : undefined;
-    if (!food) {
-        log('no food left to eat for the slot');
-        return false;
-    }
-    if (!(await food.interact('Eat'))) return false;
-    return Execution.delayUntilTicks(() => Inventory.items().every(item => item.slot !== food.slot || item.id !== food.id), 2);
 }
 
 // Why: the pack is tightest through the trials and the fights want the most food, so the float is chosen by where the quest is.
