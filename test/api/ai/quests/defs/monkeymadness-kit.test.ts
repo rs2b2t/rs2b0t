@@ -177,4 +177,27 @@ describe("the gold bar for Zooknock's amulet", () => {
         expect(decide(MM_STAGE.ITEMS, { ...LUNCH, [DENTURES]: 1, [MOULD]: 1 }, there, [MM_FLAG.GOLD])).toMatchObject({ name: 'Monkey Madness: Zooknock (give)' });
         expect(decide(MM_STAGE.ITEMS, { ...LUNCH, [ENCHANTED_BAR]: 1, [MOULD]: 1 }, there)).toMatchObject({ name: "Monkey Madness: the temple's Wall of flame" });
     });
+
+    describe('before the first talk with him', () => {
+        const there = { tile: { ...MM_TILE.garkor }, bankKnown: false };
+        const FIRST = 'Monkey Madness: Zooknock (first)';
+        const first = (pack: Record<number, number>, over: Partial<QuestSnapshot> = there): QuestStep => decide(MM_STAGE.ZOOKNOCK, { ...LUNCH, [GOLD_BAR]: 1, ...pack }, over);
+
+        test('the crates of the village are searched while the account is there for Garkor', () => {
+            expect(first({})).toMatchObject({ name: 'Monkey Madness: the denture crate' });
+            expect(first({ [DENTURES]: 1 })).toMatchObject({ name: 'Monkey Madness: the mould under the warehouse' });
+            expect(first({ [DENTURES]: 1, [MOULD]: 1 })).toMatchObject({ name: FIRST });
+        });
+
+        test('one who already stands in his dungeon talks to him first', () => {
+            expect(first({}, { tile: { ...MM_TILE.zooknock }, bankKnown: false })).toMatchObject({ name: FIRST });
+        });
+
+        test('a crate that gives nothing three times does not keep the account from him', async () => {
+            const step = first({ [MOULD]: 1 });
+            // Why: with no client behind it the leg fails at once, as it does before an empty crate.
+            for (let i = 0; i < 3; i++) if (step.kind === 'custom') await step.run(() => {});
+            expect(first({ [MOULD]: 1 })).toMatchObject({ name: FIRST });
+        });
+    });
 });

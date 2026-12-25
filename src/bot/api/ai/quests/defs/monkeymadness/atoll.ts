@@ -443,7 +443,7 @@ async function zooknockGive(log: Log): Promise<boolean> {
     return gave;
 }
 
-export type ZooknockErrand = 'give' | 'waymottin' | 'amuletLost' | 'greegreeLost';
+export type ZooknockErrand = 'first' | 'give' | 'waymottin' | 'amuletLost' | 'greegreeLost';
 
 /** Zooknock's talks and the parts used on him, or Waymottin's replica sigil. */
 export async function zooknockLeg(errand: ZooknockErrand, log: Log): Promise<boolean> {
@@ -483,7 +483,7 @@ export async function zooknockLeg(errand: ZooknockErrand, log: Log): Promise<boo
             await zooknockGive(log);
             return heldId(MM_OBJ.GREEGREE) > 0;
         }
-        if (await zooknockGive(log)) return true;
+        if (errand !== 'first' && (await zooknockGive(log))) return true;
         const talked = await talk(ZOOKNOCK, log);
         if (talked) await zooknockGive(log);
         return talked;

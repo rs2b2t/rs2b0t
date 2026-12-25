@@ -6,8 +6,8 @@ import type { QuestModule, QuestPocket, QuestProgress, QuestSnapshot, QuestStep 
 import { QUEST_RATIONS, carriedRations } from '../../food.js';
 import { PRAYER_POTION_IDS } from '../../prayer.js';
 import {
-    MM_FLAG, MM_OBJ, MM_STAGE, MM_TILE, inArena, inAway, inCrashIsland, inHangarNew, inHangarOld, inKaramja, inShipyard, inZooCage,
-    onAtoll
+    MM_FLAG, MM_OBJ, MM_STAGE, MM_TILE, inArena, inAway, inCrashIsland, inHangarNew, inHangarOld, inKaramja, inShipyard, inTrapDungeon,
+    inZooCage, onAtoll
 } from './areas.js';
 import {
     audienceLeg, caveLegFromStart, childLeg, denturesLeg, disguiseLeg, garkorLeg, leaveIslands, leaveZooCage, offAtoll, smithLeg, stringLeg, zooLeg,
@@ -27,6 +27,8 @@ import {
 // Why: the legs are customs because the atoll's every step needs its own reads (the jail, the divide, the hall, the floor), which the engine's generic steps cannot make.
 
 const LEG_TRIES = 3;
+const DENTURES_LEG = 'Monkey Madness: the denture crate';
+const MOULD_LEG = 'Monkey Madness: the mould under the warehouse';
 const failures = new Map<string, number>();
 let amuletLostTold = false;
 
@@ -106,6 +108,30 @@ function partsSlots(snap: QuestSnapshot, flags: ReadonlySet<string>): number {
     return n;
 }
 
+// Why: quest_mm.rs2 asks nothing of the quest at the denture crate or the mould's, while mm_zooknock.rs2 takes the parts from his first talk on, so both are fetched before it and one trip to him does what took two.
+
+/** The amulet's two crates in the village, or null once both parts are held or given. */
+function partsStep(snap: QuestSnapshot, stage: number, flags: ReadonlySet<string>, gold: readonly KitLine[]): QuestStep | null {
+    for (const [flag, id] of [[MM_FLAG.DENTURES, MM_OBJ.DENTURES], [MM_FLAG.MOULD, MM_OBJ.MOULD]] as const) {
+        if (!flags.has(flag) && held(snap, id) === 0 && banked(snap, id) > 0 && !inAway(snap.tile)) return withdraw(id);
+    }
+    const plan: KitPlan = { reserve: partsSlots(snap, flags), why: "the amulet's parts" };
+    if (!flags.has(MM_FLAG.DENTURES) && held(snap, MM_OBJ.DENTURES) === 0) {
+        return atollTrip(snap, stage, gold, plan, leg(DENTURES_LEG, stage, denturesLeg));
+    }
+    if (!flags.has(MM_FLAG.MOULD) && held(snap, MM_OBJ.MOULD) === 0) {
+        return atollTrip(snap, stage, gold, plan, leg(MOULD_LEG, stage, caveLegFromStart));
+    }
+    return null;
+}
+
+/** Zooknock's first talk, with the parts in the pack; one already in his dungeon, or refused by a crate, goes to him without. */
+function decideZooknock(snap: QuestSnapshot, stage: number, flags: ReadonlySet<string>): QuestStep {
+    const refused = [DENTURES_LEG, MOULD_LEG].some(name => (failures.get(`${name}@${stage}`) ?? 0) >= LEG_TRIES);
+    const parts = refused || inTrapDungeon(snap.tile) ? null : partsStep(snap, stage, flags, GOLD);
+    return parts ?? atollTrip(snap, stage, GOLD, { reserve: 2, why: 'Zooknock' }, zooknock(stage, 'first'));
+}
+
 // Why: Zooknock's work (the enchanted bar, the amulet made from it) means the parts are done whatever the journal's strikes say, and "the amulet is lost" resets every part he holds, so the bank is read before it is ever said.
 
 /** Chapter 2's collecting: the amulet's three parts, the smithing, then the talisman's two. */
@@ -117,19 +143,11 @@ function decideItems(snap: QuestSnapshot, stage: number, flags: ReadonlySet<stri
             if (!snap.bankKnown) return { kind: 'scanBank' };
             if (banked(snap, MM_OBJ.GOLD_BAR) === 0) return waitStep("a gold bar for Zooknock's amulet: the bank holds none (smith or buy one)");
         }
-        for (const [flag, id] of [[MM_FLAG.DENTURES, MM_OBJ.DENTURES], [MM_FLAG.MOULD, MM_OBJ.MOULD]] as const) {
-            if (!flags.has(flag) && held(snap, id) === 0 && banked(snap, id) > 0 && !inAway(snap.tile)) return withdraw(id);
-        }
         const gold = flags.has(MM_FLAG.GOLD) ? [] : GOLD;
-        const plan: KitPlan = { reserve: partsSlots(snap, flags), why: "the amulet's parts" };
-        if (!flags.has(MM_FLAG.DENTURES) && held(snap, MM_OBJ.DENTURES) === 0) {
-            return atollTrip(snap, stage, gold, plan, leg('Monkey Madness: the denture crate', stage, denturesLeg));
-        }
-        if (!flags.has(MM_FLAG.MOULD) && held(snap, MM_OBJ.MOULD) === 0) {
-            return atollTrip(snap, stage, gold, plan, leg('Monkey Madness: the mould under the warehouse', stage, caveLegFromStart));
-        }
+        const parts = partsStep(snap, stage, flags, gold);
+        if (parts) return parts;
         if (noGold && onAtoll(snap.tile)) return leg('Monkey Madness: home for the gold bar', stage, leaveIslands);
-        return atollTrip(snap, stage, gold, plan, zooknock(stage, 'give'));
+        return atollTrip(snap, stage, gold, { why: "the amulet's parts" }, zooknock(stage, 'give'));
     }
     if (!owned(snap, MM_OBJ.AMULET)) {
         if (banked(snap, MM_OBJ.AMULET) > 0) return withdraw(MM_OBJ.AMULET);
@@ -303,7 +321,7 @@ function decideStage(snap: QuestSnapshot, progress: QuestProgress): QuestStep {
         case MM_STAGE.GARKOR:
             return atollTrip(snap, stage, GOLD, { reserve: 2, why: 'Garkor' }, leg('Monkey Madness: Garkor', stage, log => garkorLeg(false, log)));
         case MM_STAGE.ZOOKNOCK:
-            return atollTrip(snap, stage, GOLD, { reserve: 2, why: 'Zooknock' }, zooknock(stage, 'give'));
+            return decideZooknock(snap, stage, flags);
         case MM_STAGE.ITEMS:
             return decideItems(snap, stage, flags);
         case MM_STAGE.DISGUISE:
