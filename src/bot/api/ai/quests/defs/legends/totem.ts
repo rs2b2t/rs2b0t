@@ -7,7 +7,7 @@ import { Npcs } from '../../../../npcs/Npcs.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import type Tile from '../../../../../geometry/Tile.js';
 import { EVIL_TOTEMS, FERTILE_SOILS, LQ_ID, LQ_LOC, LQ_LOC_ID, LQ_NPC } from './areas.js';
-import { fight } from './fight.js';
+import { demonNear, fight } from './fight.js';
 import { enterJungle, talkGujuo } from './jungle.js';
 import { clearBoxes, heldId, modalText, settleScene, useOnLoc } from './scene.js';
 
@@ -112,7 +112,8 @@ export async function replaceEvilTotem(log: (m: string) => void): Promise<boolea
         return false;
     }
     await settleScene();
-    const enemyNear = (name: string): boolean => Npcs.query().name(name).action('Attack').within(14).exists();
+    const enemyNear = (name: string): boolean => (name === LQ_NPC.NEZIKCHENED ? demonNear()
+        : Npcs.query().name(name).action('Attack').within(14).exists());
     for (let attempt = 0; attempt < 6; attempt++) {
         if (heldId(LQ_ID.TOTEM_POLE) === 0) {
             return true;

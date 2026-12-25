@@ -1,7 +1,6 @@
 import { customStep as step, prepareItem, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
-import { Npcs } from '../../../../npcs/Npcs.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { LQ_ID, LQ_ITEM, LQ_NPC, LQ_STAGE, inOctagram, legendsArea, type LegendsArea } from './areas.js';
@@ -21,7 +20,7 @@ import {
     summonDemon
 } from './shaman.js';
 import { enterGuild, handInTotem, replaceMap, startQuest, takeMachete, takeTraining } from './guild.js';
-import { fight } from './fight.js';
+import { demonNear, fight } from './fight.js';
 import { enterJungle, getBullroarer, leaveJungle, mapJungle, talkGujuo } from './jungle.js';
 import { legendsPocket, type LegendsPocket } from './pockets.js';
 import { climbDownWinch, descendToGemRoom, descendToWinch, dropTrialRocks, takeBookOfBinding } from './trials.js';
@@ -431,7 +430,7 @@ async function bookLeg(log: (m: string) => void): Promise<boolean> {
 // Why: the demon is `npc_del`ed on death, so his leaving the scene ends the fight; without it the loop sits out its budget and reports a win as a failure.
 
 async function summonAndFight(log: (m: string) => void): Promise<boolean> {
-    const gone = (): boolean => !Npcs.query().name(LQ_NPC.NEZIKCHENED).within(14).exists();
+    const gone = (): boolean => !demonNear();
     // Why: a random event breaks the fight off with the demon still there, and the book would bring a second one.
     if (gone() && !(await summonDemon(log))) {
         return false;

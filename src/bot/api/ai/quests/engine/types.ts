@@ -104,6 +104,8 @@ export interface FightStep {
     pricedPerMinute?: number;
     /** Where a fight that is left walks to; absent walks to the nearest bank. */
     retreat?: Tile;
+    /** For an npc other players call too: the server's answer to a blow at one of theirs, and the indexes it was heard for. */
+    others?: { refusal: RegExp; has(index: number): boolean; add(index: number): void };
     /** A quest's own reason to leave, asked at every look; null fights on. */
     leave?: (reading: FightReading) => string | null;
     /** Carry teleport jewellery into the fight and leave by teleport when the walk out could kill, or always. */

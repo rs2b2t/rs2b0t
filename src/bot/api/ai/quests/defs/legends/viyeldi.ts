@@ -6,7 +6,7 @@ import type { Npc } from '../../../../model/Npc.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { HEROES, LQ_ID, LQ_LOC, LQ_LOC_ID, LQ_NPC, LQ_TILE, legendsArea } from './areas.js';
-import { fight } from './fight.js';
+import { demonNear, fight } from './fight.js';
 import { legendsPocket, type LegendsPocket } from './pockets.js';
 import { findSceneTarget, clearBoxes, driveBoxes, driveUntil, heldId, locNear, modalText, offerTo, promptLoc, settleScene, useOnLoc } from './scene.js';
 import { climbOutOfTrials, leaveOctagram, leaveShamanCave, pocket } from './trials.js';
@@ -403,7 +403,7 @@ const ECHNED_STAY = ["I don't have the dagger.", "I haven't slayed Viyeldi yet."
 
 /** Read the Holy Force at the spirit, then kill what it turns into. */
 export async function banishSourceDemon(log: (m: string) => void): Promise<boolean> {
-    const demon = (): boolean => Npcs.query().name(LQ_NPC.NEZIKCHENED).within(14).exists();
+    const demon = (): boolean => demonNear();
     const spirit = (): boolean => Npcs.query().name(LQ_NPC.ECHNED).within(10).exists();
     // Why: the cast is one op with no dialogue and no readable message, so the demon appearing is the only oracle, and a miss is worth another go.
     for (let i = 0; i < 4 && !demon(); i++) {

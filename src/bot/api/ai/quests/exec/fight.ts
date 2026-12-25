@@ -9,6 +9,7 @@ import { EventSignal } from '../../../execution/EventSignal.js';
 import { Execution } from '../../../execution/Execution.js';
 import { Game } from '../../../game/Game.js';
 import { Inventory } from '../../../inventory/Inventory.js';
+import { GameMessages } from '../../../chatbox/gameMessages.js';
 import { Npcs, type Npc } from '../../../npcs/Npcs.js';
 import { Prayer } from '../../../prayer/Prayer.js';
 import { Skills } from '../../../skills/Skills.js';
@@ -246,7 +247,7 @@ function liveEnv(first: Npc, peakHit: number, { pray, strikes }: Pick<FightStep,
 /** The npc to fight: one already on the account, else the nearest it can walk to, else the nearest. */
 function pickTarget(step: FightStep, radius: number): Npc | null {
     const matches = Npcs.all().filter(npc => (step.npcId !== undefined ? npc.id === step.npcId : npc.name === step.npc)
-        && attackable(npc) && npc.distance() <= radius && !npc.targetsAnotherPlayer() && !(npc.health === 0 && npc.snap.totalHealth > 0));
+        && attackable(npc) && npc.distance() <= radius && !npc.targetsAnotherPlayer() && !step.others?.has(npc.index) && !(npc.health === 0 && npc.snap.totalHealth > 0));
     matches.sort((a, b) => a.distance() - b.distance());
     return matches.find(npc => npc.targetsMe()) ?? matches.find(npc => !walledOff(npc)) ?? matches[0] ?? null;
 }
@@ -341,11 +342,19 @@ export async function runFightStep(step: FightStep, log: (m: string) => void): P
         return false;
     }
     const { priced, peakHit } = priceFor(first.id, step);
+    const mark = GameMessages.mark();
+    const refused = (): boolean => step.others !== undefined && GameMessages.sawSince(mark, step.others.refusal);
     if (step.pray) holdProtection(step.pray, step.strikes);
     try {
         const end = await fightLoop(liveEnv(first, peakHit, step), {
-            label: step.npc, peakHit, priced, budgetMs: step.budgetMs ?? DEFAULT_BUDGET_MS, clickLastsMs: step.strikes ? FIGHT_CAST_MS : undefined, leave: step.leave, log
+            label: step.npc, peakHit, priced, budgetMs: step.budgetMs ?? DEFAULT_BUDGET_MS, clickLastsMs: step.strikes ? FIGHT_CAST_MS : undefined, log,
+            leave: reading => (refused() ? 'it is another player\'s' : step.leave?.(reading) ?? null)
         });
+        if (step.others && refused()) {
+            step.others.add(first.index);
+            log(`fight: this ${step.npc} is another player's: left to stand`);
+            return false;
+        }
         if (end.outcome === 'won') return true;
         log(`fight: ${step.npc} ${end.outcome}${end.why ? `: ${end.why}` : ''}`);
         if (end.outcome === 'left') lostFight = `${end.why}; ${await leaveFight(step, peakHit, log)}`;
