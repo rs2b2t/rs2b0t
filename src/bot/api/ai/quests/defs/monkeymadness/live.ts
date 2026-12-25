@@ -151,8 +151,8 @@ export function locNear(ids: readonly number[], near: WorldTile, radius: number)
     return Locs.query().where(l => ids.includes(l.id) && l.tile().level === near.level && l.tile().distanceTo(near) <= radius).nearest();
 }
 
-/** Operate the nearest loc of `ids` by `near`, walking there first; with `moved`, true once the account's tile satisfies it. */
-export async function opLoc(ids: readonly number[], op: string, near: Tile, radius: number, log: Log, moved?: (t: Tile) => boolean, waitMs = 8000): Promise<boolean> {
+/** Click the nearest loc of `ids` by `near`, walking there first; true once the click was sent, with no wait after it. */
+async function clickLoc(ids: readonly number[], op: string, near: Tile, radius: number, log: Log): Promise<boolean> {
     const t = here();
     if (!t || near.distanceTo(t) > radius) {
         if (!(await walk(near, 2, log))) {
@@ -169,12 +169,18 @@ export async function opLoc(ids: readonly number[], op: string, near: Tile, radi
         log(`'${op}' on loc ${loc.id} was refused`);
         return false;
     }
+    return true;
+}
+
+/** Operate the nearest loc of `ids` by `near`, walking there first; with `moved`, true once the account's tile satisfies it. */
+export async function opLoc(ids: readonly number[], op: string, near: Tile, radius: number, log: Log, moved?: (t: Tile) => boolean, waitMs = 8000): Promise<boolean> {
+    if (!(await clickLoc(ids, op, near, radius, log))) return false;
     if (!moved) {
         await Execution.delayTicks(3);
         return true;
     }
     if (!(await Execution.delayUntil(() => { const now = here(); return now !== null && moved(now); }, waitMs))) {
-        log(`'${op}' on loc ${loc.id} did not move the account (at ${here()})`);
+        log(`'${op}' on loc ${ids.join('/')} did not move the account (at ${here()})`);
         return false;
     }
     await Execution.delayTicks(2);
@@ -182,10 +188,33 @@ export async function opLoc(ids: readonly number[], op: string, near: Tile, radi
     return true;
 }
 
-/** Searches of one crate before the leg gives it up. */
-const SEARCHES = 3;
+/** Searches of one crate before the leg gives it up: two rounds of the four ticks between an archer's arrows. */
+const SEARCHES = 8;
+/** Searches that may bring no question at all. */
+const SILENT_SEARCHES = 3;
+/** The click walks up to the crate, and the question comes three ticks after that. */
+const QUESTION_MS = 6000;
 
-// Why: the crates' question is an `if_close` away from any blow, and what is not answered is not taken.
+// Why: any blow closes the crates' question, an arrow a prayer stops too (npc_combat_ranged.rs2 `playerhit_n_ranged`), and an archer shoots every four ticks.
+// Why: so a page is answered on the frame it shows, and a question that is gone is not waited for.
+
+/** Takes one from the crate that was clicked; 'cut' when its question was closed before the item came. */
+async function takeOne(got: () => boolean): Promise<'got' | 'cut' | 'silent'> {
+    const asked = (): boolean => ChatDialog.isOpen() || ChatDialog.canContinue();
+    if (!(await Execution.delayUntil(() => got() || asked(), QUESTION_MS))) return 'silent';
+    const deadline = performance.now() + QUESTION_MS;
+    while (!got() && performance.now() < deadline && !stopped()) {
+        if (ChatDialog.canContinue()) {
+            if (!(await ChatDialog.continue())) await Execution.delayTicks(1);
+        } else if (ChatDialog.options().length > 0) {
+            if (!(await ChatDialog.chooseOption('Yes'))) await Execution.delayTicks(1);
+        } else if (!(await Execution.delayUntil(() => got() || ChatDialog.canContinue() || ChatDialog.options().length > 0, 600)) && !asked()) {
+            break;
+        }
+    }
+    return got() ? 'got' : 'cut';
+}
+
 // Why: a blow can also be the guards' knock-out into the jail, and the way back from there is the leg's, round the sleeping guard.
 
 /** Search a crate whose "Do you wish to take one?" is answered Yes, until the item's count rises; cut short, it is searched again. */
@@ -195,9 +224,16 @@ export async function searchCrate(id: number, near: Tile, radius: number, itemId
         return false;
     }
     const before = heldId(itemId);
-    for (let search = 0; search < SEARCHES && !stopped(); search++) {
-        if (!(await opLoc([id], 'Search', near, radius, log))) return false;
-        if (await drive(['Yes'], () => heldId(itemId) > before, log, 15_000)) return true;
+    let silent = 0;
+    for (let search = 0; search < SEARCHES && silent < SILENT_SEARCHES && !stopped(); search++) {
+        // Why: the second search follows the arrow that ended the first at once, and each one after it starts a tick later, so no four begin at the same point between two arrows.
+        const later = Math.max(search - 1, 0) % 4;
+        if (later > 0) await Execution.delayTicks(later);
+        if (!(await clickLoc([id], 'Search', near, radius, log))) return false;
+        const end = await takeOne(() => heldId(itemId) > before);
+        if (end === 'got') return true;
+        if (end === 'silent') silent++;
+        await clearBoxes();
         await Sustain.run();
         const t = here();
         if (!t || near.distanceTo(t) > radius) {
