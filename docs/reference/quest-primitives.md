@@ -57,6 +57,18 @@ NPC who has wandered behind a shut door is reached rather than abandoned. Being 
 the leash does not mean being reachable: Fred the Farmer paces into his bedroom, the
 one interior door re-shuts, and every talk from the anchor is silently dropped.
 
+## A talk with a full pack
+
+Many NPCs check for a free slot before they hand anything over and end the talk without it:
+Thormac's second cage, King Narnode's bark and translation book, Lord Iorwerth's replacements.
+`talkThrough`, `talkStrict` and `talkChoosingBy` read what was said. When it was such a
+refusal and the pack has fewer than four free slots, [`exec/talkRoom.ts`](../../src/bot/api/ai/quests/exec/talkRoom.ts)
+eats one of the food chosen for the quests, and the step's next talk is given the item. A
+new wording goes into `NO_ROOM_LINE` there.
+
+An NPC that gives with a bare `inv_add` says nothing and drops the item on the floor. The
+step that talks to it has to make the slot first.
+
 ## Driving an interface a quest opens
 
 A quest that opens its own panel reads it through
