@@ -222,6 +222,24 @@ describe('the shorter walk', () => {
         expect(await from('lumbridge', 'runemysteries', 'priest')).toBe('priest');
         expect(await from('ardougne', 'hazeelcult', 'drunkmonk')).toBeNull();
     });
+
+    test('out of a cellar goes by the ladder of the quest, and is not the distance on the map', async () => {
+        straightWalks();
+        const cellar = new Tile(3103, 9572, 0);
+        const next = (away: number) => stocked().nearer({
+            module: runemysteries, step: leg(HERE), here: cellar, freeSlots: 28,
+            stepOf: async other => other.record.id === 'priest' ? leg(new Tile(cellar.x + away, cellar.z, 0)) : null
+        });
+        expect(await next(200)).toBeNull();
+        expect(await next(20)).toBe('priest');
+    });
+
+    test('is not looked for from a hideout that the finished quest leaves by its own way out', () => {
+        const hazeel = module('hazeelcult');
+        const area = stocked('ardougne', 'hazeelcult');
+        expect(area.onward(hazeel, new Tile(2566, 9682, 0))).toEqual([]);
+        expect(area.onward(hazeel, new Tile(2574, 3268, 1)).map(quest => quest.record.id)).toEqual(['sheepherder', 'drunkmonk']);
+    });
 });
 describe('one bank visit', () => {
     const kit = (quests: string[], bank: Record<string, number>, inv: Record<string, number> = {}, started: string[] = []) => Object.fromEntries(
