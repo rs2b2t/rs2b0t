@@ -37,10 +37,12 @@ export const SC_ID = {
     /** `dungeonjail`, "Door" / Open, jail key only. */
     JAIL_DOOR: 2631,
     /** `monasteryladder`, "Ladder" / Climb-up, order members only. */
-    MONASTERY_LADDER: 2641
+    MONASTERY_LADDER: 2641,
+    /** `antidragonbreathshield`. */
+    DRAGON_SHIELD: 1540
 } as const;
 
-export const SC_ITEM = { DUSTY_KEY: 'Dusty key', JAIL_KEY: 'Jail key', ANTIPOISON: 'Antipoison(3)' } as const;
+export const SC_ITEM = { DUSTY_KEY: 'Dusty key', JAIL_KEY: 'Jail key', ANTIPOISON: 'Antipoison(3)', DRAGON_SHIELD: 'Dragonfire shield' } as const;
 
 // Why: 8 `poisonspider` spawns between (2850,9799) and (2876,9806) with `wanderrange=10` cover the coffin corridor and the secret-room wall.
 // Why: `poison_severity=27` is 6 damage every 18s for 8 minutes, and `%poison` is `scope=perm` with no transmit, so its opening chat line is the only reading.
@@ -54,6 +56,12 @@ export const ANTIPOISON_SHOP = { npc: 'Shop keeper', anchor: new Tile(2902, 3146
 
 /** The potion at 1.3x its 288 base, plus both ferry fares. */
 export const ANTIPOISON_GP = 600;
+
+/** Past Dragon Slayer he gives a new shield to anyone who carries none. */
+export const DUKE_SHIELD: NpcStop = {
+    npc: 'Duke Horacio', anchor: new Tile(3212, 3220, 1), leash: 6,
+    prefer: ["I seek a shield that will protect me from the dragon's breath."]
+};
 
 const CAGE_CONTENTS: ReadonlyMap<number, readonly ScorpionKey[]> = new Map([
     [CAGE_ID.EMPTY, []],

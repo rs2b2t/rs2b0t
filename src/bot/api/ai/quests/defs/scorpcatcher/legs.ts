@@ -16,7 +16,9 @@ import {
 import { crossSecretWall, enterDeepDungeon, leaveDeepDungeon } from './dungeon.js';
 
 const WALK_MS = 300_000;
-const CATCH_MS = 10_000;
+const CATCH_MS = 15_000;
+/** What one use of the cage is given, 4 ticks. */
+const USE_MS = 2400;
 const CLIMB_MS = 8000;
 const SEER_MS = 45_000;
 // Why: `catch_scorp` is an `npc_del`, and each quest scorpion has `respawnrate=100` (60 s), so a scorpion another player caged comes back within a minute.
@@ -107,16 +109,22 @@ async function cageScorpion(key: ScorpionKey, log: (m: string) => void): Promise
         log(`scorpcatcher: could not reach the ${key.toUpperCase()} scorpion at (${scorpion.tile().x},${scorpion.tile().z})`);
         return false;
     }
-    const target = Npcs.query().where(npc => npc.id === npcId).within(10).nearest();
-    if (!target || !(await cage.useOn(target))) {
-        log(`scorpcatcher: the ${key.toUpperCase()} scorpion refused the cage`);
-        return false;
-    }
     // Why: the catch swaps the cage for a heavier obj, so the id changing is the only proof it landed.
-    const caught = await driveUntil(() => {
+    const closed = (): boolean => {
         const now = heldCageId();
         return now !== undefined && caughtIn(now).has(key);
-    }, [], log, CATCH_MS);
+    };
+    // Why: the scorpion walks about, and the server drops a use on one that has left the account's side without a word, so the cage is used again on where it is now.
+    const deadline = Date.now() + CATCH_MS;
+    let caught = false;
+    while (!caught && Date.now() < deadline) {
+        const target = find();
+        if (!target || !(await cage.useOn(target))) {
+            log(`scorpcatcher: the ${key.toUpperCase()} scorpion refused the cage`);
+            return false;
+        }
+        caught = await driveUntil(closed, [], log, USE_MS);
+    }
     log(caught
         ? `scorpcatcher: caught the ${key.toUpperCase()} scorpion`
         : `scorpcatcher: the cage never closed on the ${key.toUpperCase()} scorpion — it has wandered off`);

@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 
-import { ANTIPOISON_GP, CAGE_ID, SC_ITEM } from '#/bot/api/ai/quests/defs/scorpcatcher/areas.js';
+import { ANTIPOISON_GP, CAGE_ID, SC_ID, SC_ITEM } from '#/bot/api/ai/quests/defs/scorpcatcher/areas.js';
 import { decide } from '#/bot/api/ai/quests/defs/scorpcatcher/index.js';
 import {
-    TAVERLEY_FOOD_HP, TAVERLEY_FOODS, foodHealHeld, taverleySupplies
+    TAVERLEY_FOOD_HP, TAVERLEY_FOODS, foodHealHeld, taverleyShield, taverleySupplies
 } from '#/bot/api/ai/quests/defs/scorpcatcher/supplies.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 
@@ -66,13 +66,51 @@ describe('Scorpion Catcher Taverley supplies', () => {
     });
 
     test('decide stocks up before the Taverley leg', () => {
-        expect(decide(stocked([['antipoison(3)', 1]], [['shark', 20]])).kind).toBe('withdraw');
-        expect(decide(stocked(READY)).kind).toBe('custom');
+        expect(decide(stocked([['antipoison(3)', 1]], [['shark', 20]]), () => false).kind).toBe('withdraw');
+        expect(decide(stocked(READY), () => false).kind).toBe('custom');
     });
 
     test('the other legs never wait on the Taverley supplies', () => {
         const s = stocked([]);
         s.invIds = new Map([[CAGE_ID.EMPTY, 1]]);
         expect(decide(s).kind).toBe('custom');
+    });
+});
+
+describe('Scorpion Catcher anti-dragon shield', () => {
+    const done = (): boolean => true;
+    const notDone = (): boolean => false;
+
+    test('the Duke gives one to an account past Dragon Slayer that owns none', () => {
+        const step = decide(stocked(READY), done);
+        expect(step.kind === 'talk' && step.stop.npc).toBe('Duke Horacio');
+    });
+
+    test('before Dragon Slayer the leg runs without one', () => {
+        expect(taverleyShield(stocked(READY), notDone)).toBeNull();
+    });
+
+    test('a full pack does not send for one', () => {
+        const full = stocked(READY);
+        full.freeSlots = 0;
+        expect(taverleyShield(full, done)).toBeNull();
+    });
+
+    test('a banked one is drawn, a held one worn, a worn one left alone', () => {
+        const banked = stocked(READY);
+        banked.bankIds = new Map([[SC_ID.DRAGON_SHIELD, 1]]);
+        expect(taverleyShield(banked, notDone)?.kind).toBe('withdraw');
+        const held = stocked(READY);
+        held.invIds = new Map([[CAGE_ID.B, 1], [SC_ID.DRAGON_SHIELD, 1]]);
+        expect(taverleyShield(held, notDone)).toEqual({ kind: 'equip', item: SC_ITEM.DRAGON_SHIELD });
+        const worn = stocked(READY);
+        worn.wornIds = new Set([SC_ID.DRAGON_SHIELD]);
+        expect(decide(worn, done).kind).toBe('custom');
+    });
+
+    test('the other legs do not ask for it', () => {
+        const s = stocked([]);
+        s.invIds = new Map([[CAGE_ID.EMPTY, 1]]);
+        expect(decide(s, done).kind).toBe('custom');
     });
 });
