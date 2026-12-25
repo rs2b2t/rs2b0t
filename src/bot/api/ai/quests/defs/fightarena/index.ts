@@ -16,6 +16,7 @@ import {
     fightWithRelease,
     fleeArena,
     leaveBuilding,
+    roomForBrew,
     searchChest,
     talkAndLand,
     talkById,
@@ -62,6 +63,9 @@ const RELEASE_BEAST = custom('ask Justin what comes next', log =>
 // Why: the barman runs no shop, and an unmatched option buys a beer by mistake.
 const BUY_BREW = custom('buy a Khali brew', async log => {
     if (!(await Traversal.walkResilient(FA_TILE.BARMAN, { radius: 3, attempts: 4, timeoutMs: 180_000, log }))) {
+        return false;
+    }
+    if (!(await roomForBrew(log))) {
         return false;
     }
     return talkStrict('Khazard barman', ['I\'d like a Khali brew please.'], log);
