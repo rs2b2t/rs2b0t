@@ -8,6 +8,7 @@ import { Npcs } from '../../../../npcs/Npcs.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { reader } from '../../../../../adapter/ClientAdapter.js';
+import { EventSignal } from '../../../../execution/EventSignal.js';
 import { DS_ID } from './areas.js';
 
 // Why: the route is the shortest path the baked collision pack admits from the front door to the chest, with each coloured door opened in key order.
@@ -160,6 +161,10 @@ async function openDoor(leg: MazeLeg & { kind: 'door' }, log: (m: string) => voi
     const key = Inventory.items().find(i => i.id === leg.keyId);
     if (!key) {
         return false;
+/** Uses of a key on one door, and the ticks each gets. */
+const DOOR_TRIES = 4;
+const DOOR_TICKS = 5;
+
     }
     if (!(await walk(leg.stand, log, 0))) {
         return false;
@@ -177,7 +182,23 @@ async function openDoor(leg: MazeLeg & { kind: 'door' }, log: (m: string) => voi
         return false;
     }
     // The coloured doors eat their key as they swing; the front door doesn't, so landing on the far side is the signal both share.
-    return Execution.delayUntil(() => !heldById(leg.keyId) || onTile(leg.land), 10_000);
+    const through = (): boolean => !heldById(leg.keyId) || onTile(leg.land);
+    // Why: a blow from something else in the room makes the account turn on it, and the click on the door is dropped without a word.
+    for (let tries = 0; tries < DOOR_TRIES && !EventSignal.pending(); tries++) {
+        const door = locAt('Door', leg.door);
+        if (!door) {
+            log(`${leg.what} is not in the scene yet`);
+            return false;
+        }
+        log(tries === 0 ? `unlocking ${leg.what}` : `${leg.what} did not open: using the key again`);
+        if (!(await key.useOn(door))) {
+            return false;
+        }
+        if (await Execution.delayUntilTicks(through, DOOR_TICKS)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 async function climb(leg: MazeLeg & { kind: 'climb' }, log: (m: string) => void): Promise<boolean> {
