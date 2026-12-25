@@ -180,6 +180,9 @@ export interface QuestModule {
     readStage?: () => number | undefined | Promise<number | undefined>;
     /** Supersedes readStage: the stage plus sub-progress the stage number cannot carry. */
     readProgress?: () => QuestProgress | undefined | Promise<QuestProgress | undefined>;
+    // Why: many journals print a line by what is carried or banked, and a few read a flag off it; set this only after reading the quest's journal script.
+    /** True when neither the stage nor a flag moves with what is carried, banked or worn; the engine then skips the page after such steps. */
+    journalIgnoresPack?: boolean;
     /** Optional quest-specific survival policy applied while this module is active. */
     sustain?: QuestSustain;
     // Why: declared only on the quests whose fights threaten the account; a level-2 goblin isn't worth the points.

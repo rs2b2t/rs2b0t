@@ -69,22 +69,29 @@ async function fillBucket(log: (m: string) => void): Promise<boolean> {
     );
 }
 
+// Why: the server drops a use sent while the last action still holds the account, and says nothing; the menu opens within a tick or two of one that landed.
+const DOUGH_USES = 3;
+const DOUGH_MENU_MS = 4000;
+
 async function mixDough(log: (m: string) => void): Promise<boolean> {
-    const flour = Inventory.first(KS_NAME.POT_OF_FLOUR);
-    const water = Inventory.first(KS_NAME.BUCKET_OF_WATER);
-    if (!flour || !water) {
-        log('no flour or water in the pack to mix');
-        return false;
+    const mixed = (): boolean => Inventory.countById(KS_ID.PASTRY_DOUGH) > 0;
+    for (let use = 1; use <= DOUGH_USES; use++) {
+        const flour = Inventory.first(KS_NAME.POT_OF_FLOUR);
+        const water = Inventory.first(KS_NAME.BUCKET_OF_WATER);
+        if (!flour || !water) {
+            log('no flour or water in the pack to mix');
+            return false;
+        }
+        if (!(await flour.useOn(water))) {
+            return false;
+        }
+        if (await Execution.delayUntil(() => mixed() || ChatDialog.isOpen() || ChatDialog.canContinue(), DOUGH_MENU_MS)) {
+            // dough_interface offers bread / pastry / pizza / pitta; only pastry makes a shell.
+            return driveUntil(mixed, ['Pastry dough'], log);
+        }
+        log(`the flour on the water got no answer (${use}/${DOUGH_USES})`);
     }
-    if (!(await flour.useOn(water))) {
-        return false;
-    }
-    // dough_interface offers bread / pastry / pizza / pitta; only pastry makes a shell.
-    return driveUntil(
-        () => Inventory.countById(KS_ID.PASTRY_DOUGH) > 0,
-        ['Pastry dough'],
-        log
-    );
+    return false;
 }
 
 // Why: the Range carries no ops; cooking is `[oplocu,_cooking_oven]`, a use-on like filling the bucket.
@@ -128,6 +135,12 @@ const combine = (item: string, target: string, product: string): QuestStep =>
 
 // Why: the chain is read backwards from the pie, so a part-built chain resumes at the right rung.
 // Why: nothing in the game sells a redberry pie and there is no ground spawn, so it has to be baked.
+
+/** Whether the pie is past its Varrock errands, the bucket of water and the dish. */
+export function pieLeftVarrock(snap: QuestSnapshot): boolean {
+    return [KS_ID.BUCKET_OF_WATER, KS_ID.PASTRY_DOUGH, KS_ID.PIE_SHELL, KS_ID.UNCOOKED_PIE, KS_ID.BURNT_PIE]
+        .some(id => heldId(snap, id) > 0);
+}
 
 /** The next rung of the redberry-pie chain. */
 export function pie(snap: QuestSnapshot): QuestStep {
@@ -236,6 +249,34 @@ export function ironBarsAt(snap: QuestSnapshot, miningLevel: number, smithingLev
     }
     return pickaxeAt(snap, miningLevel)
         ?? { kind: 'mineRock', rock: 'Iron', item: KS_NAME.IRON_ORE, qty: ORE_PER_TRIP, anchor: KS_TILE.IRON_ROCKS };
+}
+
+// Why: Thurgo takes one blurite ore and two iron bars and never asks when they were made (`quest_squire.rs2`), so they can ride along on a road the quest walks anyway.
+
+/** The bars and the pickaxe the bank holds, in one withdrawal; null when it holds neither or was never read. */
+export function smithKitFromBank(snap: QuestSnapshot, miningLevel: number): QuestStep | null {
+    if (!snap.bankKnown) {
+        return null;
+    }
+    const items: { name: string; qty: number; id: number }[] = [];
+    const bars = Math.min(2 - heldId(snap, KS_ID.IRON_BAR), bankedId(snap, KS_ID.IRON_BAR));
+    if (bars > 0) {
+        items.push({ name: KS_NAME.IRON_BAR, qty: bars, id: KS_ID.IRON_BAR });
+    }
+    const pick = questPickaxe(snap, { mining: miningLevel });
+    if (pick && !pick.carried) {
+        items.push({ name: pick.name, qty: 1, id: pick.id });
+    }
+    return items.length > 0 ? withdraw(items) : null;
+}
+
+// Why: it never waits, since an account below the levels still has the portrait to fetch, and never banks, since the nearest bank from here may be the wrong way.
+
+/** The next step to the bars and the pickaxe from rocks, furnace and spawn; null with both in the pack or none to be had. */
+export function smithKitFromGround(snap: QuestSnapshot, miningLevel: number, smithingLevel: number): QuestStep | null {
+    const bars = heldId(snap, KS_ID.IRON_BAR) < 2 ? ironBarsAt(snap, miningLevel, smithingLevel) : null;
+    const offered = [bars, pickaxeAt(snap, miningLevel)];
+    return offered.find(step => step !== null && !['wait', 'scanBank', 'withdraw'].includes(step.kind)) ?? null;
 }
 
 export const pickaxe = (snap: QuestSnapshot): QuestStep | null => pickaxeAt(snap, Skills.level('mining'));

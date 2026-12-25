@@ -3,6 +3,7 @@ import { customStep, journalStep, talkTo, waitStep } from '../../engine/questSte
 import { Skills } from '../../../../skills/Skills.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
+import { FOOD_FLOAT, QuestFood } from '../../food.js';
 import {
     OBSERVATORY_TOOLS, OBS_ID, OBS_ITEM, OBS_STAGE, OBS_TILE, PLANKS_NEEDED, PROFESSOR
 } from './areas.js';
@@ -78,6 +79,24 @@ function supply(snap: QuestSnapshot, want: Wanted): QuestStep | null {
     return null;
 }
 
+/** The goblin guard's level; an account above it goes down with whatever food is left. */
+const GUARD_LEVEL = 42;
+
+/** The Ardougne side of the walk to the reception, where the furnace stands 65 tiles from the bank. */
+const ARDOUGNE_SOUTH_Z = 3250;
+
+// Why: the float is drawn once, before the errands, and the guard comes after every one of them.
+// Why: asked at the furnace it is 103 tiles more; from the reception it would be 275 there and 275 back.
+
+/** True when an account no stronger than the goblin guard is about to go down to him with less than half its food. */
+export function observatoryFoodAgain(snap: QuestSnapshot, food: string | null = QuestFood.name): boolean {
+    const key = food?.trim().toLowerCase();
+    return !!key && (snap.inv.get(key) ?? 0) < FOOD_FLOAT / 2
+        && snap.combatLevel !== undefined && snap.combatLevel <= GUARD_LEVEL
+        && !!snap.tile && snap.tile.level === 0 && snap.tile.z >= ARDOUGNE_SOUTH_Z && snap.tile.z < 6400
+        && decide(snap) === fetchMould;
+}
+
 export function decide(snap: QuestSnapshot): QuestStep {
     const journal = journalStep(snap.journal);
     if (journal) return journal;
@@ -137,6 +156,8 @@ export function warnObservatoryReadiness(): string | null {
 export const observatory: QuestModule = {
     record: questRecord('itgronigen'),
     bank: OBS_TILE.BANK,
+    foodAgain: snap => observatoryFoodAgain(snap),
+    journalIgnoresPack: true,
     food: 8,
     tools: [...OBSERVATORY_TOOLS],
     readStage: readObservatoryStage,

@@ -87,9 +87,8 @@ alongside the stage. They arrive on the snapshot as `snap.progress`, so
 `decide()` stays a pure function; `hasFlag` and `flagValue` in
 [`engine/types.ts`](../../src/bot/api/ai/quests/engine/types.ts) read them.
 [`defs/watchtower/journal.ts`](../../src/bot/api/ai/quests/defs/watchtower/journal.ts) is
-the worked example. Opening the journal every decide tick is correct but
-expensive; cache or re-read only when inventory / coarse status / a confirmed
-message changes if you need fewer flashes.
+the worked example. The engine opens the page before every decision, except where the
+[last reading still stands](quest-module-shape.md#when-the-journal-is-opened).
 
 The name maps remain convenient for ordinary items. Use the ID maps for objects
 whose display names collide. A `withdraw` item can include `id`, and a `deposit`

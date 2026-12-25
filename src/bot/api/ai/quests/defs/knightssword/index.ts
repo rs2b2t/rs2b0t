@@ -8,7 +8,9 @@ import { KS_ID, KS_NAME, KS_STAGE, RELDO, SQUIRE, THURGO } from './areas.js';
 import { mineBlurite } from './dungeon.js';
 import { readKnightsSwordProgress } from './journal.js';
 import { fetchPortrait } from './portrait.js';
-import { bankedId, heldId, ironBarsAt, kit, pickaxeAt, pie, pieDish } from './supplies.js';
+import {
+    bankedId, heldId, ironBarsAt, kit, pickaxeAt, pie, pieDish, pieLeftVarrock, smithKitFromBank, smithKitFromGround
+} from './supplies.js';
 
 
 /**
@@ -33,10 +35,15 @@ function swordStep(snap: QuestSnapshot): QuestStep | null {
 
 // Why: `search_cupboard` gives nothing while the bank holds a portrait, so a banked one has to come out first; one account searched 60 times without it.
 
-/** Thurgo with a held portrait, a banked one withdrawn, else Sir Vyvin's cupboard. */
-function portraitStep(snap: QuestSnapshot): QuestStep {
+/** Thurgo with a held portrait and what he will want next, a banked portrait withdrawn, else Sir Vyvin's cupboard. */
+function portraitStep(snap: QuestSnapshot, miningLevel: number, smithingLevel: number): QuestStep {
     if (heldId(snap, KS_ID.PORTRAIT) > 0) {
-        return talk(THURGO);
+        // Why: a run that starts here has read no bank, and `materials` would open one after Thurgo for the same things.
+        if (!snap.bankKnown && (heldId(snap, KS_ID.IRON_BAR) < 2 || pickaxeAt(snap, miningLevel))) {
+            return { kind: 'scanBank' };
+        }
+        // Why: this is the last time the quest is in Falador, and from Thurgo the bars are a 400 to 530 tile round trip.
+        return smithKitFromBank(snap, miningLevel) ?? smithKitFromGround(snap, miningLevel, smithingLevel) ?? talk(THURGO);
     }
     if (!snap.bankKnown) {
         return { kind: 'scanBank' };
@@ -98,13 +105,18 @@ export function decideAt(snap: QuestSnapshot, miningLevel: number, smithingLevel
             }
             return talk(RELDO);
         case KS_STAGE.SPOKEN_RELDO:
-            return heldId(snap, KS_ID.REDBERRY_PIE) > 0 ? talk(THURGO) : pie(snap);
+            if (heldId(snap, KS_ID.REDBERRY_PIE) > 0) {
+                return talk(THURGO);
+            }
+            // Why: Varrock's banks lie beside the pie's first errands.
+            return (pieLeftVarrock(snap) ? null : smithKitFromBank(snap, miningLevel)) ?? pie(snap);
         case KS_STAGE.GIVEN_PIE:
             return talk(THURGO);
         case KS_STAGE.SPOKEN_THURGO:
-            return talk(SQUIRE);
+            // Why: rocks, furnace and pickaxe spawn lie on the way back to Falador: 337 tiles through all three, 304 straight.
+            return smithKitFromGround(snap, miningLevel, smithingLevel) ?? talk(SQUIRE);
         case KS_STAGE.LOOKING_PORTRAIT:
-            return portraitStep(snap);
+            return portraitStep(snap, miningLevel, smithingLevel);
         case KS_STAGE.LOOKING_BLURITE:
             return materials(snap, miningLevel, smithingLevel);
         default:
@@ -129,5 +141,6 @@ export const knightssword: QuestModule = {
     // Why: this object is built at import, when QuestFood.name still holds its default; the host merges the configured food in.
     sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.6 },
     readProgress: readKnightsSwordProgress,
+    journalIgnoresPack: true,
     decide
 };

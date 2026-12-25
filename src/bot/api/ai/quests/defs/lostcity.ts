@@ -668,5 +668,6 @@ export const lostcity: QuestModule = {
     // 0.9 burned food during the tree spirit fight (Sustain every tick) (#393).
     sustain: { foods: [], eatBelowHp: 0.5 },
     readStage: readLostCityStage,
+    journalIgnoresPack: true,
     decide
 };
