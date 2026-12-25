@@ -28,6 +28,7 @@ import { DRAGON_STAGE, describeJournal, readDragonProgress } from './journal.js'
 import { MazeRun, heldById, inMaze, leaveMaze, lootChest, mazeSceneLoaded } from './maze.js';
 import { SUPPLY_GATHERS, SUPPLY_TOOLS, atPlankSpawns, smithNails } from './supplies.js';
 import { nearestPlace, shortestRoad, type ErrandRoad, type Place } from './road.js';
+import { grabFromWormbrain } from './wormbrain.js';
 
 const GUILDMASTER: NpcStop = {
     npc: 'Guild master', anchor: DS_NPC.GUILDMASTER.translate(0, -1), leash: 8,
@@ -772,7 +773,7 @@ function errands(snap: QuestSnapshot): readonly ErrandRoad[] {
     if (!anywhere(snap, DS_ID.MAP_MELZAR)) open.push({ errand: 'maze', over: ['maze'] });
     if (!anywhere(snap, DS_ID.MAP_ORACLE)) open.push({ errand: 'oracle', over: oracleRoad(snap) });
     if (!anywhere(snap, DS_ID.MAP_WORMBRAIN)) {
-        const ready = (snap.inv.get('coins') ?? 0) >= WORMBRAIN_PRICE;
+        const ready = (snap.inv.get('coins') ?? 0) >= WORMBRAIN_PRICE || grabFromWormbrain(snap, false) !== null;
         // An account still short of his price does the rest first.
         const affords = ready || !snap.bankKnown || (snap.inv.get('coins') ?? 0) + snap.bankCoins >= WORMBRAIN_PRICE + 1000;
         if (affords || open.length === 0) {
@@ -821,7 +822,9 @@ function mapPieces(snap: QuestSnapshot): QuestStep {
         return custom('the chest under Ice Mountain', oracleChest);
     }
     if (next === 'wormbrain') {
-        return wormbrainCoins(snap) ?? custom('buy the map piece from Wormbrain', buyMapFromWormbrain);
+        return grabFromWormbrain(snap, (snap.inv.get('coins') ?? 0) >= WORMBRAIN_PRICE)
+            ?? wormbrainCoins(snap)
+            ?? custom('buy the map piece from Wormbrain', buyMapFromWormbrain);
     }
     return custom('join the map pieces', combineMap);
 }
@@ -1110,8 +1113,8 @@ export const dragonslayer: QuestModule = {
         'dragonfire shield', "wizard's mind bomb", 'unfired bowl', 'lobster pot', 'silk',
         // Food too: the maze, Crandor and the lair are one-way, with no bank trip from inside.
         'shark', 'lobster', 'swordfish', 'tuna', 'salmon', 'trout',
-        // For the way home from Elvarg.
-        'ring of dueling', 'amulet of glory', 'games necklace',
+        // For Melzar's demon and Wormbrain, and the way home from Elvarg.
+        'mind rune', 'air rune', 'fire rune', 'law rune', 'ring of dueling', 'amulet of glory', 'games necklace',
         ...SUPPLY_TOOLS
     ],
     sustain: { foods: DRAGON_FOODS, eatBelowHp: 0.65 },

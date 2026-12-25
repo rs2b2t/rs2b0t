@@ -66,6 +66,10 @@ export const Input = {
         return actions.menuAction(MiniMenuAction.TGT_BUTTON, 0, 0, spellComId) && actions.menuAction(MiniMenuAction.TGT_LOC, typecode, lx, lz);
     },
 
+    castOnObj(spellComId: number, lx: number, lz: number, objId: number): boolean {
+        return actions.menuAction(MiniMenuAction.TGT_BUTTON, 0, 0, spellComId) && actions.menuAction(MiniMenuAction.TGT_OBJ, objId, lx, lz);
+    },
+
     castOnItem(spellComId: number, itemId: number, itemSlot: number, itemComId: number): boolean {
         return actions.menuAction(MiniMenuAction.TGT_BUTTON, 0, 0, spellComId) && actions.menuAction(MiniMenuAction.TGT_HELD, itemId, itemSlot, itemComId);
     },
