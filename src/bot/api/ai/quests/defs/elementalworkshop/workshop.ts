@@ -35,6 +35,8 @@ import { dropProtected } from '../../engine/dropGuard.js';
 
 const EARTH_ELEMENTAL = 'Earth elemental';
 const BOOK_MODAL_MS = 8_000;
+/** What a crate says as it gives something. */
+const CRATE_FOUND = /^you find (?:a|some) /i;
 
 function dist2(a: { x: number; z: number }, b: { x: number; z: number }): number {
     const dx = a.x - b.x;
@@ -384,6 +386,21 @@ export async function startWaterWheel(log: (m: string) => void): Promise<boolean
     return false;
 }
 
+/** Pick up a find that a full pack let fall to the floor. */
+async function takeFallenSupply(log: (m: string) => void): Promise<void> {
+    const supplies: number[] = [EW_ITEM.STONE_BOWL.id, EW_ITEM.LEATHER.id, EW_ITEM.NEEDLE.id];
+    const fallen = GroundItems.query().where(g => supplies.includes(g.id)).within(2).nearest();
+    if (!fallen) {
+        return;
+    }
+    await freeSlot('what fell to the floor', log);
+    const before = heldId(fallen.id);
+    log(`taking ${itemName(fallen.id, fallen.name)} from the floor`);
+    if (await fallen.interact('Take')) {
+        await Execution.delayUntil(() => heldId(fallen.id) > before, 5_000);
+    }
+}
+
 export async function searchCratesFor(
     want: { bowl: boolean; leather: boolean; needle: boolean },
     log: (m: string) => void
@@ -414,6 +431,9 @@ export async function searchCratesFor(
         if (!needBowl() && !needLeather() && !needNeedle()) {
             return true;
         }
+        // Why: the crates give with no look at the pack, so a full one drops the find on the floor, and the needle and leather crates give once per account.
+        await freeSlot('what the crate gives', log);
+        const mark = GameMessages.mark();
         const beforeBowl = heldId(EW_ITEM.STONE_BOWL.id);
         const beforeLeather = heldId(EW_ITEM.LEATHER.id);
         const beforeNeedle = heldId(EW_ITEM.NEEDLE.id);
@@ -421,12 +441,15 @@ export async function searchCratesFor(
         if (!(await crate.interact('Search'))) {
             continue;
         }
-        await Execution.delayUntil(
+        const gained = await Execution.delayUntil(
             () => heldId(EW_ITEM.STONE_BOWL.id) > beforeBowl
                 || heldId(EW_ITEM.LEATHER.id) > beforeLeather
                 || heldId(EW_ITEM.NEEDLE.id) > beforeNeedle,
             3_000
         );
+        if (!gained && GameMessages.sawSince(mark, CRATE_FOUND)) {
+            await takeFallenSupply(log);
+        }
     }
 
     if (needBowl() || needLeather() || needNeedle()) {
@@ -623,8 +646,8 @@ async function takeElementalOre(log: (m: string) => void): Promise<boolean> {
     return heldId(EW_ITEM.ELEMENTAL_ORE.id) > 0;
 }
 
-/** Free one pack slot so Take is not silently refused on a full inventory. */
-async function freeSlotForOre(log: (m: string) => void): Promise<void> {
+/** Free one pack slot: a full pack refuses a Take without a word, and lets what a crate gives fall to the floor. */
+async function freeSlot(what: string, log: (m: string) => void): Promise<void> {
     if (!Inventory.isFull()) {
         return;
     }
@@ -643,10 +666,10 @@ async function freeSlotForOre(log: (m: string) => void): Promise<void> {
         i.id !== undefined && !keep.has(i.id) && dropProtected(i.id, 'elemental_workshop') === null
     );
     if (!junk) {
-        log('inventory full and nothing safe to drop for Elemental ore');
+        log(`inventory full and nothing safe to drop for ${what}`);
         return;
     }
-    log(`dropping ${itemName(junk.id, junk.name)} to free a slot for ore`);
+    log(`dropping ${itemName(junk.id, junk.name)} to free a slot for ${what}`);
     await junk.interact('Drop');
     await Execution.delayUntil(() => !Inventory.isFull(), 3_000);
 }
@@ -661,7 +684,7 @@ export async function mineElementalOre(log: (m: string) => void): Promise<boolea
     }
 
     await ensureMeleeWeapon(log);
-    await freeSlotForOre(log);
+    await freeSlot('Elemental ore', log);
 
     if (!(await walkNear(ROCK_STAND, 5, log))) {
         return false;
