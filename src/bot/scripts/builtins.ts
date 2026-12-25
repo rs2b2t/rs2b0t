@@ -1,4 +1,5 @@
 import ShadesOfMortton from './ShadesOfMortton/ShadesOfMortton.js';
+import CannonRanger, { CANNON_RANGER_SETTINGS } from './CannonRanger/CannonRanger.js';
 import { SHADES_SETTINGS } from './ShadesOfMortton/settings.js';
 import AutoGatherer, { SETTINGS as AUTO_GATHERER_SETTINGS } from './AutoGatherer/AutoGatherer.js';
 import AccountLeveler, { SETTINGS as ACCOUNT_LEVELER_SETTINGS } from './AccountLeveler/AccountLeveler.js';
@@ -952,4 +953,13 @@ builtins.push({
     tags: ['shades', 'mortton', 'firemaking', 'prayer', 'self-supplying'],
     settingsSchema: SHADES_SETTINGS,
     create: () => new ShadesOfMortton()
+});
+
+builtins.push({
+    name: 'CannonRanger',
+    description: 'Cannon + rapid ranged XP at the Combat Training Camp ogres — places the Dwarf multicannon outside the cage, keeps it loaded, banks before decay and picks the best bow/arrows in the bank',
+    category: 'Combat',
+    tags: ['combat', 'ranged', 'cannon', 'dwarf cannon', 'ogres', 'training camp'],
+    settingsSchema: CANNON_RANGER_SETTINGS,
+    create: () => new CannonRanger()
 });

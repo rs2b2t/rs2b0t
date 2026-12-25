@@ -40,6 +40,11 @@ export class Npc implements Interactable, Locatable {
         return this.snap.health;
     }
 
+    /** Max/known health; 0 means the client has not been told this NPC's health yet, not that it is dead. */
+    get totalHealth(): number {
+        return this.snap.totalHealth;
+    }
+
     targetsAnotherPlayer(): boolean {
         return this.snap.faceEntity >= 32768 && this.snap.faceEntity - 32768 !== reader.selfSlot();
     }
