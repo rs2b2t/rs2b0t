@@ -1,11 +1,12 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 
 import { reader, type InvItemSnapshot, type LocSnapshot } from '#/bot/adapter/ClientAdapter.js';
-import { ELDER_GUARD_ZONES, MM_LOC, MM_OBJ, MM_TILE, inAtollSouth, inJail } from '#/bot/api/ai/quests/defs/monkeymadness/areas.js';
-import { audienceLeg, go } from '#/bot/api/ai/quests/defs/monkeymadness/atoll.js';
+import { ELDER_GUARD_ZONES, MM_LOC, MM_NPC, MM_OBJ, MM_TILE, inAtollSouth, inJail } from '#/bot/api/ai/quests/defs/monkeymadness/areas.js';
+import { audienceLeg, caveLegFromStart, go, zooknockLeg } from '#/bot/api/ai/quests/defs/monkeymadness/atoll.js';
 import { searchCrate } from '#/bot/api/ai/quests/defs/monkeymadness/live.js';
 import { Equipment } from '#/bot/api/equipment/Equipment.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
+import { InvItem } from '#/bot/api/inventory/Inventory.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import Tile from '#/bot/geometry/Tile.js';
@@ -145,4 +146,48 @@ test.each([{ cut: 0, found: true }, { cut: 2, found: true }, { cut: 3, found: fa
     spyOn(Input, 'interactLoc').mockImplementation(() => { searches++; return true; });
     expect(await searchCrate(MM_LOC.MOULD_CRATE, crate, 4, MM_OBJ.MOULD, quiet)).toBe(found);
     expect(searches).toBe(Math.min(cut + 1, 3));
+});
+
+test('knocked out of the warehouse at the crate, the account does not walk back to it past the sleeping guard', async () => {
+    const state = server(0);
+    const crate = MM_TILE.dentureCrate;
+    state.tile = MM_TILE.dentureEastStand;
+    let searches = 0;
+    spyOn(reader, 'inventorySize').mockReturnValue(28);
+    spyOn(reader, 'locs').mockReturnValue([{ id: MM_LOC.DENTURE_CRATE, typecode: 1, name: 'Crate', ops: ['Search'], tile: crate, distance: 1 }]);
+    spyOn(Input, 'interactLoc').mockImplementation(() => { searches++; state.tile = YARD; return true; });
+    const walks = spyOn(Traversal, 'walkResilient');
+    expect(await searchCrate(MM_LOC.DENTURE_CRATE, crate, 4, MM_OBJ.DENTURES, quiet)).toBe(false);
+    expect(searches).toBe(1);
+    expect(walks).not.toHaveBeenCalled();
+});
+
+test('a visit to the cave that brings bananas but no mould counts as failed', async () => {
+    const state = server(0);
+    state.tile = MM_TILE.mouldCrate;
+    spyOn(reader, 'inventorySize').mockReturnValue(28);
+    spyOn(reader, 'inventory').mockReturnValue([{ slot: 0, id: MM_OBJ.BANANA, name: 'Banana', count: 6, ops: ['Eat'], comId: 1 }]);
+    const crates = [{ id: MM_LOC.MOULD_CRATE, tile: MM_TILE.mouldCrate }, { id: MM_LOC.ROPE_EAST, tile: MM_TILE.ropeEast }];
+    spyOn(reader, 'locs').mockImplementation(() => crates.map(({ id, tile }): LocSnapshot => ({ id, typecode: id, name: 'Loc', ops: ['Search', 'Climb'], tile, distance: 1 })));
+    spyOn(Input, 'interactLoc').mockImplementation((_x, _z, id) => {
+        if (id === MM_LOC.ROPE_EAST) state.tile = MM_TILE.dentureApproach;
+        return true;
+    });
+    expect(await caveLegFromStart(quiet)).toBe(false);
+});
+
+test.each([{ errand: 'first', begins: 'talk' }, { errand: 'give', begins: 'hand over' }] as const)('Zooknock ($errand): the account begins with $begins', async ({ errand, begins }) => {
+    const state = server(0);
+    state.tile = MM_TILE.zooknock;
+    const did: string[] = [];
+    spyOn(reader, 'inventorySize').mockReturnValue(28);
+    spyOn(reader, 'inventory').mockReturnValue([
+        { slot: 0, id: MM_OBJ.GOLD_BAR, name: 'Gold bar', count: 1, ops: [], comId: 1 },
+        { slot: 1, id: 385, name: 'Shark', count: 9, ops: ['Eat'], comId: 1 }
+    ]);
+    spyOn(reader, 'npcs').mockReturnValue([{ index: 1, id: MM_NPC.ZOOKNOCK, name: 'Zooknock', ops: ['Talk-to'], tile: MM_TILE.zooknock, distance: 1, size: 1 } as never]);
+    spyOn(InvItem.prototype, 'useOn').mockImplementation(async () => { did.push('hand over'); return true; });
+    spyOn(Input, 'interactNpc').mockImplementation(() => { did.push('talk'); return true; });
+    await zooknockLeg(errand, quiet);
+    expect(did[0]).toBe(begins);
 });

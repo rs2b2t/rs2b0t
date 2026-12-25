@@ -578,7 +578,8 @@ async function caveLeg(log: Log): Promise<boolean> {
     for (let attempt = 0; attempt < 8 && heldId(MM_OBJ.BANANA) < 6 && Inventory.free() > 2; attempt++) {
         if (!(await searchCrate(MM_LOC.BANANA_CRATE, MM_TILE.bananaCrates, 6, MM_OBJ.BANANA, log))) break;
     }
-    const ok = heldId(MM_OBJ.MOULD) > 0 || heldId(MM_OBJ.BANANA) >= CHILD_BANANAS;
+    // Why: every caller comes for the mould, and a leg that counts as done without it is walked for ever.
+    const ok = heldId(MM_OBJ.MOULD) > 0;
     await caveOut(log);
     return ok;
 }

@@ -186,6 +186,7 @@ export async function opLoc(ids: readonly number[], op: string, near: Tile, radi
 const SEARCHES = 3;
 
 // Why: the crates' question is an `if_close` away from any blow, and what is not answered is not taken.
+// Why: a blow can also be the guards' knock-out into the jail, and the way back from there is the leg's, round the sleeping guard.
 
 /** Search a crate whose "Do you wish to take one?" is answered Yes, until the item's count rises; cut short, it is searched again. */
 export async function searchCrate(id: number, near: Tile, radius: number, itemId: number, log: Log): Promise<boolean> {
@@ -198,6 +199,11 @@ export async function searchCrate(id: number, near: Tile, radius: number, itemId
         if (!(await opLoc([id], 'Search', near, radius, log))) return false;
         if (await drive(['Yes'], () => heldId(itemId) > before, log, 15_000)) return true;
         await Sustain.run();
+        const t = here();
+        if (!t || near.distanceTo(t) > radius) {
+            log(`taken away from the crate for ${itemId} to ${t}`);
+            return false;
+        }
     }
     return false;
 }
