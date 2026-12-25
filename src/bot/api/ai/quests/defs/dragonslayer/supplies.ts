@@ -19,10 +19,12 @@ import { talkThrough } from '../../exec/primitives.js';
 import { openBankLeg } from '../../exec/steps.js';
 import { QuestFood } from '../../food.js';
 import { steelBarsForNails } from '../../nails.js';
+import { barbarianOutpostPlankSpawns } from '../../data/barbarianOutpost.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 
 // Why: 4 of the 7 shopping items are bought; planks only lie on the ground (nearest pile outside Crandor is the Graveyard of Shadows), nails are 2 to a steel bar, and an unfired bowl is clay, water and a potter's wheel.
 
+/** `wildernessPlanks` false fetches them at the Barbarian Outpost, the longer walk that no player can attack on. */
 export const DragonSupplies = { wildernessPlanks: true };
 
 export const SUPPLY = {
@@ -413,16 +415,18 @@ export async function smithNails(need: number, log: (m: string) => void, snap: Q
     return Inventory.count('Nails') >= need;
 }
 
-/** Within a few tiles of the Graveyard of Shadows plank spawns. */
-export const inPlankGraveyard = (t: { x: number; z: number; level: number } | null | undefined): boolean =>
-    !!t && t.level === 0 && SUPPLY_LOC.PLANK_SPAWNS.some(s => Math.abs(s.x - t.x) <= 8 && Math.abs(s.z - t.z) <= 8);
+const plankSpawns = (): readonly Tile[] => (DragonSupplies.wildernessPlanks ? SUPPLY_LOC.PLANK_SPAWNS : barbarianOutpostPlankSpawns());
+
+/** Within a few tiles of the plank spawns the user's switch picks. */
+export const atPlankSpawns = (t: { x: number; z: number; level: number } | null | undefined): boolean =>
+    !!t && t.level === 0 && plankSpawns().some(s => Math.abs(s.x - t.x) <= 8 && Math.abs(s.z - t.z) <= 8);
 
 /** Spawns already emptied this trip, so the walk moves on instead of circling. */
 const plankTried = new Set<string>();
 
 // Why: `need` is the shortfall the engine still wants; compared against the pack, "2 held, 1 short" reads as satisfied and the third plank never gets fetched.
 
-/** Walk the Graveyard of Shadows picking up the plank spawns. */
+/** Walk the plank spawns picking up what lies there. */
 async function grabPlanks(need: number, log: (m: string) => void): Promise<boolean> {
     if (need <= 0) {
         plankTried.clear();
@@ -441,13 +445,13 @@ async function grabPlanks(need: number, log: (m: string) => void): Promise<boole
     }
     const here = Game.tile();
     if (here) {
-        for (const t of SUPPLY_LOC.PLANK_SPAWNS) {
+        for (const t of plankSpawns()) {
             if (t.distanceTo(here) <= 6 && t.level === here.level) {
                 plankTried.add(`${t.x},${t.z}`);
             }
         }
     }
-    const next = SUPPLY_LOC.PLANK_SPAWNS
+    const next = plankSpawns()
         .filter(t => !plankTried.has(`${t.x},${t.z}`))
         .sort((a, b) => (here ? a.distanceTo(here) - b.distanceTo(here) : 0))[0];
     if (!next) {
@@ -493,8 +497,9 @@ export const SUPPLY_GATHERS: Record<string, (snap: QuestSnapshot, need: number) 
     'unfired bowl': snap => Skills.effective('crafting') < 8
         ? waitStep('Crafting 8 is required to make an unfired bowl; train Crafting or obtain and bank an Unfired bowl')
         : makeRoom(snap) ?? custom('make an unfired bowl', log => makeUnfiredBowl(snap, log)),
-    plank: (snap, need) => !DragonSupplies.wildernessPlanks
-        ? waitStep('Wilderness plank gathering is disabled; bank the remaining Planks to continue Dragon Slayer')
-        : makeRoom(snap, need) ?? custom(`fetch ${need} plank${need === 1 ? '' : 's'}`, log => grabPlanks(need, log))
+    plank: (snap, need) => makeRoom(snap, need) ?? custom(
+        `fetch ${need} plank${need === 1 ? '' : 's'}${DragonSupplies.wildernessPlanks ? '' : ' at the Barbarian Outpost'}`,
+        log => grabPlanks(need, log)
+    )
 };
 
