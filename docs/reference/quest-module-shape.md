@@ -39,6 +39,8 @@ export interface QuestModule {
 `interactLoc`, `useOn`, `equip`, `withdraw`, `deposit`, `mineRock`, `buy`,
 [`fight`](quest-fight-step.md), `custom`, `wait`, `done` (see [`engine/types.ts`](../../src/bot/api/ai/quests/engine/types.ts)), and
 [`executeStep`](../../src/bot/api/ai/quests/exec/steps.ts) knows how to perform each kind.
+A `custom` step may name the tile its leg starts from in `at`; only
+[same-area quests](quest-same-area.md) read it.
 
 Because `decide()` is a pure function of the snapshot, a quest is restartable from
 any point. Kill the bot mid-quest, start it again, and it re-derives where it is.
