@@ -18,6 +18,8 @@ interface WorldTileLike {
 let current: Tile;
 let walkTargets: WorldTileLike[];
 let interactOps: string[];
+let waits: number[] = [];
+let npcReturns = false;
 let walkScript: (dest: WorldTileLike) => Tile | false;
 
 const fakeLadder = {
@@ -34,15 +36,20 @@ const locChain = {
     where: () => locChain,
     nearest: () => fakeLadder
 };
+let npcInSight = false;
 const npcChain = {
     name: () => npcChain,
-    nearest: () => null
+    nearest: () => (npcInSight ? { distance: () => 1 } : null)
 };
 
 // Why: Bun's mock.module is permanent for the process, so stub the singleton instead.
 const restoreGame = stubProps(Game, { tile: () => current });
 const restoreExec = stubProps(Execution, {
-    delayUntil: async (fn: () => boolean): Promise<boolean> => fn(),
+    delayUntil: async (fn: () => boolean, timeoutMs = 0): Promise<boolean> => {
+        waits.push(timeoutMs);
+        npcInSight = npcReturns;
+        return fn();
+    },
     delayTicks: async (): Promise<void> => {}
 });
 const restoreTraversal = stubProps(Traversal, {
@@ -83,6 +90,42 @@ const SEDRIDOR = {
 beforeEach(() => {
     walkTargets = [];
     interactOps = [];
+    waits = [];
+    npcInSight = false;
+    npcReturns = false;
+});
+
+describe('gotoNpc and an npc that is away', () => {
+    const KELI = { npc: 'Lady Keli', anchor: new Tile(3128, 3244, 0), leash: 8, prefer: [] };
+
+    beforeEach(() => {
+        current = new Tile(3110, 3260, 0);
+        walkScript = dest => new Tile(dest.x, dest.z, dest.level);
+    });
+
+    test('waits at the stop for one that comes back', async () => {
+        npcReturns = true;
+        expect(await gotoNpc({ ...KELI, awayMs: 90_000 }, [], () => {})).toBe(true);
+        expect(waits).toEqual([90_000]);
+    });
+
+    test('gives up when the time is over', async () => {
+        expect(await gotoNpc({ ...KELI, awayMs: 90_000 }, [], () => {})).toBe(false);
+        expect(waits).toEqual([90_000]);
+    });
+
+    test('does not wait where the stop names no time', async () => {
+        npcReturns = true;
+        expect(await gotoNpc(KELI, [], () => {})).toBe(false);
+        expect(waits).toEqual([]);
+    });
+
+    test('does not wait where the walk did not arrive', async () => {
+        npcReturns = true;
+        walkScript = () => false;
+        expect(await gotoNpc({ ...KELI, awayMs: 90_000 }, [], () => {})).toBe(false);
+        expect(waits).toEqual([]);
+    });
 });
 
 describe('empty-hop cross-plane fallback (clue talk anchors)', () => {
