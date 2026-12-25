@@ -28,8 +28,12 @@ is the most pack slots a quest fills at once. Quests are added in the order of t
 while their slots, the coins and the food stay within 28. A quest left out joins later, when there
 is room, with a bank visit of its own.
 
-A bank step goes to the nearest bank instead of the quest's own. A quest that was under way when the
-script started gets no record items: its own steps know what is left.
+A bank step goes to the nearest bank instead of the quest's own. A quest that has started gets no
+record items: its own steps know what is left. A visit cut short before the bank opened is tried
+again, three times in all; after that each quest makes its own bank trips.
+
+A script that starts with quests half done takes them up together. When such a quest gets the turn
+and the pack has no room for its slots, the coins and the food, the spillover is banked first.
 
 ## Whose turn it is
 
@@ -50,10 +54,12 @@ quest-only door. Out of a cellar, only a quest with the same `hops` can take ove
 A quest sees neither the items of the other quests nor what a finished one left behind, so a module
 that banks what it does not know leaves them alone. Its deposits keep what an open quest needs,
 the coins, and the food of a quest that has to eat. Ownership comes from the record items, the
-module's `tools` as whole words, and `items` in `AREA_QUESTS`.
+module's `tools` as whole words, and `items` in `AREA_QUESTS`. While a quest decides,
+`QuestFood.name` is the food in the pack, whichever quest it was drawn for.
 
 A finished quest skips its walk back to a bank when another one under way has a step from there.
-After a death every quest under way is drawn for again.
+After a death the bank visit is made again. It draws coins and food; a quest that has started
+fetches what else it lost by its own steps.
 
 ## Add a combination
 
