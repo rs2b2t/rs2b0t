@@ -11,10 +11,16 @@ import { executeStep, openBankLeg } from '../exec/steps.js';
 import { IKOV_OBJ } from '../defs/ikov/areas.js';
 import { resumePreparation } from './resumePreparation.js';
 import { UNBANKABLE_IDS } from './room.js';
+import { leftTile, tileKey } from './stranded.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from './types.js';
 
 type Log = (message: string) => void;
 export interface RecoveryItem { id: number; name: string | null; count: number; noted?: boolean }
+/** What turned a try away when it is something that clears by itself. */
+export type TemporaryRefusal = 'combat' | 'snapshot' | 'tile';
+/** What a retreat came to: still going, at the bank, short of it on a way out or a bank walk that failed, or kept where it stands for good. */
+export type Retreat = 'underway' | 'bank' | 'exitFailed' | 'walkFailed' | 'blocked';
+interface Stuck { reason: string; retreat: Exclude<Retreat, 'bank'>; refusal?: TemporaryRefusal }
 export interface QuestBankResetPort {
     inventory(): RecoveryItem[] | null;
     equipment(): RecoveryItem[];
@@ -86,16 +92,29 @@ function totals(items: RecoveryItem[]): RecoveryItem[] {
 const count = (items: RecoveryItem[], id: number): number => items.reduce((sum, item) => sum + (item.id === id ? item.count : 0), 0);
 const bankable = (item: RecoveryItem): boolean => item.count > 0 && !UNBANKABLE_IDS.has(item.id);
 
+/** Why this pack must not be taken to a bank, or null when it may. */
+function fragilePack(inventory: RecoveryItem[]): string | null {
+    if (inventory.some(item => item.id === 431 && item.count > 0)) return 'deliver the Karamja rum before a bank reset';
+    if (inventory.some(item => [723, 724, 725, 726].includes(item.id) && item.count > 0)) return 'finish the filled Legends bowl step before a bank reset';
+    return null;
+}
+
 export class QuestBankReset {
     private saved: { module: QuestModule; inventory: RecoveryItem[]; equipment: RecoveryItem[] } | null = null;
     private prepared = false;
     private restoring = false;
+    private taken = false;
+    private retreatedTo: WorldTile | null = null;
     reason = '';
+    /** Set when the last try was turned away by something that clears by itself; null when the refusal stands. */
+    refusal: TemporaryRefusal | null = null;
 
     constructor(private readonly food: string | null = null, private readonly port: QuestBankResetPort = livePort) {}
 
     get pending(): boolean { return this.saved !== null; }
     get banked(): boolean { return this.prepared; }
+    /** Whether the loadout has started to come off the account; false again once it is restored. */
+    get unpacked(): boolean { return this.taken; }
     get supplies(): { item: string; id: number; count: number }[] {
         return this.saved ? totals([...this.saved.inventory, ...this.saved.equipment.map(item => ({ ...item, id: backpackId(item.id) }))])
             .map(item => ({ item: item.name ?? `#${item.id}`, id: item.id, count: item.count })) : [];
@@ -108,23 +127,12 @@ export class QuestBankReset {
     async prepare(module: QuestModule, snap: QuestSnapshot, log: Log): Promise<boolean> {
         if (this.saved && this.saved.module.record.id !== module.record.id) return this.fail('restore the previous quest loadout before switching quests', log);
         if (this.prepared) return true;
-        if (this.port.inCombat()) return this.fail('leave combat before resetting the loadout', log);
+        if (this.port.inCombat()) return this.fail('leave combat before resetting the loadout', log, 'combat');
         if (!this.saved) {
-            let inventory = this.port.inventory();
-            if (!inventory) return this.fail('waiting for a complete inventory snapshot', log);
-            if (inventory.some(item => item.id === 431 && item.count > 0)) return this.fail('deliver the Karamja rum before a bank reset', log);
-            if (inventory.some(item => [723, 724, 725, 726].includes(item.id) && item.count > 0)) return this.fail('finish the filled Legends bowl step before a bank reset', log);
-            const tile = this.port.tile();
-            if (!tile) return this.fail('waiting for a known tile before retreating', log);
-            const step = module.recover?.(tile);
-            if (step && !(await this.port.runStep(step, module, log))) return this.fail('quest recovery has not reached a safe bank route', log);
-            const recovered = this.port.tile();
-            const needsExit = recovered && (module.resumeAt?.(recovered) ?? (recovered.z >= 6400 || recovered.level > 0));
-            if (needsExit && module.exit && !(await module.exit(log))) return this.fail('quest exit has not reached a safe bank route', log);
-            const current = this.port.tile();
-            if (!current || module.resumeAt?.(current)) return this.fail('this quest area needs an explicit safe exit before banking; finish or leave the area first', log);
-            inventory = this.port.inventory();
-            if (!inventory) return this.fail('waiting for a complete inventory snapshot after retreating', log);
+            const stuck = await this.leaveArea(module, log);
+            if (stuck) return this.fail(stuck.reason, log, stuck.refusal);
+            const inventory = this.port.inventory();
+            if (!inventory) return this.fail('waiting for a complete inventory snapshot after retreating', log, 'snapshot');
             const plan = resumePreparation(module, { ...snap, journal: 'inProgress', freeSlots: 0 }, inventory, this.food);
             const keep = plan ? new Set(plan.keepIds) : null;
             const caps = new Map(plan?.caps.map(item => [item.id, item.qty]));
@@ -137,14 +145,54 @@ export class QuestBankReset {
         }
         if (!(await this.clearLoadout(module, log))) return false;
         this.prepared = true;
-        this.reason = '';
+        this.settled();
         return true;
+    }
+
+    // Why: a reset held up by combat has nothing left to do where it stands, and only getting away from the attacker ends the wait.
+
+    /** Heads for the bank by the way `prepare` takes, without touching the loadout; once there it stays put. `blocked` leaves its cause in `reason`. */
+    async retreat(module: QuestModule, log: Log): Promise<Retreat> {
+        const here = this.port.tile();
+        if (!here || !this.retreatedTo || leftTile(this.retreatedTo, here)) {
+            const stuck = this.saved ? null : await this.leaveArea(module, log);
+            if (stuck?.retreat === 'blocked') this.fail(stuck.reason, log);
+            if (stuck) return stuck.retreat;
+            if (!(await this.port.openBank(module, log))) return 'walkFailed';
+            this.retreatedTo = this.port.tile();
+        }
+        // Why: nothing can be eaten with the bank open, and an attacker outwalked on the way may catch up after the arrival.
+        if (this.port.inCombat()) await this.port.closeBank();
+        return 'bank';
+    }
+
+    /** Out of the quest's own area by its recovery step and declared exit; null once a bank walk may start, or what stopped it. */
+    private async leaveArea(module: QuestModule, log: Log): Promise<Stuck | null> {
+        const inventory = this.port.inventory();
+        if (!inventory) return { reason: 'waiting for a complete inventory snapshot', retreat: 'underway', refusal: 'snapshot' };
+        const fragile = fragilePack(inventory);
+        if (fragile) return { reason: fragile, retreat: 'blocked' };
+        const tile = this.port.tile();
+        if (!tile) return { reason: 'waiting for a known tile before retreating', retreat: 'underway', refusal: 'tile' };
+        const from = tileKey(tile);
+        const step = module.recover?.(tile);
+        if (step && !(await this.port.runStep(step, module, log))) return { reason: 'quest recovery has not reached a safe bank route', retreat: 'exitFailed' };
+        const recovered = this.port.tile();
+        const needsExit = recovered && (module.resumeAt?.(recovered) ?? (recovered.z >= 6400 || recovered.level > 0));
+        if (needsExit && module.exit && !(await module.exit(log))) return { reason: 'quest exit has not reached a safe bank route', retreat: 'exitFailed' };
+        const current = this.port.tile();
+        if (!current) return { reason: 'waiting for a known tile after retreating', retreat: 'underway', refusal: 'tile' };
+        if (module.resumeAt?.(current)) {
+            // Why: a recovery step can land in the next of several areas, each left by its own step, so only an account that has not moved has no way out.
+            return { reason: 'this quest area needs an explicit safe exit before banking; finish or leave the area first', retreat: tileKey(current) === from ? 'blocked' : 'underway' };
+        }
+        return null;
     }
 
     async restore(log: Log, readBank?: () => void): Promise<boolean> {
         const saved = this.saved;
         if (!saved) return true;
-        if (this.port.inCombat()) return this.fail('leave combat before restoring the quest loadout', log);
+        if (this.port.inCombat()) return this.fail('leave combat before restoring the quest loadout', log, 'combat');
         if (!this.restoring) {
             if (!(await this.clearLoadout(saved.module, log))) return false;
             this.restoring = true;
@@ -182,13 +230,15 @@ export class QuestBankReset {
         this.saved = null;
         this.prepared = false;
         this.restoring = false;
-        this.reason = '';
+        this.taken = false;
+        this.settled();
         return true;
     }
 
     private async clearLoadout(module: QuestModule, log: Log): Promise<boolean> {
         if (!(await this.port.openBank(module, log))) return this.fail('cannot reach a bank for the loadout reset', log);
         if (!(await this.port.bankInventory())) return this.fail('waiting for the bank backpack before depositing', log);
+        this.taken = true;
         await this.port.depositAll();
         let inventory = await this.port.bankInventory();
         if (!inventory || inventory.some(bankable)) return this.fail('the bank backpack still contains items after depositing', log);
@@ -205,9 +255,17 @@ export class QuestBankReset {
         return true;
     }
 
-    private fail(reason: string, log: Log): false {
+    private settled(): void {
+        this.reason = '';
+        this.refusal = null;
+        this.retreatedTo = null;
+    }
+
+    private fail(reason: string, log: Log, refusal: TemporaryRefusal | null = null): false {
+        // Why: a refusal waited out is met again every tick, and one line of it says as much as a hundred.
+        if (refusal === null || reason !== this.reason) log(`recovery: ${reason}`);
         this.reason = reason;
-        log(`recovery: ${reason}`);
+        this.refusal = refusal;
         return false;
     }
 }

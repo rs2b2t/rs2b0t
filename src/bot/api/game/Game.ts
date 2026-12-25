@@ -2,7 +2,8 @@ import { actions, reader, type WorldTile } from '../../adapter/ClientAdapter.js'
 import { BotHost } from '../../runtime/BotHost.js';
 import { Input } from '../../input/Input.js';
 import { Execution } from '../execution/Execution.js';
-import { CombatStyleController, type CombatModeLabel, type CombatStyleResolution, type MeleeCombatStyle } from '../combat/CombatStyle.js';
+import { CombatStyleController, modePaysDefence, type CombatModeLabel, type CombatStyleResolution, type MeleeCombatStyle } from '../combat/CombatStyle.js';
+import { DefenceLock } from '../combat/defenceLock.js';
 import { resolveTeleport, resolveTeleportComponent } from '../map/Teleport.js';
 import type { Loc } from '../model/Loc.js';
 import type { Npc } from '../model/Npc.js';
@@ -152,8 +153,11 @@ export const Game = {
         return meleeCombatStyles.set(style);
     },
 
-    /** Set an exact combat-tab varp mode (used by ranged styles). */
+    /** Set an exact combat-tab varp mode (used by ranged styles); refused while DefenceLock is on and the mode pays Defence xp. */
     setCombatMode(mode: number): boolean {
+        if (DefenceLock.on && modePaysDefence(mode, offeredCombatModes()) !== false) {
+            return false;
+        }
         return selectCombatMode(mode);
     },
 

@@ -1,6 +1,7 @@
 import type { InvItemSnapshot, ModalCloseObservation, WorldTile } from '../../adapter/ClientAdapter.js';
 import { reader, actions } from '../../adapter/ClientAdapter.js';
 import { Input } from '../../input/Input.js';
+import { BotHost } from '../../runtime/BotHost.js';
 import { lockedBankAt, type BankNpcAccess, type BankObjectAccess } from './BankLocations.js';
 import { Execution } from '../execution/Execution.js';
 import { Reachability } from '../../event/webwalk/geometry/Reachability.js';
@@ -34,6 +35,15 @@ function sameBackpack(
         && candidate.id === item.id
         && candidate.count === item.count
     ));
+}
+
+// Why: 6 ticks is about the 4 s a withdrawal waits, counted on the server's clock so a stalled connection refuses nothing.
+
+/** Server ticks without an answer after which a deposit with nothing landing behind it counts as refused. */
+const REFUSED_AFTER_TICKS = 6;
+
+function stillHeld(item: BackpackItem, pack: readonly BackpackItem[]): boolean {
+    return pack.some(row => row.slot === item.slot && row.id === item.id && row.count === item.count);
 }
 
 async function bankBackpackReady(): Promise<boolean> {
@@ -349,7 +359,10 @@ export const Bank = {
         await Bank.depositAllMatching(() => true);
     },
 
+    // Why: the server answers clicks in order, so once a deposit lands, everything clicked before it and still held was refused; silence alone may be a late update.
     async depositAllMatching(match: (name: string, id: number) => boolean, log?: (msg: string) => void, batchSize: 1 | 5 = 1): Promise<void> {
+        const asked = new Map<number, { item: InvItemSnapshot; tick: number }>();
+        const refused = new Set<number>();
         for (let guard = 0; guard < 32; guard++) {
             let items = reader.bankSideItems();
             if (items.length === 0 && Bank.isOpen() && !reader.bankSideSnapshotReady()) {
@@ -358,8 +371,8 @@ export const Bank = {
                 items = reader.bankSideItems();
             }
             const batch = new Map<number, InvItemSnapshot>();
-            for (const item of items) {
-                if (batch.has(item.id) || !match(item.name ?? '', item.id)) continue;
+            for (const item of [...items.filter(row => !asked.has(row.id)), ...items.filter(row => asked.has(row.id))]) {
+                if (batch.has(item.id) || refused.has(item.id) || !match(item.name ?? '', item.id)) continue;
                 const allOp = item.ops.findIndex(op => op?.toLowerCase().includes('all'));
                 const op = allOp !== -1 ? allOp + 1 : bestOpIndex(item.ops);
                 if (op === -1) continue;
@@ -368,12 +381,30 @@ export const Bank = {
                 if (batch.size === batchSize) break;
             }
             if (!batch.size) return;
+            if (batchSize === 1) {
+                for (const [id, item] of batch) {
+                    if (!asked.has(id)) asked.set(id, { item, tick: BotHost.tickCount });
+                }
+            }
+            const watched = batchSize === 1 ? [...asked.values()].map(({ item }) => item) : [...batch.values()];
             const changed = await Execution.delayUntil(() => {
                 const current = reader.bankSideItems();
-                return !Bank.isOpen() || [...batch.values()].some(item =>
-                    !current.some(row => row.slot === item.slot && row.id === item.id && row.count === item.count));
+                return !Bank.isOpen() || watched.some(item => !stillHeld(item, current));
             }, 2000);
             if (!Bank.isOpen() || (!changed && batchSize > 1)) return;
+
+            const current = reader.bankSideItems();
+            let landed = false;
+            for (const [id, { item, tick }] of [...asked].reverse()) {
+                if (!stillHeld(item, current)) {
+                    landed = true;
+                    asked.delete(id);
+                } else if (landed || (!changed && BotHost.tickCount - tick >= REFUSED_AFTER_TICKS)) {
+                    asked.delete(id);
+                    refused.add(id);
+                    log?.(`the bank will not take ${item.name ?? `obj ${id}`}, leaving it in the pack`);
+                }
+            }
         }
     },
 

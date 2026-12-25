@@ -13,9 +13,9 @@ import { Modals } from '../../../../ui/widgets/Modals.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
 import { Prayer } from '../../../../prayer/Prayer.js';
 import { Skills } from '../../../../skills/Skills.js';
-import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { WalkExecutor } from '../../../../../event/webwalk/WalkExecutor.js';
+import { upkeepAte } from '../../exec/npcFight.js';
 import { afterDialogueAction, driveDialog, talkThrough } from '../../exec/primitives.js';
 import { unwearable } from './armour.js';
 import {
@@ -282,8 +282,8 @@ async function fightTitan(log: (m: string) => void): Promise<boolean> {
                 await Prayer.set(PROTECT_MELEE, true);
                 continue;
             }
-            if (hungry()) {
-                await Sustain.run();
+            // Why: food that would overheal is not eaten, so only a bite takes this tick from the attack.
+            if (hungry() && (await upkeepAte())) {
                 continue;
             }
             const titan = Npcs.query().where(n => n.id === TITAN_ID).action('Attack').nearest();

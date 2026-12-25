@@ -74,6 +74,11 @@ export function blockedLines(rows: readonly QueueRow[], cols: number): BlockedLi
     return out;
 }
 
+/** The quests 1 Defence mode left out, as Blocked rows carrying their reason. */
+export function defenceBarredRows(barred: ReadonlyMap<string, string>, names: Readonly<Record<string, string>>): QueueRow[] {
+    return [...barred].map(([id, reason]) => ({ id, name: names[id] ?? id, status: 'BLOCKED', reasons: [`1 Defence: ${reason}`] }));
+}
+
 /** Row the Queue list keeps on screen: whatever is running, else the next unfinished quest. */
 export function focusRow(rows: readonly QueueRow[], runningId: string | null): number {
     const running = rows.findIndex(r => r.id === runningId);

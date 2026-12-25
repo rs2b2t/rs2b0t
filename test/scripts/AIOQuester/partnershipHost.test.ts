@@ -47,6 +47,26 @@ test('only the active selected quest advertises a counterpart', async () => {
     }
 });
 
+test('a pause and a resume reach the quest engine, whose progress clocks must not run meanwhile', async () => {
+    const login = spyOn(Execution, 'delayUntil').mockResolvedValue(true);
+    const pause = spyOn(QuestEngine.prototype, 'pause');
+    const resume = spyOn(QuestEngine.prototype, 'resume');
+    const bot = new AIOQuester();
+    bot.bindLog(() => {});
+    try {
+        bot.onPause();
+        bot.onResume();
+        expect(pause).not.toHaveBeenCalled();
+        await bot.onStart();
+        bot.onPause();
+        expect(pause).toHaveBeenCalledTimes(1);
+        expect(resume).not.toHaveBeenCalled();
+        bot.onResume();
+        expect(resume).toHaveBeenCalledTimes(1);
+    } finally {
+        await bot.onStop(); bot.disposeSubscriptions(); pause.mockRestore(); resume.mockRestore(); login.mockRestore();
+    }
+});
 test('availability follows live hitpoints and login instead of merely having a queued quest', () => {
     const bot = new AIOQuester();
     const ingame = spyOn(Game, 'ingame').mockReturnValue(true);

@@ -19,8 +19,9 @@ function travelFood(s: LevelerSnapshot): string | undefined {
     return ['Shark', 'Swordfish', 'Lobster', 'Salmon', 'Trout', 'Shrimps'].find(food => stockOf(s, food) >= 12);
 }
 
+// Why: a 1 Defence account can never meet a Defence 20 floor, and without the waiver every Catherby, Seers and Ardougne supply site stays closed to it for good.
 export function membersTravelReady(s: LevelerSnapshot): boolean {
-    return ['attack', 'strength', 'defence'].every(skill => s.levels[skill] >= 20)
+    return (s.oneDefence ? ['attack', 'strength'] : ['attack', 'strength', 'defence']).every(skill => s.levels[skill] >= 20)
         && s.levels.hitpoints >= 25 && stockOf(s, 'Coins') >= 200;
 }
 

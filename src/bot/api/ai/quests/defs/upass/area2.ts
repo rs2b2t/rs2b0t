@@ -1,9 +1,11 @@
+import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Locs } from '../../../../locs/Locs.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { Game } from '../../../../game/Game.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
+import { fightNpc } from '../../exec/npcFight.js';
 import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
 import type { QuestSnapshot } from '../../engine/types.js';
 import { UP_BADGES, UP_ITEM, UP_LOC, UP_NPC, UP_TILE, countHeld, type UpassItem } from './areas.js';
@@ -114,9 +116,13 @@ export async function crossTheTemple(log: (m: string) => void): Promise<boolean>
         if ((Game.tile()?.level ?? 0) === 1) {
             return true;
         }
+        const skipped = new Set<number>();
         // Why: all 3 crests before one trip to the well; feeding each as it drops costs a 50-odd tile walk each way per crest.
-        while (crests() < 3 && (await killPaladin(log, killed))) {
+        while (crests() < 3 && (await killPaladin(log, killed, skipped))) {
             log(`crests in hand: ${crests()}`);
+        }
+        if (EventSignal.pending()) {
+            return false;
         }
         if (crests() > 0 || heldId(UP_ITEM.UNICORN_HORN.id) > 0) {
             await feedBloodWell(log);
@@ -129,14 +135,16 @@ export async function crossTheTemple(log: (m: string) => void): Promise<boolean>
     return (Game.tile()?.level ?? 0) === 1;
 }
 
-/** Kill a paladin this crossing has not killed yet and take the crest it drops. */
-export async function killPaladin(log: (m: string) => void, killed = new Set<number>()): Promise<boolean> {
+// Why: the nearest one is always picked, so `skipped` keeps one that refused the attack from taking every pick of the round; only a kill puts it in `killed`.
+
+/** Kill a paladin this crossing has not killed yet and take the crest it drops; false when there is nobody left to fight or an event cut it short. */
+export async function killPaladin(log: (m: string) => void, killed = new Set<number>(), skipped = new Set<number>()): Promise<boolean> {
     if (!(await walkTo(UP_TILE.PALADINS, 4, log))) {
         return false;
     }
     // Why: which crest is owed can't be read once the well has eaten them, so the target is picked by who hasn't been killed yet.
     const target = await findSceneTarget(() => Npcs.query()
-        .where(npc => PALADINS.some(p => p.npc === npc.id) && !killed.has(npc.id))
+        .where(npc => PALADINS.some(p => p.npc === npc.id && heldId(p.badge.id) === 0) && !killed.has(npc.id) && !skipped.has(npc.id))
         .action('Attack')
         .within(14)
         .nearest());
@@ -144,26 +152,30 @@ export async function killPaladin(log: (m: string) => void, killed = new Set<num
         log('no paladin left on the shelf that this crossing has not already killed');
         return false;
     }
-    killed.add(target.id);
     const owed = PALADINS.find(p => p.npc === target.id) ?? PALADINS[0]!;
-    if (!(await target.interact('Attack'))) {
-        log(`could not attack paladin ${owed.npc}`);
+    const end = await fightNpc({
+        name: `paladin ${owed.npc}`,
+        find: () => Npcs.query().where(npc => npc.id === owed.npc).within(14).nearest(),
+        log
+    });
+    if (end === 'stalled') {
+        skipped.add(owed.npc);
+        return true;
+    }
+    if (end === 'stopped') {
         return false;
     }
+    killed.add(owed.npc);
     // Why: `ai_queue3` drops the crest on the paladin's tile, so waiting for it in the pack waits forever; the kill and the pickup are separate.
-    if (!(await driveUntil(() => Npcs.query().where(npc => npc.id === owed.npc).within(14).nearest() === null, [], log, 180_000))) {
-        log(`paladin ${owed.npc} outlasted the fight`);
-        return false;
-    }
     const drop = GroundItems.query().where(item => item.id === owed.badge.id).within(10).nearest();
     if (!drop) {
         log(`paladin ${owed.npc} died but left no coat of arms in reach`);
-        return false;
+        return true;
     }
-    if (!(await drop.interact('Take'))) {
-        return false;
+    if (await drop.interact('Take')) {
+        await driveUntil(() => heldId(owed.badge.id) > 0, [], log, 10_000);
     }
-    return driveUntil(() => heldId(owed.badge.id) > 0, [], log, 10_000);
+    return true;
 }
 
 /** The blood well opens the temple doors once it has all 3 crests and the horn. */

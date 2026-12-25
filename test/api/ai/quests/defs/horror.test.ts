@@ -13,6 +13,7 @@ import { unnotedCounts } from '#/bot/api/ai/quests/engine/retainLoadout.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 import * as steps from '#/bot/api/ai/quests/exec/steps.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
+import { Shop } from '#/bot/api/shop/Shop.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { item, mockStartupBank } from '../startup-bank.fixture.js';
@@ -301,8 +302,44 @@ describe('Dagannoth boss kit', () => {
     });
 
     test('gets basic casting gear when the bank has none', () => {
-        expect(decide({ ...snap({ stage }), wornIds: new Set() })).toMatchObject({ kind: 'buy', item: 'Staff of air' });
+        expect(decide({ ...snap({ stage }), wornIds: new Set() })).toMatchObject({ kind: 'custom', name: 'buy a staff from Zaff' });
         expect(decide({ ...snap({ stage }), wornIds: new Set([1381]) })).toMatchObject({ kind: 'buy', item: 'Wizards hat' });
+    });
+
+    test('never shops for a staff from inside the lighthouse or with a full pack', () => {
+        expect(decide({ ...snap({ stage, tile: CAVERN }), wornIds: new Set() }))
+            .toMatchObject({ kind: 'custom', name: 'leave the lighthouse to prepare for the cavern fight' });
+        expect(decide({ ...snap({ stage, invIds: [[1511, 1]] }), wornIds: new Set(), freeSlots: 0 }))
+            .toMatchObject({ kind: 'deposit' });
+    });
+
+    test.each([
+        { air: 2, water: 2, magic: 5, expected: 'Staff of air', id: 1381 },
+        { air: 0, water: 2, magic: 5, expected: 'Staff of water', id: 1383 },
+        { air: 0, water: 0, magic: 5, expected: 'Magic staff', id: 1389 },
+        { air: 0, water: 0, magic: 0, expected: 'Staff', id: 1379 }
+    ])('buys whichever staff Zaff has left and equips it (%j)', async ({ air, water, magic, expected, id }) => {
+        const buy = spyOn(Shop, 'buy').mockImplementation(async (_name, qty) => qty);
+        const mocks = [
+            buy,
+            spyOn(Traversal, 'walkResilient').mockResolvedValue(true),
+            spyOn(Shop, 'open').mockResolvedValue(true),
+            spyOn(Shop, 'close').mockResolvedValue(),
+            spyOn(Shop, 'stock').mockReturnValue([
+                { name: 'Battlestaff', count: 5, slot: 0 }, { name: 'Staff', count: 5, slot: 1 }, { name: 'Magic staff', count: magic, slot: 2 },
+                { name: 'Staff of air', count: air, slot: 3 }, { name: 'Staff of water', count: water, slot: 4 }
+            ])
+        ];
+        try {
+            const purchase = decide({ ...snap({ stage }), wornIds: new Set() });
+            if (purchase.kind !== 'custom') throw new Error(`expected the staff purchase, got ${purchase.kind}`);
+            expect(await purchase.run(() => {})).toBe(true);
+            expect(buy.mock.calls).toEqual([[expected, 1]]);
+        } finally {
+            mocks.forEach(spy => spy.mockRestore());
+        }
+        expect(decide({ ...snap({ stage, invIds: [[id, 1]] }), wornIds: new Set() }))
+            .toMatchObject({ kind: 'custom', name: `equip ${expected}` });
     });
 
     test('replaces melee gear with a usable staff and casting robes', () => {

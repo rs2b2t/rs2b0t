@@ -8,6 +8,7 @@ import { Locs } from '../../../../locs/Locs.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
+import { castAt, waitForCatch } from '../../exec/fishing.js';
 import { combineById, talkUntil } from '../../exec/legs.js';
 import { crossTeleportDoor } from '../../exec/prompts.js';
 import { fight } from '../trollstronghold/combat.js';
@@ -209,8 +210,13 @@ async function fishInside(log: (m: string) => void): Promise<boolean> {
             log('no lava Fishing spot within six tiles');
             return false;
         }
-        await spot.interact('Bait');
-        await Execution.delayUntil(() => Inventory.countById(HERO_ID.RAW_LAVA_EEL) > 0, 20_000);
+        const cast = await castAt(spot, 'Bait');
+        if (!cast) {
+            await Execution.delayTicks(2);
+            continue;
+        }
+        // Why: the server keeps every line click, so a quiet spot is only slow and the wait watches for it moving.
+        await waitForCatch(cast, () => Inventory.countById(HERO_ID.RAW_LAVA_EEL) > 0, 20_000, false);
     }
     return Inventory.countById(HERO_ID.RAW_LAVA_EEL) > 0;
 }

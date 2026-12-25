@@ -328,6 +328,151 @@ describe('QuestBankReset', () => {
         expect(world.pack.map(item => item.id)).toEqual([779, 780, 605]);
     });
 
+    test('marks combat, a missing snapshot and a missing tile as refusals that clear, and a permanent one as not', async () => {
+        const world = new World();
+        const reset = new QuestBankReset(null, world);
+        world.combat = true;
+        expect(await reset.prepare(moduleFor(), snapshot(), log)).toBe(false);
+        expect(reset.refusal).toBe('combat');
+        world.combat = false;
+        world.inventory = (() => null) as unknown as typeof world.inventory;
+        expect(await reset.prepare(moduleFor(), snapshot(), log)).toBe(false);
+        expect(reset.refusal).toBe('snapshot');
+        world.inventory = () => world.pack;
+        world.tile = (() => null) as unknown as typeof world.tile;
+        expect(await reset.prepare(moduleFor(), snapshot(), log)).toBe(false);
+        expect(reset.refusal).toBe('tile');
+        world.tile = () => world.position;
+        world.pack.push(item(431, 'Karamja rum'));
+        expect(await reset.prepare(moduleFor(), snapshot(), log)).toBe(false);
+        expect(reset.refusal).toBeNull();
+        world.pack.pop();
+        expect(await reset.prepare(moduleFor(), snapshot(), log)).toBe(true);
+        world.combat = true;
+        expect(await reset.restore(log)).toBe(false);
+        expect(reset.refusal).toBe('combat');
+        world.combat = false;
+        expect(await reset.restore(log)).toBe(true);
+        expect(reset.refusal).toBeNull();
+    });
+
+    test('a retreat in combat walks to the bank once and leaves it closed, so the account can still eat', async () => {
+        const world = new World();
+        world.combat = true;
+        const reset = new QuestBankReset(null, world);
+        for (let i = 0; i < 3; i++) {
+            expect(await reset.prepare(moduleFor(), snapshot(), log)).toBe(false);
+            expect(await reset.retreat(moduleFor(), log)).toBe('bank');
+        }
+        expect(world.travel).toBe(1);
+        expect(world.open).toBe(false);
+        expect(world.deposits).toBe(0);
+        world.position = { x: 3300, z: 3200, level: 0 };
+        expect(await reset.prepare(moduleFor(), snapshot(), log)).toBe(false);
+        expect(await reset.retreat(moduleFor(), log)).toBe('bank');
+        expect(world.travel).toBe(2);
+    });
+
+    test('a bank left open on arrival is closed once the attacker catches up', async () => {
+        const world = new World();
+        const reset = new QuestBankReset(null, world);
+        expect(await reset.retreat(moduleFor(), log)).toBe('bank');
+        expect(world.open).toBe(true);
+        world.combat = true;
+        expect(await reset.retreat(moduleFor(), log)).toBe('bank');
+        expect(world.open).toBe(false);
+        expect(world.travel).toBe(1);
+    });
+
+    test('has unpacked the account from its first deposit until the loadout is back', async () => {
+        const world = new World();
+        const reset = new QuestBankReset(null, world);
+        const open = world.openBank.bind(world);
+        world.openBank = async () => false;
+        expect(await reset.prepare(moduleFor(), snapshot(), log)).toBe(false);
+        expect(reset.pending).toBe(true);
+        expect(reset.unpacked).toBe(false);
+        world.openBank = open;
+        world.refuseUnequip = true;
+        expect(await reset.prepare(moduleFor(), snapshot(), log)).toBe(false);
+        expect(reset.banked).toBe(false);
+        expect(reset.unpacked).toBe(true);
+        world.refuseUnequip = false;
+        expect(await reset.prepare(moduleFor(), snapshot(), log)).toBe(true);
+        expect(reset.unpacked).toBe(true);
+        expect(await reset.restore(log)).toBe(true);
+        expect(reset.unpacked).toBe(false);
+    });
+
+    test('a retreat in combat takes the declared exit, and never walks to a bank out of an area without one', async () => {
+        const world = new World();
+        world.combat = true;
+        const inside = (tile: { x: number }): boolean => tile.x === 3200;
+        const reset = new QuestBankReset(null, world);
+        expect(await reset.retreat(moduleFor({ resumeAt: inside }), log)).toBe('blocked');
+        expect(reset.reason).toContain('explicit safe exit');
+        expect(reset.refusal).toBeNull();
+        expect(world.travel).toBe(0);
+        expect(await reset.retreat(moduleFor({ resumeAt: inside, exit: async () => true }), log)).toBe('blocked');
+        expect(world.travel).toBe(0);
+        expect(await reset.retreat(moduleFor({ resumeAt: inside, exit: async () => { world.position.x = 3201; return true; } }), log)).toBe('bank');
+        expect(world.position.x).toBe(3201);
+        expect(world.travel).toBe(1);
+    });
+
+    test('a retreat in combat carries no fragile quest object off', async () => {
+        const world = new World();
+        world.combat = true;
+        world.pack.push(item(431, 'Karamja rum'));
+        const reset = new QuestBankReset(null, world);
+        expect(await reset.retreat(moduleFor(), log)).toBe('blocked');
+        expect(reset.reason).toContain('Karamja rum');
+        expect(world.travel).toBe(0);
+    });
+
+    test('a retreat through areas left one at a time is under way until the last of them', async () => {
+        const world = new World();
+        world.combat = true;
+        world.position.z = 3202;
+        const module = moduleFor({
+            resumeAt: tile => tile.z > 3200,
+            recover: tile => tile.z > 3200 ? { kind: 'custom', name: 'leave this area', run: async () => true } : null
+        });
+        world.runStep = async () => { world.position = { ...world.position, z: world.position.z - 1 }; return true; };
+        const reset = new QuestBankReset(null, world);
+        expect(await reset.retreat(module, log)).toBe('underway');
+        expect(world.travel).toBe(0);
+        expect(await reset.retreat(module, log)).toBe('bank');
+        expect(world.travel).toBe(1);
+    });
+
+    test('a retreat says when the walk to the bank or the way out failed, and waits for a pack not read yet', async () => {
+        const world = new World();
+        world.combat = true;
+        const reset = new QuestBankReset(null, world);
+        world.openBank = async () => { world.travel++; return false; };
+        expect(await reset.retreat(moduleFor(), log)).toBe('walkFailed');
+        expect(world.travel).toBe(1);
+        expect(await reset.retreat(moduleFor({ resumeAt: () => true, exit: async () => false }), log)).toBe('exitFailed');
+        world.runStep = async () => false;
+        expect(await reset.retreat(moduleFor({ recover: () => ({ kind: 'custom', name: 'climb out', run: async () => false }) }), log)).toBe('exitFailed');
+        world.inventory = (() => null) as unknown as typeof world.inventory;
+        expect(await reset.retreat(moduleFor(), log)).toBe('underway');
+        expect(world.travel).toBe(1);
+    });
+
+    test('a retreat while the loadout is banked goes straight to the bank, not out by the quest exit', async () => {
+        const world = new World();
+        const reset = new QuestBankReset(null, world);
+        const module = moduleFor({ exit: async () => { throw new Error('end-of-quest exit'); } });
+        expect(await reset.prepare(module, snapshot(), log)).toBe(true);
+        world.combat = true;
+        world.position = { x: 3200, z: 9600, level: 0 };
+        const before = world.travel;
+        expect(await reset.retreat(module, log)).toBe('bank');
+        expect(world.travel).toBe(before + 1);
+    });
+
     test('propagates cancellation and retains restoration state', async () => {
         const world = new World();
         const reset = new QuestBankReset(null, world);

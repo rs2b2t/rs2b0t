@@ -1,15 +1,13 @@
 import Tile from '../../../../../geometry/Tile.js';
 import { DirectNavigator } from '../../../../../event/webwalk/DirectNavigator.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
-import { atCover, castStrike, EXPERIMENT_COVER, EXPERIMENT_TRAP, readyStrikes, takeStrikeCover } from '../../strikeCombat.js';
-import { strikeSpell } from '../../strike.js';
+import { atCover, castableStrike, castStrike, EXPERIMENT_COVER, EXPERIMENT_TRAP, readyStrikes, takeStrikeCover } from '../../strikeCombat.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { GroundItems, type GroundItem } from '../../../../grounditems/GroundItems.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
-import { Skills } from '../../../../skills/Skills.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { Traversal } from '../../../../walking/Traversal.js';
@@ -112,9 +110,9 @@ async function trapExperiment(log: (m: string) => void): Promise<Tile | null> {
         return await takeStrikeCover(EXPERIMENT_COVER, log) ? EXPERIMENT_COVER : null;
     }
     if (!(await takeStrikeCover(EXPERIMENT_TRAP, log))) return null;
-    const spell = strikeSpell(Skills.effective('magic'), rune => Inventory.count(rune));
-    if (!spell) return null;
     if (!target.targetsMe()) {
+        const spell = castableStrike();
+        if (!spell) { log('no Strike to lure the experiment with'); return null; }
         const before = Inventory.count('Mind rune');
         try {
             if (!(await Game.castOnNpc(spell, target))) return null;

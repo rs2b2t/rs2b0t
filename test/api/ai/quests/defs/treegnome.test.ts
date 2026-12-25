@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 
 import type { WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import { TG_ITEM, TG_TILE } from '#/bot/api/ai/quests/defs/treegnome/areas.js';
+import { orbsErrand } from '#/bot/api/ai/quests/defs/treegnome/combat.js';
 import { TG_STAGE } from '#/bot/api/ai/quests/defs/treegnome/journal.js';
 import { decide, treegnome } from '#/bot/api/ai/quests/defs/treegnome/index.js';
 import { QuestLoadout } from '#/bot/api/ai/quests/gear.js';
@@ -191,5 +192,21 @@ describe('Tree Gnome Village module', () => {
 
     test('banks in East Ardougne, the nearest booth to the maze', () => {
         expect(treegnome.bank).toBe(TG_TILE.BANK);
+    });
+});
+
+describe("the warlord's orbs", () => {
+    test('a full pack drops a food before the orbs can land on the ground', () => {
+        expect(orbsErrand(true, 1, false)).toBe('drop food');
+        expect(orbsErrand(true, 1, true)).toBe('drop food');
+    });
+
+    test('orbs on the ground are taken once a slot is free', () => {
+        expect(orbsErrand(false, 0, true)).toBe('take');
+    });
+
+    test('a free slot, or a full pack with no food, leaves the fight alone', () => {
+        expect(orbsErrand(false, 1, false)).toBeNull();
+        expect(orbsErrand(true, 0, true)).toBeNull();
     });
 });

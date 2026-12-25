@@ -2,13 +2,17 @@ import { afterDialogueAction } from '../../exec/primitives.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
+import { GroundItems, type GroundItem } from '../../../../grounditems/GroundItems.js';
+import { Inventory } from '../../../../inventory/Inventory.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { Prayer } from '../../../../prayer/Prayer.js';
 import { Skills } from '../../../../skills/Skills.js';
-import { Sustain } from '../../../../sustain/Sustain.js';
+import { foodCount } from '../../../../combat/food.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Traversal } from '../../../../walking/Traversal.js';
+import { FoodTrips, upkeepAte } from '../../exec/npcFight.js';
 import { heldId, settleScene } from '../../exec/prompts.js';
+import { QuestFood } from '../../food.js';
 import { TG_ITEM, TG_TILE } from './areas.js';
 
 const WARLORD_ID = 477;
@@ -55,11 +59,59 @@ async function dropPrayer(): Promise<void> {
     }
 }
 
+const ORBS_RADIUS = 8;
+
+export type OrbsErrand = 'drop food' | 'take' | null;
+
+// Why: `defeat_warlord` runs inv_add, which puts the orbs on the ground underfoot when the pack is full. Live, a full pack left them there and the fight went on to its guard against a warlord who was already beaten.
+export function orbsErrand(full: boolean, food: number, onGround: boolean): OrbsErrand {
+    if (full) {
+        return food > 0 ? 'drop food' : null;
+    }
+    return onGround ? 'take' : null;
+}
+
+/** The orbs lying on the ground within reach of the account. */
+export function fallenOrbs(): GroundItem | null {
+    return GroundItems.query().where(item => item.id === TG_ITEM.ORBS.id).within(ORBS_RADIUS).nearest();
+}
+
+/** Keep a slot free for the orbs and pick them up off the ground; true when it spent the pass. */
+async function mindTheOrbs(log: (m: string) => void): Promise<boolean> {
+    const name = QuestFood.name?.trim() ?? '';
+    const food = name ? Inventory.first(name) : null;
+    const orbs = fallenOrbs();
+    switch (orbsErrand(Inventory.isFull(), food ? 1 : 0, orbs !== null)) {
+        case 'drop food':
+            log(`the pack is full: dropping a ${name} to leave room for the orbs`);
+            return (await food?.interact('Drop')) === true
+                && Execution.delayUntilTicks(() => !Inventory.isFull(), 3);
+        case 'take':
+            log('the orbs fell to the ground: picking them up');
+            return (await orbs?.interact('Take')) === true
+                && Execution.delayUntil(() => heldId(TG_ITEM.ORBS.id) > 0, 6000);
+        default:
+            return false;
+    }
+}
+
+/** True with the orbs in the pack, after picking up any that lie here already. */
+async function takeFallenOrbs(log: (m: string) => void): Promise<boolean> {
+    while (heldId(TG_ITEM.ORBS.id) === 0 && fallenOrbs() && (await mindTheOrbs(log))) {
+        await Execution.delayTicks(1);
+    }
+    return heldId(TG_ITEM.ORBS.id) > 0;
+}
+
 interface MeleeFight {
     what: string;
     npcId: number;
     radius: number;
     won: () => boolean;
+    /** An errand that comes before the next swing; true when it spent the pass. */
+    errand?: (log: (m: string) => void) => Promise<boolean>;
+    /** True once the account has to go back to the bank for food. */
+    outOfFood?: () => boolean;
     /** Ticks before the fight is declared stuck. */
     guard: number;
 }
@@ -97,13 +149,20 @@ async function meleeFight(fight: MeleeFight, log: (m: string) => void): Promise<
                 await drainDialogue();
                 continue;
             }
+            if (await fight.errand?.(log)) {
+                continue;
+            }
             if (canPray && Prayer.points() > 0 && !Prayer.active(PROTECT_MELEE)) {
                 await Prayer.set(PROTECT_MELEE, true);
                 continue;
             }
-            if (hungry()) {
-                await Sustain.run();
+            // Why: food that would overheal is not eaten, so only a bite takes this tick from the attack.
+            if (hungry() && (await upkeepAte())) {
                 continue;
+            }
+            if (fight.outOfFood?.()) {
+                log(`${fight.what}: out of food at ${Skills.effective('hitpoints')} hitpoints, leaving for the bank`);
+                return false;
             }
 
             const npc = target(fight.npcId, fight.radius);
@@ -139,22 +198,39 @@ async function meleeFight(fight: MeleeFight, log: (m: string) => void): Promise<
 const WARLORD_GUARD = 1500;
 const COMMANDER_GUARD = 200;
 
-/** `defeat_warlord` hands the orbs over on his death, so the pack is the oracle. */
-export async function killTheWarlord(log: (m: string) => void): Promise<boolean> {
-    if (heldId(TG_ITEM.ORBS.id) > 0) {
+/** The food `topUpFood` banks for. */
+const foodLeft = (): number => foodCount(Inventory.items(), QuestFood.name?.trim() ?? '');
+
+const warlordTrips = new FoodTrips(WARLORD_ID);
+
+/** Count the warlord's food trips from none again, for the quest's `onStart`. */
+export const forgetWarlordTrips = (): void => warlordTrips.forget();
+
+// Why: `defeat_warlord` hands the orbs over on his death, so the pack is the oracle; `mindTheOrbs` covers a full one.
+
+/** Kill the warlord for the last two orbs; `canRestock` when the bank holds more food for the next step to fetch. */
+export async function killTheWarlord(log: (m: string) => void, canRestock = false): Promise<boolean> {
+    if (await takeFallenOrbs(log)) {
         return true;
     }
     if (!(await Traversal.walkResilient(TG_TILE.WARLORD, { radius: 4, attempts: 3, timeoutMs: 240_000, log }))) {
         return false;
     }
     await settleScene();
-    return meleeFight({
+    const won = await meleeFight({
         what: 'Khazard warlord',
         npcId: WARLORD_ID,
         radius: SEARCH_RADIUS,
         guard: WARLORD_GUARD,
+        errand: mindTheOrbs,
+        // Why: with no food banked, leaving would only bring the same fight back on fewer hitpoints.
+        outOfFood: () => canRestock && warlordTrips.start(log, foodLeft()),
         won: () => heldId(TG_ITEM.ORBS.id) > 0
     }, log);
+    if (won) {
+        forgetWarlordTrips();
+    }
+    return won;
 }
 
 // Why: opening the chest and climbing the wall both run `~npc_retaliate`, and a commander swinging at the bot walks it off every stand the leg depends on.

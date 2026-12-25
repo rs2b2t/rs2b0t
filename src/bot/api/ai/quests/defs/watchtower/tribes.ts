@@ -6,9 +6,13 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Locs, type Loc } from '../../../../locs/Locs.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
+import { Prayer } from '../../../../prayer/Prayer.js';
+import { Skills } from '../../../../skills/Skills.js';
 import { Reach } from '../../../../walking/Reach.js';
 import { Traversal } from '../../../../walking/Traversal.js';
+import { FoodTrips, upkeepAte } from '../../exec/npcFight.js';
 import { talkStrict, talkThrough } from '../../exec/primitives.js';
+import { PROTECTION_NAME, holdProtection } from '../../prayer.js';
 import { WT_ITEM, WT_LOC, WT_NPC, WT_TILE, watchtowerArea } from './areas.js';
 import { settleScene } from './scene.js';
 
@@ -185,7 +189,8 @@ export async function pickJangerberries(log: (m: string) => void): Promise<boole
     return Inventory.countById(WT_ITEM.JANGERBERRIES.id) > 0;
 }
 
-export async function killGorad(log: (m: string) => void): Promise<boolean> {
+/** Knock the tooth out of Gorad; `canRestock` when the bank holds more food for the next step to fetch. */
+export async function killGorad(log: (m: string) => void, canRestock = false): Promise<boolean> {
     if (Inventory.countById(WT_ITEM.OGRE_TOOTH.id) > 0) {
         return true;
     }
@@ -202,7 +207,16 @@ export async function killGorad(log: (m: string) => void): Promise<boolean> {
     if (!(await talkThrough(WT_NPC.GORAD, ["I don't know who you are."], log))) {
         return false;
     }
-    return fightGorad(log);
+    // Why: this quest declares no protection of its own, and the host's upkeep raises one that is held.
+    holdProtection('melee');
+    try {
+        return await fightGorad(log, canRestock);
+    } finally {
+        holdProtection(null);
+        if (Prayer.active(PROTECTION_NAME.melee)) {
+            await Prayer.set(PROTECTION_NAME.melee, false);
+        }
+    }
 }
 
 /** One attackable npc in Toban's camp as the Gorad fight sees it. */
@@ -232,7 +246,12 @@ const GORAD_FIGHT_TICKS = 400;
 /** Ticks to let an Attack click take before clicking the same npc again. */
 const RESWING_TICKS = 8;
 
-async function fightGorad(log: (m: string) => void): Promise<boolean> {
+const goradTrips = new FoodTrips(856);
+
+/** Count Gorad's food trips from none again, for the quest's `onStart`. */
+export const forgetGoradTrips = (): void => goradTrips.forget();
+
+async function fightGorad(log: (m: string) => void, canRestock: boolean): Promise<boolean> {
     let swung = -1;
     let swungAt = -RESWING_TICKS;
     for (let tick = 0; tick < GORAD_FIGHT_TICKS; tick++) {
@@ -240,6 +259,15 @@ async function fightGorad(log: (m: string) => void): Promise<boolean> {
             return true;
         }
         if (EventSignal.pending()) {
+            return false;
+        }
+        if (await upkeepAte()) {
+            continue;
+        }
+        // Why: with no food banked, leaving would only bring the same fight back on fewer hitpoints.
+        if (canRestock && goradTrips.start(log)) {
+            log(`out of food at ${Skills.effective('hitpoints')} hitpoints: leaving Gorad for more from the bank`);
+            await leaveTobanCamp(log);
             return false;
         }
         const npcs = Npcs.query().action('Attack').within(12).results();

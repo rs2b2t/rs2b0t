@@ -1,10 +1,11 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 
 import { BLOOM_MAX_COST, NS_ID, NS_STAGE } from '#/bot/api/ai/quests/defs/druidspirit/areas.js';
 import { decide, druidspirit } from '#/bot/api/ai/quests/defs/druidspirit/index.js';
 import { NS_FLAG } from '#/bot/api/ai/quests/defs/druidspirit/journal.js';
 import { QUEST_DEFS } from '#/bot/api/ai/quests/defs/index.js';
 import type { QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
 
 import { natureSpiritSnapshot, type NatureSpiritSnapshotOptions } from './druidspirit-snapshot.fixture.js';
 
@@ -27,6 +28,10 @@ function snap(options: Partial<NatureSpiritSnapshotOptions> = {}) {
 
 const step = (options: Parameters<typeof snap>[0] = {}): QuestStep => decide(snap(options));
 const named = (s: QuestStep): string => (s.kind === 'custom' ? s.name : s.kind);
+
+afterEach(() => {
+    spyOn(Skills, 'level').mockRestore();
+});
 
 describe('nature spirit decide', () => {
     test('an unloaded journal waits rather than restarting the quest', () => {
@@ -131,7 +136,13 @@ describe('nature spirit decide', () => {
         expect(named(step({ stage: NS_STAGE.ENTERED_GROTTO, tile: GROTTO }))).toBe('watch the transformation');
     });
 
+    test('transformed below 18 Crafting waits instead of buying the mould', () => {
+        spyOn(Skills, 'level').mockReturnValue(17);
+        expect(step({ stage: NS_STAGE.FULL_TRANSFORM, tile: BANK }).kind).toBe('wait');
+    });
+
     test('transformed sources the sickle before returning', () => {
+        spyOn(Skills, 'level').mockReturnValue(20);
         expect(step({ stage: NS_STAGE.FULL_TRANSFORM, tile: BANK }).kind).toBe('buy');
     });
 

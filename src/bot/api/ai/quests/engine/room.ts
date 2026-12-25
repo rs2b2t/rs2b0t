@@ -1,4 +1,6 @@
 // docs/reference/quest-kits-and-room.md
+import { Execution } from '../../../execution/Execution.js';
+import { Inventory } from '../../../inventory/Inventory.js';
 import { CB_ID } from '../defs/chompybird/areas.js';
 import { heldId } from './snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from './types.js';
@@ -14,6 +16,20 @@ export const NO_ROOM = 'no room in the pack';
 
 // Why: the bank refuses a bloated toad, so a deposit that counts it as junk asks for the same deposit forever.
 export const UNBANKABLE_IDS: ReadonlySet<number> = new Set([CB_ID.TOAD]);
+
+/** Lets go of everything held that the bank refuses, by its `Release All` op; the bank must be closed. */
+export async function releaseUnbankable(log: (message: string) => void): Promise<boolean> {
+    for (const id of UNBANKABLE_IDS) {
+        const item = Inventory.items().find(held => held.id === id);
+        if (!item) continue;
+        if (!(await item.interact('Release All')) || !(await Execution.delayUntil(() => Inventory.countById(id) === 0, 3000))) {
+            log(`${item.name ?? id} would not release, and the bank refuses it`);
+            return false;
+        }
+        log(`released ${item.name ?? id}, which the bank refuses`);
+    }
+    return true;
+}
 
 /** What a room pass may bank of the items a step keeps. */
 export interface RoomKeep {
@@ -184,29 +200,46 @@ function roomKey(step: RoomDeposit): string {
     return `${step.reason ?? ''}|${step.room ?? 0}`;
 }
 
-/** Remembers a deposit for room that left the pack short, so the same deposit is never asked again of the same pack. */
+/** Remembers a deposit for room that left the pack short, so the same deposit is not asked again and again of the same pack. */
 export class RoomNotes {
-    private short: { key: string; why: string } | null = null;
+    private short: { key: string; why: string; finished: boolean } | null = null;
+    /** The deposit the bank last cut short, by the pack it left. */
+    private refused: string | null = null;
 
-    /** Records how a deposit for room ended; returns the shortfall's reason, or null once the room is made. */
-    note(step: RoomDeposit, free: number, pack: ReadonlyMap<number, number>, names: ReadonlyMap<string, number>): string | null {
+    /**
+     * Records how a deposit for room ended at the bank; returns the shortfall's reason, or null once the room is made.
+     * One the bank cut short, `finished` false, may be a lost click, so it counts only from the second time over the same pack.
+     */
+    note(step: RoomDeposit, free: number, pack: ReadonlyMap<number, number>, names: ReadonlyMap<string, number>, finished = true): string | null {
         const room = step.room ?? 0;
         if (free >= room) {
-            this.short = null;
+            this.clear();
+            return null;
+        }
+        const key = `${roomKey(step)}|${packSignature(pack)}`;
+        if (!finished && this.refused !== key) {
+            this.refused = key;
             return null;
         }
         const why = `the deposit for room left ${free} free slots of the ${room} it is for, the pack held by ${packHolders(names)}`;
-        this.short = { key: `${roomKey(step)}|${packSignature(pack)}`, why };
+        this.short = { key, why, finished };
         return why;
     }
 
     /** The park reason when this deposit is asked again over the same pack it last left short, else null. */
     repeat(step: RoomDeposit, pack: ReadonlyMap<number, number>): string | null {
         if (step.room === undefined || this.short?.key !== `${roomKey(step)}|${packSignature(pack)}`) return null;
-        return `"${step.reason ?? 'deposit for room'}" asked again over the same pack: ${this.short.why}, and nothing it keeps may be banked`;
+        const rest = this.short.finished ? 'nothing it keeps may be banked' : 'the bank did not take the rest';
+        return `"${step.reason ?? 'deposit for room'}" asked again over the same pack: ${this.short.why}, and ${rest}`;
+    }
+
+    /** Forgets a deposit the bank cut short, once the quest parks over it: the bank may take it on the next visit, unlike what a finished one left. */
+    forgetCutShort(): void {
+        if (this.short?.finished === false) this.clear();
     }
 
     clear(): void {
         this.short = null;
+        this.refused = null;
     }
 }

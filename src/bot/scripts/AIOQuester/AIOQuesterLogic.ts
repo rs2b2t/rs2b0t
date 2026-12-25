@@ -115,7 +115,9 @@ export function applyHeroSettings(raw: { partner: string }): void {
 
 // Why: an unknown skill falls back to Prayer rather than sending the run at a menu option Radimus does not offer, which would page the four menus round for ever.
 
-/** Push the panel setting onto the Legends Quest config. */
-export function applyLegendsSettings(raw: { reward: string }): void {
-    LegendsConfig.reward = LEGENDS_REWARD_OPTIONS.find(s => s === raw.reward) as LegendsReward ?? 'Prayer';
+/** Push the panel setting onto the Legends Quest config; for a 1 Defence account a Defence choice falls back to Prayer. */
+export function applyLegendsSettings(raw: { reward: string; oneDefence?: boolean }): LegendsReward {
+    const reward = LEGENDS_REWARD_OPTIONS.find(s => s === raw.reward) as LegendsReward ?? 'Prayer';
+    LegendsConfig.reward = raw.oneDefence && reward === 'Defence' ? 'Prayer' : reward;
+    return LegendsConfig.reward;
 }

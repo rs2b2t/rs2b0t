@@ -6,6 +6,7 @@ import { decide, decideAt, grandtree } from '#/bot/api/ai/quests/defs/grandtree/
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { KARAMJA_FARE } from '#/bot/api/ai/quests/defs/grandtree/index.js';
+import { packFields, runDeposit, slots, type PackSlot } from '../deposit-step.fixture.js';
 
 interface Options {
     journal?: QuestSnapshot['journal'];
@@ -237,6 +238,65 @@ describe('The Grand Tree decide()', () => {
         const step = decide(snap({ stage: GT_STAGE.DEFEATED_BLACK_DEMON, tile: CAVES }));
 
         expect(step.kind === 'talk' && step.stop.anchor.z).toBe(GT_TILE.narnodeUnder.z);
+    });
+});
+
+describe('The Grand Tree makes room for what it is handed', () => {
+    const COINS: PackSlot = { id: 995, name: 'Coins', count: 5000 };
+    const PLANS: PackSlot = { id: GT_OBJ.INVASION_PLANS, name: 'Invasion plans' };
+    const RUNES: PackSlot[] = [{ id: 558, name: 'Mind rune', count: 150 }, { id: 556, name: 'Air rune', count: 150 }];
+    const TWIGS: PackSlot[] = [GT_OBJ.TWIG_T, GT_OBJ.TWIG_U, GT_OBJ.TWIG_Z, GT_OBJ.TWIG_O].map(id => ({ id, name: 'Twigs' }));
+    const holding = (stage: number, pack: readonly PackSlot[], options: Options = {}): QuestSnapshot => ({ ...snap({ stage, ...options }), ...packFields(pack) });
+
+    test.each<[string, PackSlot[]]>([
+        ['with the Strike runes already bought', [COINS, PLANS, ...RUNES, ...slots(333, 'Trout', 21)]],
+        ['with the Strike runes still to draw', [COINS, PLANS, ...slots(333, 'Trout', 23)]]
+    ])('a pack of nothing but kept items banks its surplus food, %s', async (_, pack) => {
+        const step = decide(holding(GT_STAGE.FOUND_INVASION_PLANS, pack));
+        const after = await runDeposit(step, pack);
+
+        expect(after.ok).toBe(true);
+        expect(after.free).toBeGreaterThanOrEqual(4);
+        for (const kept of pack.filter(slot => slot.id !== 333)) expect(after.held.get(kept.id)).toBe(kept.count ?? 1);
+        expect(after.held.get(333)).toBe(8);
+        expect(talkTarget(decide(holding(GT_STAGE.FOUND_INVASION_PLANS, after.pack)))).toBe('King Narnode Shareen');
+        // Why: the twigs land in the slots just made, and the next stage draws two rune stacks on top of them.
+        expect(decide(holding(GT_STAGE.GIVEN_TWIGS, [...after.pack, ...TWIGS], { bank: ['mind rune', 'air rune'] })).kind).not.toBe('wait');
+    });
+
+    test.each<[string, number, PackSlot[]]>([
+        ['the start', GT_STAGE.NOT_STARTED, []],
+        ['a lost bark sample', GT_STAGE.STARTED, []],
+        ['the twigs', GT_STAGE.FOUND_INVASION_PLANS, [PLANS]],
+        ['the Daconia rock', GT_STAGE.SEARCHING_DACONIA, []]
+    ])('everything the quest has no use for leaves the pack, room for %s', async (_, stage, questItems) => {
+        const kept = [COINS, ...questItems, ...RUNES, ...slots(333, 'Trout', 3)];
+        // Why: raw trout only shares a word with the food the quest keeps.
+        const junk = [...slots(335, 'Raw trout', 10), { id: 1511, name: 'Logs' }];
+        const pack = [...kept, ...junk, ...slots(526, 'Bones', 28 - kept.length - junk.length)];
+        const after = await runDeposit(decide(holding(stage, pack)), pack);
+
+        expect(after.ok).toBe(true);
+        expect([...after.held.keys()].sort()).toEqual(kept.map(slot => slot.id).filter((id, i, ids) => ids.indexOf(id) === i).sort());
+        expect(after.held.get(333)).toBe(3);
+    });
+
+    test('banking junk also banks the surplus food, so the Strike runes still fit beside the twigs', async () => {
+        const pack = [COINS, PLANS, ...slots(333, 'Trout', 22), ...slots(1511, 'Logs', 4)];
+        const after = await runDeposit(decide(holding(GT_STAGE.FOUND_INVASION_PLANS, pack)), pack);
+
+        expect(after.ok).toBe(true);
+        expect(after.held.get(333)).toBe(8);
+        const runes = decide(holding(GT_STAGE.GIVEN_TWIGS, [...after.pack.filter(slot => slot.id !== PLANS.id), ...TWIGS], { bank: ['mind rune', 'air rune'] }));
+        expect(runes).toMatchObject({ kind: 'withdraw', items: [{ name: 'Mind rune' }, { name: 'Air rune' }] });
+    });
+
+    // Why: the King gives no twigs to a pack with fewer than four free slots, so going on without the room would ask him forever.
+    test('a pack nothing can leave still asks for the room, by number and with a reason to park on', () => {
+        const step = decide(holding(GT_STAGE.FOUND_INVASION_PLANS, [COINS, PLANS, ...slots(GT_OBJ.TWIG_T, 'Twigs', 23)]));
+
+        expect(step).toMatchObject({ kind: 'deposit', room: 4 });
+        expect(step.kind === 'deposit' && step.reason).toBeTruthy();
     });
 });
 

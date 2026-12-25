@@ -140,4 +140,36 @@ describe('RoomNotes', () => {
         expect(notes.note(step, 5, pack, names)).toBeNull();
         expect(notes.repeat(step, pack)).toBeNull();
     });
+
+    test('lets a deposit the bank cut short be tried once more over the same pack', () => {
+        const notes = new RoomNotes();
+        expect(notes.note(step, 2, pack, names, false)).toBeNull();
+        expect(notes.repeat(step, pack)).toBeNull();
+        const other = new Map([[COINS, 300], [333, 5]]);
+        expect(notes.note(step, 2, other, names, false)).toBeNull();
+        expect(notes.repeat(step, other)).toBeNull();
+        expect(notes.note(step, 2, other, names, false)).toContain('2 free slots of the 5 it is for');
+        expect(notes.repeat(step, other)).toContain('the bank did not take the rest');
+        expect(notes.repeat(step, pack)).toBeNull();
+    });
+
+    test('a park forgets what the bank cut short, not what a finished deposit left', () => {
+        const notes = new RoomNotes();
+        notes.note(step, 2, pack, names, false);
+        notes.note(step, 2, pack, names, false);
+        notes.forgetCutShort();
+        expect(notes.repeat(step, pack)).toBeNull();
+        expect(notes.note(step, 2, pack, names, false)).toBeNull();
+        notes.note(step, 2, pack, names);
+        notes.forgetCutShort();
+        expect(notes.repeat(step, pack)).toContain('nothing it keeps may be banked');
+    });
+
+    test('forgets a refusal once a deposit makes its room', () => {
+        const notes = new RoomNotes();
+        notes.note(step, 2, pack, names, false);
+        notes.note(step, 5, pack, names);
+        expect(notes.note(step, 2, pack, names, false)).toBeNull();
+        expect(notes.repeat(step, pack)).toBeNull();
+    });
 });

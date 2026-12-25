@@ -25,7 +25,7 @@ import {
     takePigeons
 } from './ardougne.js';
 import {
-    HANDBACK_SLOTS,
+    handBackRoom,
     ownsAll,
     reclaim,
     scanBank,
@@ -118,7 +118,7 @@ function returnDistillatorStep(snap: QuestSnapshot, area: BioArea, stage: number
     if (held(snap, BIO_ITEM.DISTILLATOR) === 0) {
         return reclaim(snap, BIO_ITEM.DISTILLATOR) ?? distillatorStep(snap, area, stage);
     }
-    return onMainland(area, tidy(snap, HANDBACK_SLOTS) ?? custom('hand Elena her distillator', handOverDistillator));
+    return onMainland(area, handBackRoom(snap) ?? custom('hand Elena her distillator', handOverDistillator));
 }
 
 // Why: an errand boy taking a vial and Elena's own vials being lost look identical from the pack, so only the sample is reissued here; no errand boy is ever given it.

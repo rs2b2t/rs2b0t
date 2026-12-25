@@ -1,5 +1,6 @@
 import type { QuestPreparationRequest } from '../../api/ai/quests/engine/preparationTypes.js';
 import { questSupplyProducer } from './supplyProducers.js';
+import { defencePayingPlan } from './oneDefence.js';
 import Tile from '../../geometry/Tile.js';
 import { FISH, WOODS } from '../AccountLeveler/catalog.js';
 import { membersReady } from '../AccountLeveler/locations.js';
@@ -9,9 +10,10 @@ import { requirementKey, stockOf, type ActivityPlan, type Decision, type Leveler
 
 export function planPreparation(snapshot: LevelerSnapshot, request: QuestPreparationRequest, memory: SessionMemory, random: () => number = Math.random): Decision {
     if (!snapshot.bankReady) return { kind: 'refresh' };
-    const s = { ...snapshot, allowQuests: false };
+    const s = { ...snapshot, allowQuests: false, ...(request.oneDefence ? { oneDefence: true } : {}) };
     const blocked = (reason: string): Decision => ({ kind: 'blocked', reason });
     const train = (skill: string, level: number, chain: string[]): Decision => {
+        if (s.oneDefence && skill === 'defence') return blocked(`1 Defence account: Defence ${level} is never trained`);
         if (!Number.isFinite(s.levels[skill]) || s.levels[skill] < 1) return blocked(`Cannot train ${skill}: skill is unavailable`);
         const locked = skill === 'herblore' ? 'Druidic Ritual' : skill === 'runecraft' ? 'Rune Mysteries Quest' : undefined;
         if (locked && !s.quests[locked]) return blocked(`Complete ${locked} before training ${skill}`);
@@ -21,6 +23,8 @@ export function planPreparation(snapshot: LevelerSnapshot, request: QuestPrepara
     };
     const resolve = (plan: ActivityPlan, chain: string[]): Decision => {
         if (chain.includes(plan.id) || chain.length >= 20) return blocked(`Preparation dependency cycle: ${[...chain, plan.id].join(' -> ')}`);
+        const paysDefence = s.oneDefence ? defencePayingPlan(plan) : null;
+        if (paysDefence) return blocked(`1 Defence account: ${plan.label} ${paysDefence}`);
         let budget = 0;
         for (const need of plan.needs) {
             const emptyVials = need.item === 'Vial of water' ? Math.max(0, stockOf(s, 'Vial') - (plan.needs.find(n => n.item === 'Vial')?.count ?? 0)) : 0;
@@ -54,7 +58,8 @@ export function planPreparation(snapshot: LevelerSnapshot, request: QuestPrepara
             const deficit = Object.entries(levels).find(([skill, level]) => s.levels[skill] < level);
             const dependency = deficit ? train(deficit[0], deficit[1], [...chain, plan.id]) : (() => {
                 if (raw && fish && ['Lobster', 'Shark'].includes(fish.food) && !membersReady(s)) {
-                    const combat = Object.entries({ attack: 20, strength: 20, defence: 20, hitpoints: 25 }).find(([skill, level]) => s.levels[skill] < level);
+                    const floor = s.oneDefence ? { attack: 20, strength: 20, hitpoints: 25 } : { attack: 20, strength: 20, defence: 20, hitpoints: 25 };
+                    const combat = Object.entries(floor).find(([skill, level]) => s.levels[skill] < level);
                     if (combat) return train(combat[0], combat[1], [...chain, plan.id]);
                     if (stockOf(s, 'Coins') < 200) return blocked('Need 200 Coins for the coastal fishing route');
                     return resolve({ id: 'fishing-travel-food', label: 'Food for coastal fishing travel', objective: plan.objective,
