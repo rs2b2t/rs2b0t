@@ -19,10 +19,12 @@ import {
     ALL_BALL_IDS,
     ALE_PRICE,
     BALL_PICKUP,
+    BLURBERRY_PRICE,
     COIN_FLOAT,
     DEATH_ITEM,
     DENULTH_FINISH,
     DENULTH_START,
+    DICE_BANKROLL,
     DUNSTAN_SPIKES,
     EOHRIC_GUARD,
     EOHRIC_HAROLD_REFUSED,
@@ -37,8 +39,10 @@ import {
     TOSTIG_SHOP
 } from './areas.js';
 import {
+    buyBlurberrySpecial,
     gambleWithHarold,
     giveAleToHarold,
+    haroldMemory,
     insideHaroldRoom,
     reclaimIouFromHarold,
     talkInHaroldRoom
@@ -197,9 +201,12 @@ function sourceCoins(snap: QuestSnapshot, need: number): QuestStep | null {
         ?? withdraw([{ name: 'Coins', qty: Math.min(COIN_FLOAT, inBank) }]);
 }
 
-function sourceGamblingCoins(snap: QuestSnapshot, aleCost = 0): QuestStep | null {
-    if (heldName(snap, 'Coins') > aleCost && snap.bankKnown && bankedName(snap, 'Coins') === 0) return null;
-    return sourceCoins(snap, GAMBLE_STAKE_FLOAT + aleCost);
+/** Trips to the bar before the dice go on without the drink. */
+const BAR_TRIPS = 3;
+
+function sourceGamblingCoins(snap: QuestSnapshot, drinkCost = 0): QuestStep | null {
+    if (heldName(snap, 'Coins') > drinkCost && snap.bankKnown && bankedName(snap, 'Coins') === 0) return null;
+    return sourceCoins(snap, GAMBLE_STAKE_FLOAT + drinkCost);
 }
 
 function sourceNamed(
@@ -664,7 +671,9 @@ export function decide(snap: QuestSnapshot): QuestStep {
             return custom('buy Harold an Asgarnian ale', giveAleToHarold);
         }
         if (stage === DP_STAGE.GIVEN_ALE) {
-            const needCoins = sourceGamblingCoins(snap);
+            const harold = haroldMemory();
+            const wantsDrink = harold.deep && !harold.drunk;
+            const needCoins = sourceGamblingCoins(snap, wantsDrink ? BLURBERRY_PRICE : 0);
             if (needCoins) return needCoins;
             const drinks = [DEATH_ITEM.BLURBERRY_SPECIAL, DEATH_ITEM.PREMADE_BLURBERRY_SPECIAL];
             if (drinks.some(item => heldId(snap, item.id) > 0)) {
@@ -673,7 +682,16 @@ export function decide(snap: QuestSnapshot): QuestStep {
             const space = makeSpace(snap, 1);
             if (space) return space;
             const banked = drinks.find(item => bankedId(snap, item.id) > 0);
-            if (banked && !insideHaroldRoom(snap.tile)) return withdraw([{ ...banked, qty: 1 }]);
+            if (banked && (wantsDrink || !insideHaroldRoom(snap.tile))) return withdraw([{ ...banked, qty: 1 }]);
+            if (wantsDrink) {
+                if (harold.dryTrips < BAR_TRIPS) return custom('buy Harold a Blurberry special in the Grand Tree', buyBlurberrySpecial);
+                const purse = heldName(snap, 'Coins');
+                if (purse < DICE_BANKROLL && bankedName(snap, 'Coins') === 0) {
+                    return waitStep(`Harold's purse is deeper than a bankroll, no Blurberry special came from the Grand Tree to make him pay, and only ${purse} of the ${DICE_BANKROLL} coins to play on without one are left`);
+                }
+                const bankroll = sourceCoins(snap, DICE_BANKROLL);
+                if (bankroll) return bankroll;
+            }
             return custom('gamble with Harold for the IOU', gambleWithHarold);
         }
         if (stage === DP_STAGE.GIVEN_IOU) {
