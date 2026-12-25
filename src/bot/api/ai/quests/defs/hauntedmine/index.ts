@@ -9,7 +9,7 @@ import { readHauntedProgress } from './journal.js';
 import { leaveMine } from './nav.js';
 import { chiselFromCrate, descend, fungusWasSent, landedInDark, lift, puzzle, takeFromCart } from './puzzle.js';
 import { zealot } from './zealot.js';
-import { HM_KEEP_IDS, bossPrice, fightKit, roomStep, toolKit } from './supplies.js';
+import { HM_KEEP_IDS, bossPrice, fightKit, prayerBar, roomStep, toolKit } from './supplies.js';
 
 const leave = custom('leave the Haunted Mine', async log => leaveMine(log));
 const runs = (name: string, run: (log: (m: string) => void) => Promise<unknown>): QuestStep => custom(name, async log => {
@@ -36,7 +36,7 @@ function outsideReady(snap: QuestSnapshot, stage: number): QuestStep | null {
     const tools = toolKit(snap, stage);
     if (tools) return tools;
     if (stage >= HM_STAGE.BOSS_DEFEATED) return null;
-    return fightKit(snap) ?? bossGate(snap);
+    return fightKit(snap) ?? bossGate(snap) ?? prayerBar(snap);
 }
 
 /** A chisel when none is held or banked: the crate on the lift's side gives one. */

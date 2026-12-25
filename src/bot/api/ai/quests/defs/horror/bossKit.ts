@@ -71,7 +71,8 @@ function castingGear(snap: QuestSnapshot, inside: boolean): QuestStep | null {
     return null;
 }
 
-async function restorePrayer(log: (message: string) => void): Promise<boolean> {
+/** Prays at the nearest altar until the bar is full. */
+export async function restorePrayer(log: (message: string) => void): Promise<boolean> {
     const here = Game.tile();
     const altar = here && await nearestAltar(here);
     return !!altar && await Reach.locOp({ name: altar.loc, near: altar.tile, op: 'Pray-at', expect: () => Prayer.full(), log }) === 'done';

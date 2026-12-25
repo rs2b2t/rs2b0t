@@ -2,6 +2,8 @@ import { ITEM_BONUS_DB } from '../../../../../data/itembonusdb.js';
 import { bankedId, heldId } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { fighterVs, wornBonuses, type Fighter } from '../../fight/melee.js';
+import { customStep } from '../../engine/questSteps.js';
+import { restorePrayer } from '../horror/bossKit.js';
 import { PRAYER_DOSES, countDoses, doseDraw } from '../horror/prayer.js';
 import { RUNE_SHOP } from '../horror/areas.js';
 import { ZAFF } from '../witchshouse/areas.js';
@@ -132,8 +134,8 @@ function fighterOf(snap: QuestSnapshot): Fighter {
     return fighterVs(levels, wornBonuses(snap.wornIds ?? []), TREUS);
 }
 
-/** The pack priced against Treus Dayth as it would stand with the kit drawn and the account rested. */
-export function bossPrice(snap: QuestSnapshot): { ok: boolean; why: string } {
+/** The pack priced against Treus Dayth as it would stand with the kit drawn and the account rested; `points` is the bar it prays from, a full one when absent. */
+export function bossPrice(snap: QuestSnapshot, points?: number): { ok: boolean; why: string } {
     const pack = new Map<number, number>(snap.invIds ?? []);
     const add = (id: number, qty: number): void => {
         const short = qty - (pack.get(id) ?? 0);
@@ -164,7 +166,7 @@ export function bossPrice(snap: QuestSnapshot): { ok: boolean; why: string } {
         bites: bitesOf(pack),
         stock: fightStock(pack, exitFor(pack, wielded, snap.magic ?? 0), wielded),
         wielded,
-        prayer: level >= HM_LEVEL.PROTECT ? { points: level, level, doses } : null
+        prayer: level >= HM_LEVEL.PROTECT ? { points: points ?? level, level, doses } : null
     });
     return { ok: price.ok, why: price.why };
 }
@@ -172,6 +174,15 @@ export function bossPrice(snap: QuestSnapshot): { ok: boolean; why: string } {
 /** Before the walk in, the fight's kit: staff, runes, food, potions. Null when the pack is ready. */
 export function fightKit(snap: QuestSnapshot): QuestStep | null {
     return staffStep(snap) ?? runesStep(snap) ?? foodStep(snap) ?? prayerStep(snap);
+}
+
+// Why: the gate prices him on a full bar and the fight prays from whatever is left in it, so a win that hangs on the bar has it filled above ground, where the altars are.
+
+/** The nearest altar when the bar as it stands loses to him and a full one wins. */
+export function prayerBar(snap: QuestSnapshot): QuestStep | null {
+    if (snap.prayer === undefined || snap.prayer >= (snap.prayerLevel ?? 0)) return null;
+    if (bossPrice(snap, snap.prayer).ok || !bossPrice(snap).ok) return null;
+    return customStep('fill the prayer bar for Treus Dayth at an altar', restorePrayer);
 }
 
 /** The chisel and ball of wool from the bank, and the Crystal-mine key back from it at stages 9 and 10. */

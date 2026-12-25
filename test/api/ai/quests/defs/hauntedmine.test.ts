@@ -6,6 +6,8 @@ import {
 import { parseHauntedJournal } from '#/bot/api/ai/quests/defs/hauntedmine/journal.js';
 import { dashEnergy, dashReady } from '#/bot/api/ai/quests/defs/hauntedmine/puzzle.js';
 import { TREUS, exitFor, leaveReason, newTally, priceTreus, tallyCast, walkOutNeed } from '#/bot/api/ai/quests/defs/hauntedmine/rules.js';
+import { bossPrice, prayerBar } from '#/bot/api/ai/quests/defs/hauntedmine/supplies.js';
+import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { fighterVs, wornBonuses } from '#/bot/api/ai/quests/fight/melee.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
@@ -136,6 +138,33 @@ describe('treus dayth rules', () => {
         });
         expect(price).toEqual({ ok: true, why: '', pray: true });
     });
+    describe('the prayer bar before the walk in', () => {
+        // Sharks, Fire Bolt's runes, two Varrock Teleports, a Staff of air.
+        const snap = (prayer: number | undefined, extra: [number, number][] = [], food = 16): QuestSnapshot => ({
+            journal: 'inProgress', inv: new Map(), worn: new Set(['staff of air']), wornIds: new Set([1381]), noProgress: 0, bankCoins: 0, bankKnown: true,
+            invIds: new Map<number, number>([[385, food], [554, 600], [562, 200], [558, 200], [563, 4], [556, 50], ...extra]), bankIds: new Map(),
+            attack: 40, defence: 40, hitpoints: 55, magic: 55, prayerLevel: 40, prayer
+        });
+
+        test('is filled at an altar when the points held lose to him and a full bar wins', () => {
+            expect(bossPrice(snap(3)).ok).toBe(true);
+            expect(bossPrice(snap(3), 3).ok).toBe(false);
+            expect(prayerBar(snap(3))).toMatchObject({ kind: 'custom', name: 'fill the prayer bar for Treus Dayth at an altar' });
+        });
+
+        test('is left alone when it is full, enough, unread, or topped up by a potion', () => {
+            expect(prayerBar(snap(40))).toBeNull();
+            expect(prayerBar(snap(38))).toBeNull();
+            expect(prayerBar(snap(undefined))).toBeNull();
+            expect(prayerBar(snap(3, [[2434, 1]]))).toBeNull();
+        });
+
+        test('is left alone when a full bar loses too: that is the gate\'s to say', () => {
+            expect(bossPrice(snap(3, [], 4)).ok).toBe(false);
+            expect(prayerBar(snap(3, [], 4))).toBeNull();
+        });
+    });
+
     test('the exit is the one the pack pays, a staff paying its air', () => {
         const pack = new Map([[563, 2], [554, 2], [556, 6]]);
         expect(exitFor(pack, [], 40)?.name).toBe('Varrock Teleport');
