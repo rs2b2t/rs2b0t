@@ -223,7 +223,7 @@ describe('Lost City stage 4 branch recovery', () => {
             inventory.push('Dramen staff');
             stage = LOST_CITY_STAGE.STAFF_MADE;
         }
-        expect(customName(decide(snap({ stage, inv: inventory, worn: ['Iron axe'], tile: DUNGEON })))).toBe('exit through the Wilderness portal');
+        expect(customName(decide(snap({ stage, inv: inventory, worn: ['Iron axe'], tile: DUNGEON })))).toBe('leave the Entrana dungeon');
     });
 
     test('leaves the dungeon if five held branches have outlived the Knife', () => {
@@ -303,7 +303,7 @@ describe('Lost City stages 5-6', () => {
                 tile: DUNGEON
             })
         );
-        expect(customName(step)).toBe('exit through the Wilderness portal');
+        expect(customName(step)).toBe('leave the Entrana dungeon');
     });
 
     test('stage 5 recovers a completely lost staff, including an axe-less dungeon restart', () => {
@@ -404,6 +404,74 @@ describe('Lost City Strike provisions', () => {
         const state = ready(1);
         state.stage = stage;
         expect(customName(decide(state))).toBe('sail from Port Sarim to Entrana');
+    });
+});
+
+describe('Lost City teleport out of the dungeon', () => {
+    const RUNES = { 'Law rune': 5, 'Air rune': 50, 'Earth rune': 50, 'Fire rune': 50 };
+
+    async function packing(magic: number, bank: Record<string, number>, options: Partial<QuestSnapshot> = {}, teleports = true) {
+        const { Traversal } = await import('#/bot/api/walking/Traversal.js');
+        const { stubProps } = await import('../../../../lib/stubSingletons.js');
+        const restore = stubProps(Traversal, { teleportsEnabled: () => teleports });
+        try {
+            const state = snap({ stage: 3, magic, inv: ['Knife', ...COMBAT_FOOD], freeSlots: 19 });
+            state.bank = new Map(Object.entries(bank).map(([name, count]) => [name.toLowerCase(), count]));
+            return decide({ ...state, ...options });
+        } finally {
+            restore();
+        }
+    }
+
+    for (const [magic, wanted] of [
+        [31, { 'Law rune': 1, 'Air rune': 3, 'Earth rune': 1 }],
+        [25, { 'Law rune': 1, 'Air rune': 3, 'Fire rune': 1 }]
+    ] as const) test(`packs the runes of the nearest teleport at Magic ${magic}`, async () => {
+        const step = await packing(magic, RUNES);
+        expect(step.kind).toBe('withdraw');
+        if (step.kind === 'withdraw') expect(Object.fromEntries(step.items.map(item => [item.name, item.qty]))).toEqual(wanted);
+    });
+
+    test('sails without them on a low level, an empty bank, a full pack, an unread bank or with teleports off', async () => {
+        for (const step of [
+            await packing(24, RUNES),
+            await packing(31, {}),
+            await packing(31, RUNES, { freeSlots: 0 }),
+            await packing(31, RUNES, { bankKnown: false }),
+            await packing(31, RUNES, {}, false)
+        ]) expect(customName(step)).toBe('sail from Port Sarim to Entrana');
+    });
+
+    test('keeps the packed Law rune when it sails', async () => {
+        const inv = nameCounts(['Knife', ...COMBAT_FOOD, 'Law rune', 'Air rune', 'Air rune', 'Air rune', 'Earth rune']);
+        expect(customName(await packing(31, RUNES, { inv }))).toBe('sail from Port Sarim to Entrana');
+    });
+
+    for (const [lands, casts, walks] of [
+        ['Lumbridge', ['Lumbridge'], 0],
+        ['Varrock', ['Lumbridge', 'Varrock'], 0],
+        [null, ['Lumbridge', 'Varrock'], 1]
+    ] as const) test(`leaves by ${lands ?? 'the Magic door when no cast lands'}`, async () => {
+        const { BankTeleport } = await import('#/bot/api/bank/BankTeleport.js');
+        const { Game } = await import('#/bot/api/game/Game.js');
+        const { Traversal } = await import('#/bot/api/walking/Traversal.js');
+        const { stubProps } = await import('../../../../lib/stubSingletons.js');
+        const sent: string[] = [];
+        let walked = 0;
+        const restores = [
+            stubProps(BankTeleport, { cast: async (to: string) => { sent.push(to); return to === lands; } }),
+            stubProps(Game, { inCombat: () => false }),
+            stubProps(Traversal, { teleportsEnabled: () => true, walkResilient: async () => { walked++; return false; } })
+        ];
+        try {
+            const step = decide(snap({ stage: 5, tile: DUNGEON, inv: Array(LOST_CITY_STAFF_TARGET).fill('Dramen staff') }));
+            if (step.kind !== 'custom') throw new Error('expected the way out');
+            expect(await step.run(() => {})).toBe(lands !== null);
+            expect(sent).toEqual([...casts]);
+            expect(walked).toBe(walks);
+        } finally {
+            for (const restore of restores.reverse()) restore();
+        }
     });
 });
 

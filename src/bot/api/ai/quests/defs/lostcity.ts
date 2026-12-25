@@ -1,6 +1,7 @@
 import { customStep, talkTo, waitForJournal, waitStep } from '../engine/questSteps.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
 import { findSceneTarget } from '../exec/prompts.js';
+import { BankTeleport, bankTeleportSpec, bankTeleportSupplies } from '../../../bank/BankTeleport.js';
 import { Execution } from '../../../execution/Execution.js';
 import { Game } from '../../../game/Game.js';
 import Tile from '../../../../geometry/Tile.js';
@@ -68,7 +69,9 @@ const STAFF = 'Dramen staff';
 export const LOST_CITY_FOOD_TARGET = FOOD_FLOAT;
 export const LOST_CITY_STAFF_TARGET = 5;
 export const LOST_CITY_CAST_TARGET = STRIKE_CASTS;
-const STRIKE_RUNES = ['air rune', 'mind rune', 'water rune', 'earth rune', 'fire rune'];
+const QUEST_RUNES = ['air rune', 'mind rune', 'water rune', 'earth rune', 'fire rune', 'law rune'];
+/** Teleports out of the dungeon, the one that lands nearer the Zanaris shed first. */
+const WAYS_OUT = ['Lumbridge', 'Varrock'];
 const AXES = ['Rune axe', 'Adamant axe', 'Mithril axe', 'Black axe', 'Steel axe', 'Iron axe', 'Bronze axe'];
 const DUNGEON_AXES = ['Iron axe', 'Bronze axe'];
 
@@ -154,7 +157,7 @@ function scanBank(): QuestStep {
 
 function mainlandKeep(): string[] {
     const food = selectedFood()?.toLowerCase();
-    return [...STRIKE_RUNES, 'knife', ...AXES.map(name => name.toLowerCase()), 'dramen branch', 'dramen staff', 'coins', ...(food ? [food] : [])];
+    return [...QUEST_RUNES, 'knife', ...AXES.map(name => name.toLowerCase()), 'dramen branch', 'dramen staff', 'coins', ...(food ? [food] : [])];
 }
 
 function makeAcquisitionSpace(snap: QuestSnapshot, slots: number): QuestStep | null {
@@ -211,7 +214,7 @@ function sourceMainlandAxe(snap: QuestSnapshot): QuestStep | null {
 
 function entranaKeep(): string[] {
     const food = selectedFood()?.toLowerCase();
-    return [...STRIKE_RUNES, 'knife', 'coins', ...(food ? [food] : [])];
+    return [...QUEST_RUNES, 'knife', 'coins', ...(food ? [food] : [])];
 }
 
 function hasEntranaSpillover(snap: QuestSnapshot): boolean {
@@ -411,7 +414,17 @@ async function chopBranch(log: (m: string) => void): Promise<boolean> {
     return Execution.delayUntil(() => Inventory.count(BRANCH) > before, 10_000);
 }
 
+// Why: the Magic door lets out at level 32 of the Wilderness, where a death costs the staves.
+async function teleportOut(log: (m: string) => void): Promise<boolean> {
+    if (!Traversal.teleportsEnabled()) return false;
+    for (const name of WAYS_OUT) {
+        if (await BankTeleport.cast(name, log)) return true;
+    }
+    return false;
+}
+
 async function leaveDungeon(log: (m: string) => void): Promise<boolean> {
+    if (await teleportOut(log)) return true;
     if (Game.inCombat()) {
         await Execution.delayUntil(() => !Game.inCombat(), 120_000);
         return false;
@@ -471,6 +484,24 @@ function sourceStrikeRunes(snap: QuestSnapshot): QuestStep | null {
     return prepareStrikes(snap, entranaKeep());
 }
 
+/** The runes for a teleport out when the level, the bank and the pack allow one; null otherwise, since the Magic door stays open. */
+function sourceTeleportRunes(snap: QuestSnapshot): QuestStep | null {
+    if (!snap.bankKnown || !Traversal.teleportsEnabled()) return null;
+    for (const name of WAYS_OUT) {
+        const level = bankTeleportSpec(name)?.requires?.skills?.find(skill => skill.name === 'magic')?.level ?? Infinity;
+        if ((snap.magic ?? 1) < level) continue;
+        const missing = bankTeleportSupplies(name)
+            .map(({ item, count }) => ({ name: item, qty: count - heldCount(snap, item) }))
+            .filter(({ qty }) => qty > 0);
+        if (missing.length === 0) return null;
+        const stacks = missing.filter(rune => !held(snap, rune.name)).length;
+        if (stacks <= (snap.freeSlots ?? 28) && missing.every(rune => banked(snap, rune.name) >= rune.qty)) {
+            return withdraw(missing);
+        }
+    }
+    return null;
+}
+
 function travelToDungeon(snap: QuestSnapshot): QuestStep {
     const area = lostCityArea(snap.tile);
     if (area === 'entranaShip') {
@@ -498,6 +529,8 @@ function travelToDungeon(snap: QuestSnapshot): QuestStep {
             const runes = sourceStrikeRunes(snap);
             if (runes) return runes;
         }
+        const teleport = sourceTeleportRunes(snap);
+        if (teleport) return teleport;
         return customStep('sail from Port Sarim to Entrana', sailToEntrana);
     }
     return waitStep('locating the Entrana route');
@@ -567,7 +600,7 @@ function finishFiveStaves(snap: QuestSnapshot, stage: number, area: LostCityArea
         if (held(snap, BRANCH)) {
             return craftHeldBranch(snap, area);
         }
-        return customStep('exit through the Wilderness portal', leaveDungeon);
+        return customStep('leave the Entrana dungeon', leaveDungeon);
     }
 
     if (area !== 'mainland') {
