@@ -5,7 +5,7 @@ import { FERTILE_SOILS, LQ_LOC_ID, LQ_ID, LQ_STAGE, LQ_TILE, inJungleBand, inOct
 import { decide, legends } from '#/bot/api/ai/quests/defs/legends/index.js';
 import { legendsPocket } from '#/bot/api/ai/quests/defs/legends/pockets.js';
 
-import { FOOD_FOR_SLOT, KEEP_IDS, LQ_FOODS, PRAYER_POTIONS, SHOP_GP, coinTopUp, potionTopUp } from '#/bot/api/ai/quests/defs/legends/supplies.js';
+import { FOOD_FOR_SLOT, KEEP_IDS, LQ_FOODS, PRAYER_POTIONS, SHOP_GP, coinTopUp, potionTopUp, sourceGoldBars } from '#/bot/api/ai/quests/defs/legends/supplies.js';
 import { dropTrialRocks } from '#/bot/api/ai/quests/defs/legends/trials.js';
 import { replaceMap } from '#/bot/api/ai/quests/defs/legends/guild.js';
 import * as questSteps from '#/bot/api/ai/quests/exec/steps.js';
@@ -20,6 +20,7 @@ import { Game } from '#/bot/api/game/Game.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import Tile from '#/bot/geometry/Tile.js';
 import { QUEST_DEFS } from '#/bot/api/ai/quests/defs/index.js';
+import { clearDropGuard, protectFromDrop } from '#/bot/api/ai/quests/engine/dropGuard.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 
 interface SnapOpts {
@@ -126,6 +127,13 @@ describe('legendsArea', () => {
     test('the shaman caves and the Viyeldi caves are separate complexes', () => {
         expect(legendsArea({ x: 2773, z: 9341, level: 0 })).toBe('shamanCaves');
         expect(legendsArea({ x: 2400, z: 4710, level: 0 })).toBe('viyeldiCaves');
+    });
+
+    // Why: 'unknown' only waits, so a run resumed in another quest's dungeon stood there until it was parked.
+    test('another dungeon is open ground the walker can leave', () => {
+        const taverleyDungeon = { x: 2884, z: 9798, level: 0 };
+        expect(legendsArea(taverleyDungeon)).toBe('mainland');
+        expect(decide(kitted({ stage: LQ_STAGE.STARTED, tile: taverleyDungeon })).kind).not.toBe('wait');
     });
 
     test('a missing tile is unknown rather than mainland', () => {
@@ -547,6 +555,15 @@ describe('Legends Quest decide', () => {
             tile: { x: 2387, z: 4689, level: 0 }
         }));
         expect(name(step)).toBe('custom:take the black dagger to Ungadulu');
+    });
+
+    test('a black dagger left in the bank is drawn, not asked of Echned again', () => {
+        const at = { x: 2387, z: 4689, level: 0 };
+        const up = decide(kitted({ stage: LQ_STAGE.RECEIVED_DAGGER, bankIds: [LQ_ID.DEATH_DAGGER], tile: at }));
+        expect(name(up)).not.toContain('Echned');
+        expect(name(up)).not.toContain('Ungadulu');
+        const draw = decide(kitted({ stage: LQ_STAGE.RECEIVED_DAGGER, bankIds: [LQ_ID.DEATH_DAGGER] }));
+        expect(draw).toMatchObject({ kind: 'withdraw', items: [{ id: LQ_ID.DEATH_DAGGER, qty: 1 }] });
     });
 
     test('the Holy Force is read at the spirit', () => {
@@ -982,6 +999,40 @@ describe('Legends Quest decide', () => {
         expect(name(decide({ ...full, freeSlots: 3 }))).not.toBe('custom:drop what the quest has no use for');
     });
 
+    describe("a full pack of another job's goods", () => {
+        const strays = [1511, 436, 438, 2349];
+        const packed = (over: SnapOpts = {}, stray = strays): QuestSnapshot =>
+            ({ ...without(kitted({ stage: LQ_STAGE.STARTED, invIds: stray, ...over }), [LQ_ID.PAPYRUS, LQ_ID.CHARCOAL]), freeSlots: 0 });
+
+        test('goes to the nearest bank from open ground', () => {
+            const step = decide(packed());
+            expect(step.kind).toBe('deposit');
+            expect(step.kind === 'deposit' && step.bank).toBeUndefined();
+        });
+
+        test('is dropped once the bank trip has got nowhere twice', () => {
+            expect(name(decide({ ...packed(), noProgress: 2 }))).toBe('custom:drop what the quest has no use for');
+        });
+
+        test('is dropped in the jungle, where no bank is in reach', () => {
+            expect(name(decide(packed({ tile: { x: 2836, z: 2917, level: 0 } })))).toBe('custom:drop what the quest has no use for');
+        });
+
+        test("does not make a bank trip of one random event's gift", () => {
+            expect(name(decide(packed({}, [4566])))).toBe('custom:drop what the quest has no use for');
+        });
+    });
+
+    test("another quest's guarded item is never the junk", () => {
+        protectFromDrop('test_quest', [4566]);
+        try {
+            const full = without(kitted({ stage: LQ_STAGE.STARTED, invIds: [4566] }), [LQ_ID.PAPYRUS, LQ_ID.CHARCOAL]);
+            expect(name(decide({ ...full, freeSlots: 0 }))).not.toBe('custom:drop what the quest has no use for');
+        } finally {
+            clearDropGuard();
+        }
+    });
+
     // Why: twenty-eight wanted things leave no slot for the herb the step is about to pick, and there is nothing spent or junk to shed.
     test('a full pack of wanted things eats a lobster for the slot', () => {
         const jungle = { x: 2836, z: 2917, level: 0 };
@@ -1077,7 +1128,7 @@ describe('Legends Quest decide', () => {
     });
 
     test('an unknown location waits rather than guessing', () => {
-        const step = decide(snap({ stage: LQ_STAGE.STARTED, tile: { x: 100, z: 9000, level: 0 } }));
+        const step = decide({ ...snap({ stage: LQ_STAGE.STARTED }), tile: null });
         expect(step.kind).toBe('wait');
     });
 });
@@ -1107,9 +1158,22 @@ describe('the module', () => {
         for (const id of [LQ_ID.MAP, LQ_ID.MAP_COMPLETE, LQ_ID.BULLROARER, LQ_ID.GOLD_BOWL_BLESSED_PURE,
             LQ_ID.BOOK_OF_BINDING, LQ_ID.YOMMI_SEEDS_GERM, LQ_ID.HEART_CRYSTAL_GLOW, LQ_ID.DEATH_DAGGER,
             LQ_ID.HOLY_FORCE, LQ_ID.TOTEM_POLE, LQ_ID.GILDED_TOTEM, LQ_ID.RUNE_AXE, LQ_ID.LOCKPICK,
-            LQ_ID.UNPOWERED_ORB, LQ_ID.COSMIC_RUNE]) {
+            LQ_ID.UNPOWERED_ORB, LQ_ID.COSMIC_RUNE, LQ_ID.GOLD_ORE, 1704, 1706, 1708, 1710, 1712]) {
             expect(KEEP_IDS).toContain(id);
         }
+    });
+
+    test('gold ore in the bank is smelted before any is mined', () => {
+        expect(sourceGoldBars(snap({ bankIds: [LQ_ID.GOLD_ORE, LQ_ID.GOLD_ORE, LQ_ID.GOLD_ORE] })))
+            .toMatchObject({ kind: 'withdraw', items: [{ id: LQ_ID.GOLD_ORE, qty: 2 }] });
+        expect(sourceGoldBars(snap({ invIds: [LQ_ID.GOLD_BAR], bankIds: [LQ_ID.GOLD_ORE, LQ_ID.GOLD_ORE] })))
+            .toMatchObject({ kind: 'withdraw', items: [{ id: LQ_ID.GOLD_ORE, qty: 1 }] });
+    });
+
+    test('the ore of both bars is mined on one crossing', () => {
+        expect(sourceGoldBars(snap({ invIds: [LQ_ID.RUNE_PICKAXE] }))).toMatchObject({ kind: 'mineRock', item: 'Gold ore', qty: 2 });
+        expect(sourceGoldBars(snap({ invIds: [LQ_ID.RUNE_PICKAXE, LQ_ID.GOLD_BAR] }))).toMatchObject({ kind: 'mineRock', item: 'Gold ore', qty: 1 });
+        expect(sourceGoldBars(snap({ invIds: [LQ_ID.GOLD_BAR, LQ_ID.GOLD_BAR] }))).toBeNull();
     });
 
     test('the record lists everything with no counter and no rock', () => {

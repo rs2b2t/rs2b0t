@@ -73,6 +73,9 @@ export function withdraw(items: { name: string; qty: number; id?: number }[], ba
     return { kind: 'withdraw', items, bank };
 }
 
+// Why: a charged amulet is worn as the uncharged one is, and a teleport of the player's own; the list named only 1704, so a full pack shed the others.
+const CHARGED_GLORIES: readonly number[] = [1706, 1708, 1710, 1712];
+
 // Why: every quest item this list forgets is deposited on the next bank trip and has to be re-earned, so it's a deny list.
 export const KEEP_IDS: readonly number[] = [
     LQ_ID.MAP, LQ_ID.MAP_COMPLETE, LQ_ID.BULLROARER, LQ_ID.GOLD_BOWL_SKETCH,
@@ -86,7 +89,7 @@ export const KEEP_IDS: readonly number[] = [
     LQ_ID.DEATH_DAGGER, LQ_ID.DEATH_DAGGER_DONE, LQ_ID.HOLY_FORCE,
     LQ_ID.TOTEM_POLE, LQ_ID.GILDED_TOTEM,
     LQ_ID.MACHETE, LQ_ID.RUNE_AXE, LQ_ID.LOCKPICK, LQ_ID.UNPOWERED_ORB,
-    LQ_ID.PAPYRUS, LQ_ID.CHARCOAL, LQ_ID.GOLD_BAR, LQ_ID.HAMMER, LQ_ID.KNIFE,
+    LQ_ID.PAPYRUS, LQ_ID.CHARCOAL, LQ_ID.GOLD_ORE, LQ_ID.GOLD_BAR, LQ_ID.HAMMER, LQ_ID.KNIFE,
     // Why: the vial of water is kit and the empty one is what drinking the bravery potion leaves; the quest never fills one, since Jiminua's sells the filled vial.
     LQ_ID.ROPE, LQ_ID.CHISEL, LQ_ID.VIAL_WATER,
     LQ_ID.SOUL_RUNE, LQ_ID.MIND_RUNE, LQ_ID.EARTH_RUNE, LQ_ID.LAW_RUNE,
@@ -96,6 +99,7 @@ export const KEEP_IDS: readonly number[] = [
     ...PICKAXES.map(p => p.id),
     ...MELEE_WEAPONS.map(w => w.id),
     ...ARMOUR.map(a => a.id),
+    ...CHARGED_GLORIES,
     ...QUEST_ARMOUR.map(a => a.id),
     ...MELEE_ARMOUR_IDS,
     ...PRAYER_POTIONS.map(p => p.id),
@@ -409,11 +413,17 @@ export function sourceGoldBars(snap: QuestSnapshot, bank?: Tile): QuestStep | nu
     if (heldName(snap, 'Gold ore') > 0) {
         return customStep('smelt a gold bar at the Ardougne furnace', smeltGoldBar);
     }
+    const short = 2 - owned(snap, bars.id);
+    const oreFromTheBank = fromBank(snap, { id: LQ_ID.GOLD_ORE, name: 'Gold ore' }, short);
+    if (oreFromTheBank) {
+        return oreFromTheBank;
+    }
     const pickaxe = sourcePickaxe(snap, bank);
     if (pickaxe) {
         return pickaxe;
     }
-    return { kind: 'mineRock', rock: 'Gold', item: 'Gold ore', qty: 1, anchor: LQ_TILE.GOLD_ROCKS };
+    // Why: the rocks are on Karamja and the furnace in Ardougne, so both ores ride one crossing.
+    return { kind: 'mineRock', rock: 'Gold', item: 'Gold ore', qty: short, anchor: LQ_TILE.GOLD_ROCKS };
 }
 
 // Why: every counter this quest uses is a sea crossing from the next thing it needs, Jiminua's on Karamja and the Magic Guild upstairs in Yanille, so buy once, bank once, and every later leg is a withdraw.

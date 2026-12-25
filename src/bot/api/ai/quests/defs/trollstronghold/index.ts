@@ -13,6 +13,7 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import { questRecord } from '../../data/quests.js';
 import { bankedName as banked, hasName as held, heldName as heldCount, wornName as worn } from '../../engine/snapshotItems.js';
 import { hasFlag, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
+import { slotForGift } from '../../exec/giftSlot.js';
 import { talkChoosingBy } from '../../exec/primitives.js';
 import { questFoodNames } from '../../food.js';
 import { QuestLoadout, questWornGear } from '../../gear.js';
@@ -332,7 +333,7 @@ async function buyBoots(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     // Radius 1: Tenzing is inside his hut, and any wider radius is satisfied on the doorstep with the shut door in the way.
-    if (!(await walkTo(TILE.TENZING, 1, log))) {
+    if (!(await walkTo(TILE.TENZING, 1, log)) || !(await slotForGift('the Climbing boots', log))) {
         return false;
     }
     const before = Inventory.count(ITEM.CLIMBING_BOOTS);

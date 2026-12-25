@@ -171,7 +171,9 @@ export function waterfallArea(tile: QuestSnapshot['tile']): WaterfallArea {
     const { x, z } = tile;
     if (x >= 2598 && x <= 2620 && z >= 9905 && z <= 9930) return 'raisedRoom';
     if (x >= 2558 && x <= 2572 && z >= 9907 && z <= 9920) return 'puzzleRoom';
-    if (x >= 2490 && x <= 2630 && z >= 9850 && z <= 9950) return 'waterfallDungeon';
+    // Why: the pit under the Barbarian Outpost course and the Grand Tree's mine (up to x 2495) lie on the same underground map west of the dungeon.
+    if (x >= 2546 && x <= 2555 && z >= 9948 && z <= 9955) return 'mainland';
+    if (x >= 2555 && x <= 2630 && z >= 9850 && z <= 9950) return 'waterfallDungeon';
     if (x >= 2500 && x <= 2570 && z >= 9780 && z < 9850) return 'glarialTomb';
     if (x >= 2480 && x <= 2570 && z >= 9500 && z <= 9650) return 'tgvDungeon';
     if (x >= 2505 && x <= 2518 && z >= 3474 && z <= 3486) return 'hudonMound';
