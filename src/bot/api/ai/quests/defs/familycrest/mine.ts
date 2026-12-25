@@ -1,3 +1,4 @@
+import { FOOD_OPTIONS } from '../../../../combat/food.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { Reach } from '../../../../walking/Reach.js';
@@ -10,6 +11,7 @@ import { Locs } from '../../../../locs/Locs.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { findSceneTarget, heldId, settleScene } from '../../exec/prompts.js';
 import { FC_ID, FC_ITEM, FC_LOC, inPerfectGoldZone } from './areas.js';
+import { FC_FOODS } from './supplies.js';
 
 const LEVER_UP = /^the lever is now up\.?$/i;
 const LEVER_DOWN = /^the lever is now down\.?$/i;
@@ -330,6 +332,38 @@ export async function leaveGoldMine(log: (m: string) => void): Promise<boolean> 
 
 export const PERFECT_ORE_NEEDED = 2;
 
+/** Bites one slot may take, as a cake goes in three. */
+const BITES_FOR_SLOT = 3;
+
+/** The weakest food first, but before it what is left of a begun cake, pie or pizza, as a second one begun frees nothing. */
+const SLOT_FOODS = [...FC_FOODS].reverse().sort((a, b) => Number(FOOD_OPTIONS.includes(a)) - Number(FOOD_OPTIONS.includes(b)));
+
+/** The pie dish and the bowl that a pie, a stew or a curry leaves in its slot. */
+const EMPTY_DISHES: readonly number[] = [2313, 1923];
+
+/** Eat one food for the slot an ore needs; false, saying why, when the pack stays full. */
+async function eatForOre(log: (m: string) => void): Promise<boolean> {
+    const dishes = (): number => EMPTY_DISHES.reduce((sum, id) => sum + Inventory.countById(id), 0);
+    let name: string | undefined;
+    for (let bite = 0; bite < BITES_FOR_SLOT && Inventory.isFull(); bite++) {
+        name = SLOT_FOODS.find(food => Inventory.contains(food));
+        if (!name) break;
+        const before = dishes();
+        log(`the pack is full: eating a ${name} for the ore's slot`);
+        if (!(await Inventory.first(name)?.interact('Eat'))) break;
+        await Execution.delayUntil(() => !Inventory.isFull() || dishes() > before, 3000);
+        if (dishes() > before) {
+            await Inventory.items().find(item => EMPTY_DISHES.includes(item.id))?.interact('Drop');
+            await Execution.delayUntil(() => !Inventory.isFull(), 3000);
+        }
+    }
+    if (!Inventory.isFull()) {
+        return true;
+    }
+    log(name ? 'the pack stayed full after eating for the perfect gold ore' : 'the pack is full, with no food left to eat for the perfect gold ore');
+    return false;
+}
+
 // Why: `inzone` tests the player's tile, so a boundary rock mined from outside the box gives ordinary gold ore and the smelt makes the wrong bar.
 
 /** Mine perfect gold. */
@@ -357,6 +391,9 @@ export async function minePerfectGold(log: (m: string) => void): Promise<boolean
             .nearest(), 5);
         if (!rock) {
             continue;
+        }
+        if (!(await eatForOre(log))) {
+            return false;
         }
         const before = heldId(FC_ID.PERFECT_GOLD_ORE);
         if (!(await rock.interact('Mine'))) {
