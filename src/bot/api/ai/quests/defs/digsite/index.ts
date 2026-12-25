@@ -1,10 +1,13 @@
 import { customStep as custom, decideJournalStage, waitStep } from '../../engine/questSteps.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
+import { ITEMS_BY_NAME } from '../../../../../data/itemIndex.js';
 import { questRecord } from '../../data/quests.js';
+import { packHolders, roomDepositFrees, withdrawSlots } from '../../engine/room.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
+import { QuestFood } from '../../food.js';
 import { DIG_ID, DIG_ITEM, DIG_NPC, DIG_TILE, DIG_ZONE, inAltarCave, inDigCave, inShaftWest } from './areas.js';
 import { barrelLeg, blastLeg, chestLeg, leaveCaveStep, mixStep, tabletLeg, westShaftLeg } from './caves.js';
-import { bankedId, heldId, useOnNpcId } from './common.js';
+import { KEEP_IDS, KEEP_LIMIT, bankedId, heldId, useOnNpcId } from './common.js';
 import {
     DELIVER_GREEN,
     DELIVER_ORANGE,
@@ -27,7 +30,8 @@ import {
     kit,
     panUntil,
     pickpocketWorkman,
-    takeSpecimenJar
+    takeSpecimenJar,
+    type BankDraw
 } from './supplies.js';
 
 /** One pickpocketing session ropes both winches. */
@@ -40,6 +44,60 @@ function withdraw(name: string, qty: number, id: number): QuestStep {
 /** Withdraw it when the bank has one, otherwise fall through to the world source. */
 function fromBank(snap: QuestSnapshot, id: number, name: string, qty = 1): QuestStep | null {
     return bankedId(snap, id) > 0 ? withdraw(name, qty, id) : null;
+}
+
+/** What the passed exams left behind: no script asks for a certificate, and the rest was only ever for a student or the Examiner. */
+const EXAM_LEFTOVERS: ReadonlySet<number> = new Set<number>([
+    DIG_ID.CERT_1, DIG_ID.CERT_2, DIG_ID.CERT_3, DIG_ID.PLAIN_LETTER, DIG_ID.STAMPED_LETTER,
+    DIG_ID.ROCK_SAMPLE_GREEN, DIG_ID.ROCK_SAMPLE_ORANGE, DIG_ID.ROCK_SAMPLE_PURPLE,
+    DIG_ID.TRAY_EMPTY, DIG_ID.TRAY_MUD, DIG_ID.CUP_OF_TEA, DIG_ID.UNCUT_OPAL, DIG_ID.OPAL, DIG_ID.CHISEL
+]);
+
+const SURPLUS_CAPS = [...KEEP_LIMIT].map(([id, qty]) => ({ id, qty }));
+
+function foodIds(): number[] {
+    return (ITEMS_BY_NAME.get(QuestFood.name?.trim().toLowerCase() ?? '') ?? []).map(item => item.id);
+}
+
+/** The bank visit that makes `slots` free ones, or null when the pack holds nothing the stage can spare. */
+function roomDeposit(snap: QuestSnapshot, stage: number, slots: number, what: string): QuestStep | null {
+    const foods = foodIds();
+    const keepIds = [...[...KEEP_IDS].filter(id => stage < DIG_STAGE.IMPRESS_EXPERT || !EXAM_LEFTOVERS.has(id)), ...foods];
+    const roomKeep = { foods, caps: SURPLUS_CAPS };
+    return roomDepositFrees(snap, keepIds, roomKeep) > 0
+        ? { kind: 'deposit', keep: [], keepIds, room: slots, roomKeep, bank: DIG_TILE.VARROCK_BANK, reason: `room for ${what}` }
+        : null;
+}
+
+/** A step after the exams that needs `slots` for its finds, or the bank visit that makes them. */
+function withRoom(snap: QuestSnapshot, slots: number, what: string, step: QuestStep): QuestStep {
+    if (snap.freeSlots === undefined || snap.freeSlots >= slots || inDigCave(snap.tile)) {
+        return step;
+    }
+    const room = roomDeposit(snap, DIG_STAGE.IMPRESS_EXPERT, slots, what);
+    if (room) {
+        return room;
+    }
+    const canEat = foodIds().some(id => heldId(snap, id) > 0);
+    return snap.freeSlots > 0 || canEat ? step
+        : waitStep(`no slot for ${what} and nothing to bank or eat for one: ${packHolders(snap.inv)}`);
+}
+
+// Why: a withdrawal into a full pack brings nothing and is asked for again, and the food runs low in a full pack too.
+
+/** A bank draw, or the bank visit that first makes its slots; null when not one of its lines can come in. */
+function drawWithRoom(snap: QuestSnapshot, stage: number, draw: BankDraw): QuestStep | null {
+    const slots = (items: BankDraw['items']): number => withdrawSlots(items, snap.invIds ?? new Map());
+    const need = slots(draw.items);
+    if (snap.freeSlots === undefined || snap.freeSlots >= need) {
+        return draw;
+    }
+    const room = roomDeposit(snap, stage, need, draw.items.map(item => item.name).join(' and '));
+    if (room || snap.freeSlots > 0) {
+        return room ?? draw;
+    }
+    const items = draw.items.filter(item => slots([item]) === 0);
+    return items.length > 0 ? { ...draw, items } : null;
 }
 
 function useOnExpert(itemId: number, name: string, expect: () => boolean): QuestStep {
@@ -153,8 +211,8 @@ function impressPlan(snap: QuestSnapshot): QuestStep {
             ?? custom('pickpocket the workmen for a specimen brush', log =>
                 pickpocketWorkman(() => Inventory.countById(DIG_ID.SPECIMEN_BRUSH) > 0, log));
     }
-    return custom('dig the level 3 site for a find', log =>
-        digUntil(DIG_ZONE.LEVEL3, () => Inventory.countById(DIG_ID.TALISMAN) > 0, log));
+    return withRoom(snap, 1, "the dig's finds", custom('dig the level 3 site for a find', log =>
+        digUntil(DIG_ZONE.LEVEL3, () => Inventory.countById(DIG_ID.TALISMAN) > 0, log)));
 }
 
 /** Stage 6: 4 chemicals, 2 of them out of the shaft and the river bank. */
@@ -183,7 +241,7 @@ function compoundPlan(snap: QuestSnapshot, underground: boolean): QuestStep {
         if (underground) {
             return inShaftWest(snap.tile) ? westShaftLeg(needKey, needRoot) : leaveCaveStep();
         }
-        return ropeStep(snap) ?? westShaftLeg(needKey, needRoot);
+        return ropeStep(snap) ?? withRoom(snap, Number(needKey) + Number(needRoot), "the shaft's finds", westShaftLeg(needKey, needRoot));
     }
     if (underground) {
         return leaveCaveStep();
@@ -231,8 +289,8 @@ function compoundPlan(snap: QuestSnapshot, underground: boolean): QuestStep {
                 return trowel;
             }
             return fromBank(snap, DIG_ID.CHARCOAL, DIG_ITEM.CHARCOAL)
-                ?? custom('dig the training site for charcoal', log =>
-                    digUntil(DIG_ZONE.TRAINING, () => Inventory.countById(DIG_ID.CHARCOAL) > 0, log));
+                ?? withRoom(snap, 1, 'the charcoal', custom('dig the training site for charcoal', log =>
+                    digUntil(DIG_ZONE.TRAINING, () => Inventory.countById(DIG_ID.CHARCOAL) > 0, log)));
         }
         return mixStep('grind the charcoal to a powder', DIG_ID.CHARCOAL, DIG_ID.PESTLE, DIG_ID.GROUND_CHARCOAL);
     }
@@ -306,7 +364,7 @@ function plan(snap: QuestSnapshot, stage: number, underground: boolean): QuestSt
             if (rope) {
                 return rope;
             }
-            return tabletLeg();
+            return withRoom(snap, 1, 'the stone tablet', tabletLeg());
         }
 
         default:
@@ -325,11 +383,13 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
     }
     const underground = inDigCave(snap.tile);
     // Why: coins and food are the module's own business here, and a shaft has no booth to draw them from.
-    const supplies = underground ? null : kit(snap);
+    const topUp = underground ? null : kit(snap);
+    const supplies = topUp && drawWithRoom(snap, stage, topUp);
     if (supplies) {
         return supplies;
     }
-    return plan(snap, stage, underground);
+    const step = plan(snap, stage, underground);
+    return step.kind === 'withdraw' ? drawWithRoom(snap, stage, step) ?? step : step;
 }
 
 function region(snap: QuestSnapshot): string {

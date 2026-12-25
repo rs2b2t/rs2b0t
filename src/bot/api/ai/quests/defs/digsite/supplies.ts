@@ -15,7 +15,7 @@ import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { findSceneTarget, driveChoice, settleScene } from '../../exec/prompts.js';
 import { QuestFood } from '../../food.js';
 import { DIG_ID, DIG_ITEM, DIG_LOC, DIG_NPC, DIG_SOIL_IDS, DIG_TILE } from './areas.js';
-import { dropSpoil, driveUntilHeld, heldId, locByIdAction, locByIds, npcById, talkToNpcId, walkTo } from './common.js';
+import { dropSpoil, driveUntilHeld, heldId, locByIdAction, locByIds, npcById, slotFor, talkToNpcId, walkTo } from './common.js';
 
 /** Coin low-water mark and top-up. Nothing here costs more than 20gp; the float covers a death. */
 const COIN_LOW = 200;
@@ -41,10 +41,12 @@ export function resetDigsiteState(): void {
     DigsiteState.teaWanted = false;
 }
 
+export type BankDraw = Extract<QuestStep, { kind: 'withdraw' }>;
+
 // Why: `ownsInventory` opts the module out of the engine's coin and food withdrawal, so both are drawn here.
 
 /** The coin and food top-up, or null when the pack is ready. */
-export function kit(snap: QuestSnapshot): QuestStep | null {
+export function kit(snap: QuestSnapshot): BankDraw | null {
     const coinsHeld = heldId(snap, DIG_ID.COINS);
     const coinsBanked = snap.bankKnown ? (snap.bankIds?.get(DIG_ID.COINS) ?? 0) : 0;
     const needCoins = coinsHeld < COIN_LOW && coinsBanked > 0;
@@ -352,6 +354,9 @@ export async function digUntil(zone: DigZone, want: () => boolean, log: (m: stri
         await driveChoice([], log);
         await Modals.closeIfOpen();
         await dropSpoil(log, SPOIL_FREE);
+        if (!(await slotFor('the next find', log))) {
+            return want();
+        }
         const trowel = Inventory.items().find(i => i.id === DIG_ID.TROWEL);
         if (!trowel) {
             log('no trowel in the pack to dig with');

@@ -15,6 +15,7 @@ import {
     driveUntilHeld,
     locByIdAction,
     locByIds,
+    slotFor,
     talkToNpcId,
     useOnLocIds,
     walkTo
@@ -108,7 +109,11 @@ export function westShaftLeg(needKey: boolean, needRoot: boolean): QuestStep {
                 }
             }
             let progressed = false;
+            let full = false;
             if (needKey && Inventory.countById(DIG_ID.CHEST_KEY) === 0) {
+                full = !(await slotFor("the workman's key", log));
+            }
+            if (needKey && !full && Inventory.countById(DIG_ID.CHEST_KEY) === 0) {
                 await talkToNpcId(DIG_NPC.CAVE_WORKMAN, DIG_TILE.CAVE_WORKMAN, KEY_PREFER, log);
                 await driveUntilHeld(() => Inventory.countById(DIG_ID.CHEST_KEY) > 0, KEY_PREFER, log, 30_000);
                 progressed = Inventory.countById(DIG_ID.CHEST_KEY) > 0;
@@ -116,13 +121,15 @@ export function westShaftLeg(needKey: boolean, needRoot: boolean): QuestStep {
                     log('the cave workman kept his key this pass');
                 }
             }
-            if (needRoot && Inventory.countById(DIG_ID.ARCENIA_ROOT) === 0) {
-                progressed = (await grabArcenia(log)) || progressed;
+            if (needRoot && !full && Inventory.countById(DIG_ID.ARCENIA_ROOT) === 0) {
+                full = !(await slotFor('the arcenia root', log));
+                progressed = (!full && await grabArcenia(log)) || progressed;
             }
             const stillNeeds = (needKey && Inventory.countById(DIG_ID.CHEST_KEY) === 0)
                 || (needRoot && Inventory.countById(DIG_ID.ARCENIA_ROOT) === 0);
-            if (!stillNeeds && !(await climbOutOfCave(log))) {
-                log('the shaft work is done but the climb out did not land — retrying next pass');
+            // Why: only the bank makes room in a pack with nothing to eat, so a full one leaves the shaft too.
+            if ((full || !stillNeeds) && !(await climbOutOfCave(log))) {
+                log(`the ${full ? 'pack is full' : 'shaft work is done'} but the climb out did not land — retrying next pass`);
             }
             return progressed;
         }
@@ -360,6 +367,10 @@ export function tabletLeg(): QuestStep {
             const tablet = await findSceneTarget(() => GroundItems.query().where(g => g.id === DIG_ID.STONE_TABLET).within(8).nearest());
             if (!tablet) {
                 log('no stone tablet within eight tiles of (3374,9747)');
+                return false;
+            }
+            if (!(await slotFor('the stone tablet', log))) {
+                await climbOutOfCave(log);
                 return false;
             }
             if (!(await tablet.interact('Take'))) {
