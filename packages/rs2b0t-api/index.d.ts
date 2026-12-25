@@ -176,6 +176,8 @@ export class Npc implements Interactable, Locatable {
     readonly size: number;
     readonly inCombat: boolean;
     readonly health: number;
+    /** Max/known health; 0 means the client has not been told this NPC's health yet, not that it is dead. */
+    readonly totalHealth: number;
     tile(): Tile;
     networkTile(): Tile;
     distance(): number;

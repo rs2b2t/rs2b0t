@@ -5,14 +5,14 @@
 
 # Bundled scripts
 
-- Scripts: 79. Categories: 22.
+- Scripts: 80. Categories: 22.
 - Source: [`src/bot/scripts/`](../src/bot/scripts/). API: [scripting API](API.md).
 - Settings are the parameters the panel exposes before a script starts.
 
 ## Contents
 
 - [Agility](#agility) — 4
-- [Combat](#combat) — 15
+- [Combat](#combat) — 16
 - [Cooking](#cooking) — 2
 - [Crafting](#crafting) — 8
 - [Firemaking](#firemaking) — 1
@@ -218,6 +218,24 @@ Train Ranged or Magic on the four caged greater demons in the Gu'Tanoth Ogre Enc
 | `runeBuffer` | number (0–2000) | `300` | Spare runes per type |
 | `leaveVia` | string | `"teleport"` | Leave the dungeon by — one of: Watchtower teleport, Walk out of the Enclave |
 | `logDetail` | string | `"Normal"` | Log detail — one of: Normal, Verbose |
+
+### CannonRanger
+
+Cannon + rapid ranged XP at the Combat Training Camp ogres — places the Dwarf multicannon outside the cage, keeps it loaded, banks before decay and picks the best bow/arrows in the bank
+
+- Tags: `combat`, `ranged`, `cannon`, `dwarf cannon`, `ogres`, `training camp`
+
+| Setting | Type | Default | Notes |
+|---|---|---|---|
+| `cannonTile` | tile | `{"x":2528,"z":3371,"level":0}` | Cannon centre tile |
+| `standTile` | tile | `{"x":2528,"z":3371,"level":0}` | Safespot tile |
+| `bankTile` | tile | `{"x":2616,"z":3332,"level":0}` | Bank stand tile |
+| `bow` | string | `"Best available"` | Bow — one of: Best available, Magic shortbow, Yew shortbow, Maple shortbow, Willow shortbow, Oak shortbow, Shortbow, Magic longbow, Yew longbow, Maple longbow, Willow longbow, Oak longbow, Longbow |
+| `ammo` | string | `"Best available"` | Arrows — one of: Best available, Dragon arrow, Rune arrow, Adamant arrow, Mithril arrow, Steel arrow, Iron arrow, Bronze arrow |
+| `ammoQuantity` | number (100–100000) | `5000` | Rune arrows per trip |
+| `cannonballs` | number (30–100000) | `5000` | Cannonballs per trip |
+| `rebuildMinutes` | number (5–24) | `18` | Rebuild cannon every N minutes |
+| `diagnostics` | boolean | `false` | Log cannon details |
 
 ### ChaosDruidKiller
 
