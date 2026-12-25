@@ -27,6 +27,7 @@ import { DS_ID, DS_ITEM, DS_LOC, DS_NPC, SHIP_PRICE, SHIP_REPAIR, WORMBRAIN_PRIC
 import { DRAGON_STAGE, describeJournal, readDragonProgress } from './journal.js';
 import { MazeRun, heldById, inMaze, leaveMaze, lootChest, mazeSceneLoaded } from './maze.js';
 import { SUPPLY_GATHERS, SUPPLY_TOOLS, atPlankSpawns, smithNails } from './supplies.js';
+import { nearestPlace, shortestRoad, type ErrandRoad, type Place } from './road.js';
 
 const GUILDMASTER: NpcStop = {
     npc: 'Guild master', anchor: DS_NPC.GUILDMASTER.translate(0, -1), leash: 8,
@@ -560,9 +561,6 @@ async function killElvarg(log: (m: string) => void): Promise<boolean> {
 // Why: Crandor has no bank and no boat after the kill, so the wall is the way home.
 // Why: both gate leaves are angle 0, so check_axis_locactive reads the lair's own column as "entering" and the lock only guards the way in.
 
-/** Get off the island once Elvarg is dead. */
-async function leaveCrandor(log: (m: string) => void): Promise<boolean> {
-    const here = Game.tile();
 const DRAGON_FOODS = ['Shark', 'Lobster', 'Swordfish', 'Tuna', 'Salmon', 'Trout'];
 
 /** Eats while no bite is wasted. */
@@ -584,12 +582,12 @@ async function eatUp(log: (m: string) => void): Promise<void> {
 // Why: her death sets the account down outside her gate with what the fight left of its food, and aggressive lesser demons stand on the way to the wall.
 // Why: only a finished quest goes by teleport; before that the wall is walked, as opening it from this side is what lets the account back in.
 
+/** Get off the island once Elvarg is dead. */
+async function leaveCrandor(log: (m: string) => void): Promise<boolean> {
+    const here = Game.tile();
     if (!here || !onCrandor(here)) {
         return true;
     }
-    if (inElvargLair(here)) {
-        if (!(await walk(DS_LOC.ELVARG_GATE_INSIDE, log, 0)) || !(await mazeSceneLoaded())) {
-            return false;
     if (Quests.status('Dragon Slayer') === 'complete') {
         await Modals.closeIfOpen();
         if (await WalkOut.teleportOut(here, null, log)) {
@@ -597,6 +595,9 @@ async function eatUp(log: (m: string) => void): Promise<void> {
         }
         await eatUp(log);
     }
+    if (inElvargLair(here)) {
+        if (!(await walk(DS_LOC.ELVARG_GATE_INSIDE, log, 0)) || !(await mazeSceneLoaded())) {
+            return false;
         }
         const gate = Locs.query().name('Gate').action('Open').within(4).nearest();
         if (!gate) {
@@ -747,17 +748,69 @@ function bankedPieces(snap: QuestSnapshot): { name: string; qty: number; id: num
     return want.map(id => ({ name: id === DS_ID.MAP ? DS_ITEM.MAP : DS_ITEM.MAP_PART, qty: 1, id }));
 }
 
-/** The next leg toward the Crandor map while none is owned: Melzar's Maze, the Oracle's chest, Wormbrain, then the join. */
+/** What the walk to the Oracle's chest still leads over; what the bank holds comes out of it on the way. */
+function oracleRoad(snap: QuestSnapshot): Place[] {
+    const over: Place[] = [];
+    const bowl = anywhere(snap, DS_ID.UNFIRED_BOWL);
+    if (!anywhere(snap, DS_ID.LOBSTER_POT)) over.push('sarim');
+    if (!anywhere(snap, DS_ID.MIND_BOMB)) over.push('falador');
+    if (!bowl && !clayHeld(snap)) over.push('falador', 'clay');
+    if (!anywhere(snap, DS_ID.SILK)) over.push('varrock');
+    if (!bowl) over.push('wheel');
+    if (!hasFlag(snap.progress, 'asked-oracle')) over.push('oracle');
+    return [...over, 'door'];
+}
+
+const needsShield = (snap: QuestSnapshot): boolean => snap.progress?.stage === DRAGON_STAGE.SPOKEN_OZIACH
+    && !hasFlag(snap.progress, 'has-shield') && !anywhere(snap, DS_ID.SHIELD);
+
+// Why: the maze and the Oracle's room are one-way inside, so one that is begun is finished; between them the three pieces and the Duke's shield need nothing of each other.
+
+/** What is still to be fetched for the map and the voyage, in the order that walks least from here. */
+function errands(snap: QuestSnapshot): readonly ErrandRoad[] {
+    const open: ErrandRoad[] = [];
+    if (!anywhere(snap, DS_ID.MAP_MELZAR)) open.push({ errand: 'maze', over: ['maze'] });
+    if (!anywhere(snap, DS_ID.MAP_ORACLE)) open.push({ errand: 'oracle', over: oracleRoad(snap) });
+    if (!anywhere(snap, DS_ID.MAP_WORMBRAIN)) {
+        const ready = (snap.inv.get('coins') ?? 0) >= WORMBRAIN_PRICE;
+        // An account still short of his price does the rest first.
+        const affords = ready || !snap.bankKnown || (snap.inv.get('coins') ?? 0) + snap.bankCoins >= WORMBRAIN_PRICE + 1000;
+        if (affords || open.length === 0) {
+            open.push({ errand: 'wormbrain', over: ready ? ['wormbrain'] : ['bank', 'wormbrain'] });
+        }
+    }
+    if (open.length === 0) {
+        return open;
+    }
+    if (needsShield(snap)) open.push({ errand: 'shield', over: ['duke'] });
+    const inside = inMaze(snap.tile) ? 'maze' : inOracleChestRoom(snap.tile) ? 'oracle' : null;
+    const begun = open.find(road => road.errand === inside);
+    return begun ? [begun] : shortestRoad(snap.tile ? nearestPlace(snap.tile) : 'edgeville', open);
+}
+
+/** The coins for Wormbrain, and with them the ship's while the account owns both: she is bought soon after. */
+function wormbrainCoins(snap: QuestSnapshot): QuestStep | null {
+    const both = WORMBRAIN_PRICE + SHIP_PRICE;
+    const owned = (snap.inv.get('coins') ?? 0) + snap.bankCoins;
+    const shipAhead = snap.progress?.stage === DRAGON_STAGE.SPOKEN_OZIACH && owned >= both + 1000;
+    return coinsShort(snap, WORMBRAIN_PRICE) && coinsShort(snap, shipAhead ? both : WORMBRAIN_PRICE);
+}
+
+/** The next leg toward the ship while no Crandor map is owned; the pieces are joined as soon as all three are there. */
 function mapPieces(snap: QuestSnapshot): QuestStep {
-    if (!anywhere(snap, DS_ID.MAP_MELZAR)) {
+    const next = errands(snap)[0]?.errand;
+    if (next === 'shield') {
+        return talkTo(DUKE);
+    }
+    if (next === 'maze') {
         return custom("Melzar's Maze", log => maze.step(log));
     }
-    if (!anywhere(snap, DS_ID.MAP_ORACLE)) {
+    if (next === 'oracle') {
         // Why: asking her sets dragon_oracle to 2, which is what prints the rhyme, and going through her door sets it to 3, which stops printing it.
         // Why: the journal flag therefore goes out again the moment the door is used and cannot gate this on its own.
         // Why: holding all four charms is the honest test, as the door eats them, and standing past it is the one place their absence proves nothing.
         if (!inOracleChestRoom(snap.tile)) {
-            const charms = stock(snap, ORACLE_CHARMS);
+            const charms = stock(snap, clayHeld(snap) ? SILK_FIRST : ORACLE_CHARMS);
             if (charms) {
                 return charms;
             }
@@ -767,12 +820,8 @@ function mapPieces(snap: QuestSnapshot): QuestStep {
         }
         return custom('the chest under Ice Mountain', oracleChest);
     }
-    if (!anywhere(snap, DS_ID.MAP_WORMBRAIN)) {
-        const short = coinsShort(snap, WORMBRAIN_PRICE);
-        if (short) {
-            return short;
-        }
-        return custom('buy the map piece from Wormbrain', buyMapFromWormbrain);
+    if (next === 'wormbrain') {
+        return wormbrainCoins(snap) ?? custom('buy the map piece from Wormbrain', buyMapFromWormbrain);
     }
     return custom('join the map pieces', combineMap);
 }
@@ -840,6 +889,10 @@ function gearUp(snap: QuestSnapshot): QuestStep | null {
         }
         return talkTo(DUKE);
     }
+    const jewel = bestEscapeJewellery(snap.invIds ?? new Map()) ? null : bestEscapeJewellery(snap.bankIds ?? new Map());
+    if (jewel && snap.freeSlots !== 0) {
+        return { kind: 'withdraw', items: [{ name: jewel.name, qty: 1, id: jewel.id }] };
+    }
     // Why: the shield is worn so its slot is free for food, and the 3-fish float is sized for walking between banks, which Crandor has none of.
     const food = QuestFood.name;
     if (food) {
@@ -871,6 +924,11 @@ const ORACLE_CHARMS: readonly Want[] = [
     bought(DS_ID.SILK, DS_ITEM.SILK)
 ];
 
+// Why: the clay comes from the rocks south-west of Varrock, and Thessalia's counter lies between them and the potter's wheel; the wheel first is that way twice.
+const SILK_FIRST: readonly Want[] = [ORACLE_CHARMS[0], ORACLE_CHARMS[1], ORACLE_CHARMS[3], ORACLE_CHARMS[2]];
+
+const clayHeld = (snap: QuestSnapshot): boolean => (snap.inv.get('clay') ?? 0) + (snap.inv.get('soft clay') ?? 0) > 0;
+
 // Why: the engine's own provisioning walks record.items on every session start and after every death, so anything the quest eats is stocked here, bank first, at the leg that eats it.
 /** The step that brings the pack one item closer to `wants`, or null once it holds them all. */
 function stock(snap: QuestSnapshot, wants: readonly Want[]): QuestStep | null {
@@ -893,10 +951,6 @@ function stock(snap: QuestSnapshot, wants: readonly Want[]): QuestStep | null {
 /** The next thing the hull needs that the pack lacks, or null once hammer, nails and planks are all aboard. */
 function hullErrand(snap: QuestSnapshot): QuestStep | null {
     // Why: a hole takes one plank and four nails together, as lady_lumbridge.rs2 inv_dels both, so what is owed is four nails per plank still to be placed and never the twelve the hull costs.
-    const jewel = bestEscapeJewellery(snap.invIds ?? new Map()) ? null : bestEscapeJewellery(snap.bankIds ?? new Map());
-    if (jewel && snap.freeSlots !== 0) {
-        return { kind: 'withdraw', items: [{ name: jewel.name, qty: 1, id: jewel.id }] };
-    }
     // Why: measured against the total, the first patched hole reads as eight missing nails and the bot walks back to the Dwarven Mine with the hull still open.
     // Why: the pack is the ruler and the bank is not, once a plank is carried it is one hole's worth of work, and a spare left in the bank must not inflate the count back to a full hull.
     const planksHeld = heldId(snap, DS_ID.PLANK);
@@ -977,7 +1031,6 @@ export function decide(snap: QuestSnapshot): QuestStep {
         if (key === 'nowhere') {
             return custom(`get the briefing from Oziach — ${describeJournal()} mazekey=${key}`, talkOziach);
         }
-        // Why: each piece sits behind a one-way trip, so the map comes first and in one pass; errands in between left the maze half-run.
         const banked = bankedPieces(snap);
         if (banked.length > 0 && !heldById(DS_ID.MAP)) {
             return { kind: 'withdraw', items: banked };
@@ -985,8 +1038,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
         if (!anywhere(snap, DS_ID.MAP)) {
             return mapPieces(snap);
         }
-        // Then the shield, on the way past Lumbridge to the docks.
-        if (!hasFlag(snap.progress, 'has-shield') && !anywhere(snap, DS_ID.SHIELD)) {
+        if (needsShield(snap)) {
             return talkTo(DUKE);
         }
         const forShip = coinsShort(snap, SHIP_PRICE);
@@ -1058,6 +1110,8 @@ export const dragonslayer: QuestModule = {
         'dragonfire shield', "wizard's mind bomb", 'unfired bowl', 'lobster pot', 'silk',
         // Food too: the maze, Crandor and the lair are one-way, with no bank trip from inside.
         'shark', 'lobster', 'swordfish', 'tuna', 'salmon', 'trout',
+        // For the way home from Elvarg.
+        'ring of dueling', 'amulet of glory', 'games necklace',
         ...SUPPLY_TOOLS
     ],
     sustain: { foods: DRAGON_FOODS, eatBelowHp: 0.65 },
