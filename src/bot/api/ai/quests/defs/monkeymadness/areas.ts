@@ -384,8 +384,13 @@ export const CRASH_ROUND: readonly NpcStop[] = [WAYDAR_CRASH, LUMDO_CRASH, WAYDA
 export const GARKOR: NpcStop = { npc: 'Garkor', anchor: MM_TILE.garkor, leash: 8, prefer: ['What should I do now?'] };
 export const ZOOKNOCK: NpcStop = { npc: 'Zooknock', anchor: MM_TILE.zooknock, leash: 8, prefer: ['What do we need for the monkey amulet?', "I'll be back later."] };
 // Why: `zooknock_amuletlost` resets every part he holds, so it is only ever asked once the pack, the body and the bank hold none of the amulet's work.
-export const ZOOKNOCK_LOST: NpcStop = { ...ZOOKNOCK, prefer: ["I've lost the monkey amulet...", 'Yes'] };
-export const ZOOKNOCK_ANOTHER: NpcStop = { ...ZOOKNOCK, prefer: ['Can you make another monkey talisman?', 'Yes'] };
+// Why: told once, he collects for it and offers his list of parts in the line's place; the list ends the talk, and the parts go over all the same.
+export const ZOOKNOCK_LOST: NpcStop = {
+    ...ZOOKNOCK, prefer: ["I've lost the monkey amulet...", 'Yes', 'What do we need for the monkey amulet?', "I'll be back later."]
+};
+export const ZOOKNOCK_ANOTHER: NpcStop = {
+    ...ZOOKNOCK, prefer: ['Can you make another monkey talisman?', 'Yes', 'What do we need for the monkey talisman?', "I'll be back later."]
+};
 export const WAYMOTTIN: NpcStop = { npc: 'Waymottin', anchor: MM_TILE.zooknock, leash: 8, prefer: [] };
 export const CHILD_BORROW = 'Wow - can I borrow it?';
 export const CHILD_HOW = 'How are you today?';
