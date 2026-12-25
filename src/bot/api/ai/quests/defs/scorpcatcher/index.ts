@@ -1,9 +1,10 @@
 // docs/QUESTS.md
 import { customStep, journalStep, talkTo, waitStep } from '../../engine/questSteps.js';
+import { Quests } from '../../../../ui/questlog/Quests.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { questRecord } from '../../data/quests.js';
 import { questFoodNames } from '../../food.js';
-import { TAVERLEY_FOODS, taverleySupplies } from './supplies.js';
+import { TAVERLEY_FOODS, taverleyShield, taverleySupplies } from './supplies.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { BARCRAWL_CARD, BARCRAWL_GP } from '../../barcrawl/BarcrawlLogic.js';
 import {
@@ -26,7 +27,7 @@ function firstCage(counts: ReadonlyMap<number, number> | undefined): number | un
 
 // Why: Thormac replaces a cage only when none exists in inventory or bank, so withdraw banked cages first.
 
-export function decide(snap: QuestSnapshot): QuestStep {
+export function decide(snap: QuestSnapshot, dragonSlayerDone = (): boolean => Quests.status('Dragon Slayer') === 'complete'): QuestStep {
     const journal = journalStep(snap.journal);
     if (journal) return journal;
     if (snap.journal === 'notStarted') {
@@ -62,6 +63,8 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (next === undefined) {
         return talkTo(THORMAC);
     }
+    const shield = next === 'a' ? taverleyShield(snap, dragonSlayerDone) : null;
+    if (shield) return shield;
     const supply = next === 'a' ? taverleySupplies(snap, questFoodNames(TAVERLEY_FOODS)) : null;
     if (supply) return supply;
     if (next === 'b' && (snap.inv.get(BARCRAWL_CARD.toLowerCase()) ?? 0) === 0) {
@@ -100,9 +103,9 @@ export const scorpcatcher: QuestModule = {
     food: FOOD_FLOAT,
     // Why: the 10-bar barcrawl is the only way past the outpost gate and the Karamja antipoison is 2 ferry fares on top, both from the engine's coin float.
     coinFloat: Math.max(1000, BARCRAWL_GP * 2 + ANTIPOISON_GP),
-    tools: [CAGE_NAME, SC_ITEM.DUSTY_KEY, SC_ITEM.JAIL_KEY, BARCRAWL_CARD, ...ANTIPOISON_DOSES],
+    tools: [CAGE_NAME, SC_ITEM.DUSTY_KEY, SC_ITEM.JAIL_KEY, SC_ITEM.DRAGON_SHIELD, BARCRAWL_CARD, ...ANTIPOISON_DOSES],
     sustain: { foods: TAVERLEY_FOODS, eatBelowHp: 0.6 },
     readProgress: readScorpionProgress,
     warnReadiness,
-    decide
+    decide: snap => decide(snap)
 };
