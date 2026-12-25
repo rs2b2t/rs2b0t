@@ -2,10 +2,11 @@ import { customStep, journalStep, talkTo } from '../engine/questSteps.js';
 import { Execution } from '../../../execution/Execution.js';
 import { Inventory } from '../../../inventory/Inventory.js';
 import { GroundItems } from '../../../grounditems/GroundItems.js';
-import { Locs } from '../../../locs/Locs.js';
+import { Locs, type Loc } from '../../../locs/Locs.js';
 import { Npcs } from '../../../npcs/Npcs.js';
 import Tile from '../../../../geometry/Tile.js';
 import { talkThrough, walkWithHops, type NpcStop } from '../exec/primitives.js';
+import { driveUntil } from '../exec/prompts.js';
 import { bankedId, type QuestModule, type QuestSnapshot, type QuestStep } from '../engine/types.js';
 import { questRecord } from '../data/quests.js';
 import { WIZARD_HOPS } from './runemysteries.js';
@@ -24,12 +25,20 @@ const GHOST_PREFER = ['Yep, now tell me what the problem is.'];
 const COFFIN_STAND = new Tile(3250, 3193, 0);
 const SKULL_TILE = new Tile(3120, 9565, 0);
 
-async function ensureCoffinOpen(_log: (m: string) => void): Promise<void> {
-    const shut = Locs.query().name('Coffin').action('Open').within(6).nearest();
-    if (shut) {
-        await shut.interact('Open');
-        await Execution.delayTicks(2);
+/** Longest the lid takes: the walk up to it, the animation and the swapped loc. */
+const LID_MS = 5000;
+
+const coffin = (op: 'Open' | 'Close'): Loc | null => Locs.query().name('Coffin').action(op).within(6).nearest();
+
+// Why: `[oploc1,shutghostcoffin]` waits out the walk and the animation before it swaps the loc, and a skull used on the shut lid gets "Maybe I should open it first." and stays in the pack.
+
+/** Open the coffin; true once the open one stands there. */
+async function ensureCoffinOpen(): Promise<boolean> {
+    const shut = coffin('Open');
+    if (shut && !(await shut.interact('Open'))) {
+        return false;
     }
+    return Execution.delayUntil(() => coffin('Close') !== null, LID_MS);
 }
 
 async function grabSkull(log: (m: string) => void): Promise<boolean> {
@@ -54,7 +63,7 @@ async function ghostAndSkull(log: (m: string) => void): Promise<boolean> {
     if (!(await walkWithHops(COFFIN_STAND, 2, WIZARD_HOPS, log))) {
         return false;
     }
-    await ensureCoffinOpen(log);
+    await ensureCoffinOpen();
     if (!Npcs.query().name('Restless ghost').within(8).nearest()) {
         log('no ghost after opening the coffin — re-check next loop');
         return false;
@@ -72,16 +81,20 @@ async function returnSkull(log: (m: string) => void): Promise<boolean> {
     if (!(await walkWithHops(COFFIN_STAND, 2, WIZARD_HOPS, log))) {
         return false;
     }
-    await ensureCoffinOpen(log);
-    const coffin = Locs.query().name('Coffin').within(6).nearest();
+    if (!(await ensureCoffinOpen())) {
+        log('the coffin did not open, trying again');
+        return false;
+    }
+    const open = coffin('Close');
     const skull = Inventory.first(SKULL);
-    if (!coffin || !skull) {
+    if (!open || !skull) {
         return false;
     }
-    if (!(await skull.useOn(coffin))) {
+    if (!(await skull.useOn(open))) {
         return false;
     }
-    return Execution.delayUntil(() => !Inventory.contains(SKULL), 8000);
+    // Why: the script takes the skull only once "You put the skull in the coffin." is clicked away.
+    return driveUntil(() => !Inventory.contains(SKULL), [], log, 8000);
 }
 
 export function decide(snap: QuestSnapshot): QuestStep {

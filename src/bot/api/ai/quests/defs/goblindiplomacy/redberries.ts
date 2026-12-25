@@ -1,3 +1,4 @@
+import type { WorldTile } from '../../../../../adapter/ClientAdapter.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
@@ -10,12 +11,16 @@ const SHOP = { npc: 'Wydin', anchor: new Tile(3014, 3204, 0) };
 const RESTOCK_TICKS = 100;
 const SPAWNS = [new Tile(3267, 3371, 0), new Tile(3271, 3366, 0), new Tile(3278, 3374, 0)];
 
+/** True beside the bushes southeast of Varrock, where nobody walks to the shop first. */
+export function nearRedberrySpawns(here: WorldTile | null): boolean {
+    return here !== null && here.level === 0 && SPAWNS[0]!.distanceTo(here) <= 24;
+}
+
 export async function acquireRedberries(log: (message: string) => void): Promise<boolean> {
     const before = Inventory.count('Redberries');
     if (before >= 3) return true;
     if (EventSignal.pending() || Inventory.isFull()) return false;
-    const here = Game.tile();
-    if (!here || here.level !== 0 || SPAWNS[0]!.distanceTo(here) > 24) {
+    if (!nearRedberrySpawns(Game.tile())) {
         await executeStep({ kind: 'buy', item: 'Redberries', qty: 3 - before, shop: SHOP, estGp: 60 }, [], log);
         if (Inventory.count('Redberries') >= 3) return true;
         log(`Wydin supplied ${Inventory.count('Redberries') - before} redberries; gathering the remaining berries southeast of Varrock`);

@@ -29,6 +29,7 @@ import {
     takeKeyPrint
 } from './key.js';
 import { PURSE_FLOOR, PURSE_TOP, scanBank, sourceCoins } from './supplies.js';
+import { QUEST_RATIONS } from '../../food.js';
 
 type Leg = (snap: QuestSnapshot) => QuestStep | null;
 
@@ -133,6 +134,9 @@ export const princeali: QuestModule = {
     record: questRecord('prince'),
     bank: PA_TILE.DRAYNOR_BANK,
     ownsInventory: true,
+    // Why: only a low account draws food for the jail guards, in guardRations, so nobody is sent to fetch any for this quest.
+    food: 0,
+    sustain: { foods: QUEST_RATIONS, eatBelowHp: 0.5 },
     readProgress: readPrinceProgress,
     decide
 };

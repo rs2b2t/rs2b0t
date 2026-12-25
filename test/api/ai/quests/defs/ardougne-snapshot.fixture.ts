@@ -13,7 +13,7 @@ export function ardougneSnapshot(
         invIds: overrides.invIds ?? new Map(),
         worn: overrides.worn ?? new Set(),
         wornIds: overrides.wornIds ?? new Set(),
-        noProgress,
+        noProgress: overrides.noProgress ?? noProgress,
         bankCoins: overrides.bankCoins ?? 0,
         stage: overrides.stage,
         progress: overrides.progress,

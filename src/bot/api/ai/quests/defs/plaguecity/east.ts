@@ -14,6 +14,10 @@ const START_PREFER = ["What's happened to her?", 'Can I help find her?'];
 /** How many pours the garden takes from a standing start. */
 const POURS = 4;
 
+/** The last steps to the fountain and the filling. */
+const FILL_MS = 1_800;
+const FILL_TRIES = 5;
+
 export async function talkAt(
     npc: string,
     near: Tile,
@@ -53,6 +57,8 @@ export async function fillBuckets(log: (m: string) => void): Promise<boolean> {
     }
     await settleScene();
     let filled = 0;
+    // Why: the filling holds the player for the rest of its tick, so a use sent right after it is dropped without a word; it is sent again instead of waited for.
+    let silent = 0;
     while (heldId(PC_ITEM.BUCKET.id) > 0 && filled < POURS) {
         const before = heldId(PC_ITEM.BUCKET_WATER.id);
         const fountain = Locs.query().name('Fountain').within(8).nearest();
@@ -63,10 +69,12 @@ export async function fillBuckets(log: (m: string) => void): Promise<boolean> {
         if (!(await bucket.useOn(fountain))) {
             break;
         }
-        if (!(await Execution.delayUntil(() => heldId(PC_ITEM.BUCKET_WATER.id) > before, 8000))) {
+        if (await Execution.delayUntil(() => heldId(PC_ITEM.BUCKET_WATER.id) > before, FILL_MS)) {
+            filled++;
+            silent = 0;
+        } else if (++silent >= FILL_TRIES) {
             break;
         }
-        filled++;
     }
     log(`filled ${filled} bucket(s) at the Ardougne fountain`);
     return filled > 0;

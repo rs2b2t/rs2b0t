@@ -4,7 +4,8 @@ import {
     knownDangerZone,
     knownDangerZoneIds,
     resolveDangerZones,
-    tileInDangerZones
+    tileInDangerZones,
+    type DangerZoneRect
 } from '#/bot/event/webwalk/data/dangerZones.js';
 import { PathFinder } from '#/bot/event/webwalk/PathFinder.js';
 import { twoLevelCollisionPack } from '../../fixtures/two-level-collision-pack.js';
@@ -59,6 +60,8 @@ describe('tileInDangerZones', () => {
 });
 
 describe('resolveDangerZones', () => {
+    const from = (id: string, zones: DangerZoneRect[]) => zones.filter(zone => knownDangerZone(id)!.rects.includes(zone));
+
     test('expands known ids and keeps ad-hoc rects', () => {
         const custom = { minX: 1, maxX: 2, minZ: 3, maxZ: 4, level: 0 };
         const rects = resolveDangerZones(['white-wolf-mountain', custom, 'not-a-real-zone']);
@@ -77,28 +80,28 @@ describe('resolveDangerZones', () => {
             start: { x: 3080, z: 3240, level: 0 },
             destination: { x: 3150, z: 3240, level: 0 }
         };
-        expect(resolveDangerZones(undefined, { ...context, combatLevel: 50 }).length).toBe(4);
-        expect(resolveDangerZones(undefined, { ...context, combatLevel: 51 })).toEqual([]);
+        expect(from('draynor-jail-guards', resolveDangerZones(undefined, { ...context, combatLevel: 50 })).length).toBe(4);
+        expect(from('draynor-jail-guards', resolveDangerZones(undefined, { ...context, combatLevel: 51 }))).toEqual([]);
     });
 
     test('allows routes that start or finish inside the Draynor jail zone', () => {
         const outside = { x: 3080, z: 3240, level: 0 };
         const inside = { x: 3120, z: 3238, level: 0 };
         expect(
-            resolveDangerZones(undefined, {
+            from('draynor-jail-guards', resolveDangerZones(undefined, {
                 includeAutomatic: true,
                 combatLevel: 20,
                 start: outside,
                 destination: inside
-            })
+            }))
         ).toEqual([]);
         expect(
-            resolveDangerZones(undefined, {
+            from('draynor-jail-guards', resolveDangerZones(undefined, {
                 includeAutomatic: true,
                 combatLevel: 20,
                 start: inside,
                 destination: outside
-            })
+            }))
         ).toEqual([]);
     });
 

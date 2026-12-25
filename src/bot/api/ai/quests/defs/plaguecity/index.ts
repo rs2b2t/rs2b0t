@@ -33,6 +33,7 @@ import {
     sourceBucket,
     sourceChocolateBar,
     sourceDwellberries,
+    sourceGroceries,
     sourceMilk,
     sourcePestle,
     sourcePicture,
@@ -128,6 +129,13 @@ function cureLeg(snap: QuestSnapshot, area: PlagueArea): QuestStep | null {
     return inEast(area, raw ?? mix(PC_ITEM.PESTLE, PC_ITEM.CHOCOLATE_BAR, PC_ITEM.CHOCOLATE_DUST));
 }
 
+// Why: Bravek asks for the cure from the far side of the sewer, while its recipe asks for no stage, so what the grocer sold is made into one before the first crossing.
+/** The rest of a cure whose chocolate came from the grocer, or null without any. */
+function cureAhead(snap: QuestSnapshot, area: PlagueArea): QuestStep | null {
+    const begun = held(snap, PC_ITEM.CHOCOLATE_DUST) > 0 || held(snap, PC_ITEM.CHOCOLATY_MILK) > 0;
+    return begun ? cureLeg(snap, area) : null;
+}
+
 function mix(item: { name: string }, target: { name: string }, product: { name: string }): QuestStep {
     return {
         kind: 'useOn',
@@ -145,7 +153,13 @@ function stageStep(snap: QuestSnapshot, area: PlagueArea, stage: number): QuestS
         case PC_STAGE.NOT_STARTED:
             return inEast(area, sourceShoppingFloat(snap) ?? custom('ask Edmond about his daughter', startQuest));
         case PC_STAGE.STARTED:
-            return inEast(area, sourceDwellberries(snap) ?? custom('give Alrena the dwellberries', giveDwellberries));
+            return inEast(
+                area,
+                sourceGroceries(snap)
+                ?? sourceDwellberries(snap)
+                ?? cureAhead(snap, area)
+                ?? custom('give Alrena the dwellberries', giveDwellberries)
+            );
         case PC_STAGE.GASMASK:
             return inEast(area, custom('ask Edmond about the way into West Ardougne', askAboutDigging));
         case PC_STAGE.MUD_START:

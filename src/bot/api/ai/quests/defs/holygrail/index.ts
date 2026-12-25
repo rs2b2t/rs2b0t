@@ -16,7 +16,8 @@ import {
     eastOfTitan,
     inBlightedRealm,
     inFisherRealm,
-    inRenewedRealm
+    inRenewedRealm,
+    onKaramja
 } from './areas.js';
 import { GRAIL_STAGE, readHolyGrailProgress } from './journal.js';
 import {
@@ -32,6 +33,9 @@ import {
 } from './legs.js';
 
 const EXCALIBUR_PRICE = 500;
+
+/** The highest combat level the Poison Scorpions by the six heads hunt: twice their own 20. */
+const SCORPION_HUNT = 40;
 
 /** Merlin's Crystal doesn't consume Excalibur, so the bank almost always has it. */
 export function excaliburPlan(snap: QuestSnapshot): QuestStep {
@@ -225,12 +229,26 @@ export function decide(snap: QuestSnapshot, food: string | null = selectedFood()
     }
 }
 
+// Why: the float is drawn once, at the start, and the first crossing and the titan eat it, while the last whistle sends the account past the Poison Scorpions of Karamja again, whose poison runs to 30 hitpoints.
+// Why: asked between the Goblin Village and the ship, where a bank lies by the way; on Karamja it would cost the crossing back.
+
+/** True when the way back to the renewed realm wants the food float once more. */
+export function grailFoodAgain(snap: QuestSnapshot, food: string | null = selectedFood()): boolean {
+    const stage = snap.progress?.stage ?? snap.stage;
+    return stage === GRAIL_STAGE.GIVEN_WHISTLE
+        && held(snap, ITEM.GRAIL) === 0
+        && !inFisherRealm(snap.tile) && !onKaramja(snap.tile)
+        && snap.combatLevel !== undefined && snap.combatLevel <= SCORPION_HUNT
+        && food !== null && held(snap, food) < FOOD_FLOAT / 2;
+}
+
 export const holygrail: QuestModule = {
     record: questRecord('grail'),
     // Why: the quest crosses Camelot, Entrana, Seers', Draynor, Karamja and the Goblin Village, so no one bank is near enough to pin.
     bank: 'nearest',
     resumeAt: tile => tile.level >= 0 && tile.level <= 2 && inFisherRealm(tile),
     food: FOOD_FLOAT,
+    foodAgain: snap => grailFoodAgain(snap),
     grind: ['Black Knight Titan'],
     tools: TOOLS,
     sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.5 },

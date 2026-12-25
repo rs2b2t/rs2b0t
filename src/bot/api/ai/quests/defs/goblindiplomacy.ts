@@ -16,7 +16,7 @@ import { questRecord } from '../data/quests.js';
 import { QuestFood } from '../food.js';
 import { questDone, wieldable } from '../weapons.js';
 import { farmGoblinMail, inGoblinMailField, resetGoblinMailCombat } from './goblindiplomacy/combat.js';
-import { acquireRedberries } from './goblindiplomacy/redberries.js';
+import { acquireRedberries, nearRedberrySpawns } from './goblindiplomacy/redberries.js';
 
 /** Named so the step literals below get a Tile type. */
 const DRAYNOR_BANK = new Tile(3093, 3243, 0);
@@ -31,6 +31,10 @@ const AGGIE_YELLOW: NpcStop = { npc: 'Aggie', anchor: AGGIE_ANCHOR, leash: 6, pr
 const AGGIE_BLUE: NpcStop = { npc: 'Aggie', anchor: AGGIE_ANCHOR, leash: 6, prefer: ['Can you make dyes for me please?', 'What do you need to make blue dye?', 'Okay, make me some blue dye please.'] };
 
 const WYSON: NpcStop = { npc: 'Wyson the gardener', anchor: new Tile(3027, 3379, 0), leash: 10, prefer: ["I'm looking for woad leaves.", 'How about 20 coins?'] };
+
+const WOAD_GP = 20;
+// Why: the shop step for the berries turns back with fewer than 60 coins, so the woad is bought ahead of them only by a purse that keeps those.
+const WOAD_AHEAD_GP = WOAD_GP + 60;
 
 const ONION_PATCH = new Tile(3188, 3267, 0);
 const VARROCK_FUNDING_MAN = new Tile(3240, 3405, 0);
@@ -347,20 +351,53 @@ function bankedDyeSupplies(snap: QuestSnapshot, dye: 'Orange dye' | 'Blue dye'):
         : null;
 }
 
+// Why: the quest wants the blue dye as well, so what the bank holds for it comes out in the same visit and the woad is not bought twice.
+function orangeDyeStep(snap: QuestSnapshot): QuestStep {
+    const blueToo = !has(snap, 'blue dye');
+    return bankedDyeSupplies(snap, 'Orange dye')
+        ?? (blueToo ? bankedDyeSupplies(snap, 'Blue dye') : null)
+        ?? customStep('make orange dye', log => makeOrangeDye(log, blueToo));
+}
+
+async function buyWoad(log: (m: string) => void): Promise<boolean> {
+    if (!(await gotoNpc(WYSON, [], log))) {
+        return false;
+    }
+    await talkThrough(WYSON.npc, WYSON.prefer, log);
+    return Inventory.count('Woad leaf') >= 2;
+}
+
+// Why: Aggie makes any dye for its parts and 5 coins, so one visit does for all three once the berries, the onions and the woad are together.
+// Why: the goblins' village, Wyson, Wydin and the onions lie on one way round to her house.
+
+/** Fetch the next part the dyes still lack, or null when Aggie's visit can begin. */
+async function gatherDyeParts(blueToo: boolean, log: (m: string) => void): Promise<boolean | null> {
+    const berries = !Inventory.contains('Red dye') && Inventory.count('Redberries') < 3;
+    if (berries && nearRedberrySpawns(Game.tile())) {
+        return acquireRedberries(log);
+    }
+    if (blueToo && !Inventory.contains('Blue dye') && Inventory.count('Woad leaf') < 2 && Inventory.count('Coins') >= WOAD_AHEAD_GP) {
+        return buyWoad(log);
+    }
+    if (berries) {
+        return acquireRedberries(log);
+    }
+    if (!Inventory.contains('Yellow dye') && Inventory.count('Onion') < 2) {
+        return executeStep({ kind: 'pickLoc', loc: 'Onion', op: 'Pick', item: 'Onion', anchor: ONION_PATCH }, [], log);
+    }
+    return null;
+}
+
 async function makeBlueDye(log: (m: string) => void): Promise<boolean> {
     if (Inventory.contains('Blue dye')) {
         return true;
     }
     if (Inventory.count('Woad leaf') < 2) {
-        if (Inventory.count('Coins') < 20) {
+        if (Inventory.count('Coins') < WOAD_GP) {
             log('need ~20 coins for woad leaves');
             return false;
         }
-        if (!(await gotoNpc(WYSON, [], log))) {
-            return false;
-        }
-        await talkThrough(WYSON.npc, WYSON.prefer, log);
-        return false;
+        return buyWoad(log);
     }
     if (Inventory.count('Coins') < 5) {
         log('need ~5 coins for blue dye');
@@ -373,14 +410,16 @@ async function makeBlueDye(log: (m: string) => void): Promise<boolean> {
     return Execution.delayUntil(() => Inventory.contains('Blue dye'), 8000);
 }
 
-async function makeOrangeDye(log: (m: string) => void): Promise<boolean> {
+/** One leg towards the orange dye; `blueToo` brings the woad for the blue one along. */
+async function makeOrangeDye(log: (m: string) => void, blueToo = false): Promise<boolean> {
     if (Inventory.contains('Orange dye')) {
         return true;
     }
+    const gathered = await gatherDyeParts(blueToo, log);
+    if (gathered !== null) {
+        return gathered;
+    }
     if (!Inventory.contains('Red dye')) {
-        if (Inventory.count('Redberries') < 3) {
-            return acquireRedberries(log);
-        }
         if (Inventory.count('Coins') < 5) {
             log('need ~5 coins for red dye');
             return false;
@@ -392,9 +431,6 @@ async function makeOrangeDye(log: (m: string) => void): Promise<boolean> {
         return Execution.delayUntil(() => Inventory.contains('Red dye'), 8000);
     }
     if (!Inventory.contains('Yellow dye')) {
-        if (Inventory.count('Onion') < 2) {
-            return executeStep({ kind: 'pickLoc', loc: 'Onion', op: 'Pick', item: 'Onion', anchor: ONION_PATCH }, [], log);
-        }
         if (Inventory.count('Coins') < 5) {
             log('need ~5 coins for yellow dye');
             return false;
@@ -441,7 +477,7 @@ export const goblindiplomacy: QuestModule = {
     grind: ['Goblin'],
     gather: {
         'goblin mail': goblinMailGatherStep,
-        'orange dye': snap => bankedDyeSupplies(snap, 'Orange dye') ?? (customStep('make orange dye', makeOrangeDye)),
+        'orange dye': orangeDyeStep,
         'blue dye': snap => bankedDyeSupplies(snap, 'Blue dye') ?? (customStep('make blue dye', makeBlueDye))
     },
     decide
