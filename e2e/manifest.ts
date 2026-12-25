@@ -104,6 +104,15 @@ export const CASES: readonly Case[] = [
         note: 'Two fresh local accounts negotiate a no-stake obstacle duel, dig clue3554, forfeit, open the casket outside and bank the reward. Both players retain their starting HP. Saves logs and screenshots.'
     },
     {
+        id: 'potionmaker-throughput-live',
+        harness: 'potionmaker-throughput-live.ts',
+        covers: { scripts: ['PotionMaker'] },
+        status: 'vetted',
+        provenAt: '4ce70ddc',
+        budgetMin: 5,
+        note: 'Varrock West stocked with 1200 guam, vials of water and eye of newt: default instant bank leg proved 238 potions in 180 s (79.0/min, 35 instant legs), at parity with FAST_BANK=0 (238, 79.0/min) since the mixBatch refactor made mixing ticks the bottleneck.'
+    },
+    {
         id: 'potionmaker-empty-secondary-live',
         harness: 'potionmaker-empty-secondary-live.ts',
         covers: { scripts: ['PotionMaker'] },

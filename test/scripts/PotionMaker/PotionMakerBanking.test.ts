@@ -1,5 +1,5 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
-import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { actions, reader } from '#/bot/adapter/ClientAdapter.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
@@ -8,6 +8,7 @@ import { Skills } from '#/bot/api/skills/Skills.js';
 import { Quests } from '#/bot/api/ui/questlog/Quests.js';
 import { ScriptRunner } from '#/bot/runtime/ScriptRunner.js';
 import { SettingsBag } from '#/bot/runtime/Settings.js';
+import { Input } from '#/bot/input/Input.js';
 import PotionMaker from '#/bot/scripts/PotionMaker/PotionMaker.js';
 
 const VIAL = 227;
@@ -17,7 +18,7 @@ const EYE = 221;
 
 afterEach(() => mock.restore());
 
-async function fixture(herb = 'Guam leaf', secondary = 'Eye of newt') {
+async function fixture(herb = 'Guam leaf', secondary = 'Eye of newt', settings: Record<string, string | number | boolean> = {}) {
     const state = { open: false, closeFails: 0, withdrawFails: 0, ready: true, stops: [] as string[], withdrawals: [] as number[] };
     const pack = new Map<number, number>();
     const pending: (() => void)[] = [];
@@ -75,7 +76,8 @@ async function fixture(herb = 'Guam leaf', secondary = 'Eye of newt') {
     spyOn(Execution, 'delayTicks').mockResolvedValue(undefined);
     spyOn(ScriptRunner, 'stop').mockImplementation(reason => { state.stops.push(reason); });
     const bot = new PotionMaker();
-    bot.settings = new SettingsBag({ herb, secondary });
+    // Why: the confirmed-route cases below are the fast leg's fallback, so it is off unless a case opts in.
+    bot.settings = new SettingsBag({ herb, secondary, fastBank: false, ...settings });
     bot.bindLog(() => {});
     await bot.onStart();
     return { bot, state, pack, stock, mix, bursts, limits };
@@ -333,4 +335,69 @@ test('finishes a stranded Kwuarm potion and banks the spare herbs when water run
     expect(stock.get(157)).toBe(1);
     expect(stock.get(263)).toBe(2);
     expect(state.stops).toEqual(['no vials of water in the bank']);
+});
+
+const X_OPS = ['Withdraw-1', 'Withdraw-5', 'Withdraw-10', 'Withdraw-All', 'Withdraw-X'];
+
+function bankRow(id: number, name: string, count: number, slot: number) {
+    return { id, name, count, slot, comId: 5382, ops: X_OPS };
+}
+
+function wireFastClicks(pack: Map<number, number>, take: number) {
+    spyOn(reader, 'countDialogOpen').mockReturnValue(true);
+    spyOn(actions, 'answerCountDialog').mockReturnValue(true);
+    spyOn(actions, 'closeModal').mockReturnValue(true);
+    return spyOn(Input, 'invButton').mockImplementation((id, _slot, _comId, op) => {
+        if (op === 1) {
+            pack.clear();
+            return true;
+        }
+        if (op === 5) {
+            pack.set(id, (pack.get(id) ?? 0) + take);
+        }
+        return true;
+    });
+}
+
+test('the instant bank leg deposits the pack and takes vials and herbs in one pass', async () => {
+    const { bot, state, pack } = await fixture('Guam leaf', 'Eye of newt', { fastBank: true });
+    spyOn(Bank, 'items').mockReturnValue([bankRow(VIAL, 'Vial of water', 28, 0), bankRow(GUAM, 'Guam leaf', 28, 1)]);
+    const side = [{ id: 89, name: 'Attack potion(3)', count: 14, slot: 0, comId: 3214, ops: ['Deposit-All'] }];
+    spyOn(reader, 'bankSideItems').mockReturnValue(side as never);
+    wireFastClicks(pack, 14);
+
+    await bot.loop();
+
+    expect(state.withdrawals).toEqual([]);
+    expect(pack.get(VIAL)).toBe(14);
+    expect(pack.get(GUAM)).toBe(14);
+    expect(state.stops).toEqual([]);
+});
+
+test('the instant bank leg takes a banked unfinished batch in one draw', async () => {
+    const { bot, state, pack } = await fixture('Guam leaf', 'Eye of newt', { fastBank: true });
+    spyOn(Bank, 'items').mockReturnValue([bankRow(UNFINISHED, 'Unfinished potion', 14, 0)]);
+    spyOn(reader, 'bankSideItems').mockReturnValue([]);
+    wireFastClicks(pack, 14);
+
+    await bot.loop();
+
+    expect(state.withdrawals).toEqual([]);
+    expect(pack.get(UNFINISHED)).toBe(14);
+    expect(state.stops).toEqual([]);
+});
+
+test('a fast leg without a Withdraw-X op falls back to the confirmed restock', async () => {
+    const { bot, state, pack } = await fixture('Guam leaf', 'Eye of newt', { fastBank: true });
+    spyOn(Bank, 'items').mockReturnValue([
+        { ...bankRow(VIAL, 'Vial of water', 28, 0), ops: ['Withdraw-1', 'Withdraw-5', 'Withdraw-10', 'Withdraw-All'] },
+        { ...bankRow(GUAM, 'Guam leaf', 28, 1), ops: ['Withdraw-1', 'Withdraw-5', 'Withdraw-10', 'Withdraw-All'] }
+    ]);
+    spyOn(reader, 'bankSideItems').mockReturnValue([]);
+
+    await bot.loop();
+
+    expect(state.withdrawals).toEqual([VIAL, GUAM]);
+    expect(pack.get(VIAL)).toBe(14);
+    expect(pack.get(GUAM)).toBe(14);
 });
