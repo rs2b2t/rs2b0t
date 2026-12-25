@@ -15,6 +15,7 @@ import { talkStrict } from '../../exec/primitives.js';
 import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
 import { RG_ITEM, RG_LOC, RG_NPC, RG_TILE } from './areas.js';
 import { RG_STAGE } from './journal.js';
+import { enterVoyageTemple, leaveVoyageTemple } from './pass.js';
 import { pocketAt, travelTirannwn } from './pockets.js';
 
 const IORWERTH = 'Lord Iorwerth';
@@ -28,6 +29,8 @@ const RENEW_MS = 6_000;
 const BAIL_HP = 0.4;
 /** Idris, Essyllt and Morvran, the 3 elves of the scout ambush. */
 const SCOUT_IDS = [1186, 1187, 1188];
+/** How long the ambush gets to begin: its timer takes 20 to 30 ticks from the step into the forest. */
+const SCOUTS_WAIT_MS = 45_000;
 
 /** Walk anywhere in Tirannwn, crossing whatever seals the target's pocket off. */
 export async function walkTo(dest: Tile, radius: number, stage: number, log: (m: string) => void): Promise<boolean> {
@@ -84,14 +87,17 @@ export async function briefFromLathas(log: (m: string) => void): Promise<boolean
 
 // Why: the scout ambush is a `[timer,spawn_idris]` armed by walking into mapsquare 35_49, 35_50 or 36_50, and normal timers only run under `canAccess()`, so this step keeps the quest journal shut while it waits. It must not walk away either, since `spawn_evil_elves` delays whenever you're more than 1 tile from Idris.
 
+// Why: the timer clears itself as it fires, so the ambush comes once per entry of those mapsquares. When Idris ends up more than a tile away the scene stops there with the quest stage as it was, and nobody comes again until the forest is entered anew.
+
 /** Stand still in the forest until the elf scouts stage their ambush, then hear them out. */
 export async function meetScouts(log: (m: string) => void): Promise<boolean> {
     const elfNear = (): boolean =>
         Npcs.query().where(npc => SCOUT_IDS.includes(npc.id)).within(8).nearest() !== null;
     if (!ChatDialog.isOpen() && !ChatDialog.canContinue() && !elfNear()) {
         log('waiting in the forest for the elf scouts');
-        if (!(await Execution.delayUntil(() => ChatDialog.isOpen() || ChatDialog.canContinue() || elfNear(), 90_000))) {
-            return false;
+        if (!(await Execution.delayUntil(() => ChatDialog.isOpen() || ChatDialog.canContinue() || elfNear(), SCOUTS_WAIT_MS))) {
+            log('no scouts came; through the cave beside the landing and back, which arms their ambush again');
+            return (await enterVoyageTemple(RG_STAGE.SPOKEN_LATHAS, log)) && leaveVoyageTemple(log);
         }
     }
     // Why: the ambush is one scripted chain: Idris hails, is shot, and the pair who shot him speak, with `p_delay`s between the beats that outlast a dialogue driver's idle gap. The last line queues the elves leaving, so that's the goal.
