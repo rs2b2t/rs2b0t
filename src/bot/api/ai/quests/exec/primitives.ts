@@ -75,6 +75,9 @@ export interface NpcStop {
     // Why: a scene that walks an npc somewhere and animates it goes quiet for longer than a page turn, and the default tolerance ends the drive mid-scene.
     /** How long a lull may last before the conversation counts as over. */
     gapMs?: number;
+    // Why: an npc another player can send away is missing for a known time, and an empty stop fails its step at once: eight fails inside a few seconds park the quest.
+    /** How long to wait at the anchor for an npc that is away. */
+    awayMs?: number;
 }
 
 async function hopLadder(hop: LadderHop, log: (m: string) => void): Promise<boolean> {
@@ -180,6 +183,10 @@ export async function gotoNpc(stop: NpcStop, hops: LadderHop[], log: (m: string)
     }
     if (approachFailed) {
         return false;
+    }
+    if (!npcNear() && stop.awayMs !== undefined && stop.anchor.distanceTo(here) <= stop.leash) {
+        log(`${stop.npc} is away — waiting up to ${Math.round(stop.awayMs / 1000)}s at the stop`);
+        await Execution.delayUntil(() => EventSignal.pending() || npcNear(), stop.awayMs);
     }
     return npcNear();
 }
