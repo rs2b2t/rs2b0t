@@ -4,12 +4,13 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import { Game } from '../../../../game/Game.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
+import { Shop } from '../../../../shop/Shop.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { driveBoxes, driveUntil, promptLoc } from '../../exec/prompts.js';
 import { driveDialog, openDialogue, type NpcStop } from '../../exec/primitives.js';
-import { DEATH_DICE_MAIN, DEATH_ITEM, HAROLD_DOOR, HAROLD_PURSE_START, MAX_BET, TILE } from './areas.js';
+import { BLURBERRY_BAR, DEATH_DICE_MAIN, DEATH_ITEM, DICE_BANKROLL, HAROLD_DOOR, HAROLD_PURSE_START, MAX_BET, TILE } from './areas.js';
 import { talkAt, walkTo } from './nav.js';
 
 const held = (id: number): number =>
@@ -77,6 +78,31 @@ export async function talkInHaroldRoom(stop: NpcStop, log: (m: string) => void):
     return talkAt(stop, log);
 }
 
+// what earlier visits have shown
+
+// Why: `dice_winnings` adds every stake Harold wins to his purse for as long as the quest lasts, and `%death_bits` is not transmitted, so a visit that reads his purse as 100 again after a lost bankroll loses the next one too.
+
+interface HaroldMemory {
+    /** His purse has proved deeper than a bankroll. */
+    deep: boolean;
+    /** He has had his Blurberry special, so he pays every round. */
+    drunk: boolean;
+    /** Trips to the bar that brought no drink since the last visit to his dice. */
+    dryTrips: number;
+}
+
+const memories = new Map<string, HaroldMemory>();
+
+/** What this account has learned about Harold, kept while the page is open. */
+export function haroldMemory(): HaroldMemory {
+    const name = Game.myName();
+    const known = name ? memories.get(name) : undefined;
+    if (known) return known;
+    const fresh = { deep: false, drunk: false, dryTrips: 0 };
+    if (name) memories.set(name, fresh);
+    return fresh;
+}
+
 // the ale
 
 const ALE_MS = 45_000;
@@ -110,7 +136,28 @@ export async function giveBlurberryToHarold(log: (m: string) => void): Promise<b
     const ready = () => ChatDialog.texts().some(text => /I fink I've had enough/i.test(text)
         || (held(drink.id) < before && /Now THAT hit the spot/i.test(text)));
     if (!(await driveBoxes(ready, ALE_MS, ['Can I buy you a drink?'], log))) return false;
+    haroldMemory().drunk = true;
     await driveDialog([], log);
+    return true;
+}
+
+/** Fetch the ready-made drink from the bar in the Grand Tree. */
+export async function buyBlurberrySpecial(log: (m: string) => void): Promise<boolean> {
+    const id = DEATH_ITEM.PREMADE_BLURBERRY_SPECIAL.id;
+    const memory = haroldMemory();
+    memory.dryTrips++;
+    if (!(await Traversal.walkResilient(BLURBERRY_BAR.anchor, { radius: 3, attempts: 3, timeoutMs: 300_000, log }))) return false;
+    if (!(await Shop.open(BLURBERRY_BAR.npc))) {
+        log('no Barman in the Grand Tree would trade');
+        return false;
+    }
+    await Shop.buyById(id, 1);
+    await Shop.close();
+    if (held(id) === 0) {
+        log('the bar in the Grand Tree sold no Blurberry special');
+        return false;
+    }
+    memory.dryTrips = 0;
     return true;
 }
 
@@ -277,11 +324,20 @@ export async function gambleWithHarold(log: (m: string) => void): Promise<boolea
     if (!(await enterHaroldRoom(log))) return false;
     if ((held(DEATH_ITEM.BLURBERRY_SPECIAL.id) || held(DEATH_ITEM.PREMADE_BLURBERRY_SPECIAL.id))
         && !(await giveBlurberryToHarold(log))) return false;
-    let purse = HAROLD_PURSE_START;
+    const memory = haroldMemory();
+    const stopWhenDeep = !memory.deep && !memory.drunk;
+    const bankroll = coins() >= DICE_BANKROLL;
+    memory.dryTrips = 0;
+    let topStakesPaid = 0;
+    // The start's coins and this visit's own losses; below zero he has paid with what earlier visits lost.
+    let accountedFor = HAROLD_PURSE_START;
+    let purse = memory.deep ? MAX_BET : HAROLD_PURSE_START;
     for (let round = 1; round <= MAX_ROUNDS && !combinationFound(); round++) {
         const bet = nextStake(purse, coins());
         if (bet <= 0) {
             log(`Harold gamble: out of coins after ${round - 1} rounds`);
+            // Why: a visit begun with a few hundred coins proves nothing, as the next bankroll still empties the purse they went into.
+            memory.deep ||= bankroll;
             return false;
         }
         log(`Harold gamble round ${round}: staking ${bet} against a purse read as ${purse}`);
@@ -297,7 +353,17 @@ export async function gambleWithHarold(log: (m: string) => void): Promise<boolea
         if (result === 'abort') {
             return combinationFound();
         }
-        purse = purseAfter(purse, bet, result);
+        accountedFor += result === 'loss' ? bet : -bet;
+        if (result === 'win' && bet === MAX_BET) topStakesPaid++;
+        if (!memory.deep && topStakesPaid >= 2 && accountedFor < 0) {
+            memory.deep = true;
+            if (stopWhenDeep) {
+                log(`Harold gamble: he paid ${MAX_BET} twice and more than this visit lost to him, so his purse holds what earlier visits lost`);
+                return false;
+            }
+        }
+        // Why: a purse known as deep is read as the highest stake until he writes the IOU, for the figure is only a floor.
+        purse = memory.deep ? MAX_BET : purseAfter(purse, bet, result);
         if (!insideHaroldRoom(Game.tile()) && !(await enterHaroldRoom(log))) {
             return false;
         }
