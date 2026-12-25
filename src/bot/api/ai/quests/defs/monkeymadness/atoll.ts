@@ -32,6 +32,8 @@ type Why = string | null;
 const PICK_PACE_MS = 1800;
 const JAIL_ROUNDS = 6;
 const PICK_ATTEMPTS = 20;
+/** Looks for the jail door in a row, each as long as a picked one takes to be a door again, before there is said to be none. */
+const DOOR_LOOKS = 5;
 /** No walk out of a cell under this share of the hitpoints: a jail guard's punch takes a fifth. */
 const JAIL_WALK_OUT = 0.7;
 const RAVINE_EAT = 0.65;
@@ -99,14 +101,22 @@ export async function unjail(log: Log): Promise<Why> {
                 }
                 continue;
             }
+            let looks = 0;
             for (let pick = 0; pick < PICK_ATTEMPTS && jailCellAt(here()) && !stopped(); pick++) {
                 const start = performance.now();
                 if (jailGuardNear(MM_TILE.jailDoor, 2)) {
                     await Execution.delayUntil(() => !jailGuardNear(MM_TILE.jailDoor, 2), 10_000);
                 }
                 await clearBoxes();
-                const door = locNear([MM_LOC.JAIL_DOOR], MM_TILE.jailDoor, 1);
-                if (!door) return `no Jail Door at ${MM_TILE.jailDoor}`;
+                const jailDoor = (): Loc | null => locNear([MM_LOC.JAIL_DOOR], MM_TILE.jailDoor, 1);
+                const door = jailDoor();
+                if (!door) {
+                    // Why: a picked door is an invisible wall for three ticks (open_and_close_doors.rs2), after this account's own late pick or another prisoner's.
+                    if (++looks > DOOR_LOOKS) return `no Jail Door at ${MM_TILE.jailDoor}`;
+                    await Execution.delayUntil(() => !jailCellAt(here()) || jailDoor() !== null, 3000);
+                    continue;
+                }
+                looks = 0;
                 await door.interact('Pick-lock');
                 await Execution.delayUntil(() => !jailCellAt(here()), 3000);
                 const rest = PICK_PACE_MS - (performance.now() - start);
