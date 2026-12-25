@@ -15,6 +15,8 @@ import { leaveCaves } from './viyeldi.js';
 
 const CHOP_ATTEMPTS = 14;
 const CHOP_MS = 180_000;
+/** Longest wait for a felled plant to stand again: a few ticks. */
+const REGROW_MS = 6_000;
 
 // Why: every plant felled through the band leaves its logs in a pack with no slot to spare, and the reed at the pool fails for want of one.
 // Why: The final `inv_add` lands on the crossing tick, so wait before reading the pack count.
@@ -60,6 +62,33 @@ function pickPlant(dz: number): Loc | null {
     return candidates.sort((a, b) =>
         Math.abs(a.tile().x - me.x) - Math.abs(b.tile().x - me.x)
         || Math.abs(a.tile().z - me.z) - Math.abs(b.tile().z - me.z))[0] ?? null;
+}
+
+// Why: every player crosses at the same two plants, and one felled by another player turns into a "Slashed bush" or a stump for a few ticks. The server
+// drops the chop of everyone else on it without a word, and the plants beside it stand diagonally and answer "I can't reach that!".
+
+/** The plant right ahead has just been felled and will stand again. */
+function felledAhead(dz: number): boolean {
+    const me = Game.tile();
+    return !!me && Locs.query()
+        .name('Slashed bush', 'Tree stump')
+        .where(l => {
+            const t = l.tile();
+            return t.level === me.level && t.x === me.x && t.z === me.z + dz;
+        })
+        .results().length > 0;
+}
+
+/** Whether a plant can still be chopped on this tile. */
+function plantStands(at: { x: number; z: number; level: number }): boolean {
+    return Locs.query()
+        .name(LQ_LOC.JUNGLE_BUSH, LQ_LOC.JUNGLE_TREE)
+        .action('Chop-down')
+        .where(l => {
+            const t = l.tile();
+            return t.level === at.level && t.x === at.x && t.z === at.z;
+        })
+        .results().length > 0;
 }
 
 // Why: a player in the band off the mouth's column has no plant ahead, and waiting for a respawn never ends; `chop_jungle` moves the chopper 2 tiles
@@ -111,6 +140,9 @@ async function chopThroughBand(dz: number, done: () => boolean, log: (m: string)
     const deadline = performance.now() + CHOP_MS;
     // Why: the crossing that succeeds leaves through this condition, so the drop below has to be on its way out too.
     for (let i = 0; i < CHOP_ATTEMPTS && performance.now() < deadline && !done(); i++) {
+        if (felledAhead(dz)) {
+            await Execution.delayUntil(() => done() || !felledAhead(dz), REGROW_MS);
+        }
         const plant = await findSceneTarget(() => pickPlant(dz), 6);
         if (!plant && (await walkToCrossing(dz, log))) {
             continue;
@@ -120,14 +152,25 @@ async function chopThroughBand(dz: number, done: () => boolean, log: (m: string)
             continue;
         }
         const before = Game.tile();
+        const at = plant.tile();
         if (!(await plant.interact('Chop-down'))) {
             continue;
         }
         // Why: a side chop moves the player along its row, not across the band, so any move ends the wait.
-        await Execution.delayUntil(() => {
+        const moved = (): boolean => {
             const now = Game.tile();
             return done() || (!!now && !!before && (now.x !== before.x || now.z !== before.z));
-        }, 20_000);
+        };
+        await Execution.delayUntil(() => moved() || !plantStands(at), 20_000);
+        if (!moved() && !plantStands(at)) {
+            // Why: the chop that fells a plant moves the player a tick later, so a plant that is gone is someone else's only after that.
+            await Execution.delayUntil(moved, 700);
+            if (!moved()) {
+                await Execution.delayUntil(() => moved() || plantStands(at), REGROW_MS);
+                i--;
+                continue;
+            }
+        }
         // Why: rows 2937 and 2938 are open floor in places, (2814,2938) for one, where the only plants stand diagonally and answer "This way is blocked off".
         const now = Game.tile();
         if (!done() && now && before && now.x === before.x && now.z === before.z) {
