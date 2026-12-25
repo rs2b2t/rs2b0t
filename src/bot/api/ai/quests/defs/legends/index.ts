@@ -603,6 +603,13 @@ function stageSpirit(snap: QuestSnapshot): QuestStep {
     if (held(snap, LQ_ID.DEATH_DAGGER) > 0) {
         return step('take the black dagger to Ungadulu', daggerToUngadulu);
     }
+    // Why: Echned hands out no second dagger while the first one lies in the bank, so the descent for one would never end.
+    if (snap.bankKnown && banked(snap, LQ_ID.DEATH_DAGGER) > 0) {
+        const draw = fromBank(snap, { id: LQ_ID.DEATH_DAGGER, name: LQ_ITEM.DEATH_DAGGER });
+        if (draw) {
+            return inTheOpen(snap, draw);
+        }
+    }
     return viyeldiStep(snap, 'push the boulder and hear Echned Zekin out', takeBlackDagger);
 }
 

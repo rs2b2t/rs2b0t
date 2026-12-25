@@ -557,6 +557,15 @@ describe('Legends Quest decide', () => {
         expect(name(step)).toBe('custom:take the black dagger to Ungadulu');
     });
 
+    test('a black dagger left in the bank is drawn, not asked of Echned again', () => {
+        const at = { x: 2387, z: 4689, level: 0 };
+        const up = decide(kitted({ stage: LQ_STAGE.RECEIVED_DAGGER, bankIds: [LQ_ID.DEATH_DAGGER], tile: at }));
+        expect(name(up)).not.toContain('Echned');
+        expect(name(up)).not.toContain('Ungadulu');
+        const draw = decide(kitted({ stage: LQ_STAGE.RECEIVED_DAGGER, bankIds: [LQ_ID.DEATH_DAGGER] }));
+        expect(draw).toMatchObject({ kind: 'withdraw', items: [{ id: LQ_ID.DEATH_DAGGER, qty: 1 }] });
+    });
+
     test('the Holy Force is read at the spirit', () => {
         const step = decide(kitted({
             stage: LQ_STAGE.RECEIVED_DAGGER,
