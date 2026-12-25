@@ -6,9 +6,10 @@ export const CASES: readonly Case[] = [
         id: 'cannon-ranger-live',
         harness: 'cannon-ranger-live.ts',
         covers: { scripts: ['CannonRanger'] },
-        status: 'unvetted',
+        status: 'vetted',
+        provenAt: 'a5a4933d',
         budgetMin: 12,
-        note: 'Ardougne West start with the Dwarf cannon set, 6000 cannonballs, magic shortbow and rune arrows banked: default settings (5000-ball and 5000-arrow trip targets) place the cannon on the south tile 2528,3371, keep it loaded and prove ranged XP, ball consumption and firing from the balls each top-up takes.'
+        note: 'Ardougne West start with the Dwarf cannon set, 6000 cannonballs, magic shortbow and rune arrows banked: default settings (5000-ball and 5000-arrow trip targets) place the cannon on the south tile 2528,3371, keep it loaded and prove ranged XP, ball consumption and firing from the balls each top-up takes. Proven: 3 min run gave rangedXp=2916, balls 6000 to 4915, 21 shot logs and firing confirmed.'
     },
     {
         id: 'shades-of-mortton-expedition',
