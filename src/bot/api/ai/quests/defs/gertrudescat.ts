@@ -437,14 +437,14 @@ export function decide(snap: QuestSnapshot): QuestStep {
             if ((snap.inv.get('coins') ?? 0) < BOY_PAYMENT) {
                 return { kind: 'withdraw', items: [{ name: 'Coins', qty: COIN_TOPUP }], bank: BANK };
             }
-            return customStep('buy the play area out of Shilop', payBrothers);
+            return customStep('buy the play area out of Shilop', payBrothers, MARKET);
         }
         // Why: the sardine's shop and herb are both on the way out on the milk leg; coming back for them is a second lap of the map.
         case FLUFFS_STAGE.PAID_BOY: {
             const sardine = gatherSeasonedSardine(snap);
             if (sardine !== null) { return sardine; }
             if (!snap.inv.has('bucket of milk')) { return gatherMilk(snap); }
-            return customStep('give Fluffs the milk', offerToCat(FLUFFS_OBJ.bucketOfMilk, 'bucket of milk'));
+            return customStep('give Fluffs the milk', offerToCat(FLUFFS_OBJ.bucketOfMilk, 'bucket of milk'), YARD_ENTRY);
         }
         case FLUFFS_STAGE.GAVE_MILK: {
             const sardine = gatherSeasonedSardine(snap);

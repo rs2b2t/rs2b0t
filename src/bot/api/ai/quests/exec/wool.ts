@@ -78,10 +78,10 @@ async function spinAllWool(wheelStand: Tile, log: (m: string) => void): Promise<
 
 export function gatherWool(snap: QuestSnapshot, need: number, sites: WoolSites): QuestStep {
     if ((snap.inv.get('wool') ?? 0) >= need) {
-        return { kind: 'custom', name: sites.spinLabel, run: log => spinAllWool(sites.wheelStand, log) };
+        return { kind: 'custom', name: sites.spinLabel, at: sites.wheelStand, run: log => spinAllWool(sites.wheelStand, log) };
     }
     if (!snap.inv.has('shears')) {
         return { kind: 'grabGround', item: 'Shears', anchor: sites.shearsSpawn };
     }
-    return { kind: 'custom', name: 'shear a sheep', run: log => shearOne(sites.pen, log) };
+    return { kind: 'custom', name: 'shear a sheep', at: sites.pen, run: log => shearOne(sites.pen, log) };
 }

@@ -243,7 +243,7 @@ function heldAxe(snap: QuestSnapshot): boolean {
 /** Bank first, then Port Khazard's general store, then the guardhouse sink. */
 export function gatherWater(snap: QuestSnapshot): QuestStep {
     if ((snap.inv.get(JUG.toLowerCase()) ?? 0) > 0) {
-        return customStep('fill the jug at the guardhouse sink', fillJug);
+        return customStep('fill the jug at the guardhouse sink', fillJug, SINK);
     }
     if (snap.bankKnown !== true) {
         return { kind: 'scanBank' };
@@ -259,7 +259,7 @@ export function gatherWater(snap: QuestSnapshot): QuestStep {
 /** Bank first, then Aemad's Adventuring Supplies, then a tree in Cedric's own forest. */
 export function gatherLogs(snap: QuestSnapshot): QuestStep {
     if (heldAxe(snap)) {
-        return customStep('chop logs for the cart', chopLogs);
+        return customStep('chop logs for the cart', chopLogs, TREE);
     }
     if (snap.bankKnown !== true) {
         return { kind: 'scanBank' };
@@ -286,7 +286,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
         case MF_STAGE.NOT_STARTED:
             return talkTo(START);
         case MF_STAGE.SPOKEN_TO_OMAD:
-            return customStep("fetch the child's blanket", fetchBlanket);
+            return customStep("fetch the child's blanket", fetchBlanket, RING_STAND);
         case MF_STAGE.RETRIEVED_BLANKET:
             return talkTo(ASK_FOR_CEDRIC);
         case MF_STAGE.LOOKING_CEDRIC:
@@ -300,7 +300,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
                 ? talkTo(CEDRIC)
                 : gatherLogs(snap);
         case MF_STAGE.FIXED_CART:
-            return customStep('tell Omad that Cedric is on his way', throwParty);
+            return customStep('tell Omad that Cedric is on his way', throwParty, START.anchor);
         default:
             return waitStep(`Monk's Friend stage ${stage} is not implemented`);
     }

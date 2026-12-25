@@ -88,7 +88,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
     const journal = journalStep(snap.journal);
     if (journal) return journal;
     if (snap.journal === 'notStarted') { return talkTo(AERECK); }
-    if (snap.inv.has('skull')) { return customStep('return skull', returnSkull); }
+    if (snap.inv.has('skull')) { return customStep('return skull', returnSkull, COFFIN_STAND); }
     const amuletLower = AMULET.toLowerCase();
     if (!snap.inv.has(amuletLower) && !snap.worn.has(amuletLower)) {
         if (!snap.bankKnown) return { kind: 'scanBank', bank: DRAYNOR_BANK };
@@ -100,7 +100,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (!snap.worn.has(amuletLower)) {
         return { kind: 'equip', item: AMULET };
     }
-    return customStep('ghost + skull', ghostAndSkull);
+    return customStep('ghost + skull', ghostAndSkull, COFFIN_STAND);
 }
 
 export const restlessghost: QuestModule = {

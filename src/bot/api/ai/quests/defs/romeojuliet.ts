@@ -126,6 +126,7 @@ function talkAtStage(stage: number, action: string, stop: NpcStop): QuestStep {
     return {
         kind: 'custom',
         name: `stage ${stage}: ${action}`,
+        at: stop.anchor,
         run: async log => {
             log(`journal stage ${stage}: ${action}`);
             if (!(await gotoNpc(stop, [], log))) {
@@ -242,7 +243,7 @@ function stageFifty(snap: QuestSnapshot): QuestStep {
             bank: VARROCK_WEST_BANK
         };
     }
-    return customStep('stage 50: collect Cadava berries from their ground spawns', pickBerries);
+    return customStep('stage 50: collect Cadava berries from their ground spawns', pickBerries, BERRY_ANCHOR);
 }
 
 export function decide(snap: QuestSnapshot): QuestStep {

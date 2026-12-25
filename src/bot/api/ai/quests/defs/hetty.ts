@@ -66,11 +66,11 @@ export const gatherEyeOfNewt = (snap: QuestSnapshot): QuestStep =>
         : { kind: 'buy', item: 'Eye of newt', qty: 1, shop: BETTY_SHOP, estGp: 20 });
 
 export const gatherRatsTail = (snap: QuestSnapshot): QuestStep =>
-    startedOr(snap, customStep('kill a rat for its tail', killRatGrabTail));
+    startedOr(snap, customStep('kill a rat for its tail', killRatGrabTail, RATS));
 
 export const gatherBurntMeat = (snap: QuestSnapshot): QuestStep =>
     startedOr(snap, (snap.inv.has('cooked meat') || snap.inv.has('raw beef'))
-        ? customStep('burn the meat on the range', burnMeat)
+        ? customStep('burn the meat on the range', burnMeat, RANGE)
         : gpShort(snap, 20) > 0
             ? waitStep('need ~20 gp for Raw beef')
             : { kind: 'buy', item: 'Raw beef', qty: 2, shop: WYDIN_SHOP, estGp: 20 });
@@ -190,7 +190,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (snap.journal === 'notStarted') { return talkTo(HETTY); }
     const need = INGREDIENTS.filter(i => !snap.inv.has(i));
     if (need.length === 0) {
-        return customStep('hand in the ingredients and drink the potion', handInAndDrink);
+        return customStep('hand in the ingredients and drink the potion', handInAndDrink, HETTY.anchor);
     }
     return gatherFor(need[0], snap);
 }

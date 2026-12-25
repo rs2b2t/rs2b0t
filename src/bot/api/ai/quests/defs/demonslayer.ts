@@ -348,6 +348,17 @@ async function driveIncantation(log: (m: string) => void, since: number): Promis
     return Quests.status('Demon Slayer') === 'complete';
 }
 
+/** Where the key hunt goes on, in the order `keyHunt` looks for the keys; undefined in the sewer and on the upper floors it climbs out of itself. */
+function keyHuntAt(snap: QuestSnapshot): Tile | undefined {
+    if (!snap.tile || isUnderground(snap.tile) || snap.tile.level !== 0) { return undefined; }
+    const holds = (id: number): boolean => (snap.invIds?.get(id) ?? 0) > 0;
+    const [rovin, traiborn, drain] = [ROVIN_KEY_ID, TRAIBORN_KEY_ID, DRAIN_KEY_ID].map(holds);
+    if (rovin === traiborn && traiborn === drain) { return PRYSIN.anchor; }
+    if (!rovin) { return new Tile(ROVIN.anchor.x, ROVIN.anchor.z, 0); }
+    if (!traiborn) { return (snap.invIds?.get(BONES_ID) ?? 0) < BONES_NEEDED ? GOBLIN_ANCHOR : WIZ_INSIDE_STAND; }
+    return has(snap, 'bucket of water') ? DRAIN_TILE : has(snap, 'bucket') ? SINK_TILE : VARROCK_GENERAL.anchor;
+}
+
 export function decide(snap: QuestSnapshot): QuestStep {
     const journal = journalStep(snap.journal);
     if (journal) return journal;
@@ -355,7 +366,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (hunted && !(snap.tile && isUnderground(snap.tile))) { return waitStep(hunted); }
     if (snap.journal === 'notStarted') { return talkTo(GYPSY); }
 
-    if (worn(snap, 'Silverlight')) { return customStep('fight Delrith', fightDelrith); }
+    if (worn(snap, 'Silverlight')) { return customStep('fight Delrith', fightDelrith, DELRITH_TILE); }
     if (has(snap, 'Silverlight')) { return { kind: 'equip', item: 'Silverlight' }; }
 
     if ((snap.invIds?.get(ROVIN_KEY_ID) ?? 0) > 0 && (snap.invIds?.get(TRAIBORN_KEY_ID) ?? 0) === 0) {
@@ -369,7 +380,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
         }
     }
 
-    return customStep('key hunt', keyHunt);
+    return customStep('key hunt', keyHunt, keyHuntAt(snap));
 }
 
 export const demonslayer: QuestModule = {

@@ -469,7 +469,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
         if (hasFlag(progress, `placed-${held}`)) {
             return waitStep(`carrying a ${held} cog whose spindle is already filled`);
         }
-        return customStep(`place the ${held} cog`, placeLeg(held));
+        return customStep(`place the ${held} cog`, placeLeg(held), SPINDLE_STAND[held]);
     }
 
     const next = FETCH_ORDER.find(colour => !hasFlag(progress, `placed-${colour}`));
@@ -478,7 +478,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (next === 'black' && !snap.inv.has(WATER.toLowerCase())) {
         return gatherWater(snap);
     }
-    return customStep(`fetch the ${next} cog`, fetchLeg(next));
+    return customStep(`fetch the ${next} cog`, fetchLeg(next), COG_SPAWN[next]);
 }
 
 export const clocktower: QuestModule = {

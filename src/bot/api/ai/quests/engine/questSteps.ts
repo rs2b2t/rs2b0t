@@ -1,10 +1,11 @@
+import type Tile from '../../../../geometry/Tile.js';
 import type { NpcStop } from '../exec/primitives.js';
 import type { QuestSnapshot, QuestStep } from './types.js';
 
 type CustomStep = Extract<QuestStep, { kind: 'custom' }>;
 
-export function customStep(name: string, run: CustomStep['run']): CustomStep {
-    return { kind: 'custom', name, run };
+export function customStep(name: string, run: CustomStep['run'], at?: Tile): CustomStep {
+    return { kind: 'custom', name, run, ...(at && { at }) };
 }
 
 export function talkTo(stop: NpcStop): Extract<QuestStep, { kind: 'talk' }> {
