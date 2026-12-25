@@ -1,6 +1,7 @@
 import { itemName } from '#/bot/data/itemName.js';
 import type { WorldTile } from '../../../../../adapter/ClientAdapter.js';
 import type Tile from '../../../../../geometry/Tile.js';
+import { foodForms } from '../../../../combat/food.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { Inventory, type InvItem } from '../../../../inventory/Inventory.js';
@@ -166,7 +167,7 @@ export async function useOnNpcId(
 }
 
 /** Everything this quest ever carries. Anything else in the pack is dig spoil, and the loops that fill the pack drop it on the spot. */
-const KEEP_IDS: ReadonlySet<number> = new Set<number>([
+export const KEEP_IDS: ReadonlySet<number> = new Set<number>([
     DIG_ID.COINS, DIG_ID.TROWEL, DIG_ID.SPECIMEN_JAR, DIG_ID.SPECIMEN_BRUSH,
     DIG_ID.TRAY_EMPTY, DIG_ID.TRAY_MUD, DIG_ID.CHISEL, DIG_ID.TINDERBOX, DIG_ID.PESTLE,
     DIG_ID.VIAL, DIG_ID.CHARCOAL, DIG_ID.GROUND_CHARCOAL, DIG_ID.ARCENIA_ROOT,
@@ -193,7 +194,7 @@ export function isSpoil(item: InvItem): boolean {
 // Why: pickpocketing for one rock sample turns up 5 specimen brushes and 3 ropes, and each surplus copy takes a slot the level 3 dig needs free.
 
 /** How many of a kept item are worth carrying; anything past this is spoil. */
-const KEEP_LIMIT: ReadonlyMap<number, number> = new Map<number, number>([
+export const KEEP_LIMIT: ReadonlyMap<number, number> = new Map<number, number>([
     [DIG_ID.SPECIMEN_BRUSH, 1], [DIG_ID.SPECIMEN_JAR, 1], [DIG_ID.TROWEL, 1],
     [DIG_ID.TRAY_EMPTY, 1], [DIG_ID.TRAY_MUD, 1], [DIG_ID.CHISEL, 1],
     [DIG_ID.TINDERBOX, 1], [DIG_ID.PESTLE, 1], [DIG_ID.VIAL, 1],
@@ -221,6 +222,48 @@ export async function dropSpoil(log: (m: string) => void, keepFree = 4): Promise
             await Execution.delayTicks(1);
         }
     }
+}
+
+/** Bites one slot may take, as a cake goes in three. */
+const BITES_FOR_SLOT = 3;
+
+/** The pie dish and the bowl that a pie, a stew or a curry leaves in its slot. */
+const EMPTY_DISHES: readonly number[] = [2313, 1923];
+
+/** An item name as the food table compares it: the pack has "1/2pineapple pizza". */
+const plainName = (name: string | null): string => (name ?? '').toLowerCase().replaceAll(' ', '');
+
+// Why: the site refuses a dig into a full pack, and neither the root nor the tablet is lifted into one, while the spoil rule never drops the food.
+// Why: only food goes here, as whatever else fills the pack down a shaft may belong to other work, and the bank takes that.
+
+/** Free one slot for a find by eating. False, naming the find, when the pack stays full. */
+export async function slotFor(what: string, log: (m: string) => void): Promise<boolean> {
+    // The last form first, so half a pie is finished before the next one is begun.
+    const forms = QuestFood.name ? foodForms(QuestFood.name.trim()).map(plainName).reverse() : [];
+    const dishes = (): number => EMPTY_DISHES.reduce((sum, id) => sum + Inventory.countById(id), 0);
+    let meal: InvItem | undefined;
+    for (let bite = 0; bite < BITES_FOR_SLOT && Inventory.free() === 0; bite++) {
+        const pack = Inventory.items();
+        meal = forms.map(form => pack.find(item => plainName(item.name) === form)).find(item => item !== undefined);
+        if (!meal) {
+            break;
+        }
+        const before = dishes();
+        log(`the pack is full: eating a ${meal.name} for the slot of ${what}`);
+        if (!(await meal.interact('Eat'))) {
+            break;
+        }
+        await Execution.delayUntil(() => Inventory.free() > 0 || dishes() > before, 3000);
+        if (dishes() > before) {
+            await Inventory.items().find(item => EMPTY_DISHES.includes(item.id))?.interact('Drop');
+            await Execution.delayUntil(() => Inventory.free() > 0, 3000);
+        }
+    }
+    if (Inventory.free() > 0) {
+        return true;
+    }
+    log(meal ? `the pack stayed full after eating for ${what}` : `the pack is full, with nothing in it to eat for ${what}`);
+    return false;
 }
 
 /** Climb the shaft rope back to the surface. Both shafts' ropes are named "Rope". */
