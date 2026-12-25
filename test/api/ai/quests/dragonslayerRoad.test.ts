@@ -2,12 +2,13 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 
 import { actions, reader, type WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import { DS_ID } from '#/bot/api/ai/quests/defs/dragonslayer/areas.js';
-import { DEMON_BY_HAND_FROM, DEMON_CLOSET, demonRunes, strikesDemon, strikesFreely } from '#/bot/api/ai/quests/defs/dragonslayer/demon.js';
+import { DEMON_BY_HAND_FROM, DEMON_CLOSET, demonRunes, strikeDemon, strikesDemon, strikesFreely } from '#/bot/api/ai/quests/defs/dragonslayer/demon.js';
 import { decide, dragonslayer } from '#/bot/api/ai/quests/defs/dragonslayer/index.js';
 import { DRAGON_STAGE } from '#/bot/api/ai/quests/defs/dragonslayer/journal.js';
 import { MazeRun } from '#/bot/api/ai/quests/defs/dragonslayer/maze.js';
 import { PLACES, PLACE_AT, nearestPlace, roadLeg, roadLength, shortestRoad, type ErrandRoad } from '#/bot/api/ai/quests/defs/dragonslayer/road.js';
 import { RUNE, unarmoured } from '#/bot/api/ai/quests/defs/dragonslayer/runes.js';
+import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { WalkOut } from '#/bot/api/ai/quests/exec/walkout.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 import { Equipment } from '#/bot/api/equipment/Equipment.js';
@@ -19,6 +20,7 @@ import { Npcs, type Npc } from '#/bot/api/npcs/Npcs.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { Quests } from '#/bot/api/ui/questlog/Quests.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { DirectNavigator } from '#/bot/event/webwalk/DirectNavigator.js';
 import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
 import { stubProps } from '../../../lib/stubSingletons.js';
 
@@ -125,6 +127,12 @@ describe('Dragon Slayer takes the errand on its way', () => {
         const at = { tile: { x: 3093, z: 3243, level: 0 }, held: [[DS_ID.SHIELD, 1], [DS_ID.MAP_ORACLE, 1]] as Counts };
         expect(says(decide(snap(at)))).toBe(MAZE);
         expect(decide(snap({ ...at, bankCoins: 20_000 }))).toMatchObject({ kind: 'withdraw', items: [{ name: 'Coins' }] });
+    });
+
+    test('an account short of his price fetches the shield too before it asks for coins', () => {
+        const at = { tile: { x: 3012, z: 3192, level: 0 }, held: [[DS_ID.MAP_MELZAR, 1], [DS_ID.MAP_ORACLE, 1]] as Counts };
+        expect(says(decide(snap(at)))).toBe('Duke Horacio');
+        expect(says(decide(snap({ ...at, coins: 10_000 })))).toBe(PAY);
     });
 
     test('the ship is paid from the same visit to the bank when the coins are there', () => {
@@ -255,6 +263,12 @@ describe("Melzar's lesser demon from the closet", () => {
         expect(demonRunes(snap({ combatLevel: LOW, magic: 13, coins: 12_500 }))).toBeNull();
     });
 
+    test('once Wormbrain is paid only the price of the ship is kept back', () => {
+        const low = { combatLevel: LOW, magic: 13, tile: { x: 3012, z: 3186, level: 0 }, held: [[DS_ID.SHIELD, 1], [DS_ID.MAP_ORACLE, 1], [DS_ID.MAP_WORMBRAIN, 1]] as Counts };
+        expect(decide(snap({ ...low, coins: 5000 }))).toMatchObject({ kind: 'buy', item: 'Mind rune' });
+        expect(says(decide(snap({ ...low, coins: 4000 })))).toBe(MAZE);
+    });
+
     test('they are fetched before the maze and never from inside it', () => {
         const low = { combatLevel: LOW, magic: 13, coins: 20_000, held: [[DS_ID.SHIELD, 1], [DS_ID.MAP_ORACLE, 1], [DS_ID.MAP_WORMBRAIN, 1]] as Counts };
         expect(decide(snap({ ...low }))).toMatchObject({ kind: 'buy', item: 'Mind rune' });
@@ -291,6 +305,100 @@ describe("Melzar's lesser demon from the closet", () => {
             count = 200;
             level = DEMON_BY_HAND_FROM;
             expect(strikesDemon()).toBe(false);
+        } finally {
+            undo(restore);
+        }
+    });
+
+    test.each([{ level: LOW, did: ['Fire Strike'] }, { level: DEMON_BY_HAND_FROM, did: ['Attack'] }])('behind the magenta door an account of combat $level begins with $did', async ({ level, did }) => {
+        let here: WorldTile = { x: 2929, z: 9651, level: 0 };
+        let key = 1;
+        const done: string[] = [];
+        const find = {
+            ...demon(2936, 9650), index: 7, id: 752, valid: () => false, targetsMe: () => false, distance: () => 5,
+            networkTile: () => ({ x: 2937, z: 9651, level: 0 }), interact: async (op: string) => { done.push(op); return true; }
+        } as unknown as Npc;
+        const q = { where: () => q, action: () => q, nearest: () => find };
+        const useOn = async (): Promise<boolean> => { key = 0; here = { x: 2929, z: 9652, level: 0 }; return true; };
+        const restore = [
+            stubProps(reader, {
+                worldTile: () => here, serverTile: () => null, combatLevel: () => level, groundItems: () => [],
+                locs: () => [{ typecode: 0, id: 1535, name: 'Door', tile: { x: 2929, z: 9652, level: 0 }, distance: 1, ops: ['Open'] }]
+            }),
+            stubProps(Npcs, { query: () => q as never }),
+            stubProps(Equipment, { items: () => [] }),
+            stubProps(Skills, { effective: () => 13 }),
+            stubProps(Inventory, {
+                items: () => [{ id: DS_ID.MAGENTA_KEY, useOn }] as never, free: () => 5, count: name => (/^(mind|air|fire) rune$/i.test(String(name)) ? 200 : 0),
+                countById: id => (id === DS_ID.MAGENTA_KEY ? key : [RUNE.MIND, RUNE.AIR, RUNE.FIRE].some(rune => rune === id) ? 200 : 0)
+            }),
+            stubProps(Execution, { delayUntilTicks: async check => check(), delayUntil: async check => check(), delayTicks: async () => {} }),
+            stubProps(Traversal, { walkResilient: async to => { here = to; return true; } }),
+            stubProps(DirectNavigator, { walk: async () => true }),
+            stubProps(Reachability, { lineOfSight: () => true }),
+            stubProps(Game, { autoRetaliateOn: () => false, setAutoRetaliate: () => true, castOnNpc: async spell => { done.push(spell); return false; } })
+        ];
+        try {
+            const run = new MazeRun();
+            expect(await run.step(log)).toBe(true);
+            await run.step(log);
+            expect(done).toEqual(did);
+        } finally {
+            undo(restore);
+        }
+    });
+
+    test('three passes without a strike landed and he is fought by hand; a demon not there yet does not count', async () => {
+        const there = demon(2936, 9650);
+        const restore = [
+            stubProps(Equipment, { items: () => [] }),
+            stubProps(Inventory, { countById: () => 200, free: () => 5, count: () => 200 }),
+            stubProps(reader, { combatLevel: () => LOW }),
+            stubProps(Skills, { effective: () => 13 }),
+            stubProps(Execution, { delayUntilTicks: async check => check(), delayTicks: async () => {} }),
+            stubProps(Game, { autoRetaliateOn: () => false, setAutoRetaliate: () => true }),
+            stubProps(Reachability, { lineOfSight: () => false }),
+            stubProps(Traversal, { walkResilient: async () => false })
+        ];
+        try {
+            for (let i = 0; i < 5; i++) expect(await strikeDemon(() => null, log)).toBe(false);
+            expect(strikesDemon()).toBe(true);
+            for (let i = 0; i < 3; i++) expect(await strikeDemon(() => there, log)).toBe(false);
+            expect(strikesDemon()).toBe(false);
+            expect(demonRunes(snap({ combatLevel: LOW, magic: 13, coins: 20_000 }))).toBeNull();
+        } finally {
+            undo(restore);
+        }
+    });
+
+    test('the attack style and autocast are put back with the weapon', async () => {
+        let mode = 3;
+        let magic = 3;
+        let worn = ['Rune scimitar'];
+        const pressed: number[] = [];
+        const restore = [
+            stubProps(Equipment, {
+                items: () => worn.map(name => ({ name })) as never,
+                contains: name => worn.includes(name),
+                unequip: async () => { worn = []; mode = Math.min(mode, 2); return true; },
+                equip: async name => { worn = [name]; return true; }
+            }),
+            stubProps(Inventory, { count: () => 100 }),
+            stubProps(Skills, { effective: () => 13 }),
+            stubProps(Execution, { delayUntilTicks: async check => check() }),
+            stubProps(reader, { varp: id => (id === 108 ? magic : 0) }),
+            stubProps(actions, { ifButton: com => { pressed.push(com); magic ^= 1; return true; } }),
+            stubProps(Game, {
+                autoRetaliateOn: () => false, setAutoRetaliate: () => true, openSideTab: async () => true,
+                combatMode: () => mode, setCombatMode: to => { mode = to; return true; }
+            })
+        ];
+        try {
+            let during: unknown;
+            await unarmoured(async () => { during = [mode, magic]; return true; }, log);
+            expect(during).toEqual([2, 2]);
+            expect([mode, magic, worn]).toEqual([3, 3, ['Rune scimitar']]);
+            expect(pressed.length).toBe(2);
         } finally {
             undo(restore);
         }
@@ -355,6 +463,21 @@ describe('a door whose click was lost', () => {
         expect(uses).toBe(3);
     });
 
+    test('the front door is not opened again from the inside when a foe moved the account on from its doorstep', async () => {
+        here = { x: 2941, z: 3248, level: 0 };
+        const useOn = async (): Promise<boolean> => {
+            uses++;
+            here = { x: here.x <= 2940 ? 2941 : 2938, z: 3249, level: 0 };
+            return true;
+        };
+        restore.push(
+            stubProps(reader, { locs: () => [{ typecode: 0, id: 1535, name: 'Door', tile: { x: 2941, z: 3248, level: 0 }, distance: 1, ops: ['Open'] }] }),
+            stubProps(Inventory, { items: () => [{ id: DS_ID.MAZE_KEY, useOn }] as never, countById: id => (id === DS_ID.MAZE_KEY ? 1 : 0) })
+        );
+        expect(await new MazeRun().step(log)).toBe(true);
+        expect(uses).toBe(1);
+    });
+
     test('is given back to the engine after four uses', async () => {
         opensAt = 99;
         await new MazeRun().step(log);
@@ -415,5 +538,21 @@ describe('the way home from Elvarg', () => {
         expect(ashore({ banked: [[2552, 2]] })).toMatchObject({ kind: 'withdraw', items: [{ id: 2552, qty: 1 }] });
         expect(says(ashore({ banked: [[2552, 2]], held: [[2554, 1]] }))).toBe('board the Lady Lumbridge');
         expect(says(ashore({}))).toBe('board the Lady Lumbridge');
+    });
+
+    test('a pack that is full sails with a dozen fish and does not ask for more without end', () => {
+        const before = QuestFood.name;
+        QuestFood.name = 'Lobster';
+        const ashore = (fish: number, freeSlots: number): QuestStep => decide(snap({
+            progress: { stage: DRAGON_STAGE.NED_GIVEN_MAP, flags: new Set() }, wornIds: new Set([DS_ID.SHIELD]),
+            inv: new Map([['lobster', fish]]), bank: new Map([['lobster', 100]]), freeSlots
+        }));
+        try {
+            expect(ashore(3, 20)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Lobster', qty: 15 }] });
+            expect(ashore(14, 0)).toMatchObject({ kind: 'custom', name: 'board the Lady Lumbridge' });
+            expect(ashore(3, 0).kind).toBe('withdraw');
+        } finally {
+            QuestFood.name = before;
+        }
     });
 });

@@ -773,7 +773,12 @@ function errands(snap: QuestSnapshot): readonly ErrandRoad[] {
     const open: ErrandRoad[] = [];
     if (!anywhere(snap, DS_ID.MAP_MELZAR)) open.push({ errand: 'maze', over: ['maze'] });
     if (!anywhere(snap, DS_ID.MAP_ORACLE)) open.push({ errand: 'oracle', over: oracleRoad(snap) });
-    if (!anywhere(snap, DS_ID.MAP_WORMBRAIN)) {
+    const wormbrain = !anywhere(snap, DS_ID.MAP_WORMBRAIN);
+    if (open.length === 0 && !wormbrain) {
+        return open;
+    }
+    if (needsShield(snap)) open.push({ errand: 'shield', over: ['duke'] });
+    if (wormbrain) {
         const ready = (snap.inv.get('coins') ?? 0) >= WORMBRAIN_PRICE || grabFromWormbrain(snap, false) !== null;
         // An account still short of his price does the rest first.
         const affords = ready || !snap.bankKnown || (snap.inv.get('coins') ?? 0) + snap.bankCoins >= WORMBRAIN_PRICE + 1000;
@@ -781,14 +786,14 @@ function errands(snap: QuestSnapshot): readonly ErrandRoad[] {
             open.push({ errand: 'wormbrain', over: ready ? ['wormbrain'] : ['bank', 'wormbrain'] });
         }
     }
-    if (open.length === 0) {
-        return open;
-    }
-    if (needsShield(snap)) open.push({ errand: 'shield', over: ['duke'] });
     const inside = inMaze(snap.tile) ? 'maze' : inOracleChestRoom(snap.tile) ? 'oracle' : null;
     const begun = open.find(road => road.errand === inside);
     return begun ? [begun] : shortestRoad(snap.tile ? nearestPlace(snap.tile) : 'edgeville', open);
 }
+
+/** What the quest itself still costs. */
+const stillToPay = (snap: QuestSnapshot): number => (anywhere(snap, DS_ID.MAP_WORMBRAIN) ? 0 : WORMBRAIN_PRICE)
+    + (snap.progress?.stage === DRAGON_STAGE.SPOKEN_OZIACH ? SHIP_PRICE : 0);
 
 /** The coins for Wormbrain, and with them the ship's while the account owns both: she is bought soon after. */
 function wormbrainCoins(snap: QuestSnapshot): QuestStep | null {
@@ -805,7 +810,7 @@ function mapPieces(snap: QuestSnapshot): QuestStep {
         return talkTo(DUKE);
     }
     if (next === 'maze') {
-        return (inMaze(snap.tile) ? null : demonRunes(snap)) ?? custom("Melzar's Maze", log => maze.step(log));
+        return (inMaze(snap.tile) ? null : demonRunes(snap, stillToPay(snap))) ?? custom("Melzar's Maze", log => maze.step(log));
     }
     if (next === 'oracle') {
         // Why: asking her sets dragon_oracle to 2, which is what prints the rhyme, and going through her door sets it to 3, which stops printing it.
@@ -876,6 +881,8 @@ function hireNed(snap: QuestSnapshot): QuestStep {
 
 // Why: Elvarg is level 83 with no bank on the island, and by now the shield is worn and the shopping spent, so the pack has the slots.
 const ELVARG_FOOD = 18;
+/** Food with which a pack that is full sails all the same. */
+const ELVARG_FOOD_FULL = 12;
 
 /** Port Sarim to Karamja is 30gp each way; this covers the round trip and slack. */
 const KARAMJA_FARE = 100;
@@ -900,8 +907,10 @@ function gearUp(snap: QuestSnapshot): QuestStep | null {
     // Why: the shield is worn so its slot is free for food, and the 3-fish float is sized for walking between banks, which Crandor has none of.
     const food = QuestFood.name;
     if (food) {
-        const want = Math.min(ELVARG_FOOD - (snap.inv.get(food.toLowerCase()) ?? 0), snap.bank?.get(food.toLowerCase()) ?? 0);
-        if (want > 0) {
+        const held = snap.inv.get(food.toLowerCase()) ?? 0;
+        const want = Math.min(ELVARG_FOOD - held, snap.bank?.get(food.toLowerCase()) ?? 0);
+        // Why: the jewel and what is left of the maze's runes take slots, and a draw into a full pack is asked for again without end.
+        if (want > 0 && !(snap.freeSlots === 0 && held >= ELVARG_FOOD_FULL)) {
             return { kind: 'withdraw', items: [{ name: food, qty: want }] };
         }
     }

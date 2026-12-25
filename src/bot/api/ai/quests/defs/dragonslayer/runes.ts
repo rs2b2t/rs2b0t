@@ -1,8 +1,12 @@
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { bankedId, heldId } from '../../engine/snapshotItems.js';
 import { STAFF_RUNES } from '../../../../../data/spelldb.js';
+import { actions } from '../../../../../adapter/ClientAdapter.js';
+import { AUTO_TOGGLE_COM } from '../../../../combat/CombatStyleLogic.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
+import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
+import { Autocast } from '../../../../magic/Autocast.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { readyStrikes } from '../../strikeCombat.js';
 
@@ -49,10 +53,14 @@ export function fetchRunes(snap: QuestSnapshot, runes: Runes, purse: number): Qu
     return { kind: 'buy', item: NAMES[next.id], qty: next.qty, shop: BETTY, estGp: next.qty * RUNE_GP };
 }
 
-/** Takes off what spoils a spell's aim, runs `cast`, and puts the same things back on. */
+// Why: `player_combat_stat.rs2` cuts the attack style down to what bare hands offer, and `readyStrikes` switches autocast off; neither comes back by itself.
+
+/** Takes off what spoils a spell's aim, runs `cast`, and puts the same things, the attack style and autocast back. */
 export async function unarmoured(cast: () => Promise<boolean>, log: (m: string) => void): Promise<boolean> {
     const worn = Equipment.items().flatMap(item => (item.name ? [item.name] : []));
     const retaliates = Game.autoRetaliateOn();
+    const style = Game.combatMode();
+    const autocast = Autocast.armed();
     try {
         return await readyStrikes(log) && await cast();
     } finally {
@@ -60,9 +68,16 @@ export async function unarmoured(cast: () => Promise<boolean>, log: (m: string) 
             Game.setAutoRetaliate(true);
         }
         for (const name of worn) {
-            if (!Equipment.contains(name)) {
+            for (let tries = 0; tries < 3 && !Equipment.contains(name); tries++) {
                 await Equipment.equip(name);
             }
+        }
+        if (Game.combatMode() !== style) {
+            await Execution.delayUntilTicks(() => Game.setCombatMode(style), 3);
+        }
+        if (autocast && !Autocast.armed() && await Game.openSideTab(0)) {
+            actions.ifButton(AUTO_TOGGLE_COM);
+            await Execution.delayUntilTicks(() => Autocast.armed(), 5);
         }
     }
 }

@@ -176,8 +176,11 @@ async function openDoor(leg: MazeLeg & { kind: 'door' }, log: (m: string) => voi
     if (!(await mazeSceneLoaded())) {
         return false;
     }
-    // The coloured doors eat their key as they swing; the front door doesn't, so landing on the far side is the signal both share.
-    const through = (): boolean => !heldById(leg.keyId) || onTile(leg.land);
+    // Why: the front door keeps its key and opens both ways, so a second use from the entrance hall would let the account out again.
+    const through = (): boolean => {
+        const here = Game.tile();
+        return here !== null && (onTile(leg.land) || doorCrossed(leg, here, heldById(leg.keyId)));
+    };
     // Why: a blow from something else in the room makes the account turn on it, and the click on the door is dropped without a word.
     for (let tries = 0; tries < DOOR_TRIES && !EventSignal.pending(); tries++) {
         const door = locAt('Door', leg.door);

@@ -10,6 +10,7 @@ import type { Npc } from '../../../../npcs/Npcs.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import Tile from '../../../../../geometry/Tile.js';
+import { findSceneTarget } from '../../exec/prompts.js';
 import { atCover, castFromCover, castStrike } from '../../strikeCombat.js';
 import { SHIP_PRICE, WORMBRAIN_PRICE } from './areas.js';
 import { RUNE, fetchRunes, unarmoured, unpaid, type Runes } from './runes.js';
@@ -39,10 +40,14 @@ const CALLS = 4;
 /** Ticks he gets to walk up to the closet. */
 const COMING = 12;
 
-/** Fetches the runes for him before the maze is entered; null for an account that fights him by hand, holds them, or cannot pay for them and the quest. */
-export function demonRunes(snap: QuestSnapshot): QuestStep | null {
-    return (snap.combatLevel ?? DEMON_BY_HAND_FROM) < DEMON_BY_HAND_FROM && (snap.magic ?? 1) >= FIRE_STRIKE_LEVEL
-        ? fetchRunes(snap, RUNES, WORMBRAIN_PRICE + SHIP_PRICE)
+/** Passes from the closet without one strike landed after which he is fought by hand. */
+const IDLE_PASSES = 3;
+let idle = 0;
+
+/** Fetches the runes for him before the maze is entered; null for an account that fights him by hand, holds them, or cannot pay for them with `purse` coins left for the quest. */
+export function demonRunes(snap: QuestSnapshot, purse = WORMBRAIN_PRICE + SHIP_PRICE): QuestStep | null {
+    return idle < IDLE_PASSES && (snap.combatLevel ?? DEMON_BY_HAND_FROM) < DEMON_BY_HAND_FROM && (snap.magic ?? 1) >= FIRE_STRIKE_LEVEL
+        ? fetchRunes(snap, RUNES, purse)
         : null;
 }
 
@@ -50,7 +55,8 @@ export function demonRunes(snap: QuestSnapshot): QuestStep | null {
 export function strikesDemon(): boolean {
     const worn = Equipment.items();
     const names = new Set(worn.map(item => item.name?.toLowerCase() ?? ''));
-    return (reader.combatLevel() ?? DEMON_BY_HAND_FROM) < DEMON_BY_HAND_FROM
+    return idle < IDLE_PASSES
+        && (reader.combatLevel() ?? DEMON_BY_HAND_FROM) < DEMON_BY_HAND_FROM
         && Skills.effective('magic') >= FIRE_STRIKE_LEVEL
         && unpaid(RUNES, names).every(r => Inventory.countById(r.id) * CASTS >= r.qty * LEAST_CASTS)
         && Inventory.free() >= worn.length;
@@ -81,9 +87,13 @@ async function callDemon(demon: Npc, log: (m: string) => void): Promise<void> {
 }
 
 /** Strikes Melzar's lesser demon from the closet; true once he is gone. */
-export function strikeDemon(find: () => Npc | null, log: (m: string) => void): Promise<boolean> {
-    return unarmoured(async () => {
-        let struck = false;
+export async function strikeDemon(find: () => Npc | null, log: (m: string) => void): Promise<boolean> {
+    if (!(await findSceneTarget(find, 3))) {
+        log('no lesser demon in the scene: he may still be respawning');
+        return false;
+    }
+    let struck = false;
+    const gone = await unarmoured(async () => {
         for (let calls = 0; calls < CALLS && !EventSignal.pending();) {
             const demon = find();
             if (!demon) {
@@ -105,4 +115,10 @@ export function strikeDemon(find: () => Npc | null, log: (m: string) => void): P
         }
         return false;
     }, log);
+    if (struck) {
+        idle = 0;
+    } else if (!EventSignal.pending() && ++idle >= IDLE_PASSES) {
+        log(`no strike landed from the closet in ${idle} passes: he is fought by hand`);
+    }
+    return gone;
 }

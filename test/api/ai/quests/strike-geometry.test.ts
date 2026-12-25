@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ARENA_COVER, DEMON_COVER, EXPERIMENT_COVER, EXPERIMENT_TRAP } from '#/bot/api/ai/quests/strikeCombat.js';
 import { DEMON_CALLS, DEMON_CLOSET } from '#/bot/api/ai/quests/defs/dragonslayer/demon.js';
+import { DS_NPC } from '#/bot/api/ai/quests/defs/dragonslayer/areas.js';
 import { hasLineOfSightLocal } from '#/bot/event/webwalk/geometry/lineOfSight.js';
 import CollisionEngine from '#/bot/event/webwalk/rsmod/CollisionEngine.js';
 import { canTravel } from '#/bot/event/webwalk/rsmod/StepValidator.js';
@@ -22,7 +23,7 @@ describe.skipIf(!present)('quest Strike packed geometry', () => {
     beforeAll(async () => {
         naive = (await import(pathfinder)).findNaivePath;
         const types = loadLocTypes(engine).configs;
-        for (const square of loadMapsquares(engine).filter(s => (s.mx === 40 && s.mz === 49) || (s.mx === 38 && s.mz === 154) || (s.mx === 45 && (s.mz === 54 || s.mz === 150)))) {
+        for (const square of loadMapsquares(engine).filter(s => (s.mx === 40 && s.mz === 49) || (s.mx === 38 && s.mz === 154) || (s.mx === 45 && (s.mz === 54 || s.mz === 150)) || (s.mx === 47 && s.mz === 49))) {
             const ox = square.mx * 64, oz = square.mz * 64;
             const lands = parseLands(new Reader(square.land));
             for (let level = 0; level < 4; level++) for (let x = 0; x < 64; x++) for (let z = 0; z < 64; z++) {
@@ -95,6 +96,16 @@ describe.skipIf(!present)('quest Strike packed geometry', () => {
         }
         expect(met).toBeGreaterThan(20);
         expect(seen).toBe(met);
+    });
+    test("a spell from Wormbrain's bars reaches every tile of his cell", () => {
+        const cell: Point[] = [{ x: DS_NPC.WORMBRAIN.x, z: DS_NPC.WORMBRAIN.z }];
+        for (const at of cell) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+            const next = { x: at.x + dx, z: at.z + dz };
+            if (cell.length < 100 && !cell.some(c => c.x === next.x && c.z === next.z)
+                && canTravel(collision, 0, at.x, at.z, dx, dz, 1, 0, CollisionType.NORMAL)) cell.push(next);
+        }
+        expect(cell.length).toBeLessThan(40);
+        expect(cell.filter(c => !sight(DS_NPC.WORMBRAIN_STAND, c, 1))).toEqual([]);
     });
     test('the bear cannot enter the southern one-tile gap', () => {
         const cover = { x: 2936, z: 3459 };
