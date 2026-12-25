@@ -6,6 +6,7 @@ import { smithLeg } from '#/bot/api/ai/quests/defs/monkeymadness/atoll.js';
 import { WalkOut } from '#/bot/api/ai/quests/exec/walkout.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
+import { Game } from '#/bot/api/game/Game.js';
 import { Prayer } from '#/bot/api/prayer/Prayer.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
@@ -29,18 +30,37 @@ interface Visit {
     climb?: number;
     food?: number;
     hp?: number;
+    /** Where the leg finds the account. */
+    from?: Tile;
+    /** The run energy it has there; a percent comes back every 6 ticks it stands still. */
+    energy?: number;
+    /** The walks to the trapdoor's stand that the guards' bodies stop halfway. */
+    blocked?: number;
+    /** The food each stopped walk costs. */
+    bites?: number;
+    /** The tick a guard's hit lands at. */
+    hitAt?: number;
 }
+
+/** Between the stage and the trapdoor, among its guards. */
+const HALFWAY = new Tile(2803, 2784, 0);
 
 afterEach(() => mock.restore());
 
 /** The trapdoor, the flames and the rope as mm_temple.rs2 and quest_mm.rs2 have them; a click on a held player is dropped. */
-function server({ dropped = [], openUntil = 0, climb = 4, food = 8, hp = 1 }: Visit = {}) {
+function server({
+    dropped = [], openUntil = 0, climb = 4, food = 8, hp = 1, from = MM_TILE.templeTrapStand, energy = 100, blocked = 0, bites = 0, hitAt = -1
+}: Visit = {}) {
     const pack: number[] = [MM_OBJ.ENCHANTED_BAR, MM_OBJ.MOULD, MM_OBJ.BALL_OF_WOOL, ...Array.from({ length: food }, () => LOBSTER)];
-    const state = { tick: 0, tile: MM_TILE.templeTrapStand as Tile, heldUntil: 0, openUntil, landedAt: 0, clicks: 0, casts: 0, hp, did: [] as string[] };
+    const state = {
+        tick: 0, tile: from, heldUntil: 0, openUntil, landedAt: 0, clicks: 0, casts: 0, hp, energy, approaches: [] as number[], did: [] as string[]
+    };
     let due: { at: number; run: () => void }[] = [];
     const wait = (ticks: number): void => {
         for (let i = 0; i < ticks; i++) {
             state.tick++;
+            if (state.tick % 6 === 0) state.energy = Math.min(100, state.energy + 1);
+            if (state.tick === hitAt) state.hp -= 0.2;
             const now = due.filter(event => event.at <= state.tick);
             due = due.filter(event => event.at > state.tick);
             for (const event of now) event.run();
@@ -82,6 +102,7 @@ function server({ dropped = [], openUntil = 0, climb = 4, food = 8, hp = 1 }: Vi
     spyOn(reader, 'locs').mockImplementation(() => locs().map(
         ({ id, tile, ops }): LocSnapshot => ({ id, typecode: id, name: 'Trapdoor', ops, tile, distance: tile.distanceTo(state.tile) })));
     spyOn(Skills, 'hpFraction').mockImplementation(() => state.hp);
+    spyOn(Game, 'energy').mockImplementation(() => state.energy);
     spyOn(Prayer, 'max').mockReturnValue(52);
     spyOn(Prayer, 'points').mockReturnValue(40);
     spyOn(Prayer, 'active').mockReturnValue(true);
@@ -108,9 +129,14 @@ function server({ dropped = [], openUntil = 0, climb = 4, food = 8, hp = 1 }: Vi
         pack.splice(pack.indexOf(MM_OBJ.BALL_OF_WOOL), 1);
     }));
     spyOn(Traversal, 'walkResilient').mockImplementation(async dest => {
+        const to = Tile.from(dest);
+        const approach = to.equals(MM_TILE.templeTrapStand);
+        if (approach) state.approaches.push(state.energy);
         wait(3);
-        state.tile = Tile.from(dest);
-        return true;
+        const stopped = approach && state.approaches.length <= blocked;
+        for (let i = 0; stopped && i < bites; i++) pack.splice(pack.indexOf(LOBSTER), 1);
+        state.tile = stopped ? HALFWAY : to;
+        return !stopped;
     });
     spyOn(WalkOut, 'teleportOut').mockImplementation(async () => {
         state.casts++;
@@ -122,6 +148,48 @@ function server({ dropped = [], openUntil = 0, climb = 4, food = 8, hp = 1 }: Vi
 }
 
 const quiet = (): void => {};
+
+describe("the way round the trapdoor's guards", () => {
+    test('is begun at once with run energy left', async () => {
+        const state = server({ from: MM_TILE.templeTrapStage, energy: 60 });
+        expect(await smithLeg(quiet)).toBe(true);
+        expect(state.approaches).toEqual([60]);
+        expect(state.landedAt * 0.6).toBeLessThan(12);
+    });
+
+    test('waits at the stage for the run energy it takes', async () => {
+        const state = server({ from: MM_TILE.templeTrapStage, energy: 4 });
+        expect(await smithLeg(quiet)).toBe(true);
+        expect(state.approaches).toEqual([25]);
+        expect(state.did).toEqual([...DOWN, ...SMITHED]);
+    });
+
+    test('is begun with less when a hit lands on the wait', async () => {
+        const state = server({ from: MM_TILE.templeTrapStage, energy: 4, hitAt: 12 });
+        expect(await smithLeg(quiet)).toBe(true);
+        expect(state.approaches).toEqual([6]);
+    });
+
+    test('is tried again from the stage after the guards stopped it', async () => {
+        const state = server({ from: MM_TILE.templeTrapStage, blocked: 1, bites: 2 });
+        expect(await smithLeg(quiet)).toBe(true);
+        expect(state.approaches).toHaveLength(2);
+        expect(state.did).toEqual([...DOWN, ...SMITHED]);
+    });
+
+    test.each([
+        { what: 'the second try', visit: { blocked: 5 }, tries: 2 },
+        { what: 'a try that cost three pieces of food', visit: { blocked: 5, bites: 3 }, tries: 1 },
+        { what: 'a try that left the food under the floor', visit: { blocked: 5, bites: 2, food: 5 }, tries: 1 }
+    ])('is given up after $what, and the account teleports off', async ({ visit, tries }) => {
+        const state = server({ from: MM_TILE.templeTrapStage, ...visit });
+        expect(await smithLeg(quiet)).toBe(false);
+        expect(state.approaches).toHaveLength(tries);
+        expect(state.clicks).toBe(0);
+        expect(state.casts).toBe(1);
+        expect(onAtoll(state.tile)).toBe(false);
+    });
+});
 
 describe("the temple's trapdoor", () => {
     test('is opened and climbed down once, and the bar waits for the landing to let the account go', async () => {

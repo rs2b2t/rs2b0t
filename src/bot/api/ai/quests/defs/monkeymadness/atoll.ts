@@ -45,6 +45,12 @@ const CHILD_BANANAS = 5;
 /** Ticks the fade after the trapdoor, the crack or Bonzara holds the player; the server drops every click in them (mm_temple.rs2, mm_demon.rs2). */
 const LANDING_TICKS = 5;
 const TRAPDOOR_TRIES = 3;
+/** The run energy the way round the trapdoor's guards is begun with, and the longest wait for it: a percent comes back in six or seven ticks. */
+const TRAPDOOR_ENERGY = 25;
+const TRAPDOOR_REST_MS = 110_000;
+const TRAPDOOR_APPROACHES = 2;
+/** The food a failed approach may have cost for another one. */
+const TRAPDOOR_APPROACH_FOOD = 2;
 const BRIDGE_CROSSINGS = 3;
 /** The temple trapdoor's climb lands about 3 s after its click; one still above ground by now was dropped. */
 const CLIMB_MS = 4000;
@@ -602,6 +608,31 @@ export async function stringLeg(log: Log): Promise<boolean> {
     return false;
 }
 
+/** Waits outside the guards' hunt for the run energy the way round them takes; a hit ends the wait. */
+async function restForTrapdoor(log: Log): Promise<void> {
+    const atStage = (): boolean => (here()?.distanceTo(MM_TILE.templeTrapStage) ?? 99) <= 1;
+    if (!atStage() || Game.energy() >= TRAPDOOR_ENERGY) return;
+    log(`resting at the temple's stage for run energy (${Game.energy()}% of ${TRAPDOOR_ENERGY}%)`);
+    const hp = Skills.hpFraction();
+    await Execution.delayUntil(() => Game.energy() >= TRAPDOOR_ENERGY || Skills.hpFraction() < hp || !atStage(), TRAPDOOR_REST_MS);
+}
+
+// Why: a walk with no run energy gets round the guards far less often, and an approach given up costs the whole trip to the atoll.
+
+/** From the temple's stage onto the trapdoor's stand round its guards, tried again while the first try cost little food. */
+async function trapdoorReached(log: Log): Promise<boolean> {
+    const food = foodHeld();
+    for (let attempt = 1; !stopped(); attempt++) {
+        await restForTrapdoor(log);
+        await walk(MM_TILE.templeTrapStand, 0, log, guardBodies(), 30_000);
+        if ((here()?.distanceTo(MM_TILE.templeTrapdoor) ?? 99) <= 1) return true;
+        if (attempt >= TRAPDOOR_APPROACHES || atollFloor() || food - foodHeld() > TRAPDOOR_APPROACH_FOOD || !inTrapdoorBox(here())) return false;
+        log("the trapdoor was not reached round its guards: back to the temple's stage for one more try");
+        await walk(MM_TILE.templeTrapStage, 1, log, guardBodies(), 10_000);
+    }
+    return false;
+}
+
 // Why: the server drops a click it reads while a dose still holds the player, and a descent given up costs the whole trip to the atoll.
 
 /** From the temple trapdoor's stand into its basement, Open and Climb-down each sent again while nothing came of the last click. */
@@ -634,8 +665,7 @@ export async function smithLeg(log: Log): Promise<boolean> {
             if (inAtollUnder(here())) await leaveUnder(log);
             if (!inTrapdoorBox(here()) && (why = await go(MM_TILE.templeTrapStage, 1, log))) { log(`the temple's stage: ${why}`); return false; }
             if (!(await protect('melee', log)) && Prayer.max() >= 43) log('Protect from Melee would not go up at the temple');
-            await walk(MM_TILE.templeTrapStand, 0, log, guardBodies(), 30_000);
-            if ((here()?.distanceTo(MM_TILE.templeTrapdoor) ?? 99) > 1) {
+            if (!(await trapdoorReached(log))) {
                 await teleportOff(null, 'the approach to the temple trapdoor failed', log);
                 return false;
             }
