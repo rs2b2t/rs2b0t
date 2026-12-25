@@ -519,13 +519,14 @@ export class QuestEngine implements Task {
 
         let step: QuestStep;
         if (!inQuestArea && !this.deposited.has(id)) {
-            const foodName = (this.sameArea?.ration(id, snap.inv) ?? this.host.foodItem())?.toLowerCase();
+            const foodName = this.host.foodItem()?.toLowerCase();
             const keep = [
                 ...module.record.items.map(i => i.name.toLowerCase()),
                 ...(module.tools ?? []).map(t => t.toLowerCase()),
                 ...(foodName ? [foodName] : [])
             ];
-            const spillover = spilloverStep(shared ? this.withoutShared(module, snap) : snap, keep);
+            const ration = this.sameArea?.ration(id, snap.inv)?.toLowerCase() ?? [];
+            const spillover = spilloverStep(shared ? this.withoutShared(module, snap) : snap, keep.concat(ration));
             if (!spillover) {
                 this.deposited.add(id);
             } else {
