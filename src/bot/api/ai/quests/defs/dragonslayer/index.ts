@@ -15,7 +15,12 @@ import { bankedId, cachedBankId, heldId, wornId } from '../../engine/snapshotIte
 import { hasFlag } from '../../engine/types.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { questRecord } from '../../data/quests.js';
-import { QuestFood } from '../../food.js';
+import { QuestFood, questFoodNames } from '../../food.js';
+import { bestEscapeJewellery } from '../../fight/escape.js';
+import { WalkOut } from '../../exec/walkout.js';
+import { foodHealAmount } from '../../../../combat/food.js';
+import { Quests } from '../../../../ui/questlog/Quests.js';
+import { Modals } from '../../../../ui/widgets/Modals.js';
 import { steelBarsForNails } from '../../nails.js';
 import { afterDialogueAction, gotoNpc, openDialogue, talkStrict, talkThrough, type NpcStop } from '../../exec/primitives.js';
 import { DS_ID, DS_ITEM, DS_LOC, DS_NPC, SHIP_PRICE, SHIP_REPAIR, WORMBRAIN_PRICE } from './areas.js';
@@ -558,12 +563,40 @@ async function killElvarg(log: (m: string) => void): Promise<boolean> {
 /** Get off the island once Elvarg is dead. */
 async function leaveCrandor(log: (m: string) => void): Promise<boolean> {
     const here = Game.tile();
+const DRAGON_FOODS = ['Shark', 'Lobster', 'Swordfish', 'Tuna', 'Salmon', 'Trout'];
+
+/** Eats while no bite is wasted. */
+async function eatUp(log: (m: string) => void): Promise<void> {
+    const foods = questFoodNames(DRAGON_FOODS);
+    while (!EventSignal.pending()) {
+        const hp = Skills.effective('hitpoints');
+        const food = Inventory.items().find(i => i.name !== null && foods.includes(i.name) && hp + foodHealAmount(i.name) <= Skills.level('hitpoints'));
+        if (!food) {
+            return;
+        }
+        log(`eating ${food.name} at ${hp} hitpoints before the walk past the lesser demons`);
+        if (!(await food.interact('Eat')) || !(await Execution.delayUntil(() => Skills.effective('hitpoints') > hp, 3000))) {
+            return;
+        }
+    }
+}
+
+// Why: her death sets the account down outside her gate with what the fight left of its food, and aggressive lesser demons stand on the way to the wall.
+// Why: only a finished quest goes by teleport; before that the wall is walked, as opening it from this side is what lets the account back in.
+
     if (!here || !onCrandor(here)) {
         return true;
     }
     if (inElvargLair(here)) {
         if (!(await walk(DS_LOC.ELVARG_GATE_INSIDE, log, 0)) || !(await mazeSceneLoaded())) {
             return false;
+    if (Quests.status('Dragon Slayer') === 'complete') {
+        await Modals.closeIfOpen();
+        if (await WalkOut.teleportOut(here, null, log)) {
+            return true;
+        }
+        await eatUp(log);
+    }
         }
         const gate = Locs.query().name('Gate').action('Open').within(4).nearest();
         if (!gate) {
@@ -860,6 +893,10 @@ function stock(snap: QuestSnapshot, wants: readonly Want[]): QuestStep | null {
 /** The next thing the hull needs that the pack lacks, or null once hammer, nails and planks are all aboard. */
 function hullErrand(snap: QuestSnapshot): QuestStep | null {
     // Why: a hole takes one plank and four nails together, as lady_lumbridge.rs2 inv_dels both, so what is owed is four nails per plank still to be placed and never the twelve the hull costs.
+    const jewel = bestEscapeJewellery(snap.invIds ?? new Map()) ? null : bestEscapeJewellery(snap.bankIds ?? new Map());
+    if (jewel && snap.freeSlots !== 0) {
+        return { kind: 'withdraw', items: [{ name: jewel.name, qty: 1, id: jewel.id }] };
+    }
     // Why: measured against the total, the first patched hole reads as eight missing nails and the bot walks back to the Dwarven Mine with the hull still open.
     // Why: the pack is the ruler and the bank is not, once a plank is carried it is one hole's worth of work, and a spare left in the bank must not inflate the count back to a full hull.
     const planksHeld = heldId(snap, DS_ID.PLANK);
@@ -1023,7 +1060,7 @@ export const dragonslayer: QuestModule = {
         'shark', 'lobster', 'swordfish', 'tuna', 'salmon', 'trout',
         ...SUPPLY_TOOLS
     ],
-    sustain: { foods: ['Shark', 'Lobster', 'Swordfish', 'Tuna', 'Salmon', 'Trout'], eatBelowHp: 0.65 },
+    sustain: { foods: DRAGON_FOODS, eatBelowHp: 0.65 },
     // No coin float. Each spending leg fetches its own money; a restored balance would put a bank trip between purchases.
     coinFloat: 0,
     exit: leaveCrandor,
