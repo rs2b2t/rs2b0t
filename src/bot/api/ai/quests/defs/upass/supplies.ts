@@ -7,12 +7,14 @@ import { ITEMS_BY_ID } from '../../../../../data/itemIndex.js';
 import { ITEM_DB } from '../../../../../data/itemdb.js';
 import { nearestSpade } from '../fishingcontest/areas.js';
 import { KHAZARD_SHOP } from '../seaslug/areas.js';
-import { PASS_ARROW_TARGET, UP_ITEM, UP_TILE, banked, carried, held, type UpassItem } from './areas.js';
+import { MEAL_GP, PASS_ARROW_TARGET, UP_ITEM, UP_TILE, banked, carried, held, type UpassItem } from './areas.js';
 import { FOOD_FLOAT, QUEST_FOOD_ITEMS, carriedRations, drawQuestRations } from '../../food.js';
 
 export { PASS_ARROW_TARGET as ARROW_TARGET } from './areas.js';
 // Why: the grid crossing and the orb corridor alone cost 8 lobsters, and the traps below are timer damage you walk into. Koftik, the paladins and Nilhoof give a dozen food between them, but as separate stacks that each take a slot, so the float covers the trapped stretches.
 export const FOOD_TARGET = FOOD_FLOAT;
+/** Coins for Kamen's food in the dwarves' camp. Drawn when the bank has them; the pass is entered without. */
+const MEAL_PURSE = 4 * MEAL_GP;
 
 // Why: upass_bridge.rs2 gates the rope shot on oc_category = weapon_bow, which is 13 items. A crossbow is weapon_crossbow, fires bolts and must not qualify.
 
@@ -166,7 +168,7 @@ export function sourceKit(snap: QuestSnapshot): QuestStep | null {
             }
         }
     }
-    return sourceBow(snap);
+    return sourceBow(snap) ?? fromBank(snap, UP_ITEM.COINS, MEAL_PURSE);
 }
 
 /** What the kit is still short of, for the stop message. */

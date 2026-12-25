@@ -57,6 +57,9 @@ export const UP_ITEM = {
     ZAM_BOTTOM: { id: 1033, name: 'Robe of zamorak' }
 } as const satisfies Record<string, UpassItem>;
 
+/** What Kamen asks for a meal. */
+export const MEAL_GP = 75;
+
 export const UP_ORBS: readonly UpassItem[] = [UP_ITEM.ORB1, UP_ITEM.ORB2, UP_ITEM.ORB3, UP_ITEM.ORB4];
 export const UP_BADGES: readonly UpassItem[] = [UP_ITEM.BADGE_JERRO, UP_ITEM.BADGE_CARL, UP_ITEM.BADGE_HARRY];
 export const UP_AMULETS: readonly UpassItem[] = [UP_ITEM.AMULET_DOOMION, UP_ITEM.AMULET_OTHAINIAN, UP_ITEM.AMULET_HOLTHION];

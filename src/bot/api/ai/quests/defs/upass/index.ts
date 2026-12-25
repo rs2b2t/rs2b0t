@@ -36,11 +36,13 @@ import {
     ascendFromDwarves,
     askKlank,
     askNilhoof,
+    buyMeals,
     catchCat,
     descendToDwarves,
     distractWitch,
     leaveWitchHouse,
     lootWitchChest,
+    mealsDue,
     reclaimDoll,
     wearGauntlets
 } from './cavern.js';
@@ -210,6 +212,9 @@ function dollLeg(snap: QuestSnapshot, area: UpassArea): QuestStep {
     }
     // Why: the collision pack floods the dwarf camp, Iban's tomb, Kalrag and both wall-tunnel exits into one pocket, so take the blood while already down here. Kalrag only gives it with the doll in the pack and the stage still `found`.
     if (inDwarvesCave(area)) {
+        if (mealsDue(snap)) {
+            return custom('buy food from Kamen', buyMeals);
+        }
         return flag(snap, UP_FLAG.BLOOD_ON_DOLL)
             ? custom('climb back up out of the dwarves cave', ascendFromDwarves)
             : custom('kill Kalrag with the doll in hand', killKalrag);
@@ -319,7 +324,8 @@ function stageStep(snap: QuestSnapshot, area: UpassArea, stage: number): QuestSt
             }
             if (flag(snap, UP_FLAG.DOLL_COMPLETE)) {
                 if (inDwarvesCave(area)) {
-                    return custom('climb back up out of the dwarves cave', ascendFromDwarves);
+                    return mealsDue(snap) ? custom('buy food from Kamen', buyMeals)
+                        : custom('climb back up out of the dwarves cave', ascendFromDwarves);
                 }
                 return insideIbanTemple(snap.tile)
                     ? custom('throw the doll into the pit of the damned', throwDoll)
