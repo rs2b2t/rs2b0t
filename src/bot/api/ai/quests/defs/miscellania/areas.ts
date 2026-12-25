@@ -63,8 +63,8 @@ export const COURT_BIT = {
     S3_EMOTE: 28
 } as const;
 
-/** `controls:com_18` and `controls:com_45`. */
-export const EMOTE = { DANCE: 166, BLOW_KISS: 11100 } as const;
+/** `controls:com_18`, `controls:com_24` and `controls:com_45`. */
+export const EMOTE = { DANCE: 166, CLAP: 172, BLOW_KISS: 11100 } as const;
 
 /** `MISC_APPROVAL_75_PERCENT`: the king hands over the regency at this approval. */
 export const APPROVAL_REGENT = 96;

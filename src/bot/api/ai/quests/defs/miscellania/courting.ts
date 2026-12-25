@@ -50,7 +50,10 @@ export function nextCourtAct(female: boolean, affection: number, court: number):
                 return { kind: 'give', gift: 'posy', why: 'the flowers' };
             }
             if (!flag(COURT_BIT.S1_EMOTE)) {
-                return { kind: 'emote', button: EMOTE.DANCE, bit: COURT_BIT.S1_EMOTE, why: 'a dance' };
+                // Why: `prince_brand.rs2` sets the flag for a clap or a cheer, and to a dance only says "You dance well, Madam."
+                return female
+                    ? { kind: 'emote', button: EMOTE.CLAP, bit: COURT_BIT.S1_EMOTE, why: 'applause' }
+                    : { kind: 'emote', button: EMOTE.DANCE, bit: COURT_BIT.S1_EMOTE, why: 'a dance' };
             }
             return { kind: 'talk', prefer: [], why: 'the talk that ends courting stage 1' };
         case 2:
