@@ -217,6 +217,13 @@ describe('Waterfall area classifier', () => {
         expect(waterfallArea({ x: 2598, z: 9905, level: 0 })).toBe('raisedRoom');
         expect(waterfallArea({ x: 2558, z: 9907, level: 0 })).toBe('puzzleRoom');
     });
+
+    test.each([
+        { where: "the Grand Tree's mine", x: 2492, z: 9911 },
+        { where: 'the pit under the Barbarian Outpost course', x: 2547, z: 9950 }
+    ])('$where is no part of the dungeon', ({ x, z }) => {
+        expect(waterfallArea({ x, z, level: 0 })).toBe('mainland');
+    });
 });
 
 describe('Waterfall dungeon survival gate', () => {
