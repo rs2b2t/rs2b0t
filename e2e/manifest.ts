@@ -3,6 +3,14 @@ import type { Case } from './manifestTypes.js';
 /** Every case the e2e suite can run. The runner iterates this; nothing globs the directory. */
 export const CASES: readonly Case[] = [
     {
+        id: 'cannon-ranger-live',
+        harness: 'cannon-ranger-live.ts',
+        covers: { scripts: ['CannonRanger'] },
+        status: 'unvetted',
+        budgetMin: 12,
+        note: 'Ardougne West start with the Dwarf cannon set, 6000 cannonballs, magic shortbow and rune arrows banked: default settings (5000-ball and 5000-arrow trip targets) place the cannon on the south tile 2528,3371, keep it loaded and prove ranged XP, ball consumption and firing from the balls each top-up takes.'
+    },
+    {
         id: 'shades-of-mortton-expedition',
         harness: 'shades-of-mortton-live.ts',
         covers: { scripts: ['ShadesOfMortton'] },
