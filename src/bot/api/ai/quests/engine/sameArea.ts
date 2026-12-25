@@ -161,13 +161,13 @@ export class SameArea {
     }
 
     /** Takes over quests an earlier session left half done: the pack holds what they need, or their own steps fetch it again. */
-    carryOn(started: (id: string) => boolean): readonly string[] {
-        const begun = this.open.filter(started);
-        for (const id of begun) {
-            this.underWay.add(id);
-            this.stocked.add(id);
-        }
-        return begun;
+    carryOn(id: string, started: (id: string) => boolean): readonly string[] {
+        const begun = this.groups.filter(group => group.quests.includes(id)).flatMap(group => group.quests).filter(started);
+        for (const quest of begun) this.underWay.add(quest);
+        // Why: a quest that has eaten its food is not open until the bank is read, so it is drawn for then; its things are in the pack all the same.
+        const ready = begun.filter(quest => this.open.includes(quest));
+        for (const quest of ready) this.stocked.add(quest);
+        return ready;
     }
 
     /** The other open quests whose items may be in the pack. */
@@ -188,6 +188,16 @@ export class SameArea {
         const item = name.toLowerCase();
         return others.length > 0 && (item === 'coins' || (FOODS.has(item) && !eats(module) && others.some(eats))
             || (!namesItem(module, name) && others.some(other => namesItem(other, name))));
+    }
+
+    /** The food in the pack, for a quest that shares it; a module knows food by name, and the host names the food of the quest that ran last. */
+    ration(id: string, inv: ReadonlyMap<string, number>): string | undefined {
+        return this.stocked.has(id) || this.open.includes(id) ? FOOD_OPTIONS.find(name => inv.has(name.toLowerCase())) : undefined;
+    }
+
+    /** Whether a quest that takes the turn finds room for its things, a purse and a ration, should none of them be in the pack. */
+    hasRoom(id: string, freeSlots: number): boolean {
+        return AREA_QUESTS[id]!.slots + COIN_SLOT + (questFoodRequest(defById(id)!, null)?.count ?? 0) <= freeSlots;
     }
 
     isStocked(id: string): boolean {
@@ -251,10 +261,10 @@ export class SameArea {
         return best;
     }
 
-    /** The quest to go on with once the running one is finished or parked, one under way before one that is not. */
-    resume(isOpen: (id: string) => boolean): string | null {
+    /** The quest to go on with once the running one is finished or parked: the one that has a step from here, then one under way. */
+    resume(isOpen: (id: string) => boolean, onward: string | null = null): string | null {
         const ids = this.group?.quests.filter(isOpen) ?? [];
-        return ids.find(id => this.underWay.has(id)) ?? ids[0] ?? null;
+        return ids.find(id => id === onward) ?? ids.find(id => this.underWay.has(id)) ?? ids[0] ?? null;
     }
 
     /** The quests under way that have a way out of where this one finished, so the walk back to a bank can be saved. */
