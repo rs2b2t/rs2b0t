@@ -1,4 +1,5 @@
 import { reader } from '../../../../adapter/ClientAdapter.js';
+import { EventSignal } from '../../../execution/EventSignal.js';
 import { Execution } from '../../../execution/Execution.js';
 import { Game } from '../../../game/Game.js';
 import { Reach } from '../../../walking/Reach.js';
@@ -8,6 +9,7 @@ import { Inventory } from '../../../inventory/Inventory.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
 import { Npcs, type Npc } from '../../../npcs/Npcs.js';
 import { GameMessages } from '../../../chatbox/gameMessages.js';
+import { driveDialog } from '../exec/primitives.js';
 import { driveUntil, findSceneTarget } from '../exec/prompts.js';
 import {
     BARBARIAN_GUARD_ID,
@@ -89,28 +91,75 @@ export async function readCard(log?: (m: string) => void): Promise<BarcrawlProgr
 /** Every bartender in the game renders "Bartender", so they are found by id. */
 const byId = (id: number): Npc | null => Npcs.query().where(n => n.id === id).nearest();
 
+/** How often the card is held out to a bartender who does not answer. */
+const CARD_TRIES = 4;
+
+/** The bartender as something {@link Reach} can operate, whose one op is holding the card out to him. */
+function cardTaker(bar: Bar) {
+    const npc = byId(bar.id);
+    return npc && {
+        tile: () => npc.tile(),
+        actions: () => npc.actions(),
+        interact: () => Inventory.first(BARCRAWL_CARD)?.useOn(npc) ?? false
+    };
+}
+
+// Why: a bartender wanders behind his counter and some bars have a shut door, and the server answers a use from the wrong side with "I can't reach that!" or not at all.
+// Why: one use and a 20 s wait lost the bar for the pass, and the nearest-first order then picked the same bar again until three misses ended the tour.
+
+/** Hold the card out until the bartender talks or takes the coins, opening a door in the way and stepping up to him in between. */
+async function handCard(bar: Bar, paid: () => boolean, log: (m: string) => void): Promise<boolean> {
+    const answered = (): boolean => paid() || ChatDialog.isOpen() || ChatDialog.canContinue();
+    if (answered()) {
+        await driveDialog([], log);
+    }
+    for (let attempt = 0; attempt < CARD_TRIES && !EventSignal.pending(); attempt++) {
+        const status = await Reach.entityOp({
+            find: () => cardTaker(bar),
+            op: 'Use',
+            expect: answered,
+            openWhenUnreachable: true,
+            what: `card on the ${bar.line} bartender`,
+            log
+        });
+        if (status === 'done') {
+            return true;
+        }
+        const at = byId(bar.id)?.tile();
+        if (at) {
+            await Traversal.walkResilient(at, { radius: 1, attempts: 2, timeoutMs: 30_000, log });
+        }
+    }
+    return answered();
+}
+
 // Why: `[opnpcu,<bartender>]` takes the card straight to the barcrawl branch, skipping the 4-option menu the talk op puts up.
 // Why: that branch behaves the same at all 10 bars.
 
-async function drinkAt(bar: Bar, log: (m: string) => void): Promise<boolean> {
+/** Buy one bar's barcrawl drink; true once its line on the card is green. */
+export async function drinkAt(bar: Bar, log: (m: string) => void): Promise<boolean> {
     if (!(await Traversal.walkResilient(bar.tile, { radius: 3, attempts: 3, timeoutMs: 300_000, log }))) {
         log(`could not reach the ${bar.line} bartender`);
         return false;
     }
     const npc = await findSceneTarget(() => byId(bar.id));
-    const card = Inventory.first(BARCRAWL_CARD);
-    if (!npc || !card) {
+    if (!npc || !Inventory.first(BARCRAWL_CARD)) {
         log(`no bartender ${bar.id} or no card at the ${bar.line}`);
         return false;
     }
     const beforeCoins = Inventory.count(COINS);
-    if (!(await card.useOn(npc))) {
+    if (!(await handCard(bar, () => Inventory.count(COINS) < beforeCoins, log))) {
+        log(`the ${bar.line} bartender did not answer the card`);
         return false;
     }
     // Why: 9 of the 10 go straight into the drink, but the Rising Sun's barmaid offers her ale list first.
     // Why: so the barcrawl line has to be in the preference list, or her menu sits unanswered and the card never signs.
     // Why: the coin deduction says the drink was bought; the card only turns green several `p_delay`s later, so the read is retried.
-    await driveUntil(() => Inventory.count(COINS) < beforeCoins, BAR_PREFER, log, 20_000);
+    if (!(await driveUntil(() => Inventory.count(COINS) < beforeCoins, BAR_PREFER, log, 20_000))) {
+        // Why: no coins taken means no drink and no signature, so the card need not be opened three times to learn it.
+        log(`the ${bar.line} sold no drink`);
+        return false;
+    }
     for (let attempt = 0; attempt < 3; attempt++) {
         await Execution.delayTicks(5);
         const after = await readCard(m => log(`  read ${attempt + 1}/3: ${m}`));
