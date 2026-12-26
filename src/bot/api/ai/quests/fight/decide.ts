@@ -1,6 +1,6 @@
 // docs/reference/quest-fight-step.md
 import { MIN_EAT_HP } from '../../../combat/food.js';
-import { leaveOnRate, threatened } from './leave.js';
+import { lastQuarter, leaveOnRate, threatened } from './leave.js';
 import { fightStartHp, foeEatLine } from './model.js';
 import { FightRace, RACE_WARMUP_MS, raceLost, scriptedLoss, type RaceReading } from './race.js';
 
@@ -226,7 +226,7 @@ function giveUp(r: FightReading, own?: (r: FightReading) => string | null): Figh
             : { action: 'drop', why: `clicked Attack for ${secs(r.unhitMs)} and the account never swung: its weapon or ammunition cannot attack` };
     }
     if (r.stuckMs >= FIGHT_STUCK_MS) return { action: 'drop', why: `hits landed for ${secs(r.stuckMs)} and its health has not gone down` };
-    if (leaveOnRate(r.rate, r.priced, r.hp, r.maxHp, r.food)) {
+    if (leaveOnRate(r.rate, r.priced, r.hp, r.maxHp, r.food, lastQuarter(r.race.foeHealth, r.race.foeTotal, r.food))) {
         const price = r.priced > 0 ? `a price of ${r.priced.toFixed(0)}` : 'no price';
         return { action: 'leave', why: `losing ${r.rate.toFixed(0)} hitpoints a minute against ${price}, at ${r.hp}/${r.maxHp} with ${r.food} food` };
     }

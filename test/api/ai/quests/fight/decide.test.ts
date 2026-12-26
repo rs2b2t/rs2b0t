@@ -51,6 +51,9 @@ describe('decideFight: leaving', () => {
 
     test('a rate over the price leaves once the hitpoints are under half or the food under three', () => {
         expect(decideFight({ ...healthy, hp: 25, maxHp: 61, rate: 39, priced: 14 }).action).toBe('leave');
+        const late = { ...healthy, hp: 45, maxHp: 69, food: 7, rate: 129, priced: 14 };
+        expect(decideFight({ ...late, race: { ...healthy.race, foeHealth: 100, foeTotal: 150 } }).action).toBe('leave');
+        expect(decideFight({ ...late, race: { ...healthy.race, foeHealth: 25, foeTotal: 150 } }).action).toBe('on');
         const short = decideFight({ ...healthy, hp: 58, maxHp: 61, food: 2, rate: 39, priced: 14 });
         expect(short.action).toBe('leave');
         expect(short.why).toContain('a price of 14');

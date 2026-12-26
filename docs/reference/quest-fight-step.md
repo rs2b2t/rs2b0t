@@ -96,7 +96,7 @@ The loss rate is the hitpoints `FightRace` has seen lost, since the fight began,
 second warm-up. It is over the price at twice the price or 15 a minute more, whichever is more,
 and over 45 a minute for an unpriced fight. The account is threatened when:
 
-- the rate passes 120 a minute, more than the bites can keep up with;
+- the rate passes 120 a minute, more than the bites can keep up with, unless the foe is in its last quarter and five food are left;
 - its hitpoints are under half; or
 - fewer than three bites are left.
 
