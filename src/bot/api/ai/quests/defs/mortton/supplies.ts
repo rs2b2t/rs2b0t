@@ -5,7 +5,7 @@ import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { Bank } from '../../../../bank/Bank.js';
-import { QuestFood } from '../../food.js';
+import { QUEST_RATIONS, QuestFood } from '../../food.js';
 import { cachedBankId as bankedId, heldId } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { findSceneTarget, settleScene, useOnLoc } from '../../exec/prompts.js';
@@ -175,15 +175,36 @@ export function logsShort(snap: QuestSnapshot, stage: number): number {
     return Math.max(0, ashesShort(snap, stage) + (spent ? 0 : 1) - heldId(snap, SM_ID.LOGS));
 }
 
+/** Pieces of food in the pack, of any kind the quests eat. */
+export const carriedFood = (snap: QuestSnapshot): number =>
+    QUEST_RATIONS.reduce((sum, name) => sum + (snap.inv.get(name.toLowerCase()) ?? 0), 0);
+
+/** Up to `want` pieces of banked food: the player's own choice first, then whatever heals most. */
+export function foodDraw(snap: QuestSnapshot, want: number): { name: string; qty: number }[] {
+    const chosen = QuestFood.name?.trim();
+    if (!chosen) {
+        return [];
+    }
+    const items: { name: string; qty: number }[] = [];
+    let left = want;
+    for (const name of [chosen, ...QUEST_RATIONS.filter(other => other.toLowerCase() !== chosen.toLowerCase())]) {
+        const qty = Math.min(left, snap.bank?.get(name.toLowerCase()) ?? 0);
+        if (qty > 0) {
+            items.push({ name, qty });
+            left -= qty;
+        }
+    }
+    return items;
+}
+
 // Why: `ownsInventory` opts this quest out of the engine's coin and food withdrawal, so both are drawn here.
 // Why: the tinderbox and the logs ride the same trip, since the ashes leg burns them at the Varrock spawn on the way east.
 
 /** Coins, food, tinderbox and logs, bank first. Null once the approach pack is ready. */
 export function kit(snap: QuestSnapshot, stage: number): QuestStep | null {
-    const foodName = QuestFood.name?.trim();
-    const foodHeld = foodName ? (snap.inv.get(foodName.toLowerCase()) ?? 0) : 0;
+    const foodHeld = carriedFood(snap);
     const needCoins = heldId(snap, SM_ID.COINS) < COIN_LOW;
-    const needFood = Boolean(foodName) && foodHeld < FOOD_LOW;
+    const needFood = Boolean(QuestFood.name?.trim()) && foodHeld < FOOD_LOW;
     const needTinderbox = heldId(snap, SM_ID.TINDERBOX) === 0;
     const needLogs = logsShort(snap, stage) > 0;
 
@@ -199,11 +220,8 @@ export function kit(snap: QuestSnapshot, stage: number): QuestStep | null {
     if (needCoins && bankedCoins > 0) {
         items.push({ name: SM_NAME.COINS, qty: Math.min(COIN_TARGET, bankedCoins), id: SM_ID.COINS });
     }
-    if (needFood && foodName) {
-        const banked = snap.bank?.get(foodName.toLowerCase()) ?? 0;
-        if (banked > 0) {
-            items.push({ name: foodName, qty: Math.min(FOOD_TARGET - foodHeld, banked) });
-        }
+    if (needFood) {
+        items.push(...foodDraw(snap, FOOD_TARGET - foodHeld));
     }
     if (needTinderbox && bankedId(snap, SM_ID.TINDERBOX) > 0) {
         items.push({ name: SM_NAME.TINDERBOX, qty: 1, id: SM_ID.TINDERBOX });
