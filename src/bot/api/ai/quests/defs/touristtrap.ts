@@ -1,5 +1,6 @@
 import { liveQuestPickaxe, questPickaxe, questPickaxes } from '../pickaxe.js';
 import { customStep as custom, waitForJournal, waitStep } from '../engine/questSteps.js';
+import { restUntil } from '../engine/rest.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
 import { findSceneTarget } from '../exec/prompts.js';
 import { normalizeJournal as journalText } from '../journalText.js';
@@ -1052,7 +1053,7 @@ async function steadyForFall(damage: number, log: (m: string) => void): Promise<
     }
     if (ready()) return true;
     log(`resting to ${floor()} hitpoints before a try that can fall for ${damage}`);
-    await Execution.delayUntil(() => ready() || EventSignal.pending(), FALL_REST_MS);
+    await restUntil(() => ready() || EventSignal.pending(), FALL_REST_MS);
     if (!ready()) log(`still at ${Skills.effective('hitpoints')} hitpoints, below the ${floor()} a fall for ${damage} wants`);
     return ready();
 }
