@@ -39,8 +39,8 @@ test('item kinds are valid and quantities positive', () => {
     }
 });
 
-test('the dataset covers all 63 journal quests', () => {
-    expect(QUESTS.length).toBe(63);
+test('the dataset covers all 64 journal quests', () => {
+    expect(QUESTS.length).toBe(64);
 });
 
 test('blurite is a quest rock, and never a GatheringBot option', () => {
