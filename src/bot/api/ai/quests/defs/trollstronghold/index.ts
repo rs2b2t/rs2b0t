@@ -182,16 +182,27 @@ export function wearAll(names: readonly string[]): QuestStep {
         kind: 'custom',
         name: `wear ${names.join(', ')}`,
         run: async log => {
-            for (const name of names) {
-                if (Equipment.contains(name) || (await Equipment.equip(name))) {
-                    continue;
-                }
-                log(`cannot wear ${name} — level or quest requirement; banking it and moving on`);
-                unwearable.add(name.toLowerCase());
-            }
+            await putOn(names, log);
             return true;
         }
     };
+}
+
+async function putOn(names: readonly string[], log: (m: string) => void): Promise<void> {
+    for (const name of names) {
+        if (Equipment.contains(name) || (await Equipment.equip(name))) {
+            continue;
+        }
+        log(`cannot wear ${name} — level or quest requirement; banking it and moving on`);
+        unwearable.add(name.toLowerCase());
+    }
+}
+
+/** Armour in the pack that came off for the spells. The weapon stays off, as a staff may stand in for runes. */
+export function armourTakenOff(snap: QuestSnapshot): string[] {
+    const weapon = weaponOf(QuestLoadout.current)?.toLowerCase();
+    return plannedGear(snap).filter(name => held(snap, name) && name.toLowerCase() !== weapon
+        && !GEAR_SLOTS[0]!.kinds.some(kind => name.toLowerCase().endsWith(kind)));
 }
 
 const wearOrShed = (name: string): QuestStep => wearAll([name]);
@@ -455,9 +466,14 @@ async function takeGround(name: string, log: (m: string) => void): Promise<boole
     return Execution.delayUntil(() => Inventory.contains(name), 8000);
 }
 
-async function huntGeneral(casting: boolean, log: (m: string) => void): Promise<boolean> {
+/** Goes to a general and brings back his key. `armour` is worn past the throwers, and the fight takes off again what spoils its spells. */
+async function huntGeneral(casting: boolean, armour: readonly string[], log: (m: string) => void): Promise<boolean> {
     if (Inventory.contains(ITEM.PRISON_KEY) || (await takeGround(ITEM.PRISON_KEY, log))) {
         return true;
+    }
+    if (armour.length > 0 && trollZone(Game.tile()) !== 'stronghold') {
+        log(`wearing ${armour.join(', ')} for the Thrower Trolls`);
+        await putOn(armour, log);
     }
     const approach = (): Promise<boolean> =>
         casting ? walkToStronghold(COVERS.trollGeneral.stands[0], 0, log) : walkToStronghold(TILE.GENERAL, 5, log);
@@ -630,7 +646,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
         return prepare(snap, zone) ?? custom('unlock the troll prison', enterPrison);
     }
     if (stage === TROLL_STAGE.DEFEATED_DAD) {
-        return fightKit(snap, zone, false) ?? custom('kill a Troll General for the Prison key', log => huntGeneral(shoots(snap), log));
+        return fightKit(snap, zone, false) ?? custom('kill a Troll General for the Prison key', log => huntGeneral(shoots(snap), armourTakenOff(snap), log));
     }
     if (stage === TROLL_STAGE.ENTERED_PRISON) {
         // A resume can land here from anywhere, a death sends you to Lumbridge, and the prison needs the boots on.

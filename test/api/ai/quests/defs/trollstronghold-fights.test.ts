@@ -9,6 +9,7 @@ import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { QuestLoadout } from '#/bot/api/ai/quests/gear.js';
 import { QuestPrayerState } from '#/bot/api/ai/quests/prayer.js';
 import { GameMessages } from '#/bot/api/chatbox/gameMessages.js';
+import { Equipment } from '#/bot/api/equipment/Equipment.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
@@ -195,6 +196,24 @@ describe('the armour on the way', () => {
         const snap = undressed(extra, keys ? { 'prison key': keys } : {});
         expect(customName(decide(snap))).toBe(`wear ${['Rune platebody', 'Rune platelegs', 'Rune full helm', 'Rune kiteshield'].join(', ')}`);
         expect(retaliates(snap)).toBe(true);
+    });
+
+    test.each([
+        { what: 'goes back on before the throwers', tile: ARENA, put: ['Rune platebody', 'Rune platelegs', 'Rune full helm', 'Rune kiteshield'] },
+        { what: 'stays off in the stronghold, where the general is shot next', tile: PRISON, put: [] }
+    ])('$what, and the weapon stays in the pack', async ({ tile, put }) => {
+        const order: string[] = [];
+        spyOn(Game, 'tile').mockReturnValue(new Tile(tile.x, tile.z, tile.level));
+        spyOn(EventSignal, 'pending').mockReturnValue(false);
+        spyOn(Inventory, 'contains').mockReturnValue(false);
+        spyOn(GroundItems, 'query').mockReturnValue({ name: () => ({ within: () => ({ nearest: () => null }) }) } as never);
+        spyOn(Equipment, 'contains').mockReturnValue(false);
+        spyOn(Equipment, 'equip').mockImplementation(async name => { order.push(String(name)); return true; });
+        spyOn(Traversal, 'walkResilient').mockImplementation(async () => { order.push('walk'); return false; });
+        const step = decide(undressed(at(TROLL_STAGE.DEFEATED_DAD, tile), { 'adamant longsword': 1 }));
+        if (step.kind !== 'custom') throw new Error(`expected the general, got ${step.kind}`);
+        expect(await step.run(quiet)).toBe(false);
+        expect(order).toEqual([...put, 'walk']);
     });
 
     test('the piece in the pack is put on though the bank holds a better one', () => {
