@@ -150,6 +150,38 @@ describe("Manni's drinking contest", () => {
     });
 });
 
+describe("one trip to Seers' Village for the keg and the wheel", () => {
+    // Manni's and Olaf's trials both open, nobody else's.
+    const both = ALL_TRIALS.filter(t => t !== 'reveller' && t !== 'bard').map(t => `${t}-done`).concat('reveller-started', 'bard-started');
+
+    test('the lyre is made as far as the fleece before the walk for the keg', () => {
+        expect(decide(snap({ flags: both, inv: ['Bronze axe'], coins: 1000 }))).toMatchObject({ kind: 'pickLoc', loc: 'Swaying tree' });
+        resetBardLatch();
+        expect(customName(decide(snap({ flags: both, invIds: [FT_ID.UNSTRUNG_LYRE], coins: 1000 })))).toBe('ask Lalli who traded him the wool');
+        // Olaf's trial is opened on the way.
+        expect(talkTo(decide(snap({ flags: both.filter(flag => flag !== 'bard-started'), coins: 1000 })))).toBe('Olaf the Bard');
+    });
+
+    test('with the fleece in the pack the keg is bought, the fleece spun and a banked shark taken along', () => {
+        const parts = [FT_ID.UNSTRUNG_LYRE, FT_ID.GOLDEN_FLEECE];
+        expect(customName(decide(snap({ flags: both, invIds: parts, coins: 1000 })))).toBe('buy a low alcohol keg (250gp)');
+        expect(customName(decide(snap({ flags: both, invIds: [...parts, FT_ID.LOW_ALCOHOL_KEG], coins: 1000 })))).toBe('spin the fleece at the Seers spinning wheel');
+        const spun = [FT_ID.UNSTRUNG_LYRE, FT_ID.GOLDEN_WOOL, FT_ID.LOW_ALCOHOL_KEG];
+        expect(decide(snap({ flags: both, invIds: spun, coins: 1000, bankIds: [FT_ID.RAW_SHARK] }))).toMatchObject({ kind: 'withdraw', items: [{ id: FT_ID.RAW_SHARK }] });
+        expect(customName(decide(snap({ flags: both, invIds: spun, inv: ['Tinderbox'], coins: 1000 })))).toBe("buy a beer at the Forester's Arms");
+    });
+
+    test('a lyre that wants something from the bank first leaves the keg first', () => {
+        expect(customName(decide(snap({ flags: both, coins: 1000, bank: ['Bronze axe'] })))).toBe('buy a low alcohol keg (250gp)');
+        expect(customName(decide(snap({ flags: both, invIds: [FT_ID.UNSTRUNG_LYRE], coins: 1000, freeSlots: 1 })))).toBe('buy a low alcohol keg (250gp)');
+    });
+
+    test('a contest already under way is finished before the lyre', () => {
+        expect(customName(decide(snap({ flags: both, inv: ['Bronze axe'], invIds: [FT_ID.BEER_KEG] })))).toBe('drink Manni under the table');
+        expect(customName(decide(snap({ flags: both, inv: ['Tinderbox', 'Bronze axe'], invIds: [FT_ID.LOW_ALCOHOL_KEG], coins: 1000 })))).toBe("buy a beer at the Forester's Arms");
+    });
+});
+
 describe("Olaf's lyre", () => {
     const bard = (extra: string[] = []): string[] => only('bard', ['bard-started', ...extra]);
 
