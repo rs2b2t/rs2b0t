@@ -204,7 +204,8 @@ function decideStage(snap: QuestSnapshot, stage: number, env: MyEnv): QuestStep 
 
 function meet(snap: QuestSnapshot, stage: number): QuestStep {
     const wield = houndWeapon(snap, stage)?.wield;
-    return customStep('the five members, then the weapons to Veliaf', log => meetAndHandOver(wield, log));
+    const given = stage >= MY_STAGE.CUTSCENE;
+    return customStep(given ? 'Veliaf, for the cutscene again' : 'the five members, then the weapons to Veliaf', log => meetAndHandOver(wield, log, given));
 }
 
 export function decideMyreque(snap: QuestSnapshot, env: MyEnv = LIVE_ENV): QuestStep {

@@ -95,9 +95,10 @@ async function talkStop(stop: NpcStop, log: (m: string) => void): Promise<boolea
 const inHoundRoom = (): boolean => place() === 'room' && Game.tile()?.level === 0;
 
 // Why: each introduction is a bit of a perm varp the client never sees, so all five are talked to every time; a second talk is harmless.
-/** The five members, then Veliaf takes the weapons and the cutscene runs until the hound stands in the level 0 room. */
-export async function meetAndHandOver(wield: MeleeWeapon | undefined, log: (m: string) => void): Promise<boolean> {
-    for (const member of MEMBERS) {
+/** The five members unless `given`, then Veliaf takes the weapons and the cutscene runs until the hound stands in the level 0 room. */
+export async function meetAndHandOver(wield: MeleeWeapon | undefined, log: (m: string) => void, given = false): Promise<boolean> {
+    // Why: once the weapons are given the five answer "This person isn't able to talk to you at this time." with no box, so after a cutscene that was cut short only Veliaf is talked to, who plays it again.
+    for (const member of given ? [] : MEMBERS) {
         if (!(await talkStop(member, log))) return false;
     }
     if (!(await readyForHound(wield, log))) return false;
