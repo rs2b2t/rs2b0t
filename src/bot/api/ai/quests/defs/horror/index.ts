@@ -12,8 +12,9 @@ import { barcrawlFunds } from './barcrawl.js';
 import { exitAfterQuest, inCavern, inLighthouse, inPostquestCavern, openWallAndDescend } from './dungeon.js';
 import { BOSS_FOOD } from './food.js';
 import { bossKit } from './bossKit.js';
-import { fightJunior, fightMother, cavernBossPresent } from './fight.js';
+import { cavernBossPresent } from './fight.js';
 import { HD_FLAG, readHorrorProgress } from './journal.js';
+import { killJunior, killMother } from './noPrayerFight.js';
 import {
     climbToLight, descendToBasement, enterLighthouse, inBasement, inQuestLighthouse, repairBridge, repairLight
 } from './lighthouse.js';
@@ -174,9 +175,9 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         case HD_STAGE.FIXING_LIGHTHOUSE:
             return repairTheLight(snap);
         case HD_STAGE.REPAIRED_LIGHTHOUSE:
-            return reachTheCavern(snap, custom('kill the dagannoth junior', fightJunior), true);
+            return reachTheCavern(snap, custom('kill the dagannoth junior', killJunior), true);
         case HD_STAGE.DEFEATED_DAGJR:
-            return reachTheCavern(snap, custom('kill the Dagannoth mother', fightMother), false);
+            return reachTheCavern(snap, custom('kill the Dagannoth mother', killMother), false);
         default:
             return { kind: 'done' };
     }

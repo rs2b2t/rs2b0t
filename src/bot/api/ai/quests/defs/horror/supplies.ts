@@ -415,7 +415,7 @@ export function warnHorrorReadiness(): string | null {
         return null;
     }
     return `below the proven profile (${short.join(', ')}); headed PASS at max stats. `
-        + 'Low magic makes the mother a long fight, and without the protection prayers she ranges for up to 24 a hit.';
+        + 'Low magic makes the mother a long fight, and under Prayer 40 she is fought from beside her without a protection prayer.';
 }
 
 /** Everything the module ever wants to keep through a spillover deposit. */

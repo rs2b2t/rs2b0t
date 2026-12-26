@@ -46,6 +46,15 @@ Doses join the float like food, drawn once. Declared only on the nine quests abo
 threaten the account. Lost City, Scorpion Catcher and Legends drive prayer inside their own fight
 loops and declare nothing here.
 
+### Horror from the Deep under Prayer 40
+
+A click sets the Dagannoth mother's attack. `opnpc2`, an Attack from beside her, puts her on
+blows of up to 9; `apnpc2`, an Attack from afar or any spell, on volleys of up to 24. An account
+without Protect from Missiles walks to her side with a plain walk, casts when no strike of hers
+is due as the spell lands, and clicks Attack on the next tick. It rests and eats in the nook at
+(2512,4636). [`noPrayer.ts`](../../src/bot/api/ai/quests/defs/horror/noPrayer.ts) decides each
+tick. Under Prayer 43 the junior, which only melees, is cast at from (2512,4635).
+
 ## Weapons
 
 No quest names a weapon. [`quests/weapons.ts`](../../src/bot/api/ai/quests/weapons.ts) derives the
