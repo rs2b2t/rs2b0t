@@ -1,5 +1,6 @@
 import { findSceneTarget } from '../../../walking/Reach.js';
 import type { WorldTile } from '../../../../adapter/ClientAdapter.js';
+import { EventSignal } from '../../../execution/EventSignal.js';
 import { Execution } from '../../../execution/Execution.js';
 import { Game } from '../../../game/Game.js';
 import Tile from '../../../../geometry/Tile.js';
@@ -22,6 +23,9 @@ import { buyPurseTopUp } from '../engine/provisioning.js';
 import { NO_ROOM } from '../engine/room.js';
 import { depositForRoom, roomForWithdraw } from './room.js';
 import { runFightStep } from './fight.js';
+
+/** Ticks a sold-out counter is watched for its next item: most shelves get one every 100. */
+const RESTOCK_TICKS = 105;
 
 /** How deep into the straight-line shortlist to look before giving up. */
 const BANK_CANDIDATES = 6;
@@ -51,6 +55,20 @@ async function reachableBank(from: WorldTile, log: (m: string) => void): Promise
     }
     log(`no bank answered a path from (${from.x},${from.z}), trying the closest anyway`);
     return candidates[0]?.tile;
+}
+
+// Why: a shop keeps the row of an item it sells at a count of 0 once somebody bought the last one, while an item it never sells has no row, so only the first is worth a wait.
+
+/** Stands at the open counter until one of `names` is on the shelf again; at once when one is there, or none is kept in stock. */
+async function awaitRestock(names: readonly string[], log: (m: string) => void): Promise<void> {
+    const wanted = names.map(name => name.toLowerCase());
+    const soldOut = (): boolean => {
+        const rows = Shop.stock().filter(row => wanted.includes(row.name.toLowerCase()));
+        return rows.length > 0 && rows.every(row => row.count === 0);
+    };
+    if (!soldOut()) return;
+    log(`buy: ${names.join(' and ')} sold out, waiting at the counter for the next one`);
+    await Execution.delayUntilTicks(() => EventSignal.pending() || !soldOut(), RESTOCK_TICKS);
 }
 
 export async function openBankLeg(noBankMsg: string, override: Tile | undefined, log: (m: string) => void): Promise<boolean> {
@@ -281,6 +299,7 @@ export async function executeStep(step: QuestStep, hops: LadderHop[], log: (m: s
                 log(`buy: could not open ${step.shop.npc}'s shop near the anchor`);
                 return false;
             }
+            await awaitRestock(step.alternative ? [step.item, step.alternative] : [step.item], log);
             const item = step.alternative && !Shop.stock().some(row => row.name.toLowerCase() === step.item.toLowerCase() && row.count > 0)
                 ? step.alternative : step.item;
             await Shop.buy(item, step.qty);
