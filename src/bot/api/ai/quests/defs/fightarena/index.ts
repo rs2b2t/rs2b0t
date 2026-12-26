@@ -39,7 +39,7 @@ const hasBoth = (snap: QuestSnapshot): boolean =>
     (held(snap, FA_OBJ.HELMET) || worn(snap, FA_OBJ.HELMET))
     && (held(snap, FA_OBJ.ARMOUR) || worn(snap, FA_OBJ.ARMOUR));
 
-const CHEST = custom('search the guards\' chest', searchChest);
+const CHEST = custom('search the guards\' chest', searchChest, FA_TILE.CHEST_STAND);
 const WEAR_DISGUISE = custom('wear the Khazard disguise', wearKhazard);
 const ENTER_BUILDING = custom('enter the arena building', enterBuilding);
 const LEAVE_BUILDING = custom('leave the arena building', leaveBuilding);

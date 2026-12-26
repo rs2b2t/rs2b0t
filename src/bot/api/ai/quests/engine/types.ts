@@ -116,7 +116,8 @@ export type QuestStep =
     | { kind: 'deposit'; keep: string[]; caps?: readonly { id: number; qty: number }[]; keepIds?: readonly number[]; bank?: Tile; leaveOpen?: boolean; exactKeep?: boolean; shed?: readonly number[]; room?: number; roomKeep?: RoomKeep; reason?: string }
     | { kind: 'mineRock'; rock: string; item: string; qty: number; anchor: Tile }
     | { kind: 'buy'; item: string; alternative?: string; qty: number; shop: { npc: string; anchor: Tile }; estGp: number; bank?: Tile }
-    | { kind: 'custom'; name: string; cooperative?: boolean; handoffAt?: Tile; needIds?: readonly number[]; run: (log: (m: string) => void) => Promise<boolean> }
+    /** `at` is where the leg begins, given only when any quest could walk away from where it is decided. */
+    | { kind: 'custom'; name: string; at?: Tile; cooperative?: boolean; handoffAt?: Tile; needIds?: readonly number[]; run: (log: (m: string) => void) => Promise<boolean> }
     | FightStep
     | { kind: 'wait'; reason: string; cooperative?: boolean; prepareFood?: QuestPreparationRequest['food']; prepareItems?: QuestPreparationRequest['items'] }
     | { kind: 'done' };

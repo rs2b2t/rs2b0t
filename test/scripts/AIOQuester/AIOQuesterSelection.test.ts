@@ -39,6 +39,25 @@ test.each([
     }
 });
 
+test.each([['', null], ['lumbridge, varrock', ['lumbridge', 'varrock']]] as [string, string[] | null][])('the combinations "%s" reach the quest engine', async (raw, expected) => {
+    SettingsStore.save('AIOQuester', 'quests', 'cook, sheep');
+    SettingsStore.save('AIOQuester', 'sameArea', raw);
+    sessionStorage.clear();
+    const login = spyOn(Execution, 'delayUntil').mockResolvedValue(true);
+    const bot = new AIOQuester();
+    bot.bindLog(() => {});
+    bot.settings = new SettingsBag(SettingsStore.resolve('AIOQuester', AIO_SETTINGS));
+    try {
+        await bot.onStart();
+        const area = bot['engine']!['sameArea'];
+        expect(area && area['groups'].map(group => group.id)).toEqual(expected);
+    } finally {
+        await bot.onStop();
+        bot.disposeSubscriptions();
+        login.mockRestore();
+    }
+});
+
 test('an unchanged legacy empty selection still runs every implemented quest', async () => {
     const login = spyOn(Execution, 'delayUntil').mockResolvedValue(true);
     const bot = new AIOQuester();

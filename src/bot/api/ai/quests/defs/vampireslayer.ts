@@ -390,10 +390,10 @@ function stageTwo(snap: QuestSnapshot, area: VampireSlayerArea): QuestStep {
             return makeSpace(snap, 1) ?? withdraw([{ name: ITEM.BEER, qty: 1 }]);
         }
         const coins = sourceCoins(snap);
-        return coins ?? customStep('buy Dr Harlow a Beer', buyBeer);
+        return coins ?? customStep('buy Dr Harlow a Beer', buyBeer, JOLLY_BOAR);
     }
 
-    const garlic = sourceBankedOr(snap, ITEM.GARLIC, () => customStep("take garlic from Morgan's cupboard", takeGarlic));
+    const garlic = sourceBankedOr(snap, ITEM.GARLIC, () => customStep("take garlic from Morgan's cupboard", takeGarlic, MORGAN.anchor));
     if (garlic) return garlic;
 
     const hammer = sourceBankedOr(snap, ITEM.HAMMER, () => {
@@ -423,7 +423,7 @@ function stageTwo(snap: QuestSnapshot, area: VampireSlayerArea): QuestStep {
         const potion = PRAYER_DOSES.find(name => banked(snap, name) > 0);
         return potion ? makeSpace(snap, 1) ?? withdraw([{ name: potion, qty: 1 }]) : prepareItem('Prayer potion(3)');
     }
-    return customStep('enter the crypt and defeat Count Draynor', fightCount);
+    return customStep('enter the crypt and defeat Count Draynor', fightCount, area === 'crypt' ? undefined : MANOR_STAIRS_DOWN);
 }
 
 /** Why the account should not fight the Count yet; null when Protect from Melee holds or the levels are unread. */
@@ -485,7 +485,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
         return short ? waitStep(short) : talkTo(MORGAN);
     }
     if (snap.stage === VAMPIRE_SLAYER_STAGE.STARTED) {
-        const garlic = sourceBankedOr(snap, ITEM.GARLIC, () => customStep("take garlic from Morgan's cupboard", takeGarlic));
+        const garlic = sourceBankedOr(snap, ITEM.GARLIC, () => customStep("take garlic from Morgan's cupboard", takeGarlic, MORGAN.anchor));
         return garlic ?? talkTo(HARLOW_FIRST);
     }
     if (snap.stage === VAMPIRE_SLAYER_STAGE.SPOKEN_TO_HARLOW) return stageTwo(snap, area);

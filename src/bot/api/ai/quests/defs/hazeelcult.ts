@@ -488,10 +488,10 @@ export function decide(snap: QuestSnapshot): QuestStep {
     }
     switch (progress.stage) {
         case HC_STAGE.NOT_STARTED:
-            return custom('ask Ceril Carnillean about the stolen armour', askCeril);
+            return custom('ask Ceril Carnillean about the stolen armour', askCeril, CERIL_START.anchor);
         case HC_STAGE.STARTED:
         case HC_STAGE.SPOKEN_CLIVET:
-            return custom('refuse Clivet at the cult cave', refuseClivet);
+            return custom('refuse Clivet at the cult cave', refuseClivet, CLIVET.anchor);
         case HC_STAGE.REFUSED_CULT:
             return custom('take the Carnillean armour from the cult hideout', fetchArmour);
         case HC_STAGE.KILLED_ALOMONE:
