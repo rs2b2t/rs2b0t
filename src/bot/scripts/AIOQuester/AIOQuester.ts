@@ -21,6 +21,7 @@ import { QuestEngine } from '../../api/ai/quests/engine/QuestEngine.js';
 import { QUEST_DEFS, defById } from '../../api/ai/quests/defs/index.js';
 import { DragonSupplies } from '../../api/ai/quests/defs/dragonslayer/supplies.js';
 import { QuestFood } from '../../api/ai/quests/food.js';
+import { QuestPoison, poisonUpkeep } from '../../api/ai/quests/poison.js';
 import { prayerUpkeep, setQuestPrayer } from '../../api/ai/quests/prayer.js';
 import { QuestLoadout } from '../../api/ai/quests/gear.js';
 import { FOOD_OPTIONS } from '../../api/combat/food.js';
@@ -206,7 +207,8 @@ export default class AIOQuester extends TaskBot {
         });
         applyHeroSettings({ partner: this.settings.str('heroPartner', '') });
         applyLegendsSettings({ reward: this.settings.str('legendsReward', 'Prayer') });
-        // Why: the server runs one op per tick and drops the rest, so a pass spends its tick on food or on prayer, never both, and food wins, as the fight it is losing is measured in hitpoints.
+        QuestPoison.start();
+        // Why: the server runs one op per tick and drops the rest, so a pass spends its tick on food, a cure or prayer, never two, and food wins, as the fight it is losing is measured in hitpoints.
         this.restoreQuestHooks();
 
         const queueNames = QUEST_DEFS.filter(d => this.picked.has(d.record.id)).map(d => d.record.name);
@@ -230,6 +232,7 @@ export default class AIOQuester extends TaskBot {
                 await this.eatOnce();
                 return;
             }
+            if (!this.preparation && await poisonUpkeep(this.runningId, message => this.log(message))) return;
             await prayerUpkeep();
         });
         // A death must release the active quest operation before the engine can recover it.
