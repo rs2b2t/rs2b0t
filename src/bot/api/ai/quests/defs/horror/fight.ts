@@ -17,7 +17,7 @@ import { PRAYER_DOSES, shouldDrink, shouldTopUpEat } from './prayer.js';
 import { leaveForSupplies } from './dungeon.js';
 import { BOSS_FOOD } from './food.js';
 
-const MAGIC_TAB = 6;
+export const MAGIC_TAB = 6;
 
 /** The attackable junior. jr1..jr3 are the 3 ticks of its spawn animation. */
 const DAGANNOTH_JR = 1347;
@@ -58,18 +58,18 @@ export function spellTier(magic: number): string | null {
 const byIds = (ids: readonly number[]): Npc | null =>
     Npcs.query().where(n => ids.includes(n.id) && !n.targetsAnotherPlayer()).nearest();
 
-const mother = (): Npc | null => byIds(MOTHER_IDS);
-const junior = (): Npc | null => byIds([DAGANNOTH_JR]);
+export const mother = (): Npc | null => byIds(MOTHER_IDS);
+export const junior = (): Npc | null => byIds([DAGANNOTH_JR]);
 
 export const cavernBossPresent = (): boolean => mother() !== null || junior() !== null;
 
-function castingGearReady(): boolean {
+export function castingGearReady(): boolean {
     const gear = Equipment.items();
     return gear.some(item => /staff/i.test(item.name ?? ''))
         && gear.every(item => (ITEM_BONUS_DB[item.id]?.magicAttack ?? 0) >= 0);
 }
 
-function bestFood() {
+export function bestFood() {
     const pack = Inventory.items();
     for (const food of BOSS_FOOD) {
         const item = pack.find(entry => entry.id === food.id && !entry.noted);
@@ -93,31 +93,33 @@ async function fillPrayer(): Promise<boolean> {
     return true;
 }
 
-async function readyToSummon(): Promise<boolean> {
+async function readyToSummon(prayed: boolean): Promise<boolean> {
     while (shouldTopUpEat(Skills.effective('hitpoints'), Skills.level('hitpoints'))) {
         const before = Skills.effective('hitpoints');
         const food = bestFood();
         if (!food || !(await food.interact('Eat'))
             || !(await Execution.delayUntilTicks(() => Skills.effective('hitpoints') > before, 3))) return false;
     }
-    return castingGearReady() && bestFood() !== null && await fillPrayer();
+    return castingGearReady() && bestFood() !== null && (!prayed || await fillPrayer());
 }
 
 // Why: at stage 4 this queues the junior and at stage 5 the mother; neither respawns on its own, so it's how a death resumes.
 
 /** Talk to Jossik to queue the next dagannoth. */
-async function pokeJossik(protection: Protection, log: (m: string) => void): Promise<boolean> {
+async function pokeJossik(protection: Protection | null, log: (m: string) => void): Promise<boolean> {
     if (!(await Traversal.walkResilient(HD_TILE.JOSSIK, { radius: 3, attempts: 4, timeoutMs: 120_000, log }))) {
         return false;
     }
     await settleScene();
-    if (!(await readyToSummon())) {
-        log('need casting gear, boss food and full prayer before talking to Jossik');
+    if (!(await readyToSummon(protection !== null))) {
+        log(`need casting gear${protection ? ', boss food and full prayer' : ' and boss food'} before talking to Jossik`);
         return false;
     }
-    holdProtection(protection.kind);
-    await protection.hold();
-    if (!protection.up()) return false;
+    if (protection) {
+        holdProtection(protection.kind);
+        await protection.hold();
+        if (!protection.up()) return false;
+    }
     const status = await Reach.entityOp({
         find: () => Npcs.query().name('Jossik').nearest(),
         op: 'Talk-to',
@@ -131,6 +133,9 @@ async function pokeJossik(protection: Protection, log: (m: string) => void): Pro
     await driveDialog([], log);
     return true;
 }
+
+/** Talk to Jossik without a protection prayer, for the fights of `noPrayerFight.ts`. */
+export const summonBoss = (log: (m: string) => void): Promise<boolean> => pokeJossik(null, log);
 
 // Why: `horror_dagannoth_jr4` has no `ai_*player2`, so it runs the default melee AI at `damagetype=stab_style`; Protect from Melee zeroes it and Protect from Missiles does nothing.
 // Why: the mother melees in `opplayer2` and ranges in `applayer2`, and `ai_applayer2` puts her back on melee once missiles are protected, so missiles forces her onto the single-figure style.
@@ -365,6 +370,9 @@ export async function fightJunior(log: (m: string) => void): Promise<boolean> {
     }, log);
 }
 
+// Why: the casket lands in the pack and the completion teleport leaves the cavern, so either proves the win; a full pack only gets the teleport.
+export const motherDown = (): boolean => Inventory.countById(HD_ID.CASKET) > 0 || (Game.tile()?.z ?? 0) >= 9984;
+
 // Why: 2 of her 6 forms take no damage from a magic loadout, so the loop prays through those 30 ticks; the 4 elemental windows clear 120 hp in a cycle and a half.
 
 /** Kill the Dagannoth mother. */
@@ -387,8 +395,7 @@ export async function fightMother(log: (m: string) => void): Promise<boolean> {
             }
             return form ? `${form} ${tier}` : null;
         },
-        // Why: the casket lands in the pack and the completion teleport leaves the cavern, so either proves the win; a full pack only gets the teleport.
-        won: () => Inventory.countById(HD_ID.CASKET) > 0 || (Game.tile()?.z ?? 0) >= 9984,
+        won: motherDown,
         summonDelay: 8,
         protect: 'missiles',
         guard: 6000
