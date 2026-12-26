@@ -194,6 +194,24 @@ test('a finished quest hands over where it stands, and only the last one walks b
     expect(retreats).toEqual([4]);
 });
 
+test('a finished quest takes its own way out before it hands over, and hands nothing over until that works', async () => {
+    const { state, engine, run } = play(['lumbridge'], { legs: { runemysteries: [30, 260], priest: [40, 270] } });
+    const order: string[] = [];
+    const module = defById('priest')!;
+    module.exit = async () => { order.push(`exit after ${state.done.length}`); return order.length > 1; };
+    spyOn(engine as unknown as { retreatToBank(): Promise<boolean> }, 'retreatToBank').mockImplementation(async () => {
+        order.push(`retreat after ${state.done.length}`);
+        return state.done.length === 4;
+    });
+    try {
+        await run();
+    } finally {
+        delete module.exit;
+    }
+    expect(state.done.at(-1)).toBe('runemysteries 1');
+    expect(order).toEqual(['exit after 3', 'retreat after 3', 'exit after 3', 'retreat after 4']);
+});
+
 test('a finished quest walks back to a bank when the other one would only wait there', async () => {
     const { state, engine, run } = play(['lumbridge'], { legs: { runemysteries: [30, 260], priest: [40, 270] } });
     await run(3);
@@ -396,6 +414,20 @@ test('a quest that starts beside others does not bank their things', async () =>
     await engine.execute();
     expect(state.bank.pack.map(entry => entry.name)).toEqual(['Air talisman']);
     expect(state.done).toEqual(['priest 0']);
+});
+
+test('a quest that banks for room goes on when the whole pack belongs to open quests', async () => {
+    const eggs = Array.from({ length: 26 }, (_, slot) => item(1944, 'Egg', slot));
+    for (const [pack, banks] of [[eggs, 0], [[...eggs, item(1511, 'Logs', 26)], 1]] as const) {
+        const { state, engine } = between({ runemysteries: [30], cook: [400] }, [...pack]);
+        const leg: QuestStep = { kind: 'custom', name: 'leg', at: at(5), run: async () => { state.done.push('leg'); return true; } };
+        spyOn(defById('runemysteries')!, 'decide').mockImplementation(snap => (snap.freeSlots ?? 0) < 4 ? { kind: 'deposit', keep: [] } : leg);
+        await engine.execute();
+        expect(state.bank.openCalls).toHaveLength(banks);
+        expect(state.done).toEqual(banks ? [] : ['leg']);
+        expect(state.bank.pack.map(entry => entry.name)).not.toContain('Logs');
+        mock.restore();
+    }
 });
 
 test('a full pack is cleaned before a bank visit without the things of the others', async () => {

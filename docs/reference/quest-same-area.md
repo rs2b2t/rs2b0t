@@ -53,11 +53,13 @@ quest-only door. Out of a cellar, only a quest with the same `hops` can take ove
 
 A quest sees neither the items of the other quests nor what a finished one left behind, so a module
 that banks what it does not know leaves them alone. Its deposits keep what an open quest needs,
-the coins, and the food of a quest that has to eat. Ownership comes from the record items, the
+the coins, and the food of a quest that has to eat. A deposit made for room is skipped when
+that leaves nothing to bank. Ownership comes from the record items, the
 module's `tools` as whole words, and `items` in `AREA_QUESTS`. While a quest decides,
 `QuestFood.name` is the food in the pack, whichever quest it was drawn for.
 
 A finished quest skips its walk back to a bank when another one under way has a step from there.
+It still runs its module's `exit`, which for Plague City also reads the teleport scroll.
 After a death the bank visit is made again. It draws coins and food; a quest that has started
 fetches what else it lost by its own steps.
 

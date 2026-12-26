@@ -641,7 +641,7 @@ export class QuestEngine implements Task {
         if (!inQuestArea) step = this.engineDraw(module, id, snap, step);
 
         if (shared && !inQuestArea) {
-            step = this.areaDraw(module, snap) ?? this.areaStep(module, step);
+            step = this.areaDraw(module, snap) ?? this.areaRoom(module, snap, this.areaStep(module, step));
             if (await this.passTurn(module, snap, step)) return;
         }
 
@@ -1234,6 +1234,15 @@ export class QuestEngine implements Task {
         return shared.length > 0 ? { ...near, keepIds: [...near.keepIds ?? [], ...shared] } : near;
     }
 
+    /** The step, unless it is a deposit with nothing to bank: then what the quest does when it is not short of room. */
+    private areaRoom(module: QuestModule, snap: QuestSnapshot, step: QuestStep): QuestStep {
+        if (step.kind !== 'deposit' || step.shed || step.caps || step.room !== undefined) return step;
+        const kept = (name: string): boolean => step.keep.some(keep => step.exactKeep ? name === keep.toLowerCase() : name.includes(keep.toLowerCase()));
+        const spare = Inventory.items().some(item => !step.keepIds?.includes(item.id) && !kept((item.name ?? '').toLowerCase()));
+        // Why: Plague City banks for four free slots, and in a pack full of two quests' things that deposit would be made for ever.
+        return spare ? step : this.areaStep(module, this.decide(module, { ...snap, freeSlots: 28 }));
+    }
+
     /** One bank visit for every quest of the area that fits the pack, or null once this quest is drawn for. */
     private areaDraw(module: QuestModule, snap: QuestSnapshot): QuestStep | null {
         const area = this.sameArea!;
@@ -1292,6 +1301,8 @@ export class QuestEngine implements Task {
             // Why: Vampire Slayer waits anywhere but on the ground floors it knows, and it would wait for ever upstairs in the manor where Ernest ends.
             const next = await this.areaNext(other);
             if (next && next.kind !== 'wait') {
+                // Why: Plague City's way out also reads the scroll that teaches the Ardougne teleport, and no later step would.
+                if (module.exit && !(await module.exit(m => this.host.log(`  ${m}`)))) return false;
                 this.onward = other.record.id;
                 return true;
             }
