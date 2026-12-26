@@ -359,6 +359,15 @@ export const CASES: readonly Case[] = [
         note: 'real Fisher with threeTickFly at a teleported fly-fishing spot; records fishing xp/hr after the first roll, asserts the delay log is never consumed, and keeps power/drop mode on'
     },
     {
+        id: 'fisher-three-tick-methods-live',
+        harness: 'fisher-three-tick-methods-live.ts',
+        covers: { scripts: ['GatheringBot'] },
+        status: 'unvetted',
+        args: [],
+        budgetMin: 12,
+        note: 'Fisher with threeTickFly off vs on for fly, pike, lava eel and lobster: compares fishing xp/hr after the first catch, asserts 3-tick batches at a 3-tick median for supported methods, and proves an incompatible cage spot falls back to normal fishing'
+    },
+    {
         id: 'fisher-shilo-shopping-live',
         harness: 'fisher-shilo-shopping-live.ts',
         covers: { scripts: ['GatheringBot'] },
