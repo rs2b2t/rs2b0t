@@ -22,7 +22,8 @@ import { item, mockStartupBank } from '../startup-bank.fixture.js';
 const mutated: { module: QuestModule; owned: boolean | undefined; read: QuestModule['readStage'] }[] = [];
 afterEach(() => {
     mock.restore();
-    for (const { module, owned, read } of mutated.splice(0)) Object.assign(module, { ownsInventory: owned, readStage: read });
+    // Why: a test that plays twice notes the already changed module second, so the first note has to be put back last.
+    for (const { module, owned, read } of mutated.splice(0).reverse()) Object.assign(module, { ownsInventory: owned, readStage: read });
 });
 
 const START = new Tile(3222, 3218, 0);
