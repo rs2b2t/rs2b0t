@@ -2,7 +2,8 @@ import '../../src/bot/scripts/index.js';
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import AIOQuester from '#/bot/scripts/AIOQuester/AIOQuester.js';
 import { SettingsBag } from '#/bot/runtime/Settings.js';
-import { SUPPLY_GATHERS } from '#/bot/api/ai/quests/defs/dragonslayer/supplies.js';
+import { barbarianOutpostPlankSpawns } from '#/bot/api/ai/quests/data/barbarianOutpost.js';
+import { SUPPLY_GATHERS, atPlankSpawns } from '#/bot/api/ai/quests/defs/dragonslayer/supplies.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { QuestLoadout } from '#/bot/api/ai/quests/gear.js';
@@ -14,6 +15,8 @@ import AccountLeveler from '#/bot/scripts/AccountLeveler/AccountLeveler.js';
 import { methodFor } from '#/bot/scripts/AccountLeveler/methods.js';
 import { emptyMemory, enabledSkills } from '#/bot/scripts/AccountLeveler/planner.js';
 import type { LevelerSnapshot } from '#/bot/scripts/AccountLeveler/types.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { stubProps } from '../lib/stubSingletons.js';
 import { restoreSafety, safetyScenario } from './JiveDragons/safety.fixture.js';
 
 const snapshot = (): LevelerSnapshot => ({ levels: Object.fromEntries(enabledSkills.map(skill => [skill, 50])),
@@ -75,13 +78,28 @@ test('delegated quest cannot gather Wilderness planks after a partial repair or 
     bot.settings = new SettingsBag({ quests: ['dragon'], gatherWildernessPlanks: false });
     try {
         await bot.onStart();
-        expect(SUPPLY_GATHERS.plank(snap, 1).kind).toBe('wait');
-        expect(SUPPLY_GATHERS.plank(snap, 3).kind).toBe('wait');
+        for (const need of [1, 3]) {
+            expect(SUPPLY_GATHERS.plank(snap, need)).toMatchObject({ kind: 'custom', name: expect.stringContaining('at the Barbarian Outpost') });
+        }
+        const spawns = barbarianOutpostPlankSpawns();
+        expect(spawns.every(atPlankSpawns)).toBe(true);
+        expect(atPlankSpawns({ x: 3171, z: 3680, level: 0 })).toBe(false);
+        const walks: unknown[] = [];
+        const restoreWalk = stubProps(Traversal, { walkResilient: async to => { walks.push(to); return false; } });
+        try {
+            const step = SUPPLY_GATHERS.plank(snap, 3);
+            if (step.kind === 'custom') await step.run(() => {});
+        } finally {
+            restoreWalk();
+        }
+        expect(walks.length).toBeGreaterThan(0);
+        expect(walks.every(to => spawns.some(s => s.equals(to as typeof s)))).toBe(true);
     } finally {
         await bot.onStop();
         bot.disposeSubscriptions();
         QuestFood.name = previousFood;
         QuestLoadout.current = previousLoadout;
     }
-    expect(SUPPLY_GATHERS.plank(snap, 3).kind).toBe('custom');
+    expect(SUPPLY_GATHERS.plank(snap, 3)).toMatchObject({ kind: 'custom', name: 'fetch 3 planks' });
+    expect(atPlankSpawns({ x: 3171, z: 3680, level: 0 })).toBe(true);
 });

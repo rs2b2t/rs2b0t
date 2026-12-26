@@ -8,7 +8,9 @@ import { Npcs } from '../../../../npcs/Npcs.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { reader } from '../../../../../adapter/ClientAdapter.js';
+import { EventSignal } from '../../../../execution/EventSignal.js';
 import { DS_ID } from './areas.js';
+import { strikeDemon, strikesDemon } from './demon.js';
 
 // Why: the route is the shortest path the baked collision pack admits from the front door to the chest, with each coloured door opened in key order.
 // Why: locs go by exact tile and NPCs by exact id: 6 decoy Giant rats share the one that drops the red key, and 11 unclimbable "Ladder"s share a name with the 3 that work.
@@ -121,6 +123,9 @@ async function killFor(leg: MazeLeg & { kind: 'kill' }, log: (m: string) => void
         return true;
     }
     const find = () => Npcs.query().where(n => n.id === leg.npcId).action('Attack').nearest();
+    if (leg.npcId === MAZE_NPC.DEMON && strikesDemon()) {
+        return await strikeDemon(find, log) && takeKey(leg.keyId, log);
+    }
     if (!find() && !(await walk(leg.at, log, 3))) {
         return false;
     }
@@ -156,6 +161,10 @@ function locAt(name: string, tile: Tile): Loc | null {
     }).first();
 }
 
+/** Uses of a key on one door, and the ticks each gets. */
+const DOOR_TRIES = 4;
+const DOOR_TICKS = 5;
+
 async function openDoor(leg: MazeLeg & { kind: 'door' }, log: (m: string) => void): Promise<boolean> {
     const key = Inventory.items().find(i => i.id === leg.keyId);
     if (!key) {
@@ -167,17 +176,27 @@ async function openDoor(leg: MazeLeg & { kind: 'door' }, log: (m: string) => voi
     if (!(await mazeSceneLoaded())) {
         return false;
     }
-    const door = locAt('Door', leg.door);
-    if (!door) {
-        log(`${leg.what} is not in the scene yet`);
-        return false;
+    // Why: the front door keeps its key and opens both ways, so a second use from the entrance hall would let the account out again.
+    const through = (): boolean => {
+        const here = Game.tile();
+        return here !== null && (onTile(leg.land) || doorCrossed(leg, here, heldById(leg.keyId)));
+    };
+    // Why: a blow from something else in the room makes the account turn on it, and the click on the door is dropped without a word.
+    for (let tries = 0; tries < DOOR_TRIES && !EventSignal.pending(); tries++) {
+        const door = locAt('Door', leg.door);
+        if (!door) {
+            log(`${leg.what} is not in the scene yet`);
+            return false;
+        }
+        log(tries === 0 ? `unlocking ${leg.what}` : `${leg.what} did not open: using the key again`);
+        if (!(await key.useOn(door))) {
+            return false;
+        }
+        if (await Execution.delayUntilTicks(through, DOOR_TICKS)) {
+            return true;
+        }
     }
-    log(`unlocking ${leg.what}`);
-    if (!(await key.useOn(door))) {
-        return false;
-    }
-    // The coloured doors eat their key as they swing; the front door doesn't, so landing on the far side is the signal both share.
-    return Execution.delayUntil(() => !heldById(leg.keyId) || onTile(leg.land), 10_000);
+    return false;
 }
 
 async function climb(leg: MazeLeg & { kind: 'climb' }, log: (m: string) => void): Promise<boolean> {

@@ -90,7 +90,7 @@ export const AIO_SETTINGS: SettingsSchema = {
         label: 'Quest queue',
         help: '+ Do queues a quest; - Skip leaves it out. The queue adds prerequisites and quests for missing quest points, respects explicit skips, and trains missing requirements.'
     },
-    gatherWildernessPlanks: { type: 'boolean', default: true, label: 'Gather Wilderness planks', help: 'Dragon Slayer gathers missing planks in the Wilderness; disable to require banked planks' },
+    gatherWildernessPlanks: { type: 'boolean', default: true, label: 'Gather Wilderness planks', help: 'Dragon Slayer gathers missing planks in the Wilderness; disable to fetch them at the Barbarian Outpost, a longer walk' },
     loadout: LOADOUT_SETTING,
     food: {
         type: 'string',

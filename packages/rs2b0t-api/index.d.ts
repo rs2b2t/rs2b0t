@@ -128,6 +128,8 @@ export const Game: {
     teleport(name: string): Promise<boolean>;
     /** Cast a targeted spell at a piece of scenery. */
     castOnLoc(spell: string, loc: Loc): Promise<boolean>;
+    /** Cast a targeted spell at an item on the ground, as Telekinetic Grab needs. */
+    castOnGroundItem(spell: string, item: GroundItem): Promise<boolean>;
     /** Cast on an inventory item, using the TGT_HELD action required by Superheat Item. */
     castOnItem(spell: string, item: InvItem): Promise<boolean>;
     /** The scene accepts input. Before this, menu and walk packets may be dropped or retried. */
