@@ -1,4 +1,5 @@
 import { customStep, waitStep } from '../../engine/questSteps.js';
+import { chopStopped, chopTree, treeStands } from '../../exec/chop.js';
 import { findSceneTarget } from '../../exec/prompts.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
@@ -282,20 +283,21 @@ async function chopLogs(qty: number, log: (m: string) => void): Promise<boolean>
         if (Inventory.count(ER_ITEM.LOGS.name) >= qty) {
             return true;
         }
+        if (chopStopped(log)) {
+            return false;
+        }
         const here = Game.tile();
         if (!here || trees.distanceTo(here) > 12) {
             if (!(await Traversal.walkResilient(trees, { radius: 6, attempts: 3, timeoutMs: 180_000, log }))) {
                 return false;
             }
         }
-        const tree = await findSceneTarget(() => Locs.query().name('Tree').action('Chop down').within(10).nearest(), 2);
+        const tree = await findSceneTarget(() => Locs.query().name('Tree').action('Chop down').where(treeStands).within(10).nearest(), 2);
         if (!tree) {
             continue;
         }
         const before = Inventory.count(ER_ITEM.LOGS.name);
-        if (await tree.interact('Chop down')) {
-            await Execution.delayUntil(() => Inventory.count(ER_ITEM.LOGS.name) > before, 30_000);
-        }
+        await chopTree(tree, () => Inventory.count(ER_ITEM.LOGS.name) > before, 30_000);
     }
     log(`could not cut ${qty} logs`);
     return false;
