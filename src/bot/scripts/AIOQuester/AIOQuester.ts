@@ -16,6 +16,7 @@ import { fmtDuration } from '../../paint/paintLogic.js';
 import { Quests } from '../../api/ui/questlog/Quests.js';
 import { Skills } from '../../api/skills/Skills.js';
 import { Sustain } from '../../api/sustain/Sustain.js';
+import { WalkAside } from '../../api/sustain/WalkAside.js';
 import { ContinueDialog } from '../../api/tasks/ContinueDialog.js';
 import { QuestEngine } from '../../api/ai/quests/engine/QuestEngine.js';
 import { QUEST_DEFS, defById } from '../../api/ai/quests/defs/index.js';
@@ -23,6 +24,8 @@ import { DragonSupplies } from '../../api/ai/quests/defs/dragonslayer/supplies.j
 import { QuestFood } from '../../api/ai/quests/food.js';
 import { prayerUpkeep, setQuestPrayer } from '../../api/ai/quests/prayer.js';
 import { QuestLoadout } from '../../api/ai/quests/gear.js';
+import { walkFletchKit, walkFletchUse } from '../../api/ai/quests/walkFletch.js';
+import { reader } from '../../adapter/ClientAdapter.js';
 import { FOOD_OPTIONS } from '../../api/combat/food.js';
 import { LOADOUT_SETTING, selectedLoadout } from '../../api/loadout/loadoutSetting.js';
 import type { QuestIncident } from '../../api/ai/quests/engine/types.js';
@@ -53,6 +56,8 @@ import { questFoodRequest } from '../../api/ai/quests/engine/preparationPolicy.j
 import type { QuestPreparationRequest, QuestPreparationResult } from '../../api/ai/quests/engine/preparationTypes.js';
 
 const DEATH_RE = /oh dear.*you are dead/i;
+/** Uses in a row that made nothing before the walks go on without fletching. */
+const FLETCH_GIVE_UP = 3;
 
 export const QUEST_OPTION_LABELS: Record<string, string> = Object.fromEntries(
     QUEST_DEFS.map(def => [def.record.id, def.record.name])
@@ -91,6 +96,12 @@ export const AIO_SETTINGS: SettingsSchema = {
         help: '+ Do queues a quest; - Skip leaves it out. The queue adds prerequisites and quests for missing quest points, respects explicit skips, and trains missing requirements.'
     },
     gatherWildernessPlanks: { type: 'boolean', default: true, label: 'Gather Wilderness planks', help: 'Dragon Slayer gathers missing planks in the Wilderness; disable to require banked planks' },
+    walkFletching: {
+        type: 'boolean',
+        default: false,
+        label: 'Fletch while walking',
+        help: 'Takes banked arrow shafts, feathers, headless arrows, arrowtips or dart tips along on quests with room for them and makes arrows or darts between steps. Never buys parts.'
+    },
     loadout: LOADOUT_SETTING,
     food: {
         type: 'string',
@@ -167,6 +178,7 @@ export default class AIOQuester extends TaskBot {
 
     private died: boolean | { preparationStep: string } = false;
     private deaths = 0;
+    private fletchMisses = 0;
 
     private startedAt = Date.now();
     private qpAtStart: number | null = null;
@@ -224,7 +236,27 @@ export default class AIOQuester extends TaskBot {
         this.add(market, new ContinueDialog(), new EatFood(this), this.engine);
     }
 
+    walkKit(id: string, bank: ReadonlyMap<string, number>): { name: string; qty: number }[] {
+        if (!this.settings.bool('walkFletching', false) || this.fletchMisses >= FLETCH_GIVE_UP) return [];
+        return walkFletchKit(id, bank, Skills.level('fletching'), Inventory.free());
+    }
+
+    private async fletchOnWalk(): Promise<void> {
+        if (this.fletchMisses >= FLETCH_GIVE_UP || this.preparation || Game.inCombat() || EventSignal.pending()) return;
+        const open = reader.modals();
+        if (open.main !== -1 || open.side !== -1 || open.chat !== -1) return;
+        const recipe = walkFletchUse(id => Inventory.countById(id), Skills.level('fletching'), Inventory.free());
+        if (!recipe) return;
+        const [from, to] = recipe.parts.map(part => Inventory.items().find(item => item.id === part.id));
+        const before = Inventory.countById(recipe.product.id);
+        const made = !!from && !!to && await from.useOn(to)
+            && await Execution.delayUntil(() => Inventory.countById(recipe.product.id) > before, 1800);
+        this.fletchMisses = made ? 0 : this.fletchMisses + 1;
+        if (this.fletchMisses === FLETCH_GIVE_UP) this.log(`no ${recipe.product.name} made in ${FLETCH_GIVE_UP} tries; walking on without fletching`);
+    }
+
     private restoreQuestHooks(): void {
+        WalkAside.set(this.settings.bool('walkFletching', false) ? () => this.fletchOnWalk() : null);
         Sustain.set(async () => {
             if (this.shouldEat()) {
                 await this.eatOnce();
@@ -246,6 +278,7 @@ export default class AIOQuester extends TaskBot {
         DragonSupplies.wildernessPlanks = true;
         EventSignal.setInterrupt(null);
         Sustain.set(null);
+        WalkAside.set(null);
         setQuestPrayer(null, null);
     }
 

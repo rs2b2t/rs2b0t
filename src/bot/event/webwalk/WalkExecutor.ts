@@ -4,6 +4,7 @@ import { EventSignal } from '../../api/execution/EventSignal.js';
 import { CANT_REACH, GameMessages } from '../../api/chatbox/gameMessages.js';
 import { Execution } from '../../api/execution/Execution.js';
 import { Sustain } from '../../api/sustain/Sustain.js';
+import { WalkAside } from '../../api/sustain/WalkAside.js';
 import { Locs } from '../../api/locs/Locs.js';
 import { Inventory } from '../../api/inventory/Inventory.js';
 import { Bank } from '../../api/bank/Bank.js';
@@ -963,6 +964,11 @@ class WalkExecutorImpl {
                     break;
                 }
             }
+
+            await WalkAside.run({
+                moved, remaining: this.remaining,
+                toCrossing: nextCrossingIdx === -1 ? null : nextCrossingIdx - pathIdx
+            });
 
             // Only the next planned hop; engage at its approach tile once path progress reaches it.
             const approachable = (t: WorldTile): boolean =>

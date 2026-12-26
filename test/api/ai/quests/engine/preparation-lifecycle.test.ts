@@ -80,6 +80,35 @@ function fixture() {
     return { engine, state, host };
 }
 
+test('parts to fletch on the walk are drawn once, beside a bank, after the quest has its own things', async () => {
+    const { engine, state, host } = fixture();
+    const asked: string[] = [];
+    host.walkKit = id => { asked.push(id); return [{ name: 'Feather', qty: 100 }, { name: 'Arrow shaft', qty: 100 }]; };
+    engine['provisioned'].delete('runemysteries');
+    engine['bankKnown'] = true;
+    engine['lastBankCounts'] = new Map([['feather', 500], ['arrow shaft', 500]]);
+    await engine.execute();
+    expect(state.withdrawals.filter(name => name === 'Feather').length).toBeGreaterThan(0);
+    expect(state.questActions).toBe(0);
+    const drawn = state.withdrawals.length;
+    await engine.execute();
+    expect(state.withdrawals.length).toBe(drawn);
+    expect(state.questActions).toBe(1);
+    expect(new Set(asked)).toEqual(new Set(['runemysteries']));
+});
+
+test('arrows made on the walk are no progress of the quest', () => {
+    const { engine } = fixture();
+    const snap = (arrows: number, bones: number) => ({
+        journal: 'inProgress' as const, inv: new Map([['headless arrow', arrows], ['bones', bones]]),
+        invIds: new Map([[53, arrows], [526, bones]]), worn: new Set<string>(), noProgress: 0
+    }) as unknown as Parameters<QuestEngine['signature']>[0];
+    expect(engine['signature'](snap(15, 1))).not.toBe(engine['signature'](snap(30, 1)));
+    engine['walkKitDrawn'].add('runemysteries');
+    expect(engine['signature'](snap(15, 1))).toBe(engine['signature'](snap(30, 1)));
+    expect(engine['signature'](snap(15, 1))).not.toBe(engine['signature'](snap(15, 2)));
+});
+
 function pendingPreparation(engine: QuestEngine): void {
     engine['preparation'] = { id: 'runemysteries', request: { food: { item: 'Trout', count: 8 } },
         reset: new QuestBankReset('Trout'), phase: 'bank', tries: 0 };

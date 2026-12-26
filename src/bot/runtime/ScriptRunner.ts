@@ -4,6 +4,7 @@ import { resolveLoopCadence, type AbstractBot, type LoopCadence } from '../api/b
 import { Execution } from '../api/execution/Execution.js';
 import { RandomEvents } from './randomevents/RandomEvents.js';
 import { Sustain } from '../api/sustain/Sustain.js';
+import { WalkAside } from '../api/sustain/WalkAside.js';
 import type { PaintFrame } from '../paint/Paint.js';
 import { paintState } from '../paint/paintLogic.js';
 import { BotHost } from './BotHost.js';
@@ -442,6 +443,7 @@ class ScriptRunnerImpl {
         RandomEvents.setIgnoredRandoms([]);
 
         Sustain.set(null);
+        WalkAside.set(null);
         RunManager.override(null);
 
         paintState.reset();
