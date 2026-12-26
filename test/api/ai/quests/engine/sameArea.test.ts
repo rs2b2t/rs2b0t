@@ -116,6 +116,41 @@ describe('the leg of', () => {
         expect(place('priest', { worn: new Set(['ghostspeak amulet']) })).toEqual(place('priest', { inv: new Map([['skull', 1]]) }));
         expect(place('priest', { inv: new Map([['skull', 1]]) })).not.toBeNull();
     });
+
+    const [rum, chestKey, apron, spade, coins] = [431, 432, 1005, 952, 995];
+    const smuggle = (flag: string, extra: Partial<QuestSnapshot>) =>
+        place('hunt', { progress: { stage: 1, flags: new Set([flag]) }, invIds: new Map([[coins, 1000], [apron, 1]]), ...extra });
+
+    test('Pirate\'s Treasure starts at the crate in the back room, the chest and the spot to dig', () => {
+        expect(smuggle('store-job', { wornIds: new Set([apron]) })).toEqual([3009, 3207, 0]);
+        expect(place('hunt', { stage: 2, invIds: new Map([[coins, 1000], [chestKey, 1]]) })).toEqual([3218, 3396, 1]);
+        expect(place('hunt', { stage: 3, invIds: new Map([[coins, 1000], [spade, 1]]) })).toEqual([2999, 3383, 0]);
+    });
+
+    test('Pirate\'s Treasure is not left with the rum on Karamja, where the customs officer takes it', () => {
+        const plantation = new Tile(2939, 3154, 0);
+        expect(smuggle('rum-held-employed', { tile: plantation, invIds: new Map([[coins, 1000], [apron, 1], [rum, 1]]) })).toBeNull();
+        expect(smuggle('store-job', { tile: plantation })).toBeNull();
+    });
+
+    const [garden, sewer, west] = [new Tile(2566, 3330, 0), new Tile(2562, 9737, 0), new Tile(2529, 3304, 0)];
+    const crossing = new Map([[952, 1], [1506, 1], [1510, 1]]);
+    test.each([
+        ['the garden before the dig, from anywhere outside', HERE, 10, [garden.x, garden.z, 0]],
+        ['no place in the sewer', sewer, 10, null],
+        ['no place in West Ardougne', west, 10, null],
+        ['Edmond at the start', HERE, 0, [2568, 3334, 0]]
+    ] as [string, Tile, number, number[] | null][])('Plague City names %s', (_name, tile, stage, expected) => {
+        expect(place('elena', { tile, stage, invIds: new Map([...crossing, [coins, 1000]]) })).toEqual(expected);
+    });
+
+    test('Fight Arena names the chest, and no place once the disguise is on', () => {
+        const runes = new Map([['mind rune', 900], ['air rune', 2000], ['coins', 1000]]);
+        const disguise = { worn: new Set(['khazard helmet', 'khazard armour']), wornIds: new Set([74, 75]) };
+        expect(place('arena', { stage: 1, inv: runes })).toEqual([2613, 3190, 0]);
+        expect(place('arena', { stage: 2, inv: runes, ...disguise })).toBeNull();
+        expect(place('arena', { stage: 3, inv: runes, ...disguise })).toBeNull();
+    });
 });
 describe('the company of a quest', () => {
     test('is its chosen combination, and only the quests of it that are open', () => {
@@ -297,6 +332,8 @@ describe('whose item it is', () => {
     test('covers the items a module leaves unnamed', () => {
         expect(namesItem(module('romeojuliet'), 'Message')).toBe(true);
         expect(namesItem(module('romeojuliet'), 'Cadava potion')).toBe(true);
+        for (const name of ['Gas mask', 'Rope', 'Hangover cure', 'A small key']) expect(namesItem(module('elena'), name)).toBe(true);
+        expect(namesItem(module('arena'), 'Prayer potion(4)')).toBe(true);
     });
 
     test('another quest\'s things are hidden from this one, coins and its own are not', () => {

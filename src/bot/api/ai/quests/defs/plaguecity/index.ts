@@ -50,6 +50,9 @@ const TIDY_FLOOR = 4;
 const TO_EAST = custom('walk back to East Ardougne', goEast);
 const TO_WEST = custom('cross into West Ardougne', goWest);
 const TO_SEWER = custom('drop into the Ardougne sewer', goSewer);
+// Why: only the dig in the garden can be walked away from; below ground and in West Ardougne no other quest finds the way out.
+const DIG_WEST = { ...TO_WEST, at: PC_TILE.GARDEN };
+const DIG_SEWER = { ...TO_SEWER, at: PC_TILE.GARDEN };
 
 /** Bank spillover before a leg that has to pick something up. */
 function tidy(snap: QuestSnapshot, area: PlagueArea): QuestStep | null {
@@ -69,7 +72,7 @@ function sourceGasMask(snap: QuestSnapshot): QuestStep | null {
     if (owned(snap, PC_ITEM.GAS_MASK) > 0) {
         return withdrawFrom([{ name: PC_ITEM.GAS_MASK.name, id: PC_ITEM.GAS_MASK.id, qty: 1 }]);
     }
-    return custom("search Alrena's cupboard for the spare gas mask", searchCupboard);
+    return custom("search Alrena's cupboard for the spare gas mask", searchCupboard, PC_TILE.CUPBOARD);
 }
 
 /** The kit every crossing into West Ardougne needs: a spade for the garden, a mask for the pipe. */
@@ -85,14 +88,14 @@ function inSewer(snap: QuestSnapshot, area: PlagueArea, step: QuestStep): QuestS
     if (area === 'sewer') {
         return step;
     }
-    return area === 'east' ? (sourceSpade(snap) ?? TO_SEWER) : TO_SEWER;
+    return area === 'east' ? (sourceSpade(snap) ?? DIG_SEWER) : TO_SEWER;
 }
 
 function inWest(snap: QuestSnapshot, area: PlagueArea, step: QuestStep): QuestStep {
     if (area === 'west') {
         return step;
     }
-    return area === 'east' ? (westKit(snap) ?? TO_WEST) : TO_WEST;
+    return area === 'east' ? (westKit(snap) ?? DIG_WEST) : TO_WEST;
 }
 
 // Why: Collect all four buckets before filling them to avoid three extra fountain trips.
@@ -100,10 +103,10 @@ function waterLeg(snap: QuestSnapshot, area: PlagueArea): QuestStep {
     const empty = held(snap, PC_ITEM.BUCKET);
     const water = held(snap, PC_ITEM.BUCKET_WATER);
     if (water > 0 && empty === 0) {
-        return inEast(area, custom('pour water on the garden soil', pourWater));
+        return inEast(area, custom('pour water on the garden soil', pourWater, PC_TILE.GARDEN));
     }
     if (water + empty >= BUCKET_TARGET) {
-        return inEast(area, custom('fill buckets at the Ardougne fountain', fillBuckets));
+        return inEast(area, custom('fill buckets at the Ardougne fountain', fillBuckets, PC_TILE.FOUNTAIN));
     }
     const more = sourceBucket(snap, BUCKET_TARGET - water);
     return inEast(area, more ?? waitStep('no bucket for the garden soil'));
@@ -143,16 +146,16 @@ function stageStep(snap: QuestSnapshot, area: PlagueArea, stage: number): QuestS
     switch (stage) {
         // Why: the float comes out on the opening bank trip, so the rope, pestle and chocolate bar are bought where the walk already passes.
         case PC_STAGE.NOT_STARTED:
-            return inEast(area, sourceShoppingFloat(snap) ?? custom('ask Edmond about his daughter', startQuest));
+            return inEast(area, sourceShoppingFloat(snap) ?? custom('ask Edmond about his daughter', startQuest, PC_TILE.EDMOND));
         case PC_STAGE.STARTED:
-            return inEast(area, sourceDwellberries(snap) ?? custom('give Alrena the dwellberries', giveDwellberries));
+            return inEast(area, sourceDwellberries(snap) ?? custom('give Alrena the dwellberries', giveDwellberries, PC_TILE.ALRENA));
         case PC_STAGE.GASMASK:
-            return inEast(area, custom('ask Edmond about the way into West Ardougne', askAboutDigging));
+            return inEast(area, custom('ask Edmond about the way into West Ardougne', askAboutDigging, PC_TILE.EDMOND));
         case PC_STAGE.MUD_START:
             return waterLeg(snap, area);
         // Why: the rope is only needed below, but it is bought up here, or the bot climbs back out of the sewer for it.
         case PC_STAGE.MUD_SOFT:
-            return area === 'east' ? (sourceSpade(snap) ?? sourceRope(snap) ?? TO_SEWER) : TO_SEWER;
+            return area === 'east' ? (sourceSpade(snap) ?? sourceRope(snap) ?? DIG_SEWER) : TO_SEWER;
         case PC_STAGE.TUNNEL: {
             const rope = sourceRope(snap);
             return rope
@@ -194,7 +197,7 @@ function stageStep(snap: QuestSnapshot, area: PlagueArea, stage: number): QuestS
                 : inWest(snap, area, custom('ask Bravek for another warrant', giveHangoverCure));
         }
         case PC_STAGE.FREED_ELENA:
-            return inEast(area, custom('tell Edmond his daughter is safe', thankEdmond));
+            return inEast(area, custom('tell Edmond his daughter is safe', thankEdmond, PC_TILE.EDMOND));
         default:
             return waitStep(`Plague City stage ${stage} is not implemented`);
     }

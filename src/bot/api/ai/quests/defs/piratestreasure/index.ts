@@ -1,7 +1,7 @@
 import { customStep, decideJournalStage, talkTo as talk } from '../../engine/questSteps.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
-import { FRANK, LUTHAS, PT_ID, PT_NAME, PT_STAGE, WYDIN, ZAMBO_SHOP } from './areas.js';
+import { FRANK, LUTHAS, PT_ID, PT_NAME, PT_STAGE, PT_TILE, WYDIN, ZAMBO_SHOP } from './areas.js';
 import { onKaramja, shipCrate } from './karamja.js';
 import { readPiratesTreasureProgress } from './journal.js';
 import { heldId, kit, wornId } from './supplies.js';
@@ -37,7 +37,7 @@ function smuggle(snap: QuestSnapshot, flag: string | undefined): QuestStep {
                 return ship();
             }
             return wornId(snap, PT_ID.WHITE_APRON)
-                ? customStep('search the back room for the rum', collectRum)
+                ? customStep('search the back room for the rum', collectRum, PT_TILE.GROCERY_CRATE)
                 : { kind: 'equip', item: PT_NAME.WHITE_APRON };
         // Why: `%hunt_store_employed = 2` renders this page for a rum bought minutes earlier on Karamja too, and carrying that onto the boat gets it confiscated.
         case 'rum-in-hand':
@@ -52,7 +52,7 @@ function treasure(snap: QuestSnapshot): QuestStep {
         return customStep('read the pirate message', readMessage);
     }
     if (heldId(snap, PT_ID.CHEST_KEY) > 0) {
-        return customStep('open the Blue Moon chest', openChest);
+        return customStep('open the Blue Moon chest', openChest, PT_TILE.PIRATE_CHEST);
     }
     // Frank re-issues the key to anyone who turns up without one.
     return talk(FRANK);
@@ -80,7 +80,7 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         case PT_STAGE.RECEIVED_KEY:
             return treasure(snap);
         case PT_STAGE.READ_NOTE:
-            return customStep('dig up the treasure', digTreasure);
+            return customStep('dig up the treasure', digTreasure, PT_TILE.DIG_SITE);
         default:
             return { kind: 'done' };
     }

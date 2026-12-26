@@ -107,6 +107,7 @@ function fromHouseFloor(snap: QuestSnapshot, item: PlagueItem): QuestStep | null
     return fromBank(snap, item, 1) ?? {
         kind: 'custom',
         name: `take the ${item.name.toLowerCase()} from Edmond's house`,
+        at: PC_TILE.HOUSE_FLOOR,
         run: log => takeFromHouse(item, log)
     };
 }
