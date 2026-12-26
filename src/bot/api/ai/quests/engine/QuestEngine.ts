@@ -34,6 +34,7 @@ import { resumePreparation } from './resumePreparation.js';
 import type { QuestIncident, QuestModule, QuestProgress, QuestSnapshot, QuestStep } from './types.js';
 import { NO_PROGRESS_PARK, NO_PROGRESS_WARN, ProgressWatchdog, progressSignature } from './watchdog.js';
 import { PRAYER_POTION, prayerUpkeep } from '../prayer.js';
+import { FLETCH_IDS, FLETCH_NAMES } from '../walkFletch.js';
 import { FAIL_WARN, StepTracker, formatDuration, formatTile, invDelta } from './trace.js';
 import { GameMessages } from '../../../chatbox/gameMessages.js';
 import { QuestBankReset } from './recovery.js';
@@ -59,6 +60,8 @@ export interface QuestHost {
     prepare?(request: QuestPreparationRequest): Promise<QuestPreparationResult>;
     preparationStatus?(): string;
     stopPreparation?(): void;
+    /** Parts to make something of on the walks of quest `id`; empty for none. */
+    walkKit?(id: string, bank: ReadonlyMap<string, number>): { name: string; qty: number }[];
     exitPreparation?(): Promise<void>;
     waitingForPartner?(id: string): boolean;
     partnerProgressKey?(id: string): string;
@@ -181,6 +184,7 @@ export class QuestEngine implements Task {
     private readonly foodDrawn = new Set<string>();
     private readonly potionsDrawn = new Set<string>();
     private readonly coinsDrawn = new Set<string>();
+    private readonly walkKitDrawn = new Set<string>();
     private readonly foodRedrawn = new Set<string>();
     private readonly bankedDraws = new Map<string, Map<number, number>>();
     private readonly bankedDrawFailed = new Set<string>();
@@ -449,7 +453,7 @@ export class QuestEngine implements Task {
         const pending = this.pendingFailure;
         if (pending && (pending.stage === undefined || stage !== undefined || combatActive)) {
             this.pendingFailure = undefined;
-            if (!combatActive && progressSignature(snap) === pending.signature) {
+            if (!combatActive && this.signature(snap) === pending.signature) {
                 this.host.log(`no progress after ${this.noProgressCount} steps on ${module.record.name}`);
                 this.steps.set(id, pending.step);
                 if (this.beginRecovery(id, 'no progress after failed step', false, pending.evidence)) return;
@@ -605,6 +609,9 @@ export class QuestEngine implements Task {
                 return;
             } else if (plan.withdraw.length > 0 || extras.length > 0) {
                 step = { kind: 'withdraw', items: [...plan.withdraw, ...extras], bank: bankFor(module) };
+            } else if (plan.satisfied && foodReady && this.takesWalkKit(id, snap)) {
+                step = { kind: 'withdraw', items: this.host.walkKit?.(id, this.lastBankCounts) ?? [], bank: bankFor(module) };
+                this.walkKitDrawn.add(id);
             } else if (plan.satisfied) {
                 // Why: with food held back the quest isn't provisioned yet, and closing the block here would retire it for the run.
                 if (foodReady) {
@@ -646,7 +653,7 @@ export class QuestEngine implements Task {
         const journalWait = !partnerWaiting && step.kind === 'wait' && stage === undefined && !!(module.readProgress || module.readStage);
         if (!journalWait) this.pendingFailure = undefined;
         if (partnerWaiting) {
-            const progress = `${id}|${progressSignature({ ...snap, tile: undefined })}|${this.host.partnerProgressKey?.(id) ?? ''}`;
+            const progress = `${id}|${this.signature({ ...snap, tile: undefined })}|${this.host.partnerProgressKey?.(id) ?? ''}`;
             if (progress !== this.partnerProgress) {
                 this.partnerProgress = progress;
                 this.partnerProgressAt = Date.now();
@@ -661,7 +668,7 @@ export class QuestEngine implements Task {
             this.partnerProgress = '';
         }
         if (this.host.automaticRecovery?.()) {
-            const key = `${id}|${progressSignature({ ...snap, tile: undefined })}`;
+            const key = `${id}|${this.signature({ ...snap, tile: undefined })}`;
             if (key !== this.progressKey) this.visitedTravelAreas.clear();
             const area = snap.tile && module.travelArea?.(snap.tile);
             const newArea = !!area && area !== 'unknown' && !this.visitedTravelAreas.has(area);
@@ -808,7 +815,7 @@ export class QuestEngine implements Task {
 
         if (advancesWorld(step) && !partnerWaiting) {
             const after = this.buildSnapshot(module, stage, progress);
-            const signature = progressSignature(after);
+            const signature = this.signature(after);
             const combatActive = this.combatAdvancing(after);
             if (combatActive) {
                 this.watchdog.reset();
@@ -816,7 +823,7 @@ export class QuestEngine implements Task {
             }
             const count = combatActive ? 0 : ok
                 ? this.watchdog.note(signature)
-                : this.failedWatchdog.noteFailure(progressSignature(snap), signature);
+                : this.failedWatchdog.noteFailure(this.signature(snap), signature);
             this.noProgressCount = count;
             if (count === NO_PROGRESS_WARN) {
                 this.host.log(`WARN: ${count} steps with no progress on ${module.record.name} — check the decide()/prefer lists`);
@@ -1116,7 +1123,26 @@ export class QuestEngine implements Task {
         }
     }
 
+    // Why: the kit is worth no walk of its own, so it is drawn once, beside a bank, after everything the quest itself needs.
+    private takesWalkKit(id: string, snap: QuestSnapshot): boolean {
+        if (!this.bankKnown || this.walkKitDrawn.has(id) || !snap.tile) return false;
+        const bank = nearestBank(snap.tile)?.tile;
+        return !!bank && bank.distanceTo(snap.tile) <= NEARBY_BANK_RADIUS
+            && (this.host.walkKit?.(id, this.lastBankCounts).length ?? 0) > 0;
+    }
+
+    // Why: arrows made on the way to a step that fails would pass for progress, and the quest would never be parked.
+    private signature(snap: QuestSnapshot): string {
+        if (this.runningId === null || !this.walkKitDrawn.has(this.runningId)) return progressSignature(snap);
+        return progressSignature({
+            ...snap,
+            inv: new Map([...snap.inv].filter(([name]) => !FLETCH_NAMES.has(name))),
+            invIds: snap.invIds && new Map([...snap.invIds].filter(([item]) => !FLETCH_IDS.has(item)))
+        });
+    }
+
     private clearEngineDraws(id: string): void {
+        this.walkKitDrawn.delete(id);
         this.foodRedrawn.delete(id);
         this.bankedDraws.delete(id);
         this.bankedDrawFailed.delete(id);

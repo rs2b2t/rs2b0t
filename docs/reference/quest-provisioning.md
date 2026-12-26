@@ -86,6 +86,21 @@ Two rules that are easy to get wrong:
   re-fetched by any run resumed past the leg that spent it. Dragon Slayer's Oracle charms
   were, with the map already in Ned's hands.
 
+## Parts to fletch on the walk
+
+With AIOQuester's `walkFletching` setting on, the engine draws two stacks of banked parts once
+per quest, after everything the quest needs: shafts and feathers, headless arrows and arrowtips,
+or dart tips and feathers ([`walkFletch.ts`](../../src/bot/api/ai/quests/walkFletch.ts)). The
+walker then runs [`WalkAside`](../../src/bot/api/sustain/WalkAside.ts) on open road, and the
+script makes a set there.
+
+- Using an item clears a pending door, talk or attack, so nothing is made near a crossing, at the
+  end of a path or outside a walk.
+- A quest with `ownsInventory`, a pack that would keep fewer than eight free slots, and the quests
+  whose guards refuse arrows or darts (Waterfall, Lost City, Holy Grail, Hero's Quest, The
+  Fremennik Trials) carry no parts.
+- The parts and what is made of them count as no progress, or a stuck quest would never park.
+
 ## See also
 
 - [Kits and pack room](quest-kits-and-room.md)
