@@ -1,9 +1,9 @@
 import { customStep as custom, talkTo, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { questRecord } from '../../data/quests.js';
-import { heldId } from '../../engine/snapshotItems.js';
+import { bankedId, heldId } from '../../engine/snapshotItems.js';
 import { hasFlag, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
-import { CAVE_HOPS, COMMANDER, COMMANDER_INSPECT, FALADOR_WEST_BANK, MC_FOOD_TARGET, MC_OBJ, NULODION } from './areas.js';
+import { CAVE_HOPS, COMMANDER, COMMANDER_INSPECT, FALADOR_WEST_BANK, MC_FOOD_TARGET, MC_OBJ, NULODION, handOverBank } from './areas.js';
 import { MC_FLAG, MC_STAGE, readDwarfCannonProgress } from './journal.js';
 import { fetchRemains, fixRailings, inCave, repairCannon, rescueChild } from './repair.js';
 
@@ -56,9 +56,13 @@ export function decide(snap: QuestSnapshot): QuestStep {
         return talkTo(NULODION);
     }
     if (stage === MC_STAGE.RETURN_NOTES) {
-        // Why: Nulodion re-issues whichever of the 2 is missing, and the Commander refuses the hand-over without both.
-        const complete = heldId(snap, MC_OBJ.NOTES.id) > 0 && heldId(snap, MC_OBJ.MOULD.id) > 0;
-        return talkTo(complete ? COMMANDER : NULODION);
+        // Why: Nulodion re-issues whichever of the 2 is missing, one a talk, and the Commander refuses the hand-over without both.
+        const missing = [MC_OBJ.NOTES, MC_OBJ.MOULD].filter(item => heldId(snap, item.id) === 0);
+        // Why: a quest begun in between banks the pack, and Nulodion stands a mountain away from the Commander.
+        if (missing.length > 0 && missing.every(item => bankedId(snap, item.id) > 0)) {
+            return { kind: 'withdraw', items: missing.map(item => ({ name: item.name, id: item.id, qty: 1 })), bank: handOverBank(snap.tile) };
+        }
+        return talkTo(missing.length === 0 ? COMMANDER : NULODION);
     }
     return waitStep(`unrecognized Dwarf Cannon stage ${stage}`);
 }

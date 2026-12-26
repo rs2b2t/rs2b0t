@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { WorldTile } from '#/bot/adapter/ClientAdapter.js';
-import { CANNON_PARTS, MC_OBJ, RAILINGS } from '#/bot/api/ai/quests/defs/dwarfcannon/areas.js';
+import { CANNON_PARTS, FALADOR_WEST_BANK, MC_OBJ, RAILINGS, SEERS_BANK } from '#/bot/api/ai/quests/defs/dwarfcannon/areas.js';
 import { decide, dwarfcannon } from '#/bot/api/ai/quests/defs/dwarfcannon/index.js';
 import { MC_FLAG, MC_STAGE } from '#/bot/api/ai/quests/defs/dwarfcannon/journal.js';
 import { CANNON_CYCLE, cannonOutcome, inCave } from '#/bot/api/ai/quests/defs/dwarfcannon/repair.js';
@@ -12,6 +12,7 @@ interface Options {
     stage?: number;
     flags?: string[];
     invIds?: number[];
+    bankIds?: number[];
     tile?: WorldTile | null;
 }
 
@@ -31,7 +32,7 @@ function snap(options: Options = {}): QuestSnapshot {
         stage,
         progress: { stage, flags: new Set(options.flags ?? []) },
         bank: new Map(),
-        bankIds: new Map(),
+        bankIds: new Map((options.bankIds ?? []).map(id => [id, 1])),
         bankKnown: true,
         tile: options.tile === undefined ? { x: 2571, z: 3463, level: 0 } : options.tile,
         freeSlots: 20
@@ -94,6 +95,20 @@ describe('dwarfcannon decide', () => {
     test('stage 10 missing the mould goes back to Nulodion for a replacement', () => {
         const step = decide(snap({ stage: MC_STAGE.RETURN_NOTES, invIds: [MC_OBJ.NOTES.id] }));
         expect(step.kind).toBe('talk');
+        expect(step.kind === 'talk' && step.stop.npc).toBe('Nulodion');
+    });
+
+    test('stage 10 draws the notes and the mould a bank visit put away, on the near side of the mountain', () => {
+        const banked = { stage: MC_STAGE.RETURN_NOTES, bankIds: [MC_OBJ.NOTES.id, MC_OBJ.MOULD.id] };
+        const west = decide(snap(banked));
+        expect(west).toMatchObject({ kind: 'withdraw', items: [{ id: MC_OBJ.NOTES.id }, { id: MC_OBJ.MOULD.id }], bank: SEERS_BANK });
+        expect(decide(snap({ ...banked, tile: { x: 3011, z: 3453, level: 0 } }))).toMatchObject({ bank: FALADOR_WEST_BANK });
+        // The one already in the pack is not drawn again.
+        expect(decide(snap({ ...banked, invIds: [MC_OBJ.MOULD.id] }))).toMatchObject({ items: [{ id: MC_OBJ.NOTES.id }] });
+    });
+
+    test('stage 10 with one of the two nowhere sees Nulodion, and leaves the bank for after', () => {
+        const step = decide(snap({ stage: MC_STAGE.RETURN_NOTES, bankIds: [MC_OBJ.MOULD.id] }));
         expect(step.kind === 'talk' && step.stop.npc).toBe('Nulodion');
     });
 });
