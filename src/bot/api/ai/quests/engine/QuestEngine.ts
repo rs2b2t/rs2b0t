@@ -19,6 +19,7 @@ import { QUEST_DEFS, defById } from '../defs/index.js';
 import { executeStep } from '../exec/steps.js';
 import { takeLostFight } from '../exec/fight.js';
 import { ESCAPE_DRAWS, escapeDraw } from './escapeKit.js';
+import { DRAW_GAP_MS, QuestPoison, cureDraw, curesItself } from '../poison.js';
 import { NearDeathLedger } from './nearDeaths.js';
 import { WalkOut } from '../exec/walkout.js';
 import { prepareQuestRetaliation } from './retaliation.js';
@@ -735,6 +736,13 @@ export class QuestEngine implements Task {
             this.escapeDraws.set(id, (this.escapeDraws.get(id) ?? 0) + 1);
             this.host.log(`  drawing a ${draw.items[0].name} as the fight's way out`);
             runStep = draw;
+        }
+        const drawAt = performance.now();
+        const cure = QuestPoison.active(drawAt) && !curesItself(id) && drawAt - QuestPoison.drewAt >= DRAW_GAP_MS ? cureDraw(snap, step, bankFor(module)) : null;
+        if (cure) {
+            QuestPoison.drewAt = drawAt;
+            this.host.log(`  poisoned: drawing ${cure.items[0].name} before the errand`);
+            runStep = cure;
         }
         this.lastFight = runStep.kind === 'fight' ? { id, desc: stepDesc } : null;
         const bankAwareStep: QuestStep = runStep.kind === 'withdraw' || runStep.kind === 'deposit'

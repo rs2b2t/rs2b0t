@@ -86,6 +86,14 @@ Two rules that are easy to get wrong:
   re-fetched by any run resumed past the leg that spent it. Dragon Slayer's Oracle charms
   were, with the map already in Ned's hands.
 
+## Poison
+
+The client is never sent the poison, only the line "You have been poisoned!", so `QuestPoison`
+remembers that line until a dose is drunk, the account dies or 17 minutes pass. While it lasts, the
+upkeep drinks a held antipoison or superantipoison, after food and before prayer. With none held, the
+next bank or shop errand draws one first, at most once in ten minutes. Family Crest and Scorpion
+Catcher have their own use for antipoison and are left alone.
+
 ## See also
 
 - [Kits and pack room](quest-kits-and-room.md)
