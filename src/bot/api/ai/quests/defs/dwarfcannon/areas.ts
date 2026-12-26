@@ -3,6 +3,15 @@ import type { LadderHop, NpcStop } from '../../exec/primitives.js';
 
 /** Falador West, the nearest bank to both ends of this quest. */
 export const FALADOR_WEST_BANK = new Tile(2946, 3369, 0);
+/** The bank on the Commander's side of White Wolf Mountain. */
+export const SEERS_BANK = new Tile(2725, 3491, 0);
+/** West of this column a banked item is fetched at Seers' Village, east of it at Falador. */
+const MOUNTAIN_X = 2850;
+
+/** The bank for the hand-over's items, on the side of the mountain the character stands on. */
+export function handOverBank(tile: { x: number } | null | undefined): Tile {
+    return tile && tile.x < MOUNTAIN_X ? SEERS_BANK : FALADOR_WEST_BANK;
+}
 
 export const MC_TILE = {
     COMMANDER: new Tile(2571, 3463, 0),

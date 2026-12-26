@@ -1,10 +1,13 @@
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
+import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs } from '../../../../locs/Locs.js';
+import { Skills } from '../../../../skills/Skills.js';
+import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import type Tile from '../../../../../geometry/Tile.js';
 import { isUnderground, talkThrough, walkWithHops } from '../../exec/primitives.js';
@@ -26,13 +29,38 @@ export async function walkTo(tile: Tile, radius: number, log: (m: string) => voi
 const RAILING_DONE = /already fixed this railing|replace the railing with no problems/i;
 // Why: `stat_random` can refuse below max Crafting, and the refusal only costs a few hitpoints, so repeat the attempt.
 const RAILING_FAILED = /fail and cut yourself trying/i;
+/** The first line of a search the server took up. */
+const RAILING_SEARCHED = /search the railing/i;
+
+/** Inspects in a row a railing may leave unanswered. */
+const SILENT_TRIES = 4;
+/** How long the first line of a search takes at a railing the character stands by. */
+const SEARCH_MS = 5000;
+/** How long to rest for a hitpoint when there is nothing left to eat; one comes back a minute. */
+const REST_MS = 150_000;
+
+/** Whether one more failed roll would be the last: it takes `stat_base(hitpoints) / 10` off, 3 at most. */
+function tooHurt(): boolean {
+    return Skills.effective('hitpoints') <= Math.min(3, Math.floor(Skills.level('hitpoints') / 10));
+}
+
+// Why: at Crafting 1 three rolls in four fail, so a limit on failed rolls left a railing broken in one go of five and the round began again; only an Inspect nothing answers counts.
 
 /** Repair one railing; true when it is fixed or was already. */
-async function fixOne(entry: { id: number; at: Tile }, log: (m: string) => void): Promise<boolean> {
+export async function fixOne(entry: { id: number; at: Tile }, log: (m: string) => void): Promise<boolean> {
     if (!(await walkTo(entry.at, 2, log))) {
         return false;
     }
-    for (let attempt = 0; attempt < 6; attempt++) {
+    let silent = 0;
+    while (silent < SILENT_TRIES && !EventSignal.pending()) {
+        // Why: each failed roll cuts and nothing else in this loop eats, so an account of few hitpoints could bleed out at one railing.
+        await Sustain.run();
+        if (tooHurt()) {
+            log('too hurt for another failed roll at the railings, and nothing left to eat: resting');
+            if (!(await Execution.delayUntil(() => !tooHurt() || EventSignal.pending(), REST_MS)) || EventSignal.pending()) {
+                return false;
+            }
+        }
         const railing = await findSceneTarget(() => Locs.query().where(l => l.id === entry.id).nearest());
         if (!railing) {
             log(`no railing loc ${entry.id} at (${entry.at.x},${entry.at.z})`);
@@ -42,15 +70,15 @@ async function fixOne(entry: { id: number; at: Tile }, log: (m: string) => void)
         if (!(await railing.interact('Inspect'))) {
             return false;
         }
-        await driveUntil(
-            () => GameMessages.sawSince(mark, RAILING_DONE) || GameMessages.sawSince(mark, RAILING_FAILED),
-            ['Try to replace the railing.'],
-            log,
-            20_000
-        );
+        const rolled = (): boolean => GameMessages.sawSince(mark, RAILING_DONE) || GameMessages.sawSince(mark, RAILING_FAILED);
+        // Why: a click the server dropped says nothing at all, so it is made again after a moment and not after the whole search's budget.
+        if (await Execution.delayUntil(() => rolled() || GameMessages.sawSince(mark, RAILING_SEARCHED), SEARCH_MS)) {
+            await driveUntil(rolled, ['Try to replace the railing.'], log, 20_000);
+        }
         if (GameMessages.sawSince(mark, RAILING_DONE)) {
             return true;
         }
+        silent = rolled() ? 0 : silent + 1;
         await Execution.delayTicks(1);
     }
     return false;
@@ -63,6 +91,9 @@ async function fixOne(entry: { id: number; at: Tile }, log: (m: string) => void)
 export async function fixRailings(log: (m: string) => void): Promise<boolean> {
     for (const entry of RAILINGS) {
         if (!(await fixOne(entry, log))) {
+            if (tooHurt() || EventSignal.pending()) {
+                return false;
+            }
             log(`railing ${entry.id} did not take — moving on and letting the journal decide`);
         }
         await Execution.delayTicks(1);
