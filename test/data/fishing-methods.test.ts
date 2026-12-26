@@ -133,3 +133,22 @@ test('whirlpool ids cover all four changetype variants', () => {
     expect(WHIRLPOOL_IDS.has(405)).toBe(true);
     expect(WHIRLPOOL_IDS.has(406)).toBe(true);
 });
+
+test('3-tick support matches the server attempt scripts that re-arm at clock+2', () => {
+    const supported = FISHING_METHODS.filter(m => m.threeTickCompatible).map(m => m.name);
+    expect(supported).toEqual([
+        'Fly fishing — trout/salmon',
+        'Bait rod — pike',
+        'Harpoon — tuna/swordfish',
+        'Harpoon — sharks',
+        'Oily rod — lava eel'
+    ]);
+    expect(resolveFishMethod('Fly fishing — trout/salmon').threeTickAnchorAnim).toBe(623);
+    expect(resolveFishMethod('Bait rod — pike').threeTickAnchorAnim).toBe(623);
+    expect(resolveFishMethod('Oily rod — lava eel').threeTickAnchorAnim).toBe(622);
+    expect(resolveFishMethod('Oily rod — lava eel').threeTickAnchorDelay).toBe(3);
+    expect(resolveFishMethod('Harpoon — sharks').threeTickAnchorAnim).toBe(618);
+    for (const name of ['Small net — shrimp/anchovy', 'Bait rod — sardine/herring', 'Big net — mackerel/cod/bass', 'Lobster cage — lobster']) {
+        expect(resolveFishMethod(name).threeTickCompatible, name).toBe(false);
+    }
+});

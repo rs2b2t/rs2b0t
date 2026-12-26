@@ -138,6 +138,8 @@ import {
     extraDelayLogsToDrop,
     isFletchableLogName,
     isShortbowName,
+    isThreeTickRollAnim,
+    makeOneForCarrierLog,
     miningRateForPickaxe,
     profileForSetting,
     threeTickFlyProfile,
@@ -555,6 +557,7 @@ export default class GatheringBot extends TaskBot {
     private threeTickRollGaps: number[] = [];
     private threeTickFallbacks = 0;
     private threeTickLastRoll = -1;
+    private fishingTickNativeDue = -1;
     /** Last inventory-used mark used to detect a resource roll for tick manip. */
     private lastRollTick = -1;
     /** Farmer willows 6-tick cycle anchor (Game.tick at cycle start). */
@@ -803,9 +806,13 @@ export default class GatheringBot extends TaskBot {
                 skill && 'tickManip' in this.settings.raw()
                     ? this.settings.str('tickManip', 'Off')
                     : 'Off';
-            this.threeTickFishing = this.fishMethod?.threeTickAnim !== undefined
-                && !this.isMuleNonGatherer()
-                && this.settings.bool('threeTickFly', false);
+            const wantsThreeTick = this.fishing && this.settings.bool('threeTickFly', false);
+            if (wantsThreeTick && this.fishMethod && !this.fishMethod.threeTickCompatible) {
+                this.log(`3-tick: ${this.fishMethod.name} cannot hold the knife + log cycle on this server — fishing normally`);
+            }
+            this.threeTickFishing = wantsThreeTick
+                && this.fishMethod?.threeTickCompatible === true
+                && !this.isMuleNonGatherer();
             this.tickManip = this.threeTickFishing
                 ? threeTickFlyProfile()
                 : skill ? profileForSetting(skill, rawLabel) : profileForSetting('mine', 'Off');
@@ -830,6 +837,7 @@ export default class GatheringBot extends TaskBot {
 
         if (this.threeTickFishing) {
             this.fishingTickState = 'native';
+            this.fishingTickNativeDue = -1;
             this.stopFishingTick = BotHost.addTickListener(() => this.onFishingTick());
             this.log('3-tick fishing controller: waiting for a fresh roll');
         }
@@ -2247,6 +2255,7 @@ export default class GatheringBot extends TaskBot {
         if (this.fishingTickTarget === index) return;
         this.fishingTickTarget = index;
         this.fishingTickState = 'native';
+        this.fishingTickNativeDue = -1;
         this.threeTickLastRoll = -1;
     }
 
@@ -2261,8 +2270,9 @@ export default class GatheringBot extends TaskBot {
     }
 
     private onFishingTick(): void {
-        const roll = this.fishMethod?.threeTickAnim;
-        if (roll === undefined || this.fishingTickTarget === null) return;
+        const method = this.fishMethod;
+        const roll = method?.threeTickCompatible === true ? method.threeTickAnchorAnim : undefined;
+        if (!method || roll === undefined || this.fishingTickTarget === null) return;
         if (Bank.isOpen() || (!this.powerMode && Inventory.isFull()) || !this.hasGear() || this.awayFromGatherSpot(6)) {
             this.setFishingTickTarget(null);
             return;
@@ -2276,10 +2286,22 @@ export default class GatheringBot extends TaskBot {
         const harpoon = this.action === 'Harpoon';
         const freshRoll = fresh && state.seq === roll;
         const elapsed = tick - this.fishingTickSent;
-        if (this.fishingTickState === 'native' && !freshRoll) return;
+        if (this.fishingTickState === 'native') {
+            if (freshRoll) {
+                if (method.threeTickAnchorDelay > 0) {
+                    this.fishingTickNativeDue = tick + method.threeTickAnchorDelay;
+                    return;
+                }
+                this.fishingTickNativeDue = -1;
+            } else if (this.fishingTickNativeDue < 0 || tick < this.fishingTickNativeDue) {
+                return;
+            } else {
+                this.fishingTickNativeDue = -1;
+            }
+        }
         if (!harpoon && this.fishingTickState === 'armed' && tick < this.fishingTickRollDue) return;
         if (this.fishingTickState === 'sent' && elapsed <= 1 && !(harpoon && freshRoll)) {
-            if (elapsed === 1 && fresh && (state.seq === 1248 || state.seq === roll)) {
+            if (elapsed === 1 && fresh && (state.seq === 1248 || isThreeTickRollAnim(state.seq))) {
                 this.fishingTickState = 'armed';
                 this.fishingTickRollDue = tick + 2;
                 this.threeTickLandingTicks.push(tick);
@@ -2303,6 +2325,7 @@ export default class GatheringBot extends TaskBot {
             void spot.interact(this.action);
             this.threeTickFallbacks++;
             this.fishingTickState = 'native';
+            this.fishingTickNativeDue = -1;
             this.setStatus('3-tick fishing: fallback click');
             return;
         }
@@ -2312,15 +2335,15 @@ export default class GatheringBot extends TaskBot {
         }
 
         const knife = Inventory.first('Knife');
-        const log = Inventory.first('Logs');
+        const log = this.delayLogItem();
         if (!knife || !log) return;
         if (this.powerMode) {
-            for (const fish of this.products().slice(0, 2)) void fish.interact('Drop');
+            for (const item of this.threeTickDroppable().slice(0, 2)) void item.interact('Drop');
         }
         if (!ChatDialog.isMakeMenu()) {
             Input.useItemOnItem(knife.id, knife.slot, knife.snap.comId, log.id, log.slot, log.snap.comId);
         }
-        actions.ifButton(8889);
+        actions.ifButton(makeOneForCarrierLog(log.name));
         void spot.interact(this.action);
         this.fishingTickState = 'sent';
         this.fishingTickSent = tick;
@@ -2328,6 +2351,12 @@ export default class GatheringBot extends TaskBot {
         if (this.threeTickLastRoll >= 0) this.threeTickRollGaps.push(tick - this.threeTickLastRoll);
         this.threeTickLastRoll = tick;
         this.setStatus(`3-tick fishing: batch @${tick}`);
+    }
+
+    /** Raw catches from the active fishing method to clear between batches. */
+    private threeTickDroppable() {
+        const products = new Set((this.fishMethod?.products ?? []).map(name => name.toLowerCase()));
+        return Inventory.items().filter(i => products.has((i.name ?? '').toLowerCase()));
     }
 
     tickManipProfile(): TickManipProfile {

@@ -18,16 +18,25 @@ afterEach(() => {
 
 const sharks = 'Harpoon — sharks';
 const fly = 'Fly fishing — trout/salmon';
+const pike = 'Bait rod — pike';
+const lava = 'Oily rod — lava eel';
+
+const METHODS: Record<string, { ops: (string | null)[]; gear: string[]; fish: string }> = {
+    [fly]: { ops: ['Lure', null, 'Bait'], gear: ['Fly fishing rod', 'Feather'], fish: 'Raw trout' },
+    [pike]: { ops: ['Bait', null, 'Lure'], gear: ['Fishing rod', 'Fishing bait'], fish: 'Raw pike' },
+    [lava]: { ops: ['Bait', null, 'Lure'], gear: ['Oily fishing rod', 'Fishing bait'], fish: 'Raw lava eel' },
+    [sharks]: { ops: ['Net', null, 'Harpoon'], gear: ['Harpoon'], fish: 'Raw shark' },
+    'Harpoon — tuna/swordfish': { ops: ['Cage', null, 'Harpoon'], gear: ['Harpoon'], fish: 'Raw tuna' },
+    'Small net — shrimp/anchovy': { ops: ['Net', null, 'Bait'], gear: ['Small fishing net'], fish: 'Raw shrimps' }
+};
 
 async function fisher(fishMethod: string, bank: boolean, threeTickFly = true) {
     const bot = new GatheringBot();
     running = bot;
     const tile = new Tile(2809, 3434);
-    const ops = fishMethod === fly ? ['Lure', null, 'Bait'] : [fishMethod === sharks ? 'Net' : 'Cage', null, 'Harpoon'];
-    const spot = { index: 17, id: 313, name: 'Fishing spot', tile, ops, distance: 1, size: 1,
+    const { ops, gear, fish } = METHODS[fishMethod];
+    const spot = { index: 17, id: 313, name: 'Fishing spot', tile, ops: [...ops], distance: 1, size: 1,
         anim: -1, level: 0, health: 0, totalHealth: 0, faceEntity: -1, inCombat: false };
-    const gear = fishMethod === fly ? ['Fly fishing rod', 'Feather'] : ['Harpoon'];
-    const fish = fishMethod === fly ? 'Raw trout' : fishMethod === sharks ? 'Raw shark' : 'Raw tuna';
     const pack = [...gear, 'Knife', 'Logs', fish].map((name, slot) => ({
         id: 100 + slot, slot, name, count: 1, comId: 3214, ops: [null, null, null, null, 'Drop']
     }));
@@ -60,6 +69,21 @@ async function fisher(fishMethod: string, bank: boolean, threeTickFly = true) {
     }
     return { bot, pack, spot, advance, knife, make, click, drop };
 }
+
+test.each([
+    { name: fly, anchor: 623, delay: 0, op: 1 },
+    { name: pike, anchor: 623, delay: 0, op: 1 },
+    { name: lava, anchor: 622, delay: 3, op: 1 }
+])('startup enables 3-tick for $name and sends a batch after one roll', async ({ name, anchor, delay, op }) => {
+    const { bot, advance, knife, make, click } = await fisher(name, true);
+    expect(bot.tickManipProfile().method).toBe('three-tick-fly');
+    expect(bot.threeTickFishingMode()).toBe(true);
+    advance(anchor);
+    for (let i = 0; i < delay; i++) advance();
+    expect(knife).toHaveBeenCalledTimes(1);
+    expect(make.mock.calls).toEqual([[8889]]);
+    expect(click.mock.calls).toEqual([[17, op]]);
+});
 
 test.each([sharks, 'Harpoon — tuna/swordfish'])('%s uses the harpoon every three ticks and banks a full catch', async method => {
     const { bot, pack, advance, knife, make, click, drop } = await fisher(method, true);

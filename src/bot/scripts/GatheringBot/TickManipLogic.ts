@@ -24,6 +24,18 @@ export const FLETCHABLE_LOG_NAMES = [
 /** Soft product hint for Make-1 when the menu offers shafts (normal Logs only). */
 export const KNIFE_DELAY_MAKE_MATCH = 'shaft';
 
+/** Fishing roll animations across every spot type: lure/bait, harpoon, cage, big net, small net. */
+export const THREE_TICK_ROLL_ANIMS: readonly number[] = [618, 619, 620, 621, 623];
+
+/** Make-1 component: normal Logs open skill_multi3 (8889), other logs open skill_multi2 (8874). */
+export function makeOneForCarrierLog(name: string | null | undefined): number {
+    return (name ?? '').trim().toLowerCase() === 'logs' ? 8889 : 8874;
+}
+
+export function isThreeTickRollAnim(seq: number): boolean {
+    return THREE_TICK_ROLL_ANIMS.includes(seq);
+}
+
 // Fishing profiles.
 
 export const FISH_TICK_MANIP_OPTIONS = [
