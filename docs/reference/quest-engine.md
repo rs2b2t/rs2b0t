@@ -120,6 +120,9 @@ page: [Quest provisioning](quest-provisioning.md).
 AIOQuester adds requirement training, supply gathering and bounded restart recovery
 to the queue. See [preparation and recovery](../decisions/quest-preparation-recovery.md)
 for its lifecycle and [the per-quest audit](quest-preparation-audit.md) for coverage.
+Quests that can start run first, in queue order. When none can, the engine prepares the one
+that needs the least training (`nextToPrepare` in `engine/queue.ts`), because its reward often
+covers a level another quest waits for.
 
 [`QuestEngine`](../../src/bot/api/ai/quests/engine/QuestEngine.ts) runs quests in order,
 tracking `parked`, `parkCounts`, and `parkedReasons`. A quest that stops making
