@@ -77,6 +77,14 @@ export function buyPurseTopUp(held: number, estGp: number): { need: boolean; dra
 }
 
 /**
+ * Why: a purse over a quarter of the float but under the price is refused at the counter every time, and `buyPurseTopUp` never sends it to the bank.
+ * Why: the estimate covers the counter's whole list, so the trip is made only once the counter has refused.
+ */
+export function refusedPurseDraw(held: number, estGp: number): number {
+    return held < estGp ? Math.max(estGp, COIN_FLOAT) - held : 0;
+}
+
+/**
  * Why: the bot starts carrying anything and the quest before this one leaves anything behind, so every quest provisions from empty.
  * Why: the journal is the only gate, since a quest underway may carry the only copy of something (Shield of Arrav's chest and Straven both re-check the bank, so a swept store key and shield half never come back).
  */
