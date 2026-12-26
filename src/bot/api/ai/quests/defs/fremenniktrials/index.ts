@@ -2,13 +2,14 @@ import { journalStep, talkTo, waitStep } from '../../engine/questSteps.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { questRecord } from '../../data/quests.js';
 import { hasFlag, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
-import { BRUNDT, FT_TILE, THORVALD } from './areas.js';
+import { BRUNDT, FT_ID, FT_TILE, THORVALD } from './areas.js';
 import { bardStep } from './bard.js';
 import { hunterStep } from './hunter.js';
 import { merchantStep } from './merchant.js';
 import { navigatorStep } from './navigator.js';
 import { revellerStep } from './reveller.js';
 import { seerStep } from './seer.js';
+import { bankedId, fromBank, heldId } from './supplies.js';
 import { FT_STAGE, readFremennikProgress } from './journal.js';
 import { PROTECT_MELEE_LEVEL, battlegroundStep, leaveLoftStep, warriorStep } from './warrior.js';
 
@@ -17,6 +18,34 @@ export { riddleAnswer } from './seer.js';
 export { FT_ID, FT_LOC, FT_TILE, MAZE_ROUTE } from './areas.js';
 
 const VOTES_NEEDED = 7;
+
+/** What Olaf's trial makes from the fleece on; the first of them is spun at Seers' Village. */
+const SPUN_PARTS = [FT_ID.GOLDEN_FLEECE, FT_ID.GOLDEN_WOOL, FT_ID.LYRE, FT_ID.ENCHANTED_LYRE] as const;
+/** The kinds of a bard step that is an errand away from Rellekka, or none at all. */
+const AWAY: readonly QuestStep['kind'][] = ['withdraw', 'deposit', 'scanBank', 'buy', 'wait'];
+
+// Why: the salesman with Manni's keg and the wheel for Olaf's fleece both stand in Seers' Village, and one trial after the other walks there twice.
+
+/** Olaf's lyre as far as the fleece before the walk for Manni's keg, and the wheel and a banked shark on that same walk. Null when neither is due. */
+function sharedSeersTrip(snap: QuestSnapshot): QuestStep | null {
+    if (!hasFlag(snap.progress, 'reveller-started') || hasFlag(snap.progress, 'reveller-done') || hasFlag(snap.progress, 'bard-done')) {
+        return null;
+    }
+    if (heldId(snap, FT_ID.LOW_ALCOHOL_KEG) > 0) {
+        if (heldId(snap, FT_ID.GOLDEN_FLEECE) > 0) {
+            return bardStep(snap);
+        }
+        const sharkBanked = heldId(snap, FT_ID.RAW_SHARK) === 0 && bankedId(snap, FT_ID.RAW_SHARK) > 0;
+        return heldId(snap, FT_ID.GOLDEN_WOOL) > 0 && sharkBanked
+            ? fromBank(snap, [{ name: 'Raw shark', qty: 1, id: FT_ID.RAW_SHARK }])
+            : null;
+    }
+    if (heldId(snap, FT_ID.BEER_KEG) > 0 || SPUN_PARTS.some(id => heldId(snap, id) > 0)) {
+        return null;
+    }
+    const step = bardStep(snap);
+    return step && !AWAY.includes(step.kind) ? step : null;
+}
 
 export function decide(snap: QuestSnapshot): QuestStep {
     const journal = journalStep(snap.journal);
@@ -48,7 +77,8 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
     // Why: this is the order the map wants: the longhall trials, then the 2 east of town, then the maze, then the trade chain.
     // Why: the seer and the warrior come last because both are walked with an empty pack, and Peer's spell empties it.
-    const trial = revellerStep(snap)
+    const trial = sharedSeersTrip(snap)
+        ?? revellerStep(snap)
         ?? bardStep(snap)
         ?? hunterStep(snap)
         ?? navigatorStep(snap)
