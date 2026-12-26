@@ -11,11 +11,8 @@ interface WalkPass {
 /** Path tiles that must lie ahead: an item use takes a tick or two to land, and a run covers two tiles in each. */
 const CLEAR_AHEAD = 6;
 
-/**
- * Work a script does while the player walks a path, such as fletching arrows.
- * Why: using an item clears whatever the player was about to do, so it must never run with a door, a talk or an attack pending. `Sustain`
- * runs in fights and waits as well, which is why this is a hook of its own that only the walker calls.
- */
+// Why: using an item clears whatever the player was about to do, so it must never run with a door, a talk or an attack pending. `Sustain` runs in fights and waits as well, which is why this is a hook of its own that only the walker calls.
+/** Work a script does while the player walks a path, such as fletching arrows. */
 export const WalkAside = {
     hook: null as (() => Promise<void>) | null,
 

@@ -1,9 +1,5 @@
-/**
- * Fletching on the walk between quest steps: which two parts to put together, and which to draw from the bank for it.
- *
- * Why: arrows and darts are made a set at a time in the tick of the use, with no delay, so a walk goes on under them. Cutting and stringing
- * bows do have a delay, so they are left out.
- */
+// Fletching on the walk between quest steps: which two parts to put together, and which to draw from the bank for it.
+// Why: arrows and darts are made a set at a time in the tick of the use, with no delay, so a walk goes on under them. Cutting and stringing bows do have a delay, so they are left out.
 
 interface Part {
     id: number;
