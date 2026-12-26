@@ -22,6 +22,7 @@ import {
 } from './shaman.js';
 import { enterGuild, handInTotem, replaceMap, startQuest, takeMachete, takeTraining } from './guild.js';
 import { fight } from './fight.js';
+import { foodRoom } from './foodRoom.js';
 import { enterJungle, getBullroarer, leaveJungle, mapJungle, talkGujuo } from './jungle.js';
 import { legendsPocket, type LegendsPocket } from './pockets.js';
 import { climbDownWinch, descendToGemRoom, descendToWinch, dropTrialRocks, takeBookOfBinding } from './trials.js';
@@ -228,7 +229,8 @@ const FIGHT_POTS = 3;
 /** Coin, prayer potions, food and a melee kit, taken only where a booth is reachable. */
 function upkeep(snap: QuestSnapshot, food: number, pots = 0): QuestStep | null {
     const bank = LEG_BANK.karamja;
-    return coinTopUp(snap, undefined, bank)
+    return foodRoom(snap, food, bank)
+        ?? coinTopUp(snap, undefined, bank)
         ?? potionTopUp(snap, pots, bank)
         ?? (heldFood(snap) < Math.ceil(food / 2) ? foodTopUp(snap, food, bank) : null)
         ?? dressForCombat(snap, bank);
@@ -241,6 +243,8 @@ const JUNK_RESERVE = 4;
 
 /** Make room: at the booth the step was going to anyway, or on the ground. */
 function makeRoom(snap: QuestSnapshot, chosen: QuestStep): QuestStep {
+    // Why: a deposit makes the room itself, and eating for a slot first would cost the food it is made for.
+    if (chosen.kind === 'deposit') return chosen;
     // Why: Deposit before bank or shop errands when useful junk is present; otherwise the planner could repeat a no-op deposit.
     if ((chosen.kind === 'withdraw' || chosen.kind === 'buy') && (snap.freeSlots ?? 28) <= JUNK_RESERVE && junkHeld(snap)) {
         return deposit(chosen.bank ?? LEG_BANK.karamja);
