@@ -6,7 +6,9 @@ import { lightAltar, repairTemple, templeStayEnd } from '#/bot/api/ai/quests/def
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
+import { Locs } from '#/bot/api/locs/Locs.js';
 import { Loc } from '#/bot/api/model/Loc.js';
+import EntityQuery from '#/bot/api/query/Query.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { Sustain } from '#/bot/api/sustain/Sustain.js';
 
@@ -40,11 +42,15 @@ function temple(climb: number) {
         state.lit ? loc(SM_LOC_ID.ALTAR_LIT, 'Examine')
             : progress() < 1 ? loc(SM_LOC_ID.ALTAR_BROKEN, 'Examine') : loc(SM_LOC_ID.ALTAR_UNLIT, 'Light')
     ]);
-    spyOn(Loc.prototype, 'interact').mockImplementation(async action => {
+    spyOn(reader, 'modals').mockReturnValue({ main: -1, side: -1, chat: -1 } as never);
+    const interact = async (action: string): Promise<boolean> => {
         if (action === 'Light') state.lit = true;
         else if (state.since < 0) state.since = state.tick;
         return true;
-    });
+    };
+    // Why: many test files patch `Loc.prototype`, and in some file orders this one's patch did not take, so the click sits on each loc.
+    spyOn(Locs, 'query').mockImplementation(() =>
+        EntityQuery.fromSnapshots(() => reader.locs(), (snap): Loc => Object.assign(new Loc(snap), { interact })));
     return state;
 }
 
