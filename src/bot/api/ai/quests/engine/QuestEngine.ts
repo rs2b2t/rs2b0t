@@ -32,6 +32,7 @@ export { COIN_FLOAT };
 import { nextQuest, queueRows, type QueueRow } from './queue.js';
 import { resumePreparation } from './resumePreparation.js';
 import type { QuestIncident, QuestModule, QuestProgress, QuestSnapshot, QuestStep } from './types.js';
+import { takeRest } from './rest.js';
 import { NO_PROGRESS_PARK, NO_PROGRESS_WARN, ProgressWatchdog, progressSignature } from './watchdog.js';
 import { PRAYER_POTION, prayerUpkeep } from '../prayer.js';
 import { FAIL_WARN, StepTracker, formatDuration, formatTile, invDelta } from './trace.js';
@@ -660,7 +661,9 @@ export class QuestEngine implements Task {
         } else {
             this.partnerProgress = '';
         }
+        const rest = takeRest();
         if (this.host.automaticRecovery?.()) {
+            this.progressAt += rest;
             const key = `${id}|${progressSignature({ ...snap, tile: undefined })}`;
             if (key !== this.progressKey) this.visitedTravelAreas.clear();
             const area = snap.tile && module.travelArea?.(snap.tile);
