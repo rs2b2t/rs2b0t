@@ -29,11 +29,8 @@ export function trainingShort(record: QuestRecord, player: PlayerState): number 
         sum + Math.max(0, xpAtLevel(level) - xpAtLevel(player.skillLevels.get(skill) ?? 1)), 0);
 }
 
-/**
- * The quest to prepare when none is ready: the one that needs the least training, the first in the order among equals.
- * Why: a quest's reward is often the training for a later one. In list order a new account trained 31,000 experience for Lost City while the
- * Tourist Trap lacked 1,150 in Fletching and pays 9,300 in Agility, which opens The Grand Tree and Watchtower.
- */
+// Why: a quest's reward is often the training for a later one. In list order a new account trained 31,000 experience for Lost City while the Tourist Trap lacked 1,150 in Fletching and pays 9,300 in Agility, which opens The Grand Tree and Watchtower.
+/** The quest to prepare when none is ready: the one that needs the least training, the first in the order among equals. */
 export function nextToPrepare(
     order: string[],
     record: (id: string) => QuestRecord | undefined,
