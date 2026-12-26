@@ -6,11 +6,10 @@ import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { afterDialogueAction, gotoNpc, openDialogue, talkThrough, type NpcStop } from '../../exec/primitives.js';
 import { clearBoxes, driveBoxes, promptLoc } from '../../exec/prompts.js';
-import type { MeleeWeapon } from '../../weapons.js';
 import {
     BOAT_PICK, EXIT_PICK, LEAVE_PICK, MEMBERS, MY_LOC, MY_LOC_ID, MY_TILE, VELIAF, VELIAF_AFTER, VANSTROM_START, placeOf, type MyPlace
 } from './areas.js';
-import { houndNear, readyForHound } from './hound.js';
+import { houndNear } from './hound.js';
 
 const HOP_MS = 25_000;
 const TALK_MS = 90_000;
@@ -96,12 +95,12 @@ const inHoundRoom = (): boolean => place() === 'room' && Game.tile()?.level === 
 
 // Why: each introduction is a bit of a perm varp the client never sees, so all five are talked to every time; a second talk is harmless.
 /** The five members unless `given`, then Veliaf takes the weapons and the cutscene runs until the hound stands in the level 0 room. */
-export async function meetAndHandOver(wield: MeleeWeapon | undefined, log: (m: string) => void, given = false): Promise<boolean> {
+export async function meetAndHandOver(ready: () => Promise<boolean>, log: (m: string) => void, given = false): Promise<boolean> {
     // Why: once the weapons are given the five answer "This person isn't able to talk to you at this time." with no box, so after a cutscene that was cut short only Veliaf is talked to, who plays it again.
     for (const member of given ? [] : MEMBERS) {
         if (!(await talkStop(member, log))) return false;
     }
-    if (!(await readyForHound(wield, log))) return false;
+    if (!(await ready())) return false;
     if (!(await gotoNpc(VELIAF, [], log)) || !(await openDialogue(VELIAF.npc, log))) {
         log('Veliaf was not talked to');
         return false;

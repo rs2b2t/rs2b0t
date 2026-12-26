@@ -10,6 +10,7 @@ import { inMortton } from '../mortton/areas.js';
 import {
     CURPILE, CYREG, MY_AGILITY, MY_NPC_ID, MY_STAGE, MY_TILE, POUCH_MIN, POUCH_WANT, VELIAF, VANSTROM_START, inMyrequePocket, placeOf, type MyPlace
 } from './areas.js';
+import { CAST_MAGIC, castPrep, castsAtHound, houndFromDoor, readyToCast, type Doorway } from './doorway.js';
 import {
     askWayOut, climbLadder, enterCaves, leaveCaves, meetAndHandOver, rideBoat, squeezeIn, talkStranger, throughWall, tunnelOut
 } from './hideout.js';
@@ -37,8 +38,12 @@ function out(where: MyPlace, why: string): QuestStep | null {
     }
 }
 
+/** The way out of the hound's room and back, for a caster that eats in the caves. */
+const DOORWAY: Doorway = { leave: tunnelOut, enter: log => squeezeIn(null, log) };
+
 /** Why the account may not bring the hound on: no weapon, a short bar, or a fight the price loses; null when it may. */
 function notReady(snap: QuestSnapshot, stage: number, env: MyEnv): string | null {
+    if (castsAtHound(snap, env)) return castPrep(snap) ? 'the runes, the food or the clothes to cast in are missing' : null;
     if (!houndWeapon(snap, stage)) return 'no melee weapon worn or spare in the pack (the six steel ones are Veliaf\'s)';
     const short = prayerShort(snap);
     if (short) return short;
@@ -48,6 +53,10 @@ function notReady(snap: QuestSnapshot, stage: number, env: MyEnv): string | null
 
 /** What the account still owes before it goes down to the hound, from anywhere but the room: food, potions, a weapon, the bar, the price. */
 function houndPrep(snap: QuestSnapshot, where: MyPlace, stage: number, env: MyEnv, refuse: string): QuestStep | null {
+    if (castsAtHound(snap, env)) {
+        const kit = castPrep(snap);
+        return kit && (out(where, 'runes and food for the hound') ?? kit);
+    }
     const potsDue = prayerShort(snap) !== null && potionsHeld(snap) === 0 ? potionsStep(snap) : null;
     if (bites(snap) < MIN_BITES || potsDue) {
         return out(where, 'food and prayer potions for the hound') ?? foodStep(snap) ?? potsDue;
@@ -66,10 +75,14 @@ function houndPrep(snap: QuestSnapshot, where: MyPlace, stage: number, env: MyEn
 }
 
 /** From wherever the account is to the hideout's room: Curpile's doors, then the stalagmite. */
-function intoHideout(snap: QuestSnapshot, where: MyPlace, stage: number, why: string): QuestStep {
+function intoHideout(snap: QuestSnapshot, where: MyPlace, stage: number, env: MyEnv, why: string): QuestStep {
     switch (where) {
         case 'cave': {
             const ambushed = stage >= MY_STAGE.AMBUSH && stage < MY_STAGE.SAVED;
+            if (ambushed && castsAtHound(snap, env)) {
+                return customStep('Fire Strikes at the hound from beside the tunnel', async log =>
+                    (await squeezeIn(() => readyToCast(log), log)) && houndFromDoor(DOORWAY, log));
+            }
             const wield = houndWeapon(snap, stage)?.wield;
             return customStep(`past the stalagmite: ${why}`, log => squeezeIn(ambushed ? () => readyForHound(wield, log) : null, log));
         }
@@ -97,6 +110,7 @@ function houndFight(snap: QuestSnapshot): FightStep {
 
 /** Stage 80 on the level 0 copy of the room: the hound if it is there; if not, out, so the stalagmite summons it again. */
 function houndRoom(snap: QuestSnapshot, stage: number, env: MyEnv): QuestStep {
+    if (castsAtHound(snap, env)) return customStep('Fire Strikes at the hound from beside the tunnel', log => houndFromDoor(DOORWAY, log));
     if (!env.houndNear()) return tunnel('no hound in the room, so the stalagmite summons it again');
     if (bites(snap) === 0 && env.hp() < (snap.hitpoints ?? 0) / 2) return tunnel('no food left for the hound');
     const arms = houndWeapon(snap, stage);
@@ -116,7 +130,7 @@ function toCyreg(snap: QuestSnapshot, where: MyPlace, env: MyEnv): QuestStep {
     if (up) return up;
     if (where === 'hollows') return boatBack('Cyreg is on the mainland');
     const odds = houndAtQuestEnd(snap, env);
-    if (!odds.ok) return waitStep(`not buying the Myreque's weapons: the hound at the quest's end would win: ${houndWhy(odds, snap, env)}`);
+    if (!odds.ok && !castsAtHound(snap, env)) return waitStep(`not buying the Myreque's weapons: the hound at the quest's end would win: ${houndWhy(odds, snap, env)}`);
     const kit = weaponsStep(snap, env.fremennikDone()) ?? planksStep(snap) ?? fareStep(snap);
     if (kit) return kit;
     // Why: in Mort'ton the swamp is crossed, so only Cyreg's own count is left to meet.
@@ -133,32 +147,32 @@ function decideStage(snap: QuestSnapshot, stage: number, env: MyEnv): QuestStep 
         if (where === 'basement') return customStep("the basement's ladder up to Canifis", climbLadder);
         if (where === 'cave') return customStep("the false wall into the inn's basement", throughWall);
         if (where === 'room') return tunnel("to the basement's wall");
-        return intoHideout(snap, where, stage, "back to the inn's basement");
+        return intoHideout(snap, where, stage, env, "back to the inn's basement");
     }
     if (stage >= MY_STAGE.TOLD_EXIT) {
         if (where === 'room') return tunnel("to the basement's wall");
         if (where === 'cave') return customStep('the false wall Veliaf told of', throughWall);
         if (where === 'basement') return customStep("the basement's ladder up to Canifis", climbLadder);
-        return intoHideout(snap, where, stage, "the basement's wall");
+        return intoHideout(snap, where, stage, env, "the basement's wall");
     }
     if (stage >= MY_STAGE.SAVED) {
         if (where === 'room' && level === 0) return customStep('ask Veliaf the way out', askWayOut);
         if (where === 'room') return tunnel("the room's old copy");
-        return intoHideout(snap, where, stage, 'Veliaf, for the way out');
+        return intoHideout(snap, where, stage, env, 'Veliaf, for the way out');
     }
     // Why: the cutscene ends on the level 0 copy with the hound attacking, before the journal may have caught up with stage 80.
     if (stage >= MY_STAGE.CUTSCENE && where === 'room' && level === 0) return houndRoom(snap, stage, env);
     if (stage >= MY_STAGE.AMBUSH) {
         if (where === 'room') return tunnel("the room's other copy");
-        return houndPrep(snap, where, stage, env, 'not going back to the Skeleton Hellhound: ') ?? intoHideout(snap, where, stage, 'back to the Skeleton Hellhound');
+        return houndPrep(snap, where, stage, env, 'not going back to the Skeleton Hellhound: ') ?? intoHideout(snap, where, stage, env, 'back to the Skeleton Hellhound');
     }
     if (stage >= MY_STAGE.CUTSCENE) {
         if (where === 'room' && level === 3) {
             const why = notReady(snap, stage, env);
-            return why ? tunnel(`not ready for the hound the cutscene brings: ${why}`) : meet(snap, stage);
+            return why ? tunnel(`not ready for the hound the cutscene brings: ${why}`) : meet(snap, stage, env);
         }
         if (where === 'room') return tunnel("the room's other copy");
-        return houndPrep(snap, where, stage, env, 'not going back for the cutscene: ') ?? intoHideout(snap, where, stage, 'Veliaf, for the cutscene');
+        return houndPrep(snap, where, stage, env, 'not going back for the cutscene: ') ?? intoHideout(snap, where, stage, env, 'Veliaf, for the cutscene');
     }
     if (stage >= MY_STAGE.UNDERGROUND) {
         if (!hasWeapons(snap)) {
@@ -168,20 +182,22 @@ function decideStage(snap: QuestSnapshot, stage: number, env: MyEnv): QuestStep 
         if (where === 'room' && level === 3) {
             if (stage < MY_STAGE.MET_VELIAF) return talkTo(VELIAF);
             const why = notReady(snap, stage, env);
-            return why ? tunnel(`not ready for the hound the weapons bring: ${why}`) : meet(snap, stage);
+            return why ? tunnel(`not ready for the hound the weapons bring: ${why}`) : meet(snap, stage, env);
         }
         if (where !== 'room' && stage >= MY_STAGE.MET_VELIAF) {
             const prep = houndPrep(snap, where, stage, env, 'not handing the weapons over: ');
             if (prep) return prep;
         }
         if (where === 'room') return tunnel("the room's other copy");
-        return intoHideout(snap, where, stage, 'Veliaf');
+        return intoHideout(snap, where, stage, env, 'Veliaf');
     }
     if (stage >= MY_STAGE.ANSWERED) {
         const up = out(where, 'the doors');
         if (up) return up;
         if (where === 'hollows') return boatBack("to Curpile's doors");
-        return (hasWeapons(snap) ? null : weaponsStep(snap, env.fremennikDone())) ?? customStep("Curpile's doors down into the caves", enterCaves);
+        // Why: the runes and the food fit once Cyreg has taken the planks, and drawing them here saves climbing out again after the first talk with Veliaf.
+        return (hasWeapons(snap) ? null : weaponsStep(snap, env.fremennikDone())) ?? (castsAtHound(snap, env) ? castPrep(snap) : null)
+            ?? customStep("Curpile's doors down into the caves", enterCaves);
     }
     if (stage >= MY_STAGE.ENTERED_HOLLOW) {
         // Why: Curpile stands on the mainland north of the Hollows, so the island is left by its own boat and he is walked to.
@@ -198,14 +214,19 @@ function decideStage(snap: QuestSnapshot, stage: number, env: MyEnv): QuestStep 
     if (up) return up;
     if (where === 'hollows') return boatBack('the quest is not started');
     const odds = houndAtQuestEnd(snap, env);
-    if (!odds.ok) return waitStep(`not starting In Search of the Myreque: the hound at its end would win: ${houndWhy(odds, snap, env)}`);
+    if (!odds.ok && !castsAtHound(snap, env)) return waitStep(`not starting In Search of the Myreque: the hound at its end would win: ${houndWhy(odds, snap, env)}`);
     return talkTo(VANSTROM_START);
 }
 
-function meet(snap: QuestSnapshot, stage: number): QuestStep {
-    const wield = houndWeapon(snap, stage)?.wield;
+function meet(snap: QuestSnapshot, stage: number, env: MyEnv): QuestStep {
     const given = stage >= MY_STAGE.CUTSCENE;
-    return customStep(given ? 'Veliaf, for the cutscene again' : 'the five members, then the weapons to Veliaf', log => meetAndHandOver(wield, log, given));
+    if (castsAtHound(snap, env)) {
+        // Why: the hound hits from the end of the cutscene, so the fight follows in the same step rather than after the next look at the journal.
+        return customStep(given ? 'Veliaf, for the cutscene again, then the hound' : 'the five members, the weapons to Veliaf, then the hound', async log =>
+            (await meetAndHandOver(() => readyToCast(log), log, given)) && houndFromDoor(DOORWAY, log));
+    }
+    const wield = houndWeapon(snap, stage)?.wield;
+    return customStep(given ? 'Veliaf, for the cutscene again' : 'the five members, then the weapons to Veliaf', log => meetAndHandOver(() => readyForHound(wield, log), log, given));
 }
 
 export function decideMyreque(snap: QuestSnapshot, env: MyEnv = LIVE_ENV): QuestStep {
@@ -243,6 +264,6 @@ export const myreque: QuestModule = {
         { name: "Filliman's grotto", contains: inGrotto, leave: leaveGrotto }
     ],
     foodAgain: snap => (snap.progress?.stage ?? snap.stage ?? 0) < MY_STAGE.SAVED && bites(snap) < MIN_BITES,
-    warnReadiness: () => (Skills.level('prayer') < PROTECT_MELEE ? 'Prayer under 43: the Skeleton Hellhound is fought on food alone' : null),
+    warnReadiness: () => (Skills.level('prayer') < PROTECT_MELEE ? `Prayer under 43: the Skeleton Hellhound is fought on food, or by Fire Strike from Magic ${CAST_MAGIC} when the weapon would lose` : null),
     decide: snap => decideMyreque(snap)
 };
