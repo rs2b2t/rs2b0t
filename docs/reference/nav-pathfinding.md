@@ -36,6 +36,12 @@ inside can path out. Combat level 51 and above does not activate this bot-safety
 policy. This threshold is navigation policy, not a claim that the guards stop
 being aggressive at that level.
 
+`white-wolf-pass` is automatic at combat level 40 or below. The way round the
+mountain is two ships, so the zone also asks for their fares: `detourCoins: 60`
+leaves it off for a pack that cannot pay, and the walker drops it again when no
+route is found without the pass. It is narrower than `white-wolf-mountain`, which
+stays opt-in, so the dwarves at both ends of the tunnel are outside it.
+
 The Draynor bounds conservatively expand the four guard spawns by their maximum
 interaction tether. Background configuration/map references:
 [`draynor.npc`](https://github.com/LostCityRS/Content/blob/274/scripts/areas/area_draynor/configs/draynor.npc),
