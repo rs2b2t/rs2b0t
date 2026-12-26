@@ -17,8 +17,13 @@ import { questRecord } from '../data/quests.js';
 import { bankedName as banked, hasName as held, heldName as heldCount, wornName as worn } from '../engine/snapshotItems.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { talkThrough, type NpcStop } from '../exec/primitives.js';
+import { fightFromCover } from '../coverFight.js';
+import { COVERS } from '../fight/covers.js';
+import { foeByNpc } from '../fight/melee.js';
+import { foodBites } from '../fight/model.js';
+import { fightAccount, planFight } from '../fight/plan.js';
 import { FOOD_FLOAT, QuestFood } from '../food.js';
-import { prepareStrikes, STRIKE_CASTS } from '../strike.js';
+import { strikesFor, strikesLeft } from '../strike.js';
 import { defeatTreeSpirit } from './lostcityCombat.js';
 import { dropProtected } from '../engine/dropGuard.js';
 
@@ -67,7 +72,6 @@ const BRANCH = 'Dramen branch';
 const STAFF = 'Dramen staff';
 export const LOST_CITY_FOOD_TARGET = FOOD_FLOAT;
 export const LOST_CITY_STAFF_TARGET = 5;
-export const LOST_CITY_CAST_TARGET = STRIKE_CASTS;
 const STRIKE_RUNES = ['air rune', 'mind rune', 'water rune', 'earth rune', 'fire rune'];
 const AXES = ['Rune axe', 'Adamant axe', 'Mithril axe', 'Black axe', 'Steel axe', 'Iron axe', 'Bronze axe'];
 const DUNGEON_AXES = ['Iron axe', 'Bronze axe'];
@@ -77,6 +81,9 @@ const DRAMEN_TREE_ID = 1292;
 const MAGIC_DOOR_ID = 2407;
 const SHAMUS_ID = 654;
 const ENTRANA_ZOMBIE_ID = 76;
+const TREE_SPIRIT_ID = 655;
+/** Why: a zombie leaves an axe in two deaths of five, so five of them leave one account in twelve without. */
+const AXE_ZOMBIES = 5;
 
 const DRAYNOR_BANK = new Tile(3093, 3243, 0);
 const KNIFE_SPAWN = new Tile(3224, 3202, 0);
@@ -348,6 +355,23 @@ async function takeDungeonAxe(): Promise<boolean> {
     return Execution.delayUntil(liveHasDungeonAxe, 8000);
 }
 
+/** Whether the bare hands Entrana lets in win the axe with the food carried; true while a level is unread. */
+function fistsWin(snap: QuestSnapshot): boolean {
+    const zombie = foeByNpc(ENTRANA_ZOMBIE_ID)!;
+    const me = fightAccount(snap, zombie, []);
+    return !me || planFight({ foe: { ...zombie, hitpoints: AXE_ZOMBIES * zombie.hitpoints } }, me, foodBites(snap.inv, [selectedFood() ?? ''])).ok;
+}
+
+const shootsZombies = (snap: QuestSnapshot): boolean => !fistsWin(snap) && strikesLeft(snap);
+
+async function shootZombie(log: (m: string) => void): Promise<boolean> {
+    if (liveHasDungeonAxe() || (await takeDungeonAxe())) {
+        return true;
+    }
+    await fightFromCover({ what: 'Entrana zombie', cover: COVERS.entranaZombie, guard: 600, log });
+    return takeDungeonAxe();
+}
+
 async function acquireDungeonAxe(log: (m: string) => void): Promise<boolean> {
     if (liveHasDungeonAxe() || (await takeDungeonAxe())) {
         return true;
@@ -468,7 +492,10 @@ function mainlandTools(snap: QuestSnapshot): QuestStep | null {
 }
 
 function sourceStrikeRunes(snap: QuestSnapshot): QuestStep | null {
-    return prepareStrikes(snap, entranaKeep());
+    const zombies = fistsWin(snap) ? [] : Array.from({ length: AXE_ZOMBIES }, () => ({ npc: ENTRANA_ZOMBIE_ID }));
+    const spirit = snap.stage === LOST_CITY_STAGE.SPOKEN_TO_SHAMUS ? [{ npc: TREE_SPIRIT_ID }] : [];
+    const foes = [...zombies, ...spirit];
+    return foes.length > 0 ? strikesFor(snap, foes, entranaKeep()) : null;
 }
 
 function travelToDungeon(snap: QuestSnapshot): QuestStep {
@@ -494,23 +521,22 @@ function travelToDungeon(snap: QuestSnapshot): QuestStep {
         if (food) {
             return food;
         }
-        if (snap.stage === LOST_CITY_STAGE.SPOKEN_TO_SHAMUS) {
-            const runes = sourceStrikeRunes(snap);
-            if (runes) return runes;
-        }
-        return customStep('sail from Port Sarim to Entrana', sailToEntrana);
+        return sourceStrikeRunes(snap) ?? customStep('sail from Port Sarim to Entrana', sailToEntrana);
     }
     return waitStep('locating the Entrana route');
 }
 
 function dungeonWork(snap: QuestSnapshot, stage: number): QuestStep {
     if (!hasAxe(snap)) {
-        return customStep('get an axe from Entrana Zombies', acquireDungeonAxe);
+        return shootsZombies(snap)
+            ? customStep('shoot Entrana Zombies for an axe', shootZombie)
+            : customStep('get an axe from Entrana Zombies', acquireDungeonAxe);
     }
     if (!wornAxe(snap)) {
         return { kind: 'equip', item: heldAxe(snap)! };
     }
     if (stage === LOST_CITY_STAGE.SPOKEN_TO_SHAMUS) {
+        if (!strikesLeft(snap)) return customStep('leave the dungeon for more Strike runes', leaveDungeon);
         return {
             kind: 'custom', name: 'defeat the Tree Spirit',
             run: log => defeatTreeSpirit(log, async () => (await readLostCityStage() ?? 0) >= LOST_CITY_STAGE.SPIRIT_DEFEATED)
@@ -659,7 +685,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
 }
 
 export const lostcity: QuestModule = {
-    autoRetaliate: snap => lostCityArea(snap.tile) !== 'dungeon' || !hasAxe(snap),
+    autoRetaliate: snap => lostCityArea(snap.tile) !== 'dungeon' || (!hasAxe(snap) && !shootsZombies(snap)),
     record: questRecord('zanaris'),
     bank: DRAYNOR_BANK,
     grind: ['Zombie', 'Tree spirit'],

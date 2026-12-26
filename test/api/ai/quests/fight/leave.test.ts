@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { LEAVE_HARD_RATE, LEAVE_UNPRICED, leaveOnRate, overPrice, pricedLossPerMinute } from '#/bot/api/ai/quests/fight/leave.js';
+import { LEAVE_HARD_RATE, LEAVE_UNPRICED, lastQuarter, leaveOnRate, overPrice, pricedLossPerMinute } from '#/bot/api/ai/quests/fight/leave.js';
 import type { Fighter, Foe } from '#/bot/api/ai/quests/fight/melee.js';
 
 const foe: Foe = {
@@ -33,6 +33,16 @@ describe('leaveOnRate', () => {
         expect(leaveOnRate(39, 14, 58, 61, 2)).toBe(true);
         expect(leaveOnRate(70, 18.6, 15, 61, 0)).toBe(true);
         expect(leaveOnRate(LEAVE_HARD_RATE + 10, 14, 61, 61, 20)).toBe(true);
+    });
+
+    test('the last quarter of the foe is fought out past the hard rate while hitpoints and food cover it', () => {
+        expect(lastQuarter(25, 150, 7)).toBe(true);
+        expect(lastQuarter(38, 150, 7)).toBe(false);
+        expect(lastQuarter(25, 150, 4)).toBe(false);
+        expect(lastQuarter(0, 0, 7)).toBe(false);
+        expect(leaveOnRate(LEAVE_HARD_RATE + 9, 14, 45, 69, 7)).toBe(true);
+        expect(leaveOnRate(LEAVE_HARD_RATE + 9, 14, 45, 69, 7, true)).toBe(false);
+        expect(leaveOnRate(LEAVE_HARD_RATE + 9, 14, 30, 69, 7, true)).toBe(true);
     });
 
     test('a rate under the price never leaves, whatever the hitpoints', () => {

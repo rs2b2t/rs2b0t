@@ -2,7 +2,7 @@
 import { customStep, journalStep, talkTo, waitStep } from '../../engine/questSteps.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { questRecord } from '../../data/quests.js';
-import { questFoodNames } from '../../food.js';
+import { FOOD_FLOAT, PACKED_FOODS, questFoodNames } from '../../food.js';
 import { TAVERLEY_FOODS, taverleySupplies } from './supplies.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { BARCRAWL_CARD, BARCRAWL_GP } from '../../barcrawl/BarcrawlLogic.js';
@@ -11,9 +11,13 @@ import {
     SC_STAGE, SC_TILE, SCORPION_LABEL, THORMAC, caughtIn
 } from './areas.js';
 import { readScorpionProgress } from './journal.js';
-import { CATCH_LEG, askTheSeer } from './legs.js';
-import { FOOD_FLOAT } from '../../food.js';
+import { CATCH_LEG, askTheSeer, catchTaverleyScorpion } from './legs.js';
+import { JAILER_FIGHT } from '../../exec/jailer.js';
+import { fightStyle, kittedSupplies } from '../../fight/style.js';
+import { STRIKE_RUNES } from '../../strike.js';
 import { bankedId, heldId } from '../../engine/snapshotItems.js';
+
+const TOOLS = [CAGE_NAME, SC_ITEM.DUSTY_KEY, SC_ITEM.JAIL_KEY, BARCRAWL_CARD, ...ANTIPOISON_DOSES, ...STRIKE_RUNES];
 
 function firstCage(counts: ReadonlyMap<number, number> | undefined): number | undefined {
     for (const id of EVERY_CAGE) {
@@ -72,23 +76,26 @@ export function decide(snap: QuestSnapshot): QuestStep {
     }
     // Why: the deep gate never uses the key up, so a banked one saves the Jailer fight and Velrak's cell; drawn only above ground, where the bank is a walk.
     const aboveGround = snap.tile !== null && snap.tile !== undefined && snap.tile.z < 6400;
-    if (next === 'a' && aboveGround && heldId(snap, SC_ID.DUSTY_KEY) === 0 && bankedId(snap, SC_ID.DUSTY_KEY) > 0) {
-        return { kind: 'withdraw', items: [{ name: SC_ITEM.DUSTY_KEY, qty: 1, id: SC_ID.DUSTY_KEY }] };
+    const label = `catch the ${SCORPION_LABEL[next]} scorpion`;
+    if (next !== 'a') return customStep(label, CATCH_LEG[next]);
+    if (aboveGround && heldId(snap, SC_ID.DUSTY_KEY) === 0) {
+        if (bankedId(snap, SC_ID.DUSTY_KEY) > 0) {
+            return { kind: 'withdraw', items: [{ name: SC_ITEM.DUSTY_KEY, qty: 1, id: SC_ID.DUSTY_KEY }] };
+        }
+        const kit = heldId(snap, SC_ID.JAIL_KEY) > 0 ? null
+            : kittedSupplies(snap, JAILER_FIGHT, undefined, [...TOOLS, ...questFoodNames(TAVERLEY_FOODS)].map(name => name.toLowerCase()));
+        if (kit) return kit;
     }
-    return customStep(`catch the ${SCORPION_LABEL[next]} scorpion`, CATCH_LEG[next]);
+    return customStep(label, log => catchTaverleyScorpion(fightStyle(snap, JAILER_FIGHT), log));
 }
 
-// Why: 31 Prayer is the journal's own gate, but joining the order needs it unboosted and the Jailer, the dragon corridor and Protect from Magic are all live combat the record cannot express.
+// Why: 31 Prayer is the journal's own gate, but the dragon corridor takes Protect from Magic, which the record cannot express.
 
 export function warnReadiness(): string | null {
     const prayer = Skills.level('prayer');
     if (prayer < 37) {
         return `Scorpion Catcher: Prayer ${prayer}, 31 opens the monastery, but the blue dragons between the`
-            + ' dusty-key gate and the coffins hit 30 through Protect from Magic at 37 and 50 without it';
-    }
-    const attack = Math.min(Skills.level('attack'), Skills.level('strength'), Skills.level('defence'));
-    if (attack < 40) {
-        return `Scorpion Catcher: melee ${attack}, the Jailer is level 47 and has to die for the jail key`;
+            + ' dusty-key gate and the coffins breathe for up to 50, which Protect from Magic at 37 holds to 10';
     }
     return null;
 }
@@ -100,8 +107,8 @@ export const scorpcatcher: QuestModule = {
     food: FOOD_FLOAT,
     // Why: the 10-bar barcrawl is the only way past the outpost gate and the Karamja antipoison is 2 ferry fares on top, both from the engine's coin float.
     coinFloat: Math.max(1000, BARCRAWL_GP * 2 + ANTIPOISON_GP),
-    tools: [CAGE_NAME, SC_ITEM.DUSTY_KEY, SC_ITEM.JAIL_KEY, BARCRAWL_CARD, ...ANTIPOISON_DOSES],
-    sustain: { foods: TAVERLEY_FOODS, eatBelowHp: 0.6 },
+    tools: TOOLS,
+    sustain: { foods: PACKED_FOODS, eatBelowHp: 0.6 },
     readProgress: readScorpionProgress,
     warnReadiness,
     decide

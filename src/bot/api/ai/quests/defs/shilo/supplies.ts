@@ -102,7 +102,7 @@ export function foodNames(): string[] {
     return questFoodNames(FOOD_FALLBACKS);
 }
 
-export function foodHeld(snap: QuestSnapshot): number {
+function foodHeld(snap: QuestSnapshot): number {
     return foodNames().reduce((total, name) => total + (snap.inv.get(name.toLowerCase()) ?? 0), 0);
 }
 

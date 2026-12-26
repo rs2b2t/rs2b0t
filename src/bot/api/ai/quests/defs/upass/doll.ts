@@ -11,8 +11,10 @@ import type { Npc } from '../../../../model/Npc.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
 import type { QuestSnapshot } from '../../engine/types.js';
+import type { FightStyle } from '../../fight/style.js';
 import { UP_AMULETS, UP_ITEM, UP_LOC, UP_NPC, UP_TILE, countHeld, insideIbanTemple, upassArea, type UpassItem } from './areas.js';
 import { locById, walkTo } from './bridge.js';
+import { DEMONS, fightKalrag, winDrop } from './fights.js';
 import { BOW_IDS } from './supplies.js';
 
 /** Rub an element into the doll. */
@@ -98,70 +100,23 @@ export async function burnTomb(log: (m: string) => void): Promise<boolean> {
     return driveUntil(() => heldId(UP_ITEM.ASHES.id) > 0, [], log, 20_000);
 }
 
-// Why: a dead NPC leaves the scene, so "the target is gone" is the one completion signal that doesn't depend on a drop or a stale journal line.
-async function killNpc(npcId: number, near: Tile, name: string, log: (m: string) => void): Promise<boolean> {
-    if (!(await walkTo(near, 5, log))) {
-        return false;
-    }
-    await settleScene();
-    const find = (): Npc | null => Npcs.query().where(npc => npc.id === npcId).within(20).nearest();
-    const target = find();
-    if (!target) {
-        log(`no ${name} near (${near.x},${near.z}) — already dead this spawn`);
-        return true;
-    }
-    if (!(await target.interact('Attack'))) {
-        log(`could not attack ${name}`);
-        return false;
-    }
-    if (!(await driveUntil(() => find() === null, [], log, 180_000))) {
-        return false;
-    }
-    // Why: these all wander, so one absent poll can be "walked out of the query", and a false kill sends the leg looking for a drop that was never made. It has to still be gone a moment later.
-    if (await Execution.delayUntilTicks(() => find() !== null, 3)) {
-        log(`${name} only wandered out of range`);
-        return false;
-    }
-    return true;
-}
-
 /** Kalrag's fluids smear onto the doll on her death, so the doll has to be in the pack. */
 export async function killKalrag(log: (m: string) => void): Promise<boolean> {
     if (heldId(UP_ITEM.DOLL.id) === 0) {
         log('no doll of Iban in the pack — killing Kalrag now would waste the blood');
         return false;
     }
-    return killNpc(UP_NPC.KALRAG, UP_TILE.KALRAG, 'Kalrag', log);
+    return fightKalrag(log);
 }
-
-const DEMONS: readonly { npc: number; amulet: UpassItem; tile: Tile; name: string }[] = [
-    { npc: UP_NPC.DOOMION, amulet: UP_ITEM.AMULET_DOOMION, tile: UP_TILE.DOOMION, name: 'Doomion' },
-    { npc: UP_NPC.HOLTHION, amulet: UP_ITEM.AMULET_HOLTHION, tile: UP_TILE.HOLTHION, name: 'Holthion' },
-    { npc: UP_NPC.OTHAINIAN, amulet: UP_ITEM.AMULET_OTHAINIAN, tile: UP_TILE.OTHAINIAN, name: 'Othainian' }
-];
 
 export function amuletsHeld(snap: QuestSnapshot): number {
     return countHeld(snap, UP_AMULETS);
 }
 
 /** Kill whichever demon still owes an amulet, then take it off the floor. */
-export async function killDemon(log: (m: string) => void): Promise<boolean> {
-    const owed = DEMONS.find(d => heldId(d.amulet.id) === 0);
-    if (!owed) {
-        return true;
-    }
-    if (!(await killNpc(owed.npc, owed.tile, owed.name, log))) {
-        return false;
-    }
-    const drop = GroundItems.query().where(item => item.id === owed.amulet.id).within(10).nearest();
-    if (!drop) {
-        log(`${owed.name} died but left no amulet in reach`);
-        return false;
-    }
-    if (!(await drop.interact('Take'))) {
-        return false;
-    }
-    return driveUntil(() => heldId(owed.amulet.id) > 0, [], log, 10_000);
+export async function killDemon(style: FightStyle, log: (m: string) => void): Promise<boolean> {
+    const owed = DEMONS.find(({ drop }) => heldId(drop.id) === 0);
+    return !owed || winDrop(owed, style, log);
 }
 
 /** The 3 amulets unseal the chest that holds Iban's shadow. */
@@ -250,7 +205,7 @@ async function robeFromDisciple(log: (m: string) => void): Promise<boolean> {
         // Why: disciples wander, so "no disciple on that tile" is satisfied by one walking away. The server index is the identity that dies.
         const slot = target.index;
         const gone = (): boolean => Npcs.query().where(npc => npc.index === slot).nearest() === null;
-        if (await target.interact('Attack') && await driveUntil(gone, [], log, 45_000)) {
+        if (await target.interact('Attack') && await driveUntil(gone, [], log, 90_000)) {
             for (const robe of [UP_ITEM.ZAM_TOP, UP_ITEM.ZAM_BOTTOM]) {
                 const drop = GroundItems.query().where(item => item.id === robe.id).within(10).nearest();
                 if (drop && await drop.interact('Take')) {

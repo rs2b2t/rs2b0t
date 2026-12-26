@@ -4,12 +4,12 @@ import { reader } from '#/bot/adapter/ClientAdapter.js';
 import { QuestEngine, type QuestHost } from '#/bot/api/ai/quests/engine/QuestEngine.js';
 import type { QueueRow } from '#/bot/api/ai/quests/engine/queue.js';
 import { runemysteries } from '#/bot/api/ai/quests/defs/runemysteries.js';
-import { RG_TILE } from '#/bot/api/ai/quests/defs/regicide/areas.js';
 import { REGICIDE, RG_STAGE } from '#/bot/api/ai/quests/defs/regicide/journal.js';
 import { decide as decidePass, upass } from '#/bot/api/ai/quests/defs/upass/index.js';
 import { UP_TILE } from '#/bot/api/ai/quests/defs/upass/areas.js';
 import { doric } from '#/bot/api/ai/quests/defs/doric.js';
 import { goblinMailGatherStep } from '#/bot/api/ai/quests/defs/goblindiplomacy.js';
+import { COVERS } from '#/bot/api/ai/quests/fight/covers.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
 import { Banking } from '#/bot/api/bank/Banking.js';
 import { Equipment } from '#/bot/api/equipment/Equipment.js';
@@ -70,7 +70,7 @@ test('automatic recovery catches travel loops without journal or inventory progr
     expect(engine['parked'].has('runemysteries')).toBe(false);
 });
 
-test('Regicide recovers repeated soldier failures across unreadable journal pages at the camp retreat', async () => {
+test('Regicide recovers repeated soldier failures across unreadable journal pages out of the guard\'s reach', async () => {
     const { engine, state, host } = fixture();
     state.picked = new Set(['regicide']);
     host.automaticRecovery = () => true;
@@ -80,7 +80,7 @@ test('Regicide recovers repeated soldier failures across unreadable journal page
     const spies = [
         spyOn(Quests, 'status').mockImplementation(name => name === REGICIDE ? 'inProgress' : 'complete'),
         spyOn(Quests, 'journal').mockImplementation(async () => ++reads % 2 ? ['I asked the tracker about the tracks.'] : []),
-        spyOn(Game, 'tile').mockReturnValue(RG_TILE.CAMP_RETREAT),
+        spyOn(Game, 'tile').mockReturnValue(COVERS.tyrasGuard.stands[0]),
         spyOn(Game, 'autoRetaliateOn').mockReturnValue(false),
         spyOn(Skills, 'hpFraction').mockReturnValue(0.35),
         spyOn(reader, 'inventory').mockReturnValue([]),
@@ -100,7 +100,7 @@ test('Regicide recovers repeated soldier failures across unreadable journal page
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
         quest: 'regicide', stage: RG_STAGE.SPOKEN_TRACKER2, step: 'kill the soldier in the dense wood',
-        evidence: { tile: { x: 2217, z: 3166, level: 0 }, noProgress: 8 }
+        evidence: { tile: { x: 2188, z: 3181, level: 0 }, noProgress: 8 }
     });
     expect(reads).toBe(17);
     expect(engine['recovery']?.mode).toBe('refresh');

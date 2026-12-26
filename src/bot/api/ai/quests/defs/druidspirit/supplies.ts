@@ -8,8 +8,9 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import { cachedBankId as bankedId, heldId } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { findSceneTarget } from '../../exec/prompts.js';
+import { roadRations } from '../../food.js';
 import { pickaxeAt } from '../knightssword/supplies.js';
-import { BOB, DOMMIK, NS_ID, NS_LOC, NS_NAME, NS_TILE, URHNEY } from './areas.js';
+import { BOB, DOMMIK, inGrotto, inSwamp, NS_ID, NS_LOC, NS_NAME, NS_TILE, URHNEY } from './areas.js';
 
 export { bankedId, heldId };
 
@@ -42,6 +43,11 @@ export function amulet(snap: QuestSnapshot): QuestStep | null {
     // Why: Urhney replaces a lost amulet, so this does not require user intervention.
     return talkTo(URHNEY);
 }
+
+// Why: a missed jump over the stones to the camp takes up to seven hitpoints, and three in four are missed at Agility 1; the ghasts and the decay take three at a time besides.
+/** The food a small bar takes into the swamp; null for one already in there. */
+export const swampRations = (snap: QuestSnapshot): QuestStep | null =>
+    inSwamp(snap.tile) || inGrotto(snap.tile) ? null : roadRations(snap);
 
 /** Walk to the furnace and complete the resulting make menu. */
 async function atFurnace(

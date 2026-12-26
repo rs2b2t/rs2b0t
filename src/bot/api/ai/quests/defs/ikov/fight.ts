@@ -1,5 +1,11 @@
 // docs/QUESTS.md
 import { afterDialogueAction } from '../../exec/primitives.js';
+import { fightByHand } from '../../exec/openFight.js';
+import { foeByNpc } from '../../fight/melee.js';
+import type { PlannedFight } from '../../fight/plan.js';
+import type { QuestSnapshot } from '../../engine/types.js';
+import { prayerUpkeep, PROTECT_LEVEL, underProtection } from '../../prayer.js';
+import { reader } from '../../../../../adapter/ClientAdapter.js';
 import { DirectNavigator } from '../../../../../event/webwalk/DirectNavigator.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
@@ -14,7 +20,7 @@ import { Sustain } from '../../../../sustain/Sustain.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { Traversal } from '../../../../walking/Traversal.js';
-import { IKOV_BOWS, IKOV_FOODS, IKOV_LOC, IKOV_NAME, IKOV_NPC, IKOV_TILE, LAVA_BRIDGE_ZONE } from './areas.js';
+import { IKOV_BOWS, IKOV_LOC, IKOV_NAME, IKOV_NPC, IKOV_TILE, LAVA_BRIDGE_ZONE } from './areas.js';
 import { escapePocket, pullTrapLever, wearFearPendant } from './dungeon.js';
 
 /** Ticks the Fire Warrior is given before the leg hands the tick back to the engine. */
@@ -23,21 +29,25 @@ const WARRIOR_GUARD = 900;
 const RAPID_MODE = 1;
 /** Ticks with no target and no shot taken before the summon counts as failed. */
 const NEVER_APPEARED = 30;
-const LUCIEN_GUARD = 400;
-const EAT_AT_MISSING = 18;
+const LUCIEN_GUARD = 700;
+/** Tiles round Lucien's hut from which he is in view. */
+const LUCIEN_RADIUS = 8;
 const ARROW_RADIUS = 12;
 const WALK_MS = 300_000;
 /** Ticks between progress lines while a fight is running. */
 const REPORT_TICKS = 40;
 
-function hungry(): boolean {
-    const max = Skills.level('hitpoints');
-    return max > 0 && Skills.effective('hitpoints') <= max - EAT_AT_MISSING;
-}
+/** `rangebonus` of an ice arrow in the content. */
+const ICE_ARROW_STRENGTH = 16;
+/** All the Fire Warrior does, in either of his modes: a blast of up to 8 every 4 ticks. */
+const FIRE_BLAST = { max: 8, share: 1, lands: 'magic' } as const;
 
-// Why: `Sustain.run()` does not report whether it ate, so an empty pack cannot drive the loop condition.
-function canEat(): boolean {
-    return IKOV_FOODS.some(food => Inventory.contains(food));
+export const LUCIEN: PlannedFight = { foe: foeByNpc(IKOV_NPC.LUCIEN_HOSTILE)!, flick: true };
+
+/** The Fire Warrior as this account meets him: under Protect from Magic nothing of his lands. */
+export function warriorPlan({ prayer = 0, prayerLevel = 0 }: Pick<QuestSnapshot, 'prayer' | 'prayerLevel'>): PlannedFight {
+    const sheltered = prayer > 0 && prayerLevel >= PROTECT_LEVEL.magic;
+    return { foe: foeByNpc(IKOV_NPC.FIRE_WARRIOR, sheltered ? { ...FIRE_BLAST, lands: 0 } : FIRE_BLAST)!, arrows: ICE_ARROW_STRENGTH };
 }
 
 /** Every ice-arrow stack size renders under one display name, so the pack is counted by name. */
@@ -156,6 +166,7 @@ async function summonWarrior(log: (m: string) => void): Promise<boolean> {
         log('ikov: no fire warrior door in reach');
         return false;
     }
+    await prayerUpkeep();
     log('ikov: opening the fire warrior door');
     if (!(await door.interact('Open'))) {
         log('ikov: the fire warrior door refused the click');
@@ -212,14 +223,13 @@ export async function fightFireWarrior(log: (m: string) => void, bowId: number):
             return false;
         }
     }
-    if (!(await summonWarrior(log))) {
-        return false;
-    }
+    return underProtection('magic', async () => await summonWarrior(log) && shootWarrior(log));
+}
 
+async function shootWarrior(log: (m: string) => void): Promise<boolean> {
     Game.setAutoRetaliate(true);
-    let attacking = -1;
     let missing = 0;
-    let swings = 0;
+    let shots = 0;
     let refused = 0;
     // Why: a sweep that recovers nothing mustn't be retried every tick, so the second empty quiver in a row ends the fight.
     let swept = false;
@@ -244,7 +254,7 @@ export async function fightFireWarrior(log: (m: string) => void, bowId: number):
             reported = now;
             const target = warrior();
             log(`ikov: warrior fight hp=${Skills.effective('hitpoints')}/${Skills.level('hitpoints')}`
-                + ` arrows=${iceArrowsHeld()} shots=${swings} refused=${refused} engaged=${engaged} food=${canEat()}`
+                + ` arrows=${iceArrowsHeld()} attacks=${shots} refused=${refused} engaged=${engaged}`
                 + ` target=${target ? `${target.tile().x},${target.tile().z}` : 'none'}`
                 + ` chat=${ChatDialog.isOpen() ? 'open' : 'closed'}`);
         }
@@ -252,16 +262,12 @@ export async function fightFireWarrior(log: (m: string) => void, bowId: number):
             await drainDialogue(log);
             continue;
         }
-        if (hungry() && canEat()) {
-            await Sustain.run();
-            continue;
-        }
+        await Sustain.run();
         const npc = warrior();
         if (!npc) {
-            attacking = -1;
             missing++;
             if (engaged && missing >= 4) {
-                log(`ikov: the Fire Warrior is down after ${swings} shots`);
+                log(`ikov: the Fire Warrior is down after ${shots} attacks`);
                 await drainDialogue();
                 await pickUpArrows(log);
                 // Why: the sweep leaves the recovered arrows in the pack, and the next leg reads the quiver, so what was picked up is nocked before the bow comes off.
@@ -296,16 +302,15 @@ export async function fightFireWarrior(log: (m: string) => void, bowId: number):
             }
             log(`ikov: nocked ${wornArrows()} ice arrows`);
             swept = false;
-            attacking = -1;
             continue;
         }
-        if (npc.index === attacking && Game.inCombat()) {
+        // Why: a bite clears the attack, and the account faces its target for as long as it is on one.
+        if (reader.selfFaceEntity() === npc.index) {
             await Execution.delayTicks(1);
             continue;
         }
         if (await npc.interact('Attack')) {
-            attacking = npc.index;
-            swings++;
+            shots++;
             engaged = true;
         } else if (refused++ === 0) {
             const at = npc.tile();
@@ -317,9 +322,6 @@ export async function fightFireWarrior(log: (m: string) => void, bowId: number):
     return false;
 }
 
-function lucien(): Npc | null {
-    return Npcs.query().where(n => n.id === IKOV_NPC.LUCIEN_HOSTILE).action('Attack').nearest();
-}
 
 /**
  * Kill Lucien for the Armadyl ending. He is level 14 and the pendant is what makes him attackable.
@@ -336,57 +338,13 @@ export async function killLucien(log: (m: string) => void): Promise<boolean> {
     if (!(await Traversal.walkResilient(IKOV_TILE.LUCIEN_HUT, { radius: 4, attempts: 3, timeoutMs: 600_000, log }))) {
         return false;
     }
-    Game.setAutoRetaliate(true);
-    let attacking = -1;
-    let missing = 0;
-    let swings = 0;
-    let engaged = false;
-    let lastTick = -1;
-    for (let i = 0; i < LUCIEN_GUARD; i++) {
-        if (EventSignal.pending()) {
-            return false;
-        }
-        const now = Game.tick();
-        if (now === lastTick) {
-            await Execution.delayTicks(1);
-            continue;
-        }
-        lastTick = now;
-        engaged = engaged || Game.inCombat();
-        if (ChatDialog.isOpen() || ChatDialog.canContinue()) {
-            await drainDialogue(log);
-            continue;
-        }
-        if (hungry() && canEat()) {
-            await Sustain.run();
-            continue;
-        }
-        const npc = lucien();
-        if (!npc) {
-            attacking = -1;
-            missing++;
-            if (engaged && missing >= 5) {
-                log(`ikov: Lucien is banished after ${swings} attacks`);
-                await drainDialogue();
-                // Why: the completion scroll is a main modal, and one left up stops the retreat to a bank dead.
-                await Modals.closeIfOpen();
-                return true;
-            }
-            await Execution.delayTicks(1);
-            continue;
-        }
-        missing = 0;
-        if (npc.index === attacking && Game.inCombat()) {
-            await Execution.delayTicks(1);
-            continue;
-        }
-        if (await npc.interact('Attack')) {
-            attacking = npc.index;
-            swings++;
-            engaged = true;
-        }
-        await Execution.delayTicks(1);
+    const ground = { anchor: IKOV_TILE.LUCIEN_HUT, radius: LUCIEN_RADIUS, guard: LUCIEN_GUARD };
+    if (!(await fightByHand(LUCIEN, IKOV_NPC.LUCIEN_HOSTILE, ground, log))) {
+        return false;
     }
-    log(`ikov: Lucien outlived ${LUCIEN_GUARD} ticks`);
-    return false;
+    log('ikov: Lucien is banished');
+    await drainDialogue();
+    // Why: the completion scroll is a main modal, and one left up stops the retreat to a bank dead.
+    await Modals.closeIfOpen();
+    return true;
 }

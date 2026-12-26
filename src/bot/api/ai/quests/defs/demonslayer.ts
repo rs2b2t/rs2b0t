@@ -1,5 +1,10 @@
 import { customStep, journalStep, talkTo, waitStep } from '../engine/questSteps.js';
+import { fightFromCover } from '../coverFight.js';
 import { findSceneTarget } from '../exec/prompts.js';
+import { COVERS } from '../fight/covers.js';
+import { stillShooting } from '../fight/style.js';
+import { STRIKE_RUNES, strikesFor } from '../strike.js';
+import type { DangerZoneRect } from '../../../../event/webwalk/data/dangerZones.js';
 import { Execution } from '../../../execution/Execution.js';
 import { GameMessages } from '../../../chatbox/gameMessages.js';
 import { Game } from '../../../game/Game.js';
@@ -59,9 +64,26 @@ const INCANTATION = 'Aber Camerinthum Purchai Gabindo';
 
 // Why: the stone circle is single-way combat and both bearded dark wizards (level 20) hunt combat 40 and under from every tile beside Delrith; while one casts, `player_in_combat_check` refuses the attack.
 // Why: 42 leaves a point for a combat level read one off the server's.
-const DEMON_MIN_COMBAT = 42;
+const BESIDE_MIN_COMBAT = 42;
+// Why: the young dark wizards (level 7) hunt combat 14 and under, and they wander over the ground north-east of the circle that the bearded ones do not see.
+const DEMON_MIN_COMBAT = 16;
 const UNDER_ATTACK = /I'm already under attack/i;
 const UNDER_ATTACK_LIMIT = 2;
+
+const DELRITH_SHOT = [{ npc: COVERS.delrith.ids[0], castTicks: 6 }];
+const SHOT_GUARD_TICKS = 900;
+const AROUND = { attempts: 3, timeoutMs: 180_000 } as const;
+const WIZARD_WANDER = 3;
+const WIZARD_HUNT = 5;
+/** Every tile a bearded dark wizard may see an account on, round each one's spawn. */
+export const WIZARD_SIGHT: readonly DangerZoneRect[] = [new Tile(3225, 3374, 0), new Tile(3230, 3365, 0)].map(({ x, z, level }) => {
+    const reach = WIZARD_WANDER + WIZARD_HUNT;
+    return { minX: x - reach, maxX: x + reach, minZ: z - reach, maxZ: z + reach, level };
+});
+/** Past the ten tiles from its spawn over which a dark wizard keeps casting. */
+export const LET_GO = new Tile(3242, 3377, 0);
+/** Ticks after an npc's last blow until single combat lets another be attacked. */
+const COMBAT_LOCK = 8;
 
 const BONES_NEEDED = 25;
 const BONES_ID = 526;
@@ -285,8 +307,30 @@ async function keyHunt(log: (m: string) => void): Promise<boolean> {
 export function demonHuntShortfall(snap: QuestSnapshot): string | null {
     const level = snap.combatLevel ?? 0;
     return level > 0 && level < DEMON_MIN_COMBAT
-        ? `combat ${level} is under ${DEMON_MIN_COMBAT}: the stone circle's dark wizards hunt 40 and under, and single combat refuses Delrith while one casts`
+        ? `combat ${level} is under ${DEMON_MIN_COMBAT}: the stone circle's young dark wizards hunt 14 and under, and single combat refuses Delrith while one casts`
         : null;
+}
+
+/** Whether the account shoots Delrith from out of the bearded dark wizards' sight; up to 40 they hunt it beside him. */
+const shootsDelrith = (snap: QuestSnapshot): boolean => (snap.combatLevel ?? 0) > 0 && snap.combatLevel! < BESIDE_MIN_COMBAT;
+
+const talking = (): boolean => ChatDialog.canContinue() || ChatDialog.options().length > 0;
+
+async function shootDelrith(log: (m: string) => void): Promise<boolean> {
+    const mark = GameMessages.mark();
+    if (!talking()) {
+        const cover = COVERS.delrith;
+        if (!(await Traversal.walkResilient(cover.stands[0], { radius: 0, avoidZones: WIZARD_SIGHT, ...AROUND, log }))) return false;
+        const hunted = (): boolean => GameMessages.sawSince(mark, UNDER_ATTACK);
+        const down = await fightFromCover({ what: 'Delrith', cover, guard: SHOT_GUARD_TICKS, stop: hunted, log });
+        if (hunted()) {
+            log('shootDelrith: a dark wizard holds the single-combat lock, stepping out of its reach');
+            await Traversal.walkResilient(LET_GO, { radius: 1, avoidZones: WIZARD_SIGHT, ...AROUND, log });
+            await Execution.delayTicks(COMBAT_LOCK);
+        }
+        if (!down) return false;
+    }
+    return driveIncantation(log, mark, false);
 }
 
 async function fightDelrith(log: (m: string) => void): Promise<boolean> {
@@ -295,7 +339,7 @@ async function fightDelrith(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     const mark = GameMessages.mark();
-    if (!ChatDialog.canContinue() && ChatDialog.options().length === 0) {
+    if (!talking()) {
         if (!(await Traversal.walkResilient(DELRITH_TILE, { radius: 4, attempts: 3, timeoutMs: 90_000, log }))) {
             return false;
         }
@@ -307,10 +351,10 @@ async function fightDelrith(log: (m: string) => void): Promise<boolean> {
             return false;
         }
     }
-    return driveIncantation(log, mark);
+    return driveIncantation(log, mark, true);
 }
 
-async function driveIncantation(log: (m: string) => void, since: number): Promise<boolean> {
+async function driveIncantation(log: (m: string) => void, since: number, beside: boolean): Promise<boolean> {
     const deadline = performance.now() + 60_000;
     let mark = since;
     let refused = 0;
@@ -335,7 +379,7 @@ async function driveIncantation(log: (m: string) => void, since: number): Promis
             await afterDialogueAction(await ChatDialog.continue(), 1);
             continue;
         }
-        if (!Game.inCombat()) {
+        if (beside && !Game.inCombat()) {
             const d = Npcs.query().name('Delrith').action('Attack').within(12).nearest();
             if (d) {
                 await d.interact('Attack');
@@ -348,6 +392,8 @@ async function driveIncantation(log: (m: string) => void, since: number): Promis
     return Quests.status('Demon Slayer') === 'complete';
 }
 
+const TOOLS = ['key', 'silverlight', 'bucket', 'bones', 'coins', ...STRIKE_RUNES];
+
 export function decide(snap: QuestSnapshot): QuestStep {
     const journal = journalStep(snap.journal);
     if (journal) return journal;
@@ -355,7 +401,12 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (hunted && !(snap.tile && isUnderground(snap.tile))) { return waitStep(hunted); }
     if (snap.journal === 'notStarted') { return talkTo(GYPSY); }
 
-    if (worn(snap, 'Silverlight')) { return customStep('fight Delrith', fightDelrith); }
+    if (worn(snap, 'Silverlight')) {
+        if (!shootsDelrith(snap)) { return customStep('fight Delrith', fightDelrith); }
+        // Why: Delrith takes damage while Silverlight is wielded and no staff can be held beside it, so the pack pays for every rune.
+        const runes = stillShooting(snap, COVERS.delrith) ? null : strikesFor(snap, DELRITH_SHOT, TOOLS, ['Silverlight']);
+        return runes ?? customStep('shoot Delrith', shootDelrith);
+    }
     if (has(snap, 'Silverlight')) { return { kind: 'equip', item: 'Silverlight' }; }
 
     if ((snap.invIds?.get(ROVIN_KEY_ID) ?? 0) > 0 && (snap.invIds?.get(TRAIBORN_KEY_ID) ?? 0) === 0) {
@@ -380,6 +431,8 @@ export const demonslayer: QuestModule = {
         'bucket of water': fillBucket,
         'bones': () => customStep('grind bones', grindGoblins)
     },
-    tools: ['key', 'silverlight', 'bucket', 'bones', 'coins'],
+    tools: TOOLS,
+    // Why: a wizard's strike with auto-retaliate on walks the account into the circle after it.
+    autoRetaliate: snap => !(shootsDelrith(snap) && worn(snap, 'Silverlight')),
     decide
 };

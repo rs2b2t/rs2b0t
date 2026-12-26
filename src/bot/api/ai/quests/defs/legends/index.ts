@@ -1,7 +1,6 @@
 import { customStep as step, prepareItem, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
-import { Npcs } from '../../../../npcs/Npcs.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { LQ_ID, LQ_ITEM, LQ_NPC, LQ_STAGE, inOctagram, legendsArea, type LegendsArea } from './areas.js';
@@ -21,7 +20,7 @@ import {
     summonDemon
 } from './shaman.js';
 import { enterGuild, handInTotem, replaceMap, startQuest, takeMachete, takeTraining } from './guild.js';
-import { fight } from './fight.js';
+import { demonNear, fight } from './fight.js';
 import { enterJungle, getBullroarer, leaveJungle, mapJungle, talkGujuo } from './jungle.js';
 import { legendsPocket, type LegendsPocket } from './pockets.js';
 import { climbDownWinch, descendToGemRoom, descendToWinch, dropTrialRocks, takeBookOfBinding } from './trials.js';
@@ -219,9 +218,8 @@ function trialsKit(snap: QuestSnapshot): QuestStep | null {
         ?? gateKit(snap);
 }
 
-// Why: At level 70, three flasks keep Protect from Melee active through the three aggressive guardians.
-/** 3 flasks of 4 doses: 14 minutes of protection and the last slot the descent leaves. */
-const FIGHT_POTS = 3;
+// Why: the demon opens on a tenth of the bar, and a flicked prayer spends points only until it finds his beat, so one dose, about 18 points, is enough and the flask's other three are for a second foe on the account or a beat it loses.
+const FIGHT_POTS = 1;
 
 // Why: Summoning drains 90% Prayer, so reserve a potion slot before filling remaining space with food.
 
@@ -432,11 +430,12 @@ async function bookLeg(log: (m: string) => void): Promise<boolean> {
 // Why: the demon is `npc_del`ed on death, so his leaving the scene ends the fight; without it the loop sits out its budget and reports a win as a failure.
 
 async function summonAndFight(log: (m: string) => void): Promise<boolean> {
-    if (!(await summonDemon(log))) {
+    const gone = (): boolean => !demonNear();
+    // Why: a random event breaks the fight off with the demon still there, and the book would bring a second one.
+    if (gone() && !(await summonDemon(log))) {
         return false;
     }
-    const gone = (): boolean => !Npcs.query().name(LQ_NPC.NEZIKCHENED).within(14).exists();
-    return fight({ npc: LQ_NPC.NEZIKCHENED, done: gone, ms: 420_000 }, log);
+    return fight({ npc: LQ_NPC.NEZIKCHENED, done: gone }, log);
 }
 
 function stageBook(snap: QuestSnapshot): QuestStep {
@@ -787,6 +786,7 @@ export const legends: QuestModule = {
     coinFloat: 0,
     readProgress: readLegendsProgress,
     sustain: { foods: [...LQ_FOODS], eatBelowHp: 0.6 },
+    pray: { protect: 'melee' },
     warnReadiness: warnLegendsReadiness,
     decide
 };

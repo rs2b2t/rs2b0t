@@ -102,21 +102,16 @@ function beforeTheDoor(snap: QuestSnapshot): QuestStep {
     if (short) {
         return short;
     }
-    return bossKit(snap, true, false) ?? talkTo(LARRISSA);
+    return bossKit(snap, false) ?? talkTo(LARRISSA);
 }
 
 // Why: the lighthouse, basement and cavern are sealed pockets linked by scripted teleports, and a death drops you on the mainland mid-stage, so every branch starts by locating the pocket.
 
-/** Route a branch by which sealed pocket the character is in; `fight` names the cavern fights still ahead, if any. */
-function inside(
-    snap: QuestSnapshot,
-    needLight: boolean,
-    atDepth: () => QuestStep,
-    fight?: { juniorFirst: boolean }
-): QuestStep {
+/** Route a branch by which sealed pocket the character is in. */
+function inside(snap: QuestSnapshot, needLight: boolean, atDepth: () => QuestStep): QuestStep {
     const sealed = sealedArea(snap.tile);
     if (inCavern(snap.tile ?? null) && cavernBossPresent()) return atDepth();
-    const short = (!sealed ? dungeonKit(snap, needLight) : null) ?? bossKit(snap, fight?.juniorFirst ?? true, sealed);
+    const short = (!sealed ? dungeonKit(snap, needLight) : null) ?? bossKit(snap, sealed);
     if (short) return short;
     if (!sealed) return custom('enter the lighthouse', enterLighthouse);
     return atDepth();
@@ -132,10 +127,8 @@ function repairTheLight(snap: QuestSnapshot): QuestStep {
     }));
 }
 
-// Why: the junior's death spawns the mother at once in the cavern, so stage 4 prices both fights, not the junior alone.
-
-/** Down the ladder, through the strange wall, and on to the juniors. */
-function reachTheCavern(snap: QuestSnapshot, atCavern: QuestStep, juniorFirst: boolean): QuestStep {
+/** Down the ladder, through the strange wall, and on to the dagannoths. */
+function reachTheCavern(snap: QuestSnapshot, atCavern: QuestStep): QuestStep {
     return inside(snap, false, () => {
         if (inCavern(snap.tile ?? null)) {
             return atCavern;
@@ -147,7 +140,7 @@ function reachTheCavern(snap: QuestSnapshot, atCavern: QuestStep, juniorFirst: b
             return custom('descend to the basement', descendToBasement);
         }
         return custom('enter the lighthouse', enterLighthouse);
-    }, { juniorFirst });
+    });
 }
 
 export function decide(snap: QuestSnapshot): QuestStep {
@@ -174,9 +167,9 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         case HD_STAGE.FIXING_LIGHTHOUSE:
             return repairTheLight(snap);
         case HD_STAGE.REPAIRED_LIGHTHOUSE:
-            return reachTheCavern(snap, custom('kill the dagannoth junior', fightJunior), true);
+            return reachTheCavern(snap, custom('kill the dagannoth junior', fightJunior));
         case HD_STAGE.DEFEATED_DAGJR:
-            return reachTheCavern(snap, custom('kill the Dagannoth mother', fightMother), false);
+            return reachTheCavern(snap, custom('kill the Dagannoth mother', fightMother));
         default:
             return { kind: 'done' };
     }
@@ -185,8 +178,8 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
 export const horror: QuestModule = {
     autoRetaliate: false,
     record: questRecord('horror'),
-    // Why: no `potions` float: `prayerKit` sizes the doses for the fights at stage 4, and an early float is banked again by the nails leg.
-    pray: { protect: 'melee' },
+    // Why: the mother alone needs it, for the junior cannot get beside the stand, and there it is pressed afresh before the server charges it, so no potions.
+    pray: { protect: 'missiles' },
     // 4 kingdoms and a 10-bar barcrawl: pinning one booth costs a kingdom-crossing per leg.
     bank: 'nearest',
     tools: [...HORROR_TOOLS],

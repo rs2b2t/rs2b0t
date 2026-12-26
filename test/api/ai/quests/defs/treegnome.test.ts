@@ -4,12 +4,14 @@ import type { WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import { TG_ITEM, TG_TILE } from '#/bot/api/ai/quests/defs/treegnome/areas.js';
 import { TG_STAGE } from '#/bot/api/ai/quests/defs/treegnome/journal.js';
 import { decide, treegnome } from '#/bot/api/ai/quests/defs/treegnome/index.js';
+import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { QuestLoadout } from '#/bot/api/ai/quests/gear.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 
 // Why: `QuestLoadout` is one module-level singleton, so a neighbouring suite's declared kit decides this one's gear step.
 beforeEach(() => {
     QuestLoadout.current = null;
+    QuestFood.name = 'Lobster';
 });
 
 interface Options {
@@ -133,6 +135,32 @@ describe('Tree Gnome Village decide', () => {
 
     test('hunts the warlord after the village is raided', () => {
         expect(name(decide(snap({ stage: TG_STAGE.RETURNED_FIRST_ORB })))).toBe('kill the Khazard warlord for the last two orbs');
+    });
+
+    test('an account that would lose to the warlord by hand shoots him from past his leash', () => {
+        const runes = new Map([['mind rune', 500], ['air rune', 1000], ['fire rune', 1000]]);
+        const at = (level: number, magic: number): QuestSnapshot => ({
+            ...snap({ stage: TG_STAGE.RETURNED_FIRST_ORB }), inv: runes,
+            attack: level, strength: level, defence: level, hitpoints: Math.max(10, level), prayerLevel: 1, prayer: 1, magic
+        });
+        expect(name(decide(at(1, 1)))).toBe('shoot the Khazard warlord for the last two orbs');
+        expect(name(decide(at(1, 13)))).toBe('shoot the Khazard warlord for the last two orbs');
+        expect(name(decide({ ...at(70, 13), prayerLevel: 70, prayer: 70 }))).toBe('kill the Khazard warlord for the last two orbs');
+    });
+
+    test('packs more runes for him at Magic 1 than at 13', () => {
+        const wanted = (magic: number): number => {
+            const step = decide({ ...snap({ stage: TG_STAGE.RETURNED_FIRST_ORB }), attack: 1, strength: 1, defence: 1, hitpoints: 10, prayerLevel: 1, prayer: 1, magic });
+            return step.kind === 'buy' && /mind rune/i.test(step.item) ? step.qty : 0;
+        };
+        expect(wanted(13)).toBeGreaterThan(70);
+        expect(wanted(1)).toBeGreaterThan(400);
+    });
+
+    test('runs past the commanders with auto-retaliate off', () => {
+        const retaliates = treegnome.autoRetaliate as (snap: QuestSnapshot) => boolean;
+        expect(retaliates(snap({ tile: { ...TG_TILE.HALL_LANDING } }))).toBe(false);
+        expect(retaliates(snap())).toBe(true);
     });
 
     test('tells the two orbs from the one by id', () => {

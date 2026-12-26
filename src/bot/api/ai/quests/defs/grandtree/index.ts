@@ -1,6 +1,6 @@
 // docs/QUESTS.md
 import { customStep as custom, journalStep, talkTo, waitStep } from '../../engine/questSteps.js';
-import { prepareStrikes, STRIKE_RUNES } from '../../strike.js';
+import { STRIKE_RUNES, strikesFor } from '../../strike.js';
 import { questRecord } from '../../data/quests.js';
 import { bankedId, heldId as held } from '../../engine/snapshotItems.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
@@ -9,6 +9,7 @@ import {
     GLOUGH,
     GT_HOPS,
     GT_ITEMS,
+    GT_NPC,
     GT_OBJ,
     GT_PILLARS,
     GT_STAGE,
@@ -143,7 +144,7 @@ export function decideAt(snap: QuestSnapshot, roundsSearched: number): QuestStep
     // Why: the twig legs live on Glough's pillar floor, a 7-tile pocket with no baked way off it, so the kit is bought on the ground before the first climb.
     // Why: a bank step decided in the pocket has no route and burns its budget proving so, so anyone up there still owing gear climbs back down for it.
     if ((stage === GT_STAGE.GIVEN_TWIGS || stage === GT_STAGE.UNLOCKED_TRAPDOOR) && !inCaves(snap.tile)) {
-        const kit = prepareStrikes(snap, keepList()) ?? demonKit(snap);
+        const kit = strikesFor(snap, [{ npc: GT_NPC.BLACK_DEMON }], keepList()) ?? demonKit(snap);
         if (kit) {
             return (snap.tile?.level ?? 0) > 0
                 ? custom("climb down out of Glough's tree for the kit", descendGloughTree)

@@ -1,6 +1,5 @@
 // docs/QUESTS.md
 import { customStep, journalStep, talkTo, waitStep } from '../../engine/questSteps.js';
-import { Skills } from '../../../../skills/Skills.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import {
@@ -120,26 +119,11 @@ export function decide(snap: QuestSnapshot): QuestStep {
     return talkProfessor;
 }
 
-// Why: the server gates nothing here, `craft_telescope_disc` has no level check, but the quest is listed at Crafting 10 and an account short of it is short of the rest of the trip too.
-const OBS_PROVEN_SKILLS = { crafting: 10, mining: 1, smithing: 1, cooking: 1 } as const;
-
-export function warnObservatoryReadiness(): string | null {
-    const short = (Object.keys(OBS_PROVEN_SKILLS) as (keyof typeof OBS_PROVEN_SKILLS)[])
-        .filter(s => Skills.level(s) < OBS_PROVEN_SKILLS[s])
-        .map(s => `${s} ${Skills.level(s)}/${OBS_PROVEN_SKILLS[s]}`);
-    if (short.length === 0) {
-        return null;
-    }
-    return `below the proven profile (${short.join(', ')}); headed PASS at 70s across the board. `
-        + 'The goblin guard on the keep gate is level 42 and turns on the bot the moment the gate moves.';
-}
-
 export const observatory: QuestModule = {
     record: questRecord('itgronigen'),
     bank: OBS_TILE.BANK,
     food: 8,
     tools: [...OBSERVATORY_TOOLS],
     readStage: readObservatoryStage,
-    warnReadiness: warnObservatoryReadiness,
     decide
 };

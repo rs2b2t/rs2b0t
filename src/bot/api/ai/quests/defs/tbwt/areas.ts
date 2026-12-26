@@ -140,8 +140,6 @@ export const TB_SPEARS: readonly { name: string; id: number; kpName: string; kpI
     { name: 'Rune spear', id: 1247, kpName: 'Rune spear(kp)', kpId: 3175 }
 ];
 
-/** Jogres drop one 4 times in 129, and their patch is already on this quest's route. */
-export const SPEAR_HUNT_KILLS = 40;
 
 // Why: the (p) tiers are absent because `make_tbwt_poisoned_weapon` reads a `tbwt_weapon_poisoned` param only the unpoisoned spears carry, so paste never lands on one.
 
@@ -192,7 +190,8 @@ export const TB_TILE = {
     TIADECHE: new Tile(2912, 3118, 0),
     LUBUFU: new Tile(2770, 3169, 0),
     /** `0_43_47_karambwanji` shoal in the Holy Lake south of the village. */
-    KARAMBWANJI_SHOAL: new Tile(2801, 3010, 0),
+    // Why: the lake lies between this shoal and the Hobgoblins, which hunt an account up to combat 56 at the one on their shore.
+    KARAMBWANJI_SHOAL: new Tile(2792, 3020, 0),
     /** `lubufu_karambwan`, the one spot the vessel may be lowered into. */
     KARAMBWAN_SHOAL: new Tile(2768, 3165, 0),
     /** Jiminua's Jungle Store, north edge of Tai Bwo Wannai. */
@@ -204,7 +203,9 @@ export const TB_TILE = {
     FIRE: new Tile(2789, 3049, 0),
     MONKEYS: new Tile(2833, 3031, 0),
     /** Why: the jungle edge the Jogres wander from; their spawn tiles are outside the baked graph, so a walk aimed at one never arrives. */
-    JOGRES: new Tile(2916, 3053, 0)
+    JOGRES: new Tile(2916, 3053, 0),
+    /** The south shore of the Holy Lake, where three Hobgoblins roam round the Karambwanji shoal. */
+    HOBGOBLINS: new Tile(2791, 3011, 0)
 } as const;
 
 export const TB_LOC = { FIRE: 'Fire', BANANA_TREE: 'Banana Tree' } as const;
@@ -215,8 +216,6 @@ export const TB_NPC = {
     TINSAY: 'Tinsay',
     TIADECHE: 'Tiadeche',
     LUBUFU: 'Lubufu',
-    MONKEY: 'Monkey',
-    JOGRE: 'Jogre',
     ZAMBO: 'Zambo',
     JIMINUA: 'Jiminua',
     FISHING_SPOT: 'Fishing spot'

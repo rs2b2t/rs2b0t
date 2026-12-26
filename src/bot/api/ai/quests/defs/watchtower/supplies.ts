@@ -128,7 +128,7 @@ export const carriedFood = foodCount;
 // Why: ownsInventory means the engine's own food provisioning never runs for this quest.
 
 /** Source `want` food, or null when the pack has it. */
-export function sourceFood(snap: QuestSnapshot, want: number): QuestStep | null {
+export function sourceFood(snap: QuestSnapshot, want: number, purpose = 'for the shaman enclave'): QuestStep | null {
     const carried = carriedFood(snap);
     if (carried >= want) {
         return null;
@@ -143,7 +143,7 @@ export function sourceFood(snap: QuestSnapshot, want: number): QuestStep | null 
             return { kind: 'withdraw', items: [{ name: food, qty: Math.min(want - carried, inBank, Math.max(0, (snap.freeSlots ?? 28) - 2)) }], bank: WT_TILE.YANILLE_BANK };
         }
     }
-    return { kind: 'wait', reason: 'restock food for the shaman enclave', prepareFood: { item: QuestFood.name || 'Lobster', count: want } };
+    return { kind: 'wait', reason: `restock food ${purpose}`, prepareFood: { item: QuestFood.name || 'Lobster', count: want } };
 }
 
 // Why: the bank supplies the kit in one go; sourcing item by item costs a trip each from wherever the quest has got to.

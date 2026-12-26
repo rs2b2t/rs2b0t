@@ -24,7 +24,10 @@ import { questRecord } from '../data/quests.js';
 import { bankedName as banked, hasName as held, heldName as heldCount, wornName as worn } from '../engine/snapshotItems.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { earnQuestCoinsStep } from '../exec/fundCoins.js';
+import { runOpenFight } from '../exec/openFight.js';
+import type { FightStyle } from '../fight/style.js';
 import { QuestFood } from '../food.js';
+import { CAPTAIN_FIGHT, CAPTAIN_ID, captainRunes, captainStyle, captainSupplies } from './touristtrapCaptain.js';
 import { TOURIST_TRAP_FOOD_TARGET as FOOD_ENTRY_TARGET } from './touristtrapSupplies.js';
 
 // Why: the journal collapses the hidden transport stages 19..26 and reward choices 27..29, so the world and inventory probes below resolve those ranges.
@@ -228,7 +231,7 @@ const NPC = {
     SLAVE: 825,
     ESCAPED_SLAVE: 826,
     ROWDY_SLAVE: 827,
-    CAPTAIN: 830,
+    CAPTAIN: CAPTAIN_ID,
     SIAD: 831,
     AL_SHABIM: 832,
     BEDABIN_GUARD: 834,
@@ -287,7 +290,16 @@ const ITEM = {
     PINEAPPLE: 'Tenti pineapple',
     BARREL: 'Barrel',
     ANA_BARREL: 'Ana in a barrel',
+    WATERSKIN: 'Waterskin(4)'
 } as const;
+
+const WATERSKINS = [ITEM.WATERSKIN, 'Waterskin(3)', 'Waterskin(2)', 'Waterskin(1)'];
+/** Hitpoints from which half a bar outlasts what the heat takes at a time, up to ten, from an account without water. */
+const HEAT_PROOF = 21;
+/** Full waterskins an account sets out with: three last it to the end, and most need none. */
+const waterskins = (snap: QuestSnapshot): number => (snap.hitpoints ?? HEAT_PROOF) < HEAT_PROOF ? 3 : 0;
+/** Ticks the captain's fight may last, by hand or shot with the weakest Strike. */
+const CAPTAIN_GUARD = 2000;
 
 const PICKAXE_NAMES = questPickaxes.map(p => p.name);
 const carriedCampPick = () => liveQuestPickaxe({ wield: true, carriedOnly: true })?.name;
@@ -562,12 +574,18 @@ function scanBank(): QuestStep {
     return { kind: 'scanBank' };
 }
 
-function preparationKeep(): string[] {
+/** The water and the runes this account still has a use for. */
+function desertGoods(snap: QuestSnapshot): string[] {
+    return [...waterskins(snap) > 0 ? WATERSKINS : [], ...held(snap, ITEM.METAL_KEY) ? [] : captainRunes(snap)];
+}
+
+function preparationKeep(snap: QuestSnapshot): string[] {
     return [
         ITEM.COINS,
         ...PICKAXE_NAMES,
         ITEM.KEBAB,
         ...configuredFoodForms(),
+        ...desertGoods(snap),
         ...DESERT_OUTFIT,
         ...SLAVE_OUTFIT,
         ITEM.BAR,
@@ -587,12 +605,13 @@ function preparationKeep(): string[] {
     ].map(lower);
 }
 
-function rescueKeep(): string[] {
+function rescueKeep(snap: QuestSnapshot): string[] {
     return [
         ITEM.COINS,
         ...PICKAXE_NAMES,
         ITEM.KEBAB,
         ...configuredFoodForms(),
+        ...desertGoods(snap),
         ...DESERT_OUTFIT,
         ...SLAVE_OUTFIT,
         ITEM.PASS,
@@ -605,7 +624,7 @@ function rescueKeep(): string[] {
 }
 
 function hasPreparationSpillover(snap: QuestSnapshot): boolean {
-    const keep = preparationKeep();
+    const keep = preparationKeep(snap);
     return [...snap.inv.keys()].some(name => !keep.includes(name));
 }
 
@@ -618,20 +637,20 @@ function reduceFoodLoadout(snap: QuestSnapshot): QuestStep | null {
     const route = safeRecoveryRoute(area) ?? routeNorth(snap);
     if (route) return route;
     const rations = [lower(ITEM.KEBAB), ...configuredFoodForms()];
-    return { kind: 'deposit', keep: preparationKeep().filter(name => !rations.includes(name)), exactKeep: true };
+    return { kind: 'deposit', keep: preparationKeep(snap).filter(name => !rations.includes(name)), exactKeep: true };
 }
 
 function makePreparationSpace(snap: QuestSnapshot, slots: number): QuestStep | null {
     if (snap.freeSlots === undefined || snap.freeSlots >= slots) return null;
     if (hasPreparationSpillover(snap)) {
-        return { kind: 'deposit', keep: preparationKeep(), exactKeep: true };
+        return { kind: 'deposit', keep: preparationKeep(snap), exactKeep: true };
     }
     return waitStep(`need ${slots} free inventory slot${slots === 1 ? '' : 's'} for the Tourist Trap loadout`);
 }
 
 function makeRescueSpace(snap: QuestSnapshot, slots: number): QuestStep | null {
     if (snap.freeSlots === undefined || snap.freeSlots >= slots) return null;
-    const keep = rescueKeep();
+    const keep = rescueKeep(snap);
     if ([...snap.inv.keys()].some(name => !keep.includes(name))) {
         return { kind: 'deposit', keep, exactKeep: true };
     }
@@ -721,7 +740,7 @@ function configuredFoodWithdrawal(
 function preparationAcquisitionStep(snap: QuestSnapshot): QuestStep | null {
     if (!snap.bankKnown) return scanBank();
     if (hasPreparationSpillover(snap)) {
-        return { kind: 'deposit', keep: preparationKeep(), exactKeep: true };
+        return { kind: 'deposit', keep: preparationKeep(snap), exactKeep: true };
     }
 
     const alreadySouth = ['irena', 'desert', 'bedabin'].includes(touristTrapArea(snap.tile));
@@ -754,9 +773,12 @@ function preparationAcquisitionStep(snap: QuestSnapshot): QuestStep | null {
         if (ration) return ration;
     }
 
-    for (const target of INITIAL_SHANTAY_TARGETS) {
-        // Crossing south consumes the pass; buying another from the desert would route you back north and the quest would never start.
-        if (target.name === ITEM.PASS && alreadySouth) {
+    const captain = captainSupplies(snap, preparationKeep(snap), () => null);
+    if (captain) return captain;
+
+    for (const target of [...INITIAL_SHANTAY_TARGETS, { name: ITEM.WATERSKIN, qty: waterskins(snap), shop: SHANTAY_SHOP, estGp: 40 }]) {
+        // Crossing south consumes the pass and the heat empties a waterskin; buying another from the desert would route you back north and the quest would never start.
+        if ((target.name === ITEM.PASS || target.name === ITEM.WATERSKIN) && alreadySouth) {
             continue;
         }
         const bankItem = withdrawBankedShortage(snap, target.name, target.qty);
@@ -861,16 +883,19 @@ async function challengeCaptain(log: (m: string) => void): Promise<boolean> {
     return talkStrict(NPC.CAPTAIN, CAPTAIN, CAPTAIN_DUEL, log, 10);
 }
 
-async function provokeAndDefeatCaptain(log: (m: string) => void): Promise<boolean> {
-    // Stage 3 can resume after a restart before combat; the captain refuses a cold Attack and guards may join, so replay the taunt.
-    if (!Game.inCombat() && !(await challengeCaptain(log))) return false;
-    await Execution.delayUntil(() => Game.inCombat(), 5000);
-    if (Game.inCombat()) {
-        await waitOutCombat(180_000);
-        return Execution.delayUntil(() => Inventory.contains(ITEM.METAL_KEY), 8000);
+/** Whether the captain is fighting this account. */
+const captainDuels = (): boolean => Game.inCombat() && Npcs.all().some(npc => npc.id === NPC.CAPTAIN && npc.targetsMe());
+
+// Why: he takes a blow or a spell only from an account he is already fighting; one out of the blue brings his guards, who dump it in the desert, so the taunt is replayed unless the duel is on.
+/** Taunts the captain into a duel and wins his Metal key. */
+async function provokeAndDefeatCaptain(style: FightStyle, log: (m: string) => void): Promise<boolean> {
+    if (!captainDuels() && !(await challengeCaptain(log))) return false;
+    if (!(await Execution.delayUntil(captainDuels, 5000))) {
+        log('the Mercenary Captain did not enter the guaranteed duel; retrying the strict provocation');
+        return false;
     }
-    log('the Mercenary Captain did not enter the guaranteed duel; retrying the strict provocation');
-    return false;
+    if (!(await runOpenFight(CAPTAIN_FIGHT, style, { anchor: CAPTAIN, guard: CAPTAIN_GUARD }, log))) return false;
+    return Execution.delayUntil(() => Inventory.contains(ITEM.METAL_KEY), 8000);
 }
 
 async function enterCamp(log: (m: string) => void): Promise<boolean> {
@@ -1434,12 +1459,13 @@ function safeRecoveryRoute(area: TouristTrapArea): QuestStep | null {
     return null;
 }
 
-function criticalSlotKeep(): string[] {
+function criticalSlotKeep(snap: QuestSnapshot): string[] {
     return [
         ITEM.COINS,
         ...PICKAXE_NAMES,
         ITEM.KEBAB,
         ...configuredFoodForms(),
+        ...desertGoods(snap),
         ...DESERT_OUTFIT,
         ...SLAVE_OUTFIT,
         ITEM.METAL_KEY,
@@ -1459,7 +1485,7 @@ function makeCriticalItemSpace(snap: QuestSnapshot, slots = 1): QuestStep | null
     if (route) return route;
     const north = routeNorth(snap);
     if (north) return north;
-    const keep = criticalSlotKeep();
+    const keep = criticalSlotKeep(snap);
     if (![...snap.inv.keys()].some(name => !keep.includes(name))) {
         return waitStep(`need ${slots} safe inventory slot${slots === 1 ? '' : 's'} for a Tourist Trap quest item`);
     }
@@ -1889,11 +1915,13 @@ function routeNorth(snap: QuestSnapshot): QuestStep | null {
     return custom('cross the Shantay Pass north for supplies', crossShantayPassNorth);
 }
 
-function sourceConfiguredSurvivalFood(snap: QuestSnapshot): QuestStep | null {
-    const area = touristTrapArea(snap.tile);
-    const minimum = area === 'mainland' || area === 'shantayNorth'
-        ? FOOD_ENTRY_FLOOR
-        : FOOD_RESTOCK_FLOOR;
+/** Food under which a trip to the bank is made from here. */
+function foodFloor({ tile }: QuestSnapshot): number {
+    const area = touristTrapArea(tile);
+    return area === 'mainland' || area === 'shantayNorth' ? FOOD_ENTRY_FLOOR : FOOD_RESTOCK_FLOOR;
+}
+
+function sourceConfiguredSurvivalFood(snap: QuestSnapshot, minimum: number): QuestStep | null {
     const route = safeRecoveryRoute(touristTrapArea(snap.tile));
     if (configuredFoodCount(snap) < minimum && route) return route;
     const north = routeNorth(snap);
@@ -1926,22 +1954,10 @@ function sourceRescueCoins(snap: QuestSnapshot): QuestStep | null {
     return sourceCoins(snap, RESCUE_COIN_TARGET, 'Tourist Trap rescue');
 }
 
-function survivalStep(snap: QuestSnapshot): QuestStep | null {
+function survivalStep(snap: QuestSnapshot, minimum = foodFloor(snap)): QuestStep | null {
     if (held(snap, ITEM.ANA_BARREL)) return null;
-    if (configuredFoodName()) {
-        const food = sourceConfiguredSurvivalFood(snap);
-        if (food) return food;
-    } else {
-        const area = touristTrapArea(snap.tile);
-        const minimum = area === 'mainland' || area === 'shantayNorth'
-            ? FOOD_ENTRY_FLOOR
-            : FOOD_RESTOCK_FLOOR;
-        const ration = heldCount(snap, ITEM.KEBAB) < minimum
-            ? sourceKebabs(snap, FOOD_ENTRY_TARGET)
-            : null;
-        if (ration) return ration;
-    }
-    return null;
+    if (configuredFoodName()) return sourceConfiguredSurvivalFood(snap, minimum);
+    return heldCount(snap, ITEM.KEBAB) < minimum ? sourceKebabs(snap, FOOD_ENTRY_TARGET) : null;
 }
 
 // Why: past the captain the camp gate wants the Metal key, and he gives no second while one is banked, so a crossing without the banked key turns back for it.
@@ -2044,6 +2060,16 @@ function ensureDesertExteriorLoadout(snap: QuestSnapshot): QuestStep | null {
     return null;
 }
 
+/** The leg that takes the Metal key off the captain, once the pack holds what beats him. */
+function captainStep(snap: QuestSnapshot, name: string): QuestStep {
+    const supplies = captainSupplies(snap, rescueKeep(snap), () => survivalStep(snap, FOOD_ENTRY_TARGET));
+    if (supplies) return routeNorth(snap) ?? supplies;
+    const loadout = ensureDesertExteriorLoadout(snap);
+    if (loadout) return loadout;
+    if (snap.freeSlots === 0) return custom("free one slot for the captain's Metal key", freeOneRescueSlot);
+    return custom(name, log => provokeAndDefeatCaptain(captainStyle(snap), log));
+}
+
 /** Blank configured food means Kebabs. */
 function sourceKebabs(snap: QuestSnapshot, target = 8): QuestStep | null {
     if (heldCount(snap, ITEM.KEBAB) >= target) return null;
@@ -2078,12 +2104,8 @@ function ensureCampSurface(snap: QuestSnapshot): QuestStep | null {
             return space ?? bankStep([{ name: ITEM.METAL_KEY, qty: 1 }]);
         }
     }
-    const loadout = ensureDesertExteriorLoadout(snap);
-    if (loadout) return loadout;
-    if (!held(snap, ITEM.METAL_KEY)) {
-        return custom('replace the mining-camp Metal key', provokeAndDefeatCaptain);
-    }
-    return custom('unlock the desert mining camp', enterCamp);
+    if (!held(snap, ITEM.METAL_KEY)) return captainStep(snap, 'replace the mining-camp Metal key');
+    return ensureDesertExteriorLoadout(snap) ?? custom('unlock the desert mining camp', enterCamp);
 }
 
 function ensureMineEntrance(snap: QuestSnapshot): QuestStep | null {
@@ -2297,16 +2319,8 @@ export function decide(snap: QuestSnapshot): QuestStep {
         return south ?? custom('start Tourist Trap with Irena', startWithIrena);
     }
 
-    if (stage === TOURIST_TRAP_STAGE.STARTED) {
-        const loadout = ensureDesertExteriorLoadout(snap);
-        if (loadout) return loadout;
-        return custom('provoke the Mercenary Captain', challengeCaptain);
-    }
-
-    if (stage === TOURIST_TRAP_STAGE.APPROACHED_CAPTAIN) {
-        const loadout = ensureDesertExteriorLoadout(snap);
-        if (loadout) return loadout;
-        return custom('provoke and defeat the Mercenary Captain', provokeAndDefeatCaptain);
+    if (stage === TOURIST_TRAP_STAGE.STARTED || stage === TOURIST_TRAP_STAGE.APPROACHED_CAPTAIN) {
+        return captainStep(snap, 'provoke and defeat the Mercenary Captain');
     }
 
     if (stage === TOURIST_TRAP_STAGE.KILLED_CAPTAIN) {
@@ -2320,10 +2334,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
                 const space = makeCriticalItemSpace(snap);
                 return space ?? bankStep([{ name: ITEM.METAL_KEY, qty: 1 }]);
             }
-            const loadout = ensureDesertExteriorLoadout(snap);
-            if (loadout) return loadout;
-            if (snap.freeSlots === 0) return custom("free one slot for the captain's Metal key", freeOneRescueSlot);
-            return custom('provoke and defeat the respawned Mercenary Captain', provokeAndDefeatCaptain);
+            return captainStep(snap, 'provoke and defeat the respawned Mercenary Captain');
         }
         const camp = ensureCampSurface(snap);
         return camp ?? custom('unlock the desert mining camp', enterCamp);

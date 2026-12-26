@@ -2,9 +2,13 @@ import { QUEST_RATIONS } from '../../food.js';
 import { questPickaxe } from '../../pickaxe.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { Traversal } from '../../../../walking/Traversal.js';
+import { foodHealAmount } from '../../../../combat/food.js';
 import { planItemFromBank } from '../../engine/provisioning.js';
 import { bankedName, cachedBankId as banked, heldId as held, heldName, wornId as worn } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
+import { foeByNpc, foePerAttack } from '../../fight/melee.js';
+import { fightAccount } from '../../fight/plan.js';
+import { PROTECT_LEVEL } from '../../prayer.js';
 import { ANTIPOISON_IDS, DUEL_RING_IDS, FC_BANK, FC_ID, FC_ITEM, FC_SHOP } from './areas.js';
 import type Tile from '../../../../../geometry/Tile.js';
 import { bestBanked, bestHeld, packWeapon, wieldedWeapon } from '../../weapons.js';
@@ -24,18 +28,17 @@ export const FC_OFFICIAL_SKILLS = {
     magic: 59
 } as const;
 
-// Why: the hellhounds (lvl 122) at the perfect-gold rocks aggro at any reachable combat level, and Chronozon (lvl 170, att 173 / str 172) is in the wilderness where the not-too-strong check doesn't apply.
-// Why: only max stats have cleared a headed run; lower this once a realistic profile does (docs/QUESTS.md polish goal).
-const FC_PROVEN_COMBAT_FLOOR = {
-    attack: 99,
-    strength: 99,
-    defence: 99,
-    hitpoints: 99
-} as const;
 
 /** Disjoint from Caleb's 5 fish, so Sustain can't eat the quest. */
 export const FC_FOODS = QUEST_RATIONS.filter(name => !['Tuna', 'Bass', 'Salmon', 'Shrimps', 'Swordfish'].includes(name));
 export const FOOD_WITHDRAW = 10;
+
+const HELLHOUND = foeByNpc(49)!;
+// Why: at Mining 40 a gold rock gives way to a steel pickaxe after 44 ticks on average, and a hound that notices the account bites until it leaves the room.
+const GOLD_TICKS = 88;
+const GOLD_MARGIN = 1.5;
+/** Prayer points that hold Protect from Melee over both rocks. */
+const GOLD_POINTS = 25;
 
 /** One cast of each blast, with allowance for splashes on def 173. */
 const RUNE_BUY = {
@@ -249,6 +252,16 @@ export function coinTopUp(snap: QuestSnapshot, want = COIN_CARRY, bank?: Tile): 
     return withdraw([{ name: FC_ITEM.COINS, id: FC_ID.COINS, qty: Math.min(want - have, inBank) }], bank);
 }
 
+/** Bites for the gold room, whose hellhounds are outlasted or prayed against but not fought. */
+export function goldRations(snap: QuestSnapshot): number {
+    const me = fightAccount(snap, HELLHOUND);
+    const prayed = (snap.prayerLevel ?? 1) >= PROTECT_LEVEL.melee && (snap.prayer ?? 0) >= GOLD_POINTS;
+    if (!me || prayed) return FOOD_WITHDRAW;
+    const loss = foePerAttack(HELLHOUND, me.fighter) * GOLD_TICKS / HELLHOUND.attackTicks;
+    const bites = Math.ceil(loss * GOLD_MARGIN / foodHealAmount(bestBankFood(snap) ?? 'Lobster'));
+    return Math.max(FOOD_WITHDRAW, Math.min(bites, heldFood(snap) + (snap.freeSlots ?? 0)));
+}
+
 export function foodTopUp(snap: QuestSnapshot, want = FOOD_WITHDRAW, bank?: Tile): QuestStep | null {
     if (heldFood(snap) >= Math.ceil(want / 2)) {
         return null;
@@ -285,11 +298,7 @@ export function warnFamilyCrestReadiness(): string | null {
         mining: Skills.level('mining'),
         crafting: Skills.level('crafting'),
         smithing: Skills.level('smithing'),
-        magic: Skills.level('magic'),
-        attack: Skills.level('attack'),
-        strength: Skills.level('strength'),
-        defence: Skills.level('defence'),
-        hitpoints: Skills.level('hitpoints')
+        magic: Skills.level('magic')
     };
 
     const missing: string[] = [];
@@ -302,14 +311,5 @@ export function warnFamilyCrestReadiness(): string | null {
     if (missing.length > 0) {
         return `official skill reqs not met (${missing.join(', ')}) — Fire Blast and the perfect-gold jewellery will both refuse`;
     }
-
-    const floor = FC_PROVEN_COMBAT_FLOOR;
-    const short = (['attack', 'strength', 'defence', 'hitpoints'] as const)
-        .filter(s => have[s] < floor[s])
-        .map(s => `${s} ${have[s]}/${floor[s]}`);
-    if (short.length === 0) {
-        return null;
-    }
-    return `combat below the only proven profile (${short.join(', ')}; headed PASS at max). `
-        + 'Hellhounds guard the gold rocks and Chronozon is a lvl-170 wilderness demon — expect death risk.';
+    return null;
 }

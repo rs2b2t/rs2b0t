@@ -1,23 +1,31 @@
+// docs/reference/quest-covers.md
+import Tile from '../../../../../geometry/Tile.js';
+import { DirectNavigator } from '../../../../../event/webwalk/DirectNavigator.js';
+import { castsAvailable } from '../../../../combat/CombatStyleLogic.js';
+import { Equipment } from '../../../../equipment/Equipment.js';
+import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
-import { Prayer } from '../../../../prayer/Prayer.js';
-import { Reach } from '../../../../walking/Reach.js';
-import { ITEM_BONUS_DB } from '../../../../../data/itembonusdb.js';
-import { Equipment } from '../../../../equipment/Equipment.js';
-import { Traversal } from '../../../../walking/Traversal.js';
-import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
-import { Skills } from '../../../../skills/Skills.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
+import { Prayer } from '../../../../prayer/Prayer.js';
+import { Skills } from '../../../../skills/Skills.js';
+import { Sustain } from '../../../../sustain/Sustain.js';
+import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
+import { Reach } from '../../../../walking/Reach.js';
+import { Traversal } from '../../../../walking/Traversal.js';
+import { CoverCaster } from '../../coverFight.js';
 import { driveDialog } from '../../exec/primitives.js';
 import { settleScene } from '../../exec/prompts.js';
-import { holdProtection, QuestPrayerState } from '../../prayer.js';
-import { HD_ID, HD_TILE } from './areas.js';
-import { PRAYER_DOSES, shouldDrink, shouldTopUpEat } from './prayer.js';
+import { COVERS } from '../../fight/covers.js';
+import { holdProtection, PROTECTION_NAME, raiseProtection } from '../../prayer.js';
+import { atCover, readyToCast } from '../../strikeCombat.js';
+import { HD_ID } from './areas.js';
 import { leaveForSupplies } from './dungeon.js';
 import { BOSS_FOOD } from './food.js';
+import { fightPrayerNeed, shouldTopUpEat, TOP_UP_SLACK } from './prayer.js';
 
-const MAGIC_TAB = 6;
+type Log = (m: string) => void;
 
 /** The attackable junior. jr1..jr3 are the 3 ticks of its spawn animation. */
 const DAGANNOTH_JR = 1347;
@@ -35,39 +43,52 @@ export const FORM_ELEMENT: Record<number, 'Wind' | 'Water' | 'Earth' | 'Fire'> =
     1354: 'Earth'
 };
 
-// Why: no spell touches `horror_dagganoth_ranged` (1355) or `horror_dagganoth_melee` (1356), named in `npc.dat` for the style they're weak to; a wielded melee weapon turns 1356's 30 ticks into a fight.
+// Why: no spell touches `horror_dagganoth_ranged` (1355) or `horror_dagganoth_melee` (1356), named in `npc.dat` for the style they're weak to, and at Defence 81 a staff lands one swing in seven, so both windows are waited out in cover.
 export const RANGED_FORM = 1355;
 export const MELEE_FORM = 1356;
-
-/** Nothing in this loadout carries a bow, so the ranged form is always immune. */
 export const IMMUNE_FORMS = new Set([RANGED_FORM, MELEE_FORM]);
 
+/** Her ids from the water to her death; she can be cast at from 1351 on. */
 export const MOTHER_IDS = [1348, 1349, 1350, 1351, 1352, 1353, 1354, 1355, 1356];
+const FIRST_FIGHTING_FORM = 1351;
 
-/** Best tier the account can cast, highest first. */
-const TIERS: readonly { suffix: string; level: number }[] = [
-    { suffix: 'blast', level: 59 },
-    { suffix: 'bolt', level: 35 },
-    { suffix: 'strike', level: 13 }
-];
+/** Best tier the account can cast, highest first, and the casts one element of it takes off the mother in her own colour. */
+const TIERS = [
+    { suffix: 'Blast', level: 59, formCasts: 12 },
+    { suffix: 'Bolt', level: 35, formCasts: 12 },
+    { suffix: 'Strike', level: 13, formCasts: 30 }
+] as const;
+type Tier = typeof TIERS[number];
 
-export function spellTier(magic: number): string | null {
-    return TIERS.find(t => magic >= t.level)?.suffix ?? null;
+const ELEMENTS = ['Fire', 'Earth', 'Water', 'Wind'] as const;
+
+export function spellTier(magic: number): Tier | null {
+    return TIERS.find(t => magic >= t.level) ?? null;
 }
 
-const byIds = (ids: readonly number[]): Npc | null =>
-    Npcs.query().where(n => ids.includes(n.id) && !n.targetsAnotherPlayer()).nearest();
+/** Casts of a spell the pack and the worn staff pay for. */
+const pays = (spell: string): number =>
+    castsAvailable(spell, Equipment.items().flatMap(({ name }) => name ? [name] : []), rune => Inventory.count(rune));
 
-const mother = (): Npc | null => byIds(MOTHER_IDS);
-const junior = (): Npc | null => byIds([DAGANNOTH_JR]);
+/** The strongest spell that still leaves the mother her share of its element; every spell hurts the junior. */
+function juniorSpell({ suffix, formCasts }: Tier): string | null {
+    const spells = ELEMENTS.map(element => `${element} ${suffix}`);
+    return spells.find(spell => pays(spell) > formCasts) ?? spells.findLast(spell => pays(spell) > 0) ?? null;
+}
+
+function motherSpell({ suffix }: Tier, form: Npc): string | null {
+    const spell = `${FORM_ELEMENT[form.id]} ${suffix}`;
+    return FORM_ELEMENT[form.id] && pays(spell) > 0 ? spell : null;
+}
+
+const byIds = (fits: (id: number) => boolean) => (): Npc | null => Npcs.query()
+    .where(npc => fits(npc.id) && !npc.targetsAnotherPlayer() && !(npc.health === 0 && npc.snap.totalHealth > 0)).nearest();
+
+const junior = byIds(id => id === DAGANNOTH_JR);
+const mother = byIds(id => MOTHER_IDS.includes(id));
+const motherAshore = byIds(id => MOTHER_IDS.includes(id) && id >= FIRST_FIGHTING_FORM);
 
 export const cavernBossPresent = (): boolean => mother() !== null || junior() !== null;
-
-function castingGearReady(): boolean {
-    const gear = Equipment.items();
-    return gear.some(item => /staff/i.test(item.name ?? ''))
-        && gear.every(item => (ITEM_BONUS_DB[item.id]?.magicAttack ?? 0) >= 0);
-}
 
 function bestFood() {
     const pack = Inventory.items();
@@ -78,319 +99,160 @@ function bestFood() {
     return null;
 }
 
-const doseItem = () => Inventory.items().find(item => PRAYER_DOSES.some(p => p.id === item.id));
-
-async function drinkDose(): Promise<boolean> {
-    const before = Prayer.points();
-    const dose = doseItem();
-    return !!dose && await dose.interact('Drink') && await Execution.delayUntilTicks(() => Prayer.points() > before, 3);
+async function eat(): Promise<boolean> {
+    const before = Skills.effective('hitpoints');
+    const food = bestFood();
+    return food !== null && await food.interact('Eat')
+        && await Execution.delayUntilTicks(() => Skills.effective('hitpoints') > before, 3);
 }
 
-async function fillPrayer(): Promise<boolean> {
-    while (!Prayer.full()) {
-        if (!(await drinkDose())) return false;
-    }
-    return true;
-}
-
-async function readyToSummon(): Promise<boolean> {
-    while (shouldTopUpEat(Skills.effective('hitpoints'), Skills.level('hitpoints'))) {
-        const before = Skills.effective('hitpoints');
-        const food = bestFood();
-        if (!food || !(await food.interact('Eat'))
-            || !(await Execution.delayUntilTicks(() => Skills.effective('hitpoints') > before, 3))) return false;
-    }
-    return castingGearReady() && bestFood() !== null && await fillPrayer();
-}
-
-// Why: at stage 4 this queues the junior and at stage 5 the mother; neither respawns on its own, so it's how a death resumes.
-
-/** Talk to Jossik to queue the next dagannoth. */
-async function pokeJossik(protection: Protection, log: (m: string) => void): Promise<boolean> {
-    if (!(await Traversal.walkResilient(HD_TILE.JOSSIK, { radius: 3, attempts: 4, timeoutMs: 120_000, log }))) {
-        return false;
-    }
-    await settleScene();
-    if (!(await readyToSummon())) {
-        log('need casting gear, boss food and full prayer before talking to Jossik');
-        return false;
-    }
-    holdProtection(protection.kind);
-    await protection.hold();
-    if (!protection.up()) return false;
-    const status = await Reach.entityOp({
-        find: () => Npcs.query().name('Jossik').nearest(),
-        op: 'Talk-to',
-        expect: () => ChatDialog.isOpen() || ChatDialog.canContinue(),
-        what: 'Jossik',
-        log
-    });
-    if (status !== 'done') {
-        return false;
-    }
-    await driveDialog([], log);
-    return true;
-}
-
-// Why: `horror_dagannoth_jr4` has no `ai_*player2`, so it runs the default melee AI at `damagetype=stab_style`; Protect from Melee zeroes it and Protect from Missiles does nothing.
-// Why: the mother melees in `opplayer2` and ranges in `applayer2`, and `ai_applayer2` puts her back on melee once missiles are protected, so missiles forces her onto the single-figure style.
-// Why: alternating prayers only wins if the flip lands every tick, and eating spends the tick's one action, so hold one prayer.
-const PROTECT = {
-    melee: { name: 'protect from melee', level: 43 },
-    missiles: { name: 'protect from missiles', level: 40 }
-} as const;
-
-type ProtectKind = keyof typeof PROTECT;
-
-// Why: the shared upkeep (`Sustain` when the loop eats, and the engine between steps) raises the module's declared prayer, which under the mother is the wrong one and drops Missiles.
-
-/** Point the shared prayer upkeep at the protection this fight holds. */
-export function pointUpkeepAt(kind: ProtectKind): void {
-    const current = QuestPrayerState.current;
-    if (current && current.protect !== kind) {
-        QuestPrayerState.current = { ...current, protect: kind };
-    }
-}
-
-class Protection {
-    readonly usable: boolean;
-    private readonly prayer: string;
-    arms = 0;
-
-    constructor(readonly kind: ProtectKind) {
-        this.prayer = PROTECT[kind].name;
-        this.usable = Skills.level('prayer') >= PROTECT[kind].level;
-    }
-
-    up(): boolean {
-        return Prayer.active(this.prayer);
-    }
-
-    /** Cheap when already up: `Prayer.set` reads the varp and returns. */
-    async hold(): Promise<void> {
-        if (!this.usable || Prayer.points() <= 0 || this.up()) {
-            return;
-        }
-        if (await Prayer.set(this.prayer, true)) {
-            this.arms++;
-        }
-    }
-
-    active(): string {
-        return this.up() ? this.kind : 'none';
-    }
-
-    async clear(): Promise<void> {
-        await Prayer.set(this.prayer, false);
-    }
-}
-
-/** One spell per 5 ticks; anything faster is dropped. */
-const CAST_TICKS = 5;
-
-// Why: eat at a tuna's worth of damage; waiting for a shark's worth spends the margin a bad 30 ticks eats through.
+/** What one volley of the mother takes at most, two hits of 12. */
+const VOLLEY = 24;
+/** A tuna's worth of damage; waiting for a shark's worth spends the margin a bad run eats through. */
 const EAT_AT_MISSING = 12;
 
+/** Why: she volleys in the first turn that finds Missiles down, so the account does not stand where one volley kills. */
 function hungry(): boolean {
     const max = Skills.level('hitpoints');
-    return max > 0 && Skills.effective('hitpoints') <= Math.max(max * 0.6, max - EAT_AT_MISSING);
+    return max > 0 && Skills.effective('hitpoints') <= Math.max(max * 0.6, max - EAT_AT_MISSING, Math.min(VOLLEY, max - TOP_UP_SLACK - 1));
 }
 
-interface FightPlan {
+async function rested(log: Log): Promise<boolean> {
+    while (shouldTopUpEat(Skills.effective('hitpoints'), Skills.level('hitpoints'))) {
+        if (!(await eat())) break;
+    }
+    const ready = !shouldTopUpEat(Skills.effective('hitpoints'), Skills.level('hitpoints'))
+        && bestFood() !== null && Prayer.points() >= fightPrayerNeed(Skills.level('magic'));
+    if (!ready) log('need boss food, hitpoints and prayer before talking to Jossik');
+    return ready;
+}
+
+// Why: `ai_applayer2` puts her back on melee once missiles are protected and she cannot get beside the stand, so she lands nothing at all while the prayer is up; the upkeep raises it when it drops, and the caster presses it afresh.
+/** Protect from Missiles up and held. False with no points left for it. */
+const raiseMissiles = () => raiseProtection('missiles');
+
+/** Ends the hold, unless a random event broke the fight off with the mother still there to shoot. */
+async function standDown(): Promise<void> {
+    if (mother()) return;
+    holdProtection(null);
+    await Prayer.set(PROTECTION_NAME.missiles, false);
+}
+
+const STAND = COVERS.dagannoth.stands[0];
+/** North of Jossik, on the side of him the stand is on. */
+const BESIDE_JOSSIK = new Tile(2519, 4635, 0);
+/** The page on which the next dagannoth is already on its way. */
+const SCENE_PAGE = /can't leave me now|you do not understand/i;
+const PAGES = 12;
+/** From that page to the dagannoth's first step. */
+const SCENE_TICKS = 14;
+/** What a dying dagannoth takes to bring on the page or the end that follows it. */
+const DEATH_TICKS = 8;
+
+/** Turns Jossik's pages up to the one the scene starts behind. */
+async function hearOut(): Promise<void> {
+    for (let page = 0; page < PAGES && ChatDialog.canContinue(); page++) {
+        if (ChatDialog.texts().some(line => SCENE_PAGE.test(line))) return;
+        await ChatDialog.continue();
+        await Execution.delayUntilTicks(() => ChatDialog.canContinue(), 3);
+    }
+}
+
+// Why: the scene holds the account still and then sets the junior down two to five tiles from it, but a walk clicked on Jossik's last page closes that page and goes on under the hold, so the account is back on the stand by then.
+/** Talk Jossik into the next dagannoth, and be on the stand when it comes. */
+async function bringOn(shoots: boolean, log: Log): Promise<boolean> {
+    if (!ChatDialog.isOpen()) {
+        if (!(await Traversal.walkResilient(BESIDE_JOSSIK, { radius: 0, attempts: 4, timeoutMs: 120_000, log }))) return false;
+        await settleScene();
+        if (!(await rested(log)) || (shoots && !(await raiseMissiles()))) return false;
+        const status = await Reach.entityOp({
+            find: () => Npcs.query().name('Jossik').nearest(),
+            op: 'Talk-to',
+            expect: () => ChatDialog.isOpen() || ChatDialog.canContinue(),
+            what: 'Jossik',
+            log
+        });
+        if (status !== 'done') return false;
+    }
+    await hearOut();
+    if (shoots && !(await raiseMissiles())) return false;
+    return atCover(STAND) ? driveDialog([], log) : DirectNavigator.walk(STAND);
+}
+
+interface CavernFight {
     what: string;
-    /** The thing to hit, or null when it has to be summoned again. */
-    target: () => Npc | null;
-    /** The element its current form takes damage from, or null while immune. */
-    element: (npc: Npc) => string | null;
-    // Why: melee keeps swinging on its own, so it's issued once per form and re-issued only when combat drops; re-clicking spends the tick's one action.
-
-    /** True while this form should be hit with the wielded weapon instead of a spell. */
-    melee?: (npc: Npc) => boolean;
-    won: () => boolean;
-    /** Ticks to wait after re-summoning before looking again. */
-    summonDelay: number;
-    /** Protection prayer matching this dagannoth's attack style. */
-    protect: ProtectKind;
-    // Why: `spawn_dagmother` puts the mother straight into `applayer2`, and re-arming in the next step costs a quest-engine round trip she spends ranging for up to 24 a hit.
-
-    /** Prayer to leave standing when this fight is won. */
-    handover?: ProtectKind;
-    guard: number;
+    foe: () => Npc | null;
+    tier: Tier;
+    /** The spell to throw at the foe as it stands; null while none hurts it. */
+    spell: (foe: Npc) => string | null;
+    /** It shoots, so Protect from Missiles stays up. */
+    shoots: boolean;
 }
 
-// Why: the server runs one op per tick and drops the rest, so it's one action per tick in the order pray, eat, cast.
-// Why: eating first spends every damaged tick on food and the prayer never re-arms; prayer is a no-op once the varp says it's up, so it goes first.
+const GUARD_TICKS = 6000;
 
-/** Run one fight to its win condition. */
-async function fightLoop(plan: FightPlan, log: (m: string) => void): Promise<boolean> {
-    const prayers = new Protection(plan.protect);
-    if (!prayers.usable) {
-        log(`need Prayer ${PROTECT[plan.protect].level} for the ${plan.what}`);
-        return false;
+/** Shoots one dagannoth from cover until it is gone, or leaves when the pack has nothing more to win with. */
+async function shoot({ what, foe, tier, spell, shoots }: CavernFight, log: Log): Promise<'down' | 'left' | 'stuck'> {
+    if ((shoots && !(await raiseMissiles())) || !(await readyToCast(log))) return 'stuck';
+    if (!(await Execution.delayUntilTicks(() => foe() !== null, SCENE_TICKS))) return 'stuck';
+    const caster = new CoverCaster(COVERS.dagannoth, log, spell);
+    const started = Game.tick();
+    while (Game.tick() - started < GUARD_TICKS && !EventSignal.pending()) {
+        await Sustain.run();
+        const target = foe();
+        if (!target) {
+            log(`${what} is gone after ${caster.casts} casts from cover`);
+            return 'down';
+        }
+        const spent = ELEMENTS.every(element => pays(`${element} ${tier.suffix}`) === 0);
+        if (spent || (shoots && !(await raiseMissiles())) || (hungry() && !(await eat()))) {
+            log(`${what}: out of ${spent ? 'runes' : 'food or prayer'} after ${caster.casts} casts`);
+            return await leaveForSupplies(log) ? 'left' : 'stuck';
+        }
+        if (spell(target)) await caster.act(target);
+        else await caster.hold();
     }
-    pointUpkeepAt(plan.protect);
-    let casts = 0;
-    let refused = 0;
-    let lastTick = -1;
-    let lastCast = -CAST_TICKS;
-    let reported = -1;
-    let next: Protection | null = null;
-    let handedOver = false;
-    let swings = 0;
-    let meleeing = -1;
-    let starting = true;
+    return 'stuck';
+}
+
+function castingTier(log: Log): Tier | null {
+    const magic = Skills.level('magic');
+    const tier = spellTier(magic);
+    if (!tier) log(`magic ${magic} cannot cast Fire Strike, and her fire form takes nothing less`);
+    return tier;
+}
+
+/** Kill the junior. It only becomes attackable on the 4th tick of its spawn, and has no way to the stand. */
+export async function fightJunior(log: Log): Promise<boolean> {
+    const tier = castingTier(log);
+    if (!tier) return false;
+    holdProtection('none');
     try {
-        if (plan.target()) {
-            holdProtection(plan.protect);
-            await prayers.hold();
+        if (!cavernBossPresent() && !(await bringOn(false, log))) return false;
+        const outcome = await shoot({ what: 'the dagannoth junior', foe: junior, tier, spell: () => juniorSpell(tier), shoots: false }, log);
+        if (outcome !== 'down') return outcome === 'left';
+        // Why: his death opens the page his mother comes on, and she volleys from her first turn, so Missiles goes up in this step and not in the next.
+        if (await Execution.delayUntilTicks(() => ChatDialog.isOpen(), DEATH_TICKS) && await bringOn(true, log)) {
+            await Execution.delayUntilTicks(() => mother() !== null, SCENE_TICKS);
         }
-        await Game.openSideTab(MAGIC_TAB);
-        Game.setAutoRetaliate(false);
-        for (let i = 0; i < plan.guard; i++) {
-            if (plan.won()) {
-                log(`the ${plan.what} is dead (${casts} casts, ${swings} melee attacks, ${prayers.arms} prayer re-arms)`);
-                if (plan.handover) {
-                    pointUpkeepAt(plan.handover);
-                    next = new Protection(plan.handover);
-                    holdProtection(plan.handover);
-                    await next.hold();
-                    if (!next.up() || !(await fillPrayer())) {
-                        return await leaveForSupplies(log);
-                    }
-                    handedOver = true;
-                }
-                return true;
-            }
-            const now = Game.tick();
-            if (now === lastTick) {
-                await Execution.delayTicks(1);
-                continue;
-            }
-            lastTick = now;
-            const target = plan.target();
-            if (!target) {
-                if (!(await pokeJossik(prayers, log))) {
-                    return false;
-                }
-                starting = false;
-                await Execution.delayUntilTicks(() => plan.target() !== null || plan.won(), plan.summonDelay);
-                continue;
-            }
-            holdProtection(plan.protect);
-            if (now - reported >= 40) {
-                reported = now;
-                log(`${plan.what}: form ${target.id} hp=${Skills.effective('hitpoints')}/${Skills.level('hitpoints')}`
-                    + ` prayer=${prayers.active()} (${Prayer.points()}) casts=${casts} swings=${swings}`);
-            }
-            if (!prayers.up()) {
-                if (Prayer.points() <= 0 && !(await drinkDose())) return await leaveForSupplies(log);
-                await prayers.hold();
-                if (!prayers.up()) return await leaveForSupplies(log);
-                await Execution.delayTicks(1);
-                continue;
-            }
-            if (starting) {
-                starting = false;
-                if (!bestFood() || !castingGearReady() || !(await fillPrayer())) return await leaveForSupplies(log);
-            } else if (shouldDrink(Prayer.points(), Prayer.max()) && doseItem()) {
-                if (!(await drinkDose())) return await leaveForSupplies(log);
-                continue;
-            }
-            if (hungry()) {
-                const food = bestFood();
-                if (!food || !(await food.interact('Eat'))) return await leaveForSupplies(log);
-                await Execution.delayTicks(1);
-                continue;
-            }
-            if (plan.melee?.(target)) {
-                // Already swinging at this form: the op stands, so don't re-target.
-                if (target.index === meleeing && Game.inCombat()) {
-                    await Execution.delayTicks(1);
-                    continue;
-                }
-                if (await target.interact('Attack')) {
-                    meleeing = target.index;
-                    swings++;
-                } else if (++refused >= 5) {
-                    log(`could not attack form ${target.id} — the weapon is not wielded`);
-                    return false;
-                }
-                await Execution.delayTicks(1);
-                continue;
-            }
-            meleeing = -1;
-            const element = plan.element(target);
-            if (element && now - lastCast >= CAST_TICKS) {
-                if (await Game.castOnNpc(element, target)) {
-                    lastCast = now;
-                    casts++;
-                    refused = 0;
-                } else if (++refused >= 5) {
-                    // A cast that never selects is silent: no message, no animation.
-                    log(`could not select ${element} — magic level or runes short`);
-                    return false;
-                }
-            }
-            await Execution.delayTicks(1);
-        }
-        return plan.won();
+        return true;
     } finally {
-        holdProtection(null);
-        Game.setAutoRetaliate(true);
-        if (!handedOver) {
-            if (next) await next.clear();
-            await prayers.clear();
-        }
+        await standDown();
     }
 }
 
-/** Kill the junior. It only becomes attackable on the 4th tick of its spawn. */
-export async function fightJunior(log: (m: string) => void): Promise<boolean> {
-    const magic = Skills.level('magic');
-    const tier = spellTier(magic);
-    if (!tier) {
-        log(`magic ${magic} cannot cast any combat spell`);
-        return false;
-    }
-    return fightLoop({
-        what: 'dagannoth junior',
-        target: junior,
-        element: () => `Wind ${tier}`,
-        won: () => mother() !== null,
-        summonDelay: 6,
-        protect: 'melee',
-        // She is added on the junior's death tick and set ranging 3 ticks later, so the swap happens here.
-        handover: 'missiles',
-        guard: 3000
-    }, log);
-}
+// Why: the casket lands in the pack and the completion teleport leaves the cavern, so either proves the win; a full pack only gets the teleport.
+const won = (): boolean => Inventory.countById(HD_ID.CASKET) > 0 || (Game.tile()?.z ?? 0) >= 9984;
 
-// Why: 2 of her 6 forms take no damage from a magic loadout, so the loop prays through those 30 ticks; the 4 elemental windows clear 120 hp in a cycle and a half.
-
-/** Kill the Dagannoth mother. */
-export async function fightMother(log: (m: string) => void): Promise<boolean> {
-    const magic = Skills.level('magic');
-    const tier = spellTier(magic);
-    if (!tier) {
-        log(`magic ${magic} cannot cast any combat spell`);
-        return false;
+/** Kill the Dagannoth mother: each colour with its own element, under Protect from Missiles. */
+export async function fightMother(log: Log): Promise<boolean> {
+    const tier = castingTier(log);
+    if (!tier) return false;
+    try {
+        if (!mother() && !(await bringOn(true, log))) return false;
+        const outcome = await shoot({ what: 'the Dagannoth mother', foe: motherAshore, tier, spell: form => motherSpell(tier, form), shoots: true }, log);
+        return outcome === 'left' || (outcome === 'down' && await Execution.delayUntilTicks(won, DEATH_TICKS));
+    } finally {
+        await standDown();
     }
-    const staff = Equipment.items().some(item => /staff/i.test(item.name ?? ''));
-    return fightLoop({
-        what: 'Dagannoth mother',
-        target: mother,
-        melee: npc => staff && npc.id === MELEE_FORM,
-        element: npc => {
-            const form = FORM_ELEMENT[npc.id];
-            if (!form && !IMMUNE_FORMS.has(npc.id)) {
-                log(`unexpected dagannoth form ${npc.id}`);
-            }
-            return form ? `${form} ${tier}` : null;
-        },
-        // Why: the casket lands in the pack and the completion teleport leaves the cavern, so either proves the win; a full pack only gets the teleport.
-        won: () => Inventory.countById(HD_ID.CASKET) > 0 || (Game.tile()?.z ?? 0) >= 9984,
-        summonDelay: 8,
-        protect: 'missiles',
-        guard: 6000
-    }, log);
 }

@@ -1,3 +1,4 @@
+import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { Reach } from '../../../../walking/Reach.js';
@@ -6,9 +7,10 @@ import Tile from '../../../../../geometry/Tile.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
-import { Locs } from '../../../../locs/Locs.js';
+import { Locs, type Loc } from '../../../../locs/Locs.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { findSceneTarget, heldId, settleScene } from '../../exec/prompts.js';
+import { underProtection } from '../../prayer.js';
 import { FC_ID, FC_ITEM, FC_LOC, inPerfectGoldZone } from './areas.js';
 
 const LEVER_UP = /^the lever is now up\.?$/i;
@@ -330,7 +332,20 @@ export async function leaveGoldMine(log: (m: string) => void): Promise<boolean> 
 
 export const PERFECT_ORE_NEEDED = 2;
 
-// Why: `inzone` tests the player's tile, so a boundary rock mined from outside the box gives ordinary gold ore and the smelt makes the wrong bar.
+/** Ticks without the pick moving before the rock is clicked again. */
+const PICK_IDLE = 5;
+
+// Why: a hellhound bites 11 at a time while the pick swings, so the account eats on every tick of it, and a bite or a prayer press drops the click.
+/** Works a rock until it gives its ore or the click is dropped. */
+async function workRock(rock: Loc): Promise<void> {
+    const before = heldId(FC_ID.PERFECT_GOLD_ORE);
+    if (!(await rock.interact('Mine'))) return;
+    for (let idle = 0; idle < PICK_IDLE && heldId(FC_ID.PERFECT_GOLD_ORE) === before && !EventSignal.pending();) {
+        await Sustain.run();
+        await Execution.delayTicks(1);
+        idle = Game.animating() ? 0 : idle + 1;
+    }
+}
 
 /** Mine perfect gold. */
 export async function minePerfectGold(log: (m: string) => void): Promise<boolean> {
@@ -340,7 +355,14 @@ export async function minePerfectGold(log: (m: string) => void): Promise<boolean
     if (mineRegion(here()) !== 'gold' && !(await reachPerfectGold(log))) {
         return false;
     }
-    for (let attempt = 0; attempt < 30; attempt++) {
+    // Why: with auto-retaliate on, the first bite turns the account from the rock to a hellhound of 116 hitpoints.
+    Game.setAutoRetaliate(false);
+    return underProtection('melee', () => mineBothOres(log));
+}
+
+// Why: `inzone` tests the player's tile, so a boundary rock mined from outside the box gives ordinary gold ore and the smelt makes the wrong bar.
+async function mineBothOres(log: (m: string) => void): Promise<boolean> {
+    for (let attempt = 0; attempt < 60 && !EventSignal.pending(); attempt++) {
         await Sustain.run();
         if (heldId(FC_ID.PERFECT_GOLD_ORE) >= PERFECT_ORE_NEEDED) {
             return true;
@@ -355,14 +377,7 @@ export async function minePerfectGold(log: (m: string) => void): Promise<boolean
             .action('Mine')
             .within(6)
             .nearest(), 5);
-        if (!rock) {
-            continue;
-        }
-        const before = heldId(FC_ID.PERFECT_GOLD_ORE);
-        if (!(await rock.interact('Mine'))) {
-            continue;
-        }
-        await Execution.delayUntil(() => heldId(FC_ID.PERFECT_GOLD_ORE) > before, 20_000);
+        if (rock) await workRock(rock);
     }
     return heldId(FC_ID.PERFECT_GOLD_ORE) >= PERFECT_ORE_NEEDED;
 }

@@ -1,15 +1,14 @@
 import { customName, nameCounts } from '../../../../lib/questSteps.js';
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import {
-    countFloorShortfall,
-    countPrayerAction,
     decide,
     parseVampireSlayerJournal,
     vampireSlayerArea,
     VAMPIRE_SLAYER_STAGE
 } from '#/bot/api/ai/quests/defs/vampireslayer.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
+import { QuestFood } from '#/bot/api/ai/quests/food.js';
 
 const MAINLAND: WorldTile = { x: 3093, z: 3243, level: 0 };
 const MORGAN_UPPER: WorldTile = { x: 3096, z: 3268, level: 1 };
@@ -25,7 +24,7 @@ interface SnapshotOptions {
     bankKnown?: boolean;
     tile?: WorldTile | null;
     freeSlots?: number;
-    levels?: Pick<QuestSnapshot, 'defence' | 'hitpoints' | 'prayerLevel'>;
+    levels?: Pick<QuestSnapshot, 'attack' | 'strength' | 'defence' | 'hitpoints' | 'magic' | 'prayerLevel'>;
     prayer?: number;
 }
 
@@ -169,8 +168,7 @@ describe('Vampire Slayer stake and supply recovery', () => {
         expect(buy.kind === 'buy' && buy.item).toBe('Black sword');
     });
 
-    // Why: this is a free quest and Count Draynor is a low-level fight, so food is neither withdrawn nor bought and the pack keeps those slots for the quest items.
-    test('never withdraws or buys food, whatever the bank or the purse holds', () => {
+    test('draws and buys no food while the levels are unread', () => {
         const base = ['Stake', 'Garlic', 'Hammer'];
         const banked = decide(snap({ stage: 2, inv: base, worn: ['Black sword'], bank: Array(20).fill('Trout') }));
         expect(customName(banked)).toBe('enter the crypt and defeat Count Draynor');
@@ -218,62 +216,54 @@ describe('Vampire Slayer terminal and defensive states', () => {
     });
 });
 
-describe('Vampire Slayer Count floor', () => {
-    const WEAK = { defence: 1, hitpoints: 29, prayerLevel: 1 };
+describe('Vampire Slayer food for the Count', () => {
+    const configured = QuestFood.name;
+    beforeEach(() => { QuestFood.name = 'Trout'; });
+    afterEach(() => { QuestFood.name = configured; });
+
     const READY = ['Stake', 'Garlic', 'Hammer'];
-
-    test('a weak account without Protect from Melee waits before Morgan and before the crypt', () => {
-        const start = decide(snap({ stage: 0, levels: WEAK }));
-        expect(start.kind).toBe('wait');
-        expect(start.kind === 'wait' && start.reason).toContain('Defence 20');
-        const fight = decide(snap({ stage: 2, inv: READY, worn: ['Iron sword'], levels: WEAK }));
-        expect(fight.kind).toBe('wait');
+    const IRON_SWORD = 1279;
+    const NEW = { attack: 1, strength: 1, defence: 1, hitpoints: 10, magic: 1, prayerLevel: 1 };
+    const armed = (options: SnapshotOptions): QuestSnapshot => ({
+        ...snap({ stage: 2, worn: ['Iron sword'], ...options, inv: [...READY, ...options.inv ?? []] }), wornIds: new Set([IRON_SWORD])
     });
 
-    test('a weak account already in the crypt walks out instead of fighting', () => {
-        const step = decide(snap({ stage: 2, inv: READY, worn: ['Iron sword'], tile: CRYPT, levels: WEAK }));
-        expect(customName(step)).toBe('leave the crypt until the account can fight the Count');
+    test('starts at any level', () => {
+        const step = decide(snap({ stage: 0, levels: NEW }));
+        expect(step.kind === 'talk' && step.stop.npc).toBe('Morgan');
     });
 
-    test('Protect from Melee, or the floor itself, clears the gate', () => {
-        expect(countFloorShortfall(snap({ levels: { ...WEAK, prayerLevel: 43 } }))).toBeNull();
-        expect(countFloorShortfall(snap({ levels: { defence: 20, hitpoints: 30, prayerLevel: 1 } }))).toBeNull();
-        expect(countFloorShortfall(snap({ levels: { defence: 20, hitpoints: 29, prayerLevel: 1 } }))).not.toBeNull();
+    test('a new account draws the food its fight takes and then fights', () => {
+        const draw = decide(armed({ levels: NEW, bank: Array(20).fill('Trout') }));
+        const qty = draw.kind === 'withdraw' ? draw.items[0]!.qty : 0;
+        expect(draw).toMatchObject({ kind: 'withdraw', items: [{ name: 'Trout' }] });
+        expect(qty).toBeGreaterThan(5);
+        expect(qty).toBeLessThanOrEqual(15);
+        expect(customName(decide(armed({ levels: NEW, inv: Array(qty).fill('Trout') })))).toBe('enter the crypt and defeat Count Draynor');
     });
 
-    test('base Prayer 43 with no prayer points and no potion never opens the Coffin', () => {
-        const levels = { defence: 1, hitpoints: 10, prayerLevel: 43 };
-        expect(countFloorShortfall(snap({ levels }))).toBeNull();
-        expect(countPrayerAction(levels, 0, 0)).toBe('hold');
-
-        const mainland = decide(snap({ stage: 2, inv: READY, worn: ['Iron sword'], levels, prayer: 0 }));
-        expect(mainland).toMatchObject({ prepareItems: [{ item: 'Prayer potion(3)', count: 1 }] });
-        const stocked = decide(snap({ stage: 2, inv: READY, bank: ['Prayer potion(1)'], worn: ['Iron sword'], levels, prayer: 0 }));
-        expect(stocked).toMatchObject({ kind: 'withdraw', items: [{ name: 'Prayer potion(1)', qty: 1 }] });
-
-        const crypt = decide(snap({ stage: 2, inv: READY, worn: ['Iron sword'], tile: CRYPT, levels, prayer: 0 }));
-        expect(customName(crypt)).toBe('leave the crypt until Protect from Melee has prayer points');
+    test('a bank without enough food asks the host for it', () => {
+        expect(decide(armed({ levels: NEW, bank: ['Trout'] }))).toMatchObject({ kind: 'wait', prepareFood: { item: 'Trout' } });
     });
 
-    test('base Prayer 43 with no prayer points drinks a held dose before the Coffin', () => {
-        const levels = { defence: 1, hitpoints: 10, prayerLevel: 43 };
-        expect(countPrayerAction(levels, 0, 1)).toBe('drink');
-
-        const inv = [...READY, 'Prayer potion(3)'];
-        expect(customName(decide(snap({ stage: 2, inv, worn: ['Iron sword'], levels, prayer: 0 })))).toBe('drink a prayer dose before opening the Coffin');
-        const step = decide(snap({ stage: 2, inv, worn: ['Iron sword'], tile: CRYPT, levels, prayer: 0 }));
-        expect(customName(step)).toBe('drink a prayer dose before opening the Coffin');
-
-        expect(customName(decide(snap({ stage: 2, inv, worn: ['Iron sword'], levels, prayer: 43 })))).toBe('enter the crypt and defeat Count Draynor');
+    test('an account short of food in the crypt walks out for more', () => {
+        expect(customName(decide(armed({ levels: NEW, tile: CRYPT, inv: ['Trout'] })))).toBe('leave the crypt for more food');
     });
 
-    test('accounts that clear the floor on their own levels ignore prayer points', () => {
-        expect(countPrayerAction({ defence: 20, hitpoints: 30, prayerLevel: 43 }, 0, 0)).toBe('fight');
-        expect(countPrayerAction({ defence: 1, hitpoints: 10, prayerLevel: 43 }, undefined, 0)).toBe('fight');
+    test('needs no food at Defence 20 and 30 hitpoints, nor under a flicked Protect from Melee', () => {
+        const trained = { attack: 20, strength: 20, defence: 20, hitpoints: 30, magic: 1, prayerLevel: 1 };
+        expect(customName(decide(armed({ levels: trained })))).toBe('enter the crypt and defeat Count Draynor');
+        expect(customName(decide(armed({ levels: { ...NEW, prayerLevel: 43 }, prayer: 43 })))).toBe('enter the crypt and defeat Count Draynor');
+    });
+
+    test('buys the best sword the Attack level wields', () => {
+        const buy = (attack: number) => decide(snap({ stage: 2, inv: [...READY, ...Array(5000).fill('Coins')], levels: { ...NEW, attack } }));
+        expect(buy(1)).toMatchObject({ kind: 'buy', item: 'Iron sword' });
+        expect(buy(5)).toMatchObject({ kind: 'buy', item: 'Steel sword' });
+        expect(buy(10)).toMatchObject({ kind: 'buy', item: 'Black sword' });
     });
 
     test('unread levels never hold the quest', () => {
-        expect(countFloorShortfall(snap())).toBeNull();
         expect(customName(decide(snap({ stage: 2, inv: READY, worn: ['Iron sword'] })))).toBe('enter the crypt and defeat Count Draynor');
     });
 });

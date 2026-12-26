@@ -3,6 +3,7 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { questRecord } from '../../data/quests.js';
 import { talkAndClose, talkUntil } from '../../exec/legs.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
+import { PACKED_FOODS } from '../../food.js';
 import {
     ACHIETTIES,
     HERO_ID,
@@ -28,6 +29,7 @@ import { featherStep } from './feather.js';
 import { HERO_STAGE, journalGang, readHeroQuestProgress } from './journal.js';
 import { decideHeroHandoff, heroHandoffStep } from './partner.js';
 import { phoenixArmbandStep, snipeKitStep } from './phoenix.js';
+import { STRIKE_RUNES } from '../../strike.js';
 import { anywhere, bankedId, heldId } from './state.js';
 
 /** The 3 the quest is graded on, all taken from the pack by Achietties. */
@@ -152,7 +154,7 @@ function egress(snap: QuestSnapshot, step: QuestStep): QuestStep {
 
 export const heroquest: QuestModule = {
     record: questRecord('hero'),
-    pray: { protect: 'melee', potions: 2 },
+    pray: { protect: 'melee', potions: 2, optional: true },
     // Why: the quest works in 6 kingdoms, so no one booth is close to more than a leg of it.
     bank: 'nearest',
     // Why: the disguise, the bow, the herb chain and the Entrana strip are bought or banked at the point of use, never provisioned up front.
@@ -162,10 +164,9 @@ export const heroquest: QuestModule = {
     tools: [
         HERO_NAMED.ICE_GLOVES, HERO_NAMED.FEATHER, HERO_NAMED.LAVA_EEL, HERO_NAMED.ARMBAND,
         HERO_NAMED.OILY_ROD, HERO_NAMED.FISHING_BAIT, HERO_NAMED.CANDLESTICK, HERO_NAMED.MISC_KEY,
-        HERO_NAMED.JAIL_KEY, HERO_NAMED.DUSTY_KEY
+        HERO_NAMED.JAIL_KEY, HERO_NAMED.DUSTY_KEY, ...STRIKE_RUNES
     ],
-    // Literals here: this object is built at import, when QuestFood.name still holds its default.
-    sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.5 },
+    sustain: { foods: PACKED_FOODS, eatBelowHp: 0.5 },
     readProgress: readHeroQuestProgress,
     // Why: Grip refuses a Black Arm attacker and only a Phoenix bot can shoot him, while the treasure door and the chest answer only to the Black Arm bot, so neither half finishes alone.
     warnReadiness: () => partnerConfigured()

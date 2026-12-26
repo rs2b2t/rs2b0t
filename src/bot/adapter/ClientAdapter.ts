@@ -38,6 +38,7 @@ export function detach(): void {
     invalidateLocSnapshots();
 }
 const SCRATCH_SLOT = 499;
+const POISON_HITMARK = 2;
 
 let raw: RawClient | null = null;
 export type ModalCloseObservation = { readonly session: symbol; readonly generation: number };
@@ -969,6 +970,22 @@ export const reader = {
         return player.damageValues.some((damage, i) =>
             damage > 0 && player.damageTypes[i] === 1 && player.damageCycles[i] > cycle
         );
+    },
+
+    /** The combat hitmarks showing on the account, blocked blows included and poison left out; the newest has the highest `until`. */
+    selfBlows(): { damage: number; until: number }[] {
+        const player = raw?.localPlayer;
+        if (!raw?.ingame || !player) {
+            return [];
+        }
+        const cycle = loopCycleNow();
+        const out: { damage: number; until: number }[] = [];
+        for (let i = 0; i < player.damageCycles.length; i++) {
+            if (player.damageCycles[i] > cycle && player.damageTypes[i] !== POISON_HITMARK) {
+                out.push({ damage: player.damageValues[i], until: player.damageCycles[i] });
+            }
+        }
+        return out;
     },
 
     locs(): LocSnapshot[] {

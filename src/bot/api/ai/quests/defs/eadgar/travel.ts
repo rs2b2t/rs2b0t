@@ -1,7 +1,7 @@
 import { Npcs } from '../../../../npcs/Npcs.js';
 import type { QuestStep } from '../../engine/types.js';
 import { gotoNpc, talkThrough, type NpcStop } from '../../exec/primitives.js';
-import { protectedWalk } from '../trollstronghold/combat.js';
+import { protectedWalk } from '../../prayer.js';
 
 const THROWER = 'Thrower Troll';
 /** `troll_thrower` attackrange is 8; arm a little before they can start. */
@@ -18,7 +18,7 @@ export function guarded(name: string, run: (log: (m: string) => void) => Promise
     return {
         kind: 'custom',
         name,
-        run: log => protectedWalk('missiles', throwerNear, () => run(log), log)
+        run: log => protectedWalk('missiles', throwerNear, () => run(log))
     };
 }
 

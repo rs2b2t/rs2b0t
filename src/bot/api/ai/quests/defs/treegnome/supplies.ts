@@ -4,7 +4,6 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs } from '../../../../locs/Locs.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
-import { FOOD_FLOAT, QuestFood } from '../../food.js';
 import { questWornGear } from '../../gear.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { selectTieredGear } from '../../tieredGear.js';
@@ -24,9 +23,6 @@ export const AXES: readonly { id: number; name: string }[] = [
 
 const SHOP_AXE = 'Iron axe';
 const SHOP_AXE_GP = 300;
-
-export const FOOD_LOW = 3;
-export const FOOD_TARGET = FOOD_FLOAT;
 
 export function hasAxe(snap: QuestSnapshot): boolean {
     return AXES.some(axe => (snap.invIds?.get(axe.id) ?? 0) > 0 || (snap.wornIds?.has(axe.id) ?? false));
@@ -55,26 +51,6 @@ export function sourceAxe(snap: QuestSnapshot): QuestStep | null {
     };
 }
 
-/** Top the pack back up before a fight the engine's one-shot food withdrawal cannot cover. */
-export function topUpFood(snap: QuestSnapshot): QuestStep | null {
-    const name = QuestFood.name?.trim();
-    if (!name) {
-        return null;
-    }
-    const key = name.toLowerCase();
-    if ((snap.inv.get(key) ?? 0) >= FOOD_LOW) {
-        return null;
-    }
-    if (snap.bankKnown !== true) {
-        return scanBank();
-    }
-    const stock = snap.bank?.get(key) ?? 0;
-    if (stock === 0) {
-        return null;
-    }
-    const want = Math.min(FOOD_TARGET - (snap.inv.get(key) ?? 0), stock);
-    return { kind: 'withdraw', items: [{ name, qty: want }], bank: TG_TILE.BANK };
-}
 
 const CHOP_MS = 25_000;
 const CHOP_RADIUS = 9;

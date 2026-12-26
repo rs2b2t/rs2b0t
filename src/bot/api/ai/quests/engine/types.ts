@@ -7,6 +7,7 @@ import type { NpcStop, LadderHop } from '../exec/primitives.js';
 import type { RoomKeep } from './room.js';
 import type { FightReading } from '../fight/decide.js';
 import type { EscapePlan } from '../fight/escape.js';
+import type { Foe } from '../fight/melee.js';
 
 export interface QuestIncident {
     quest: string;
@@ -64,6 +65,7 @@ export interface QuestSnapshot {
     prayer?: number;
     /** Attack level, which is the tier of melee weapon the account can wield. */
     attack?: number;
+    strength?: number;
     /** Ranged level, which is the tier of bow the account can wield. */
     ranged?: number;
     magic?: number;
@@ -94,10 +96,16 @@ export interface FightStep {
     budgetMs?: number;
     /** Protection prayer held from the first blow to the end of the step, drunk for at `PRAYER_FLOOR`. */
     pray?: ProtectionKind;
-    /** Hitpoints a minute the fight is priced to cost; absent prices it from the npc's content stats. */
+    /** Strikes are thrown at it in place of blows, while the pack pays for them. */
+    strikes?: boolean;
+    /** The npc as the quest planned for it, when it also casts, shoots or breathes; absent reads its content stats. */
+    foe?: Foe;
+    /** Hitpoints a minute the fight is priced to cost; absent prices it from the npc's stats. */
     pricedPerMinute?: number;
     /** Where a fight that is left walks to; absent walks to the nearest bank. */
     retreat?: Tile;
+    /** For an npc other players call too: the server's answer to a blow at one of theirs, and the indexes it was heard for. */
+    others?: { refusal: RegExp; has(index: number): boolean; add(index: number): void };
     /** A quest's own reason to leave, asked at every look; null fights on. */
     leave?: (reading: FightReading) => string | null;
     /** Carry teleport jewellery into the fight and leave by teleport when the walk out could kill, or always. */
@@ -127,6 +135,8 @@ export interface QuestPrayer {
     protect: ProtectionKind;
     /** Prayer potion doses drawn into the float alongside the food. */
     potions?: number;
+    /** The quest's fights are won without it, always or by an account this holds for, so the level is not trained before the quest starts. */
+    optional?: true | (() => boolean);
 }
 
 export interface QuestSustain {

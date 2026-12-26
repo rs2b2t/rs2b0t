@@ -26,6 +26,14 @@ describe('quest Strike supplies', () => {
             kind: 'buy', item: 'Air rune', qty: 110, shop: { npc: 'Betty' }
         });
     });
+    test.each([
+        { from: 'Varrock', tile: { x: 3185, z: 3440, level: 0 }, npc: 'Aubury' },
+        { from: 'the Varrock sewers', tile: { x: 3237, z: 9858, level: 0 }, npc: 'Aubury' },
+        { from: 'the Entrana dungeon', tile: { x: 2860, z: 9737, level: 0 }, npc: 'Betty' },
+        { from: 'Ardougne', tile: { x: 2655, z: 3283, level: 0 }, npc: 'Betty' }
+    ])('the shop nearer the account sells them: %j', ({ tile, npc }) => {
+        expect(prepareStrikes(snapshot({ tile }))).toMatchObject({ kind: 'buy', shop: { npc } });
+    });
     test('a full budget proceeds without a bank trip', () => {
         expect(prepareStrikes(snapshot({ bankKnown: false, inv: new Map([['mind rune', 150], ['air rune', 150]]) }))).toBeNull();
     });

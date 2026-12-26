@@ -9,8 +9,12 @@ import { Sustain } from '../../../../sustain/Sustain.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { Traversal } from '../../../../walking/Traversal.js';
+import { eatAtLine } from '../../exec/fight.js';
 import { settleScene, useOnLoc } from '../../exec/prompts.js';
+import { foePeakHit } from '../../fight/melee.js';
+import { prayerUpkeep } from '../../prayer.js';
 import { inMortton, isTempleWall, SM_ID, SM_LOC, SM_LOC_ID, SM_TILE, SM_VARP } from './areas.js';
+import { SHADE_FIGHT } from './shades.js';
 import { permSerumVialId, serumVialId } from './supplies.js';
 
 const REPAIR = 'Repair';
@@ -71,6 +75,18 @@ function hungry(): boolean {
 }
 
 const foodHeld = (): number => Inventory.items().filter(i => i.actions().includes('Eat')).length;
+const SHADE_HIT = foePeakHit(SHADE_FIGHT.melee.foe);
+
+// Why: on a small bar twelve hitpoints missing is two of a shade's hits from death, and the host holds back a bite that would overheal, which must not hold up the work.
+/** Keeps the prayer up against the shades and eats for what they did; true when the tick went on a bite. */
+async function holdOut(): Promise<boolean> {
+    await prayerUpkeep();
+    if (await eatAtLine(SHADE_HIT)) return true;
+    if (!hungry()) return false;
+    const before = foodHeld();
+    await Sustain.run();
+    return foodHeld() < before;
+}
 
 // Why: a death or a chase leaves the account outside the town, and walking back in from Lumbridge is a new trip the kit should start, not this stay.
 // Why: hurt with nothing to eat, the next shade wins, so the stay ends and the kit restocks before the account goes back.
@@ -172,8 +188,7 @@ export async function repairTemple(log: (m: string) => void): Promise<boolean> {
             idle = 0;
             continue;
         }
-        if (hungry()) {
-            await Sustain.run();
+        if (await holdOut()) {
             idle = 0;
             continue;
         }
@@ -258,6 +273,7 @@ export async function lightAltar(log: (m: string) => void): Promise<boolean> {
             await clearBox();
             continue;
         }
+        if (await holdOut()) continue;
         if (now - reported >= 100) {
             reported = now;
             log(`lighting: sanctity ${templeSanctity()}% pool ${templeResources()}%`);

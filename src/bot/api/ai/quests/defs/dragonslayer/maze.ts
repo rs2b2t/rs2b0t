@@ -1,13 +1,13 @@
-import { findSceneTarget } from '../../exec/prompts.js';
+import { fightByHand } from '../../exec/openFight.js';
+import { foeByNpc } from '../../fight/melee.js';
+import type { PlannedFight } from '../../fight/plan.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Locs, type Loc } from '../../../../locs/Locs.js';
-import { Npcs } from '../../../../npcs/Npcs.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import Tile from '../../../../../geometry/Tile.js';
-import { reader } from '../../../../../adapter/ClientAdapter.js';
 import { DS_ID } from './areas.js';
 
 // Why: the route is the shortest path the baked collision pack admits from the front door to the chest, with each coloured door opened in key order.
@@ -51,6 +51,16 @@ export const MAZE_LEGS: readonly MazeLeg[] = [
     { kind: 'door', what: 'the green door', stand: new Tile(2936, 9655, 0), door: new Tile(2936, 9655, 0), keyId: DS_ID.GREEN_KEY, land: new Tile(2936, 9656, 0) },
     { kind: 'chest', what: 'the map chest', stand: new Tile(2935, 9656, 0) }
 ];
+
+// Why: `melzar_the_mad.rs2` gives a sixth of his turns to Fire Strike and three eighths to his fists; the rest drain or drop cabbages and are priced as fists too.
+const FIRE_STRIKE = { max: 8, share: 0.2, lands: 'magic' } as const;
+/** Ticks before a fight for a key counts as stuck. */
+const KILL_TICKS = 1000;
+
+const mazeFight = (npcId: number): PlannedFight => ({ foe: foeByNpc(npcId, npcId === MAZE_NPC.MELZAR ? FIRE_STRIKE : undefined)!, flick: true });
+
+/** The key holders in the order they are met, all on the food carried in. */
+export const MAZE_FIGHTS: readonly PlannedFight[] = MAZE_LEGS.flatMap(leg => leg.kind === 'kill' ? [mazeFight(leg.npcId)] : []);
 
 const walk = (to: Tile, log: (m: string) => void, radius = 1): Promise<boolean> =>
     Traversal.walkResilient(to, { radius, attempts: 3, timeoutMs: 120_000, log });
@@ -113,40 +123,15 @@ async function takeKey(keyId: number, log: (m: string) => void): Promise<boolean
     return Execution.delayUntil(() => heldById(keyId), 6000);
 }
 
+// Why: the maze has no way back, so a fight that is left only steps to where it began and is taken up again there.
 async function killFor(leg: MazeLeg & { kind: 'kill' }, log: (m: string) => void): Promise<boolean> {
-    if (heldById(leg.keyId)) {
+    if (heldById(leg.keyId) || await takeKey(leg.keyId, log)) {
         return true;
-    }
-    if (await takeKey(leg.keyId, log)) {
-        return true;
-    }
-    const find = () => Npcs.query().where(n => n.id === leg.npcId).action('Attack').nearest();
-    if (!find() && !(await walk(leg.at, log, 3))) {
-        return false;
     }
     await mazeSceneLoaded();
-    const target = await findSceneTarget(find, 3);
-    if (!target) {
-        log(`no ${leg.what} in the scene — it may still be respawning`);
-        return false;
-    }
-    if (target.targetsMe() && reader.selfFaceEntity() === target.index) {
-        await Execution.delayUntilTicks(() => !target.valid() || heldById(leg.keyId), 2);
-        return heldById(leg.keyId) || takeKey(leg.keyId, log);
-    }
-    if (target.distance() > 8 && !(await walk(target.tile(), log, 2))) {
-        return false;
-    }
     log(`killing ${leg.what} for its key`);
-    if (!(await target.interact('Attack'))) {
-        return false;
-    }
-    await Execution.delayUntil(() => heldById(leg.keyId) || !target.valid(), 60_000);
-    if (heldById(leg.keyId)) {
-        return true;
-    }
     // The key drops where it died, which is rarely underfoot.
-    return takeKey(leg.keyId, log);
+    return await fightByHand(mazeFight(leg.npcId), leg.npcId, { anchor: leg.at, guard: KILL_TICKS, retreat: leg.at }, log) && takeKey(leg.keyId, log);
 }
 
 function locAt(name: string, tile: Tile): Loc | null {

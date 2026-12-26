@@ -10,7 +10,9 @@ import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { combineById, talkUntil } from '../../exec/legs.js';
 import { crossTeleportDoor } from '../../exec/prompts.js';
-import { fight } from '../trollstronghold/combat.js';
+import { JAILER_FIGHT, takeJailKey } from '../../exec/jailer.js';
+import { fightStyle, kittedSupplies } from '../../fight/style.js';
+import { QUEST_RATIONS, roadRations } from '../../food.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import {
     GERRANT, HERO_ID, HERO_LOC, HERO_NAMED, HERO_NPC, HERO_SHOP, HERO_TILE, VELRAK,
@@ -24,7 +26,10 @@ const DRUID_FOOD = 8;
 const DRUID_MS = 600_000;
 const FISH_MS = 300_000;
 const RANGE_MS = 30_000;
-const JAILER_TICKS = 300;
+/** What the chain carries past the bank that packs a fight. */
+const EEL_KIT = [HERO_NAMED.OILY_ROD, HERO_NAMED.FISHING_BAIT, ...QUEST_RATIONS].map(name => name.toLowerCase());
+/** Hitpoints under which the knights, demons and baby dragons on the way to the lava and back can kill an account that takes no food. */
+const DUNGEON_BAR = 55;
 
 function withdraw(name: string, qty: number, id: number): QuestStep {
     return { kind: 'withdraw', items: [{ name, qty, id }] };
@@ -103,35 +108,6 @@ export async function farmHarralander(log: (m: string) => void): Promise<boolean
 }
 
 // Why: `jail_doors.rs2` answers Open with "This <name> is locked" outside and opens only for an oplocu with the right key: jail key for Velrak's cell, dusty key for the deep dungeon, neither consumed.
-
-/** Kill the Jailer and take the jail key he drops. */
-export async function killJailer(log: (m: string) => void): Promise<boolean> {
-    if (Inventory.countById(HERO_ID.JAIL_KEY) > 0) {
-        return true;
-    }
-    if (!(await Traversal.walkResilient(HERO_TILE.JAILER, { radius: 3, attempts: 3, timeoutMs: 300_000, log }))) {
-        return false;
-    }
-    const key = (): { interact(op: string): boolean | Promise<boolean> } | null =>
-        GroundItems.query().where(g => g.id === HERO_ID.JAIL_KEY).within(10).nearest();
-    const jailer = (): Npc | null => Npcs.query().where(n => n.id === HERO_NPC.JAILER).nearest();
-    if (!(await fight({
-        what: 'Jailer',
-        target: jailer,
-        won: () => key() !== null,
-        protect: 'melee',
-        guard: JAILER_TICKS
-    }, log))) {
-        return false;
-    }
-    // Why: the jail key lasts 100 ticks on the floor where every other drop lasts 200.
-    const drop = key();
-    if (!drop || !(await drop.interact('Take'))) {
-        log('the Jailer is down but the jail key is not on the floor');
-        return false;
-    }
-    return Execution.delayUntil(() => Inventory.countById(HERO_ID.JAIL_KEY) > 0, 8_000);
-}
 
 function crossJailDoor(entering: boolean, log: (m: string) => void): Promise<boolean> {
     return crossTeleportDoor({
@@ -252,12 +228,14 @@ function keyStep(snap: QuestSnapshot): QuestStep | null {
     if (bankedId(snap, HERO_ID.DUSTY_KEY) > 0) {
         return withdraw(HERO_NAMED.DUSTY_KEY, 1, HERO_ID.DUSTY_KEY);
     }
-    if (heldId(snap, HERO_ID.JAIL_KEY) === 0) {
-        return bankedId(snap, HERO_ID.JAIL_KEY) > 0
-            ? withdraw(HERO_NAMED.JAIL_KEY, 1, HERO_ID.JAIL_KEY)
-            : customStep('kill the Jailer for the jail key', killJailer);
+    if (heldId(snap, HERO_ID.JAIL_KEY) > 0) {
+        return customStep("free Velrak for the deep dungeon's key", freeVelrak);
     }
-    return customStep("free Velrak for the deep dungeon's key", freeVelrak);
+    if (bankedId(snap, HERO_ID.JAIL_KEY) > 0) {
+        return withdraw(HERO_NAMED.JAIL_KEY, 1, HERO_ID.JAIL_KEY);
+    }
+    return kittedSupplies(snap, JAILER_FIGHT, undefined, EEL_KIT)
+        ?? customStep('kill the Jailer for the jail key', log => takeJailKey(fightStyle(snap, JAILER_FIGHT), log));
 }
 
 /**
@@ -281,7 +259,7 @@ export function eelStep(snap: QuestSnapshot): QuestStep | null {
                 ? withdraw(HERO_NAMED.FISHING_BAIT, BAIT_TARGET, HERO_ID.FISHING_BAIT)
                 : { kind: 'buy', item: HERO_NAMED.FISHING_BAIT, qty: BAIT_TARGET, shop: HERO_SHOP.GERRANT, estGp: 2_000 };
         }
-        return keyStep(snap) ?? customStep('fish a lava eel in the Taverley dungeon', fishLavaEel);
+        return roadRations(snap, undefined, DUNGEON_BAR) ?? keyStep(snap) ?? customStep('fish a lava eel in the Taverley dungeon', fishLavaEel);
     }
     if (bankedId(snap, HERO_ID.OILY_ROD) > 0) {
         return withdraw(HERO_NAMED.OILY_ROD, 1, HERO_ID.OILY_ROD);

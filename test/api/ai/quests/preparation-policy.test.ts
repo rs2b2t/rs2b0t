@@ -144,7 +144,7 @@ describe('quest preparation policy', () => {
 
     test('preserves explicit optional prayer strategy while preparing declared protection elsewhere', () => {
         const pray = { protect: 'melee' as const, potions: 2 };
-        expect(questPreparationRequest(moduleFor('troll', { pray }), 'Trout', 'notStarted')?.skills?.some(req => req.skill === 'prayer')).toBe(false);
+        expect(questPreparationRequest(moduleFor('troll', { pray: { ...pray, optional: true } }), 'Trout', 'notStarted')?.skills?.some(req => req.skill === 'prayer')).toBe(false);
         expect(questPreparationRequest(moduleFor('ball', { pray }), 'Trout', 'notStarted')?.skills)
             .toContainEqual({ skill: 'prayer', level: 43 });
     });

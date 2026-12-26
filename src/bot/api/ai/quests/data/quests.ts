@@ -329,8 +329,6 @@ const records = [
     },
     {
         id: 'elemental_workshop', name: 'Elemental Workshop', questPoints: 1,
-        // Official skill gates only. Combat is not a server req but elementals hit hard,
-        // see EW_TESTED_COMBAT / warnReadiness in defs/elementalworkshop and docs/TESTING.md.
         requirements: { skills: [
             { skill: 'mining', level: 20 },
             { skill: 'smithing', level: 20 },
@@ -338,7 +336,7 @@ const records = [
         ] },
         items: [
             // Needle/leather also spawn in workshop crates; thread and coal must be brought.
-            // Knife or any slash weapon opens the book; melee weapon + food for elementals.
+            // Knife or any slash weapon opens the book.
             { name: 'Leather', qty: 1, kind: 'acquirable' },
             { name: 'Needle', qty: 1, kind: 'acquirable' },
             { name: 'Thread', qty: 1, kind: 'acquirable' },
@@ -367,7 +365,8 @@ const records = [
     },
     {
         id: 'grail', name: 'Holy Grail', questPoints: 2,
-        requirements: { quests: ['arthur'] },
+        // Why: only a kill with Excalibur wielded counts, and it takes Attack 20 to wield.
+        requirements: { skills: [{ skill: 'attack', level: 20 }], quests: ['arthur'] },
         items: [
             { name: 'Excalibur', qty: 1, kind: 'acquirable' }
         ]
@@ -415,8 +414,8 @@ const records = [
     },
     {
         id: 'itgronigen', name: 'Observatory Quest', questPoints: 2,
-        // Why: the server gates nothing (`craft_telescope_disc` has no level check), but the quest is listed at Crafting 10 and the eligibility view should say so.
-        requirements: { skills: [{ skill: 'crafting', level: 10 }] },
+        // Why: other quest lists say Crafting 10, and the server asks for none: `craft_telescope_disc` has no level check.
+        requirements: {},
         // Why: the professor takes the planks, bar, glass and mould one stage at a time and deletes each, so a provisioning list would re-fetch items already spent.
         // Why: the module sources every one of them itself, bank first.
         items: []
@@ -645,8 +644,8 @@ const records = [
             skills: [
                 { skill: 'crafting', level: 20 },
                 { skill: 'agility', level: 32 },
-                { skill: 'smithing', level: 4 },
-                { skill: 'mining', level: 4 }
+                // Why: the bronze wire. Jiminua sells its bar, so no Mining is asked for.
+                { skill: 'smithing', level: 4 }
             ],
             quests: ['junglepotion']
         },

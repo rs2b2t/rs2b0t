@@ -15,12 +15,14 @@ say.
   to `viking_honour_death`, and it has 255 hitpoints and 255 defence against a strength of
   5, so it cannot be beaten and cannot miss forever. Read what the *loss* branch does, and
   read which npc id it is attached to.
-- **The protection prayer that carries the first three forms is also what times the fourth.**
+- **The protection prayer that carries the first three forms has to be down for the fourth.**
   `playerhit_n_melee_viking` zeroes the damage while Protect from Melee holds, so the
-  exact-lethal blow the honourable death needs can only land once prayer has drained, which
-  is when the fourth form is the one swinging. Turning the prayer off to "let him
-  win" sooner kills the character outright on form three, at 70 stats, in the open.
-  `defeat_viking_enemy3` drains the bar to nothing anyway when the fourth form spawns.
+  exact-lethal blow the honourable death needs lands only without it. Turning the prayer off
+  to "let him win" sooner kills the character outright on form three, at 70 stats, in the
+  open. `defeat_viking_enemy3` drains the bar to nothing anyway when the fourth form spawns.
+  [Flicked](../reference/prayer-flicking.md), the prayer costs no points until then, so bare
+  hands need no food and no potion; each form stands 1000 ticks, which asks for the middle
+  thirties in Attack and Strength.
 - **The honourable death needs an exact roll, so leaving the fight is not the same as
   passing it.** `combat_viking_damage_player` calls `viking_honour_death` only when the
   damage lands on the character's last remaining hitpoint; an overkill is an ordinary death in Lumbridge

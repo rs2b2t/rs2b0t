@@ -33,6 +33,11 @@ function snapshot(over: Partial<QuestSnapshot> & { flags?: string[]; carried?: S
     } as QuestSnapshot;
 }
 
+const RUNE_SCIMITAR = 1333;
+const RUNE_CHAINBODY = 1113;
+const RUNE_KITESHIELD = 1201;
+const FIFTY = { attack: 50, strength: 50, defence: 50, hitpoints: 53, magic: 1 };
+
 /** Enough nails that the boat's smithing leg is satisfied. */
 const NAILS: Stack = [DS_ID.NAILS, 12];
 
@@ -264,18 +269,47 @@ describe('Dragon Slayer decide()', () => {
         expect(step).toMatchObject({ kind: 'custom' });
     });
 
-    test('a full larder is drawn before the ship sails', () => {
-        // The float that carries the shopping is three fish. Elvarg is not a
-        // three-fish fight, and the bank is an ocean away once Ned casts off.
-        const step = decide(snapshot({
+    test('the food Elvarg takes is drawn before the ship sails, less of it by a stronger account', () => {
+        // Why: the float that carries the shopping is three fish, and the bank is an ocean away once Ned casts off.
+        const larder = (levels: Partial<QuestSnapshot>) => decide(snapshot({
+            ...FIFTY, ...levels,
             progress: { stage: DRAGON_STAGE.NED_GIVEN_MAP, flags: new Set<string>() },
-            wornIds: new Set([DS_ID.SHIELD]),
-            inv: new Map([['trout', 2]]),
-            bank: new Map([['trout', 100]])
+            wornIds: new Set([DS_ID.SHIELD, RUNE_SCIMITAR, RUNE_CHAINBODY]),
+            inv: new Map([['lobster', 2]]),
+            bank: new Map([['lobster', 100]])
         }));
-        expect(step).toMatchObject({ kind: 'withdraw' });
-        const items = (step as { items: { name: string; qty: number }[] }).items;
-        expect(items[0].qty).toBeGreaterThan(10);
+        const drawn = (levels: Partial<QuestSnapshot>) => (larder(levels) as { items: { name: string; qty: number }[] }).items[0];
+
+        expect(drawn({})).toMatchObject({ name: 'Lobster' });
+        expect(drawn({}).qty).toBeGreaterThan(10);
+        expect(drawn({ prayerLevel: 43, prayer: 43 }).qty).toBeLessThan(drawn({}).qty);
+        expect(drawn({ attack: 80, strength: 80, defence: 80, hitpoints: 80 }).qty).toBeLessThan(drawn({}).qty);
+        const weak = larder({ attack: 20, strength: 20, defence: 20, hitpoints: 23 });
+        expect(weak.kind === 'wait' && weak.reason).toContain('Elvarg');
+    });
+
+    test('the best kit goes on before the maze and before the ship, the shield last', () => {
+        const banked: Stack[] = [RUNE_SCIMITAR, RUNE_CHAINBODY, RUNE_KITESHIELD, DS_ID.SHIELD];
+        const worn = new Set<number>();
+        const dressed: (string | undefined)[] = [];
+        const outfit = (stage: number, carried: Stack[]) => {
+            for (let step = decide(snapshot({ ...FIFTY, progress: { stage, flags: new Set<string>() }, wornIds: worn, carried, banked })); step.kind === 'withdraw'; step = decide(snapshot({ ...FIFTY, progress: { stage, flags: new Set<string>() }, wornIds: worn, carried, banked }))) {
+                const { id, name } = step.items[0];
+                dressed.push(name);
+                worn.add(id!);
+            }
+        };
+        outfit(DRAGON_STAGE.SPOKEN_OZIACH, [DS_ID.MAZE_KEY]);
+        expect(dressed).toEqual(['Rune chainbody', 'Rune kiteshield', 'Rune scimitar']);
+        worn.delete(RUNE_KITESHIELD);
+        outfit(DRAGON_STAGE.NED_GIVEN_MAP, []);
+        expect(dressed.slice(3)).toEqual([DS_ITEM.SHIELD]);
+    });
+
+    test('nothing is fetched once the maze has shut behind the account', () => {
+        const inside = { x: 2929, z: 9649, level: 0 };
+        const step = decide(snapshot({ ...FIFTY, tile: inside, carried: [DS_ID.MAZE_KEY], banked: [RUNE_SCIMITAR] }));
+        expect(step).toMatchObject({ kind: 'custom', name: "Melzar's Maze" });
     });
 
     test('the shield is fetched before the larder', () => {

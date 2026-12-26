@@ -2,7 +2,7 @@
 
 # Quest pitfalls: Biohazard
 
-Ten, and the first three are about doors the graph should never have owned.
+Eleven, and the first three are about doors the graph should never have owned.
 
 - **The route the guide describes and the route the map allows can disagree by a building.**
   Every baked path to the mourners' cauldron ran in one headquarters door and
@@ -48,6 +48,11 @@ Ten, and the first three are about doors the graph should never have owned.
 - **A hand-back gated per item on `inv_freespace > 1` needs four slots, not one.** Elena
   returns three vials and the sample one at a time after taking the distillator, and a
   pack with three free silently loses the last. The leg banks down to six first.
+- **A drop hangs on what the death checks, not on the talk that comes before it.** The sick
+  mourner's death queues `defeat_biohazard_mourner` for the player he was after, and that adds
+  the key whenever the pack holds none, at any stage. The doctor's talk makes him retaliate,
+  which is one way to be that player; a blow or a spell is another. By the content script, so
+  he is fought without the talk, and again for a lost key.
 - **The bundle race has a quiet half.** `public/bot` is shared, and a concurrent deploy
   that lands during boot replaces `navworker.js` as well as `botclient.js`, the client
   still prints this quest's queue while routing on somebody else's graph, so the assertion

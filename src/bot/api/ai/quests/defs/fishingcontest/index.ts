@@ -103,7 +103,7 @@ export const fishingcontest: QuestModule = {
     sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.5 },
     readStage: readFishingContestStage,
     warnReadiness: () =>
-        'Fishing Contest walks over White Wolf Mountain — its level 64 and 73 wolves stay aggressive below 146 combat',
+        'Fishing Contest walks over White Wolf Mountain, where wolves of levels 25, 38 and 73 attack accounts of up to twice their own level',
     decide
 };
 

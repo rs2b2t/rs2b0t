@@ -98,10 +98,14 @@ describe('big chompy bird hunting decide', () => {
     });
 
     test('flighted arrows with no tips arm the account before the wolf', () => {
-        const s = step({
-            stage: CB_STAGE.STARTED,
-            invIds: [...TOOLED, [CB_ID.FLIGHTED, 6]],
-            bank: [['coins', 2_000_000], ['rune scimitar', 1]]
+        const s = decide({
+            ...snap({
+                stage: CB_STAGE.STARTED,
+                invIds: [...TOOLED, [CB_ID.FLIGHTED, 6]],
+                bank: [['coins', 2_000_000], ['rune scimitar', 1]],
+                bankIds: [[1333, 1]]
+            }),
+            attack: 40
         });
         expect(s.kind).toBe('withdraw');
         expect(s.kind === 'withdraw' && s.items.some(i => i.name === 'Rune scimitar')).toBe(true);

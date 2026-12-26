@@ -15,7 +15,7 @@ import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { questRecord } from '../data/quests.js';
 import { QuestFood } from '../food.js';
 import { questDone, wieldable } from '../weapons.js';
-import { farmGoblinMail, inGoblinMailField, resetGoblinMailCombat } from './goblindiplomacy/combat.js';
+import { farmGoblinMail, goblinFarm, inGoblinMailField, resetGoblinMailCombat } from './goblindiplomacy/combat.js';
 import { acquireRedberries } from './goblindiplomacy/redberries.js';
 
 /** Named so the step literals below get a Tile type. */
@@ -314,7 +314,8 @@ export function goblinMailGatherStep(snap: QuestSnapshot, need = 1): QuestStep {
         return makeMailSpace;
     }
     if (heldCoins >= GOBLIN_DIPLOMACY_QUEST_COIN_RESERVE) {
-        return customStep('farm goblin mail', farmGoblinMail);
+        const farm = goblinFarm(snap);
+        return customStep('farm goblin mail', log => farmGoblinMail(log, farm));
     }
     if (heldCoins < GOBLIN_DIPLOMACY_COIN_TARGET && snap.bankCoins > 0) {
         return {

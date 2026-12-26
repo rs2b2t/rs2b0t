@@ -10,7 +10,7 @@ import { Banking } from '../../../../bank/Banking.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { LQ_BANK, LQ_ID, LQ_LOC, LQ_LOC_ID, LQ_NPC, LQ_TILE, inOctagram } from './areas.js';
 import { leaveCaves } from './viyeldi.js';
-import { drinkPrayer } from './fight.js';
+import { demonNear, drinkPrayer } from './fight.js';
 import { enterJungle, leaveJungle, summonGujuo, talkGujuoStatus, type GujuoTalk } from './jungle.js';
 import { climbOutOfTrials, leaveOctagram } from './trials.js';
 import type { JungleHerb } from '../../data/jungleHerbs.js';
@@ -431,7 +431,7 @@ export async function summonDemon(log: (m: string) => void): Promise<boolean> {
     if (!(await offerTo(LQ_ID.BOOK_OF_BINDING, shaman, log))) {
         return false;
     }
-    return Execution.delayUntil(() => Npcs.query().name(LQ_NPC.NEZIKCHENED).within(12).exists(), 25_000);
+    return Execution.delayUntil(() => demonNear(12), 25_000);
 }
 
 const SEEDS_PREFER = [

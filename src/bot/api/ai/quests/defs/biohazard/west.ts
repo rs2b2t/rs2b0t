@@ -1,28 +1,17 @@
-import { afterDialogueAction } from '../../exec/primitives.js';
-import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
-import { Game } from '../../../../game/Game.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
-import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
-import { Skills } from '../../../../skills/Skills.js';
-import { Sustain } from '../../../../sustain/Sustain.js';
-import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
-import { driveChoice, driveUntil, findSceneTarget } from '../../exec/prompts.js';
-import { BIO_ITEM, BIO_LOC, BIO_TILE, SICK_MOURNER_ID } from './areas.js';
+import { runOpenFight, type FightGround } from '../../exec/openFight.js';
+import { driveUntil, findSceneTarget } from '../../exec/prompts.js';
+import type { FightStyle } from '../../fight/style.js';
+import { BIO_ITEM, BIO_LOC, BIO_TILE } from './areas.js';
 import { heldId, wear } from './gear.js';
+import { SICK_MOURNER } from './supplies.js';
 import { enterHq, locById, walkTo } from './travel.js';
 
-// Why: The third choice avoids the fake-doctor branch; all three still end at `~npc_retaliate(0)`.
-const MOURNER_PREFER = ["There's nothing I can do, it's fatal."];
-
-/** Ticks of fighting before the mourner counts as stuck. Level 13, 19 hitpoints. */
-const FIGHT_GUARD = 300;
-/** A lobster's worth of damage is enough to eat on. */
-const EAT_AT_MISSING = 15;
+const SICK_ROOM: FightGround = { anchor: BIO_TILE.HQ_UPSTAIRS, radius: 3, guard: 1200 };
 // Why: the key arrives from `queue,defeat_biohazard_mourner`, run after the death animation and `npc_del`, so the corpse is gone for several ticks before the pack changes.
-/** Empty-target ticks before treating the kill as complete without a key. */
-const MISSING_TO_WIN = 10;
+const KEY_TICKS = 10;
 
 export async function takeRottenApples(log: (m: string) => void): Promise<boolean> {
     if (!(await walkTo(BIO_TILE.ROTTEN_APPLES, 1, log))) {
@@ -81,99 +70,18 @@ export async function takeDoctorGown(log: (m: string) => void): Promise<boolean>
     return Execution.delayUntil(() => locById(BIO_LOC.NURSE_CUPBOARD_OPEN, 'Search', 6) !== null, 6000);
 }
 
-function sickMourner(): Npc | null {
-    return Npcs.query()
-        .where(npc => npc.id === SICK_MOURNER_ID)
-        .where(npc => !npc.targetsAnotherPlayer())
-        .within(12)
-        .nearest();
-}
+// Why: his death asks only that the account be the one he was after, which the first blow or spell sees to at any stage, so the doctor's talk is left out.
 
-function hungry(): boolean {
-    const max = Skills.level('hitpoints');
-    return max > 0 && Skills.effective('hitpoints') <= max - EAT_AT_MISSING;
-}
-
-// Why: the key only drops for the player the mourner is aggressive toward, and `~npc_retaliate` from the doctor dialogue is what sets `%npc_aggressive_player`, so Attack alone may not claim him.
-// Why: he respawns 140 ticks after dying, so the talk, the fight and the search are one step.
-async function fightForKey(log: (m: string) => void): Promise<boolean> {
-    let swings = 0;
-    let attacking = -1;
-    let missing = 0;
-    let reported = -40;
-    Game.setAutoRetaliate(true);
-    for (let i = 0; i < FIGHT_GUARD; i++) {
-        if (EventSignal.pending()) {
-            log('mourner fight: yielding to a random event');
-            return false;
-        }
-        if (heldId(BIO_ITEM.MOURNER_KEY.id) > 0) {
-            log(`took the key off the mourner after ${swings} attacks`);
-            return true;
-        }
-        if (ChatDialog.canContinue()) {
-            await afterDialogueAction(await ChatDialog.continue(), 1);
-            continue;
-        }
-        if (hungry()) {
-            await Sustain.run();
-            continue;
-        }
-        const npc = sickMourner();
-        if (!npc) {
-            missing++;
-            attacking = -1;
-            if (swings > 0 && missing >= MISSING_TO_WIN) {
-                log('the sick mourner is down but dropped no key — talking to the next one');
-                return false;
-            }
-            await Execution.delayTicks(1);
-            continue;
-        }
-        missing = 0;
-        if (i - reported >= 40) {
-            reported = i;
-            log(`mourner: hp=${Skills.effective('hitpoints')}/${Skills.level('hitpoints')} attacks=${swings}`
-                + ` at (${npc.tile().x},${npc.tile().z})`);
-        }
-        if (npc.index === attacking && Game.inCombat()) {
-            await Execution.delayTicks(1);
-            continue;
-        }
-        if (await npc.interact('Attack')) {
-            attacking = npc.index;
-            swings++;
-        }
-        await Execution.delayTicks(1);
-    }
-    log(`mourner fight: gave up after ${FIGHT_GUARD} ticks (${swings} attacks)`);
-    return false;
-}
-
-/** Get inside, provoke the sick mourner, and take his key. */
-export async function takeMournerKey(log: (m: string) => void): Promise<boolean> {
-    if (heldId(BIO_ITEM.MOURNER_KEY.id) > 0) {
+/** Get inside, beat a sick mourner, and take his key. */
+export async function takeMournerKey(style: FightStyle, log: (m: string) => void): Promise<boolean> {
+    const keyed = (): boolean => heldId(BIO_ITEM.MOURNER_KEY.id) > 0;
+    if (keyed()) {
         return true;
     }
     if (!(await wear(BIO_ITEM.DOCTOR_GOWN, log)) || !(await enterHq(log))) {
         return false;
     }
-    if (!(await walkTo(BIO_TILE.HQ_UPSTAIRS, 2, log))) {
-        return false;
-    }
-    const npc = await findSceneTarget(() => sickMourner());
-    if (!npc) {
-        log('no sick Mourner on the headquarters first floor');
-        return false;
-    }
-    if (!(await npc.interact('Talk-to'))) {
-        return false;
-    }
-    // Why: `talkStrict` would re-find "Mourner" by display name and could open a different one; the click is already sent, so this only drives the prompt it raised.
-    if (await Execution.delayUntil(() => ChatDialog.isOpen() || ChatDialog.canContinue(), 8000)) {
-        await driveChoice(MOURNER_PREFER, log);
-    }
-    return fightForKey(log);
+    return await runOpenFight(SICK_MOURNER, style, SICK_ROOM, log) && Execution.delayUntilTicks(keyed, KEY_TICKS);
 }
 
 /** Through the locked gate and into the crate Elena's distillator is stored in. */

@@ -1,12 +1,11 @@
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
-import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
-import type { Npc } from '../../../../model/Npc.js';
-import { Npcs } from '../../../../npcs/Npcs.js';
-import { SV_ITEM, SV_LOC, SV_NPC, SV_TILE, inDolmenRoom, type ShiloArea } from './areas.js';
+
+import { SV_ITEM, SV_LOC, SV_TILE, inDolmenRoom, type ShiloArea } from './areas.js';
+import { fightBody, standingBody } from './nazastarool.js';
 import { findSceneTarget, driveChoice, heldId, here, locNear, promptLoc, settleScene, useOnLoc } from './scene.js';
 
 /** The doors hide themselves again about 50 ticks after the trees are searched. */
@@ -257,7 +256,6 @@ export async function leaveTombChamber(log: (m: string) => void): Promise<boolea
     return climbRashRocks('up', log);
 }
 
-const FIGHT_MS = 240_000;
 
 // Why: searching the dolmen summons the next Nazastarool or, once all 3 are down, yields the remains; one step covers both since the journal can claim kills the engine has reset.
 
@@ -266,47 +264,24 @@ export async function workTheDolmen(log: (m: string) => void): Promise<boolean> 
     if (heldId(SV_ITEM.RASH_CORPSE.id) > 0) {
         return true;
     }
-    const boss = (): Npc | null => Npcs.query().name(SV_NPC.NAZASTAROOL).action('Attack').within(14).nearest();
-    if (boss()) {
-        return fightNazastarool(log);
-    }
     if (!(await crossTombDoors('north', log))) {
         return false;
+    }
+    const up = standingBody();
+    if (up) {
+        return fightBody(up, log);
     }
     const searched = await promptLoc(
         {
             name: SV_LOC.RASH_DOLMEN,
             op: 'Search',
             near: SV_TILE.RASH_DOLMEN,
-            expect: () => heldId(SV_ITEM.RASH_CORPSE.id) > 0 || boss() !== null,
+            expect: () => heldId(SV_ITEM.RASH_CORPSE.id) > 0 || standingBody() !== null,
             // The summon is delayed 5 to 8 ticks.
             expectMs: 20_000
         },
         log
     );
-    if (!searched) {
-        return false;
-    }
-    if (heldId(SV_ITEM.RASH_CORPSE.id) > 0) {
-        return true;
-    }
-    return fightNazastarool(log);
-}
-
-async function fightNazastarool(log: (m: string) => void): Promise<boolean> {
-    const deadline = performance.now() + FIGHT_MS;
-    while (performance.now() < deadline) {
-        const target = Npcs.query().name(SV_NPC.NAZASTAROOL).action('Attack').within(14).nearest();
-        if (!target) {
-            return true;
-        }
-        await Sustain.run();
-        if (!Game.inCombat()) {
-            await target.interact('Attack');
-            await Execution.delayUntil(() => Game.inCombat(), 5000);
-        }
-        await Execution.delayTicks(2);
-    }
-    log('Nazastarool outlasted the fight budget');
-    return false;
+    const body = standingBody();
+    return searched && (body === null || await fightBody(body, log));
 }

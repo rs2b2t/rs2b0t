@@ -15,6 +15,7 @@ import { type SpentSides, type Stand, spendFrom, spentHere, spentStateHere } fro
 import { MUD_CAGE, doorStands, mudCellDoor } from './doors.js';
 import { orderSeams } from './rank.js';
 import { crossOnce } from './cross.js';
+import { picksRailings } from './railings.js';
 import { bySideThatLands } from './stand.js';
 import { verdictSince } from './verdict.js';
 import { CAVERN_LINKS, PLATFORM_LINKS, inDwarvesCave, inPassCavern, upassArea, type PlatformLink, UP_ITEM, UP_LOC, UP_TILE, type UpassItem } from './areas.js';
@@ -79,7 +80,7 @@ const HOP_KINDS: readonly HopKind[] = [
     // Why: the second cavern's seams. The well-to-boulder route crosses the slave cages, the swamp and a pipe, all "unreachable" to the navigator.
     // Why: a railing is used from its own tile, which no ring of neighbours offers, see `doors.ts`. From the corridor only the mud cell's cage is worth picking.
     { loc: UP_LOC.RAILINGS_LOCKED, op: 'Pick-lock', tries: LOCK_TRIES, landing: mudCellDoor, stands: doorStands, when: cageWorthTaking },
-    { loc: UP_LOC.RAILINGS_HARD, op: 'Pick-lock', tries: LOCK_TRIES, stands: doorStands },
+    { loc: UP_LOC.RAILINGS_HARD, op: 'Pick-lock', tries: LOCK_TRIES, stands: doorStands, when: picksRailings },
 ];
 // Why: 2 locs that look like seams. `upass_swampbubbles1`'s Cross drops you in the crevasse at (2485,9649) for 15% hp, and `caverockpile` climbs back out to (2482,9715) behind the bridge and the grid. Neither gets you forward.
 // Why: `cavewalltunnel_upass_tocells` has an Enter with no script; it's the scenery the mud dig drops you beside, so crossing it wastes the hop.

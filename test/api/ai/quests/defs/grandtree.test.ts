@@ -27,7 +27,7 @@ const CAVES = { x: 2491, z: 9864, level: 0 };
 function snap(options: Options = {}): QuestSnapshot {
     return {
         journal: options.journal ?? 'inProgress',
-        inv: new Map([...nameCounts(options.inv ?? []), ['mind rune', 150], ['air rune', 150]]),
+        inv: new Map([...nameCounts(options.inv ?? []), ['mind rune', 600], ['air rune', 600]]),
         invIds: itemCounts(options.invIds ?? []),
         worn: new Set((options.worn ?? []).map(n => n.toLowerCase())),
         noProgress: 0,

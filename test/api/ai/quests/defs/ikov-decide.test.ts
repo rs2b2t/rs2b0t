@@ -1,10 +1,14 @@
-import { describe, expect, spyOn, test } from 'bun:test';
+import { describe, expect, mock, spyOn, test } from 'bun:test';
 
 import { reader } from '#/bot/adapter/ClientAdapter.js';
-import { ARROWS_WANTED, IKOV_NAME, IKOV_OBJ, ROOTS_WANTED } from '#/bot/api/ai/quests/defs/ikov/areas.js';
+import { ARROWS_WANTED, IKOV_NAME, IKOV_NPC, IKOV_OBJ, ROOTS_WANTED } from '#/bot/api/ai/quests/defs/ikov/areas.js';
 import { decide } from '#/bot/api/ai/quests/defs/ikov/index.js';
 import { IKOV_STAGE } from '#/bot/api/ai/quests/defs/ikov/journal.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import { Game, PLAYER_FACE_BASE } from '#/bot/api/game/Game.js';
+import { Inventory } from '#/bot/api/inventory/Inventory.js';
+import { Npc } from '#/bot/api/npcs/Npcs.js';
+import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
 
 const ARROWS = IKOV_NAME.ICE_ARROWS.toLowerCase();
 
@@ -301,15 +305,35 @@ describe('Temple of Ikov decide', () => {
         expect(label(decide(state, 1))).toBe('custom:shoot the Fire Warrior of Lesarkus');
     });
 
-    // Why: the ice-chest circuit spends the engine's one-shot float, and the bot walked up to his door on an empty pack and stood there.
-    test('an empty pack is refilled before the Fire Warrior', () => {
-        const step = decide(snap(IKOV_STAGE.PULLED_LEVER, {
+    const atTheDoor = (levels: Partial<QuestSnapshot>): QuestStep => decide({
+        ...snap(IKOV_STAGE.PULLED_LEVER, {
             inv: [...KIT, [IKOV_OBJ.BOOTS, 1]],
             invNames: [[ARROWS, ARROWS_WANTED]],
-            bankNames: [[IKOV_NAME.LOBSTER.toLowerCase(), 20]]
-        }));
-        expect(step.kind).toBe('withdraw');
-        expect(step.kind === 'withdraw' && step.items[0].name).toBe(IKOV_NAME.LOBSTER);
+            bankNames: [[IKOV_NAME.LOBSTER.toLowerCase(), 40]]
+        }),
+        attack: 40, strength: 40, defence: 40, magic: 1, ranged: 40, hitpoints: 45, freeSlots: 25, ...levels
+    });
+
+    // Why: at Ranged 40 he takes 64 shots to bring down, which is 48 blasts of up to 8.
+    test('the food the Fire Warrior takes is worked out from the Ranged level', () => {
+        const need = (levels: Partial<QuestSnapshot>): number => {
+            const step = atTheDoor(levels);
+            return step.kind === 'withdraw' && step.items[0]!.name === IKOV_NAME.LOBSTER ? step.items[0]!.qty : 0;
+        };
+        expect(need({})).toBeGreaterThan(12);
+        expect(need({ ranged: 60 })).toBeLessThan(need({}));
+        expect(need({ ranged: 60 })).toBeGreaterThan(4);
+    });
+
+    test('Protect from Magic takes an account to the Fire Warrior with no food', () => {
+        expect(label(atTheDoor({ prayerLevel: 37, prayer: 37 }))).toBe('custom:shoot the Fire Warrior of Lesarkus');
+        expect(atTheDoor({ prayerLevel: 37, prayer: 0 }).kind).toBe('withdraw');
+        expect(atTheDoor({ prayerLevel: 36, prayer: 36 }).kind).toBe('withdraw');
+    });
+
+    test('an account no pack of food carries is told what does', () => {
+        const step = atTheDoor({ defence: 1, hitpoints: 25 });
+        expect(step.kind === 'wait' && step.reason).toContain('Prayer 37');
     });
 
     test('food in the pack goes straight to the Fire Warrior', () => {
@@ -345,7 +369,34 @@ describe('Temple of Ikov decide', () => {
         expect(label(step)).toBe(`custom:farm limpwurt roots (0/${ROOTS_WANTED})`);
     });
 
-    // Why: the crossing kit leaves the bot bare-handed, and the farm is a hundred-odd level-42 hobgoblins.
+    test.each([
+        { who: 'an unarmed one, though the armed one is nearer', onTheAccount: false, hit: IKOV_NPC.HOBGOBLIN_UNARMED },
+        { who: 'the armed one once it comes for the account', onTheAccount: true, hit: IKOV_NPC.HOBGOBLIN_ARMED }
+    ])('the farm hits $who', async ({ onTheAccount, hit }) => {
+        const camp = [
+            { id: IKOV_NPC.HOBGOBLIN_ARMED, distance: 2, faceEntity: onTheAccount ? PLAYER_FACE_BASE + 1 : -1 },
+            { id: IKOV_NPC.HOBGOBLIN_UNARMED, distance: 6, faceEntity: -1 }
+        ].map((hob, index) => ({ ...hob, index, name: 'Hobgoblin', tile: { x: 2909, z: 3294, level: 0 }, level: 28, size: 1, ops: ['Attack'], anim: -1, inCombat: false, health: 0, totalHealth: 0 }));
+        const struck: number[] = [];
+        spyOn(reader, 'npcs').mockReturnValue(camp as never);
+        spyOn(reader, 'groundItems').mockReturnValue([]);
+        spyOn(reader, 'selfSlot').mockReturnValue(1);
+        spyOn(Reachability, 'canReach').mockReturnValue(true);
+        spyOn(Inventory, 'free').mockReturnValue(20);
+        spyOn(Game, 'setAutoRetaliate').mockReturnValue(true as never);
+        spyOn(Npc.prototype, 'interact').mockImplementation(async function (this: Npc) { struck.push(this.id); return false; });
+        try {
+            const step = decide(snap(IKOV_STAGE.SPOKEN_WINELDA, {
+                inv: [[IKOV_OBJ.PENDANT_LUCIEN, 1]], invNames: [[IKOV_NAME.LOBSTER.toLowerCase(), 6]], bankCoins: 0
+            }));
+            expect(step.kind === 'custom' && await step.run(() => {})).toBe(false);
+            expect(struck).toEqual([hit]);
+        } finally {
+            mock.restore();
+        }
+    });
+
+    // Why: the crossing kit leaves the bot bare-handed, and the farm is a hundred-odd hobgoblins.
     test('a banked axe is withdrawn and wielded before the farm', () => {
         const banked = decide(snap(IKOV_STAGE.SPOKEN_WINELDA, {
             inv: [[IKOV_OBJ.PENDANT_LUCIEN, 1]],
@@ -357,6 +408,17 @@ describe('Temple of Ikov decide', () => {
         }));
         expect(held.kind).toBe('equip');
         expect(held.kind === 'equip' && held.item).toBe(IKOV_NAME.IRON_AXE);
+    });
+
+    test('the best armour and weapon the account may wear are put on for the farm', () => {
+        const MITHRIL_SCIMITAR = 1329;
+        const RUNE_SCIMITAR = 1333;
+        const state = {
+            ...snap(IKOV_STAGE.SPOKEN_WINELDA, { inv: [[IKOV_OBJ.PENDANT_LUCIEN, 1]], bank: [[MITHRIL_SCIMITAR, 1], [RUNE_SCIMITAR, 1]] }),
+            attack: 30
+        };
+        expect(decide(state)).toMatchObject({ kind: 'withdraw', items: [{ id: MITHRIL_SCIMITAR }] });
+        expect(decide({ ...state, attack: 40 })).toMatchObject({ kind: 'withdraw', items: [{ id: RUNE_SCIMITAR }] });
     });
 
     // Why: a run resumed past the sourcing leg never bought the axe it would have banked, and Aemad sells one for pocket change.
@@ -476,12 +538,24 @@ describe('Temple of Ikov decide', () => {
 
     test('resuming past the ferry with an unread bank continues on the far side', () => {
         expect(label(decide(snap(IKOV_STAGE.PAID_WINELDA, { bankKnown: false })))).toBe('custom:join the Guardians of Armadyl');
-        expect(label(decide(snap(IKOV_STAGE.HELPING_ARMADYL, { bankKnown: false })))).toBe('custom:leave the temple and banish Lucien');
+        const inside = { x: 2643, z: 9897, level: 0 };
+        expect(label(decide(snap(IKOV_STAGE.HELPING_ARMADYL, { bankKnown: false, tile: inside })))).toBe('custom:leave the temple');
     });
 
-    test('the guardians joined ends in Lucien', () => {
-        const step = decide(snap(IKOV_STAGE.HELPING_ARMADYL, { inv: [[IKOV_OBJ.PENDANT_ARMADYL, 1]] }));
-        expect(label(step)).toBe('custom:leave the temple and banish Lucien');
+    test('the guardians joined ends in Lucien, by way of a bank only for an account that needs one', () => {
+        const SWORD = 1277;
+        const surface = (level: number, wornIds: number[] = []): QuestSnapshot => ({
+            ...snap(IKOV_STAGE.HELPING_ARMADYL, {
+                inv: [[IKOV_OBJ.PENDANT_ARMADYL, 1]],
+                bank: [[SWORD, 1]],
+                bankNames: [['bronze sword', 1], [IKOV_NAME.LOBSTER.toLowerCase(), 28]]
+            }),
+            attack: level, strength: level, defence: level, magic: 1, hitpoints: level + 9, wornIds: new Set(wornIds)
+        });
+        expect(label(decide(snap(IKOV_STAGE.HELPING_ARMADYL, { inv: [[IKOV_OBJ.PENDANT_ARMADYL, 1]] })))).toBe('custom:banish Lucien');
+        expect(label(decide(surface(60)))).toBe('custom:banish Lucien');
+        expect(decide(surface(5))).toMatchObject({ kind: 'withdraw', items: [{ id: SWORD }] });
+        expect(decide(surface(5, [SWORD]))).toMatchObject({ kind: 'withdraw', items: [{ name: IKOV_NAME.LOBSTER }] });
     });
 
     // Why: past the ferry there is no walking back to Lucien, so a missing pendant must not become a talk step.

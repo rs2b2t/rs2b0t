@@ -1,6 +1,8 @@
 import { dragonShieldWorn, replaceMissingDragonShield } from '../../../../acquisition/DragonShield.js';
 import { Fight, Retreat, type CombatHost } from '../../../../combat/hunting/combat.js';
-import { TAVERLEY_BLUE } from '../../../../combat/hunting/sites.js';
+import { foodHealAmount } from '../../../../combat/food.js';
+import { bodyOrigin } from '../../../../combat/hunting/logic.js';
+import { TAVERLEY_BLUE, type DragonSite } from '../../../../combat/hunting/sites.js';
 import { acquireKey, bankRoutine, inCell, leaveCell, enterLair, leaveLair } from '../../../../combat/hunting/supply.js';
 import { Banking } from '../../../../bank/Banking.js';
 import { Bank } from '../../../../bank/Bank.js';
@@ -10,15 +12,47 @@ import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
+import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
-import type { QuestSnapshot } from '../../engine/types.js';
+import Tile from '../../../../../geometry/Tile.js';
+import { customStep } from '../../engine/questSteps.js';
+import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
+import { JAILER_FIGHT } from '../../exec/jailer.js';
+import { dropOf, shootHerd, takeDrop } from '../../exec/openFight.js';
+import type { CastFoe } from '../../fight/casts.js';
+import { bodyGap, COVERS } from '../../fight/covers.js';
+import { foeByNpc } from '../../fight/melee.js';
+import { leastFood, wearing, type PlannedFight } from '../../fight/plan.js';
+import { stillShooting } from '../../fight/style.js';
 import { QuestFood } from '../../food.js';
+import { meleeKit } from '../../kit.js';
+import { strikesFor } from '../../strike.js';
+import { atCover } from '../../strikeCombat.js';
 import { questDone, wieldable } from '../../weapons.js';
+import { DS_ID } from '../dragonslayer/areas.js';
+import { fetchDustyKey } from '../scorpcatcher/dungeon.js';
 import { WT_ITEM } from './areas.js';
+import { strikeKeep } from './loadout.js';
+import { banked, held, sourceFood, withdrawFrom } from './supplies.js';
 
 const FOOD = 12;
+const BLUE_DRAGON = 55;
+const DUSTY_KEY = { id: TAVERLEY_BLUE.keyItem!.id, name: TAVERLEY_BLUE.keyItem!.name };
+/** Food for the walk through the dungeon where the dragon itself lands nothing. */
+const WALK_FOOD = 6;
+/** How far north of its entrance the map keeps a dungeon. */
+const DUNGEON_Z = 6400;
+const SHOOT_GUARD = 1500;
+const [POCKET] = COVERS.blueDragon.stands;
+
+/** The dragon met by hand behind the shield, which leaves 5 of the breath. It breathes only at what it can bite, so in the pocket nothing lands. */
+const BY_HAND: PlannedFight = { foe: foeByNpc(BLUE_DRAGON, { max: 5, share: 1 / 4, lands: 'sure' })!, flick: true };
+
+// Why: the grown dragons hunt from four tiles; played on the packed ground none of them gets a blow in on an account that goes round by this tile, and the straight way past them takes one or two.
+const LAIR: DragonSite = { ...TAVERLEY_BLUE, approach: [new Tile(2911, 9811, 0)] };
+
 const bonesHeld = (): boolean => Inventory.countById(WT_ITEM.DRAGON_BONES.id) > 0;
 let bankPending = false;
 
@@ -71,6 +105,65 @@ function dragonHost(food: string, log: (message: string) => void): CombatHost {
     };
 }
 
+// Why: without the shield the breath takes 50, more than a low account has, and Duke Horacio keeps it for those Oziach has told of it.
+/** Whether the account takes the dragon by hand: behind a shield it has or may ask for, on the food the hunt carries. */
+function takesDragonByHand(snap: QuestSnapshot): boolean {
+    if (!snap.attack) return true;
+    const shielded = Boolean(snap.wornIds?.has(DS_ID.SHIELD)) || held(snap, DS_ID.SHIELD) + banked(snap, DS_ID.SHIELD) > 0 || questDone('Dragon Slayer');
+    const dressed = wearing(snap, [...meleeKit(snap, 'lefthand').map(({ name }) => name), 'Dragonfire shield']);
+    return shielded && leastFood(dressed, [BY_HAND], foodHealAmount(QuestFood.name || 'Lobster'), FOOD) !== null;
+}
+
+const SHOOT: QuestStep = customStep('shoot a blue dragon for Dragon bones', shootDragonBones);
+
+/** The step in the lair while a shoot that was broken off can go on; null when it is time to leave. */
+export function shootOn(snap: QuestSnapshot): QuestStep | null {
+    const wanted = held(snap, WT_ITEM.DRAGON_BONES.id) === 0 && !takesDragonByHand(snap);
+    return wanted && stillShooting(snap, COVERS.blueDragon) ? SHOOT : null;
+}
+
+/** The next step toward the bones of a blue dragon: by hand, or with Strikes from the pocket, packed along with those for the Jailer and for `next`. */
+export function dragonBonesStep(snap: QuestSnapshot, next: readonly CastFoe[]): QuestStep {
+    if (takesDragonByHand(snap)) {
+        const food = [QuestFood.name || 'Lobster', 'Lobster', 'Swordfish', 'Tuna']
+            .find(name => (snap.inv.get(name.toLowerCase()) ?? 0) + (snap.bank?.get(name.toLowerCase()) ?? 0) >= FOOD)
+            ?? (QuestFood.name || 'Lobster');
+        return customStep('kill a blue dragon for Dragon bones', log => huntDragonBones(food, log));
+    }
+    const keyed = held(snap, DUSTY_KEY.id) > 0;
+    if (!keyed && banked(snap, DUSTY_KEY.id) > 0) return withdrawFrom([{ ...DUSTY_KEY, qty: 1 }]);
+    const foes = [...(keyed ? [] : JAILER_FIGHT.cast), { npc: BLUE_DRAGON }, ...next];
+    const packing = strikesFor(snap, foes, strikeKeep());
+    if (packing) return packing;
+    const larder = (snap.tile?.z ?? 0) < DUNGEON_Z ? sourceFood(snap, WALK_FOOD, 'for the way to the blue dragons') : null;
+    return larder ?? (keyed ? SHOOT : customStep("fetch Velrak's dusty key", log => fetchDustyKey(log, 'cast')));
+}
+
+const gapTo = (npc: Npc, tile: { x: number; z: number }): number => bodyGap(bodyOrigin(npc.networkTile(), npc.size), npc.size, tile);
+
+/** Ticks the other dragons are given to wander off, well under the 60 the fallen one takes to come back. */
+const CLEAR_TICKS = 40;
+/** Tiles kept from them: they hunt from four. */
+const CLEAR_GAP = 5;
+
+/** Whether every dragon left is out of reach of the bones. */
+export function bonesClear(): boolean {
+    const bones = dropOf(WT_ITEM.DRAGON_BONES.id);
+    return bones !== null && Npcs.all().every(npc => npc.id !== BLUE_DRAGON || gapTo(npc, bones.tile()) >= CLEAR_GAP);
+}
+
+/** Shoots a dragon from the pocket, runs out for its bones when the others are away, and leaves. */
+async function shootDragonBones(log: (message: string) => void): Promise<boolean> {
+    if (bonesHeld()) return leaveDragonLair(log);
+    const walk = (tile: Tile) => Traversal.walkResilient(tile, { radius: 0, attempts: 3, timeoutMs: 60_000, log });
+    if (!(await enterLair(dragonHost(QuestFood.name || 'Lobster', log), LAIR))) return false;
+    if (!atCover(POCKET) && !(await walk(POCKET))) return false;
+    if (!(await shootHerd(COVERS.blueDragon, WT_ITEM.DRAGON_BONES.id, { what: 'Blue dragon', guard: SHOOT_GUARD }, log))) return false;
+    await Execution.delayUntilTicks(bonesClear, CLEAR_TICKS);
+    if (!(await takeDrop(WT_ITEM.DRAGON_BONES.id, log))) return false;
+    return await walk(POCKET) && await walk(LAIR.approach[0]!) && leaveDragonLair(log);
+}
+
 export async function leaveDragonLair(log: (message: string) => void): Promise<boolean> {
     const host = dragonHost(QuestFood.name || 'Lobster', log);
     if (EventSignal.pending() || host.died) return false;
@@ -78,7 +171,7 @@ export async function leaveDragonLair(log: (message: string) => void): Promise<b
     return leaveLair(host, TAVERLEY_BLUE);
 }
 
-export async function huntDragonBones(food: string, log: (message: string) => void): Promise<boolean> {
+async function huntDragonBones(food: string, log: (message: string) => void): Promise<boolean> {
     const host = dragonHost(food, log);
     if (EventSignal.pending() || host.died) return false;
     if (bonesHeld()) return leaveDragonLair(log);

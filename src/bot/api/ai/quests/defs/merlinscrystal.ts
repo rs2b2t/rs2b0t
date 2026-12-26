@@ -10,15 +10,18 @@ import { Inventory } from '../../../inventory/Inventory.js';
 import { GroundItems } from '../../../grounditems/GroundItems.js';
 import { Locs } from '../../../locs/Locs.js';
 import { Npcs } from '../../../npcs/Npcs.js';
-import { Sustain } from '../../../sustain/Sustain.js';
 import { Traversal } from '../../../walking/Traversal.js';
 import Tile from '../../../../geometry/Tile.js';
+import { dropOf, runOpenFight, takeDrop } from '../exec/openFight.js';
 import { afterDialogueAction, gotoNpc, openDialogue, pickPreferred, talkThrough, type NpcStop } from '../exec/primitives.js';
 import { buyOrWait } from '../engine/provisioning.js';
 import { hasName as has } from '../engine/snapshotItems.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { questRecord } from '../data/quests.js';
-import { FOOD_FLOAT } from '../food.js';
+import { foeByNpc } from '../fight/melee.js';
+import { fightStyle, kittedSupplies, packedStyle, type FightStyle, type OpenFight } from '../fight/style.js';
+import { carriedRations, FOOD_FLOAT, PACKED_FOODS, QUEST_RATIONS } from '../food.js';
+import { wieldedWeapon } from '../weapons.js';
 
 const EXCALIBUR = 'Excalibur';
 const UNLIT_CANDLE = 'Black candle';
@@ -29,7 +32,18 @@ const BUCKET = 'Bucket';
 const REPELLENT = 'Insect repellent';
 const BREAD = 'Bread';
 const TINDERBOX = 'Tinderbox';
-const WEAPON = 'Rune mace';
+
+const SEERS_BANK = new Tile(2725, 3491, 0);
+const MORDRED = 247;
+const GIANT_BAT = 78;
+const BAT_BONES_ID = 530;
+const TOOLS = ['excalibur', 'black candle', 'lit black candle', 'bat bones', 'bucket of wax', 'bucket', 'insect repellent', 'bread', 'tinderbox', 'coins'];
+/** What stays in the pack when it is cleared for runes. */
+const KEEP = [...TOOLS, ...QUEST_RATIONS.map(name => name.toLowerCase())];
+
+// Why: no tile of his tower sees him and keeps him off, in his leash or past it, so Strikes are thrown at him within his reach.
+const MORDRED_FIGHT: OpenFight = { melee: { foe: foeByNpc(MORDRED)!, flick: true }, cast: [{ npc: MORDRED }] };
+const BAT_FIGHT: OpenFight = { melee: { foe: foeByNpc(GIANT_BAT)!, flick: true }, cast: [{ npc: GIANT_BAT }] };
 
 const KING_ARTHUR: NpcStop = { npc: 'King Arthur', anchor: new Tile(2764, 3515, 0), leash: 6, prefer: ['I want to become a Knight of the Round Table!'] };
 // Prefer fragments must match the strings in sir_gawain.rs2 / sir_lancelot.rs2.
@@ -69,6 +83,10 @@ const MORDRED_TILE = new Tile(2769, 3403, 2);
 const KEEP_STAIR_L0 = new Tile(2769, 3404, 0);
 const KEEP_STAIR_L1_UP = new Tile(2769, 3398, 1);
 const KEEP_STAIR_L2_DOWN = new Tile(2769, 3399, 2);
+/** Out of the reach his leash gives him, in the room south of his. */
+const MORDRED_RETREAT = new Tile(2769, 3397, 2);
+/** Outside the keep's front door. */
+const KEEP_WEST_EXIT = new Tile(2758, 3401, 0);
 /** keep_crate_coord = 0_43_53_26_9, the ground-floor Arhein crate inside Mordred's keep. */
 const RETURN_CRATE_STAND = new Tile(2778, 3401, 0);
 const MAGIC_SYMBOL = new Tile(2780, 3515, 0);
@@ -80,18 +98,15 @@ const CRYSTAL_STAND = new Tile(2767, 3494, 2);
 const JEWELLER_DOOR_STAND = new Tile(3016, 3247, 0);
 const BEEHIVE_STAND = new Tile(2758, 3444, 0);
 const REPELLENT_SPAWN = new Tile(2807, 3450, 0);
-const BAT_ANCHOR = new Tile(2589, 3478, 0);
+/** Among the three giant bats that live outside the keep's front door. */
+const BAT_ANCHOR = new Tile(2755, 3402, 0);
 const BAKER_SHOP = { npc: 'Baker', anchor: new Tile(2669, 3310, 0) };
 const RIMMINGTON_SHOP = { npc: 'Shop keeper', anchor: new Tile(2947, 3216, 0) };
 
-async function wieldWeapon(log: (m: string) => void): Promise<void> {
-    if (Equipment.contains(WEAPON) || !Inventory.contains(WEAPON)) {
-        return;
-    }
-    if (await Equipment.equip(WEAPON)) {
-        log(`wielded ${WEAPON}`);
-    }
-}
+/** Ticks before a fight counts as stuck; the weakest account the model lets win takes under 600. */
+const FIGHT_GUARD = 1000;
+/** Tries at the keep's front door before the crate is ridden home. */
+const DOOR_TRIES = 3;
 
 export function breadPlan(snap: QuestSnapshot, _thievingLevel = 0, _passesUsed = 0): QuestStep {
     return buyOrWait(snap, { kind: 'buy', item: 'Bread', qty: 1, shop: BAKER_SHOP, estGp: 20 });
@@ -235,7 +250,35 @@ async function recoverCrate(log: (m: string) => void): Promise<boolean> {
     return Execution.delayUntil(outside, 6000);
 }
 
-async function fortress(log: (m: string) => void): Promise<boolean> {
+// Why: a level-up opens a box too, so she has been heard only once one of her own options was taken.
+/** Hears Morgan out, or rides on in the crate; true once she has told how Merlin is freed. */
+async function hearMorgan(log: (m: string) => void): Promise<boolean> {
+    // Why: "Yes." is last so crate Hide-in confirms never fall through to No.
+    const MORGAN_OR_CRATE = [
+        'Tell me how to untrap Merlin and I might.',
+        'OK I will go do all that.',
+        'Tell me how to untrap Merlin',
+        'I will go do all that',
+        'Yes.'
+    ];
+    const opts = ChatDialog.options();
+    const crateConfirm = opts.some(o => /^yes\.?$/i.test(o.trim())) && opts.some(o => /^no\.?$/i.test(o.trim()));
+    const answered = await driveDialogue(crateConfirm ? ['Yes.'] : MORGAN_OR_CRATE, log);
+    if (answered && !crateConfirm) {
+        mordredBriefed = true;
+        log('fortress: Morgan brief done — leaving keep (no re-attack)');
+    }
+    return mordredBriefed;
+}
+
+async function climbToMordred(log: (m: string) => void): Promise<boolean> {
+    for (let level = Game.tile()?.level ?? 0; level < 2; level++) {
+        if (!(await climbAt(level < 1 ? KEEP_STAIR_L0 : KEEP_STAIR_L1_UP, 'Climb-up', log))) return false;
+    }
+    return true;
+}
+
+async function fortress(log: (m: string) => void, style: FightStyle = 'melee'): Promise<boolean> {
     const t = Game.tile();
     if (!t) {
         return false;
@@ -262,83 +305,20 @@ async function fortress(log: (m: string) => void): Promise<boolean> {
         await driveDialogue(['Yes.'], log, 40);
         const boarded = await Execution.delayUntil(() => { const g = Game.tile(); return g !== null && insideKeep(g); }, 12_000);
         log(`fortress: crate Hide-in -> insideKeep=${boarded} (needs stage>=spoken_lancelot to teleport)`);
-        return false;
+        if (!boarded) return false;
     }
     // Why: the dialogue and the Morgan brief outrank Attack, as Mordred stays attackable after the fight ends and re-Attack loops without latching "briefed" (#353).
-    // Why: "Yes." is last so crate Hide-in confirms never fall through to No.
-    const MORGAN_OR_CRATE = [
-        'Tell me how to untrap Merlin and I might.',
-        'OK I will go do all that.',
-        'Tell me how to untrap Merlin',
-        'I will go do all that',
-        'Yes.'
-    ];
-    if (ChatDialog.isOpen() || ChatDialog.canContinue()) {
-        const opts = ChatDialog.options();
-        const crateConfirm = opts.some(o => /^yes\.?$/i.test(o.trim())) && opts.some(o => /^no\.?$/i.test(o.trim()));
-        await driveDialogue(crateConfirm ? ['Yes.'] : MORGAN_OR_CRATE, log);
-        if (!crateConfirm) {
-            mordredBriefed = true;
-            log('fortress: Morgan brief done — leaving keep (no re-attack)');
-        }
-        await leaveKeep(log);
-        return false;
-    }
+    if (ChatDialog.isOpen() || ChatDialog.canContinue()) await hearMorgan(log);
     if (mordredBriefed) {
-        log('fortress: already briefed by Morgan — leaving keep');
         await leaveKeep(log);
         return false;
     }
-    const lvl = Game.tile()?.level ?? 0;
-    if (lvl < 2) {
-        if (lvl < 1) {
-            await climbAt(KEEP_STAIR_L0, 'Climb-up', log);
-        } else {
-            await climbAt(KEEP_STAIR_L1_UP, 'Climb-up', log);
-        }
-        return false;
-    }
-    if (!(await Traversal.walkResilient(MORDRED_TILE, { radius: 5, attempts: 3, timeoutMs: 60_000, log }))) {
-        return false;
-    }
-    // Dialog may have opened while walking up.
-    if (ChatDialog.isOpen() || ChatDialog.canContinue()) {
-        await driveDialogue(MORGAN_OR_CRATE, log);
-        mordredBriefed = true;
-        await leaveKeep(log);
-        return false;
-    }
-    await wieldWeapon(log);
+    // Why: the knights on the two floors below hunt from the next tile, so both flights are climbed in one go.
+    if (!(await climbToMordred(log))) return false;
     Game.setCombatStyle('strength');
-    const mordred = Npcs.query().name('Sir Mordred').action('Attack').within(8).nearest();
-    if (mordred) {
-        const here = Game.tile();
-        if (here && mordred.tile().distanceTo(here) > 1) {
-            await Traversal.walkResilient(mordred.tile(), { radius: 1, attempts: 2, timeoutMs: 20_000, log });
-        }
-        await mordred.interact('Attack');
-        // Why: the wait watches for dialogue every tick and covers combat ending too, so a fight that ended with no dialogue leaves the flag false and the next call may re-engage once.
-        for (let i = 0; i < 40 && !mordredBriefed; i++) {
-            if (ChatDialog.isOpen() || ChatDialog.canContinue()) {
-                await driveDialogue(MORGAN_OR_CRATE, log);
-                mordredBriefed = true;
-                break;
-            }
-            if (!Game.inCombat() && i > 4) {
-                // Combat ended with no dialog yet; give Morgan a moment.
-                await Execution.delayTicks(2);
-                if (ChatDialog.isOpen() || ChatDialog.canContinue()) {
-                    continue;
-                }
-                break;
-            }
-            await Execution.delayTicks(2);
-            await Sustain.run();
-        }
-        if (mordredBriefed) {
-            log('fortress: Morgan brief after Mordred fight — leaving keep');
-            await leaveKeep(log);
-        }
+    // Why: he never dies: `[ai_queue3,sir_mordred]` heals him and opens Morgan's plea, which any click but its own closes, so she is heard before anything else is done.
+    if (await runOpenFight(MORDRED_FIGHT, style, { anchor: MORDRED_TILE, radius: 8, guard: FIGHT_GUARD, retreat: MORDRED_RETREAT }, log) && await hearMorgan(log)) {
+        await leaveKeep(log);
     }
     return false;
 }
@@ -375,7 +355,17 @@ async function leaveKeep(log: (m: string) => void): Promise<boolean> {
     if (!insideKeep(here)) {
         return true;
     }
-    // Prefer the Arhein crate ride home (a mesbox plus a Yes/No header).
+    // Why: the front door opens from the inside only, and the bats whose bones come next live right outside it.
+    log('leaveKeep: walking west out the keep door');
+    for (let attempt = 0; attempt < DOOR_TRIES; attempt++) {
+        if (await Traversal.walkResilient(KEEP_WEST_EXIT, { radius: 1, attempts: 2, timeoutMs: 30_000, log })) return true;
+        const door = Locs.query().name('Large door').action('Open').within(6).nearest();
+        if (door) {
+            await door.interact('Open');
+            await Execution.delayTicks(2);
+        }
+    }
+    // The Arhein crate rides home too (a mesbox plus a Yes/No header).
     if (RETURN_CRATE_STAND.distanceTo(here) > 2) {
         await Traversal.walkResilient(RETURN_CRATE_STAND, { radius: 2, attempts: 2, timeoutMs: 45_000, log });
     }
@@ -398,60 +388,22 @@ async function leaveKeep(log: (m: string) => void): Promise<boolean> {
         }
         log('leaveKeep: crate Hide-in did not leave the keep');
     }
-    // The front door is the west Large door the crate entry uses; the keep box is x 2762..2782, so the exit is west of 2762.
-    log('leaveKeep: walking west out the keep door');
-    const KEEP_WEST_EXIT = new Tile(2758, 3401, 0);
-    for (let attempt = 0; attempt < 8; attempt++) {
-        here = Game.tile();
-        if (here && !insideKeep(here) && !insideCrate(here)) {
-            return true;
-        }
-        const door = Locs.query().name('Large door').action('Open').within(6).nearest();
-        if (door) {
-            await door.interact('Open');
-            await Execution.delayTicks(2);
-        }
-        await Traversal.walkResilient(KEEP_WEST_EXIT, { radius: 1, attempts: 2, timeoutMs: 30_000, log });
-    }
-    here = Game.tile();
-    return here !== null && !insideKeep(here) && !insideCrate(here);
-}
-
-async function openingLeg(log: (m: string) => void): Promise<boolean> {
-    const t = Game.tile();
-    if (t && insideKeep(t)) return fortress(log);
-    await talkKnights(log);
-    return fortress(log);
-}
-
-async function killGiantBat(log: (m: string) => void): Promise<boolean> {
-    if (Inventory.contains(BAT_BONES)) {
-        return true;
-    }
-    const drop = GroundItems.query().name(BAT_BONES).within(6).nearest();
-    if (drop) {
-        if (!(await drop.interact('Take'))) {
-            return false;
-        }
-        return Execution.delayUntil(() => Inventory.contains(BAT_BONES), 6000);
-    }
-    if (!(await Traversal.walkResilient(BAT_ANCHOR, { radius: 6, attempts: 3, timeoutMs: 120_000, log }))) {
-        return false;
-    }
-    await wieldWeapon(log);
-    Game.setCombatStyle('strength');
-    const bat = Npcs.query().name('Giant bat').action('Attack').within(10).nearest();
-    if (!bat) {
-        log('killGiantBat: no Giant bat near the anchor — LIVE-VERIFY the spawn is reachable');
-        return false;
-    }
-    await bat.interact('Attack');
-    await Execution.delayUntil(
-        () => GroundItems.query().name(BAT_BONES).within(6).nearest() !== null || Npcs.query().name('Giant bat').within(2).nearest() === null,
-        5000
-    );
-    await Sustain.run();
     return false;
+}
+
+async function openingLeg(log: (m: string) => void, style: FightStyle): Promise<boolean> {
+    const t = Game.tile();
+    if (!t || !insideKeep(t)) await talkKnights(log);
+    return fortress(log, style);
+}
+
+async function killGiantBat(log: (m: string) => void, style: FightStyle): Promise<boolean> {
+    if (dropOf(BAT_BONES_ID) === null) {
+        if (!(await Traversal.walkResilient(BAT_ANCHOR, { radius: 6, attempts: 3, timeoutMs: 300_000, log }))) return false;
+        Game.setCombatStyle('strength');
+        if (!(await runOpenFight(BAT_FIGHT, style, { anchor: BAT_ANCHOR, guard: FIGHT_GUARD }, log))) return false;
+    }
+    return takeDrop(BAT_BONES_ID, log);
 }
 
 async function getWax(log: (m: string) => void): Promise<boolean> {
@@ -671,6 +623,25 @@ async function readMerlinStage(): Promise<number | undefined> {
     return undefined;
 }
 
+/** The step that packs for Mordred, and for the bat outside his door while its bones are wanted; null once the account may go to him. */
+function mordredSupplies(snap: QuestSnapshot, packed: FightStyle | null): QuestStep | null {
+    // Why: an account that wins as it stands, armed, gains nothing from a stop at the bank.
+    if (packed === 'melee' && wieldedWeapon(snap)) return null;
+    return kittedSupplies(snap, MORDRED_FIGHT, SEERS_BANK, KEEP, has(snap, BAT_BONES) ? [] : [BAT_FIGHT]);
+}
+
+/** The knights, the keep and Mordred, to Morgan's word on how Merlin is freed. */
+function fortressStep(snap: QuestSnapshot, inside: boolean): QuestStep {
+    const packed = packedStyle(snap, MORDRED_FIGHT);
+    if (inside && !packed && carriedRations(snap) === 0) return customStep('leave the fortress to pack for Mordred', leaveKeep);
+    const supplies = inside ? null : mordredSupplies(snap, packed);
+    if (supplies) return supplies;
+    const style = packed ?? fightStyle(snap, MORDRED_FIGHT);
+    return snap.stage === 3
+        ? customStep('fortress (Mordred + Morgan)', log => fortress(log, style))
+        : customStep('opening (knights + fortress)', log => openingLeg(log, style));
+}
+
 export function decide(snap: QuestSnapshot): QuestStep {
     if (snap.journal === 'complete') {
         mordredBriefed = false;
@@ -684,10 +655,10 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
     if (snap.stage === undefined) return waitStep('Merlin journal stage unavailable');
     mordredBriefed = snap.stage >= 4;
-    if (snap.stage < 3) return customStep('opening (knights + fortress)', openingLeg);
-    if (snap.stage === 3) return customStep('fortress (Mordred + Morgan)', fortress);
     const here = snap.tile ?? Game.tile();
-    if (here && insideKeep(here)) return customStep('leave Mordred fortress', leaveKeep);
+    const inside = here !== null && (insideKeep(here) || insideCrate(here));
+    if (snap.stage <= 3) return fortressStep(snap, inside);
+    if (inside) return customStep('leave Mordred fortress', leaveKeep);
     if (snap.stage >= 6) return talkTo(KING_ARTHUR);
 
     const hasExcalibur = has(snap, EXCALIBUR) || snap.worn.has('excalibur');
@@ -706,7 +677,9 @@ export function decide(snap: QuestSnapshot): QuestStep {
     const hasWax = has(snap, WAX);
 
     if (!hasBones) {
-        return customStep('kill a Giant bat for bones', killGiantBat);
+        const packed = packedStyle(snap, BAT_FIGHT);
+        const supplies = packed ? null : kittedSupplies(snap, BAT_FIGHT, SEERS_BANK, KEEP);
+        return supplies ?? customStep('kill a Giant bat for bones', log => killGiantBat(log, packed ?? fightStyle(snap, BAT_FIGHT)));
     }
     if (!hasUnlit && !hasLit && !hasWax) {
         return customStep('gather wax for the black candle', getWax);
@@ -725,16 +698,18 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
 export const merlinscrystal: QuestModule = {
     record: questRecord('arthur'),
-    bank: new Tile(2725, 3491, 0),
+    bank: SEERS_BANK,
     readStage: readMerlinStage,
     recover: tile => insideCrate(tile) ? customStep('climb out of Merlin crate', recoverCrate) : null,
     food: FOOD_FLOAT,
+    // Why: the loaf is for the Beggar.
+    sustain: { foods: PACKED_FOODS.filter(name => name !== BREAD), eatBelowHp: 0.5 },
     gather: {
         'insect repellent': () => ({ kind: 'grabGround', item: 'Insect repellent', anchor: REPELLENT_SPAWN }),
         'bread': s => breadPlan(s),
         'tinderbox': s => buyOrWait(s, { kind: 'buy', item: 'Tinderbox', qty: 1, shop: RIMMINGTON_SHOP, estGp: 15 }),
         'bucket': s => buyOrWait(s, { kind: 'buy', item: 'Bucket', qty: 1, shop: RIMMINGTON_SHOP, estGp: 15 })
     },
-    tools: ['excalibur', 'black candle', 'lit black candle', 'bat bones', 'bucket of wax', 'bucket', 'insect repellent', 'bread', 'tinderbox', 'coins', 'rune mace'],
+    tools: TOOLS,
     decide
 };

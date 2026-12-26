@@ -43,8 +43,9 @@ export const STAIRS_TOP = new Tile(2708, 3497, 0);
 
 // Spiral stairs land at 0_42_154_28_32, i.e. (2716, 9888).
 export const WORKSHOP_ARRIVAL = new Tile(2716, 9888, 0);
-// West chamber approach; the rock loc tile itself is unwalkable.
-export const ROCK_STAND = new Tile(2705, 9888, 0);
+// Why: the elemental is set down on the tile the account mines from, and the ground round this one is what its cover was checked on.
+export const ROCK_STAND = new Tile(2707, 9905, 0);
+export const ROCK = new Tile(2708, 9905, 0);
 export const WATER_STAND = new Tile(2719, 9904, 0);
 export const BELLOWS_STAND = new Tile(2734, 9884, 0);
 export const FURNACE_STAND = new Tile(2724, 9874, 0);

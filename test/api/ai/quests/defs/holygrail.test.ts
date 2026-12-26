@@ -132,6 +132,15 @@ describe('Holy Grail decide', () => {
             expect(custom(step)).toContain('six heads');
         });
 
+        test('an account the titan outheals stays out of the realm and is told why', () => {
+            const levels = { attack: 20, strength: 1, defence: 1, hitpoints: 15 };
+            const kit = ['Holy table napkin', 'Magic whistle', 'Magic whistle'];
+            const step = decide({ ...armed({ stage: GRAIL_STAGE.SPOKEN_CRONE, inv: kit }), ...levels });
+            expect(step.kind === 'wait' && step.reason).toContain('Strength 1 ');
+            const able = decide({ ...armed({ stage: GRAIL_STAGE.SPOKEN_CRONE, inv: kit }), ...levels, strength: 20 });
+            expect(custom(able)).toContain('six heads');
+        });
+
         test('stage 7 is the same errand as stage 4', () => {
             const four = armedCrossing(['Holy table napkin', 'Magic whistle', 'Magic whistle'], GRAIL_STAGE.SPOKEN_CRONE);
             const seven = armedCrossing(['Holy table napkin', 'Magic whistle', 'Magic whistle'], GRAIL_STAGE.FAILED_TITAN);
@@ -279,8 +288,14 @@ describe('the armour planner', () => {
 });
 
 describe('the module record', () => {
-    test('Merlin\'s Crystal is a hard prerequisite', () => {
-        expect(holygrail.record.requirements.quests).toEqual(['arthur']);
+    test('Merlin\'s Crystal is a hard prerequisite, and so is the Attack level Excalibur takes', () => {
+        expect(holygrail.record.requirements).toEqual({ quests: ['arthur'], skills: [{ skill: 'attack', level: 20 }] });
+    });
+
+    test('auto-retaliate is off on the titan\'s side of the realm alone', () => {
+        const retaliates = holygrail.autoRetaliate as (snap: QuestSnapshot) => boolean;
+        expect(retaliates(snap({ tile: GRAIL_TILE.TITAN_BACK }))).toBe(false);
+        expect(retaliates(snap({ tile: GRAIL_TILE.CASTLE_LANDING }))).toBe(true);
     });
 
     test('Excalibur is the one declared item, and it is gatherable', () => {

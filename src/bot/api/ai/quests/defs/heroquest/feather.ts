@@ -1,6 +1,10 @@
 import { customStep, waitStep } from '../../engine/questSteps.js';
-import { armourHeld, armourWorn, meleeArmourChoice } from '../../armour.js';
-import { bestBanked, bestHeld } from '../../weapons.js';
+import { kitStep, meleeKit } from '../../kit.js';
+import { MELEE_WEAPONS } from '../../weapons.js';
+import { dropOf, runOpenFight, takeDrop } from '../../exec/openFight.js';
+import { COVERS } from '../../fight/covers.js';
+import { foeByNpc } from '../../fight/melee.js';
+import { fightStyle, kittedSupplies, type FightStyle, type OpenFight } from '../../fight/style.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { pickaxeAt } from '../knightssword/supplies.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
@@ -13,7 +17,6 @@ import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import Tile from '../../../../../geometry/Tile.js';
-import { fight } from '../trollstronghold/combat.js';
 import { talkThrough } from '../../exec/primitives.js';
 import { findSceneTarget } from '../../exec/prompts.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
@@ -21,13 +24,21 @@ import { HERO_ID, HERO_NAMED, HERO_NPC, HERO_SHOP, HERO_TILE, onEntrana } from '
 import { purchaseStep, type Purchasable } from './shops.js';
 import { anywhere, bankedId, foodName, heldFood, heldId, wornId } from './state.js';
 import { FOOD_FLOAT } from '../../food.js';
+import { questPickaxes } from '../../pickaxe.js';
 
 const RUNE_WEAPON: Purchasable = { id: 1303, name: 'Rune longsword', qty: 1, sources: [{ ...HERO_SHOP.SCAVVO, gp: 55_000 }] };
 
 const FOOD_TARGET = FOOD_FLOAT;
 const FIREBIRD_MS = 90_000;
-const ICE_QUEEN_TICKS = 600;
 const PLANK_TRIES = 6;
+
+// Why: the ice warriors round her hunt five tiles and keep within three of their spawns, so the stand north of the hall is out of their sight; by hand they join in, as the lair is multi-combat.
+const ICE_QUEEN_FIGHT: OpenFight = {
+    melee: { foe: foeByNpc(HERO_NPC.ICE_QUEEN)!, flick: true },
+    cast: [{ npc: HERO_NPC.ICE_QUEEN }],
+    cover: COVERS.iceQueen
+};
+const ICE_QUEEN_GROUND = { anchor: HERO_TILE.ICE_QUEEN, radius: 3, guard: 2000 };
 
 /** Everything Entrana's monks allow: the gloves carry no `armour_*` category, coins and food never did. */
 function entranaKeep(): string[] {
@@ -57,19 +68,11 @@ async function unequipAll(_log: (m: string) => void): Promise<boolean> {
     return Equipment.items().every(item => item.name === HERO_NAMED.ICE_GLOVES);
 }
 
+/** The step that arms the account for a fight by hand, with a bought weapon where it owns none. */
 export function combatKitStep(snap: QuestSnapshot): QuestStep | null {
-    for (const slot of ['torso', 'legs', 'hat', 'lefthand'] as const) {
-        const piece = meleeArmourChoice(snap, slot);
-        if (!piece || armourWorn(snap, piece)) continue;
-        if (armourHeld(snap, piece)) return { kind: 'equip', item: piece.name };
-        return { kind: 'withdraw', items: [{ name: piece.name, id: piece.id, qty: 1 }] };
-    }
-    const owned = bestHeld(snap) ?? bestBanked(snap);
-    if (owned) {
-        if (armourWorn(snap, owned)) return null;
-        if (armourHeld(snap, owned)) return { kind: 'equip', item: owned.name };
-        return { kind: 'withdraw', items: [{ name: owned.name, id: owned.id, qty: 1 }] };
-    }
+    const kit = meleeKit(snap);
+    const next = kitStep(snap, kit);
+    if (next || kit.some(piece => MELEE_WEAPONS.some(weapon => weapon.id === piece.id))) return next;
     if ((snap.attack ?? Skills.level('attack')) < 40) {
         return purchaseStep(snap, { id: 1323, name: 'Iron scimitar', qty: 1,
             sources: [{ npc: 'Zeke', anchor: new Tile(3288, 3190, 0), gp: 250 }] });
@@ -77,42 +80,28 @@ export function combatKitStep(snap: QuestSnapshot): QuestStep | null {
     return purchaseStep(snap, RUNE_WEAPON);
 }
 
-function iceQueen(): Npc | null {
-    return Npcs.query().where(n => n.id === HERO_NPC.ICE_QUEEN).nearest();
-}
-
-function glovesOnFloor(): { interact(op: string): boolean | Promise<boolean> } | null {
-    return GroundItems.query().where(g => g.id === HERO_ID.ICE_GLOVES).within(12).nearest();
-}
-
 /** Kill the Ice Queen and take the gloves she drops. */
-export async function killIceQueen(log: (m: string) => void): Promise<boolean> {
+export async function killIceQueen(style: FightStyle, log: (m: string) => void): Promise<boolean> {
     if (Inventory.countById(HERO_ID.ICE_GLOVES) > 0) {
         return true;
     }
-    if (!(await Traversal.walkResilient(HERO_TILE.ICE_QUEEN, { radius: 3, attempts: 2, timeoutMs: 180_000, log }))) {
-        log('could not reach the Ice Queen; the rockslide needs 50 Mining and a usable pickaxe');
-        return false;
+    return (dropOf(HERO_ID.ICE_GLOVES) !== null || await runOpenFight(ICE_QUEEN_FIGHT, style, ICE_QUEEN_GROUND, log))
+        && takeDrop(HERO_ID.ICE_GLOVES, log);
+}
+
+/** The kit, pickaxe, food and runes the Ice Queen takes, then the fight. */
+function iceQueenStep(snap: QuestSnapshot, mining: number): QuestStep {
+    const kit = kittedSupplies(snap, ICE_QUEEN_FIGHT, undefined, [foodName(), ...questPickaxes.map(({ name }) => name)].map(name => name.toLowerCase()));
+    if (kit) return kit;
+    const style = fightStyle(snap, ICE_QUEEN_FIGHT);
+    const armed = style === 'melee' ? combatKitStep(snap) : null;
+    if (armed) return armed;
+    const pickaxe = pickaxeAt(snap, mining);
+    if (pickaxe) return pickaxe;
+    if (heldFood(snap) < FOOD_TARGET) {
+        return { kind: 'withdraw', items: [{ name: foodName(), qty: FOOD_TARGET }] };
     }
-    const won = await fight({
-        what: 'Ice Queen',
-        target: () => iceQueen(),
-        won: () => iceQueen() === null || glovesOnFloor() !== null,
-        protect: 'melee',
-        guard: ICE_QUEEN_TICKS
-    }, log);
-    if (!won) {
-        return false;
-    }
-    const drop = glovesOnFloor();
-    if (!drop) {
-        log('the Ice Queen is down but no ice gloves are on the floor');
-        return false;
-    }
-    if (!(await drop.interact('Take'))) {
-        return false;
-    }
-    return Execution.delayUntil(() => Inventory.countById(HERO_ID.ICE_GLOVES) > 0, 8_000);
+    return customStep(`${style === 'cast' ? 'shoot' : 'kill'} the Ice Queen for her gloves`, log => killIceQueen(style, log));
 }
 
 // Why: every ferry lands on the deck at level 1 and the Gangplank loc is absent from the scene for a tick or 2 after the region change, so an early click leaves the bot aboard with `onEntrana` false.
@@ -232,16 +221,7 @@ export function featherStep(snap: QuestSnapshot): QuestStep | null {
         }
         const mining = Skills.level('mining');
         if (mining < 50) return waitStep('50 Mining is required to clear the Ice Queen rockslide');
-        const kit = combatKitStep(snap);
-        if (kit) {
-            return kit;
-        }
-        const pickaxe = pickaxeAt(snap, mining);
-        if (pickaxe) return pickaxe;
-        if (heldFood(snap) < FOOD_TARGET) {
-            return { kind: 'withdraw', items: [{ name: foodName(), qty: FOOD_TARGET }] };
-        }
-        return customStep('kill the Ice Queen for her gloves', killIceQueen);
+        return iceQueenStep(snap, mining);
     }
     if (hasEntranaSpillover(snap)) {
         return { kind: 'deposit', keep: entranaKeep(), bank: HERO_TILE.DRAYNOR_BANK, exactKeep: true };

@@ -1,12 +1,13 @@
 import { customStep as custom, decideJournalStage, talkTo } from '../../engine/questSteps.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
+import { PACKED_FOODS } from '../../food.js';
 import { BLOOM_MAX_COST, DREZEL, inGrotto, NS_HOPS, NS_ID, NS_STAGE } from './areas.js';
 import { askToHelp, bloomWithScroll, feedStones, journalLeg, mirrorLeg, solvePuzzle, talkFilliman } from './camp.js';
-import { bloomWithSickle, fillPouch, killGhast } from './ghasts.js';
+import { bloomWithSickle, fillPouch, ghastSupplies, killGhast } from './ghasts.js';
 import { blessSickle, enterGrotto, exitAfterQuest, leaveGrotto, rechargePrayer, replacePouch, talkInGrotto } from './grotto.js';
 import { NS_FLAG, readDruidProgress } from './journal.js';
-import { amulet, bankedId, heldId, NS_TOOLS, sickleStep } from './supplies.js';
+import { amulet, bankedId, heldId, NS_TOOLS, sickleStep, swampRations } from './supplies.js';
 
 const GHOST_TOPIC = "I'm wearing an amulet of ghost speak!";
 const ANOTHER_SCROLL = 'Could I have another bloom scroll please?';
@@ -44,14 +45,18 @@ function ritual(snap: QuestSnapshot): QuestStep {
 }
 
 /** Bloom, fill, hunt, the loop the last 4 stages share. */
-function ghastLoop(snap: QuestSnapshot): QuestStep {
+function ghastLoop(snap: QuestSnapshot, stage: number): QuestStep {
     if (heldId(snap, NS_ID.SICKLE_BLESSED) === 0) {
         return heldId(snap, NS_ID.SICKLE) > 0
             ? custom('bless the sickle', blessSickle)
             : (sickleStep(snap) ?? custom('bless the sickle', blessSickle));
     }
+    const supplies = ghastSupplies(snap, stage);
+    if (supplies) {
+        return supplies;
+    }
     if (heldId(snap, NS_ID.POUCH) > 0) {
-        return custom('kill a ghast', killGhast);
+        return custom('kill a ghast', killGhast(snap));
     }
     if (heldId(snap, NS_ID.POUCH_EMPTY) === 0) {
         if (!snap.bankKnown) {
@@ -85,6 +90,11 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
     if (wearing) {
         return outside(snap, wearing);
     }
+    // Why: from the ritual on the account goes from the camp to the grotto and back with no bank between, and the next one is packed for the ghasts.
+    const rations = stage < NS_STAGE.PERFORMED_RITUAL ? swampRations(snap) : null;
+    if (rations) {
+        return rations;
+    }
     if (stage === NS_STAGE.NOT_STARTED) {
         return outside(snap, talkTo(DREZEL));
     }
@@ -111,11 +121,9 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
             return custom('enter the grotto', enterGrotto);
         case NS_STAGE.ENTERED_GROTTO:
             return custom('watch the transformation', log => talkInGrotto(THANKS, log));
+        // Why: the sickle is fetched from a bank or cast beside one, so the ghasts are packed for on the way back with it.
         case NS_STAGE.FULL_TRANSFORM: {
-            if (heldId(snap, NS_ID.SICKLE) > 0 || heldId(snap, NS_ID.SICKLE_BLESSED) > 0) {
-                return custom('hand over the sickle', log => talkInGrotto(THANKS, log));
-            }
-            const fetch = sickleStep(snap);
+            const fetch = sickleStep(snap) ?? ghastSupplies(snap, stage);
             return fetch ? outside(snap, fetch) : custom('hand over the sickle', log => talkInGrotto(THANKS, log));
         }
         case NS_STAGE.BLESSED_SICKLE:
@@ -124,7 +132,7 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         case NS_STAGE.ADDED_POUCH:
         case NS_STAGE.KILLED_GHAST1:
         case NS_STAGE.KILLED_GHAST2: {
-            const step = ghastLoop(snap);
+            const step = ghastLoop(snap, stage);
             return step.kind === 'custom' && step.run === replacePouch ? step : outside(snap, step);
         }
         case NS_STAGE.KILLED_GHAST3:
@@ -140,6 +148,9 @@ export const druidspirit: QuestModule = {
     bank: 'nearest',
     tools: [...NS_TOOLS],
     ownsInventory: true,
+    // Why: the road and the ghasts pack what they take, and a quest that eats is otherwise given eight rations before it starts.
+    food: 0,
+    sustain: { foods: PACKED_FOODS, eatBelowHp: 0.5 },
     hops: NS_HOPS,
     readProgress: readDruidProgress,
     exit: exitAfterQuest,

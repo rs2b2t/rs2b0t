@@ -1,7 +1,7 @@
 // docs/reference/quest-fight-model.md
 import { runesPerCast } from '../../../combat/CombatStyleLogic.js';
 import { MIN_EAT_HP, foodForms, foodHealAmount } from '../../../combat/food.js';
-import { PRAYER_FLOOR, PROTECT_LEVEL } from '../prayer.js';
+import { FLICK_FLOOR, PRAYER_FLOOR, PROTECT_LEVEL } from '../prayer.js';
 import { DEFAULT_ATTACK_TICKS, foeAttackParts, foePeakHit, meleeExchange, type Fighter, type Foe } from './melee.js';
 
 /** Why: rolls, and the bonuses a caller leaves out, only make the fight cheaper than priced; a quarter matches the logged fights. */
@@ -16,6 +16,8 @@ export const CAST_TICKS = 5;
 const CAST_DAMAGE_DIVISOR = 2.6;
 /** One prayer point per 5 ticks under a 12-drain prayer with no prayer bonus (`prayer.rs2`). */
 export const PRAYER_DRAIN_TICKS = 5;
+/** Why: a flicked prayer is up through its drain tick only while the foe's beat is unknown, so it is priced at a quarter of a held one. */
+const FLICK_DRAIN_TICKS = 4 * PRAYER_DRAIN_TICKS;
 export const FOE_EAT_MAX_HITS = 2;
 
 /** `magic_combat_spells.dbrow` maxhit, by spell name. */
@@ -41,6 +43,8 @@ export interface PrayerSupply {
     points: number;
     level: number;
     doses: number;
+    /** Flicked on the foe's beat instead of held. */
+    flicked?: boolean;
 }
 
 export interface FightSimInput {
@@ -98,6 +102,8 @@ export function simulateFight(input: FightSimInput): FightSimResult {
     const bites = [...input.bites];
     const prayer = input.prayer ? { ...input.prayer } : undefined;
     const protects = prayer !== undefined && prayer.level >= PROTECT_LEVEL.melee;
+    const drainTicks = prayer?.flicked ? FLICK_DRAIN_TICKS : PRAYER_DRAIN_TICKS;
+    const doseAt = prayer?.flicked ? FLICK_FLOOR : PRAYER_FLOOR;
     let foeHp = input.foeHp && input.foeHp > 0 ? input.foeHp : input.foe.hitpoints;
     let hp = input.hp;
     let phase = 0;
@@ -114,7 +120,7 @@ export function simulateFight(input: FightSimInput): FightSimResult {
             eatReady = t + EAT_GAP_TICKS;
             nextAct = Math.max(nextAct, t) + BITE_TICKS;
         } else {
-            if (protects && prayer.points <= PRAYER_FLOOR && prayer.doses > 0) {
+            if (protects && prayer.points <= doseAt && prayer.doses > 0) {
                 prayer.points = Math.min(prayer.points + prayerDosePoints(prayer.level), prayer.level);
                 prayer.doses--;
             }
@@ -132,7 +138,7 @@ export function simulateFight(input: FightSimInput): FightSimResult {
             return res;
         }
         const praying = protects && prayer.points > 0;
-        if (praying && ++prayedTicks % PRAYER_DRAIN_TICKS === 0) prayer.points--;
+        if (praying && ++prayedTicks % drainTicks === 0) prayer.points--;
         if (t % foeTicks === 0) hp -= (praying ? parts.zap : parts.melee + parts.zap) * scale;
         if (!(praying && input.protectExtra)) hp -= extra;
         if (t % foeTicks === 0 || extra > 0) {
@@ -249,7 +255,7 @@ export function meleePhase(p: Fighter, foe: Foe): FightPhase | null {
     if (p.attack <= 0 || p.strength <= 0) return null;
     const x = meleeExchange(p, foe);
     if (x.ourPerSwing <= 0) return null;
-    return { name: 'melee', perAction: x.ourPerSwing, actionTicks: Math.max(p.attackTicks ?? DEFAULT_ATTACK_TICKS, DEFAULT_ATTACK_TICKS), actions: 0 };
+    return { name: 'melee', perAction: x.ourPerSwing, actionTicks: Math.max(p.attackTicks ?? DEFAULT_ATTACK_TICKS, p.shoots ? 1 : DEFAULT_ATTACK_TICKS), actions: 0 };
 }
 
 export function spellsOf(plan: readonly FightPhase[]): string {

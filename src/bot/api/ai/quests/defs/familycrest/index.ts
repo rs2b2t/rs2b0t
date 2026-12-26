@@ -43,6 +43,7 @@ import {
     FC_FOODS,
     foodTopUp,
     fromBank,
+    goldRations,
     hasPickaxe,
     hasWeapon,
     held,
@@ -399,7 +400,7 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
             if (pickaxe) {
                 return pickaxe;
             }
-            const food = foodTopUp(snap, 10, LEG_BANK.mine);
+            const food = foodTopUp(snap, goldRations(snap), LEG_BANK.mine);
             if (food) {
                 return food;
             }

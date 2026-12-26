@@ -10,10 +10,13 @@ import { Inventory } from '../../inventory/Inventory.js';
 import { Npcs, type Npc } from '../../npcs/Npcs.js';
 import { bodyOrigin } from '../../combat/hunting/logic.js';
 import { AUTO_TOGGLE_COM } from '../../combat/CombatStyleLogic.js';
+import { SPELL_DB } from '../../../data/spelldb.js';
 import { Autocast } from '../../magic/Autocast.js';
 import { Skills } from '../../skills/Skills.js';
 import { Sustain } from '../../sustain/Sustain.js';
 import { Traversal } from '../../walking/Traversal.js';
+import { spoilsSpells } from './fight/melee.js';
+import { renewProtection } from './prayer.js';
 import { strikeSpell } from './strike.js';
 
 export const ARENA_COVER = new Tile(2594, 3167, 0);
@@ -38,7 +41,15 @@ export function castFromCover(spot: Tile, target: Npc): boolean {
     return Reachability.lineOfSight(spot, tile, target.size);
 }
 
-export async function readyStrikes(log: (m: string) => void): Promise<boolean> {
+/** The Strike the pack and the worn staff pay for; null when none. */
+export const castableStrike = (): string | null =>
+    strikeSpell(Skills.effective('magic'), rune => Inventory.count(rune), Equipment.items().flatMap(item => item.name ? [item.name] : []));
+
+/** The rune a spell burns besides its elements, which no staff stands in for; its count drops as the spell goes off. */
+export const spentRune = (spell: string): string => SPELL_DB[spell]!.runes[0]!.rune;
+
+/** Autocast and retaliation off, and nothing worn that spoils a spell. */
+export async function readyToCast(log: (m: string) => void): Promise<boolean> {
     Game.setAutoRetaliate(false);
     if (!(await Execution.delayUntilTicks(() => !Game.autoRetaliateOn(), 5))) return false;
     if (Autocast.armed()) {
@@ -47,11 +58,13 @@ export async function readyStrikes(log: (m: string) => void): Promise<boolean> {
         if (!(await Execution.delayUntilTicks(() => !Autocast.armed(), 5))) return false;
     }
     for (const item of Equipment.items()) {
-        if (!item.name || /staff|amulet|cape|leather gloves|leather boots|robe|wizard/i.test(item.name)) continue;
+        if (!item.name || !spoilsSpells(item.id)) continue;
         if (!(await Equipment.unequip(item.name))) { log(`need room to remove ${item.name} before casting`); return false; }
     }
-    return strikeSpell(Skills.effective('magic'), rune => Inventory.count(rune), Equipment.items().flatMap(item => item.name ? [item.name] : [])) !== null;
+    return true;
 }
+
+export const readyStrikes = async (log: (m: string) => void): Promise<boolean> => await readyToCast(log) && castableStrike() !== null;
 
 export async function takeStrikeCover(spot: Tile, log: (m: string) => void, lureTarget?: () => Npc | null): Promise<boolean> {
     if (atCover(spot) && !lureTarget) return true;
@@ -70,11 +83,11 @@ export async function takeStrikeCover(spot: Tile, log: (m: string) => void, lure
     return atCover(spot);
 }
 
-export async function castStrike(spot: Tile, target: Npc, log: (m: string) => void): Promise<boolean> {
+export async function castStrike(spot: Tile, target: Npc, log: (m: string) => void, spell = castableStrike()): Promise<boolean> {
     if (EventSignal.pending() || Game.autoRetaliateOn() || !atCover(spot) || !castFromCover(spot, target)) return false;
-    const spell = strikeSpell(Skills.effective('magic'), rune => Inventory.count(rune), Equipment.items().flatMap(item => item.name ? [item.name] : []));
     if (!spell) { log('out of Strike runes; holding cover'); return false; }
-    const before = Inventory.count('Mind rune');
+    const rune = spentRune(spell);
+    const before = Inventory.count(rune);
     let settled = false;
     let returning = false;
     try {
@@ -87,11 +100,14 @@ export async function castStrike(spot: Tile, target: Npc, log: (m: string) => vo
                 return false;
             }
             const current = Npcs.all().find(npc => npc.index === target.index && npc.id === target.id);
-            if (Game.autoRetaliateOn() || Autocast.armed() || (current && !castFromCover(spot, current))) {
+            const blind = current !== undefined && !castFromCover(spot, current);
+            const spent = Inventory.count(rune) < before;
+            if (Game.autoRetaliateOn() || Autocast.armed() || (blind && !spent)) {
                 Game.setAutoRetaliate(false);
                 return false;
             }
-            if (tick >= 5 && Inventory.count('Mind rune') < before) { settled = true; return true; }
+            if (spent) renewProtection();
+            if (spent && (tick >= 5 || blind)) { settled = true; return true; }
             await Execution.delayTicks(1);
         }
         return false;

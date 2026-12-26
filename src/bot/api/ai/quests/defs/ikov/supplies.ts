@@ -17,8 +17,9 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import { Reachability } from '../../../../../event/webwalk/geometry/Reachability.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { heldId } from '../../exec/prompts.js';
+import { kitStep } from '../../kit.js';
 import { IKOV_BOWS, IKOV_FOODS, IKOV_LOC, IKOV_NAME, IKOV_NPC, IKOV_OBJ, IKOV_TILE, ROOTS_WANTED } from './areas.js';
-import { meleeWeaponStep, rangedArmourStep } from './gear.js';
+
 
 /** Worn right hand: the slot a weapon occupies. */
 const WEAPON_SLOT = 3;
@@ -32,7 +33,7 @@ const FARM_ARROWS = 20;
 const AXE_GP = 300;
 const CHOP_MS = 120_000;
 const PICK_MS = 20_000;
-const KILL_MS = 60_000;
+const KILL_MS = 120_000;
 const HOB_RADIUS = 20;
 /** Hitpoints fraction at which an unfed farm walks away rather than finishing the kill. */
 const FLEE_HP = 0.45;
@@ -157,21 +158,24 @@ function sceneReachable(tile: { x: number; z: number; level: number }): boolean 
 }
 
 /** Low enough that the next 2 hits could land the bot in Lumbridge, with no food to stop them. */
-function starving(): boolean {
+export function starving(): boolean {
     const max = Skills.level('hitpoints');
     return max > 0
         && Skills.effective('hitpoints') <= max * FLEE_HP
         && !IKOV_FOODS.some(food => Inventory.contains(food));
 }
 
+// Why: the camp's nine unarmed ones, level 28 on 29 hitpoints, drop a root as often as the level 42 one among them on his 49, so he is left alone until he comes for the account.
 function hobgoblin(): Npc | null {
-    return Npcs.query()
+    const camp = Npcs.query()
         .where(n => n.id === IKOV_NPC.HOBGOBLIN_ARMED || n.id === IKOV_NPC.HOBGOBLIN_UNARMED)
         .action('Attack')
         .where(n => !n.targetsAnotherPlayer())
         .where(n => sceneReachable(n.tile()))
         .within(HOB_RADIUS)
-        .nearest();
+        .results()
+        .sort((a, b) => a.distance() - b.distance());
+    return camp.find(n => n.targetsMe()) ?? camp.find(n => n.id === IKOV_NPC.HOBGOBLIN_UNARMED) ?? camp[0] ?? null;
 }
 
 async function takeRoot(log: (m: string) => void): Promise<boolean> {
@@ -259,17 +263,12 @@ function armedForMelee(): boolean {
     return worn.some(item => item.slot === AMMO_SLOT && item.count >= FARM_ARROWS);
 }
 
-// Why: the crossing kit leaves the bot bare-handed against level-42 hobgoblins, and the axe the yew was cut with is banked and is a weapon.
+// Why: the crossing kit leaves the bot bare-handed against the hobgoblins, and the axe the yew was cut with is banked and is a weapon.
 function armForTheFarm(snap: QuestSnapshot): QuestStep | null {
     // Why: a spent bow still fills the weapon slot, so it comes off before anything is picked to replace it.
     const bow = IKOV_BOWS.find(bow => snap.wornIds?.has(bow.id));
     if (bow && !armedForMelee()) {
         return { kind: 'custom', name: 'stow the empty bow', run: () => Equipment.unequip(bow.name) };
-    }
-    // Why: the best weapon in the bank beats the axe the yew was cut with.
-    const better = meleeWeaponStep(snap);
-    if (better) {
-        return better;
     }
     // Why: an armed bot keeps whatever it's already holding.
     if (armedForMelee()) {
@@ -309,7 +308,7 @@ function rootStep(snap: QuestSnapshot): QuestStep {
     if (held > 0 && (banked + held >= ROOTS_WANTED || (snap.freeSlots ?? 28) <= 2)) {
         return { kind: 'deposit', keep: [...IKOV_FOODS, 'coins'], keepIds: [...UNBANKABLE_IDS], exactKeep: true };
     }
-    const arm = rangedArmourStep(snap) ?? armForTheFarm(snap) ?? restockStep(snap, FARM_FOOD, FARM_FOOD_FLOOR);
+    const arm = kitStep(snap) ?? armForTheFarm(snap) ?? restockStep(snap, FARM_FOOD, FARM_FOOD_FLOOR);
     if (arm) return arm;
     if (!heldFood(snap)) {
         if (snap.tile && IKOV_TILE.HOBGOBLINS.distanceTo(snap.tile) <= HOB_RADIUS) {

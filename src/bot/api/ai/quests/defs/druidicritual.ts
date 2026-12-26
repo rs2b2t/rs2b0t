@@ -1,20 +1,23 @@
 import { customStep, talkTo, waitForJournal, waitStep } from '../engine/questSteps.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
-import { findSceneTarget } from '../exec/prompts.js';
+import { EventSignal } from '../../../execution/EventSignal.js';
 import { Execution } from '../../../execution/Execution.js';
 import { Game } from '../../../game/Game.js';
 import Tile from '../../../../geometry/Tile.js';
 import { Inventory } from '../../../inventory/Inventory.js';
 import { Quests } from '../../../ui/questlog/Quests.js';
-import { GroundItems } from '../../../grounditems/GroundItems.js';
 import { Locs } from '../../../locs/Locs.js';
 import { Npcs } from '../../../npcs/Npcs.js';
+import { Sustain } from '../../../sustain/Sustain.js';
 import { Traversal } from '../../../walking/Traversal.js';
 import { DirectNavigator } from '../../../../event/webwalk/DirectNavigator.js';
 import { questRecord } from '../data/quests.js';
 import { bankedName as banked, hasName as held } from '../engine/snapshotItems.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { walkWithHops, type LadderHop, type NpcStop } from '../exec/primitives.js';
+import { PACKED_FOODS, roadRations } from '../food.js';
+import { meleeKit } from '../kit.js';
+import { FALADOR_WEST_BANK, huntStep, MEAT_NAMES, RITUAL_MEATS, ROUND_KIT, type RitualMeat } from './druidicritual/meats.js';
 
 export const DRUIDIC_RITUAL_STAGE = {
     NOT_STARTED: 0,
@@ -67,14 +70,15 @@ const SANFEW: NpcStop = {
     prefer: ["I've been sent to help purify the Varrock stone circle.", "Ok, I'll do that then."]
 };
 
-const FALADOR_WEST_BANK = new Tile(2946, 3369, 0);
 const DUNGEON_SURFACE = new Tile(2885, 3397, 0);
 const DUNGEON_LADDER = new Tile(2884, 9797, 0);
 const CAULDRON_DOOR_OUTSIDE = new Tile(2888, 9831, 0);
 const CAULDRON_DOOR_INSIDE = new Tile(2890, 9831, 0);
-const CAULDRON_INSIDE = new Tile(2892, 9831, 0);
 const CAULDRON_ID = 2142;
 const SUIT_OF_ARMOUR_ID = 453;
+/** Clicks before the prison door counts as stuck. */
+const DOOR_CLICKS = 6;
+const DOOR_TICKS = 4;
 
 const DRUIDIC_RITUAL_HOPS: LadderHop[] = [
     {
@@ -90,24 +94,6 @@ const DRUIDIC_RITUAL_HOPS: LadderHop[] = [
         arrive: new Tile(2884, 3397, 0)
     }
 ];
-
-interface RitualMeat {
-    raw: string;
-    enchanted: string;
-    npc: string;
-    npcId: number;
-    anchor: Tile;
-}
-
-// All 4 NPCs have a guaranteed raw-meat drop; the order is one continuous route from Falador through Lumbridge.
-const RITUAL_MEATS: readonly RitualMeat[] = [
-    { raw: 'Raw bear meat', enchanted: 'Enchanted bear', npc: 'Bear', npcId: 105, anchor: new Tile(3159, 3233, 0) },
-    { raw: 'Raw rat meat', enchanted: 'Enchanted rat', npc: 'Giant rat', npcId: 87, anchor: new Tile(3206, 3175, 0) },
-    { raw: 'Raw chicken', enchanted: 'Enchanted chicken', npc: 'Chicken', npcId: 41, anchor: new Tile(3228, 3298, 0) },
-    { raw: 'Raw beef', enchanted: 'Enchanted beef', npc: 'Cow', npcId: 81, anchor: new Tile(3243, 3295, 0) }
-];
-
-const KEEP_ITEMS = RITUAL_MEATS.flatMap(meat => [meat.raw.toLowerCase(), meat.enchanted.toLowerCase()]);
 
 type DruidicRitualArea = 'dungeon' | 'mainland' | 'unknown';
 
@@ -127,86 +113,45 @@ function acquisitionSpace(snap: QuestSnapshot, slots: number): QuestStep | null 
     if (snap.freeSlots === undefined || snap.freeSlots >= slots) {
         return null;
     }
-    const hasSpillover = [...snap.inv.keys()].some(name => !KEEP_ITEMS.includes(name));
+    const keep = [...ROUND_KIT, ...meleeKit(snap).map(({ name }) => name.toLowerCase())];
+    const hasSpillover = [...snap.inv.keys()].some(name => !keep.includes(name));
     return {
         kind: 'deposit',
         // If only ritual items fill the pack, bank every form and withdraw 1 per species next pass.
-        keep: hasSpillover ? KEEP_ITEMS : [],
+        keep: hasSpillover ? keep : [],
         bank: FALADOR_WEST_BANK,
         exactKeep: true
     };
 }
 
-async function takeMeatDrop(meat: RitualMeat): Promise<boolean> {
-    const drop = GroundItems.query().name(meat.raw).within(15).nearest();
-    if (!drop || !(await drop.interact('Take'))) {
-        return false;
-    }
-    return Execution.delayUntil(() => Inventory.contains(meat.raw), 8000);
-}
-
-async function huntMeat(meat: RitualMeat, log: (message: string) => void): Promise<boolean> {
-    if (Inventory.contains(meat.raw) || Inventory.contains(meat.enchanted)) {
-        return true;
-    }
-    if (await takeMeatDrop(meat)) {
-        return true;
-    }
-    if (!(await Traversal.walkResilient(meat.anchor, { radius: 7, attempts: 3, timeoutMs: 180_000, log }))) {
-        return false;
-    }
-    if (await takeMeatDrop(meat)) {
-        return true;
-    }
-    if (Game.inCombat()) {
-        await Execution.delayUntil(() => !Game.inCombat(), 120_000);
-        return takeMeatDrop(meat);
-    }
-    const target = await findSceneTarget(() => Npcs.query()
-        .where(n => n.id === meat.npcId && !n.inCombat && !n.targetsAnotherPlayer())
-        .action('Attack')
-        .within(15)
-        .nearest(), 2);
-    if (!target) {
-        log(`waiting for an available ${meat.npc} at the guaranteed ${meat.raw} source`);
-        return false;
-    }
-    Game.setCombatStyle('strength');
-    log(`attacking ${meat.npc} for ${meat.raw}`);
-    if (!(await target.interact('Attack'))) {
-        return false;
-    }
-    await Execution.delayUntil(() => GroundItems.query().name(meat.raw).within(15).nearest() !== null || !target.valid(), 120_000);
-    return takeMeatDrop(meat);
-}
-
-function inCauldronRoom(): boolean {
+/** Whether the account is east of the prison door's line; the cauldron's room is one tile further in. */
+function inCauldronRoom(fromX = CAULDRON_DOOR_INSIDE.x): boolean {
     const tile = Game.tile();
-    return tile !== null && tile.x >= 2890 && tile.x <= 2896 && tile.z >= 9827 && tile.z <= 9835;
+    return tile !== null && tile.x >= fromX && tile.x <= 2896 && tile.z >= 9827 && tile.z <= 9835;
 }
 
-async function fightLivingSuit(log: (message: string) => void): Promise<boolean> {
-    const suit = Npcs.query()
-        .where(n => n.id === SUIT_OF_ARMOUR_ID)
-        .action('Attack')
-        .within(10)
-        .nearest();
-    if (!suit) {
-        return false;
-    }
-    if (!Game.inCombat()) {
-        if (!(await suit.interact('Attack'))) {
-            log('could not attack the animated Suit of armour — yielding safely');
-            return true;
+// Why: from outside, the door's script wakes the northern suit on one click and the southern one on the next, and opens on the one after with both awake; it never asks whether they fell.
+/** Clicks the prison door until it lets the account in, past the suits of armour the first clicks wake. */
+async function openPrisonDoor(log: (message: string) => void): Promise<boolean> {
+    const door = () => Locs.query().name('Prison door').action('Open').within(5).nearest();
+    const awake = (): number => Npcs.all().filter(npc => npc.id === SUIT_OF_ARMOUR_ID && npc.distance() <= 10).length;
+    const through = (): boolean => inCauldronRoom(CAULDRON_DOOR_INSIDE.x - 1);
+    for (let click = 0; click < DOOR_CLICKS && !EventSignal.pending(); click++) {
+        await Sustain.run();
+        const suits = awake();
+        if (!(await door()?.interact('Open'))) {
+            await Execution.delayTicks(1);
+            continue;
         }
-        if (!(await Execution.delayUntil(() => Game.inCombat() || !suit.valid(), 5000))) {
-            log('the animated Suit of armour did not engage — yielding safely');
-            return true;
+        await Execution.delayUntilTicks(() => through() || awake() > suits, DOOR_TICKS);
+        if (through()) {
+            // Why: the double-door script first moves an outside player onto the threshold, and the open leaf closes 3 server ticks later.
+            await DirectNavigator.walkTo(CAULDRON_DOOR_INSIDE, 0, 3000);
+            return inCauldronRoom();
         }
     }
-    log('defeating the animated Suit of armour guarding the cauldron');
-    await Execution.delayUntil(() => !Game.inCombat() || !suit.valid(), 120_000);
-    return true;
+    log(`the Prison door before the Cauldron of Thunder did not open in ${DOOR_CLICKS} clicks`);
+    return false;
 }
 
 async function enterCauldronRoom(log: (message: string) => void): Promise<boolean> {
@@ -222,42 +167,7 @@ async function enterCauldronRoom(log: (message: string) => void): Promise<boolea
             return false;
         }
     }
-    if (await fightLivingSuit(log)) {
-        return false;
-    }
-    const door = Locs.query().name('Prison door').action('Open').within(5).nearest();
-    if (door) {
-        log('opening the Prison door guarding the Cauldron of Thunder');
-        if (!(await door.interact('Open'))) {
-            return false;
-        }
-        await Execution.delayUntil(
-            () =>
-                inCauldronRoom() ||
-                Npcs.query()
-                    .where(n => n.id === SUIT_OF_ARMOUR_ID)
-                    .within(10)
-                    .nearest() !== null ||
-                Locs.query().name('Prison door').action('Open').within(5).nearest() === null,
-            8000
-        );
-        if (
-            Npcs.query()
-                .where(n => n.id === SUIT_OF_ARMOUR_ID)
-                .within(10)
-                .nearest() !== null
-        ) {
-            return false;
-        }
-        if (Locs.query().name('Prison door').action('Open').within(5).nearest() !== null) {
-            return false;
-        }
-
-        // Why: the double-door script first moves an outside player onto the threshold, and the open leaf closes 3 server ticks later.
-        await DirectNavigator.walkTo(CAULDRON_DOOR_INSIDE, 0, 3000);
-        return inCauldronRoom();
-    }
-    return Traversal.walkResilient(CAULDRON_INSIDE, { radius: 1, attempts: 3, timeoutMs: 60_000, log });
+    return openPrisonDoor(log);
 }
 
 async function dipMeat(meat: RitualMeat, log: (message: string) => void): Promise<boolean> {
@@ -331,13 +241,12 @@ function stageTwo(snap: QuestSnapshot): QuestStep {
             const space = acquisitionSpace(snap, withdraw.length);
             return space ?? { kind: 'withdraw', items: withdraw, bank: FALADOR_WEST_BANK };
         }
-        const space = acquisitionSpace(snap, 1);
-        const meat = missingHeld[0];
-        return space ?? { kind: 'custom', name: `hunt ${meat.npc} for ${meat.raw}`, run: log => huntMeat(meat, log) };
+        return acquisitionSpace(snap, 1) ?? huntStep(snap, missingHeld);
     }
 
     if (rawHeld) {
-        return { kind: 'custom', name: `dip ${rawHeld.raw} in the Cauldron of Thunder`, run: log => dipMeat(rawHeld, log) };
+        return roadRations(snap, FALADOR_WEST_BANK)
+            ?? { kind: 'custom', name: `dip ${rawHeld.raw} in the Cauldron of Thunder`, run: log => dipMeat(rawHeld, log) };
     }
     return waitStep('ritual meat state is incomplete');
 }
@@ -367,13 +276,21 @@ export function decide(snap: QuestSnapshot): QuestStep {
     return waitStep(`unrecognized Druidic Ritual stage ${snap.stage}`);
 }
 
+// Why: the skeletons on the way to the cauldron and the suits at its door are walked past, and a blow answered turns the account back to them.
+/** Whether the account is in the dungeon or on its way there. */
+const passesFoes = (snap: QuestSnapshot): boolean => druidicRitualArea(snap.tile) === 'dungeon'
+    || (snap.stage === DRUIDIC_RITUAL_STAGE.SPOKEN_TO_SANFEW && RITUAL_MEATS.every(meat => heldForm(snap, meat)));
+
 export const druidicritual: QuestModule = {
     record: questRecord('druid'),
     hops: DRUIDIC_RITUAL_HOPS,
     bank: FALADOR_WEST_BANK,
     grind: ['Bear', 'Giant rat', 'Chicken', 'Cow', 'Suit of armour'],
-    tools: KEEP_ITEMS,
+    tools: MEAT_NAMES,
     ownsInventory: true,
+    pray: { protect: 'melee', optional: true },
+    sustain: { foods: PACKED_FOODS, eatBelowHp: 0.5 },
+    autoRetaliate: snap => !passesFoes(snap),
     readStage: readDruidicRitualStage,
     decide
 };

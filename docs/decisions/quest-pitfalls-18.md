@@ -86,6 +86,18 @@ supply half.
   oil the strike exists for, comes back to a broken altar, so the light step
   builds it back rather than reporting it missing, and the oil goes into the flame
   before anything optional does.
+- **A Loar Shade is a fight to pack for, and the pack comes from 200 tiles away.** It is
+  level 40 with 38 hitpoints and hits up to 4 in melee, one at a time, as the town is
+  single-way. With the best sword of the level and no armour it takes 6 lobsters at 20,
+  4 at 30 and none from 40, and none from level 5 with Protect from Melee to flick.
+  Magic 5 throws Strikes at it on food from 10 hitpoints. So food for the five is drawn
+  at the bank before the swamp, and the town is left again only by an account whose pack
+  loses to the next one.
+- **The shades hunt through the rebuild too.** Building stops while the account fights
+  back, so the two long legs at the altar flick Protect from Melee and eat when two of a
+  shade's hits would kill; the first version waited for twelve hitpoints missing, which
+  on a bar of fifteen is one hit from death. A bite the host holds back because it would
+  overheal is no reason to leave the wall alone either.
 - **`~addxp` takes plain xp.** The `stat_advance` it wraps takes the engine's
   internal tenths, and the debugproc multiplies for you; passing tenths yourself
   lands 46 where 70 was wanted, and the harness reads the level back rather than

@@ -1,18 +1,14 @@
 import { customStep, waitStep } from '../../engine/questSteps.js';
-import { CANT_REACH, GameMessages } from '../../../../chatbox/gameMessages.js';
-import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
-import { Game } from '../../../../game/Game.js';
-import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
-import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
-import { Sustain } from '../../../../sustain/Sustain.js';
-import { Traversal } from '../../../../walking/Traversal.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { bankedId, heldId, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
+import { dropOf, runOpenFight, takeDrop } from '../../exec/openFight.js';
 import { promptLoc } from '../../exec/prompts.js';
+import { styleNow, type FightStyle } from '../../fight/style.js';
 import { BARAEK, RELDO, SOA_ID, SOA_LOC, SOA_TILE, STRAVEN_HANDIN, STRAVEN_JOIN } from './areas.js';
 import { ArravConfig } from './config.js';
+import { gangSupplies, JONNY } from './fights.js';
 import { enterHideout, enterPhoenixInner, leaveHideout, openContainer, talkInHideout, talkUntil, walkAndTalk } from './hideout.js';
 import { SOA_STAGE } from './journal.js';
 import { liveItem, modalSaid } from './state.js';
@@ -21,9 +17,8 @@ import { liveItem, modalSaid } from './state.js';
 const BRIBE_GP = 20;
 const COIN_FLOAT = 500;
 
-const JONNY_NPC = 645;
-const KILL_MS = 60_000;
-const WALK_MS = 120_000;
+/** Ticks for an account of level 1 with no weapon, and as many again. */
+const JONNY_TICKS = 600;
 
 // Why: the chest lines land as a main modal from `~objbox` / `~mesbox`, so they never reach the chat.
 const CHEST_EMPTY = /the chest is empty/i;
@@ -64,49 +59,15 @@ export async function readBook(log: (m: string) => void): Promise<boolean> {
     return true;
 }
 
-function jonny(): Npc | null {
-    return Npcs.query().where(n => n.id === JONNY_NPC).nearest();
-}
+// Why: the food he was fought on is part of what a small account packs for him, so the report is picked up in the same step and not after another trip to the bank.
 
-/** Jonny is level 2 and drops the report unconditionally; his respawn is 74 ticks, so a missed window retries. */
-export async function killJonny(log: (m: string) => void): Promise<boolean> {
-    if (Inventory.countById(SOA_ID.REPORT) > 0) {
-        return true;
-    }
-    const drop = GroundItems.query().where(g => g.id === SOA_ID.REPORT).within(12).nearest();
-    if (drop) {
-        const mark = GameMessages.mark();
-        if (!(await drop.interact('Take'))) {
-            return false;
-        }
-        await Execution.delayUntil(() => Inventory.countById(SOA_ID.REPORT) > 0 || GameMessages.sawSince(mark, CANT_REACH), 6000);
-        return Inventory.countById(SOA_ID.REPORT) > 0;
-    }
-
-    const target = jonny();
-    if (!target) {
-        log('no Jonny the beard in the scene — walking to the Blue Moon Inn');
-        return Traversal.walkResilient(SOA_TILE.JONNY, { radius: 3, attempts: 3, timeoutMs: WALK_MS, log });
-    }
-    Game.setCombatStyle('strength');
-    if (!(await target.interact('Attack'))) {
+/** Kills Jonny and takes the report, which he drops every time; he is back after 74 ticks, so a missed one retries. */
+export async function killJonny(log: (m: string) => void, style: FightStyle = 'melee'): Promise<boolean> {
+    if (Inventory.countById(SOA_ID.REPORT) === 0 && dropOf(SOA_ID.REPORT) === null
+        && !(await runOpenFight(JONNY, style, { anchor: SOA_TILE.JONNY, radius: 6, guard: JONNY_TICKS }, log))) {
         return false;
     }
-    const deadline = performance.now() + KILL_MS;
-    while (performance.now() < deadline) {
-        await Sustain.run();
-        if (EventSignal.pending()) {
-            return false;
-        }
-        if (!jonny()) {
-            log('Jonny the beard died');
-            // Why: the report lands as a ground drop, and taking it is the next pass's work.
-            return true;
-        }
-        await Execution.delayTicks(1);
-    }
-    log(`Jonny outlived ${KILL_MS / 1000}s of combat`);
-    return false;
+    return takeDrop(SOA_ID.REPORT, log);
 }
 
 export async function joinPhoenixGang(log: (m: string) => void): Promise<boolean> {
@@ -217,7 +178,8 @@ export function phoenixStep(snap: QuestSnapshot): QuestStep {
             if (heldId(snap, SOA_ID.REPORT) > 0 || flags.has('report-held')) {
                 return customStep('hand the report to Straven', handInReport);
             }
-            return customStep('kill Jonny the beard for the report', killJonny);
+            return gangSupplies(snap, JONNY)
+                ?? customStep('kill Jonny the beard for the report', log => killJonny(log, styleNow(snap, JONNY)));
 
         case SOA_STAGE.PHOENIX_JOINED: {
             // Why: `[oploc1,phoenixopenchest]` and `~obj_gettotal` both count the bank, so a banked half or key is never re-issued and only a withdraw gets it back.

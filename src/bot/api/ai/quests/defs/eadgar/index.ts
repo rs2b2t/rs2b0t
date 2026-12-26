@@ -29,7 +29,9 @@ import {
     sourceLogs,
     withdraw
 } from './supplies.js';
+import { PROTECT_LEVEL } from '../../prayer.js';
 import { guarded, guardedTalk } from './travel.js';
+import { beatsGuards } from '../trollstronghold/fights.js';
 import { freeEadgar, hideParrot, sourceTrollPotion } from './trollheim.js';
 
 export { EADGAR_FLAG, EADGAR_QUEST, EADGAR_STAGE, parseEadgarJournal, readEadgarProgress } from './journal.js';
@@ -125,7 +127,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
     // Why: every Eadgar leg walks into a cave he is only standing in once his cell has been opened.
     if (!hasFlag(snap.progress, EADGAR_FLAG.EADGAR_FREED)) {
-        return prep() ?? guarded('free Mad Eadgar from the troll prison', freeEadgar);
+        return prep() ?? guarded('free Mad Eadgar from the troll prison', log => freeEadgar(beatsGuards(snap), log));
     }
 
     switch (stage) {
@@ -187,9 +189,8 @@ function warnEadgarReadiness(): string | null {
     if (Skills.level('thieving') < 30) {
         bits.push('Thieving 30 is what steals Cell key 2 if Mad Eadgar still needs freeing');
     }
-    const combat = Math.min(Skills.level('attack'), Skills.level('strength'), Skills.level('defence'));
-    if (combat < 40 || Skills.level('hitpoints') < 40) {
-        bits.push(`combat looks light for the troll pass (att/str/def≈${combat}, hp=${Skills.level('hitpoints')})`);
+    if (Skills.level('prayer') < PROTECT_LEVEL.missiles) {
+        bits.push(`Prayer ${PROTECT_LEVEL.missiles} would stop the rocks the trolls on the mountain throw; below it each crossing costs food`);
     }
     return bits.length > 0 ? `Eadgar's Ruse: ${bits.join('; ')}` : null;
 }

@@ -5,6 +5,9 @@ import { FOOD_FLOAT, QUEST_FOOD_ITEMS, rationLoadout } from '../../food.js';
 export const isBossFood = (name: string): boolean => foodHealAmount(name) >= 12;
 export const BOSS_FOOD = QUEST_FOOD_ITEMS.filter(item => isBossFood(item.name));
 
+/** Pieces that are enough to go on with once inside, where making up the rest costs the way out and back. */
+const GO_ON_WITH = FOOD_FLOAT / 2;
+
 export function fightFood(snap: QuestSnapshot, inside: boolean): QuestStep | null {
     const held = (item: { name: string; id: number }) => snap.invIds?.get(item.id) ?? snap.inv.get(item.name.toLowerCase()) ?? 0;
     const wanted = rationLoadout(FOOD_FLOAT, item => isBossFood(item.name)
@@ -17,6 +20,6 @@ export function fightFood(snap: QuestSnapshot, inside: boolean): QuestStep | nul
     for (const { item, qty } of wanted) {
         if (qty > held(item)) return { kind: 'withdraw', items: [{ ...item, qty: qty - held(item) }] };
     }
-    if (wanted.reduce((total, w) => total + w.qty, 0) >= FOOD_FLOAT) return null;
+    if (wanted.reduce((total, w) => total + w.qty, 0) >= (inside ? GO_ON_WITH : FOOD_FLOAT)) return null;
     return { kind: 'wait', reason: 'restock food for the Dagannoth Mother', prepareFood: { item: 'Lobster', count: FOOD_FLOAT } };
 }

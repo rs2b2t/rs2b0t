@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { meleeWeaponStep, rangedArmourStep } from '#/bot/api/ai/quests/defs/ikov/gear.js';
+import { rangedArmourStep } from '#/bot/api/ai/quests/defs/ikov/gear.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 
 interface Wardrobe {
@@ -82,48 +82,3 @@ describe('Temple of Ikov ranged armour', () => {
     });
 });
 
-describe('Temple of Ikov melee weapon', () => {
-    test('an empty bank arms nothing, and the axe fallback stands', () => {
-        expect(meleeWeaponStep(snap())).toBeNull();
-    });
-
-    test('the best tier in the bank is the one withdrawn', () => {
-        const step = meleeWeaponStep(snap({
-            bank: [['bronze sword', 1], ['rune scimitar', 1], ['steel longsword', 1], ['mithril scimitar', 1]]
-        }));
-        expect(names(step)).toEqual(['Rune scimitar']);
-    });
-
-    // Why: a hobgoblin has 1 stab and 1 slash defence, so the faster weapon of a tier wins rather than the heavier one.
-    test('within a tier the scimitar beats the longsword', () => {
-        const step = meleeWeaponStep(snap({ bank: [['adamant longsword', 1], ['adamant scimitar', 1]] }));
-        expect(names(step)).toEqual(['Adamant scimitar']);
-    });
-
-    test('a weapon already in the pack is wielded rather than withdrawn again', () => {
-        const step = meleeWeaponStep(snap({ inv: [['rune scimitar', 1]], bank: [['rune scimitar', 1]] }));
-        expect(step?.kind === 'custom' && step.name).toBe('wield Rune scimitar');
-    });
-
-    test('the weapon already worn is left alone', () => {
-        expect(meleeWeaponStep(snap({ worn: ['rune scimitar'], bank: [['rune scimitar', 1]] }))).toBeNull();
-    });
-
-    test('an unread bank arms nothing rather than guessing', () => {
-        expect(meleeWeaponStep(snap({ bankKnown: false, bank: [['rune scimitar', 1]] }))).toBeNull();
-    });
-});
-
-describe('Temple of Ikov weapon stability', () => {
-    for (const location of ['inv', 'bank'] as const) {
-        test(`keeps the worn rune scimitar when the adamant sword is in ${location}`, () => {
-            expect(meleeWeaponStep(snap({ worn: ['rune scimitar'], [location]: [['adamant sword', 1]] }))).toBeNull();
-        });
-    }
-
-    test('upgrades once and then proceeds instead of swapping back', () => {
-        const upgrade = meleeWeaponStep(snap({ worn: ['adamant sword'], inv: [['rune scimitar', 1]] }));
-        expect(upgrade?.kind === 'custom' && upgrade.name).toBe('wield Rune scimitar');
-        expect(meleeWeaponStep(snap({ worn: ['rune scimitar'], inv: [['adamant sword', 1]] }))).toBeNull();
-    });
-});

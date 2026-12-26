@@ -9,21 +9,24 @@ import { EventSignal } from '../../../execution/EventSignal.js';
 import { Execution } from '../../../execution/Execution.js';
 import { Game } from '../../../game/Game.js';
 import { Inventory } from '../../../inventory/Inventory.js';
+import { GameMessages } from '../../../chatbox/gameMessages.js';
 import { Npcs, type Npc } from '../../../npcs/Npcs.js';
 import { Prayer } from '../../../prayer/Prayer.js';
 import { Skills } from '../../../skills/Skills.js';
 import { Sustain } from '../../../sustain/Sustain.js';
+import { ChatDialog } from '../../../ui/dialogue/ChatDialog.js';
 import { Quests } from '../../../ui/questlog/Quests.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
 import { findSceneTarget } from '../../../walking/Reach.js';
 import { Traversal } from '../../../walking/Traversal.js';
 import { executeTeleportHop } from '../../../../event/webwalk/teleportExecute.js';
-import type { FightStep, ProtectionKind } from '../engine/types.js';
-import { decideFight, FIGHT_RETARGET_MAX, FightWatch, startGate, type FightReading, type FightView } from '../fight/decide.js';
+import type { FightStep } from '../engine/types.js';
+import { decideFight, FIGHT_CAST_MS, FIGHT_RETARGET_MAX, fightEatLine, FightWatch, startGate, type FightReading, type FightView } from '../fight/decide.js';
 import { ESCAPE_SENDS, escapeTeleports, walkOutRisk } from '../fight/escape.js';
 import { pricedLossPerMinute } from '../fight/leave.js';
 import { fighterVs, foeByNpc, foePeakHit, wornBonuses } from '../fight/melee.js';
-import { holdProtection, PROTECTION_NAME, QuestPrayerState } from '../prayer.js';
+import { holdProtection, PROTECTION_NAME, raiseProtection, releaseProtection, renewProtection } from '../prayer.js';
+import { castableStrike, readyStrikes, spentRune } from '../strikeCombat.js';
 
 /** What the fight loop reads and does, so the loop runs against a script in tests. */
 export interface FightEnv {
@@ -54,6 +57,8 @@ export interface FightLoopOptions {
     peakHit: number;
     priced: number;
     budgetMs: number;
+    /** How long one click lasts while hits land; a swing's own when absent. */
+    clickLastsMs?: number;
     leave?: (reading: FightReading) => string | null;
     log: (m: string) => void;
 }
@@ -66,6 +71,7 @@ const DEFAULT_RADIUS = 16;
 const DEFAULT_BUDGET_MS = 180_000;
 const SPAWN_WAIT_TICKS = 10;
 const EAT_ANIM = 829;
+const LEVEL_UP = /you just advanced an? \w+ level/i;
 
 /**
  * Why: eating clears the attack, so the loop judges leaving before the bite, eats, and only then sends the attack again.
@@ -83,9 +89,9 @@ export async function fightLoop(env: FightEnv, o: FightLoopOptions): Promise<Fig
     }
     if (!(await env.protect())) o.log(`fight: ${o.label}: the protection prayer is not up before the first attack, fighting on food alone`);
     const start = env.now();
-    let watch = new FightWatch(o.peakHit, o.priced);
+    let watch = new FightWatch(o.peakHit, o.priced, o.clickLastsMs);
     const engage = async (): Promise<boolean> => {
-        watch = new FightWatch(o.peakHit, o.priced);
+        watch = new FightWatch(o.peakHit, o.priced, o.clickLastsMs);
         watch.observe(env.now(), env.look());
         if (!(await env.attack())) return false;
         watch.clicked(env.now());
@@ -141,15 +147,34 @@ function attackable(npc: Npc): boolean {
     return npc.actions().some(op => /^attack$/i.test(op));
 }
 
+const WALK_STEPS = 4096;
+
+/** Whether no walk leads up to an npc from here; false too where the scene cannot tell. */
+const walledOff = (npc: Npc): boolean =>
+    Reachability.probeable(npc.tile()) && !Reachability.canReach(npc.tile(), { adjacentOk: true, maxSteps: WALK_STEPS });
+
+export const packBites = () => Inventory.items().filter(item => !item.noted && item.actions().some(op => /^eat$/i.test(op)));
+
 function packFood(): { bites: number; heal: number } {
-    const food = Inventory.items().filter(item => !item.noted && item.actions().some(op => /^eat$/i.test(op)));
+    const food = packBites();
     return { bites: food.length, heal: food.reduce((sum, item) => sum + foodHealAmount(item.name ?? ''), 0) };
 }
 
+// Why: the host holds a bite back until it heals in full, and a small bar can be two of the foe's hits from empty before that.
+/** Eats the strongest bite when two of the foe's hardest hits would kill; true when it did. */
+export async function eatAtLine(peakHit: number): Promise<boolean> {
+    if (peakHit <= 0 || Skills.effective('hitpoints') > fightEatLine(Skills.level('hitpoints'), peakHit)) return false;
+    const [strongest] = packBites().sort((a, b) => foodHealAmount(b.name ?? '') - foodHealAmount(a.name ?? ''));
+    return Boolean(await strongest?.interact('Eat'));
+}
+
 /** The live client behind a `FightEnv`, starting on `first`. */
-function liveEnv(first: Npc, pray?: ProtectionKind): FightEnv {
+function liveEnv(first: Npc, peakHit: number, { pray, strikes }: Pick<FightStep, 'pray' | 'strikes'>): FightEnv {
     let target = first;
     let lastAnim = reader.selfAnim();
+    /** The rune the last cast burns and how many of it the pack held as it was sent. */
+    let sent: { rune: string; held: number } | null = null;
+    const gone = (): boolean => sent !== null && Inventory.count(sent.rune) < sent.held;
     const attacker = (): Npc | undefined => Npcs.all().find(npc => npc.index !== target.index && npc.targetsMe() && npc.distance() <= 2 && attackable(npc));
     return {
         look(): FightView {
@@ -176,13 +201,20 @@ function liveEnv(first: Npc, pray?: ProtectionKind): FightEnv {
                 foodHeal: food.heal,
                 swung,
                 otherAttacker: attacker() !== undefined,
-                unreachable: unhit && Reachability.probeable(npc.tile()) && !Reachability.canReach(npc.tile(), { adjacentOk: true, maxSteps: 4096 })
+                unreachable: unhit && walledOff(npc),
+                levelUp: ChatDialog.isOpen() && ChatDialog.texts().some(text => LEVEL_UP.test(text))
             };
         },
         async attack(): Promise<boolean> {
-            return Boolean(await target.interact('Attack'));
+            const spell = strikes ? castableStrike() : null;
+            if (!spell) return Boolean(await target.interact('Attack'));
+            renewProtection();
+            sent = { rune: spentRune(spell), held: Inventory.count(spentRune(spell)) };
+            return Game.castOnNpc(spell, target);
         },
         async upkeep(): Promise<boolean> {
+            if (await eatAtLine(peakHit)) return true;
+            if (gone()) renewProtection();
             const state = (): string => `${packFood().bites}|${Prayer.points()}|${pray ? Prayer.active(PROTECTION_NAME[pray]) : ''}`;
             const before = state();
             await Sustain.run();
@@ -190,6 +222,7 @@ function liveEnv(first: Npc, pray?: ProtectionKind): FightEnv {
         },
         async protect(): Promise<boolean> {
             if (!pray) return true;
+            if (strikes) return raiseProtection(pray);
             const name = PROTECTION_NAME[pray];
             return Prayer.active(name) || await Prayer.set(name, true);
         },
@@ -211,16 +244,17 @@ function liveEnv(first: Npc, pray?: ProtectionKind): FightEnv {
     };
 }
 
+/** The npc to fight: one already on the account, else the nearest it can walk to, else the nearest. */
 function pickTarget(step: FightStep, radius: number): Npc | null {
     const matches = Npcs.all().filter(npc => (step.npcId !== undefined ? npc.id === step.npcId : npc.name === step.npc)
-        && attackable(npc) && npc.distance() <= radius && !npc.targetsAnotherPlayer() && !(npc.health === 0 && npc.snap.totalHealth > 0));
-    matches.sort((a, b) => Number(b.targetsMe()) - Number(a.targetsMe()) || a.distance() - b.distance());
-    return matches[0] ?? null;
+        && attackable(npc) && npc.distance() <= radius && !npc.targetsAnotherPlayer() && !step.others?.has(npc.index) && !(npc.health === 0 && npc.snap.totalHealth > 0));
+    matches.sort((a, b) => a.distance() - b.distance());
+    return matches.find(npc => npc.targetsMe()) ?? matches.find(npc => !walledOff(npc)) ?? matches[0] ?? null;
 }
 
-/** The fight's price and the foe's hardest hit from the content stats; 0 when the npc has none. */
+/** The fight's price and the foe's hardest hit from its stats; 0 when the npc has none. */
 function priceFor(npcId: number, step: FightStep): { priced: number; peakHit: number } {
-    const foe = foeByNpc(npcId);
+    const foe = step.foe ?? foeByNpc(npcId);
     if (!foe) return { priced: step.pricedPerMinute ?? 0, peakHit: 0 };
     const levels = { attack: Skills.level('attack'), strength: Skills.level('strength'), defence: Skills.level('defence'), magic: Skills.level('magic') };
     const fighter = fighterVs(levels, wornBonuses(Equipment.items().map(item => item.id)), foe);
@@ -292,34 +326,40 @@ export function takeLostFight(): string | null {
     return why;
 }
 
-/** Why: the module upkeep drops a protection only while it declares the same one, so a prayer this step raised is dropped here. */
-async function releasePrayer(step: FightStep): Promise<void> {
-    holdProtection(null);
-    if (!step.pray || QuestPrayerState.current?.protect === step.pray) return;
-    const name = PROTECTION_NAME[step.pray];
-    if (Prayer.active(name)) await Prayer.set(name, false);
-}
-
 export async function runFightStep(step: FightStep, log: (m: string) => void): Promise<boolean> {
     lostFight = null;
     const radius = step.radius ?? DEFAULT_RADIUS;
     const here = Game.tile();
     const near = here !== null && here.level === step.anchor.level && step.anchor.distanceTo(here) <= radius;
     if (!near && !(await Traversal.walkResilient(step.anchor, { radius: 3, attempts: 3, timeoutMs: 90_000, log }))) return false;
+    if (step.strikes && !(await readyStrikes(log))) {
+        log(`fight: no Strike to throw at ${step.npc}`);
+        return false;
+    }
     const first = await findSceneTarget(() => pickTarget(step, radius), SPAWN_WAIT_TICKS);
     if (!first) {
         log(`fight: no ${step.npc} in reach of (${step.anchor.x},${step.anchor.z})`);
         return false;
     }
     const { priced, peakHit } = priceFor(first.id, step);
-    if (step.pray) holdProtection(step.pray);
+    const mark = GameMessages.mark();
+    const refused = (): boolean => step.others !== undefined && GameMessages.sawSince(mark, step.others.refusal);
+    if (step.pray) holdProtection(step.pray, step.strikes);
     try {
-        const end = await fightLoop(liveEnv(first, step.pray), { label: step.npc, peakHit, priced, budgetMs: step.budgetMs ?? DEFAULT_BUDGET_MS, leave: step.leave, log });
+        const end = await fightLoop(liveEnv(first, peakHit, step), {
+            label: step.npc, peakHit, priced, budgetMs: step.budgetMs ?? DEFAULT_BUDGET_MS, clickLastsMs: step.strikes ? FIGHT_CAST_MS : undefined, log,
+            leave: reading => (refused() ? 'it is another player\'s' : step.leave?.(reading) ?? null)
+        });
+        if (step.others && refused()) {
+            step.others.add(first.index);
+            log(`fight: this ${step.npc} is another player's: left to stand`);
+            return false;
+        }
         if (end.outcome === 'won') return true;
         log(`fight: ${step.npc} ${end.outcome}${end.why ? `: ${end.why}` : ''}`);
         if (end.outcome === 'left') lostFight = `${end.why}; ${await leaveFight(step, peakHit, log)}`;
         return false;
     } finally {
-        await releasePrayer(step);
+        await releaseProtection();
     }
 }

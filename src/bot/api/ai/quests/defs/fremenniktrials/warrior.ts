@@ -10,11 +10,13 @@ import { Prayer } from '../../../../prayer/Prayer.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { Reach } from '../../../../walking/Reach.js';
 import { hasFlag, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
+import { foeByNpc } from '../../fight/melee.js';
+import { rationStep, type PlannedFight } from '../../fight/plan.js';
 import { questFoodNames } from '../../food.js';
 import { FT_LOC, FT_TILE, THORVALD, inBattleground } from './areas.js';
 import { peerBankStep } from './seer.js';
-import { banked, heldCount, walkTo } from './supplies.js';
-import { prayerUpkeep } from '../../prayer.js';
+import { walkTo } from './supplies.js';
+import { holdProtection, PROTECTION_NAME, prayerUpkeep, underProtection } from '../../prayer.js';
 
 const KOSCHEI = 'Koschei the deathless';
 
@@ -39,12 +41,8 @@ export function warriorStep(snap: QuestSnapshot): QuestStep | null {
     if (snap.worn.size > 0 || [...snap.inv.keys()].some(name => !foods.some(food => food.toLowerCase() === name))) {
         return peerBankStep(snap);
     }
-    const held = foods.reduce((total, name) => total + heldCount(snap, name), 0);
-    const draw = thorvaldFoodDraw(held, snap.freeSlots ?? (28 - held), foods.map(name => ({ name, count: banked(snap, name) })));
-    if (draw.length > 0) {
-        return { kind: 'withdraw', items: draw, bank: FT_TILE.SEERS_BANK };
-    }
-    return customStep("climb down to Thorvald's battleground", enterBattleground);
+    return rationStep(snap, FORMS_TO_BEAT, foods, FT_TILE.SEERS_BANK)
+        ?? customStep("climb down to Thorvald's battleground", enterBattleground);
 }
 
 /** The fight, whatever the journal says, once the account is down in the battleground. */
@@ -57,37 +55,14 @@ function thorvaldFoodNames(): string[] {
     return questFoodNames(['Shark', 'Swordfish', 'Lobster', 'Tuna', 'Salmon', 'Trout']);
 }
 
-/** Below this many bites the trial goes back to the bank before the climb, when the bank has food. */
-export const THORVALD_FOOD_FLOOR = 10;
+/** Ticks each form stands before Koschei is gone and the trial starts over. */
+const FORM_TICKS = 1000;
 
-// Why: Protect from Melee alone carries the first 3 forms only while prayer lasts, and the content drains it all at the 4th form's change.
+/** The three forms an account has to beat bare-handed. */
+const FORMS_TO_BEAT: readonly PlannedFight[] = [1290, 1291, 1292].map(id => ({ foe: foeByNpc(id)!, flick: true, lasts: FORM_TICKS }));
 
-/**
- * What to withdraw for Thorvald's battleground: under the floor, fill every free slot with the best food the bank holds.
- * Empty when the pack is fed or the bank has nothing to add, so a thin bank never loops the trial through the bank.
- */
-export function thorvaldFoodDraw(
-    held: number,
-    freeSlots: number,
-    bank: readonly { name: string; count: number }[]
-): { name: string; qty: number }[] {
-    if (held >= THORVALD_FOOD_FLOOR) {
-        return [];
-    }
-    const draw: { name: string; qty: number }[] = [];
-    let room = freeSlots;
-    for (const food of bank) {
-        if (room <= 0) {
-            break;
-        }
-        const qty = Math.min(room, food.count);
-        if (qty > 0) {
-            draw.push({ name: food.name, qty });
-            room -= qty;
-        }
-    }
-    return draw;
-}
+/** Attack, Strength and Defence at which a pack of lobsters carries bare hands through the three forms. */
+export const KOSCHEI_BY_FOOD = 60;
 
 // Why: the honourable death drops you on Thorvald's loft, which the walker has no baked edge off, so every route out reads unreachable until this ladder is climbed.
 
@@ -201,8 +176,6 @@ export function koscheiTurn(s: KoscheiTurn): 'fight' | 'eat' | 'leave' {
 
 /** Ticks of swinging before the fight is declared stuck; the 4 forms hold 30, 50, 70 and 255 hitpoints. */
 const FIGHT_GUARD = 3000;
-const PROTECT_MELEE = 'protect from melee';
-export const PROTECT_MELEE_LEVEL = 43;
 const NOT_YOURS = /that is not your opponent/i;
 const UNDER_ATTACK = /already under attack/i;
 
@@ -210,17 +183,17 @@ const UNDER_ATTACK = /already under attack/i;
 const REFUSED_RETRY_TICKS = 8;
 
 // Why: only the 4th form is wired to `viking_honour_death`; the first 3 kill an unarmed character outright, even at 70 stats.
-// Why: Protect from Melee carries those 3 without costing the trial; `playerhit_n_melee_viking` zeroes damage while it holds, and the lethal blow lands once prayer drains on the 4th form.
+// Why: Protect from Melee carries those 3 without costing the trial, and the 4th form is met without it: `playerhit_n_melee_viking` zeroes damage while it holds, and the lethal blow has to land.
 // Why: the shared `fight` helper spends every damaged tick calling `Sustain` for food, and stops swinging while it does; this loop eats itself, and never against the 4th form.
 // Why: each form change runs `p_stopaction` and opens Koschei's chat, so the attack is clicked again on the new form.
 
 /** Beat Koschei's first 3 forms under prayer, then let the 4th win. */
-async function fightKoschei(log: (m: string) => void): Promise<boolean> {
+function fightKoschei(log: (m: string) => void): Promise<boolean> {
     log('unarmed against Koschei — three forms to beat, then the fourth passes the trial by killing you');
-    const canPray = Skills.level('prayer') >= PROTECT_MELEE_LEVEL;
-    if (!canPray) {
-        log(`prayer below ${PROTECT_MELEE_LEVEL} — the first three forms will land every hit`);
-    }
+    return underProtection('melee', () => passTrial(log));
+}
+
+async function passTrial(log: (m: string) => void): Promise<boolean> {
     Game.setAutoRetaliate(true);
     const foods = new Set(thorvaldFoodNames().map(name => name.toLowerCase()));
     const refused = new Set<number>();
@@ -243,10 +216,7 @@ async function fightKoschei(log: (m: string) => void): Promise<boolean> {
             log('yielding to a random event');
             return false;
         }
-        if (canPray && Prayer.points() > 0 && !Prayer.active(PROTECT_MELEE)) {
-            await Prayer.set(PROTECT_MELEE, true);
-            continue;
-        }
+
         if (attacking && GameMessages.sawSince(attackMark, NOT_YOURS)) {
             log(`Koschei npc ${attacking.index} is another player's ("That is not your opponent!")`);
             refused.add(attacking.index);
@@ -282,6 +252,10 @@ async function fightKoschei(log: (m: string) => void): Promise<boolean> {
             const left = koscheiHpLeft(target.id, target.health, target.snap.totalHealth) ?? '?';
             log(`${KOSCHEI} form ${form.form}: ${left}/${form.hitpoints} left; hp=${Skills.effective('hitpoints')}/${Skills.level('hitpoints')} prayer=${Prayer.points()}`);
         }
+        holdProtection(form.form < 4 ? 'melee' : 'none');
+        if (await prayerUpkeep()) {
+            continue;
+        }
         const food = Inventory.items().filter(item => foods.has((item.name ?? '').toLowerCase()));
         const turn = koscheiTurn({
             form: form.form,
@@ -289,7 +263,7 @@ async function fightKoschei(log: (m: string) => void): Promise<boolean> {
             hp: Skills.effective('hitpoints'),
             maxHp: Skills.level('hitpoints'),
             food: food.length,
-            protectedNow: Prayer.active(PROTECT_MELEE)
+            protectedNow: Prayer.available(PROTECTION_NAME.melee)
         });
         if (turn === 'eat') {
             const before = Skills.effective('hitpoints');
@@ -312,8 +286,6 @@ async function fightKoschei(log: (m: string) => void): Promise<boolean> {
             if (await target.interact('Attack')) {
                 attacking = { index: target.index, id: target.id };
             }
-        } else {
-            await prayerUpkeep();
         }
         await Execution.delayTicks(1);
     }

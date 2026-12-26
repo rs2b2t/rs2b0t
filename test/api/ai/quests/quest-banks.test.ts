@@ -48,9 +48,9 @@ describe('food on the free quests', () => {
     });
 });
 
-// Why: a members quest earns its float by fighting or by eating on the walk, and these three do neither: no grind, no combat step and no sustain list, so the withdrawal was slots the quest never used. The ones that do fight, and the two that carry a documented traversal ration, keep theirs.
+// Why: a members quest earns its float by fighting or by eating on the walk, and these two do neither: no grind, no combat step and no sustain list, so the withdrawal was slots the quest never used. The ones that do fight, and the two that carry a documented traversal ration, keep theirs.
 describe('food on the members quests', () => {
-    const NO_COMBAT_NO_SUSTAIN = ['cog', 'totem', 'seaslug'];
+    const NO_COMBAT_NO_SUSTAIN = ['totem', 'seaslug'];
 
     test('a quest that neither fights nor eats carries no float', () => {
         for (const id of NO_COMBAT_NO_SUSTAIN) {

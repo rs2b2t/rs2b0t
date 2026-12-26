@@ -367,7 +367,5 @@ export const tribaltotem: QuestModule = {
     // Why: the mansion crate is the only source of the label, and both it and the totem have to survive the spillover deposit that opens every provisioning pass.
     tools: ['address label', 'totem', 'coins'],
     readProgress: readTribalTotemProgress,
-    warnReadiness: () =>
-        'Tribal Totem was proven at 70 across the board; the mansion guard dogs are level 44 and hunt cowardly, so they leave a grown account alone and nothing here is fought',
     decide
 };

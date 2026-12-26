@@ -13,15 +13,15 @@ stats that still clear, record fails, then later branch tactics by power level
 | Recipe | What it proves | Status |
 |---|---|---|
 | Inv seed + `statsCsv=max` | Mid-quest loop | **PASS** |
-| Bank seed + skills 20 + combat 40/40/25/40 | Low combat | **FAIL** (Water elemental death) |
+| Bank seed + skills 20 + combat 40/40/25/40 | Low combat | **FAIL** (Water elemental death, before the change below) |
 | Bank seed + skills 20 + combat 50/50/40/50 | Bare-min combat (so far) | **PASS** (~270s, local bank fixture) |
-| Bank seed + combat 45/45/30/45 | Next lower probe | not run yet |
+| Bank seed + combat 20/20/20/23 | Next lower probe | not run yet |
 | Official skills only (20/20/20) | Server eligibility | required; combat not gated |
 
-Constants:
-[`EW_PROVEN_COMBAT_FLOOR`](../../src/bot/api/ai/quests/defs/elementalworkshop/supplies.ts)
-(50/50/40/50), `EW_FAILED_COMBAT` (40/40/25/40), `EW_PROBE_COMBAT` (45/…),
-`EW_OFFICIAL_SKILLS`. `warnReadiness` logs if the account is below the proven floor.
+The run that died had attacked the Water elemental itself. None of those that roam the workshop
+hunts, so the quest leaves them alone now and fights only the Earth elemental a rock sets down,
+which the [fight model](quest-fight-model.md) prices: with a sword four lobsters at level 20 and
+none from 30, or Strikes from past its leash from Magic 6.
 
 The ideal smoke run is this:
 
@@ -74,12 +74,12 @@ Three details govern this harness:
 - **The harness defaults to :8890.** Ernest is free-to-play; the shared bank
   seed helper uses noted deposits and verifies the food float before starting.
 
-Next lower probe (update `EW_PROVEN_COMBAT_FLOOR` only if green):
+Next lower probe of the Elemental Workshop:
 
 ```sh
 HEADED=1 bun e2e/aio-quest-test.ts http://localhost:8890 ewprobe elemental_workshop 25 \
   'bank:knife:1,bank:hammer:1,bank:bronze_pickaxe:1,bank:thread:2,bank:leather:1,bank:needle:1,bank:coal:8,bank:lobster:25,bank:steel_scimitar:1,bank:coins:50000' \
-  'mining:20,smithing:20,crafting:20,attack:45,strength:45,defence:30,hitpoints:45' \
+  'mining:20,smithing:20,crafting:20,attack:20,strength:20,defence:20,hitpoints:23' \
   Lobster 'speed 300' '2725,3491'
 ```
 

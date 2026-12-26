@@ -6,9 +6,9 @@ import Tile from '../../../../../geometry/Tile.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { hasFlag, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
-import { attackable, fight } from '../trollstronghold/combat.js';
+import { fightByHand } from '../../exec/openFight.js';
 import { FT_ID, SIGLI } from './areas.js';
-import { combatKit, heldId } from './supplies.js';
+import { combatKit, DRAUGEN, DRAUGEN_NPC, heldId } from './supplies.js';
 
 const HERE = /the draugen is here/i;
 const GUIDE = /the talisman guides you (north-west|south-west|north-east|south-east|north|south|east|west)/i;
@@ -169,17 +169,11 @@ async function hunt(log: (m: string) => void): Promise<boolean> {
             continue;
         }
         log('the Draugen has surfaced — fighting it for the talisman charge');
-        const won = await fight(
-            {
-                what: 'The Draugen',
-                target: () => attackable('The Draugen', 12),
-                won: () => Inventory.countById(FT_ID.TALISMAN_CHARGED) > 0,
-                protect: 'melee',
-                guard: 600
-            },
-            log
-        );
-        return won;
+        const here = Game.tile();
+        if (here) {
+            await fightByHand(DRAUGEN, DRAUGEN_NPC, { anchor: Tile.from(here), guard: DRAUGEN.lasts! }, log);
+        }
+        break;
     }
     return Inventory.countById(FT_ID.TALISMAN_CHARGED) > 0;
 }

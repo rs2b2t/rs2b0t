@@ -1,12 +1,19 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 
-import {
-    THORVALD_FOOD_FLOOR,
-    koscheiHpLeft,
-    koscheiTurn,
-    pickOwnKoschei,
-    thorvaldFoodDraw
-} from '#/bot/api/ai/quests/defs/fremenniktrials/warrior.js';
+import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { FT_ID, FT_TILE } from '#/bot/api/ai/quests/defs/fremenniktrials/areas.js';
+import { hunterStep } from '#/bot/api/ai/quests/defs/fremenniktrials/hunter.js';
+import { DRAUGEN_NPC } from '#/bot/api/ai/quests/defs/fremenniktrials/supplies.js';
+import { battlegroundStep, koscheiHpLeft, koscheiTurn, pickOwnKoschei } from '#/bot/api/ai/quests/defs/fremenniktrials/warrior.js';
+import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import * as openFight from '#/bot/api/ai/quests/exec/openFight.js';
+import * as prayer from '#/bot/api/ai/quests/prayer.js';
+import { GameMessages } from '#/bot/api/chatbox/gameMessages.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Game } from '#/bot/api/game/Game.js';
+import { Inventory } from '#/bot/api/inventory/Inventory.js';
+import { Npcs } from '#/bot/api/npcs/Npcs.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
 
 const FACE_PLAYER = 32768;
 const SELF = 7;
@@ -75,6 +82,70 @@ describe("Koschei's health bar across a form change", () => {
     });
 });
 
+const ARENA = { x: 2671, z: 10098, level: 2 };
+const run = (step: QuestStep | null): Promise<unknown> => step?.kind === 'custom' ? step.run(() => {}) : Promise.reject(new Error('no custom step'));
+
+describe('the prayer through the trial', () => {
+    afterEach(() => { mock.restore(); });
+
+    test('is flicked against the three forms to beat and put down for the one that has to win', async () => {
+        const forms = [1290, 1290, 1291, 1292, 1293, 1293];
+        let look = -1;
+        const seen: [number, string | null][] = [];
+        spyOn(Game, 'tile').mockImplementation(() => ++look < forms.length ? ARENA : FT_TILE.WARRIOR_LOFT);
+        spyOn(Game, 'setAutoRetaliate').mockReturnValue(true);
+        spyOn(Game, 'inCombat').mockReturnValue(true);
+        spyOn(Game, 'tick').mockReturnValue(1);
+        spyOn(reader, 'selfSlot').mockReturnValue(SELF);
+        spyOn(reader, 'selfFaceEntity').mockReturnValue(-1);
+        spyOn(Skills, 'effective').mockReturnValue(40);
+        spyOn(Skills, 'level').mockReturnValue(43);
+        spyOn(Inventory, 'items').mockReturnValue([]);
+        spyOn(GameMessages, 'mark').mockReturnValue(0);
+        spyOn(GameMessages, 'sawSince').mockReturnValue(false);
+        spyOn(Execution, 'delayTicks').mockResolvedValue(undefined);
+        const attacks: number[] = [];
+        const koschei = () => ({ index: 11, id: forms[look]!, health: 1, snap: { faceEntity: FACE_PLAYER + SELF, totalHealth: 1 }, interact: async () => { attacks.push(forms[look]!); return true; } });
+        const query = { name: () => query, within: () => query, results: () => [koschei()] };
+        spyOn(Npcs, 'query').mockReturnValue(query as never);
+        spyOn(prayer, 'prayerUpkeep').mockImplementation(async () => {
+            seen.push([forms[look]!, prayer.QuestPrayerState.held]);
+            return false;
+        });
+
+        expect(await run(battlegroundStep({ tile: ARENA } as unknown as QuestSnapshot))).toBe(true);
+        expect(seen).toEqual([[1290, 'melee'], [1290, 'melee'], [1291, 'melee'], [1292, 'melee'], [1293, 'none'], [1293, 'none']]);
+        expect(attacks).toEqual([1290, 1291, 1292, 1293]);
+        expect(prayer.QuestPrayerState.held).toBeNull();
+    });
+});
+
+describe('the Draugen', () => {
+    afterEach(() => { mock.restore(); });
+
+    test('is fought where the talisman wakes it, for as long as it lives', async () => {
+        let charged = 0;
+        const fights: unknown[] = [];
+        const talisman = { id: FT_ID.TALISMAN, name: 'Hunters talisman', interact: async () => true };
+        spyOn(Game, 'tile').mockReturnValue({ x: 2650, z: 3600, level: 0 });
+        spyOn(Inventory, 'items').mockReturnValue([talisman] as never);
+        spyOn(Inventory, 'countById').mockImplementation(() => charged);
+        spyOn(GameMessages, 'mark').mockReturnValue(0);
+        spyOn(GameMessages, 'since').mockReturnValue([]);
+        spyOn(GameMessages, 'sawSince').mockReturnValue(true);
+        spyOn(Execution, 'delayUntil').mockImplementation(async check => check());
+        spyOn(openFight, 'fightByHand').mockImplementation(async (plan, npc, { anchor, guard }) => {
+            fights.push([npc, plan.flick, anchor.x, anchor.z, guard]);
+            charged = 1;
+            return true;
+        });
+        const snap = { journal: 'inProgress', inv: new Map(), invIds: new Map([[talisman.id, 1]]), worn: new Set(['rune scimitar']), noProgress: 0, bankCoins: 0, bankKnown: true, progress: { stage: 1, flags: new Set(['hunter-started']) } } as unknown as QuestSnapshot;
+
+        expect(await run(hunterStep(snap))).toBe(true);
+        expect(fights).toEqual([[DRAUGEN_NPC, true, 2650, 3600, 1000]]);
+    });
+});
+
 describe('fight, eat or leave', () => {
     const base = { form: 3, maxHit: 7, hp: 60, maxHp: 70, food: 5, protectedNow: false };
 
@@ -98,17 +169,4 @@ describe('fight, eat or leave', () => {
     });
 });
 
-describe("Thorvald's food", () => {
-    test('fills every free slot with the best food the bank holds', () => {
-        expect(thorvaldFoodDraw(0, 28, [{ name: 'Shark', count: 20 }, { name: 'Lobster', count: 50 }]))
-            .toEqual([{ name: 'Shark', qty: 20 }, { name: 'Lobster', qty: 8 }]);
-    });
 
-    test('draws nothing once the pack holds the floor', () => {
-        expect(thorvaldFoodDraw(THORVALD_FOOD_FLOOR, 18, [{ name: 'Shark', count: 20 }])).toEqual([]);
-    });
-
-    test('draws nothing when the bank has no food', () => {
-        expect(thorvaldFoodDraw(0, 28, [{ name: 'Shark', count: 0 }])).toEqual([]);
-    });
-});
