@@ -8,6 +8,7 @@ import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/pro
 import type { QuestSnapshot } from '../../engine/types.js';
 import { UP_BADGES, UP_ITEM, UP_LOC, UP_NPC, UP_TILE, countHeld, type UpassItem } from './areas.js';
 import { locById, walkTo } from './bridge.js';
+import { slotForPiece } from './room.js';
 
 /** Search the middle cage for the loose railing that levers the boulder. */
 export async function takeRailing(log: (m: string) => void): Promise<boolean> {
@@ -15,6 +16,9 @@ export async function takeRailing(log: (m: string) => void): Promise<boolean> {
         return true;
     }
     if (!(await walkTo(UP_TILE.RAILINGS_LOOSE, 1, log))) {
+        return false;
+    }
+    if (!(await slotForPiece('the loose railing', log))) {
         return false;
     }
     const cage = await findSceneTarget(() => locById(UP_LOC.RAILINGS_LOOSE, 'Search', 8));
@@ -83,6 +87,9 @@ export async function takeUnicornHorn(log: (m: string) => void): Promise<boolean
     if (!(await Traversal.walkResilient(UP_TILE.UNICORN_CAGE, { radius: 3, attempts: 2, ...Traversal.pureWalk, log }))) {
         return false;
     }
+    if (!(await slotForPiece('the unicorn horn', log))) {
+        return false;
+    }
     const cage = await findSceneTarget(() => locById(UP_LOC.UNICORN_CAGE, null, 8));
     const op = cage?.actions()[0];
     if (!cage || !op || !(await cage.interact(op))) {
@@ -129,10 +136,30 @@ export async function crossTheTemple(log: (m: string) => void): Promise<boolean>
     return (Game.tile()?.level ?? 0) === 1;
 }
 
+const crestOnFloor = (badge: UpassItem) => GroundItems.query().where(item => item.id === badge.id).within(10).nearest();
+
+async function takeCrest(badge: UpassItem, log: (m: string) => void): Promise<boolean> {
+    // Why: the server refuses a Take with a full pack, and an unhurt account has eaten none of the food it brought for the 3 fights.
+    if (!(await slotForPiece('the coat of arms', log))) {
+        return false;
+    }
+    const drop = crestOnFloor(badge);
+    if (!drop || !(await drop.interact('Take'))) {
+        return false;
+    }
+    return driveUntil(() => heldId(badge.id) > 0, [], log, 10_000);
+}
+
 /** Kill a paladin this crossing has not killed yet and take the crest it drops. */
 export async function killPaladin(log: (m: string) => void, killed = new Set<number>()): Promise<boolean> {
     if (!(await walkTo(UP_TILE.PALADINS, 4, log))) {
         return false;
+    }
+    const lying = PALADINS.find(p => heldId(p.badge.id) === 0 && crestOnFloor(p.badge) !== null);
+    if (lying) {
+        log(`the coat of arms of paladin ${lying.npc} still lies on the shelf`);
+        killed.add(lying.npc);
+        return takeCrest(lying.badge, log);
     }
     // Why: which crest is owed can't be read once the well has eaten them, so the target is picked by who hasn't been killed yet.
     const target = await findSceneTarget(() => Npcs.query()
@@ -155,15 +182,11 @@ export async function killPaladin(log: (m: string) => void, killed = new Set<num
         log(`paladin ${owed.npc} outlasted the fight`);
         return false;
     }
-    const drop = GroundItems.query().where(item => item.id === owed.badge.id).within(10).nearest();
-    if (!drop) {
+    if (!crestOnFloor(owed.badge)) {
         log(`paladin ${owed.npc} died but left no coat of arms in reach`);
         return false;
     }
-    if (!(await drop.interact('Take'))) {
-        return false;
-    }
-    return driveUntil(() => heldId(owed.badge.id) > 0, [], log, 10_000);
+    return takeCrest(owed.badge, log);
 }
 
 /** The blood well opens the temple doors once it has all 3 crests and the horn. */

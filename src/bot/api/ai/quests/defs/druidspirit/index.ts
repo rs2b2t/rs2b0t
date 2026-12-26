@@ -5,6 +5,7 @@ import { BLOOM_MAX_COST, DREZEL, inGrotto, NS_HOPS, NS_ID, NS_STAGE } from './ar
 import { askToHelp, bloomWithScroll, feedStones, journalLeg, mirrorLeg, solvePuzzle, talkFilliman } from './camp.js';
 import { bloomWithSickle, fillPouch, killGhast } from './ghasts.js';
 import { blessSickle, enterGrotto, exitAfterQuest, leaveGrotto, rechargePrayer, replacePouch, talkInGrotto } from './grotto.js';
+import { roomStep } from './room.js';
 import { NS_FLAG, readDruidProgress } from './journal.js';
 import { amulet, bankedId, heldId, NS_TOOLS, sickleStep } from './supplies.js';
 
@@ -86,7 +87,12 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         return outside(snap, wearing);
     }
     if (stage === NS_STAGE.NOT_STARTED) {
-        return outside(snap, talkTo(DREZEL));
+        // Why: Al Kharid is beside Father Urhney, while fetching the sickle once Filliman asks is a walk out of the swamp and back.
+        return outside(snap, sickleStep(snap) ?? talkTo(DREZEL));
+    }
+    const room = roomStep(snap, stage);
+    if (room) {
+        return room;
     }
     switch (stage) {
         case NS_STAGE.STARTED:

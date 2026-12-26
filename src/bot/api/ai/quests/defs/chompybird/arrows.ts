@@ -54,7 +54,7 @@ async function chopAchey(log: (m: string) => void): Promise<boolean> {
     return Execution.delayUntil(() => held(CB_ID.ACHEY_LOGS) > before, 40_000);
 }
 
-// Why: a wolf isn't aggressive to a quest-ready account, so you have to start the fight.
+// Why: the level-64 wolves only hunt accounts below combat 128 that come within two tiles, so you may have to start the fight.
 
 /** Kill one wolf and pick its bones up. */
 async function killWolfForBones(log: (m: string) => void): Promise<boolean> {

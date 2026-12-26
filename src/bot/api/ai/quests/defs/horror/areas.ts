@@ -29,6 +29,7 @@ export const HD_ID = {
     WATER_RUNE: 555,
     EARTH_RUNE: 557,
     FIRE_RUNE: 554,
+    MIND_RUNE: 558,
     CHAOS_RUNE: 562,
     DEATH_RUNE: 560,
     LAW_RUNE: 563,
@@ -56,6 +57,7 @@ export const HD_ITEM = {
     WATER_RUNE: 'Water rune',
     EARTH_RUNE: 'Earth rune',
     FIRE_RUNE: 'Fire rune',
+    MIND_RUNE: 'Mind rune',
     CHAOS_RUNE: 'Chaos rune',
     DEATH_RUNE: 'Death rune',
     LAW_RUNE: 'Law rune',
@@ -118,6 +120,9 @@ export const HD_TILE = {
 
     CAVERN_LANDING: new Tile(2515, 4633, 0),
     JOSSIK: new Tile(2518, 4634, 0),
+    // Why: both dagannoths walk straight at the player and catch on the cavern's edge 2 tiles north of here; only a junior put down on Jossik's own body ends beside this tile.
+    /** The tile both dagannoths are fought from, beside the injured Jossik. */
+    SAFESPOT: new Tile(2519, 4633, 0),
 
     /** Post-quest cavern the completion teleport drops the player into. */
     POSTQUEST_CAVERN: new Tile(2515, 10001, 1),

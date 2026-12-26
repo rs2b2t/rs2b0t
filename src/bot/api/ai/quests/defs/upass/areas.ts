@@ -57,6 +57,9 @@ export const UP_ITEM = {
     ZAM_BOTTOM: { id: 1033, name: 'Robe of zamorak' }
 } as const satisfies Record<string, UpassItem>;
 
+/** What Kamen asks for a meal. */
+export const MEAL_GP = 75;
+
 export const UP_ORBS: readonly UpassItem[] = [UP_ITEM.ORB1, UP_ITEM.ORB2, UP_ITEM.ORB3, UP_ITEM.ORB4];
 export const UP_BADGES: readonly UpassItem[] = [UP_ITEM.BADGE_JERRO, UP_ITEM.BADGE_CARL, UP_ITEM.BADGE_HARRY];
 export const UP_AMULETS: readonly UpassItem[] = [UP_ITEM.AMULET_DOOMION, UP_ITEM.AMULET_OTHAINIAN, UP_ITEM.AMULET_HOLTHION];
@@ -207,6 +210,8 @@ export const UP_TILE = {
     BREW_BARREL: new Tile(2327, 9799, 0),
     IBAN_TOMB: new Tile(2357, 9800, 0),
     KALRAG: new Tile(2356, 9911, 0),
+    // Why: on the way back to the dwarves' tunnel, past the 12 tiles the southmost blessed spider walks from its spawn at z 9894.
+    KALRAG_OUT: new Tile(2346, 9868, 0),
 
     WITCH_DOOR: new Tile(2158, 4566, 1),
     WITCH_DOOR_OUT: new Tile(2158, 4567, 1),

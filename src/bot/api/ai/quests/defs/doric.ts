@@ -19,6 +19,7 @@ import { ROCK_TYPES } from '../../../../data/miningRocks.js';
 import { questRecord } from '../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { gotoNpc, talkStrict, type NpcStop } from '../exec/primitives.js';
+import { mineOre } from '../exec/rocks.js';
 
 /** Server-side doricquest values, read back from the journal. */
 export const DORIC_STAGE = {
@@ -65,7 +66,6 @@ const ORE_ANCHORS: Readonly<Record<Mineable, Tile>> = {
 // Static bronze pickaxe on the table south of the Rimmington mine.
 const BRONZE_PICKAXE_SPAWN = new Tile(2963, 3216, 0);
 const PICKAXE_RESPAWN_MS = 70_000;
-const ROCK_RESPAWN_MS = 30_000;
 
 export function parseDoricJournal(lines: readonly string[] | string): number | undefined {
     const text = journalText(lines);
@@ -226,35 +226,22 @@ async function mineOne(type: Mineable, item: Material, log: (message: string) =>
         return false;
     }
 
-    let rock = nearbyRock(type);
-    if (!rock) {
+    if (!nearbyRock(type)) {
         log(`${type}: walking to the Rimmington mine`);
         if (!(await Traversal.walkResilient(ORE_ANCHORS[type], { radius: 4, attempts: 3, timeoutMs: 120_000, log }))) {
             log(`${type}: could not reach the Rimmington mine`);
             return false;
         }
-        rock = nearbyRock(type);
-    }
-
-    if (!rock) {
-        log(`${type}: all nearby rocks are depleted; waiting for a respawn`);
-        await Execution.delayUntil(() => nearbyRock(type) !== null || miningInterrupted(), ROCK_RESPAWN_MS);
-        if (miningInterrupted()) return false;
-        rock = nearbyRock(type);
-    }
-    if (!rock) {
-        log(`${type}: a rock respawn was taken by another player; retrying`);
-        return false;
     }
 
     const before = Inventory.countById(item.id);
     log(`${type}: mining one with ${pickaxe}`);
-    if (!(await rock.interact('Mine'))) {
-        log(`${type}: Mine interaction failed or lost a player race`);
-        return false;
-    }
-    await Execution.delayUntil(() => Inventory.countById(item.id) > before || Inventory.isFull() || miningInterrupted(), 20_000);
-    const obtained = Inventory.countById(item.id) > before;
+    const obtained = await mineOre(
+        () => nearbyRock(type),
+        () => Inventory.countById(item.id) > before,
+        line => log(`${type}: ${line}`),
+        () => Inventory.isFull() || miningInterrupted()
+    );
     if (obtained) {
         log(`${type}: acquired ${item.name}`);
     } else if (EventSignal.pending() || Game.inCombat()) {

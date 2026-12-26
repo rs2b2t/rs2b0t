@@ -70,7 +70,7 @@ test('automatic recovery catches travel loops without journal or inventory progr
     expect(engine['parked'].has('runemysteries')).toBe(false);
 });
 
-test('Regicide recovers repeated soldier failures across unreadable journal pages at the camp retreat', async () => {
+test('Regicide recovers a walk out for food that keeps failing across unreadable journal pages at the camp retreat', async () => {
     const { engine, state, host } = fixture();
     state.picked = new Set(['regicide']);
     host.automaticRecovery = () => true;
@@ -90,7 +90,7 @@ test('Regicide recovers repeated soldier failures across unreadable journal page
 
     await execute(engine, 2);
     expect(engine['traces'].get('regicide')).toMatchObject([
-        { step: 'kill the soldier in the dense wood', ok: false },
+        { step: 'leave Tirannwn for food before the soldier', ok: false },
         { step: 'Regicide journal stage unavailable', ok: true }
     ]);
     for (let i = 2; i < 158 && !events.length; i++) {
@@ -99,7 +99,7 @@ test('Regicide recovers repeated soldier failures across unreadable journal page
     }
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
-        quest: 'regicide', stage: RG_STAGE.SPOKEN_TRACKER2, step: 'kill the soldier in the dense wood',
+        quest: 'regicide', stage: RG_STAGE.SPOKEN_TRACKER2, step: 'leave Tirannwn for food before the soldier',
         evidence: { tile: { x: 2217, z: 3166, level: 0 }, noProgress: 8 }
     });
     expect(reads).toBe(17);

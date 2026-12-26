@@ -42,6 +42,19 @@ async function fetchKey(log: (m: string) => void): Promise<boolean> {
     return Execution.delayUntil(() => Inventory.countById(HD_ID.KEY) > 0, 8000);
 }
 
+const KEY_KEEP = [...BOSS_FOOD.map(item => item.id), HD_ID.LAW_RUNE];
+
+// Why: Gunnjorn gives no key to a full pack ("you don't have any room"), the course takes a slot for its card, and there is no bank in the outpost.
+
+/** Two free slots for the barcrawl card and the key, or null when the pack has them. */
+function keyRoom(snap: QuestSnapshot): QuestStep | null {
+    if (snap.freeSlots === undefined || snap.freeSlots >= (heldId(snap, HD_ID.BARCRAWL_CARD) > 0 ? 1 : 2)) return null;
+    return {
+        kind: 'deposit', keep: [...HORROR_TOOLS], keepIds: KEY_KEEP, room: 2,
+        roomKeep: { foods: BOSS_FOOD.map(item => item.id) }, reason: "room for Larrissa's key"
+    };
+}
+
 // Why: `smithNails` banks everything outside its KEEP list for 4 iron and 8 coal, and runes aren't on it, so this runs after the nails.
 
 /** Runes, when hops are on and the pack is short. */
@@ -96,7 +109,7 @@ function beforeTheDoor(snap: QuestSnapshot): QuestStep {
                 items: [{ name: HD_ITEM.BARCRAWL_CARD, qty: 1, id: HD_ID.BARCRAWL_CARD }]
             };
         }
-        return barcrawlFunds(snap) ?? custom("the barcrawl and Larrissa's key", fetchKey);
+        return keyRoom(snap) ?? barcrawlFunds(snap) ?? custom("the barcrawl and Larrissa's key", fetchKey);
     }
     const short = dungeonKit(snap, true);
     if (short) {

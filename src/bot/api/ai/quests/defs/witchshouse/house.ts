@@ -78,10 +78,10 @@ export async function fetchMagnet(log: (m: string) => void): Promise<boolean> {
     return held(WH_OBJ.MAGNET) > 0;
 }
 
-// Why: `magnetcbopen` gives a magnet only when the account owns none, so remove extras before stage 1.
+// Why: the mouse refuses a magnet kept through a catch until the cupboard has handed out another, and `magnetcbopen` gives none while the account owns one.
 
 /** Drop a magnet that stops the cupboard replacing it. */
-export async function dropStaleMagnet(log: (m: string) => void): Promise<boolean> {
+async function dropStaleMagnet(log: (m: string) => void): Promise<boolean> {
     const magnet = liveItem(WH_OBJ.MAGNET);
     if (!magnet) {
         return true;
@@ -158,6 +158,7 @@ export async function unlockBackDoor(log: (m: string) => void): Promise<boolean>
         return true;
     }
     log('the magnet is still in the pack, so the harness is unfitted and the back door still locked');
+    await dropStaleMagnet(log);
     return false;
 }
 

@@ -131,7 +131,14 @@ export async function killKalrag(log: (m: string) => void): Promise<boolean> {
         log('no doll of Iban in the pack — killing Kalrag now would waste the blood');
         return false;
     }
-    return killNpc(UP_NPC.KALRAG, UP_TILE.KALRAG, 'Kalrag', log);
+    if (!(await killNpc(UP_NPC.KALRAG, UP_TILE.KALRAG, 'Kalrag', log))) {
+        return false;
+    }
+    // Why: Kalrag's death turns every blessed spider near on the account at once (28 hitpoints in one tick have been seen), and each hit shuts the journal the next step opens first.
+    if (!(await walkTo(UP_TILE.KALRAG_OUT, 4, log))) {
+        log('Kalrag is dead, but the account is still in reach of the spiders');
+    }
+    return true;
 }
 
 const DEMONS: readonly { npc: number; amulet: UpassItem; tile: Tile; name: string }[] = [

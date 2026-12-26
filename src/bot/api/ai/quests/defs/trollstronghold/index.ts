@@ -16,6 +16,8 @@ import { hasFlag, type QuestModule, type QuestSnapshot, type QuestStep } from '.
 import { talkChoosingBy } from '../../exec/primitives.js';
 import { questFoodNames } from '../../food.js';
 import { QuestLoadout, questWornGear } from '../../gear.js';
+import { STRIKE_RUNES, STRIKE_STAVES, strikeSupplies } from '../../strike.js';
+import { runToCover } from '../../strikeCombat.js';
 import { weaponOf } from '../../../../loadout/loadoutPlan.js';
 import {
     BOOT_COST,
@@ -37,6 +39,7 @@ import {
     type TrollZone
 } from './areas.js';
 import { attackable, fight, protectedWalk } from './combat.js';
+import { canStrike, coverFoes, DAD_COVER, fightFromCover, GENERAL_COVER, GUARD_COVER, openCover, redress, redressStep, type TrollCover } from './cover.js';
 import { TROLL_FLAG, TROLL_STAGE, readTrollStrongholdProgress } from './journal.js';
 
 export {
@@ -133,6 +136,8 @@ function keepSet(snap: QuestSnapshot): string[] {
         ITEM.PRISON_KEY,
         ITEM.CELL_KEY_1,
         ITEM.CELL_KEY_2,
+        ...STRIKE_RUNES,
+        ...STRIKE_STAVES,
         ...foodNames(),
         ...plannedGear(snap)
     ].map(n => n.toLowerCase());
@@ -243,6 +248,8 @@ export function prepare(snap: QuestSnapshot, zone: TrollZone = 'mainland'): Ques
             wantPotions -= take;
         }
     }
+    // Optional too. With them every troll is fought from cover; without them the melee fights stand.
+    fromBank.push(...strikeSupplies(snap, coverFoes(snap)));
 
     const have = foodHeld(snap);
     if (have < FOOD_TARGET) {
@@ -341,15 +348,43 @@ async function buyBoots(log: (m: string) => void): Promise<boolean> {
     return Execution.delayUntil(() => Inventory.count(ITEM.CLIMBING_BOOTS) > before, 8000);
 }
 
+// Why: the Arena Exit re-adds him while the quest is below stage 20, and the Arena Entrance only spawns him once, so the Exit is the way back after a resume.
+// Why: a Dad who has reset takes no spell from anyone, and the Exit sets him on the player again.
+
+/** Open the Arena Exit, which brings Dad back for this player. */
+async function pokeArenaExit(log: (m: string) => void): Promise<boolean> {
+    log('no Dad to fight in the arena — poking the Arena Exit to bring him back');
+    if (!(await walkTo(new Tile(2916, 3628, 0), 1, log))) {
+        return false;
+    }
+    const exit = Locs.query().name('Arena Exit').action('Open').within(6).nearest();
+    if (exit) {
+        await exit.interact('Open');
+        await Execution.delayTicks(3);
+    }
+    return true;
+}
+
 // Why: below 20 hitpoints `defeat_dad` fires, setting the quest stage, healing Dad to full and offering a forfeit dialogue.
 // Why: draining that dialogue is the win condition; leaving it up loses the win.
 
 /** Fight Dad to his forfeit and drain the dialogue. */
 async function fightDad(log: (m: string) => void): Promise<boolean> {
+    let forfeited = false;
+    const onDialogue = (): void => {
+        forfeited = true;
+    };
+    const dialogue = ["I'll be going now."];
+    if (canStrike(DAD_COVER) && (await walkTo(DAD_COVER.cover, 0, log))) {
+        const plan = { at: DAD_COVER, won: () => forfeited, guard: 1500, dialogue, onDialogue, revive: () => pokeArenaExit(log) };
+        const result = await fightFromCover(plan, log);
+        if (result !== 'melee') {
+            return result === 'won';
+        }
+    }
     if (!(await walkTo(TILE.DAD, 6, log))) {
         return false;
     }
-    let forfeited = false;
     let seen = false;
     const find = (): ReturnType<typeof attackable> => {
         const npc = attackable('Dad', 20);
@@ -362,25 +397,11 @@ async function fightDad(log: (m: string) => void): Promise<boolean> {
         {
             what: 'Dad',
             target: find,
-            // Why: the Arena Exit re-adds him while the quest is below stage 20, and the Arena Entrance only spawns him once, so the Exit is the way back after a resume.
-            onMissing: async () => {
-                log('Dad is not in the arena — poking the Arena Exit to bring him back');
-                if (!(await walkTo(new Tile(2916, 3628, 0), 1, log))) {
-                    return false;
-                }
-                const exit = Locs.query().name('Arena Exit').action('Open').within(6).nearest();
-                if (exit) {
-                    await exit.interact('Open');
-                    await Execution.delayTicks(3);
-                }
-                return true;
-            },
+            onMissing: () => pokeArenaExit(log),
             // The death path also sets the stage, so a Dad who vanished after we engaged counts as a win.
             won: () => forfeited || (seen && attackable('Dad', 24) === null && !Game.inCombat()),
-            onDialogue: () => {
-                forfeited = true;
-            },
-            dialogue: ["I'll be going now."],
+            onDialogue,
+            dialogue,
             protect: 'melee',
             guard: 600
         },
@@ -407,17 +428,23 @@ async function huntGeneral(log: (m: string) => void): Promise<boolean> {
     if (Inventory.contains(ITEM.PRISON_KEY) || (await takeGround(ITEM.PRISON_KEY, log))) {
         return true;
     }
+    const keyIsOurs = (): boolean =>
+        Inventory.contains(ITEM.PRISON_KEY) || GroundItems.query().name(ITEM.PRISON_KEY).within(12).nearest() !== null;
+    if (canStrike(GENERAL_COVER) && (await walkToStronghold(GENERAL_COVER.cover, 0, log))) {
+        const result = await fightFromCover({ at: GENERAL_COVER, won: keyIsOurs, guard: 1500 }, log);
+        if (result !== 'melee') {
+            return result === 'won' && takeGround(ITEM.PRISON_KEY, log);
+        }
+    }
     if (!(await walkToStronghold(TILE.GENERAL, 5, log))) {
         return false;
     }
-    const keyIsOurs = (): boolean =>
-        Inventory.contains(ITEM.PRISON_KEY) || GroundItems.query().name(ITEM.PRISON_KEY).within(12).nearest() !== null;
     const ok = await fight(
         {
             what: 'Troll General',
             target: () => attackable('Troll General', 12),
             won: keyIsOurs,
-            // Cowardly hunt mode: they never open on us, so a missing general is a respawn wait.
+            // Their cowardly hunt opens on a player within one tile only, so a missing general is a respawn wait.
             onMissing: async () => walkToStronghold(TILE.GENERAL, 5, log),
             protect: 'melee',
             guard: 900
@@ -437,26 +464,56 @@ async function enterPrison(log: (m: string) => void): Promise<boolean> {
 
 // Why: cell keys sit on the belts of 2 sleeping guards, and pickpocketing is the quiet way.
 // Why: a failed steal wakes the guard and killing the woken guard drops the same key, so neither outcome is a dead end.
+// Why: with Strikes to cast, the pocket is picked from the side the empty cell is on and the woken guard is run from, since he is fought from in there.
 
 /** Take a cell key off a sleeping guard. */
 export async function stealCellKey(guard: string, key: string, stand: Tile, log: (m: string) => void): Promise<boolean> {
+    let at: TrollCover | undefined = GUARD_COVER[guard];
     for (let attempt = 0; attempt < 25; attempt++) {
         if (Inventory.contains(key) || (await takeGround(key, log))) {
             return true;
         }
-        if (!(await walkTo(stand, 2, log))) {
+        const cover = at && canStrike(at) ? at : undefined;
+        const thief = Skills.effective('thieving') >= 30;
+        if (cover && thief && !(await openCover(cover, log))) {
+            at = undefined;
+            continue;
+        }
+        if ((!cover || thief) && !(await walkTo(cover?.pocket ?? stand, cover ? 0 : 2, log))) {
             return false;
         }
         const sleeping = Npcs.query().name(guard).action('Pickpocket').within(6).nearest();
-        if (sleeping && Skills.effective('thieving') >= 30) {
+        if (sleeping && thief) {
             const before = Inventory.count(key);
+            const woken = (): boolean => Npcs.all().some(npc => npc.index === sleeping.index && npc.id !== sleeping.id);
+            // Why: striking back would hold the player beside the woken guard.
+            if (cover && Game.autoRetaliateOn()) {
+                Game.setAutoRetaliate(false);
+                await Execution.delayUntilTicks(() => !Game.autoRetaliateOn(), 5);
+            }
             if (await sleeping.interact('Pickpocket')) {
-                if (await Execution.delayUntil(() => Inventory.count(key) > before, 5000)) {
+                await Execution.delayUntil(() => Inventory.count(key) > before || (cover !== undefined && woken()), 5000);
+                if (Inventory.count(key) > before) {
                     log(`pickpocketed ${guard} for ${key}`);
                     return true;
                 }
             }
-            await Execution.delayTicks(2);
+            if (cover && woken()) {
+                await runToCover(cover.cover);
+            } else {
+                await Execution.delayTicks(2);
+                continue;
+            }
+        }
+        if (cover) {
+            const won = (): boolean => Inventory.contains(key) || GroundItems.query().name(key).within(8).nearest() !== null;
+            const result = await fightFromCover({ at: cover, won, guard: 1000 }, log);
+            if (result === 'yield') {
+                return false;
+            }
+            if (result === 'melee') {
+                at = undefined;
+            }
             continue;
         }
         // Awake (or Thieving too low): put it down and take the key off the floor.
@@ -465,6 +522,8 @@ export async function stealCellKey(guard: string, key: string, stand: Tile, log:
             await Execution.delayTicks(2);
             continue;
         }
+        // Why: the guard before may have been won from cover as a random event came up, which leaves the staff in hand.
+        await redress(log);
         await fight(
             {
                 what: guard,
@@ -544,6 +603,12 @@ export function decide(snap: QuestSnapshot): QuestStep {
         return waitStep('Death Plateau must be complete before Troll Stronghold');
     }
 
+    // Before `prepare`, which would bank what it does not know and wear the next best.
+    const redressing = redressStep(snap);
+    if (redressing) {
+        return redressing;
+    }
+
     const zone = trollZone(snap.tile);
 
     if (stage === TROLL_STAGE.NOT_STARTED) {
@@ -608,6 +673,8 @@ export const trollstronghold: QuestModule = {
         'prison key',
         'cell key 1',
         'cell key 2',
+        ...STRIKE_RUNES,
+        ...STRIKE_STAVES,
         ...COMBAT_FOODS.map(f => f.toLowerCase())
     ],
     ownsInventory: true,

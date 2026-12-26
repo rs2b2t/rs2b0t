@@ -305,6 +305,8 @@ export const chompybird: QuestModule = {
     record: questRecord('chompybird'),
     bank: CB_TILE.YANILLE_BANK,
     ownsInventory: true,
+    // Why: the wolves and ogres hunt accounts below combat 128 and only ever melee; at Defence 1 a wolf costs 30 hitpoints without the prayer, and next to none with it.
+    pray: { protect: 'melee' },
     readProgress: readChompyProgress,
     warnReadiness,
     decide

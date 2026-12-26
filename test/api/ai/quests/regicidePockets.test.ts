@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { RG_TILE } from '#/bot/api/ai/quests/defs/regicide/areas.js';
+import { RG_TILE, regicideArea, type RegicideArea } from '#/bot/api/ai/quests/defs/regicide/areas.js';
 import { ARDOUGNE, FOREST_STAGE, GATE_STAGE, planRoute, pocketAt } from '#/bot/api/ai/quests/defs/regicide/pockets.js';
 import { eastOfChasm } from '#/bot/api/ai/quests/defs/regicide/pass.js';
 import { REGICIDE_POCKETS, REGICIDE_SEAMS } from '#/bot/api/ai/quests/defs/regicide/seams.js';
@@ -76,6 +76,24 @@ describe('pocketAt', () => {
     test('the mainland is nobody\'s pocket — the navigator owns it', () => {
         expect(pocketAt(RG_TILE.ARDOUGNE_BANK)).toBeUndefined();
         expect(pocketAt(RG_TILE.ARANDAR_NORTH)).toBeUndefined();
+    });
+});
+
+describe('regicideArea', () => {
+    test.each<[string, { x: number; z: number; level: number }, RegicideArea]>([
+        ['the Isafdar entry', RG_TILE.ISAFDAR_ENTRY, 'tirannwn'],
+        ["Tyras's camp", RG_TILE.TYRAS_CAMP, 'tirannwn'],
+        ['the limestone quarry', RG_TILE.QUARRY, 'tirannwn'],
+        ['the south side of Arandar', RG_TILE.ARANDAR_SOUTH, 'tirannwn'],
+        ['the north side of Arandar', RG_TILE.ARANDAR_NORTH, 'mainland'],
+        ['the Castle Wars arena', { x: 2377, z: 3133, level: 0 }, 'mainland'],
+        ['the west edge of the arena', { x: 2368, z: 3135, level: 0 }, 'mainland'],
+        ['the Underground Pass', { x: 2440, z: 9716, level: 0 }, 'pass'],
+        ['the voyage temple', { x: 2337, z: 9626, level: 0 }, 'voyage'],
+        ['a spike pit', { x: 2337, z: 9650, level: 0 }, 'pit'],
+        ['the Edgeville Dungeon', { x: 3095, z: 9898, level: 0 }, 'mainland']
+    ])('%s', (_what, tile, area) => {
+        expect(regicideArea(tile)).toBe(area);
     });
 });
 

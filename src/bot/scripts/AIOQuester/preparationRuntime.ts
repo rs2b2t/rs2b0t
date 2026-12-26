@@ -107,6 +107,11 @@ export class QuestPreparation {
                     this.setStatus(`Completed ${plan.label}; checking remaining quest requirements`);
                     return 'working';
                 }
+                if (rawFishUsedUp(plan, s) && this.environment.canStop()) {
+                    this.reset();
+                    this.setStatus(`No ${plan.settings.fish} left to cook; checking what is still missing`);
+                    return 'working';
+                }
                 if (this.activity.outcome) return this.fail(this.activity.outcome.reason);
                 if (this.environment.now() - this.progressAt > 180000) return this.fail(`No progress for three minutes: ${plan.label}`);
                 await this.environment.eat(plan.food);
@@ -215,6 +220,11 @@ export class QuestPreparation {
         if (message !== this.status) this.log(message);
         this.status = message;
     }
+}
+
+// Why: with no fish left CookBot only waits at the bank, so the ones that burnt are planned for again.
+function rawFishUsedUp(plan: ActivityPlan, s: LevelerSnapshot): boolean {
+    return plan.script === 'CookBot' && !!plan.output && s.bankReady && stockOf(s, String(plan.settings.fish)) === 0;
 }
 
 function gameEnvironment(log: (message: string) => void, wilderness: boolean): PreparationEnvironment {

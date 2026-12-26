@@ -210,6 +210,12 @@ describe('Horror from the Deep — the key and the door', () => {
         expect(customName(step(bridged))).toContain('barcrawl');
     });
 
+    test('frees slots for the card and the key before Gunnjorn, who refuses a full pack', () => {
+        const full = { ...snap(bridged), freeSlots: 0 };
+        expect(horror.decide(full)).toMatchObject({ kind: 'deposit', room: 2 });
+        expect(customName(horror.decide({ ...full, freeSlots: 2 }))).toContain('barcrawl');
+    });
+
     test('draws coin for the tour before walking it', () => {
         const s = step({ ...bridged, invIds: [[HD_ID.COINS, 10]] });
         expect(s.kind).toBe('withdraw');
@@ -335,7 +341,7 @@ describe('Horror from the Deep module', () => {
 
 describe('Dagannoth mother forms', () => {
     test('every form the npc can take is either answerable or named immune', () => {
-        // Why: `npc_max_dealt` zeroes any hit off the current form's weakness, so a form missing from both tables stalls the fight with no message.
+        // Why: `pvm_magic_damage` zeroes any hit off the current form's weakness, so a form missing from both tables stalls the fight with no message.
         for (const id of MOTHER_IDS) {
             expect(FORM_ELEMENT[id] !== undefined || IMMUNE_FORMS.has(id)).toBe(true);
         }

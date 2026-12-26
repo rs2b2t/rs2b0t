@@ -1,3 +1,4 @@
+import type { CookSurfaceKind } from './cookSurfaceTypes.js';
 import { restockQuantity } from './restockQuantity.js';
 
 export interface FishingGearPiece {
@@ -91,6 +92,35 @@ export const FISH_RECIPES = [
     { level: 50, cooking: 45, food: 'Swordfish', method: 'Harpoon — tuna/swordfish', location: 'Catherby', tool: 'Harpoon' },
     { level: 76, cooking: 80, food: 'Shark', method: 'Harpoon — sharks', location: 'Catherby', tool: 'Harpoon' }
 ] as const;
+
+type FishFood = typeof FISH_RECIPES[number]['food'];
+
+/** `successchance` in content `cooking_generic.dbrow`, out of 256 at Cooking 1 and 99, and `successchance_range` where an oven has its own. */
+const COOK_ODDS: Readonly<Record<FishFood, { fire: readonly [number, number]; oven?: readonly [number, number] }>> = {
+    Shrimps: { fire: [128, 512] },
+    Trout: { fire: [88, 432] },
+    Salmon: { fire: [68, 392] },
+    Lobster: { fire: [38, 332] },
+    Swordfish: { fire: [18, 292], oven: [30, 310] },
+    Shark: { fire: [1, 202], oven: [1, 232] }
+};
+
+/** Share of the raw fish that cooks without burning, by the engine's `stat_random` roll. */
+export function cookSuccessRate(food: FishFood, cooking: number, surface: CookSurfaceKind): number {
+    const { fire, oven } = COOK_ODDS[food];
+    const [low, high] = surface === 'oven' && oven ? oven : fire;
+    const level = Math.min(cooking, 99);
+    const value = Math.floor(low * (99 - level) / 98) + Math.floor(high * (level - 1) / 98) + 1;
+    return Math.min(1, value / 256);
+}
+
+// Why: one more is asked for while any can burn, as a second trip costs more than one more catch.
+
+/** Raw fish to cook for `cooked` good ones. */
+export function rawFishFor(cooked: number, food: FishFood, cooking: number, surface: CookSurfaceKind): number {
+    const rate = cookSuccessRate(food, cooking, surface);
+    return rate === 1 ? cooked : Math.ceil(cooked / rate) + 1;
+}
 
 export const FISHING_METHOD_OPTIONS = FISHING_METHODS.map(m => m.name);
 

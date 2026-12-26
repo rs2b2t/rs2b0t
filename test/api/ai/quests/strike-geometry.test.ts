@@ -2,6 +2,8 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { DAD_COVER, GENERAL_COVER, GUARD_COVER, type TrollCover } from '#/bot/api/ai/quests/defs/trollstronghold/cover.js';
 import { ARENA_COVER, DEMON_COVER, EXPERIMENT_COVER, EXPERIMENT_TRAP } from '#/bot/api/ai/quests/strikeCombat.js';
 import { hasLineOfSightLocal } from '#/bot/event/webwalk/geometry/lineOfSight.js';
 import CollisionEngine from '#/bot/event/webwalk/rsmod/CollisionEngine.js';
@@ -14,14 +16,15 @@ const engine = process.env.ENGINE_DIR ?? join(homedir(), 'code/rs2b2t-engine');
 const pathfinder = join(engine, 'src/engine/routefinder/NaivePathFinder.ts');
 const present = [pathfinder, join(engine, 'data/pack/server/loc.dat'), join(engine, 'data/pack/client/config')].every(existsSync);
 type Point = { x: number; z: number };
+const SQUARES = [[40, 49], [38, 154], [45, 54], [45, 56], [44, 157]];
 
 describe.skipIf(!present)('quest Strike packed geometry', () => {
     const collision = new CollisionEngine();
     let naive: (flags: CollisionEngine, ...args: number[]) => Uint32Array;
     beforeAll(async () => {
-        naive = (await import(pathfinder)).findNaivePath;
+        naive = (await import(pathToFileURL(pathfinder).href)).findNaivePath;
         const types = loadLocTypes(engine).configs;
-        for (const square of loadMapsquares(engine).filter(s => (s.mx === 40 && s.mz === 49) || (s.mx === 38 && s.mz === 154) || (s.mx === 45 && s.mz === 54))) {
+        for (const square of loadMapsquares(engine).filter(s => SQUARES.some(([mx, mz]) => s.mx === mx && s.mz === mz))) {
             const ox = square.mx * 64, oz = square.mz * 64;
             const lands = parseLands(new Reader(square.land));
             for (let level = 0; level < 4; level++) for (let x = 0; x < 64; x++) for (let z = 0; z < 64; z++) {
@@ -37,16 +40,17 @@ describe.skipIf(!present)('quest Strike packed geometry', () => {
             });
         }
     });
-    const step = (src: Point, dest: Point, size: number): Point => {
-        const next = naive(collision, 0, src.x, src.z, dest.x, dest.z, size, size, 1, 1, 0, CollisionType.NORMAL)[0];
+    const step = (src: Point, dest: Point, size: number, level = 0): Point => {
+        const next = naive(collision, level, src.x, src.z, dest.x, dest.z, size, size, 1, 1, 0, CollisionType.NORMAL)[0];
         const dx = Math.sign(((next >> 14) & 0x3fff) - src.x);
         const dz = Math.sign((next & 0x3fff) - src.z);
-        for (const [x, z] of [[dx, dz], [dx, 0], [0, dz]]) {
-            if ((x || z) && canTravel(collision, 0, src.x, src.z, x, z, size, 0, CollisionType.NORMAL)) return { x: src.x + x, z: src.z + z };
+        // Why: the server steps a body wider than one tile along x and then z, never cornerwise.
+        for (const [x, z] of [size === 1 ? [dx, dz] : [dx, 0], [dx, 0], [0, dz]]) {
+            if ((x || z) && canTravel(collision, level, src.x, src.z, x, z, size, 0, CollisionType.NORMAL)) return { x: src.x + x, z: src.z + z };
         }
         return src;
     };
-    const sight = (src: Point, dest: Point, size: number) => hasLineOfSightLocal((x, z) => collision.get(x, z, 0),
+    const sight = (src: Point, dest: Point, size: number, level = 0) => hasLineOfSightLocal((x, z) => collision.get(x, z, level),
         { lx: src.x, lz: src.z, size: 1 }, { lx: dest.x, lz: dest.z, size });
     test('all admitted arena approaches stop east of the rock in casting range', () => {
         for (let x = 2596; x <= 2603; x++) for (let z = 3166; z <= 3169; z++) {
@@ -80,5 +84,52 @@ describe.skipIf(!present)('quest Strike packed geometry', () => {
             expect(npc.z - cover.z).toBeGreaterThan(1);
         }
         expect(sight(cover, npc, 2)).toBe(true);
+    });
+    const beside = (npc: Point, cover: Point, size: number): boolean =>
+        Math.max(npc.x - cover.x, cover.x - npc.x - size + 1, 0) + Math.max(npc.z - cover.z, cover.z - npc.z - size + 1, 0) <= 1;
+    // Why: a troll chasing the run back starts from wherever that has taken him, so all of his way is walked with the player already on the cover.
+    test.each<[string, TrollCover, number, Point]>([
+        ['Dad from his map start', DAD_COVER, 3, { x: 2911, z: 3612 }],
+        ['Dad from the Arena Exit start', DAD_COVER, 3, { x: 2912, z: 3613 }],
+        ['the General', GENERAL_COVER, 2, { x: 2822, z: 10073 }],
+        ['the General from the south edge of his ground', GENERAL_COVER, 2, { x: 2821, z: 10070 }],
+        ['the General at his first lure', { ...GENERAL_COVER, cover: GENERAL_COVER.lures[0]! }, 2, { x: 2822, z: 10073 }],
+        ['the General at his second lure', { ...GENERAL_COVER, cover: GENERAL_COVER.lures[1]! }, 2, { x: 2822, z: 10073 }],
+        ['Twig from the hall', GUARD_COVER.Twig!, 2, { x: 2832, z: 10076 }],
+        ['Berry from the hall', GUARD_COVER.Berry!, 2, { x: 2832, z: 10088 }]
+    ])('%s stops short of the cover and in its sight', (_name, { cover }, size, start) => {
+        let npc = start;
+        for (let tick = 0; tick < 200; tick++) {
+            npc = step(npc, cover, size, cover.level);
+            expect(beside(npc, cover, size), `at ${npc.x},${npc.z}`).toBe(false);
+        }
+        expect(sight(cover, npc, size, cover.level), `stopped at ${npc.x},${npc.z}`).toBe(true);
+    });
+    // Why: a Dad already after the player is waited for on the cover and never lured, so wherever he starts he has to end in its sight.
+    test('a Dad after the player comes into sight of the cover from anywhere in the arena', () => {
+        const { cover } = DAD_COVER;
+        const starts: Point[] = [{ x: 2911, z: 3612 }];
+        for (const at of starts) for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+            const next = { x: at.x + dx!, z: at.z + dz! };
+            if (next.x < 2897 || next.x > 2924 || next.z < 3598 || next.z > 3628) continue;
+            if (starts.some(seen => seen.x === next.x && seen.z === next.z)) continue;
+            if (canTravel(collision, 0, at.x, at.z, dx!, dz!, 3, 0, CollisionType.NORMAL)) starts.push(next);
+        }
+        expect(starts.length).toBeGreaterThan(400);
+        for (const start of starts) {
+            let npc = start;
+            for (let tick = 0; tick < 100; tick++) npc = step(npc, cover, 3);
+            const where = `from ${start.x},${start.z} to ${npc.x},${npc.z}`;
+            expect(beside(npc, cover, 3), where).toBe(false);
+            expect(npc.x - cover.x, where).toBeLessThanOrEqual(10);
+            expect(sight(cover, npc, 3), where).toBe(true);
+        }
+    });
+    test('each lure sees its sleeping or waiting troll', () => {
+        expect(sight(DAD_COVER.lures[0]!, { x: 2911, z: 3612 }, 3)).toBe(true);
+        expect(sight(DAD_COVER.lures[0]!, { x: 2912, z: 3613 }, 3)).toBe(true);
+        for (const lure of GUARD_COVER.Twig!.lures) expect(sight(lure, { x: 2832, z: 10079 }, 2)).toBe(true);
+        for (const lure of GUARD_COVER.Berry!.lures) expect(sight(lure, { x: 2832, z: 10083 }, 2)).toBe(true);
+        for (const lure of GENERAL_COVER.lures) expect(sight(lure, { x: 2822, z: 10073 }, 2, 2)).toBe(true);
     });
 });

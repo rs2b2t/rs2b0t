@@ -13,6 +13,7 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import type Tile from '../../../../../geometry/Tile.js';
 import { driveDialog } from '../../exec/primitives.js';
 import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
+import { inDeepDungeon as pastDeepGate } from '../heroquest/areas.js';
 import { JAILER_NPC, SC_ID, SC_TILE, VELRAK } from './areas.js';
 
 const WALK_MS = 300_000;
@@ -204,15 +205,11 @@ export async function fetchDustyKey(log: (m: string) => void): Promise<boolean> 
     return openLoc(SC_ID.JAIL_DOOR, 'Open', () => !inCell(), 'cell door', log);
 }
 
-// Why: the entrance corridor from the Taverley ladder runs x 2881-2887 in the same z band as the deep half with only rock at x 2888 between, so a plain "west of the gate" box would count the way in.
+// Why: the Black Knights' hall in front of the prison lies south of the dragon cave at the same x, and a run held up there has not been through the gate yet.
 
-/** West of the dusty-key gate: the far half at x <= 2880, and the blue dragon cave east of it. */
+/** Past the dusty-key gate, by the same flood of the collision pack as Hero's Quest. */
 function inDeepDungeon(): boolean {
-    const at = here();
-    if (at === null || at.level !== 0 || at.z < 9700) {
-        return false;
-    }
-    return at.x <= 2880 || (at.x >= 2890 && at.x <= SC_TILE.DEEP_DUNGEON.x && at.z <= 9815);
+    return pastDeepGate(here());
 }
 
 // Why: blue dragons hit 30 through the corridor between the gate and the coffins and 50 when they roll through the defence check, which Protect from Magic caps at 10.

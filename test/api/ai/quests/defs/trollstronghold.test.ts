@@ -37,6 +37,7 @@ interface SnapshotOptions {
     bank?: string[];
     bankKnown?: boolean;
     tile?: WorldTile | null;
+    magic?: number;
 }
 
 function snap(options: SnapshotOptions = {}): QuestSnapshot {
@@ -53,6 +54,7 @@ function snap(options: SnapshotOptions = {}): QuestSnapshot {
         bank,
         bankKnown: options.bankKnown ?? true,
         tile: options.tile === undefined ? BURTHORPE : options.tile,
+        magic: options.magic,
         freeSlots: 28
     };
 }
@@ -360,6 +362,42 @@ describe('Troll Stronghold loadout', () => {
         }));
         expect(step.kind).not.toBe('deposit');
         expect(customName(step)).toContain('Dad');
+    });
+
+    test('Strike runes for the trolls still standing ride the same bank visit', () => {
+        const runes = ['Mind rune', 'Air rune', 'Fire rune'].flatMap(name => Array(2000).fill(name) as string[]);
+        const drawn = (stage: number, inv: string[] = []): Record<string, number> => {
+            const step = decide(snap({
+                stage, magic: 43, inv: [...COINS, ...inv],
+                worn: [ITEM.CLIMBING_BOOTS, WEAPON],
+                bank: [...Array(40).fill('Lobster') as string[], ...runes]
+            }));
+            return step.kind === 'withdraw' ? Object.fromEntries(step.items.map(item => [item.name, item.qty])) : {};
+        };
+        expect(drawn(TROLL_STAGE.STARTED)).toEqual({ 'Lobster': FOOD_TARGET, 'Mind rune': 207, 'Air rune': 414, 'Fire rune': 621 });
+        expect(drawn(TROLL_STAGE.DEFEATED_DAD)).toMatchObject({ 'Mind rune': 157 });
+        expect(drawn(TROLL_STAGE.DEFEATED_DAD, [ITEM.PRISON_KEY])).toMatchObject({ 'Mind rune': 88 });
+    });
+
+    test('a bank without enough Strike runes leaves the loadout as it was', () => {
+        const step = decide(snap({
+            stage: TROLL_STAGE.STARTED,
+            magic: 43,
+            inv: COINS,
+            worn: [ITEM.CLIMBING_BOOTS, WEAPON],
+            bank: [...Array(40).fill('Lobster') as string[], ...Array(30).fill('Mind rune') as string[]]
+        }));
+        expect(step.kind === 'withdraw' && step.items).toEqual([{ name: 'Lobster', qty: FOOD_TARGET }]);
+    });
+
+    test('does not bank the runes and staff it is carrying', () => {
+        const step = decide(ready({
+            stage: TROLL_STAGE.STARTED,
+            inv: [...FOOD, ...COINS, 'Mind rune', 'Air rune', 'Fire rune', 'Staff of fire']
+        }));
+        expect(customName(step)).toContain('Dad');
+        expect(trollstronghold.tools).toContain('mind rune');
+        expect(trollstronghold.tools).toContain('staff of fire');
     });
 
     test('withdraws food up to the target', () => {

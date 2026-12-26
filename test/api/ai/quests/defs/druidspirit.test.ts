@@ -37,10 +37,21 @@ describe('nature spirit decide', () => {
         expect(step({ journal: 'complete', stage: NS_STAGE.COMPLETE })).toEqual({ kind: 'done' });
     });
 
-    test('not started talks to Drezel', () => {
-        const s = step();
+    test('not started talks to Drezel once the sickle is in the pack', () => {
+        const s = step({ invIds: [[NS_ID.SICKLE, 1]] });
         expect(s.kind).toBe('talk');
         expect(s.kind === 'talk' && s.stop.npc).toBe('Drezel');
+    });
+
+    test('the sickle is made before the quest is started, beside Father Urhney', () => {
+        expect(step()).toMatchObject({ kind: 'buy', item: 'Sickle mould' });
+        expect(named(step({ invIds: [[NS_ID.MOULD, 1], [NS_ID.SILVER_BAR, 1]] }))).toBe('cast the silver sickle');
+        expect(step({ wornIds: [] })).toMatchObject({ kind: 'talk', stop: { npc: 'Father Urhney' } });
+    });
+
+    test('a quest already started does not turn back for the sickle', () => {
+        expect(named(step({ stage: NS_STAGE.STARTED }))).toBe('find Filliman');
+        expect(step({ stage: NS_STAGE.FULL_TRANSFORM })).toMatchObject({ kind: 'buy', item: 'Sickle mould' });
     });
 
     test('the amulet is fetched before the quest is even started', () => {

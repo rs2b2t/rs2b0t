@@ -8,15 +8,20 @@ import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { Reach } from '../../../../walking/Reach.js';
 import Tile from '../../../../../geometry/Tile.js';
-import { talkStrict } from '../../exec/primitives.js';
+import { talkChoosingBy, type LineRule } from '../../exec/primitives.js';
 import { driveUntil, heldId, findSceneTarget } from '../../exec/prompts.js';
 import { DirectNavigator } from '../../../../../event/webwalk/DirectNavigator.js';
-import { UP_ITEM, UP_LOC, UP_NPC, UP_TILE, insideWitchHouse } from './areas.js';
+import { QUEST_FOOD_ITEMS, carriedRations } from '../../food.js';
+import type { QuestSnapshot } from '../../engine/types.js';
+import { MEAL_GP, UP_ITEM, UP_LOC, UP_NPC, UP_TILE, held, insideWitchHouse } from './areas.js';
 import { driveThroughBoxes, locById, walkTo } from './bridge.js';
 import { chestForm } from './chest.js';
+import { FOOD_TARGET } from './supplies.js';
 export { ascendFromDwarves } from './pass.js';
 
-async function talkTo(npcId: number, name: string, near: Tile, prefer: string[], log: (m: string) => void): Promise<boolean> {
+async function talkTo(
+    npcId: number, name: string, near: Tile, prefer: string[], log: (m: string) => void, rules: readonly LineRule[] = []
+): Promise<boolean> {
     if (!(await walkTo(near, 2, log))) {
         return false;
     }
@@ -29,7 +34,7 @@ async function talkTo(npcId: number, name: string, near: Tile, prefer: string[],
         log(`no dialogue with ${name}`);
         return false;
     }
-    return talkStrict(npc.name ?? name, prefer, log);
+    return talkChoosingBy(npc.name ?? name, rules, prefer, log);
 }
 
 /** Down the wall tunnel into the dwarves' cave. */
@@ -70,6 +75,50 @@ export async function reclaimDoll(log: (m: string) => void): Promise<boolean> {
 /** Klank hands over a tinderbox, and the gauntlets once the doll is found. */
 export const askKlank = (log: (m: string) => void): Promise<boolean> =>
     talkTo(UP_NPC.KLANK, 'Klank', UP_TILE.KLANK, ['What happened to them?', 'Take care Klank'], log);
+
+// Why: both of Kamen's menus read "Okay then." and "No thanks.". The first offers his brew, which takes 3 Agility off an account with bridges to cross; the second sells the food.
+const KAMEN_RULES: readonly LineRule[] = [
+    { whenLine: 'want some?', choose: 'No thanks.' },
+    { whenLine: 'good meal', choose: 'Okay then.' }
+];
+
+/** A meal is a meat pie, a stew and a loaf, each in its own slot. */
+const MEAL_SLOTS = 3;
+/** The food below which the way up to the demons and Iban is not begun without a visit to Kamen. */
+const MEAL_FLOOR = 5;
+const EMPTY_BOWL = 1923;
+
+let kamenRefused = false;
+
+/** True while Kamen would sell the pack the food it lacks. One visit that brings nothing is the last. */
+export function mealsDue(snap: QuestSnapshot): boolean {
+    return !kamenRefused && carriedRations(snap) < MEAL_FLOOR
+        && held(snap, UP_ITEM.COINS) >= MEAL_GP && (snap.freeSlots ?? 0) >= MEAL_SLOTS;
+}
+
+/** Kamen sells food in the dwarves' camp, the only counter past the cave mouth. */
+export async function buyMeals(log: (m: string) => void): Promise<boolean> {
+    const food = (): number => QUEST_FOOD_ITEMS.reduce((sum, item) => sum + heldId(item.id), 0);
+    const before = food();
+    while (food() < FOOD_TARGET && heldId(UP_ITEM.COINS.id) >= MEAL_GP) {
+        // Why: an eaten stew leaves its bowl, which holds the slot for nothing.
+        for (const bowl of Inventory.items().filter(item => item.id === EMPTY_BOWL)) {
+            await bowl.interact('Drop');
+            await Execution.delayTicks(1);
+        }
+        const had = food();
+        if (Inventory.free() < MEAL_SLOTS || !(await talkTo(UP_NPC.KAMEN, 'Kamen', UP_TILE.KAMEN, [], log, KAMEN_RULES))
+            || !(await Execution.delayUntil(() => food() > had, 3000))) {
+            break;
+        }
+    }
+    // Why: the food is a help and not a gate, so a visit that brought none is not asked again and the quest goes on with what it has.
+    if (food() === before) {
+        kamenRefused = true;
+        log('Kamen sold no food; going on with what the pack holds');
+    }
+    return true;
+}
 
 /** The soulless bite for 10 unless the gauntlets are on. */
 export async function wearGauntlets(log: (m: string) => void): Promise<boolean> {
