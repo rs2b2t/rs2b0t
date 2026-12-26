@@ -246,12 +246,15 @@ class WalkExecutorImpl {
         };
         this.walkBankItemCounts = opts?.bankItemCounts;
         const walkStart = reader.worldTile();
-        this.walkAvoidZones = resolveDangerZones(opts?.avoidZones, {
+        const zonesFor = (coins: number): DangerZoneRect[] => resolveDangerZones(opts?.avoidZones, {
             includeAutomatic: true,
             combatLevel: reader.combatLevel(),
+            coins,
             ...(walkStart ? { start: walkStart } : {}),
             destination: dest
         });
+        this.walkAvoidZones = zonesFor(Inventory.count('Coins'));
+        const unpaidZones = zonesFor(0);
         this.bankLegDone = false;
         const outer = this.walkDepth === 0;
         this.walkDepth++;
@@ -287,6 +290,12 @@ class WalkExecutorImpl {
                 }
 
                 const path = await this.requestPath(me, dest, maxExpansions);
+                if (!path.ok && this.walkAvoidZones.length > unpaidZones.length) {
+                    // Why: the paid way round may be shut for a reason the coins do not show, and a dangerous way beats none.
+                    log('no way round a danger zone with a paid detour: going through it');
+                    this.walkAvoidZones = unpaidZones;
+                    continue;
+                }
                 if (!path.ok) {
                     const short = await this.explainUnreachablePath(me, dest, path.reason, maxExpansions);
                     if (short.length > 0 && !this.bankLegDone && await this.maybeBankForRoute(me, dest, path, maxExpansions, log)) {
