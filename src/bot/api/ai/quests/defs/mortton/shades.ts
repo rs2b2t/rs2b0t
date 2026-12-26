@@ -1,4 +1,5 @@
 import { Reachability } from '../../../../../event/webwalk/geometry/Reachability.js';
+import { foodHealAmount, MIN_EAT_HP } from '../../../../combat/food.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
@@ -10,9 +11,7 @@ import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { findSceneTarget } from '../../exec/prompts.js';
 import { SM_ID, SM_NPC_ID, SM_TILE } from './areas.js';
-
-/** Razmire wants 5 sets of remains in one pack before he takes any. */
-export const REMAINS_WANTED = 5;
+import { castsAtShades, CRUMBLE_UNDEAD, liveCrumbleCasts } from './shadeFight.js';
 
 const SEARCH_RADIUS = 15;
 const LOOT_RADIUS = 12;
@@ -20,13 +19,22 @@ const EAT_AT_MISSING = 12;
 /** Ticks a single shade is given before the loop gives the step back. */
 const FIGHT_GUARD = 220;
 const REACH_STEPS = 4096;
+const CAST_EVERY_TICKS = 5;
 
 // Why: a Loar Shadow becomes a Loar Shade once attacked, keeping its index, so the pair is one target.
 const SHADE_IDS: readonly number[] = [SM_NPC_ID.SHADOW, SM_NPC_ID.SHADE];
 
+// Why: the host eats nothing that overheals, so waiting on a Shark at 12 missing hitpoints spent the fight neither eating nor attacking.
 function hungry(): boolean {
     const max = Skills.level('hitpoints');
-    return max > 0 && Skills.effective('hitpoints') <= max - EAT_AT_MISSING;
+    const hp = Skills.effective('hitpoints');
+    if (max <= 0 || hp > max - EAT_AT_MISSING) {
+        return false;
+    }
+    const heals = Inventory.items()
+        .filter(i => !i.noted && i.actions().some(op => /^eat$/i.test(op)))
+        .map(i => foodHealAmount(i.name ?? ''));
+    return heals.some(heal => hp + heal <= max) || (heals.length > 0 && hp <= MIN_EAT_HP);
 }
 
 // Why: a shade 15 tiles off can stand behind a house wall, and one seen from inside a shut house is out of reach, so only a reachable one counts.
@@ -74,7 +82,19 @@ export async function huntShade(log: (m: string) => void): Promise<boolean> {
             return false;
         }
     }
-    Game.setAutoRetaliate(true);
+    return fightShade(shade, log);
+}
+
+// Why: a swing between two casts puts the next one off, so an account that casts does not strike back until its runes are gone.
+
+/** Fight one shade to its end, by Crumble Undead where the weapon would lose, and take its remains. */
+export async function fightShade(shade: Npc, log: (m: string) => void): Promise<boolean> {
+    let casting = castsAtShades();
+    if (casting) {
+        log(`casting ${CRUMBLE_UNDEAD.name}: the weapon alone would lose to the shades`);
+    }
+    Game.setAutoRetaliate(!casting);
+    let nextCast = 0;
     const index = shade.index;
     let swings = 0;
     let lastTick = -1;
@@ -96,6 +116,20 @@ export async function huntShade(log: (m: string) => void): Promise<boolean> {
         }
         if (hungry()) {
             await Sustain.run();
+            continue;
+        }
+        if (casting && liveCrumbleCasts() === 0) {
+            log('out of runes: finishing the shade by hand');
+            casting = false;
+            Game.setAutoRetaliate(true);
+        }
+        if (casting) {
+            const undead = Npcs.all().find(n => n.index === index);
+            if (now >= nextCast && undead && (await Game.castOnNpc(CRUMBLE_UNDEAD.name, undead))) {
+                nextCast = now + CAST_EVERY_TICKS;
+                swings++;
+            }
+            await Execution.delayTicks(1);
             continue;
         }
         if (Game.inCombat()) {

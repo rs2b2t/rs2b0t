@@ -150,7 +150,9 @@ export const SM_TILE = {
     /** The pyre site closest to town and to the temple. */
     PYRE: new Tile(3506, 3274, 0),
     VARROCK_LOGS: new Tile(3243, 3396, 0),
-    VARROCK_BANK: new Tile(3253, 3420, 0)
+    VARROCK_BANK: new Tile(3253, 3420, 0),
+    AUBURY: new Tile(3253, 3401, 0),
+    CANIFIS_BANK: new Tile(3512, 3480, 0)
 } as const;
 
 export const VARROCK_GENERAL = { npc: 'Shop keeper', anchor: new Tile(3218, 3414, 0) };

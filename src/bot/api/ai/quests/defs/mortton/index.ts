@@ -2,12 +2,14 @@ import { customStep as custom, decideJournalStage, waitStep } from '../../engine
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { flagValue } from '../../engine/types.js';
+import { QUEST_RATIONS } from '../../food.js';
 import { KIT_KEEP, kitWanted } from '../fightarena/index.js';
 import { wearKit } from '../fightarena/legs.js';
 import { SM_ID, SM_NPC, SM_STAGE, SM_TILE } from './areas.js';
 import { readMorttonProgress, SM_FLAG } from './journal.js';
 import { bodiedPyre, cremateShade, DOSES_PER_PYRE_LOG, loadedPyre, makePyreLogs } from './pyre.js';
-import { huntShade, REMAINS_WANTED } from './shades.js';
+import { REMAINS_WANTED, shadeKit } from './shadeFight.js';
+import { huntShade } from './shades.js';
 import {
     ashesShort,
     fillVial,
@@ -222,6 +224,10 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
     if (gear) {
         return gear;
     }
+    const shades = shadeKit(snap, stage);
+    if (shades) {
+        return shades;
+    }
     // Why: the ashes and the pyre log both come from the Varrock spawns, so the burn happens once, before the swamp crossing.
     if (ashesShort(snap, supplyStage) > 0 || logsShort(snap, supplyStage) > 0) {
         return custom('burn logs for ashes', makeAshes({
@@ -312,7 +318,7 @@ export const mortton: QuestModule = {
     tools: [...SM_TOOLS, ...KIT_KEEP],
     ownsInventory: true,
     readProgress: readMorttonProgress,
-    sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.5 },
+    sustain: { foods: QUEST_RATIONS, eatBelowHp: 0.5 },
     warnReadiness: () =>
         `Mort'ton is proven at 70s: ${BUILD_SETS} sets of plank, brick and ${PASTE_PER_SET} paste rebuild`
         + ' the temple at Crafting 70, and lower Crafting spends more of the pool per wall.',
