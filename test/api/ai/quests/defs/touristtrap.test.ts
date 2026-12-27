@@ -5,6 +5,7 @@ import {
     decide,
     fallFloor,
     forgeBarWastedSince,
+    forgeStock,
     observeTouristTrap,
     parseTouristTrapJournal,
     runSurfaceRescueCheckpoint,
@@ -19,6 +20,8 @@ import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
+import { InvItem } from '#/bot/api/inventory/Inventory.js';
+import { Locs } from '#/bot/api/locs/Locs.js';
 import { Quests } from '#/bot/api/ui/questlog/Quests.js';
 import { Input } from '#/bot/input/Input.js';
 import { GameMessages } from '#/bot/api/chatbox/gameMessages.js';
@@ -1404,6 +1407,108 @@ describe('Tourist Trap prototype forge attempts', () => {
         GameMessages.record('You have an unlucky accident and waste the bronze bar.');
         expect(forgeBarWastedSince(currentAttempt)).toBe(true);
     });
+
+    const roomy = { stage: 13, tile: MAINLAND, freeSlots: 14, coins: 1000 };
+    const kit: readonly CountEntry[] = [['Technical plans', 1], ['Hammer', 1]];
+
+    test('a trip to Shantay brings bars and feathers for several tries', () => {
+        for (const stage of [12, 13]) {
+            const bars = decide(snap({ ...roomy, stage, inv: kit }));
+            expect(bars.kind === 'buy' && [bars.item, bars.qty]).toEqual(['Bronze bar', 4]);
+            const feathers = decide(snap({ ...roomy, stage, inv: [...kit, ['Bronze bar', 4]] }));
+            expect(feathers.kind === 'buy' && [feathers.item, feathers.qty]).toEqual(['Feather', 60]);
+        }
+        const tipped = decide(snap({ ...roomy, stage: 14, inv: [['Prototype dart tip', 1], ['Feather', 9]] }));
+        expect(tipped.kind === 'buy' && [tipped.item, tipped.qty]).toEqual(['Feather', 51]);
+        const banked = decide(snap({ ...roomy, inv: kit, bank: [['Bronze bar', 40]] }));
+        expect(banked.kind === 'withdraw' && banked.items).toEqual([{ name: 'Bronze bar', qty: 4 }]);
+    });
+
+    test('one bar and ten feathers are enough to go on with, so an empty shop holds nothing up', () => {
+        const step = decide(snap({ stage: 13, tile: BEDABIN, inv: [...kit, ['Bronze bar', 1], ['Feather', 10]] }));
+        expect(customName(step)).toBe('forge the prototype dart tip');
+        const inside = decide(snap({ stage: 13, tile: tile(3171, 3047), inv: [...kit, ['Bronze bar', 1]] }));
+        expect(customName(inside)).toBe('forge the prototype dart tip');
+    });
+
+    test('the stock leaves room for the rest of the kit and the food, and costs no more than the purse holds', () => {
+        const pack = (freeSlots: number, food: number, coins = 1000) => snap({ stage: 13, tile: MAINLAND, inv: kit, freeSlots, food, coins });
+        expect(forgeStock(pack(6, 8), 'Bronze bar', 1, 4)).toBe(4);
+        expect(forgeStock(pack(5, 8), 'Bronze bar', 1, 4)).toBe(3);
+        expect(forgeStock(pack(6, 6), 'Bronze bar', 1, 4)).toBe(2);
+        expect(forgeStock(pack(1, 8), 'Bronze bar', 1, 4)).toBe(1);
+        expect(forgeStock(pack(6, 8, 17), 'Bronze bar', 1, 4)).toBe(2);
+        expect(forgeStock(pack(6, 8, 3), 'Feather', 10, 60)).toBe(10);
+    });
+
+    interface Bench { bars: number; feathers: number; tip: boolean; dart: boolean; tries: number }
+
+    /** The tent, where the given try is the first that works; both inputs go with every try. */
+    function bench(start: Partial<Bench>, works: number): { state: Bench; restore: () => void } {
+        const state: Bench = { bars: 0, feathers: 0, tip: false, dart: false, tries: 0, ...start };
+        const held = (id: number, name: string, count: number) => ({ id, name, count, slot: id % 28, comId: 3214, ops: [] });
+        const anvil = { id: 2672, name: 'Anvil', tile: () => tile(3171, 3048), distance: () => 1 };
+        const restores = [
+            stubProps(reader, {
+                worldTile: () => tile(3171, 3047), serverTile: () => tile(3171, 3047), bankComId: () => -1, chatOptions: () => [],
+                chatContinueComId: () => -1, modals: () => ({ main: -1, side: -1, chat: -1 }),
+                inventory: () => [
+                    ...Array.from({ length: state.bars }, () => held(2349, 'Bronze bar', 1)),
+                    ...(state.feathers ? [held(314, 'Feather', state.feathers)] : []),
+                    ...(state.tip ? [held(1853, 'Prototype dart tip', 1)] : []),
+                    ...(state.dart ? [held(1849, 'Prototype dart', 1)] : [])
+                ]
+            }),
+            stubProps(Locs, { query: () => ({ where: () => ({ within: () => ({ nearest: () => anvil }) }) }) as never }),
+            stubProps(InvItem.prototype, {
+                useOn: async () => {
+                    state.tries++;
+                    const done = state.tries === works;
+                    if (state.tip) {
+                        state.feathers -= 10;
+                        if (done) { state.tip = false; state.dart = true; }
+                    } else {
+                        state.bars--;
+                        if (done) state.tip = true;
+                        else GameMessages.record('You waste the bronze bar through an unlucky accident.');
+                    }
+                    return true;
+                }
+            }),
+            stubProps(Execution, { delayTicks: async () => {}, delayUntil: async check => check() || !start.tip })
+        ];
+        return { state, restore: () => restores.reverse().forEach(undo => undo()) };
+    }
+
+    const work = async (stage: number, inv: readonly CountEntry[]): Promise<boolean> => {
+        const step = decide(snap({ stage, tile: tile(3171, 3047), inv }));
+        if (step.kind !== 'custom') throw new Error(`expected a prototype step, got ${step.kind}`);
+        return step.run(() => {});
+    };
+
+    for (const { works, made, bars } of [{ works: 3, made: true, bars: 1 }, { works: 9, made: false, bars: 0 }]) {
+        test(`four bars with try ${works} the first that works are ${made ? 'one step' : 'used up before the step fails'}`, async () => {
+            const { state, restore } = bench({ bars: 4, feathers: 60 }, works);
+            try {
+                expect(await work(13, [...kit, ['Bronze bar', 4], ['Feather', 60]])).toBe(made);
+                expect(state).toMatchObject({ bars, tip: made });
+            } finally {
+                restore();
+            }
+        });
+    }
+
+    for (const { works, made, feathers } of [{ works: 4, made: true, feathers: 20 }, { works: 9, made: false, feathers: 0 }]) {
+        test(`sixty feathers with try ${works} the first that works are ${made ? 'one step' : 'used up before the step fails'}`, async () => {
+            const { state, restore } = bench({ tip: true, feathers: 60 }, works);
+            try {
+                expect(await work(14, [['Prototype dart tip', 1], ['Feather', 60]])).toBe(made);
+                expect(state).toMatchObject({ feathers, dart: made });
+            } finally {
+                restore();
+            }
+        });
+    }
 });
 
 describe('Tourist Trap falls', () => {
