@@ -17,6 +17,7 @@ import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { WalkExecutor } from '../../../../../event/webwalk/WalkExecutor.js';
 import { afterDialogueAction, driveDialog, talkThrough } from '../../exec/primitives.js';
+import { QUEST_FOOD_ITEMS } from '../../food.js';
 import { unwearable } from './armour.js';
 import {
     FISHERMAN,
@@ -135,6 +136,38 @@ export async function wearArmour(names: readonly string[], log: (m: string) => v
     return true;
 }
 
+/** The ration to eat for a slot: the one that heals least of those held, or null when the pack holds none. */
+export function slotRation(heldIds: readonly number[]): number | null {
+    for (let i = QUEST_FOOD_ITEMS.length - 1; i >= 0; i--) {
+        if (heldIds.includes(QUEST_FOOD_ITEMS[i].id)) {
+            return QUEST_FOOD_ITEMS[i].id;
+        }
+    }
+    return null;
+}
+
+/** Eat rations, the poorest first, until `need` slots are free. */
+async function eatForSlots(need: number, log: (m: string) => void): Promise<boolean> {
+    // Why: a cake takes three bites to give its slot back, so the bound is above the pack's size.
+    for (let bite = 0; bite < 40 && Inventory.free() < need; bite++) {
+        if (EventSignal.pending()) {
+            return false;
+        }
+        const items = Inventory.items();
+        const id = slotRation(items.map(item => item.id));
+        const food = id === null ? undefined : items.find(item => item.id === id);
+        if (!food) {
+            log(`${Inventory.free()} free slots for ${need} Magic whistles, and no food to eat for the rest`);
+            return false;
+        }
+        if (!(await food.interact('Eat'))) {
+            return false;
+        }
+        await Execution.delayUntilTicks(() => Inventory.items().every(item => item.slot !== food.slot || item.id !== food.id), 3);
+    }
+    return Inventory.free() >= need;
+}
+
 // Why: the door checks the napkin and the whistle count itself, so opening it while carrying the cloth is all there is to it.
 // Why: the pair despawns after 100 ticks, so both are taken inside one step.
 
@@ -148,6 +181,10 @@ export async function draynorWhistles(want: number, log: (m: string) => void): P
         return false;
     }
     if (!(await walkTo(GRAIL_TILE.WHISTLE_STAND, 0, log))) {
+        return false;
+    }
+    // Why: the server answers a Take into a full pack with one chat line and leaves the whistle on the floor, where it is gone after 100 ticks.
+    if (!(await eatForSlots(want - Inventory.count(ITEM.WHISTLE), log))) {
         return false;
     }
     for (let round = 0; round < 3 && Inventory.count(ITEM.WHISTLE) < want; round++) {
