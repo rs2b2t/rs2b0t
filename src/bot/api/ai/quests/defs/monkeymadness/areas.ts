@@ -124,7 +124,9 @@ export const MM_LOC = {
     /** The bearing banana trees of the monkey child's grove; 4754 is the picked-bare form. */
     BANANA_TREES: [4749, 4750, 4751, 4752, 4753] as readonly number[],
     LADDER_WEST_WATCHTOWER: 4775,
-    LADDER_TOP_EAST_WATCHTOWER: 4776
+    LADDER_TOP_EAST_WATCHTOWER: 4776,
+    LADDER_EAST_WATCHTOWER: 4774,
+    LADDER_TOP_WEST_WATCHTOWER: 4777
 } as const;
 
 /** The reinitialisation panel's sliding puzzle (mm_puzzle.rs2): its interface, and its Move op. */

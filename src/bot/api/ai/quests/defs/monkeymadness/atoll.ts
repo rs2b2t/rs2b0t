@@ -288,6 +288,7 @@ async function toNorth(log: Log): Promise<Why> {
 
 /** From the village to the south: the bamboo gate with a greegree, else the bridge. */
 async function crossSouth(log: Log): Promise<boolean> {
+    await passGuardWest(log);
     if (greegreeOwned() && (await crossGate(true, log))) return true;
     return toSouth(log);
 }
@@ -323,6 +324,24 @@ function avoidFor(dest: Tile): DangerZoneRect[] {
     return zones;
 }
 
+// Why: the walker clicks as far along its path as it can and the client draws its own line to there, straight through the talking elder guard, at whom the server stops (a test account stood five minutes beside him), so his south side is passed in two clicks of its own.
+
+const GUARD_WEST = new Tile(2799, 2755, 0);
+const GUARD_EAST = new Tile(2804, 2755, 0);
+
+/** Past the talking elder guard's south side, eastwards or back. */
+async function passElderGuard(east: boolean, log: Log): Promise<void> {
+    const [from, to] = east ? [GUARD_WEST, GUARD_EAST] : [GUARD_EAST, GUARD_WEST];
+    await walk(from, 0, log, ELDER_GUARD_ZONES);
+    await clickWalk(to, () => here()?.equals(to) ?? false, 8000);
+}
+
+/** A monkey between the talking elder guard and Garkor goes west past the guard first, wherever it is bound. */
+async function passGuardWest(log: Log): Promise<void> {
+    const t = here();
+    if (disguised() && t?.level === 0 && t.x > MM_TILE.elderGuard.x + 1 && t.distanceTo(MM_TILE.elderGuard) <= 12) await passElderGuard(false, log);
+}
+
 /** A walk on the atoll, across the divide where it must, out of the jail and the hall first. */
 export async function go(dest: Tile, radius: number, log: Log): Promise<Why> {
     const floor = atollFloor();
@@ -340,6 +359,7 @@ export async function go(dest: Tile, radius: number, log: Log): Promise<Why> {
             return 'the one-way bridge south was not crossed';
         }
     }
+    if (disguised() && dest.x >= GUARD_EAST.x && dest.distanceTo(MM_TILE.throne) <= 12 && (here()?.x ?? dest.x) < GUARD_EAST.x) await passElderGuard(true, log);
     for (let attempt = 0; attempt < 3; attempt++) {
         if (await walk(dest, radius, log, avoidFor(dest))) return null;
         if (!inJail(here())) break;
@@ -362,6 +382,7 @@ async function toKruk(log: Log): Promise<boolean> {
     if (inKrukPocket(here())) return true;
     if (here()?.level !== 2) {
         if (!(await crossGate(false, log))) return false;
+        await passGuardWest(log);
         // Why: refused at the hall's door the account stands between the two elder guards, whose bodies the collision data does not see.
         await walk(MM_TILE.westLadder, 2, log, [SLEEPING_GUARD_ZONE, ...ELDER_GUARD_ZONES]);
         if (!(await opLoc([MM_LOC.LADDER_WEST_WATCHTOWER], 'Climb-up', MM_TILE.westLadder, 2, log, t => t.level === 2))) return false;
@@ -371,7 +392,15 @@ async function toKruk(log: Log): Promise<boolean> {
     return inKrukPocket(here());
 }
 
-// Why: Kruk escorts only a monkey the elder guard has sent (mm_kruk.rs2 %mm_elder_guard), and the guard lets in anyone Kruk escorted before.
+/** Off Kruk's fenced trail and back into the village, over the walkway again. */
+async function leaveKruk(log: Log): Promise<boolean> {
+    if (!(await opLoc([MM_LOC.LADDER_EAST_WATCHTOWER], 'Climb-up', new Tile(MM_TILE.eastLadderTop.x, MM_TILE.eastLadderTop.z, 0), 3, log, t => t.level === 2))) return false;
+    const west = new Tile(MM_TILE.westLadder.x, MM_TILE.westLadder.z, 2);
+    await walk(west, 1, log);
+    return opLoc([MM_LOC.LADDER_TOP_WEST_WATCHTOWER], 'Climb-down', west, 3, log, t => t.level === 0);
+}
+
+// Why: Kruk escorts only a monkey the elder guard has sent (mm_kruk.rs2 %mm_elder_guard), and from then on he is too busy to talk: the guard alone lets it in again, so a visit with the captive never ends at Kruk.
 
 /** Into Awowogei's hall: Kruk first from his trail, then the elder guard, then Kruk. */
 async function toThrone(log: Log): Promise<boolean> {
@@ -382,8 +411,9 @@ async function toThrone(log: Log): Promise<boolean> {
         await talk(KRUK, log, inHall, 60_000);
         return inHall();
     };
-    if (inKrukPocket(here()) && (await kruk())) return true;
-    if (!(await go(MM_TILE.elderGuard, 2, log))) await talk(ELDER_GUARD, log, inHall, 60_000);
+    if (inKrukPocket(here()) && ((await kruk()) || !(await leaveKruk(log)))) return inHall();
+    // Why: the guard's own tiles are walked round, so no path ends on them, and he is talked to from the side the account comes from.
+    if (!(await go((here()?.x ?? 0) > GUARD_EAST.x ? GUARD_EAST : GUARD_WEST, 0, log))) await talk(ELDER_GUARD, log, inHall, 60_000);
     if (inHall()) return true;
     return kruk();
 }
