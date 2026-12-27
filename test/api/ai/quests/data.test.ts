@@ -56,3 +56,9 @@ test("the knight's sword requires Mining and Cooking 10 and acquires its items",
         { skill: 'cooking', level: 10 }
     ]);
 });
+
+test('levels that only a journal lists train nobody', () => {
+    const skills = (id: string) => (QUESTS.find(q => q.id === id)!.requirements.skills ?? []).map(s => s.skill);
+    // Haunted Mine: its carts, lift and crystal ask for no Agility or Crafting level.
+    expect(skills('hauntedmine')).toEqual([]);
+});

@@ -23,8 +23,6 @@ export const HM_STAGE = {
 } as const;
 
 export const HM_LEVEL = {
-    AGILITY: 15,
-    CRAFTING: 35,
     /** Protect from Missiles: the pickaxe's 15 becomes 10. */
     PROTECT: 40
 } as const;
