@@ -4,6 +4,7 @@ import Tile from '../../../../../geometry/Tile.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
+import { foodHealAmount } from '../../../../combat/food.js';
 import { Game } from '../../../../game/Game.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs, type Loc } from '../../../../locs/Locs.js';
@@ -22,7 +23,9 @@ import type { ProtectionKind, QuestPocket } from '../../engine/types.js';
 import { QUEST_FOOD_ITEMS } from '../../food.js';
 import { PRAYER_POTION_IDS, PROTECTION_NAME, PROTECT_LEVEL, prayerUpkeep } from '../../prayer.js';
 import { MM_GREEGREES, MM_OBJ, MM_TILE, inAtollUnder, inTempleBasement, inTrapDungeon, inTrapdoorBox, inVillage, onAtoll } from './areas.js';
-import { dosePoints, prayerDoses } from './kit.js';
+import { EXIT_CAST, dosePoints, prayerDoses } from './kit.js';
+import { BITE_TICKS, biteNow, eatLine, healing, turnBackAt, withoutPrayer } from './noPrayer.js';
+import { archersAt, villageShots } from './quietWay.js';
 
 export type Log = (m: string) => void;
 
@@ -58,6 +61,35 @@ export function wornId(id: number): boolean {
 
 export function disguised(): boolean {
     return Equipment.items().some(item => MM_GREEGREES.includes(item.id));
+}
+
+/** True for an account no protection prayer covers. */
+export function prayerless(): boolean {
+    const level = Skills.level('prayer');
+    return level > 0 && withoutPrayer(level);
+}
+
+export function greegreeOwned(): boolean {
+    return heldId(MM_OBJ.GREEGREE) > 0 || wornId(MM_OBJ.GREEGREE);
+}
+
+/** True for an account that meets the atoll's archers and guards with nothing but food. */
+export function bareHuman(): boolean {
+    return prayerless() && !greegreeOwned();
+}
+
+export function healingHeld(): number {
+    return healing(heldId, Skills.level('hitpoints'));
+}
+
+/** The hitpoints left and all that the pack still heals. */
+export function lifeLeft(): number {
+    return Skills.effective('hitpoints') + healingHeld();
+}
+
+/** True when the pack pays for Varrock Teleport. */
+export function castHeld(): boolean {
+    return [...EXIT_CAST].every(([id, qty]) => heldId(id) >= qty);
 }
 
 export function foodHeld(): number {
@@ -113,7 +145,8 @@ export async function chain(prefer: string[], expect: (() => boolean) | null, lo
             continue;
         }
         if (performance.now() - quiet > quietMs) return expect?.() ? 'goal' : 'ended';
-        await prayerUpkeep();
+        if (prayerless()) quickBite();
+        else await prayerUpkeep();
         await Execution.delayTicks(1);
     }
     return expect?.() ? 'goal' : 'timeout';
@@ -259,6 +292,27 @@ export async function eatOne(forSlot = false): Promise<boolean> {
     return false;
 }
 
+let bittenAt = -BITE_TICKS;
+
+// Why: food neither holds the player nor ends its walk, but any bite shuts an open dialogue, so one that would only be thrifty waits for the talk's end.
+
+/** Sends one bite without waiting for it, when the server takes one and the hitpoints call for it; true when it was sent. */
+export function quickBite(line?: number): boolean {
+    const t = here();
+    const tick = Game.tick();
+    if (!t || (tick >= bittenAt && tick < bittenAt + BITE_TICKS)) return false;
+    const hp = Skills.effective('hitpoints');
+    const maxHp = Skills.level('hitpoints');
+    const least = line ?? eatLine(t, maxHp, disguised(), inVillage(t) ? archersAt(villageShots(), t) : 0);
+    if ((ChatDialog.isOpen() || ChatDialog.canContinue()) && hp > least) return false;
+    const foods = Inventory.items().filter(item => QUEST_FOOD_ITEMS.some(food => food.id === item.id)).map(item => ({ item, heal: foodHealAmount(item.name ?? '') }));
+    const bite = biteNow(foods, hp, maxHp, least);
+    if (!bite) return false;
+    bittenAt = tick;
+    void bite.item.interact('Eat');
+    return true;
+}
+
 /** Prayer potion doses in the pack. */
 export function heldDoses(): number {
     return prayerDoses(new Map(PRAYER_POTION_IDS.map(id => [id, heldId(id)])));
@@ -333,6 +387,10 @@ export function inCorridor(t: WorldTile | null): boolean {
 /** Hold the atoll's upkeep for a leg; the returned function ends it. */
 export function keeper(log: Log): () => Promise<void> {
     const host = Sustain.hook;
+    if (prayerless()) {
+        Sustain.set(async () => { quickBite(); });
+        return async () => Sustain.set(host);
+    }
     let current: ProtectionKind | null = null;
     FreeHold.start(PROTECTION_NAME.melee, { quiet: () => !inCorridor(here()) });
     Sustain.set(async () => {
@@ -355,7 +413,9 @@ export function keeper(log: Log): () => Promise<void> {
 
 /** Why the account must leave the atoll now, or null: under half its hitpoints after a bite, or under the food floor. */
 export function atollFloor(): string | null {
-    if (!onAtoll(here())) return null;
+    const t = here();
+    if (!t || !onAtoll(t)) return null;
+    if (bareHuman()) return lifeLeft() < turnBackAt(t) ? `${lifeLeft()} hitpoints and healing left, under the ${turnBackAt(t)} a human without prayer goes on with` : null;
     const food = foodHeld();
     if (Skills.hpFraction() < ATOLL_FLOOR_PCT && food === 0) return `${Math.round(Skills.hpFraction() * 100)}% hitpoints and no food`;
     if (food < ATOLL_FOOD_FLOOR) return `${food} bites of food left, under ${ATOLL_FOOD_FLOOR}`;
@@ -410,7 +470,10 @@ export async function teleportOff(pocket: QuestPocket | null, why: string, log: 
     if (!from || !onAtoll(from)) return true;
     log(`teleporting off Ape Atoll: ${why}`);
     if (ChatDialog.isOpen() || ChatDialog.canContinue()) await clearBoxes();
-    await WalkOut.teleportOut(from, pocket, log);
+    // Why: a random event or a blow's box can eat the cast, and the walk home through the village kills an account without prayer that could cast again.
+    for (let cast = 0; cast < 3 && onAtoll(here()) && !stopped() && (cast === 0 || (prayerless() && castHeld())); cast++) {
+        await WalkOut.teleportOut(here() ?? from, pocket, log);
+    }
     return !onAtoll(here());
 }
 

@@ -155,6 +155,19 @@ export function shotsPaid(arm: DemonArm, count: (id: number) => number): number 
     return Math.max(Math.min(...[...arm.cost].map(([id, each]) => Math.floor((count(id) - (EXIT_CAST.get(id) ?? 0)) / each))), 0);
 }
 
+/** The casts the corner fight begins with at the least, and takes along at the most: 25 win one visit in two, 90 three in four. */
+export const CORNER_CASTS = 25;
+const CORNER_CASTS_MOST = 90;
+/** Fire Strike's: a weaker cast that lands has to find the demon nearly dead. */
+const CORNER_HIT = 8;
+
+/** The hardest spell `count` holds the casts for, whatever its odds to land: the one that lands has to be the demon's last. */
+export function cornerArm(levels: ArmLevels, worn: ReadonlySet<number>, count: (id: number) => number): DemonArm | null {
+    return arms(levels, worn)
+        .filter(arm => arm.spell !== undefined && arm.maxHit >= CORNER_HIT && (arm.wield === undefined || count(arm.wield) > 0) && shotsPaid(arm, count) >= CORNER_CASTS)
+        .sort((a, b) => b.maxHit - a.maxHit || spends(a) - spends(b) || b.hit - a.hit)[0] ?? null;
+}
+
 const spends = (arm: DemonArm): number => [...arm.cost.values()].reduce((sum, each) => sum + each, 0);
 
 /** The arm that kills in the fewest ticks among those `count` holds whole, or null when none does it in time. */
@@ -164,9 +177,17 @@ export function bestArm(levels: ArmLevels, worn: ReadonlySet<number>, count: (id
         .sort((a, b) => killTicks(a) - killTicks(b) || spends(a) - spends(b))[0] ?? null;
 }
 
+/** The corner fight's lines: the staff if there is one, the casts' runes, and a teleport's. */
+export function cornerLines(arm: DemonArm, count: (id: number) => number): KitLine[] {
+    return shotLines(arm, Math.min(CORNER_CASTS_MOST, shotsPaid(arm, count)));
+}
+
 /** The kit's lines for an arm: its weapon, a quarter more shots than priced while `count` has them, and a teleport's runes. */
 export function armLines(arm: DemonArm, count: (id: number) => number): KitLine[] {
-    const shots = Math.min(Math.ceil(arm.shots / 8) * 10, shotsPaid(arm, count));
+    return shotLines(arm, Math.min(Math.ceil(arm.shots / 8) * 10, shotsPaid(arm, count)));
+}
+
+function shotLines(arm: DemonArm, shots: number): KitLine[] {
     const lines = new Map(EXIT_CAST);
     for (const [id, each] of arm.cost) lines.set(id, (lines.get(id) ?? 0) + each * shots);
     if (arm.wield !== undefined) lines.set(arm.wield, 1);

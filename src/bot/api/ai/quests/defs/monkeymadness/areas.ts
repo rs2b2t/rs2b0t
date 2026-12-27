@@ -186,6 +186,8 @@ export const MM_TILE = {
     crackStand: new Tile(2715, 9184, 0),
     bonzara: new Tile(2415, 9910, 0),
     karamjaMonkeys: new Tile(2920, 3022, 0),
+    /** Three monkeys by the glider's landing, with no tribesman's spear within 20 tiles. */
+    gliderMonkeys: new Tile(2951, 2970, 0),
     shipyardGateOut: new Tile(2944, 3041, 0),
     shipyardGate: new Tile(2945, 3041, 0),
     caranock: new Tile(2956, 3025, 0),

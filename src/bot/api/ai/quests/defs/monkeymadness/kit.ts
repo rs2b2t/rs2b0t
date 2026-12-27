@@ -4,6 +4,7 @@ import { ESCAPE_JEWELLERY } from '../../fight/escape.js';
 import { QUEST_FOOD_ITEMS, carriedRations } from '../../food.js';
 import { PRAYER_POTION_IDS } from '../../prayer.js';
 import { MM_GREEGREES, MM_OBJ, inAway } from './areas.js';
+import { bestFood, healing } from './noPrayer.js';
 
 // Why: the atoll has no bank, its archers and guards hit humans, and a death there drops the pack, so every trip off the mainland starts with a bare pack and this kit.
 
@@ -145,6 +146,8 @@ export interface KitPlan {
     reserve?: number;
     /** Doses the trip must carry, beyond the optional potions. */
     doses?: number;
+    /** Healing in hitpoints the trip must carry, for an account that pays for every blow with food: then all the room is food, and only a spell is the way home. */
+    heal?: number;
     why: string;
 }
 
@@ -187,7 +190,7 @@ function spareLines(snap: QuestSnapshot): KitLine[] {
 }
 
 /** The bank's food for `bites` more slots, the best first. */
-function foodLines(snap: QuestSnapshot, bites: number): KitLine[] {
+export function foodLines(snap: QuestSnapshot, bites: number): KitLine[] {
     const lines: KitLine[] = [];
     for (const { id } of QUEST_FOOD_ITEMS) {
         const qty = Math.min(bites, banked(snap, id));
@@ -217,8 +220,54 @@ function drawStep(lines: readonly KitLine[]): QuestStep {
     return { kind: 'withdraw', items: [...total].map(([id, qty]) => line(id, qty)) };
 }
 
+export function castPaid(snap: QuestSnapshot): boolean {
+    return [...EXIT_CAST].every(([id, qty]) => held(snap, id) >= qty);
+}
+
+/** The healing in the pack. */
+export function packHealing(snap: QuestSnapshot): number {
+    return healing(id => held(snap, id), snap.hitpoints ?? 99);
+}
+
+/** The share of a trip's healing one that has left the mainland goes on with. */
+const HEAL_UNDERWAY = 0.75;
+
+/** `atollKitStep` for a trip whose food is counted by what it heals. */
+function healKitStep(snap: QuestSnapshot, extra: readonly KitLine[], plan: KitPlan, heal: number): QuestStep | null {
+    const lacks = (l: KitLine): number => l.qty - held(snap, l.id) - (worn(snap, l.id) ? 1 : 0);
+    if (inAway(snap.tile)) {
+        const short = packHealing(snap) < heal * HEAL_UNDERWAY || !castPaid(snap) || extra.some(l => !l.optional && lacks(l) > 0);
+        return short ? { kind: 'scanBank' } : null;
+    }
+    // Why: a blow shuts a rub's menu, so the way home is Varrock Teleport and jewellery would only take a slot of food.
+    const keep = [...MM_TOOLS, ...FOOD_IDS, ...EXIT_CAST.keys(), ...extra.map(l => l.id)];
+    if (snap.noProgress < 2 && [...snap.invIds ?? []].some(([id, qty]) => qty > 0 && !keep.includes(id))) {
+        return { kind: 'deposit', keep: [], keepIds: keep, reason: `only food, runes and the quest's items for ${plan.why}` };
+    }
+    if (!snap.bankKnown) return { kind: 'scanBank' };
+    const needs = extra.filter(l => lacks(l) > 0).map(l => ({ ...l, qty: lacks(l) }));
+    // Why: a kit whose lines count the teleport's runes with the casts' asks for them itself.
+    for (const [id, qty] of EXIT_CAST) if (held(snap, id) < qty && !needs.some(l => l.id === id)) needs.push({ id, qty: qty - held(snap, id) });
+    const missing = needs.find(l => !l.optional && banked(snap, l.id) < l.qty);
+    if (missing) return { kind: 'wait', reason: `${missing.qty} ${itemName(missing.id)} for ${plan.why}: neither the pack nor the bank holds ${missing.qty > 1 ? 'them' : 'it'}` };
+    const draw = needs.filter(l => banked(snap, l.id) >= l.qty);
+    const food = carriedRations(snap);
+    const others = Math.max(PACK_SLOTS - freeSlots(snap) - food, 0);
+    const room = PACK_SLOTS - others - (plan.reserve ?? 0) - draw.reduce((sum, l) => sum + slotsOf(snap, l), 0);
+    const pick = bestFood(id => held(snap, id) + banked(snap, id), Math.max(room, 0), snap.hitpoints ?? 99);
+    const healed = healing(id => pick.get(id) ?? 0, snap.hitpoints ?? 99);
+    if (healed < heal) {
+        return { kind: 'wait', reason: `food that heals ${heal} hitpoints for ${plan.why}, which an account without protection prayers needs: the best ${Math.max(room, 0)} pieces of the pack and the bank heal ${healed}` };
+    }
+    const caps = FOOD_IDS.filter(id => held(snap, id) > (pick.get(id) ?? 0)).map(id => ({ id, qty: pick.get(id) ?? 0 }));
+    if (caps.length && snap.noProgress < 2) return { kind: 'deposit', keep: [], keepIds: keep, caps, reason: `the best food only, and room for ${plan.why}` };
+    for (const [id, qty] of pick) if (qty > held(snap, id)) draw.push({ id, qty: qty - held(snap, id) });
+    return draw.length && !caps.length ? drawStep(draw) : null;
+}
+
 /** The next bank step that readies the pack for the islands, or null once it is ready. */
 export function atollKitStep(snap: QuestSnapshot, extra: readonly KitLine[], plan: KitPlan): QuestStep | null {
+    if (plan.heal !== undefined) return healKitStep(snap, extra, plan, plan.heal);
     if (inAway(snap.tile)) {
         // Why: no bank is reached from the hangars or the islands, so only a kit under the floor sends the account home for one.
         const short = carriedRations(snap) < ATOLL_FOOD_MIN || !exitHeld(snap) || extra.some(l => !l.optional && held(snap, l.id) + (worn(snap, l.id) ? 1 : 0) < l.qty);

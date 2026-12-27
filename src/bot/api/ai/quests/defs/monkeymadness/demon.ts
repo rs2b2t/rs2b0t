@@ -159,7 +159,7 @@ export function stepOff(from: Tile, centre: Tile): Tile {
     return from.translate(dx === 0 && dz === 0 ? 5 : 5 * dx, 5 * dz);
 }
 
-function wornIds(): Set<number> {
+export function wornIds(): Set<number> {
     return new Set(Equipment.items().map(item => item.id));
 }
 
@@ -167,7 +167,7 @@ function wornCount(id: number): number {
     return Equipment.items().find(item => item.id === id)?.count ?? 0;
 }
 
-function carried(id: number): number {
+export function carried(id: number): number {
     return heldId(id) + wornCount(id);
 }
 
@@ -199,7 +199,7 @@ async function setRapid(): Promise<boolean> {
 }
 
 /** Takes off what costs the arm accuracy, puts it on and a bow to Rapid; the arm priced with what is then worn, or null. */
-async function dress(arm: DemonArm, log: Log): Promise<DemonArm | null> {
+export async function dress(arm: DemonArm, log: Log): Promise<DemonArm | null> {
     for (const id of comesOff(arm, wornIds())) await takeOff(id, log);
     if (arm.arrow !== undefined) await loadQuiver(arm.arrow);
     if (arm.wield !== undefined) {
@@ -221,8 +221,13 @@ async function dress(arm: DemonArm, log: Log): Promise<DemonArm | null> {
 /** What was worn before the fight, until it is back on. */
 const wornBefore: number[] = [];
 
+/** Remembers what is worn, for `undress`. */
+export function rememberWorn(): void {
+    if (!wornBefore.length) wornBefore.push(...wornIds());
+}
+
 /** Lets the prayer go and puts the former gear back on, once the account is out of the arena. */
-async function undress(): Promise<void> {
+export async function undress(): Promise<void> {
     if (stopped() || inArena(here())) return;
     await unprotect('magic');
     for (const id of wornBefore.splice(0)) {
@@ -230,7 +235,7 @@ async function undress(): Promise<void> {
     }
 }
 
-async function leaveArena(why: string, log: Log): Promise<void> {
+export async function leaveArena(why: string, log: Log): Promise<void> {
     log(`the Jungle Demon: leaving the arena: ${why}`);
     for (let attempt = 0; attempt < 3 && inArena(here()) && !stopped(); attempt++) {
         const from = Game.tile();
@@ -244,7 +249,7 @@ async function demonBite(): Promise<boolean> {
     return Skills.effective('hitpoints') <= demonEatAt(Skills.level('hitpoints')) && eatOne();
 }
 
-function demonsInView(): Npc[] {
+export function demonsInView(): Npc[] {
     return Npcs.query().where(npc => npc.id === MM_NPC.JUNGLE_DEMON).within(24).results().sort((a, b) => a.distance() - b.distance());
 }
 
@@ -384,7 +389,7 @@ async function fight(arm: DemonArm, log: Log): Promise<string | null> {
 // Why: the kill moves the quest from a queue of the account's own, which an open box holds up.
 
 /** True once the journal counts the kill. */
-async function killCounted(): Promise<boolean> {
+export async function killCounted(): Promise<boolean> {
     for (let look = 0; look < 4 && !stopped(); look++) {
         await clearBoxes();
         await Execution.delayTicks(4);
@@ -454,7 +459,7 @@ export async function demonLeg(log: Log): Promise<LegEnd> {
         log('not into the arena: nothing the pack and the body hold brings the demon down in time');
         return false;
     }
-    if (!wornBefore.length) wornBefore.push(...wornIds());
+    rememberWorn();
     const arm = await dress(best, log);
     let end: LegEnd = false;
     if (arm && arm.shots > 0 && shotsLeft(arm) >= arm.shots) end = await throughSigil(arm, log);

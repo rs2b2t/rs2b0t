@@ -20,7 +20,7 @@ import {
     inAtoll, inCrashIsland, inHangar, inHangarNew, inHangarOld, inKaramja, inShipyard, onAtoll
 } from './areas.js';
 import { DAERO_TRAINING_LINES, MonkeyMadnessConfig } from './config.js';
-import { chain, clickWalk, drive, heldId, here, locNear, opLoc, stopped, talk, walk, type Log } from './live.js';
+import { chain, clickWalk, drive, heldId, here, locNear, opLoc, prayerless, stopped, talk, walk, type Log } from './live.js';
 
 /** King Narnode starts the quest ("Yes"). */
 export function startQuest(log: Log): Promise<boolean> {
@@ -103,7 +103,8 @@ export async function monkeyBones(log: Log): Promise<boolean> {
         log("Tai Bwo Wannai Trio is in progress, and Karamja's monkeys drop corpses until it is done");
         return false;
     }
-    if (!(await toKaramja(log)) || !(await walk(MM_TILE.karamjaMonkeys, 8, log, undefined, 300_000))) return false;
+    // Why: tribesmen's poisoned spears hunt round the herd by the shipyard, which an account without prayer may meet at 32 hitpoints.
+    if (!(await toKaramja(log)) || !(await walk(prayerless() ? MM_TILE.gliderMonkeys : MM_TILE.karamjaMonkeys, 8, log, undefined, 300_000))) return false;
     for (let attempt = 0; attempt < 4 && !stopped(); attempt++) {
         const mark = GameMessages.mark();
         const monkey = Npcs.query().where(n => n.id === MM_NPC.KARAMJA_MONKEY && !n.inCombat).within(15).nearest();

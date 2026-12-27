@@ -19,11 +19,12 @@ import {
     inAtollUnder, inAway, inCrackCave, inCrashIsland, inHangar, inJail, inKrukPocket, inSleepingGuardZone, inTempleBasement, inThroneHall, inTrapDungeon,
     inTrapdoorBox, inWarehouseCave, inWarehouseEast, inZooCage, jailCellAt, onAtoll
 } from './areas.js';
+import { ROOF_STAND, dungeonBare, flamesBare, jailFit, quietTo, ravineBare, restOnBeach, templeByRoof } from './humanWays.js';
 import { DUNGEON_FOOD_FLOOR, RAVINE_FOOD, dosePoints } from './kit.js';
 import { leaveHangar } from './mainland.js';
 import {
-    ATOLL_FOOD_FLOOR, atollFloor, clickWalk, disguiseOff, disguiseOn, disguised, drive, driveToEnd, eatOne, foodHeld, heldDoses, heldId, here, keeper,
-    locNear, opLoc, protect, searchCrate, sipPrayer, stopped, talk, teleportOff, unprotect, walk, wearAmulet, wornId, type Log
+    ATOLL_FOOD_FLOOR, atollFloor, bareHuman, castHeld, clickWalk, disguiseOff, disguiseOn, disguised, drive, driveToEnd, eatOne, foodHeld, greegreeOwned, heldDoses,
+    heldId, here, keeper, locNear, opLoc, prayerless, protect, searchCrate, sipPrayer, stopped, talk, teleportOff, unprotect, walk, wearAmulet, wornId, type Log
 } from './live.js';
 
 /** A leg's answer: null when it got where it was going, else why not. */
@@ -87,8 +88,10 @@ export async function unjail(log: Log): Promise<Why> {
         if (stopped()) return 'stopped';
         const at = await settle();
         if (!inJail(at)) return null;
+        if (bareHuman()) await jailFit();
         while (Skills.hpFraction() < JAIL_WALK_OUT && (await eatOne())) await Execution.delayTicks(2);
-        if (Skills.hpFraction() < JAIL_WALK_OUT) {
+        // Why: a human without prayer, food or a teleport has nothing left to lose here, and waiting for hitpoints in the cell never ends.
+        if (Skills.hpFraction() < JAIL_WALK_OUT && (!prayerless() || castHeld())) {
             await teleportOff(null, `the jail at ${Math.round(Skills.hpFraction() * 100)}% hitpoints and no food`, log);
             return 'no walk out of the cell under 70% hitpoints: teleported off';
         }
@@ -226,9 +229,6 @@ export async function crossGate(toSouth: boolean, log: Log): Promise<boolean> {
     return monkeyGate(toSouth, log);
 }
 
-function greegreeOwned(): boolean {
-    return heldId(MM_OBJ.GREEGREE) > 0 || wornId(MM_OBJ.GREEGREE);
-}
 
 function prayerHeld(): number {
     return Prayer.points() + heldDoses() * dosePoints(Prayer.max());
@@ -241,6 +241,7 @@ async function toNorth(log: Log): Promise<Why> {
     if (greegreeOwned()) {
         return (await crossGate(false, log)) ? null : 'the bamboo gate did not let the disguised account through (the human way is not taken with a greegree)';
     }
+    if (bareHuman()) return (await ravineBare(log)) ?? unjail(log);
     if (foodHeld() < RAVINE_FOOD) return `${foodHeld()} food, under the ${RAVINE_FOOD} the ravine's archers and the jail's punches call for`;
     if (Prayer.max() < RAVINE_PRAYER) return `Prayer ${Prayer.max()}, under ${RAVINE_PRAYER}: no Protect from Missiles against the ravine's archers`;
     for (let sip = 0; sip < 4 && (await sipPrayer(true)); sip++);
@@ -361,7 +362,8 @@ export async function go(dest: Tile, radius: number, log: Log): Promise<Why> {
     }
     if (disguised() && dest.x >= GUARD_EAST.x && dest.distanceTo(MM_TILE.throne) <= 12 && (here()?.x ?? dest.x) < GUARD_EAST.x) await passElderGuard(true, log);
     for (let attempt = 0; attempt < 3; attempt++) {
-        if (await walk(dest, radius, log, avoidFor(dest))) return null;
+        const quiet = bareHuman() && northGround(dest) && northGround(here());
+        if (await (quiet ? quietTo(dest, radius, log) : walk(dest, radius, log, avoidFor(dest)))) return null;
         if (!inJail(here())) break;
         log(`knocked into the jail on the walk to ${dest}: out again`);
         if ((why = await unjail(log))) return `the jail: ${why}`;
@@ -455,13 +457,17 @@ export async function garkorLeg(untilSigil: boolean, log: Log): Promise<boolean>
 async function toZooknock(log: Log): Promise<Why> {
     const near = (): boolean => inTrapDungeon(here()) && (here()?.distanceTo(MM_TILE.zooknock) ?? 99) <= 8;
     if (near()) return null;
-    if (!inTrapDungeon(here())) {
+    const bare = bareHuman();
+    const fresh = !inTrapDungeon(here());
+    if (fresh) {
         if (inAtollUnder(here())) await leaveUnder(log);
+        if (bare) await restOnBeach(log);
         if (foodHeld() < DUNGEON_FOOD_FLOOR) return `${foodHeld()} food, under the ${DUNGEON_FOOD_FLOOR} the trap dungeon's walk in keeps`;
         const why = await go(MM_TILE.ladderDown, 2, log);
         if (why) return why;
         if (!(await opLoc([MM_LOC.LADDER_DOWN], 'Climb-down', MM_TILE.ladderDown, 3, log, inTrapDungeon))) return 'the bamboo ladder down was not climbed';
     }
+    if (bare) return dungeonBare(fresh, log);
     if ((await walk(MM_TILE.zooknock, 3, log)) || near()) return null;
     if (foodHeld() < DUNGEON_FOOD_FLOOR) {
         log('the trap dungeon: turning back to the ladder');
@@ -555,7 +561,7 @@ export async function zooknockLeg(errand: ZooknockErrand, log: Log): Promise<boo
 async function warehouseIn(log: Log): Promise<Why> {
     if (inWarehouseEast(here())) return null;
     if ((here()?.distanceTo(MM_TILE.warehouseDoorstep) ?? 99) > 6 || inJail(here())) {
-        const why = await go(MM_TILE.dentureApproach, 1, log);
+        const why = await (bareHuman() ? go(MM_TILE.warehouseDoorstep, 0, log) : go(MM_TILE.dentureApproach, 1, log));
         if (why) return why;
     }
     for (let attempt = 0; attempt < 3 && !here()?.equals(MM_TILE.warehouseDoorstep); attempt++) {
@@ -563,7 +569,7 @@ async function warehouseIn(log: Log): Promise<Why> {
     }
     if (!here()?.equals(MM_TILE.warehouseDoorstep)) return `the warehouse's doorstep was not reached round the sleeping guard (at ${here()})`;
     if (Game.energy() < DASH_ENERGY) await Execution.delayUntil(() => Game.energy() >= DASH_ENERGY, 20_000);
-    for (let attempt = 0; attempt < 2 && !inWarehouseEast(here()); attempt++) {
+    for (let attempt = 0; attempt < (bareHuman() ? 5 : 2) && !inWarehouseEast(here()); attempt++) {
         if (!here()?.equals(MM_TILE.warehouseDoorstep)) break;
         await clickWalk(MM_TILE.warehouseInside, () => inWarehouseEast(here()), 4000);
     }
@@ -621,11 +627,13 @@ async function caveLeg(log: Log): Promise<boolean> {
         if (Skills.hpFraction() < 0.5) await eatOne();
     }
     if (heldId(MM_OBJ.MOULD) === 0) await searchCrate(MM_LOC.MOULD_CRATE, MM_TILE.mouldCrate, 4, MM_OBJ.MOULD, log);
+    // Why: every caller comes for the mould, and a leg that counts as done without it is walked for ever.
+    const ok = heldId(MM_OBJ.MOULD) > 0;
+    // Why: the cave's rope ends among the village's archers, and the way on is the trap dungeon, which a human without prayer walks only with fresh food.
+    if (bareHuman() && castHeld() && (await teleportOff(null, ok ? 'the mould is in the pack' : 'no mould in the cave', log))) return ok;
     for (let attempt = 0; attempt < 8 && heldId(MM_OBJ.BANANA) < 6 && Inventory.free() > 2; attempt++) {
         if (!(await searchCrate(MM_LOC.BANANA_CRATE, MM_TILE.bananaCrates, 6, MM_OBJ.BANANA, log))) break;
     }
-    // Why: every caller comes for the mould, and a leg that counts as done without it is walked for ever.
-    const ok = heldId(MM_OBJ.MOULD) > 0;
     await caveOut(log);
     return ok;
 }
@@ -713,6 +721,7 @@ export async function smithLeg(log: Log): Promise<boolean> {
     if (why) { log(why); return false; }
     const stop = keeper(log);
     try {
+        if (bareHuman()) return await smithBare(log);
         if (!inTempleBasement(here())) {
             if (inAtollUnder(here())) await leaveUnder(log);
             if (!inTrapdoorBox(here()) && (why = await go(MM_TILE.templeTrapStage, 1, log))) { log(`the temple's stage: ${why}`); return false; }
@@ -743,6 +752,18 @@ export async function smithLeg(log: Log): Promise<boolean> {
     } finally {
         await stop();
     }
+}
+
+/** The bar smithed by the way over the temple's roof, and off by teleport from the flames; the bank strings it. */
+async function smithBare(log: Log): Promise<boolean> {
+    if (!inTempleBasement(here())) {
+        let why: Why = here()?.level === 0 ? await go(ROOF_STAND, 0, log) : null;
+        if (why) { log(`the ladder west of the temple: ${why}`); return false; }
+        if ((why = await templeByRoof(log))) log(why);
+    }
+    const made = inTempleBasement(here()) && (await flamesBare(log));
+    if (onAtoll(here())) await teleportOff(null, made ? 'the amulet smithed' : 'no amulet came out of the flames', log);
+    return made;
 }
 
 function auntNearGarden(): boolean {

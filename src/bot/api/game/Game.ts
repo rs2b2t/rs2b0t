@@ -178,6 +178,12 @@ export const Game = {
         return Execution.delayUntil(() => reader.activeSideTab() === tab, 2000);
     },
 
+    /** `castOnNpc` from the tile the account stands on or is walking to, with no walk to the npc. */
+    castStanding(spell: string, npc: Npc): boolean {
+        const comId = reader.targetButtonByBase(reader.sideTabInterface(MAGIC_TAB), spell);
+        return comId !== -1 && actions.castOnNpcStanding(comId, npc.index);
+    },
+
     async castOnNpc(spell: string, npc: Npc): Promise<boolean> {
         const root = reader.sideTabInterface(MAGIC_TAB);
         const comId = reader.targetButtonByBase(root, spell);
