@@ -14,7 +14,7 @@ provisioning, the queue, the watchdog and execution.
 | [Kits and pack room](reference/quest-kits-and-room.md) | kits by id, room at the bank, banked draws, food redraw, the drop guard |
 | [Preparation and recovery](decisions/quest-preparation-recovery.md) | training, supply gathering, restart and abort behavior |
 | [Stranded walk-out](reference/quest-stranded.md) | leaving a place no bank walk leaves, before parking |
-| [Quest preparation audit](reference/quest-preparation-audit.md) | requirements and recovery caveats for all 63 quests |
+| [Quest preparation audit](reference/quest-preparation-audit.md) | requirements and recovery caveats for all 63 quests and the barcrawl |
 | [Exec primitives](reference/quest-primitives.md) | the shared step executors |
 | [Fight model](reference/quest-fight-model.md) | pricing a fight from content stats before it starts |
 | [Fight step](reference/quest-fight-step.md) | the shared fight loop, when it leaves a fight, and the prayer hold |

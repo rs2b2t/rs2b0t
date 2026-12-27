@@ -26,6 +26,7 @@ import {
     type Bar,
     type BarcrawlProgress
 } from './BarcrawlLogic.js';
+import { noteBarcrawlDone } from './barcrawlStatus.js';
 
 // Why: the scroll is a main modal built with `if_settext`, so no dialogue driver can see it.
 // Why: every other modal read comes back empty while it's up, so it has to be closed again, like a quest journal.
@@ -235,12 +236,15 @@ async function talkToGuard(log: (m: string) => void): Promise<boolean> {
 // Why: `outpost_guard_progress` consumes the card and sets `%barcrawl` to complete, which is what opens the gate.
 
 /** Give the signed card to the gate guard. */
-async function handInBarcrawl(log: (m: string) => void): Promise<boolean> {
+export async function handInBarcrawl(log: (m: string) => void): Promise<boolean> {
     if (!(await talkToGuard(log))) {
         return false;
     }
-    await driveUntil(() => Inventory.count(BARCRAWL_CARD) === 0, [], log, 20_000);
-    return Inventory.count(BARCRAWL_CARD) === 0;
+    if (!(await driveUntil(() => Inventory.count(BARCRAWL_CARD) === 0, [], log, 20_000))) {
+        return false;
+    }
+    noteBarcrawlDone();
+    return true;
 }
 
 type GuardVerdict = 'complete' | 'issued' | 'retry';
@@ -259,6 +263,7 @@ async function askGuard(log: (m: string) => void): Promise<GuardVerdict> {
     const greeting = ChatDialog.texts().join(' / ');
     log(`guard opens with: ${greeting || '(nothing)'}`);
     if (GATE_IS_OPEN.test(greeting)) {
+        noteBarcrawlDone();
         return 'complete';
     }
     // Why: the branch that issues a card is 3 menus deep, so stopping at the first lull leaves the choice on screen with the tour un-started.
@@ -266,6 +271,11 @@ async function askGuard(log: (m: string) => void): Promise<GuardVerdict> {
     const held = Inventory.count(BARCRAWL_CARD);
     log(`guard done — card in pack: ${held}`);
     return held > 0 ? 'issued' : 'retry';
+}
+
+/** Get a card from the gate guard, or his word that the crawl is done. */
+export async function startBarcrawl(log: (m: string) => void): Promise<boolean> {
+    return (await askGuard(log)) !== 'retry';
 }
 
 /** Everything between "no barcrawl" and a gate that opens; true once the guard will let the character through. */

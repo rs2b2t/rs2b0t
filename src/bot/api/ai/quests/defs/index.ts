@@ -53,6 +53,7 @@ import { treegnome } from './treegnome/index.js';
 import { mortton } from './mortton/index.js';
 import { gertrudescat } from './gertrudescat.js';
 import { grandtree } from './grandtree/index.js';
+import { barcrawl } from './barcrawl.js';
 import { scorpcatcher } from './scorpcatcher/index.js';
 import { eadgar } from './eadgar/index.js';
 import { sheepherder } from './sheepherder/index.js';
@@ -78,6 +79,7 @@ import { legends } from './legends/index.js';
 // Why: Holy Grail follows Merlin's Crystal, which is its prerequisite and the only source of the Excalibur its one fight needs.
 // Why: Shades of Mort'ton follows Nature Spirit, whose gate-guard unlock opens Mort Myre, the only road south to Mort'ton.
 // Why: The Grand Tree sits beside Tree Gnome Village so the 2 gnome quests run back to back; nothing requires it and eligibility handles its 25 Agility gate.
+// Why: Alfred Grimhand's Barcrawl comes before Horror from the Deep and Scorpion Catcher, which both need the outpost gate it opens.
 // Why: Scorpion Catcher follows Horror from the Deep, the other barcrawl quest, so the outpost gate is already open.
 // Why: Eadgar's Ruse follows Troll Stronghold, which is what frees Mad Eadgar and opens the mountain.
 // Why: Sheep Herder sits with the other Ardougne quests like Hazeel Cult; every leg is in East Ardougne, so the Plague City teleport pays for all of them.
@@ -87,7 +89,7 @@ import { legends } from './legends/index.js';
 // Why: Regicide comes straight after Underground Pass, which it requires complete, and which is also the only way back into Tirannwn until its own catapult has fired.
 // Why: The Fremennik Trials wants Woodcutting and Crafting 40, so it runs after the skilling quests.
 // Why: Legends is last, gated at 107 quest points and 4 other quests.
-export const QUEST_DEFS: QuestModule[] = [runemysteries, doric, knightssword, sheepshearer, restlessghost, cooksassistant, impcatcher, ernest, hetty, romeojuliet, princeali, piratestreasure, shieldofarrav, gertrudescat, waterfall, goblindiplomacy, demonslayer, witchshouse, dwarfcannon, clocktower, observatory, monksfriend, merlinscrystal, holygrail, priestperil, druidspirit, mortton, blackknight, druidicritual, lostcity, touristtrap, watchtower, vampireslayer, fishingcontest, junglepotion, tbwt, shilo, elementalworkshop, deathplateau, trollstronghold, eadgar, plaguecity, biohazard, hazeelcult, tribaltotem, sheepherder, familycrest, horror, scorpcatcher, fightarena, chompybird, seaslug, murder, treegnome, grandtree, ikov, digsite, upass, regicide, fremenniktrials, dragonslayer, heroquest, legends];
+export const QUEST_DEFS: QuestModule[] = [runemysteries, doric, knightssword, sheepshearer, restlessghost, cooksassistant, impcatcher, ernest, hetty, romeojuliet, princeali, piratestreasure, shieldofarrav, gertrudescat, waterfall, goblindiplomacy, demonslayer, witchshouse, dwarfcannon, clocktower, observatory, monksfriend, merlinscrystal, holygrail, priestperil, druidspirit, mortton, blackknight, druidicritual, lostcity, touristtrap, watchtower, vampireslayer, fishingcontest, junglepotion, tbwt, shilo, elementalworkshop, deathplateau, trollstronghold, eadgar, plaguecity, biohazard, hazeelcult, tribaltotem, sheepherder, familycrest, barcrawl, horror, scorpcatcher, fightarena, chompybird, seaslug, murder, treegnome, grandtree, ikov, digsite, upass, regicide, fremenniktrials, dragonslayer, heroquest, legends];
 
 export function defById(id: string): QuestModule | undefined {
     return QUEST_DEFS.find(d => d.record.id === id);
