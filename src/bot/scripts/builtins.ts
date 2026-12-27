@@ -875,7 +875,7 @@ builtins.push({
 
 builtins.push({
     name: 'HillGiant',
-    description: 'Edgeville dungeon hill giants — enters through the public trapdoor and banks limpwurt roots and big bones at Edgeville',
+    description: 'Edgeville dungeon hill giants (Giant on rev 274, Hill Giant on NextGen 295) — enters through the public trapdoor and banks limpwurt roots and big bones at Edgeville',
     category: 'Combat',
     tags: ['combat', 'giants', 'edgeville', 'banking', 'looting'],
     settingsSchema: HILL_GIANT_SETTINGS,

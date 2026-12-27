@@ -4,10 +4,10 @@ import { Game } from '../../../../game/Game.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { Locs } from '../../../../locs/Locs.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
-import { talkStrict } from '../../exec/primitives.js';
+import { gotoNpc, talkStrict } from '../../exec/primitives.js';
 import { driveUntil, settleScene } from '../../exec/prompts.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
-import { BARTENDER, JOE_BEER, NED_ROPE, PA_ITEM, PA_LOC, PA_NPC, PA_TILE } from './areas.js';
+import { BARTENDER, JOE_BEER, KELI_PRINT, NED_ROPE, PA_ITEM, PA_LOC, PA_NPC, PA_TILE } from './areas.js';
 import { PRINCE_STAGE } from './journal.js';
 import { fromBank, held, heldItem, nedStep } from './supplies.js';
 
@@ -68,12 +68,22 @@ export function decideJailbreak(snap: QuestSnapshot): QuestStep {
     }
     return (
         missingKit(snap)
-        ?? customStep('tie Lady Keli, unlock the cell and free the prince', breakOut)
+        ?? customStep('tie Lady Keli, unlock the cell and free the prince', log => breakOut(stageOf(snap), log))
     );
 }
 
-async function tieKeli(log: (m: string) => void): Promise<boolean> {
-    const keli = Npcs.query().name(PA_NPC.KELI).within(KELI_BLOCK_RADIUS).nearest();
+async function tieKeli(stage: number, log: (m: string) => void): Promise<boolean> {
+    const find = () => Npcs.query().name(PA_NPC.KELI).within(KELI_BLOCK_RADIUS).nearest();
+    let keli = find();
+    if (!keli && stage < PRINCE_STAGE.TIED_KELI) {
+        // Why: the cell door refuses everyone who has not tied her themself, so a Keli missing at this stage is out of view or on another player's rope.
+        await gotoNpc(KELI_PRINT, [], log);
+        keli = find();
+        if (!keli) {
+            log('tieKeli: Lady Keli did not come back to her hall');
+            return false;
+        }
+    }
     if (!keli) {
         return true;
     }
@@ -117,8 +127,8 @@ async function unlockCell(log: (m: string) => void): Promise<boolean> {
     return Execution.delayUntil(inCell, 6000);
 }
 
-async function breakOut(log: (m: string) => void): Promise<boolean> {
-    if (!(await tieKeli(log))) {
+export async function breakOut(stage: number, log: (m: string) => void): Promise<boolean> {
+    if (!(await tieKeli(stage, log))) {
         return false;
     }
     if (!(await unlockCell(log))) {

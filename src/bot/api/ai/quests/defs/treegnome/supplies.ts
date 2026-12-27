@@ -8,6 +8,7 @@ import { FOOD_FLOAT, QuestFood } from '../../food.js';
 import { questWornGear } from '../../gear.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { selectTieredGear } from '../../tieredGear.js';
+import { chopStopped, chopTree, treeStands } from '../../exec/chop.js';
 import { settleScene } from '../../exec/prompts.js';
 import { LOGS_WANTED, TG_ITEM, TG_NPC, TG_TILE } from './areas.js';
 
@@ -88,7 +89,10 @@ export async function chopLogs(log: (m: string) => void): Promise<boolean> {
     await settleScene();
     let stumped = 0;
     while (Inventory.countById(TG_ITEM.LOGS.id) < LOGS_WANTED) {
-        const tree = Locs.query().name('Tree').action('Chop down').within(CHOP_RADIUS).nearest();
+        if (chopStopped(log)) {
+            return false;
+        }
+        const tree = Locs.query().name('Tree').action('Chop down').where(treeStands).within(CHOP_RADIUS).nearest();
         if (!tree) {
             // Why: a felled tree is a stump for a few seconds, and the cluster is small enough that all of it can be down at once.
             if (++stumped >= STUMP_PATIENCE) {
@@ -100,10 +104,7 @@ export async function chopLogs(log: (m: string) => void): Promise<boolean> {
         }
         stumped = 0;
         const before = Inventory.countById(TG_ITEM.LOGS.id);
-        if (!(await tree.interact('Chop down'))) {
-            return false;
-        }
-        await Execution.delayUntil(() => Inventory.countById(TG_ITEM.LOGS.id) > before, CHOP_MS);
+        await chopTree(tree, () => Inventory.countById(TG_ITEM.LOGS.id) > before, CHOP_MS);
         await Sustain.run();
     }
     return true;
