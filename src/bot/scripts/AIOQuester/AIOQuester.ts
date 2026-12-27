@@ -112,7 +112,7 @@ export const AIO_SETTINGS: SettingsSchema = {
         default: '',
         label: 'Shield of Arrav partner',
         group: 'Shield of Arrav',
-        help: 'Leave blank to pair automatically with a running opposite-gang bot in this world, or enter a character name.'
+        help: 'Leave blank to pair automatically with a running opposite-gang bot in this world, or enter a character name. A name counts as blank once a running bot reports that it has completed the quest.'
     },
     arravCerts: {
         type: 'number',
@@ -335,6 +335,7 @@ export default class AIOQuester extends TaskBot {
             tradeActive: Trade.active(),
             quests: Object.fromEntries(PARTNER_QUESTS.map(id => [id, {
                 stage: progress?.get(id)?.stage,
+                complete: Quests.status(defById(id)?.record.name ?? '') === 'complete',
                 hasKey: Inventory.countById(id === 'blackarmgang' ? SOA_ID.STORE_KEY : HERO_ID.MISC_KEY) > 0,
                 eligible: progress?.get(id)?.stage !== undefined && this.picked.has(id) && this.runningId === id
                     && (!this.preparation || !!this.partnerships?.partner(id))
