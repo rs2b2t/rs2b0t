@@ -50,7 +50,7 @@ function prepareQuest(s: LevelerSnapshot, quest: QuestRecord | undefined, memory
     if (points < (quest.requirements.minQuestPoints ?? 0)) {
         const candidates = [...QUEST_POINT_PRIORITY, ...QUESTS];
         for (const candidate of candidates) {
-            if (!candidate || s.quests[candidate.name] || candidate.id === quest.id || chain.includes(candidate.id) || (candidate.requirements.minQuestPoints ?? 0) > points) continue;
+            if (!candidate || candidate.questPoints === 0 || s.quests[candidate.name] || candidate.id === quest.id || chain.includes(candidate.id) || (candidate.requirements.minQuestPoints ?? 0) > points) continue;
             const plan = prepareQuest(s, candidate, memory, random, [...chain, quest.id]);
             if (plan && 'script' in plan) return plan;
         }
