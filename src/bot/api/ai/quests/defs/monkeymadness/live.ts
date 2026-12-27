@@ -372,8 +372,13 @@ export async function disguiseOn(log: Log): Promise<boolean> {
     if (heldId(MM_OBJ.AMULET) > 0) await Equipment.equipById(MM_OBJ.AMULET);
     if (wornId(MM_OBJ.GREEGREE)) return true;
     if (heldId(MM_OBJ.GREEGREE) === 0) return false;
+    // Why: a greegree's option reads Hold (quest_mm.obj, iop2), which the equipment helper does not look for.
+    const hold = async (): Promise<boolean> => {
+        await Inventory.items().find(item => item.id === MM_OBJ.GREEGREE)?.interact('Hold');
+        return Execution.delayUntil(() => wornId(MM_OBJ.GREEGREE), 3000);
+    };
     for (let attempt = 0; attempt < 3; attempt++) {
-        if (await Equipment.equipById(MM_OBJ.GREEGREE)) {
+        if (await hold()) {
             await Execution.delayTicks(2);
             return true;
         }
