@@ -18,6 +18,7 @@ import { QUESTS } from '../data/quests.js';
 import { QUEST_DEFS, defById } from '../defs/index.js';
 import { executeStep } from '../exec/steps.js';
 import { takeLostFight } from '../exec/fight.js';
+import { isUnderground } from '../exec/primitives.js';
 import { ESCAPE_DRAWS, escapeDraw } from './escapeKit.js';
 import { NearDeathLedger } from './nearDeaths.js';
 import { WalkOut } from '../exec/walkout.js';
@@ -38,7 +39,7 @@ import { FAIL_WARN, StepTracker, formatDuration, formatTile, invDelta } from './
 import { GameMessages } from '../../../chatbox/gameMessages.js';
 import { QuestBankReset } from './recovery.js';
 import { questPreparationRequest } from './preparationPolicy.js';
-import { AREA_KIT, SameArea, areaKit, atNearestBank, withItemsOf } from './sameArea.js';
+import { AREA_KIT, SameArea, areaKit, atNearestBank, refill, withItemsOf } from './sameArea.js';
 import { QuestFood } from '../food.js';
 import { StrandLedger, pocketAt, pocketQuests, tileKey } from './stranded.js';
 import type { QuestPreparationRequest, QuestPreparationResult } from './preparationTypes.js';
@@ -243,6 +244,8 @@ export class QuestEngine implements Task {
     /** The quests the group's bank visit now under way draws for. */
     private areaDrawn: readonly QuestModule[] = [];
     private areaTries = 0;
+    /** Set when the turn has gone to another quest, whose ration is then looked at once. */
+    private takesOver = false;
     /** The quest that has a step from where the last one finished. */
     private onward: string | null = null;
     /** The last journal reading of each quest, which only its own steps make out of date. */
@@ -431,6 +434,7 @@ export class QuestEngine implements Task {
         }
         this.observeProgress(id, snap);
         const shared = this.enterArea(id, snap, isOpen, picked);
+        if (!shared) this.takesOver = false;
         const inQuestArea = !!snap.tile && module.resumeAt?.(snap.tile) === true;
         const checkBank = snap.journal === 'inProgress' && !this.freshened.has(id)
             && (this.sessionStart || this.freshenTries.has(id));
@@ -495,6 +499,7 @@ export class QuestEngine implements Task {
             if (!this.retreated.has(id) && !(shared && await this.goesOnFromHere(module, snap)) && !(await this.retreatToBank(module, id, rows))) {
                 return;
             }
+            this.takesOver = shared;
             this.host.log(`${module.record.name} COMPLETE — ${Quests.points()} QP`);
             this.parked.delete(id);
             this.parkedReasons.delete(id);
@@ -1083,6 +1088,7 @@ export class QuestEngine implements Task {
         }
         this.forgetProvisioning(deadId);
         for (const quest of this.sameArea?.packLost() ?? []) this.forgetProvisioning(quest);
+        this.takesOver = false;
         this.resetWatchdog();
         this.stepSubLog.clear();
         this.lastStepLogged = '';
@@ -1240,20 +1246,31 @@ export class QuestEngine implements Task {
         const kept = (name: string): boolean => step.keep.some(keep => step.exactKeep ? name === keep.toLowerCase() : name.includes(keep.toLowerCase()));
         const spare = Inventory.items().some(item => !step.keepIds?.includes(item.id) && !kept((item.name ?? '').toLowerCase()));
         // Why: Plague City banks for four free slots, and in a pack full of two quests' things that deposit would be made for ever.
-        return spare ? step : this.areaStep(module, this.decide(module, { ...snap, freeSlots: 28 }));
+        return spare ? step : this.areaStep(module, this.areaWork(module, { ...snap, freeSlots: 28 }) ?? step);
     }
 
     /** One bank visit for every quest of the area that fits the pack, or null once this quest is drawn for. */
     private areaDraw(module: QuestModule, snap: QuestSnapshot): QuestStep | null {
         const area = this.sameArea!;
         const id = module.record.id;
-        if (area.isStocked(id)) return null;
+        if (area.isStocked(id)) return this.areaRefill(module, snap);
         if (!this.bankKnown) return { kind: 'scanBank' };
+        this.takesOver = false;
         this.areaDrawn = area.toStock(id, snap.freeSlots ?? 0);
         const items = this.areaItems(this.areaDrawn, snap);
         if (items.length > 0) return { kind: 'withdraw', kit: AREA_KIT, items };
         this.noteAreaDraw(true);
         return null;
+    }
+
+    private areaRefill(module: QuestModule, snap: QuestSnapshot): QuestStep | null {
+        // Why: only a quest that has taken over on this pass is sure to stand where it can walk off; one that a restart finds on Karamja would lose its rum on the way to a bank.
+        if (!this.takesOver) return null;
+        this.takesOver = false;
+        // Why: from a cellar the walk to a bank may lead past what the food is for, and a quest that eats there has its own rule for leaving.
+        if (!this.bankKnown || !snap.tile || isUnderground(Tile.from(snap.tile)) || Game.inCombat()) return null;
+        const meal = refill(module, snap.inv, this.lastBankCounts, this.host.foodItem(), snap.freeSlots ?? 0);
+        return meal && { kind: 'withdraw', items: [meal] };
     }
 
     private areaItems(quests: readonly QuestModule[], snap: QuestSnapshot): { name: string; qty: number }[] {
@@ -1290,6 +1307,7 @@ export class QuestEngine implements Task {
         if (this.sameArea!.hasRoom(next, snap.freeSlots ?? 0)) this.deposited.add(next);
         this.resetWatchdog();
         this.runningId = next;
+        this.takesOver = true;
         return true;
     }
 
@@ -1327,13 +1345,19 @@ export class QuestEngine implements Task {
             const items = this.areaItems([module], snap);
             if (items.length > 0) return { kind: 'withdraw', items };
         }
-        if (!module.ownsInventory && !this.provisioned.has(id)) {
-            const plan = planProvisioning(journal === 'inProgress' && this.host.prepare ? [] : module.record.items, snap.inv, this.lastBankCounts, equipmentCounts());
+        const work = this.areaWork(module, snap);
+        return work && atNearestBank(work);
+    }
+
+    /** The next item a quest still has to get, or its next step; null when it cannot get that item. */
+    private areaWork(module: QuestModule, snap: QuestSnapshot): QuestStep | null {
+        if (!module.ownsInventory && !this.provisioned.has(module.record.id)) {
+            const plan = planProvisioning(snap.journal === 'inProgress' && this.host.prepare ? [] : module.record.items, snap.inv, this.lastBankCounts, equipmentCounts());
             if (plan.withdraw.length > 0) return { kind: 'withdraw', items: plan.withdraw };
             const [want] = plan.gather;
             if (want) return module.gather?.[want.name.toLowerCase()]?.(snap, want.need) ?? null;
         }
-        return atNearestBank(this.decide(module, snap));
+        return this.decide(module, snap);
     }
 
     /** Bank the pack to nothing before a quest opens; true when the loop should yield after the trip. */

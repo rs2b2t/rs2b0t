@@ -32,6 +32,10 @@ A bank step goes to the nearest bank instead of the quest's own. A quest that ha
 record items: its own steps know what is left. A visit cut short before the bank opened is tried
 again, three times in all; after that each quest makes its own bank trips.
 
+The quests share one ration. A quest that has to eat and takes the turn with less than half of its
+food left goes to the bank for the rest first, when the bank has any. It looks once for each turn it
+takes, and not below ground, in a fight or right after a restart.
+
 A script that starts with quests half done takes them up together. When such a quest gets the turn
 and the pack has no room for its slots, the coins and the food, the spillover is banked first.
 

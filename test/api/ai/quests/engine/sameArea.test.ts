@@ -4,7 +4,7 @@ import { cooksassistant } from '#/bot/api/ai/quests/defs/cooksassistant.js';
 import { defById } from '#/bot/api/ai/quests/defs/index.js';
 import { restlessghost } from '#/bot/api/ai/quests/defs/restlessghost.js';
 import { runemysteries } from '#/bot/api/ai/quests/defs/runemysteries.js';
-import { SameArea, areaKit, atNearestBank, namesItem, stepPlace, withItemsOf } from '#/bot/api/ai/quests/engine/sameArea.js';
+import { SameArea, areaKit, atNearestBank, namesItem, refill, stepPlace, withItemsOf } from '#/bot/api/ai/quests/engine/sameArea.js';
 import { COIN_FLOAT } from '#/bot/api/ai/quests/engine/provisioning.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 import { Navigator } from '#/bot/event/webwalk/Navigator.js';
@@ -289,6 +289,23 @@ describe('one bank visit', () => {
         expect(drawn).toMatchObject({ Egg: 1, 'Pot of flour': 1, Onion: 1, Hammer: 1, Spade: 1, Beer: 1, Trout: 8 });
         expect(drawn.Coins).toBe(COIN_FLOAT);
         expect(kit(['cook'], { coins: 50_000 }).Coins).toBeUndefined();
+    });
+
+    test('draws one purse when a record names coins as well', () => {
+        const drawn = areaKit([module('prince'), module('fluffs')], () => false, new Map(), new Map([['coins', 50_000], ['rope', 5]]), new Map(), null);
+        expect(drawn.filter(item => item.name === 'Coins')).toEqual([{ name: 'Coins', qty: COIN_FLOAT }]);
+        expect(drawn).toContainEqual({ name: 'Rope', qty: 2 });
+    });
+
+    test('is followed by a second ration for a quest that finds less than half of it left', () => {
+        const again = (id: string, inv: Record<string, number>, bank: Record<string, number>, free = 20) =>
+            refill(module(id), new Map(Object.entries(inv)), new Map(Object.entries(bank)), 'Trout', free);
+        expect(again('vampire', { trout: 3 }, { trout: 40 })).toEqual({ name: 'Trout', qty: 5 });
+        expect(again('vampire', { trout: 3 }, { trout: 40 }, 2)).toEqual({ name: 'Trout', qty: 2 });
+        expect(again('vampire', { trout: 4 }, { trout: 40 })).toBeNull();
+        expect(again('vampire', { pike: 4 }, { trout: 40 })).toBeNull();
+        expect(again('vampire', {}, {})).toBeNull();
+        expect(again('runemysteries', {}, { trout: 40 })).toBeNull();
     });
 
     test('draws only what is short, and only what the bank has', () => {

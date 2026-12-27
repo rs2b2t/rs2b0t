@@ -430,6 +430,42 @@ test('a quest that banks for room goes on when the whole pack belongs to open qu
     }
 });
 
+test('a quest that still gathers goes on gathering when there is nothing to bank for room', async () => {
+    const { state, engine } = between({ runemysteries: [400], gobdip: [30] }, Array.from({ length: 27 }, (_, slot) => item(1438, 'Air talisman', slot)));
+    const gobdip = defById('gobdip')!;
+    Object.assign(gobdip, { ownsInventory: false });
+    state.legsDone.delete('gobdip');
+    const gather = spyOn(gobdip.gather!, 'goblin mail').mockImplementation(snap => (snap.freeSlots ?? 0) < 3
+        ? { kind: 'deposit', keep: [] }
+        : { kind: 'custom', name: 'farm', at: at(5), run: async () => { state.done.push('farm'); return true; } });
+    const area = engine['sameArea']!;
+    Object.assign(area, { group: { id: 'made up', quests: ['runemysteries', 'gobdip'] }, open: ['runemysteries', 'gobdip'] });
+    spyOn(area, 'enter').mockReturnValue(true);
+    area.noteStocked([gobdip]);
+    engine['deposited'].add('gobdip');
+    engine['runningId'] = 'gobdip';
+    await engine.execute();
+    expect(gather).toHaveBeenCalled();
+    expect(state.done).toEqual(['farm']);
+    expect(state.bank.openCalls).toEqual([]);
+});
+
+test('a quest that has to eat fetches a new ration when it takes the turn after another one ate it', async () => {
+    const trout = (count: number) => Array.from({ length: count }, (_, slot) => item(333, 'Trout', slot));
+    for (const [left, held, takesOver] of [[2, 8, true], [5, 5, true], [2, 2, false]] as const) {
+        const { state, engine } = between({ runemysteries: [400], vampire: [30] }, trout(left), ['lumbridge-draynor']);
+        engine['lastBankCounts'] = new Map([['trout', 20]]);
+        engine['runningId'] = 'vampire';
+        engine['takesOver'] = takesOver;
+        spyOn(reader, 'bankItems').mockReturnValue([{ ...item(333, 'Trout', 0), count: 20 }]);
+        spyOn(Bank, 'withdrawX').mockImplementation(async (_name, qty) => { state.bank.pack = [...state.bank.pack, ...trout(qty)]; return true; });
+        for (let i = 0; i < 3 && state.done.length === 0; i++) await engine.execute();
+        expect(state.done).toEqual(['vampire 0']);
+        expect(state.bank.pack).toHaveLength(held);
+        mock.restore();
+    }
+});
+
 test('a full pack is cleaned before a bank visit without the things of the others', async () => {
     const { state, engine } = between({ runemysteries: [30], cook: [400] }, [...junk(26), item(1944, 'Egg', 26)]);
     state.next.runemysteries = { kind: 'withdraw', items: [{ name: 'Air talisman', qty: 1 }] };
@@ -519,7 +555,8 @@ test('the purse and the food of the shared visit are not drawn again for each qu
     for (let i = 0; i < 10 && !engine['sameArea']!.isStocked('fluffs'); i++) await run(1);
     const names = (): string[] => (Bank.withdrawX as unknown as { mock: { calls: [string, number][] } }).mock.calls.map(([name]) => name);
     expect(names().sort()).toEqual(['Coins', 'Trout']);
-    state.bank.pack = defById('fluffs')!.record.items.map(({ name }, slot) => item(2000 + slot, name, slot));
+    const ration = Array.from({ length: 8 }, (_, slot) => item(333, 'Trout', slot));
+    state.bank.pack = [...ration, ...defById('fluffs')!.record.items.map(({ name }, slot) => item(2000 + slot, name, 8 + slot))];
     await run();
     expect(names()).toHaveLength(2);
     expect(state.done).toHaveLength(4);

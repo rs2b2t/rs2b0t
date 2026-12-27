@@ -92,6 +92,11 @@ async function walkTo(here: Tile, place: Tile, module: QuestModule): Promise<num
     return near === null || far === null ? null : near + far;
 }
 
+/** The coins a quest wants in the pack: its float, or the coins its record names when those are more. */
+function purseOf(module: QuestModule): number {
+    return Math.max(module.coinFloat ?? COIN_FLOAT, module.record.items.find(item => item.name === 'Coins')?.qty ?? 0);
+}
+
 /** What one bank visit draws for several quests together: their items, the largest purse and the food of the hungriest. */
 export function areaKit(
     quests: readonly QuestModule[],
@@ -106,6 +111,7 @@ export function areaKit(
         const along = (AREA_QUESTS[module.record.id]?.kit ?? []).map(name => ({ name, qty: 1, kind: 'acquirable' as const }));
         for (const item of [...module.record.items, ...along]) {
             const key = item.name.toLowerCase();
+            if (key === 'coins') continue;
             wanted.set(key, { ...item, qty: item.qty + (wanted.get(key)?.qty ?? 0) });
         }
     }
@@ -115,9 +121,18 @@ export function areaKit(
         .sort((a, b) => b.count - a.count);
     return [
         ...planProvisioning([...wanted.values()], inv, bank, worn).withdraw,
-        floatWithdraw(inv, bank, 'Coins', Math.max(...quests.map(module => module.coinFloat ?? COIN_FLOAT))),
+        floatWithdraw(inv, bank, 'Coins', Math.max(...quests.map(purseOf))),
         meal ? floatWithdraw(inv, bank, meal.item, meal.count) : null
     ].filter(item => item !== null);
+}
+
+/** The food to fetch when a quest that has to eat takes the turn with less than half its ration left; null when the bank has none. */
+export function refill(module: QuestModule, inv: ReadonlyMap<string, number>, bank: ReadonlyMap<string, number>, food: string | null, freeSlots: number): { name: string; qty: number } | null {
+    const meal = questFoodRequest(module, food, bank);
+    const left = [...inv].reduce((sum, [name, count]) => sum + (FOODS.has(name) ? count : 0), 0);
+    if (!meal || left >= meal.count / 2) return null;
+    const qty = Math.min(meal.count - left, freeSlots, bank.get(meal.item.toLowerCase()) ?? 0);
+    return qty > 0 ? { name: meal.item, qty } : null;
 }
 
 export interface AreaTurn {
