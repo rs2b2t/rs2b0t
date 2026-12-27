@@ -29,9 +29,10 @@ import { guardModules } from './dropGuard.js';
 import { RoomNotes, UNBANKABLE_IDS } from './room.js';
 
 export { COIN_FLOAT };
-import { nextQuest, queueRows, type QueueRow } from './queue.js';
+import { nextQuest, nextToPrepare, queueRows, type QueueRow } from './queue.js';
 import { resumePreparation } from './resumePreparation.js';
 import type { QuestIncident, QuestModule, QuestProgress, QuestSnapshot, QuestStep } from './types.js';
+import { takeRest } from './rest.js';
 import { NO_PROGRESS_PARK, NO_PROGRESS_WARN, ProgressWatchdog, progressSignature } from './watchdog.js';
 import { PRAYER_POTION, prayerUpkeep } from '../prayer.js';
 import { FAIL_WARN, StepTracker, formatDuration, formatTile, invDelta } from './trace.js';
@@ -367,13 +368,13 @@ export class QuestEngine implements Task {
                 }
                 this.runningId ??= nextQuest(this.order, selectable, elig, this.parked);
                 if (!this.runningId && this.host.prepare) {
-                    this.runningId = this.order.find(id => {
+                    this.runningId = nextToPrepare(this.order, id => defById(id)?.record, player, id => {
                         const record = defById(id)?.record;
-                        return selectable.has(id) && record && elig.get(id)?.status !== 'DONE'
+                        return !!record && selectable.has(id) && elig.get(id)?.status !== 'DONE'
                             && Quests.status(record.name) !== 'unknown'
                             && player.questPoints >= (record.requirements.minQuestPoints ?? 0)
                             && (record.requirements.quests ?? []).every(q => player.completedQuests.has(q));
-                    }) ?? null;
+                    });
                 }
             }
         }
@@ -660,7 +661,9 @@ export class QuestEngine implements Task {
         } else {
             this.partnerProgress = '';
         }
+        const rest = takeRest();
         if (this.host.automaticRecovery?.()) {
+            this.progressAt += rest;
             const key = `${id}|${progressSignature({ ...snap, tile: undefined })}`;
             if (key !== this.progressKey) this.visitedTravelAreas.clear();
             const area = snap.tile && module.travelArea?.(snap.tile);

@@ -1,8 +1,10 @@
-import { QUEST_RATIONS } from '../../food.js';
+import { QUEST_FOOD_ITEMS, QUEST_RATIONS } from '../../food.js';
+import { ESCAPE_JEWELLERY } from '../../fight/escape.js';
 import { questPickaxe } from '../../pickaxe.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { planItemFromBank } from '../../engine/provisioning.js';
+import { packHolders, roomDepositFrees } from '../../engine/room.js';
 import { bankedName, cachedBankId as banked, heldId as held, heldName, wornId as worn } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { ANTIPOISON_IDS, DUEL_RING_IDS, FC_BANK, FC_ID, FC_ITEM, FC_SHOP } from './areas.js';
@@ -262,6 +264,41 @@ export function foodTopUp(snap: QuestSnapshot, want = FOOD_WITHDRAW, bank?: Tile
     }
     const take = Math.min(want - heldFood(snap), bankedName(snap, food));
     return take > 0 ? withdraw([{ name: food, qty: take }], bank) : null;
+}
+
+/** Food the gold mine leg carries past its hellhounds. */
+const MINE_FOOD = 10;
+
+/** The spells' runes: with the jewellery they are the way out of the mine, so no deposit in front of it takes them. */
+const TELEPORT_RUNES: readonly number[] = [FC_ID.LAW_RUNE, FC_ID.AIR_RUNE, FC_ID.WATER_RUNE, FC_ID.EARTH_RUNE, FC_ID.FIRE_RUNE];
+const STACKS: ReadonlySet<number> = new Set([...TELEPORT_RUNES, FC_ID.DEATH_RUNE, FC_ID.COINS]);
+const MINE_FOOD_IDS: readonly number[] = QUEST_FOOD_ITEMS.filter(food => FC_FOODS.includes(food.name)).map(food => food.id);
+
+const MINE_KEEP: readonly number[] = [
+    ...CREST_KEEP_IDS, ...TELEPORT_RUNES, ...ESCAPE_JEWELLERY.map(jewel => jewel.id), ...MINE_FOOD_IDS, FC_ID.COINS,
+    FC_ID.PERFECT_GOLD_ORE, FC_ID.PERFECT_GOLD_BAR, FC_ID.PERFECT_RUBY_RING, FC_ID.PERFECT_RUBY_NECKLACE,
+    FC_ID.RING_MOULD, FC_ID.NECKLACE_MOULD, FC_ID.RUBY, FC_ID.UNCUT_RUBY, FC_ID.CHISEL
+];
+
+// Why: a rock answers a full pack with a box and no ore, so a pack with no slots spent ten minutes of swings among the hellhounds for nothing.
+
+/** Bank what the gold mine does not use while the pack lacks slots for `ore` more and for the kit still to be drawn; null when there is room, or food to eat for it. */
+export function goldMineRoom(snap: QuestSnapshot, ore: number): QuestStep | null {
+    const free = snap.freeSlots;
+    const food = heldFood(snap);
+    const draws = (hasPickaxe(snap) ? 0 : 1) + (hasWeapon(snap) ? 0 : 1) + (food < MINE_FOOD / 2 ? MINE_FOOD - food : 0);
+    if (free === undefined || free >= ore + draws) {
+        return null;
+    }
+    const tools = [questPickaxe(snap, { carriedOnly: true })?.id, bestHeld(snap)?.id].filter(id => id !== undefined);
+    const keepIds = [...MINE_KEEP, ...tools];
+    const roomKeep = { foods: MINE_FOOD_IDS, foodFloor: MINE_FOOD };
+    if (roomDepositFrees(snap, keepIds, roomKeep, id => STACKS.has(id)) > 0) {
+        return { kind: 'deposit', keep: [], keepIds, room: ore + draws, roomKeep, bank: LEG_BANK.mine, reason: 'room for the perfect gold ore' };
+    }
+    return free === 0 && food === 0
+        ? { kind: 'wait', reason: `no slot for the perfect gold ore and no food to eat for one: ${packHolders(snap.inv)}` }
+        : null;
 }
 
 /** Bank stand nearest each leg, this quest is spread over 4 kingdoms. */

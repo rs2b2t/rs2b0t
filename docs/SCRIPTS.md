@@ -235,17 +235,18 @@ Kills Chaos druids — Edgeville dungeon, the picklocked Chaos Druid Tower (46 T
 
 ### ChickenKiller
 
-Kills chickens, loots and buries bones (anchor = start tile)
+Kills chickens at the MonsterMap chicken hotspots, loots feathers by default and buries bones. Auto picks the nearest hotspot, named camps pin their bank, and Start tile keeps the custom anchor.
 
-- Tags: `lumbridge`, `bones`, `feathers`, `afk`
+- Tags: `lumbridge`, `falador`, `ardougne`, `bones`, `feathers`, `afk`
 
 | Setting | Type | Default | Notes |
 |---|---|---|---|
+| `location` | string | `"Auto"` | Chicken hotspot — one of: Auto, Lumbridge East Farm, South Falador Farm, Lumbridge West Farm, Champions' Guild, Entrana, Ardougne / Witchaven farm, Ranging Guild entrance, Rellekka, Sinclair Mansion, West of Warriors' Guild, Barbarian Agility Course, Miscellania Castle Courtyard, Miscellania Blacksmith, Etceteria Castle Courtyard, North of Etceteria Castle, Tai Bwo Wannai west, Tai Bwo Wannai east, Tyras Camp, Start tile |
 | `leashRadius` | number (3–30) | `12` | Leash radius (tiles) |
 | `fightHpGate` | number (0–100) | `45` | Stop fighting below HP% |
 | `restUntilHp` | number (0–100) | `70` | Rest until HP% |
 | `targetName` | string | `"Chicken"` | Target NPC name |
-| `lootMatch` | string | `"bones"` | Loot name match (\| = OR) |
+| `lootMatch` | string | `"bones\|feather"` | Loot name match (\| = OR) |
 | `buryBones` | boolean | `true` | Bury bones? |
 | `combatStyle` | string | `"melee"` | Combat style — one of: melee, mage, range |
 | `meleeStyle` | string | `"strength"` | Melee style — one of: attack, strength, controlled, defence, minimum |

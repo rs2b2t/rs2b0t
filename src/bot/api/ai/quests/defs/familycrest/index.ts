@@ -43,6 +43,7 @@ import {
     FC_FOODS,
     foodTopUp,
     fromBank,
+    goldMineRoom,
     hasPickaxe,
     hasWeapon,
     held,
@@ -378,9 +379,12 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         const made = (haveRing ? 1 : 0) + (haveNecklace ? 1 : 0);
         const outstanding = 2 - made;
         const supply = held(snap, FC_ID.PERFECT_GOLD_BAR) + held(snap, FC_ID.PERFECT_GOLD_ORE);
+        const oreShort = PERFECT_ORE_NEEDED - held(snap, FC_ID.PERFECT_GOLD_ORE);
 
         if (inMine) {
-            if (supply < outstanding && held(snap, FC_ID.PERFECT_GOLD_ORE) < PERFECT_ORE_NEEDED) {
+            // Why: with no slot and nothing to eat for one the rocks give nothing, and only a bank can change that.
+            const roomForOre = snap.freeSlots !== 0 || heldFood(snap) > 0;
+            if (supply < outstanding && oreShort > 0 && roomForOre) {
                 return custom('mine perfect gold', minePerfectGold);
             }
             return custom('climb out of the gold mine', leaveGoldMine);
@@ -392,6 +396,10 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
             // Why: scan before deciding "buy from Nurmof", or the bot crosses the map for a pickaxe that was in the bank.
             if (!snap.bankKnown && (!hasPickaxe(snap) || !hasWeapon(snap) || heldFood(snap) === 0)) {
                 return { kind: 'scanBank', bank: LEG_BANK.mine };
+            }
+            const room = goldMineRoom(snap, oreShort);
+            if (room) {
+                return room;
             }
             const pick = questPickaxe(snap);
             const pickaxe = pick?.carried ? null : pick ? fromBank(snap, pick, 1, LEG_BANK.mine)
