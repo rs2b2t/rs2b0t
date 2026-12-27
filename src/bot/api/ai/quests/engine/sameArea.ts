@@ -192,7 +192,7 @@ export class SameArea {
 
     /** Whether an item came with another quest of the group and not with this one; the purse belongs to all of them. */
     isOthers(module: QuestModule, name: string): boolean {
-        if (!this.group || name.toLowerCase() === 'coins' || namesItem(module, name)) return false;
+        if (!this.group || AREA_QUESTS[module.record.id]?.bare || name.toLowerCase() === 'coins' || namesItem(module, name)) return false;
         // Why: a finished quest leaves a spade or a pair of shears behind, and Vampire Slayer walks to the bank with whatever it does not know.
         return this.group.quests.some(quest => quest !== module.record.id && this.underWay.has(quest) && namesItem(defById(quest)!, name));
     }

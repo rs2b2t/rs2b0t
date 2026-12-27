@@ -151,6 +151,53 @@ describe('the leg of', () => {
         expect(place('arena', { stage: 2, inv: runes, ...disguise })).toBeNull();
         expect(place('arena', { stage: 3, inv: runes, ...disguise })).toBeNull();
     });
+
+    test('Waterfall Quest names no place while something is worn, so it never strips an open quest between two of its steps', () => {
+        expect(place('waterfall', { stage: 0, worn: new Set(['bronze sword']), wornIds: new Set([1277]) })).toBeNull();
+        expect(place('waterfall', { stage: 0, inv: new Map([['iron axe', 1]]), invIds: new Map([[1349, 1]]) })).toBeNull();
+    });
+
+    // Bar, two jugs, onions, three balls of wool, skirt, clay, berries, flour and beers: the tour of Prince Ali Rescue up to Draynor.
+    const tour = new Map([[coins, 1000], [2349, 1], [1937, 2], [1957, 2], [1759, 3], [1013, 1], [434, 1], [1951, 1], [1933, 1], [1917, 3], [590, 1], [1511, 1]]);
+    const carrying = (extra: [number, number][], gone: number[] = []) => new Map([...tour, ...extra].filter(([id]) => !gone.includes(id)));
+    test.each([
+        ['the logs of Draynor for the fire', carrying([]), [3089, 3265, 0]],
+        ['Aggie for the dye', carrying([[592, 1]]), [3086, 3259, 0]],
+        ['Ned for the wig', carrying([[592, 1], [1765, 1]], [1957]), [3100, 3258, 0]],
+        ['Ned for the rope', carrying([[2419, 1], [2424, 1]]), [3100, 3258, 0]],
+        ['Osman for the key', carrying([[2419, 1], [2424, 1], [954, 2], [2423, 1]]), [3286, 3180, 0]],
+        ['Leela with the whole disguise', carrying([[2419, 1], [2424, 1], [954, 2], [2418, 1]]), [3113, 3263, 0]]
+    ] as [string, Map<number, number>, number[]][])('Prince Ali Rescue goes to %s', (_name, invIds, expected) => {
+        expect(place('prince', { stage: 20, invIds })).toEqual(expected);
+    });
+
+    test('Prince Ali Rescue is not left once the guard is drunk', () => {
+        expect(place('prince', { stage: 40, invIds: carrying([[2419, 1], [2424, 1], [954, 2], [2418, 1]]) })).toBeNull();
+    });
+
+    const errand = (item: string, held: Record<string, number>, tile = HERE) => {
+        const step = module('gobdip').gather![item]!({
+            journal: 'notStarted', inv: new Map(Object.entries({ coins: 1000, ...held })), worn: new Set(), noProgress: 0, bankCoins: 0,
+            bank: new Map(), bankKnown: true, tile, freeSlots: 20
+        }, 1);
+        const at = stepPlace(step, HERE);
+        return at && [at.x, at.z, at.level];
+    };
+    test.each([
+        ['the goblins for mail', 'goblin mail', {}, [2958, 3507, 0]],
+        ['Wydin for redberries', 'orange dye', { redberries: 2 }, [3014, 3204, 0]],
+        ['Aggie with three redberries', 'orange dye', { redberries: 3 }, [3086, 3259, 0]],
+        ['the onions with the red dye', 'orange dye', { 'red dye': 1, onion: 1 }, [3188, 3267, 0]],
+        ['Aggie with two onions', 'orange dye', { 'red dye': 1, onion: 2 }, [3086, 3259, 0]],
+        ['Wyson for woad', 'blue dye', { 'woad leaf': 1 }, [3027, 3379, 0]],
+        ['Aggie with the woad', 'blue dye', { 'woad leaf': 2 }, [3086, 3259, 0]]
+    ] as [string, string, Record<string, number>, number[]][])('Goblin Diplomacy goes to %s', (_name, item, held, expected) => {
+        expect(errand(item, held)).toEqual(expected);
+    });
+
+    test('Goblin Diplomacy picks redberries off the bushes when it stands near them', () => {
+        expect(errand('orange dye', {}, new Tile(3260, 3380, 0))).toEqual([3267, 3371, 0]);
+    });
 });
 describe('the company of a quest', () => {
     test('is its chosen combination, and only the quests of it that are open', () => {
@@ -351,6 +398,7 @@ describe('whose item it is', () => {
         expect(namesItem(module('romeojuliet'), 'Cadava potion')).toBe(true);
         for (const name of ['Gas mask', 'Rope', 'Hangover cure', 'A small key']) expect(namesItem(module('elena'), name)).toBe(true);
         expect(namesItem(module('arena'), 'Prayer potion(4)')).toBe(true);
+        for (const name of ['Wig', 'Paste', 'Key print', 'Bronze key', 'Yellow dye', 'Rune pickaxe']) expect(namesItem(module('prince'), name)).toBe(true);
     });
 
     test('another quest\'s things are hidden from this one, coins and its own are not', () => {
@@ -359,6 +407,12 @@ describe('whose item it is', () => {
         expect(area.isOthers(runemysteries, 'Air talisman')).toBe(false);
         expect(area.isOthers(runemysteries, 'Coins')).toBe(false);
         expect(area.isOthers(runemysteries, 'Rune scimitar')).toBe(false);
+    });
+
+    test('a quest that empties the pack sees what the others left in it', () => {
+        const area = stocked('ardougne-waterfall', 'waterfall');
+        for (const name of ['Orb of protection', 'Iron axe', 'Prayer potion(4)']) expect(area.isOthers(module('waterfall'), name)).toBe(false);
+        expect(area.isOthers(module('arena'), 'Orb of protection')).toBe(true);
     });
 
     test('a finished quest\'s leftovers stay hidden, but a deposit no longer spares them', () => {

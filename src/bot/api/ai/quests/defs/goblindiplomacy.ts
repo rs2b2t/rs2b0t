@@ -15,8 +15,8 @@ import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { questRecord } from '../data/quests.js';
 import { QuestFood } from '../food.js';
 import { questDone, wieldable } from '../weapons.js';
-import { farmGoblinMail, inGoblinMailField, resetGoblinMailCombat } from './goblindiplomacy/combat.js';
-import { acquireRedberries } from './goblindiplomacy/redberries.js';
+import { GOBLIN_FARM, farmGoblinMail, inGoblinMailField, resetGoblinMailCombat } from './goblindiplomacy/combat.js';
+import { acquireRedberries, redberryPlace } from './goblindiplomacy/redberries.js';
 
 /** Named so the step literals below get a Tile type. */
 const DRAYNOR_BANK = new Tile(3093, 3243, 0);
@@ -314,7 +314,7 @@ export function goblinMailGatherStep(snap: QuestSnapshot, need = 1): QuestStep {
         return makeMailSpace;
     }
     if (heldCoins >= GOBLIN_DIPLOMACY_QUEST_COIN_RESERVE) {
-        return customStep('farm goblin mail', farmGoblinMail);
+        return customStep('farm goblin mail', farmGoblinMail, GOBLIN_FARM);
     }
     if (heldCoins < GOBLIN_DIPLOMACY_COIN_TARGET && snap.bankCoins > 0) {
         return {
@@ -371,6 +371,12 @@ async function makeBlueDye(log: (m: string) => void): Promise<boolean> {
     }
     await talkThrough(AGGIE_BLUE.npc, AGGIE_BLUE.prefer, log);
     return Execution.delayUntil(() => Inventory.contains('Blue dye'), 8000);
+}
+
+/** Where the next errand of makeOrangeDye is. */
+function orangePlace(snap: QuestSnapshot): Tile {
+    if (!has(snap, 'red dye')) return qty(snap, 'redberries') < 3 ? redberryPlace(snap.tile ?? null) : AGGIE_ANCHOR;
+    return !has(snap, 'yellow dye') && qty(snap, 'onion') < 2 ? ONION_PATCH : AGGIE_ANCHOR;
 }
 
 async function makeOrangeDye(log: (m: string) => void): Promise<boolean> {
@@ -441,8 +447,8 @@ export const goblindiplomacy: QuestModule = {
     grind: ['Goblin'],
     gather: {
         'goblin mail': goblinMailGatherStep,
-        'orange dye': snap => bankedDyeSupplies(snap, 'Orange dye') ?? (customStep('make orange dye', makeOrangeDye)),
-        'blue dye': snap => bankedDyeSupplies(snap, 'Blue dye') ?? (customStep('make blue dye', makeBlueDye))
+        'orange dye': snap => bankedDyeSupplies(snap, 'Orange dye') ?? (customStep('make orange dye', makeOrangeDye, orangePlace(snap))),
+        'blue dye': snap => bankedDyeSupplies(snap, 'Blue dye') ?? (customStep('make blue dye', makeBlueDye, qty(snap, 'woad leaf') < 2 ? WYSON.anchor : AGGIE_ANCHOR))
     },
     decide
 };

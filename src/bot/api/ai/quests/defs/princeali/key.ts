@@ -105,12 +105,12 @@ export function collectKey(snap: QuestSnapshot): QuestStep | null {
         return withdrawFrom([{ name: PA_ITEM.PRINCE_KEY.name, id: PA_ITEM.PRINCE_KEY.id, qty: 1 }]);
     }
     if (keyIssued(snap)) {
-        return customStep('ask Leela to replace the lost key', collectFromLeela);
+        return customStep('ask Leela to replace the lost key', collectFromLeela, LEELA_STOP.anchor);
     }
     if (held(snap, PA_ITEM.KEY_PRINT.id) === 0 || held(snap, PA_ITEM.BRONZE_BAR.id) === 0) {
         return null;
     }
-    return customStep('have Osman forge the key, then collect it from Leela', forgeAndCollect);
+    return customStep('have Osman forge the key, then collect it from Leela', forgeAndCollect, OSMAN_FORGE.anchor);
 }
 
 async function collectFromLeela(log: (m: string) => void): Promise<boolean> {
