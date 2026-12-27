@@ -5,7 +5,7 @@ export const PARTNER_QUESTS: readonly PartnerQuest[] = ['blackarmgang', 'hero'];
 const FRESH_MS = 15_000;
 
 type QuestMap<T> = Partial<Record<PartnerQuest, T>>;
-export interface PartnershipProgress { eligible: boolean; stage?: number; hasKey?: boolean }
+export interface PartnershipProgress { eligible: boolean; stage?: number; hasKey?: boolean; complete?: boolean }
 export interface PartnershipSnapshot {
     name: string;
     world: string;
@@ -38,7 +38,8 @@ function member(value: unknown): value is PartnershipMember {
         const progress = quests[quest];
         return (progress === undefined || record(progress) && typeof progress.eligible === 'boolean'
             && (progress.stage === undefined || typeof progress.stage === 'number' && Number.isFinite(progress.stage))
-            && (progress.hasKey === undefined || typeof progress.hasKey === 'boolean'))
+            && (progress.hasKey === undefined || typeof progress.hasKey === 'boolean')
+            && (progress.complete === undefined || typeof progress.complete === 'boolean'))
             && (claims[quest] === undefined || typeof claims[quest] === 'string')
             && (overrides[quest] === undefined || typeof overrides[quest] === 'string');
     });
@@ -66,6 +67,8 @@ export class PartnerCoordinator {
     private self: PartnershipMember | null = null;
     private partners: QuestMap<string> = {};
     private readonly overrides: QuestMap<string>;
+    /** Names seen to have completed Shield of Arrav; a completed quest stays completed, so they outlive the peer's heartbeat. */
+    private readonly arravDone = new Set<string>();
 
     constructor(readonly session: string, overrides: QuestMap<string> = {}, private readonly startedAt = Date.now()) {
         this.overrides = Object.fromEntries(Object.entries(overrides).map(([key, value]) => [key, value.trim()]));
@@ -74,12 +77,24 @@ export class PartnerCoordinator {
     receive(value: unknown, now: number): void {
         if (!member(value) || value.session === this.session) return;
         this.peers.set(value.session, { value: structuredClone(value), seen: now });
+        if (value.quests.blackarmgang?.complete) this.arravDone.add(normalize(value.name));
     }
+
+    // Why: a finished account comes to no Shield of Arrav handoff again, so waiting for the one named in the settings ends in three parks and a given-up quest, with a banked certificate unused.
+    // Why: a Heroes' Quest counterpart keeps its name, as a finished one can still open its gang's doors.
+
+    /** Whether the partner named in the settings is known to have completed the quest. */
+    namedPartnerDone(quest: PartnerQuest): boolean {
+        return quest === 'blackarmgang' && this.arravDone.has(normalize(this.overrides[quest] ?? ''));
+    }
+
+    /** The partner named in the settings, for as long as it can still take part. */
+    private named(quest: PartnerQuest): string { return this.namedPartnerDone(quest) ? '' : this.overrides[quest] ?? ''; }
 
     update(snapshot: PartnershipSnapshot, now: number): PartnershipMember {
         const previous = this.self;
         const self: PartnershipMember = { ...structuredClone(snapshot), session: this.session, startedAt: this.startedAt,
-            claims: { ...previous?.claims }, overrides: { ...this.overrides } };
+            claims: { ...previous?.claims }, overrides: Object.fromEntries(PARTNER_QUESTS.map(quest => [quest, this.named(quest)])) };
         this.self = self;
         for (const [session, peer] of this.peers) if (now - peer.seen > FRESH_MS) this.peers.delete(session);
         const roster = this.roster(now);
@@ -90,12 +105,12 @@ export class PartnerCoordinator {
             if (claim) self.claims[quest] = claim;
             else delete self.claims[quest];
             const peer = this.peer(quest, now);
-            this.partners[quest] = this.overrides[quest] || peer?.name || '';
+            this.partners[quest] = this.named(quest) || peer?.name || '';
         }
         return structuredClone(self);
     }
 
-    partner(quest: PartnerQuest): string { return this.overrides[quest] || this.partners[quest] || ''; }
+    partner(quest: PartnerQuest): string { return this.named(quest) || this.partners[quest] || ''; }
 
     peer(quest: PartnerQuest, now: number): PartnershipMember | null {
         const self = this.self;
