@@ -909,6 +909,8 @@ export async function leaveIslands(log: Log): Promise<boolean> {
             } else if (inAtoll(t)) {
                 if (!inAtollSouth(t) && !(await crossSouth(log))) await Execution.delay(2000);
                 if (inAtollSouth(here())) {
+                    // Why: Lumdo takes no monkey aboard, while the ravine's archers shoot at anyone else, so the greegree comes off beside his boat (at the gate it cost a test account 40 hitpoints in four seconds).
+                    if (disguised()) await walk(LUMDO_ATOLL.anchor, 3, log);
                     await disguiseOff(log);
                     await talk(LUMDO_ATOLL, log, () => inCrashIsland(here()), 60_000);
                 }
