@@ -136,9 +136,10 @@ builtins.push({
 
 builtins.push({
     name: 'ChickenKiller',
-    description: 'Kills chickens, loots and buries bones (anchor = start tile)',
+    description:
+        'Kills chickens at the MonsterMap chicken hotspots, loots feathers by default and buries bones. Auto picks the nearest hotspot, named camps pin their bank, and Start tile keeps the custom anchor.',
     category: 'Combat',
-    tags: ['lumbridge', 'bones', 'feathers', 'afk'],
+    tags: ['lumbridge', 'falador', 'ardougne', 'bones', 'feathers', 'afk'],
     settingsSchema: CHICKEN_SETTINGS,
     create: () => new ChickenKiller()
 });
