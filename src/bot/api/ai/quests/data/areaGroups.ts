@@ -14,6 +14,8 @@ export interface AreaQuest {
     bare?: true;
 }
 
+const PRAYER_POTIONS = ['Prayer potion(4)', 'Prayer potion(3)', 'Prayer potion(2)', 'Prayer potion(1)'];
+
 /** Every quest a group may name. */
 export const AREA_QUESTS: Readonly<Record<string, AreaQuest>> = {
     cook: { slots: 4 },
@@ -29,6 +31,9 @@ export const AREA_QUESTS: Readonly<Record<string, AreaQuest>> = {
     demon: { slots: 26 },
     hunt: { slots: 12 },
     gobdip: { slots: 10 },
+    druid: { slots: 4 },
+    ball: { slots: 11, items: PRAYER_POTIONS },
+    blackknight: { slots: 3 },
     prince: { slots: 20, items: [...Object.values(PA_ITEM), ...questPickaxes].map(item => item.name) },
     sheepherder: { slots: 5 },
     drunkmonk: { slots: 3, kit: ['Jug', 'Logs'] },
@@ -38,7 +43,7 @@ export const AREA_QUESTS: Readonly<Record<string, AreaQuest>> = {
     // Why: Glarial's tomb turns away anyone who carries a weapon or armour, so an axe of another quest must not stay hidden from this one.
     waterfall: { slots: 8, bare: true },
     elena: { slots: 11, items: Object.values(PC_ITEM).map(item => item.name) },
-    arena: { slots: 8, items: ['Prayer potion(4)', 'Prayer potion(3)', 'Prayer potion(2)', 'Prayer potion(1)'] }
+    arena: { slots: 8, items: PRAYER_POTIONS }
 };
 
 /** Quests worked at the same time, in the order their things go into the pack while there is room. */
@@ -58,6 +63,7 @@ export const AREA_GROUPS: readonly AreaGroup[] = [
     { id: 'varrock-falador', quests: ['runemysteries', 'fluffs', 'vampire', 'hunt', 'demon'] },
     { id: 'varrock-karamja', quests: ['runemysteries', 'romeojuliet', 'fluffs', 'vampire', 'hunt'] },
     { id: 'varrock-alkharid', quests: ['fluffs', 'gobdip', 'hunt', 'prince'] },
+    { id: 'falador', quests: ['druid', 'blackknight', 'gobdip', 'ball'] },
     { id: 'ardougne', quests: ['sheepherder', 'drunkmonk', 'hazeelcult'] },
     { id: 'ardougne-south', quests: ['cog', 'tree'] },
     { id: 'ardougne-khazard', quests: ['elena', 'arena'] },

@@ -143,6 +143,19 @@ test('a quest that is not in the queue gets no turn', async () => {
     expect(state.log.join('\n')).not.toContain('together');
 });
 
+test.each([[3, 'last'], [12, 'on the way']] as [number, string][])('with %i quest points to begin with, the quest that asks for 12 gets its turn %s', async (points, when) => {
+    const { state, run } = play(['falador'], { legs: { druid: [30, 300], gobdip: [80, 310], blackknight: [50] } });
+    spyOn(Quests, 'points').mockImplementation(() => points + (state.done.includes('druid 1') ? 4 : 0) + (state.done.includes('gobdip 1') ? 5 : 0));
+    let retaliates = true;
+    spyOn(Game, 'autoRetaliateOn').mockImplementation(() => retaliates);
+    spyOn(Game, 'setAutoRetaliate').mockImplementation(on => { retaliates = on; return true; });
+    spyOn(Execution, 'delayUntilTicks').mockImplementation(async condition => condition());
+    const order = await run();
+    expect([...order].sort()).toEqual(['blackknight 0', 'druid 0', 'druid 1', 'gobdip 0', 'gobdip 1']);
+    if (when === 'last') expect(order.at(-1)).toBe('blackknight 0');
+    else expect(order.indexOf('blackknight 0')).toBeLessThan(3);
+});
+
 test('one bank visit draws for the whole combination', async () => {
     const { state, run } = play(['lumbridge'], {
         legs: { runemysteries: [30], priest: [40], cook: [50] },

@@ -333,11 +333,11 @@ function stageTwo(snap: QuestSnapshot): QuestStep {
         }
         const space = acquisitionSpace(snap, 1);
         const meat = missingHeld[0];
-        return space ?? { kind: 'custom', name: `hunt ${meat.npc} for ${meat.raw}`, run: log => huntMeat(meat, log) };
+        return space ?? customStep(`hunt ${meat.npc} for ${meat.raw}`, log => huntMeat(meat, log), meat.anchor);
     }
 
     if (rawHeld) {
-        return { kind: 'custom', name: `dip ${rawHeld.raw} in the Cauldron of Thunder`, run: log => dipMeat(rawHeld, log) };
+        return customStep(`dip ${rawHeld.raw} in the Cauldron of Thunder`, log => dipMeat(rawHeld, log), DUNGEON_SURFACE);
     }
     return waitStep('ritual meat state is incomplete');
 }

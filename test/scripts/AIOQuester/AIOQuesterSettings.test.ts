@@ -44,6 +44,7 @@ test('a combination is shown by the names of its quests', () => {
     expect(AIO_SETTINGS.sameArea.optionLabels?.['ardougne-south']).toBe('Clock Tower + Tree Gnome Village');
     expect(AIO_SETTINGS.sameArea.optionLabels?.['ardougne-khazard']).toBe('Plague City + Fight Arena');
     expect(AIO_SETTINGS.sameArea.optionLabels?.['varrock-alkharid']).toBe("Gertrude's Cat + Goblin Diplomacy + Pirate's Treasure + Prince Ali Rescue");
+    expect(AIO_SETTINGS.sameArea.optionLabels?.falador).toBe("Druidic Ritual + Black Knight's Fortress + Goblin Diplomacy + Witch's House");
     for (const id of AIO_SETTINGS.sameArea.options ?? []) {
         expect(AIO_SETTINGS.sameArea.optionLabels?.[id]).not.toContain('undefined');
     }

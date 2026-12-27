@@ -198,6 +198,51 @@ describe('the leg of', () => {
     test('Goblin Diplomacy picks redberries off the bushes when it stands near them', () => {
         expect(errand('orange dye', {}, new Tile(3260, 3380, 0))).toEqual([3267, 3371, 0]);
     });
+
+    const meats = (form: string, ...names: string[]) => names.map(name => [`${form} ${name}`, 1] as [string, number]);
+    const raw = [...meats('raw', 'bear meat', 'rat meat', 'chicken', 'beef')];
+    const cauldron = new Tile(2888, 9831, 0);
+    test.each([
+        ['the bears first', [], HERE, [3159, 3233, 0]],
+        ['the cows with the other three meats', raw.slice(0, 3), HERE, [3243, 3295, 0]],
+        ['the ladder of the cauldron with all four', raw, HERE, [2885, 3397, 0]],
+        ['no place while meat is left to dip in the dungeon', raw, cauldron, null],
+        ['Sanfew with all four enchanted', meats('enchanted', 'bear', 'rat', 'chicken', 'beef'), cauldron, [2897, 3426, 1]]
+    ] as [string, [string, number][], Tile, number[] | null][])('Druidic Ritual names %s', (_name, held, tile, expected) => {
+        expect(place('druid', { stage: 2, inv: new Map(held), tile })).toEqual(expected);
+    });
+
+    const disguise = { worn: new Set(['iron chainbody', 'bronze med helm']) };
+    test.each([
+        ['Wayne for the chainbody', { stage: 1 }, [2973, 3312, 0]],
+        ['the farm for a cabbage', { stage: 1, ...disguise }, [3053, 3295, 0]],
+        ['the grill with the cabbage', { stage: 1, ...disguise, invIds: new Map([[1965, 1]]) }, [3025, 3507, 0]],
+        ['the hole after it has listened', { stage: 2, ...disguise, invIds: new Map([[1965, 1]]) }, [3031, 3508, 1]],
+        ['Sir Amik at the end', { stage: 3 }, [2962, 3338, 2]]
+    ] as [string, Partial<QuestSnapshot>, number[]][])("Black Knight's Fortress goes to %s", (_name, extra, expected) => {
+        expect(place('blackknight', extra)).toEqual(expected);
+    });
+
+    const [ball, doorKey, magnet, cheese, gloves, shedKey] = [2407, 2409, 2410, 1985, 1059, 2411];
+    const errandAtWitch = (stage: number, held: number[], tile = HERE) => place('ball', {
+        progress: { stage, flags: new Set() }, tile, inv: new Map([['mind rune', 900], ['air rune', 2000]]),
+        invIds: new Map(held.map(id => [id, 1])), wornIds: new Set([gloves])
+    });
+    const pot = [2899, 3474, 0];
+    test.each([
+        ['the magnet', 1, [doorKey]], ['the mouse', 2, [doorKey, magnet, cheese]], ['the diary', 3, [doorKey]],
+        ['the experiment', 5, [doorKey, shedKey]], ['the ball', 6, [doorKey]]
+    ] as [string, number, number[]][])("Witch's House starts at the front door for %s, and is not left behind it", (_name, stage, held) => {
+        expect(errandAtWitch(stage, held)).toEqual(pot);
+        for (const inside of [new Tile(2902, 3473, 0), new Tile(2901, 3473, 1), new Tile(2899, 9873, 0), new Tile(2911, 3470, 0), new Tile(2935, 3461, 0)]) {
+            expect(errandAtWitch(stage, held, inside)).toBeNull();
+        }
+    });
+
+    test("Witch's House is not left with the ball before it is out of the garden", () => {
+        expect(errandAtWitch(6, [doorKey, ball], new Tile(2935, 3461, 0))).toBeNull();
+        expect(errandAtWitch(6, [doorKey, ball])).toEqual([2928, 3456, 0]);
+    });
 });
 describe('the company of a quest', () => {
     test('is its chosen combination, and only the quests of it that are open', () => {
@@ -407,6 +452,12 @@ describe('whose item it is', () => {
         expect(area.isOthers(runemysteries, 'Air talisman')).toBe(false);
         expect(area.isOthers(runemysteries, 'Coins')).toBe(false);
         expect(area.isOthers(runemysteries, 'Rune scimitar')).toBe(false);
+    });
+
+    test('the shared ration is seen by a quest that eats, though Goblin Diplomacy lists every food as its own', () => {
+        const area = stocked('falador', 'druid');
+        for (const quest of ['druid', 'blackknight', 'ball']) expect(area.isOthers(module(quest), 'Trout')).toBe(false);
+        expect(area.isOthers(module('blackknight'), 'Goblin mail')).toBe(true);
     });
 
     test('a quest that empties the pack sees what the others left in it', () => {
