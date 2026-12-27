@@ -71,6 +71,7 @@ export default class HillGiant extends TaskBot {
     private startedAt = Date.now();
     private hpXpAtStart = 0;
     private meleeXpAtStart = 0;
+    private prayerXpAtStart = 0;
 
     override async onStart(): Promise<void> {
         await waitForPlayerTile();
@@ -91,6 +92,7 @@ export default class HillGiant extends TaskBot {
         this.startedAt = Date.now();
         this.hpXpAtStart = Skills.xp('hitpoints');
         this.meleeXpAtStart = meleeXpTotal(skill => Skills.xp(skill));
+        this.prayerXpAtStart = Skills.xp('prayer');
 
         this.log(`HillGiant — ${this.meleeStyle}, food '${this.foodName}' x${this.foodPerTrip} (smart-eat), ${bonesAction(this.buryBones)}ing big bones, spot ${this.spot}`);
 
@@ -199,8 +201,13 @@ export default class HillGiant extends TaskBot {
         const perHr = mins > 0.5 ? Math.round((this.kills / mins) * 60) : 0;
         const hpXp = Skills.xp('hitpoints') - this.hpXpAtStart;
         const meleeXp = meleeXpTotal(skill => Skills.xp(skill)) - this.meleeXpAtStart;
+        const prayerXp = Skills.xp('prayer') - this.prayerXpAtStart;
         p.row(`Runtime: ${fmtDuration(mins)}`, `Kills: ${this.kills}`, `Kills/hr: ${perHr}`);
-        p.row(`HP XP/hr: ${fmtXpHr(hpXp, mins)}`, `Melee XP/hr: ${fmtXpHr(meleeXp, mins)}`);
+        const xpCols = [`HP XP/hr: ${fmtXpHr(hpXp, mins)}`, `Melee XP/hr: ${fmtXpHr(meleeXp, mins)}`];
+        if (this.buryBones) {
+            xpCols.push(`Prayer XP/hr: ${fmtXpHr(prayerXp, mins)}`);
+        }
+        p.row(...xpCols);
         p.row(`Looted: ${this.looted}`, `Buried: ${this.buried}`, `Trips: ${this.trips}`);
         p.row(`Food: ${this.foodInPack()}`, `Key: ${this.hasBrassKey() ? 'yes' : 'no'}`, `Spot: ${this.spot.x},${this.spot.z}`);
         p.gap();
