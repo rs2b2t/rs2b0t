@@ -415,8 +415,8 @@ const records = [
     },
     {
         id: 'itgronigen', name: 'Observatory Quest', questPoints: 2,
-        // Why: the server gates nothing (`craft_telescope_disc` has no level check), but the quest is listed at Crafting 10 and the eligibility view should say so.
-        requirements: { skills: [{ skill: 'crafting', level: 10 }] },
+        // Why: the quest is listed at Crafting 10, but no script reads the level (`craft_telescope_disc` has no check), so nobody trains Crafting for it.
+        requirements: {},
         // Why: the professor takes the planks, bar, glass and mould one stage at a time and deletes each, so a provisioning list would re-fetch items already spent.
         // Why: the module sources every one of them itself, bank first.
         items: []
@@ -545,10 +545,10 @@ const records = [
         id: 'tbwt',
         name: 'Tai Bwo Wannai Trio',
         questPoints: 2,
+        // Why: the journal also lists Agility 15, but no script of the quest reads the player's Agility; the count in quest_tbwt.rs2 is Tamayu's.
         requirements: {
             skills: [
                 { skill: 'cooking', level: 30 },
-                { skill: 'agility', level: 15 },
                 { skill: 'fishing', level: 5 }
             ],
             quests: ['junglepotion']
