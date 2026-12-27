@@ -99,7 +99,15 @@ export function sourcePasteGoods(snap: QuestSnapshot): QuestStep | null {
 }
 
 export function makeAshes(snap: QuestSnapshot): QuestStep | null {
-    if (havePaste(snap) || owned(snap, PA_ITEM.ASHES.id) > 0 || held(snap, PA_ITEM.TINDERBOX.id) === 0) {
+    if (havePaste(snap) || held(snap, PA_ITEM.ASHES.id) > 0) {
+        return null;
+    }
+    // Why: banked ashes count as owned, so nothing burns new ones, and the paste waited for them for ever.
+    const banked = fromBank(snap, PA_ITEM.ASHES, 1);
+    if (banked) {
+        return banked;
+    }
+    if (held(snap, PA_ITEM.TINDERBOX.id) === 0) {
         return null;
     }
     return grabItem(snap, PA_ITEM.LOGS, PA_TILE.LOGS_SPAWN)
@@ -111,6 +119,10 @@ export function makeBlondWig(snap: QuestSnapshot): QuestStep | null {
         return fromBank(snap, PA_ITEM.BLOND_WIG, 1);
     }
     if (held(snap, PA_ITEM.YELLOW_DYE.id) === 0) {
+        const dye = fromBank(snap, PA_ITEM.YELLOW_DYE, 1);
+        if (dye) {
+            return dye;
+        }
         if (held(snap, PA_ITEM.ONION.id) < ONIONS_FOR_DYE) {
             return null;
         }
