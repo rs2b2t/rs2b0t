@@ -234,6 +234,45 @@ describe("Olaf's lyre", () => {
     });
 });
 
+describe("Olaf's lyre parts in the bank", () => {
+    const flags = only('bard', ['bard-started']);
+    const drawn = (step: QuestStep): number[] =>
+        step.kind === 'withdraw' ? step.items.map(item => item.id ?? -1) : [];
+
+    test('a banked fleece is drawn, since Lalli gives its owner no second', () => {
+        // The stew is made, the vegetables and a lyre are in the pack, and a new rock may have been fetched meanwhile.
+        for (const rock of [[], [FT_ID.PET_ROCK]]) {
+            const step = decide(snap({ flags, invIds: [FT_ID.UNSTRUNG_LYRE, FT_ID.CABBAGE, FT_ID.POTATO, FT_ID.ONION, ...rock], bankIds: [FT_ID.GOLDEN_FLEECE] }));
+            expect(drawn(step)).toEqual([FT_ID.GOLDEN_FLEECE]);
+        }
+    });
+
+    test('the part nearest the song comes first, with an unstrung lyre when the pack holds none', () => {
+        const from = (bankIds: number[]): number[] => drawn(decide(snap({ flags, bankIds })));
+        expect(from([FT_ID.GOLDEN_FLEECE, FT_ID.GOLDEN_WOOL, FT_ID.LYRE, FT_ID.ENCHANTED_LYRE])).toEqual([FT_ID.ENCHANTED_LYRE]);
+        expect(from([FT_ID.UNSTRUNG_LYRE, FT_ID.GOLDEN_WOOL, FT_ID.LYRE])).toEqual([FT_ID.LYRE]);
+        expect(from([FT_ID.GOLDEN_FLEECE, FT_ID.GOLDEN_WOOL, FT_ID.UNSTRUNG_LYRE])).toEqual([FT_ID.GOLDEN_WOOL, FT_ID.UNSTRUNG_LYRE]);
+    });
+
+    test('a banked pet rock is drawn, since Askeladden gives its owner no second', () => {
+        expect(drawn(decide(snap({ flags, invIds: [FT_ID.UNSTRUNG_LYRE], bankIds: [FT_ID.PET_ROCK] })))).toEqual([FT_ID.PET_ROCK]);
+    });
+
+    test('a full pack banks what the trial can spare first, then the finished stew', () => {
+        const held = [FT_ID.UNSTRUNG_LYRE, FT_ID.CABBAGE, FT_ID.POTATO, FT_ID.ONION];
+        expect(decide(snap({ flags, invIds: [...held, 1511], bankIds: [FT_ID.GOLDEN_FLEECE], freeSlots: 0 })).kind).toBe('deposit');
+        const step = decide(snap({ flags, invIds: held, bankIds: [FT_ID.GOLDEN_FLEECE], freeSlots: 0 }));
+        expect(drawn(step)).toEqual([FT_ID.GOLDEN_FLEECE]);
+        expect(step.kind === 'withdraw' ? step.room?.caps?.map(cap => cap.id) : null)
+            .toEqual([FT_ID.PET_ROCK, FT_ID.CABBAGE, FT_ID.POTATO, FT_ID.ONION]);
+    });
+
+    test('a part in the pack goes on without the bank', () => {
+        const step = decide(snap({ flags, invIds: [FT_ID.UNSTRUNG_LYRE, FT_ID.GOLDEN_WOOL], bankIds: [FT_ID.GOLDEN_FLEECE, FT_ID.PET_ROCK] }));
+        expect(step.kind).not.toBe('withdraw');
+    });
+});
+
 describe("Sigmund's flower chain", () => {
     const merchant = (extra: string[] = []): string[] => only('merchant', ['merchant-started', ...extra]);
 

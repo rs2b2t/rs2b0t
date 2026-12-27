@@ -146,8 +146,21 @@ async function climbVoyageWell(log: (m: string) => void): Promise<boolean> {
     return driveUntil(() => regicideArea(Game.tile()) === 'voyage', [], log, 20_000);
 }
 
+/** Into the voyage temple by the cave beside the forest landing. */
+export async function enterVoyageTemple(stage: number, log: (m: string) => void): Promise<boolean> {
+    if (!(await travelTirannwn(RG_TILE.ISAFDAR_ENTRY, 2, stage, log))) {
+        return false;
+    }
+    const cave = await findSceneTarget(() => locById(RG_LOC.TEMPLE_ENTRANCE, 'Enter', 12));
+    if (!cave || !(await cave.interact('Enter'))) {
+        log('no cave beside the forest landing');
+        return false;
+    }
+    return driveUntil(() => regicideArea(Game.tile()) === 'voyage', [], log, 20_000);
+}
+
 /** Out of the voyage temple onto the Isafdar forest floor. */
-async function leaveVoyageTemple(log: (m: string) => void): Promise<boolean> {
+export async function leaveVoyageTemple(log: (m: string) => void): Promise<boolean> {
     if (!(await Traversal.walkResilient(RG_TILE.VOYAGE_EXIT, { radius: 3, attempts: 3, timeoutMs: 90_000, log }))) {
         return false;
     }
