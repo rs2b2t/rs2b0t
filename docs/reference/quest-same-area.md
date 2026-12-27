@@ -56,9 +56,9 @@ quest-only door. Out of a cellar, only a quest with the same `hops` can take ove
 ## Items
 
 A quest sees neither the items of the other quests nor what a finished one left behind, so a module
-that banks what it does not know leaves them alone. Its deposits keep what an open quest needs,
-the coins, and the food of a quest that has to eat. A deposit made for room is skipped when
-that leaves nothing to bank. Ownership comes from the record items, the
+that banks what it does not know leaves them alone. A quest that has to eat does see the shared
+food. Its deposits keep what an open quest needs, the coins, and the food of a quest that has to
+eat. A deposit made for room is skipped when that leaves nothing to bank. Ownership comes from the record items, the
 module's `tools` as whole words, and `items` in `AREA_QUESTS`. A quest marked `bare` there sees
 everything: Waterfall Quest empties the pack and takes off what is worn, and the tomb turns away
 whoever still carries a weapon. The others fetch their things again. While a quest decides,
