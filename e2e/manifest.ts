@@ -1212,6 +1212,14 @@ export const CASES: readonly Case[] = [
         documentedIn: 'docs/reference/quest-harness-recipes-6.md'
     },
     {
+        id: 'chicken-killer-locations-live',
+        harness: 'chicken-killer-locations-live.ts',
+        covers: { scripts: ['ChickenKiller'] },
+        status: 'unvetted',
+        budgetMin: 8,
+        note: 'teleports to every MonsterMap chicken anchor and requires a Chicken in the 12-tile leash, then runs ChickenKiller with the default bones|feather loot at Lumbridge East Farm and proves a feather is looted and bones are buried'
+    },
+    {
         id: 'hosted-proof-test',
         harness: 'hosted-proof-test.ts',
         covers: { scripts: ['ChickenKiller'] },
