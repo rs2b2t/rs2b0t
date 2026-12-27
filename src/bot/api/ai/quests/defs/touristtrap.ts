@@ -304,6 +304,12 @@ const FOOD_ENTRY_FLOOR = 6;
 const FOOD_RESTOCK_FLOOR = 4;
 const RESCUE_COIN_FLOOR = 100;
 const RESCUE_COIN_TARGET = 200;
+/** Feathers that one try at the dart takes, and loses when it fails. */
+const DART_FEATHERS = 10;
+// Why: at the quest's own levels a bar becomes a tip in 38 of 100 tries and ten feathers a dart in 31, and what is lost comes from Shantay, a walk through the desert away.
+/** Bars and feathers for a trip: about 85 in 100 that a bar holds and 89 in 100 that the feathers do. */
+const FORGE_BARS = 4;
+const FORGE_FEATHERS = 6 * DART_FEATHERS;
 
 const IRENA_START = [
     "What's the matter?",
@@ -1326,47 +1332,63 @@ export function forgeBarWastedSince(mark: number): boolean {
     return GameMessages.sawSince(mark, /waste the bronze bar|unlucky accident/i);
 }
 
+/** Forges until the tip is made or the last bar is gone. */
 async function forgePrototypeTip(log: (m: string) => void): Promise<boolean> {
     if (Inventory.contains(ITEM.DART_TIP)) return true;
     if (touristTrapArea(Game.tile()) !== 'bedabinTent') {
         if (!(await enterPrototypeTent(log))) return false;
     }
     if (!(await walk(EXPERIMENTAL_ANVIL, 3, log))) return false;
+    for (;;) {
+        const forged = await forgeOneBar(log);
+        if (forged !== 'wasted') return forged === 'made';
+        const left = Inventory.count(ITEM.BAR);
+        log(`forge failed: bronze bar wasted without a dart tip, ${left} left`);
+        if (left === 0 || EventSignal.pending()) return false;
+    }
+}
+
+async function forgeOneBar(log: (m: string) => void): Promise<'made' | 'wasted' | 'stopped'> {
     const bar = Inventory.first(ITEM.BAR);
     const anvil = Locs.query().where(loc => loc.id === LOC.ANVIL).within(8).nearest();
-    if (!bar || !anvil) return false;
+    if (!bar || !anvil) return 'stopped';
     // An earlier unlucky line is still in the chatbox; only a message after this bar goes in counts as wasted.
     const forgeMark = GameMessages.mark();
-    if (!(await bar.useOn(anvil))) return false;
+    if (!(await bar.useOn(anvil))) return 'stopped';
     if (!(await Execution.delayUntil(
         () => ChatDialog.isOpen() || ChatDialog.canContinue() || Inventory.contains(ITEM.DART_TIP),
         8000
-    ))) return false;
+    ))) return 'stopped';
     // The source consumes the bar before the success roll, so keep driving the anvil dialogue until the tip exists or the waste line fires.
     const forged = await driveStrictDialog(
         ANVIL_DIALOG,
         log,
         () => Inventory.contains(ITEM.DART_TIP) || forgeBarWastedSince(forgeMark)
     );
-    if (Inventory.contains(ITEM.DART_TIP)) return true;
-    if (forgeBarWastedSince(forgeMark)) {
-        log('forge failed: bronze bar wasted without a dart tip');
-        return false;
-    }
-    return forged;
+    if (Inventory.contains(ITEM.DART_TIP)) return 'made';
+    if (forgeBarWastedSince(forgeMark)) return 'wasted';
+    return forged ? 'made' : 'stopped';
 }
 
+/** Attaches feathers until the dart is made or fewer than ten are left. */
 async function fletchPrototypeDart(log: (m: string) => void): Promise<boolean> {
     // Why: the server applies the journal close at tick end, cancelling any feather dialogue opened in that tick.
     await Execution.delayTicks(2);
-    if (EventSignal.pending()) return false;
-    const feathers = Inventory.first(ITEM.FEATHER);
-    const tip = Inventory.first(ITEM.DART_TIP);
-    if (!feathers || !tip || Inventory.count(ITEM.FEATHER) < 10) return false;
-    if (!(await feathers.useOn(tip))) return false;
-    if (!(await drainInteractionDialog([], log))) return false;
-    // A failed attempt eats the feathers with no dart, so only the dart proves success; the next pass can buy 10 more.
-    return Execution.delayUntil(() => Inventory.contains(ITEM.DART), 12_000);
+    for (;;) {
+        if (EventSignal.pending()) return false;
+        const feathers = Inventory.first(ITEM.FEATHER);
+        const tip = Inventory.first(ITEM.DART_TIP);
+        const before = Inventory.count(ITEM.FEATHER);
+        if (!feathers || !tip || before < DART_FEATHERS) return false;
+        if (!(await feathers.useOn(tip))) return false;
+        if (!(await drainInteractionDialog([], log))) return false;
+        // Why: both outcomes take ten feathers, and the dart comes in the same tick as they go, so feathers gone beside the tip are a failed try.
+        await Execution.delayUntil(() => Inventory.contains(ITEM.DART) || Inventory.count(ITEM.FEATHER) < before, 12_000);
+        if (Inventory.contains(ITEM.DART)) return true;
+        const left = Inventory.count(ITEM.FEATHER);
+        if (left === before || !Inventory.contains(ITEM.DART_TIP)) return false;
+        log(`the feathers were wasted without a dart, ${left} left`);
+    }
 }
 
 async function givePrototypeToAl(log: (m: string) => void): Promise<boolean> {
@@ -1488,8 +1510,25 @@ function recoverCritical(
     return reacquire;
 }
 
-function sourceConsumable(snap: QuestSnapshot, name: string, target: number): QuestStep | null {
-    if (heldCount(snap, name) >= target) return null;
+/** Slots the rest of the forge kit, the food and one quest pickup still take. */
+function forgeReserve(snap: QuestSnapshot): number {
+    const food = configuredFoodName() ? configuredFoodCount(snap) : heldCount(snap, ITEM.KEBAB);
+    return [ITEM.HAMMER, ITEM.FEATHER].filter(name => !held(snap, name)).length + Math.max(0, FOOD_ENTRY_TARGET - food) + 1;
+}
+
+/** How many to bring on a trip that has to be made: `stock` where the pack and the purse allow it, never under `need`. */
+export function forgeStock(snap: QuestSnapshot, name: string, need: number, stock: number): number {
+    const carried = heldCount(snap, name);
+    const room = name === ITEM.FEATHER || snap.freeSlots === undefined ? stock : carried + snap.freeSlots - forgeReserve(snap);
+    const price = SHANTAY_TARGETS.find(item => item.name === name)?.estGp ?? 0;
+    const purse = heldCount(snap, ITEM.COINS) + banked(snap, ITEM.COINS);
+    const paid = price > 0 ? carried + banked(snap, name) + Math.floor(purse / price) : stock;
+    return Math.max(need, Math.min(stock, room, paid));
+}
+
+function sourceConsumable(snap: QuestSnapshot, name: string, need: number, stock = need): QuestStep | null {
+    if (heldCount(snap, name) >= need) return null;
+    const target = forgeStock(snap, name, need, stock);
     const route = safeRecoveryRoute(touristTrapArea(snap.tile));
     if (route) return route;
     const north = routeNorth(snap);
@@ -2191,19 +2230,25 @@ function remakePrototypeStep(snap: QuestSnapshot, needDart: boolean): QuestStep 
         }
     }
     if (held(snap, ITEM.DART_TIP)) {
-        const feathers = sourceConsumable(snap, ITEM.FEATHER, 10);
+        const feathers = sourceConsumable(snap, ITEM.FEATHER, DART_FEATHERS, FORGE_FEATHERS);
         return feathers ?? custom('attach feathers to the prototype dart tip', fletchPrototypeDart);
     }
     const plans = plansRecoveryStep(snap);
     if (plans) return plans;
     const hammer = sourceConsumable(snap, ITEM.HAMMER, 1);
     if (hammer) return hammer;
-    const bars = sourceConsumable(snap, ITEM.BAR, 1);
+    const bars = sourceConsumable(snap, ITEM.BAR, 1, FORGE_BARS);
     if (bars) return bars;
-    const route = safeRecoveryRoute(touristTrapArea(snap.tile));
-    if (route) return route;
-    const south = routeSouth(snap);
-    if (south) return south;
+    // Why: the feathers are wanted next, so a trip that is north for a bar brings them as well.
+    const area = touristTrapArea(snap.tile);
+    if (area === 'mainland' || area === 'shantayNorth') {
+        const feathers = sourceConsumable(snap, ITEM.FEATHER, DART_FEATHERS, FORGE_FEATHERS);
+        if (feathers) return feathers;
+    }
+    if (area !== 'bedabinTent') {
+        const away = safeRecoveryRoute(area) ?? routeSouth(snap);
+        if (away) return away;
+    }
     return custom('forge the prototype dart tip', forgePrototypeTip);
 }
 
@@ -2374,9 +2419,9 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (stage === TOURIST_TRAP_STAGE.RETRIEVED_PLANS) {
         const plans = plansRecoveryStep(snap);
         if (plans) return plans;
-        const bar = sourceConsumable(snap, ITEM.BAR, 1);
+        const bar = sourceConsumable(snap, ITEM.BAR, 1, FORGE_BARS);
         if (bar) return bar;
-        const feathers = sourceConsumable(snap, ITEM.FEATHER, 10);
+        const feathers = sourceConsumable(snap, ITEM.FEATHER, DART_FEATHERS, FORGE_FEATHERS);
         if (feathers) return feathers;
         const hammer = sourceConsumable(snap, ITEM.HAMMER, 1);
         if (hammer) return hammer;
