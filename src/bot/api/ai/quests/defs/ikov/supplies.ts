@@ -16,6 +16,7 @@ import { Modals } from '../../../../ui/widgets/Modals.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { Reachability } from '../../../../../event/webwalk/geometry/Reachability.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
+import { axeHeld, chopStopped, treeStands } from '../../exec/chop.js';
 import { heldId } from '../../exec/prompts.js';
 import { IKOV_BOWS, IKOV_FOODS, IKOV_LOC, IKOV_NAME, IKOV_NPC, IKOV_OBJ, IKOV_TILE, ROOTS_WANTED } from './areas.js';
 import { meleeWeaponStep, rangedArmourStep } from './gear.js';
@@ -53,12 +54,12 @@ function kitCandleReady(snap: QuestSnapshot): boolean {
 }
 
 async function chopYew(log: (m: string) => void): Promise<boolean> {
-    if (!Inventory.contains(IKOV_NAME.IRON_AXE) && !Inventory.items().some(i => /axe$/i.test(i.name ?? ''))) {
+    if (!axeHeld()) {
         log('ikov: no axe in the pack for the yew');
         return false;
     }
     const before = Inventory.count(IKOV_NAME.YEW_LOGS);
-    const tree = Locs.query().where(l => l.id === IKOV_LOC.YEW_TREE).action('Chop down').within(10).nearest();
+    const tree = Locs.query().where(l => l.id === IKOV_LOC.YEW_TREE).where(treeStands).action('Chop down').within(10).nearest();
     if (!tree) {
         return Traversal.walkResilient(IKOV_TILE.YEW_TREES, { radius: 3, attempts: 3, timeoutMs: 300_000, log });
     }
@@ -71,7 +72,7 @@ async function chopYew(log: (m: string) => void): Promise<boolean> {
         if (Inventory.count(IKOV_NAME.YEW_LOGS) > before) {
             return true;
         }
-        if (EventSignal.pending()) {
+        if (chopStopped(log)) {
             return false;
         }
         await Sustain.run();

@@ -137,6 +137,8 @@ const BOOKCASE_STAND = new Tile(2519, 3426, 1);
 const GOLRIE_CRATE_STAND = new Tile(2548, 9565, 0);
 const GOLRIE_GATE_STAND = new Tile(2515, 9574, 0);
 const GOLRIE_STAND = new Tile(2515, 9581, 0);
+// Why: his talk closes for some ticks while the player searches the junk; a drive that ends there clicks him again, which starts the talk over and never gives the pebble.
+const GOLRIE_SEARCH_MS = 6000;
 const TOMBSTONE_STAND = new Tile(2558, 3444, 0);
 const CHEST_STAND = new Tile(2530, 9845, 0);
 const COFFIN_STAND = new Tile(2542, 9810, 0);
@@ -786,7 +788,7 @@ async function pebbleLeg(log: (message: string) => void): Promise<boolean> {
         return Execution.delayUntil(() => (Game.tile()?.z ?? 0) >= 9576, 8000);
     }
     if (!(await Traversal.walkResilient(GOLRIE_STAND, { radius: 2, attempts: 3, timeoutMs: 60_000, log }))) return false;
-    if (!(await talkThrough('Golrie', [], log))) return false;
+    if (!(await talkThrough('Golrie', [], log, GOLRIE_SEARCH_MS))) return false;
     return liveCount(ITEM.PEBBLE) > 0;
 }
 
