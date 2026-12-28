@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { actions, reader, type InvItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
 import { Banking } from '#/bot/api/bank/Banking.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
+import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
 import { Inventory, type InvItem } from '#/bot/api/inventory/Inventory.js';
 import { ScriptRunner } from '#/bot/runtime/ScriptRunner.js';
@@ -27,7 +28,8 @@ const original = {
     inventoryFree: Inventory.free,
     inventorySize: reader.inventorySize,
     stop: ScriptRunner.stop,
-    invButton: Input.invButton
+    invButton: Input.invButton,
+    pending: EventSignal.pending
 };
 
 let bankOpen: boolean;
@@ -99,6 +101,7 @@ beforeEach(() => {
     ScriptRunner.stop = () => {
         stops++;
     };
+    EventSignal.pending = () => false;
     Input.invButton = (id, _slot, _comId, _op) => {
         const item = bankItems.find(row => row.id === id);
         withdrawals.push({ name: item?.name ?? String(id), op: 'Withdraw-All' });
@@ -126,6 +129,7 @@ afterEach(() => {
     Execution.delay = original.delay;
     ScriptRunner.stop = original.stop;
     Input.invButton = original.invButton;
+    EventSignal.pending = original.pending;
 });
 
 test('withdraws only the exact configured bone name', async () => {
@@ -217,5 +221,17 @@ test('closes the bank and buries the whole load in batches', async () => {
     expect(bankOpen).toBe(false);
     expect(boneCount).toBe(0);
     expect((instance as unknown as { burials: number }).burials).toBe(3);
+    expect(stops).toBe(0);
+});
+
+test('a pending random event interrupts the bury load after the first bury', async () => {
+    boneCount = 3;
+    EventSignal.pending = () => boneCount < 3;
+    const instance = bot();
+
+    await buryLoad(instance);
+
+    expect(boneCount).toBe(2);
+    expect((instance as unknown as { burials: number }).burials).toBe(1);
     expect(stops).toBe(0);
 });

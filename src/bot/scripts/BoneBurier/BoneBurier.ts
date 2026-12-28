@@ -2,6 +2,7 @@ import { actions, reader } from '../../adapter/ClientAdapter.js';
 import { Banking } from '../../api/bank/Banking.js';
 import { LoopingBot } from '../../api/bot/Bot.js';
 import { Execution } from '../../api/execution/Execution.js';
+import { EventSignal } from '../../api/execution/EventSignal.js';
 import { Game } from '../../api/game/Game.js';
 import { Bank, withdrawOp } from '../../api/bank/Bank.js';
 import { opIndex } from '../../api/model/Interactable.js';
@@ -98,6 +99,10 @@ export default class BoneBurier extends LoopingBot {
         // Why: spam the next bone while the current bury is in its action delay, so the server has a fresh click queued the moment it frees.
         // Why: 100ms is faster than the tick, so the server's per-tick budget always has a click to read; a duplicate on a buried slot is ignored.
         while (performance.now() < deadline) {
+            // Why: yield to a pending random event before sending another bury click.
+            if (EventSignal.pending()) {
+                return;
+            }
             const remaining = Inventory.count(this.boneName);
             if (remaining <= 0) {
                 return;
