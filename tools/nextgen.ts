@@ -1,10 +1,18 @@
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { startLiveProxy } from './live-proxy.js';
 
-const origin = 'https://v1.rs2b2t.com';
+export const wallPort = 18889;
+export type NextgenWall = {
+    root: string;
+    parent: string;
+    inbox: string;
+    account: string;
+    env: Record<string, string>;
+};
+
+export const origin = 'https://v1.rs2b2t.com';
 const files = ['collision.lcnav.gz', 'SCC1_Florestan.sf2'];
 const hash = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
 
@@ -14,41 +22,45 @@ async function download(path: string) {
     return Buffer.from(await response.arrayBuffer());
 }
 
-async function run(args: string[]) {
-    const child = Bun.spawn([process.execPath, ...args], { env: { ...process.env }, stdout: 'inherit', stderr: 'inherit' });
+async function run(args: string[], env: Record<string, string> = {}) {
+    const child = Bun.spawn([process.execPath, ...args], { env: { ...process.env, ...env }, stdout: 'inherit', stderr: 'inherit' });
     if (await child.exited !== 0) throw Error('NextGen build failed');
 }
 
 async function build(out: string, release?: string) {
-    const stock = await download('/client/client.js');
+    const stock = release ? readFileSync(join(release, 'engine/public/client/client.js')) : await download('/client/client.js');
     const modulus = /BigInt\("(\d{250,})"\),BigInt\("65537"\)/.exec(stock.toString())?.[1];
     if (!modulus) throw Error('Cannot verify the NextGen public login key');
     const client = hash(stock);
-    process.env.NEXTGEN_RSAN = modulus;
-    process.env.TARGET = 'nextgen';
-    process.env.B0T_OUT_DIR = out;
+    const account = release ? '' : process.env.B0T_NEXTGEN_ACCOUNT ?? '';
+    if (account && !/^[a-z0-9_]{1,12}$/.test(account)) throw Error('Invalid NextGen character');
+    const env = {
+        TARGET: 'nextgen', B0T_OUT_DIR: out, NEXTGEN_RSAN: modulus,
+        B0T_NEXTGEN_ACCOUNT: account, B0T_NEXTGEN_WALL: release ? '0' : '1'
+    };
     mkdirSync(out, { recursive: true });
     if (release) {
         const pins = JSON.parse(readFileSync(join(release, 'source.json'), 'utf8'));
         const engine = join(release, 'engine');
         const assets = join(engine, 'public/client');
-        if (pins['client-revision'] !== 295 || pins['engine-default-revision'] !== 295 || hash(readFileSync(join(assets, 'client.js'))) !== client) {
-            throw Error('Expected the current NextGen 295 release');
+        if (pins['client-revision'] !== 291 || pins['engine-default-revision'] !== 291 || hash(readFileSync(join(assets, 'client.js'))) !== client) {
+            throw Error('Expected the current NextGen 291 release');
         }
         await run(['tools/nav/build-collision.ts', '--engine', engine, '--out', join(out, 'collision.lcnav')]);
         copyFileSync(join(assets, files[1]), join(out, files[1]));
         const assetsSha256 = Object.fromEntries(files.map(file => [file, hash(readFileSync(join(out, file)))]));
-        writeFileSync(join(out, 'nextgen.json'), JSON.stringify({ revision: 295, client, assetsSha256 }));
+        writeFileSync(join(out, 'nextgen.json'), JSON.stringify({ revision: 291, client, assetsSha256 }));
     } else {
         const info = JSON.parse((await download('/rs2b0t/bot/nextgen.json')).toString());
-        if (info.revision !== 295 || info.client !== client) throw Error('NextGen has changed. Wait for an updated WALL build.');
+        if (info.revision !== 291 || info.client !== client) throw Error('NextGen has changed. Wait for an updated WALL build.');
         for (const file of files) {
             const data = await download('/rs2b0t/bot/' + file);
             if (hash(data) !== info.assetsSha256[file]) throw Error('NextGen asset mismatch: ' + file);
             writeFileSync(join(out, file), data);
         }
     }
-    await run(['bot.bundle.ts']);
+    await run(['bot.bundle.ts'], env);
+    return env;
 }
 
 async function pack(release: string, dest: string) {
@@ -67,18 +79,14 @@ async function pack(release: string, dest: string) {
     }
 }
 
-if (process.argv[2] === '--pack') {
-    if (process.argv.length !== 5) throw Error('Usage: bun tools/nextgen.ts --pack RELEASE DEST');
+export async function prepareNextgen(parent: string, instance: string): Promise<NextgenWall> {
+    const root = join(instance, 'nextgen');
+    const env = await build(join(root, 'out'));
+    const inbox = join(homedir(), '.local/state/rs2b0t/nextgen/quest-inbox/reports.sqlite');
+    return { parent, root, inbox, env, account: env.B0T_NEXTGEN_ACCOUNT };
+}
+
+if (import.meta.main) {
+    if (process.argv[2] !== '--pack' || process.argv.length !== 5) throw Error('Usage: bun tools/nextgen.ts --pack RELEASE DEST');
     await pack(process.argv[3], process.argv[4]);
-} else {
-    const root = mkdtempSync(join(tmpdir(), 'nextgen-wall-'));
-    process.on('exit', () => rmSync(root, { recursive: true, force: true }));
-    process.env.B0T_INSTANCE_DIR = root;
-    process.env.B0T_PROFILE_DIR = join(process.env.XDG_STATE_HOME || join(homedir(), '.local/state'), 'rs2b0t/nextgen-public');
-    await build(join(root, 'out'));
-    mkdirSync(join(root, 'public-bot'));
-    for (const page of ['bot.html', 'multibox.html']) copyFileSync(join('public-bot', page), join(root, 'public-bot', page));
-    const server = await startLiveProxy({ nextgen: true, root, port: 18896 });
-    console.log('NextGen WALL is ready. Open http://127.0.0.1:18896/multibox.html');
-    for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => { server.stop(true); process.exit(0); });
 }

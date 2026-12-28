@@ -7,13 +7,13 @@ import { startLiveProxy } from '../../tools/live-proxy.js';
 
 const cleanups: (() => void)[] = [];
 
-function fixtureRoot(target = 'proxy'): string {
+function fixtureRoot(target = 'proxy', account?: string): string {
     const root = mkdtempSync(join(tmpdir(), 'rs2b0t-routing-'));
     cleanups.push(() => rmSync(root, { recursive: true, force: true }));
     mkdirSync(join(root, 'out'));
     mkdirSync(join(root, 'public-bot'));
     writeFileSync(join(root, 'out/botclient.js'), 'fixture bundle');
-    writeFileSync(join(root, 'out/target.json'), JSON.stringify({ target, worldRouting: 1, botclientSha256: createHash('sha256').update('fixture bundle').digest('hex') }));
+    writeFileSync(join(root, 'out/target.json'), JSON.stringify({ target, account, worldRouting: 1, botclientSha256: createHash('sha256').update('fixture bundle').digest('hex') }));
     writeFileSync(join(root, 'out/collision.lcnav.gz'), 'fixture collision');
     writeFileSync(join(root, 'public-bot/multibox.html'), 'one local wall');
     writeFileSync(join(root, 'public-bot/bot.html'), 'same-origin bot');
@@ -137,6 +137,38 @@ async function discardClosedFrame() {
     }
 }
 
+async function nextgenIsolation() {
+    const opened: string[] = [];
+    const og = await startLiveProxy({ port: 0, root: fixtureRoot(), openNextgen: async origin => { opened.push(origin); } });
+    cleanups.push(() => og.stop(true));
+    const parent = 'http://127.0.0.1:' + og.port;
+    const action = parent + '/__rs2b0t/nextgen';
+    const headers = { origin: parent, 'x-wall-nextgen': '1' };
+    assert.equal((await fetch(action)).status, 403);
+    assert.equal((await fetch(action, { method: 'POST', headers: { origin: parent } })).status, 403);
+    assert.equal((await fetch(action, { method: 'POST', headers: { ...headers, origin: 'https://example.com' } })).status, 403);
+    assert.deepEqual(opened, []);
+    assert.equal((await fetch(action, { method: 'POST', headers })).status, 200);
+    assert.deepEqual(opened, [parent]);
+
+    const root = fixtureRoot('nextgen', 'walltest');
+    const nextgenWall = { root, parent, env: {}, account: 'walltest', inbox: join(root, 'reports.sqlite') };
+    await assert.rejects(startLiveProxy({ port: 0, root, nextgenWall: { ...nextgenWall, account: 'other' } }), /metadata/);
+    const ng = await startLiveProxy({ port: 0, root, nextgenWall });
+    cleanups.push(() => ng.stop(true));
+    const origin = 'http://127.0.0.1:' + ng.port;
+    const frame = { headers: { 'sec-fetch-dest': 'iframe' } };
+    assert.equal((await fetch(origin + '/multibox.html')).status, 403);
+    assert.equal((await fetch(origin + '/multibox.html', frame)).status, 200);
+    assert.equal((await fetch(origin + '/bot.html?box=walltest', frame)).status, 200);
+    for (const query of ['box=other', 'box=walltest&world=1', 'box=walltest&nodeid=10']) {
+        assert.equal((await fetch(origin + '/bot.html?' + query, frame)).status, 403);
+    }
+    assert.equal((await fetch(origin + '/__rs2b0t/world/1/crc')).status, 404);
+    const inboxHeaders = { 'x-wall-inbox': '1', origin };
+    assert.deepEqual(await (await fetch(origin + '/__rs2b0t/quest-reports', { headers: inboxHeaders })).json(), []);
+}
+
 async function rejectStaleBundle() {
     const root = fixtureRoot();
     writeFileSync(join(root, 'out/botclient.js'), 'stale w1.rs2b2t.com');
@@ -173,15 +205,17 @@ async function nextgenTraffic() {
         websocket: { message(ws, data) { ws.send(data); } }
     });
     cleanups.push(() => game.stop(true));
-    const root = fixtureRoot('nextgen');
+    const root = fixtureRoot('nextgen', '');
+    const nextgenWall = { root, parent: 'http://127.0.0.1:8081', env: {}, account: '', inbox: join(root, 'reports.sqlite') };
     await assert.rejects(startLiveProxy({ port: 0, root }), /Stale/);
-    const proxy = await startLiveProxy({ port: 0, root, nextgen: true, upstreams: { 1: game.url.origin, 2: '', 3: '' } });
+    const proxy = await startLiveProxy({ port: 0, root, nextgenWall, upstreams: { 1: game.url.origin, 2: '', 3: '' } });
     cleanups.push(() => proxy.stop(true));
     const origin = 'http://127.0.0.1:' + proxy.port;
     assert.equal(await (await fetch(origin + '/crc')).text(), '/crc');
     assert.equal((await fetch(origin + '/__rs2b0t/world/1/crc')).status, 404);
     await new Promise<void>((resolve, reject) => {
-        const ws = new WebSocket(origin.replace('http:', 'ws:') + '/');
+        const Socket = WebSocket as typeof WebSocket & { new (url: string, options: Bun.WebSocketOptions): WebSocket };
+        const ws = new Socket(origin.replace('http:', 'ws:') + '/', { headers: { Origin: origin } });
         ws.onopen = () => ws.send('connected');
         ws.onmessage = event => { assert.equal(event.data, 'connected'); resolve(); ws.close(); };
         ws.onerror = reject;
@@ -193,6 +227,7 @@ try {
     await nextgenTraffic();
     await launchBesideExistingProxy();
     await routeTraffic();
+    await nextgenIsolation();
     await rejectStaleBundle();
     await discardClosedFrame();
     console.log('three-world HTTP/game/cache routing and build metadata passed');

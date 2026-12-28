@@ -1,5 +1,5 @@
 import './panel/desktopStorage.js';
-import { LOGIN_REVISION, TARGET, supportsWorldRouting } from '../client/config/target.js';
+import { LOGIN_REVISION, NEXTGEN_WALL, TARGET, supportsWorldRouting } from '../client/config/target.js';
 import { resolveNodeId, hostedWorld } from '../client/config/worlds.js';
 import { worldSelector } from './panel/WorldSelector.js';
 import { ClientProt } from '../client/io/ClientProt.js';
@@ -43,8 +43,7 @@ export function startWall(builtins: ScriptMeta[], file: string, runtime: string)
     ScriptRegistry.runtime = runtime;
     if (typeof document === 'undefined' || !document.getElementById('canvas')) return;
     const scriptUpdates = new ScriptUpdates(file, runtime, import.meta.url);
-    // Bots on a wall are same-origin iframes, so the shared collision pack lives on the top window; a standalone bot is its own top.
-    const navHost = (window.top ?? window) as Window & NavPoolHost;
+    const navHost = (NEXTGEN_WALL ? window.parent : window.top ?? window) as Window & NavPoolHost;
     setNavPackHost(navHost);
     Navigator.useWorkerPool(navHost);
 

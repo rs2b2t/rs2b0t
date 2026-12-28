@@ -53,6 +53,7 @@ export class MultiBoxController {
     private nextId = 1;
     private customTabs: string[] = [];
     private active: string = MAIN_TAB;
+    private visible = true;
     // Restore the last selected bot when returning to a tab.
     private lastFocusByTab = new Map<string, number>();
 
@@ -60,8 +61,15 @@ export class MultiBoxController {
         private ops: SlotOps,
         private loginCoordinator: LoginCoordinationRegistry = new LoginCoordinator(),
         private defaultWorld: WorldNumber = 1,
-        private readonly singleSlot = false
+        private readonly singleSlot = false,
+        private readonly singleAccount = ''
     ) {}
+
+    setVisible(visible: boolean): void {
+        if (this.visible === visible) return;
+        this.visible = visible;
+        this.applyModes();
+    }
 
     tabs(): string[] {
         return [MAIN_TAB, ...this.customTabs];
@@ -117,8 +125,14 @@ export class MultiBoxController {
         }
     }
 
+    loadCredentials(account: Account): void {
+        const slot = this.slots.find(s => s.account.username === account.username);
+        slot?.handle.setCredentials(account.username, account.password);
+    }
+
     private addSlot(account?: Account): Slot | null {
         if (this.switchingWorld || (this.singleSlot && this.slots.length)) return null;
+        if (this.singleAccount && (this.slots.length || account?.username.toLowerCase() !== this.singleAccount)) return null;
         const acct: Account = { ...(account ?? { username: `bot${this.nextId}`, password: '' }), world: account?.world ?? this.defaultWorld };
         const username = normalizeUsername(acct.username);
         if (!username || (acct.world !== 1 && acct.world !== 2 && acct.world !== 3)) {
@@ -226,6 +240,7 @@ export class MultiBoxController {
     }
 
     addTab(name: string): boolean {
+        if (this.singleAccount) return false;
         const trimmed = name.trim();
         if (trimmed.length === 0 || this.tabs().includes(trimmed)) {
             return false;
@@ -344,7 +359,7 @@ export class MultiBoxController {
     }
 
     async switchWorld(id: number, world: WorldNumber): Promise<boolean> {
-        if (this.singleSlot) return false;
+        if (this.singleSlot || this.singleAccount) return false;
         const slot = this.slots.find(s => s.id === id);
         if (this.switchingWorld || !slot || this.worldSwitches.has(id) || (world !== 1 && world !== 2 && world !== 3) || world === slot.account.world) return false;
         const pending = new AbortController();
@@ -444,7 +459,7 @@ export class MultiBoxController {
         for (const s of this.slots) {
             // A background tab shows nothing, so its bots stop painting entirely.
             // Why: 'hidden' gates the same draw call the renderer switch does but is the wall's own state, so a tab return resumes what the user's per-bot switch had running.
-            const mode: RenderMode = s.tab !== this.active ? 'hidden' : s.id === this.focusedId ? 'focused' : 'background';
+            const mode: RenderMode = !this.visible || s.tab !== this.active ? 'hidden' : s.id === this.focusedId ? 'focused' : 'background';
             this.setMode(s, mode);
         }
     }

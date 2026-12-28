@@ -1,5 +1,5 @@
 import { BUILD_INFO } from '../runtime/buildInfo.js';
-import { TARGET, supportsWorldRouting } from '../../client/config/target.js';
+import { LOGIN_REVISION, NEXTGEN, NEXTGEN_ACCOUNT, NEXTGEN_WALL, TARGET, supportsWorldRouting } from '../../client/config/target.js';
 import { hostedWorld } from '../../client/config/worlds.js';
 import { reader } from '../adapter/ClientAdapter.js';
 import type { BotHostImpl } from '../runtime/BotHost.js';
@@ -57,6 +57,7 @@ export default class BotPanel {
     private banner: HTMLElement;
     private stateCell: HTMLElement;
     private worldCell: HTMLElement;
+    private readonly nextgenLabel = NEXTGEN_WALL ? 'NextGen' : '';
     private readonly world = TARGET.world ?? hostedWorld(TARGET.wsHost)?.number ?? null;
     private playerCell: HTMLElement;
     private tileCell: HTMLElement;
@@ -77,11 +78,11 @@ export default class BotPanel {
         root.replaceChildren();
 
         const title = el('div', 'rs2b0t-title');
-        title.textContent = 'rs2b0t';
+        title.textContent = NEXTGEN ? 'rs2b0t · NextGen ' + LOGIN_REVISION : 'rs2b0t';
         const location = new URL(window.location.href);
         if (!supportsWorldRouting()) location.searchParams.delete('world');
         const wallHref = wallLinkHref(boxId(), location);
-        if (wallHref) {
+        if (wallHref && !this.nextgenLabel) {
             const wall = document.createElement('a');
             wall.className = 'rs2b0t-wall-link';
             wall.href = wallHref;
@@ -106,7 +107,7 @@ export default class BotPanel {
         script.appendChild(sectionTitle('script'));
 
         this.library = new ScriptLibrary(name => this.selectScript(name));
-        const remembered = readProfileScript(boxId());
+        const remembered = readProfileScript(boxId()) || (NEXTGEN_ACCOUNT ? 'AccountLeveler' : '');
         this.selectedScript = (remembered ? ScriptRegistry.get(remembered)?.name : undefined) ?? ScriptRegistry.list()[0]?.name ?? '';
 
         const pick = el('div', 'rs2b0t-buttons');
@@ -535,7 +536,8 @@ export default class BotPanel {
         userInput.className = 'rs2b0t-input';
         userInput.type = 'text';
         userInput.placeholder = 'username';
-        userInput.value = saved?.username ?? '';
+        userInput.value = NEXTGEN_ACCOUNT || saved?.username || '';
+        userInput.readOnly = !!NEXTGEN_ACCOUNT;
         sec.appendChild(labeled('user', userInput));
 
         const passInput = document.createElement('input');
@@ -562,19 +564,27 @@ export default class BotPanel {
 
         Credentials.onChange(creds => {
             hidePassword();
-            userInput.value = creds?.username ?? '';
+            userInput.value = NEXTGEN_ACCOUNT || creds?.username || '';
             passInput.value = creds?.password ?? '';
         });
 
         const status = el('div', 'rs2b0t-load-status');
 
         const buttons = el('div', 'rs2b0t-buttons');
+        if (NEXTGEN_WALL) window.addEventListener('message', event => {
+            if (event.origin !== location.origin || event.source !== window.parent || event.data?.type !== 'rs2b0t:profile-saved') return;
+            status.textContent = event.data.ok ? 'Saved to the NextGen vault.' : 'Login was not saved.';
+        });
         button(buttons, 'Save', () => {
+            if (NEXTGEN_WALL && !passInput.value) {
+                status.textContent = 'Enter your game password to save.';
+                return;
+            }
             AutoRelogin.setCredentials(userInput.value.trim(), passInput.value);
             if (boxId() !== '' && window.parent !== window) {
                 window.parent.postMessage({ type: 'rs2b0t:profile-save', username: userInput.value.trim(), password: passInput.value }, window.location.origin);
             }
-            status.textContent = 'saved locally (plaintext)';
+            status.textContent = NEXTGEN_WALL ? 'Saving to the NextGen vault…' : 'saved locally (plaintext)';
             status.className = 'rs2b0t-load-status rs2b0t-load-ok';
         });
         button(buttons, 'Log in', () => {
@@ -754,9 +764,9 @@ export default class BotPanel {
         }
 
         const ingame = reader.ingame();
-        this.worldCell.textContent = process.env.RS2B0T_TARGET === 'nextgen' ? ingame ? 'NextGen' : 'logged out (NextGen)'
+        this.worldCell.textContent = this.nextgenLabel || (NEXTGEN ? ingame ? 'NextGen' : 'logged out (NextGen)'
             : this.world === null ? ingame ? 'Local engine' : 'logged out (local engine)'
-                : ingame ? `World ${this.world}` : `logged out (target World ${this.world})`;
+                : ingame ? `World ${this.world}` : `logged out (target World ${this.world})`);
         const scene = reader.sceneState();
         // Ready means logged in with the scene fully built (2); showing a partial scene keeps "ingame" from reading as "safe to inject" (#445).
         this.stateCell.textContent = !ingame

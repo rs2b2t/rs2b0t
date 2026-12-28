@@ -137,9 +137,10 @@ builtins.push({
 
 builtins.push({
     name: 'ChickenKiller',
-    description: 'Kills chickens, loots and buries bones (anchor = start tile)',
+    description:
+        'Kills chickens at the MonsterMap chicken hotspots, loots feathers by default and buries bones. Auto picks the nearest hotspot, named camps pin their bank, and Start tile keeps the custom anchor.',
     category: 'Combat',
-    tags: ['lumbridge', 'bones', 'feathers', 'afk'],
+    tags: ['lumbridge', 'falador', 'ardougne', 'bones', 'feathers', 'afk'],
     settingsSchema: CHICKEN_SETTINGS,
     create: () => new ChickenKiller()
 });
@@ -885,7 +886,7 @@ builtins.push({
 
 builtins.push({
     name: 'HillGiant',
-    description: 'Edgeville dungeon hill giants — enters through the public trapdoor and banks limpwurt roots and big bones at Edgeville',
+    description: 'Edgeville dungeon hill giants (Giant on rev 274, Hill Giant on NextGen 295) — enters through the public trapdoor and banks limpwurt roots and big bones at Edgeville',
     category: 'Combat',
     tags: ['combat', 'giants', 'edgeville', 'banking', 'looting'],
     settingsSchema: HILL_GIANT_SETTINGS,

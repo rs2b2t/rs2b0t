@@ -38,7 +38,9 @@ if (!(TARGET_NAME in TARGET_RSA)) {
 }
 
 const rsa = TARGET_RSA[TARGET_NAME] ?? TARGET_RSA.local;
-if (TARGET_NAME === 'nextgen' && !/^[1-9]\d{249,}$/.test(rsa.rsan)) throw Error('NextGen requires the public v1 login modulus');
+if (TARGET_NAME === 'nextgen' && !/^[1-9]\d{249,}$/.test(rsa.rsan)) {
+    throw Error('NextGen requires the public v1 login modulus');
+}
 if ((TARGET_NAME === 'live' || TARGET_NAME === 'proxy' || TARGET_NAME === 'prod') && rsa.rsan === '') {
     const envVar = TARGET_NAME === 'prod' ? 'PROD_RSAN' : 'LIVE_RSAN';
     console.error(`TARGET=${TARGET_NAME} requires ${envVar} (rs2b2t rotated modulus). Aborting.`);
@@ -49,6 +51,8 @@ const identity = resolveBuildIdentity();
 
 const define: Record<string, string> = {
     'process.env.SECURE_ORIGIN': JSON.stringify(process.env.SECURE_ORIGIN ?? 'false'),
+    'process.env.RS2B0T_NEXTGEN_WALL': JSON.stringify(TARGET_NAME === 'nextgen' && process.env.B0T_NEXTGEN_WALL === '1'),
+    'process.env.RS2B0T_NEXTGEN_ACCOUNT': JSON.stringify(TARGET_NAME === 'nextgen' ? process.env.B0T_NEXTGEN_ACCOUNT ?? '' : ''),
     'process.env.RS2B0T_TARGET': JSON.stringify(TARGET_NAME),
     'process.env.LOGIN_RSAE': JSON.stringify(rsa.rsae),
     'process.env.LOGIN_RSAN': JSON.stringify(rsa.rsan),
@@ -107,6 +111,7 @@ fs.writeFileSync(
     join(out, 'target.json'),
     JSON.stringify({
         target: TARGET_NAME,
+        ...(TARGET_NAME === 'nextgen' && { account: process.env.B0T_NEXTGEN_ACCOUNT ?? '' }),
         worldRouting: 1,
         botclientSha256: createHash('sha256')
             .update(fs.readFileSync(join(out, 'botclient.js')))

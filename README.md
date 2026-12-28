@@ -7,9 +7,9 @@ the screen, so a bot's packets match a human click byte for byte.
 
 | | |
 |---|---|
-| Revisions | 289 for OG, 295 for NextGen |
+| Revisions | 289 for OG, 291 for NextGen |
 | OG | [rs2b2t OG](https://rs2b2t.com), worlds 1, 2 and 3 |
-| NextGen beta | [NextGen WALL](https://v1.rs2b2t.com/rs2b0t/wall) · [Single client](https://v1.rs2b2t.com/rs2b0t/) · [Connection guide](docs/how-to/run-the-live-wall.md#nextgen-beta) |
+| NextGen beta | [NextGen WALL](https://v1.rs2b2t.com/rs2b0t/wall) · [Single client](https://v1.rs2b2t.com/rs2b0t/) · [Connection guide](docs/how-to/nextgen.md) |
 | Local dev engine | [LostCityRS](https://github.com/LostCityRS) Engine-TS + Content, branch 289 |
 | Unsupported targets | the pure Lost City and 2004scape projects |
 | Hosted client | https://w1.rs2b2t.com/rs2b0t |
@@ -29,7 +29,7 @@ source, follow [Run the live wall](docs/how-to/run-the-live-wall.md).
 **NextGen** supports one active character at a time. [Choose your beta
 character](https://rs2b2t.com/account/nextgen), then open [NextGen WALL](https://v1.rs2b2t.com/rs2b0t/wall)
 and click **+ add NextGen character**. Use your usual game login. For local
-scripts and custom clients, see the [NextGen connection guide](docs/how-to/run-the-live-wall.md#nextgen-beta).
+scripts and custom clients, see the [NextGen connection guide](docs/how-to/nextgen.md).
 
 Use **Reload script** in a profile, or select profiles in **Roster** and choose **Reload scripts**. A local `b0t` wall builds from the checkout on demand. A hosted wall uses the latest deployed build. Each selected running script starts fresh with its saved settings and current game state. Paused profiles stay paused. If a fix changes the shared client, WALL reloads each selected profile automatically, reconnects with its saved credentials, and restores its running, paused, or idle state. Local WALL can also review failures and reload the affected profiles after a regression test passes. [Failure reports](docs/reference/failure-reports.md)
 
@@ -106,4 +106,4 @@ served the page; `live` targets the world host through a local reverse proxy. Se
 | Does it work with Lost City or 2004scape? | It builds against that engine family for local development, and the collision pack is generated from whatever engine you deploy into. Only rs2b2t is tested and supported. |
 | Does it move the mouse or read pixels? | Bots call the client's own action dispatch and read state through a typed adapter. |
 | Do I have to fork the repo to write a bot? | No. Compile against `@rs2b0t/api` and load the bundle by URL. |
-| Which RuneScape revision is this? | 289. |
+| Which RuneScape revision is this? | OG uses 289. NextGen uses 291. |

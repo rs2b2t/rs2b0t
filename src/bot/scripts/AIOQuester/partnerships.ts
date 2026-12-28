@@ -8,6 +8,7 @@ const FRESH_MS = 15_000;
 type QuestMap<T> = Partial<Record<PartnerQuest, T>>;
 export interface PartnershipProgress {
     eligible: boolean;
+    complete?: boolean;
     stage?: number;
     hasKey?: boolean;
     certificates?: number;
@@ -57,7 +58,8 @@ function member(value: unknown): value is PartnershipMember {
             && (progress.candlesticks === undefined || typeof progress.candlesticks === 'number' && Number.isSafeInteger(progress.candlesticks) && progress.candlesticks >= 0)
             && (progress.certificates === undefined || typeof progress.certificates === 'number' && Number.isSafeInteger(progress.certificates) && progress.certificates >= 0)
             && (progress.certTarget === undefined || typeof progress.certTarget === 'number' && Number.isSafeInteger(progress.certTarget) && progress.certTarget > 0)
-            && (progress.hasKey === undefined || typeof progress.hasKey === 'boolean'))
+            && (progress.hasKey === undefined || typeof progress.hasKey === 'boolean')
+            && (progress.complete === undefined || typeof progress.complete === 'boolean'))
             && (claims[quest] === undefined || typeof claims[quest] === 'string')
             && (overrides[quest] === undefined || typeof overrides[quest] === 'string');
     });
@@ -107,6 +109,8 @@ export class PartnerCoordinator {
     private partners: QuestMap<string> = {};
     private readonly overrides: QuestMap<string>;
     private readonly cooldown: QuestMap<{ session: string; until: number }> = {};
+    /** Names seen to have completed Shield of Arrav; a completed quest stays completed, so they outlive the peer's heartbeat. */
+    private readonly arravDone = new Set<string>();
 
     constructor(readonly session: string, overrides: QuestMap<string> = {}, private readonly startedAt = Date.now()) {
         this.overrides = Object.fromEntries(Object.entries(overrides).map(([key, value]) => [key, value.trim()]));
@@ -149,6 +153,7 @@ export class PartnerCoordinator {
         if (!member(value) || value.session === this.session) return;
         this.desktopPeers.delete(value.session);
         this.peers.set(value.session, { value: structuredClone(value), seen: now });
+        if (value.quests.blackarmgang?.complete) this.arravDone.add(normalize(value.name));
     }
 
     receiveDesktop(rows: { message: unknown; seen: number }[], now: number): void {
@@ -158,14 +163,26 @@ export class PartnerCoordinator {
             if (!member(message) || message.session === this.session || !Number.isFinite(seen) || seen > now || now - seen > FRESH_MS) continue;
             if ((this.peers.get(message.session)?.seen ?? -Infinity) >= seen) continue;
             this.peers.set(message.session, { value: message, seen });
+            if (message.quests.blackarmgang?.complete) this.arravDone.add(normalize(message.name));
             this.desktopPeers.add(message.session);
         }
     }
 
+    // Why: a finished account comes to no Shield of Arrav handoff again, so waiting for the one named in the settings ends in three parks and a given-up quest, with a banked certificate unused.
+    // Why: a Heroes' Quest counterpart keeps its name, as a finished one can still open its gang's doors.
+
+    /** Whether the partner named in the settings is known to have completed the quest. */
+    namedPartnerDone(quest: PartnerQuest): boolean {
+        return quest === 'blackarmgang' && this.arravDone.has(normalize(this.overrides[quest] ?? ''));
+    }
+
+    /** The partner named in the settings, for as long as it can still take part. */
+    private named(quest: PartnerQuest): string { return this.namedPartnerDone(quest) ? '' : this.overrides[quest] ?? ''; }
+
     update(snapshot: PartnershipSnapshot, now: number): PartnershipMember {
         const previous = this.self;
         const self: PartnershipMember = { ...structuredClone(snapshot), session: this.session, startedAt: this.startedAt,
-            claims: { ...previous?.claims }, overrides: { ...this.overrides } };
+            claims: { ...previous?.claims }, overrides: Object.fromEntries(PARTNER_QUESTS.map(quest => [quest, this.named(quest)])) };
         this.self = self;
         for (const [session, peer] of this.peers) if (now - peer.seen > FRESH_MS) this.peers.delete(session);
         const roster = this.roster(now);
@@ -180,12 +197,12 @@ export class PartnerCoordinator {
             if (claim) self.claims[quest] = claim;
             else delete self.claims[quest];
             const peer = this.peer(quest, now);
-            this.partners[quest] = this.overrides[quest] || peer?.name || '';
+            this.partners[quest] = this.named(quest) || peer?.name || '';
         }
         return structuredClone(self);
     }
 
-    partner(quest: PartnerQuest): string { return this.overrides[quest] || this.partners[quest] || ''; }
+    partner(quest: PartnerQuest): string { return this.named(quest) || this.partners[quest] || ''; }
 
     invited(quest: PartnerQuest, now: number): boolean {
         const self = this.self;

@@ -774,3 +774,26 @@ test('NextGen allows one player-selected character and no OG world switching', a
     controller.remove(a!.id);
     expect(controller.add({ username: 'Second', password: '' })?.username).toBe('Second');
 });
+
+test('a single-account wall restricts every slot entry point and keeps OG independent', async () => {
+    const next = new MultiBoxController(new FakeOps(), undefined, 1, true, 'walltest');
+    const og = new MultiBoxController(new FakeOps());
+    const account = { username: 'walltest', password: '' };
+    const other = { username: 'other', password: '' };
+    expect(next.add()).toBeNull();
+    expect(next.add(other)).toBeNull();
+    next.addGroup([other, account, account]);
+    expect(next.snapshot().map(slot => slot.username)).toEqual(['walltest']);
+    expect(og.add(account)).not.toBeNull();
+    expect(og.add(other)).not.toBeNull();
+    expect(await next.switchWorld(next.snapshot()[0].id, 2)).toBe(false);
+    expect(next.addTab('Alt')).toBe(false);
+    next.remove(next.snapshot()[0].id);
+    next.restoreProfiles([other, account], [], 'Main');
+    expect(next.snapshot().map(slot => slot.username)).toEqual(['walltest']);
+    next.setVisible(false);
+    expect(next.snapshot()[0].mode).toBe('hidden');
+    expect(og.snapshot()[1].mode).toBe('focused');
+    next.setVisible(true);
+    expect(next.snapshot()[0].mode).toBe('focused');
+});

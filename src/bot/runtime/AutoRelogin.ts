@@ -13,7 +13,34 @@ const RECONNECT_INTERVAL_MS = 9000;
 const BUSY_RETRY_MS = 250;
 const MAX_ATTEMPTS = 15;
 
+export async function nextgenOnline(): Promise<boolean> {
+    const response = await fetch('/crc0', { cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(4000) });
+    return response.ok && (await response.arrayBuffer()).byteLength === 40;
+}
+
 export class AutoReloginImpl {
+    private probing = false;
+    private readyUntil = 0;
+    private offline = false;
+
+    constructor(private readonly probe = process.env.RS2B0T_NEXTGEN_WALL ? nextgenOnline : undefined) {}
+
+    private async checkConnection(probe: () => Promise<boolean>): Promise<void> {
+        this.probing = true;
+        const ready = await probe().catch(() => false);
+        this.probing = false;
+        if (!this.reconnecting || this.shuttingDown) return;
+        if (ready) {
+            this.readyUntil = performance.now() + 5000;
+            if (this.offline) this.log('info', 'NextGen connection restored');
+        } else {
+            this.cancelQueuedLogin();
+            this.nextAttemptAt = performance.now() + 15000;
+            if (!this.offline) this.log('warn', 'NextGen unavailable. Waiting for the game server before retrying.');
+        }
+        this.offline = !ready;
+    }
+
     private shuttingDown = false;
     private enabled = false;
     private autoLogin = false;
@@ -230,9 +257,22 @@ export class AutoReloginImpl {
         }
 
         if (this.attempts >= MAX_ATTEMPTS) {
+            if (this.probe) {
+                this.cancelQueuedLogin();
+                this.attempts = 0;
+                this.rateLimitedAttempt = 0;
+                this.nextAttemptAt = performance.now() + 300000;
+                this.log('warn', 'NextGen login failed 15 times. Waiting five minutes before retrying.');
+                return;
+            }
             this.log('error', `auto-login: giving up after ${MAX_ATTEMPTS} attempts`);
             this.reconnecting = false;
             this.cancelQueuedLogin();
+            return;
+        }
+
+        if (this.probe && performance.now() >= this.readyUntil) {
+            if (!this.probing) void this.checkConnection(this.probe);
             return;
         }
 

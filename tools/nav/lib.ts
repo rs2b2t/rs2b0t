@@ -235,7 +235,7 @@ export class LocDef {
 
 export function loadLocTypes(engineDir: string): { configs: LocDef[]; names: Map<string, number> } {
     const pins = path.join(engineDir, '..', 'source.json');
-    const nextgen = fs.existsSync(pins) && JSON.parse(fs.readFileSync(pins, 'utf8'))['client-revision'] === 295;
+    const nextgen = fs.existsSync(pins) && JSON.parse(fs.readFileSync(pins, 'utf8'))['client-revision'] === 291;
     const server = new Reader(new Uint8Array(fs.readFileSync(path.join(engineDir, 'data/pack/server/loc.dat'))));
     const jag = new JagArchive(new Uint8Array(fs.readFileSync(path.join(engineDir, 'data/pack/client/config'))));
     const clientDat = jag.read('loc.dat');
@@ -299,7 +299,30 @@ export function loadMapsquares(engineDir: string): MapsquareData[] {
     const zipPath = path.join(engineDir, 'data/pack/.cache/maps-server.zip');
     const dirPath = path.join(engineDir, 'data/pack/server/maps');
 
-    if (fs.existsSync(zipPath)) {
+    if (fs.statSync(dirPath, { throwIfNoEntry: false })?.isFile()) {
+        const blob = fs.readFileSync(dirPath);
+        const entries = new Map<string, Uint8Array>();
+        for (let pos = 0; pos < blob.length;) {
+            const op = blob[pos];
+            const keySize = blob.readUInt16BE(pos + 1);
+            const size = blob.readUInt32BE(pos + 3);
+            pos += 7;
+            if (pos + keySize + size > blob.length || (op !== 1 && op !== 2)) throw Error('Invalid map record');
+            const key = blob.toString('utf8', pos, pos + keySize);
+            pos += keySize;
+            if (op === 1) entries.set(key, blob.subarray(pos, pos + size));
+            else entries.delete(key);
+            pos += size;
+        }
+        for (const [key, land] of entries) {
+            if (!/^m\d+_\d+$/.test(key)) continue;
+            const [mx, mz] = key.slice(1).split('_').map(Number);
+            const loc = entries.get('l' + key.slice(1));
+            if (!loc) throw Error('Missing locations for ' + key);
+            squares.push({ mx, mz, land, loc });
+        }
+        if (!squares.length) throw Error('Empty map store');
+    } else if (fs.existsSync(zipPath)) {
         const mapEntries = unzipSync(new Uint8Array(fs.readFileSync(zipPath)));
         for (const name of Object.keys(mapEntries).filter(entry => entry[0] === 'm')) {
             const [mx, mz] = name.substring(1).split('_').map(Number);

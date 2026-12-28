@@ -14,26 +14,23 @@ import { Equipment, gearKey } from '../../api/equipment/Equipment.js';
 import { Inventory } from '../../api/inventory/Inventory.js';
 import { Paint } from '../../paint/Paint.js';
 import { Skills } from '../../api/skills/Skills.js';
-import { fmtDuration } from '../../paint/paintLogic.js';
+import { fmtDuration, fmtXpHr } from '../../paint/paintLogic.js';
 import { COMBAT_STYLE_OPTIONS, describeCombatStyle, parseCombatStyle, type MeleeCombatStyle } from '../../api/combat/CombatStyle.js';
 import { DROP_DB } from '../../data/dropdb.js';
 import { isEdibleFood, foodCount as foodCountIn, foodHealAmount, shouldEatToUseFood } from '../../api/combat/food.js';
 import { GroundItems } from '../../api/grounditems/GroundItems.js';
 import { Npcs, type Npc } from '../../api/npcs/Npcs.js';
-import { matchesEntityName } from '../../api/query/Query.js';
 import { ScriptRunner } from '../../runtime/ScriptRunner.js';
 import type { SettingsSchema } from '../../runtime/Settings.js';
-import { BIG_BONES, BRASS_KEY, KEY_SPAWN, LIMPWURT, PIT_SPOTS, bonesAction, isHillGiantKill, keepOnDeposit, pickSpot, shouldBank, shouldEatForSpace, tripNeeds } from './HillGiantLogic.js';
+import { BIG_BONES, BRASS_KEY, HILL_GIANT_TARGETS, KEY_SPAWN, LIMPWURT, PIT_SPOTS, bonesAction, isHillGiantKill, isHillGiantName, keepOnDeposit, meleeXpTotal, pickSpot, shouldBank, shouldEatForSpace, tripNeeds } from './HillGiantLogic.js';
 import { scriptFood } from '../../api/loadout/loadoutPlan.js';
 import { LOADOUT_SETTING } from '../../api/loadout/loadoutSetting.js';
-
-const TARGET = 'Giant';
 
 // Why: the nav graph uses the Brass-key hut ladder + keyed door when the key is held, and the public trapdoor otherwise, no hard-coded route.
 const WEST_BANK = new Tile(3185, 3440, 0);
 const PIT_RADIUS = 14;
 
-const DROPS: string[] = DROP_DB[TARGET] ?? [];
+const DROPS: string[] = [...new Set(HILL_GIANT_TARGETS.flatMap(name => DROP_DB[name] ?? []))];
 const DEFAULT_LOOT = [LIMPWURT, BIG_BONES];
 
 export const HILL_GIANT_SETTINGS: SettingsSchema = {
@@ -72,6 +69,9 @@ export default class HillGiant extends TaskBot {
     private trips = 0;
     private status = 'starting';
     private startedAt = Date.now();
+    private hpXpAtStart = 0;
+    private meleeXpAtStart = 0;
+    private prayerXpAtStart = 0;
 
     override async onStart(): Promise<void> {
         await waitForPlayerTile();
@@ -90,6 +90,9 @@ export default class HillGiant extends TaskBot {
         }
         this.rerollSpot();
         this.startedAt = Date.now();
+        this.hpXpAtStart = Skills.xp('hitpoints');
+        this.meleeXpAtStart = meleeXpTotal(skill => Skills.xp(skill));
+        this.prayerXpAtStart = Skills.xp('prayer');
 
         this.log(`HillGiant — ${this.meleeStyle}, food '${this.foodName}' x${this.foodPerTrip} (smart-eat), ${bonesAction(this.buryBones)}ing big bones, spot ${this.spot}`);
 
@@ -124,7 +127,7 @@ export default class HillGiant extends TaskBot {
         return this.spot;
     }
     override grindTargets(): string[] {
-        return [TARGET.toLowerCase()];
+        return HILL_GIANT_TARGETS.map(name => name.toLowerCase());
     }
 
     setStatus(s: string): void {
@@ -196,7 +199,15 @@ export default class HillGiant extends TaskBot {
         p.title(`HillGiant — ${this.status}`);
         const mins = (Date.now() - this.startedAt) / 60_000;
         const perHr = mins > 0.5 ? Math.round((this.kills / mins) * 60) : 0;
+        const hpXp = Skills.xp('hitpoints') - this.hpXpAtStart;
+        const meleeXp = meleeXpTotal(skill => Skills.xp(skill)) - this.meleeXpAtStart;
+        const prayerXp = Skills.xp('prayer') - this.prayerXpAtStart;
         p.row(`Runtime: ${fmtDuration(mins)}`, `Kills: ${this.kills}`, `Kills/hr: ${perHr}`);
+        const xpCols = [`HP XP/hr: ${fmtXpHr(hpXp, mins)}`, `Melee XP/hr: ${fmtXpHr(meleeXp, mins)}`];
+        if (this.buryBones) {
+            xpCols.push(`Prayer XP/hr: ${fmtXpHr(prayerXp, mins)}`);
+        }
+        p.row(...xpCols);
         p.row(`Looted: ${this.looted}`, `Buried: ${this.buried}`, `Trips: ${this.trips}`);
         p.row(`Food: ${this.foodInPack()}`, `Key: ${this.hasBrassKey() ? 'yes' : 'no'}`, `Spot: ${this.spot.x},${this.spot.z}`);
         p.gap();
@@ -453,14 +464,14 @@ class Fight implements Task {
     private livingTarget(): Npc | null {
         const { spot } = this.bot.cfg();
         return Npcs.query()
-            .name(TARGET)
+            .name(...HILL_GIANT_TARGETS)
             .action('Attack')
             .where(n => spot.distanceTo(new Tile(n.tile().x, n.tile().z, 0)) <= PIT_RADIUS && !n.targetsAnotherPlayer() && !n.inCombat)
             .nearest();
     }
 
     private byIndex(idx: number): Npc | null {
-        return Npcs.all().find(n => n.index === idx && matchesEntityName(n.name, TARGET)) ?? null;
+        return Npcs.all().find(n => n.index === idx && isHillGiantName(n.name)) ?? null;
     }
 
     validate(): boolean {
@@ -485,7 +496,7 @@ class Fight implements Task {
             if (!giant) {
                 return;
             }
-            this.bot.setStatus(`attacking ${TARGET}`);
+            this.bot.setStatus(`attacking ${giant.name ?? HILL_GIANT_TARGETS[0]}`);
             if (!(await giant.interact('Attack'))) {
                 return;
             }

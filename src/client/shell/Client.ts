@@ -26,7 +26,7 @@ import VarpType from '#/client/config/VarpType.js';
 import VarBitType from '#/client/config/VarBitType.js';
 import IfType from '#/client/config/IfType.js';
 import { ComponentType, ButtonType } from '#/client/config/IfType.js';
-import { gameHttpUrl, LOGIN_REVISION, TARGET } from '#/client/config/target.js';
+import { gameHttpUrl, LOGIN_REVISION, NEXTGEN_ACCOUNT, TARGET } from '#/client/config/target.js';
 import { loginExponent, loginModulus, refreshLoginKey } from '#/client/config/loginKey.js';
 
 import ClientEntity from '#/client/dash3d/ClientEntity.js';
@@ -1762,6 +1762,11 @@ export class Client extends GameShell {
     private beginLogin(username: string, password: string, reconnect: boolean): LoginStart {
         if (this.loginAttempt) {
             return { accepted: false, done: this.loginAttempt.done };
+        }
+        if (NEXTGEN_ACCOUNT && username.toLowerCase() !== NEXTGEN_ACCOUNT) {
+            this.loginMes1 = '';
+            this.loginMes2 = 'Use the selected NextGen character.';
+            return { accepted: false, done: Promise.resolve() };
         }
         if (this.ingame || this.worldSwitchPending) {
             return { accepted: false, done: Promise.resolve() };

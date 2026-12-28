@@ -19,6 +19,7 @@ import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/pro
 import { foeByNpc, foeMaxHit } from '../../fight/melee.js';
 import { RG_ITEM, RG_LOC, RG_NPC, RG_TILE } from './areas.js';
 import { parseRegicideJournal, REGICIDE, RG_STAGE } from './journal.js';
+import { enterVoyageTemple, leaveVoyageTemple } from './pass.js';
 import { pocketAt, travelTirannwn } from './pockets.js';
 
 const IORWERTH = 'Lord Iorwerth';
@@ -35,6 +36,7 @@ const HEAL_TIMEOUT_MS = 90_000;
 /** Idris, Essyllt and Morvran, the 3 elves of the scout ambush. */
 const SCOUT_IDS = [1186, 1187, 1188];
 const SCOUT_RETRY = new Tile(2300, 3210, 0);
+const SCOUTS_WAIT_MS = 45_000;
 
 /** Walk anywhere in Tirannwn, crossing whatever seals the target's pocket off. */
 export async function walkTo(dest: Tile, radius: number, stage: number, log: (m: string) => void): Promise<boolean> {
@@ -101,11 +103,14 @@ export async function meetScouts(log: (m: string) => void): Promise<boolean> {
     const elfNear = (): boolean =>
         Npcs.query().where(npc => SCOUT_IDS.includes(npc.id)).within(8).nearest() !== null;
     const ready = () => ChatDialog.isOpen() || ChatDialog.canContinue() || elfNear();
-    const wait = () => Execution.delayUntil(() => EventSignal.pending() || ready(), 30_000);
+    const wait = () => Execution.delayUntil(() => EventSignal.pending() || ready(), SCOUTS_WAIT_MS);
     if (!ready()) {
         log('waiting in the forest for the elf scouts');
         if (!(await wait())) {
             const here = Game.tile();
+            if (here && Locs.query().where(loc => loc.id === RG_LOC.TEMPLE_ENTRANCE).within(3).nearest()) {
+                return (await enterVoyageTemple(RG_STAGE.SPOKEN_LATHAS, log)) && leaveVoyageTemple(log);
+            }
             if (!here || (here.x >> 6) !== 36 || pocketAt(here) !== 'isafdar-entry') return false;
             log('crossing into 35_50 to restart the elf scout timer');
             if (!(await walkTo(SCOUT_RETRY, 1, RG_STAGE.SPOKEN_LATHAS, log))) return false;

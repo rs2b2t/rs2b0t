@@ -219,6 +219,16 @@
         .mbx-roster-dialog .is-skipped { color: #d9a45b; }
         #mbx-roster-apply-start { margin-top: 8px; }
         @media (max-width: 1000px) { .mbx-roster-overlay { padding: 8px; } .mbx-roster-dialog { max-height: calc(100vh - 16px); } .mbx-roster-content { grid-template-columns: 1fr; } .mbx-roster-pane { border-left: 0; border-top: 1px solid #333; } .mbx-roster-filters { align-items: stretch; flex-direction: column; } #mbx-roster-search { width: auto; } }
+        #mbx-games { order: -100001; position: sticky; top: 0; z-index: 6; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; flex: none; margin: 0 -12px; padding: 10px 12px; background: #111; }
+        #mbx-games button { height: 32px; border: 1px solid #394039; background: #1c201d; color: #aaa; border-radius: 4px; font: inherit; font-weight: bold; cursor: pointer; }
+        #mbx-games button:hover { color: white; border-color: #89908a; }
+        #mbx-games button[aria-current] { color: #bcf4bb; background: #16371b; border-color: #38803a; cursor: default; }
+        #mbx-games span { grid-column: 1 / -1; font-size: 12px; color: #c6cdd7; line-height: 1.4; }
+        #mbx-games span:empty { display: none; }
+        #mbx-games + #mbx-tabs { top: 52px; }
+        #mbx-nextgen { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1000; border: 0; background: #111; }
+        .mbx-nextgen #mbx-games button[aria-current], .mbx-nextgen #mbx-manage, .mbx-nextgen #mbx-reports { color: #e4ebf6; border-color: #788598; background: #293342; }
+        .mbx-nextgen #mbx-tabs, .mbx-nextgen #mbx-settings, .mbx-nextgen #mbx-add[hidden], .mbx-nextgen .mbx-close { display: none; }
     </style>
 </head>
 <body>

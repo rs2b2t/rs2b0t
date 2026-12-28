@@ -1,8 +1,9 @@
+import { installGameTabs } from './GameTabs.js';
 import type { LoginCoordinationRegistry } from '../runtime/LoginCoordination.js';
 import '../panel/desktopStorage.js';
 import { resolveWorldNumber, type WorldNumber } from '../../client/config/worlds.js';
 import { installVisibilityTableCache } from '../../client/dash3d/VisibilityTable.js';
-import { NEXTGEN, supportsWorldRouting } from '../../client/config/target.js';
+import { NEXTGEN, NEXTGEN_ACCOUNT, NEXTGEN_WALL, supportsWorldRouting } from '../../client/config/target.js';
 import { BUILD_INFO, formatBuildInfo } from '../runtime/buildInfo.js';
 import { installNavWorkerPool, type NavPoolHost } from '../event/webwalk/NavWorkerClient.js';
 import { installWorkerClockHub } from '../runtime/WorkerClock.js';
@@ -49,8 +50,8 @@ function boot(): void {
     const sharedLogin = (window as DesktopWall).rs2b0tLoginCoordinator;
     const ops = new DomSlotOps(rail, addTile, worldRouting, sharedLogin?.parallelism);
     const defaultWorld = worldRouting ? resolveWorldNumber(window.location.host, new URLSearchParams(window.location.search)) : 1;
-    const controller = new MultiBoxController(ops, sharedLogin, defaultWorld, NEXTGEN);
-    if (NEXTGEN) {
+    const controller = new MultiBoxController(ops, sharedLogin, defaultWorld, NEXTGEN, NEXTGEN_ACCOUNT);
+    if (NEXTGEN && !NEXTGEN_ACCOUNT) {
         document.title = 'rs2b0t | NextGen WALL';
         addTile.textContent = '+ add NextGen character';
         addTile.title = 'One NextGen character at a time. Remove the current slot to change characters.';
@@ -217,6 +218,7 @@ function boot(): void {
     });
     const botTabMenu = new BotTabMenu(setSlotTab);
     rail.addEventListener('contextmenu', ev => {
+        if (NEXTGEN_ACCOUNT) return;
         const tile = (ev.target as HTMLElement).closest<HTMLElement>('.mbx-slot');
         if (!tile) return;
         const slot = controller.snapshot()[railTiles().indexOf(tile)];
@@ -407,12 +409,18 @@ function boot(): void {
     });
     document.body.appendChild(chooser.el);
 
+    function savedNextgenLogin() {
+        return vault.status() === 'unlocked' ? vault.list().find(p => p.username === NEXTGEN_ACCOUNT) : undefined;
+    }
+
     const prompt = new VaultPrompt(vault);
     document.body.appendChild(prompt.el);
+    const canManage = () => vault.status() === 'unlocked' || (!!NEXTGEN_ACCOUNT && vault.status() === 'empty');
+    const unlockManagement = async () => canManage() || ensureUnlocked();
     const reportButton = document.querySelector<HTMLButtonElement>('#mbx-reports');
     const reportDialog = document.querySelector<HTMLDialogElement>('#mbx-report-dialog');
     const reports = reportButton && reportDialog
-        ? installQuestReportInbox(reportButton, reportDialog, listQuestReports, getQuestReport, ensureUnlocked, () => vault.status() === 'unlocked')
+        ? installQuestReportInbox(reportButton, reportDialog, listQuestReports, getQuestReport, unlockManagement, canManage)
         : null;
     const unsubscribeReports = reports && subscribeQuestReports(reports.refresh);
     window.addEventListener('storage', event => {
@@ -558,6 +566,7 @@ function boot(): void {
     function rosterProfiles(): RosterProfile[] {
         const profiles = new Map<string, RosterProfile>();
         for (const profile of vault.status() === 'unlocked' ? vault.list() : []) {
+            if (NEXTGEN_ACCOUNT && profile.username !== NEXTGEN_ACCOUNT) continue;
             profiles.set(normalizeUsername(profile.username), {
                 username: profile.username, tab: profile.tab ?? 'Main', world: profile.world ?? defaultWorld
             });
@@ -587,7 +596,7 @@ function boot(): void {
         tabs: () => controller.tabs(),
         activeTab: () => controller.activeTab(),
         worldRouting,
-        assignGroup: (usernames, name) => updateSavedTabs(async () => {
+        assignGroup: NEXTGEN_ACCOUNT ? undefined : (usernames, name) => updateSavedTabs(async () => {
             await flushTabEdits();
             await vault.assignGroup(usernames, name);
             syncSavedGroups();
@@ -603,13 +612,17 @@ function boot(): void {
     document.body.appendChild(roster.el);
     const manage = document.getElementById('mbx-manage');
     manage?.addEventListener('click', () => {
-        void ensureUnlocked().then(ok => { if (ok) roster?.open(manage); });
+        void unlockManagement().then(ok => { if (ok) roster?.open(manage); });
     });
 
     addTile.addEventListener('click', () => {
         void ensureUnlocked().then(ok => {
             if (ok) {
-                chooser.open();
+                if (NEXTGEN_ACCOUNT) {
+                    const account = savedNextgenLogin();
+                    if (account) controller.loadCredentials(account);
+                    addTile.hidden = true;
+                } else chooser.open();
             }
         });
     });
@@ -619,15 +632,24 @@ function boot(): void {
         const d = ev.data as { type?: string; username?: string; password?: string };
         if (d?.type !== 'rs2b0t:profile-save' || typeof d.username !== 'string' || d.username.length === 0 || typeof d.password !== 'string') return;
         const { username, password } = d;
+        const source = document.querySelector<HTMLIFrameElement>('iframe.mbx-frame')?.contentWindow;
+        if (NEXTGEN_WALL && ((NEXTGEN_ACCOUNT && username !== NEXTGEN_ACCOUNT) || ev.source !== source || !password)) return;
+        const saved = (ok: boolean) => {
+            if (NEXTGEN_WALL) source?.postMessage({ type: 'rs2b0t:profile-saved', ok }, location.origin);
+        };
         void ensureUnlocked().then(ok => {
-            if (!ok) return;
+            if (!ok) return saved(false);
             return updateSavedTabs(async () => {
                 const identity = normalizeUsername(username);
                 const slot = controller.snapshot().find(s => normalizeUsername(s.username) === identity);
                 await vault.upsert({ username, password }, slot?.tab);
+                if (NEXTGEN_ACCOUNT) addTile.hidden = true;
                 if (slot && vault.tabState().tabs.includes(slot.tab)) wallOnlyTabs.delete(slot.tab);
-            });
-        }).catch(error => console.error('[rs2b0t] failed to save profile', error));
+            }).then(() => saved(true));
+        }).catch(error => {
+            saved(false);
+            console.error('[rs2b0t] failed to save profile', error);
+        });
     });
 
     const app = document.getElementById('mbx-app')!;
@@ -656,7 +678,7 @@ function boot(): void {
         renderersOff.disabled = empty;
         renderersOn.disabled = empty;
         const tiles = railTiles();
-        if (NEXTGEN) addTile.style.display = tiles.length ? 'none' : '';
+        if (NEXTGEN && !NEXTGEN_ACCOUNT) addTile.style.display = tiles.length ? 'none' : '';
         if (tiles.length !== snaps.length) {
             throw new Error(`rail desync: ${tiles.length} tiles vs ${snaps.length} slots`);
         }
@@ -682,9 +704,18 @@ function boot(): void {
         },
         { once: true }
     );
+    if (NEXTGEN_ACCOUNT) {
+        controller.add({ username: NEXTGEN_ACCOUNT, password: savedNextgenLogin()?.password ?? '' });
+        addTile.textContent = 'Unlock saved login';
+        addTile.hidden = vault.status() === 'empty' || vault.status() === 'unlocked';
+    } else if (NEXTGEN_WALL && vault.status() === 'unlocked') {
+        const profiles = vault.list();
+        if (profiles.length === 1) controller.add(profiles[0]);
+    }
     renderRail();
+    installGameTabs(rail, app, visible => controller.setVisible(visible));
 
-    const diagnostics = installDiagnostics(window, () => Array.from(document.querySelectorAll('iframe')));
+    const diagnostics = installDiagnostics(window, () => Array.from(document.querySelectorAll<HTMLIFrameElement>('iframe.mbx-frame')));
 
     (globalThis as Record<string, unknown>).multibox = {
         build: BUILD_INFO,
@@ -720,6 +751,7 @@ function boot(): void {
             const arr = typeof json === 'string' ? (JSON.parse(json) as Profile[]) : json;
             let n = 0;
             for (const p of Array.isArray(arr) ? arr : []) {
+                if (NEXTGEN_ACCOUNT && p?.username !== NEXTGEN_ACCOUNT) continue;
                 if (p && typeof p.username === 'string' && p.username.length > 0 && typeof p.password === 'string') {
                     await vault.upsert(p);
                     n++;
@@ -731,10 +763,22 @@ function boot(): void {
     };
 }
 
+function startWall(): void {
+    if (!NEXTGEN_WALL) return boot();
+    void navigator.locks.request('nextgen-wall', { ifAvailable: true }, async lock => {
+        if (!lock) return parent.postMessage('wall:busy', new URL(document.referrer).origin);
+        if (vault.status() === 'locked' && !vault.askEveryTime) {
+            await vault.openOnDevice().catch(() => false);
+        }
+        boot();
+        await new Promise<void>(resolve => window.addEventListener('pagehide', () => resolve(), { once: true }));
+    });
+}
+
 if (typeof document !== 'undefined') {
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', boot);
+        document.addEventListener('DOMContentLoaded', startWall);
     } else {
-        boot();
+        startWall();
     }
 }

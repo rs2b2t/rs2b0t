@@ -596,6 +596,7 @@ export default class GatheringBot extends TaskBot {
 
     /** Game tick when camp re-entry hold ends after combat kite. */
     private combatClearUntilTick = 0;
+    private facingThreat: { index: number; since: number } | null = null;
 
     override async onStart(): Promise<void> {
         await waitForPlayerTile();
@@ -1224,11 +1225,25 @@ export default class GatheringBot extends TaskBot {
         if (!combat.flee) {
             return false;
         }
-        const inCombat = Game.inCombat();
-        return hostileAttackerNearby(
-            Npcs.query().action('Attack').within(10).where(n => inCombat || n.inCombat).results(),
-            10
-        );
+        if (process.env.RS2B0T_TARGET !== 'nextgen') {
+            const inCombat = Game.inCombat();
+            return hostileAttackerNearby(
+                Npcs.query().action('Attack').within(10).where(n => inCombat || n.inCombat).results(),
+                10
+            );
+        }
+        const nearby = Npcs.query().action('Attack').within(10).results();
+        const hostile = hostileAttackerNearby(nearby, 10);
+        if (!hostile || Game.inCombat() || hostileAttackerNearby(nearby.filter(n => n.inCombat), 10)) {
+            this.facingThreat = null;
+            return hostile;
+        }
+        const facing = nearby.find(n => n.targetsMe());
+        if (!facing) return false;
+        if (this.facingThreat?.index !== facing.index) {
+            this.facingThreat = { index: facing.index, since: Game.tick() };
+        }
+        return Game.tick() - this.facingThreat.since < 10;
     }
 
     private rebuildGearKeep(): string[] {

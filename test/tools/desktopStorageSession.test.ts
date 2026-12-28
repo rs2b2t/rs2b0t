@@ -191,3 +191,18 @@ test('coalesced external writes send one ordered delta and preserve the full wri
     expect(f.child.received).toEqual([{ version: 2, changes: { [a]: null, [b]: '', [e]: 'added' }, append: [c] }]);
     expect(Object.keys(f.child.received[0].changes)).toEqual([a, b, e]);
 });
+
+test('the nested NextGen WALL and its bot share settings without reading or notifying OG', async () => {
+    const f = await fixture();
+    f.child.url = 'http://localhost:18889/multibox.html';
+    f.nested.url = 'http://localhost:18889/bot.html?box=walltest';
+    f.request(f.main, 'setItem', key, 'OG');
+    expect(f.request(f.child, 'snapshot').snapshot?.data).toEqual({});
+    f.request(f.nested, 'setItem', key, 'NextGen');
+    expect(f.request(f.child, 'getItem', key).value).toBe('NextGen');
+    expect(f.request(f.main, 'getItem', key).value).toBe('OG');
+    expect(f.main.received).toEqual([]);
+    expect(f.child.received).toEqual([{ version: 1, changes: { [key]: 'NextGen' } }]);
+    f.main.url = 'http://localhost:8000/';
+    expect(f.request(f.nested, 'getItem', key).error).toBe('Invalid storage request');
+});

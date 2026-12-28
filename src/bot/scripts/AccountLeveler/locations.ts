@@ -72,6 +72,9 @@ function sites(plan: ActivityPlan, s: LevelerSnapshot): Site[] {
             if (plan.settings.treeName === 'Yew') return [gather('Edgeville Yews', WOODCUTTING_LOCATIONS), gather('Seers Yews (cemetery)', WOODCUTTING_LOCATIONS, true)];
             const suffix = ({ Tree: '(trees)', Oak: 'Oaks', Willow: 'Willows' } as Record<string, string>)[String(plan.settings.treeName)];
             if (!suffix) return [];
+            if (process.env.RS2B0T_TARGET === 'nextgen' && combatLevel(s.levels) < 15 && suffix !== 'Willows') {
+                return [gather(`North Draynor ${suffix}`, WOODCUTTING_LOCATIONS)];
+            }
             const camps = [gather(`Seers ${suffix}`, WOODCUTTING_LOCATIONS, true), gather(`Draynor ${suffix}`, WOODCUTTING_LOCATIONS)];
             if (plan.settings.treeName !== 'Oak') return camps;
             camps.push({ ...gather('S Falador Oaks', WOODCUTTING_LOCATIONS), fallback: true });
@@ -85,6 +88,9 @@ function sites(plan: ActivityPlan, s: LevelerSnapshot): Site[] {
                 return FISHING_LOCATIONS.filter(site => site.verified && site.resources?.includes(fish.food.toLowerCase())
                     && (site.name === 'Catherby' || site.name === 'Fishing Guild' && s.levels.fishing >= 68))
                     .map(site => gather(site.name, FISHING_LOCATIONS, true));
+            }
+            if (process.env.RS2B0T_TARGET === 'nextgen' && combatLevel(s.levels) < 15 && fish?.food === 'Shrimps') {
+                return [gather('Al Kharid', FISHING_LOCATIONS)];
             }
             return [gather('Draynor Village', FISHING_LOCATIONS)];
         }
