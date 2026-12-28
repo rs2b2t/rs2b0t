@@ -178,3 +178,43 @@ test('instant bank deposits the pack and withdraws a full load in one send-order
     expect(state.pack.map(item => item.id)).toEqual(Array(28).fill(201));
     expect(state.open).toBe(false);
 });
+
+test('a rejected deposit with a partial draw falls back and does not count an instant trip', async () => {
+    const { bot, state } = await fixture();
+    state.stock.set(201, 100);
+    state.pack = items(249, 27);
+    const logs: string[] = [];
+    bot.bindLog(line => logs.push(line));
+    spyOn(reader, 'bankSideItems').mockImplementation(() =>
+        state.pack.map((item, slot) => ({ ...item, slot, comId: 5064, ops: ['Deposit-All'] })));
+    spyOn(Bank, 'items').mockImplementation(() => {
+        const rows: InvItemSnapshot[] = [];
+        for (const [id, count] of state.stock) {
+            if (count <= 0) continue;
+            for (let slot = 0; slot < count; slot++) {
+                rows.push({ id, name: 'Herb', count: 1, slot, comId: 5382, ops: ['Withdraw-All'] });
+            }
+        }
+        return rows;
+    });
+    spyOn(Input, 'invButton').mockImplementation((id, _slot, comId) => {
+        if (comId === 5064) {
+            return true; // bank rejects Deposit-All
+        }
+        const take = Math.min(28 - state.pack.length, state.stock.get(id) ?? 0);
+        state.stock.set(id, (state.stock.get(id) ?? 0) - take);
+        state.pack.push(...items(id, take));
+        return take > 0;
+    });
+    spyOn(actions, 'closeModal').mockImplementation(() => { state.open = false; return true; });
+
+    await bot.loop();
+
+    expect(logs.some(line => line.includes('instant bank deposit did not land'))).toBe(true);
+    expect(logs.some(line => line.includes('(instant)'))).toBe(false);
+    expect(state.stock.get(249)).toBe(27);
+    expect(state.pack).toHaveLength(28);
+    expect(state.pack.every(item => item.id !== 249)).toBe(true);
+    expect(state.open).toBe(false);
+    expect((bot as unknown as { trips: number }).trips).toBe(1);
+});

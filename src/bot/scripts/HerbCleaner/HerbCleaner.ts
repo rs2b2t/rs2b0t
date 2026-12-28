@@ -198,6 +198,7 @@ export default class HerbCleaner extends TaskBot {
         }
 
         const beforeUsed = Inventory.used();
+        const depositedIds = new Set(deposits.keys());
         for (const deposit of deposits.values()) {
             Input.invButton(deposit.id, deposit.slot, deposit.comId, deposit.op);
         }
@@ -215,6 +216,11 @@ export default class HerbCleaner extends TaskBot {
             if (Bank.isOpen()) {
                 await Bank.close();
             }
+        }
+        // Why: a rejected Deposit-All can leave the old clean stack in the pack while one withdraw still fits; do not count that as a bank leg.
+        if (Inventory.items().some(item => depositedIds.has(item.id))) {
+            this.log('instant bank deposit did not land — using the confirmed route');
+            return false;
         }
 
         const withdrew = this.countEligibleUnids();
