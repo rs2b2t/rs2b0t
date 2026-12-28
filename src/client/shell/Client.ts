@@ -1,3 +1,5 @@
+import { MarketOfferMenu } from './MarketOfferMenu.js';
+import { MarketSearchInput, SEARCH_FIELD } from './MarketSearchInput.js';
 import { playWave, setWaveVolume } from '#/client/3rdparty/audio.js';
 import { stopMidi, setMidiVolume, playMidi } from '#/client/3rdparty/tinymidipcm.js';
 import { audioEnabled } from '#/client/config/audio.js';
@@ -24,7 +26,7 @@ import VarpType from '#/client/config/VarpType.js';
 import VarBitType from '#/client/config/VarBitType.js';
 import IfType from '#/client/config/IfType.js';
 import { ComponentType, ButtonType } from '#/client/config/IfType.js';
-import { gameHttpUrl, TARGET } from '#/client/config/target.js';
+import { gameHttpUrl, LOGIN_REVISION, NEXTGEN_ACCOUNT, TARGET } from '#/client/config/target.js';
 import { loginExponent, loginModulus, refreshLoginKey } from '#/client/config/loginKey.js';
 
 import ClientEntity from '#/client/dash3d/ClientEntity.js';
@@ -62,7 +64,7 @@ import PixFont from '#/client/graphics/PixFont.js';
 import PixMap from '#/client/graphics/PixMap.js';
 
 import ClientStream from '#/client/io/ClientStream.js';
-import { ClientProt, CLIENT_VERSION } from '#/client/io/ClientProt.js';
+import { ClientProt } from '#/client/io/ClientProt.js';
 import Database from '#/client/io/Database.js';
 import Isaac from '#/client/io/Isaac.js';
 import JagFile from '#/client/io/JagFile.js';
@@ -602,7 +604,7 @@ export class Client extends GameShell {
             return;
         }
 
-        console.log(`RS2 user client - release #${CLIENT_VERSION}`);
+        console.log(`RS2 user client - release #${LOGIN_REVISION}`);
 
         Client.nodeId = nodeid;
         Client.memServer = members;
@@ -1761,6 +1763,11 @@ export class Client extends GameShell {
         if (this.loginAttempt) {
             return { accepted: false, done: this.loginAttempt.done };
         }
+        if (NEXTGEN_ACCOUNT && username.toLowerCase() !== NEXTGEN_ACCOUNT) {
+            this.loginMes1 = '';
+            this.loginMes2 = 'Use the selected NextGen character.';
+            return { accepted: false, done: Promise.resolve() };
+        }
         if (this.ingame || this.worldSwitchPending) {
             return { accepted: false, done: Promise.resolve() };
         }
@@ -1917,7 +1924,7 @@ export class Client extends GameShell {
 
                 this.loginout.p1(this.out.pos + 36 + 1 + 2 + 1);
                 this.loginout.p1(255);
-                this.loginout.p2(CLIENT_VERSION);
+                this.loginout.p2(LOGIN_REVISION);
                 this.loginout.p1(Client.lowMem ? 1 : 0);
 
                 for (let i: number = 0; i < 9; i++) {
@@ -3117,7 +3124,30 @@ export class Client extends GameShell {
         }
     }
 
+    private static readonly NEXTGEN_MARKET_SEARCH = 243;
+    private readonly marketOffers = process.env.RS2B0T_TARGET === 'nextgen' ? new MarketOfferMenu() : undefined;
+    private readonly marketSearchInput = process.env.RS2B0T_TARGET === 'nextgen' ? new MarketSearchInput((query, item) => {
+        this.out.p1Enc(Client.NEXTGEN_MARKET_SEARCH);
+        this.out.p1(query.length + 3);
+        this.out.pjstr(query);
+        this.out.p2(item);
+    }, () => this.closeModal()) : undefined;
+
+    private handleMarketComponent(id: number): boolean {
+        if (!this.marketSearchInput) return false;
+        this.marketSearchInput.sync(IfType.list, this.mainModalId, this.dialogInputOpen);
+        const handled = this.marketSearchInput.click(id);
+        if (handled && this.isMobile && IfType.list[id]?.clientCode === SEARCH_FIELD) MobileKeyboard.show();
+        return handled;
+    }
+
     private async handleInputKey(): Promise<void> {
+        const shortcut = this.marketOffers?.poll(IfType.list, this.mainModalId);
+        if (shortcut !== undefined) {
+            this.out.p1Enc(ClientProt.IF_BUTTON);
+            this.out.p2(shortcut);
+        }
+        this.marketSearchInput?.sync(IfType.list, this.mainModalId, this.dialogInputOpen);
         Client.cyclelogic4++;
         if (Client.cyclelogic4 > 192) {
             Client.cyclelogic4 = 0;
@@ -3135,6 +3165,7 @@ export class Client extends GameShell {
                         return;
                     }
 
+                    if (this.marketSearchInput?.key(key)) continue;
                     if (this.mainModalId !== -1 && this.mainModalId === this.reportAbuseComId) {
                         if (key === 8 && this.reportAbuseInput.length > 0) {
                             this.reportAbuseInput = this.reportAbuseInput.substring(0, this.reportAbuseInput.length - 1);
@@ -9332,7 +9363,17 @@ export class Client extends GameShell {
             }
         }
 
+        if (action === MiniMenuAction.MARKET_CANCEL || action === MiniMenuAction.MARKET_COLLECT) {
+            const shortcut = action === MiniMenuAction.MARKET_CANCEL ? 'cancel' : 'collect';
+            if (this.marketOffers?.start(IfType.list, this.mainModalId, c, b, a, shortcut)) {
+                this.out.p1Enc(ClientProt.IF_BUTTON);
+                this.out.p2(c);
+            }
+            return;
+        }
+
         if (action === MiniMenuAction.IF_BUTTON) {
+            if (this.handleMarketComponent(c)) return;
             if (c === 2458) {
                 this.requestLogout();
             } else {
@@ -9992,6 +10033,16 @@ export class Client extends GameShell {
                     }
 
                     if (!override && child.buttonText) {
+                        if (this.marketOffers && child.buttonText === 'View offer') {
+                            for (const option of this.marketOffers.options(IfType.list, this.mainModalId, child.id)) {
+                                const cancel = option.action === 'cancel';
+                                this.menuOption[this.menuNumEntries] = cancel ? 'Abort offer' : 'Collect';
+                                this.menuAction[this.menuNumEntries] = cancel ? MiniMenuAction.MARKET_CANCEL : MiniMenuAction.MARKET_COLLECT;
+                                this.menuParamA[this.menuNumEntries] = option.id;
+                                this.menuParamB[this.menuNumEntries] = option.session;
+                                this.menuParamC[this.menuNumEntries++] = child.id;
+                            }
+                        }
                         this.menuOption[this.menuNumEntries] = child.buttonText;
                         this.menuAction[this.menuNumEntries] = MiniMenuAction.IF_BUTTON;
                         this.menuParamC[this.menuNumEntries] = child.id;

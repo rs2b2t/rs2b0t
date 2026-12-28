@@ -9,6 +9,7 @@ pure Lost City or 2004scape projects and is not maintained for those targets.
 
 | If you want to… | Read |
 |---|---|
+| Connect to OG or NextGen | [Live WALL and NextGen beta](how-to/run-the-live-wall.md) |
 | Write a bot | [Scripting API](API.md), then the [script template](script-template/README.md) |
 | See what already exists | [Bundled scripts](SCRIPTS.md) |
 | Run it locally | [Running locally](RUNNING.md) |

@@ -60,7 +60,7 @@ export function questReportSignature(report: FailureReport): string {
 export const reportPath = '/__rs2b0t/quest-reports';
 const prefix = 'rs2b0t:quest-report:';
 function usesProxy() {
-    return process.env.RS2B0T_TARGET === 'proxy' && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+    return (process.env.RS2B0T_TARGET === 'proxy' || !!process.env.RS2B0T_NEXTGEN_WALL) && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 }
 const headers = { 'x-wall-inbox': '1' };
 const listeners = new Set<() => void>();

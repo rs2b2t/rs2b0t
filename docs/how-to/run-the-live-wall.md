@@ -2,9 +2,35 @@
 
 # Run the live wall
 
-The multibox rail reports bot count, CPU, RAM, and bot traffic. What those readings
-mean, and the rule that no missing metric is ever replaced by a guess or a zero,
-is documented in [MultiBox](../reference/multibox.md#resource-telemetry).
+## OG worlds 1, 2 and 3
+
+Open [hosted WALL](https://w1.rs2b2t.com/rs2b0t/wall) or the
+[single client](https://w1.rs2b2t.com/rs2b0t/). Create a character in
+[Manage characters](https://rs2b2t.com/account) if you need one. In WALL,
+click **+ add bot**, select the character's world and enter your game login.
+Pick a script and click **Start**.
+
+## NextGen beta
+
+Run `sh tools/b0t-multi.sh 1 nextgen` after completing the setup below.
+See [NextGen](nextgen.md) for character selection, saved logins and custom clients.
+
+## Run OG WALL from source
+
+Install [Bun](https://bun.sh) and Node 24 or later. On a fresh checkout, run
+these commands from the repository root to use the hosted OG maps without
+building a game server.
+
+```bash
+bun install --frozen-lockfile
+mkdir -p out
+assets=https://w1.rs2b2t.com/rs2b0t/bot
+curl -fsS "$assets/collision.lcnav.gz" -o out/collision.lcnav.gz
+curl -fsS "$assets/worldmap.jag" -o out/worldmap.jag
+bun tools/map/build-basemap.ts --jag out/worldmap.jag --revision 289
+```
+
+Choose one launcher. Each connects to the live OG worlds.
 
 ```bash
 bun run b0t                         # dedicated Electron viewer (default)
@@ -12,6 +38,9 @@ B0T_VIEWER=chrome bun run b0t       # dedicated Chrome; CDP listens on :9223
 B0T_VIEWER=firefox bun run b0t      # dedicated Firefox profile
 B0T_VIEWER=none bun run b0t         # proxy only; CPU/RAM unavailable
 ```
+
+The multibox rail reports bot count, CPU, RAM, and bot traffic.
+[MultiBox](../reference/multibox.md#resource-telemetry) explains the readings.
 
 Run `bun run b0t` again in another terminal to open another instance from the same
 checkout. Each launch builds the current code into a private directory and chooses

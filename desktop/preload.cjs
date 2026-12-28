@@ -59,7 +59,7 @@ contextBridge.exposeInMainWorld('rs2b0tDesktopStorage', {
     subscribe: callback => { listeners.add(callback); }
 });
 
-if (typeof process !== 'undefined' && process.isMainFrame) {
+if (typeof process !== 'undefined' && (process.isMainFrame || (location.port === '18889' && location.pathname === '/multibox.html'))) {
     contextBridge.exposeInMainWorld('rs2b0tProfileKeys', {
         read: id => ipcRenderer.invoke('rs2b0t-profile-key', 'read', id),
         write: (id, encoded) => ipcRenderer.invoke('rs2b0t-profile-key', 'write', id, encoded),

@@ -251,3 +251,49 @@ test('intentional logout stops the script and reconnect loop until explicitly en
         stop.mockRestore();
     }
 });
+
+test('NextGen waits for the game server before queueing and backs off after a full retry cycle', async () => {
+    let available = false;
+    let probes = 0;
+    const relogin = new AutoReloginImpl(async () => { probes++; return available; });
+    const clock = spyOn(performance, 'now').mockReturnValue(0);
+    const login = spyOn(actions, 'login').mockReturnValue(true);
+    const ingame = spyOn(reader, 'ingame').mockReturnValue(false);
+    const message = spyOn(reader, 'loginMessage').mockReturnValue('');
+    let permits = 0;
+    relogin.setLoginCoordination({
+        requestPermit: () => { permits++; return true; },
+        queueStatus: () => null, leaveQueue: () => {}, holdFor: () => {}
+    });
+    const run = async (now: number) => {
+        clock.mockReturnValue(now);
+        relogin['onFrame']();
+        await Bun.sleep(0);
+        relogin['onFrame']();
+    };
+    try {
+        relogin.setCredentials('fixture', 'test');
+        relogin.setAutoLogin(true);
+        await run(0);
+        await run(9000);
+        expect(probes).toBe(1);
+        expect(permits).toBe(0);
+        expect(login).not.toHaveBeenCalled();
+        available = true;
+        for (let n = 0; n < 15; n++) await run(15000 + n * 9000);
+        expect(login).toHaveBeenCalledTimes(15);
+        await run(150000);
+        await run(150001);
+        await run(300000);
+        expect(login).toHaveBeenCalledTimes(15);
+        await run(450000);
+        expect(login).toHaveBeenCalledTimes(16);
+    } finally {
+        relogin.shutdown();
+        relogin.setCredentials('', '');
+        clock.mockRestore();
+        login.mockRestore();
+        ingame.mockRestore();
+        message.mockRestore();
+    }
+});
