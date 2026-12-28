@@ -2504,6 +2504,7 @@ export class Gather implements Task {
         }
         // After FleeCombat, don't walk back onto spiders while the hold is active.
         if (this.bot.shouldSuppressCampReentry()) {
+            if (process.env.RS2B0T_TARGET === 'nextgen') this.bot.setStatus('combat: waiting to return to camp');
             return false;
         }
 
@@ -3009,7 +3010,8 @@ export class Gather implements Task {
                 log: message => this.bot.log(`  ${message}`)
             });
             if (!reached) {
-                this.bot.log(`gather: could not approach ${this.bot.targetName()} @ ${tile} from ${here}`);
+                if (process.env.RS2B0T_TARGET === 'nextgen') this.bot.cooldown(keyOf(tile), 50);
+                this.bot.log(`gather: could not approach ${this.bot.targetName()} @ ${tile} from ${Tile.from(here)}`);
                 this.activeMineTile = null;
                 return;
             }

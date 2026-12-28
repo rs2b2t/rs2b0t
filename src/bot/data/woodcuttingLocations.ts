@@ -154,6 +154,13 @@ export const WOODCUTTING_LOCATIONS: WoodcuttingLocation[] = [
     )
 ];
 
+if (process.env.RS2B0T_TARGET === 'nextgen') {
+    WOODCUTTING_LOCATIONS.push(
+        { ...camp('North Draynor (trees)', new Tile(3083, 3269, 0), BANK.draynor, ['logs']), campRadius: 7 },
+        { ...camp('North Draynor Oaks', new Tile(3099, 3284, 0), BANK.draynor, ['oak']), campRadius: 5 }
+    );
+}
+
 export const WOODCUTTING_LOCATION_OPTIONS = locationOptions(WOODCUTTING_LOCATIONS);
 
 export function resolveWoodcuttingLocation(
