@@ -254,6 +254,11 @@ export default class GemCutter extends TaskBot {
         }
         return this.bank;
     }
+    /** Why: a failed walk/open must re-rank from the player's current tile instead of reusing an unreachable cached bank. */
+    invalidateBank(): void {
+        this.bank = null;
+        this.bankAccess = BOOTH;
+    }
     cachedBankAccess(): { name: string; op: string } {
         return this.bankAccess;
     }
@@ -383,6 +388,7 @@ class BankTrip implements Task {
                 timeoutMs: 180_000,
                 log: m => this.bot.log(`  ${m}`)
             }))) {
+                this.bot.invalidateBank();
                 this.bot.log('walk to the bank failed — retrying');
                 return;
             }
@@ -391,6 +397,7 @@ class BankTrip implements Task {
         // Why: openBankAccess already awaits the bank item list (openedReady -> waitReady), and the fast pass falls back to the confirmed route when the side backpack snapshot is not up yet, so no extra per-trip readiness waits.
         const access = this.bot.cachedBankAccess();
         if (!(await openBankAccess(bank, access, m => this.bot.log(`  ${m}`)))) {
+            this.bot.invalidateBank();
             this.bot.log('could not open the bank — retrying');
             return;
         }
@@ -402,6 +409,7 @@ class BankTrip implements Task {
         }
         // Why: a missed instant pass may have closed the bank, so the confirmed route needs it open again.
         if (!Bank.isOpen() && !(await openBankAccess(bank, access, m => this.bot.log(`  ${m}`)))) {
+            this.bot.invalidateBank();
             this.bot.log('could not reopen the bank — retrying');
             return;
         }
@@ -427,14 +435,10 @@ class BankTrip implements Task {
 
         // 3. Withdraw gems; each gem needs EMPTY_CONFIRMATIONS settled trips with no stock before it is retired.
         let withdrew = 0;
-        const missedThisTrip = new Set<string>();
         for (const gem of this.bot.targets()) {
             if (!Bank.ready() || Inventory.free() <= 0) break;
             if (Bank.countById(gem.uncutId) === 0) {
-                if (!missedThisTrip.has(gem.key)) {
-                    missedThisTrip.add(gem.key);
-                    this.bot.noteMissing(gem, 'not in the bank');
-                }
+                this.bot.noteMissing(gem, 'not in the bank');
                 continue;
             }
             const want = Inventory.free();
@@ -442,10 +446,8 @@ class BankTrip implements Task {
             this.bot.log(`trying to withdraw ${want} ${gem.name} (have ${before})`);
             if (!(await Bank.withdrawXById(gem.uncutId, want))) {
                 this.bot.log(`withdraw ${gem.name} did not complete, retrying next trip`);
-                if (!missedThisTrip.has(gem.key)) {
-                    missedThisTrip.add(gem.key);
-                    this.bot.noteMissing(gem, 'withdraw failed');
-                }
+                // Why: stock is visible, so a rejected withdraw is not evidence the gem is empty.
+                this.bot.notePresent(gem);
                 break;
             }
             const got = Inventory.countById(gem.uncutId) - before;

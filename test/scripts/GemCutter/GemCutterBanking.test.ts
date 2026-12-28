@@ -1,6 +1,7 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { actions, reader } from '#/bot/adapter/ClientAdapter.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
@@ -65,6 +66,14 @@ test('a failed withdrawal from a stocked bank leaves the gem eligible for retry'
     expect(bot.targets().map(gem => gem.name)).toEqual(['Sapphire']);
 });
 
+test('repeated failed withdrawals from a stocked bank never count as empty checks', async () => {
+    const { withdraw, stop } = await run(100, 3);
+    expect(withdraw).toHaveBeenCalledTimes(3);
+    expect(stop).not.toHaveBeenCalled();
+    expect(bot.targets().map(gem => gem.name)).toEqual(['Sapphire']);
+    expect(bot.emptyStreak(bot.targets()[0]!)).toBe(0);
+});
+
 test('the instant bank leg deposits the pack and withdraws a full load in one send-order pass', async () => {
     let open = false;
     const pack: Array<{ id: number; name: string; count: number; slot: number; comId: number; ops: string[] }> = [
@@ -114,4 +123,60 @@ test('the instant bank leg deposits the pack and withdraws a full load in one se
     expect(pack.filter(i => i.id === 1623)).toHaveLength(27);
     expect(open).toBe(false);
     expect(stop).not.toHaveBeenCalled();
+});
+
+
+async function cacheFixture(tile: { x: number; z: number; level: number }) {
+    let open = false;
+    let now = tile;
+    const statuses: string[] = [];
+    spyOn(Game, 'ingame').mockReturnValue(true);
+    spyOn(Game, 'sceneReady').mockReturnValue(true);
+    spyOn(Game, 'tile').mockImplementation(() => now);
+    spyOn(Skills, 'level').mockReturnValue(20);
+    spyOn(Skills, 'xp').mockReturnValue(0);
+    spyOn(Inventory, 'countById').mockImplementation(id => id === CHISEL_ID ? 1 : 0);
+    spyOn(Inventory, 'items').mockReturnValue([]);
+    spyOn(Inventory, 'free').mockReturnValue(27);
+    spyOn(Inventory, 'used').mockReturnValue(1);
+    spyOn(Bank, 'isOpen').mockImplementation(() => open);
+    spyOn(Bank, 'ready').mockReturnValue(false);
+    spyOn(Bank, 'backpackReady').mockResolvedValue(true);
+    spyOn(Bank, 'snapshotReady').mockReturnValue(true);
+    spyOn(Bank, 'loaded').mockReturnValue(false);
+    spyOn(Bank, 'depositAllMatching').mockResolvedValue(undefined);
+    spyOn(Bank, 'countById').mockReturnValue(0);
+    spyOn(Bank, 'withdrawXById').mockResolvedValue(false);
+    spyOn(Bank, 'close').mockImplementation(async () => { open = false; return true; });
+    spyOn(Execution, 'delayUntil').mockImplementation(async predicate => predicate());
+    spyOn(Execution, 'delayTicks').mockResolvedValue(undefined);
+    const openAccess = spyOn(Bank, 'openNearestAccess').mockImplementation(async () => { open = true; return true; });
+    const walk = spyOn(Traversal, 'walkResilient').mockResolvedValue(false);
+    bot = new GemCutter();
+    bot.settings = new SettingsBag({ gems: ['Sapphire'] });
+    bot.bindLog(() => {});
+    spyOn(bot, 'setStatus').mockImplementation(s => { statuses.push(s); });
+    await bot.onStart();
+    return { openAccess, walk, statuses, setTile: (next: typeof tile) => { now = next; } };
+}
+
+test.each(['walk', 'open'] as const)('a failed first bank %s invalidates the cache and the next trip uses a different reachable bank', async failure => {
+    const first = failure === 'walk'
+        ? { x: 3170, z: 3440, level: 0 } // >4 tiles from Varrock West
+        : { x: 3253, z: 3420, level: 0 }; // Varrock East stand
+    const fixture = await cacheFixture(first);
+    if (failure === 'open') {
+        fixture.openAccess.mockResolvedValueOnce(false);
+    } else {
+        fixture.walk.mockResolvedValueOnce(false);
+    }
+
+    await bot.loop();
+    expect((bot as unknown as { bank: { name: string } | null }).bank).toBeNull();
+
+    fixture.setTile({ x: 3013, z: 3355, level: 0 }); // Falador East stand
+    await bot.loop();
+
+    expect((bot as unknown as { bank: { name: string } | null }).bank?.name).toBe('Falador East');
+    expect(fixture.statuses.at(-1)).toBe('banking at Falador East');
 });
