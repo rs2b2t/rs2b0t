@@ -22,6 +22,7 @@ import { buyPurseTopUp } from '../engine/provisioning.js';
 import { NO_ROOM } from '../engine/room.js';
 import { depositForRoom, roomForWithdraw } from './room.js';
 import { runFightStep } from './fight.js';
+import { roomForOre } from './mineRoom.js';
 
 /** How deep into the straight-line shortlist to look before giving up. */
 const BANK_CANDIDATES = 6;
@@ -299,6 +300,9 @@ export async function executeStep(step: QuestStep, hops: LadderHop[], log: (m: s
             const rock = Locs.query().where(l => idSet.has(l.id)).action('Mine').within(10).nearest();
             if (!rock) {
                 return ensureAt(step.anchor, 3, log);
+            }
+            if (!(await roomForOre(step.item, log))) {
+                return false;
             }
             if (!(await rock.interact('Mine'))) {
                 return false;
