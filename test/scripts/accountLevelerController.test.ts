@@ -1201,12 +1201,11 @@ test('repeated combat preparation failure abandons the plan, not the account lev
 });
 
 test.each([
-    { target: 70, smithing: 69, crafting: 56, agility: 70, fletching: 60, emeralds: 13, plan: { objective: 'fletching', id: 'gather-maple-logs-seers-maples' } },
     { target: 70, smithing: 69, crafting: 56, agility: 70, plan: { objective: 'smithing' } },
     { target: 70, smithing: 70, crafting: 56, agility: 70, plan: { objective: 'crafting' } },
     { target: 70, smithing: 69, crafting: 70, agility: 70, plan: { objective: 'smithing' } },
     { target: 50, smithing: 50, crafting: 50, agility: 14, plan: { objective: 'agility', id: 'gnome-course' } }
-])('the watchdog allows crowd cooldown rechecks for %j', async ({ target, smithing, crafting, agility, fletching = target, emeralds = 0, plan }) => {
+])('the watchdog allows crowd cooldown rechecks for %j', async ({ target, smithing, crafting, agility, plan }) => {
     const bot = new AccountLeveler();
     let now = 1_000_000;
     const until = now + 30 * 60_000;
@@ -1219,15 +1218,8 @@ test.each([
     levels.agility = agility;
     levels.smithing = smithing;
     levels.crafting = crafting;
-    levels.fletching = fletching;
-    const stock = { coins: 1000000, lobster: 100, hammer: 1, 'steel bar': 2, 'rune pickaxe': 1, emerald: emeralds };
-    let tile = agility < target ? { x: 2448, z: 3482, level: 1 } : { x: 3185, z: 3436, level: 0 };
-    if (fletching < target) {
-        memory.objective = 'fletching';
-        memory.cooldowns['crowd:2728,3501,0'] = until;
-        Object.assign(stock, { knife: 1, 'rune axe': 1, 'maple logs': 3 });
-        tile = { x: 2721, z: 3493, level: 0 };
-    }
+    const stock = { coins: 1000000, lobster: 100, hammer: 1, 'steel bar': 2, 'rune pickaxe': 1 };
+    const tile = agility < target ? { x: 2448, z: 3482, level: 1 } : { x: 3185, z: 3436, level: 0 };
     const snapshot = () => ({ levels, stock, bankReady: true, quests: {}, allowQuests: false, target, wilderness: true, now });
     const previous = Scheduler.active;
     const patches = [
@@ -1247,8 +1239,7 @@ test.each([
             if (decision.kind !== 'blocked') throw new Error('Expected a crowd cooldown');
             if (agility < target) expect(decision.reason).toBe('Train skills to 50: gnome course is on cooldown because the area was crowded');
             if (smithing < target) expect(decision.reason).toContain('No eligible method for smithing');
-            if (fletching < target) expect(decision.reason).toContain('Cannot source 28 Maple logs for fletch maple logs (crowd cooldown at Seers Maples)');
-            if (crafting < target) expect(decision.reason).toContain(`Cannot source ${emeralds || 27} Gold ore for smelt gold at Ardougne (crowd cooldown at North Brimhaven Mine)`);
+            if (crafting < target) expect(decision.reason).toContain('Cannot source 27 Gold ore for smelt gold at Ardougne (crowd cooldown at North Brimhaven Mine)');
             await bot['enactDecision'](decision, snapshot());
             expect(bot['waitingUntil']).toBe(now + 30_000);
             now = bot['waitingUntil'];
@@ -1351,7 +1342,7 @@ test.each([
         settings: { treeName: 'Yew', location: 'Edgeville Yews', bank: true }, output: { item: 'Yew logs', count: 1000 } },
     { tile: { x: 2733, z: 3224, level: 0 }, id: 'mine-gold-north-brimhaven-mine', objective: 'crafting', script: 'Miner',
         settings: { rocks: ['Gold'], location: 'North Brimhaven Mine', bank: true }, output: { item: 'Gold ore', count: 27 } }
-])('crowding interrupts gold mining but lets firemaking finish its yew batch: $id', async ({ tile, ...activity }) => {
+])('crowding interrupts gold mining and ignores woodcutting: $id', async ({ tile, ...activity }) => {
     const bot = new AccountLeveler();
     const plan = { ...activity, label: activity.id, needs: [] };
     const item = plan.output.item.toLowerCase();
@@ -1370,11 +1361,12 @@ test.each([
         for (let now = 1000; now < 11000; now += 1000) bot['sampleCrowd'](now);
         expect(bot['crowdedPlan']).toBeNull();
         bot['sampleCrowd'](11000);
-        expect(bot['session'].memory.cooldowns[`crowd:${tile.x},${tile.z},0`]).toBe(11000 + 30 * 60000);
+        const cooldown = bot['session'].memory.cooldowns[`crowd:${tile.x},${tile.z},0`];
         const s = { levels: { [plan.objective]: 60 }, stock: { [item]: count }, bankStock: { [item]: count - 1 },
             bankReady: true, quests: {}, target: 70, wilderness: false, now: 12000 };
         expect(bot['reached'](plan, s)).toBe(false);
         if (plan.script === 'Miner') {
+            expect(cooldown).toBe(11000 + 30 * 60000);
             expect(bot['crowdedPlan']).toBe(plan);
             bot['snapshot'] = () => s;
             bot['pendingPlans'] = [plan];
@@ -1385,6 +1377,7 @@ test.each([
             expect(bot['session'].memory.objective).toBe('crafting');
             return;
         }
+        expect(cooldown).toBeUndefined();
         expect(bot['crowdedPlan']).toBeNull();
         s.bankStock[item] = count;
         expect(bot['reached'](plan, s)).toBe(true);
@@ -1654,6 +1647,7 @@ test.each([
     { id: 3532, quest: 'Legends Quest', added: { 'radimus notes': 1 }, complete: false, expected: '#3532' },
     { id: 3534, quest: 'Legends Quest', added: {}, complete: true, expected: '#3534' },
     { id: 3536, quest: 'Legends Quest', added: { '#3538': 1 }, complete: false, expected: '#3538' },
+    { id: 3582, quest: 'Priest in Peril', added: {}, complete: true, expected: '#3582' },
     { id: 3564, quest: 'Regicide', added: {}, complete: true, expected: '#3564' }
 ])('rechecks access before selecting a banked clue %j', async ({ id, quest, added, complete, expected }) => {
     const bot = new AccountLeveler();

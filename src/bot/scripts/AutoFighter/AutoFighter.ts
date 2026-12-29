@@ -64,6 +64,7 @@ import {
     START_POSITION,
     wantsAutoFighterLoot
 } from './AutoFighterData.js';
+import { clueGate } from '../../api/ai/clues/data/clueGates.js';
 import { clueRequirements, missingClueRequirements, questSnapshot } from '../../api/ai/clues/requirements.js';
 import { Quests } from '../../api/ui/questlog/Quests.js';
 import { SolveClue } from '../../api/ai/clues/SolveClue.js';
@@ -443,7 +444,8 @@ export default class AutoFighter extends TaskBot {
                 this.setStatus(s);
             },
             beforeStep: id => {
-                if (!this.delegated || !this.settings.bool('prepareClueRequirements', false)) return undefined;
+                if (!this.delegated) return undefined;
+                if (!this.settings.bool('prepareClueRequirements', false)) return clueGate(id, Quests.status) ? 'prepare' : undefined;
                 if (this.settings.num('abandonClueId', -1) === id || !this.settings.bool('allowClueWilderness', true) && clueRequirements(id).wilderness) return 'abandon';
                 const requirements = missingClueRequirements(id, {
                     levels: Object.fromEntries(Object.keys(clueRequirements(id).skills).map(skill => [skill, Skills.level(skill)])),
@@ -892,9 +894,13 @@ class BuryBones implements Task {
 class BankRun implements Task {
     readonly label = 'Bank run';
     constructor(private bot: AutoFighter) {}
+
+    private needsFood(): boolean {
+        return FOOD_WITHDRAW > 0 && !this.bot.bankFoodEmpty && foodCount() === 0;
+    }
+
     validate(): boolean {
-        const outOfSupplies = fullyOutOfSupplies();
-        if (this.bot.combatActive() && !outOfSupplies) {
+        if (this.bot.combatActive() && !fullyOutOfSupplies() && !this.needsFood()) {
             return false;
         }
         if (foodCount() > 0) {
@@ -919,7 +925,7 @@ class BankRun implements Task {
         if (this.bot.needsKit) return 'prepare combat kit';
         if (this.bot.bankAfterSolve) return 'clue finished';
         if (fullyOutOfSupplies()) return STYLE === 'mage' ? `no casts left for ${SPELL}` : `out of ${AMMO}`;
-        if (foodCount() === 0 && FOOD_WITHDRAW > 0 && !this.bot.bankFoodEmpty) return 'out of food';
+        if (this.needsFood()) return 'out of food';
         if (STYLE !== 'melee' && needStyleSupplies() && !this.bot.supplyKnownEmpty()) return `supplies below threshold (${supplyMetric()} < ${restockThreshold()})`;
         if (!AUTO_BANK) return null;
         const refill = this.bot.bankForBoosts && this.bot.potions.refillDue();
@@ -1350,6 +1356,7 @@ class Fight implements Task {
 
 class ReturnToAnchor implements Task {
     readonly label = 'Return to anchor';
+    private continuations = 0;
     constructor(private bot: AutoFighter) {}
     validate(): boolean {
         const here = Game.tile();
@@ -1360,11 +1367,25 @@ class ReturnToAnchor implements Task {
         const log = (message: string) => this.bot.log(`  ${message}`);
         if (this.bot.delegated) {
             const radius = Math.min(this.bot.returnRadius, LEASH);
-            const arrived = await Traversal.walkTo(ANCHOR, { radius, timeoutMs: 90000, log });
+            const start = Game.tile();
+            const timeoutMs = 90_000;
+            const deadline = performance.now() + timeoutMs;
+            const arrived = await Traversal.walkTo(ANCHOR, { radius, timeoutMs, log });
             if (EventSignal.pending()) return;
             const here = Game.tile();
-            if (arrived && here && ANCHOR.distanceTo(here) <= radius) return;
-            if (here && !this.bot.returnWhenIdle(here) && Reachability.canReach(ANCHOR)) return;
+            const inCamp = here && !this.bot.returnWhenIdle(here);
+            const withinRadius = here !== null && ANCHOR.distanceTo(here) <= radius;
+            if (inCamp && (arrived && withinRadius || Reachability.canReach(ANCHOR, {
+                adjacentOk: withinRadius && !Reachability.walkable(ANCHOR)
+            }))) {
+                this.continuations = 0;
+                return;
+            }
+            if (!arrived && performance.now() >= deadline && this.continuations < 2 && start && here
+                && here.level === ANCHOR.level && !inCamp && !Tile.from(start).equals(here)) {
+                this.continuations++;
+                return;
+            }
             this.bot.requestFinish(`Could not return to combat camp at ${ANCHOR}`);
         } else {
             await Traversal.walkResilient(ANCHOR, { avoidZones: this.bot.travelZones, radius: this.bot.returnRadius, attempts: 6, timeoutMs: 300_000, log });

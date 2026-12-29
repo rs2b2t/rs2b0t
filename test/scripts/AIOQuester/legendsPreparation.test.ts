@@ -111,10 +111,22 @@ test('Legends stage 0 sources exactly one Rune axe on World 1 before preparing t
     try {
         expect(await runtime.tick(request)).toBe('working');
         expect(bank.get(1359)).toBe(1);
-        expect(order).toHaveBeenCalledWith(expect.objectContaining({ world: 1, exactQuantity: true, reserve: 177801 }));
+        expect(order).toHaveBeenCalledWith(expect.objectContaining({ world: 1, id: 1359, quantity: 1, exactQuantity: true, reserve: 0 }));
+        expect(order.mock.calls[0][0].maxUnitPrice).toBeUndefined();
         expect(planPreparation(runtime['environment'].snapshot(), request, emptyMemory())).toMatchObject({ plan: { id: 'quest-lockpick' } });
         expect(await runtime.tick({ items: [{ item: 'Rune axe', count: 1 }] })).toBe('ready');
         expect(order).toHaveBeenCalledTimes(1);
+    } finally {
+        runtime.stop();
+    }
+});
+
+test('Legends requests a Rune axe quote even below the shopping reserve', async () => {
+    const { bank, request, order, runtime } = fixture();
+    bank.set(995, 150);
+    try {
+        expect(await runtime.tick(request)).toBe('working');
+        expect(order).toHaveBeenCalledWith(expect.objectContaining({ id: 1359, reserve: 0 }));
     } finally {
         runtime.stop();
     }
@@ -129,7 +141,7 @@ test('Legends keeps a missing Rune axe blocked off World 1 and when sold out', a
         world.mockReturnValue(1);
         expect(await runtime.tick(request)).toBe('working');
         expect(await runtime.tick(request)).toBe('working');
-        await expect(runtime.tick(request)).rejects.toThrow('no affordable stock');
+        await expect(runtime.tick(request)).rejects.toMatchObject({ category: 'market unavailable', message: expect.stringContaining('Seers Market could not supply Rune axe') });
         expect(order).toHaveBeenCalledTimes(3);
     } finally {
         runtime.stop();
@@ -164,7 +176,7 @@ test('an ambiguous Rune axe receipt stops preparation before a second order', as
     const { request, order, runtime } = fixture();
     order.mockResolvedValue('retry');
     try {
-        await expect(runtime.tick(request)).rejects.toThrow('Could not verify');
+        await expect(runtime.tick(request)).rejects.toMatchObject({ category: 'market verification', message: expect.stringContaining('Could not verify') });
         expect(order).toHaveBeenCalledTimes(1);
     } finally {
         runtime.stop();

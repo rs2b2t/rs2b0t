@@ -36,7 +36,6 @@ const PICK_MS = 20_000;
 const KILL_MS = 60_000;
 const HOB_RADIUS = 20;
 export const HOB_ARRIVAL_RADIUS = 4;
-/** Hitpoints fraction at which an unfed farm walks away rather than finishing the kill. */
 const FLEE_HP = 0.45;
 const ROOT_RADIUS = 12;
 const REACH_STEPS = 20_000;
@@ -159,7 +158,7 @@ function sceneReachable(tile: { x: number; z: number; level: number }): boolean 
 }
 
 /** Low enough that the next 2 hits could land the bot in Lumbridge, with no food to stop them. */
-function starving(): boolean {
+export function starving(): boolean {
     const max = Skills.level('hitpoints');
     return max > 0
         && Skills.effective('hitpoints') <= max * FLEE_HP

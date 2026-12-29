@@ -8,6 +8,9 @@ import { Quests } from '../../../../ui/questlog/Quests.js';
 import { questRecord } from '../../data/quests.js';
 import { hasFlag, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
 import { talkThrough } from '../../exec/primitives.js';
+import { BIO_ITEM } from '../biohazard/areas.js';
+import { DEATH_ITEM } from '../deathplateau/areas.js';
+import { FEED_OBJ } from '../sheepherder/areas.js';
 import { BETTY, GUNNJORN, HD_ID, HD_ITEM, HD_QUEST, HD_STAGE, HD_TILE, LARRISSA } from './areas.js';
 import { ensureBarcrawl } from '../../barcrawl/RunBarcrawl.js';
 import { barcrawlFunds } from './barcrawl.js';
@@ -190,7 +193,9 @@ export const horror: QuestModule = {
     travelArea: tile => {
         if (VARROCK_ANVIL_STAND.distanceTo(tile) <= 1) return 'varrockAnvil';
         if (BETTY.anchor.distanceTo(tile) <= 3) return 'betty';
+        if (HD_TILE.CAUSEWAY_SOUTH.distanceTo(tile) <= 1) return 'causewaySouth';
         if (HD_TILE.LIGHTHOUSE_DOOR.distanceTo(tile) <= 3) return 'lighthouseDoor';
+        if (inCavern(tile)) return 'cavern';
         if (nearAltar(tile)) return 'altar';
         return HD_TILE.VARROCK_ARCHERY.distanceTo(tile) <= 3 ? 'varrockArchery' : 'unknown';
     },
@@ -199,6 +204,10 @@ export const horror: QuestModule = {
     // 4 kingdoms and a 10-bar barcrawl: pinning one booth costs a kingdom-crossing per leg.
     bank: 'nearest',
     tools: [...HORROR_TOOLS],
+    fullBankKeep: [
+        BIO_ITEM.PRIEST_GOWN.id, BIO_ITEM.PRIEST_ROBE.id, BIO_ITEM.MOURNER_KEY.id, BIO_ITEM.DOCTOR_GOWN.id,
+        FEED_OBJ, DEATH_ITEM.CLIMBING_BOOTS.id, 1127, 1079, 1303
+    ],
     ownsInventory: true,
     // This object is built at import, before QuestFood.name is set; the host merges the configured food in.
     sustain: { foods: BOSS_FOOD.map(item => item.name), eatBelowHp: 0.6 },

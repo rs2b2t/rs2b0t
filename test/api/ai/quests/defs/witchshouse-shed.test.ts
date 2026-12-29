@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { reader, type InvItemSnapshot, type WorldTile } from '#/bot/adapter/ClientAdapter.js';
+import { takeBall } from '#/bot/api/ai/quests/defs/witchshouse/garden.js';
 import { decide } from '#/bot/api/ai/quests/defs/witchshouse/index.js';
 import { FOUNTAIN_STAND } from '#/bot/api/ai/quests/defs/witchshouse/patrol.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
@@ -7,11 +8,34 @@ import { Game } from '#/bot/api/game/Game.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
 import { Autocast } from '#/bot/api/magic/Autocast.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { DirectNavigator } from '#/bot/event/webwalk/DirectNavigator.js';
 import { Input } from '#/bot/input/Input.js';
 import { stubProps } from '../../../../lib/stubSingletons.js';
 
 type Loadout = { cakes: number; shrimps: number } | { trout: number; filler?: number };
+
+function stubPack(pack: InvItemSnapshot[]) {
+    let eating = -1;
+    return [
+        stubProps(reader, { inventory: () => pack, inventorySize: () => 28 }),
+        stubProps(Input, {
+            heldOp: (id, slot, _, op) => {
+                eating = pack.findIndex(item => item.slot === slot && item.id === id && item.ops[op - 1] === 'Eat');
+                return eating >= 0;
+            }
+        }),
+        stubProps(Execution, { delayUntil: async check => check(), delayUntilTicks: async check => {
+            if (eating >= 0) pack.splice(eating, 1);
+            eating = -1;
+            return check();
+        } })
+    ];
+}
+
+function freeSlot(pack: InvItemSnapshot[]) {
+    return Array.from({ length: 28 }, (_, i) => i).find(i => !pack.some(item => item.slot === i));
+}
 
 async function leaveFountain(loadout: Loadout) {
     const tile = { x: 2910, z: 3469, level: 0 };
@@ -53,26 +77,17 @@ async function leaveFountain(loadout: Loadout) {
     ].map(item => ({ ...item, count: 1, ops: ['Remove'], comId: 1688 }));
     const walks: WorldTile[] = [];
     const log: string[] = [];
-    let eating = -1;
     const restore = [
-        stubProps(reader, { inventory: () => pack, inventorySize: () => 28, equipment: () => worn, serverTile: () => tile }),
+        ...stubPack(pack),
+        stubProps(reader, { equipment: () => worn, serverTile: () => tile }),
         stubProps(Game, { tile: () => tile, setAutoRetaliate: () => true, autoRetaliateOn: () => false }),
         stubProps(Autocast, { armed: () => false }),
         stubProps(Skills, { effective: () => 50 }),
-        stubProps(Execution, { delayUntil: async check => check(), delayUntilTicks: async check => {
-            if (eating >= 0) pack.splice(eating, 1);
-            eating = -1;
-            return check();
-        } }),
         stubProps(Input, {
-            heldOp: (id, slot, _, op) => {
-                eating = pack.findIndex(item => item.slot === slot && item.id === id && item.ops[op - 1] === 'Eat');
-                return eating >= 0;
-            },
             invButton: (id, slot) => {
                 const index = worn.findIndex(item => item.slot === slot && item.id === id);
-                if (index < 0 || pack.length >= 28) return false;
-                const free = Array.from({ length: 28 }, (_, i) => i).find(i => !pack.some(item => item.slot === i))!;
+                const free = freeSlot(pack);
+                if (index < 0 || free === undefined) return false;
                 pack.push({ ...worn.splice(index, 1)[0], slot: free, comId: 3214, ops: ['Wear'] });
                 return true;
             }
@@ -116,4 +131,41 @@ test('open slots count toward armour space', async () => {
 
 test('a full pack without surplus food keeps the fight reserve and the key', async () => {
     expect(await leaveFountain({ trout: 0, filler: 4 })).toMatchObject({ walks: [], lobsters: 12, key: 1 });
+});
+
+test.each([3, 2])('stage 6 takes the ball with %i trout, eating one only if the pack is full', async trout => {
+    const tile = { x: 2935, z: 3461, level: 0 };
+    const ball = { id: 2407, name: 'Ball', count: 1, tile, distance: 0, ops: [null, null, 'Take'] };
+    const pack: InvItemSnapshot[] = [
+        [554, 56], [558, 95], [562, 3], [1123, 1], [1073, 1], [557, 190], [2408, 1],
+        [995, 936], [2411, 1], [556, 95], [2409, 1], [1157, 1], [1329, 1]
+    ].map(([id, count], slot) => ({ id, count, slot, name: null, ops: [], comId: 3214 }));
+    for (let i = 0; i < 12 + trout; i++) {
+        const food = i < 12 ? { id: 379, name: 'Lobster' } : { id: 333, name: 'Trout' };
+        pack.push({ ...food, count: 1, slot: pack.length, ops: ['Eat'], comId: 3214 });
+    }
+    const restore = [
+        ...stubPack(pack),
+        stubProps(reader, { groundItems: () => [ball], toLocal: () => ({ lx: 47, lz: 53 }) }),
+        stubProps(Game, { tile: () => tile }),
+        stubProps(Traversal, { walkResilient: async () => true }),
+        stubProps(Input, {
+            takeObj: (_x, _z, id, op) => {
+                if (id !== ball.id || ball.ops[op - 1] !== 'Take') return false;
+                const slot = freeSlot(pack);
+                if (slot !== undefined) pack.push({ ...ball, slot, comId: 3214 });
+                return true;
+            }
+        })
+    ];
+    try {
+        expect(await takeBall(() => {})).toBe(true);
+        expect(Inventory.count(2407)).toBe(1);
+        expect(Inventory.count(333)).toBe(2);
+        expect(Inventory.count(379)).toBe(12);
+        expect(Inventory.count(2411)).toBe(1);
+        expect(Inventory.count(2409)).toBe(1);
+    } finally {
+        restore.reverse().forEach(undo => undo());
+    }
 });

@@ -38,13 +38,13 @@ function scenario(opensAt: number, interrupted = false, menuDelay = 0, menuAt = 
     spyOn(reader, 'modals').mockImplementation(() => ({
         main: -1, side: -1, chat: talks >= opensAt && gap === 0 && !passes ? 1 : -1
     }));
-    spyOn(ChatDialog, 'canContinue').mockImplementation(() => greeting && ChatDialog.isOpen());
-    spyOn(ChatDialog, 'continue').mockImplementation(async () => {
+    spyOn(reader, 'chatContinueComId').mockImplementation(() => greeting && ChatDialog.isOpen() ? 3 : -1);
+    spyOn(actions, 'continueDialog').mockImplementation(() => {
         greeting = false;
         gap = menuDelay;
         return true;
     });
-    spyOn(reader, 'chatOptions').mockImplementation(() => talks >= menuAt && ChatDialog.isOpen() && !greeting ? [{ comId: 2, text: option }] : []);
+    spyOn(reader, 'chatOptions').mockImplementation(() => talks >= menuAt && ChatDialog.isOpen() && !greeting && !passes ? [{ comId: 2, text: option }] : []);
     const select = spyOn(actions, 'ifButton').mockImplementation(comId => {
         if (comId !== 2) return false;
         passes++;
@@ -118,6 +118,39 @@ test('surface provisioning retries a closed pass menu when all five coins remain
     expect(ready).toBe(true);
     expect(counts()).toEqual([2, 1]);
     expect(Inventory.count('Coins')).toBe(0);
+});
+
+test.each(['closed', 'stuck', 'wrong price', 'event'])('Shantay confirmation times out after the pass arrives (%s)', async outcome => {
+    const { route, stop, counts } = scenario(1);
+    spyOn(Game, 'tile').mockReturnValue({ x: 3305, z: 3123, level: 0 });
+    wearDesertOutfit();
+    let pressed = false;
+    let nextTick = false;
+    const hasPass = () => Inventory.contains('Shantay pass');
+    spyOn(reader, 'modals').mockImplementation(() => {
+        const [talks, passes] = counts();
+        const closed = nextTick && outcome !== 'stuck';
+        const chat = passes ? 4 : 1;
+        return { main: -1, side: -1, chat: talks && !closed ? chat : -1 };
+    });
+    spyOn(reader, 'chatContinueComId').mockImplementation(() => hasPass() && !pressed ? 5 : -1);
+    spyOn(actions, 'continueDialog').mockImplementation(() => {
+        pressed = true;
+        return true;
+    });
+    spyOn(EventSignal, 'pending').mockImplementation(() => nextTick && outcome === 'event');
+    spyOn(Execution, 'delayUntilTicks').mockImplementation(async check => {
+        if (check()) return true;
+        nextTick = pressed;
+        return check();
+    });
+    if (outcome === 'wrong price') spyOn(Inventory, 'count').mockImplementation(name => name === 'Coins' ? (hasPass() ? 1 : 5) : 0);
+
+    const ready = await route['finishShantayProvisioning']();
+    if (outcome === 'closed' || outcome === 'event') expect(stop.mock.calls).toEqual([]);
+    else expect(stop).toHaveBeenCalledTimes(1);
+    expect(ready).toBe(outcome === 'closed');
+    expect(counts()).toEqual([1, 1]);
 });
 
 test('a missed Talk-to and closed purchases share the three attempts', async () => {

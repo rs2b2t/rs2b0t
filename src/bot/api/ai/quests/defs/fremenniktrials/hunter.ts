@@ -2,6 +2,8 @@ import { customStep, talkTo } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
+import type { WorldTile } from '../../../../../adapter/ClientAdapter.js';
+import { Reachability } from '../../../../../event/webwalk/geometry/Reachability.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Traversal } from '../../../../walking/Traversal.js';
@@ -148,9 +150,28 @@ export function middle(box: Box): Tile {
     return new Tile(Math.round((box.xlo + box.xhi) / 2), Math.round((box.zlo + box.zhi) / 2), 0);
 }
 
+function reachableAim(at: WorldTile, aim: Tile): Tile {
+    if (aim.distanceTo(at) > LOCAL) return aim;
+    const reachable = Reachability.routeProbe(at, 1200);
+    if (reachable(aim)) return aim;
+    let best = aim;
+    let distance = Infinity;
+    for (let dx = -SETTLED; dx <= SETTLED; dx++) {
+        for (let dz = -SETTLED; dz <= SETTLED; dz++) {
+            const d = dx * dx + dz * dz;
+            if (d === 0 || d >= distance) continue;
+            const tile = aim.translate(dx, dz);
+            if (!reachable(tile)) continue;
+            best = tile;
+            distance = d;
+        }
+    }
+    return best;
+}
+
 async function hunt(log: (m: string) => void): Promise<boolean> {
     let box: Box = { ...ANCHORS };
-    let reopens = 0;
+    let reopenWide = false;
     for (let i = 0; i < LOCATES; i++) {
         if (Inventory.countById(FT_ID.TALISMAN_CHARGED) > 0) {
             return true;
@@ -165,23 +186,22 @@ async function hunt(log: (m: string) => void): Promise<boolean> {
                 return false;
             }
             const cut = narrow(box, at, reading);
-            if (!cut) {
-                box = reopens++ % 2 === 0 ? around(at) : { ...ANCHORS };
-                continue;
-            }
-            const aim = middle(cut);
-            if (aim.distanceTo(at) <= SETTLED) {
-                box = reopens++ % 2 === 0 ? around(at) : { ...ANCHORS };
+            const aim = cut && middle(cut);
+            if (!cut || !aim || aim.distanceTo(at) <= SETTLED) {
+                box = reopenWide ? ANCHORS : around(at);
+                reopenWide = !reopenWide;
                 continue;
             }
             box = cut;
-            log(`the talisman points ${reading} — aiming for (${aim.x},${aim.z})`);
-            const arrived = await Traversal.walkResilient(aim, { radius: 2, attempts: 2, timeoutMs: 60_000, log });
+            const dest = reachableAim(at, aim);
+            log(`the talisman points ${reading} — aiming for (${dest.x},${dest.z})`);
+            const arrived = await Traversal.walkResilient(dest, { radius: dest.equals(aim) ? SETTLED : 0, attempts: 2, timeoutMs: 60_000, log });
             // Why: half the box is sea and fenced field, so re-aiming at the same unreachable middle reads the same bearing from the same tile forever.
             if (!arrived) {
                 const landed = Game.tile() ?? at;
                 const stalled = landed.x === at.x && landed.z === at.z;
                 box = around(landed, stalled ? Math.min(LOCAL, aim.distanceTo(at)) : LOCAL);
+                if (stalled) reopenWide = true;
             }
             continue;
         }

@@ -41,6 +41,7 @@ import {
     giveAleToHarold,
     insideHaroldRoom,
     reclaimIouFromHarold,
+    resetHaroldPurse,
     talkInHaroldRoom
 } from './harold.js';
 import { onSecretPath, talkAt, walkSecretPath, walkTo } from './nav.js';
@@ -775,6 +776,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
 export const deathplateau: QuestModule = {
     record: questRecord('death'),
+    onStart: resetHaroldPurse,
     bank: FALADOR_WEST_BANK,
     ownsInventory: true,
     coinFloat: COIN_FLOAT,

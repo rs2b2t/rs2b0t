@@ -212,6 +212,7 @@ export const UP_TILE = {
     BREW_BARREL: new Tile(2327, 9799, 0),
     IBAN_TOMB: new Tile(2357, 9800, 0),
     KALRAG: new Tile(2356, 9911, 0),
+    KALRAG_RETREAT: new Tile(2349, 9851, 0),
 
     WITCH_DOOR: new Tile(2158, 4566, 1),
     WITCH_DOOR_OUT: new Tile(2158, 4567, 1),
@@ -221,6 +222,9 @@ export const UP_TILE = {
     DOOMION: new Tile(2134, 4565, 1),
     HOLTHION: new Tile(2132, 4554, 1),
     OTHAINIAN: new Tile(2122, 4562, 1),
+    DOOMION_RETREAT: new Tile(2137, 4579, 1),
+    HOLTHION_RETREAT: new Tile(2142, 4561, 1),
+    OTHAINIAN_RETREAT: new Tile(2124, 4580, 1),
 
     DISCIPLE: new Tile(2159, 4646, 1),
     IBAN_DOOR: new Tile(2144, 4647, 1),

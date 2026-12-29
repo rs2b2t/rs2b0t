@@ -2,12 +2,15 @@ import { existsSync, readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { gunzipSync } from 'fflate';
 import { reader, type WorldTile } from '#/bot/adapter/ClientAdapter.js';
-import { LUTHAS } from '#/bot/api/ai/quests/defs/piratestreasure/areas.js';
+import { LUTHAS, PT_TILE } from '#/bot/api/ai/quests/defs/piratestreasure/areas.js';
 import * as primitives from '#/bot/api/ai/quests/exec/primitives.js';
+import * as prompts from '#/bot/api/ai/quests/exec/prompts.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
 import { Banking } from '#/bot/api/bank/Banking.js';
+import { GameMessages } from '#/bot/api/chatbox/gameMessages.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
+import { Loc } from '#/bot/api/locs/Locs.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { Quests } from '#/bot/api/ui/questlog/Quests.js';
 import { loadDefaultNavEdges } from '#/bot/event/webwalk/loadTransportGraph.js';
@@ -81,6 +84,29 @@ beforeEach(() => {
 afterEach(() => mock.restore());
 
 describe.skipIf(!packExists)('route funding with the real navigation pack', () => {
+    test('a stalled Rimmington camp return can repath within 90s without pricing a bank detour', async () => {
+        here = { x: 2912, z: 3283, level: 0 };
+        coins = 200;
+        const camp = { x: 2917, z: 3268, level: 0 };
+        let now = 0;
+        spyOn(performance, 'now').mockImplementation(() => now);
+        spyOn(Execution, 'delayUntil').mockImplementation(async predicate => {
+            now += 16_500;
+            await Promise.resolve();
+            return predicate();
+        });
+        spyOn(Object.getPrototypeOf(WalkExecutor), 'followPath').mockImplementationOnce(async () => {
+            now += 1000;
+            return 'repath';
+        });
+
+        const log: string[] = [];
+        const arrived = await WalkExecutor.walkTo(camp, { radius: 3, timeoutMs: 90_000, log: message => log.push(message) });
+        expect(arrived, log.join('\n')).toBe(true);
+        expect(here).toEqual(camp);
+        expect(Navigator.findPath).toHaveBeenCalledTimes(2);
+    });
+
     test('funds the Seers bank to Draynor trip for a law crafter carrying only its talisman', async () => {
         here = { x: 2721, z: 3493, level: 0 };
         coins = 0;
@@ -175,6 +201,79 @@ describe.skipIf(!packExists)('route funding with the real navigation pack', () =
         expect(crossings).toBe(1);
         expect(coins).toBe(0);
         expect(here).toEqual(camp);
+    });
+
+    test('AccountLeveler reaches Ardougne moss giants after the crate refuses bananas without employment', async () => {
+        const stand = { x: 2942, z: 3151, level: 0 };
+        here = stand;
+        coins = 0;
+        let bananas = 10;
+        let employed = false;
+        spyOn(Inventory, 'countById').mockImplementation(id => id === 995 ? coins : id === 1963 ? bananas : 0);
+        spyOn(Inventory, 'isFull').mockReturnValue(false);
+        spyOn(primitives, 'talkStrict').mockResolvedValueOnce(true).mockImplementation(async () => {
+            expect(here).toEqual(LUTHAS.anchor);
+            if (!bananas && employed) coins += 30;
+            else employed = true;
+            return true;
+        });
+        spyOn(reader, 'locs').mockReturnValue([{
+            id: 2072, typecode: 0, name: 'Crate', tile: PT_TILE.BANANA_CRATE, distance: 1, ops: ['Search']
+        }]);
+        spyOn(Loc.prototype, 'interact').mockImplementation(() => {
+            here = stand;
+            GameMessages.record(bananas ? 'The crate is completely empty.' : 'The crate is full of bananas.');
+            return true;
+        });
+        spyOn(prompts, 'useOnLoc').mockImplementation(async (id, loc, _, done) => {
+            expect(id).toBe(1963);
+            expect(loc.id).toBe(2072);
+            if (employed) bananas--;
+            else GameMessages.record('Why would I want to do that?');
+            return done();
+        });
+
+        const leveler = new AccountLeveler();
+        const plan = {
+            id: 'ardougne-moss-giants', label: 'Moss giant at ardougne moss giants', objective: 'herblore',
+            script: 'AutoFighter', combat: true, travel: { x: 2553, z: 3405, level: 0 }, settings: {}, needs: []
+        };
+        const start = spyOn(leveler['activity'], 'start').mockResolvedValue(undefined);
+        spyOn(leveler, 'log').mockImplementation(() => {});
+        try {
+            await leveler['travelAndTrain'](plan, { name: plan.script, description: '', create: () => leveler });
+            expect(start).toHaveBeenCalledTimes(1);
+            expect(crossings).toBe(1);
+            expect(coins).toBe(0);
+            expect(here).toEqual(plan.travel);
+        } finally {
+            GameMessages.reset();
+        }
+    });
+
+    test('AccountLeveler earns the fare and banks at Seers from the Karamja side of the Crandor wall', async () => {
+        here = { x: 2836, z: 9599, level: 0 };
+        coins = 0;
+        const log: string[] = [];
+        spyOn(Banking, 'open').mockRestore();
+        spyOn(Inventory, 'countById').mockImplementation(id => id === 995 ? coins : 0);
+        spyOn(Inventory, 'isFull').mockReturnValue(false);
+        spyOn(primitives, 'talkStrict').mockImplementation(async () => {
+            expect(here).toEqual(LUTHAS.anchor);
+            coins += 30;
+            return true;
+        });
+        spyOn(Bank, 'openNearestAccess').mockImplementation(async () => {
+            bankOpen = here.x === 2725 && here.z === 3491 && here.level === 0;
+            return bankOpen;
+        });
+        spyOn(Bank, 'waitReady').mockImplementation(async () => bankOpen);
+        spyOn(Bank, 'setNoteMode').mockResolvedValue(undefined);
+
+        expect(await gameSupplyPort(message => log.push(message)).bank(), log.join('\n')).toBe(true);
+        expect(crossings).toBe(1);
+        expect(withdrawn).toBe(0);
+        expect(coins).toBe(0);
     });
 
     test('opens Ardougne East after timing out near Luthas while earning the fare', async () => {

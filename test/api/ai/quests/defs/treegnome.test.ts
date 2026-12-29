@@ -136,6 +136,26 @@ describe('Tree Gnome Village decide', () => {
         expect(name(decide(snap({ stage: TG_STAGE.RETURNED_FIRST_ORB })))).toBe('kill the Khazard warlord for the last two orbs');
     });
 
+    test('requests food after a warlord retreat when the bank only has raw fish', () => {
+        const original = QuestFood.name;
+        try {
+            QuestFood.name = 'Lobster';
+            const atBank = snap({
+                stage: TG_STAGE.RETURNED_FIRST_ORB, inv: ['Coins', 'Steel axe'], invIds: [995, 1353],
+                bank: ['Raw bass', 'Raw shark', 'Raw salmon'], bankIds: [363, 383, 331]
+            });
+            const restock = { kind: 'wait', prepareFood: { item: 'Lobster', count: 8 } };
+            expect(decide({ ...atBank, prayerLevel: 43, prayer: 0 })).toMatchObject(restock);
+            expect(decide({ ...atBank, prayerLevel: 42, prayer: 42 })).toMatchObject(restock);
+            const fight = 'kill the Khazard warlord for the last two orbs';
+            expect(name(decide({ ...atBank, prayerLevel: 43, prayer: 1 }))).toBe(fight);
+            const lastBite = snap({ stage: TG_STAGE.RETURNED_FIRST_ORB, inv: ['Slice of cake'], invIds: [1895] });
+            expect(name(decide({ ...lastBite, prayerLevel: 43, prayer: 0 }))).toBe(fight);
+        } finally {
+            QuestFood.name = original;
+        }
+    });
+
     test.each([TG_STAGE.RETURNED_FIRST_ORB, TG_STAGE.DEFEATED_WARLORD])('restocks after retreating from the warlord at stage %i', stage => {
         const original = QuestFood.name;
         try {

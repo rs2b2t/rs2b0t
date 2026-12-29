@@ -2,6 +2,7 @@ import { reader, type WorldTile } from '../../adapter/ClientAdapter.js';
 import { RUBY_GP } from '../../api/ai/quests/defs/familycrest/supplies.js';
 import { inCaves, leavePothole } from '../../api/ai/quests/defs/junglepotion.js';
 import { OBS_ID } from '../../api/ai/quests/defs/observatory/areas.js';
+import { TOADFLAX, SWAMP_TOAD, TOAD_LEGS, VIAL, WATER_VIAL } from '../../api/ai/quests/defs/tbwt/loadout.js';
 import { bankShortfall } from '../../api/ai/quests/engine/recovery.js';
 import { BANK_SLOTS } from '../../api/ai/quests/engine/room.js';
 import { QUEST_FOOD_ITEMS, rationLoadout } from '../../api/ai/quests/food.js';
@@ -10,7 +11,7 @@ import { Traversal } from '../../api/walking/Traversal.js';
 import Tile from '../../geometry/Tile.js';
 import { levelerTravelZones } from '../AccountLeveler/travel.js';
 import { gameZanarisPort, inZanaris, leaveZanaris } from '../AccountLeveler/zanaris.js';
-import type { QuestPreparationRequest, QuestPreparationResult } from '../../api/ai/quests/engine/preparationTypes.js';
+import { PreparationError, type PreparationFailure, type QuestPreparationRequest, type QuestPreparationResult } from '../../api/ai/quests/engine/preparationTypes.js';
 import { Bank } from '../../api/bank/Bank.js';
 import { Equipment } from '../../api/equipment/Equipment.js';
 import { EventSignal } from '../../api/execution/EventSignal.js';
@@ -33,7 +34,7 @@ import { pickOwnedArmour, shopHuntSupply } from '../JiveDragons/redArmourShop.js
 import { enabledSkills, emptyMemory } from '../AccountLeveler/planner.js';
 import { LevelerStock } from '../AccountLeveler/stock.js';
 import { VIAL_FOUNTAIN } from '../AccountLeveler/vials.js';
-import { gameSupplyPort, makeBankRoom, provision, type SupplyPort, SupplyStockError } from '../AccountLeveler/supplies.js';
+import { BankDepositError, gameSupplyPort, makeBankRoom, provision, type SupplyPort, SupplyStockError } from '../AccountLeveler/supplies.js';
 import { requirementKey, stockOf, type ActivityPlan, type LevelerSnapshot } from '../AccountLeveler/types.js';
 import { planPreparation } from './preparation.js';
 import { cakeSupplyActivity } from './cakeSupplyActivity.js';
@@ -42,7 +43,11 @@ import { glassSupplyActivity } from './glassSupplyActivity.js';
 import { groundSupplyActivity } from './groundSupplyActivity.js';
 import { exitQuestArena, inQuestArena, ticketSupplyActivity, toadflaxSupplyActivity } from './agilitySupplyActivities.js';
 
-export class PreparationError extends Error {}
+export { PreparationError };
+
+class RetryPreparation extends Error {
+    constructor(message: string, readonly category: PreparationFailure) { super(message); }
+}
 
 export interface PreparationEnvironment {
     snapshot(): LevelerSnapshot;
@@ -76,6 +81,7 @@ export class QuestPreparation {
     private signature = '';
     private progressAt = 0;
     private pendingMine?: Tile;
+    private retryDepositAt = 0;
     private failures = 0;
     private interruption: string | null = null;
     private stopped = false;
@@ -103,8 +109,9 @@ export class QuestPreparation {
             if (this.interruption) {
                 const reason = this.interruption;
                 this.interruption = null;
-                return this.fail(reason);
+                return this.fail(reason, 'interrupted');
             }
+            if (this.environment.now() < this.retryDepositAt) return 'working';
             if (this.plan) {
                 const plan = this.plan;
                 const s = this.environment.snapshot();
@@ -117,20 +124,21 @@ export class QuestPreparation {
                 const combatReady = plan.combatTarget !== undefined && (s.combatLevel ?? 0) >= plan.combatTarget;
                 const reached = plan.output ? stockOf(s, plan.output.item) >= plan.output.count
                     : combatReady || !!plan.prerequisiteLevels && Object.entries(plan.prerequisiteLevels).every(([skill, level]) => s.levels[skill] >= level);
-                if (reached && this.environment.canStop()) {
+                const snape = plan.id === 'quest-snape-grass';
+                if (reached && (snape || this.environment.canStop())) {
                     this.memory.recent = [...this.memory.recent, plan.id].slice(-6);
                     this.reset();
-                    if (plan.id === 'quest-sand' && plan.food) Sustain.set(() => this.environment.eat(plan.food));
+                    if ((snape || plan.id === 'quest-sand') && plan.food) Sustain.set(() => this.environment.eat(plan.food));
                     this.setStatus(`Completed ${plan.label}; checking remaining quest requirements`);
                     return 'working';
                 }
-                if (this.activity.outcome) return this.fail(this.activity.outcome.reason);
+                if (this.activity.outcome) return this.fail(this.activity.outcome.reason, 'activity ended');
                 const here = this.pendingMine && Game.tile();
                 if (this.pendingMine && here && this.pendingMine.distanceTo(here) <= HOME_ARRIVE_RADIUS) {
                     this.pendingMine = undefined;
                     this.progressAt = this.environment.now();
                 }
-                if (this.environment.now() - this.progressAt > 180000) return this.fail(`No progress for three minutes: ${plan.label}`);
+                if (this.environment.now() - this.progressAt > 180000) return this.fail(`No progress for three minutes: ${plan.label}`, 'no progress');
                 await this.environment.eat(plan.food);
                 const travellingToPothole = plan.script === 'RoguesPurse' && !inCaves(Game.tile());
                 await this.activity.loop();
@@ -138,7 +146,7 @@ export class QuestPreparation {
                 if (this.interruption) {
                     const reason = this.interruption;
                     this.interruption = null;
-                    return this.fail(reason);
+                    return this.fail(reason, 'interrupted');
                 }
                 if (!this.activity.child) this.options.restoreHooks?.();
                 return 'working';
@@ -152,7 +160,7 @@ export class QuestPreparation {
             const preferOwnedMelee = snapshot.preferOwnedMelee || this.preferOwnedMelee;
             const decision = planPreparation({ ...snapshot, unavailableItems, preferOwnedMelee }, request, this.memory);
             if (decision.kind === 'blocked') throw new PreparationError(decision.reason);
-            if (decision.kind === 'refresh') return this.fail('Bank contents did not load');
+            if (decision.kind === 'refresh') return this.fail('Bank contents did not load', 'bank unavailable');
             if (decision.kind === 'complete') {
                 this.queue = [];
                 this.setStatus('Quest requirements ready');
@@ -173,7 +181,7 @@ export class QuestPreparation {
                 const supplied = this.environment.snapshot();
                 const { needs, output } = decision.plan;
                 const missing = (output ? [...needs, output] : needs).filter(need => stockOf(supplied, requirementKey(need)) < need.count);
-                if (missing.length) return this.fail(`Supplies still missing: ${missing.map(need => `${need.count} ${need.item}`).join(', ')}`);
+                if (missing.length) return this.fail(`Supplies still missing: ${missing.map(need => `${need.count} ${need.item}`).join(', ')}`, 'supplies missing');
                 this.reset();
                 return 'working';
             }
@@ -192,10 +200,15 @@ export class QuestPreparation {
                 if (this.interruption && !Scheduler.active?.aborted) {
                     const reason = this.interruption;
                     this.interruption = null;
-                    return this.fail(reason);
+                    return this.fail(reason, 'interrupted');
                 }
                 this.reset();
                 throw error;
+            }
+            if (error instanceof BankDepositError && error.retry && Bank.closePending()) {
+                const result = this.fail(error.message, 'provisioning failed');
+                this.retryDepositAt = this.environment.now() + 6000;
+                return result;
             }
             if (error instanceof SupplyStockError && this.plan?.settings.combatStyle === 'melee') {
                 for (const need of this.plan.needs) {
@@ -212,7 +225,9 @@ export class QuestPreparation {
                 return 'working';
             }
             if (error instanceof PreparationError) { this.reset(); this.setStatus(error.message); throw error; }
-            return this.fail(error instanceof Error ? error.message : String(error));
+            const category = error instanceof SupplyStockError ? 'supplier out of stock'
+                : error instanceof RetryPreparation ? error.category : 'provisioning failed';
+            return this.fail(error instanceof Error ? error.message : String(error), category);
         }
     }
 
@@ -236,16 +251,18 @@ export class QuestPreparation {
         this.generation++;
         this.activity.stop();
         this.plan = null;
+        this.retryDepositAt = 0;
         this.environment.invalidate();
         Sustain.set(null);
         this.options.restoreHooks?.();
     }
 
-    private fail(reason: string): QuestPreparationResult {
-        this.reset();
-        this.failures++;
+    private fail(reason: string, category: PreparationFailure): QuestPreparationResult {
+        const exhausted = ++this.failures >= 3;
+        if (!exhausted && !this.plan && category === 'bank unavailable') this.environment.invalidate();
+        else this.reset();
         this.setStatus(`Quest preparation attempt ${this.failures}/3: ${reason}`);
-        if (this.failures >= 3) throw new PreparationError(this.status);
+        if (exhausted) throw new PreparationError(this.status, category);
         return 'working';
     }
 
@@ -275,7 +292,7 @@ type SupplyStack = { id: number; count: number };
 
 async function withdrawWithPack(port: SupplyPort, carried: SupplyStack, ...stacks: SupplyStack[]): Promise<void> {
     for (const { id, count } of stacks) {
-        if (interrupted() || !await port.withdraw('#' + id, count)) throw new Error(`Could not withdraw #${id} for Legends preparation`);
+        if (interrupted() || !await port.withdraw('#' + id, count)) throw new Error(`Could not withdraw #${id} for quest preparation`);
     }
     await closeWithPack(port, [carried, ...stacks]);
 }
@@ -283,8 +300,42 @@ async function withdrawWithPack(port: SupplyPort, carried: SupplyStack, ...stack
 async function closeWithPack(port: SupplyPort, stacks: SupplyStack[]): Promise<void> {
     if (interrupted() || !await port.closeBank() || !await Execution.delayUntil(() => reader.inventorySnapshotReady()
         && stacks.every(s => Inventory.count(s.id, 'unnoted') === s.count), 4000)) {
-        throw new Error('Could not confirm Legends supplies after closing the bank');
+        throw new Error('Could not confirm quest supplies after closing the bank');
     }
+}
+
+async function prepareAgilityBatch(port: SupplyPort, plan: ActivityPlan): Promise<boolean> {
+    const gather = plan.id === 'quest-toad-legs';
+    const count = gather ? plan.output?.count : plan.needs.find(need => need.item === 'Toadflax')?.count;
+    if (!count || count > 2 || !await Bank.backpackReady() || !Bank.snapshotReady()
+        || Equipment.items().length || Bank.countById(TOAD_LEGS) || Bank.countById(TOADFLAX)) return false;
+    const held = (id: number) => Inventory.count(id, 'unnoted');
+    if (held(TOADFLAX) !== count) return false;
+    const herb = { id: TOADFLAX, count };
+    const legs = held(TOAD_LEGS);
+    if (gather) {
+        const toads = held(SWAMP_TOAD);
+        if (Bank.countById(VIAL) < count || Inventory.used() !== count + toads + legs || toads + legs > count) return false;
+        if (needsBankSlot(TOADFLAX, count)) {
+            const banked = Bank.countById(SWAMP_TOAD);
+            if (!banked || banked > count) return false;
+            await withdrawWithPack(port, herb, { id: SWAMP_TOAD, count: banked });
+        } else if (Bank.items().length === BANK_SLOTS - 1 && toads + legs > 0) {
+            await closeWithPack(port, [herb, { id: SWAMP_TOAD, count: toads }, { id: TOAD_LEGS, count: legs }]);
+        } else return false;
+        return true;
+    }
+    const water = held(WATER_VIAL);
+    const empty = held(VIAL);
+    const missing = count - water - empty;
+    if (Bank.items().length !== BANK_SLOTS - 1 || legs !== count || Inventory.used() !== count + legs + water + empty
+        || missing < 0 || Bank.countById(VIAL) < missing || !port.fillVials) return false;
+    if (missing && (interrupted() || !await port.withdraw('#' + VIAL, missing))) throw new Error('Could not withdraw agility vials');
+    await closeWithPack(port, [herb, { id: TOAD_LEGS, count }, { id: VIAL, count: count - water }, { id: WATER_VIAL, count: water }]);
+    if (water < count && (interrupted() || !await port.fillVials(count - water) || held(WATER_VIAL) !== count)) {
+        throw new Error('Could not fill agility vials');
+    }
+    return true;
 }
 
 async function topUpSkin(id: number, freshBucket = false): Promise<void> {
@@ -343,7 +394,7 @@ async function makePrayerRoom(port: SupplyPort, grass: number): Promise<boolean>
 }
 
 export async function makeLegendsBankRoom(port: SupplyPort): Promise<void> {
-    if (Inventory.contains(OBS_ID.BUCKET_OF_SAND, 'unnoted') && !interrupted()
+    if ((Inventory.contains(OBS_ID.BUCKET_OF_SAND, 'unnoted') || Inventory.contains(SNAPE_GRASS, 'unnoted')) && !interrupted()
         && bankShortfall(Bank.items().map(item => item.id), Inventory.items())) {
         await Bank.depositAllMatching((_, id) => QUEST_FOOD_ITEMS.some(item => item.id === id), port.log, 1, { stopOnStall: true });
     }
@@ -383,11 +434,12 @@ function gameEnvironment(log: (message: string) => void, wilderness: boolean): P
         bank: async allowHerbCleaning => {
             unsubscribe ??= BotHost.addFrameListener(observe);
             await exitPreparationActivity(log);
-            if (!(await supplies.bank())) throw new Error('Cannot open bank for quest preparation');
+            if (!(await supplies.bank())) throw new RetryPreparation('Cannot open bank for quest preparation', 'bank unavailable');
             if (allowHerbCleaning && await Bank.backpackReady()) await makeLegendsBankRoom(supplies);
             observe();
         },
         prepare: async plan => {
+            if ((plan.id === 'quest-toad-legs' || plan.id === 'quest-agility-potions') && await prepareAgilityBatch(supplies, plan)) return;
             if (plan.id === 'quest-glass-molten glass' && needsBankSlot(OBS_ID.SODA_ASH)
                 && Bank.countById(OBS_ID.BUCKET_OF_SAND) === 1 && Bank.countById(BUCKET)) {
                 return withdrawWithPack(supplies, { id: OBS_ID.SODA_ASH, count: 1 }, { id: OBS_ID.BUCKET_OF_SAND, count: 1 });
@@ -415,12 +467,12 @@ function gameEnvironment(log: (message: string) => void, wilderness: boolean): P
             }
             if (plan.id === 'quest-rune-axe' && plan.output?.id !== undefined) {
                 const axe = { id: plan.output.id, name: plan.output.item };
-                const result = await shopHuntSupply({ name: axe.name, choices: [axe], quantity: 1,
+                const result = await shopHuntSupply({ name: axe.name, choices: [axe], quantity: 1, useFullBalance: true,
                     stocked: async () => !!await pickOwnedArmour([axe]) }, log);
                 if (result.status === 'failed') {
-                    if (!result.unavailable) throw new PreparationError(result.reason);
+                    if (!result.unavailable) throw new PreparationError(result.reason, 'market verification');
                     await Execution.delayTicks(10);
-                    throw new Error(result.reason);
+                    throw new RetryPreparation(result.reason, 'market unavailable');
                 }
             }
         },

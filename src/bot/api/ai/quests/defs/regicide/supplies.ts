@@ -8,21 +8,12 @@ import { gatherBalls } from '../sheepshearer.js';
 import { RG_ITEM, RG_TILE, banked, carried, type RegicideItem } from './areas.js';
 import { RG_STAGE } from './journal.js';
 import { FOOD_FLOAT, QUEST_FOOD_ITEMS, carriedRations, drawQuestRations } from '../../food.js';
-import { PASS_ARROW_TARGET } from '../upass/areas.js';
-import { BOW_IDS, bowWorn } from '../upass/supplies.js';
+import { PASS_ARROW_TARGET, upassArea } from '../upass/areas.js';
+import { BOW_IDS, bowCarried, ropeShop, usableBows } from '../upass/supplies.js';
 import { ITEM_DB } from '../../../../../data/itemdb.js';
 import { nearestSpade } from '../fishingcontest/areas.js';
 
-const BOW_LEVELS: Readonly<Record<string, number>> = { oak: 5, willow: 20, maple: 30, yew: 40, magic: 50, ogre: 30 };
-
-export function usableBows(ranged: number): ReadonlySet<number> {
-    return new Set(ITEM_DB.filter(item => BOW_IDS.has(item.id) && ranged >= (BOW_LEVELS[item.obj.split('_')[0]!] ?? 1)).map(item => item.id));
-}
-
-export function bowCarried(snap: QuestSnapshot): boolean {
-    const usable = usableBows(snap.ranged ?? 99);
-    return bowWorn(snap) || [...snap.invIds ?? []].some(([id, count]) => count > 0 && usable.has(id));
-}
+export { bowCarried, usableBows };
 
 // Why: Tirannwn has one shop and no bank, and the way out is the Arandar palisade or the Underground Pass walked end to end, so everything the forest consumes is bought and drawn in Ardougne before the quest leaves the mainland.
 
@@ -165,6 +156,10 @@ export const RETURN_KIT: readonly Supply[] = KIT.filter(supply => RETURN_IDS.has
 export function sourceKit(snap: QuestSnapshot, kit: readonly Supply[] = KIT): QuestStep | null {
     for (const supply of kit) {
         if (supply.item.id === RG_ITEM.SHARK.id) {
+            if (snap.stage === RG_STAGE.SPOKEN_IORWERTH2 && snap.tile && carriedRations(snap) > supply.qty / 2) {
+                const stalled = snap.noProgress >= NO_PROGRESS_WARN && RG_TILE.ARDOUGNE_BANK.distanceTo(snap.tile) <= 3;
+                if (stalled || upassArea(snap.tile) === 'westardougne') continue;
+            }
             const food = drawQuestRations(snap, supply.qty, RG_TILE.ARDOUGNE_BANK);
             if (food) return food;
             continue;
@@ -206,7 +201,7 @@ export function sourceKit(snap: QuestSnapshot, kit: readonly Supply[] = KIT): Qu
                 kind: 'buy',
                 item: supply.item.name,
                 qty: supply.qty - have,
-                shop: supply.shop,
+                shop: supply.item.id === RG_ITEM.ROPE.id ? ropeShop(snap, supply.shop) : supply.shop,
                 estGp: supply.estGp
             });
         }

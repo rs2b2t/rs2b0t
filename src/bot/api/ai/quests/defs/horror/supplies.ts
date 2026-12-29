@@ -31,7 +31,7 @@ const SHOP_GP = 1_500;
 const FOOD_TARGET = FOOD_FLOAT;
 const FOOD_LOW = 4;
 /** What the errand legs carry: enough for a long walk. */
-const TRAVEL_FOOD = 4;
+export const TRAVEL_FOOD = 4;
 
 export const PLANKS_NEEDED = 2;
 /** 4 steel nails per plank, quest_horror.rs2 checks each half separately. */

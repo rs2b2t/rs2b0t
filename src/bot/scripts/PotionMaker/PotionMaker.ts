@@ -1,4 +1,7 @@
 import { TaskBot, type Task } from '../../api/bot/Bot.js';
+import { EventSignal } from '../../api/execution/EventSignal.js';
+import { ContinueDialog } from '../../api/tasks/ContinueDialog.js';
+import { ChatDialog } from '../../api/ui/dialogue/ChatDialog.js';
 import { Execution } from '../../api/execution/Execution.js';
 import { Game } from '../../api/game/Game.js';
 import { Inventory } from '../../api/inventory/Inventory.js';
@@ -14,6 +17,8 @@ import { BATCH, VIAL_OF_WATER_ID, type HerbDef, type SecondaryDef } from './Poti
 
 const BOOTH = { name: 'Bank booth', op: 'Use-quickly' };
 const MIXES_PER_TICK = 5;
+const MIX_ATTEMPTS = 12;
+const WITHDRAW_ATTEMPTS = 6;
 
 export const POTION_MAKER_SETTINGS: SettingsSchema = {
     potion: {
@@ -47,6 +52,8 @@ export default class PotionMaker extends TaskBot {
     private status = 'starting';
     private startedAt = Date.now();
     private xpAtStart = 0;
+    private stalledMix?: { ingredientId: number; remaining: number; failures: number };
+    private failedWithdraws = 0;
     private pendingBankGeneration: number | null = null;
 
     override async onStart(): Promise<void> {
@@ -70,6 +77,7 @@ export default class PotionMaker extends TaskBot {
         const { name, herb, secondary } = this.recipe;
         this.log(`Brewing ${name} with ${herb.name} and ${secondary.name} at the nearest bank`);
         this.add(
+            new ContinueDialog(),
             new RestockIngredients(this),
             new MakeUnfinished(this),
             new FinishPotions(this)
@@ -84,37 +92,66 @@ export default class PotionMaker extends TaskBot {
     }
 
     async mixBatch(ingredientId: number, solventId: number, description: string): Promise<boolean> {
-        let failures = 0;
+        const interrupted = () => !Game.sceneReady() || Bank.isOpen() || ChatDialog.canContinue() || EventSignal.pending();
         let mixed = 0;
-        for (;;) {
+        while (!interrupted()) {
             const items = Inventory.items();
             const ingredients = items.filter(item => item.id === ingredientId);
             const solvents = items.filter(item => item.id === solventId);
-            const pairs = Math.min(MIXES_PER_TICK, ingredients.length, solvents.length);
-            if (!pairs) {
+            const remaining = Math.min(ingredients.length, solvents.length);
+            if (!remaining) {
+                this.stalledMix = undefined;
                 if (mixed) this.log(`Mixed ${mixed} pairs of ${description}`);
                 return true;
             }
 
+            const stalled = this.stalledMix;
+            const failures = stalled?.ingredientId === ingredientId && stalled.remaining === remaining ? stalled.failures : 0;
+            const pairs = failures ? 1 : Math.min(MIXES_PER_TICK, remaining);
             let sent = 0;
             for (let i = 0; i < pairs; i++) {
-                if (await ingredients[i].useOn(solvents[i])) sent++;
+                const slot = (failures + i) % remaining;
+                if (await ingredients[slot].useOn(solvents[slot])) sent++;
             }
-            if (sent) await Execution.delayUntil(() => Inventory.countById(ingredientId) <= ingredients.length - sent, 3000);
-            else await Execution.delayTicks(1);
+            if (sent) await Execution.delayUntil(() => Inventory.countById(ingredientId) <= ingredients.length - sent || interrupted(), 3000);
+            if (interrupted()) return false;
             const made = ingredients.length - Inventory.countById(ingredientId);
             if (made > 0) {
                 Execution.noteProgress();
+                this.stalledMix = undefined;
                 mixed += made;
-                failures = 0;
                 continue;
             }
-            this.log(`No progress mixing ${description} (${++failures}/3)`);
-            if (failures === 3) {
+
+            const attempt = failures + 1;
+            this.stalledMix = { ingredientId, remaining, failures: attempt };
+            this.log(`No progress mixing ${description} (${attempt}/${MIX_ATTEMPTS}), ${remaining} pairs left`);
+            if (attempt >= MIX_ATTEMPTS) {
                 this.requestFinish(`could not mix ${description}`);
                 return false;
             }
+            this.setStatus(`retrying ${remaining} pairs of ${description}`);
+            await Execution.delayTicks(Math.min(attempt, 8));
+            if ((attempt === 3 || attempt === 8) && !interrupted() && Inventory.countById(ingredientId) === ingredients.length) {
+                if (await openNearestBank(this, 'refreshing the backpack')) await Bank.close();
+            }
+            return false;
         }
+        return false;
+    }
+
+    async withdraw(items: [id: number, name: string, count: number][]): Promise<boolean> {
+        for (const [id, name, count] of items) {
+            if (await Bank.withdrawXById(id, count)) continue;
+            await Bank.close();
+            if (!Game.sceneReady() || EventSignal.pending()) return false;
+            this.log(`could not withdraw ${name} (${++this.failedWithdraws}/${WITHDRAW_ATTEMPTS})`);
+            if (this.failedWithdraws >= WITHDRAW_ATTEMPTS) this.requestFinish(`could not withdraw ${name}`);
+            else await Execution.delayTicks(this.failedWithdraws);
+            return false;
+        }
+        this.failedWithdraws = 0;
+        return true;
     }
 
     async waitForDeposit(): Promise<boolean> {
@@ -164,8 +201,6 @@ export default class PotionMaker extends TaskBot {
 }
 
 class RestockIngredients implements Task {
-    private failedWithdraws = 0;
-
     constructor(private bot: PotionMaker) {}
 
     validate(): boolean {
@@ -197,11 +232,7 @@ class RestockIngredients implements Task {
         const batch = this.bot.batchSize();
         if (batch === 0) { this.bot.requestFinish('Potion target reached'); return; }
         if (this.bot.secondaryDef() && Bank.countById(herb.unfId) > 0) {
-            if (!(await Bank.withdrawXById(herb.unfId, batch))) {
-                if (++this.failedWithdraws >= 3) this.bot.requestFinish('could not withdraw unfinished potions');
-                return;
-            }
-            this.failedWithdraws = 0;
+            if (!(await this.bot.withdraw([[herb.unfId, 'unfinished potions', batch]]))) return;
             await Bank.close();
             return;
         }
@@ -214,23 +245,7 @@ class RestockIngredients implements Task {
             return;
         }
         const pairs = Math.min(batch, vialCount, herbCount);
-        if (!(await Bank.withdrawXById(VIAL_OF_WATER_ID, pairs))) {
-            this.bot.log(`ingredient withdrawal failed (${++this.failedWithdraws}/3)`);
-            if (this.failedWithdraws >= 3) {
-                this.bot.log('withdrawing vials of water failed three times — stopping');
-                this.bot.requestFinish('could not withdraw vials of water');
-            }
-            return;
-        }
-        if (!(await Bank.withdrawXById(herb.id, pairs))) {
-            this.bot.log(`ingredient withdrawal failed (${++this.failedWithdraws}/3)`);
-            if (this.failedWithdraws >= 3) {
-                this.bot.log(`withdrawing ${herb.name} failed three times — stopping`);
-                this.bot.requestFinish(`could not withdraw ${herb.name}`);
-            }
-            return;
-        }
-        this.failedWithdraws = 0;
+        if (!(await this.bot.withdraw([[VIAL_OF_WATER_ID, 'vials of water', pairs], [herb.id, herb.name, pairs]]))) return;
 
         if (!(await Bank.close())) {
             this.bot.log('bank would not close — retrying the trip');
@@ -269,8 +284,6 @@ class MakeUnfinished implements Task {
 }
 
 class FinishPotions implements Task {
-    private failedSecondaryWithdraws = 0;
-
     constructor(private bot: PotionMaker) {}
 
     validate(): boolean {
@@ -287,34 +300,24 @@ class FinishPotions implements Task {
         if (!herb || !secondary) {
             return;
         }
-        const bank = await openNearestBank(this.bot, `withdrawing ${secondary.name}`);
-        if (!bank) return;
-
-        if (!(await this.bot.waitForDeposit())) {
-            return;
-        }
-        if (!Bank.ready()) {
-            await Bank.close();
-            return;
-        }
-        const needed = Math.max(0, Math.min(BATCH, Inventory.countById(herb.unfId)) - Inventory.countById(secondary.id));
-        if (needed > 0 && Bank.countById(secondary.id) === 0) {
-            this.bot.log(`no ${secondary.name} in the bank — stopping at the booth holding the batch`);
-            await Bank.close();
-            this.bot.requestFinish(`no ${secondary.name} in the bank`);
-            return;
-        }
-        if (needed > 0 && !(await Bank.withdrawXById(secondary.id, needed))) {
-            await Bank.close();
-            this.bot.log(`could not withdraw ${secondary.name} (${++this.failedSecondaryWithdraws}/3)`);
-            if (this.failedSecondaryWithdraws >= 3) {
-                this.bot.log(`withdrawing ${secondary.name} failed three times — stopping`);
-                this.bot.requestFinish(`could not withdraw ${secondary.name}`);
+        let bank = null;
+        if (!Inventory.countById(secondary.id)) {
+            bank = await openNearestBank(this.bot, `withdrawing ${secondary.name}`);
+            if (!bank || !(await this.bot.waitForDeposit())) return;
+            if (!Bank.ready()) {
+                await Bank.close();
+                return;
             }
-            return;
+            const needed = Math.min(BATCH, Inventory.countById(herb.unfId));
+            if (Bank.countById(secondary.id) === 0) {
+                this.bot.log(`no ${secondary.name} in the bank — stopping at the booth holding the batch`);
+                await Bank.close();
+                this.bot.requestFinish(`no ${secondary.name} in the bank`);
+                return;
+            }
+            if (!(await this.bot.withdraw([[secondary.id, secondary.name, needed]]))) return;
         }
-        this.failedSecondaryWithdraws = 0;
-        if (!(await Bank.close())) {
+        if (Bank.isOpen() && !(await Bank.close())) {
             this.bot.log('bank would not close — retrying the trip');
             return;
         }
@@ -323,7 +326,9 @@ class FinishPotions implements Task {
         if (!(await this.bot.mixBatch(secondary.id, herb.unfId, `${secondary.name} with unfinished potions`))) return;
 
         this.bot.setStatus('banking finished potions');
-        if (!(await openBankAccess(bank, BOOTH, m => this.bot.log(`  ${m}`)))) {
+        if (!bank) {
+            if (!(await openNearestBank(this.bot))) return;
+        } else if (!(await openBankAccess(bank, BOOTH, m => this.bot.log(`  ${m}`)))) {
             this.bot.log('could not open the bank — retrying');
             return;
         }

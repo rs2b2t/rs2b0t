@@ -2,6 +2,7 @@ import { afterEach, expect, spyOn, test } from 'bun:test';
 import { reader, type LocSnapshot } from '#/bot/adapter/ClientAdapter.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
 import { Banking, openNearestBank } from '#/bot/api/bank/Banking.js';
+import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
 import { Loc } from '#/bot/api/locs/Locs.js';
@@ -79,6 +80,47 @@ test('visible Canifis booths cannot bypass Priest in Peril', async () => {
     expect(f.here()).toMatchObject({ x: 2616, z: 3332, level: 0 });
 });
 
+test.each([false, true])('leveler checks the distant unlisted Gnome booth before opening it (connected=%j)', async connected => {
+    const course = new Tile(2472, 3424, 1);
+    const booth = new Tile(2447, 3424, 1);
+    const grandTree = new Tile(2449, 3482, 1);
+    const map = new CollisionMap();
+    if (!connected) map.addLoc(40, 0, 1, map.sizeZ, 0, false);
+    let here = course;
+    let open = false;
+    const clicks: Tile[] = [];
+    const logs: string[] = [];
+    const patches = [
+        spyOn(reader, 'worldTile').mockImplementation(() => here),
+        spyOn(reader, 'locs').mockImplementation(() => {
+            const tile = here === course ? booth : grandTree.translate(0, 1);
+            return [{ id: 2213, typecode: 0, name: 'Bank booth', ops: ['Use-quickly'], tile, distance: tile.distanceTo(here) }];
+        }),
+        spyOn(reader, 'toLocal').mockImplementation((x, z) => ({ lx: x - here.x + 52, lz: z - here.z + 52 })),
+        spyOn(reader, 'collisionFlags').mockImplementation((x, z) => map.flags[CollisionMap.index(x, z)]),
+        spyOn(Navigator, 'findPath').mockImplementation(async (_from, to) => grandTree.equals(to)
+            ? { ok: true, cost: 100, waypoints: [], expanded: 1, hops: [] }
+            : { ok: false, reason: 'unreachable', expanded: 1 }),
+        spyOn(Traversal, 'walkResilient').mockImplementation(async tile => { here = Tile.from(tile); return true; }),
+        spyOn(Traversal, 'walkTo').mockResolvedValue(false),
+        spyOn(Loc.prototype, 'interact').mockImplementation(function (this: Loc) {
+            clicks.push(this.tile());
+            open = connected || here.equals(grandTree);
+            return open;
+        }),
+        spyOn(Execution, 'delayUntil').mockImplementation(async condition => condition()),
+        spyOn(reader, 'bankComId').mockImplementation(() => open ? 5382 : -1),
+        spyOn(reader, 'bankSnapshotReady').mockImplementation(() => open),
+        spyOn(Bank, 'setNoteMode').mockResolvedValue()
+    ];
+    restores.push(...patches.map(patch => () => patch.mockRestore()));
+    const opened = await gameSupplyPort(message => logs.push(message)).bank();
+    expect(opened, logs.join('\n')).toBe(true);
+    expect(clicks).toEqual([connected ? booth : grandTree.translate(0, 1)]);
+    expect(Traversal.walkTo).not.toHaveBeenCalled();
+    expect(Traversal.walkResilient).toHaveBeenCalledTimes(connected ? 0 : 1);
+});
+
 test.each([1, 68])('failed bank travel never clicks a distant visible booth at Fishing %i', async fishing => {
     fixture(40, fishing);
     const walk = spyOn(Traversal, 'walkResilient').mockResolvedValue(false);
@@ -119,6 +161,58 @@ test.each([
 
     expect(await Banking.open({ stand, log: message => logs.push(message) }), logs.join('\n')).toBe(opens);
     expect(clicks).toEqual(opens ? [stale, replacement] : [stale]);
+});
+
+test.each(['loaded', 'unloaded', 'unreachable', 'interrupted', 'count prompt'])('leveler tries Al Kharid after the Shantay dialogue stalls (%s)', async outcome => {
+    const shantay = new Tile(3308, 3120);
+    const alKharid = new Tile(3269, 3167);
+    let here = shantay;
+    let chat = false;
+    let resumed = false;
+    let open = false;
+    let continues = 0;
+    const walks: Tile[] = [];
+    const logs: string[] = [];
+    const patches = [
+        spyOn(reader, 'worldTile').mockImplementation(() => here),
+        spyOn(reader, 'locs').mockImplementation(() => here.equals(shantay)
+            ? [{ id: 2693, typecode: 0, name: 'Shantay chest', ops: ['Open'], tile: shantay.translate(1, 0), distance: 1 }]
+            : [{ id: 2213, typecode: 0, name: 'Bank booth', ops: ['Use-quickly'], tile: alKharid.translate(-1, 0), distance: 1 }]),
+        spyOn(Traversal, 'walkResilient').mockImplementation(async tile => {
+            walks.push(Tile.from(tile));
+            if (alKharid.equals(tile) && outcome === 'unreachable') return false;
+            here = Tile.from(tile);
+            return true;
+        }),
+        spyOn(Loc.prototype, 'interact').mockImplementation(function (this: Loc, op) {
+            chat = this.id === 2693 && op === 'Open';
+            resumed = false;
+            open = this.id === 2213 && op === 'Use-quickly';
+            return true;
+        }),
+        spyOn(reader, 'modals').mockImplementation(() => ({ main: open ? 5292 : -1, side: open ? 5063 : -1, chat: chat ? 1 : -1 })),
+        spyOn(reader, 'chatContinueComId').mockImplementation(() => chat && !resumed ? 2 : -1),
+        spyOn(Input, 'continueDialog').mockImplementation(() => {
+            resumed = true;
+            chat = ++continues === 1;
+            return true;
+        }),
+        spyOn(Execution, 'delayUntil').mockImplementation(async check => check()),
+        spyOn(EventSignal, 'pending').mockImplementation(() => outcome === 'interrupted' && resumed),
+        spyOn(reader, 'countDialogOpen').mockImplementation(() => outcome === 'count prompt' && resumed),
+        spyOn(reader, 'bankComId').mockImplementation(() => open ? 5382 : -1),
+        spyOn(reader, 'bankItems').mockReturnValue([]),
+        spyOn(reader, 'bankSnapshotReady').mockImplementation(() => open && outcome === 'loaded'),
+        spyOn(Bank, 'setNoteMode').mockResolvedValue()
+    ];
+    restores.push(...patches.map(patch => () => patch.mockRestore()));
+
+    const banked = await gameSupplyPort(message => logs.push(message)).bank();
+    expect(logs).toContain('bank: failed to Continue the object dialogue');
+    expect(logs).toContain('bank: object dialogue completed without opening the bank');
+    expect(banked, logs.join('\n')).toBe(outcome === 'loaded');
+    expect(walks).toEqual(outcome === 'interrupted' || outcome === 'count prompt' ? [shantay] : [shantay, alKharid]);
+    expect(Bank.setNoteMode).toHaveBeenCalledTimes(outcome === 'loaded' ? 1 : 0);
 });
 
 const respawnCases = [

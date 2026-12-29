@@ -70,11 +70,12 @@ const WARRIOR_FOOD_FLOOR = 2;
 const BRIDGE_KEEP = ['coins', 'pendant', 'boots of lightness', 'ice arrows', 'lever', ...IKOV_FOODS.map(name => name.toLowerCase())];
 const BOOTS_KEEP = [...BRIDGE_KEEP, 'candle', 'tinderbox', 'knife'];
 const BOOTS_TOOLS = [IKOV_OBJ.KNIFE, IKOV_OBJ.TINDERBOX, IKOV_OBJ.LIT_CANDLE, IKOV_OBJ.UNLIT_CANDLE];
+const FULL_BANK_TOOLS = [IKOV_OBJ.KNIFE, IKOV_OBJ.LIT_CANDLE];
 const BRIDGE_WORN = new Set(['boots of lightness', 'pendant of lucien']);
 
-function bridgeTrimStep(snap: QuestSnapshot): QuestStep | null {
+function bridgeTrimStep(snap: QuestSnapshot, needBoots: boolean): QuestStep | null {
     const trim = spilloverStep(snap, BOOTS_KEEP);
-    if (trim) return trim;
+    if (trim) return needBoots ? { ...trim, fullBankTools: FULL_BANK_TOOLS } : trim;
     if ([...snap.worn].some(name => !BRIDGE_WORN.has(name))) {
         return { kind: 'custom', name: 'remove equipment for the lava bridge', run: async () => {
             for (const item of Equipment.items()) {
@@ -269,7 +270,7 @@ export function decide(snap: QuestSnapshot, fletchingLevel?: number): QuestStep 
     if (!arrowsSecured(snap) || needBoots) {
         // Why: the boots and the lever are both on the far side of a bridge that fails at any non-negative weight, so that descent carries the crossing kit and no armour.
         if (needBoots || !southGateOpen()) {
-            const trim = bridgeTrimStep(snap);
+            const trim = bridgeTrimStep(snap, needBoots);
             if (trim) {
                 return trim;
             }
@@ -311,7 +312,11 @@ export const ikov: QuestModule = {
     food: 6,
     grind: ['Hobgoblin', 'Fire Warrior of Lesarkus', 'Lucien'],
     tools: IKOV_TOOLS,
-    fullBankTools: [IKOV_OBJ.KNIFE, IKOV_OBJ.LIT_CANDLE],
+    fullBankTools: snap => {
+        if (snap.journal === 'notStarted') return FULL_BANK_TOOLS;
+        if (snap.stage !== IKOV_STAGE.STARTED || heldOrBanked(snap, IKOV_OBJ.BOOTS)) return [];
+        return snap.wornIds?.has(IKOV_OBJ.PENDANT_LUCIEN) ? FULL_BANK_TOOLS : [...FULL_BANK_TOOLS, IKOV_OBJ.PENDANT_LUCIEN];
+    },
     // Why: the ice cavern and the hobgoblin camp are crowds the bank may not dress for; 0.55 left 38 hp against 3 level-42 attackers and the bot died at 12 roots.
     sustain: { foods: IKOV_FOODS, eatBelowHp: 0.75 },
     readProgress: async () => {

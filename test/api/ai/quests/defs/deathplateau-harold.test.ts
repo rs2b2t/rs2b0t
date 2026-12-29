@@ -1,8 +1,9 @@
-import { expect, test } from 'bun:test';
-import { decide, DP_STAGE, readDeathPlateauProgress } from '#/bot/api/ai/quests/defs/deathplateau/index.js';
-import { gambleWithHarold, giveAleToHarold } from '#/bot/api/ai/quests/defs/deathplateau/harold.js';
+import { afterEach, expect, test } from 'bun:test';
+import { deathplateau, decide, DP_STAGE, readDeathPlateauProgress } from '#/bot/api/ai/quests/defs/deathplateau/index.js';
+import { giveAleToHarold } from '#/bot/api/ai/quests/defs/deathplateau/harold.js';
 import { DEATH_DICE_MAIN } from '#/bot/api/ai/quests/defs/deathplateau/areas.js';
 import { actions, reader } from '#/bot/adapter/ClientAdapter.js';
+import { AbstractBot } from '#/bot/api/bot/Bot.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
 import { Inventory, InvItem } from '#/bot/api/inventory/Inventory.js';
@@ -10,7 +11,13 @@ import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
 import { Quests } from '#/bot/api/ui/questlog/Quests.js';
 import { Modals } from '#/bot/api/ui/widgets/Modals.js';
 import { Input } from '#/bot/input/Input.js';
+import { RandomEvents } from '#/bot/runtime/randomevents/RandomEvents.js';
+import { Scheduler } from '#/bot/runtime/Scheduler.js';
+import { ScriptContext } from '#/bot/runtime/ScriptContext.js';
+import { Supervisor } from '#/bot/runtime/Supervisor.js';
 import { stubProps } from '../../../../lib/stubSingletons.js';
+
+afterEach(() => deathplateau.onStart?.());
 
 test('withdraws a known banked ale before visiting Tostig', () => {
     const step = decide({
@@ -130,14 +137,20 @@ test('giving one of two ales ends the handoff without offering a second drink', 
     }
 });
 
-test('a resumed dice game settles from the purse when the panel says the player lost', async () => {
-    let coins = 40;
+const haroldTile = { x: 2905, z: 3540, level: 1 };
+
+async function playDice(coins: number, settle: (round: number) => 'win' | 'loss' | 'iou' | 'unsettled') {
+    const step = decide({
+        journal: 'inProgress', progress: { stage: DP_STAGE.GIVEN_ALE, flags: new Set() },
+        inv: new Map([['coins', coins]]), worn: new Set(), bankCoins: 0, noProgress: 0,
+        bankKnown: true, freeSlots: 1, tile: haroldTile
+    });
+    if (step.kind !== 'custom') throw new Error('expected gamble step');
     let phase = 'menu';
     let iou = false;
     const bets: number[] = [];
     const paper = new InvItem({ id: 3103, count: 1, name: 'Iou', slot: 1, comId: 3214, ops: [] });
     const restores = [
-        stubProps(Game, { tile: () => ({ x: 2905, z: 3539, level: 1 }) }),
         stubProps(Inventory, { items: () => iou ? [paper] : [], count: () => coins }),
         stubProps(ChatDialog, {
             isOpen: () => phase === 'menu', canContinue: () => false,
@@ -145,6 +158,7 @@ test('a resumed dice game settles from the purse when the panel says the player 
             chooseOption: async () => { phase = 'count'; return true; }
         }),
         stubProps(reader, {
+            worldTile: () => haroldTile,
             countDialogOpen: () => phase === 'count',
             modals: () => ({ main: ['roll', 'verdict'].includes(phase) ? DEATH_DICE_MAIN : -1, chat: -1, side: -1 }),
             mainModalTexts: () => ['You lose!'],
@@ -157,8 +171,10 @@ test('a resumed dice game settles from the purse when the panel says the player 
             answerCountDialog: stake => { bets.push(stake); phase = 'roll'; return true; },
             ifButton: () => {
                 phase = 'verdict';
-                if (bets.length === 1) coins += bets[0]!;
-                else iou = true;
+                const result = settle(bets.length);
+                if (result === 'win') coins += bets.at(-1)!;
+                if (result === 'loss') coins -= bets.at(-1)!;
+                iou = result === 'iou';
                 return true;
             },
             pauseButton: () => { phase = 'menu'; return true; }
@@ -166,9 +182,49 @@ test('a resumed dice game settles from the purse when the panel says the player 
         stubProps(Execution, { delayTicks: async () => {}, delayUntil: async check => check() })
     ];
     try {
-        expect(await gambleWithHarold(() => {})).toBe(true);
-        expect(bets).toEqual([40, 61]);
+        return { ok: await step.run(() => {}), bets, coins };
     } finally {
         for (const restore of restores.reverse()) restore();
+    }
+}
+
+test('a resumed dice game settles from the purse when the panel says the player lost', async () => {
+    expect(await playDice(40, round => round === 1 ? 'win' : 'iou')).toMatchObject({ ok: true, bets: [40, 61] });
+});
+
+test('only settled stakes carry over to retries in the same quest run', async () => {
+    expect((await playDice(2000, round => round === 1 ? 'loss' : 'unsettled')).bets).toEqual([101, 202]);
+    expect((await playDice(1899, () => 'unsettled')).bets).toEqual([202]);
+    deathplateau.onStart?.();
+    expect((await playDice(2000, () => 'unsettled')).bets).toEqual([101]);
+});
+
+test('only settled bets count as watchdog progress during 17 minutes of gambling with Harold', async () => {
+    let now = 1_000_000;
+    const ctx = new ScriptContext();
+    const bot = new class extends AbstractBot { loop(): void {} }();
+    const restores = [
+        stubProps(performance, { now: () => now }),
+        stubProps(reader, { worldTile: () => haroldTile }),
+        stubProps(RandomEvents, { detect: () => null }),
+        stubProps(Scheduler, { active: ctx })
+    ];
+    Supervisor.resetProgress();
+    try {
+        expect(Supervisor.intercept(ctx, bot)).toBeNull();
+        const result = await playDice(5000, round => {
+            now += 40_800;
+            return round > 5 && round % 2 === 0 ? 'win' : 'loss';
+        });
+        expect(result.bets).toHaveLength(25);
+        expect(result.ok).toBe(false);
+        expect(Supervisor.intercept(ctx, bot)).toBeNull();
+
+        now += 600_001;
+        expect((await playDice(result.coins, () => 'unsettled')).ok).toBe(false);
+        expect(Supervisor.intercept(ctx, bot)?.label).toBe('watchdog recovery');
+    } finally {
+        for (const restore of restores.reverse()) restore();
+        Supervisor.resetProgress();
     }
 });

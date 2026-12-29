@@ -1,5 +1,5 @@
 import { findSceneTarget } from '../../../walking/Reach.js';
-import type { WorldTile } from '../../../../adapter/ClientAdapter.js';
+import { reader, type WorldTile } from '../../../../adapter/ClientAdapter.js';
 import { Execution } from '../../../execution/Execution.js';
 import { EventSignal } from '../../../execution/EventSignal.js';
 import { Game } from '../../../game/Game.js';
@@ -8,10 +8,12 @@ import { Bank } from '../../../bank/Bank.js';
 import { Equipment } from '../../../equipment/Equipment.js';
 import { Inventory } from '../../../inventory/Inventory.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
+import { ChatDialog } from '../../../ui/dialogue/ChatDialog.js';
 import { Shop } from '../../../shop/Shop.js';
-import { bankDistance, nearestBanks } from '../../../bank/BankLocations.js';
-import { Banking } from '../../../bank/Banking.js';
+import { bankDistance, bankTile, nearestBank, nearestBanks } from '../../../bank/BankLocations.js';
+import { Banking, NEARBY_BANK_RADIUS, seersCountersBlocked } from '../../../bank/Banking.js';
 import { Navigator } from '../../../../event/webwalk/Navigator.js';
+import { WalkExecutor } from '../../../../event/webwalk/WalkExecutor.js';
 import { GroundItems } from '../../../grounditems/GroundItems.js';
 import { Locs } from '../../../locs/Locs.js';
 import { Npcs } from '../../../npcs/Npcs.js';
@@ -58,14 +60,30 @@ async function reachableBank(from: WorldTile, log: (m: string) => void): Promise
 export async function openBankLeg(noBankMsg: string, override: Tile | undefined, log: (m: string) => void): Promise<boolean> {
     if (!(await leavePothole(log))) return false;
     const here = Game.tile();
-    const bankTile = override ?? (here ? await reachableBank(here, log) : undefined);
-    if (!bankTile) {
+    const stand = override ?? (here ? await reachableBank(here, log) : undefined);
+    if (!stand) {
         log(noBankMsg);
         return false;
     }
     // Why: Banking.open honours Shantay's Bank chest (plus its continue) and other non-booth access.
     // Why: hardcoding "Bank booth" / Use-quickly looped forever at Shantay during Tourist Trap buys.
-    return Banking.open({ stand: bankTile, log });
+    if (await Banking.open({ stand, log })) return true;
+    if (!override) {
+        const now = Game.tile();
+        if (!now || !stand.equals(bankTile('Seers'))) return false;
+        if (WalkExecutor.lastOutcome !== 'failed' && WalkExecutor.lastOutcome !== 'unreachable') return false;
+        if (EventSignal.pending({ includeHandling: true }) || reader.countDialogOpen() || ChatDialog.isOpen()) return false;
+        if (Bank.isOpen() || Bank.closePending()) return false;
+        if (!seersCountersBlocked(now)) return false;
+        log('Cannot reach any Seers counter. Trying the Catherby bank');
+        return Banking.open({ stand: bankTile('Catherby'), preferNearby: false, log });
+    }
+    if (!here || bankDistance(here, override) <= NEARBY_BANK_RADIUS) return false;
+    if (!ChatDialog.isOpen() || EventSignal.pending()) return false;
+    const local = nearestBank(here);
+    if (!local?.access || bankDistance(here, local.tile) > NEARBY_BANK_RADIUS) return false;
+    log(`bank: ${local.name} dialogue stalled, trying the quest bank at ${override}`);
+    return Banking.open({ stand: override, preferNearby: false, log });
 }
 
 // Why: `distanceTo` is a plan distance, so the floor below a first-storey shop reads as 4 tiles from it (the Magic Guild counter was directly overhead while the step failed 23 times).
@@ -244,7 +262,7 @@ export async function executeStep(step: QuestStep, hops: LadderHop[], log: (m: s
                 return step.keep.some(k => step.exactKeep ? n === k.toLowerCase() : n.includes(k.toLowerCase()));
             };
             let ok = await Bank.backpackReady(undefined, log);
-            if (ok && step.fullBankTools) ok = await drawToolsForBankSpace(step.fullBankTools, keepIds);
+            if (ok && (step.fullBankTools || step.fullBankKeep || step.fullBankFallback)) ok = await drawToolsForBankSpace(step, keepIds, kept);
             if (ok) {
                 await Bank.depositAllMatching((name, id) => !kept(name, id), log);
                 ok = await Bank.backpackReady(undefined, log)

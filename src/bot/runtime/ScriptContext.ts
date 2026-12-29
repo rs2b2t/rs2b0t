@@ -1,3 +1,5 @@
+import { bus } from '../api/events/EventBus.js';
+
 export class ScriptAborted extends Error {
     constructor() {
         super('script stopped');
@@ -118,6 +120,9 @@ export class ScriptContext {
         this.nextLoopAt += pausedFor;
         this.state = 'running';
         this.progress();
+        if (this.startupComplete && this.loopHeldAt === null) {
+            bus.emit('script.loopResumed', { heldMs: pausedFor, event: null });
+        }
     }
 
     abortWaiters(): void {

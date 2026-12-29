@@ -1,14 +1,19 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import Tile from '#/bot/geometry/Tile.js';
-import { reader, type WorldTile } from '#/bot/adapter/ClientAdapter.js';
+import { actions, reader, type WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import { QuestEngine, type QuestHost } from '#/bot/api/ai/quests/engine/QuestEngine.js';
 import { QuestBankReset } from '#/bot/api/ai/quests/engine/recovery.js';
+import { NO_PROGRESS_WARN } from '#/bot/api/ai/quests/engine/watchdog.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { Loc } from '#/bot/api/locs/Locs.js';
 import { itemName } from '#/bot/data/itemName.js';
 import { SHOP_DB } from '#/bot/data/shopdb.js';
 import type { QueueRow } from '#/bot/api/ai/quests/engine/queue.js';
 import { runemysteries } from '#/bot/api/ai/quests/defs/runemysteries.js';
+import { deathplateau } from '#/bot/api/ai/quests/defs/deathplateau/index.js';
+import { DS_LOC, DS_NPC } from '#/bot/api/ai/quests/defs/dragonslayer/areas.js';
+import { dragonslayer } from '#/bot/api/ai/quests/defs/dragonslayer/index.js';
+import { DEATH_DICE_MAIN } from '#/bot/api/ai/quests/defs/deathplateau/areas.js';
 import { CB_QUEST, CB_TILE } from '#/bot/api/ai/quests/defs/chompybird/areas.js';
 import { CookState } from '#/bot/api/ai/quests/defs/chompybird/cook.js';
 import * as chompyDialogue from '#/bot/api/ai/quests/defs/chompybird/dialogue.js';
@@ -28,7 +33,9 @@ import { HeroConfig } from '#/bot/api/ai/quests/defs/heroquest/config.js';
 import { readHeroQuestProgress, resetHeroQuestProgress } from '#/bot/api/ai/quests/defs/heroquest/journal.js';
 import { ArravConfig } from '#/bot/api/ai/quests/defs/shieldofarrav/config.js';
 import { resetGangCache } from '#/bot/api/ai/quests/defs/shieldofarrav/index.js';
+import { SV_TILE } from '#/bot/api/ai/quests/defs/shilo/areas.js';
 import { IKOV_TILE } from '#/bot/api/ai/quests/defs/ikov/areas.js';
+import { resetLegendsProgress } from '#/bot/api/ai/quests/defs/legends/journal.js';
 import * as dungeon from '#/bot/api/ai/quests/defs/ikov/dungeon.js';
 import { AbstractBot } from '#/bot/api/bot/Bot.js';
 import { RandomEvents } from '#/bot/runtime/randomevents/RandomEvents.js';
@@ -39,16 +46,23 @@ import { Supervisor } from '#/bot/runtime/Supervisor.js';
 import { PartnerCoordinator } from '#/bot/scripts/AIOQuester/partnerships.js';
 import { WalkOut } from '#/bot/api/ai/quests/exec/walkout.js';
 import * as primitives from '#/bot/api/ai/quests/exec/primitives.js';
+import * as questSteps from '#/bot/api/ai/quests/exec/steps.js';
 import { item } from '../startup-bank.fixture.js';
 import { RG_NPC, RG_TILE } from '#/bot/api/ai/quests/defs/regicide/areas.js';
+import * as regicidePass from '#/bot/api/ai/quests/defs/regicide/pass.js';
 import * as pockets from '#/bot/api/ai/quests/defs/regicide/pockets.js';
 import { REGICIDE, RG_STAGE } from '#/bot/api/ai/quests/defs/regicide/journal.js';
 import { decide as decidePass, upass } from '#/bot/api/ai/quests/defs/upass/index.js';
 import { UP_TILE } from '#/bot/api/ai/quests/defs/upass/areas.js';
+import * as pass from '#/bot/api/ai/quests/defs/upass/pass.js';
 import { TO_RAILINGS } from '#/bot/api/ai/quests/defs/upass/railings.js';
 import { doric } from '#/bot/api/ai/quests/defs/doric.js';
 import { goblinMailGatherStep } from '#/bot/api/ai/quests/defs/goblindiplomacy.js';
 import * as bones from '#/bot/api/ai/quests/defs/watchtower/bones.js';
+import { Fight, Retreat } from '#/bot/api/combat/hunting/combat.js';
+import { gapTo } from '#/bot/api/combat/hunting/logic.js';
+import * as hunting from '#/bot/api/combat/hunting/supply.js';
+import { GroundItem } from '#/bot/api/grounditems/GroundItems.js';
 import * as workshop from '#/bot/api/ai/quests/defs/elementalworkshop/workshop.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
 import { Banking } from '#/bot/api/bank/Banking.js';
@@ -59,13 +73,16 @@ import { Game } from '#/bot/api/game/Game.js';
 import { Inventory, InvItem } from '#/bot/api/inventory/Inventory.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { Shop } from '#/bot/api/shop/Shop.js';
+import { expectedStock, TICK_MS } from '#/bot/api/shop/StockModel.js';
 import { Quests } from '#/bot/api/ui/questlog/Quests.js';
+import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
 import { Modals } from '#/bot/api/ui/widgets/Modals.js';
 import { GameMessages } from '#/bot/api/chatbox/gameMessages.js';
 import { Sustain } from '#/bot/api/sustain/Sustain.js';
 import { Reach } from '#/bot/api/walking/Reach.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { Input } from '#/bot/input/Input.js';
+import { DirectNavigator } from '#/bot/event/webwalk/DirectNavigator.js';
 import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
 import { Navigator } from '#/bot/event/webwalk/Navigator.js';
 
@@ -247,7 +264,7 @@ test('Regicide still recovers when the messenger never arrives', async () => {
     expect(state.now - start).toBeGreaterThanOrEqual(720_000);
     expect(state.now - start).toBeLessThan(900_000);
     expect(engine['traces'].get('regicide')).toMatchObject([{ ok: false }]);
-    expect(incidents).toMatchObject([{ stage: 0, step: "wait for the King's messenger" }]);
+    expect(incidents).toMatchObject([{ stage: 0, step: "wait for the King's messenger", reason: expect.stringContaining('log back in after completing Underground Pass') }]);
     expect(engine['recovery']?.mode).toBe('refresh');
 });
 
@@ -656,6 +673,135 @@ test('Regicide recovers repeated soldier failures across unreadable journal page
     expect(engine['recovery']?.mode).toBe('refresh');
 });
 
+test('Regicide stage 11 buys the two missing ropes at Port Khazard when Aemad supplies none', async () => {
+    const { engine, state, host } = fixture();
+    state.picked = new Set(['regicide']);
+    engine['bankKnown'] = true;
+    engine['freshened'].add('regicide');
+    host.automaticRecovery = () => true;
+    const reasons: string[] = [];
+    host.reportQuest = event => { reasons.push(event.reason); };
+    let here = new Tile(2615, 3294);
+    const khazard = new Tile(2641, 3171);
+    const pack = [1275, 843, 3224, 1931, 3220, 3230, 590, 233, 952, 1893, 987, 405, 1891, 1891, 1891, 1891, 954, 995, 882]
+        .map((id, slot) => ({ ...item(id, itemName(id), slot), count: id === 995 ? 781 : id === 882 ? 3 : 1 }));
+    let visits = 0;
+    const spies = [
+        spyOn(Quests, 'status').mockImplementation(name => name === REGICIDE ? 'inProgress' : 'complete'),
+        spyOn(Quests, 'journal').mockResolvedValue(['Lord Iorwerth has given me a book.']),
+        spyOn(Game, 'tile').mockImplementation(() => here),
+        spyOn(Game, 'autoRetaliateOn').mockReturnValue(true),
+        spyOn(WalkOut, 'bankRoute').mockResolvedValue('routable'),
+        spyOn(reader, 'inventory').mockReturnValue(pack),
+        spyOn(Inventory, 'items').mockImplementation(() => pack.map(i => new InvItem(i))),
+        spyOn(Inventory, 'free').mockImplementation(() => 28 - pack.length),
+        spyOn(Equipment, 'items').mockReturnValue([new InvItem(item(1305, itemName(1305), 3))]),
+        spyOn(Traversal, 'walkResilient').mockImplementation(async dest => {
+            here = Tile.from(dest);
+            return true;
+        }),
+        spyOn(Shop, 'open').mockImplementation(async npc => {
+            state.now += 780;
+            return here.equals(khazard) ? SHOP_DB.khazardshop.keepers.includes(npc) && ++visits > 1 : npc === 'Aemad';
+        }),
+        spyOn(Shop, 'buy').mockImplementation(async (name, qty) => {
+            if (!here.equals(khazard) || name !== 'Rope') return 0;
+            for (let i = 0; i < qty; i++) pack.push(item(954, name, pack.length));
+            return qty;
+        })
+    ];
+    restores.push(...spies.map(spy => () => spy.mockRestore()));
+
+    for (let i = 0; i < 12 && !reasons.length && Inventory.count(954) === 1; i++) await engine.execute();
+    expect(engine['traces'].get('regicide')).toMatchObject([
+        ...Array(NO_PROGRESS_WARN).fill({ step: 'buy 2× Rope from Aemad', ok: false }),
+        { step: 'buy 2× Rope from Shop keeper', ok: false },
+        { step: 'buy 2× Rope from Shop keeper', ok: true }
+    ]);
+    expect(reasons).toEqual([]);
+    expect(Inventory.count(954)).toBe(3);
+});
+
+test('Regicide resumes stage 11 through West Ardougne when the shark top-up keeps failing', async () => {
+    const { engine, state, host } = fixture();
+    state.picked = new Set(['regicide']);
+    engine['freshened'].add('regicide');
+    state.bankOpen = true;
+    host.automaticRecovery = () => true;
+    const incidents: string[] = [];
+    host.reportQuest = event => { incidents.push(event.reason); };
+    let reads = 0;
+    let tile = RG_TILE.ARDOUGNE_BANK;
+    const pack = [995, 1275, 843, 3224, 1931, 3220, 3230, 954, 954, 882, 590, 233, 952, 385, 385, 385, 385, 385]
+        .map((id, slot) => ({ ...item(id, itemName(id), slot), count: id === 995 ? 908 : id === 882 ? 2 : 1 }));
+    const draw = spyOn(Bank, 'withdrawXById').mockResolvedValue(false);
+    const crossing = spyOn(regicidePass, 'enterTirannwn').mockImplementation(async () => {
+        tile = tile === RG_TILE.ARDOUGNE_BANK ? UP_TILE.WALL_GATE_WEST : UP_TILE.AREA1_LANDING;
+        return true;
+    });
+    const spies = [
+        draw, crossing,
+        spyOn(Quests, 'status').mockImplementation(name => name === REGICIDE ? 'inProgress' : 'complete'),
+        spyOn(Quests, 'journal').mockImplementation(async () => ++reads % 2 ? ['Lord Iorwerth has given me a book.'] : []),
+        spyOn(Game, 'tile').mockImplementation(() => tile),
+        spyOn(Game, 'autoRetaliateOn').mockReturnValue(true),
+        spyOn(WalkOut, 'bankRoute').mockResolvedValue('routable'),
+        spyOn(Bank, 'items').mockReturnValue([{ ...item(385, 'Shark', 0), count: 349 }]),
+        spyOn(reader, 'inventory').mockReturnValue(pack),
+        spyOn(Inventory, 'items').mockReturnValue(pack.map(slot => new InvItem(slot))),
+        spyOn(Inventory, 'free').mockReturnValue(28 - pack.length),
+        spyOn(Equipment, 'items').mockReturnValue([new InvItem(item(1305, itemName(1305), 3))])
+    ];
+    restores.push(...spies.map(spy => () => spy.mockRestore()));
+
+    for (let i = 0; i < 20 && !incidents.length && crossing.mock.calls.length < 2; i++) await engine.execute();
+    expect(draw).toHaveBeenCalledWith(385, 3);
+    expect(incidents).toEqual([]);
+    expect(draw).toHaveBeenCalledTimes(NO_PROGRESS_WARN);
+    expect(tile).toEqual(UP_TILE.AREA1_LANDING);
+});
+
+test('Regicide attempts the temple doors after a long unicorn tunnel crossing and still detects a stall on the shelf', async () => {
+    const { engine, state, host } = fixture();
+    state.picked = new Set(['regicide']);
+    host.automaticRecovery = () => true;
+    const incidents: Parameters<NonNullable<QuestHost['reportQuest']>>[0][] = [];
+    host.reportQuest = event => { incidents.push(event); };
+    let tile = new Tile(2419, 9672);
+    const pack = [995, 1275, 843, 3224, 1931, 3220, 405, 405, 3230, 1971, 882, 590, 233, 952, 1917, 954, 954, ...Array<number>(7).fill(385)]
+        .map((id, slot) => ({ ...item(id, itemName(id), slot), count: id === 995 ? 381 : id === 882 ? 2 : 1 }));
+    const crossing = spyOn(regicidePass, 'enterTirannwn').mockResolvedValue(true);
+    const walk = spyOn(pass, 'travelTo').mockResolvedValue(false);
+    const spies = [
+        crossing, walk,
+        spyOn(Quests, 'status').mockImplementation(name => name === REGICIDE ? 'inProgress' : 'complete'),
+        spyOn(Quests, 'journal').mockResolvedValue(['Lord Iorwerth has given me a book.']),
+        spyOn(Game, 'tile').mockImplementation(() => tile),
+        spyOn(Game, 'autoRetaliateOn').mockReturnValue(true),
+        spyOn(reader, 'inventory').mockReturnValue(pack),
+        spyOn(Inventory, 'items').mockReturnValue(pack.map(slot => new InvItem(slot))),
+        spyOn(Inventory, 'free').mockReturnValue(28 - pack.length),
+        spyOn(Equipment, 'items').mockReturnValue([new InvItem(item(1305, itemName(1305), 3))])
+    ];
+    restores.push(...spies.map(spy => () => spy.mockRestore()));
+
+    await engine.execute();
+    tile = UP_TILE.AREA2_LANDING;
+    await engine.execute();
+    crossing.mockRestore();
+    tile = UP_TILE.UNICORN_TUNNEL_RETURN;
+    state.now += 300_001;
+    await engine.execute();
+    expect(incidents).toEqual([]);
+    expect(walk).toHaveBeenCalledWith(UP_TILE.TEMPLE_DOOR, 3, expect.any(Function));
+    tile = UP_TILE.TEMPLE_DOOR;
+    state.now += 300_001;
+    await engine.execute();
+    expect(incidents).toMatchObject([{
+        stage: 11, step: 'walk the Underground Pass to the Well of Voyage', reason: 'five minutes without quest, inventory or combat progress'
+    }]);
+});
+
 test('Regicide attempts mining after a long quarry crossing and still recovers if mining stalls', async () => {
     const { engine, state, host } = fixture();
     state.picked = new Set(['regicide']);
@@ -736,6 +882,142 @@ test('Elemental Workshop attempts the Battered key withdrawal after a long scan 
     state.now += 300_001;
     await engine.execute();
     expect(incidents).toMatchObject([{ stage: 3, step: 'withdraw Battered key×1', reason: 'five minutes without quest, inventory or combat progress' }]);
+});
+
+test('Legends stage 25 attempts the coin withdrawal after a long scan and still detects a stall at Shilo bank', async () => {
+    const { engine, state, host } = fixture();
+    state.picked = new Set(['legends']);
+    state.bankCoins = 244_513;
+    host.automaticRecovery = () => true;
+    const incidents: Parameters<NonNullable<QuestHost['reportQuest']>>[0][] = [];
+    host.reportQuest = event => { incidents.push(event); };
+    let here = new Tile(2915, 3274);
+    const pack = [139, 139, 139, 139, 231, 231].map((id, slot) => new InvItem(item(id, itemName(id), slot)));
+    const withdraw = spyOn(Bank, 'withdrawXById').mockResolvedValue(false);
+    const spies = [
+        withdraw,
+        spyOn(Quests, 'points').mockReturnValue(107),
+        spyOn(Quests, 'status').mockImplementation(name => name === 'Legends Quest' ? 'inProgress' : 'complete'),
+        spyOn(Quests, 'journal').mockResolvedValue(['I can now try to grow a Yommi tree.']),
+        spyOn(Game, 'tile').mockImplementation(() => here),
+        spyOn(Inventory, 'items').mockReturnValue(pack),
+        spyOn(Inventory, 'free').mockReturnValue(28 - pack.length),
+        spyOn(Equipment, 'items').mockReturnValue([1159, 1305, 1127, 1191, 1093].map((id, slot) => new InvItem(item(id, itemName(id), slot)))),
+        spyOn(Banking, 'open').mockImplementationOnce(async () => {
+            state.now += 451_710;
+            here = new Tile(2852, 2954);
+            state.bankOpen = true;
+            return true;
+        }),
+        spyOn(WalkOut, 'bankRoute').mockResolvedValue('routable')
+    ];
+    restores.push(resetLegendsProgress, ...spies.map(spy => () => spy.mockRestore()));
+
+    await engine.execute();
+    expect(engine['traces'].get('legends')).toMatchObject([{ step: 'check the bank', ok: true, ms: 451_710 }]);
+    state.now += 1_537;
+    await engine.execute();
+    expect(incidents).toEqual([]);
+    expect(withdraw).toHaveBeenCalledWith(995, 5_000);
+    here = new Tile(2853, 2954);
+    state.now += 300_001;
+    await engine.execute();
+    expect(incidents).toMatchObject([{ stage: 25, step: 'withdraw Coins×5000', reason: 'five minutes without quest, inventory or combat progress' }]);
+});
+
+test('Shilo retries tomb entry after the long return from restocking and still recovers at blocked palms', async () => {
+    const { engine, state, host } = fixture();
+    const id = 'zombiequeen';
+    state.picked = new Set([id]);
+    engine['bankKnown'] = true;
+    engine['freshened'].add(id);
+    host.automaticRecovery = () => true;
+    const incidents: Parameters<NonNullable<QuestHost['reportQuest']>>[0][] = [];
+    host.reportQuest = event => { incidents.push(event); };
+    const food = QuestFood.name;
+    restores.push(() => { QuestFood.name = food; });
+    QuestFood.name = 'Shrimps';
+    let here = SV_TILE.ARDOUGNE_BANK;
+    const pack = [995, 405, 1755, 2347, 611, ...Array<number>(8).fill(315)];
+    const click = spyOn(Loc.prototype, 'interact').mockReturnValue(false);
+    const spies = [
+        click,
+        spyOn(Quests, 'status').mockImplementation(name => name === 'Shilo Village' ? 'inProgress' : 'complete'),
+        spyOn(Quests, 'journal').mockResolvedValue(["The lock is made out of bone. I've placed three bones. A skeletal Nazastarool appeared."]),
+        spyOn(Inventory, 'items').mockReturnValue(pack.map((id, slot) => new InvItem({ ...item(id, itemName(id), slot), count: id === 995 ? 3956 : 1 }))),
+        spyOn(Equipment, 'items').mockReturnValue([616, 1329, 1121, 1073].map((id, slot) => new InvItem(item(id, itemName(id), slot)))),
+        spyOn(Game, 'autoRetaliateOn').mockReturnValue(true),
+        spyOn(Game, 'tile').mockImplementation(() => here),
+        spyOn(reader, 'worldTile').mockImplementation(() => here),
+        spyOn(reader, 'locs').mockImplementation(() => here === SV_TILE.ARDOUGNE_BANK ? [] : [
+            { id: 1, typecode: 0, name: 'Palm tree', ops: ['Search'], tile: SV_TILE.PALM_TREES, distance: 1 }
+        ]),
+        spyOn(Traversal, 'walkResilient').mockImplementationOnce(async () => {
+            here = new Tile(2914, 3091);
+            state.now += 401_443;
+            return true;
+        }).mockResolvedValue(true)
+    ];
+    restores.push(...spies.map(spy => () => spy.mockRestore()));
+
+    const step = "enter Rashiliyia's tomb";
+    await engine.execute();
+    expect(engine['traces'].get(id)).toMatchObject([{ step, ok: false, ms: 401_443 }]);
+    expect(click).not.toHaveBeenCalled();
+    state.now += 1_696;
+    await engine.execute();
+    expect(incidents).toEqual([]);
+    expect(click).toHaveBeenCalledWith('Search');
+    state.now += 300_001;
+    await engine.execute();
+    expect(incidents).toMatchObject([{ stage: 12, step, reason: 'five minutes without quest, inventory or combat progress' }]);
+});
+
+test('Shilo attempts the dolmen after a slow descent and still recovers if stuck below the rocks', async () => {
+    const { engine, state, host } = fixture();
+    const id = 'zombiequeen';
+    state.picked = new Set([id]);
+    engine['bankKnown'] = true;
+    engine['freshened'].add(id);
+    host.automaticRecovery = () => true;
+    const incidents: Parameters<NonNullable<QuestHost['reportQuest']>>[0][] = [];
+    host.reportQuest = event => { incidents.push(event); };
+    let here = new Tile(2929, 9515);
+    const pack = [607, 608, 605, 611, 624, 952, 590, 1755, 2347, 995, ...Array<number>(8).fill(333)];
+    const walk = spyOn(Traversal, 'walkResilient').mockResolvedValue(false);
+    const spies = [
+        walk,
+        spyOn(Quests, 'status').mockImplementation(name => name === 'Shilo Village' ? 'inProgress' : 'complete'),
+        spyOn(Quests, 'journal').mockResolvedValue(["The lock is made out of bone. I've placed three bones."]),
+        spyOn(Inventory, 'items').mockReturnValue(pack.map((id, slot) => new InvItem({ ...item(id, itemName(id), slot), count: id === 995 ? 2000 : 1 }))),
+        spyOn(Equipment, 'items').mockReturnValue([1161, 616, 1323, 1121, 1073].map((id, slot) => new InvItem(item(id, itemName(id), slot)))),
+        spyOn(Game, 'autoRetaliateOn').mockReturnValue(true),
+        spyOn(Game, 'tile').mockImplementation(() => here),
+        spyOn(reader, 'worldTile').mockImplementation(() => here),
+        spyOn(reader, 'npcs').mockReturnValue([]),
+        spyOn(reader, 'locs').mockReturnValue([
+            { id: 2, typecode: 0, name: 'Rocks', ops: ['Climb'], tile: SV_TILE.RASH_ROCKS_BOTTOM, distance: 4 }
+        ]),
+        spyOn(Loc.prototype, 'interact').mockImplementation(op => {
+            if (op !== 'Climb') return false;
+            state.now += 209_487;
+            here = new Tile(2928, 9511);
+            return true;
+        })
+    ];
+    restores.push(...spies.map(spy => () => spy.mockRestore()));
+
+    const step = 'search the tomb dolmen';
+    const startedAt = state.now;
+    await engine.execute();
+    expect(engine['traces'].get(id)).toMatchObject([{ step: 'climb down to the tomb chamber', ok: true, ms: 209_487 }]);
+    state.now = startedAt + 410_501;
+    await engine.execute();
+    expect(incidents).toEqual([]);
+    expect(walk.mock.calls[0]?.[0]).toEqual(SV_TILE.TOMB_DOORS);
+    state.now += 300_001;
+    await engine.execute();
+    expect(incidents).toMatchObject([{ stage: 12, step, reason: 'five minutes without quest, inventory or combat progress' }]);
 });
 
 test('Chompy Bird attempts the potato after the long trip to the children and still recovers if stuck in the cave', async () => {
@@ -960,6 +1242,53 @@ test('Watch Tower buys rope at Port Khazard before failed Aemad purchases trigge
     expect(Inventory.count(954)).toBe(1);
 });
 
+test.each(['pending', 'handling'])('Watch Tower retries the Gorad food withdrawal after a maze interrupt (%s)', async phase => {
+    const { engine, state, host } = fixture();
+    const id = 'itwatchtower';
+    state.picked = new Set([id]);
+    engine['freshened'].add(id);
+    engine['bankKnown'] = true;
+    engine['lastBankIdCounts'].set(1891, 400);
+    const reasons: string[] = [];
+    host.reportQuest = event => { reasons.push(event.reason); };
+    const outside = new Tile(2500, 2988);
+    let here = outside;
+    const pack = [item(2375, 'Relic part 3', 0), { ...item(995, 'Coins', 1), count: 767 }];
+    const spies = [
+        spyOn(Quests, 'journal').mockResolvedValue([
+            'Now I need to deal with the tribal ogres.', "I returned Og's stolen gold.",
+            'I gave the bones to Toban.', 'Grew wants me to knock out a tooth.'
+        ]),
+        spyOn(reader, 'inventory').mockReturnValue(pack),
+        spyOn(Inventory, 'items').mockImplementation(() => pack.map(i => new InvItem(i))),
+        spyOn(Game, 'tile').mockImplementation(() => here),
+        spyOn(reader, 'worldTile').mockImplementation(() => here),
+        spyOn(EventSignal, 'pending').mockImplementation(opts =>
+            (phase === 'pending' || !!opts?.includeHandling) && RandomEvents.detect()?.kind === 'maze'),
+        spyOn(Banking, 'open').mockImplementationOnce(async () => {
+            here = new Tile(2929, 4552);
+            state.now += 130_907;
+            return false;
+        }),
+        spyOn(Navigator, 'findPath').mockResolvedValue({ ok: false, reason: 'unreachable', expanded: 0 }),
+        spyOn(Bank, 'withdrawXById').mockImplementation(async (id, qty) => {
+            for (let i = 0; i < qty; i++) pack.push(item(id, itemName(id), pack.length));
+            return true;
+        })
+    ];
+    restores.push(...spies.map(spy => () => spy.mockRestore()));
+
+    await engine.execute();
+    expect(RandomEvents.detect()?.kind).toBe('maze');
+    expect(engine['traces'].get(id)).toMatchObject([{ step: 'withdraw Cake×8', ok: false }]);
+    expect(reasons).toEqual([]);
+    expect(engine['parked'].has(id)).toBe(false);
+    expect(engine['runningId']).toBe(id);
+    here = outside;
+    await engine.execute();
+    expect(Inventory.countById(1891)).toBe(8);
+});
+
 test('Watch Tower starts the dragon hunt after a long bank scan and still detects a stall at Yanille', async () => {
     const { engine, state, host } = fixture();
     state.picked = new Set(['itwatchtower']);
@@ -967,7 +1296,11 @@ test('Watch Tower starts the dragon hunt after a long bank scan and still detect
     const incidents: Parameters<NonNullable<QuestHost['reportQuest']>>[0][] = [];
     host.reportQuest = event => { incidents.push(event); };
     let here = new Tile(3220, 3220);
-    const hunt = spyOn(bones, 'huntDragonBones').mockResolvedValue(false);
+    const hunt = spyOn(bones, 'huntDragonBones').mockImplementation(async (_food, log) => {
+        log('Need 32 quest points to unlock the Dragonfire shield.');
+        log('need a Dragonfire shield and a usable one-handed weapon for the dragon-bone hunt');
+        return false;
+    });
     const spies = [
         hunt,
         spyOn(Quests, 'journal').mockResolvedValue([
@@ -994,6 +1327,315 @@ test('Watch Tower starts the dragon hunt after a long bank scan and still detect
     state.now += 300_001;
     await engine.execute();
     expect(incidents).toMatchObject([{ stage: 2, step: 'kill a blue dragon for Dragon bones', reason: 'five minutes without quest, inventory or combat progress' }]);
+    expect(incidents[0].evidence).toMatchObject({
+        dragonSlayer: Quests.status('Dragon Slayer'), questPoints: Quests.points(),
+        levels: { mining: Skills.level('mining'), smithing: Skills.level('smithing'), crafting: Skills.level('crafting'), attack: Skills.level('attack') },
+        trace: [{ ok: true }, { ok: false, detail: 'Need 32 quest points to unlock the Dragonfire shield.' }]
+    });
+});
+
+test.each([
+    { outcome: 'opens on retry', stop: null, opens: true, expectedUses: 2 },
+    { outcome: 'stays shut', stop: null, opens: false, expectedUses: 2 },
+    { outcome: 'low HP', stop: null, opens: false, expectedUses: 1 },
+    { outcome: 'walk stops two tiles short', stop: new Tile(2926, 9802), opens: true, expectedUses: 1 },
+    { outcome: 'walk fails far from the gate', stop: new Tile(2928, 9771), opens: false, expectedUses: 0 }
+])('Watch Tower Dusty key gate: $outcome', async ({ outcome, stop, opens, expectedUses }) => {
+    const { engine, state, host } = fixture();
+    state.picked = new Set(['itwatchtower']);
+    engine['freshened'].add('itwatchtower');
+    state.bankOpen = true;
+    host.automaticRecovery = () => true;
+    const reasons: string[] = [];
+    host.reportQuest = event => { reasons.push(event.reason); };
+    const bank = new Tile(2945, 3368);
+    const gate = new Tile(2924, 9803);
+    let here = bank;
+    let uses = 0;
+    const carried = (id: number, slot: number) => ({ ...item(id, itemName(id), slot), comId: 3214 });
+    let pack: ReturnType<typeof carried>[] = [];
+    const spies = [
+        spyOn(Quests, 'journal').mockResolvedValue([
+            'Now I need to deal with the tribal ogres.', "I returned Og's stolen gold.", 'Toban wants the dragon bones.'
+        ]),
+        spyOn(Game, 'tile').mockImplementation(() => here),
+        spyOn(Game, 'setAutoRetaliate').mockReturnValue(true),
+        spyOn(Game, 'setCombatStyle').mockReturnValue(true),
+        spyOn(Game, 'sceneReady').mockReturnValue(true),
+        spyOn(Skills, 'effective').mockImplementation(skill => skill === 'hitpoints' && uses && outcome === 'low HP' ? 40 : 99),
+        spyOn(reader, 'equipment').mockReturnValue([carried(1323, 3), carried(1540, 5)]),
+        spyOn(Equipment, 'items').mockImplementation(() => reader.equipment().map(i => new InvItem(i))),
+        spyOn(Bank, 'items').mockReturnValue([{ ...item(1891, 'Cake', 0), count: 487 }, item(1590, 'Dusty key', 1)]),
+        spyOn(reader, 'inventory').mockImplementation(() => pack),
+        spyOn(Inventory, 'items').mockImplementation(() => pack.map(i => new InvItem(i))),
+        spyOn(hunting, 'bankRoutine').mockImplementation(async host => {
+            host.pickWeapon?.([itemName(1323)]);
+            pack = [1590, ...Array<number>(12).fill(1891)].map(carried);
+            state.bankOpen = false;
+        }),
+        spyOn(Traversal, 'walkResilient').mockImplementation(async dest => {
+            if (here.equals(bank)) {
+                state.now += 264_000;
+                if (stop) {
+                    here = stop;
+                    state.combat = true;
+                    return false;
+                }
+            }
+            here = Tile.from(dest);
+            return true;
+        }),
+        spyOn(reader, 'locs').mockReturnValue([{ id: 2623, name: 'Gate', typecode: 0, ops: ['Open'], tile: gate, distance: 0 }]),
+        spyOn(InvItem.prototype, 'useOn').mockImplementation(function (this: InvItem) {
+            if (this.id !== 1590 || !here.equals(gate)) return false;
+            if (++uses === (stop ? 1 : 2) && outcome !== 'stays shut') here = new Tile(2923, 9803);
+            return true;
+        }),
+        spyOn(Execution, 'delayUntil').mockImplementation(async (ready, ms) => {
+            if (!ready()) state.now += ms ?? 0;
+            return ready();
+        }),
+        spyOn(reader, 'groundItems').mockImplementation(() => here.x === 2911 && here.z === 9809 ? [
+            { id: 536, name: 'Dragon bones', count: 1, tile: here, distance: 1, ops: ['Take'] }
+        ] : []),
+        spyOn(GroundItem.prototype, 'interact').mockImplementation(async () => { pack.push(carried(536, 13)); return true; }),
+        spyOn(hunting, 'leaveLair').mockResolvedValue(true),
+        spyOn(Banking, 'open').mockImplementation(async () => {
+            state.now += 292_674;
+            state.combat = false;
+            here = bank;
+            state.bankOpen = true;
+            return true;
+        }),
+        spyOn(Bank, 'depositAllMatching').mockImplementation(async matches => {
+            pack = pack.filter(i => !matches(i.name ?? '', i.id));
+        })
+    ];
+    restores.push(...spies.map(spy => () => spy.mockRestore()));
+
+    await execute(engine, 2);
+    const trace = engine['traces'].get('itwatchtower');
+    if (!trace?.[0]?.ok) await engine.execute();
+    expect(reasons).toEqual(opens ? [] : ['five minutes without quest, inventory or combat progress']);
+    expect(trace).toMatchObject([{ step: 'kill a blue dragon for Dragon bones', ok: opens }]);
+    expect(pack.map(i => i.id)).toEqual(opens ? [536] : []);
+    expect(uses).toBe(expectedUses);
+});
+
+test.each([
+    { remaining: 0, cakes: 315, durations: [734_535, 886_297, 767_448, 719_487] },
+    { remaining: 1, cakes: 492, durations: [750_923, 804_189, 687_684, 700_881] },
+    { remaining: 17, cakes: 90, durations: [774_712, 828_723, 769_266, 623_522] }
+])('Watch Tower retries a banked retreat once without combat XP across bank tiles (rations left=$remaining)', async ({ remaining, cakes, durations }) => {
+    const { engine, state, host } = fixture();
+    state.picked = new Set(['itwatchtower']);
+    engine['freshened'].add('itwatchtower');
+    state.bankOpen = true;
+    host.automaticRecovery = () => true;
+    const incidents: Parameters<NonNullable<QuestHost['reportQuest']>>[0][] = [];
+    host.reportQuest = event => { incidents.push(event); };
+    const bank = new Tile(2945, 3368);
+    const booth = new Tile(2946, 3369);
+    let here = bank;
+    let trips = 0;
+    const foodId = remaining > 1 ? 1895 : 1891;
+    const left = () => trips < 3 && remaining > 1 ? 0 : remaining;
+    let stock = cakes;
+    const carried = (id: number, slot: number) => ({ ...item(id, itemName(id), slot), comId: 3214 });
+    let pack: ReturnType<typeof carried>[] = [];
+    const spies = [
+        spyOn(Quests, 'journal').mockResolvedValue([
+            'Now I need to deal with the tribal ogres.', "I returned Og's stolen gold.", 'Toban wants the dragon bones.'
+        ]),
+        spyOn(Game, 'tile').mockImplementation(() => here),
+        spyOn(Game, 'setAutoRetaliate').mockReturnValue(true),
+        spyOn(Game, 'setCombatStyle').mockReturnValue(true),
+        spyOn(reader, 'equipment').mockReturnValue([carried(1329, 3), carried(1540, 5)]),
+        spyOn(reader, 'groundItems').mockReturnValue([]),
+        spyOn(Equipment, 'items').mockImplementation(() => reader.equipment().map(i => new InvItem(i))),
+        spyOn(Bank, 'items').mockImplementation(() => [{ ...item(foodId, itemName(foodId), 0), count: stock }, item(1590, 'Dusty key', 1)]),
+        spyOn(reader, 'inventory').mockImplementation(() => pack),
+        spyOn(Inventory, 'items').mockImplementation(() => pack.map(i => new InvItem(i))),
+        spyOn(hunting, 'bankRoutine').mockImplementation(async host => {
+            host.pickWeapon?.([itemName(1329)]);
+            const count = host.foodWithdraw();
+            stock -= count;
+            pack = [1590, ...Array<number>(count).fill(foodId)].map(carried);
+            state.bankOpen = false;
+        }),
+        spyOn(hunting, 'enterLair').mockImplementation(async () => {
+            state.now += 300_000;
+            here = new Tile(2894, 9798);
+            state.combat = true;
+            if (left() > 1) pack.pop();
+            else pack = [carried(1590, 0), carried(left() ? 1893 : 1895, 1)];
+            return true;
+        }),
+        spyOn(Sustain, 'run').mockImplementation(async () => {
+            if (!state.combat) return;
+            if (trips < 3) state.xp++;
+            here = new Tile(2897, 9797);
+            if (left() === 1) pack[1] = carried(1895, 1);
+            else pack.pop();
+        }),
+        spyOn(Fight.prototype, 'validate').mockReturnValue(false),
+        spyOn(Traversal, 'walkResilient').mockResolvedValue(false),
+        spyOn(Retreat.prototype, 'execute').mockResolvedValue(undefined),
+        spyOn(hunting, 'leaveLair').mockImplementation(async () => {
+            if (left() > 1) pack.pop();
+            expect(pack).toHaveLength(1 + left());
+            state.combat = false;
+            here = new Tile(2914, 3428);
+            return true;
+        }),
+        spyOn(Banking, 'open').mockImplementation(async () => {
+            state.now += (durations[trips] ?? 719_487) - 300_000;
+            here = ++trips % 2 ? booth : bank;
+            state.bankOpen = true;
+            return true;
+        }),
+        spyOn(Bank, 'depositAllMatching').mockImplementation(async matches => {
+            stock += pack.length - 1;
+            pack = pack.filter(i => !matches(i.name ?? '', i.id));
+        })
+    ];
+    restores.push(...spies.map(spy => () => spy.mockRestore()));
+
+    const step = 'kill a blue dragon for Dragon bones';
+    await execute(engine, 5);
+    expect(engine['traces'].get('itwatchtower')).toMatchObject(durations.map(ms => ({ step, ok: false, ms })));
+    expect(here).toEqual(bank);
+    expect(pack).toEqual([]);
+    await engine.execute();
+    expect(incidents).toEqual([]);
+    expect(trips).toBe(5);
+    await engine.execute();
+    expect(incidents).toMatchObject([{ stage: 2, step, reason: 'five minutes without quest, inventory or combat progress' }]);
+});
+
+test.each([
+    { stock: 12_909, retry: 20, success: true },
+    { stock: 24, retry: 12, success: false }
+])('Watch Tower restocks after a foodless retreat to Falador with $stock initial shrimps', async ({ stock, retry, success }) => {
+    const { engine, state, host } = fixture();
+    const id = 'itwatchtower';
+    state.picked = new Set([id]);
+    engine['freshened'].add(id);
+    state.bankOpen = true;
+    host.automaticRecovery = () => true;
+    const reasons: string[] = [];
+    host.reportQuest = event => { reasons.push(event.reason); };
+    const bank = new Tile(2945, 3368);
+    let here = bank;
+    const carried = (id: number, slot: number) => ({ ...item(id, itemName(id), slot), comId: 3214 });
+    let pack: ReturnType<typeof carried>[] = [];
+    let shrimps = stock;
+    let rounds = 0;
+    const loads: number[] = [];
+    const spies = [
+        spyOn(Quests, 'journal').mockResolvedValue([
+            'Now I need to deal with the tribal ogres.', "I returned Og's stolen gold.", 'Toban wants the dragon bones.'
+        ]),
+        spyOn(Game, 'tile').mockImplementation(() => here),
+        spyOn(Game, 'setAutoRetaliate').mockReturnValue(true),
+        spyOn(Game, 'setCombatStyle').mockReturnValue(true),
+        spyOn(reader, 'equipment').mockReturnValue([carried(1329, 3), carried(1540, 5)]),
+        spyOn(Equipment, 'items').mockImplementation(() => reader.equipment().map(i => new InvItem(i))),
+        spyOn(reader, 'inventory').mockImplementation(() => pack),
+        spyOn(Inventory, 'items').mockImplementation(() => pack.map(i => new InvItem(i))),
+        spyOn(reader, 'bankItems').mockImplementation(() => [
+            { ...item(315, 'Shrimps', 0), count: shrimps }, item(1590, 'Dusty key', 1), { ...item(383, 'Raw shark', 2), count: 110 }
+        ]),
+        spyOn(Bank, 'items').mockImplementation(() => reader.bankItems()),
+        spyOn(Bank, 'withdrawX').mockResolvedValue(false),
+        spyOn(Bank, 'openNearest').mockImplementation(async () => { state.bankOpen = true; return true; }),
+        spyOn(Bank, 'close').mockImplementation(async () => { state.bankOpen = false; return true; }),
+        spyOn(Bank, 'withdraw').mockImplementation((name, op) => {
+            if (name !== 'Shrimps' || !shrimps) return false;
+            const qty = Math.min(shrimps, op === 'Withdraw-10' ? 10 : op === 'Withdraw-5' ? 5 : 1);
+            for (let i = 0; i < qty; i++) pack.push(carried(315, pack.length));
+            shrimps -= qty;
+            return true;
+        }),
+        spyOn(Bank, 'withdrawById').mockImplementation(id => { pack.push(carried(id, pack.length)); return true; }),
+        spyOn(Bank, 'depositAllMatching').mockImplementation(async matches => {
+            pack = pack.filter(i => !matches(i.name ?? '', i.id));
+        }),
+        spyOn(Execution, 'delayUntil').mockImplementation(async ready => ready()),
+        spyOn(Traversal, 'walkResilient').mockResolvedValue(true),
+        spyOn(hunting, 'enterLair').mockImplementation(async () => {
+            loads.push(Inventory.countById(315));
+            rounds = 0;
+            here = new Tile(2904, 9802);
+            state.combat = true;
+            return true;
+        }),
+        spyOn(Fight.prototype, 'validate').mockReturnValue(true),
+        spyOn(Fight.prototype, 'blocksLoot').mockReturnValue(false),
+        spyOn(Fight.prototype, 'execute').mockImplementation(async () => {
+            if (++rounds === 1) pack.splice(0, 12);
+            else state.xp++;
+        }),
+        spyOn(reader, 'groundItems').mockImplementation(() => rounds === 2 ? [
+            { id: 536, name: 'Dragon bones', count: 1, tile: here, distance: 1, ops: ['Take'] }
+        ] : []),
+        spyOn(GroundItem.prototype, 'interact').mockImplementation(async () => { pack.push(carried(536, pack.length)); return true; }),
+        spyOn(Retreat.prototype, 'execute').mockResolvedValue(undefined),
+        spyOn(hunting, 'leaveLair').mockImplementation(async () => { state.combat = false; return true; }),
+        spyOn(Banking, 'open').mockImplementation(async () => {
+            state.now += loads.length === 1 ? 688_252 : 711_210;
+            here = bank;
+            state.bankOpen = true;
+            return true;
+        })
+    ];
+    restores.push(...spies.map(spy => () => spy.mockRestore()));
+
+    for (let i = 0; i < 4 && !Inventory.countById(536) && !reasons.length; i++) await engine.execute();
+    expect(reasons).toEqual(success ? [] : ['five minutes without quest, inventory or combat progress']);
+    expect(loads).toEqual([12, retry]);
+    expect(pack.map(i => i.id)).toEqual(success ? [536] : []);
+});
+
+test('Watch Tower restocks at Falador when only two of the banked lobsters are cooked', async () => {
+    const { engine, state, host } = fixture();
+    const id = 'itwatchtower';
+    state.picked = new Set([id]);
+    engine['freshened'].add(id);
+    engine['prepared'].add(id);
+    state.bankOpen = true;
+    const incidents: string[] = [];
+    const requests: { item: string; count: number }[] = [];
+    host.reportQuest = event => { incidents.push(event.reason); };
+    host.foodItem = () => 'Lobster';
+    host.prepare = async request => { if (request.food) requests.push(request.food); return 'working'; };
+    const carried = (id: number, slot: number) => new InvItem({ ...item(id, itemName(id), slot), comId: 3214 });
+    let pack: InvItem[] = [];
+    const spies = [
+        spyOn(Quests, 'journal').mockResolvedValue([
+            'Now I need to deal with the tribal ogres.', "I returned Og's stolen gold.", 'Toban wants the dragon bones.'
+        ]),
+        spyOn(Game, 'tile').mockReturnValue(new Tile(2945, 3368)),
+        spyOn(reader, 'equipment').mockReturnValue([carried(1323, 3).snap, carried(1540, 5).snap]),
+        spyOn(Equipment, 'items').mockImplementation(() => reader.equipment().map(i => new InvItem(i))),
+        spyOn(Inventory, 'items').mockImplementation(() => pack),
+        spyOn(Bank, 'items').mockReturnValue([
+            { ...item(379, 'Lobster', 0), count: 2 }, { ...item(381, 'Raw lobster', 1), count: 68 },
+            { ...item(335, 'Raw trout', 2), count: 323 }, item(1590, 'Dusty key', 3)
+        ]),
+        spyOn(hunting, 'bankRoutine').mockImplementation(async host => {
+            host.pickWeapon?.([itemName(1323)]);
+            pack = [379, 379, 1590].map(carried);
+            state.bankOpen = false;
+        }),
+        spyOn(Bank, 'depositAllMatching').mockImplementation(async () => { pack = []; }),
+        spyOn(QuestBankReset.prototype, 'prepare').mockImplementation(async () => { state.bankOpen = true; return true; })
+    ];
+    restores.push(...spies.map(spy => () => spy.mockRestore()));
+
+    for (let tick = 0; tick < 10 && !requests.length && !incidents.length; tick++) await engine.execute();
+    expect(incidents).toEqual([]);
+    expect(requests).toEqual([{ item: 'Lobster', count: 12 }]);
 });
 
 test('Watch Tower retries the dragon hunt on first reaching Falador bank and still recovers if stalled there', async () => {
@@ -1213,6 +1855,55 @@ test('Druidic Ritual retries at the prison door after a long walk and still dete
     expect(reasons).toEqual(['five minutes without quest, inventory or combat progress']);
 });
 
+test.each(['closed', 'empty'])('Hetty buys one Eye of newt from Jatix when Betty stays %s', async mode => {
+    const { engine, state, host } = fixture();
+    state.picked = new Set(['hetty']);
+    engine['bankKnown'] = true;
+    host.automaticRecovery = () => true;
+    const reasons: string[] = [];
+    host.reportQuest = event => { reasons.push(event.reason); };
+    let here = new Tile(3011, 3260);
+    const jatix = new Tile(2899, 3427);
+    const eye = SHOP_DB.herbloreshop.items.find(row => row.obj === 'eye_of_newt')!;
+    const pack = [995, 300, 1957].map((id, slot) => ({ ...item(id, itemName(id), slot), count: id === 995 ? 1000 : 1 }));
+    let visits = 0;
+    const spies = [
+        spyOn(Game, 'autoRetaliateOn').mockReturnValue(true),
+        spyOn(Game, 'tile').mockImplementation(() => here),
+        spyOn(Inventory, 'items').mockImplementation(() => pack.map(i => new InvItem(i))),
+        spyOn(reader, 'inventory').mockReturnValue(pack),
+        spyOn(WalkOut, 'bankRoute').mockResolvedValue('routable'),
+        spyOn(Traversal, 'walkResilient').mockImplementation(async dest => {
+            here = Tile.from(dest);
+            state.now += 301_000;
+            return true;
+        }),
+        spyOn(Shop, 'open').mockImplementation(async npc => {
+            state.now += 700;
+            if (here.equals(jatix)) return SHOP_DB.herbloreshop.keepers.includes(npc) && ++visits > 1;
+            return npc === 'Betty' && mode === 'empty';
+        }),
+        spyOn(Shop, 'isOpen').mockReturnValue(true),
+        spyOn(Shop, 'close').mockResolvedValue(undefined),
+        spyOn(reader, 'shopInv').mockImplementation(() => here.equals(jatix)
+            ? [{ ...item(221, eye.name, 2), count: eye.baseline, comId: 3900, ops: ['Buy 1'] }] : []),
+        spyOn(Input, 'invButton').mockImplementation(id => {
+            pack.push(item(id, itemName(id), pack.length));
+            return true;
+        })
+    ];
+    restores.push(...spies.map(spy => () => spy.mockRestore()));
+
+    for (let i = 0; i < 10 && !reasons.length && !Inventory.contains(221); i++) await engine.execute();
+    expect(reasons).toEqual([]);
+    expect(engine['traces'].get('hetty')).toMatchObject([
+        ...Array(NO_PROGRESS_WARN).fill({ step: 'buy 1× Eye of newt from Betty', ok: false }),
+        { step: 'buy 1× Eye of newt from Jatix', ok: false },
+        { step: 'buy 1× Eye of newt from Jatix', ok: true }
+    ]);
+    expect(Inventory.count(221)).toBe(1);
+});
+
 test('Hetty gets a dialogue retry after a long walk while the journal still reads notStarted', async () => {
     const { engine, state, host } = fixture();
     state.picked = new Set(['hetty']);
@@ -1244,6 +1935,55 @@ test('Hetty gets a dialogue retry after a long walk while the journal still read
     state.now += 300_001;
     await engine.execute();
     expect(reasons).toEqual(['five minutes without quest, inventory or combat progress']);
+});
+
+test('Troll Stronghold attempts the Cake withdrawal after a long walk and still detects a stall at Falador West', async () => {
+    const { engine, state, host } = fixture();
+    state.picked = new Set(['troll']);
+    state.coins = 488;
+    host.automaticRecovery = () => true;
+    const incidents: Parameters<NonNullable<QuestHost['reportQuest']>>[0][] = [];
+    host.reportQuest = event => { incidents.push(event); };
+    const food = QuestFood.name;
+    restores.push(() => { QuestFood.name = food; });
+    QuestFood.name = 'Cake';
+    let here = new Tile(2907, 10035);
+    let retaliate = true;
+    const withdraw = spyOn(Bank, 'withdrawX').mockResolvedValue(false);
+    const spies = [
+        withdraw,
+        spyOn(Game, 'autoRetaliateOn').mockImplementation(() => retaliate),
+        spyOn(Game, 'setAutoRetaliate').mockImplementation(on => { retaliate = on; return true; }),
+        spyOn(Quests, 'status').mockImplementation(name => name === 'Troll Stronghold' ? 'inProgress' : 'complete'),
+        spyOn(Quests, 'journal').mockResolvedValue([
+            'I got climbing boots from Tenzing.', 'I defeated the troll champion.', 'I found my way into the Troll Stronghold.'
+        ]),
+        spyOn(Game, 'tile').mockImplementation(() => here),
+        spyOn(Inventory, 'free').mockReturnValue(27),
+        spyOn(Equipment, 'items').mockReturnValue([1161, 1309, 1121, 1073, 3105].map((id, slot) => new InvItem(item(id, itemName(id), slot)))),
+        spyOn(Bank, 'items').mockReturnValue([{ ...item(1891, 'Cake', 0), count: 196, comId: 5382 }]),
+        spyOn(WalkOut, 'bankRoute').mockResolvedValue('routable'),
+        spyOn(Banking, 'open').mockImplementationOnce(async () => {
+            expect(retaliate).toBe(false);
+            state.now += 370_236;
+            here = new Tile(2946, 3369);
+            state.bankOpen = true;
+            return true;
+        })
+    ];
+    restores.push(...spies.map(spy => () => spy.mockRestore()));
+
+    await engine.execute();
+    expect(engine['traces'].get('troll')).toMatchObject([{ step: 'check the bank', ok: true, ms: 370_236 }]);
+    state.now += 1_645;
+    await engine.execute();
+    expect(incidents).toEqual([]);
+    expect(retaliate).toBe(true);
+    expect(withdraw).toHaveBeenCalledWith('Cake', 8);
+    here = new Tile(2947, 3369);
+    state.now += 300_001;
+    await engine.execute();
+    expect(incidents).toMatchObject([{ stage: 20, step: 'withdraw Cake×8', reason: 'five minutes without quest, inventory or combat progress' }]);
 });
 
 test('Family Crest attempts the Rune pickaxe withdrawal after a long scan and still detects a stall at Ardougne bank', async () => {
@@ -1567,6 +2307,55 @@ test('Horror from the Deep retries the arrow purchase after reaching Lowe and st
     expect(reasons).toEqual(['five minutes without quest, inventory or combat progress']);
 });
 
+test('Horror credits the south causeway once so prayer restoration can run after a long trip to Larrissa', async () => {
+    const { engine, state, host } = fixture();
+    state.picked = new Set(['horror']);
+    engine['bankKnown'] = true;
+    host.automaticRecovery = () => true;
+    const incidents: string[] = [];
+    host.reportQuest = event => { incidents.push(`${event.step}: ${event.reason}`); };
+    let here = new Tile(2784, 3211);
+    let prayer = 44;
+    const pack = [
+        [373, 8], [3848, 1], [590, 1], [1205, 1], [882, 5], [556, 350], [555, 120], [557, 120],
+        [554, 130], [560, 80], [562, 80], [558, 300], [1939, 1], [1775, 1], [995, 20_000], [139, 4]
+    ].map(([id, count], slot) => ({ ...item(id, itemName(id), slot), count }));
+    const spies = [
+        spyOn(Quests, 'journal').mockResolvedValue([
+            'Larrissa is very worried about her boyfriend.', '@str@I need to repair the bridge.', 'Use the key I got from Gunnjorn.'
+        ]),
+        spyOn(Game, 'tile').mockImplementation(() => here),
+        spyOn(Game, 'autoRetaliateOn').mockReturnValue(false),
+        spyOn(Skills, 'level').mockImplementation(skill => skill === 'prayer' ? 44 : 99),
+        spyOn(Skills, 'effective').mockImplementation(skill => skill === 'prayer' ? prayer : skill === 'magic' ? 31 : 99),
+        spyOn(Inventory, 'items').mockReturnValue(pack.map(i => new InvItem(i))),
+        spyOn(reader, 'inventory').mockReturnValue(pack),
+        spyOn(Equipment, 'items').mockReturnValue([1731, 1387].map((id, slot) => new InvItem(item(id, itemName(id), slot)))),
+        spyOn(reader, 'npcs').mockReturnValue([]),
+        spyOn(WalkOut, 'bankRoute').mockResolvedValue('routable'),
+        spyOn(Navigator, 'findPath').mockResolvedValue({ ok: false, reason: 'unreachable', expanded: 0 }),
+        spyOn(Traversal, 'teleportsEnabled').mockReturnValue(false),
+        spyOn(Traversal, 'walkResilient').mockImplementationOnce(async () => {
+            state.now += 449_036;
+            here = new Tile(2522, 3594);
+            prayer--;
+            return false;
+        }).mockResolvedValue(false)
+    ];
+    restores.push(...spies.map(spy => () => spy.mockRestore()));
+
+    await engine.execute();
+    expect(engine['traces'].get('horror')).toMatchObject([{ step: 'talk to Larrissa', ok: false, ms: 449_036 }]);
+    state.now += 1_793;
+    await engine.execute();
+    expect(incidents).toEqual([]);
+    expect(engine['traces'].get('horror')?.[1]?.step).toBe('restore full prayer at an altar');
+    here = new Tile(2522, 3595);
+    state.now += 300_001;
+    await engine.execute();
+    expect(incidents).toEqual(['restore full prayer at an altar: five minutes without quest, inventory or combat progress']);
+});
+
 test('Horror retries the lighthouse doorway after a round trip to restore prayer', async () => {
     const { engine, state, host } = fixture();
     state.picked = new Set(['horror']);
@@ -1636,6 +2425,53 @@ test('Horror retries the lighthouse doorway after a round trip to restore prayer
     expect(here).toEqual(new Tile(2445, 4597));
 });
 
+test('Horror credits cavern arrival once before starting the Dagannoth mother fight', async () => {
+    const { engine, state, host } = fixture();
+    state.picked = new Set(['horror']);
+    engine['bankKnown'] = true;
+    host.automaticRecovery = () => true;
+    const incidents: string[] = [];
+    host.reportQuest = event => { incidents.push(`${event.step}: ${event.reason}`); };
+    const door = new Tile(2510, 3634);
+    const altar = new Tile(2694, 3462);
+    let here = door;
+    let prayer = 98;
+    const pack = [
+        [1205, 1], [3848, 1], [590, 1], [882, 4], [556, 496], [555, 86], [557, 81], [554, 129],
+        [560, 80], [562, 41], [558, 197], [141, 1], [139, 2], [379, 8], [995, 20000]
+    ].map(([id, count], slot) => ({ ...item(id, itemName(id), slot), count }));
+    const spies = [
+        spyOn(Quests, 'journal').mockResolvedValue(['I must defeat these sea monsters']),
+        spyOn(Game, 'tile').mockImplementation(() => here),
+        spyOn(Game, 'autoRetaliateOn').mockReturnValue(false),
+        spyOn(Skills, 'effective').mockImplementation(skill => skill === 'prayer' ? prayer : 99),
+        spyOn(Inventory, 'items').mockReturnValue(pack.map(i => new InvItem(i))),
+        spyOn(reader, 'inventory').mockReturnValue(pack),
+        spyOn(Equipment, 'items').mockReturnValue([1731, 1387].map((id, slot) => new InvItem(item(id, itemName(id), slot)))),
+        spyOn(Traversal, 'teleportsEnabled').mockReturnValue(false),
+        spyOn(questSteps, 'executeStep').mockResolvedValue(false)
+            .mockImplementationOnce(async () => { here = altar; state.now += 242_465; return false; })
+            .mockImplementationOnce(async () => { prayer = 99; state.now += 1_217; return true; })
+            .mockImplementationOnce(async () => { here = door; state.now += 254_060; return false; })
+            .mockImplementationOnce(async () => { here = new Tile(2445, 4597); state.now += 1_877; return true; })
+            .mockImplementationOnce(async () => { here = new Tile(2519, 4619, 1); state.now += 11_580; return true; })
+            .mockImplementationOnce(async () => { here = new Tile(2515, 4632); state.now += 24_150; return true; })
+    ];
+    restores.push(...spies.map(spy => () => spy.mockRestore()));
+
+    for (let i = 0; i < 6; i++) {
+        await engine.execute();
+        state.now += 1_555;
+    }
+    expect(engine['traces'].get('horror')?.at(-1)).toMatchObject({ step: 'open the strange wall', ok: true });
+    await engine.execute();
+    expect(incidents).toEqual([]);
+    expect(engine['traces'].get('horror')?.at(-1)?.step).toBe('kill the Dagannoth mother');
+    state.now += 300_001;
+    await engine.execute();
+    expect(incidents).toEqual(['kill the Dagannoth mother: five minutes without quest, inventory or combat progress']);
+});
+
 for (const { quest, stage, start, arrival, elapsed } of [
     { quest: eadgar, stage: 0, start: new Tile(2946, 3369), arrival: new Tile(2897, 3427, 1), elapsed: 337153 },
     { quest: grandtree, stage: 140, start: new Tile(2487, 3465, 2), arrival: new Tile(2491, 9864), elapsed: 355727 },
@@ -1679,6 +2515,66 @@ for (const { quest, stage, start, arrival, elapsed } of [
         expect(engine['recovery']?.mode).toBe('refresh');
     });
 }
+
+test('Eadgar retries Pick Wheat after the Falador trip and still recovers if stuck in the field', async () => {
+    const { engine, state, host } = fixture();
+    const id = 'eadgar';
+    state.picked = new Set([id]);
+    engine['bankKnown'] = true;
+    engine['provisioned'].add(id);
+    engine['deposited'].add(id);
+    engine['freshened'].add(id);
+    host.automaticRecovery = () => true;
+    const incidents: string[] = [];
+    host.reportQuest = event => { incidents.push(`${event.step}: ${event.reason}`); };
+    const food = QuestFood.name;
+    QuestFood.name = 'Shrimps';
+    restores.push(() => { QuestFood.name = food; });
+    let here = new Tile(2946, 3369);
+    let pack = [995, 1511, ...Array<number>(5).fill(2138), ...Array<number>(16).fill(315), 946]
+        .map((obj, slot) => new InvItem({ ...item(obj, itemName(obj), slot), count: obj === 995 ? 928 : 1 }));
+    const bank: InvItem[] = [];
+    const spies = [
+        spyOn(Quests, 'status').mockImplementation(name => name === eadgar.record.name ? 'inProgress' : 'complete'),
+        spyOn(eadgar, 'readProgress').mockReturnValue({ stage: 60, flags: new Set(['eadgar-freed']) }),
+        spyOn(Game, 'tile').mockImplementation(() => here),
+        spyOn(Game, 'autoRetaliateOn').mockReturnValue(true),
+        spyOn(Equipment, 'items').mockReturnValue([1329, 1123, 1073, 3105].map((obj, slot) => new InvItem(item(obj, itemName(obj), slot)))),
+        spyOn(Inventory, 'items').mockImplementation(() => pack),
+        spyOn(Inventory, 'free').mockImplementation(() => 28 - pack.length),
+        spyOn(Inventory, 'countById').mockImplementation(obj => pack.reduce((n, i) => n + (i.id === obj ? i.count : 0), 0)),
+        spyOn(Navigator, 'findPath').mockResolvedValue({ ok: true, cost: 1, expanded: 1, waypoints: [], hops: [] }),
+        spyOn(Bank, 'backpackReady').mockResolvedValue(true),
+        spyOn(Bank, 'depositAllMatching').mockImplementation(async matches => {
+            bank.push(...pack.filter(i => matches(i.name ?? '', i.id)));
+            pack = pack.filter(i => !matches(i.name ?? '', i.id));
+        }),
+        spyOn(Bank, 'withdrawXById').mockImplementation(async (obj, qty) => {
+            if (bank.length < qty || bank.some(i => i.id !== obj)) return false;
+            pack.push(...bank.splice(0, qty));
+            return true;
+        }),
+        spyOn(reader, 'locs').mockReturnValue([]),
+        spyOn(Traversal, 'walkResilient').mockImplementation(async () => {
+            here = new Tile(2645, 3349);
+            state.now += 426_375;
+            return true;
+        })
+    ];
+    restores.push(...spies.map(spy => () => spy.mockRestore()));
+    await engine.execute();
+    expect(bank.map(i => i.id)).toEqual(Array(6).fill(315));
+    expect(Inventory.free()).toBe(10);
+    await engine.execute();
+    expect(engine['traces'].get(id)?.at(-1)).toMatchObject({ step: 'Pick Wheat', ok: false, ms: 426_375 });
+    state.now += 1_420;
+    await engine.execute();
+    expect(incidents).toEqual([]);
+    expect(engine['traces'].get(id)?.at(-1)).toMatchObject({ step: 'Pick Wheat', ok: false, ms: 0 });
+    state.now += 300_001;
+    await engine.execute();
+    expect(incidents).toEqual(['Pick Wheat: five minutes without quest, inventory or combat progress']);
+});
 
 test('first arrival in a new quest area credits travel once per area', async () => {
     const { engine, state, host } = fixture();
@@ -1992,6 +2888,55 @@ test('Ikov attempts the armour withdrawal after crossing the south gate and stil
     expect(reasons).toEqual(['five minutes without quest, inventory or combat progress']);
 });
 
+test('Underground Pass re-entry retries at Port Khazard when Aemad supplies no rope', async () => {
+    const { engine, state, host } = fixture();
+    state.picked = new Set(['upass']);
+    engine['bankKnown'] = true;
+    engine['freshened'].add('upass');
+    host.automaticRecovery = () => true;
+    const incidents: Parameters<NonNullable<QuestHost['reportQuest']>>[0][] = [];
+    host.reportQuest = event => { incidents.push(event); };
+    const pack = [{ ...item(995, 'Coins', 0), count: 1000 }];
+    let here = new Tile(3092, 3242);
+    const khazard = new Tile(2641, 3171);
+    let visits = 0;
+    const spies = [
+        spyOn(Quests, 'status').mockImplementation(name => name === upass.record.name ? 'inProgress' : 'complete'),
+        spyOn(Quests, 'journal').mockResolvedValue([
+            'King Lathas asked me to meet a tracker named Koftik.', 'Charred remains of some arrows.', 'Something is watching me.'
+        ]),
+        spyOn(WalkOut, 'bankRoute').mockResolvedValue('routable'),
+        spyOn(Game, 'tile').mockImplementation(() => here),
+        spyOn(Inventory, 'items').mockImplementation(() => pack.map(i => new InvItem(i))),
+        spyOn(reader, 'inventory').mockReturnValue(pack),
+        spyOn(Traversal, 'walkResilient').mockImplementation(async dest => {
+            if (here.x === 3092) state.now += 202_125;
+            here = Tile.from(dest);
+            return true;
+        }),
+        spyOn(Shop, 'open').mockImplementation(async npc => {
+            state.now += 600;
+            return here.equals(khazard) ? SHOP_DB.khazardshop.keepers.includes(npc) && ++visits > 1 : npc === 'Aemad';
+        }),
+        spyOn(Shop, 'buy').mockImplementation(async (name, qty) => {
+            if (!here.equals(khazard) || name !== 'Rope') return 0;
+            for (let i = 0; i < qty; i++) pack.push(item(954, name, pack.length));
+            return qty;
+        })
+    ];
+    restores.push(...spies.map(spy => () => spy.mockRestore()));
+
+    for (let i = 0; i < 12 && !incidents.length && !Inventory.contains(954); i++) await engine.execute();
+    const trace = engine['traces'].get('upass');
+    expect(trace?.[0]).toMatchObject({ step: 'buy 3× Rope from Aemad', ok: false });
+    expect(incidents).toEqual([]);
+    expect(trace?.slice(-2)).toMatchObject([
+        { step: 'buy 3× Rope from Shop keeper', ok: false },
+        { step: 'buy 3× Rope from Shop keeper', ok: true }
+    ]);
+    expect(Inventory.count(954)).toBe(3);
+});
+
 test('Underground Pass attempts the rope withdrawal after a long trip and still detects a stall at Ardougne bank', async () => {
     const { engine, state, host } = fixture();
     state.picked = new Set(['upass']);
@@ -2127,6 +3072,50 @@ test.each([
         if (outcome === 'silent') expect(falls).toBe(5);
         else expect(falls).toBeGreaterThan(5);
     }
+});
+
+test('Underground Pass credits the second railing before retrying the pipe and still detects a stalled pipe', async () => {
+    const { engine, state, host } = fixture();
+    state.picked = new Set(['upass']);
+    host.automaticRecovery = () => true;
+    const incidents: Parameters<NonNullable<QuestHost['reportQuest']>>[0][] = [];
+    host.reportQuest = event => { incidents.push(event); };
+    const landing = new Tile(2404, 9620);
+    const pipeStand = new Tile(2419, 9605);
+    let here = new Tile(2423, 9660);
+    const spies = [
+        spyOn(Quests, 'status').mockImplementation(name => name === upass.record.name ? 'inProgress' : 'complete'),
+        spyOn(Quests, 'journal').mockResolvedValue([
+            'King Lathas asked me to meet a tracker named Koftik.', 'Charred remains of some arrows.', 'Something is watching me.'
+        ]),
+        spyOn(Game, 'tile').mockImplementation(() => here),
+        spyOn(Reachability, 'canReach').mockImplementation(to => here.equals(to) || (here.equals(landing) && pipeStand.equals(to))),
+        spyOn(questSteps, 'executeStep')
+            .mockImplementationOnce(async () => { state.now += 265_886; here = new Tile(2403, 9620); return false; })
+            .mockImplementationOnce(async () => { state.now += 2_584; here = landing; return true; })
+            .mockImplementationOnce(async () => { state.now += 29_573; here = pipeStand; return false; })
+            .mockResolvedValue(false)
+    ];
+    restores.push(...spies.map(spy => () => spy.mockRestore()));
+    await engine.execute();
+    state.now += 1_500;
+    await engine.execute();
+    state.now += 1_500;
+    const landedAt = state.now;
+    await engine.execute();
+    state.now += 1_627;
+    await engine.execute();
+    const pipe = 'cross the pipe into the loose railings';
+    expect(incidents).toEqual([]);
+    expect(engine['traces'].get('upass')).toMatchObject([
+        { step: 'search the cage bars for a loose railing', ok: false },
+        { step: 'cross the second thieving railing', ok: true },
+        { step: pipe, ok: false, ms: 29_573 },
+        { step: pipe, ok: false }
+    ]);
+    state.now = landedAt + 300_001;
+    await engine.execute();
+    expect(incidents).toMatchObject([{ stage: 3, step: pipe, reason: 'five minutes without quest, inventory or combat progress' }]);
 });
 
 test('the first unicorn tunnel crossing gives the unlocked temple doors their own progress window', async () => {
@@ -2699,6 +3688,111 @@ test('checks the bank before gathering acquirable supplies even with the coin fl
     expect(engine['bankKnown']).toBe(true);
 });
 
+test('Dragon Slayer retries the walk from Catherby toward the Ardougne ship once, then recovers if stalled', async () => {
+    const { engine, state, host } = fixture();
+    state.picked = new Set(['dragon']);
+    engine['bankKnown'] = true;
+    engine['freshened'].add('dragon');
+    engine['deposited'].add('dragon');
+    host.automaticRecovery = () => true;
+    const incidents: Parameters<NonNullable<QuestHost['reportQuest']>>[0][] = [];
+    host.reportQuest = event => { incidents.push(event); };
+    const pack = [2347, 2875, 1275, ...Array<number>(7).fill(379), 995].map((id, slot) =>
+        new InvItem({ ...item(id, itemName(id), slot), count: id === 995 ? 1100 : 1 }));
+    const shield = item(1540, 'Dragonfire shield', 5);
+    let here = new Tile(2809, 3440);
+    const spies = [
+        spyOn(dragonslayer, 'readProgress').mockReturnValue({ stage: 9, flags: new Set(['secret-passage', 'has-shield']) }),
+        spyOn(Game, 'tile').mockImplementation(() => here),
+        spyOn(Game, 'autoRetaliateOn').mockReturnValue(true),
+        spyOn(Inventory, 'items').mockReturnValue(pack),
+        spyOn(reader, 'equipment').mockReturnValue([shield]),
+        spyOn(Equipment, 'items').mockReturnValue([new InvItem(shield)]),
+        spyOn(Traversal, 'walkResilient').mockImplementation(async dest => {
+            expect(dest).toEqual(DS_LOC.SECRET_WALL_KARAMJA_STAND);
+            state.now += 746_438;
+            here = new Tile(2744, 3382);
+            return false;
+        })
+    ];
+    restores.push(...spies.map(spy => () => spy.mockRestore()));
+
+    await engine.execute();
+    const step = 'kill Elvarg';
+    expect(engine['traces'].get('dragon')).toMatchObject([{ step, ok: false, ms: 746_438 }]);
+    state.now += 218_862;
+    await engine.execute();
+    expect(incidents).toEqual([]);
+    expect(engine['traces'].get('dragon')).toHaveLength(2);
+    here = here.translate(-1, 0);
+    await engine.execute();
+    expect(incidents).toMatchObject([{ stage: 9, step, reason: 'five minutes without quest, inventory or combat progress' }]);
+});
+
+test.each([
+    { ...DS_LOC.ELVARG_GATE, approach: 'open', trout: 8, coins: 940 },
+    { ...DS_LOC.ELVARG_GATE, approach: 'blocked', trout: 8, coins: 940 },
+    { x: 2848, z: 9636, approach: 'open', trout: 14, coins: 520 },
+    { x: 2848, z: 9636, approach: 'alternate', trout: 14, coins: 520 },
+    { x: 2848, z: 9636, approach: 'blocked', trout: 14, coins: 520 },
+    { x: 2848, z: 9637, approach: 'open', trout: 14, coins: 520 }
+])('Dragon Slayer retries Elvarg from ($x, $z) with the approach $approach', async ({ x, z, approach, trout, coins }) => {
+    const { engine, state, host } = fixture();
+    state.picked = new Set(['dragon']);
+    state.combat = true;
+    engine['bankKnown'] = true;
+    engine['freshened'].add('dragon');
+    host.automaticRecovery = () => true;
+    const incidents: Parameters<NonNullable<QuestHost['reportQuest']>>[0][] = [];
+    host.reportQuest = event => { incidents.push(event); };
+    const pack = [995, 2347, 1275, 1542, ...Array<number>(trout).fill(333)].map((id, slot) =>
+        new InvItem({ ...item(id, itemName(id), slot), count: id === 995 ? coins : 1 }));
+    const gear = [1159, 1325, 1123, 1540, 1073].map((id, slot) => item(id, itemName(id), slot));
+    const elvarg = { id: 742, index: 7, name: 'Elvarg', level: 83, size: 4, anim: -1, ops: [null, 'Attack'],
+        tile: DS_NPC.ELVARG, faceEntity: -1, inCombat: false, health: 120, totalHealth: 120 };
+    const start = new Tile(x, z);
+    let here: WorldTile = start;
+    const attacks: WorldTile[] = [];
+    const spies = [
+        spyOn(dragonslayer, 'readProgress').mockReturnValue({ stage: 9, flags: new Set(['secret-passage', 'has-shield']) }),
+        spyOn(Game, 'tile').mockImplementation(() => here),
+        spyOn(Game, 'autoRetaliateOn').mockReturnValue(true),
+        spyOn(Inventory, 'items').mockReturnValue(pack),
+        spyOn(reader, 'equipment').mockReturnValue(gear),
+        spyOn(Equipment, 'items').mockReturnValue(gear.map(slot => new InvItem(slot))),
+        spyOn(reader, 'npcs').mockImplementation(() => [{ ...elvarg, distance: elvarg.tile.distanceTo(here) }]),
+        spyOn(Execution, 'delayUntil').mockImplementation(async (check, timeout = 6000) => {
+            if (!check()) state.now += timeout;
+            return check();
+        }),
+        spyOn(Input, 'interactNpc').mockImplementation(() => {
+            attacks.push(here);
+            state.combat = gapTo(here, elvarg.tile, elvarg.size) === 1;
+            return true;
+        }),
+        spyOn(DirectNavigator, 'walk').mockImplementation(dest => {
+            if (approach === 'open' || (approach === 'alternate' && dest.z !== elvarg.tile.z)) here = dest;
+            return true;
+        })
+    ];
+    restores.push(...spies.map(spy => () => spy.mockRestore()));
+    await engine.execute();
+    state.now += 60_001;
+    await engine.execute();
+    state.combat = false;
+    await execute(engine, 8);
+    if (approach === 'blocked') {
+        expect(incidents).toMatchObject([{ stage: 9, step: 'kill Elvarg', reason: 'no progress after failed step',
+            evidence: { noProgress: 8, tile: start } }]);
+        expect(attacks).toHaveLength(7);
+        expect(engine['traces'].get('dragon')?.slice(-7).map(entry => entry.ms)).toEqual(Array(7).fill(4000));
+        return;
+    }
+    expect(incidents).toEqual([]);
+    expect(attacks).toEqual([start, DS_NPC.ELVARG.translate(-3, approach === 'alternate' ? -1 : 0)]);
+    expect(engine['noProgressCount']).toBe(0);
+});
+
 test('still parks a fight that makes no combat progress for over a minute', async () => {
     const { engine, state } = fixture();
     state.combat = true;
@@ -2756,6 +3850,75 @@ test('death recovery clears the failed-attempt budget', async () => {
     expect(engine['runningId']).toBe('runemysteries');
     await execute(engine, 2);
     expect(state.running).toBe('doric');
+});
+
+async function gambleAtInn(rolls: string) {
+    const { engine, state, host } = fixture();
+    state.picked = new Set(['death']);
+    state.bankCoins = 818801;
+    engine['freshened'].add('death');
+    host.automaticRecovery = () => true;
+    const incidents: Parameters<NonNullable<QuestHost['reportQuest']>>[0][] = [];
+    host.reportQuest = event => { incidents.push(event); };
+    const room = new Tile(2905, 3540, 1);
+    let here = room;
+    let purse = 100;
+    let stake = 0;
+    let round = 0;
+    let iou = false;
+    const spies = [
+        spyOn(Quests, 'journal').mockResolvedValue(['I bought the guard a drink.']),
+        spyOn(Game, 'tile').mockImplementation(() => here),
+        spyOn(Banking, 'open').mockImplementation(async () => {
+            here = new Tile(2946, 3369);
+            state.bankOpen = true;
+            return true;
+        }),
+        spyOn(Traversal, 'walkResilient').mockImplementation(async () => { here = room; return true; }),
+        spyOn(Inventory, 'items').mockImplementation(() => [
+            ...(state.coins ? [new InvItem({ ...item(995, 'Coins', 0), count: state.coins })] : []),
+            ...(iou ? [new InvItem(item(3103, 'Iou', 1))] : [])
+        ]),
+        spyOn(Inventory, 'count').mockImplementation(name => name === 'Coins' ? state.coins : 0),
+        spyOn(ChatDialog, 'isOpen').mockReturnValue(true),
+        spyOn(ChatDialog, 'options').mockReturnValue(['Would you like to gamble?']),
+        spyOn(reader, 'countDialogOpen').mockImplementation(() => !stake),
+        spyOn(reader, 'modals').mockImplementation(() => ({ main: stake ? DEATH_DICE_MAIN : -1, side: -1, chat: -1 })),
+        spyOn(reader, 'modalButtons').mockReturnValue([
+            { comId: 28, label: 'Roll Dice', menu: '', pause: false, hidden: false },
+            { comId: 30, label: 'Continue', menu: '', pause: true, hidden: false }
+        ]),
+        spyOn(actions, 'answerCountDialog').mockImplementation(bet => { stake = bet; return true; }),
+        spyOn(actions, 'ifButton').mockReturnValue(true),
+        spyOn(actions, 'pauseButton').mockImplementation(() => {
+            const win = rolls[round++ % rolls.length] === 'W';
+            iou = win && stake > purse;
+            if (!iou) {
+                state.coins += win ? stake : -stake;
+                purse += win ? -stake : stake;
+            }
+            stake = 0;
+            return true;
+        })
+    ];
+    restores.push(() => deathplateau.onStart?.(), ...spies.map(spy => () => spy.mockRestore()));
+    for (let i = 0; i < 20 && !iou && !incidents.length; i++) await engine.execute();
+    return { incidents, iou, round, state };
+}
+
+test('three wins after losing 2000 coins to Harold earn the IOU on the next trip', async () => {
+    const { incidents, iou, round, state } = await gambleAtInn('LLLLLWWWLLL');
+    expect(incidents).toEqual([]);
+    expect(iou).toBe(true);
+    expect(round).toBe(8);
+    expect(state.bankCoins).toBe(814801);
+});
+
+test('continued losses to Harold still trigger recovery after eight repeated withdrawals', async () => {
+    const { incidents, state } = await gambleAtInn('L');
+    expect(incidents).toMatchObject([{ stage: 50, reason: 'no progress on withdraw Coins×2000', evidence: { noProgress: 8 } }]);
+    expect(state.coins).toBe(2000);
+    expect(state.bankCoins).toBe(800801);
 });
 
 test('successful unchanged steps retain their original watchdog budget', async () => {
@@ -3147,6 +4310,48 @@ test('parks a stalled handoff at the rendezvous without banking the trade items'
     expect(engine['restartCounts'].size).toBe(0);
 });
 
+test.each([0, 1])("Plague City buys Wydin's chocolate before recovery with %i initially in stock", async count => {
+    const { engine, state, host } = fixture();
+    state.picked = new Set(['elena']);
+    engine['bankKnown'] = true;
+    host.automaticRecovery = () => true;
+    const incidents: string[] = [];
+    host.reportQuest = event => { incidents.push(`${event.step}: ${event.reason}`); };
+    const bar = SHOP_DB.wydinstore.items.find(row => row.obj === 'chocolate_bar')!;
+    const seen = { count, atMs: state.now };
+    const pack = [995, 1508, 1927, 1925, 952, 1510, 231, 233].map((id, slot) => ({
+        ...item(id, itemName(id), slot), count: id === 995 ? 1820 : 1
+    }));
+    const spies = [
+        spyOn(Quests, 'journal').mockResolvedValue(['Bravek might give me clearance if I make his hangover cure.']),
+        spyOn(Game, 'tile').mockReturnValue(new Tile(3012, 3204)),
+        spyOn(WalkOut, 'bankRoute').mockResolvedValue('routable'),
+        spyOn(Inventory, 'items').mockImplementation(() => pack.map(slot => new InvItem(slot))),
+        spyOn(reader, 'inventory').mockReturnValue(pack),
+        spyOn(Shop, 'open').mockImplementation(async npc => npc === 'Wydin'),
+        spyOn(Shop, 'isOpen').mockReturnValue(true),
+        spyOn(Shop, 'close').mockImplementation(async () => { state.now += 800; }),
+        spyOn(reader, 'shopInv').mockImplementation(() => [
+            { ...item(1973, bar.name, 7), count: expectedStock(bar, seen, state.now), ops: ['Buy 1'], comId: 3900 }
+        ]),
+        spyOn(Execution, 'delayUntilTicks').mockImplementation(async (ready, limit) => {
+            for (let i = 0; i < limit && !ready(); i++) state.now += TICK_MS;
+            return ready();
+        }),
+        spyOn(Input, 'invButton').mockImplementation(id => {
+            pack.push(item(id, bar.name, pack.length));
+            return true;
+        })
+    ];
+    restores.push(...spies.map(spy => () => spy.mockRestore()));
+
+    for (let i = 0; i < 12 && !Inventory.contains(1973) && !incidents.length; i++) await engine.execute();
+    expect(incidents).toEqual([]);
+    expect(Inventory.count(1973)).toBe(1);
+    expect(state.now - seen.atMs).toBe((count ? 0 : bar.restockTicks * TICK_MS) + 800);
+    expect(engine['traces'].get('elena')).toMatchObject([{ step: 'buy 1× Chocolate bar from Wydin', ok: true }]);
+});
+
 function partnerFixture(id: string, tile: Tile) {
     const { engine, state, host } = fixture();
     state.picked = new Set([id]);
@@ -3378,6 +4583,44 @@ test.each(['stalled', 'advancing'])('Hero take-key handles a timeout between a f
         expect(engine['parkedReasons'].get('hero')).toEqual(['partner handoff stalled at the meeting point: take-key with rival']);
     }
     expect(state.bankActions).toEqual([]);
+});
+
+test('Hero releases an absent named partner after the first full meeting timeout', async () => {
+    const { engine, host } = heroPartnerFixture(HERO_TILE.RENDEZVOUS);
+    const reports: string[] = [];
+    host.reportQuest = event => reports.push(event.reason);
+    host.seekPartner = id => id === 'hero';
+    await engine.execute();
+    expect(engine['traces'].get('hero')?.at(-1)?.tradeTimeout).toContain('never in trade range');
+    expect(engine.seekingPartner('hero')).toBe(true);
+    expect(reports).toEqual(['partner handoff stalled at the meeting point: take-key with rival']);
+});
+
+test('Hero take-key searches after one full meeting timeout even when the trip cost a ferry fare', async () => {
+    let here = RG_TILE.ARDOUGNE_BANK;
+    const { engine, host, state } = heroPartnerFixture(here);
+    state.coins = 10_340;
+    host.reportQuest = () => {};
+    host.seekPartner = id => id === 'hero';
+    const spies = [
+        spyOn(Game, 'tile').mockImplementation(() => here),
+        spyOn(reader, 'worldTile').mockImplementation(() => here),
+        spyOn(Traversal, 'walkResilient').mockImplementation(async dest => {
+            if (!here.equals(dest)) {
+                state.now += 68_448;
+                state.coins -= 30;
+                here = Tile.from(dest);
+            }
+            return true;
+        })
+    ];
+    restores.push(...spies.map(spy => () => spy.mockRestore()));
+
+    await execute(engine, 2);
+    expect(engine['traces'].get('hero')).toMatchObject([
+        { step: 'take-key with rival', ms: 158_448, tradeTimeout: expect.stringContaining('never in trade range') }
+    ]);
+    expect(engine.seekingPartner('hero')).toBe(true);
 });
 
 test('Hero take-key reports the stalled match before releasing it for a replacement', async () => {
@@ -3739,6 +4982,8 @@ test('an unmatched Arrav bot stays discoverable after the queue drains and resum
     restores.push(() => journal.mockRestore());
     let invited = false;
     let finished = 0;
+    const reports: string[] = [];
+    host.reportQuest = event => reports.push(event.reason);
     host.seekPartner = quest => quest === id;
     host.partnerInvited = quest => quest === id && invited;
     host.finish = () => { finished++; };
@@ -3748,10 +4993,36 @@ test('an unmatched Arrav bot stays discoverable after the queue drains and resum
     expect(engine.seekingPartner(id)).toBe(true);
     expect(state.rows[0].status).toBe('PARKED');
     expect(state.bankActions).toEqual([]);
+    expect(reports).toEqual([]);
+    state.now += 600_000;
+    await execute(engine, 2);
+    expect(reports).toEqual(['waiting: needs a Phoenix weapon-store key from a partner']);
     invited = true;
     await engine.execute();
     expect(state.running).toBe(id);
     expect(engine.seekingPartner(id)).toBe(false);
+});
+
+test('a delayed Hero partner report keeps the gear and location from the wait', async () => {
+    const { engine, state, host } = heroPartnerFixture(HERO_TILE.RENDEZVOUS);
+    HeroConfig.partner = '';
+    host.seekPartner = id => id === 'hero';
+    const reports: Parameters<NonNullable<QuestHost['reportQuest']>>[0][] = [];
+    host.reportQuest = event => reports.push(event);
+    await execute(engine, 20);
+    expect(engine.seekingPartner('hero')).toBe(true);
+    expect(reports).toHaveLength(0);
+
+    const tile = spyOn(Game, 'tile').mockReturnValue(new Tile(2612, 3092));
+    const gear = spyOn(Equipment, 'items').mockReturnValue([new InvItem(item(1121, 'Mithril platebody', 4))]);
+    restores.push(() => tile.mockRestore(), () => gear.mockRestore());
+    state.now += 600_000;
+    await execute(engine, 2);
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toMatchObject({
+        quest: 'hero', stage: 4,
+        evidence: { tile: { x: 2793, z: 3180, level: 0 }, equipment: [[845, 1], [886, 150]] }
+    });
 });
 
 test('a stalled handoff yields to other work and a later invitation resumes it without a bank reset', async () => {
@@ -3782,7 +5053,7 @@ test('Skip removes an unmatched quest from standby without restarting it', async
     const id = 'blackarmgang';
     const { engine, state, host } = partnerFixture(id, new Tile(3253, 3420));
     state.skip = true;
-    engine['awaitingInvitation'].add(id);
+    engine['awaitingInvitation'].set(id, null);
     engine['parked'].add(id);
     let finished = false;
     host.finish = () => { finished = true; };

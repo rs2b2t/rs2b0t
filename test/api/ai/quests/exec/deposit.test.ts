@@ -1,3 +1,4 @@
+import { decide as dragonStep } from '#/bot/api/ai/quests/defs/dragonslayer/index.js';
 import { decide as workshopStep, EW_STAGE } from '#/bot/api/ai/quests/defs/elementalworkshop/index.js';
 import { decide as ikovStep } from '#/bot/api/ai/quests/defs/ikov/index.js';
 import { decide as regicideStep } from '#/bot/api/ai/quests/defs/regicide/index.js';
@@ -9,9 +10,13 @@ import { executeStep } from '#/bot/api/ai/quests/exec/steps.js';
 import type { QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 import { Banking } from '#/bot/api/bank/Banking.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
+import { Game } from '#/bot/api/game/Game.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
 import { Modals } from '#/bot/api/ui/widgets/Modals.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { itemName } from '#/bot/data/itemName.js';
+import { Navigator } from '#/bot/event/webwalk/Navigator.js';
 import Tile from '#/bot/geometry/Tile.js';
 import { Input } from '#/bot/input/Input.js';
 import { ScriptAborted } from '#/bot/runtime/ScriptContext.js';
@@ -153,6 +158,51 @@ function bridgePack(state: { pack: InvItemSnapshot[] }, equipment: InvItemSnapsh
 }
 
 test.each([
+    { slots: 288, knives: 1, drawn: [946] },
+    { slots: 288, knives: 2, drawn: [33] },
+    { slots: 287, knives: 1, drawn: [] }
+])("Ikov banks Wizard's boots at Ardougne ($slots occupied slots, knife count $knives)", async ({ slots, knives, drawn }) => {
+    const state = fixture([
+        { ...item(995, 'Coins'), count: 1000 },
+        ...Array.from({ length: 6 }, (_, i) => item(379, 'Lobster', i + 1)),
+        item(86, 'Pendant of lucien', 7), item(2579, "Wizard's boots", 8)
+    ]);
+    const bankIds = new Map([[995, 50858405], [379, 19], [857, 5], [946, knives], [33, 1], [590, 192]]);
+    while (bankIds.size < slots) bankIds.set(5000 + bankIds.size, 1);
+    spyOn(reader, 'bankSnapshotReady').mockReturnValue(true);
+    spyOn(reader, 'varp').mockReturnValue(0);
+    spyOn(reader, 'bankItems').mockImplementation(() => [...bankIds].map(([id, count], slot) => ({
+        ...item(id, itemName(id), slot), count, comId: 5382, ops: ['Withdraw-1']
+    })));
+    spyOn(Input, 'invButton').mockImplementation((id, slot, com) => {
+        const count = bankIds.get(id) ?? 0;
+        if (com === 5382) {
+            if (count === 1) bankIds.delete(id);
+            else bankIds.set(id, count - 1);
+            state.pack.push(item(id, itemName(id), state.pack.length));
+        } else if (count || bankIds.size < 288) {
+            state.pack = state.pack.filter(entry => entry.slot !== slot);
+            bankIds.set(id, count + 1);
+        }
+        return true;
+    });
+    const { snapshot } = bridgePack(state, []);
+    const decide = () => ikovStep({
+        ...snapshot(), journal: 'inProgress', stage: 10, tile: { x: 2615, z: 3332, level: 0 }, noProgress: 5,
+        bankKnown: true, bankCoins: 50858405, bankIds
+    });
+    const step = decide();
+    if (step.kind !== 'deposit') throw new Error(step.kind);
+    expect(await deposit({ ...step, leaveOpen: true }), `elapsed ${state.elapsed}ms`).toBe(true);
+    expect(bankIds.get(2579)).toBe(1);
+    expect(state.pack.map(it => it.id)).toEqual([995, 379, 379, 379, 379, 379, 379, 86, ...drawn]);
+    const kit = decide();
+    if (kit.kind !== 'withdraw') throw new Error(kit.kind);
+    expect(await executeStep({ ...kit, bank: new Tile(2616, 3332, 0) }, [], () => {})).toBe(true);
+    expect(decide()).toMatchObject({ kind: 'custom', name: 'fetch the boots of lightness' });
+});
+
+test.each([
     { sharks: 6, kg: 0, coins: 1000, extra: [] },
     { sharks: 8, kg: 1, coins: 1997, extra: [item(590, 'Tinderbox', 11), item(946, 'Knife', 12)] }
 ])('Ikov trims a $sharks shark pack at the south gate for the return crossing with the lever', async ({ sharks, kg, coins, extra }) => {
@@ -215,6 +265,56 @@ test.each([
     expect(bankIds.get(385)).toBe(37 - sharks);
     expect(weight(56)).toBeLessThan(0);
     expect(decide()).toMatchObject({ kind: 'custom', name: 'unlock the south gate' });
+});
+
+test.each([
+    { ore: 440, food: 0, draw: 8 },
+    { ore: 453, food: 3, draw: 5 }
+])('Dragon Slayer banks ore $ore for maze food and keeps the key, toad and carried food', async ({ ore, food, draw }) => {
+    const kept = [2875, 1542, ...Array<number>(food).fill(379)];
+    const pack = [...Array<number>(21).fill(ore), ...kept];
+    const state = fixture(pack.map((id, slot) => item(id, itemName(id), slot)));
+    const decide = () => dragonStep({
+        journal: 'inProgress', progress: { stage: 2, flags: new Set() }, noProgress: 0,
+        tile: { x: 3253, z: 3420, level: 0 }, freeSlots: Inventory.free(),
+        inv: new Map(state.pack.map(({ id }) => [itemName(id).toLowerCase(), Inventory.countById(id)])),
+        invIds: new Map(state.pack.map(({ id }) => [id, Inventory.countById(id)])),
+        worn: new Set(['rune pickaxe']), wornIds: new Set([1275]),
+        bankKnown: true, bankCoins: 4015881, bankIds: new Map([[ore, 406], [379, 13]])
+    });
+    const step = decide();
+    if (step.kind !== 'deposit') throw new Error(step.kind === 'wait' ? step.reason : step.kind);
+    expect(await deposit({ ...step, leaveOpen: true })).toBe(true);
+    expect(state.pack.map(entry => entry.id)).toEqual(kept);
+    expect(decide()).toMatchObject({ kind: 'withdraw', items: [{ id: 379, qty: draw }] });
+});
+
+test('Dragon Slayer banks the jug behind an unbankable toad and heads for iron on the next nail step', async () => {
+    const pack = [1542, 2875, 1538, 1540, 995, 2347, 1935, 1275];
+    const state = fixture(pack.map((id, slot) => ({ ...item(id, itemName(id), slot), count: id === 995 ? 1000 : 1 })));
+    const tile = new Tile(3092, 3245, 0);
+    spyOn(Game, 'tile').mockReturnValue(tile);
+    spyOn(Skills, 'effective').mockImplementation(skill => skill === 'smithing' ? 37 : 56);
+    spyOn(Navigator, 'findPath').mockResolvedValue({ ok: true, cost: 1, expanded: 1, waypoints: [], hops: [] });
+    spyOn(reader, 'locs').mockReturnValue([]);
+    const walk = spyOn(Traversal, 'walkResilient').mockResolvedValue(false);
+    spyOn(Input, 'invButton').mockImplementation(id => {
+        if (id !== 2875) state.pack = state.pack.filter(entry => entry.id !== id);
+        return true;
+    });
+    const decide = () => dragonStep({
+        journal: 'inProgress', progress: { stage: 3, flags: new Set(['map-melzar', 'map-ice', 'map-wormbrain', 'has-shield']) },
+        tile, noProgress: 0, mining: 56, freeSlots: Inventory.free(),
+        inv: new Map(state.pack.map(({ id, count }) => [itemName(id).toLowerCase(), count])),
+        invIds: new Map(state.pack.map(({ id, count }) => [id, count])),
+        worn: new Set(), wornIds: new Set(), bankKnown: true, bankCoins: 4002848, bankIds: new Map([[440, 408], [2347, 2]])
+    });
+    const step = decide();
+    expect(step).toMatchObject({ kind: 'custom', name: expect.stringContaining('smith 12 nails') });
+    await executeStep(step, [], () => {});
+    expect(state.pack.map(it => it.id), `elapsed ${state.elapsed}ms`).toEqual(pack.filter(id => id !== 1935));
+    await executeStep(decide(), [], () => {});
+    expect(walk.mock.calls[0]?.[0]).toMatchObject({ x: 3040, z: 9773, level: 0 });
 });
 
 test('Elemental Workshop banks the talisman behind two unbankable toads and moves on to Thread', async () => {

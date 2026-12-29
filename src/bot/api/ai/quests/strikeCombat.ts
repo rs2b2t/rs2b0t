@@ -16,6 +16,8 @@ import { Sustain } from '../../sustain/Sustain.js';
 import { Traversal } from '../../walking/Traversal.js';
 import { strikeSpell } from './strike.js';
 
+const AMMO_SLOT = 13;
+
 export const ARENA_COVER = new Tile(2594, 3167, 0);
 export const ARENA_LURE = [new Tile(2598, 3167, 0), new Tile(2598, 3169, 0), new Tile(2594, 3169, 0), ARENA_COVER];
 export const DEMON_COVER = new Tile(2472, 9865, 0);
@@ -47,7 +49,7 @@ export async function readyStrikes(log: (m: string) => void, freeSlot?: () => Pr
         if (!(await Execution.delayUntilTicks(() => !Autocast.armed(), 5))) return false;
     }
     for (const item of Equipment.items()) {
-        if (!item.name || /staff|amulet|cape|leather gloves|leather boots|robe|wizard/i.test(item.name)) continue;
+        if (item.slot === AMMO_SLOT || !item.name || /staff|amulet|cape|leather gloves|leather boots|robe|wizard/i.test(item.name)) continue;
         const room = !freeSlot || !Inventory.isFull() || await freeSlot();
         if (!room || !(await Equipment.unequip(item.name))) {
             log(`need room to remove ${item.name} before casting`);

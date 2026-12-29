@@ -1,12 +1,14 @@
 import { TamayuMarket } from '../../api/ai/quests/defs/tbwt/index.js';
 import { TamayuSpearMarket } from './TamayuSpearMarket.js';
 import { DEATH_ITEM } from '../../api/ai/quests/defs/deathplateau/areas.js';
+import { reserveTrollReturnFood } from '../../api/ai/quests/defs/trollstronghold/index.js';
 import { resolveNodeId } from '../../../client/config/worlds.js';
 import { TaskBot, type Task } from '../../api/bot/Bot.js';
 import { EventSignal } from '../../api/execution/EventSignal.js';
 import { Execution } from '../../api/execution/Execution.js';
 import { Trade } from '../../api/trade/Trade.js';
-import { SOA_ID } from '../../api/ai/quests/defs/shieldofarrav/areas.js';
+import { SOA_STAGE } from '../../api/ai/quests/defs/shieldofarrav/journal.js';
+import { SOA_ID, SOA_NAME } from '../../api/ai/quests/defs/shieldofarrav/areas.js';
 import { HERO_ID } from '../../api/ai/quests/defs/heroquest/areas.js';
 import { ArravConfig, resolveGang, type ArravGang } from '../../api/ai/quests/defs/shieldofarrav/config.js';
 import { Game, waitForPlayerTile } from '../../api/game/Game.js';
@@ -45,7 +47,8 @@ import {
 } from './AIOQuesterLogic.js';
 import { QUEUE_COLOUR, blockedLines, focusRow, queueEntry, queueSummary, questClockRestarts } from './AIOQuesterPaint.js';
 import { exitPreparationActivity, makeLegendsBankRoom, QuestPreparation } from './preparationRuntime.js';
-import { gameSupplyPort } from '../AccountLeveler/supplies.js';
+import { inQuestArena } from './agilitySupplyActivities.js';
+import { gameSupplyPort, makeBankRoom } from '../AccountLeveler/supplies.js';
 import { QuestPartnerships, establishedQuestGang } from './QuestPartnerships.js';
 import { PARTNER_QUESTS, type PartnershipSnapshot } from './partnerships.js';
 import { planQuestSelection } from './questSelection.js';
@@ -309,6 +312,7 @@ export default class AIOQuester extends TaskBot {
     }
 
     private selectFood(): SustainSelection<InvItem> | null {
+        if (this.runningId === 'troll' && reserveTrollReturnFood(this.engine?.coordinationProgress().get('troll')?.stage)) return null;
         return selectSustainConsumable(
             Inventory.items(),
             this.sustainPolicy().foods,
@@ -342,7 +346,7 @@ export default class AIOQuester extends TaskBot {
             available: !!name && Game.ingame() && Skills.effective('hitpoints') > 0 && !this.died && !this.skipRequested && !this.restartRequested,
             tradeActive: Trade.active(),
             quests: Object.fromEntries(PARTNER_QUESTS.map(id => [id, {
-                stage: progress?.get(id)?.stage,
+                stage: id === 'blackarmgang' && Quests.status(SOA_NAME) === 'complete' ? SOA_STAGE.COMPLETE : progress?.get(id)?.stage,
                 complete: Quests.status(defById(id)?.record.name ?? '') === 'complete',
                 hasKey: count(id === 'blackarmgang' ? SOA_ID.STORE_KEY : HERO_ID.MISC_KEY) > 0,
                 seeking: this.picked.has(id) && !!this.engine?.seekingPartner(id),
@@ -491,8 +495,10 @@ export default class AIOQuester extends TaskBot {
         this.log('Restart requested; retreating and rebuilding the current quest loadout');
     }
 
-    makeBankRoom(log: (message: string) => void): Promise<void> {
-        return makeLegendsBankRoom(gameSupplyPort(log));
+    async makeBankRoom(id: 'legends' | 'death' | 'viking', log: (message: string) => void): Promise<void> {
+        const port = gameSupplyPort(log);
+        if (id === 'legends') return makeLegendsBankRoom(port);
+        await makeBankRoom(port, { maxBatches: id === 'viking' ? 4 : 1, allowSpareFish: id === 'viking' });
     }
 
     async prepare(request: QuestPreparationRequest): Promise<QuestPreparationResult> {
@@ -502,6 +508,7 @@ export default class AIOQuester extends TaskBot {
 
     preparationActivity(): string | undefined { return this.preparation?.queue[0]; }
     preparationStatus(): string { return this.preparation?.status ?? 'preparing quest requirements'; }
+    inPreparationArena = inQuestArena;
     async exitPreparation(): Promise<void> { await exitPreparationActivity(message => this.log(message)); }
     stopPreparation(): void {
         this.preparation?.stop();

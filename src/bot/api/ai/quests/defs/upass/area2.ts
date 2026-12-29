@@ -6,14 +6,11 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
-import { fightEatLine } from '../../fight/decide.js';
-import { foeByNpc, foeMaxHit } from '../../fight/melee.js';
-import { QUEST_FOOD_ITEMS } from '../../food.js';
-import { driveBoxes, findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
+import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
 import type { CustomStepProgress, QuestSnapshot } from '../../engine/types.js';
 import { UP_BADGES, UP_ITEM, UP_LOC, UP_NPC, UP_TILE, countHeld, type UpassItem } from './areas.js';
 import { locById, walkTo } from './bridge.js';
-import { PASS_EAT_BELOW_HP, recoverHp } from './health.js';
+import { recoverForFight, waitForFight } from './health.js';
 
 /** Search the middle cage for the loose railing that levers the boulder. */
 export async function takeRailing(log: (m: string) => void): Promise<boolean> {
@@ -144,10 +141,8 @@ export async function killPaladin(
     killed = new Set<number>(),
     progress?: CustomStepProgress
 ): Promise<boolean | null> {
-    const base = Skills.level('hitpoints');
-    // Why: Three hits on the shelf can exhaust 9 HP even when that's above 80%.
-    const min = Math.max(10, Math.ceil(base * PASS_EAT_BELOW_HP));
-    if (base < min || !(await recoverHp(min, 'the paladins', log, progress))) return null;
+    const min = await recoverForFight('the paladins', UP_TILE.PALADIN_RETREAT, log, progress);
+    if (min === null) return null;
     if (!(await walkTo(UP_TILE.PALADINS, 4, log))) return false;
     // Why: which crest is owed can't be read once the well has eaten them, so the target is picked by who hasn't been killed yet.
     const target = await findSceneTarget(() => Npcs.query()
@@ -166,26 +161,8 @@ export async function killPaladin(
         log(`could not attack paladin ${owed.npc}`);
         return false;
     }
-    const foe = foeByNpc(owed.npc);
-    const retreatHp = fightEatLine(base, foe ? foeMaxHit(foe) : 0);
-    let retreat = false;
-    const done = await driveBoxes(() => {
-        if (EventSignal.pending()) return true;
-        const live = Npcs.query().where(npc => npc.id === owed.npc).within(14).nearest();
-        if (!live) return true;
-        if (live.snap.totalHealth > 0 && live.health === 0) return false;
-        retreat = Skills.effective('hitpoints') <= retreatHp && Game.inCombat()
-            && !Inventory.items().some(item => QUEST_FOOD_ITEMS.some(food => food.id === item.id));
-        return retreat;
-    }, 180_000, [], log);
-    if (EventSignal.pending()) return null;
-    if (retreat) {
-        log(`leaving paladin ${owed.npc} at ${Skills.effective('hitpoints')} HP with no food`);
-        const disabled = Game.autoRetaliateOn() && Game.setAutoRetaliate(false);
-        const arrived = await Traversal.walkResilient(UP_TILE.PALADIN_RETREAT, { radius: 1, attempts: 2, ...Traversal.pureWalk, log });
-        if (disabled && arrived && !Game.inCombat()) Game.setAutoRetaliate(true);
-        return null;
-    }
+    const done = await waitForFight(owed.npc, 14, UP_TILE.PALADIN_RETREAT, log);
+    if (done === null) return null;
     if (!done) {
         log(`paladin ${owed.npc} outlasted the fight`);
         return false;

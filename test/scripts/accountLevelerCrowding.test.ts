@@ -51,6 +51,25 @@ test('the crowd watcher skips fishing', () => {
     expect(trainingArea({ id: 'fish', label: 'Fish', script: 'Fisher', objective: 'fishing', needs: [], settings: { location: 'Catherby' } })).toBeUndefined();
 });
 
+test('a saved essence mine cooldown cannot block the air rune supply chain', () => {
+    const s: LevelerSnapshot = {
+        levels: { ...Object.fromEntries(enabledSkills.map(skill => [skill, 60])), runecraft: 4, crafting: 29, mining: 30, smithing: 30 },
+        stock: { coins: 500000, lobster: 30, 'air talisman': 1, 'rune pickaxe': 1, sapphire: 1, 'amulet mould': 1 },
+        bankReady: true, quests: { 'Rune Mysteries Quest': true }, allowQuests: false, target: 30, wilderness: true, now: 1000
+    };
+    const memory = emptyMemory();
+    memory.objective = 'runecraft';
+    memory.cooldowns['crowd:2912,4832,0'] = 5000;
+    const decision = planNext(s, memory, () => 0);
+    expect(decision).toMatchObject({ kind: 'activity', queue: [
+        { script: 'EssMiner', output: { item: 'Rune essence', count: 1000 } },
+        { script: 'RuneCrafter', settings: { rune: 'Air runes' } }
+    ] });
+    if (decision.kind !== 'activity') return;
+    expect(trainingArea(decision.plan)).toBeUndefined();
+    expect(resolveActivity(s, decision.plan, memory, () => 0).kind).toBe('activity');
+});
+
 test('flax picking and spinning ignore crowds and existing field cooldowns', () => {
     const s: LevelerSnapshot = { levels: { crafting: 20 }, stock: { coins: 1000 }, bankReady: true, quests: {}, target: 70, wilderness: false, now: 1000 };
     const memory = emptyMemory();
@@ -63,22 +82,35 @@ test('flax picking and spinning ignore crowds and existing field cooldowns', () 
     }
 });
 
-test('woodcutting rotates to another available site until its crowd cooldown expires', () => {
-    const s: LevelerSnapshot = { levels: Object.fromEntries(enabledSkills.map(skill => [skill, 60])), stock: { coins: 500000, shrimps: 30 },
-        bankReady: true, quests: {}, target: 70, wilderness: false, now: 1000 };
+test.each(['woodcutting', 'firemaking', 'fletching'])('woodcutting ignores saved crowd cooldowns when training %s', objective => {
+    const s: LevelerSnapshot = {
+        levels: { ...Object.fromEntries(enabledSkills.map(skill => [skill, 70])), [objective]: 55 },
+        stock: { coins: 500000, lobster: 30, 'rune axe': 1, knife: 1, tinderbox: 1 },
+        bankReady: true, quests: {}, target: 70, wilderness: true, now: 1000
+    };
     const memory = emptyMemory();
-    const choose = () => methodFor(s, 'woodcutting', memory, () => 0)!;
-    const original = choose();
-    const first = trainingArea(original)!;
-    expect(original.settings.location).toBe('Seers Willows');
-    memory.cooldowns[crowdKey(first.spot)] = s.now + 30 * 60000;
-    expect(resolveActivity(s, original, memory, () => 0).kind).toBe('blocked');
-    const other = choose();
-    expect(other.settings.location).toBe('Draynor Willows');
-    memory.cooldowns[crowdKey(trainingArea(other)!.spot)] = s.now + 30 * 60000;
-    expect(choose()).toBeNull();
-    s.now += 30 * 60000;
-    expect(choose().id).toBe(original.id);
+    memory.cooldowns[crowdKey({ x: 2711, z: 3500 })] = 5000;
+    memory.cooldowns[crowdKey({ x: 2728, z: 3501 })] = 5000;
+    const decision = planNext(s, memory, () => 0);
+    expect(decision.kind).toBe('activity');
+    if (decision.kind !== 'activity') return;
+    expect(decision.plan).toMatchObject({ script: 'Woodcutter', settings: { location: objective === 'woodcutting' ? 'Seers Willows' : 'Seers Maples' } });
+    expect(trainingArea(decision.plan)).toBeUndefined();
+    expect(resolveActivity(s, decision.plan, memory, () => 0).kind).toBe('activity');
+});
+
+test('Seers maples still supply the queue while the gold mine and monkey bars are crowded', () => {
+    const s: LevelerSnapshot = {
+        levels: { ...Object.fromEntries(enabledSkills.map(skill => [skill, 70])), crafting: 56, fletching: 60, firemaking: 55, agility: 60 },
+        stock: { coins: 1000000, lobster: 100, knife: 1, tinderbox: 1, 'rune axe': 1, 'rune pickaxe': 1, 'maple logs': 3 },
+        bankReady: true, quests: {}, allowQuests: false, target: 70, wilderness: true, now: 1000
+    };
+    const memory = emptyMemory();
+    for (const spot of ['2728,3501', '2733,3224', '3121,9964']) memory.cooldowns['crowd:' + spot + ',0'] = 5000;
+    for (const objective of ['firemaking', 'fletching']) {
+        memory.objective = objective;
+        expect(planNext(s, memory, () => 0)).toMatchObject({ kind: 'activity', plan: { objective, script: 'Woodcutter', settings: { location: 'Seers Maples' } } });
+    }
 });
 
 test('nearby training anchors share the cooldown on the same floor', () => {
@@ -185,7 +217,7 @@ test('firemaking cuts a bank lot of yews before burning, even with crowded camps
     memory.cooldowns[crowdKey({ x: 3087, z: 3470 })] = 5000;
     const choose = () => planNext(s, memory, () => 0);
     expect(choose()).toMatchObject({ queue: [
-        { script: 'Woodcutter', settings: { location: 'Seers Yews (cemetery)', bank: true }, output: { item: 'Yew logs', count: 1000 } },
+        { script: 'Woodcutter', settings: { location: 'Edgeville Yews', bank: true }, output: { item: 'Yew logs', count: 1000 } },
         { script: 'Firemaker', settings: { logType: 'Yew logs' } }
     ] });
     delete s.stock.lobster;

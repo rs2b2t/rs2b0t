@@ -9,20 +9,42 @@ import type { QuestStep } from '../engine/types.js';
 
 let stackableIds: ReadonlySet<number> | null = null;
 
-export async function drawToolsForBankSpace(tools: readonly number[], keepIds: Set<number>): Promise<boolean> {
+export async function drawToolsForBankSpace(
+    step: Extract<QuestStep, { kind: 'deposit' }>,
+    keepIds: Set<number>,
+    kept: (name: string, id: number) => boolean
+): Promise<boolean> {
     if (!Bank.snapshotReady()) return true;
     const bank = new Map(Bank.items().map(item => [item.id, item.count]));
     const incoming = new Set<number>();
+    const merges = new Set<number>();
     for (const item of Inventory.items()) {
-        if (keepIds.has(item.id)) continue;
+        if (kept(item.name ?? '', item.id)) continue;
         const id = item.noted ? unnotedId(liveCatalog(), item.id) : item.id;
-        if (!bank.has(id)) incoming.add(id);
+        if (bank.has(id)) merges.add(item.id);
+        else incoming.add(id);
     }
     const short = bank.size + incoming.size - BANK_SLOTS;
     if (short <= 0) return true;
-    const held = tools.filter(id => incoming.has(id) && Inventory.countById(id) === 1).slice(0, short);
+    const tools = step.fullBankTools ?? [];
+    const candidates = new Set([...step.fullBankKeep ?? [], ...tools]);
+    const held = [...candidates].filter(id => incoming.has(id) && Inventory.countById(id) === 1).slice(0, short);
     const draw = tools.filter(id => bank.get(id) === 1 && !Inventory.countById(id)).slice(0, short - held.length);
-    if (held.length + draw.length < short || draw.length > Inventory.free()) return true;
+    const fallback = step.fullBankFallback;
+    if (held.length + draw.length < short && fallback && incoming.has(fallback.id)
+        && !held.includes(fallback.id) && Inventory.countById(fallback.id) === fallback.qty) {
+        held.push(fallback.id);
+    }
+    const missing = short - held.length - draw.length;
+    if (missing > 0) {
+        step.onBankShortfall?.(missing);
+        return false;
+    }
+    if (draw.length > Inventory.free()) {
+        if (!merges.size) return true;
+        await Bank.depositAllMatching((_, id) => merges.has(id), undefined, 1, { stopOnStall: true });
+        if (!(await Bank.backpackReady()) || draw.length > Inventory.free()) return false;
+    }
     for (const id of draw) {
         if (!(await Bank.withdrawXById(id, 1))) return false;
     }

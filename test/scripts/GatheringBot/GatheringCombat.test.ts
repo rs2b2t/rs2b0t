@@ -5,6 +5,7 @@ import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game, PLAYER_FACE_BASE } from '#/bot/api/game/Game.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { MINING_LOCATIONS } from '#/bot/data/miningLocations.js';
+import { knownDangerZone, tileInDangerZones } from '#/bot/event/webwalk/data/dangerZones.js';
 import Tile from '#/bot/geometry/Tile.js';
 import { Player } from '#/bot/api/model/Player.js';
 import GatheringBot from '#/bot/scripts/GatheringBot/GatheringBot.js';
@@ -29,20 +30,19 @@ afterEach(() => {
     Game.setAutoRetaliate = originalSetAutoRetaliate;
 });
 
-test('Draynor woodcutting flees when only the player has taken a hit', async () => {
+function draynorCombat(location: string, here: Tile, attacker: Tile) {
     const bot = new Woodcutter();
-    bot['locationSetting'] = 'Draynor Oaks';
+    bot['locationSetting'] = location;
     bot['tickManip'] = wcTickManipProfile('three-tick-chop');
     const wait = new WaitStickyCombat(bot);
     const flee = new FleeCombat(bot);
     const guard = {
         index: 1, id: 917, name: 'Jail guard', level: 26, size: 1, anim: -1,
-        tile: { x: 3107, z: 3242, level: 0 }, distance: 1, ops: ['Attack'],
+        tile: attacker, distance: here.distanceTo(attacker), ops: ['Attack'],
         faceEntity: PLAYER_FACE_BASE + 7, health: 32, totalHealth: 32, inCombat: false
     };
     reader.selfSlot = () => 7;
     spyOn(reader, 'npcs').mockReturnValue([guard]);
-    const here = new Tile(3106, 3242);
     spyOn(Game, 'tile').mockReturnValue(here);
     spyOn(Game, 'setAutoRetaliate').mockReturnValue(true);
     spyOn(Execution, 'delayUntilTicks').mockImplementation(async cond => cond());
@@ -51,6 +51,12 @@ test('Draynor woodcutting flees when only the player has taken a hit', async () 
         combat.mockReturnValue(false);
         return true;
     });
+    return { wait, flee, guard, combat, walk };
+}
+
+test('Draynor woodcutting flees when only the player has taken a hit', async () => {
+    const here = new Tile(3106, 3242);
+    const { wait, flee, guard, combat, walk } = draynorCombat('Draynor Oaks', here, here.translate(1, 0));
     expect(flee.validate()).toBe(false);
     combat.mockReturnValue(true);
     expect([wait.validate(), flee.validate()]).toEqual([false, true]);
@@ -60,6 +66,22 @@ test('Draynor woodcutting flees when only the player has taken a hit', async () 
     combat.mockReturnValue(true);
     guard.faceEntity = PLAYER_FACE_BASE + 8;
     expect([wait.validate(), flee.validate()]).toEqual([true, false]);
+});
+
+test.each(['open', 'blocked'])('Draynor log gathering leaves jail guard range with the bank route %s', async route => {
+    const here = new Tile(3112, 3236);
+    const { flee, combat, walk } = draynorCombat('Draynor (trees)', here, here.translate(-1, 0));
+    spyOn(reader, 'toLocal').mockImplementation((x, z) => ({ lx: x - 3060, lz: z - 3200 }));
+    spyOn(reader, 'collisionFlags').mockImplementation((_, z) => route === 'open' || z === 36 ? 0 : null);
+    combat.mockReturnValue(true);
+    expect(flee.validate()).toBe(true);
+    await flee.execute();
+    const [dest, options] = walk.mock.calls[0];
+    const jail = knownDangerZone('draynor-jail-guards')!;
+    expect(dest.x).toBeLessThan(here.x);
+    expect(tileInDangerZones(dest.x + options!.radius!, dest.z, dest.level, jail.rects)).toBe(false);
+    if (route === 'open') expect(dest).toEqual(new Tile(3093, 3243));
+    else expect(dest.z).toBe(here.z);
 });
 
 test('Miner takes the open north passage on both kites when the King Scorpion escape northwest is blocked', async () => {

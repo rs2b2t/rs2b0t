@@ -1,6 +1,7 @@
 import { customStep, waitStep } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Traversal } from '../../../../walking/Traversal.js';
+import { WILDERNESS_ZONES } from '../../../../../event/webwalk/wilderness.js';
 import { Shop } from '../../../../shop/Shop.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
@@ -14,7 +15,7 @@ import {
     wornId as worn
 } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
-import { questFoodNames } from '../../food.js';
+import { QuestFood, questFoodNames } from '../../food.js';
 import { QuestLoadout } from '../../gear.js';
 import { BONE_SPAWNS, SV_ITEM, SV_NPC, SV_TILE, type ShiloItem } from './areas.js';
 
@@ -27,7 +28,7 @@ const JIMINUA_SHOP = { npc: SV_NPC.JIMINUA, anchor: SV_TILE.JIMINUA };
 export const KARAMJA_PURSE = 2000;
 
 /** Drawn in this order when the food the script was given is not in the bank. */
-export const FOOD_FALLBACKS = ['Lobster', 'Swordfish', 'Tuna', 'Salmon', 'Trout'] as const;
+export const FOOD_FALLBACKS = ['Lobster', 'Swordfish', 'Tuna', 'Salmon', 'Trout', 'Shrimps'] as const;
 
 export function scanBank(): QuestStep {
     return { kind: 'scanBank', bank: SV_TILE.ARDOUGNE_BANK };
@@ -121,7 +122,7 @@ export function roomForItems(snap: QuestSnapshot, slots: number): QuestStep | nu
 // Why: `ownsInventory` opts out of the engine's food withdrawal, and nothing on Karamja sells food worth taking to Nazastarool, so the pack is filled at Ardougne.
 
 /** Draw `want` food from Ardougne, or null once the pack carries it. */
-export function sourceFood(snap: QuestSnapshot, want: number): QuestStep | null {
+export function sourceFood(snap: QuestSnapshot, want: number, reservedSlots = 0): QuestStep | null {
     const carried = foodHeld(snap);
     if (carried >= want) {
         return null;
@@ -131,13 +132,17 @@ export function sourceFood(snap: QuestSnapshot, want: number): QuestStep | null 
     }
     const stocked = foodNames().find(name => bankedByName(snap, name) > 0);
     if (!stocked) {
-        return waitStep(`bank has no food: none of ${foodNames().join(', ')}`);
+        return {
+            kind: 'wait', reason: `bank has no food: none of ${foodNames().join(', ')}`,
+            prepareFood: { item: QuestFood.name?.trim() || FOOD_FALLBACKS[0], count: want }
+        };
     }
     const draw = Math.min(want - carried, bankedByName(snap, stocked));
-    const room = roomForItems(snap, draw);
+    const room = roomForItems(snap, draw + reservedSlots);
     if (room) return room;
-    if (snap.freeSlots === 0) return waitStep('need a free inventory slot for food');
-    return withdrawFrom([{ name: stocked, qty: Math.min(draw, snap.freeSlots ?? draw) }]);
+    const available = snap.freeSlots === undefined ? draw : snap.freeSlots - reservedSlots;
+    if (available <= 0) return waitStep('need a free inventory slot for food');
+    return withdrawFrom([{ name: stocked, qty: Math.min(draw, available) }]);
 }
 
 /** Only a lit candle, lit black candle or lit torch satisfies the fissure, and the shop sells the candle unlit, so the tinderbox rides along. */
@@ -232,7 +237,7 @@ export async function gatherBones(want: number, log: (m: string) => void): Promi
         if (carried() >= want) {
             return true;
         }
-        if (!(await Traversal.walkResilient(spawn, { radius: 3, attempts: 2, timeoutMs: 120_000, log }))) {
+        if (!(await Traversal.walkResilient(spawn, { radius: 3, attempts: 2, timeoutMs: 120_000, avoidZones: WILDERNESS_ZONES, log }))) {
             continue;
         }
         // Each battlefield tile respawns one pile, so take every pile in range before walking to the next.

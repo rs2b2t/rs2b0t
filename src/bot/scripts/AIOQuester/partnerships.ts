@@ -77,14 +77,15 @@ function eligible(peer: PartnershipMember, quest: PartnerQuest): boolean {
         || (peer.activeQuest === null && !!progress?.seeking && progress.stage !== undefined));
 }
 
-function heroPhaseMatches(a: PartnershipMember, b: PartnershipMember): boolean {
+function heroPhaseMatches(a: PartnershipMember, b: PartnershipMember, allowReplacement = false): boolean {
     const phoenix = (a.gang === 'phoenix' ? a : b).quests.hero;
     const black = (a.gang === 'blackarm' ? a : b).quests.hero;
     if (phoenix?.stage === undefined || black?.stage === undefined) return true;
     if (phoenix.stage === 5 && phoenix.candlesticks) return false;
     if (black.stage === 12 && black.candlesticks === 1) return false;
     if (phoenix.stage === 5) return black.stage === 12 || (black.stage === 11 && !!black.hasKeyring);
-    return black.stage !== 12 && !black.hasKeyring;
+    if (black.stage === 12) return allowReplacement && phoenix.stage === 4 && !phoenix.candlesticks && (black.candlesticks ?? 0) >= 2;
+    return !black.hasKeyring;
 }
 
 function rivals(a: PartnershipMember, b: PartnershipMember, quest: PartnerQuest): boolean {
@@ -96,10 +97,10 @@ function rivals(a: PartnershipMember, b: PartnershipMember, quest: PartnerQuest)
         && (!b.overrides[quest] || normalize(b.overrides[quest]) === normalize(a.name));
 }
 
-function compatible(a: PartnershipMember, b: PartnershipMember, quest: PartnerQuest): boolean {
+function compatible(a: PartnershipMember, b: PartnershipMember, quest: PartnerQuest, allowReplacement = false): boolean {
     if (!eligible(a, quest) || !eligible(b, quest) || !rivals(a, b, quest)) return false;
     if (a.claims[quest] === b.session && b.claims[quest] === a.session) return true;
-    return !a.tradeActive && !b.tradeActive && (quest !== 'hero' || heroPhaseMatches(a, b));
+    return !a.tradeActive && !b.tradeActive && (quest !== 'hero' || heroPhaseMatches(a, b, allowReplacement));
 }
 
 export class PartnerCoordinator {
@@ -125,7 +126,7 @@ export class PartnerCoordinator {
         const roster = this.roster(now);
         return roster.find(peer => {
             const progress = peer.quests.blackarmgang;
-            return peer.activeQuest === null && progress?.seeking && progress.certificates === 0
+            return eligible(peer, 'blackarmgang') && progress?.certificates === 0
                 && (peer.gang === 'phoenix' ? progress.stage === 9 : progress.stage === 22 || progress.stage === 23)
                 && normalize(peer.name) !== normalize(previous) && !peer.tradeActive && !peer.claims.blackarmgang
                 && !roster.some(other => other.claims.blackarmgang === peer.session)
@@ -192,6 +193,16 @@ export class PartnerCoordinator {
             const progress = self.quests[quest];
             if (cooldown && cooldown.until <= now) delete this.cooldown[quest];
             else if (cooldown && progress) progress.stalledSession = cooldown.session;
+            const reserved = self.overrides[quest];
+            if (quest === 'blackarmgang' && reserved && self.available && self.activeQuest === quest && !self.tradeActive
+                && progress?.certificates === 0 && needsPartner(self, quest)) {
+                const partner = roster.find(peer => peer.world === self.world && normalize(peer.name) === normalize(reserved));
+                if (partner?.available && !partner.tradeActive && !needsPartner(partner, quest)) {
+                    delete this.overrides[quest];
+                    delete self.overrides[quest];
+                    delete self.claims[quest];
+                }
+            }
             const claims = this.match(roster, quest);
             const claim = claims.get(this.session);
             if (claim) self.claims[quest] = claim;
@@ -262,6 +273,13 @@ export class PartnerCoordinator {
             if (matches.has(a.session)) continue;
             const b = roster.find(peer => !matches.has(peer.session) && compatible(a, peer, quest));
             if (b) pair(a, b);
+        }
+        if (quest === 'hero') {
+            for (const a of roster) {
+                if (matches.has(a.session)) continue;
+                const b = roster.find(peer => !matches.has(peer.session) && compatible(a, peer, quest, true));
+                if (b) pair(a, b);
+            }
         }
         return matches;
     }

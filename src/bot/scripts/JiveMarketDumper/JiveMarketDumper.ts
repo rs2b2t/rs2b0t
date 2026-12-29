@@ -26,8 +26,8 @@ import { COINS, PACK, TRADE_SLOTS, acceptAction, decide, dumpables, heldWithOffe
 const BOOTH = { name: 'Bank booth', op: 'Use-quickly' };
 const CATALOG_WAIT_MS = 15_000;
 const WALK_MS = 120_000;
-/** The engine refuses a request while the maker banks, so one request gets one long wait and only a refusal earns another. */
 const WINDOW_WAIT_MS = 40_000;
+const MAX_UNANSWERED_REQUESTS = 3;
 const BUSY_PAUSE_MS = 3_000;
 /** Past the maker's own give-up on a pile it will not pay for. */
 const OFFER_WAIT_MS = 20_000;
@@ -321,14 +321,21 @@ class Restock implements Task {
     }
 }
 
-// Why: a "Trade with" click clears the pending action and shuts a window that opened the same tick, so one request gets one long wait, and only a refusal from the engine earns another.
+// Why: a "Trade with" click clears the pending action and shuts a window that opened the same tick.
 class Approach implements Task {
     private misses = 0;
+    private unanswered = 0;
 
     constructor(private bot: JiveMarketDumper) {}
 
     validate(): boolean {
         return this.bot.step().kind === 'approach';
+    }
+
+    private async finish(reason: string): Promise<void> {
+        if (this.bot.delegated && !(await this.bot.bankThePack())) return;
+        this.bot.setStatus('stopped');
+        this.bot.requestFinish(reason);
     }
 
     async execute(): Promise<void> {
@@ -337,10 +344,7 @@ class Approach implements Task {
         if (!near) {
             this.misses++;
             if (this.misses >= MAKER_MISSES) {
-                if (bot.delegated && !(await bot.bankThePack())) return;
-                bot.setStatus('stopped');
-                bot.requestFinish(`[dumper] ${bot.maker} is not in sight; start this beside the maker`);
-                return;
+                return this.finish(`[dumper] ${bot.maker} is not in sight; start this beside the maker`);
             }
             bot.setStatus(`looking for ${bot.maker}`);
             await Execution.delayTicks(2);
@@ -367,10 +371,15 @@ class Approach implements Task {
             return;
         }
         const answered = await Execution.delayUntil(() => Trade.onOfferScreen() || bot.busyLines() > busyBefore, WINDOW_WAIT_MS);
-        if (!Trade.onOfferScreen()) {
-            bot.log(answered ? `[dumper] ${bot.maker} is busy at the bank, asking again shortly` : `[dumper] ${bot.maker} did not open the window, asking again`);
-            await Execution.delay(BUSY_PAUSE_MS);
+        if (Trade.onOfferScreen()) {
+            this.unanswered = 0;
+            return;
         }
+        if (bot.delegated && !answered && ++this.unanswered >= MAX_UNANSWERED_REQUESTS) {
+            return this.finish(`[dumper] ${bot.maker} did not open the trade window after ${this.unanswered} requests`);
+        }
+        bot.log(answered ? `[dumper] ${bot.maker} is busy at the bank, asking again shortly` : `[dumper] ${bot.maker} did not open the window, asking again`);
+        await Execution.delay(BUSY_PAUSE_MS);
     }
 }
 

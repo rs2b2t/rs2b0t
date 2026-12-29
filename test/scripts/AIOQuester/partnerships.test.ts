@@ -290,3 +290,60 @@ test('even a verified stall cannot break an open trade on the other client', () 
     team.cycle();
     expect(team.bots[0].seek('blackarmgang', 0, true)).toBe(false);
 });
+
+test('a confirmed Arrav completion frees a named partner for another match after trading', () => {
+    const black = new PartnerCoordinator('black', { blackarmgang: 'Old Partner', hero: 'Old Partner' });
+    const former = new PartnerCoordinator('old');
+    const next = new PartnerCoordinator('new');
+    const self = snapshot('Black', 'blackarm', { quests: { blackarmgang: { stage: 22, eligible: true, certificates: 0 } } });
+    const old = snapshot('Old_Partner', 'phoenix', { activeQuest: 'hero', quests: { blackarmgang: { eligible: false } } });
+    black.receive(former.update(old, 0), 0);
+    expect(black.update(self, 0).overrides.blackarmgang).toBe('Old Partner');
+    old.quests.blackarmgang!.stage = 30;
+    black.receive(former.update(old, 1), 1);
+    expect(black.update({ ...self, tradeActive: true }, 1).overrides.blackarmgang).toBe('Old Partner');
+    const phoenix = snapshot('Next', 'phoenix');
+    black.receive(next.update(phoenix, 2), 2);
+    const free = black.update(self, 2);
+    expect(free.overrides.blackarmgang).toBeUndefined();
+    expect(free.overrides.hero).toBe('Old Partner');
+    next.receive(free, 2);
+    black.receive(next.update(phoenix, 3), 3);
+    black.update(self, 3);
+    expect(black.partner('blackarmgang')).toBe('Next');
+});
+
+test('a paid helper can find an unclaimed rival still actively waiting for its first trade', () => {
+    const helper = new PartnerCoordinator('helper', { blackarmgang: 'Original' });
+    helper.update(snapshot('Helper', 'blackarm'), 0);
+    const extra = new PartnerCoordinator('extra');
+    const waiting = snapshot('Waiting', 'phoenix', { quests: { blackarmgang: { stage: 9, eligible: true, certificates: 0 } } });
+    helper.receive(extra.update(waiting, 1), 1);
+    expect(helper.waitingArravRival('Original', 1)).toBe('Waiting');
+    helper.receive(extra.update({ ...waiting, tradeActive: true }, 2), 2);
+    expect(helper.waitingArravRival('Original', 2)).toBeNull();
+});
+
+test('a stranded Black Arm with two candlesticks can help one waiting Phoenix return to Grip', () => {
+    const helper = snapshot('Jive0039', 'blackarm', { activeQuest: null, quests: {
+        hero: { stage: 12, eligible: false, seeking: true, hasKeyring: true, hasKey: true, candlesticks: 2 }
+    } });
+    const waiting = (name: string) => snapshot(name, 'phoenix', { activeQuest: null, quests: {
+        hero: { stage: 4, eligible: false, seeking: true, hasKey: false, candlesticks: 0 }
+    } });
+    const team = fleet(helper, waiting('New York'), waiting('Jive0030'));
+    team.cycle();
+    const partner = team.bots[0].peer('hero', 0);
+    expect(partner).not.toBeNull();
+    expect(team.bots.filter(bot => bot.invited('hero', 0))).toHaveLength(2);
+    expect(team.bots.filter(bot => bot.hasLivePartner('hero', 0))).toHaveLength(2);
+    const sniper = team.states.find(s => s.name === partner!.name)!;
+    helper.activeQuest = sniper.activeQuest = 'hero';
+    helper.quests.hero!.eligible = sniper.quests.hero!.eligible = true;
+    sniper.quests.hero!.stage = 5;
+    team.cycle();
+    expect(team.bots[0].partner('hero')).toBe(sniper.name);
+    const alone = fleet({ ...helper, quests: { hero: { stage: 12, eligible: true, candlesticks: 1 } } }, waiting('Phoenix'));
+    alone.cycle();
+    expect(alone.bots[0].partner('hero')).toBe('');
+});

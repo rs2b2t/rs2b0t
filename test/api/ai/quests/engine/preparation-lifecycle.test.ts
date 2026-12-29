@@ -1,8 +1,12 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { reader } from '#/bot/adapter/ClientAdapter.js';
 import { QuestEngine, type QuestHost } from '#/bot/api/ai/quests/engine/QuestEngine.js';
+import { PreparationError } from '#/bot/api/ai/quests/engine/preparationTypes.js';
 import { QuestBankReset, type QuestBankResetPort, type RecoveryItem } from '#/bot/api/ai/quests/engine/recovery.js';
 import { runemysteries } from '#/bot/api/ai/quests/defs/runemysteries.js';
+import { shilo } from '#/bot/api/ai/quests/defs/shilo/index.js';
+import { trollstronghold } from '#/bot/api/ai/quests/defs/trollstronghold/index.js';
+import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { watchtower } from '#/bot/api/ai/quests/defs/watchtower/index.js';
 import { WalkOut } from '#/bot/api/ai/quests/exec/walkout.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
@@ -122,6 +126,70 @@ test('a mid-quest food request reaches preparation after the bank refresh', asyn
     await engine.execute();
     expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ food }));
     expect(state.questActions).toBe(0);
+});
+
+test.each([
+    { stage: 10, flags: ['boots'], tile: { x: 2896, z: 3618, level: 0 }, food: 'Trout', shrimps: 18, count: 28 },
+    { stage: 10, flags: ['boots'], tile: { x: 2896, z: 3618, level: 0 }, food: 'Shrimps', shrimps: 0, count: 28 },
+    { stage: 20, flags: ['boots', 'entered-stronghold'], tile: { x: 2907, z: 10035, level: 0 }, food: 'Shrimps', shrimps: 0, count: 24 }
+])('the bank refresh keeps the Troll stage $stage restock above eight Shrimps after the last $food', async ({ stage, flags, tile, food, shrimps, count }) => {
+    const { engine, host, state } = fixture();
+    engine['runningId'] = 'troll';
+    engine['prepared'].add('troll');
+    engine['freshened'].add('troll');
+    engine['bankKnown'] = true;
+    state.coins = 488;
+    host.pickedIds = () => new Set(['troll']);
+    host.foodItem = () => food;
+    spyOn(Game, 'tile').mockReturnValue(tile);
+    spyOn(trollstronghold, 'readProgress').mockReturnValue({ stage, flags: new Set(flags) });
+    spyOn(Equipment, 'items').mockReturnValue([inv(3105, 'Climbing boots', 1), inv(1323, 'Iron scimitar', 1)]);
+    const bank = shrimps ? [inv(383, 'Raw shark', 147), inv(315, 'Shrimps', shrimps)] : [inv(335, 'Raw trout', 323), inv(1895, 'Slice of cake', 7)];
+    engine['lastBankCounts'] = new Map(bank.map(item => [item.name!.toLowerCase(), item.count]));
+    spyOn(Bank, 'items').mockReturnValue(bank.map(item => item.snap));
+    spyOn(QuestBankReset.prototype, 'prepare').mockImplementation(async () => { state.bank = true; return true; });
+    const prepare = mock(async () => 'working' as const);
+    host.prepare = prepare;
+    const original = QuestFood.name;
+    try {
+        QuestFood.name = food;
+        const reasons: string[] = [];
+        host.reportQuest = event => { reasons.push(event.reason); };
+        for (let tick = 0; tick < 15 && !prepare.mock.calls.length; tick++) await engine.execute();
+        expect(reasons).toEqual([]);
+        expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ food: { item: 'Shrimps', count } }));
+    } finally {
+        QuestFood.name = original;
+    }
+});
+
+test('Shilo starts preparation after the second guardian when the bank has only raw and burnt fish', async () => {
+    const { engine, host, state } = fixture();
+    const id = 'zombiequeen';
+    engine['runningId'] = id;
+    engine['prepared'].add(id);
+    engine['freshened'].add(id);
+    engine['bankKnown'] = true;
+    state.coins = 5071;
+    host.pickedIds = () => new Set([id]);
+    host.foodItem = () => 'Swordfish';
+    spyOn(Game, 'tile').mockReturnValue({ x: 2615, z: 3332, level: 0 });
+    spyOn(shilo, 'readProgress').mockReturnValue({ stage: 12, flags: new Set(['found-door', 'bones-placed:3', 'naza:2']) });
+    spyOn(Equipment, 'items').mockReturnValue([inv(616, 'Beads of the dead', 1)]);
+    const bank = [inv(335, 'Raw trout', 323), inv(359, 'Raw tuna', 54), inv(375, 'Burnt swordfish', 13), inv(381, 'Burnt lobster', 207)];
+    engine['lastBankCounts'] = new Map(bank.map(item => [item.name!.toLowerCase(), item.count]));
+    spyOn(Bank, 'items').mockReturnValue(bank.map(item => item.snap));
+    spyOn(QuestBankReset.prototype, 'prepare').mockImplementation(async () => { state.bank = true; return true; });
+    const prepare = mock(async () => 'working' as const);
+    host.prepare = prepare;
+    const original = QuestFood.name;
+    try {
+        QuestFood.name = 'Swordfish';
+        await engine.execute();
+        expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ food: { item: 'Swordfish', count: 8 } }));
+    } finally {
+        QuestFood.name = original;
+    }
 });
 
 test('a missing stage ingredient survives the preparation bank refresh', async () => {
@@ -407,4 +475,19 @@ test('a failed supply order reports the preparation activity instead of the earl
     await engine.execute();
     expect(report).toHaveBeenCalledWith(expect.objectContaining({ step: 'Buy a Rune axe at Seers Market' }));
     expect(JSON.stringify(report.mock.calls)).not.toContain('private error');
+});
+
+test('reports the preparation failure category without copying the raw exception', async () => {
+    const { engine, host } = fixture();
+    pendingPreparation(engine);
+    spyOn(QuestBankReset.prototype, 'prepare').mockResolvedValue(true);
+    host.prepare = async () => { throw new PreparationError('private details', 'market unavailable'); };
+    host.preparationActivity = () => 'Buy a Rune axe at Seers Market';
+    const report = mock();
+    host.reportQuest = report;
+    await engine.execute();
+    expect(report).toHaveBeenCalledWith(expect.objectContaining({
+        step: 'Buy a Rune axe at Seers Market', evidence: expect.objectContaining({ preparationFailure: 'market unavailable' })
+    }));
+    expect(JSON.stringify(report.mock.calls)).not.toContain('private details');
 });

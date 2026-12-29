@@ -21,13 +21,15 @@ import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { HERO_ID, HERO_NAMED, HERO_NPC, HERO_SHOP, HERO_TILE, onEntrana } from './areas.js';
 import { purchaseStep, type Purchasable } from './shops.js';
 import { anywhere, bankedId, foodName, heldId, wornId } from './state.js';
-import { carriedRations, FOOD_FLOAT, QUEST_FOOD_ITEMS, rationLoadout } from '../../food.js';
+import { foeByNpc, foeMaxHit } from '../../fight/melee.js';
+import { carriedRations, FOOD_FLOAT, QUEST_FOOD_ITEMS, QUEST_RATIONS, rationLoadout } from '../../food.js';
 
 const RUNE_WEAPON: Purchasable = { id: 1303, name: 'Rune longsword', qty: 1, sources: [{ ...HERO_SHOP.SCAVVO, gp: 55_000 }] };
 
 const FOOD_TARGET = FOOD_FLOAT;
 const FIREBIRD_MS = 90_000;
 const ICE_QUEEN_TICKS = 600;
+const QUEEN = foeByNpc(HERO_NPC.ICE_QUEEN);
 const PLANK_TRIES = 6;
 
 const ENTRANA_TOOLS = [HERO_ID.ARMBAND, HERO_ID.DUSTY_KEY, HERO_ID.JAIL_KEY, HERO_ID.GRIP_KEYS, HERO_ID.LAVA_EEL];
@@ -104,6 +106,12 @@ export async function killIceQueen(log: (m: string) => void): Promise<boolean> {
         target: () => iceQueen(),
         won: () => iceQueen() === null || glovesOnFloor() !== null,
         protect: 'melee',
+        retreat: {
+            maxHit: QUEEN ? foeMaxHit(QUEEN) : 10,
+            foodFloor: 1,
+            foods: QUEST_RATIONS.map(name => name.toLowerCase()),
+            leave: () => Traversal.walkResilient(HERO_TILE.ICE_QUEEN_EXIT, { radius: 2, attempts: 2, log })
+        },
         guard: ICE_QUEEN_TICKS
     }, log);
     if (!won) {

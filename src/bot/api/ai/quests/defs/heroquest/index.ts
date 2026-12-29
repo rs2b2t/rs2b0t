@@ -4,6 +4,9 @@ import { questRecord } from '../../data/quests.js';
 import { QUEST_RATIONS } from '../../food.js';
 import { talkAndClose, talkUntil } from '../../exec/legs.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
+import { DIG_ID } from '../digsite/areas.js';
+import { IKOV_OBJ } from '../ikov/areas.js';
+import { UP_ITEM } from '../upass/areas.js';
 import {
     ACHIETTIES,
     HERO_ID,
@@ -118,6 +121,12 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
                 ? 'waiting for a Phoenix partner to collect the spare candlestick'
                 : 'waiting for a Phoenix partner to shoot Grip' });
         }
+        if (owesCandle && HeroConfig.partnerStage === HERO_STAGE.PHOENIX_CHARLIE && HeroConfig.partnerHasKey !== true) {
+            if (hasKey) return heroHandoffStep('give-key');
+            if (bankedId(snap, HERO_ID.MISC_KEY) > 0) {
+                return egress(snap, { kind: 'withdraw', items: [{ id: HERO_ID.MISC_KEY, name: HERO_NAMED.MISC_KEY, qty: 1 }] });
+            }
+        }
         const handoff = decideHeroHandoff({
             gang, stage,
             hasKey: hasKey && anywhere(snap, HERO_ID.GRIP_KEYS) === 0,
@@ -174,6 +183,12 @@ export const heroquest: QuestModule = {
     bank: 'nearest',
     // Why: the disguise, the bow, the herb chain and the Entrana strip are bought or banked at the point of use, never provisioned up front.
     ownsInventory: true,
+    fullBankKeep: [
+        UP_ITEM.HISTORY.id, UP_ITEM.ZAM_BOTTOM.id, UP_ITEM.ZAM_TOP.id, IKOV_OBJ.YEW_SHORTBOW, UP_ITEM.GAUNTLETS.id,
+        DIG_ID.PESTLE, DIG_ID.TRAY_EMPTY, DIG_ID.SPECIMEN_BRUSH, DIG_ID.TROWEL, DIG_ID.SPECIMEN_JAR,
+        DIG_ID.CERT_1, DIG_ID.CERT_2, DIG_ID.CERT_3
+    ],
+    fullBankTools: [HERO_ID.DUSTY_KEY, HERO_ID.FISHING_ROD, HERO_ID.JAIL_KEY],
     resumeAt: onArrowSlitRoute,
     pockets: [{ name: 'Brimhaven arrow slit route', contains: onArrowSlitRoute, leave: returnToStreet }],
     exit: returnToStreet,

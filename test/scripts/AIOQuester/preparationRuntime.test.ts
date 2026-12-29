@@ -1,16 +1,20 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { decantPrayerActivity } from '#/bot/scripts/AIOQuester/decantPrayerActivity.js';
-import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { actions, reader } from '#/bot/adapter/ClientAdapter.js';
 import { familycrest } from '#/bot/api/ai/quests/defs/familycrest/index.js';
+import { ikov } from '#/bot/api/ai/quests/defs/ikov/index.js';
 import { tbwt } from '#/bot/api/ai/quests/defs/tbwt/index.js';
 import { questPreparationRequest } from '#/bot/api/ai/quests/engine/preparationPolicy.js';
+import { Bank } from '#/bot/api/bank/Bank.js';
+import { Banking } from '#/bot/api/bank/Banking.js';
+import { Input } from '#/bot/input/Input.js';
 import { InvItem } from '#/bot/api/inventory/Inventory.js';
 import { LoopingBot } from '#/bot/api/bot/Bot.js';
 import { COMBAT_CAMPS } from '#/bot/scripts/AccountLeveler/combat.js';
 import { enabledSkills } from '#/bot/scripts/AccountLeveler/planner.js';
 import type { ActivityPlan, LevelerSnapshot } from '#/bot/scripts/AccountLeveler/types.js';
 import { QuestPreparation, PreparationError, type PreparationEnvironment } from '#/bot/scripts/AIOQuester/preparationRuntime.js';
-import { SupplyStockError } from '#/bot/scripts/AccountLeveler/supplies.js';
+import { gameSupplyPort, provision, SupplyStockError } from '#/bot/scripts/AccountLeveler/supplies.js';
 import { Scheduler } from '#/bot/runtime/Scheduler.js';
 import { ScriptAborted, ScriptContext } from '#/bot/runtime/ScriptContext.js';
 import { Sustain } from '#/bot/api/sustain/Sustain.js';
@@ -250,6 +254,79 @@ test('stalled children terminate with a bounded failure across restarts', async 
     expect(String(failure)).toContain('progress');
     expect(f.stops()).toBe(3);
     expect(f.runtime.child).toBeNull();
+});
+
+test.each(['late', 'missing'])('Ikov waits for a stalled knife deposit to close at Draynor (%s acknowledgement)', async outcome => {
+    const f = fixture();
+    Object.assign(f.s.levels, { thieving: 94, ranged: 40, fletching: 55, woodcutting: 60 });
+    Object.assign(f.s.stock, { knife: 2, 'maple logs': 910 });
+    const request = questPreparationRequest(ikov, null, 'notStarted', new Map(Object.entries(f.s.stock)))!;
+    const port = gameSupplyPort(() => {});
+    const session = Symbol();
+    const knife = { id: 946, name: 'Knife', slot: 0, count: 1, comId: 5064, ops: ['Deposit-All'] };
+    const pack = [knife];
+    let open = true;
+    let closedAt = Infinity;
+    let generation = 1;
+    const acknowledged = () => outcome === 'late' && f.environment.now() - closedAt >= 21000;
+    const patches = [
+        spyOn(reader, 'worldTile').mockReturnValue({ x: 3092, z: 3243, level: 0 }),
+        spyOn(reader, 'bankComId').mockImplementation(() => open ? 5382 : -1),
+        spyOn(reader, 'modals').mockImplementation(() => ({ main: open ? 5292 : -1, side: open ? 5063 : -1, chat: -1 })),
+        spyOn(reader, 'bankSnapshotReady').mockImplementation(() => open),
+        spyOn(reader, 'bankSnapshotGeneration').mockImplementation(() => generation),
+        spyOn(reader, 'bankItems').mockImplementation(() => [{ ...knife, count: 2 - pack.length, comId: 5382 },
+            { id: 1517, name: 'Maple logs', slot: 1, count: 910, comId: 5382, ops: [] }]),
+        spyOn(reader, 'bankSideSnapshotReady').mockImplementation(() => open),
+        spyOn(reader, 'bankSideItems').mockImplementation(() => open ? pack.slice() : []),
+        spyOn(reader, 'inventory').mockImplementation(() => pack.slice()),
+        spyOn(reader, 'modalCloseObservation').mockImplementation(() => ({ session, generation: Number(acknowledged()) })),
+        spyOn(actions, 'closeModal').mockImplementation(() => { open = false; closedAt = f.environment.now(); return true; }),
+        spyOn(Banking, 'open').mockImplementation(async () => {
+            if (!open) expect(acknowledged()).toBe(true);
+            open = true;
+            return true;
+        }),
+        spyOn(Bank, 'setNoteMode').mockResolvedValue(),
+        spyOn(Execution, 'delayUntil').mockImplementation(async (check, ms = 6000) => {
+            if (!check()) f.advance(ms);
+            return check();
+        }),
+        spyOn(Input, 'invButton').mockImplementation(() => {
+            if (acknowledged()) { pack.pop(); generation++; }
+            return true;
+        })
+    ];
+    const prepare = f.environment.prepare;
+    f.environment.bank = async () => { f.s.bankReady = await port.bank(); };
+    f.environment.prepare = async plan => { await provision(plan, port); await prepare(plan); };
+    port.withdraw = async name => {
+        if (name !== 'Knife' || pack.length) return false;
+        pack.push(knife);
+        return true;
+    };
+    port.closeBank = async () => { open = false; return true; };
+    try {
+        const run = async () => {
+            for (let tick = 0; tick < 30 && !f.runtime.child; tick++) {
+                await f.runtime.tick(request);
+                f.advance(600);
+            }
+        };
+        if (outcome === 'late') {
+            await run();
+            expect(f.runtime.child).not.toBeNull();
+            expect(generation).toBe(2);
+        } else {
+            await expect(run()).rejects.toThrow('attempt 3/3: Inventory did not empty at the bank. Waiting for bank close acknowledgement');
+            expect(generation).toBe(1);
+        }
+        expect(actions.closeModal).toHaveBeenCalledTimes(1);
+        expect(pack).toEqual([knife]);
+    } finally {
+        patches.forEach(patch => patch.mockRestore());
+        await Bank.close();
+    }
 });
 
 test('unsupported supplies do not launch children or retry indefinitely', async () => {

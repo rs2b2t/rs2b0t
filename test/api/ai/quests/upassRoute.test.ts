@@ -152,6 +152,7 @@ test("Iban's door step tries another disciple when the nearest one never engages
     const restore = [
         stubProps(performance, { now: () => now }),
         stubProps(Execution, { delayTicks: async ticks => { now += ticks * 600; }, delayUntil: async pred => pred() }),
+        stubProps(Skills, { level: () => 51, effective: () => 51 }),
         stubProps(ChatDialog, { isOpen: () => false, canContinue: () => false }),
         stubProps(EventSignal, { pending: () => false }),
         stubProps(Game, { tile: () => tile }),

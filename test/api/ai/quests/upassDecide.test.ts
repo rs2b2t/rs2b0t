@@ -4,6 +4,7 @@ import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
 import { Equipment } from '#/bot/api/equipment/Equipment.js';
 import { stubProps } from '../../../lib/stubSingletons.js';
 import { UP_ITEM, UP_TILE } from '#/bot/api/ai/quests/defs/upass/areas.js';
+import { crossToEast, enterCave, getDampCloth, leavePass } from '#/bot/api/ai/quests/defs/upass/bridge.js';
 import { decide, upass } from '#/bot/api/ai/quests/defs/upass/index.js';
 import { UP_FLAG, UP_STAGE } from '#/bot/api/ai/quests/defs/upass/journal.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
@@ -54,6 +55,7 @@ function snapshot(over: Partial<QuestSnapshot> & {
 const nameOf = (step: unknown): string => (step as { name?: string }).name ?? '';
 const kindOf = (step: unknown): string => (step as { kind: string }).kind;
 const reasonOf = (step: unknown): string => (step as { reason?: string }).reason ?? '';
+const packFree = (ids: Map<number, number>) => 28 - [...ids].reduce((used, [id, qty]) => used + (id === 882 || id === 995 ? 1 : qty), 0);
 
 describe('Underground Pass decide()', () => {
     test('claims the cavern on a cold start, including the cage, platforms and dwarf camp', () => {
@@ -312,10 +314,41 @@ describe('Underground Pass decide()', () => {
         expect(nameOf(step)).toContain('damp cloth');
     });
 
+    test('a full pack at the cave entrance returns to Ardougne for bridge room and keeps the pass kit', () => {
+        const entrance = { x: 2494, z: 9716, level: 0 };
+        const invIds = counts([677, 670, 676, 691, 692, 693, 669, 1478, 590, [995, 915], [954, 3],
+            [882, 10], 952, 1925, [379, 8], 841, 1393, 426, 428]);
+        const snap = snapshot({
+            stage: UP_STAGE.SPOKEN_KOFTIK, flags: [UP_FLAG.STARTED], tile: entrance, invIds, freeSlots: packFree(invIds),
+            carriedNames: ['amulet of accuracy', 'shortbow', 'fire battlestaff', 'priest gown'],
+            wornIdList: [1161, 616, 1323, 1121, 1073],
+            wornNames: ['adamant full helm', 'beads of the dead', 'iron scimitar', 'mithril platebody', 'adamant platelegs']
+        });
+        expect(snap.freeSlots).toBe(0);
+        expect(decide(snap)).toMatchObject({ kind: 'custom', run: leavePass });
+        snap.tile = WEST_ARDOUGNE;
+        expect(decide(snap)).toMatchObject({ kind: 'custom', run: crossToEast });
+        snap.tile = ARDOUGNE;
+        const deposit = decide(snap);
+        expect(deposit).toMatchObject({ kind: 'deposit', room: 2, bank: UP_TILE.ARDOUGNE_BANK });
+        if (deposit.kind !== 'deposit') throw new Error(deposit.kind);
+        for (const id of invIds.keys()) {
+            if (!deposit.keepIds?.includes(id)) invIds.delete(id);
+        }
+        expect(invIds).toEqual(counts([590, [995, 915], [954, 3], [882, 10], 952, 1925, [379, 8], 841]));
+        snap.freeSlots = packFree(invIds);
+        snap.inv = new Map([['shortbow', 1]]);
+        expect(nameOf(decide(snap))).toContain('cross the wall into West Ardougne');
+        snap.tile = WEST_ARDOUGNE;
+        expect(decide(snap)).toMatchObject({ kind: 'custom', run: enterCave });
+        snap.tile = entrance;
+        expect(decide(snap)).toMatchObject({ kind: 'custom', run: getDampCloth });
+    });
+
     test('stage seven re-entry frees room for both the damp cloth and the wrapped arrow', async () => {
         const invIds = counts([229, 1275, 2376, 233, 2396, [385, 8], [882, 10], 1971, 33, [995, 6953],
             1917, [954, 3], 590, 952, 1925, 857, 1305, 1127, 1079]);
-        const freeSlots = () => 28 - [...invIds].reduce((used, [id, qty]) => used + (id === 882 || id === 995 ? 1 : qty), 0);
+        const freeSlots = () => packFree(invIds);
         expect(freeSlots()).toBe(0);
         const wornIds = new Set([1731, 1393]);
         const snap = snapshot({
@@ -369,6 +402,19 @@ describe('Underground Pass decide()', () => {
         }));
         expect(step.kind).toBe('wait');
         expect(reasonOf(step)).toContain('free slot');
+    });
+
+    test('the bridge skips a bank trip when only the pass kit and an unbankable lamp fill the pack', () => {
+        const invIds = counts([[954, 3], [882, 10], 590, 952, 1925, [379, 19], 1323, 2528]);
+        const snap = snapshot({
+            stage: UP_STAGE.SPOKEN_KOFTIK, tile: AREA1, invIds, freeSlots: packFree(invIds),
+            wornNames: ['shortbow'], wornIdList: [841], carriedNames: ['iron scimitar'],
+            bank: new Map([['rune scimitar', 1]])
+        });
+        expect(snap.freeSlots).toBe(0);
+        expect(decide(snap).kind).toBe('wait');
+        snap.tile = ARDOUGNE;
+        expect(decide(snap).kind).toBe('wait');
     });
 
     test('with the cloth it builds the fire arrow', () => {
@@ -484,6 +530,17 @@ describe('Underground Pass decide()', () => {
             ...state, bankKnown: false, wornNames: [...state.wornNames, WEAPON], wornIdList: [1123, 1073, 1333]
         });
         expect(nameOf(decide(armed))).toBe('cross the wall into West Ardougne');
+    });
+
+    test('stage three switches rope shops only after stalling near Aemad and still prefers banked rope', () => {
+        const snap = snapshot({
+            stage: 3, flags: ['started', 'arrowParts'], tile: { x: 2613, z: 3294, level: 0 },
+            carried: [[995, 1000]], wornNames: [], banked: [[995, 1252111], [882, 1000], 590], noProgress: 3
+        });
+        expect(decide({ ...snap, noProgress: 2 })).toMatchObject({ kind: 'buy', shop: { npc: 'Aemad' } });
+        expect(decide({ ...snap, tile: ARDOUGNE })).toMatchObject({ kind: 'buy', shop: { npc: 'Aemad' } });
+        expect(decide(snap)).toMatchObject({ kind: 'buy', item: 'Rope', qty: 3, shop: { npc: 'Shop keeper' } });
+        expect(decide({ ...snap, bankIds: counts([954]) })).toMatchObject({ kind: 'withdraw', items: [{ id: 954, qty: 1 }] });
     });
 
     test('stage three re-entry draws food without topping up two ropes and nine arrows', () => {

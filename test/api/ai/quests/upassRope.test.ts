@@ -40,17 +40,9 @@ test('the last rope is enough and the grid side needs none', () => {
     }
 });
 
-test.skipIf(!hasCollisionPack)('returns from the rope swing via the lever, three rockslides and the cave exit', async () => {
+function simulateRoute(tile: Tile, route: { id: number; op: string; at: Tile; lands: Tile }[]) {
     const finder = fullMapFinder();
     const path = (from: NavPoint, to: NavPoint) => finder.findPath(from, to, { policy: { useTeleports: false } });
-    let tile = new Tile(2462, 9699);
-    const route = [
-        { id: 3241, op: 'Pull', at: new Tile(2436, 9716), lands: new Tile(2447, 9716) },
-        { id: 3309, op: 'Climb-over', at: new Tile(2458, 9712), lands: new Tile(2458, 9711) },
-        { id: 3309, op: 'Climb-over', at: new Tile(2471, 9706), lands: new Tile(2472, 9706) },
-        { id: 3309, op: 'Climb-over', at: new Tile(2480, 9713), lands: new Tile(2480, 9714) },
-        { id: 3214, op: 'Leave', at: new Tile(2496, 9713), lands: new Tile(2436, 3315) }
-    ];
     spyOn(Game, 'tile').mockImplementation(() => tile);
     spyOn(Navigator, 'findPath').mockImplementation(async (from, to) => path(from, to));
     spyOn(Traversal, 'walkResilient').mockImplementation(async (to, opts) => {
@@ -68,17 +60,49 @@ test.skipIf(!hasCollisionPack)('returns from the rope swing via the lever, three
     spyOn(Input, 'interactLoc').mockImplementation((lx, lz, code) => {
         const edge = route.shift();
         if (!edge || code !== edge.id << 14 || !edge.at.equals(new Tile(lx + 2432, lz + 9664))) return false;
-        if (tile.distanceTo(edge.at) > 1) return false;
+        if (tile.distanceTo(edge.at) > (edge.op === 'Fire-at' ? 10 : 1)) return false;
         tile = edge.lands;
         return true;
     });
     spyOn(Execution, 'delayTicks').mockResolvedValue(undefined);
     spyOn(Execution, 'delayUntil').mockImplementation(async check => check());
+    return () => tile;
+}
+
+test.skipIf(!hasCollisionPack)('re-entering with the lit arrow equipped crosses three rockslides before firing', async () => {
+    const here = simulateRoute(new Tile(2495, 9718), [
+        { id: 3309, op: 'Climb-over', at: new Tile(2480, 9713), lands: new Tile(2480, 9712) },
+        { id: 3309, op: 'Climb-over', at: new Tile(2471, 9706), lands: new Tile(2470, 9706) },
+        { id: 3309, op: 'Climb-over', at: new Tile(2458, 9712), lands: new Tile(2458, 9713) },
+        { id: 3340, op: 'Fire-at', at: new Tile(2442, 9716), lands: new Tile(2442, 9716) }
+    ]);
+    const step = decide({
+        journal: 'inProgress', stage: 1, progress: { stage: 1, flags: new Set(['started', 'arrowParts']) },
+        tile: here(), noProgress: 0, bankKnown: true, bankCoins: 2085566,
+        inv: new Map(), invIds: counts([[995, 880], [954, 3], [882, 10], 590, 952, 1925, [379, 8], 851, 1211]),
+        worn: new Set(['shortbow', 'bronze fire arrows']), wornIds: new Set([1159, 841, 1123, 1073, 942])
+    });
+    if (step.kind !== 'custom') throw new Error(step.kind);
+    expect(step.name).toBe('fire the lit arrow at the bridge stay rope');
+    const logs: string[] = [];
+    const crossed = await step.run(line => logs.push(line));
+    expect(crossed, logs.join('\n')).toBe(true);
+    expect(here()).toEqual(new Tile(2442, 9716));
+}, 20_000);
+
+test.skipIf(!hasCollisionPack)('returns from the rope swing via the lever, three rockslides and the cave exit', async () => {
+    const here = simulateRoute(new Tile(2462, 9699), [
+        { id: 3241, op: 'Pull', at: new Tile(2436, 9716), lands: new Tile(2447, 9716) },
+        { id: 3309, op: 'Climb-over', at: new Tile(2458, 9712), lands: new Tile(2458, 9711) },
+        { id: 3309, op: 'Climb-over', at: new Tile(2471, 9706), lands: new Tile(2472, 9706) },
+        { id: 3309, op: 'Climb-over', at: new Tile(2480, 9713), lands: new Tile(2480, 9714) },
+        { id: 3214, op: 'Leave', at: new Tile(2496, 9713), lands: new Tile(2436, 3315) }
+    ]);
 
     for (const landing of [new Tile(2447, 9716), new Tile(2436, 3315)]) {
-        const step = next(tile);
+        const step = next(here());
         if (step.kind !== 'custom') throw new Error(step.kind);
         expect(await step.run(() => {})).toBe(true);
-        expect(tile).toEqual(landing);
+        expect(here()).toEqual(landing);
     }
 }, 20_000);

@@ -498,6 +498,7 @@ export const Bank: {
         access: BankObjectAccess,
         log?: (msg: string) => void
     ): Promise<boolean>;
+    closePending(): boolean;
     /** Close the bank modal so inventory ops (Wield, Use, Bury, ...) hit the backpack again. */
     close(timeoutMs?: number): Promise<boolean>;
 };

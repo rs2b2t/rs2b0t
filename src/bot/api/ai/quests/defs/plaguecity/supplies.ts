@@ -2,6 +2,7 @@ import { waitStep } from '../../engine/questSteps.js';
 import Tile from '../../../../../geometry/Tile.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { PC_ITEM, PC_TILE, banked, held, type PlagueItem } from './areas.js';
+import { ropeShop } from '../upass/supplies.js';
 import { takeFromHouse } from './east.js';
 
 // Why: Shop.open matches the owning NPC's display name, and nobody here is called 'Shop keeper'.
@@ -12,6 +13,7 @@ export const WYDIN = { npc: 'Wydin', anchor: PC_TILE.WYDIN };
 const ROPE_PRICE = 60;
 const PESTLE_PRICE = 40;
 const CHOCOLATE_PRICE = 60;
+const CHOCOLATE_RESTOCK_TICKS = 100;
 
 /** One float for all 3 shops, with headroom over their asking prices. */
 const PURSE = 2000;
@@ -74,7 +76,8 @@ export function buyItem(
     item: PlagueItem,
     qty: number,
     shop: { npc: string; anchor: Tile },
-    unitGp: number
+    unitGp: number,
+    restockTicks?: number
 ): QuestStep | null {
     if (held(snap, item) >= qty) {
         return null;
@@ -87,7 +90,7 @@ export function buyItem(
     const gp = missing * unitGp;
     // Why: the shops are a rope in Ardougne, a pestle in Taverley and a chocolate bar in Port Sarim, so the float is drawn once.
     const purse = sourcePurse(snap, gp, true);
-    return purse ?? { kind: 'buy', item: item.name, qty: missing, shop, estGp: gp };
+    return purse ?? { kind: 'buy', item: item.name, qty: missing, shop, estGp: gp, restockTicks };
 }
 
 // Why: a respawning spawn is worth waiting on, as walking away and back costs more than the respawn timer.
@@ -134,14 +137,16 @@ export const sourceDwellberries = (snap: QuestSnapshot): QuestStep | null =>
 export const sourceSnapeGrass = (snap: QuestSnapshot): QuestStep | null =>
     takeSpawn(snap, PC_ITEM.SNAPE_GRASS, 1, PC_TILE.SNAPE_GRASS);
 
-export const sourceRope = (snap: QuestSnapshot): QuestStep | null =>
-    buyItem(snap, PC_ITEM.ROPE, 1, AEMAD, ROPE_PRICE);
+export function sourceRope(snap: QuestSnapshot): QuestStep | null {
+    const shop = ropeShop(snap, AEMAD);
+    return buyItem(snap, PC_ITEM.ROPE, 1, shop, ROPE_PRICE, shop === AEMAD ? 100 : 20);
+}
 
 export const sourcePestle = (snap: QuestSnapshot): QuestStep | null =>
     buyItem(snap, PC_ITEM.PESTLE, 1, JATIX, PESTLE_PRICE);
 
 export const sourceChocolateBar = (snap: QuestSnapshot): QuestStep | null =>
-    buyItem(snap, PC_ITEM.CHOCOLATE_BAR, 1, WYDIN, CHOCOLATE_PRICE);
+    buyItem(snap, PC_ITEM.CHOCOLATE_BAR, 1, WYDIN, CHOCOLATE_PRICE, CHOCOLATE_RESTOCK_TICKS);
 
 /** Milk a cow in the field north-east of Ardougne; the empty bucket comes first. */
 export function sourceMilk(snap: QuestSnapshot): QuestStep | null {

@@ -6,7 +6,7 @@ import { STAND } from '../../api/thieving/cakeStallData.js';
 import Tile from '../../geometry/Tile.js';
 import { gatheringTool } from '../AccountLeveler/equipment.js';
 import { RUNE_AXE_ID, SEERS_MARKET_STAND } from '../AccountLeveler/market.js';
-import { SHOPPING_RESERVE, shoppingReserve } from '../AccountLeveler/offers.js';
+import { shoppingReserve } from '../AccountLeveler/offers.js';
 import { combatPlan, foodFor } from '../AccountLeveler/combat.js';
 import { stockOf, type ActivityPlan, type LevelerSnapshot, type Requirement, type SessionMemory } from '../AccountLeveler/types.js';
 import { ARENA_ENTRANCE, TICKET_NAME, TRIP_COINS } from '../BrimhavenAgility/BrimhavenAgilityLogic.js';
@@ -41,7 +41,7 @@ export function questSupplyProducer(s: LevelerSnapshot, need: Requirement, memor
                 settings: { reserve }, travel: SEERS_MARKET_STAND, needs: [], output: { item: 'Ruby', id: FC_ID.RUBY, count: need.count } };
         }
         case 'rune axe':
-            if (!s.seersWorld || need.count !== 1 || stockOf(s, 'Coins') <= SHOPPING_RESERVE) return null;
+            if (!s.seersWorld || need.count !== 1) return null;
             return { id: 'quest-rune-axe', label: 'Buy a Rune axe at Seers Market', objective: 'supplies', script: '',
                 settings: {}, travel: SEERS_MARKET_STAND, needs: [], output: { item: 'Rune axe', id: RUNE_AXE_ID, count: 1 } };
         case 'prayer potion(4)': return decantPrayerPlan(s, need, reserved);
@@ -62,9 +62,12 @@ export function questSupplyProducer(s: LevelerSnapshot, need: Requirement, memor
                     { item: secondary, count: missing, carry: 0 }
                 ] };
         }
-        case 'snape grass':
+        case 'snape grass': {
+            const food = foodFor(s, 6);
             return { id: 'quest-snape-grass', label: 'Gather snape grass', objective: 'supplies', script: 'HerbloreSecondaries',
-                settings: { secondary: 'Snape grass', foodWithdraw: 0 }, needs: [], output: { item: 'Snape grass', count: need.count } };
+                food, settings: { secondary: 'Snape grass', food, foodWithdraw: 6 },
+                needs: [{ item: food, count: 6, carry: 6 }], output: { item: 'Snape grass', count: need.count } };
+        }
         case 'toadflax': {
             const tickets = (need.count - stockOf(s, 'Toadflax')) * 3;
             return { id: 'quest-toadflax', label: 'Trade Brimhaven tickets for Toadflax', objective: 'supplies', script: 'QuestToadflax',

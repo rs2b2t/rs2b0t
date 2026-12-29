@@ -5,6 +5,9 @@ import { Bank } from '#/bot/api/bank/Bank.js';
 import { Banking } from '#/bot/api/bank/Banking.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Inventory, InvItem } from '#/bot/api/inventory/Inventory.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
+import { decide as decideDragon } from '#/bot/api/ai/quests/defs/dragonslayer/index.js';
+import { decide as decideHero, HERO_STAGE } from '#/bot/api/ai/quests/defs/heroquest/index.js';
 import { decide as decideHorror } from '#/bot/api/ai/quests/defs/horror/index.js';
 import { decide as decideLegends } from '#/bot/api/ai/quests/defs/legends/index.js';
 import { LQ_ID } from '#/bot/api/ai/quests/defs/legends/areas.js';
@@ -109,6 +112,60 @@ describe('depositForRoom', () => {
 
 describe('room rules on the bank steps', () => {
     const bank = new Tile(2614, 3093, 0);
+
+    test('Dragon Slayer banks four lobsters for the last four coal and resumes the nail step', async () => {
+        const levels = spyOn(Skills, 'effective').mockImplementation(skill => skill === 'smithing' ? 34 : 57);
+        restores.push(() => levels.mockRestore());
+        const invIds = new Map([[1542, 1], [1538, 1], [2347, 1], [440, 6], [1275, 1], [LOBSTER, 9], [COINS, 1000], [453, 8]]);
+        const pack = [...invIds].flatMap(([id, count]) => id === COINS ? [{ id, count }] : ones(id, count));
+        const { state, countById } = fakeBank(pack, { [LOBSTER]: 28, 440: 790, 453: 217 });
+        const decide = () => decideDragon({
+            journal: 'inProgress', progress: { stage: 3, flags: new Set(['map-melzar', 'map-ice', 'map-wormbrain', 'has-shield']) },
+            tile: { x: 3038, z: 9761, level: 0 }, noProgress: 8, mining: 57, freeSlots: Inventory.free(),
+            inv: new Map([['iron ore', countById(440)], ['coal', countById(453)], ['lobster', countById(LOBSTER)]]),
+            invIds: new Map(state.pack.map(({ id }) => [id, countById(id)])),
+            worn: new Set(), wornIds: new Set([1161, 1329, 1121, 1073]), bankKnown: true, bankIds: state.bank, bankCoins: 2473798
+        });
+        expect(Inventory.free()).toBe(0);
+        const step = decide();
+        if (step.kind !== 'deposit') throw new Error(`expected a deposit, got ${step.kind}`);
+        expect(await executeStep({ ...step, bank, leaveOpen: true }, [], keepLog)).toBe(true);
+        expect(Inventory.free()).toBe(4);
+        expect(state.bank.get(LOBSTER)).toBe(32);
+        for (const [id, count] of invIds) expect(countById(id)).toBe(id === LOBSTER ? 5 : count);
+        expect(decide()).toMatchObject({ kind: 'custom', name: expect.stringContaining('smith 12 nails') });
+    });
+
+    test.each([0, 1, 2])('Hero banks caskets only when the herb or vial needs room (%i free)', async free => {
+        const invIds = new Map([
+            [2372, 1], [2376, 1], [2396, 1], [33, 1], [464, 3], [1971, 3], [405, 4 - free], [COINS, 5151],
+            [1579, 1], [1586, 1], [229, 1], [1275, 1], [1305, 1], [233, 1], [1540, 1], [247, 1],
+            [1917, 2], [1623, 2], [1619, 1]
+        ]);
+        const pack = [...invIds].flatMap(([id, count]) => STACKS.has(id) ? [{ id, count }] : ones(id, count));
+        const { state, countById } = fakeBank(pack, { 255: 32, [VIAL]: 21, 405: 29 });
+        const decide = () => decideHero({
+            journal: 'inProgress', stage: HERO_STAGE.PHOENIX_ARMBAND, tile: { x: 3094, z: 3489, level: 0 }, noProgress: 0,
+            inv: new Map(), invIds: new Map(state.pack.map(({ id }) => [id, countById(id)])), freeSlots: Inventory.free(),
+            worn: new Set(), wornIds: new Set([845, 886]), bankKnown: true, bankIds: state.bank, bankCoins: 21673611
+        });
+        expect(Inventory.free()).toBe(free);
+        for (const id of [255, VIAL]) {
+            const step = decide();
+            if (step.kind !== 'withdraw') throw new Error(step.kind);
+            expect(step.items).toMatchObject([{ id, qty: 1 }]);
+            const full = Inventory.free() === 0;
+            const caskets = countById(405);
+            expect(await executeStep({ ...step, bank, leaveOpen: true }, [], keepLog)).toBe(true);
+            expect(countById(id)).toBe(1);
+            expect(countById(405)).toBe(full ? 0 : caskets);
+        }
+        expect(state.bank.get(405)).toBe(29 + (free < 2 ? 4 - free : 0));
+        for (const [id, count] of invIds) {
+            if (id !== 405) expect(countById(id)).toBe(count);
+        }
+        expect(decide()).toMatchObject({ kind: 'custom', name: 'mix the harralander into the vial of water' });
+    });
 
     test.each([0, 1])('Legends banks the chisel only for a new Law rune stack at stage 10 (held %i)', async held => {
         const status = spyOn(Quests, 'status').mockImplementation(name => name === 'Lost City' ? 'complete' : 'unknown');

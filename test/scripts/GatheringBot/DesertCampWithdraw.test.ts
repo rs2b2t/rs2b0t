@@ -1,5 +1,5 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
-import { reader, type InvItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
+import { actions, reader, type InvItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
 import { Banking } from '#/bot/api/bank/Banking.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
@@ -12,6 +12,65 @@ afterEach(() => mock.restore());
 function row(id: number, name: string, slot: number, count = 1): InvItemSnapshot {
     return { id, name, slot, count, comId: 5382, ops: ['Withdraw-1', 'Withdraw-5'] };
 }
+
+test.each(['late', 'missing'])('Shantay pass coins land during a bank close with a %s acknowledgement', async outcome => {
+    const stops: string[] = [];
+    const route = new DesertMiningCampRoute({ log() {}, setStatus() {}, stop: reason => stops.push(reason), foodCount: () => 4 }, 'campSurface');
+    const pack = Array.from({ length: 4 }, (_, i) => row(385, 'Shark', i));
+    pack.push(row(1839, 'Metal key', 5));
+    const coins = row(995, 'Coins', 0, 100);
+    const session = Symbol();
+    let open = true;
+    let elapsed = 0;
+    let acknowledged = false;
+    spyOn(reader, 'equipment').mockReturnValue([
+        row(1275, 'Rune pickaxe', 3), row(1833, 'Desert shirt', 4), row(1835, 'Desert robe', 7), row(1837, 'Desert boots', 10)
+    ]);
+    spyOn(reader, 'bankComId').mockImplementation(() => open ? 5382 : -1);
+    spyOn(reader, 'modals').mockImplementation(() => ({ main: open ? 5292 : -1, side: open ? 5063 : -1, chat: -1 }));
+    spyOn(reader, 'bankSnapshotReady').mockImplementation(() => open);
+    spyOn(reader, 'bankSideSnapshotReady').mockImplementation(() => open);
+    spyOn(reader, 'bankItems').mockImplementation(() => open ? [coins] : []);
+    spyOn(reader, 'bankSideItems').mockImplementation(() => open ? pack.map(item => ({ ...item, comId: 5064 })) : []);
+    spyOn(reader, 'varp').mockReturnValue(0);
+    spyOn(reader, 'countDialogOpen').mockReturnValue(false);
+    spyOn(EventSignal, 'pending').mockReturnValue(false);
+    spyOn(reader, 'modalCloseObservation').mockImplementation(() => ({ session, generation: Number(acknowledged) }));
+    const close = spyOn(actions, 'closeModal').mockImplementation(() => { open = false; return true; });
+    const click = spyOn(Input, 'invButton').mockReturnValue(true);
+    spyOn(Execution, 'delayUntilTicks').mockImplementation(async check => check());
+    spyOn(Execution, 'delayUntil').mockImplementation(async (check, ms = 6000) => {
+        if (!open && !check()) {
+            if (!elapsed) {
+                coins.count -= 5;
+                pack.splice(4, 0, row(995, 'Coins', 4, 5));
+            }
+            elapsed += ms;
+            acknowledged = outcome === 'late' && elapsed >= 4200;
+        }
+        return check();
+    });
+    const reopen = spyOn(Banking, 'open').mockImplementation(async () => {
+        expect(acknowledged).toBe(true);
+        open = true;
+        return true;
+    });
+    try {
+        const plan = route.planSuppliesAtOpenBank();
+        expect(plan.withdraw).toEqual([{ name: 'Coins', qty: 5 }]);
+        const ready = await route.withdrawPlannedSuppliesAtOpenBank(plan);
+        expect(stops).toEqual(outcome === 'late' ? [] : ['desert camp: failed to withdraw 5 Coins']);
+        expect(ready).toBe(outcome === 'late');
+        expect(click.mock.calls).toEqual([[995, 0, 5382, 2]]);
+        expect(close).toHaveBeenCalledTimes(1);
+        expect(reopen).toHaveBeenCalledTimes(outcome === 'late' ? 1 : 0);
+    } finally {
+        if (Bank.closePending()) {
+            acknowledged = true;
+            await Bank.close();
+        }
+    }
+});
 
 test.each([
     { result: 'normal', clicks: 1, opens: 0, ok: true },

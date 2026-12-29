@@ -5,7 +5,7 @@
 
 # Bundled scripts
 
-- Scripts: 80. Categories: 22.
+- Scripts: 81. Categories: 22.
 - Source: [`src/bot/scripts/`](../src/bot/scripts/). API: [scripting API](API.md).
 - Settings are the parameters the panel exposes before a script starts.
 
@@ -31,7 +31,7 @@
 - [Smithing](#smithing) — 3
 - [Thieving](#thieving) — 3
 - [Treasure Trails](#treasure-trails) — 1
-- [Utility](#utility) — 3
+- [Utility](#utility) — 4
 - [Woodcutting](#woodcutting) — 3
 
 ## Agility
@@ -724,37 +724,37 @@ Banks logs and burns them along the longest clear lane next to the bank — Varr
 
 ### Fisher
 
-Fishes a chosen method at the spot that offers it; banks the catch, optionally cooks at a nearby range, or drops it. Change Cook mode to reveal fish filter, burnt policy, and (for bank-raw-then-cook) the N quantity. Optional Buy/repair buys missing gear from the nearest fishing shop (Harry at Catherby, Gerrant for feathers/fly rod) and can buy bait/feathers up to Bait qty.
+Fish at a camp or a chosen tile. Bank, cook or drop catches. Fly fishing and harpooning support 3-tick fishing with a knife and log.
 
 - Tags: `gathering`, `drop`, `banking`, `cooking`
 
 | Setting | Type | Default | Notes |
 |---|---|---|---|
 | `fishMethod` | string | `"Small net — shrimp/anchovy"` | Fishing method — one of: Small net — shrimp/anchovy, Bait rod — sardine/herring, Fly fishing — trout/salmon, Bait rod — pike, Big net — mackerel/cod/bass, Lobster cage — lobster, Harpoon — tuna/swordfish, Harpoon — sharks, Oily rod — lava eel |
-| `baitQty` | number (1–) | `1000` | Bait / feathers qty |
-| `leashRadius` | number (2–64) | `18` | Leash radius (tiles) |
-| `tickManip` | string | `"Off"` | Tick manip — one of: Off |
-| `threeTickFly` | boolean | `false` | 3-tick fly fishing (knife + shortbow) |
-| `guildFeatherMinutes` | number (0–120) | `0` | Feather supply trip every (minutes) |
-| `location` | string | `"Auto"` | Location / full inventory — one of: Auto, Use Closest, Use Start Position, Use Custom Position, None, Draynor Village, Catherby, Fishing Guild, Barbarian Village, Seers (fly fishing), Karamja (Musa Point), Taverley Dungeon (lava eels), Gnome Stronghold (fishing), Shilo Village |
-| `customLocation` | tile | `{"x":3200,"z":3200,"level":0}` | Custom position (x,z) |
+| `location` | string | `"Auto"` | Fishing location — one of: Auto, Use Closest, Use Start Position, Use Custom Position, Draynor Village, Catherby, Fishing Guild, Barbarian Village, Seers (fly fishing), Karamja (Musa Point), Taverley Dungeon (lava eels), Gnome Stronghold (fishing), Shilo Village, None (legacy, drops catches) |
+| `customLocation` | tile | `{"x":3200,"z":3200,"level":0}` | Fishing tile |
+| `threeTickFly` | boolean | `false` | 3-tick fishing (knife + log) |
+| `baitQty` | number (1–) | `1000` | Bait or feathers per restock |
+| `guildFeatherMinutes` | number (0–120) | `0` | Buy feathers every (minutes) |
+| `toolAcquire` | string | `"Off"` | Missing fishing gear — one of: Bank only, Buy from shops |
 | `bank` | boolean | `true` | Bank haul |
 | `bankLocation` | string | `"Auto"` | Bank location — one of: Auto, Nearest, Varrock East, Varrock West, Al Kharid, Draynor, Falador East, Falador West, Edgeville, Seers, Catherby, Yanille, Ardougne West, Ardougne East, Canifis, Shilo Village, Zanaris, Fishing Guild, Legends Guild, Shantay Pass, Mage Arena, Grand Tree, Duel Arena |
 | `cookMode` | string | `"Off"` | Cook mode — one of: Off, Cook then bank, Bank raw then cook |
 | `cookFish` | string | `"All raw"` | Fish to cook — one of: All raw, Tuna, Swordfish, Lobster, Shark, Salmon, Trout, Shrimps, Anchovies, Custom |
 | `cookFishCustom` | string | `""` | Custom cook filter |
 | `burntPolicy` | string | `"Drop"` | Burnt fish — one of: Drop, Bank |
-| `bankRawBeforeCook` | number (1–) | `56` | Bank N raw before cook |
-| `afterCookCycle` | string | `"Stop"` | After cook cycle — one of: Stop, Continue |
-| `muleMode` | string | `"Off"` | Mule mode — one of: Off, Gatherer, Mule, Cooker, Supplier |
-| `mulePartner` | string | `""` | Mule partner name(s) |
-| `toolAcquire` | string | `"Off"` | Acquire tools — one of: Off, Buy / repair |
-| `forgetfulBank` | boolean | `false` | Forgetful bank exits |
+| `bankRawBeforeCook` | number (1–) | `56` | Raw fish per batch |
+| `afterCookCycle` | string | `"Stop"` | After cooking a batch — one of: Stop, Continue |
+| `advanced` | boolean | `false` | Show advanced settings |
+| `leashRadius` | number (2–64) | `18` | Fishing radius (tiles) |
 | `purgePackOnStart` | boolean | `true` | Bank junk on start |
 | `packJunk` | string | `"Bank"` | Event junk while gathering — one of: Bank, Drop, Off |
 | `withdrawCoins` | number (0–) | `0` | Coins to withdraw at bank |
 | `bankTeleport` | string | `"Off"` | Teleport runes — one of: Off, Varrock teleport, Lumbridge teleport, Falador teleport, Camelot teleport, Ardougne teleport, Watchtower teleport, Trollheim teleport |
 | `teleCasts` | number (1–) | `1` | Teleport casts to stock |
+| `forgetfulBank` | boolean | `false` | Forgetful bank exits |
+| `muleMode` | string | `"Off"` | Mule mode — one of: Off, Gatherer, Mule, Cooker, Supplier |
+| `mulePartner` | string | `""` | Mule partner name(s) |
 
 ## Fletching
 
@@ -795,7 +795,7 @@ Randomly rotates between unfinished combat and skilling tasks up to level 70 and
 | `mode` | string | `"Train skills"` | Goal — one of: Train skills, Hard clue farming |
 | `supplierOnly` | boolean | `false` | Legacy Seers supplier |
 | `supplySeers` | boolean | `true` | Supply Seers after target |
-| `targetLevel` | number (2–70) | `70` | Target level |
+| `targetLevel` | number (2–99) | `70` | Target level |
 | `wilderness` | boolean | `true` | Allow Wilderness |
 
 ### AutoGatherer
@@ -1015,6 +1015,7 @@ Player shop — stands at a bank, buys and sells the items in an order book, quo
 | Setting | Type | Default | Notes |
 |---|---|---|---|
 | `priceBook` | string | `""` | Order book — one of:  |
+| `discoverPrices` | boolean | `false` | Use recent market trades |
 | `spot` | tile | `{"x":2725,"z":3491,"level":0}` | Stand tile (x,z) |
 | `advertiseSeconds` | number (0–600) | `60` | Advertise every (s) |
 | `engagementTimeoutSeconds` | number (15–600) | `90` | Transaction window (s) |
@@ -1335,15 +1336,21 @@ Solves the clue scroll or opens the casket in your pack. Wears the best availabl
 
 ### BankSorter
 
-Walks to a bank and rewrites the slot order into categories, coins first and junk last, then stops. Optionally reports, and drops, quest items a finished quest no longer needs
+Sorts the bank and reports disposable items by ID. Optional cleanup drops listed quest leftovers after completion, low-tier shade remains after Shades of Mortton, rotten food and burnt food.
 
 - Tags: `bank`, `sort`, `tidy`, `quest`
 
 | Setting | Type | Default | Notes |
 |---|---|---|---|
 | `sortBank` | boolean | `true` | Sort the bank |
-| `reportQuestJunk` | boolean | `true` | Report obsolete quest items |
-| `dropQuestJunk` | boolean | `false` | Drop what the report found |
+| `reportQuestJunk` | boolean | `true` | Report quest leftovers and junk |
+| `dropQuestJunk` | boolean | `false` | Drop eligible quest leftovers and junk |
+
+### GeneralStoreJunkSeller
+
+Sells banked unstrung bows below yew and plain gold rings, necklaces and amulets at a nearby general store. Banks the proceeds and any unsold notes, then stops.
+
+- Tags: `banking`, `junk`, `general store`, `bows`, `jewellery`
 
 ### JiveCaskets
 

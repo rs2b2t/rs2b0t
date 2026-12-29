@@ -8,14 +8,16 @@ import { HERBS } from '../../data/herbs.js';
 import { SECONDARY_LOOT } from './loot.js';
 import { GATHER_WOODS } from './catalog.js';
 import { featherPlan, flaxPlan, supplierProduction } from './economyProduction.js';
+import { cashAlchPlan, utilityMagicPlan } from './utilityMagic.js';
 import { marketOrderQuantity } from './marketLots.js';
-import { crowdBlocked, finishCrowdedBatch } from './crowding.js';
+import { crowdBlocked } from './crowding.js';
 import { trainingPotionPlans } from './trainingPotions.js';
 import { hardCluePlan } from './hardClues.js';
 import { canResumeObjective, earlyMeleeStep, enabledSkills, isMeleeSkill } from './priority.js';
 import JString from '../../../client/datastruct/JString.js';
 import { usesActivityCooldown } from './session.js';
-import { canTrainRoguesPurse, methodFor, producer, questPlan } from './methods.js';
+import { locateMethod } from './locations.js';
+import { canTrainRoguesPurse, methodFor, producer, questPlan, spinFlax } from './methods.js';
 import { auditDragonWeapons, DRAGON_SHOP_COOLDOWN, zanarisExitNeeds } from './dragonWeapons.js';
 import { questRecord } from '../../api/ai/quests/data/quests.js';
 import { isRuneGearShop, purchaseBudget, supplyOffer } from './offers.js';
@@ -28,7 +30,8 @@ export const emptyMemory = (): SessionMemory => ({ objective: null, recent: [], 
 const LOST_CITY = questRecord('zanaris');
 
 export function resolveActivity(s: LevelerSnapshot, plan: ActivityPlan, memory: SessionMemory, random: () => number, chain: string[] = []): Decision {
-    if (!finishCrowdedBatch(plan) && crowdBlocked(plan, memory, s.now)) return { kind: 'blocked', reason: plan.label + ' is on cooldown because the area was crowded', waitingForCrowd: true };
+    if (plan.script === 'GnomeCourse' && s.levels.agility >= 15) return { kind: 'blocked', reason: 'Agility 15 reached' };
+    if (crowdBlocked(plan, memory, s.now)) return { kind: 'blocked', reason: plan.label + ' is on cooldown because the area was crowded', waitingForCrowd: true };
     if (chain.includes(plan.id)) return { kind: 'blocked', reason: `Supply dependency cycle: ${[...chain, plan.id].join(' -> ')}` };
     if (usesActivityCooldown(plan) && (memory.cooldowns[plan.id] ?? 0) > s.now) return { kind: 'blocked', reason: `${plan.label} is cooling down after a failed attempt` };
     let budget = 0;
@@ -189,11 +192,14 @@ export function cashSaleItem(s: LevelerSnapshot, memory: SessionMemory): string 
     return cashSaleOrder.find(item => ready.has(item.toLowerCase()));
 }
 
+export const RECOVERY_GOAL = 1_000_000;
+
 export function cashDecision(s: LevelerSnapshot, memory: SessionMemory, random = Math.random): Decision {
     if (!s.bankReady) return { kind: 'refresh' };
+    const alch = cashAlchPlan(s, memory.cooldowns, RECOVERY_GOAL);
+    if (alch) return { kind: 'activity', plan: alch, queue: [alch] };
     const lot = cashSaleItem(s, memory);
     if (lot) {
-        if (!s.seersWorld) return { kind: 'blocked', reason: 'Waiting for a market trip to World 1' };
         return lotSale(s, lot, lot === 'Air rune' ? 10_000 : ECONOMY_SALE_LOT);
     }
     const local = { ...s, marketItem: undefined };
@@ -254,6 +260,11 @@ export function planNext(s: LevelerSnapshot, memory: SessionMemory, random: () =
         const plan = hardCluePlan(s, memory, random);
         return 'script' in plan ? resolveActivity(s, plan, memory, random) : { kind: 'blocked', reason: plan.reason };
     }
+    if (memory.objective === 'fletching' && s.levels.fletching >= s.target
+        && ['cut-magic-longbows', 'string-magic-longbows'].includes(memory.recent.at(-1) ?? '')) {
+        const finish = utilityMagicPlan({ ...s, marketItem: undefined }, 'fletching');
+        if (finish && (finish.script === 'Alcher' || finish.settings.mode === 'string')) return resolveActivity(s, finish, memory, random);
+    }
     const unfinished = enabledSkills.filter(skill => canResumeObjective(s.levels, s.target, skill));
     if (!unfinished.length) return s.supplySeers ? economyPlan(s, memory, random) : { kind: 'complete' };
     const choices: (string | null)[] = [...unfinished];
@@ -273,6 +284,7 @@ export function planNext(s: LevelerSnapshot, memory: SessionMemory, random: () =
         if (previous) choices.push(...choices.splice(choices.indexOf(previous), 1));
     }
     const reasons: string[] = [];
+    let blockedCrafting: ActivityPlan | undefined;
     let waitingForCrowd = false;
     const melee = earlyMeleeStep(s.levels, s.target);
     const ordered = new Set(choices.map(skill => skill && melee && isMeleeSkill(skill) ? melee.skill : skill));
@@ -297,8 +309,17 @@ export function planNext(s: LevelerSnapshot, memory: SessionMemory, random: () =
         const decision = resolveActivity(s, method, memory, random, []);
         if (decision.kind === 'activity') return decision;
         if (decision.kind === 'blocked') {
+            if (objective === 'crafting' && !decision.waitingForCrowd && s.levels.crafting >= 10
+                && (method.script === 'JiveCrafting' || method.script === 'LeatherCrafter')) blockedCrafting = method;
             reasons.push(decision.reason);
             if (decision.waitingForCrowd) waitingForCrowd = true;
+        }
+    }
+    if (blockedCrafting) {
+        const flax = locateMethod(s, spinFlax('crafting'), memory, random);
+        if (flax) {
+            const fallback = resolveActivity(s, { ...flax, prerequisiteLevels: blockedCrafting.prerequisiteLevels }, memory, random);
+            if (fallback.kind === 'activity') return fallback;
         }
     }
     return { kind: 'blocked', reason: `Train skills to ${s.target}: ${[...new Set(reasons)].join('; ')}`, waitingForCrowd };

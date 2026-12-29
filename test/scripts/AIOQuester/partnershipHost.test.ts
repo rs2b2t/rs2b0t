@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import AIOQuester from '#/bot/scripts/AIOQuester/AIOQuester.js';
+import { Quests } from '#/bot/api/ui/questlog/Quests.js';
 import { Game } from '#/bot/api/game/Game.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
@@ -108,4 +109,15 @@ test('the partner can see a split certificate stockpile and the Phoenix target',
         engine['bankKnown'] = true;
         expect(bot.partnershipSnapshot().quests.blackarmgang).toMatchObject({ certificates: 4, certTarget: 2 });
     } finally { count.mockRestore(); }
+});
+
+test('Heroes advertises a finished Arrav even when it is missing from the queue', () => {
+    const bot = new AIOQuester();
+    const status = spyOn(Quests, 'status').mockImplementation(name => name === 'Shield of Arrav' ? 'complete' : 'unknown');
+    try {
+        bot.noteState([], 'hero', 'working', 0, 0);
+        expect(bot.partnershipSnapshot().quests.blackarmgang).toMatchObject({ stage: 30, eligible: false });
+    } finally {
+        status.mockRestore();
+    }
 });

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { CollisionFlag } from '#/client/dash3d/CollisionFlag.js';
 import AutoFighter from '#/bot/scripts/AutoFighter/AutoFighter.js';
 import { ADVANCED_CAMPS } from '#/bot/scripts/AccountLeveler/advancedCamps.js';
+import { herbCamps } from '#/bot/scripts/AccountLeveler/herbCamps.js';
 import type { Task } from '#/bot/api/bot/Bot.js';
 import { reader, type GroundItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
 import { Game } from '#/bot/api/game/Game.js';
@@ -48,7 +49,6 @@ beforeEach(async () => {
         stubProps(Game, { tile: () => here, ingame: () => true, inCombat: () => false }),
         stubProps(Skills, { xp: () => 0, level: () => 10, effective: () => 10, hpFraction: () => 1 }),
         stubProps(Sustain, { set: () => {} }),
-        stubProps(Reachability, { walkable: () => true }),
         stubProps(Execution, { delayUntil: async check => check() }),
         stubProps(EventSignal, { pending: () => interrupted }),
         stubProps(Traversal, {
@@ -73,6 +73,7 @@ afterEach(() => {
 });
 
 test('bones near the player cannot pull the fighter along a trail away from camp', () => {
+    restored.push(stubProps(Reachability, { walkable: () => true }));
     drops = [bones(anchor.x + 12, anchor.z)];
     expect(task('LootDrops').validate()).toBe(true);
     here = anchor.translate(12, 0);
@@ -82,6 +83,7 @@ test('bones near the player cannot pull the fighter along a trail away from camp
 });
 
 test('loot remains available inside the camp margin and on the correct floor', () => {
+    restored.push(stubProps(Reachability, { walkable: () => true }));
     here = anchor.translate(12, 0);
     drops = [bones(anchor.x + 16, anchor.z)];
     expect(task('LootDrops').validate()).toBe(true);
@@ -139,6 +141,74 @@ test.each([
     expect(returning.validate()).toBe(true);
     await returning.execute();
     expect(finished).toEqual(fails ? [`Could not return to combat camp at ${center}`] : []);
+});
+
+function timeOutAt(...stops: Tile[]) {
+    let now = 0;
+    const walkTo = Traversal.walkTo;
+    restored.push(
+        stubProps(performance, { now: () => now }),
+        stubProps(Traversal, { walkTo: async (tile, options) => {
+            const stop = stops.shift();
+            if (!stop) return walkTo(tile, options);
+            now += 91_000;
+            here = stop;
+            return false;
+        } })
+    );
+}
+
+test.each([
+    { side: 'open', wall: CollisionFlag._OPEN, fails: false },
+    { side: 'walled', wall: CollisionFlag.W_N, fails: true }
+])('a delegated Ardougne farmer return times out on the $side north side of the blocked anchor', async ({ wall, fails }) => {
+    const camp = herbCamps.find(c => c.id === 'ardougne-farmer')!;
+    const center = new Tile(camp.x, camp.z, camp.level);
+    here = center.translate(0, 24);
+    await setupFighter(camp.leashRadius ?? 12, center, camp.target);
+    restored.push(stubProps(reader, {
+        worldTile: () => here,
+        toLocal: (x, z) => ({ lx: x - center.x + 50, lz: z - center.z + 50 }),
+        collisionFlags: (_, lz) => lz > 50 ? CollisionFlag._OPEN : CollisionFlag.WALK_SCENERY | wall
+    }));
+    timeOutAt(new Tile(2645, 3368));
+    const returning = task('ReturnToAnchor');
+    expect(returning.validate()).toBe(true);
+    await returning.execute();
+    expect(finished).toEqual(fails ? [`Could not return to combat camp at ${center}`] : []);
+});
+
+test('a delegated Yanille return resumes from the maze after a 90s walk expires', async () => {
+    const camp = new Tile(2547, 3146);
+    here = new Tile(2632, 3262);
+    await setupFighter(12, camp, 'Giant');
+    timeOutAt(new Tile(2505, 3193));
+    const returning = task('ReturnToAnchor');
+    await returning.execute();
+    expect(finished).toEqual([]);
+    expect(returning.validate()).toBe(true);
+    await returning.execute();
+    expect(here).toEqual(camp);
+    expect(finished).toEqual([]);
+    expect(returning.validate()).toBe(false);
+});
+
+test('a delegated return stops after three timed walks even if the player keeps moving', async () => {
+    here = anchor.translate(120, 0);
+    timeOutAt(anchor.translate(90, 0), anchor.translate(60, 0), anchor.translate(30, 0));
+    const returning = task('ReturnToAnchor');
+    await returning.execute();
+    await returning.execute();
+    expect(finished).toEqual([]);
+    await returning.execute();
+    expect(finished).toEqual([`Could not return to combat camp at ${anchor}`]);
+});
+
+test('a delegated return that times out without moving fails immediately', async () => {
+    here = anchor.translate(24, 0);
+    timeOutAt(here);
+    await task('ReturnToAnchor').execute();
+    expect(finished).toEqual([`Could not return to combat camp at ${anchor}`]);
 });
 
 test('a failed delegated return ends the child activity so the leveler can recover', async () => {

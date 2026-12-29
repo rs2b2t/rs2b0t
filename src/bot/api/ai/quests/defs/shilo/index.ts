@@ -78,6 +78,11 @@ function onKaramja(tile: WorldTile | null | undefined): boolean {
     return tile.x >= 2735 && tile.x <= 3010 && tile.z >= 2870 && tile.z <= 3245;
 }
 
+function climbOut(): QuestStep {
+    const exit = step('climb out of Ah Za Rhoon', log => leaveAhZaRhoon(log, exit));
+    return exit;
+}
+
 // Why: a step that assumes open ground from inside a pocket sends the walker at a tile on the wrong side of a one-way crossing and spends 3 passes proving it unreachable.
 
 /** A step out of the current sealed pocket, or null when on open ground. */
@@ -85,7 +90,7 @@ function escapePocket(area: ShiloArea): QuestStep | null {
     switch (area) {
         case 'ahZaRhoonNorth':
         case 'ahZaRhoonSouth':
-            return step('climb out of Ah Za Rhoon', leaveAhZaRhoon);
+            return climbOut();
         case 'berviriusTomb':
             return step("climb out of Bervirius' tomb", leaveBerviriusTomb);
         case 'rashInner':
@@ -116,9 +121,15 @@ function provision(snap: QuestSnapshot, area: ShiloArea): QuestStep | null {
     if (area !== 'karamja' || onKaramja(snap.tile)) {
         return null;
     }
-    const food = sourceFood(snap, TOMB_FOOD);
+    const coins = sourceCoins(snap, KARAMJA_PURSE);
+    if (coins) return coins;
+    const wanted = bonesWanted(snap);
+    const bones = sourceBones(snap, wanted);
+    if (bones && bones.kind !== 'custom') return bones;
+    const missingBones = Math.max(0, wanted - held(snap, SV_ITEM.BONES.id));
+    const food = sourceFood(snap, TOMB_FOOD, missingBones);
     // Why: an empty larder is only fatal at the tomb door, so it waits there.
-    return sourceCoins(snap, KARAMJA_PURSE) ?? sourceBones(snap, TOMB_BONES) ?? (food?.kind === 'wait' ? null : food);
+    return food && food.kind !== 'wait' ? food : bones;
 }
 
 /** Bank-first for anything the quest may have left behind on a previous run. */
@@ -212,7 +223,7 @@ function stageMiddle(snap: QuestSnapshot, area: ShiloArea): QuestStep {
     }
 
     if (inCaves) {
-        return step('climb out of Ah Za Rhoon', leaveAhZaRhoon);
+        return climbOut();
     }
 
     const craft = craftChain(snap, area, true);
@@ -325,8 +336,8 @@ function stageBoss(snap: QuestSnapshot, area: ShiloArea): QuestStep {
     }
     const collecting = area === 'rashInner' && hasFlag(snap.progress, 'naza:3');
     if (!collecting && foodHeld(snap) === 0) {
-        const exit = escapePocket(area);
-        if (exit) return exit;
+        const restock = escapePocket(area) ?? sourceFood(snap, TOMB_FOOD);
+        if (restock) return restock;
     }
     if (area === 'rashInner') {
         return step('search the tomb dolmen', workTheDolmen);
@@ -407,6 +418,10 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
 export const shilo: QuestModule = {
     record: questRecord('zombiequeen'),
+    travelArea: tile => {
+        if (tile.level === 0 && shiloArea(tile) === 'rashInner') return 'rashInner';
+        return SV_TILE.PALM_TREES.distanceTo(tile) <= 2 ? 'rashTombPalms' : 'unknown';
+    },
     onStart: resetCombatGear,
     exit: leaveBerviriusTomb,
     recover: tile => tile.level === 0 && Quests.status('Shilo Village') === 'complete' ? escapePocket(shiloArea(tile)) : null,

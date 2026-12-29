@@ -1,3 +1,4 @@
+import { Equipment } from '../../../../equipment/Equipment.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { CANT_REACH, GameMessages } from '../../../../chatbox/gameMessages.js';
 import { Game } from '../../../../game/Game.js';
@@ -226,18 +227,16 @@ export async function makeFireArrow(log: (m: string) => void): Promise<boolean> 
 
 /** Bow in hand, lit arrow in the quiver, the rope shot reads both off `worn`. */
 export async function armFireArrow(log: (m: string) => void, bows: ReadonlySet<number> = BOW_IDS): Promise<boolean> {
-    const bow = Inventory.items().find(item => bows.has(item.id));
-    if (bow && !(await bow.interact('Wield'))) {
-        log(`could not wield the ${bow.name ?? 'bow'}`);
-        return false;
-    }
-    if (heldId(UP_ITEM.LIT_ARROW.id) > 0) {
-        const lit = Inventory.items().find(item => item.id === UP_ITEM.LIT_ARROW.id);
-        if (!lit || !(await lit.interact('Wield'))) {
-            log('could not equip the lit arrow');
+    if (!Equipment.items().some(item => BOW_IDS.has(item.id))) {
+        const bow = Inventory.items().find(item => bows.has(item.id));
+        if (!bow || !(await Equipment.equipById(bow.id))) {
+            log(bow ? `could not wield the ${bow.name ?? 'bow'}` : 'no usable bow for the bridge');
             return false;
         }
-        await Execution.delayTicks(2);
+    }
+    if (!(await Equipment.equipById(UP_ITEM.LIT_ARROW.id))) {
+        log('could not equip the lit arrow');
+        return false;
     }
     return true;
 }
@@ -254,6 +253,7 @@ const SHOT_STANDS: readonly Tile[] = [
 
 /** Fire the lit arrow at the bridge stay rope; the script walks the player across on a hit. */
 export async function shootGuiderope(log: (m: string) => void): Promise<boolean> {
+    if (!(await walkTo(UP_TILE.KOFTIK_BRIDGE, 6, log))) return false;
     for (const stand of SHOT_STANDS) {
         // Why: these 5 stands are a few tiles apart in one pocket, so an unwalkable stand is the next stand's turn. `walkTo` reaches for the pocket traveller, and one bad stand sent it sweeping the cavern end to end.
         if (!(await Traversal.walkResilient(stand, { radius: 0, attempts: 1, timeoutMs: 20_000 }))) {

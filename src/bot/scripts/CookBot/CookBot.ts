@@ -263,6 +263,7 @@ class BankTrip implements Task {
             return;
         }
         const fire = this.bot.surfaceMode() === 'fire';
+        const hadRaw = this.bot.rawCount() > 0;
         await Bank.depositAllMatching(
             depositAllExcept(cookKeepNames(this.bot.surfaceMode(), TINDERBOX, this.bot.logLocName()))
         );
@@ -271,11 +272,14 @@ class BankTrip implements Task {
             return;
         }
 
-        const pat = this.bot.fishName().toLowerCase();
-        const fishItem = Bank.items().find(i => i.name !== null && i.name.toLowerCase().includes(pat));
+        const pat = this.bot.fishName().trim().toLowerCase();
+        const fishItem = Bank.items().find(i => i.count > 0 && i.name?.toLowerCase().includes(pat));
         if (!fishItem || fishItem.name === null) {
-            this.bot.log(`no '${this.bot.fishName()}' in the bank — idling`);
-            await Execution.delayTicks(5);
+            if (!hadRaw && Bank.snapshotReady() && reader.bankSideSnapshotReady() && this.bot.rawCount() === 0) {
+                this.bot.requestFinish(`no ${this.bot.fishName()} left in the bank`);
+            } else {
+                await Execution.delayTicks(5);
+            }
             return;
         }
         const bankName = fishItem.name;

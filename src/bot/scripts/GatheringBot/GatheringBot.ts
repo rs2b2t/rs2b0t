@@ -35,6 +35,7 @@ import { Locs } from '../../api/locs/Locs.js';
 import { GroundItems } from '../../api/grounditems/GroundItems.js';
 import { Npcs } from '../../api/npcs/Npcs.js';
 import { Traversal } from '../../api/walking/Traversal.js';
+import { WalkExecutor } from '../../event/webwalk/WalkExecutor.js';
 import { ScriptRunner } from '../../runtime/ScriptRunner.js';
 import type { SettingsSchema } from '../../runtime/Settings.js';
 import { cookSurfaceForFishCamp, resolveFishCampCookSurface } from '../../data/cookingRanges.js';
@@ -97,6 +98,7 @@ import {
 import { createChopBurnTasks } from './ChopBurnTasks.js';
 import {
     FISHING_METHOD_OPTIONS,
+    WHIRLPOOL_IDS,
     fishingRestockPlan,
     gearKeepNames,
     gearLabel as formatGearLabel,
@@ -147,12 +149,14 @@ import {
     depositAllExcept,
     isDisposableGatherJunk,
     purgePackAtBank,
+    seersCountersBlocked,
     waitBankReady,
     withdrawCoins,
     type BankDestination
 } from '../../api/bank/Banking.js';
 import {
     BANK_LOCATIONS,
+    bankTile,
     bankUnlocked,
     nearestBank,
     type BankLocation
@@ -536,21 +540,15 @@ export default class GatheringBot extends TaskBot {
     /** True when fireSpot=Auto: burn near start and expand/repath instead of bank strips. */
     private burnLocal = false;
 
-    /**
-     * Optional tick-manipulation method (#160). Defaults Off.
-     * Forced Off under power mode (Location None).
-     */
     private tickManip: TickManipProfile = profileForSetting('mine', 'Off');
     woodcutCycle: WoodcutCycle | null = null;
-    private threeTickFly = false;
-    private fourTickTarget: number | null = null;
-    private fourTickState: 'native' | 'sent' | 'armed' = 'native';
-    private fourTickSent = -1;
-    private fourTickRollDue = -1;
-    private fourTickLastSeq = -1;
-    private fourTickLastCycle = -1;
-    private fourTickLastSerial = -1;
-    private stopFourTick: (() => void) | null = null;
+    private threeTickFishing = false;
+    private fishingTickTarget: number | null = null;
+    private fishingTickState: 'native' | 'sent' | 'armed' = 'native';
+    private fishingTickSent = -1;
+    private fishingTickRollDue = -1;
+    private fishingTickLastSerial = -1;
+    private stopFishingTick: (() => void) | null = null;
     private threeTickBatchTicks: number[] = [];
     private threeTickLandingTicks: number[] = [];
     private threeTickLandingSeq: number[] = [];
@@ -799,21 +797,22 @@ export default class GatheringBot extends TaskBot {
             }
         }
 
-        // Tick manip (#160), per-skill dropdown; forced Off under power mode.
         {
             const skill = this.fishing ? 'fish' : this.mining() ? 'mine' : this.woodcutting() ? 'wc' : null;
             const rawLabel =
                 skill && 'tickManip' in this.settings.raw()
                     ? this.settings.str('tickManip', 'Off')
                     : 'Off';
-            this.threeTickFly = this.fishing && this.settings.bool('threeTickFly', false);
-            this.tickManip = this.threeTickFly
+            this.threeTickFishing = this.fishMethod?.threeTickAnim !== undefined
+                && !this.isMuleNonGatherer()
+                && this.settings.bool('threeTickFly', false);
+            this.tickManip = this.threeTickFishing
                 ? threeTickFlyProfile()
                 : skill ? profileForSetting(skill, rawLabel) : profileForSetting('mine', 'Off');
             if (this.tickManip.method === 'three-tick-chop' && !this.isMuleNonGatherer()) {
                 this.toolReqs.push(exactTool(TICK_MANIP_KNIFE));
                 this.woodcutCycle = new WoodcutCycle(this);
-            } else if (this.tickManip.method !== 'off' && this.powerMode && !this.threeTickFly) {
+            } else if (this.tickManip.method !== 'off' && this.powerMode && !this.threeTickFishing) {
                 this.log(`tick manip: '${this.tickManip.label}' disabled under Bank=false (power)`);
                 this.tickManip = profileForSetting(skill ?? 'mine', 'Off');
             } else if (this.tickManip.method !== 'off') {
@@ -829,10 +828,10 @@ export default class GatheringBot extends TaskBot {
             }
         }
 
-        if (this.threeTickFly) {
-            this.fourTickState = 'native';
-            this.stopFourTick = BotHost.addTickListener(() => this.onFourTickTick());
-            this.log('3-tick fly controller: waiting for a fresh roll');
+        if (this.threeTickFishing) {
+            this.fishingTickState = 'native';
+            this.stopFishingTick = BotHost.addTickListener(() => this.onFishingTick());
+            this.log('3-tick fishing controller: waiting for a fresh roll');
         }
 
         if (this.cookMode !== 'off' && this.powerMode) {
@@ -1265,7 +1264,7 @@ export default class GatheringBot extends TaskBot {
         }
         // Why: the 3-tick carrier log needs an axe only when the bank has no log;
         // keep it once acquired so a restock deposit cannot strand the kit.
-        if (this.threeTickFly) {
+        if (this.threeTickFishing) {
             for (const axe of AXES) {
                 names.add(axe.name);
             }
@@ -1730,6 +1729,12 @@ export default class GatheringBot extends TaskBot {
         return { stand: this.location.bankStand, destination: null };
     }
 
+    woodcutBankFallback(): Tile | null {
+        if (!this.woodcutCycle || this.forcedBank || WalkExecutor.lastOutcome !== 'failed') return null;
+        const here = Game.tile();
+        return here && seersCountersBlocked(here) ? bankTile('Catherby') : null;
+    }
+
     async openScriptBank(log: (m: string) => void = m => this.log(`  ${m}`), onWalkInterrupted?: () => void): Promise<boolean> {
         const loc = this.location;
         const t = this.scriptBankTarget();
@@ -2028,8 +2033,8 @@ export default class GatheringBot extends TaskBot {
 
     override onStop(): void {
         this.woodcutCycle?.stop();
-        this.stopFourTick?.();
-        this.stopFourTick = null;
+        this.stopFishingTick?.();
+        this.stopFishingTick = null;
     }
 
     override onPaint(ctx: CanvasRenderingContext2D): void {
@@ -2238,9 +2243,11 @@ export default class GatheringBot extends TaskBot {
         return this.powerMode;
     }
 
-    /** Active tick-manip profile (#160). Off when unused / power mode. */
-    setFourTickTarget(index: number | null): void {
-        this.fourTickTarget = index;
+    setFishingTickTarget(index: number | null): void {
+        if (this.fishingTickTarget === index) return;
+        this.fishingTickTarget = index;
+        this.fishingTickState = 'native';
+        this.threeTickLastRoll = -1;
     }
 
     threeTickDebug(): { batches: number[]; landings: number[]; landingSeq: number[]; rollGaps: number[]; fallbacks: number } {
@@ -2253,86 +2260,82 @@ export default class GatheringBot extends TaskBot {
         };
     }
 
-    /** Event-driven 3-tick controller: fresh roll animation -> batch, landing -> armed, roll -> next batch. */
-    private onFourTickTick(): void {
-        if (!this.fishing || this.tickManip.method !== 'three-tick-fly' || this.fourTickTarget === null) return;
-        // Bank trips, provisioning and travel own the screen: never fletch the carrier log off-spot.
-        if (Bank.isOpen() || !this.hasGear() || this.awayFromGatherSpot(6)) {
-            this.fourTickState = 'native';
+    private onFishingTick(): void {
+        const roll = this.fishMethod?.threeTickAnim;
+        if (roll === undefined || this.fishingTickTarget === null) return;
+        if (Bank.isOpen() || (!this.powerMode && Inventory.isFull()) || !this.hasGear() || this.awayFromGatherSpot(6)) {
+            this.setFishingTickTarget(null);
             return;
         }
-        const state = this.animState();
+        const state = reader.selfAnimState();
         if (!state) return;
         const tick = Game.tick();
-        const fresh = state.serial !== this.fourTickLastSerial;
-        this.fourTickLastSeq = state.seq;
-        this.fourTickLastCycle = state.cycle;
-        this.fourTickLastSerial = state.serial;
+        const fresh = state.serial !== this.fishingTickLastSerial;
+        this.fishingTickLastSerial = state.serial;
 
-        if (this.fourTickState === 'native') {
-            if (fresh && state.seq === 623) this.sendFourTickBatch(tick);
-            return;
-        }
-        if (this.fourTickState === 'sent') {
-            if (tick === this.fourTickSent + 1) {
-                if (fresh && (state.seq === 1248 || state.seq === 623)) {
-                    this.fourTickState = 'armed';
-                    this.fourTickRollDue = tick + 2;
-                    this.threeTickLandingTicks.push(tick);
-                    this.threeTickLandingSeq.push(state.seq);
-                }
-                return;
+        const harpoon = this.action === 'Harpoon';
+        const freshRoll = fresh && state.seq === roll;
+        const elapsed = tick - this.fishingTickSent;
+        if (this.fishingTickState === 'native' && !freshRoll) return;
+        if (!harpoon && this.fishingTickState === 'armed' && tick < this.fishingTickRollDue) return;
+        if (this.fishingTickState === 'sent' && elapsed <= 1 && !(harpoon && freshRoll)) {
+            if (elapsed === 1 && fresh && (state.seq === 1248 || state.seq === roll)) {
+                this.fishingTickState = 'armed';
+                this.fishingTickRollDue = tick + 2;
+                this.threeTickLandingTicks.push(tick);
+                this.threeTickLandingSeq.push(state.seq);
             }
-            if (tick >= this.fourTickSent + 2) this.fourTickFallback();
             return;
         }
-        if (this.fourTickState === 'armed') {
-            // No actions between batches: a drop after Lure cancels the roll.
-            if (tick >= this.fourTickRollDue) this.sendFourTickBatch(tick);
+
+        const spot = Npcs.query().where(n => n.index === this.fishingTickTarget).nearest();
+        if (!spot || WHIRLPOOL_IDS.has(spot.id) || spot.distance() > 1 || !this.matchesSpot(spot.actions())) {
+            this.setFishingTickTarget(null);
+            return;
         }
-    }
+        // Why: the first Harpoon animation can precede its roll by four ticks instead of three.
+        if (harpoon && !freshRoll && elapsed <= 3) {
+            void spot.interact(this.action);
+            if (elapsed === 3) this.threeTickFallbacks++;
+            return;
+        }
+        if (!harpoon && this.fishingTickState === 'sent') {
+            void spot.interact(this.action);
+            this.threeTickFallbacks++;
+            this.fishingTickState = 'native';
+            this.setStatus('3-tick fishing: fallback click');
+            return;
+        }
+        if (harpoon && state.seq !== roll && state.seq !== 1248) {
+            this.setFishingTickTarget(null);
+            return;
+        }
 
-    private animState(): { seq: number; cycle: number; serial: number } | null {
-        return reader.selfAnimState();
-    }
-
-    private sendFourTickBatch(tick: number): void {
-        const target = this.fourTickTarget;
         const knife = Inventory.first('Knife');
-        const log = this.delayLogItem();
-        if (target === null || !knife || !log) return;
-        // 3-tick fly always drops the catch in the batch: banking every ~21 fish
-        // costs the cycle and collapses xp/hr. The Fisher still handles feathers/gear.
-        for (const fish of this.products().slice(0, 2)) void fish.interact('Drop');
-        // A stale menu must not stop the cycle: reuse Make-1 and the Lure instead of returning.
+        const log = Inventory.first('Logs');
+        if (!knife || !log) return;
+        if (this.powerMode) {
+            for (const fish of this.products().slice(0, 2)) void fish.interact('Drop');
+        }
         if (!ChatDialog.isMakeMenu()) {
             Input.useItemOnItem(knife.id, knife.slot, knife.snap.comId, log.id, log.slot, log.snap.comId);
         }
         actions.ifButton(8889);
-        Input.interactNpc(target, 1);
-        this.fourTickState = 'sent';
-        this.fourTickSent = tick;
+        void spot.interact(this.action);
+        this.fishingTickState = 'sent';
+        this.fishingTickSent = tick;
         this.threeTickBatchTicks.push(tick);
         if (this.threeTickLastRoll >= 0) this.threeTickRollGaps.push(tick - this.threeTickLastRoll);
         this.threeTickLastRoll = tick;
-        this.setStatus(`3-tick fly: batch @${tick}`);
-    }
-
-    private fourTickFallback(): void {
-        const target = this.fourTickTarget;
-        if (target !== null) Input.interactNpc(target, 1);
-        this.threeTickFallbacks++;
-        this.fourTickState = 'native';
-        this.setStatus('3-tick fly: fallback click');
+        this.setStatus(`3-tick fishing: batch @${tick}`);
     }
 
     tickManipProfile(): TickManipProfile {
         return this.tickManip;
     }
 
-    /** 3-tick fly keeps the knife + carrier log as fishing gear, not as one-off tools. */
-    threeTickFlyMode(): boolean {
-        return this.threeTickFly;
+    threeTickFishingMode(): boolean {
+        return this.threeTickFishing;
     }
 
     /** Fishing kit pieces that must survive a bank deposit and be restocked. */
@@ -2340,7 +2343,7 @@ export default class GatheringBot extends TaskBot {
         if (!this.fishMethod) {
             return [];
         }
-        return this.threeTickFly ? withThreeTickFlyGear(this.fishMethod) : this.fishMethod.gear;
+        return this.threeTickFishing ? withThreeTickFlyGear(this.fishMethod) : this.fishMethod.gear;
     }
 
     /** Gather while in combat (retaliate methods). */
@@ -2447,7 +2450,7 @@ export default class GatheringBot extends TaskBot {
      * Mirrors the bank restock so the 3-tick kit never needs a separate provisioner.
      */
     async acquireThreeTickKit(log: (m: string) => void = m => this.log(`  ${m}`)): Promise<boolean> {
-        if (!this.threeTickFly) {
+        if (!this.threeTickFishing) {
             return false;
         }
         if (!this.heldHas(TICK_MANIP_KNIFE)) {

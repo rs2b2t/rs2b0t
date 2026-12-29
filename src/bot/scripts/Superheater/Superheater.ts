@@ -290,10 +290,16 @@ class Restock implements Task {
     constructor(private bot: Superheater) {}
 
     validate(): boolean {
-        return !mustYield() && (Bank.isOpen() || !this.bot.canSmeltOne());
+        return !mustYield() && (Bank.isOpen() || Bank.closePending() || !this.bot.canSmeltOne());
     }
 
     async execute(): Promise<void> {
+        if (Bank.closePending()) {
+            if (!(await Bank.close(7000)) && Bank.closePending() && !mustYield()) {
+                this.bot.requestFinish('Bank close unconfirmed before Superheat');
+            }
+            return;
+        }
         if (!(await this.openBank())) {
             return;
         }

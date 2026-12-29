@@ -1,3 +1,4 @@
+import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
@@ -75,7 +76,7 @@ async function pickBananas(want: number, log: (m: string) => void): Promise<numb
 // Why: the crate's own message names the count, so the loop never keeps a tally the client could be wrong about.
 
 /** Fill the plantation crate to 10 bananas. */
-export async function fillCrate(log: (m: string) => void): Promise<boolean> {
+export async function fillCrate(log: (m: string) => void, rehire?: () => Promise<boolean>): Promise<boolean> {
     for (let pass = 0; pass < CRATE_FULL; pass++) {
         const state = await searchBananaCrate(log);
         if (!state) {
@@ -96,13 +97,21 @@ export async function fillCrate(log: (m: string) => void): Promise<boolean> {
         await settleScene();
         for (let packed = 0; packed < want && held(PT_ID.BANANA) > 0; packed++) {
             const before = held(PT_ID.BANANA);
-            if (!(await useOnLoc(
+            const mark = GameMessages.mark();
+            const refused = () => GameMessages.sawSince(mark, /^Why would I want to do that\?$/i);
+            const used = await useOnLoc(
                 PT_ID.BANANA,
                 { name: 'Crate', near: PT_TILE.BANANA_CRATE, within: 6, id: PT_LOC.BANANA_CRATE },
                 [],
-                () => held(PT_ID.BANANA) < before,
+                () => held(PT_ID.BANANA) < before || refused(),
                 log
-            ))) {
+            );
+            if (refused()) {
+                if (!rehire) return false;
+                log('Plantation crate refused the banana. Asking Luthas for work again.');
+                return await rehire() && fillCrate(log);
+            }
+            if (!used) {
                 break;
             }
         }

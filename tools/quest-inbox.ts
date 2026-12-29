@@ -10,7 +10,7 @@ const root = resolve(import.meta.dir, '..');
 
 async function verifyTests(files: string[]): Promise<boolean> {
     if (!files.length || files.length > 64 || !files.every(f => /^test\/(?:[\w-]+\/)*[\w.-]+\.test\.ts$/.test(f) && existsSync(resolve(root, f)))) return false;
-    const child = Bun.spawn([process.execPath, 'test', ...files], { cwd: root, stdout: 'ignore', stderr: 'inherit', timeout: 600_000 });
+    const child = Bun.spawn([process.execPath, 'test', '--isolate', ...files], { cwd: root, stdout: 'ignore', stderr: 'inherit', timeout: 600_000 });
     return (await child.exited) === 0;
 }
 

@@ -286,6 +286,32 @@ describe('shilo decide — provisioning', () => {
         expect(name(step)).toContain('bones');
     });
 
+    test('after withdrawing the last banked bone it packs trout before the battlefield walk', () => {
+        const pack = (trout: number, freeSlots = 26 - trout) => decide(snapshot({
+            journal: 'notStarted', stage: SV_STAGE.NOT_STARTED, tile: at(3253, 3420),
+            invIds: new Map([[995, 2000], [526, 1], [333, trout]]),
+            inv: new Map([['coins', 2000], ['bones', 1], ['trout', trout]]),
+            bankIds: new Map([[333, 384 - trout]]), bank: new Map([['trout', 384 - trout]]),
+            freeSlots
+        }));
+        expect(pack(0)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Trout', qty: 8 }] });
+        expect(name(pack(8))).toContain('pick up 2 bones');
+        expect(withdrawn(pack(0, 6))).toEqual([{ name: 'Trout', qty: 4 }]);
+        expect(name(pack(4, 2))).toContain('pick up 2 bones');
+    });
+
+    test('after two placements it reserves and gathers only the last bone on the mainland', () => {
+        const pack = (trout: number) => decide(snapshot({
+            progress: progress(SV_STAGE.UNLOCKED_RASH_TOMB, ['bones-placed:2']),
+            tile: MAINLAND, freeSlots: 9 - trout,
+            invIds: new Map([[995, 3926], [333, trout]]),
+            inv: new Map([['coins', 3926], ['trout', trout]]),
+            bank: new Map([['trout', 20]])
+        }));
+        expect(withdrawn(pack(0))).toEqual([{ name: 'Trout', qty: 8 }]);
+        expect(name(pack(8))).toContain('pick up 1 bone');
+    });
+
     test('on the mainland it takes the food float along with the coins and bones', () => {
         const step = decide(snapshot({
             journal: 'notStarted',
@@ -473,7 +499,7 @@ describe('shilo decide — Ah Za Rhoon and the crafts', () => {
 
     test('the gallows corpse is buried on the sacred ground', () => {
         const both = ['read-tattered', 'read-crumpled'];
-        expect(name(middle(both))).toContain('gallows');
+        expect(name(middle(both, [], at(2933, 9325)))).toContain('gallows');
         expect(name(middle(both, [[SV_ITEM.ZADIMUS_CORPSE.id, 1]]))).toContain('bury Zadimus');
     });
 
@@ -634,6 +660,86 @@ describe('shilo decide — the tomb', () => {
 });
 
 describe('shilo decide — the boss and the ending', () => {
+    test('after opening the door it restocks at Ardougne and returns without more bones', () => {
+        const restore = stubProps(QuestFood, { name: 'Shrimps' });
+        try {
+            const pack = (food: number) => decide(snapshot({
+                progress: progress(SV_STAGE.UNLOCKED_TOMBDOOR, ['found-door', 'bones-placed:3', 'naza:0']),
+                tile: at(2615, 3332), freeSlots: 22 - food,
+                invIds: new Map([[995, 3926], [605, 1], [611, 1], [624, 1], [1755, 1], [2347, 1], [315, food]]),
+                inv: new Map([['coins', 3926], ['shrimps', food]]),
+                wornIds: new Set([616, 1329, 1121, 1073]),
+                bankIds: new Map([[526, 1], [315, 11331 - food]]),
+                bank: new Map([['bones', 1], ['shrimps', 11331 - food]])
+            }));
+            expect(withdrawn(pack(0))).toEqual([{ name: 'Shrimps', qty: 8 }]);
+            expect(name(pack(8))).toBe("enter Rashiliyia's tomb");
+        } finally {
+            restore();
+        }
+    });
+
+    test('after the first guardian it draws the last seven Shrimps and stays in the chamber until they run out', () => {
+        const restore = stubProps(QuestFood, { name: 'Swordfish' });
+        try {
+            const next = (tile: ReturnType<typeof at>, held: number, banked = 0) => {
+                const bankIds = new Map([[315, banked], [335, 323], [375, 13], [381, 203]]);
+                return decide(snapshot({
+                    progress: progress(SV_STAGE.UNLOCKED_TOMBDOOR, ['found-door', 'bones-placed:3', 'naza:1']),
+                    tile, freeSlots: 16 - held, wornIds: new Set([616]),
+                    inv: new Map([['coins', 3802], ['shrimps', held]]), invIds: new Map([[995, 3802], [315, held]]),
+                    bankIds, bank: new Map(Array.from(bankIds, ([id, qty]) => [itemName(id).toLowerCase(), qty]))
+                }));
+            };
+            expect(next(at(2916, 3093), 0, 7)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Shrimps', qty: 7 }] });
+            expect(name(next(MAINLAND, 7))).toBe("enter Rashiliyia's tomb");
+            expect(name(next(at(2890, 9487), 1))).toBe('search the tomb dolmen');
+            expect(name(next(at(2890, 9487), 0))).toBe('leave the tomb chamber');
+            expect(next(at(2916, 3093), 0).kind).toBe('wait');
+        } finally {
+            restore();
+        }
+    });
+
+    test('after two guardians it requests food preparation at Ardougne when only raw and burnt fish remain', () => {
+        const restore = stubProps(QuestFood, { name: 'Swordfish' });
+        try {
+            const next = (banked: number, held: number) => {
+                const bankIds = new Map([[335, 323], [359, 54], [375, 13], [381, 207], [373, banked]]);
+                return decide(snapshot({
+                    progress: progress(SV_STAGE.UNLOCKED_TOMBDOOR, ['found-door', 'bones-placed:3', 'naza:2']),
+                    tile: at(2615, 3332), freeSlots: 14 - held, wornIds: new Set([1161, 616, 1393, 426, 428]),
+                    inv: new Map([['coins', 5071], ['swordfish', held]]), invIds: new Map([[995, 5071], [373, held]]),
+                    bankIds, bank: new Map(Array.from(bankIds, ([id, qty]) => [itemName(id).toLowerCase(), qty]))
+                }));
+            };
+            expect(next(0, 0)).toMatchObject({ kind: 'wait', prepareFood: { item: 'Swordfish', count: 8 } });
+            expect(withdrawn(next(8, 0))).toEqual([{ name: 'Swordfish', qty: 8 }]);
+            expect(name(next(0, 8))).toBe("enter Rashiliyia's tomb");
+        } finally {
+            restore();
+        }
+    });
+
+    test("out of food at Bervirius' dolmen, it restocks before going back for a lost pommel", () => {
+        const outside = at(2765, 2976);
+        const next = (tile: ReturnType<typeof at>, trout = 0, banked = 0) => {
+            const invIds = new Map([[309, 1], [314, 197], [331, 1], [335, 2], [995, 1956], [1755, 1], [2349, 1], [2347, 1], [333, trout]]);
+            const bankIds = new Map([[331, 151], [381, 217], [333, banked]]);
+            return decide(snapshot({
+                progress: progress(SV_STAGE.UNLOCKED_TOMBDOOR, ['found-door', 'bones-placed:3', 'naza:0']),
+                tile, invIds, bankIds, freeSlots: 19 - trout,
+                wornIds: new Set([1161, 1323, 1121, 1073]),
+                inv: new Map(Array.from(invIds, ([id, qty]) => [itemName(id).toLowerCase(), qty])),
+                bank: new Map(Array.from(bankIds, ([id, qty]) => [itemName(id).toLowerCase(), qty]))
+            }));
+        };
+        expect(name(next(at(2764, 9365)))).toBe("climb out of Bervirius' tomb");
+        expect(next(outside)).toMatchObject({ kind: 'wait', prepareFood: { count: 8 } });
+        expect(withdrawn(next(outside, 0, 8))).toEqual([{ name: 'Trout', qty: 8 }]);
+        expect(name(next(outside, 8))).toBe("search the dolmen in Bervirius' tomb");
+    });
+
     test('out of food after two guardians, it leaves through the gate and restocks before returning', () => {
         const next = (tile: ReturnType<typeof at>, food = 0) => decide(snapshot({
             progress: progress(SV_STAGE.UNLOCKED_TOMBDOOR, ['found-door', 'bones-placed:3', 'naza:2']),
@@ -759,7 +865,8 @@ describe('shilo decide — recovery', () => {
             progress: progress(SV_STAGE.ENTERED_AH_ZA_RHOON, [
                 'read-tattered', 'read-crumpled', 'pommel-taken', 'found-door'
             ]),
-            invIds: carrying([SV_ITEM.CHISEL.id, 1], [SV_ITEM.BRONZE_BAR.id, 1], [SV_ITEM.HAMMER.id, 1]),
+            inv: new Map([['trout', 1]]),
+            invIds: carrying([SV_ITEM.CHISEL.id, 1], [SV_ITEM.BRONZE_BAR.id, 1], [SV_ITEM.HAMMER.id, 1], [333, 1]),
             tile: KARAMJA
         }));
         expect(name(step)).toContain('gallows');

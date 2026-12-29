@@ -4,7 +4,6 @@ import { targetSpot } from '../../api/thieving/targets.js';
 import { cookLocation } from '../../api/cooking/CookLocations.js';
 import { FIRE_SPOTS } from '../../api/firemaking/Firemaking.js';
 import { MINING_LOCATIONS } from '../../data/miningLocations.js';
-import { WOODCUTTING_LOCATIONS } from '../../data/woodcuttingLocations.js';
 import { CENTRE_PLATFORM, PILLARS } from '../BrimhavenAgility/BrimhavenAgilityLogic.js';
 import { PICKUP_MARGIN, secondaryByName } from '../HerbloreSecondaries/HerbloreSecondariesLogic.js';
 import { RUNES } from '../JiveRC/logic.js';
@@ -22,7 +21,6 @@ interface TrainingArea {
     bounds?: { x0: number; x1: number; z0: number; z1: number };
 }
 
-const resources = { Miner: MINING_LOCATIONS, Woodcutter: WOODCUTTING_LOCATIONS };
 function templeArea(mapX: number): TrainingArea {
     const x0 = mapX * 64;
     const z0 = 75 * 64;
@@ -41,7 +39,6 @@ export function inRuneTemple(tile: WorldTile | null): boolean {
 }
 
 const fixed: Record<string, TrainingArea | undefined> = {
-    EssMiner: templeArea(45),
     EdgevilleMonkeyBars: { spot: { x: 3121, z: 9964, level: 0 }, radius: 10 },
     GnomeCourse: { spot: { x: 2474, z: 3436, level: 0 }, radius: 20 },
     WildyAgility: { spot: COURSE_CENTRE, radius: 20 },
@@ -62,8 +59,8 @@ export function trainingArea(plan: ActivityPlan): TrainingArea | undefined {
             if (plan.settings.site === 'wilderness-green') return { spot: { x: 3096, z: 3814, level: 0 }, radius: 16 };
             return { spot: TAVERLEY_BLUE.meleeAnchor, radius: 16 };
         case 'RuneCrafter': case 'JiveRC': return runeTemples[String(plan.settings.rune)];
-        case 'Miner': case 'Woodcutter': {
-            const camp = resources[plan.script].find(c => c.name === location);
+        case 'Miner': {
+            const camp = MINING_LOCATIONS.find(c => c.name === location);
             return camp && { spot: camp.spot, radius: camp.campRadius ?? 16, bank: camp.bankStand };
         }
         case 'ArdyThiever': {
@@ -103,10 +100,6 @@ export function spotCrowded(tile: { x: number; z: number; level?: number }, memo
 export function crowdBlocked(plan: ActivityPlan, memory: SessionMemory, now: number): boolean {
     const area = trainingArea(plan);
     return !!area && spotCrowded(area.spot, memory, now);
-}
-
-export function finishCrowdedBatch(plan: ActivityPlan): boolean {
-    return plan.script === 'Woodcutter' && plan.objective === 'firemaking' && plan.settings.treeName === 'Yew';
 }
 
 function near(a: WorldTile, b: WorldTile, radius: number): boolean {

@@ -67,13 +67,16 @@ export const WOODCUTTING_LOCATIONS: WoodcuttingLocation[] = [
         ['willow'],
         'Southwest of Draynor bank'
     ),
-    camp(
-        'Seers (trees)',
-        new Tile(2724, 3474, 0),
-        BANK.seers,
-        ['logs'],
-        'South of Seers bank'
-    ),
+    {
+        ...camp(
+            'Seers (trees)',
+            new Tile(2724, 3474, 0),
+            BANK.seers,
+            ['logs'],
+            'South of Seers bank'
+        ),
+        campRadius: 12
+    },
     camp(
         'Seers Oaks',
         new Tile(2721, 3483, 0),

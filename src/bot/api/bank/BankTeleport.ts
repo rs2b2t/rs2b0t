@@ -91,8 +91,11 @@ export const BankTeleport = {
         };
         if (!Bank.isOpen() && !await reopen()) return false;
         if (!await returnRunes()) {
-            if (Bank.isOpen() || !await reopen()) return false;
-            if (!await returnRunes()) return false;
+            if (Bank.isOpen()) {
+                if (reader.countDialogOpen() || EventSignal.pending({ includeHandling: true })) return false;
+                if (!await closeForDeparture(log)) return false;
+            }
+            if (!await reopen() || !await returnRunes()) return false;
         }
         return closeForDeparture(log);
     },

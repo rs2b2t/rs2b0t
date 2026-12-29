@@ -44,6 +44,7 @@ export interface JiveHost {
     pickFood?(): void;
     replaceMissingShield?(): Promise<boolean>;
     foodName(): string;
+    foodForms?: readonly string[];
     foodWithdraw(): number;
     weaponName(): string;
     /** Settle which melee weapon the trip carries, given everything the bank, the pack and the body hold. */
@@ -185,7 +186,7 @@ function hpFrac(): number {
 }
 
 function foodCount(h: JiveHost): number {
-    return foodCountIn(Inventory.items(), h.foodName());
+    return foodCountIn(Inventory.items(), h.foodForms ?? h.foodName());
 }
 
 function wieldedNames(): string[] {
@@ -513,7 +514,7 @@ async function walkOutOfLair(h: JiveHost, site: DragonSite): Promise<boolean> {
 }
 
 function keepNames(h: JiveHost, site: DragonSite): string[] {
-    const extra = [SHIELD, JAIL_KEY, ...escapeRunesFor(site.escapeTeleportId).runes.map(r => r.rune), ...h.keepExtra()];
+    const extra = [SHIELD, JAIL_KEY, ...escapeRunesFor(site.escapeTeleportId).runes.map(r => r.rune), ...h.keepExtra(), ...(h.foodForms ?? [])];
     if (site.keyItem !== null) {
         extra.push(site.keyItem.name);
     }
@@ -569,7 +570,7 @@ export async function bankRoutine(h: JiveHost, site: DragonSite, opts: BankOpts)
     const flasks = opts.packFlasksFirst ? [...(opts.flasks ?? []), ...boosts] : [...boosts, ...(opts.flasks ?? [])];
     if (opts.packFlasksFirst) {
         const needed = flasks.reduce((slots, plan) => slots + Math.max(0, plan.want - flasksHeld(plan)), 0);
-        if (Inventory.free() < needed) await Bank.depositAllMatching(name => isFoodItem(name, h.foodName()), say(h));
+        if (Inventory.free() < needed) await Bank.depositAllMatching(name => isFoodItem(name, h.foodForms ?? h.foodName()), say(h));
         await withdrawFlasks(h, flasks, true);
     } else if (opts.withdrawFood) {
         await withdrawFoodTo(h);
@@ -597,7 +598,7 @@ export async function bankRoutine(h: JiveHost, site: DragonSite, opts: BankOpts)
 
 async function withdrawFoodTo(h: JiveHost): Promise<void> {
     h.setStatus(`withdrawing ${h.foodName()}`);
-    if (await withdrawHuntFood(h.foodName(), h.foodWithdraw()) === 0) {
+    if (await withdrawHuntFood(h.foodName(), h.foodWithdraw(), h.foodForms) === 0) {
         h.log(`WARNING: no '${h.foodName()}' in the bank. Deposit food to resume eating.`);
     }
 }
@@ -634,7 +635,7 @@ async function withdrawGear(h: JiveHost, site: DragonSite, wear: readonly string
     }
     if (needsShield(site, h.style())) {
         if (!Equipment.contains(SHIELD) && Inventory.count(SHIELD) === 0 && Bank.count(SHIELD) > 0 && Inventory.isFull()) {
-            const food = Inventory.items().find(i => isEdibleFood(i, h.foodName()));
+            const food = Inventory.items().find(i => isEdibleFood(i, h.foodForms ?? h.foodName()));
             const used = Inventory.used();
             if (!food?.name || !(await Bank.depositXById(food.id, 1))) {
                 return false;
@@ -755,7 +756,7 @@ async function withdrawFlasks(h: JiveHost, plans: readonly FlaskPlan[], useOther
 }
 
 async function eatOnce(h: JiveHost): Promise<boolean> {
-    const food = Inventory.items().find(i => isEdibleFood(i, h.foodName()));
+    const food = Inventory.items().find(i => isEdibleFood(i, h.foodForms ?? h.foodName()));
     if (!food) {
         return false;
     }

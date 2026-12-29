@@ -35,6 +35,56 @@ afterEach(() => {
 
 /** A shop trades from one tile and gains no xp, and both are the only progress the wedge check can see. */
 describe('Supervisor wedge', () => {
+    test('resuming Alcher at Seers excludes paused time and keeps the idle minute before it', async () => {
+        const { default: Alcher } = await import('#/bot/scripts/Alcher/Alcher.js');
+        const { BANK_LOCATIONS } = await import('#/bot/api/bank/BankLocations.js');
+        const bot = new Alcher();
+        bot['bank'] = BANK_LOCATIONS.find(bank => bank.name === 'Seers')!;
+        RandomEvents.detect = () => null;
+        spyOn(reader, 'worldTile').mockReturnValue({ x: 2722, z: 3493, level: 0 });
+        const restart = spyOn(StallGuard, 'requestRestart').mockImplementation(() => {});
+        const start = 1_000_000;
+        const paused = 50 * 60_000;
+        at(start);
+        Supervisor.resetProgress();
+        const ctx = new ScriptContext();
+        ctx.startupComplete = true;
+        Scheduler.active = ctx;
+        expect(Supervisor.intercept(ctx, bot)).toBeNull();
+        at(start + 60_000);
+        ctx.pause();
+        at(start + 60_000 + paused);
+        ctx.resume();
+        await Supervisor.intercept(ctx, bot)?.run();
+        expect(restart.mock.calls).toEqual([]);
+        at(start + paused + WEDGE_MS);
+        expect(Supervisor.intercept(ctx, bot)).toBeNull();
+        at(start + paused + WEDGE_MS + 1);
+        await Supervisor.intercept(ctx, bot)?.run();
+        expect(restart).toHaveBeenCalledWith('watchdog: no progress for 10min at (2722,3493,0)');
+    });
+
+    test('a pause inside an existing loop hold is excluded only once', () => {
+        const bot = new Stall();
+        RandomEvents.detect = () => null;
+        const start = 1_000_000;
+        at(start);
+        Supervisor.resetProgress();
+        const ctx = new ScriptContext();
+        ctx.startupComplete = true;
+        Scheduler.active = ctx;
+        expect(Supervisor.intercept(ctx, bot)).toBeNull();
+        ctx.loopHeldAt = start + 60_000;
+        at(start + 90_000);
+        ctx.pause();
+        at(start + 120_000);
+        ctx.resume();
+        at(start + 150_000);
+        expect(Supervisor.intercept(ctx, bot)).toBeNull();
+        at(start + 90_000 + WEDGE_MS + 1);
+        expect(Supervisor.intercept(ctx, bot)?.label).toBe('watchdog recovery');
+    });
+
     test('a frame gap preserves idle time since the last progress reported between loops', () => {
         const bot = new Stall();
         const lastPump = Scheduler['lastPumpAt'];

@@ -12,6 +12,7 @@ import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { driveChoice, settleScene } from '../../exec/prompts.js';
 import type { NpcStop } from '../../exec/primitives.js';
+import { UP_ITEM } from '../upass/areas.js';
 import {
     ANTIPOISON_IDS,
     FC_ID,
@@ -516,6 +517,8 @@ export const familycrest: QuestModule = {
     autoRetaliate: snap => !inChronozonLair(snap.tile),
     record: questRecord('crest'),
     bank: 'nearest',
+    fullBankKeep: [UP_ITEM.HISTORY.id, UP_ITEM.ZAM_BOTTOM.id, UP_ITEM.ZAM_TOP.id],
+    fullBankTools: [311, 309, FC_ID.RING_MOULD, FC_ID.UNCUT_RUBY],
     ownsInventory: true,
     tools: ['coins', 'ruby', 'ring mould', 'necklace mould', 'antipoison'],
     readProgress: readFamilyCrestProgress,

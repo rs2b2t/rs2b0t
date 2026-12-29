@@ -118,12 +118,12 @@ export type QuestStep =
     | { kind: 'equip'; item: string }
     | { kind: 'scanBank'; bank?: Tile }
     | { kind: 'withdraw'; items: { name: string; qty: number; id?: number; stackable?: boolean }[]; bank?: Tile; leaveOpen?: boolean; kit?: string; room?: RoomKeep }
-    | { kind: 'deposit'; keep: string[]; caps?: readonly { id: number; qty: number }[]; keepIds?: readonly number[]; fullBankTools?: readonly number[]; bank?: Tile; leaveOpen?: boolean; exactKeep?: boolean; shed?: readonly number[]; room?: number; roomKeep?: RoomKeep; reason?: string }
+    | { kind: 'deposit'; keep: string[]; caps?: readonly { id: number; qty: number }[]; keepIds?: readonly number[]; fullBankTools?: readonly number[]; fullBankKeep?: readonly number[]; fullBankFallback?: { id: number; qty: number }; onBankShortfall?: (slots: number) => void; bank?: Tile; leaveOpen?: boolean; exactKeep?: boolean; shed?: readonly number[]; room?: number; roomKeep?: RoomKeep; reason?: string }
     | { kind: 'mineRock'; rock: string; item: string; qty: number; anchor: Tile }
     | { kind: 'buy'; item: string; alternative?: string; qty: number; shop: { npc: string; anchor: Tile }; estGp: number; bank?: Tile; restockTicks?: number }
-    | (CustomStepProgress & { kind: 'custom'; name: string; cooperative?: boolean; handoffAt?: Tile; needIds?: readonly number[]; waitMs?: number; run: (log: (m: string) => void) => Promise<boolean> })
+    | (CustomStepProgress & { kind: 'custom'; name: string; cooperative?: boolean; handoffAt?: Tile; needIds?: readonly number[]; waitMs?: number; timeoutReason?: string; run: (log: (m: string) => void) => Promise<boolean> })
     | FightStep
-    | { kind: 'wait'; reason: string; cooperative?: boolean; minCombat?: number; prepareFood?: QuestPreparationRequest['food']; prepareItems?: QuestPreparationRequest['items'] }
+    | { kind: 'wait'; reason: string; cooperative?: boolean; bankLoadout?: boolean; minCombat?: number; prepareFood?: QuestPreparationRequest['food']; prepareItems?: QuestPreparationRequest['items'] }
     | { kind: 'done' };
 
 export type ProtectionKind = 'melee' | 'magic' | 'missiles';
@@ -168,7 +168,9 @@ export interface QuestModule {
     food?: number;
     gather?: Record<string, (snap: QuestSnapshot, need: number) => QuestStep>;
     tools?: string[];
-    fullBankTools?: readonly number[];
+    fullBankTools?: readonly number[] | ((snap: QuestSnapshot) => readonly number[]);
+    fullBankKeep?: readonly number[];
+    fullBankFallback?: { id: number; qty: number };
     // Why: for the quests that end somewhere the navigator can't leave on its own.
 
     /** Walked when the quest is finished, before the retreat to a bank; true once a bank walk can start. */

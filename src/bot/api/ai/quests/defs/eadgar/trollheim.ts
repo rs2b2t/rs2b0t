@@ -9,10 +9,10 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { settleScene, useOnLoc } from '../../exec/prompts.js';
 import Tile from '../../../../../geometry/Tile.js';
-import { ITEM as TROLL_ITEM, TILE as TROLL_TILE } from '../trollstronghold/areas.js';
-import { stealCellKey, unlockCell } from '../trollstronghold/index.js';
+import { TILE as TROLL_TILE } from '../trollstronghold/areas.js';
+import { freeEadgarCell } from '../trollstronghold/index.js';
 import { ER_ITEM, ER_LOC, ER_NPC, ER_TILE, THISTLE_SPOTS, UNID_RANARR, banked, held } from './areas.js';
-import { markEadgarFreed } from './journal.js';
+import { markEadgarFreed, resetEadgarRescue } from './journal.js';
 import { AEMAD, returnForSupplies, scanBank, sourceLogs, sourcePestle, sourceTinderbox, take } from './supplies.js';
 
 /** `fire` from the firemaking script, Eadgar's cooking pot also displays as "Fire". */
@@ -192,26 +192,20 @@ export function sourceTrollPotion(snap: QuestSnapshot): QuestStep | null {
         ?? customStep('pick a Troll Thistle', pickThistle);
 }
 
-/** Outside Mad Eadgar's cell door on the prison floor. */
-const EADGAR_CELL_STAND = new Tile(2833, 10082, 0);
-const EADGAR_CELL_DOOR = new Tile(2832, 10082, 0);
-
 // Why: Troll Stronghold finishes on Godric alone, so you can arrive with Mad Eadgar still in his cell and the Cave Entrance dropping you into an empty room.
 // Why: Berry keeps handing out Cell key 2 for as long as the varbit is false, quest complete or not.
 
 /** Open Mad Eadgar's cell so he goes home to his cave. */
 export async function freeEadgar(log: (m: string) => void): Promise<boolean> {
+    resetEadgarRescue();
     if (!(await Traversal.walkResilient(TROLL_TILE.PRISON_LANDING, { radius: 4, attempts: 3, timeoutMs: 300_000, log }))) {
         return false;
     }
-    if (!(await stealCellKey('Berry', TROLL_ITEM.CELL_KEY_2, EADGAR_CELL_STAND, log))) {
-        return false;
-    }
-    if (!(await unlockCell(TROLL_ITEM.CELL_KEY_2, EADGAR_CELL_DOOR, EADGAR_CELL_STAND, log))) {
+    if (!(await freeEadgarCell(log))) {
         return false;
     }
     markEadgarFreed();
-    log('Mad Eadgar is free — he walks home to his cave');
+    log('Mad Eadgar is free');
     return true;
 }
 

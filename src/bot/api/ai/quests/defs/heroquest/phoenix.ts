@@ -194,6 +194,9 @@ export function phoenixArmbandStep(snap: QuestSnapshot, stage: number): QuestSte
             }
             return customStep('give Straven the candlestick', handInCandlestick);
 
+        case HERO_STAGE.PHOENIX_ARMBAND:
+            return customStep('ask Straven for a replacement armband', handInCandlestick);
+
         default:
             return null;
     }

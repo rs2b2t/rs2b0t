@@ -1,6 +1,8 @@
+import { Game } from '../../../../game/Game.js';
 import { hasFlag, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
+import { FOOD_FLOAT } from '../../food.js';
 import { SV_ITEM, type ShiloItem } from './areas.js';
-import { banked, held, roomForItems, scanBank, withdrawFrom } from './supplies.js';
+import { banked, foodHeld, held, roomForItems, scanBank, sourceFood, withdrawFrom } from './supplies.js';
 
 export { roomForItems as roomForFinds };
 
@@ -70,7 +72,6 @@ export function prepareFindsTrip(snap: QuestSnapshot, inCaves: boolean): QuestSt
     if (wanted.length === 0) {
         return null;
     }
-    // Why: inside the caves a bank visit is a climb out, so only a find known to be banked is worth one.
     if (!inCaves) {
         const room = roomForItems(snap, wanted.length);
         if (room) {
@@ -81,5 +82,9 @@ export function prepareFindsTrip(snap: QuestSnapshot, inCaves: boolean): QuestSt
         }
     }
     const draw = bankedFinds(snap, wanted);
-    return draw.length > 0 ? withdrawFrom(draw) : null;
+    if (draw.length > 0) return withdrawFrom(draw);
+    if (wanted[0] === AH_ZA_RHOON_FINDS.CORPSE && foodHeld(snap) === 0 && (!inCaves || Game.inCombat())) {
+        return sourceFood(snap, FOOD_FLOAT);
+    }
+    return null;
 }

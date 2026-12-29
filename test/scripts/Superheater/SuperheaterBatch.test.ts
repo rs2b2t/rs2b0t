@@ -208,6 +208,63 @@ test.each([true, false])('unconfirmed Iron casts refresh the bank once and bound
     }
 });
 
+test.each([8000, Infinity])('Iron retries wait for the bank refresh close acknowledgement at %p ms', async ackAt => {
+    const bot = new Superheater();
+    bot.settings = new SettingsBag({ bar: 'Iron' });
+    const { open, finish, delay } = await startStaffTask(bot);
+    const session = Symbol();
+    const item = { count: 1, comId: 3214, ops: [] };
+    const bar = { ...item, id: 2351, name: 'Iron bar' };
+    const ore = { ...item, id: 440, name: 'Iron ore' };
+    const pack = [
+        { ...item, slot: 0, id: 561, name: 'Nature rune', count: 45 },
+        ...Array.from({ length: 27 }, (_, i) => ({ ...(i < 5 ? bar : ore), slot: i + 1 }))
+    ];
+    let bank = false, now = 0, closedAt = Infinity;
+    const acknowledged = () => now - closedAt >= ackAt;
+    spyOn(performance, 'now').mockImplementation(() => now);
+    spyOn(Equipment, 'contains').mockImplementation(name => name === 'Staff of fire');
+    spyOn(reader, 'inventory').mockReturnValue(pack);
+    spyOn(reader, 'bankSideItems').mockReturnValue(pack);
+    spyOn(reader, 'bankComId').mockImplementation(() => bank ? 5382 : -1);
+    spyOn(reader, 'modals').mockImplementation(() => ({ main: bank ? 5292 : -1, side: bank ? 5063 : -1, chat: -1 }));
+    const observation = spyOn(reader, 'modalCloseObservation').mockImplementation(() => ({ session, generation: Number(acknowledged()) }));
+    open.mockImplementation(async () => { bank = true; return true; });
+    const close = spyOn(actions, 'closeModal').mockImplementation(() => { bank = false; closedAt = now; return true; });
+    spyOn(Execution, 'delayTicks').mockImplementation(async () => { now += 200; });
+    delay.mockImplementation(async (check, timeout = 6000) => {
+        if (!check()) now += timeout;
+        return check();
+    });
+    spyOn(Game, 'openSideTab').mockResolvedValue(true);
+    const cast = spyOn(Game, 'castOnItem').mockImplementation(async (_spell, { slot }) => {
+        if (acknowledged()) {
+            pack[0].count--;
+            pack[slot] = { ...bar, slot };
+        }
+        return true;
+    });
+    try {
+        for (let i = 0; i < 10 && !finish.mock.calls.length && pack[0].count === 45; i++) {
+            await bot.loop();
+            now += bot.loopDelay;
+        }
+        expect(close).toHaveBeenCalledTimes(1);
+        if (ackAt === Infinity) {
+            expect(finish).toHaveBeenCalledWith('Bank close unconfirmed before Superheat');
+            expect(cast).toHaveBeenCalledTimes(3);
+        } else {
+            expect(finish.mock.calls).toEqual([]);
+            expect(cast).toHaveBeenCalledTimes(4);
+            expect(Inventory.count('Iron ore')).toBe(21);
+            expect(Inventory.count('Nature rune')).toBe(44);
+        }
+    } finally {
+        observation.mockReturnValue({ session, generation: 1 });
+        if (Bank.closePending()) await Bank.close();
+    }
+});
+
 test('six Iron bars arriving between casts keep the batch running without a bank refresh', async () => {
     const bot = new Superheater();
     bot.settings = new SettingsBag({ bar: 'Iron' });

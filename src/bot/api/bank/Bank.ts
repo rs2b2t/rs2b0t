@@ -1,7 +1,7 @@
 import type { InvItemSnapshot, ModalCloseObservation, WorldTile } from '../../adapter/ClientAdapter.js';
 import { reader, actions } from '../../adapter/ClientAdapter.js';
 import { Input } from '../../input/Input.js';
-import { lockedBankAt, type BankNpcAccess, type BankObjectAccess } from './BankLocations.js';
+import { lockedBankAt, nearestBank, type BankNpcAccess, type BankObjectAccess } from './BankLocations.js';
 import { Execution } from '../execution/Execution.js';
 import { Reachability } from '../../event/webwalk/geometry/Reachability.js';
 import { WalkExecutor } from '../../event/webwalk/WalkExecutor.js';
@@ -465,6 +465,10 @@ export const Bank = {
         return Bank.isOpen() ? openedReady(log) : Bank.openNearest(access.name, access.op, log, onWalkInterrupted);
     },
 
+    closePending(): boolean {
+        return pendingClose !== null && !Bank.isOpen();
+    },
+
     /** Close the bank modal so inventory ops (Wield, Use, Bury, ...) hit the backpack again. */
     async close(timeoutMs = 3000): Promise<boolean> {
         if (Bank.isOpen()) {
@@ -539,8 +543,14 @@ export const Bank = {
             const tile = booth.tile();
             const current = booths(l => l.tile().equals(tile)).nearest();
             if (!current) {
-                if (booths().within(4).nearest()) continue;
-                return false;
+                const replacement = booths().nearest();
+                if (!replacement) return false;
+                if (replacement.distance() <= 4) continue;
+                const here = reader.worldTile();
+                if (!here || boothName !== 'Bank booth') return false;
+                const stand = nearestBank(here)?.tile;
+                if (!stand || stand.distanceTo(here) > 4 || stand.distanceTo(replacement.tile()) > 4) return false;
+                continue;
             }
             if (current.distance() > 1) {
                 const stand = bankStand(tile);

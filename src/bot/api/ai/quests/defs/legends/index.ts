@@ -1,9 +1,13 @@
 import { customStep as step, prepareItem, waitForJournal, waitStep } from '../../engine/questSteps.js';
+import { EventSignal } from '../../../../execution/EventSignal.js';
+import { Game } from '../../../../game/Game.js';
+import { Skills } from '../../../../skills/Skills.js';
+import { Sustain } from '../../../../sustain/Sustain.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
 import { questRecord } from '../../data/quests.js';
-import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
+import type { CustomStepProgress, QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { GEM_ROCKS, LQ_ID, LQ_ITEM, LQ_NPC, LQ_STAGE, inOctagram, legendsArea, type LegendsArea } from './areas.js';
 import {
     askGujuoForWater,
@@ -100,8 +104,7 @@ function inTheOpen(snap: QuestSnapshot, whenOpen: QuestStep): QuestStep {
 // Why: Each leg has different fixed-slot costs, so food limits are set per leg from the remaining inventory space.
 const FOOD = { jungle: 4, trials: 3, fight: 9 } as const;
 
-const CHOP_KIT = [
-    { item: { id: LQ_ID.RUNE_AXE, name: LQ_ITEM.RUNE_AXE }, qty: 1 },
+const MACHETE_KIT = [
     { item: { id: LQ_ID.MACHETE, name: LQ_ITEM.MACHETE }, qty: 1 }
 ] as const;
 
@@ -335,7 +338,7 @@ function stageMapping(snap: QuestSnapshot): QuestStep {
             ?? step("take the machete from Radimus' cupboard", takeMachete));
     }
     const kit = legendsArea(snap.tile) === 'mainland'
-        ? fromShop(snap, CHOP_KIT) ?? fromShop(snap, MAP_KIT)
+        ? sourceBankOnly(snap, BANK_ONLY_KIT) ?? fromShop(snap, MAP_KIT)
         : null;
     if (kit) {
         return kit;
@@ -626,6 +629,31 @@ function stageSacredWater(snap: QuestSnapshot): QuestStep {
     return viyeldiStep(snap, 'shift the boulder and fill the bowl at the source', collectSacredWater);
 }
 
+const EAT_BELOW_HP = 0.6;
+
+async function recoverBeforeTrials(log: (m: string) => void, progress: CustomStepProgress): Promise<boolean> {
+    const target = Math.ceil(Skills.level('hitpoints') * EAT_BELOW_HP);
+    let hp = Skills.effective('hitpoints');
+    while (hp < target && !Game.inCombat()) {
+        if (hp <= 0 || EventSignal.pending()) return false;
+        await Sustain.run();
+        if (Skills.effective('hitpoints') === hp && !Game.inCombat() && !EventSignal.pending()) {
+            log(`resting at ${hp} HP before the trials corridor`);
+            await Execution.delayUntil(() => EventSignal.pending() || Game.inCombat() || Skills.effective('hitpoints') !== hp, 90_000);
+        }
+        if (EventSignal.pending()) {
+            progress.interruptedHealHp = hp;
+            return false;
+        }
+        const next = Skills.effective('hitpoints');
+        if (next <= hp) return next > 0 && Game.inCombat();
+        Execution.noteProgress();
+        progress.progressAt = Date.now();
+        hp = next;
+    }
+    return hp > 0 && !EventSignal.pending();
+}
+
 function stageGrow(snap: QuestSnapshot): QuestStep {
     // Why: the carve moves the varp only when the pole is lifted, so for one tick the tree is done and the stage still says it is not.
     if (held(snap, LQ_ID.TOTEM_POLE) > 0) {
@@ -660,6 +688,11 @@ function stageGrow(snap: QuestSnapshot): QuestStep {
             return step('climb back out of the caves', leaveCaves);
         }
         return step('refill the blessed bowl at the restored jungle pool', fillBowlFromPool);
+    }
+    const area = legendsArea(snap.tile);
+    if (area === 'viyeldiCaves' || area === 'shamanCaves') {
+        const exit = step('climb back out of the caves', log => leaveCaves(log, () => recoverBeforeTrials(log, exit)));
+        return exit;
     }
     return step('grow a Yommi tree and carve a totem pole', growTotemPole);
 }
@@ -729,12 +762,10 @@ function choose(snap: QuestSnapshot): QuestStep {
         }
         // Why: the machete and the axe open the jungle band and every leg from the map onwards crosses it, so a death that drops them is a dead run unless they're replaced like food.
         // Why: stage 1 is left alone, since Radimus hands the first machete over for nothing.
-        const chop = stage >= LQ_STAGE.MAPPED_JUNGLE && stage < LQ_STAGE.RETURNED_TO_RADIMUS ? fromShop(snap, CHOP_KIT) : null;
-        if (chop) {
-            return chop;
-        }
         if (stage >= LQ_STAGE.MAPPED_JUNGLE && stage < LQ_STAGE.RETURNED_TO_RADIMUS) {
-            const missing = recoverJungleKit(snap, stage);
+            const missing = sourceBankOnly(snap, BANK_ONLY_KIT)
+                ?? fromShop(snap, MACHETE_KIT)
+                ?? recoverJungleKit(snap, stage);
             if (missing) return missing;
         }
     }
@@ -807,11 +838,12 @@ async function crossAndRouse(log: (m: string) => void): Promise<boolean> {
 export const legends: QuestModule = {
     record: questRecord('legends'),
     bank: LEG_BANK.karamja,
+    travelArea: tile => LEG_BANK.karamja.distanceTo(tile) <= 2 ? 'shiloBank' : 'unknown',
     exit: async log => await leaveCaves(log) && await leaveJungle(log),
     ownsInventory: true,
     coinFloat: 0,
     readProgress: readLegendsProgress,
-    sustain: { foods: [...LQ_FOODS], eatBelowHp: 0.6 },
+    sustain: { foods: [...LQ_FOODS], eatBelowHp: EAT_BELOW_HP },
     warnReadiness: warnLegendsReadiness,
     decide
 };

@@ -5,6 +5,8 @@ import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
+import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { itemName } from '#/bot/data/itemName.js';
 import Tile from '#/bot/geometry/Tile.js';
@@ -28,6 +30,7 @@ test.each([0, 1, 2])("Iban's door frees pack space for the boots with %i robes a
         'bloodOnDoll', 'shadowOnDoll', 'doveOnDoll', 'dollComplete']);
     const restore = [
         stubProps(Game, { tile: () => tile }),
+        stubProps(Skills, { level: () => 51, effective: () => 51 }),
         stubProps(EventSignal, { pending: () => false }),
         stubProps(Execution, { delayUntil: async pred => pred(), delayTicks: async () => {} }),
         stubProps(reader, {
@@ -78,6 +81,92 @@ test.each([0, 1, 2])("Iban's door frees pack space for the boots with %i robes a
         expect(pack).toContain(88);
         expect(pack).toContain(1492);
         expect(tile).toEqual(new Tile(2143, 4647, 1));
+    } finally {
+        for (const undo of restore.reverse()) undo();
+    }
+});
+
+test.each([false, true])("stage 7 recovers outside Iban's door before the foodless pit run (interrupted %p)", async interrupted => {
+    let tile = new Tile(2159, 4652, 1);
+    const door = new Tile(2144, 4647, 1);
+    const well = new Tile(2136, 4647, 1);
+    const landing = new Tile(2482, 9607);
+    let hp = 13;
+    let entryHp = 0;
+    let tick = 0;
+    let pending = false;
+    const robes = [1035, 1033];
+    const stepAtTile = () => {
+        const step = decide({
+            stage: 7, tile, journal: 'inProgress', progress: { stage: 7, flags: new Set(['dollComplete']) },
+            invIds: new Map([[1492, 1]]), inv: new Map(), wornIds: new Set(robes), worn: new Set(), noProgress: 0, bankCoins: 0
+        });
+        if (step.kind !== 'custom') throw new Error(step.kind);
+        return step;
+    };
+    const restore = [
+        stubProps(Game, { tile: () => tile, tick: () => tick, inCombat: () => tick > 0 }),
+        stubProps(Skills, { level: () => 51, effective: () => hp }),
+        stubProps(EventSignal, { pending: () => pending }),
+        stubProps(ChatDialog, { canContinue: () => false, options: () => [] }),
+        stubProps(reader, {
+            bankComId: () => -1,
+            inventory: () => tile === landing ? [] : [{ id: 1492, slot: 0, count: 1, name: null, ops: [], comId: 3214 }],
+            equipment: () => robes.map((id, slot) => ({ id, slot, count: 1, name: itemName(id), ops: ['Remove'], comId: 1688 })),
+            toLocal: (x, z) => ({ lx: x - 2112, lz: z - 4608 }),
+            locs: () => [
+                { id: 3334, typecode: 3334 << 14, name: 'Door', ops: ['Open'], tile: door, distance: door.distanceTo(tile) },
+                { id: 3359, typecode: 3359 << 14, name: 'Well', ops: [], tile: well, distance: well.distanceTo(tile) }
+            ]
+        }),
+        stubProps(Traversal, { walkResilient: async () => {
+            tile = door.translate(1, 0);
+            return true;
+        } }),
+        stubProps(Input, {
+            interactLoc: () => {
+                entryHp = hp;
+                tile = door.translate(-1, 0);
+                return true;
+            },
+            useItemOnLoc: () => {
+                tile = new Tile(2141, 4647, 1);
+                return true;
+            }
+        }),
+        stubProps(Execution, {
+            delayUntil: async pred => {
+                if (interrupted) pending = true;
+                else hp++;
+                return pred();
+            },
+            delayTicks: async () => {
+                tick++;
+                if (tick === 1) hp -= 8;
+                if (tick === 2) hp -= 5;
+                if (hp <= 0) tile = new Tile(3221, 3219);
+                else if (tick === 3) tile = landing;
+            }
+        })
+    ];
+    try {
+        const doorStep = stepAtTile();
+        const entered = await doorStep.run(() => {});
+        if (interrupted) {
+            expect(entered).toBe(false);
+            expect(entryHp).toBe(0);
+            expect(doorStep.interruptedHealHp).toBe(13);
+            return;
+        }
+        expect(entered).toBe(true);
+        const pit = stepAtTile();
+        expect(pit.name).toContain('pit of the damned');
+        const thrown = await pit.run(() => {});
+        expect(hp).toBeGreaterThan(0);
+        expect(entryHp).toBe(41);
+        expect(doorStep.progressAt).toBeDefined();
+        expect(thrown).toBe(true);
+        expect(tile).toEqual(landing);
     } finally {
         for (const undo of restore.reverse()) undo();
     }

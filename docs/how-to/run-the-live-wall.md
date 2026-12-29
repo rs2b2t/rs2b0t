@@ -47,7 +47,7 @@ checkout. Each launch builds the current code into a private directory and choos
 the first free port starting at 8081. Source edits and later builds leave running
 instances on their original build, including when you reload a window.
 
-After a game cache update, reload the affected clients to fetch the selected world's current CRC table and archives. If the client code also changed, launch a fresh wall with `bun run b0t`. Run `bun tools/proxy-check.ts localhost:8081` with the wall's port to check the CRC endpoint, client files and game handshake.
+If login reports a game update or an archive fails to load, the client checks the selected world's CRC table. When it changes, only that profile reloads. WALL restores the built-in script and its pause state. For a new client version, launch a fresh wall with `bun run b0t`. Run `bun tools/proxy-check.ts localhost:8081` with the wall's port to check the CRC endpoint, client files and game handshake.
 
 Electron instances share one set of saved accounts and settings, including across
 different ports. Unlock the same vault passphrase in each window. Concurrent account

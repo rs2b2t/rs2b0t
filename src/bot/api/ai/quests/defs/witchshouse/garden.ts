@@ -178,7 +178,7 @@ export async function fightExperiment(log: (m: string) => void): Promise<boolean
     return won();
 }
 
-async function freeArmourSlot(): Promise<boolean> {
+async function freeShedSlot(): Promise<boolean> {
     const food = Inventory.items().filter(item => !item.noted && item.name && WH_FOODS.includes(item.name));
     if (food.length <= WH_FOOD_RESERVE) return false;
     const weakest = food.filter(item => SINGLE_BITE_FOODS.includes(item.name!))
@@ -189,7 +189,7 @@ async function freeArmourSlot(): Promise<boolean> {
 
 /** Unlock the shed and take the fight through to the kill message. */
 export async function killExperiment(log: (m: string) => void): Promise<boolean> {
-    if (!(await readyStrikes(log, freeArmourSlot))) return false;
+    if (!(await readyStrikes(log, freeShedSlot))) return false;
     if (!(await enterShed(log))) {
         return false;
     }
@@ -224,6 +224,10 @@ export async function takeBall(log: (m: string) => void): Promise<boolean> {
     const ball = await findSceneTarget(() => ballDrop());
     if (!ball) {
         log('no ball on the shed floor. It respawns on its map timer');
+        return false;
+    }
+    if (Inventory.isFull() && !(await freeShedSlot())) {
+        log('no room for the ball');
         return false;
     }
     if (!(await ball.interact('Take'))) {

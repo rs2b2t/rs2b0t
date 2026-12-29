@@ -236,7 +236,10 @@ export const grandtree: QuestModule = {
     coinFloat: 2000,
     tools: [...GT_ITEMS, 'coins', ...STRIKE_RUNES],
     readStage: readGrandTreeStage,
-    resumeWithPack: snap => snap.stage === GT_STAGE.DEFEATED_BLACK_DEMON && inStronghold(snap.tile) && (snap.freeSlots ?? 0) > 0,
+    resumeWithPack: snap => (snap.freeSlots ?? 0) > 0 && (
+        snap.stage === GT_STAGE.SEARCHING_DACONIA ||
+        (snap.stage === GT_STAGE.DEFEATED_BLACK_DEMON && inStronghold(snap.tile))
+    ),
     travelArea: tile => {
         if (GT_TILE.caveLanding.distanceTo(tile) <= 3) return 'caveLanding';
         return GT_TILE.narnodeUnder.distanceTo(tile) <= 3 ? 'narnodeUnder' : 'unknown';

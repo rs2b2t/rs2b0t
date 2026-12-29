@@ -316,9 +316,20 @@ describe('watchtower decide — the tribes', () => {
         expect(step.kind).toBe('withdraw');
     });
 
-    test('with no dragon bones anywhere it hunts a dragon', () => {
-        const step = decide(snapshot({ progress: P(2, 'helped-og', 'spoken-toban') }));
+    test('hunts a dragon with twelve mixed rations across the pack and bank', () => {
+        const step = decide(snapshot({
+            progress: P(2, 'helped-og', 'spoken-toban'),
+            inv: new Map([['lobster', 2]]), bank: new Map([['cake', 7], ['slice of cake', 3]])
+        }));
         expect(step.kind === 'custom' && step.name).toMatch(/kill.*dragon.*bones/i);
+    });
+
+    test('counts each partial cake once when checking the dragon hunt minimum', () => {
+        const step = decide(snapshot({
+            progress: P(2, 'helped-og', 'spoken-toban'),
+            bank: new Map([['lobster', 2], ['cake', 6], ['slice of cake', 3], ['raw lobster', 68]])
+        }));
+        expect(step).toMatchObject({ kind: 'wait', prepareFood: { item: 'Lobster', count: 12 } });
     });
 
     test('an unread bank is checked before hunting a dragon', () => {

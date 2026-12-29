@@ -82,14 +82,14 @@ test.each([
     } });
 });
 
-test('fletching can gather oaks outside Draynor with no supplies for Seers travel', () => {
+test('fletching uses Draynor Oaks despite a saved crowd cooldown', () => {
     const s = trained();
     s.levels.fletching = 25;
     const memory = emptyMemory();
     memory.cooldowns['crowd:3105,3245,0'] = s.now + 1800000;
     const result = planNext(s, memory, () => 0);
     expect(result).toMatchObject({ kind: 'activity', queue: [
-        { script: 'Woodcutter', settings: { location: 'S Falador Oaks', treeName: 'Oak' } },
+        { script: 'Woodcutter', settings: { location: 'Draynor Oaks', treeName: 'Oak' } },
         { script: 'BankFletcher', settings: { material: 'Oak logs' } }
     ] });
 });

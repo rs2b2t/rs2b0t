@@ -360,6 +360,22 @@ describe('Regicide bomb chain', () => {
         expect(name(decide({ ...drawn, worn: new Set(['dragon longsword']), wornIds: new Set([1305]) }))).toContain('Underground Pass');
     });
 
+    test('stage 11 banks spare items before buying the first bronze arrow stack with a full pack', () => {
+        const state = snapshot({
+            stage: 11, tile: { x: 2616, z: 3295, level: 0 }, mining: 41, ranged: 5, freeSlots: 0, noProgress: 8,
+            carried: [[995, 430], 1275, 843, 3224, 1931, 3220, 1621, 3230, 405, [1971, 2], [1917, 4], 590, 233, 952, [385, 7], [954, 3]],
+            inv: new Map([['coins', 430]]), bankCoins: 195821, banked: [[884, 3147], [886, 170], [385, 110]],
+            wornIds: new Set([1305]), wornNames: ['dragon longsword']
+        });
+        const step = decide(state);
+        expect(step).toMatchObject({ kind: 'deposit', bank: RG_TILE.ARDOUGNE_BANK });
+        if (step.kind !== 'deposit') throw new Error(step.kind);
+        const invIds = new Map([...state.invIds ?? []].filter(([id]) => step.keepIds?.includes(id)));
+        expect([...invIds.keys()]).toEqual([995, 1275, 843, 3224, 1931, 3220, 3230, 590, 233, 952, 385, 954]);
+        const cleared = { ...state, tile: ARDOUGNE, invIds, freeSlots: 8, noProgress: 0 };
+        expect(decide(cleared)).toMatchObject({ kind: 'buy', item: 'Bronze arrow', qty: 10, shop: { npc: 'Aemad' } });
+    });
+
     test('stage 11 resumes gathering before optional purchases at Aemad park the quest', () => {
         const state = snapshot({
             stage: 11, tile: { x: 2615, z: 3294, level: 0 }, mining: 41, ranged: 5,
@@ -377,6 +393,50 @@ describe('Regicide bomb chain', () => {
         expect(step).toMatchObject({ kind: 'withdraw', items: [{ id: 385, qty: 1 }] });
         const restocked = { ...state, tile: ARDOUGNE, noProgress: 0, invIds: new Map(state.invIds).set(385, 8) };
         expect(name(decide(restocked))).toContain('Underground Pass');
+    });
+
+    test.each([
+        { stage: RG_STAGE.SPOKEN_IORWERTH2, food: 0 },
+        { stage: RG_STAGE.SPOKEN_IORWERTH2, food: 4 },
+        { stage: RG_STAGE.SPOKEN_LATHAS, food: 5 }
+    ])('stage $stage still retries a stalled top-up with $food rations', ({ stage, food }) => {
+        const state = snapshot({
+            stage, tile: ARDOUGNE, noProgress: NO_PROGRESS_PARK - 1,
+            carried: [...KIT, [385, food]], banked: [[385, 349]]
+        });
+        expect(decide(state)).toMatchObject({ kind: 'withdraw', items: [{ id: 385, qty: FOOD_TARGET - food }] });
+    });
+
+    test('stage 11 can spend the last bronze arrow crossing the bridge', () => {
+        const state = snapshot({
+            stage: 11, tile: UP_TILE.BRIDGE_WEST, mining: 41, ranged: 5,
+            carried: [[995, 318], 1275, 843, 3224, 1931, 3220, 1621, 3230, 405, [385, 8], 590, 233, 952, [954, 2], [1917, 2]],
+            bankCoins: 196605, banked: [[884, 3147], [886, 170]], wornIds: new Set([1305]), wornNames: ['dragon longsword']
+        });
+        expect(decide({ ...state, tile: UP_TILE.GUIDEROPE_SHOT })).toMatchObject({
+            kind: 'wait', reason: expect.stringContaining('Bronze arrow')
+        });
+        for (const tile of [state.tile, UP_TILE.GRID_APPROACH, UP_TILE.GRID_PIT, UP_TILE.AREA2_LANDING, MAIN_CAVERN]) {
+            expect(decide({ ...state, tile })).toMatchObject({ kind: 'custom', name: expect.stringContaining('Underground Pass') });
+        }
+        const invIds = new Map(state.invIds);
+        invIds.delete(RG_ITEM.ROPE.id);
+        expect(decide({ ...state, invIds })).toMatchObject({ kind: 'wait', reason: expect.stringContaining('Rope') });
+    });
+
+    test('stage 11 resumes gathering after spending the last ration on the way to the well', () => {
+        const state = snapshot({
+            stage: RG_STAGE.SPOKEN_IORWERTH2, tile: UP_TILE.AREA2_LANDING, mining: 41, ranged: 5,
+            carried: [1275, 843, 3224, 1931, 3220, 3230, 590, 233, 952, 405, [1623, 2], [1917, 2], 954, [995, 850], [882, 7]],
+            wornIds: new Set([1305]), wornNames: ['dragon longsword'], banked: [[1891, 469]]
+        });
+        expect(decide({ ...state, tile: UP_TILE.WELL })).toMatchObject({ kind: 'wait', reason: expect.stringContaining('1x food') });
+        for (const tile of [state.tile, UP_TILE.UNICORN_TUNNEL_RETURN, UP_TILE.TEMPLE_DOOR]) {
+            expect(decide({ ...state, tile })).toMatchObject({ kind: 'custom', name: expect.stringContaining('Underground Pass') });
+        }
+        const invIds = new Map(state.invIds);
+        invIds.delete(RG_ITEM.PESTLE.id);
+        expect(decide({ ...state, invIds })).toMatchObject({ kind: 'wait', reason: expect.stringContaining('Pestle and mortar') });
     });
 
     test('stage 11 still stocks enough rope to spend one and meet the pass minimum', () => {

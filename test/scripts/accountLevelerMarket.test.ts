@@ -8,6 +8,8 @@ import { Equipment } from '#/bot/api/equipment/Equipment.js';
 import { BotHost } from '#/bot/runtime/BotHost.js';
 import { SettingsBag } from '#/bot/runtime/Settings.js';
 import { ScriptRegistry } from '#/bot/runtime/ScriptRegistry.js';
+import { ScriptContext } from '#/bot/runtime/ScriptContext.js';
+import { ScriptRunner } from '#/bot/runtime/ScriptRunner.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
@@ -263,7 +265,7 @@ test('market shopping leaves the queued activity funds available even above the 
     spyOn(bot['supplies'], 'deposit').mockResolvedValue();
     const withdraw = spyOn(bot['supplies'], 'withdraw').mockImplementation(async (_name, count) => { state.coins = count; return true; });
     const next: ActivityPlan = { id: 'craft-laws', label: 'Craft law runes', objective: 'runecrafting', script: 'JiveRC', settings: {}, needs: [{ item: 'Air rune', count: 5 }] };
-    expect(await bot['buyMarketSupply'](snapshot, { item: 'Rune axe', id: 1359, count: 1 }, 10000, undefined, [next])).toBe(true);
+    expect(await bot['buyMarketSupply'](snapshot, { item: 'Rune axe', id: 1359, count: 1 }, 10000, [next])).toBe(true);
     expect(departure).toHaveBeenCalledWith(SEERS_MARKET_STAND, next.needs);
     expect(withdraw).not.toHaveBeenCalled();
     expect(spyOn(Bank, 'withdrawX').mock.calls).toEqual([['Coins', 500000]]);
@@ -331,6 +333,67 @@ test.each(['maze', 'pending', 'interrupted', 'failed'])('Seers essence order aft
     }
 });
 
+test.each(['retry', 'late', 'stalled'])('Steel bar order after a partial Camelot withdrawal and unconfirmed Air rune return: %s', async outcome => {
+    const { state } = scenario();
+    const bot = new AccountLeveler();
+    const here = new Tile(3252, 3420, 0);
+    const steel = { id: 2353, name: 'Steel bar', cost: 100, stackable: false, members: false, equippable: false, certlink: -1, certtemplate: -1 };
+    const air = { id: 556, name: 'Air rune', count: 9908, slot: 0, comId: 5382, ops: ['Withdraw-1', 'Withdraw-5'] };
+    const law = { ...air, id: 563, name: 'Law rune', count: 11935, slot: 1 };
+    let held = 0;
+    let returns = 0;
+    let reopens = 0;
+    state.bankOpen = true;
+    state.response = 'I have no Steel bar right now.';
+    spyOn(Game, 'tile').mockImplementation(() => state.walks ? SEERS_MARKET_STAND : here);
+    spyOn(reader, 'worldTile').mockReturnValue(here);
+    spyOn(reader, 'objCatalog').mockReturnValue([steel, { ...steel, id: 2354, stackable: true, certlink: 2353, certtemplate: 799 }]);
+    spyOn(Skills, 'effective').mockReturnValue(45);
+    spyOn(Navigator, 'findPath').mockResolvedValue({ ok: true, cost: 10, expanded: 1, hops: [], waypoints: [{ ...here,
+        transport: { kind: 'teleport', teleportId: 'camelot', action: 'Cast', locName: '', locX: 0, locZ: 0, toTile: { x: 2757, z: 3478 }, toLevel: 0 } }] });
+    spyOn(Bank, 'count').mockRestore();
+    spyOn(Bank, 'withdrawX').mockRestore();
+    spyOn(Bank, 'depositXById').mockRestore();
+    spyOn(Inventory, 'countById').mockRestore();
+    spyOn(reader, 'bankComId').mockImplementation(() => state.bankOpen ? 5382 : -1);
+    spyOn(reader, 'modals').mockImplementation(() => ({ main: state.bankOpen ? 5292 : -1, side: state.bankOpen ? 5063 : -1, chat: -1 }));
+    spyOn(reader, 'bankSideSnapshotReady').mockImplementation(() => state.bankOpen);
+    spyOn(reader, 'bankItems').mockImplementation(() => [{ ...air, count: air.count - held }, law]);
+    spyOn(reader, 'bankSideItems').mockImplementation(() => held ? [{ ...air, comId: 5064, count: held, ops: ['Deposit-1', null, null, 'Deposit-All'] }] : []);
+    const click = spyOn(Input, 'invButton').mockImplementation((id, _slot, com, op) => {
+        if (com === 5382 && id === 556 && op === 2) held = 5;
+        if (com === 5064 && id === 556 && op === 4) {
+            returns++;
+            if (reopens && outcome === 'retry') held = 0;
+        }
+        return true;
+    });
+    spyOn(Banking, 'open').mockImplementation(async () => {
+        expect(state.bankOpen).toBe(false);
+        expect(held).toBe(5);
+        reopens++;
+        if (outcome === 'late') held = 0;
+        return state.bankOpen = true;
+    });
+    spyOn(bot['supplies'], 'bank').mockResolvedValue(true);
+    spyOn(bot['supplies'], 'deposit').mockResolvedValue();
+    const order = bot['buyMarketSupply']({ levels: {}, stock: { coins: 1209772 }, bankReady: true, quests: {}, target: 70, wilderness: false, now: 1000 },
+        { item: 'Steel bar', id: 2353, count: 1000 }, 0);
+    if (outcome === 'stalled') {
+        await expect(order).rejects.toThrow('Could not close the bank before travelling to Seers Market');
+        expect(held).toBe(5);
+        expect(state.walks).toBe(0);
+        expect(state.messages).toBe(0);
+    } else {
+        expect(await order).toBe(false);
+        expect(held).toBe(0);
+        expect(actions.sayPublic).toHaveBeenCalledWith('buying 1000 Steel bar');
+    }
+    expect(click.mock.calls.slice(0, 3)).toEqual([[556, 0, 5382, 2], [563, 1, 5382, 1], [556, 0, 5064, 4]]);
+    expect(reopens).toBe(1);
+    expect(returns).toBe(outcome === 'late' ? 1 : 2);
+});
+
 test('a bank closure during sorting still lets the buyer deposit the mould before leaving for Hard leather', async () => {
     const { state } = scenario();
     const bot = new AccountLeveler();
@@ -375,6 +438,46 @@ test('a bank closure during sorting still lets the buyer deposit the mould befor
     expect(actions.sayPublic).toHaveBeenCalledWith('buying 1000 Hard leather');
 });
 
+test.each(['Guam leaf', 'Law rune'])('an interrupted walk for %s yields before banking or marking a market miss', async item => {
+    const { state } = scenario();
+    const bot = new AccountLeveler();
+    const herb = { id: 249, name: 'Guam leaf', cost: 3, stackable: false, members: true, equippable: false, certlink: -1, certtemplate: -1 };
+    const plan: ActivityPlan = item === herb.name
+        ? { id: 'seers-market-249', label: 'Buy Guam leaf from Seers Market', objective: 'herblore',
+            script: 'SeersMarket', settings: { reserve: 200 }, needs: [], output: { item, id: herb.id, count: 1000 } }
+        : { id: 'quest', label: 'Quest', objective: 'attack', script: 'AIOQuester', settings: {}, needs: [] };
+    bot['selectAndStart'] = () => bot['enactDecision']({ kind: 'activity', plan, queue: [plan] }, {
+        levels: {}, stock: { coins: 1_000_000 }, bankReady: true, quests: {}, target: 70, wilderness: false, now: 1000,
+        marketItem: need => need.item === 'Law rune' ? 563 : undefined
+    });
+    state.bankOpen = true;
+    spyOn(reader, 'objCatalog').mockReturnValue([herb, { ...herb, id: 250, stackable: true, certlink: herb.id, certtemplate: 799 },
+        { ...herb, id: 563, name: 'Law rune', stackable: true }]);
+    spyOn(Game, 'myName').mockReturnValue(null);
+    spyOn(Game, 'tile').mockReturnValue(new Tile(2643, 3309));
+    spyOn(reader, 'worldTile').mockReturnValue(new Tile(2643, 3309));
+    spyOn(bot['supplies'], 'deposit').mockResolvedValue();
+    spyOn(bot['supplies'], 'closeBank').mockImplementation(() => Bank.close());
+    const open = spyOn(Banking, 'open').mockResolvedValue(false);
+    spyOn(Traversal, 'walkResilient').mockRestore();
+    const previous = WalkExecutor.lastOutcome;
+    const walk = spyOn(WalkExecutor, 'walkTo').mockImplementation(async () => {
+        WalkExecutor.lastOutcome = 'interrupted';
+        return false;
+    });
+    try {
+        await bot.loop();
+        expect(walk.mock.calls[0][0]).toEqual(SEERS_MARKET_STAND);
+        expect(bot['lastFailure']).toBeUndefined();
+        expect(open).not.toHaveBeenCalled();
+        expect(state.messages).toBe(0);
+        expect(bot['session'].memory.cooldowns[MARKET_PREFIX + (item === herb.name ? herb.id : 563)]).toBeUndefined();
+        expect(bot.activeTaskName).toBe('Resuming bank travel after the runtime event');
+    } finally {
+        WalkExecutor.lastOutcome = previous;
+    }
+});
+
 test('a timed-out Lobster trip banks at Ardougne East when the distant booth is replaced', async () => {
     const { state } = scenario();
     const bot = new AccountLeveler();
@@ -410,11 +513,126 @@ test('a timed-out Lobster trip banks at Ardougne East when the distant booth is 
     expect(bot['session'].memory.cooldowns[MARKET_PREFIX + 379]).toBe(61000);
 });
 
-test('reopens Seers bank when the Gold bar order is unavailable', async () => {
+const vanishedBoothTrips = [
+    { name: 'Steel bar', id: 2353, start: new Tile(2755, 3481), stale: new Tile(2751, 3505) },
+    { name: 'Coal', id: 453, start: new Tile(2760, 3470), stale: new Tile(2759, 3467) }
+].flatMap(trip => [true, false].map(arrived => ({ ...trip, arrived })));
+
+test.each(vanishedBoothTrips)('a failed $name trip reroutes when the booth vanishes on the first click (arrived=$arrived)', async ({ name, id, start, stale, arrived }) => {
+    const { state } = scenario();
+    const bot = new AccountLeveler();
+    const item = { id, name, cost: 100, stackable: false, members: true, equippable: false, certlink: -1, certtemplate: -1 };
+    const seers = new Tile(2723, 3494);
+    const map = new CollisionMap();
+    let here = start;
+    let booth = stale;
+    state.bankOpen = true;
+    spyOn(reader, 'objCatalog').mockReturnValue([item, { ...item, id: id + 1, stackable: true, certlink: id, certtemplate: 799 }]);
+    spyOn(Game, 'tile').mockImplementation(() => here);
+    spyOn(reader, 'worldTile').mockImplementation(() => here);
+    spyOn(reader, 'toLocal').mockImplementation((x, z) => ({ lx: x - 2704, lz: z - 3432 }));
+    spyOn(reader, 'collisionFlags').mockImplementation((x, z) => map.flags[CollisionMap.index(x, z)]);
+    spyOn(reader, 'locs').mockImplementation(() => [{
+        id: 2213, typecode: 0, name: 'Bank booth', ops: ['Use-quickly'], tile: booth, distance: booth.distanceTo(here)
+    }]);
+    const walk = spyOn(Traversal, 'walkResilient').mockImplementation(async target => {
+        if (booth === stale || !arrived || !SEERS_MARKET_STAND.equals(target)) return false;
+        here = SEERS_MARKET_STAND;
+        return true;
+    });
+    spyOn(Navigator, 'findPath').mockImplementation(async (_from, to) => SEERS_MARKET_STAND.equals(to)
+        ? { ok: true, cost: 39, waypoints: [], expanded: 1, hops: [] }
+        : { ok: false, reason: 'unreachable', expanded: 1 });
+    spyOn(Bank, 'openNearest').mockRestore();
+    const clicks: Tile[] = [];
+    spyOn(Loc.prototype, 'interact').mockImplementation(function (this: Loc) {
+        clicks.push(this.tile());
+        state.bankOpen = this.tile().equals(seers) && this.distance() <= 4;
+        booth = seers;
+        return state.bankOpen;
+    });
+    spyOn(reader, 'bankSnapshotReady').mockImplementation(() => state.bankOpen);
+    spyOn(Bank, 'setNoteMode').mockResolvedValue();
+    spyOn(bot['supplies'], 'closeBank').mockImplementation(() => Bank.close());
+    spyOn(bot['supplies'], 'deposit').mockImplementation(async () => { expect(Bank.ready()).toBe(true); });
+    const snapshot: LevelerSnapshot = { levels: {}, stock: { coins: state.coins }, bankReady: true, quests: {}, target: 70, wilderness: false, now: 1000 };
+    const purchase = bot['buyMarketSupply'](snapshot, { item: name, id, count: 1000 }, 200);
+    if (arrived) expect(await purchase).toBe(false);
+    else await expect(purchase).rejects.toThrow('Could not bank after checking Seers Market');
+    expect(walk.mock.calls.map(([target]) => target)).toEqual([SEERS_MARKET_STAND, SEERS_MARKET_STAND]);
+    expect(clicks).toEqual(arrived ? [stale, seers] : [stale]);
+    expect(state.messages).toBe(0);
+    expect(Bank.ready()).toBe(arrived);
+});
+
+test.each(['late', 'missing'])('Seers Gold ore waits for the original bank close across retries (%s acknowledgement)', async outcome => {
+    const { state } = scenario();
+    const bot = new AccountLeveler();
+    const ore = { id: 444, name: 'Gold ore', cost: 150, stackable: false, members: false, equippable: false, certlink: -1, certtemplate: -1 };
+    bot['shoppingChecked'] = true;
+    bot['retry'] = { id: 'smelt-gold', label: 'Smelt gold', script: 'SmithingBot', objective: 'crafting', settings: {}, needs: [{ item: 'Gold ore', count: 28 }] };
+    bot['snapshot'] = () => ({ levels: { crafting: 40 }, stock: { coins: state.coins }, bankReady: true, quests: {}, target: 70, wilderness: false, now: 1000,
+        marketItem: need => marketItemId(need, {}, 1000) });
+    state.response = 'I have no Gold ore right now.';
+    const session = Symbol();
+    let generation = 0;
+    let elapsed = 0;
+    spyOn(Date, 'now').mockImplementation(() => 100000 + elapsed);
+    const stop = spyOn(ScriptRunner, 'fail').mockImplementation(() => {});
+    spyOn(Game, 'tile').mockReturnValue(new Tile(2722, 3493, 0));
+    spyOn(Game, 'myName').mockReturnValue(null);
+    spyOn(reader, 'objCatalog').mockReturnValue([ore, { ...ore, id: 445, stackable: true, certlink: 444, certtemplate: 799 }]);
+    spyOn(reader, 'bankSideSnapshotReady').mockImplementation(() => state.bankOpen);
+    spyOn(reader, 'modals').mockImplementation(() => ({ main: state.bankOpen ? 5292 : -1, side: state.bankOpen ? 5063 : -1, chat: -1 }));
+    spyOn(reader, 'modalCloseObservation').mockImplementation(() => ({ session, generation }));
+    spyOn(Bank, 'close').mockRestore();
+    spyOn(Bank, 'waitReady').mockResolvedValue(true);
+    spyOn(Bank, 'setNoteMode').mockResolvedValue();
+    const open = spyOn(Banking, 'open').mockImplementation(async () => { state.bankOpen = true; return true; });
+    spyOn(actions, 'closeModal').mockImplementation(() => {
+        state.bankOpen = false;
+        if (generation) generation++;
+        return true;
+    });
+    spyOn(Execution, 'delayUntil').mockImplementation(async (check, ms = 6000) => {
+        if (!state.bankOpen && !check()) elapsed += ms;
+        return check();
+    });
+    try {
+        await bot.loop();
+        expect(bot['detail']).toBe('Waiting for bank close acknowledgement');
+        expect(elapsed).toBe(10000);
+        elapsed += 6000;
+        await bot.loop();
+        expect(open).toHaveBeenCalledTimes(1);
+        expect(actions.closeModal).toHaveBeenCalledTimes(1);
+        expect(state.walks).toBe(0);
+        expect(state.messages).toBe(0);
+        expect(bot['lastFailure']).toBeUndefined();
+        expect(stop).not.toHaveBeenCalled();
+        if (outcome === 'late') generation++;
+        elapsed += 6000;
+        await bot.loop();
+        if (outcome === 'late') {
+            expect(actions.sayPublic).toHaveBeenCalledWith('buying 1000 Gold ore');
+            expect(state.messages).toBe(1);
+            expect(stop).not.toHaveBeenCalled();
+        } else {
+            expect(stop).toHaveBeenCalledTimes(1);
+            expect(stop).toHaveBeenCalledWith('Bank close was not acknowledged before travelling to Seers Market');
+            expect(open).toHaveBeenCalledTimes(1);
+            expect(state.messages).toBe(0);
+        }
+    } finally {
+        generation++;
+        if (Bank.closePending()) await Bank.close();
+    }
+});
+
+function goldBarOrder() {
     const { state } = scenario();
     const bot = new AccountLeveler();
     state.bankOpen = true;
-    state.response = 'I have no Gold bar right now.';
     const here = new Tile(2722, 3493);
     const base = new Tile(2680, 3440);
     const map = new CollisionMap();
@@ -438,10 +656,62 @@ test('reopens Seers bank when the Gold bar order is unavailable', async () => {
     spyOn(bot['supplies'], 'closeBank').mockImplementation(() => Bank.close());
     spyOn(bot['supplies'], 'deposit').mockImplementation(async () => { expect(Bank.ready()).toBe(true); });
     const snapshot: LevelerSnapshot = { levels: {}, stock: { coins: state.coins }, bankReady: true, quests: {}, target: 70, wilderness: false, now: 1000 };
+    return { bot, state, snapshot, bar, click };
+}
+
+test('reopens Seers bank when the Gold bar order is unavailable', async () => {
+    const { bot, state, snapshot, bar, click } = goldBarOrder();
+    state.response = 'I have no Gold bar right now.';
     expect(await bot['buyMarketSupply'](snapshot, { item: bar.name, id: bar.id, count: 1000 }, 200)).toBe(false);
     expect(Bank.ready()).toBe(true);
     expect(click).toHaveBeenCalledTimes(1);
     expect(actions.sayPublic).toHaveBeenCalledWith('buying 1000 Gold bar');
+});
+
+test('after an interrupted Gold bar order the next supply check reopens a bank that closes while loading', async () => {
+    const { bot, state, snapshot, bar, click } = goldBarOrder();
+    const plan: ActivityPlan = { id: 'seers-market-2357', label: 'Buy Gold bar from Seers Market', objective: 'crafting',
+        script: 'SeersMarket', settings: { reserve: 200 }, needs: [], output: { item: bar.name, id: bar.id, count: 1000 } };
+    state.response = '1,000 x Gold bar = 20,000gp (20ea). Give me a moment.';
+    let pending = false;
+    spyOn(EventSignal, 'pending').mockImplementation(() => pending);
+    spyOn(Execution, 'delay').mockImplementation(async () => { pending = true; });
+    await bot['enactDecision']({ kind: 'activity', plan, queue: [plan] }, snapshot);
+    expect(Bank.ready()).toBe(true);
+    expect(click).toHaveBeenCalledTimes(1);
+    const retryAt = bot['session'].memory.cooldowns[MARKET_PREFIX + bar.id];
+    expect(retryAt).toBeGreaterThan(Date.now());
+
+    pending = false;
+    spyOn(reader, 'bankItems').mockReturnValue([]);
+    spyOn(reader, 'bankSnapshotReady').mockImplementation(() => state.bankOpen && click.mock.calls.length > 1);
+    spyOn(Execution, 'delayUntil').mockImplementation(async check => {
+        if (!check()) state.bankOpen = false;
+        return check();
+    });
+    bot['startBankClue'] = async () => true;
+    await bot.loop();
+    expect(bot['lastFailure']).toBeUndefined();
+    expect(Bank.ready()).toBe(true);
+    expect(click).toHaveBeenCalledTimes(2);
+    expect(state.messages).toBe(1);
+    expect(bot['session'].memory.cooldowns[MARKET_PREFIX + bar.id]).toBe(retryAt);
+});
+
+test.each(['event', 'count prompt', 'pending close', 'still open'])('a stalled Seers bank load skips reopening during %s', async outcome => {
+    const { bot, state, click } = goldBarOrder();
+    spyOn(reader, 'bankItems').mockReturnValue([]);
+    spyOn(reader, 'bankSnapshotReady').mockReturnValue(false);
+    spyOn(EventSignal, 'pending').mockImplementation(options => outcome === 'event' && !!options?.includeHandling);
+    spyOn(reader, 'countDialogOpen').mockReturnValue(outcome === 'count prompt');
+    spyOn(Bank, 'closePending').mockReturnValue(outcome === 'pending close');
+    spyOn(Execution, 'delayUntil').mockImplementation(async check => {
+        state.bankOpen = outcome === 'still open';
+        return check();
+    });
+    expect(await bot['supplies'].bank()).toBe(false);
+    expect(click).not.toHaveBeenCalled();
+    expect(Bank.setNoteMode).not.toHaveBeenCalled();
 });
 
 test.each(['recovered', 'closed again', 'event pending', 'backpack unavailable'])('Seers bank closes while depositing purchased steel notes: %s', async outcome => {
@@ -752,19 +1022,21 @@ test.each(['initial quote', 'bank fetch'])('a food fill below 1,000 in the %s le
     expect(state.offers).toEqual([]);
 });
 
-test.each(['initial quote', 'bank fetch'])('a 1,500-essence %s gets a new quote for one complete lot', async phase => {
+test.each(['initial quote', 'bank fetch', 'limited GP'])('an uneven Rune essence fill or budget (%s) gets a new quote for one complete lot', async phase => {
     const { state } = scenario();
     const essence = { id: 1436, name: 'Rune essence', cost: 1, stackable: false, members: false, equippable: false, certlink: -1, certtemplate: -1 };
     spyOn(reader, 'objCatalog').mockReturnValue([essence, { ...essence, id: 1437, stackable: true, certlink: 1436, certtemplate: 799 }]);
     spyOn(actions, 'sayPublic').mockImplementation(message => {
         const reply = message === 'buying 1000 Rune essence' ? '1,000 x Rune essence = 5,000gp (5ea). Trade me.'
-            : phase === 'initial quote' ? '1,500 x Rune essence = 7,500gp (5ea). Trade me.' : '2,000 x Rune essence = 10,000gp (5ea). Give me a moment.';
+            : phase === 'limited GP' ? '2,000 x Rune essence = 10,000gp (5ea). Trade me.'
+                : phase === 'initial quote' ? '1,500 x Rune essence = 7,500gp (5ea). Trade me.' : '2,000 x Rune essence = 10,000gp (5ea). Give me a moment.';
         state.chats.unshift({ type: 2, username: state.seller, text: reply });
         return true;
     });
     spyOn(Execution, 'delay').mockImplementation(async () => {
         if (++state.delays === 3 && phase === 'bank fetch') state.chats.unshift({ type: 2, username: state.seller, text: 'I could only get 1,500 x Rune essence. Trade me, Buyer.' });
     });
+    if (phase === 'limited GP') state.coins = 7700;
     state.price = 5000;
     state.theirs = [{ id: 1437, name: 'Rune essence', count: 1000 }];
     spyOn(Inventory, 'countById').mockImplementation(id => id === 995 ? state.purse : id === 1437 ? state.axes * 1000 : 0);
@@ -781,12 +1053,64 @@ test('Seers keeps exact resource lots and buys individual access items and equip
     }
 });
 
-test('rejects an alchable quote exceeding its cap before withdrawing coins', async () => {
+test.each([17999, 18000])('a no-reserve Rune axe order checks the actual quote against %i coins', async coins => {
     const { buy, state } = scenario();
-    expect(await buyMarketItem({ ...buy, maxUnitPrice: 17999 })).toBe('unavailable');
+    state.coins = coins;
+    const log = mock(() => {});
+    const result = await buyMarketItem({ ...buy, reserve: 0, exactQuantity: true, log });
+    if (coins === 18000) {
+        expect(result).toBe('bought');
+        expect(state.offers).toEqual([18000]);
+    } else {
+        expect(result).toBe('unavailable');
+        expect(log).toHaveBeenCalledWith('Seers Market quoted 18000 GP, only 17999 GP available');
+        expect(Bank.withdrawX).not.toHaveBeenCalled();
+        expect(state.offers).toEqual([]);
+    }
+});
+
+test.each(['single', 'quote', 'fetch', 'budget', 'complete'])('an old bow plan only trades full lots after a %s check', async phase => {
+    const { state } = scenario();
+    const bot = new AccountLeveler();
+    const bow = { id: 855, name: 'Yew longbow', cost: 1280, stackable: false, members: true, equippable: true, certlink: -1, certtemplate: -1 };
+    spyOn(reader, 'objCatalog').mockReturnValue([bow, { ...bow, id: 856, stackable: true, certlink: 855, certtemplate: 799 }]);
+    spyOn(bot['supplies'], 'bank').mockResolvedValue(true);
+    spyOn(bot['supplies'], 'closeBank').mockResolvedValue(true);
+    spyOn(bot['supplies'], 'deposit').mockResolvedValue();
+    state.response = phase === 'quote' || phase === 'single' ? '3 x Yew longbow = 3,000gp (1,000ea). Trade me.'
+        : `1,000 x Yew longbow = 1,000,000gp (1,000ea). ${phase === 'fetch' ? 'Give me a moment.' : 'Trade me.'}`;
+    spyOn(Execution, 'delay').mockImplementation(async () => {
+        if (++state.delays === 3 && phase === 'fetch') state.chats.unshift({ type: 2, username: state.seller, text: 'I could only get 999 x Yew longbow. Trade me, Buyer.' });
+    });
+    state.coins = phase === 'budget' ? 1_000_299 : 1_000_300;
+    state.price = 1_000_000;
+    state.theirs = [{ id: 856, name: bow.name, count: 1000 }];
+    spyOn(Inventory, 'countById').mockImplementation(id => id === 995 ? state.purse : id === 856 ? state.axes * 1000 : 0);
+    const plan = { id: 'seers-market-855', label: 'Buy Yew longbow', objective: 'magic', script: 'SeersMarket',
+        settings: { reserve: 300, maxUnitPrice: 413 }, needs: [], output: { item: bow.name, id: bow.id, count: phase === 'single' ? 1 : 3 } };
+    await bot['enactDecision']({ kind: 'activity', plan, queue: [plan] }, {
+        levels: { magic: 55 }, stock: { coins: state.coins }, bankReady: true, quests: {}, target: 70, wilderness: false, now: 1000
+    });
+    expect(spyOn(actions, 'sayPublic').mock.calls.map(([message]) => message)).toEqual(['buying 1000 Yew longbow']);
+    expect(state.offers).toEqual(phase === 'complete' ? [1_000_000] : []);
+    if (phase === 'complete') expect(state.coins).toBe(300);
+    else expect(Bank.withdrawX).not.toHaveBeenCalled();
+});
+
+test('exact orders cannot shrink to fit the available GP', async () => {
+    const { buy, state } = scenario();
+    state.response = '2 x Rune axe = 36,000gp (18,000ea). Trade me.';
+    expect(await buyMarketItem({ ...buy, quantity: 2, exactQuantity: true })).toBe('unavailable');
+    expect(state.messages).toBe(1);
+    expect(Bank.withdrawX).not.toHaveBeenCalled();
+});
+
+test('a caller outside AccountLeveler can still limit an exact order', async () => {
+    const { buy, state } = scenario();
+    expect(await buyMarketItem({ ...buy, exactQuantity: true, maxUnitPrice: 17999 })).toBe('unavailable');
     expect(Bank.withdrawX).not.toHaveBeenCalled();
     expect(state.offers).toEqual([]);
-    expect(await buyMarketItem({ ...buy, maxUnitPrice: 18000 })).toBe('bought');
+    expect(await buyMarketItem({ ...buy, exactQuantity: true, maxUnitPrice: 18000 })).toBe('bought');
 });
 
 test.each([
@@ -804,4 +1128,41 @@ test.each([
     expect(await buyMarketItem({ id: 2448, quantity: 100, exactQuantity, world: 1 })).toBe(result);
     expect(actions.sayPublic).toHaveBeenCalledWith(`buying ${asked} Superantipoison(4)`);
     expect(state.offers).toEqual(result === 'bought' ? [10000] : []);
+});
+
+test('a short magic log order requests a full lot and refuses a partial fill', async () => {
+    const { state } = scenario();
+    spyOn(reader, 'objCatalog').mockReturnValue([
+        { id: 1513, name: 'Magic logs', cost: 1000, stackable: false, members: true, equippable: false, certlink: -1, certtemplate: -1 },
+        { id: 1514, name: 'Magic logs', cost: 1000, stackable: true, members: true, equippable: false, certlink: 1513, certtemplate: 799 }
+    ]);
+    state.response = '7 x Magic logs = 21,000gp (3,000ea). Trade me.';
+    state.price = 21000;
+    state.theirs = [{ id: 1514, name: 'Magic logs', count: 7 }];
+    spyOn(Inventory, 'countById').mockImplementation(id => id === 995 ? state.purse : id === 1514 ? state.axes * 7 : 0);
+    expect(await buyMarketItem({ id: 1513, world: 1, quantity: 40 })).toBe('unavailable');
+    expect(actions.sayPublic).toHaveBeenCalledWith('buying 1000 Magic logs');
+    expect(state.offers).toEqual([]);
+});
+
+test.each([1, 50, 100])('child scripts cannot submit exact %i-dose supplies under AccountLeveler', async quantity => {
+    const { state } = scenario();
+    const previous = ScriptRunner.meta;
+    const previousContext = ScriptRunner.ctx;
+    ScriptRunner.ctx = new ScriptContext();
+    ScriptRunner.meta = { name: 'AccountLeveler', description: '', create: () => new AccountLeveler() };
+    try {
+        const potion = { id: 2448, name: 'Superantipoison(4)', cost: 360, stackable: false, members: true, equippable: false, certlink: -1, certtemplate: -1 };
+        spyOn(reader, 'objCatalog').mockReturnValue([potion, { ...potion, id: 2449, stackable: true, certlink: 2448, certtemplate: 799 }]);
+        state.response = `${quantity} x Superantipoison(4) = ${quantity * 100}gp (100ea). Trade me.`;
+        expect(await buyMarketItem({ id: 2448, quantity, exactQuantity: true, world: 1 })).toBe('unavailable');
+        expect(actions.sayPublic).toHaveBeenCalledWith('buying 1000 Superantipoison(4)');
+        expect(state.offers).toEqual([]);
+        ScriptRunner.ctx.state = 'stopped';
+        await buyMarketItem({ id: 2448, quantity, exactQuantity: true, world: 1 });
+        expect(actions.sayPublic).toHaveBeenLastCalledWith(`buying ${quantity} Superantipoison(4)`);
+    } finally {
+        ScriptRunner.ctx = previousContext;
+        ScriptRunner.meta = previous;
+    }
 });

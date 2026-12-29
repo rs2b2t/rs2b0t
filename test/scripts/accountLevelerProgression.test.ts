@@ -19,6 +19,7 @@ import { Navigator } from '#/bot/event/webwalk/Navigator.js';
 import { WalkExecutor } from '#/bot/event/webwalk/WalkExecutor.js';
 import { Input } from '#/bot/input/Input.js';
 import { ScriptAborted } from '#/bot/runtime/ScriptContext.js';
+import BrimhavenAgility from '#/bot/scripts/BrimhavenAgility/BrimhavenAgility.js';
 import EdgevilleMonkeyBars from '#/bot/scripts/EdgevilleMonkeyBars/EdgevilleMonkeyBars.js';
 
 afterEach(() => mock.restore());
@@ -30,8 +31,8 @@ const snapshot = (): LevelerSnapshot => ({
     bankReady: true, target: 60, wilderness: true, now: 1000
 });
 
-test.each([undefined, 40, 60, 70, 99])('target %s defaults to 70, supports 70 and preserves lower choices', async target => {
-    expect(SETTINGS.targetLevel).toMatchObject({ default: 70, max: 70 });
+test.each([undefined, 40, 60, 70, 85, 90, 99, 100])('target %s defaults to 70 and supports higher training through 99', async target => {
+    expect(SETTINGS.targetLevel).toMatchObject({ default: 70, max: 99 });
     const bot = new AccountLeveler();
     bot.settings = new SettingsBag(target === undefined ? {} : { targetLevel: target });
     bot.bindLog(() => {});
@@ -40,7 +41,7 @@ test.each([undefined, 40, 60, 70, 99])('target %s defaults to 70, supports 70 an
     spyOn(BotHost, 'addFrameListener').mockReturnValue(() => {});
     try {
         await bot.onStart();
-        expect(bot['target']).toBe(target === undefined ? 70 : Math.min(target, 70));
+        expect(bot['target']).toBe(target === undefined ? 70 : Math.min(target, 99));
     } finally { bot.onStop(); bot.disposeSubscriptions(); }
 });
 
@@ -54,8 +55,9 @@ test.each(enabledSkills)('%s still has a resolvable training method at 59', skil
     expect(planNext(s, emptyMemory()).kind).toBe('complete');
 });
 
-test.each([1, 14, 15, 40, 59])('agility %s selects the appropriate course and supplies', level => {
+test.each([1, 14, 15, 40, 52, 59, 60, 69])('agility %s selects the appropriate course and supplies', level => {
     const s = snapshot();
+    s.target = 70;
     s.levels.agility = level;
     const plan = methodFor(s, 'agility', emptyMemory(), () => 0)!;
     if (level < 15) {
@@ -124,6 +126,99 @@ test('counts a monkey bars landing before checking for a three-minute stall', as
     }
 });
 
+test('monkey bars retry a bite blocked by the leveler meal cooldown before the next hit', async () => {
+    const bot = new AccountLeveler();
+    bot.bindLog(() => {});
+    const s = snapshot();
+    Object.assign(s.levels, { agility: 59, hitpoints: 20 });
+    const plan = methodFor(s, 'agility', emptyMemory(), () => 0)!;
+    bot['snapshot'] = () => s;
+    const pack = Array.from({ length: 4 }, (_, slot) => ({ id: 379, name: 'Lobster', count: 1, slot, comId: 3214, ops: ['Eat'] }));
+    const bites: number[] = [];
+    let tick = 0;
+    let hp = 4;
+    let eating = false;
+    const wait = async (ready: () => boolean, ticks: number) => {
+        for (let i = 0; i < ticks && !ready() && hp > 0; i++) {
+            tick++;
+            if (eating && tick >= (bites.at(-1) ?? -3) + 3) {
+                hp += foodHealAmount(pack.shift()!.name);
+                bites.push(tick);
+            }
+            eating = false;
+            if (tick === 1 || tick === 5) hp -= 8;
+            if (hp <= 0) bus.emit('chat.message', { type: 0, username: null, text: 'Oh dear, you are dead!' });
+        }
+        return ready();
+    };
+    spyOn(Game, 'sceneReady').mockReturnValue(true);
+    spyOn(Game, 'ingame').mockReturnValue(true);
+    spyOn(Game, 'inCombat').mockReturnValue(true);
+    spyOn(Game, 'myName').mockReturnValue(null);
+    spyOn(Game, 'tile').mockReturnValue({ x: 3121, z: 9969, level: 0 });
+    spyOn(Skills, 'level').mockImplementation(skill => s.levels[skill]);
+    spyOn(Skills, 'effective').mockImplementation(skill => skill === 'hitpoints' ? hp : s.levels[skill]);
+    spyOn(reader, 'retaliateControls').mockReturnValue(null);
+    spyOn(reader, 'bankComId').mockReturnValue(-1);
+    spyOn(reader, 'inventory').mockImplementation(() => [...pack, { id: 995, name: 'Coins', count: 200, slot: 4, comId: 3214, ops: [] }]);
+    spyOn(BotHost, 'addFrameListener').mockReturnValue(() => {});
+    spyOn(Input, 'heldOp').mockImplementation(() => { eating = true; return true; });
+    spyOn(Execution, 'delayUntil').mockImplementation((ready, ms = 6000) => wait(ready, Math.ceil(ms / 600)));
+    spyOn(Execution, 'delayUntilTicks').mockImplementation(wait);
+    spyOn(Execution, 'delayTicks').mockImplementation(async n => { await wait(() => false, n); });
+    try {
+        await bot.onStart();
+        bot['session'].start(plan, Date.now());
+        await bot['travelAndTrain']({ ...plan, travel: undefined }, { name: plan.script, description: '', create: () => new EdgevilleMonkeyBars() });
+        await bot.loop();
+        await wait(() => tick >= 5, 5);
+        expect({ died: bot['died'], hp, food: pack.length, bites }).toEqual({ died: false, hp: 12, food: 2, bites: [1, 4] });
+    } finally {
+        bot.onStop();
+        bot.disposeSubscriptions();
+    }
+});
+
+test('monkey bars eat swordfish before an eight-damage hit even above the leveler threshold', async () => {
+    const bot = new AccountLeveler();
+    bot.bindLog(() => {});
+    const s = snapshot();
+    Object.assign(s.levels, { agility: 59, hitpoints: 12 });
+    s.stock.swordfish = 24;
+    const plan = methodFor(s, 'agility', emptyMemory(), () => 0)!;
+    bot['snapshot'] = () => s;
+    const pack = Array.from({ length: 10 }, (_, slot) => ({ id: 373, name: 'Swordfish', count: 1, slot, comId: 3214, ops: ['Eat'] }));
+    let hp = 8;
+    spyOn(Game, 'sceneReady').mockReturnValue(true);
+    spyOn(Game, 'ingame').mockReturnValue(true);
+    spyOn(Game, 'inCombat').mockReturnValue(true);
+    spyOn(Game, 'myName').mockReturnValue(null);
+    spyOn(Game, 'tile').mockReturnValue({ x: 3121, z: 9969, level: 0 });
+    spyOn(Skills, 'level').mockImplementation(skill => s.levels[skill]);
+    spyOn(Skills, 'effective').mockImplementation(skill => skill === 'hitpoints' ? hp : s.levels[skill]);
+    spyOn(reader, 'retaliateControls').mockReturnValue(null);
+    spyOn(reader, 'bankComId').mockReturnValue(-1);
+    spyOn(reader, 'inventory').mockImplementation(() => pack);
+    spyOn(reader, 'locs').mockReturnValue([{
+        id: 2320, typecode: 2, name: 'Monkeybars', ops: ['Swing across'], tile: { x: 3120, z: 9964, level: 0 }, distance: 5
+    }]);
+    spyOn(reader, 'toLocal').mockReturnValue({ lx: 48, lz: 44 });
+    const swing = spyOn(Input, 'interactLoc').mockReturnValue(true);
+    spyOn(Input, 'heldOp').mockImplementation(() => {
+        hp = Math.min(s.levels.hitpoints, hp + foodHealAmount(pack.shift()!.name));
+        return true;
+    });
+    spyOn(Execution, 'delayUntil').mockImplementation(async ready => ready());
+    spyOn(Execution, 'delayTicks').mockResolvedValue();
+    try {
+        bot['session'].start(plan, Date.now());
+        await bot['travelAndTrain']({ ...plan, travel: undefined }, { name: plan.script, description: '', create: () => new EdgevilleMonkeyBars() });
+        await bot.loop();
+        hp -= 8;
+        expect({ hp, food: pack.length, swings: swing.mock.calls.length }).toEqual({ hp: 4, food: 9, swings: 0 });
+    } finally { bot.onStop(); }
+});
+
 test('eats carried trout on the bank walk after finishing Edgeville monkey bars', async () => {
     const bot = new AccountLeveler();
     const s = snapshot();
@@ -189,9 +284,56 @@ test('eats carried trout on the bank walk after finishing Edgeville monkey bars'
     }
 });
 
-test('disabling Wilderness keeps agility on the Gnome course', () => {
-    const s = snapshot(); s.wilderness = false; s.levels.agility = 59;
-    expect(methodFor(s, 'agility', emptyMemory(), () => 0)?.script).toBe('GnomeCourse');
+test('a queued Gnome trip expires as soon as monkey bars unlock', () => {
+    const s = snapshot();
+    s.levels.agility = 14;
+    const memory = emptyMemory();
+    const gnome = methodFor(s, 'agility', memory, () => 0)!;
+    s.levels.agility = 15;
+    expect(resolveActivity(s, gnome, memory, () => 0).kind).toBe('blocked');
+    expect(planNext(s, memory)).toMatchObject({ kind: 'activity', plan: { script: 'EdgevilleMonkeyBars' } });
+});
+
+test.each([14, 15, 52, 69])('Wilderness off at Agility %s switches to Brimhaven at 15', level => {
+    const s = snapshot();
+    s.wilderness = false;
+    s.target = 70;
+    s.levels.agility = level;
+    const plan = methodFor(s, 'agility', emptyMemory(), () => 0)!;
+    if (level < 15) return expect(plan.script).toBe('GnomeCourse');
+    expect(plan.script).toBe('BrimhavenAgility');
+    expect(plan.wilderness).toBeFalsy();
+    expect(plan.travel).toMatchObject({ x: 2655, z: 3283, level: 0 });
+    expect(plan.settings).toMatchObject({ food: 'Lobster', foodWithdraw: 12 });
+    expect(plan.needs).toContainEqual({ item: 'Coins', count: 260, carry: 260 });
+    expect(plan.needs).toContainEqual({ item: 'Lobster', count: 24, carry: 12 });
+});
+
+test.each(['target', 'crowd'])('leaves the Brimhaven arena before banking for %s', async reason => {
+    const s = snapshot();
+    s.wilderness = false;
+    s.levels.agility = 59;
+    const plan = methodFor(s, 'agility', emptyMemory(), () => 0)!;
+    const bot = new AccountLeveler();
+    const child = new BrimhavenAgility();
+    const leave = spyOn(child, 'leaveArena').mockResolvedValue();
+    spyOn(Game, 'sceneReady').mockReturnValue(true);
+    spyOn(Game, 'inCombat').mockReturnValue(false);
+    spyOn(Game, 'tile').mockReturnValue({ x: 2805, z: 9591, level: 3 });
+    spyOn(Bank, 'ready').mockReturnValue(false);
+    spyOn(Game, 'myName').mockReturnValue(null);
+    bot['snapshot'] = () => s;
+    bot['session'].start(plan, Date.now());
+    bot['activity'].child = child;
+    bot['phase'] = 'train';
+    if (reason === 'crowd') bot['crowdedPlan'] = plan;
+    else s.levels.agility = 60;
+    try {
+        await bot.loop();
+        expect(leave).toHaveBeenCalledTimes(1);
+        expect(bot['activity'].child).toBe(child);
+        expect(bot['phase']).toBe('train');
+    } finally { bot.onStop(); bot.disposeSubscriptions(); }
 });
 
 test('Fishing 40 keeps the shrimp run for hitpoints until the cooking batch is ready', async () => {

@@ -31,6 +31,8 @@ import Tile from '../../geometry/Tile.js';
 import { Paint, type PaintFrame } from '../../paint/Paint.js';
 import { fmtDuration } from '../../paint/paintLogic.js';
 import { ScriptRunner } from '../../runtime/ScriptRunner.js';
+import { boxKey } from '../../runtime/box.js';
+import { discoverPrices, learnedBook, SIGNAL_KEY, STALE_MS, type MarketSignals } from './discovery.js';
 import { Supervisor } from '../../runtime/Supervisor.js';
 import { SettingsStore, type SettingsSchema } from '../../runtime/Settings.js';
 import {
@@ -113,6 +115,12 @@ export const MARKET_MAKER_SETTINGS: SettingsSchema = {
         label: 'Order book',
         help: 'edit the prices with the button beside this field'
     },
+    discoverPrices: {
+        type: 'boolean',
+        default: false,
+        label: 'Use recent market trades',
+        help: 'Learns prices from sustained trades and adjusts them for stock and demand. Saved prices stay unchanged.'
+    },
     spot: {
         type: 'tile',
         default: new Tile(2725, 3491, 0),
@@ -177,6 +185,10 @@ export default class MarketMaker extends TaskBot {
     override loopDelay = 600;
 
     private book: PriceBook | null = null;
+    private baseBook?: PriceBook;
+    private priceCheckAt = 0;
+    private priceAsOf = 0;
+    private feedWarning = false;
     private cat: Catalog = { byId: new Map(), notedOf: new Map(), unnotedOf: new Map(), items: [], aliases: new Map() };
     private readonly coinId = COIN_ID;
     private spot = new Tile(2725, 3491, 0);
@@ -267,6 +279,10 @@ export default class MarketMaker extends TaskBot {
             ScriptRunner.fail('bank unreadable');
             return;
         }
+        if (this.settings.bool('discoverPrices')) {
+            this.baseBook = this.book;
+            this.refreshPrices(true);
+        }
 
         this.add(
             new Recover(this),
@@ -282,6 +298,7 @@ export default class MarketMaker extends TaskBot {
     /** Listening and talking are not tasks. */
     // Why: doing either in the lowest-priority task means the shop goes deaf and mute for the length of any bank trip, and chat scrolls out of the client's 20-line buffer while it is away.
     override async loop(): Promise<number | void> {
+        this.refreshPrices();
         this.pumpChat();
         this.pruneDepartedCustomers();
         this.drainChat();
@@ -289,6 +306,43 @@ export default class MarketMaker extends TaskBot {
             Supervisor.noteProgress();
         }
         return super.loop();
+    }
+
+    private refreshPrices(startup = false): void {
+        if (!this.baseBook || this.desk.current() || Date.now() < this.priceCheckAt || Trade.active()) return;
+        const now = Date.now();
+        this.priceCheckAt = now + 5_000;
+        try {
+            const raw = localStorage.getItem(boxKey(SIGNAL_KEY));
+            if (!raw) throw new Error('no market feed');
+            const signals: MarketSignals = JSON.parse(raw);
+            if (now - signals.at > STALE_MS) {
+                if (startup && signals.baseline && Number.isSafeInteger(signals.at) && signals.at > 0) {
+                    this.book = learnedBook(this.baseBook, signals.baseline);
+                    this.priceAsOf = signals.at;
+                }
+                throw new Error('stale market feed');
+            }
+            if (signals.at > now + 60_000) throw new Error('future market feed');
+            if (signals.at <= this.priceAsOf) return;
+            const before = this.activeBook();
+            const next = discoverPrices(this.baseBook, signals, id => this.stocked(id));
+            const changed = next.rows.filter((row, i) => row.buy !== before.rows[i].buy || row.sell !== before.rows[i].sell);
+            if (changed.length || !this.priceAsOf || this.feedWarning) {
+                const learned = signals.baseline?.rows.filter(r => r.buy !== r.savedBuy || r.sell !== r.savedSell).length ?? 0;
+                this.log(`Price discovery: ${learned} learned prices, ${signals.prices.length} outside prices, ${signals.activity?.length ?? 0} items traded here, ${changed.length} rows updated`);
+            }
+            for (const customer of this.desk.discardRepriced(before, next)) {
+                this.tradeRequests.delete(customer);
+                this.say(`Price changed, ${customer}. Please ask again.`);
+            }
+            this.book = next;
+            this.priceAsOf = signals.at;
+            this.feedWarning = false;
+        } catch (error) {
+            if (!this.feedWarning) this.log(`Price discovery: keeping current prices (${error})`);
+            this.feedWarning = true;
+        }
     }
 
     private pruneDepartedCustomers(): void {
@@ -767,20 +821,8 @@ export default class MarketMaker extends TaskBot {
 
     completed(accepted: Accepted, customer: string): void {
         this.failedTrades.delete(customer.trim().toLowerCase());
-        for (const [id, qty] of accepted.give) {
-            if (id === this.coinId) {
-                this.gpOut += qty;
-            } else {
-                this.ledger.add(id, -qty);
-            }
-        }
-        for (const [id, qty] of accepted.get) {
-            if (id === this.coinId) {
-                this.gpIn += qty;
-            } else {
-                this.ledger.add(id, qty);
-            }
-        }
+        this.gpOut += accepted.give.get(this.coinId) ?? 0;
+        this.gpIn += accepted.get.get(this.coinId) ?? 0;
         if (buyOwesSettle(accepted.give, this.coinId)) {
             this.bought++;
             // Why: what was bought goes to the bank before anyone else is served, so the forced settle a reset uses is owed here too.
@@ -1042,12 +1084,15 @@ class ServeWindow implements Task {
     constructor(private readonly bot: MarketMaker) {}
 
     validate(): boolean {
-        const w = this.bot.counter().current();
-        return w !== null && (Trade.active() || w.expectedReceipt !== undefined);
+        return Trade.active() || this.bot.counter().current()?.expectedReceipt !== undefined;
     }
 
     async execute(): Promise<void> {
-        const w = this.bot.counter().current()!;
+        const w = this.bot.counter().current();
+        if (!w) {
+            await Trade.decline();
+            return;
+        }
         if (!Trade.active() && w.expectedReceipt !== undefined) {
             await this.settle(w);
             return;

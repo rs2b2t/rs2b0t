@@ -48,9 +48,10 @@ export function eventNpcTargetsAnotherPlayer(npc: { faceEntity: number }, selfSl
 }
 
 const idRange = (lo: number, hi: number): number[] => Array.from({ length: hi - lo + 1 }, (_, i) => lo + i);
+const ANGRY_PLANT_ID = 408;
 const HOSTILE_EVENT_NPC_IDS = new Set<number>([
     ...idRange(391, 396), // River troll  (macro_rivertrollguardian_1..6)
-    408,
+    ANGRY_PLANT_ID,
     411,                  // Swarm        (macro_swarm)
     ...idRange(413, 418), // Rock Golem   (macro_golemguardian_1..6)
     ...idRange(419, 424), // Zombie       (macro_zombie1..6)
@@ -535,6 +536,18 @@ class RandomEventsImpl {
         return false;
     }
 
+    private async waitWithSustain(done: () => boolean, timeoutMs: number): Promise<boolean> {
+        const deadline = performance.now() + timeoutMs;
+        let ready = done();
+        while (!ready && performance.now() < deadline) {
+            await Sustain.run();
+            const remaining = deadline - performance.now();
+            if (remaining <= 0) break;
+            ready = await Execution.delayUntil(done, Math.min(600, remaining));
+        }
+        return ready;
+    }
+
     private async handlePick(name: string, log: (msg: string) => void): Promise<boolean> {
         const deadline = performance.now() + PICK_WAIT_MS;
         let announced = false;
@@ -562,7 +575,7 @@ class RandomEventsImpl {
                 const before = Inventory.count('Strange fruit');
                 const sinceText = reader.chat(1)[0]?.text ?? '';
                 await plant.interact(op);
-                await Execution.delayUntil(
+                await this.waitWithSustain(
                     () => Inventory.count('Strange fruit') > before
                         || plantChanged()
                         || this.plantNotOurs(sinceText),
@@ -581,7 +594,7 @@ class RandomEventsImpl {
                     continue;
                 }
             }
-            await Execution.delayUntil(plantChanged, 2400);
+            await this.waitWithSustain(plantChanged, 2400);
         }
         log(`random event: ${name} — fruit never ripened in this pass; will retry`);
         return true;
@@ -609,24 +622,39 @@ class RandomEventsImpl {
         }
 
         log(`random event: ${name} attacking — evading (it despawns once we're away)`);
-        const flee = await this.escapeTile(me, threat.tile());
-        const escaped = flee && await Traversal.walkTo(flee, { ...Traversal.pureWalk, radius: 2, timeoutMs: 20_000, log });
-        if (!escaped) log('random event: unable to escape, waiting in place');
+        const current = () => reader.npcs().find(n => n.index === threat.index && n.id === threat.id);
+        let attacker = threat.snap;
+        let deadline = Infinity;
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const here = Game.tile();
+            if (!here) return false;
+            const from = attacker.tile;
+            const flee = await this.escapeTile(here, from);
+            const timeoutMs = Math.min(20_000, deadline - performance.now());
+            if (timeoutMs <= 0) return false;
+            if (!flee || !await Traversal.walkTo(flee, { ...Traversal.pureWalk, radius: 2, timeoutMs, log })) {
+                log('random event: unable to escape, waiting in place');
+                await this.waitWithSustain(() => !current(), Math.min(6000, deadline - performance.now()));
+                return false;
+            }
 
-        const despawned = () => !reader.npcs().some(n => n.name?.toLowerCase() === name);
-        const deadline = performance.now() + (escaped ? 45_000 : 6000);
-        let gone = despawned();
-        while (!gone && performance.now() < deadline) {
-            await Sustain.run();
-            const remaining = deadline - performance.now();
-            if (remaining <= 0) break;
-            gone = await Execution.delayUntil(despawned, Math.min(600, remaining));
+            deadline = Math.min(deadline, performance.now() + 45_000);
+            const ready = await this.waitWithSustain(() => {
+                const npc = current();
+                return !npc || (npc.distance <= 2 && chebyshev(npc.tile, from) > 0 && reader.takingDamage());
+            }, deadline - performance.now());
+            const pursuer = current();
+            if (ready && pursuer) {
+                log(`random event: ${name} caught up during evade`);
+                attacker = pursuer;
+                continue;
+            }
+            log(pursuer ? `random event: ${name} still around after evade` : `random event: ${name} despawned`);
+            if (pursuer?.id === ANGRY_PLANT_ID) return true;
+            await Traversal.walkTo(me, { ...Traversal.pureWalk, radius: 3, timeoutMs: 20_000, log });
+            return true;
         }
-        if (!escaped) return false;
-        log(gone ? `random event: ${name} despawned` : `random event: ${name} still around after evade`);
-
-        await Traversal.walkTo(me, { ...Traversal.pureWalk, radius: 3, timeoutMs: 20_000, log });
-        return true;
+        return false;
     }
 
     // Why: with our own tile as the threat every candidate sits the same distance away, so the sort is a no-op and the first reachable compass tile can land beside the hazard we are leaving.

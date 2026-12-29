@@ -1,8 +1,10 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { reader, type InvItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
 import { Quests } from '#/bot/api/ui/questlog/Quests.js';
 import { MINING_LOCATIONS } from '#/bot/data/miningLocations.js';
+import { Input } from '#/bot/input/Input.js';
 import { DESERT_CAMP_SURFACE_NAME, desertCampRouteArea, DesertMiningCampRoute } from '#/bot/scripts/GatheringBot/DesertMiningCampRoute.js';
 import GatheringBot from '#/bot/scripts/GatheringBot/GatheringBot.js';
 import { BankCatch, DesertMiningCampTravel } from '#/bot/scripts/GatheringBot/GatheringBotTasks.js';
@@ -72,6 +74,85 @@ test('surface miner displaced upstairs with a spent pass hands the trip to Shant
     pack[8] = item(8, 995, 'Coins', 5);
     expect(travel.validate()).toBe(true);
     expect(bank.validate()).toBe(false);
+});
+
+test.each([
+    { outcome: 'recovered', opens: 2, clicks: 2 },
+    { outcome: 'closed again', opens: 2, clicks: 2 },
+    { outcome: 'changed pack', opens: 2, clicks: 1 },
+    { outcome: 'stale stock', opens: 2, clicks: 2 },
+    { outcome: 'still open', opens: 1, clicks: 1 },
+    { outcome: 'count dialog', opens: 1, clicks: 1 },
+    { outcome: 'event', opens: 1, clicks: 1 }
+])('surface miner loses the Shantay deposit view mid-haul ($outcome)', async ({ outcome, opens, clicks }) => {
+    const bot = new GatheringBot();
+    bot['location'] = camp;
+    bot['desertCampRoute'] = new DesertMiningCampRoute({ log() {}, setStatus() {}, stop() {}, foodCount: () => 4 }, 'campSurface');
+    bot['minerFood'] = minerFoodConfig('Shark', 4);
+    bot['gearKeep'] = bot['rebuildGearKeep']();
+    bot['productKeywords'] = ['iron'];
+    let pack = Array.from({ length: 28 }, (_, slot) => {
+        if (!slot) return item(slot, 1848, 'Shantay disclaimer');
+        if (slot <= 4) return item(slot, 385, 'Shark');
+        if (slot === 7) return item(slot, 1839, 'Metal key');
+        return item(slot, 440, 'Iron ore');
+    });
+    let open = false;
+    let transmitting = false;
+    let generation = 0;
+    const logs: string[] = [];
+    spyOn(bot, 'log').mockImplementation(message => { logs.push(message); });
+    const stop = spyOn(bot, 'stopStrictBankFailure').mockImplementation(() => {});
+    const bank = spyOn(bot, 'openScriptBank').mockImplementation(async () => {
+        open = transmitting = true;
+        generation++;
+        return true;
+    });
+    spyOn(reader, 'worldTile').mockReturnValue(camp.bankStand!);
+    spyOn(reader, 'inventory').mockImplementation(() => pack);
+    spyOn(reader, 'inventorySize').mockReturnValue(28);
+    spyOn(reader, 'inventorySnapshotReady').mockImplementation(() => !open);
+    spyOn(reader, 'bankComId').mockImplementation(() => open ? 5382 : -1);
+    spyOn(reader, 'modals').mockImplementation(() => ({ main: open ? 5292 : -1, side: open ? 5063 : -1, chat: -1 }));
+    spyOn(reader, 'bankSnapshotReady').mockImplementation(() => open);
+    spyOn(reader, 'bankSnapshotGeneration').mockImplementation(() => open ? generation : -1);
+    spyOn(reader, 'bankSideSnapshotReady').mockImplementation(() => transmitting);
+    spyOn(reader, 'bankSideItems').mockImplementation(() => transmitting ? pack.map(row => ({
+        ...row, comId: 5064, ops: ['Deposit-1', null, null, 'Deposit-All']
+    })) : []);
+    spyOn(reader, 'countDialogOpen').mockImplementation(() => outcome === 'count dialog' && generation > 0 && !open);
+    spyOn(EventSignal, 'pending').mockImplementation(() => outcome === 'event' && generation > 0 && !open);
+    spyOn(Execution, 'delayUntilTicks').mockImplementation(async check => check());
+    spyOn(Execution, 'delayUntil').mockImplementation(async check => {
+        if (!check() && open && !transmitting && outcome !== 'still open') open = false;
+        return check();
+    });
+    const deposit = spyOn(Input, 'invButton').mockImplementation((id, slot, com, op) => {
+        expect([id, slot, com, op]).toEqual([440, 5, 5064, 4]);
+        if (generation === 1 || outcome === 'closed again') {
+            transmitting = false;
+            if (outcome === 'changed pack') pack = pack.filter(row => row.slot !== 7);
+        } else {
+            pack = pack.filter(row => row.id !== id);
+            if (outcome !== 'stale stock') generation++;
+        }
+        return true;
+    });
+    const heal = spyOn(bot, 'healMinerAtBank').mockResolvedValue(false);
+
+    await new BankCatch(bot).execute();
+    expect(logs.some(line => line.includes('deposit view not ready'))).toBe(true);
+    expect(logs.some(line => line.includes('side backpack modal did not become ready'))).toBe(true);
+    if (outcome === 'recovered') {
+        expect(stop.mock.calls).toEqual([]);
+        expect(pack.map(row => row.id)).toEqual([1848, 385, 385, 385, 385, 1839]);
+        expect(heal).toHaveBeenCalledTimes(1);
+    } else {
+        expect(stop).toHaveBeenCalledTimes(outcome === 'event' ? 0 : 1);
+        expect(heal).not.toHaveBeenCalled();
+    }
+    expect(bank).toHaveBeenCalledTimes(opens);
+    expect(deposit).toHaveBeenCalledTimes(clicks);
 });
 
 test.skipIf(!hasCollisionPack)('the Shantay walk starts by descending the nearby ladder without a pass or coins', () => {

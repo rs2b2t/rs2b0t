@@ -1,6 +1,11 @@
 import { QuestFood } from '../../food.js';
 import { questPickaxe } from '../../pickaxe.js';
-import { prepareItem, waitStep } from '../../engine/questSteps.js';
+import { customStep, prepareItem, waitStep } from '../../engine/questSteps.js';
+import { BANK_SLOTS, UNBANKABLE_IDS } from '../../engine/room.js';
+import { Skills } from '../../../../skills/Skills.js';
+import { LQ_ID, LQ_TILE } from '../legends/areas.js';
+import { smeltGoldBar } from '../legends/gather.js';
+import { onKaramja } from '../tbwt/areas.js';
 import { NO_PROGRESS_WARN } from '../../engine/watchdog.js';
 import { KHAZARD_SHOP } from '../seaslug/areas.js';
 import Tile from '../../../../../geometry/Tile.js';
@@ -69,6 +74,25 @@ export function bankOnly(snap: QuestSnapshot, item: WatchtowerItem, qty: number 
         return withdrawFrom([{ name: item.name, id: item.id, qty: Math.min(qty - held(snap, item.id), inBank) }]);
     }
     return prepareItem(item.name, qty);
+}
+
+export function sourceGateBar(snap: QuestSnapshot, refused: boolean): QuestStep | null {
+    const bar = bankOnly(snap, WT_ITEM.GOLD_BAR);
+    if (bar?.kind !== 'wait') return bar;
+    if (!refused) return null;
+    const ids = new Set([...snap.bankIds?.keys() ?? [], ...snap.wornIds ?? []]);
+    for (const id of snap.invIds?.keys() ?? []) if (!UNBANKABLE_IDS.has(id)) ids.add(id);
+    if (ids.size <= BANK_SLOTS || Skills.effective('smithing') < 40) return bar;
+    if (held(snap, LQ_ID.GOLD_ORE)) return customStep('smelt a gold bar at the Ardougne furnace', smeltGoldBar);
+    const free = snap.freeSlots ?? 0;
+    if (free < 3) return bar;
+    if (banked(snap, LQ_ID.GOLD_ORE)) return withdrawFrom([{ name: 'Gold ore', id: LQ_ID.GOLD_ORE, qty: 1 }]);
+    const fare = onKaramja(snap.tile) ? 30 : 60;
+    if ((snap.mining ?? 0) < 40 || held(snap, WT_ITEM.COINS.id) < fare) return bar;
+    const pick = questPickaxe(snap);
+    if (!pick || (!pick.carried && free < 4)) return bar;
+    if (!pick.carried) return withdrawFrom([{ name: pick.name, id: pick.id, qty: 1 }]);
+    return { kind: 'mineRock', rock: 'Gold', item: 'Gold ore', qty: 1, anchor: LQ_TILE.GOLD_ROCKS };
 }
 
 export function sourceCoins(snap: QuestSnapshot, want: number): QuestStep | null {

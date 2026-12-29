@@ -1,6 +1,7 @@
-import type { WorldTile } from '../../adapter/ClientAdapter.js';
+import { SCENE_SIZE, type WorldTile } from '../../adapter/ClientAdapter.js';
 import {
     bankDistance,
+    bankTile,
     lockedBankAt,
     nearestBank,
     nearestBankReachable,
@@ -10,6 +11,7 @@ import {
 } from './BankLocations.js';
 import { WalkExecutor } from '../../event/webwalk/WalkExecutor.js';
 import { Navigator } from '../../event/webwalk/Navigator.js';
+import { Reachability } from '../../event/webwalk/geometry/Reachability.js';
 import { Execution } from '../execution/Execution.js';
 import { Game } from '../game/Game.js';
 import Tile from '../../geometry/Tile.js';
@@ -25,6 +27,15 @@ import { walkOpening } from '../../event/webwalk/walkOpening.js';
  * Why: wider than a single booth tile so starting next to Draynor still counts when the script's camp bank is Edgeville (Barb fly restock).
  */
 export const NEARBY_BANK_RADIUS = 14;
+
+export function seersCountersBlocked(here: WorldTile): boolean {
+    if (bankTile('Seers').distanceTo(here) > 5 || !Reachability.probeable(here)) return false;
+    const booths = Locs.query().name('Bank booth').action('Use-quickly').within(NEARBY_BANK_RADIUS).results();
+    return booths.length > 0 && booths.every(booth => {
+        const tile = booth.tile();
+        return Reachability.probeable(tile) && !Reachability.canReach(tile, { adjacentOk: true, maxSteps: SCENE_SIZE ** 2 });
+    });
+}
 
 export {
     COMMON_BANK_LOOT,
@@ -154,6 +165,7 @@ function realBooth(boothName: string, log: (message: string) => void) {
 
 export interface OpenBankOpts {
     onWalkInterrupted?: () => void;
+    onUnreachableBank?: (destination: BankDestination) => void;
     avoidZones?: WalkResilientOptions['avoidZones'];
     /**
      * Preset bank stand (location table). Used when no bank is already nearby.
@@ -242,7 +254,7 @@ export const Banking = {
             return true;
         }
 
-        const here = Game.tile();
+        let here = Game.tile();
         const sceneBooth = realBooth(boothName, log);
         const boothNear = preferNearby && sceneBooth && sceneBooth.distance() <= nearbyRadius ? sceneBooth : null;
         const nearest = here ? nearestBank(here) : null;
@@ -256,14 +268,26 @@ export const Banking = {
             nearbyRadius
         });
 
+        let interrupted = false;
+        const onInterrupted = opts.onWalkInterrupted && (() => {
+            interrupted = true;
+            opts.onWalkInterrupted?.();
+        });
         const openAccess = (bank: BankDestination | null) =>
-            openBankAccess(bank, { name: boothName, op: boothOp }, log, opts.onWalkInterrupted);
+            openBankAccess(bank, { name: boothName, op: boothOp }, log, onInterrupted);
+        const boothExists = (tile: Tile) => Locs.query().name(boothName).where(l => l.tile().equals(tile)).exists();
         if (route === 'scene-booth') {
             log(`bank: booth within ${nearbyRadius} — opening here (skip long walk)`);
             if (await openAccess(null)) return true;
             const now = Game.tile();
-            if (!now || !boothNear || boothNear.tile().distanceTo(now) <= nearbyRadius) return false;
-            log('bank: left the nearby booth during opening, routing from the current tile');
+            if (interrupted || !now || !boothNear) return false;
+            const tile = boothNear.tile();
+            if (tile.distanceTo(now) <= nearbyRadius) {
+                if (boothName !== 'Bank booth' || boothExists(tile)) return false;
+                log(`bank: booth at ${tile} disappeared, routing from the current tile`);
+            } else {
+                log('bank: left the nearby booth during opening, routing from the current tile');
+            }
             return Banking.open({ ...opts, preferNearby: false });
         }
 
@@ -310,13 +334,23 @@ export const Banking = {
         let destination: BankDestination | null = null;
         if (sceneBooth) {
             const tile = sceneBooth.tile();
-            const bank = boothName === 'Bank booth' && sceneBooth.distance() > nearbyRadius ? nearestBank(tile) : null;
+            const distantBooth = boothName === 'Bank booth' && sceneBooth.distance() > nearbyRadius;
+            const bank = distantBooth ? nearestBank(tile) : null;
             if (bank && bank.tile.distanceTo(tile) <= NEARBY_BANK_RADIUS) {
                 destination = bank;
-            } else {
+            } else if (!distantBooth || Reachability.canReach(tile, { adjacentOk: true, maxSteps: SCENE_SIZE ** 2 })) {
                 log(`bank: opening visible '${boothName}' at ${tile}`);
+                if (await openAccess(null)) return true;
+                if (interrupted || !distantBooth) return false;
+                if (boothExists(tile)) return false;
+                here = Game.tile();
+                if (!here) return false;
+                log(`bank: booth at ${tile} disappeared, routing from the current tile`);
+            } else {
+                log(`bank: skipping distant '${boothName}' at ${tile} with no local route`);
             }
-        } else {
+        }
+        if (!destination) {
             // Why: nearestBank is air-ranked and in a dungeon every bank floats ~the same distance, so rank real routes instead; the air-nearest bank remains the no-route fallback.
             destination = opts.destination ?? (here ? await nearestBankReachable(here, Navigator) : nearest);
         }
@@ -324,6 +358,7 @@ export const Banking = {
             log(`bank: web-walking to the ${destination.name} bank at ${destination.tile}`);
             if (!(await walk(destination.tile, 4))) {
                 log(`bank: could not reach ${destination.name}`);
+                if (WalkExecutor.lastOutcome === 'unreachable') opts.onUnreachableBank?.(destination);
                 return false;
             }
         }

@@ -423,6 +423,31 @@ describe('tbwt prepare', () => {
         [TB_ID.SEAWEED, 2], [IRON.id, 1], [DOSE4.id, 1]
     ];
 
+    test.each([
+        { configured: 'Cake', item: 'Cake' },
+        { configured: 'Banana', item: 'Trout' }
+    ])('restocks $item before resuming the Jogre spear hunt with $configured configured', ({ configured, item }) => {
+        const state = snap({
+            lubufu: 31, tiadeche: 4, tamayu: 3, tinsay: 0, agility: true,
+            worn: ['Steel full helm', 'Adamant dagger', 'Adamant platebody', 'Adamant platelegs'],
+            inv: [['coins', 110]], invIds: [[1923, 1], [3153, 1], [995, 110], [233, 1], [405, 1]], freeSlots: 23,
+            bank: [['Raw trout', 10], ['Raw shark', 171], ['Burnt lobster', 89], ['Kebab', 23]],
+            bankIds: [[335, 10], [383, 171], [381, 89], [1971, 23]]
+        });
+        state.tile = { x: 2915, z: 3055, level: 0 };
+        state.wornIds = new Set([1157, 1211, 1123, 1073]);
+        state.attack = 30;
+        const previous = QuestFood.name;
+        QuestFood.name = configured;
+        try {
+            expect(decide(state)).toMatchObject({ kind: 'wait', prepareFood: { item, count: 6 } });
+            const bank = new Map(state.bank).set(item.toLowerCase(), 6);
+            expect(decide({ ...state, bank })).toMatchObject({ kind: 'withdraw', items: [{ name: item, qty: 6 }] });
+            state.inv.set(item.toLowerCase(), 6);
+            expect(decide(state)).toMatchObject({ kind: 'custom', name: 'hunt Jogres for a spear' });
+        } finally { QuestFood.name = previous; }
+    });
+
     test('banks excess food while retaining quest items and the ranged kit', () => {
         const step = prepare(snap({ ...DRESSED, invIds: stockedIds,
             inv: [['coins', 500], ['lobster', 16]], freeSlots: 0 }));

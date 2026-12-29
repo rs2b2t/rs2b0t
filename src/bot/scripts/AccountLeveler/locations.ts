@@ -1,8 +1,9 @@
+import { ARDY_BANK } from '../BrimhavenAgility/BrimhavenAgilityLogic.js';
 import { MINER_FOOD_LIMIT } from '../GatheringBot/MinerLogic.js';
 import { RUNES } from '../../data/runeCraftLocations.js';
 import { bankTile } from '../../api/bank/BankLocations.js';
 import { FISH_RECIPES } from '../../data/fishingMethods.js';
-import { crowdBlocked, finishCrowdedBatch } from './crowding.js';
+import { crowdBlocked } from './crowding.js';
 import { cookLocation } from '../../api/cooking/CookLocations.js';
 import { FIRE_SPOTS } from '../../api/firemaking/Firemaking.js';
 import { FISHING_LOCATIONS } from '../../data/fishingLocations.js';
@@ -111,6 +112,7 @@ function sites(plan: ActivityPlan, s: LevelerSnapshot): Site[] {
             return [{ name, settings: {}, travel: bankTile(name) }];
         }
         case 'EssMiner': return [{ name: 'Varrock East', settings: {}, travel: new Tile(3251, 3420, 0) }];
+        case 'BrimhavenAgility': return [{ name: 'Ardougne', settings: {}, travel: Tile.from(ARDY_BANK) }];
         case 'EdgevilleMonkeyBars': return [{ name: 'Edgeville', settings: {}, travel: new Tile(3094, 3493, 0) }];
         case 'AIOQuester': return [{ name: 'Varrock East', settings: {}, travel: new Tile(3253, 3420, 0) }];
         default: return [];
@@ -148,8 +150,7 @@ export function locateMethod(s: LevelerSnapshot, plan: ActivityPlan, memory: Ses
         const original = !site.members && (site.settings.location === plan.settings.location || plan.script === 'SmelterBot');
         return { site, id: original ? plan.id : `${plan.id}-${site.name.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-').replace(/-$/, '')}` };
     });
-    const quiet = sitesWithIds.filter(({ site }) => !crowdBlocked({ ...plan, travel: site.travel, settings: { ...plan.settings, ...site.settings } }, memory, s.now));
-    const candidates = !quiet.length && finishCrowdedBatch(plan) ? sitesWithIds : quiet;
+    const candidates = sitesWithIds.filter(({ site }) => !crowdBlocked({ ...plan, travel: site.travel, settings: { ...plan.settings, ...site.settings } }, memory, s.now));
     if (!candidates.length) {
         if (eligible.length) onBlocked?.(`crowd cooldown at ${eligible.map(site => site.name).join(', ')}`);
         return null;
@@ -168,6 +169,10 @@ export function locateMethod(s: LevelerSnapshot, plan: ActivityPlan, memory: Ses
     const food = typeof chosen.site.settings.food === 'string' ? chosen.site.settings.food : plan.food ?? travelFood(s, travelFoodCount(plan));
     if (!carryFare && !chosen.site.settings.food) return located;
     const trip = transit(located, food, carryFare);
+    if (coastalFishing && food && !plan.food) {
+        const meals = trip.needs.find(need => need.item === food);
+        if (meals) meals.minimum = 1;
+    }
     if (plan.script === 'Miner' && food && !plan.food && !chosen.site.members && !chosen.site.settings.food) trip.optionalTravelFood = true;
     return trip;
 }

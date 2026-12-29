@@ -60,6 +60,14 @@ function invState(comId: number): { generation: number; fullGeneration: number; 
     return raw?.invUpdateState.get(comId) ?? { generation: 0, fullGeneration: 0, transmitting: false };
 }
 
+function rememberBankSnapshots(): void {
+    if (!bankInventorySession) return;
+    for (const id of [bankInventorySession.mainComId, bankInventorySession.sideComId]) {
+        const state = invState(id);
+        previousBankGeneration.set(id, state.transmitting ? state.fullGeneration : state.generation);
+    }
+}
+
 function noteModalPacket(ptype: number): void {
     if (!raw) {
         bankInventorySession = null;
@@ -71,16 +79,7 @@ function noteModalPacket(ptype: number): void {
         previousBankGeneration.clear();
     }
     if (ptype === ServerProt.IF_CLOSE) {
-        if (bankInventorySession) {
-            previousBankGeneration.set(
-                bankInventorySession.mainComId,
-                invState(bankInventorySession.mainComId).generation
-            );
-            previousBankGeneration.set(
-                bankInventorySession.sideComId,
-                invState(bankInventorySession.sideComId).generation
-            );
-        }
+        rememberBankSnapshots();
         bankInventorySession = null;
         return;
     }
@@ -98,16 +97,7 @@ function noteModalPacket(ptype: number): void {
     ) {
         return;
     }
-    if (bankInventorySession) {
-        previousBankGeneration.set(
-            bankInventorySession.mainComId,
-            invState(bankInventorySession.mainComId).generation
-        );
-        previousBankGeneration.set(
-            bankInventorySession.sideComId,
-            invState(bankInventorySession.sideComId).generation
-        );
-    }
+    rememberBankSnapshots();
     const mainComId = findInvComponentIn(
         raw.mainModalId,
         com => (com.iop?.[0] ?? '').toLowerCase().includes('withdraw')
@@ -1387,6 +1377,10 @@ export const reader = {
 
     combatLevel(): number {
         return raw?.localPlayer?.combatLevel ?? 0;
+    },
+
+    loginBusy(): boolean {
+        return raw?.loginAttempt != null;
     },
 
     loginMessage(): string {

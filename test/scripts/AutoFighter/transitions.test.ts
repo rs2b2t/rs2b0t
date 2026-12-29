@@ -8,6 +8,7 @@ import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Special } from '#/bot/api/combat/Special.js';
 import { Input } from '#/bot/input/Input.js';
 import { Game } from '#/bot/api/game/Game.js';
+import { InvItem } from '#/bot/api/inventory/Inventory.js';
 import { Npc } from '#/bot/api/model/Npc.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { Sustain } from '#/bot/api/sustain/Sustain.js';
@@ -250,6 +251,47 @@ function rangedGear(arrows: number) {
     });
     return { wield, quiver };
 }
+
+test.each([4, 5])('Ardougne herb runs reserve three lobsters for the walk back (started with %i)', async count => {
+    const { state, attack } = combatScene();
+    const leveler = new AccountLeveler();
+    leveler.bindLog(() => {});
+    bot = new AutoFighter();
+    const travel = new Tile(2553, 3405);
+    const plan = {
+        id: 'ardougne-moss-giants', label: 'Moss giant at ardougne moss giants', objective: 'herblore', script: 'AutoFighter',
+        travel, combat: true, food: 'Lobster', output: { item: '#199', count: 14 }, needs: [{ item: 'Lobster', count: 24, carry: 12 }],
+        settings: { target: 'Moss giant', spot: 'Custom coordinates', coordinates: travel, food: 'Lobster', foodWithdraw: 12, solveClues: false }
+    };
+    const pack = Array.from({ length: count }, (_, slot) => ({ id: 379, name: 'Lobster', slot, count: 1, comId: 3214, ops: ['Eat'] }));
+    state.health = 21;
+    state.npcs = [{ ...guard(), id: 112, name: 'Moss giant', tile: new Tile(2554, 3405) }];
+    spyOn(Game, 'tile').mockReturnValue(travel);
+    spyOn(Game, 'hasCombatStyle').mockReturnValue(true);
+    spyOn(Game, 'autoRetaliateOn').mockReturnValue(true);
+    spyOn(Skills, 'level').mockReturnValue(35);
+    spyOn(Skills, 'hpFraction').mockImplementation(() => state.health / 35);
+    spyOn(reader, 'inventory').mockReturnValue(pack);
+    spyOn(InvItem.prototype, 'interact').mockImplementation(op => {
+        if (op !== 'Eat') return false;
+        pack.shift();
+        state.health += 12;
+        return true;
+    });
+    try {
+        leveler['session'].start(plan, state.now);
+        leveler['phase'] = 'train';
+        await leveler['activity'].start({ name: plan.script, description: '', create: () => bot }, plan.settings);
+        await leveler.loop();
+        expect(pack).toHaveLength(count - 1);
+        expect(attack).toHaveBeenCalledTimes(count === 4 ? 0 : 1);
+        if (count === 4) {
+            await leveler.loop();
+            expect(String(leveler['phase'])).toBe('bank');
+            expect(leveler['retry']).toBe(plan);
+        }
+    } finally { leveler.onStop(); }
+});
 
 test('the leveler resumes attacking a Brimhaven pirate after a shot drops the quiver below 75', async () => {
     const { state, attack, delay } = combatScene();

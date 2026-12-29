@@ -1,7 +1,9 @@
 import { customStep, waitForJournal, waitStep } from '../../engine/questSteps.js';
+import { questFoodRequest } from '../../engine/preparationPolicy.js';
 import { Game } from '../../../../game/Game.js';
+import { FOOD_OPTIONS, foodForms, isFoodItem } from '../../../../combat/food.js';
 import { TAVERLEY_BLUE } from '../../../../combat/hunting/sites.js';
-import { clearSpace, fitSupplies, foodCount, WATCHTOWER_FOODS } from './loadout.js';
+import { clearSpace, edibleNames, fitSupplies, foodCount, WATCHTOWER_FOODS } from './loadout.js';
 import { drawQuestRations, FOOD_FLOAT, QuestFood } from '../../food.js';
 import { DRAGON_FOOD_COUNT, dragonBankPending, huntDragonBones, inDragonLair, leaveDragonLair, refreshDragonBank } from './bones.js';
 import { questRecord } from '../../data/quests.js';
@@ -53,6 +55,7 @@ import {
     scanBank,
     sourceCoins,
     sourceDeathRune,
+    sourceGateBar,
     sourceLightSource,
     sourcePestle,
     sourcePickaxe,
@@ -111,6 +114,7 @@ function needRope(snap: QuestSnapshot, area: WatchtowerArea): QuestStep | null {
 
 const submittedParts = new Set<number>();
 let wizardNeedsParts = false;
+let lastRetreatXp: number | undefined;
 
 function resetRelicRecovery(): void {
     submittedParts.clear();
@@ -153,10 +157,24 @@ function stageTribes(snap: QuestSnapshot, area: WatchtowerArea): QuestStep {
         let bones = bankOnly(snap, WT_ITEM.DRAGON_BONES);
         if (bones?.kind === 'wait') {
             const preferred = QuestFood.name || 'Lobster';
-            const food = [preferred, ...WATCHTOWER_FOODS]
-                .find(name => (snap.inv.get(name.toLowerCase()) ?? 0) + (snap.bank?.get(name.toLowerCase()) ?? 0) >= DRAGON_FOOD_COUNT)
-                ?? preferred;
-            bones = { kind: 'custom', name: 'kill a blue dragon for Dragon bones', run: log => huntDragonBones(food, log) };
+            const stock = (forms: string[]) => forms.reduce((n, form) =>
+                n + (snap.inv.get(form) ?? 0) + (snap.bank?.get(form) ?? 0), 0);
+            const foods = edibleNames();
+            if (stock(foods) < DRAGON_FOOD_COUNT) {
+                const item = questFoodRequest(watchtower, preferred, snap.bank)?.item ?? preferred;
+                return at(area, 'yanille', {
+                    kind: 'wait', reason: 'restock food for the dragon-bone hunt', prepareFood: { item, count: DRAGON_FOOD_COUNT }
+                });
+            }
+            const choice = [preferred, ...WATCHTOWER_FOODS].find(name => stock(foodForms(name)) >= DRAGON_FOOD_COUNT);
+            const food = choice ? FOOD_OPTIONS.find(name => isFoodItem(choice, name)) ?? choice : foods;
+            const foodTarget = lastRetreatXp === undefined ? DRAGON_FOOD_COUNT : 20;
+            const hunt = customStep('kill a blue dragon for Dragon bones', log => huntDragonBones(food, log, () => {
+                if (snap.combatXp === lastRetreatXp) return;
+                lastRetreatXp = snap.combatXp;
+                hunt.progressAt = Date.now();
+            }, foodTarget));
+            bones = hunt;
         }
         return bones
             ? at(area, 'yanille', bones)
@@ -298,8 +316,8 @@ function stageCaves(snap: QuestSnapshot, area: WatchtowerArea): QuestStep {
     }
     const payment = goldGateNeedsPayment();
     if (area !== 'skavidCaves' && payment !== false && (area !== 'lowerCity' || payment === true)) {
-        const bar = bankOnly(snap, WT_ITEM.GOLD_BAR);
-        if (bar && (bar.kind !== 'wait' || payment === true)) return at(area, 'yanille', bar);
+        const bar = sourceGateBar(snap, payment === true);
+        if (bar) return at(area, 'yanille', bar);
     }
     return at(area, 'skavidCaves', customStep('answer the mad skavid for a crystal', answerMadSkavid));
 }
@@ -550,7 +568,10 @@ export function decide(snap: QuestSnapshot): QuestStep {
 export const watchtower: QuestModule = {
     autoRetaliate: snap => !inDragonLair(snap.tile) && watchtowerArea(snap.tile) !== 'enclave',
     record: questRecord('itwatchtower'),
-    onStart: resetRelicRecovery,
+    onStart: () => {
+        resetRelicRecovery();
+        lastRetreatXp = undefined;
+    },
     bank: WT_TILE.YANILLE_BANK,
     travelArea: tile => {
         if (WT_TILE.YANILLE_BANK.distanceTo(tile) <= 2) return 'yanilleBank';

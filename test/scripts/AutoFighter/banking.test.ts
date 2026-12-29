@@ -103,6 +103,37 @@ test.each([0, 1, 6])('a mage under continuous attack leaves on its last cast and
     else expect(finished).toBe('');
 });
 
+test('Crandor magic training banks under attack when the last lobster is gone and casts remain', async () => {
+    const camp = new Tile(2834, 3279);
+    const held: Record<string, number> = { Coins: 190, 'Chaos rune': 61, 'Air rune': 414, Lobster: 1 };
+    hp = 29;
+    restores.push(
+        stubProps(Game, { tile: () => camp, inCombat: () => true }),
+        stubProps(Skills, { level: () => 58, hpFraction: () => hp / 58 }),
+        stubProps(Equipment, { items: () => [new InvItem({ name: 'Staff of fire', id: 1387, count: 1, slot: 3, comId: 1, ops: [] })] }),
+        stubProps(Bank, { withdrawX: async (name, count) => { held[name] += count; return true; } }),
+        stubProps(Inventory, {
+            count: name => held[name] ?? 0,
+            items: () => Array.from({ length: held.Lobster }, (_, slot) => new InvItem({ name: 'Lobster', id: 379, count: 1, slot, comId: 1, ops: ['Eat'] }))
+        })
+    );
+    bot.disposeSubscriptions();
+    bot = new Fighter();
+    bot.bindLog(() => {});
+    bot.bindFinish(reason => { throw new Error(reason); });
+    bot.settings = new SettingsBag({ target: 'Lesser demon', combatStyle: 'mage', spell: 'Fire Bolt', runesWithdraw: 102,
+        food: 'Lobster', foodWithdraw: 12, panicHp: 15, solveClues: false });
+    await bot.onStart();
+    const bank = bot.registered.find(task => task.label === 'Bank run')!;
+    expect(bank.validate()).toBe(false);
+    held.Lobster = 0;
+    expect(bot.registered.find(task => task.label === 'Panic retreat')!.validate()).toBe(false);
+    expect(bank.validate()).toBe(true);
+    await bank.execute();
+    expect(held.Lobster).toBe(12);
+    expect(walked).toEqual([GUILD_BANK, camp]);
+});
+
 test('Crandor ranged training leaves combat when the last arrow runs out after a short refill', async () => {
     const leveler = new AccountLeveler();
     const fighter = new AutoFighter();

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { PC_ITEM, PC_TILE } from '#/bot/api/ai/quests/defs/plaguecity/areas.js';
+import { KHAZARD_SHOP } from '#/bot/api/ai/quests/defs/seaslug/areas.js';
 import { PC_STAGE } from '#/bot/api/ai/quests/defs/plaguecity/journal.js';
 import { decide, plaguecity } from '#/bot/api/ai/quests/defs/plaguecity/index.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
@@ -152,6 +153,15 @@ describe('plague city decide — East Ardougne', () => {
             invIds: carrying([PC_ITEM.SPADE, 1], [PC_ITEM.ROPE, 1])
         }));
         expect(name(dig)).toBe('drop into the Ardougne sewer');
+    });
+
+    test('a failed rope purchase at Aemad switches to Khazard and stays there on arrival', () => {
+        const snap = snapshot({ stage: PC_STAGE.MUD_SOFT, tile: { x: 2615, z: 3294, level: 0 },
+            invIds: carrying([PC_ITEM.SPADE, 1], [PC_ITEM.COINS, 2000]) });
+        expect(decide(snap)).toMatchObject({ kind: 'buy', item: 'Rope', shop: { npc: 'Aemad' }, restockTicks: 100 });
+        expect(decide({ ...snap, noProgress: 3 })).toMatchObject({ kind: 'buy', shop: KHAZARD_SHOP, restockTicks: 20 });
+        expect(decide({ ...snap, tile: KHAZARD_SHOP.anchor })).toMatchObject({ kind: 'buy', shop: KHAZARD_SHOP });
+        expect(decide({ ...snap, noProgress: 3, bankIds: new Map([[PC_ITEM.ROPE.id, 1]]) })).toMatchObject({ kind: 'withdraw' });
     });
 
     test('stage 8 buys the rope on the mainland and ties it in the sewer', () => {

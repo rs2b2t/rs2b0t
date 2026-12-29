@@ -1,5 +1,6 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { Bank } from '#/bot/api/bank/Bank.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Loc } from '#/bot/api/model/Loc.js';
@@ -9,18 +10,21 @@ import { DirectNavigator } from '#/bot/event/webwalk/DirectNavigator.js';
 import { Navigator } from '#/bot/event/webwalk/Navigator.js';
 import { WalkExecutor } from '#/bot/event/webwalk/WalkExecutor.js';
 import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
-import { allDoorRows } from '#/bot/event/webwalk/loadTransportGraph.js';
+import { allDoorRows, allTransportRows } from '#/bot/event/webwalk/loadTransportGraph.js';
 import { PathFinder } from '#/bot/event/webwalk/PathFinder.js';
+import { Input } from '#/bot/input/Input.js';
+import { gameSupplyPort } from '#/bot/scripts/AccountLeveler/supplies.js';
 import { DesertMiningCampRoute } from '#/bot/scripts/GatheringBot/DesertMiningCampRoute.js';
 import { collisionPack } from '../../lib/syntheticCollisionPack.js';
 
 const outside = { x: 3273, z: 3029, level: 0 };
 const inside = { x: 3275, z: 3029, level: 0 };
 const finder = new PathFinder(collisionPack(
-    [inside, { x: 3274, z: 3029 }, { x: 3274, z: 3028 }],
-    [outside, { x: 3273, z: 3028 }]
+    [inside, { x: 3275, z: 3028 }, { x: 3274, z: 3029 }, { x: 3274, z: 3028 }],
+    [outside, { x: 3273, z: 3028 }, ...Array.from({ length: 85 }, (_, i) => ({ x: Math.min(3274 + i, 3304), z: 3030 + i }))],
+    Array.from({ length: 5 }, (_, i) => ({ x: 3304 + i, z: Math.min(3118 + i, 3120) }))
 ));
-finder.addEdges(allDoorRows().filter(door => door.locId === 2673 || door.locId === 2674), []);
+finder.addEdges(allDoorRows().filter(door => door.locId === 2673 || door.locId === 2674), allTransportRows().filter(row => row.locId === 4031));
 
 afterEach(() => {
     mock.restore();
@@ -29,9 +33,9 @@ afterEach(() => {
     WalkExecutor.lastMissingGateItems = [];
 });
 
-function campExit(gatesVisibleAt = 10_000) {
+function campExit(gatesVisibleAt = 10_000, start = inside) {
     let now = 0;
-    let here = inside;
+    let here = start;
     const stop = mock(() => {});
     const route = new DesertMiningCampRoute({ log() {}, setStatus() {}, stop, foodCount: () => 4 }, 'campSurface');
     spyOn(Date, 'now').mockImplementation(() => now);
@@ -58,17 +62,46 @@ function campExit(gatesVisibleAt = 10_000) {
     spyOn(Navigator, 'findPath').mockImplementation(async (from, to, options) => finder.findPath(from, to, {
         ...options, avoidDoors: new Set(options?.avoidDoors?.map(tile => `${tile.x}|${tile.z}`))
     }));
-    spyOn(reader, 'locs').mockImplementation(() => now < gatesVisibleAt ? [] : [
+    spyOn(reader, 'locs').mockImplementation(() => here.z >= 3100 ? [
+        { id: 4031, tile: { x: 3302, z: 3116, level: 0 }, name: 'Shantay pass', typecode: 0, ops: ['Go-through'], distance: 2 }
+    ] : now < gatesVisibleAt ? [] : [
         { id: 2673, tile: outside, name: 'Gate', typecode: 0, ops: ['Open'], distance: 2 },
         { id: 2674, tile: { ...outside, z: 3028 }, name: 'Gate', typecode: 0, ops: ['Open'], distance: 2 }
     ]);
     spyOn(Loc.prototype, 'interact').mockImplementation(function (this: Loc, action) {
-        expect(action).toBe('Open');
-        here = this.tile();
+        expect(action).toBe(this.id === 4031 ? 'Go-through' : 'Open');
+        here = this.id === 4031 ? { x: 3304, z: 3118, level: 0 } : this.tile();
         return true;
     });
-    return { route, stop, pending, time: () => now };
+    return { route, stop, pending, time: () => now, move: (x: number, z: number) => { here = { x, z, level: 0 }; } };
 }
+
+test('AccountLeveler reaches Shantay bank after the camp exit gate cooldown', async () => {
+    const { move, time } = campExit(60_000, { x: 3275, z: 3028, level: 0 });
+    spyOn(reader, 'toLocal').mockImplementation((lx, lz) => ({ lx, lz }));
+    spyOn(Reachability, 'routeProbe').mockReturnValue(() => true);
+    spyOn(Input, 'walk').mockImplementation((x, z) => { move(x, z); return true; });
+    const open = spyOn(Bank, 'openNearestAccess').mockResolvedValue(true);
+    spyOn(Bank, 'waitReady').mockResolvedValue(true);
+    spyOn(Bank, 'setNoteMode').mockResolvedValue(undefined);
+    const logs: string[] = [];
+    const banked = await gameSupplyPort(message => logs.push(message)).bank();
+    expect(logs.some(line => line.includes('refused 3 crossings'))).toBe(true);
+    expect(banked).toBe(true);
+    expect(time()).toBeGreaterThanOrEqual(60_000);
+    expect(open.mock.calls[0][0].name).toBe('Shantay chest');
+});
+
+test('a permanent block at Shantay prevents a retry even when the camp gates are cooling down', async () => {
+    const { route, pending, time } = campExit(Infinity);
+    pending.mockImplementation(() => time() >= 30_000);
+    expect(await route.runStep('exit')).toBe(false);
+    pending.mockReturnValue(false);
+    const bank = { x: 3308, z: 3120, level: 0 };
+    expect((await WalkExecutor.probeDest(bank, 1000)).doorRetryAt).toBeGreaterThan(time());
+    WalkExecutor.blacklistDoor(3302, 3116);
+    expect(await WalkExecutor.probeDest(bank, 1000)).toEqual({ ok: false, terminal: null });
+});
 
 test('surface miner retries the exit once the two gate leaves recover from refused crossings', async () => {
     const { route, stop, time } = campExit();

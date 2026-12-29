@@ -89,7 +89,7 @@ export const MILESTONES: Record<string, readonly number[]> = {
     runecraft: [5, 9, 14, 27, 44, 54],
     agility: [15, 60], thieving: thievingMilestones, herblore: [5, 12, 22, 30, 38, 45, 48, 55, 66, 69],
     mining: [6, 21, 30, 31, 41], woodcutting: [15, 30, 60], fishing: [20, 30, 40, 60, 76], cooking: [15, 25, 40, 60, 80],
-    firemaking: [15, 30, 45, 60], fletching: [5, 10, 20, 25, 35, 40, 50, 55, 65, 70],
+    firemaking: [15, 30, 45, 60], fletching: [5, 10, 20, 25, 35, 40, 50, 55, 65, 70, 85],
     crafting: [...new Set([10, 28, 60, 63, ...GEMS.map(g => g.level), ...JEWELLERY.map(j => j.level)])].sort((a, b) => a - b),
     smithing: [15, 20, 30, 40, 50, 60, 70, 85],
     attack: [5, 20, 30, 40], defence: [5, 20, 30, 40], ranged: [5, 20, 30, 40], magic: [5, 9, 13, 17, 23, 29, 35, 43, 55]

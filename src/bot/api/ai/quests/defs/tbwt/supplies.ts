@@ -15,6 +15,7 @@ import {
     ARROW_TARGET,
     COIN_TARGET,
     onKaramja,
+    TBWT_QUEST,
     TB_ARMOUR_SLOTS,
     TB_ARROWS,
     TB_BOWS,
@@ -339,8 +340,6 @@ export function prepare(snap: QuestSnapshot): QuestStep | null {
             fromBank.push({ name: stocked, qty: Math.min(plan.food - food, foodCapacity, banked(snap, stocked)) });
         } else if (stocked && starving && fromBank.length === 0) {
             return clearSpace(snap) ?? waitStep('no room for combat food and Karambwan catches');
-        } else if (starving) {
-            unavailable.push('any combat food');
         }
     }
     if (fromBank.length > 0) {
@@ -355,6 +354,11 @@ export function prepare(snap: QuestSnapshot): QuestStep | null {
     }
     if (unavailable.length > 0) {
         return waitStep(`bank has none of: ${unavailable.join(', ')}`);
+    }
+    if (starving) {
+        const configured = QuestFood.name?.trim().toLowerCase();
+        const item = foodNames().find(name => name.toLowerCase() === configured) ?? 'Trout';
+        return { kind: 'wait', reason: `restock combat food for ${TBWT_QUEST}`, prepareFood: { item, count: plan.food } };
     }
     if (buyBow) {
         return buyOrWait(snap, {

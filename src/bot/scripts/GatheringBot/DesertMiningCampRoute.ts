@@ -7,6 +7,7 @@ import Tile from '../../geometry/Tile.js';
 import { Locs } from '../../api/locs/Locs.js';
 import { Npcs } from '../../api/npcs/Npcs.js';
 import { Bank } from '../../api/bank/Bank.js';
+import { closeForDeparture } from '../../api/bank/BankTeleport.js';
 import { Banking } from '../../api/bank/Banking.js';
 import { ChatDialog } from '../../api/ui/dialogue/ChatDialog.js';
 import { Equipment } from '../../api/equipment/Equipment.js';
@@ -387,9 +388,10 @@ export class DesertMiningCampRoute {
         if (await Bank.withdrawX(name, qty)) return true;
 
         const interrupted = () => EventSignal.pending() || reader.countDialogOpen();
-        if (interrupted() || !Bank.isOpen() || !(await Bank.close()) || interrupted()) return false;
+        const log = (message: string) => this.host.log(`  ${message}`);
+        if (interrupted() || !Bank.isOpen() || !(await closeForDeparture(log)) || interrupted()) return false;
         this.host.log(`desert camp: reopening Shantay bank to check unconfirmed withdrawal of ${qty} ${name}`);
-        if (!(await Banking.open({ stand: SHANTAY_BANK, log: message => this.host.log(`  ${message}`) }))) return false;
+        if (!(await Banking.open({ stand: SHANTAY_BANK, log }))) return false;
         if (!(await Execution.delayUntilTicks(() => Bank.snapshotReady(), 7))) return false;
         if (!(await Bank.backpackReady()) || interrupted()) return false;
 
@@ -982,7 +984,14 @@ export class DesertMiningCampRoute {
             if (done?.()) reachedDone = true;
             if (ChatDialog.canContinue()) {
                 idleTicks = 0;
-                if (!(await ChatDialog.continue())) return this.fail('desert camp: dialogue Continue failed');
+                if (!(await ChatDialog.continue())) {
+                    if (retry && done?.()) {
+                        await Execution.delayUntilTicks(() => !ChatDialog.isOpen() || EventSignal.pending(), 8);
+                        if (EventSignal.pending()) return false;
+                        if (!ChatDialog.isOpen()) return true;
+                    }
+                    return this.fail('desert camp: dialogue Continue failed');
+                }
                 await Execution.delayTicks(1);
                 continue;
             }

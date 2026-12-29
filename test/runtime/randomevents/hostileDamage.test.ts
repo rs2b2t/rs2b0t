@@ -174,6 +174,80 @@ test.each(['blocked', 'stair', 'detour', 'failed walk'])('keeps eating under Sha
     expect(walks).toHaveLength(route === 'failed walk' ? 1 : 0);
 });
 
+test.each([true, false])('a Rock Golem catches up at Coal Trucks during the despawn wait, damage=%j', async hits => {
+    const camp = { x: 2582, z: 3481, level: 0 };
+    const golem = { ...npc(416, 'Rock Golem'), tile: { ...camp, x: camp.x + 1 } };
+    const map = hasCollisionPack ? new PathFinder(readCollisionPack('out/collision.lcnav.gz')) : null;
+    let here = camp;
+    let ticks = 0;
+    let hp = 30;
+    npcs = [golem];
+    damaged = true;
+    restores.push(stubProps(reader, { worldTile: () => here }));
+    restores.push(stubProps(performance, { now: () => ticks * 600 }));
+    restores.push(stubProps(Reachability, {
+        canReach: t => !map || map.walkable(t.x, t.z, t.level) && map.findPath(here, t).ok
+    }));
+    restores.push(stubProps(Traversal, { walkTo: async destination => {
+        walks.push(destination);
+        here = destination;
+        damaged = false;
+        golem.distance = chebyshev(here, golem.tile);
+        return true;
+    } }));
+    restores.push(stubProps(Execution, { delayUntil: async (condition, ms = 6000) => {
+        for (let elapsed = 0; elapsed < ms && !condition(); elapsed += 600) {
+            if (++ticks === 4) {
+                golem.tile = { ...here, x: here.x + 1 };
+                golem.distance = 1;
+            }
+            if (hits && golem.distance === 1 && ticks % 4 === 0) {
+                damaged = true;
+                hp -= 4;
+            }
+            if (hp <= 0 || ticks === 40) npcs = [];
+        }
+        return condition();
+    } }));
+
+    expect(await RandomEvents.handle(() => {})).toBe(true);
+    expect(hp).toBeGreaterThan(0);
+    expect(walks).toHaveLength(hits ? 3 : 2);
+    if (hits) expect(chebyshev(walks[1], golem.tile)).toBeGreaterThan(8);
+    expect(walks.at(-1)).toEqual(camp);
+});
+
+test.each(['timeout', 'pursuit'])('a second escape stays within the initial wait and avoids returning under attack (%s)', async outcome => {
+    const camp = { x: 3200, z: 3200, level: 0 };
+    let here = camp;
+    let now = 0;
+    damaged = true;
+    restores.push(stubProps(reader, { worldTile: () => here }));
+    restores.push(stubProps(performance, { now: () => now }));
+    restores.push(stubProps(Traversal, { walkTo: async (destination, options) => {
+        walks.push(destination);
+        here = destination;
+        if (walks.length === 2) {
+            expect(options?.timeoutMs).toBe(3000);
+            now += 1200;
+        }
+        npcs[0].distance = chebyshev(here, npcs[0].tile);
+        return true;
+    } }));
+    restores.push(stubProps(Execution, { delayUntil: async (condition, ms = 6000) => {
+        now += ms;
+        if (now === 42_000 || outcome === 'pursuit' && walks.length === 2) {
+            npcs = [{ ...npc(), tile: { ...here, x: here.x + 1 } }];
+        }
+        return condition();
+    } }));
+
+    expect(await RandomEvents.handle(() => {})).toBe(outcome === 'timeout');
+    expect(now).toBeLessThanOrEqual(45_000);
+    if (outcome === 'timeout') expect(here).toEqual(camp);
+    else expect(here).not.toEqual(camp);
+});
+
 function lingeringShade() {
     npcs = [npc(425, 'Shade')];
     damaged = true;
@@ -231,9 +305,76 @@ test('a hostile plant follows the same damage gate', () => {
     expect(RandomEvents.detect()).toEqual({ kind: 'evade', name: 'strange plant' });
 });
 
+test.each(['lingers', 'despawns'])('Seers Maples resumes out of danger when the angry plant %s', async outcome => {
+    const camp = { x: 2721, z: 3500, level: 0 };
+    const plant = { ...npc(408, 'Strange plant'), tile: { ...camp, x: 2722 } };
+    let here = camp;
+    let now = 0;
+    npcs = [plant];
+    damaged = true;
+    restores.push(stubProps(reader, { worldTile: () => here }));
+    restores.push(stubProps(performance, { now: () => now }));
+    restores.push(stubProps(Traversal, { walkTo: async destination => {
+        walks.push(destination);
+        here = destination;
+        plant.distance = chebyshev(here, plant.tile);
+        damaged = npcs.includes(plant) && plant.distance <= 1;
+        return true;
+    } }));
+    restores.push(stubProps(Execution, { delayUntil: async (condition, ms = 6000) => {
+        now += ms;
+        if (outcome === 'despawns' && now >= 6000) npcs = [];
+        return condition();
+    } }));
+
+    expect(await RandomEvents.handle(() => {})).toBe(true);
+    expect(damaged).toBe(false);
+    expect(RandomEvents.detect()).toBeNull();
+    expect(chebyshev(walks[0], plant.tile)).toBeGreaterThan(8);
+    if (outcome === 'lingers') {
+        expect(now).toBe(45_000);
+        expect(walks).toHaveLength(1);
+    } else expect(here).toEqual(camp);
+});
+
 test('a pickable plant still offers its fruit before any damage', () => {
     npcs = [{ ...npc(407, 'Strange plant'), ops: ['Pick'], faceEntity: -1 }];
     expect(RandomEvents.detect()).toEqual({ kind: 'pick', name: 'strange plant' });
+});
+
+test('keeps eating through failed picks before the strange plant turns hostile', async () => {
+    const woman = { ...npc(4, 'Woman'), index: 8, inCombat: true };
+    npcs = [woman, { ...npc(407, 'Strange plant'), ops: ['Pick'], faceEntity: -1 }];
+    const hostileTick = 95;
+    let ticks = 0;
+    let hp = 14;
+    let food = 12;
+    restores.push(stubProps(performance, { now: () => ticks * 600 }));
+    restores.push(stubProps(Inventory, { count: () => 0 }));
+    restores.push(stubProps(Input, { interactNpc: () => true }));
+    restores.push(stubProps(Sustain, { hook: async () => {
+        if (!shouldEatFood('Trout', { hp, maxHp: 20, foodCount: food })) return;
+        hp += foodHealAmount('Trout');
+        food--;
+    } }));
+    restores.push(stubProps(Execution, { delayUntil: async (condition, ms = 6000) => {
+        for (let elapsed = 0; elapsed < ms && !condition(); elapsed += 600) {
+            ticks++;
+            if (ticks % 8 === 0) hp--;
+            if (ticks === hostileTick) npcs = [npc(408, 'Strange plant')];
+        }
+        return condition();
+    } }));
+
+    expect(await RandomEvents.handle(() => {})).toBe(true);
+    expect(ticks).toBe(hostileTick);
+    expect(walks).toEqual([]);
+    hp -= 3;
+    damaged = true;
+    expect(hp).toBeGreaterThan(0);
+    expect(food).toBeLessThan(12);
+    expect(await RandomEvents.handle(() => {})).toBe(true);
+    expect(walks).toHaveLength(2);
 });
 
 test('a plant turning hostile during picking does not flee before damage', async () => {
