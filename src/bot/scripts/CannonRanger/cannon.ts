@@ -6,7 +6,7 @@ import { Locs } from '../../api/locs/Locs.js';
 import { Traversal } from '../../api/walking/Traversal.js';
 import { Game } from '../../api/game/Game.js';
 import Tile from '../../geometry/Tile.js';
-import { CANNON_BASE, CANNON_BARRELS, CANNON_FULL, CANNON_PARTS, CANNON_STAND, CANNONBALL, CAMP_GATE, NULODION_NAME, NULODION_TILE } from './data.js';
+import { CANNON_BASE, CANNON_BARRELS, CANNON_FULL, CANNON_IDS, CANNON_PARTS, CANNON_STAND, CANNONBALL, CAMP_GATE, NULODION_NAME, NULODION_TILE } from './data.js';
 import { FIRE_RECHECK_MS, cannonAt, cannonNear, cannonStage, freeSlots, inCamp, lostCannonOption, shouldPressFire } from './logic.js';
 import type { CannonContext } from './types.js';
 
@@ -35,21 +35,34 @@ export async function pickUpCannon(bot: Bot, cannon = cannonAt(bot.cannonCenter)
         bot.log('cannon: no Pick-up op');
         return false;
     }
+    const tile = cannon.tile();
+    const before = new Map(CANNON_PARTS.map(part => [part, Inventory.count(part)]));
+    const recovered = (): number => CANNON_PARTS.reduce(
+        (sum, part) => sum + Math.max(0, Inventory.count(part) - (before.get(part) ?? 0)),
+        0
+    );
     if (!(await cannon.interact(op))) {
         bot.log('cannon: the Pick-up op did not send');
         return false;
     }
-    const gone = await Execution.delayUntil(() => cannonAt(bot.cannonCenter) === null, 5000);
-    if (gone) {
+    // Why: a recovery pickup happens away from the configured centre, where cannonAt(center) is already null.
+    // Verify the cannon at the clicked tile vanished and the matching parts landed before clearing placedAt.
+    const stillThere = (): boolean => Locs.query()
+        .where(loc => CANNON_IDS.includes(loc.id) && loc.tile().equals(tile))
+        .first() !== null;
+    const settled = await Execution.delayUntil(() => !stillThere() && recovered() >= needed, 5000);
+    if (settled) {
         bot.placedAt = 0;
         // Why: picking up clears the server's ownership, so a refusal from before the pickup must not send the next placement to Nulodion.
         bot.staleCannon = false;
         bot.cannonUnrecoverable = false;
         bot.log('cannon: picked up');
-    } else {
+    } else if (stillThere()) {
         bot.log('cannon: still there after Pick-up');
+    } else {
+        bot.log(`cannon: picked up ${recovered()}/${needed} parts — still waiting for the inventory`);
     }
-    return gone;
+    return settled;
 }
 
 /** Top the cannon up from the pack and return how many balls it took; a full cannon only takes what it fired since the last top-up. */
