@@ -9,6 +9,7 @@ import { Locs } from '../../../locs/Locs.js';
 import { Npcs, talkOp, type Npc } from '../../../npcs/Npcs.js';
 import { Traversal } from '../../../walking/Traversal.js';
 import type { WorldTile } from '../../../../adapter/ClientAdapter.js';
+import { eatAfterRefusal } from './talkRoom.js';
 
 export { talkOp };
 
@@ -199,7 +200,7 @@ export async function afterDialogueAction(advanced: boolean, fallbackTicks: numb
     await Execution.delayTicks(fallbackTicks);
 }
 
-export async function driveDialog(prefer: string[], log: (m: string) => void, gapMs = DIALOG_GAP_MS): Promise<boolean> {
+export async function driveDialog(prefer: string[], log: (m: string) => void, gapMs = DIALOG_GAP_MS, onPage?: (text: string) => void): Promise<boolean> {
     for (let i = 0; i < 120; i++) {
         if (EventSignal.pending()) {
             return false;
@@ -210,6 +211,7 @@ export async function driveDialog(prefer: string[], log: (m: string) => void, ga
             }
         }
         if (ChatDialog.canContinue()) {
+            onPage?.(ChatDialog.texts().join(' '));
             await afterDialogueAction(await ChatDialog.continue(), 1);
             continue;
         }
@@ -262,7 +264,10 @@ export async function talkThrough(npcName: string, prefer: string[], log: (m: st
     if (!(await openDialogue(npcName, log))) {
         return false;
     }
-    return driveDialog(prefer, log, gapMs);
+    const said: string[] = [];
+    const ended = await driveDialog(prefer, log, gapMs, text => said.push(text));
+    await eatAfterRefusal(said, npcName, log);
+    return ended;
 }
 
 // Why: guessing bites: several ogres offer "I have come to kill you" as the alternative.
@@ -289,6 +294,7 @@ export async function talkChoosingBy(
         return false;
     }
     let spoken: string[] = [];
+    const said: string[] = [];
     for (let i = 0; i < 120; i++) {
         if (EventSignal.pending()) {
             return false;
@@ -299,6 +305,7 @@ export async function talkChoosingBy(
             const texts = ChatDialog.texts();
             if (texts.length > 0) {
                 spoken = texts;
+                said.push(texts.join(' '));
             }
         }
         if (ChatDialog.canContinue()) {
@@ -319,5 +326,6 @@ export async function talkChoosingBy(
         }
         await Execution.delayTicks(1);
     }
+    await eatAfterRefusal(said, npcName, log);
     return !ChatDialog.isOpen();
 }
