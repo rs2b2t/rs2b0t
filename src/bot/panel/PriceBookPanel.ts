@@ -594,7 +594,7 @@ export class PriceBookPanel {
             { label: 'Buy', key: 'buy' },
             { label: 'Sell', key: 'sell' },
             { label: 'Cap', key: 'cap' },
-            { label: 'Value cap' },
+            { label: 'Value cap', key: 'valueCap' },
             { label: 'B' },
             { label: 'S' },
             { label: '' }

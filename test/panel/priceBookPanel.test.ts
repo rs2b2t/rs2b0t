@@ -619,6 +619,7 @@ describe('value cap column', () => {
     test('shows n/a without a cap or buy price and updates from buy and cap edits', () => {
         const panel = openPanel();
         expect(panel.root.querySelector('.rs2b0t-pricebook-head')?.textContent).toContain('Value cap');
+        expect(panel.root.querySelector<HTMLButtonElement>('.rs2b0t-pricebook-head button[title="sort by value cap"]')).not.toBeNull();
         expect(valueText(panel, 440)).toBe('n/a');
 
         const cap = panel.root.querySelector<HTMLInputElement>('[data-item="440"] [data-role="cap"]')!;
@@ -649,4 +650,20 @@ describe('value cap column', () => {
         expect(cell.querySelector('input, button, select')).toBeNull();
         panel.close();
     });
+});
+
+
+
+test('value cap header sorts the rows', () => {
+    const panel = openPanel();
+    const rows = PriceBooks.byName('seers')!;
+    PriceBooks.save([{ ...rows, rows: rows.rows.map((row, i) => ({ ...row, cap: i % 2 === 0 ? 10 : 0, mid: (i + 1) * 10 })) }]);
+    panel.open('seers');
+    const button = panel.root.querySelector<HTMLButtonElement>('.rs2b0t-pricebook-head button[title="sort by value cap"]')!;
+    button.click();
+    const sorted = Array.from(panel.root.querySelectorAll<HTMLElement>('.rs2b0t-pricebook-row[data-item]'))
+        .map(row => Number(row.dataset.item));
+    expect(sorted.slice(0, 3)).toEqual([1127, 561, 440]);
+    expect(sorted.slice(3).every(id => panel.root.querySelector(`[data-item="${id}"] [data-role="value-cap"]`)?.textContent === 'n/a')).toBe(true);
+    panel.close();
 });

@@ -128,7 +128,7 @@ export function pickerRows(
     }));
 }
 
-export type SortKey = 'name' | 'category' | 'buy' | 'sell' | 'cap';
+export type SortKey = 'name' | 'category' | 'buy' | 'sell' | 'cap' | 'valueCap';
 export type SortDir = 'asc' | 'desc';
 
 /** Shortest query that may match on its letters alone. */
@@ -173,6 +173,14 @@ export function viewRows(rows: readonly DisplayRow[], shelf: Category | 'All', k
         }
         if (key === 'category') {
             return sign * (a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
+        }
+        if (key === 'valueCap') {
+            const av = valueCap(a);
+            const bv = valueCap(b);
+            if (av === null && bv === null) return a.name.localeCompare(b.name);
+            if (av === null) return 1;
+            if (bv === null) return -1;
+            return sign * (av - bv) || a.name.localeCompare(b.name);
         }
         return sign * (a[key] - b[key]) || a.name.localeCompare(b.name);
     });
