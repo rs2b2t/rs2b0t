@@ -98,6 +98,23 @@ export async function wearKhazard(log: (m: string) => void): Promise<boolean> {
     return ok;
 }
 
+// Why: the barman takes the five coins and gives with a bare `inv_add`, so a full pack drops the brew on the floor, and the disguise has just pushed the combat kit into the pack.
+// Why: the coins that went read as progress, so the watchdog lets the bot order again until the purse is empty.
+
+/** Eats one meal when the pack has no slot for the brew. */
+export async function roomForBrew(log: (m: string) => void): Promise<boolean> {
+    if (Inventory.free() > 0 || held(FA_OBJ.BREW)) {
+        return true;
+    }
+    const food = Inventory.items().find(item => item.actions().includes('Eat'));
+    if (!food || !(await food.interact('Eat')) || !(await Execution.delayUntil(() => Inventory.free() > 0, 3000))) {
+        log('the pack is full and nothing was eaten for a slot; the Khali brew would land on the floor');
+        return false;
+    }
+    log(`ate a ${food.name ?? 'meal'} to make room for the Khali brew`);
+    return true;
+}
+
 /** Refusals are silent, `Equipment.equip` returns a bare false, so a re-picked item burns the run. */
 export const unwearable = new Set<string>();
 
