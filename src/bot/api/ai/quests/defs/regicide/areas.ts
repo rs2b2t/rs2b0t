@@ -124,6 +124,7 @@ export const RG_TILE = {
     LAZY_GUARD: new Tile(2181, 3184, 0),
     CAMP_ENTRANCE: new Tile(2188, 3171, 0),
     CAMP_RETREAT: new Tile(2217, 3166, 0),
+    CAMP_FALLBACK: new Tile(2217, 3163, 0),
     /** The far side of the camp crossing, taking it is what sets `^regicide_entered_camp`. */
     CAMP_INSIDE: new Tile(2188, 3168, 0),
     TYRAS_CAMP: new Tile(2188, 3162, 0),

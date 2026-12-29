@@ -78,19 +78,31 @@ beforeEach(() => {
         pack.push(...Array.from({ length: count }, () => ({ ...source, count: 1 })));
         return count > 0;
     });
-    spyOn(Bank, 'withdrawX').mockResolvedValue(false);
-    spyOn(Equipment, 'equip').mockImplementation(async name => {
-        equips.push(name);
-        const next = pack.find(i => i.name === name);
-        if (!next) return worn.some(i => i.name === name);
+    spyOn(Bank, 'withdrawX').mockImplementation(async (key, count) => {
+        const source = bank.find(i => (typeof key === 'number' ? i.id === key : i.name === key) && i.count > 0);
+        if (!source || pack.length >= 28) return false;
+        const take = Math.min(count, source.count);
+        source.count -= take;
+        pack.push({ ...source, count: take });
+        return true;
+    });
+    const equip = async (key: string | number) => {
+        const matches = (i: InvItemSnapshot) => typeof key === 'number' ? i.id === key : i.name === key;
+        const next = pack.find(matches);
+        if (!next) return worn.some(matches);
+        equips.push(next.name ?? '');
         const slot = next.slot || 3;
         pack = pack.filter(i => i !== next).concat(worn.filter(i => i.slot === slot));
         worn = worn.filter(i => i.slot !== slot).concat({ ...next, slot }); open = false;
         return true;
-    });
+    };
+    spyOn(Equipment, 'equip').mockImplementation(equip);
+    spyOn(Equipment, 'equipById').mockImplementation(equip);
     spyOn(Equipment, 'unequip').mockImplementation(async name => {
         if (open || pack.length >= 28) return false;
-        pack.push(...worn.filter(i => i.name === name)); worn = worn.filter(i => i.name !== name); return true;
+        const index = worn.findIndex(i => typeof name === 'number' ? i.id === name : i.name === name);
+        if (index >= 0) pack.push(...worn.splice(index, 1));
+        return true;
     });
     spyOn(ClueExecutor, 'solveHeldClue').mockResolvedValue('yield');
 });
@@ -104,14 +116,6 @@ function rangedTask(): SolveClue {
         if (!source) return false;
         source.count--;
         pack.push({ ...source, count: 1 });
-        return true;
-    });
-    spyOn(Bank, 'withdrawX').mockImplementation(async (name, count) => {
-        const source = bank.find(i => i.name === name && i.count > 0);
-        if (!source) return false;
-        const take = Math.min(count, source.count);
-        source.count -= take;
-        pack.push({ ...source, count: take });
         return true;
     });
     spyOn(InvItem.prototype, 'interact').mockImplementation(function(this: InvItem, op) {
@@ -185,10 +189,9 @@ test('ranged clue preparation banks bow and arrows for Entrana and restores them
     worn.push({ ...item(892, 'Rune arrow', 500), slot: 13 });
     const task = rangedTask();
     task['host'].wearBestArmour = true;
-    bank.push(item(1163, 'Rune full helm'));
-    const armour = spyOn(Equipment, 'equipById').mockResolvedValue(false);
+    bank.push(item(1163, 'Rune full helm'), item(72, 'Magic shortbow'));
     await task.execute();
-    expect(armour).not.toHaveBeenCalled();
+    expect(Equipment.equipById).not.toHaveBeenCalled();
     bank = bank.filter(i => i.id !== 1163);
     expect(worn).toEqual([]);
     expect(pack.some(i => [861, 892, 1231].includes(i.id))).toBe(false);
@@ -198,6 +201,7 @@ test('ranged clue preparation banks bow and arrows for Entrana and restores them
     await task.execute();
     expect(worn.find(i => i.slot === 3)?.id).toBe(861);
     expect(worn.find(i => i.slot === 13)?.count).toBe(500);
+    expect(bank.find(i => i.id === 72)?.count).toBe(1);
     expect(bank.find(i => i.id === 1231)?.count).toBe(1);
     expect(ClueExecutor.solveHeldClue).toHaveBeenCalledTimes(2);
 });
@@ -215,7 +219,7 @@ test('JiveDragons ranged clues keep the configured bow and ammunition instead of
         expect(ClueExecutor.solveHeldClue).toHaveBeenCalledTimes(1);
         expect(ClueExecutor.solveHeldClue).toHaveBeenCalledWith(expect.any(Function), expect.any(Function), {
             weapon: 'Magic shortbow', ammo: 'Rune arrow', quantity: 500, mode: 1
-        }, undefined, true);
+        }, undefined, true, undefined);
         expect(worn.find(i => i.slot === 3)?.id).toBe(861);
         expect(worn.find(i => i.slot === 13)?.count).toBe(500);
         expect(bank.find(i => i.id === 1231)?.count).toBe(1);
@@ -349,27 +353,21 @@ test.each([0, 23])('banks every equipment slot for Entrana with %s extra invento
     pack[0] = { ...clue, id: 3579 };
     pack.push(...Array.from({ length: extra }, () => item(379, 'Lobster')));
     const outfit = [
-        { ...bow, slot: 3 }, { ...item(1127, 'Rune platebody'), slot: 4 },
-        { ...item(1061, 'Leather boots'), slot: 10 }, { ...item(1033, 'Zamorak robe'), slot: 7 },
+        { ...bow, slot: 3 }, { ...item(544, "Monk's robe"), slot: 4 },
+        { ...item(1061, 'Leather boots'), slot: 10 }, { ...item(542, "Monk's robe"), slot: 7 },
         { ...item(1731, 'Amulet of power'), slot: 2 }, { ...item(1635, 'Gold ring'), slot: 12 },
         { ...item(1007, 'Cape'), slot: 1 }, { ...item(882, 'Bronze arrow', 100), slot: 13 }
     ];
     worn = outfit.map(i => ({ ...i }));
-    spyOn(Equipment, 'equip').mockImplementation(async name => {
-        open = false;
-        const next = pack.find(i => i.name === name);
-        if (!next) return worn.some(i => i.name === name);
-        const slot = outfit.find(i => i.name === name)?.slot ?? 3;
-        pack = pack.filter(i => i !== next).concat(worn.filter(i => i.slot === slot));
-        worn = worn.filter(i => i.slot !== slot).concat({ ...next, slot });
+    spyOn(reader, 'equipment').mockImplementation(() => worn.map(i => ({ ...i, ops: ['Remove'] })));
+    spyOn(Equipment, 'unequip').mockRestore();
+    spyOn(Input, 'invButton').mockImplementation((id, slot) => {
+        const index = worn.findIndex(i => i.id === id && i.slot === slot);
+        if (open || index < 0) return false;
+        pack.push(...worn.splice(index, 1));
         return true;
     });
-    spyOn(Bank, 'withdrawX').mockImplementation(async (name, count) => {
-        const source = bank.find(i => i.name === name && i.count >= count);
-        if (!source || pack.length >= 28) return false;
-        source.count -= count; pack.push({ ...source, count });
-        return true;
-    });
+    bank.push(item(1019, 'Cape'));
     const task = new SolveClue(host);
     let reachedEntrana = false;
     spyOn(ClueExecutor, 'solveHeldClue').mockImplementation(async () => {
@@ -383,7 +381,8 @@ test.each([0, 23])('banks every equipment slot for Entrana with %s extra invento
     });
     await task.execute();
     expect(reachedEntrana).toBe(true);
-    expect(worn.map(i => [i.name, i.count]).sort()).toEqual(outfit.map(i => [i.name, i.count]).sort());
+    expect(worn.map(i => [i.id, i.count]).sort()).toEqual(outfit.map(i => [i.id, i.count]).sort());
+    expect(bank.find(i => i.id === 1019)?.count).toBe(1);
     expect(task.validate()).toBe(false);
 });
 
@@ -457,7 +456,7 @@ test('keeps restoration pending after a partial ammunition withdrawal', async ()
     worn.push({ ...item(882, 'Bronze arrow', 100), slot: 13 });
     const task = new SolveClue(host);
     spyOn(Bank, 'withdrawX').mockImplementation(async (name, count) => {
-        const source = bank.find(i => i.name === name && i.count > 0);
+        const source = bank.find(i => (typeof name === 'number' ? i.id === name : i.name === name) && i.count > 0);
         if (!source) return false;
         const taken = Math.min(count, 50, source.count);
         source.count -= taken;
@@ -991,7 +990,7 @@ test('bank reset rebuilds a full hard-clue pack with twelve Sharks and preserves
     spyOn(ClueExecutor, 'solveHeldClue').mockImplementation(async () => ++solves === 1 ? 'reset-needed' : 'yield');
     await task.execute();
     const remembered = [...task['strippedGear']];
-    expect(remembered).toContain('Magic shortbow');
+    expect(remembered).toContainEqual({ name: 'Magic shortbow', key: 861, count: 1 });
     while (pack.length < 28) pack.push(item(536, 'Dragon bones'));
     await task.execute();
     expect(solves).toBe(2);

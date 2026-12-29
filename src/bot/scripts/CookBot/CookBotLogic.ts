@@ -3,19 +3,20 @@ import { FIRE_SPOTS, localFirePlot, type FirePlot } from '../../api/firemaking/F
 
 export interface PackItem {
     readonly name: string | null;
+    readonly noted?: boolean;
 }
 
-function matches(name: string | null, pattern: string): boolean {
-    return name !== null && name.toLowerCase().includes(pattern.trim().toLowerCase());
+function matches({ name, noted }: PackItem, pattern: string): boolean {
+    return !noted && name !== null && name.toLowerCase().includes(pattern.trim().toLowerCase());
 }
 
 export function countRaw(items: readonly PackItem[], pattern: string): number {
-    return items.filter(i => matches(i.name, pattern)).length;
+    return items.filter(i => matches(i, pattern)).length;
 }
 
 export function lastRawIndex(items: readonly PackItem[], pattern: string): number {
     for (let i = items.length - 1; i >= 0; i--) {
-        if (matches(items[i].name, pattern)) {
+        if (matches(items[i], pattern)) {
             return i;
         }
     }

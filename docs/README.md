@@ -28,6 +28,7 @@ pure Lost City or 2004scape projects and is not maintained for those targets.
 | [Quests](QUESTS.md) | [engine](reference/quest-engine.md), [provisioning](reference/quest-provisioning.md), [primitives](reference/quest-primitives.md), [eligibility](reference/quest-eligibility.md), [adding one](how-to/add-a-quest.md) |
 | [Clue scrolls](CLUES.md) | [database](reference/clues-database.md), [mechanics](reference/clues-mechanics.md), [host yielding](decisions/clue-host-yielding.md), [tracing a failure](how-to/trace-a-clue-failure.md) |
 | [MultiBox](MULTIBOX.md) | the wall, then [reference](reference/multibox.md), [telemetry honesty](decisions/multibox-telemetry-honesty.md) and [diagnosis](how-to/diagnose-multibox.md) |
+| [MarketMaker pricing](how-to/market-prices.md) | Use recent trades to update Seers Market quotes |
 | [Bundled scripts](SCRIPTS.md) | catalog of the shipped bots and their settings (generated), [grinding herblore secondaries](how-to/grind-herblore-secondaries.md) |
 | [Shades of Mortton](how-to/run-shades-of-mortton.md) | Fiyr shades, magic pyres, silver chests and renewable supplies |
 | [AccountLeveler methods](ACCOUNT_LEVELER_METHODS.md) | training thresholds, equipment, shops, resource dependencies and fallbacks |

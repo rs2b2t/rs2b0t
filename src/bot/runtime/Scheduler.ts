@@ -1,3 +1,4 @@
+import { bus } from '../api/events/EventBus.js';
 import { BotHost } from './BotHost.js';
 import { ScriptAborted, ScriptContext, type Waiter, type WaiterSpec } from './ScriptContext.js';
 
@@ -89,6 +90,7 @@ class SchedulerImpl {
             ctx.nextLoopAt += shift;
             ctx.progress();
             this.gapShifts++;
+            if (ctx.loopHeldAt === null) bus.emit('script.loopResumed', { heldMs: shift, event: null });
             ctx.addLog(
                 'warn',
                 `frame gap of ${(gap / 1000).toFixed(1)}s (throttled tab or system sleep) — shifted timers to compensate`

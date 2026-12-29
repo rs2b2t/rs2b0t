@@ -18,6 +18,7 @@ function fixture(settings: Record<string, boolean | number> = { useSuperAttack: 
     spyOn(Bank, 'count').mockImplementation(name => state.bank.get(name) ?? 0);
     spyOn(Bank, 'setNoteMode').mockResolvedValue(undefined);
     const withdraw = spyOn(Bank, 'withdrawX').mockImplementation(async (name, count) => {
+        if (typeof name !== 'string') return false;
         const qty = Math.min(count, state.bank.get(name) ?? 0, 28 - state.pack.length);
         state.pack.push(...Array(qty).fill(name));
         state.bank.set(name, (state.bank.get(name) ?? 0) - qty);
@@ -190,4 +191,100 @@ test('large potion targets preserve slots reserved for food', async () => {
     await potions.restock(10);
     expect(withdraw).toHaveBeenCalledWith('Super strength(3)', 13);
     expect(state.pack).toHaveLength(18);
+});
+
+test('ArdyMassacre refills a missing boost only when it is time to drink again and combat has ended', async () => {
+    const { default: ArdyMassacre, SETTINGS } = await import('#/bot/scripts/ArdyMassacre/ArdyMassacre.js');
+    const { Sustain } = await import('#/bot/api/sustain/Sustain.js');
+    const { state } = fixture();
+    state.pack = ['Shark', 'Super attack(1)', 'Super strength(1)'];
+    const fighting = spyOn(Game, 'inCombat').mockReturnValue(false);
+    spyOn(Game, 'ingame').mockReturnValue(true);
+    spyOn(Game, 'tile').mockReturnValue({ x: 2661, z: 3306, level: 0 });
+    spyOn(Skills, 'xp').mockReturnValue(0);
+    spyOn(Sustain, 'set').mockImplementation(() => {});
+    const bot = new ArdyMassacre();
+    bot.settings = new SettingsBag({ superAttackCount: 10, superStrengthCount: 9, foodWithdraw: 14 });
+    bot.bindLog(() => {});
+    try {
+        await bot.onStart();
+        expect(SETTINGS.foodWithdraw.default).toBe(4);
+        expect(bot.potions.plans.map(p => p.want)).toEqual([10, 9]);
+        expect(bot.settings.num('foodWithdraw')).toBe(5);
+        bot.needsKit = false;
+        const bank = bot['tasks'].find(task => task.label === 'Bank run')!;
+        expect(bank.validate()).toBe(false);
+        expect(await bot.potions.sip()).toBe(true);
+        state.tick += 10;
+        state.levels.attack = 89;
+        expect(bank.validate()).toBe(false);
+        state.levels.attack = 88;
+        fighting.mockReturnValue(true);
+        expect(bank.validate()).toBe(false);
+        fighting.mockReturnValue(false);
+        expect(bank.validate()).toBe(true);
+        await bot.potions.restock();
+        expect(bank.validate()).toBe(false);
+        state.bank.set('Super attack(3)', 10);
+        await bot.potions.restock();
+        expect(state.pack.filter(name => name === 'Super attack(3)')).toHaveLength(10);
+        expect(bank.validate()).toBe(false);
+        state.pack[2] = 'Vial';
+        state.levels.strength = 91;
+        expect(bank.validate()).toBe(false);
+        state.levels.strength = 80;
+        expect(bank.validate()).toBe(true);
+    } finally { bot.disposeSubscriptions(); }
+});
+
+test('a full pack or an unconfirmed potion withdrawal cannot trigger back-to-back bank trips', async () => {
+    const { state, potions, withdraw } = fixture({ useSuperAttack: true });
+    state.pack = Array(28).fill('Shark');
+    state.bank.set('Super attack(3)', 20);
+    await potions.restock();
+    expect(potions.refillDue()).toBeNull();
+    state.pack = [];
+    withdraw.mockResolvedValueOnce(false);
+    await potions.restock();
+    expect(potions.refillDue()).toBeNull();
+    await potions.restock();
+    state.pack = [];
+    expect(potions.refillDue()?.potion.skill).toBe('attack');
+});
+
+test('ArdyMassacre trims old food and excess bottles before topping up the new load', async () => {
+    const { default: ArdyMassacre } = await import('#/bot/scripts/ArdyMassacre/ArdyMassacre.js');
+    const { Sustain } = await import('#/bot/api/sustain/Sustain.js');
+    const { Equipment } = await import('#/bot/api/equipment/Equipment.js');
+    const { Quests } = await import('#/bot/api/ui/questlog/Quests.js');
+    const { state } = fixture();
+    state.pack = [...Array(14).fill('Shark'), 'Super attack(1)', ...Array(5).fill('Super attack(3)')];
+    state.bank.set('Super strength(3)', 12);
+    const ids = new Map([['Shark', 385], ['Super attack(1)', 149], ['Super attack(3)', 145], ['Super strength(3)', 157]]);
+    const item = (name: string, slot: number) => new InvItem({ id: ids.get(name) ?? 1333, name, slot, count: 1, comId: 3214, ops: [] });
+    spyOn(Inventory, 'items').mockImplementation(() => state.pack.map(item));
+    spyOn(Game, 'ingame').mockReturnValue(true);
+    spyOn(Game, 'tile').mockReturnValue({ x: 2661, z: 3306, level: 0 });
+    spyOn(Skills, 'xp').mockReturnValue(0);
+    spyOn(Sustain, 'set').mockImplementation(() => {});
+    spyOn(Equipment, 'items').mockReturnValue([item('Rune scimitar', 3)]);
+    spyOn(Equipment, 'contains').mockReturnValue(true);
+    spyOn(Quests, 'all').mockReturnValue([]);
+    spyOn(Bank, 'waitReady').mockResolvedValue(true);
+    spyOn(Bank, 'backpackReady').mockResolvedValue(true);
+    spyOn(Bank, 'items').mockReturnValue([]);
+    spyOn(Bank, 'depositAllMatching').mockResolvedValue(undefined);
+    const deposit = spyOn(Bank, 'depositXById').mockImplementation(async (id, count) => {
+        state.pack = state.pack.filter(name => ids.get(name) !== id || count-- <= 0);
+        return true;
+    });
+    const bot = new ArdyMassacre();
+    bot.bindLog(() => {});
+    try {
+        await bot.onStart();
+        expect(await bot.prepareKit()).toMatchObject({ food: 'Shark' });
+        expect(deposit.mock.calls).toEqual([[385, 10], [149, 1]]);
+        await bot.potions.restock();
+        expect(state.pack).toEqual([...Array(4).fill('Shark'), ...Array(5).fill('Super attack(3)'), ...Array(5).fill('Super strength(3)')]);
+    } finally { bot.disposeSubscriptions(); }
 });
