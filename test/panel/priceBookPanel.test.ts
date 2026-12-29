@@ -610,3 +610,43 @@ describe('transferring books', () => {
         expect(PriceBooks.all()).toEqual(before);
     });
 });
+
+
+describe('value cap column', () => {
+    const valueText = (panel: PriceBookPanel, id: number): string =>
+        panel.root.querySelector(`[data-item="${id}"] [data-role="value-cap"]`)?.textContent ?? '';
+
+    test('shows n/a without a cap or buy price and updates from buy and cap edits', () => {
+        const panel = openPanel();
+        expect(panel.root.querySelector('.rs2b0t-pricebook-head')?.textContent).toContain('Value cap');
+        expect(valueText(panel, 440)).toBe('n/a');
+
+        const cap = panel.root.querySelector<HTMLInputElement>('[data-item="440"] [data-role="cap"]')!;
+        cap.value = '500';
+        cap.dispatchEvent(new Event('change'));
+        expect(valueText(panel, 440)).toBe('45K');
+
+        const buy = panel.root.querySelector<HTMLInputElement>('[data-item="440"] [data-role="buy"]')!;
+        buy.value = '80';
+        buy.dispatchEvent(new Event('change'));
+        expect(valueText(panel, 440)).toBe('40K');
+
+        const zero = panel.root.querySelector<HTMLInputElement>('[data-item="440"] [data-role="buy"]')!;
+        zero.value = '0';
+        zero.dispatchEvent(new Event('change'));
+        expect(valueText(panel, 440)).toBe('n/a');
+
+        const clearBuy = panel.root.querySelector<HTMLButtonElement>('[data-item="440"] [data-action="clear-buy"]')!;
+        clearBuy.click();
+        expect(valueText(panel, 440)).toBe('45K');
+        panel.close();
+    });
+
+    test('is read-only text, not an editable control', () => {
+        const panel = openPanel();
+        const cell = panel.root.querySelector('[data-item="440"] [data-role="value-cap"]')!;
+        expect(cell.tagName).toBe('SPAN');
+        expect(cell.querySelector('input, button, select')).toBeNull();
+        panel.close();
+    });
+});

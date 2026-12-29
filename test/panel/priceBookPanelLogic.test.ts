@@ -16,6 +16,7 @@ import {
     seedMid,
     setMaxTradeValue,
     setSide,
+    valueCap,
     matchesFilter,
     viewRows,
     type DisplayRow
@@ -34,6 +35,15 @@ const BOOK: PriceBook = {
     maxTradeValue: 500_000,
     rows: [{ id: 440, mid: 20, cap: 5000, buying: true, selling: true }]
 };
+
+describe('valueCap', () => {
+    test('multiplies buy price by cap and returns null when either is missing', () => {
+        expect(valueCap({ buy: 18, cap: 5000 })).toBe(90_000);
+        expect(valueCap({ buy: 0, cap: 5000 })).toBeNull();
+        expect(valueCap({ buy: 18, cap: 0 })).toBeNull();
+        expect(valueCap({ buy: 0, cap: 0 })).toBeNull();
+    });
+});
 
 describe('displayRows', () => {
     test('resolves gp and flags nothing pinned', () => {

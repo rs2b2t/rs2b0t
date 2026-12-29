@@ -22,6 +22,14 @@ export interface DisplayRow {
 }
 
 // Why: an override shows verbatim even when invalid; resolvePrices clamps sell to buy+1 for the trading path, and echoing that clamp back would replace the number the operator typed.
+/** Value of filling the buy cap: buy price times stock cap, or null when either is absent. */
+export function valueCap(row: Pick<DisplayRow, 'buy' | 'cap'>): number | null {
+    if (row.buy <= 0 || row.cap <= 0) {
+        return null;
+    }
+    return row.buy * row.cap;
+}
+
 export function displayRows(book: PriceBook, cat: Catalog): DisplayRow[] {
     return book.rows.map(row => {
         const { buy, sell } = resolvePrices(book, row);

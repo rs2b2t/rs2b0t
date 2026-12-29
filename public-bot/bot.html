@@ -638,7 +638,7 @@
 
         .rs2b0t-pricebook-row {
             display: grid;
-            grid-template-columns: 34px minmax(0, 1fr) 74px 74px 74px 84px 30px 30px 26px;
+            grid-template-columns: 34px minmax(0, 1fr) 74px 74px 74px 84px 84px 30px 30px 26px;
             align-items: center;
             gap: 6px;
             padding: 2px 4px;
@@ -665,13 +665,20 @@
         }
 
         /* Align price columns and centre the toggles over their buttons. */
-        .rs2b0t-pricebook-head .rs2b0t-pricebook-cell:nth-child(n+3):nth-child(-n+6) {
+        .rs2b0t-pricebook-head .rs2b0t-pricebook-cell:nth-child(n+3):nth-child(-n+7) {
             justify-content: flex-end;
         }
 
-        .rs2b0t-pricebook-head .rs2b0t-pricebook-cell:nth-child(7),
-        .rs2b0t-pricebook-head .rs2b0t-pricebook-cell:nth-child(8) {
+        .rs2b0t-pricebook-head .rs2b0t-pricebook-cell:nth-child(8),
+        .rs2b0t-pricebook-head .rs2b0t-pricebook-cell:nth-child(9) {
             justify-content: center;
+        }
+
+        .rs2b0t-pricebook-value-cap {
+            justify-content: flex-end;
+            font-size: 11px;
+            color: #aaa;
+            white-space: nowrap;
         }
 
         .rs2b0t-pricebook-row:nth-of-type(even) {
