@@ -1,5 +1,5 @@
 import { MarketOfferMenu } from './MarketOfferMenu.js';
-import { MarketSearchInput, SEARCH_FIELD } from './MarketSearchInput.js';
+import { MarketSearchInput, SEARCH_ACK, SEARCH_CHAT, SEARCH_FIELD, SEARCH_RESULTS } from './MarketSearchInput.js';
 import { playWave, setWaveVolume } from '#/client/3rdparty/audio.js';
 import { stopMidi, setMidiVolume, playMidi } from '#/client/3rdparty/tinymidipcm.js';
 import { audioEnabled } from '#/client/config/audio.js';
@@ -2749,14 +2749,16 @@ export class Client extends GameShell {
         this.lastOverComId = 0;
 
         if (this.mouseX > 17 && this.mouseY > 357 && this.mouseX < 496 && this.mouseY < 453) {
-            if (this.chatModalId !== -1) {
+            if (this.marketChat !== -1) {
+                this.addComponentOptions(IfType.list[this.marketChat], this.mouseX, this.mouseY, 17, 357, 0);
+            } else if (this.chatModalId !== -1) {
                 this.addComponentOptions(IfType.list[this.chatModalId], this.mouseX, this.mouseY, 17, 357, 0);
             } else if (this.mouseY < 434 && this.mouseX < 426) {
                 this.addChatOptions(this.mouseX - 17, this.mouseY - 357);
             }
         }
 
-        if (this.chatModalId !== -1 && this.lastOverComId !== this.overChatComId) {
+        if ((this.marketChat !== -1 || this.chatModalId !== -1) && this.lastOverComId !== this.overChatComId) {
             this.redrawChat = true;
             this.overChatComId = this.lastOverComId;
         }
@@ -3125,6 +3127,9 @@ export class Client extends GameShell {
     }
 
     private static readonly NEXTGEN_MARKET_SEARCH = 243;
+    private marketChat = -1;
+    private marketQuery: string | null = null;
+    private marketResults = -1;
     private readonly marketOffers = process.env.RS2B0T_TARGET === 'nextgen' ? new MarketOfferMenu() : undefined;
     private readonly marketSearchInput = process.env.RS2B0T_TARGET === 'nextgen' ? new MarketSearchInput((query, item) => {
         this.out.p1Enc(Client.NEXTGEN_MARKET_SEARCH);
@@ -3147,7 +3152,11 @@ export class Client extends GameShell {
             this.out.p1Enc(ClientProt.IF_BUTTON);
             this.out.p2(shortcut);
         }
+        const lastSearch = this.marketChat;
         this.marketSearchInput?.sync(IfType.list, this.mainModalId, this.dialogInputOpen);
+        this.marketChat = this.marketSearchInput?.chat ?? -1;
+        if (this.marketChat !== lastSearch) this.marketResults = -1;
+        if (this.marketChat !== -1 || lastSearch !== -1) this.redrawChat = true;
         Client.cyclelogic4++;
         if (Client.cyclelogic4 > 192) {
             Client.cyclelogic4 = 0;
@@ -4147,7 +4156,7 @@ export class Client extends GameShell {
             this.redrawSide = false;
         }
 
-        if (this.chatModalId === -1) {
+        if (this.marketChat === -1 && this.chatModalId === -1) {
             this.chatInterface.scrollPos = this.chatScrollHeight - this.chatScrollPos - 77;
 
             if (this.mouseX > 448 && this.mouseX < 560 && this.mouseY > 332) {
@@ -9868,6 +9877,7 @@ export class Client extends GameShell {
             let childX: number = com.childX[i] + x;
             let childY: number = com.childY[i] + y - scrollPosition;
             const child: IfType = IfType.list[com.children[i]];
+            if (this.marketSearchInput && child.clientCode === SEARCH_CHAT) continue;
 
             childX += child.x;
             childY += child.y;
@@ -10160,6 +10170,7 @@ export class Client extends GameShell {
             let childY: number = com.childY[i] + y - scrollY;
 
             const child: IfType = IfType.list[com.children[i]];
+            if (this.marketSearchInput && child.clientCode === SEARCH_CHAT) continue;
             childX += child.x;
             childY += child.y;
 
@@ -11356,6 +11367,22 @@ export class Client extends GameShell {
         } else if (this.dialogInputOpen) {
             this.b12?.centreString('Enter amount:', 239, 40, Colour.BLACK);
             this.b12?.centreString(this.dialogInput + '*', 239, 60, Colour.DARKBLUE);
+        } else if (this.marketChat !== -1) {
+            const chat = IfType.list[this.marketChat];
+            const ack = chat.children?.find(id => IfType.list[id].clientCode === SEARCH_ACK);
+            const query = ack === undefined ? null : IfType.list[ack].text;
+            for (const id of chat.children ?? []) {
+                const layer = IfType.list[id];
+                if (layer.clientCode !== SEARCH_RESULTS) continue;
+                const rows = (layer.children ?? []).filter(child => !IfType.list[child].hide);
+                const icon = rows.length ? IfType.list[rows[0]].children?.[0] : undefined;
+                const first = icon === undefined ? -1 : IfType.list[icon]?.linkObjType?.[0] ?? -1;
+                if (query !== this.marketQuery || first !== this.marketResults) layer.scrollPos = 0;
+                this.marketQuery = query;
+                this.marketResults = first;
+                layer.scrollHeight = Math.max(layer.height, Math.ceil(rows.length / 3) * 38);
+            }
+            this.drawInterface(chat, 0, 0, 0);
         } else if (this.tutComMessage) {
             this.b12?.centreString(this.tutComMessage, 239, 40, Colour.BLACK);
             this.b12?.centreString('Click to continue', 239, 60, Colour.DARKBLUE);
