@@ -41,6 +41,9 @@ both clients in a temporary Chrome profile without signing in.
 
 ## Connect a custom NextGen client
 
+If you can open the Grand Exchange but can't search for items, send your
+agent the [custom client search guide](nextgen-ge-search.md).
+
 A standalone client needs revision **291**. Use the v1 game files at
 `https://v1.rs2b2t.com`, including `/crc` and `/client/client.js`. Open
 `wss://v1.rs2b2t.com/rs2b0t/socket` for game and cache connections. The
