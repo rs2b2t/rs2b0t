@@ -67,6 +67,16 @@ test('unknown label falls back to the first method', () => {
     expect(resolveFishMethod('nonsense')).toBe(FISHING_METHODS[0]);
 });
 
+test('every method declares its raw catch products', () => {
+    expect(resolveFishMethod('Fly fishing — trout/salmon').products).toEqual(['Raw trout', 'Raw salmon']);
+    expect(resolveFishMethod('Bait rod — pike').products).toEqual(['Raw pike']);
+    expect(resolveFishMethod('Oily rod — lava eel').products).toEqual(['Raw lava eel']);
+    for (const m of FISHING_METHODS) {
+        expect(m.products.length, m.name).toBeGreaterThan(0);
+        expect(m.products.every(name => name.startsWith('Raw ')), m.name).toBe(true);
+    }
+});
+
 test('every method declares gear pieces with min/restock', () => {
     for (const m of FISHING_METHODS) {
         expect(m.gear.length, m.name).toBeGreaterThan(0);
