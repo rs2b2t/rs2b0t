@@ -9,7 +9,7 @@ import { Inventory } from '../../api/inventory/Inventory.js';
 import { Trade } from '../../api/trade/Trade.js';
 import { Traversal } from '../../api/walking/Traversal.js';
 import { PriceBooks } from '../../api/market/bookStore.js';
-import { clientName, displayName, liveCatalog, notedId, unnotedId, type Catalog } from '../../api/market/catalog.js';
+import { clientName, displayName, liveCatalog, notedId, resolveByName, unnotedId, type Catalog } from '../../api/market/catalog.js';
 import {
     CHAT_LIMIT,
     formatAmbiguous,
@@ -36,10 +36,13 @@ import { discoverPrices, learnedBook, SIGNAL_KEY, STALE_MS, type MarketSignals }
 import { Supervisor } from '../../runtime/Supervisor.js';
 import { SettingsStore, type SettingsSchema } from '../../runtime/Settings.js';
 import {
+    advertisedRows,
     advertiseDue,
     decideBeat,
     Desk,
     clockOf,
+    clearOpportunities,
+    CLEAR_QUOTE_TTL_MS,
     dealLine,
     dealOf,
     dealTotals,
@@ -51,10 +54,15 @@ import {
     settleRuns,
     freshChatLines,
     listedRows,
+    netWorth,
+    parseTradingAdvertisement,
     RateLimiter,
     resolveQuote,
     tradeIsStalled,
     sideSignature,
+    worthChangePerHour,
+    type ClearOpportunity,
+    type CompetitorQuote,
     type Deal,
     type Window } from './marketMakerLogic.js';
 
@@ -105,6 +113,12 @@ const TRADE_GONE_MS = 3_000;
 const OPEN_WAIT_MS = 10_000;
 /** Backoff after a failed bank trip to prevent immediate revalidation. */
 const BANK_BACKOFF_MS = 30_000;
+/** Time to wait for another MarketMaker to answer a clearing request before moving on. */
+const CLEAR_REPLY_MS = 45_000;
+/** Time allowed for a clearing trade window to appear after the request. */
+const CLEAR_OPEN_MS = 30_000;
+/** Cooldown after one clearing attempt with a seller and item. */
+const CLEAR_COOLDOWN_MS = 60_000;
 
 export const MARKET_MAKER_SETTINGS: SettingsSchema = {
     priceBook: {
@@ -181,6 +195,21 @@ interface PendingLine {
 
 type Accepted = { give: Map<number, number>; get: Map<number, number> };
 
+interface ClearOrder extends ClearOpportunity {
+    stage: 'prepare' | 'ask' | 'request' | 'window' | 'confirm' | 'settle';
+    startedAt: number;
+    askedAt: number;
+    requestedAt: number;
+    ready: boolean;
+    failed?: string;
+    offeredQty: number;
+    stillBeats: number;
+    lastSig: string;
+    accepted: Accepted | null;
+    expectedReceipt?: { id: number; expected: number }[];
+    closedAt?: number;
+}
+
 export default class MarketMaker extends TaskBot {
     override loopDelay = 600;
 
@@ -223,6 +252,11 @@ export default class MarketMaker extends TaskBot {
     private sortOwed = false;
     private advertiseCursor = 0;
     private advertCycle = 0;
+    private readonly competitorQuotes = new Map<string, CompetitorQuote>();
+    private readonly clearCool = new Map<string, number>();
+    private readonly clearFailedPairs = new Set<string>();
+    private clearing: ClearOrder | null = null;
+    private startWorth = 0;
 
     private status = 'starting';
     private startedAt = Date.now();
@@ -279,6 +313,7 @@ export default class MarketMaker extends TaskBot {
             ScriptRunner.fail('bank unreadable');
             return;
         }
+        this.startWorth = this.currentWorth();
         if (this.settings.bool('discoverPrices')) {
             this.baseBook = this.book;
             this.refreshPrices(true);
@@ -291,6 +326,7 @@ export default class MarketMaker extends TaskBot {
             new Restock(this),
             new Settle(this),
             new Advertise(this),
+            new ClearMarket(this),
             new Listen(this)
         );
     }
@@ -371,7 +407,14 @@ export default class MarketMaker extends TaskBot {
         const now = Date.now();
         for (const line of this.freshChat()) {
             const from = bareName(line.username);
-            if (from.length === 0 || sameName(from, me) || this.blocked(from)) {
+            if (from.length === 0 || sameName(from, me)) {
+                continue;
+            }
+            if (PUBLIC_CHAT_TYPES.has(line.type)) {
+                this.noteCompetitorAd(from, line.text, now);
+                this.noteClearingReply(from, line.text);
+            }
+            if (this.blocked(from)) {
                 continue;
             }
             if (line.type === TRADE_REQUEST_TYPE) {
@@ -387,6 +430,101 @@ export default class MarketMaker extends TaskBot {
             }
             this.handleCommand(from, line.text);
         }
+    }
+
+    private noteCompetitorAd(seller: string, text: string, now: number): void {
+        const rows = parseTradingAdvertisement(text, this.cat);
+        if (rows.length === 0) return;
+        this.competitorQuotes.set(seller.trim().toLowerCase(), { seller, atMs: now, rows });
+    }
+
+    private noteClearingReply(seller: string, text: string): void {
+        const order = this.clearing;
+        if (!order || !sameName(seller, order.seller)) return;
+        if (/trade me/i.test(text)) {
+            order.ready = true;
+            return;
+        }
+        if (/could not get your|i have no /i.test(text)) {
+            order.failed = text;
+        }
+    }
+
+    /** Clear the aged quotes and return the best crossed price another MarketMaker is advertising. */
+    nextClear(now = Date.now()): ClearOpportunity | null {
+        for (const [key, quote] of this.competitorQuotes) {
+            if (now - quote.atMs > CLEAR_QUOTE_TTL_MS) this.competitorQuotes.delete(key);
+        }
+        const opportunities = clearOpportunities({
+            book: this.activeBook(),
+            quotes: this.competitorQuotes.values(),
+            nowMs: now,
+            ttlMs: CLEAR_QUOTE_TTL_MS,
+            held: id => this.stocked(id),
+            coins: Math.min(this.coinFloat, this.packCoins() + this.ledger.held(this.coinId)),
+            maxTradeValue: this.activeBook().maxTradeValue,
+            self: reader.localPlayerName() ?? '',
+            blocked: name => this.blocked(name)
+        });
+        return opportunities.find(opp => {
+            const key = this.clearKey(opp.seller, opp.itemId, opp.side);
+            return !this.clearFailedPairs.has(this.clearPairKey(opp.seller, opp.itemId)) && (this.clearCool.get(key) ?? 0) <= now;
+        }) ?? null;
+    }
+
+    clearKey(seller: string, itemId: number, side: 'buy' | 'sell'): string {
+        return `${seller.trim().toLowerCase()}|${itemId}|${side}`;
+    }
+
+    clearPairKey(seller: string, itemId: number): string {
+        return `${seller.trim().toLowerCase()}|${itemId}`;
+    }
+
+    clearPairsBlocked(): ReadonlySet<string> {
+        return this.clearFailedPairs;
+    }
+
+    cooldownClear(order: Pick<ClearOrder, 'seller' | 'itemId' | 'side'>, now = Date.now()): void {
+        this.clearCool.set(this.clearKey(order.seller, order.itemId, order.side), now + CLEAR_COOLDOWN_MS);
+    }
+
+    hasClearing(): boolean {
+        return this.clearing !== null;
+    }
+
+    clearingOrder(): ClearOrder | null {
+        return this.clearing;
+    }
+
+    startClearing(opp: ClearOpportunity): void {
+        this.clearing = {
+            ...opp,
+            stage: 'prepare',
+            startedAt: Date.now(),
+            askedAt: 0,
+            requestedAt: 0,
+            ready: false,
+            offeredQty: 0,
+            stillBeats: 0,
+            lastSig: '',
+            accepted: null,
+            expectedReceipt: undefined,
+            closedAt: undefined
+        };
+        this.log(`clearing market: ${opp.side === 'buy' ? 'buy' : 'sell'} ${opp.qty} ${displayName(this.cat, opp.itemId)} ${opp.side === 'buy' ? 'from' : 'to'} ${opp.seller} at ${formatGp(opp.price)}`);
+        this.setStatus(`clearing ${displayName(this.cat, opp.itemId)} with ${opp.seller}`);
+    }
+
+    async abortClearing(reason: string): Promise<void> {
+        const order = this.clearing;
+        if (!order) return;
+        if (Trade.active()) await Trade.decline();
+        this.cooldownClear(order);
+        this.clearFailedPairs.add(this.clearPairKey(order.seller, order.itemId));
+        this.log(`clearing market ${order.seller} ${displayName(this.cat, order.itemId)} stopped: ${reason}; blocking that account and item`);
+        this.clearing = null;
+        this.desk.close();
+        this.tradeClosedAt = null;
     }
 
     // Shared task state.
@@ -578,6 +716,16 @@ export default class MarketMaker extends TaskBot {
         return Inventory.countById(this.coinId);
     }
 
+    currentWorth(): number {
+        const book = this.activeBook();
+        const cash = this.packCoins() + this.ledger.held(this.coinId);
+        return netWorth(book, cash, id => id === this.coinId ? 0 : this.ledger.held(id) + this.packCount(id));
+    }
+
+    startNetWorth(): number {
+        return this.startWorth;
+    }
+
     /** What the bot can hand over and pay with now: the pack, plus whatever is already on our own side. */
     // Why: an item in the offer has left the pack view, so counting the pack alone makes the bot appraise itself as empty the moment it puts something up, owe nothing, and wait out the window.
     deskState(): DeskState {
@@ -621,6 +769,9 @@ export default class MarketMaker extends TaskBot {
                 return;
             case 'selling':
                 this.listPrices('sell');
+                return;
+            case 'priceCheck':
+                this.priceCheck(cmd.query);
                 return;
             case 'help':
                 this.explain();
@@ -696,13 +847,51 @@ export default class MarketMaker extends TaskBot {
             this.say(empty === 'no-book' ? 'Nothing listed right now.' : 'I am out of stock right now.');
             return;
         }
-        const entries = rows.map(r => {
+        const advertised = new Map(advertisedRows({ book, stocked: id => this.stocked(id) }).map(r => [r.id, r]));
+        const entries = rows.flatMap(r => {
+            const shown = advertised.get(r.id);
+            if (!shown) return [];
             const { buy, sell } = resolvePrices(book, r);
-            return { name: displayName(this.cat, r.id), buy, sell };
+            return [{
+                name: displayName(this.cat, r.id),
+                buy: shown.buy !== undefined ? buy : null,
+                sell: shown.sell !== undefined ? sell : null
+            }];
         });
         for (const line of formatPriceList(entries, side)) {
             this.say(line);
         }
+    }
+
+    private priceCheck(query: string): void {
+        const book = this.activeBook();
+        const matches = resolveByName(this.cat, query).filter(item => {
+            const row = book.rows.find(entry => entry.id === item.id);
+            return row !== undefined && rowValid(book, row) && (row.buying || row.selling);
+        });
+        if (matches.length === 0) {
+            this.say(`I don't trade '${query}'.`);
+            return;
+        }
+        if (matches.length > 1) {
+            this.say(formatAmbiguous(matches.map(item => ({
+                id: item.id,
+                name: displayName(this.cat, item.id, item.name),
+                base: item.name,
+                word: this.cat.aliases.get(item.id)?.words[0] ?? null
+            }))));
+            return;
+        }
+        const item = matches[0]!;
+        const row = book.rows.find(entry => entry.id === item.id)!;
+        const { buy, sell } = resolvePrices(book, row);
+        const [quote] = formatPriceList([{
+            name: displayName(this.cat, item.id, item.name),
+            buy: row.buying ? buy : null,
+            sell: row.selling ? sell : null
+        }], 'both');
+        if (quote === undefined) return;
+        this.say(`${quote} stock: ${formatGp(this.stocked(item.id))} stock cap: ${formatGp(row.cap)}`);
     }
 
     private wantToBuy(from: string, want: number | 'all', query: string, qtyImplied: boolean): void {
@@ -819,7 +1008,7 @@ export default class MarketMaker extends TaskBot {
             && offersMatch(normaliseOffer(this.cat, shown.theirs as OfferItem[]), accepted.get);
     }
 
-    completed(accepted: Accepted, customer: string): void {
+    completed(accepted: Accepted, customer: string, clearing = false): void {
         this.failedTrades.delete(customer.trim().toLowerCase());
         this.gpOut += accepted.give.get(this.coinId) ?? 0;
         this.gpIn += accepted.get.get(this.coinId) ?? 0;
@@ -839,8 +1028,12 @@ export default class MarketMaker extends TaskBot {
         this.desk.close();
         this.tradeClosedAt = null;
         this.lastTold = '';
-        this.log(`trade complete with ${customer}`);
-        this.say(`Thanks ${customer}. Pleasure doing business.`);
+        if (clearing) {
+            this.log(`cleared market with ${customer}${deal ? `: ${deal.kind} ${formatGp(deal.count)} ${displayName(this.cat, deal.itemId)} for ${formatGp(deal.gp)}gp` : ''}`);
+        } else {
+            this.log(`trade complete with ${customer}`);
+            this.say(`Thanks ${customer}. Pleasure doing business.`);
+        }
     }
 
     /** Let a customer go without a cooldown, for a failure that was not theirs. */
@@ -919,23 +1112,306 @@ export default class MarketMaker extends TaskBot {
         this.desk.pruneIntents(now, this.intentTtlMs);
     }
 
+    // Market clearing.
+
+    private canStartClearing(now: number): boolean {
+        if (Trade.active() || this.desk.current() !== null || this.tradeRequests.size > 0) return false;
+        if (this.desk.nextIntent(now, this.intentTtlMs) !== null) return false;
+        if (!this.onStation() || !this.bankReady(now)) return false;
+        if (settleDue(Inventory.free(), this.packCoins(), this.float(), this.settleForced(), this.saleReady())) return false;
+        return this.nextClear(now) !== null;
+    }
+
+    async runClearing(): Promise<void> {
+        let order = this.clearing;
+        if (!order) {
+            if (!this.canStartClearing(Date.now())) return;
+            const opp = this.nextClear();
+            if (!opp) return;
+            this.startClearing(opp);
+            order = this.clearing;
+        }
+        if (!order) return;
+        if (order.failed !== undefined) {
+            await this.abortClearing(order.failed);
+            return;
+        }
+        if (order.stage === 'prepare') {
+            await this.prepareClearing(order);
+            return;
+        }
+        const now = Date.now();
+        if (order.stage === 'ask') {
+            if (order.ready) {
+                order.stage = 'request';
+                order.requestedAt = 0;
+            } else if (now - order.askedAt > CLEAR_REPLY_MS) {
+                await this.abortClearing('no reply from seller');
+                return;
+            } else {
+                return;
+            }
+        }
+        if (order.stage === 'request') {
+            if (Trade.active()) {
+                order.stage = 'window';
+            } else {
+                if (order.requestedAt > 0 && now - order.requestedAt > CLEAR_OPEN_MS) {
+                    await this.abortClearing('trade window never opened');
+                    return;
+                }
+                if (order.requestedAt === 0 || now - order.requestedAt >= 4_000) {
+                    if (!(await Trade.request(order.seller))) {
+                        await this.abortClearing(`${order.seller} is not in range to trade`);
+                        return;
+                    }
+                    order.requestedAt = now;
+                }
+                return;
+            }
+        }
+        if (order.expectedReceipt !== undefined && order.accepted !== null && !Trade.active()) {
+            await this.settleClearing(order);
+            return;
+        }
+        if (!Trade.active()) {
+            // Why: the engine shuts the offer screen a tick before the confirm screen opens, so an accepted
+            // trade must wait out that gap instead of treating it as a closed window.
+            if (order.accepted !== null && order.expectedReceipt === undefined) {
+                order.closedAt ??= now;
+                if (now - order.closedAt < TRADE_GONE_MS) return;
+                await this.abortClearing('trade closed before the confirm screen');
+                return;
+            }
+            await this.abortClearing('trade window closed');
+            return;
+        }
+        order.closedAt = undefined;
+        if (order.requestedAt > 0 && now - order.requestedAt > this.windowMs && order.stage === 'window') {
+            await this.abortClearing('ran past the transaction window');
+            return;
+        }
+        const partner = Trade.partner();
+        if (partner === null) return;
+        if (!sameName(partner, order.seller)) {
+            await this.abortClearing(`trade opened with ${partner}`);
+            return;
+        }
+        if (Trade.onConfirmScreen()) {
+            order.stage = 'confirm';
+            if (!order.accepted) {
+                await this.abortClearing('confirm screen without acceptance');
+                return;
+            }
+            const ok = this.confirmMatches(order.accepted);
+            if (ok === null) return;
+            if (!ok) {
+                await this.abortClearing('confirm screen changed');
+                return;
+            }
+            order.expectedReceipt ??= [...order.accepted.get]
+                .filter(([id]) => !order.accepted!.give.has(id))
+                .map(([id, count]) => ({ id, expected: this.packCount(id) + count }));
+            await Trade.accept();
+            await Execution.delayUntil(() => !Trade.active(), 8_000);
+            if (!Trade.active()) await this.settleClearing(order);
+            return;
+        }
+        order.stage = 'window';
+        await this.clearOffer(order);
+    }
+
+    private async settleClearing(order: ClearOrder): Promise<void> {
+        const received = order.expectedReceipt ?? [];
+        const settled = await Execution.delayUntil(
+            () => received.length > 0 && received.every(({ id, expected }) => this.packCount(id) >= expected),
+            TRADE_GONE_MS
+        );
+        if (settled && order.accepted) {
+            const accepted = order.accepted;
+            this.completed(accepted, order.seller, true);
+            this.cooldownClear(order);
+            this.clearing = null;
+            return;
+        }
+        await this.abortClearing('trade closed without receiving the agreed items');
+    }
+
+    private async prepareClearing(order: ClearOrder): Promise<void> {
+        const name = displayName(this.cat, order.itemId);
+        const cost = order.qty * order.price;
+        const needCoins = order.side === 'buy' ? Math.max(0, cost - this.packCoins()) : 0;
+        const needGoods = order.side === 'sell' ? Math.max(0, order.qty - this.packCount(order.itemId)) : 0;
+        if (needCoins <= 0 && needGoods <= 0) {
+            this.finishClearingPrep(order);
+            return;
+        }
+        if (!(await Banking.open({ stand: this.standTile(), boothName: BOOTH.name, boothOp: BOOTH.op, log: m => this.log(m) }))) {
+            await this.abortClearing('could not open the bank to prepare');
+            return;
+        }
+        let failure = '';
+        try {
+            if (needCoins > 0) {
+                await Bank.setNoteMode(false);
+                const before = this.packCoins();
+                const take = Math.min(cost - before, Bank.countById(this.coinId));
+                if (take > 0) {
+                    await Bank.withdrawXById(this.coinId, take);
+                    await Execution.delayUntil(() => this.packCoins() >= before + take || !Bank.isOpen(), 5_000);
+                }
+                if (this.packCoins() < cost) {
+                    order.qty = Math.min(order.qty, Math.floor(this.packCoins() / order.price));
+                    if (order.qty <= 0) failure = 'not enough coins to clear';
+                }
+            }
+            if (!failure && needGoods > 0) {
+                await Bank.setNoteMode(true);
+                const before = this.packCount(order.itemId);
+                const take = Math.max(0, order.qty - before);
+                if (take > 0) {
+                    await Bank.withdrawXById(order.itemId, take, notedId(this.cat, order.itemId) ?? order.itemId);
+                    await Execution.delayUntil(() => this.packCount(order.itemId) > before || !Bank.isOpen(), 5_000);
+                }
+                if (this.packCount(order.itemId) < order.qty) {
+                    order.qty = this.packCount(order.itemId);
+                    if (order.qty <= 0) failure = `no ${name} in the bank`;
+                }
+            }
+            if (!failure) await this.refreshLedger();
+        } finally {
+            if (Bank.isOpen()) await Bank.close();
+            if (!failure) await Execution.delayTicks(2);
+        }
+        if (failure) {
+            await this.abortClearing(failure);
+            return;
+        }
+        this.finishClearingPrep(order);
+    }
+
+    private finishClearingPrep(order: ClearOrder): void {
+        const name = displayName(this.cat, order.itemId);
+        if (order.side === 'buy') {
+            this.say(`buying ${order.qty} ${name}`);
+            order.askedAt = Date.now();
+            order.stage = 'ask';
+        } else {
+            order.stage = 'request';
+            order.requestedAt = 0;
+        }
+    }
+
+    private async clearOffer(order: ClearOrder): Promise<void> {
+        const cat = this.cat;
+        const coinId = this.coinId;
+        const book = this.activeBook();
+        const row = book.rows.find(entry => entry.id === order.itemId);
+        if (!row || !rowValid(book, row)) {
+            await this.abortClearing('price row is no longer valid');
+            return;
+        }
+        const { buy: ourBuy, sell: ourSell } = resolvePrices(book, row);
+        const mine = normaliseOffer(cat, Trade.myOffer() as OfferItem[]);
+        const theirs = normaliseOffer(cat, Trade.theirOffer() as OfferItem[]);
+        if (order.side === 'buy') {
+            if (!row.buying || order.price >= ourBuy) {
+                await this.abortClearing('buy price no longer crossed');
+                return;
+            }
+            const goods = [...theirs].filter(([id]) => id !== coinId);
+            if (goods.length === 0) return;
+            if (goods.length !== 1 || goods[0]![0] !== order.itemId) {
+                await this.abortClearing('unexpected items in their offer');
+                return;
+            }
+            const qty = goods[0]![1];
+            if (qty > order.qty || this.stocked(order.itemId) + qty > row.cap) {
+                await this.abortClearing('their quantity exceeds our cap room');
+                return;
+            }
+            const pay = qty * order.price;
+            if (pay <= 0 || pay > book.maxTradeValue || pay > this.packCoins()) {
+                await this.abortClearing('not enough coins for their offer');
+                return;
+            }
+            const desired: Accepted = { give: new Map([[coinId, pay]]), get: new Map([[order.itemId, qty]]) };
+            if (!offersMatch(mine, desired.give)) {
+                if (!(await this.putUp(desired.give))) await this.abortClearing('could not put coins up');
+                return;
+            }
+            const sig = sideSignature(theirs);
+            if (sig === order.lastSig) order.stillBeats++;
+            else {
+                order.lastSig = sig;
+                order.stillBeats = 0;
+            }
+            if (order.stillBeats < STILL_BEATS) return;
+            order.accepted = desired;
+            if (!(await Trade.accept())) await this.abortClearing('could not accept');
+            return;
+        }
+        if (!row.selling || order.price <= ourSell) {
+            await this.abortClearing('sell price no longer crossed');
+            return;
+        }
+        if ([...theirs.keys()].some(id => id !== coinId)) {
+            await this.abortClearing('unexpected items in their offer');
+            return;
+        }
+        const coins = theirs.get(coinId) ?? 0;
+        let qty = order.qty;
+        if (coins > 0) {
+            if (coins % order.price !== 0) {
+                await this.abortClearing('their coin offer does not match their advertised price');
+                return;
+            }
+            const acceptedQty = coins / order.price;
+            if (acceptedQty <= 0 || acceptedQty > order.qty) {
+                await this.abortClearing('their coin offer is out of range');
+                return;
+            }
+            qty = acceptedQty;
+        }
+        const desired: Accepted = { give: new Map([[order.itemId, qty]]), get: new Map([[coinId, coins]]) };
+        if (!offersMatch(mine, desired.give)) {
+            if (!(await this.putUp(desired.give))) await this.abortClearing('could not put goods up');
+            return;
+        }
+        if (coins <= 0) return;
+        const sig = `${sideSignature(theirs)}|${qty}`;
+        if (sig === order.lastSig) order.stillBeats++;
+        else {
+            order.lastSig = sig;
+            order.stillBeats = 0;
+        }
+        if (order.stillBeats < STILL_BEATS) return;
+        order.accepted = desired;
+        if (!(await Trade.accept())) await this.abortClearing('could not accept');
+    }
+
     // Advertising.
 
     advertiseNow(): void {
         const book = this.activeBook();
-        const rows = book.rows.filter(r => rowValid(book, r) && (r.buying || r.selling));
+        const rows = advertisedRows({ book, stocked: id => this.stocked(id) });
         if (rows.length === 0) {
             return;
         }
         const slice: typeof rows = [];
         for (let i = 0; i < Math.min(ADVERTISE_ITEMS, rows.length); i++) {
-            slice.push(rows[(this.advertiseCursor + i) % rows.length]);
+            slice.push(rows[(this.advertiseCursor + i) % rows.length]!);
         }
         this.advertiseCursor = (this.advertiseCursor + slice.length) % rows.length;
 
         const entries = slice.map(r => {
-            const { buy, sell } = resolvePrices(book, r);
-            return { name: displayName(this.cat, r.id), buy, sell };
+            const row = book.rows.find(entry => entry.id === r.id)!;
+            const { buy, sell } = resolvePrices(book, row);
+            return {
+                name: displayName(this.cat, r.id),
+                buy: r.buy !== undefined ? buy : null,
+                sell: r.sell !== undefined ? sell : null
+            };
         });
         // Why: a price list alone never tells a passer-by how to trade at all, so every other line is the how-to.
         this.advertCycle++;
@@ -1002,10 +1478,14 @@ export default class MarketMaker extends TaskBot {
         p.row(`Runtime: ${fmtDuration(mins)}`, `Book: ${this.book?.name ?? '-'}`, `Spread: ${this.book?.margin ?? 0}%`);
         p.row(`Sold: ${this.sold}`, `Bought: ${this.bought}`, `Refused: ${this.refused}`);
         p.row(`GP in: ${formatGp(this.gpIn)}`, `GP out: ${formatGp(this.gpOut)}`, `Net: ${t.net >= 0 ? '+' : ''}${formatGp(t.net)}`);
+        const worth = this.currentWorth();
+        const change = worthChangePerHour(this.startWorth, worth, Date.now() - this.startedAt);
+        const signed = (value: number): string => `${value >= 0 ? '+' : '-'}${formatGp(Math.abs(value))}`;
+        p.row(`Net worth: ${formatGp(worth)}`, `Change/hr: ${change === null ? '-' : signed(change)}`, `Deals: ${t.count}`);
         p.row(
-            `Per hour: ${mins > 1 ? `${formatGp(Math.round(t.net / (mins / 60)))}` : '-'}`,
-            `Deals: ${t.count}`,
-            `Serving: ${w?.customer ?? 'nobody'}`
+            `Per hour: ${mins > 1 ? signed(Math.round(t.net / (mins / 60))) : '-'}`,
+            `Serving: ${w?.customer ?? 'nobody'}`,
+            `Market: ${this.clearing ? 'clearing' : 'open'}`
         );
         p.gap(2);
         p.bar('Float', this.float() > 0 ? this.packCoins() / this.float() : 0);
@@ -1078,13 +1558,31 @@ class Recover implements Task {
     }
 }
 
+/** Opportunistically trade against another MarketMaker's crossed advertisement. */
+class ClearMarket implements Task {
+    constructor(private readonly bot: MarketMaker) {}
+
+    validate(): boolean {
+        if (this.bot.hasClearing()) return true;
+        if (Trade.active() || this.bot.counter().current() !== null) return false;
+        if (this.bot.requests().size > 0 || this.bot.counter().nextIntent(Date.now(), this.bot.intentTtl()) !== null) return false;
+        if (!this.bot.onStation() || !this.bot.bankReady(Date.now())) return false;
+        if (settleDue(Inventory.free(), this.bot.packCoins(), this.bot.float(), this.bot.settleForced(), this.bot.saleReady())) return false;
+        return this.bot.nextClear() !== null;
+    }
+
+    async execute(): Promise<void> {
+        await this.bot.runClearing();
+    }
+}
+
 /** The window is the transaction. Owns the loop while it is open, since movement cancels it. */
 // Why: the bot's side is re-derived from the customer's every beat, so nothing here outlives the window.
 class ServeWindow implements Task {
     constructor(private readonly bot: MarketMaker) {}
 
     validate(): boolean {
-        return Trade.active() || this.bot.counter().current()?.expectedReceipt !== undefined;
+        return !this.bot.hasClearing() && (Trade.active() || this.bot.counter().current()?.expectedReceipt !== undefined);
     }
 
     async execute(): Promise<void> {
@@ -1222,7 +1720,7 @@ class OpenWindow implements Task {
 
     validate(): boolean {
         // Why: requesting while the bank is still closing opens the window on their client and not on ours, and the bot then owns a window it cannot see.
-        if (this.bot.counter().current() !== null || this.bot.requests().size === 0 || Trade.active() || reader.modals().main !== -1) {
+        if (this.bot.hasClearing() || this.bot.counter().current() !== null || this.bot.requests().size === 0 || Trade.active() || reader.modals().main !== -1) {
             return false;
         }
         // Why: Settle sits below this task, so a pack with no room has to yield the tick or the queue keeps it opening windows it cannot take goods into.
@@ -1295,7 +1793,7 @@ class Restock implements Task {
     constructor(private readonly bot: MarketMaker) {}
 
     validate(): boolean {
-        if (Trade.active() || this.bot.counter().current() !== null) {
+        if (this.bot.hasClearing() || Trade.active() || this.bot.counter().current() !== null) {
             return false;
         }
         // Why: a trip that is owed, after a buy, on a full pack or on takings over the float, runs before the fetch, or Settle's deposit takes the fetched goods back to the bank with the takings.
@@ -1357,7 +1855,7 @@ class Settle implements Task {
     constructor(private readonly bot: MarketMaker) {}
 
     validate(): boolean {
-        if (Trade.active() || this.bot.counter().current() !== null || !this.bot.bankReady(Date.now())) {
+        if (this.bot.hasClearing() || Trade.active() || this.bot.counter().current() !== null || !this.bot.bankReady(Date.now())) {
             return false;
         }
         // Why: holding an order used to block banking outright, so a pack that filled up could never be emptied and takings over the float held every window shut with the order waiting on one.

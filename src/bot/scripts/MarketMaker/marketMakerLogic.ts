@@ -2,7 +2,7 @@ import type { SellIntent } from '../../api/market/appraise.js';
 import { displayName, resolveByName, type Catalog } from '../../api/market/catalog.js';
 import type { Candidate } from '../../api/market/chatProtocol.js';
 import type { PriceBook, PriceRow } from '../../api/market/priceBook.js';
-import { rowValid, tradeRow } from '../../api/market/prices.js';
+import { resolvePrices, rowValid, tradeRow } from '../../api/market/prices.js';
 import { resolveSet, setVariants, type MarketSet } from '../../api/market/sets.js';
 import { salePrice, saleQuantity, saleStock } from '../../api/market/saleIntent.js';
 
@@ -437,11 +437,170 @@ export function listedRows(input: {
     const listed = book.rows.filter(
         r => rowValid(book, r) && (side === 'buy' ? r.buying : side === 'sell' ? r.selling : r.buying || r.selling)
     );
-    const rows = listed.filter(r => stocked(r.id) > 0);
+    const rows = listed.filter(r => {
+        const held = stocked(r.id);
+        if (side === 'buy') return r.buying && held < r.cap;
+        if (side === 'sell') return r.selling && held > 0;
+        return (r.buying && held < r.cap) || (r.selling && held > 0);
+    });
     if (rows.length > 0) {
         return { rows, empty: null };
     }
     return { rows, empty: listed.length === 0 ? 'no-book' : 'no-stock' };
+}
+
+/** Prices a row advertises, after applying the stock/cap gates for each side. */
+export function advertisedRows(input: {
+    book: PriceBook;
+    stocked: (id: number) => number;
+}): { id: number; buy?: number; sell?: number }[] {
+    const out: { id: number; buy?: number; sell?: number }[] = [];
+    for (const row of input.book.rows) {
+        if (!rowValid(input.book, row)) continue;
+        const held = input.stocked(row.id);
+        const { buy, sell } = resolvePrices(input.book, row);
+        const entry: { id: number; buy?: number; sell?: number } = { id: row.id };
+        if (row.buying && held < row.cap) entry.buy = buy;
+        if (row.selling && held > 0) entry.sell = sell;
+        if (entry.buy !== undefined || entry.sell !== undefined) out.push(entry);
+    }
+    return out;
+}
+
+export interface AdvertisedRow {
+    id: number;
+    buy: number | null;
+    sell: number | null;
+}
+
+/** Parse a `Trading: Iron ore 18-22, Yew logs 18-x` style public advert. */
+export function parseTradingAdvertisement(text: string, cat: Catalog): AdvertisedRow[] {
+    const matched = /^trading:\s*(.+)$/i.exec(text.trim());
+    if (!matched) return [];
+    const out: AdvertisedRow[] = [];
+    const seen = new Set<number>();
+    // Why: chat displays grouped prices like 1,000-1,200; only commas between digit groups are part of a number.
+    const body = matched[1]!.replace(/(?<=\d),(?=\d{3}(?:\D|$))/g, '');
+    for (const raw of body.split(',')) {
+        const entry = raw.trim();
+        if (entry.length === 0) continue;
+        let name = '';
+        let buy: number | null = null;
+        let sell: number | null = null;
+        let m = /^(.+?)\s+([\d,]+)\s*-\s*x$/i.exec(entry);
+        if (m) {
+            name = m[1]!;
+            buy = Number(m[2]!.replace(/,/g, ''));
+        } else if ((m = /^(.+?)\s+x\s*-\s*([\d,]+)$/i.exec(entry))) {
+            name = m[1]!;
+            sell = Number(m[2]!.replace(/,/g, ''));
+        } else if ((m = /^(.+?)\s+([\d,]+)\s*-\s*([\d,]+)$/i.exec(entry))) {
+            name = m[1]!;
+            buy = Number(m[2]!.replace(/,/g, ''));
+            sell = Number(m[3]!.replace(/,/g, ''));
+        } else {
+            continue;
+        }
+        if (!Number.isSafeInteger(buy ?? 1) || !Number.isSafeInteger(sell ?? 1)) continue;
+        if ((buy !== null && buy <= 0) || (sell !== null && sell <= 0)) continue;
+        if (buy !== null && sell !== null && sell <= buy) continue;
+        const hits = resolveByName(cat, name, { exactOnly: true });
+        if (hits.length !== 1) continue;
+        const id = hits[0]!.id;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        out.push({ id, buy, sell });
+    }
+    return out;
+}
+
+export interface CompetitorQuote {
+    seller: string;
+    atMs: number;
+    rows: AdvertisedRow[];
+}
+
+export interface ClearOpportunity {
+    seller: string;
+    side: 'buy' | 'sell';
+    itemId: number;
+    qty: number;
+    price: number;
+}
+
+export const CLEAR_QUOTE_TTL_MS = 5 * 60_000;
+
+/** Crossed quotes where another marketmaker is cheaper to buy from or pays more to sell to. */
+export function clearOpportunities(input: {
+    book: PriceBook;
+    quotes: Iterable<CompetitorQuote>;
+    nowMs: number;
+    ttlMs: number;
+    held: (id: number) => number;
+    coins: number;
+    maxTradeValue: number;
+    self?: string;
+    blocked?: (seller: string) => boolean;
+}): ClearOpportunity[] {
+    const rows = new Map(input.book.rows.map(row => [row.id, row]));
+    const self = (input.self ?? '').trim().toLowerCase();
+    const out: { opp: ClearOpportunity; edge: number }[] = [];
+    const seen = new Set<string>();
+    for (const quote of input.quotes) {
+        const seller = quote.seller.trim();
+        const keySeller = seller.toLowerCase();
+        if (seller.length === 0 || keySeller === self || input.blocked?.(seller)) continue;
+        if (!Number.isSafeInteger(quote.atMs) || quote.atMs <= 0 || input.nowMs - quote.atMs > input.ttlMs) continue;
+        for (const advertised of quote.rows) {
+            const row = rows.get(advertised.id);
+            if (!row || !rowValid(input.book, row)) continue;
+            const held = Math.max(0, input.held(row.id));
+            const { buy: ourBuy, sell: ourSell } = resolvePrices(input.book, row);
+            const key = `${keySeller}|${advertised.id}`;
+            if (advertised.sell !== null && row.buying && held < row.cap && advertised.sell < ourBuy) {
+                const qty = Math.min(
+                    row.cap - held,
+                    Math.floor(input.maxTradeValue / advertised.sell),
+                    Math.floor(Math.max(0, input.coins) / advertised.sell)
+                );
+                if (qty > 0 && !seen.has(`${key}|buy`)) {
+                    seen.add(`${key}|buy`);
+                    out.push({
+                        opp: { seller, side: 'buy', itemId: row.id, qty, price: advertised.sell },
+                        edge: (ourBuy - advertised.sell) * qty
+                    });
+                }
+            }
+            if (advertised.buy !== null && row.selling && held > 0 && advertised.buy > ourSell) {
+                const qty = Math.min(held, Math.floor(input.maxTradeValue / advertised.buy));
+                if (qty > 0 && !seen.has(`${key}|sell`)) {
+                    seen.add(`${key}|sell`);
+                    out.push({
+                        opp: { seller, side: 'sell', itemId: row.id, qty, price: advertised.buy },
+                        edge: (advertised.buy - ourSell) * qty
+                    });
+                }
+            }
+        }
+    }
+    return out
+        .sort((a, b) => b.edge - a.edge || a.opp.seller.localeCompare(b.opp.seller) || a.opp.itemId - b.opp.itemId)
+        .map(entry => entry.opp);
+}
+
+/** Approximate liquidation value: carried and banked cash plus stock at book mid. */
+export function netWorth(book: PriceBook, cash: number, quantity: (id: number) => number): number {
+    let total = Math.max(0, Math.trunc(cash));
+    for (const row of book.rows) {
+        if (!Number.isSafeInteger(row.mid) || row.mid <= 0) continue;
+        const qty = Math.max(0, Math.trunc(quantity(row.id)));
+        if (qty > 0) total += row.mid * qty;
+    }
+    return total;
+}
+
+export function worthChangePerHour(start: number, current: number, elapsedMs: number): number | null {
+    return elapsedMs > 0 ? Math.round((current - start) * 3_600_000 / elapsedMs) : null;
 }
 
 /** One settled trade, kept so the paint can show what the shop has been doing. */
