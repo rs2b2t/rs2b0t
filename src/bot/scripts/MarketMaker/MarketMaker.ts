@@ -118,8 +118,8 @@ export const MARKET_MAKER_SETTINGS: SettingsSchema = {
     discoverPrices: {
         type: 'boolean',
         default: false,
-        label: 'Use recent market trades',
-        help: 'Learns prices from sustained trades and adjusts them for stock and demand. Saved prices stay unchanged.'
+        label: 'Dynamic pricing',
+        help: 'Adjust quotes using recent trades, stock and demand. Turn off to use only your saved order book prices.'
     },
     spot: {
         type: 'tile',
