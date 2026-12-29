@@ -1046,6 +1046,15 @@ export const CASES: readonly Case[] = [
         note: 'the names the content repeats: a list carrying only stock, a repeated name answered with its colours, and a colour and a key half each resolving to the one obj the customer named'
     },
     {
+        id: 'marketmaker-features-live',
+        harness: 'marketmaker-features-live.ts',
+        covers: { scripts: ['MarketMaker'] },
+        status: 'documented',
+        budgetMin: 10,
+        env: { BUDGET_S: '600' },
+        note: 'one MarketMaker advertises only stock-backed sells and below-cap buys (18-22, buy-x, x-sell), answers pc with stock and cap; a second MarketMaker advertises crossed prices and the first clears its cheaper ask and higher bid at the other side prices'
+    },
+    {
         id: 'marketmaker-short-float-live',
         harness: 'marketmaker-short-float-live.ts',
         covers: { scripts: ['MarketMaker'] },

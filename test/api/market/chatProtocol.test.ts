@@ -266,8 +266,20 @@ describe('formatting', () => {
         expect(formatPriceList([{ name: 'Iron ore', buy: 14, sell: 20 }], 'sell')).toEqual(['Iron ore 20']);
     });
 
+    test('price list marks one-sided quotes with x', () => {
+        expect(formatPriceList([{ name: 'Iron ore', buy: 18 }], 'both')).toEqual(['Iron ore 18-x']);
+        expect(formatPriceList([{ name: 'Iron ore', sell: 22 }], 'both')).toEqual(['Iron ore x-22']);
+        expect(formatPriceList([{ name: 'Iron ore', buy: 18, sell: 22 }], 'both')).toEqual(['Iron ore 18-22']);
+    });
+
     test('an empty price list produces no lines', () => {
         expect(formatPriceList([], 'both')).toEqual([]);
+    });
+
+    test('price check command takes the item name', () => {
+        expect(parseCommand('pc iron ore')).toEqual({ kind: 'priceCheck', query: 'iron ore' });
+        expect(parseCommand('PC  yew logs')).toEqual({ kind: 'priceCheck', query: 'yew logs' });
+        expect(parseCommand('pc')).toEqual({ kind: 'none' });
     });
 
     test('truncateChat cuts to the game limit', () => {

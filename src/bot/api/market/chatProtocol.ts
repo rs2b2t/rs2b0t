@@ -4,6 +4,7 @@ export type Command =
     | { kind: 'prices' }
     | { kind: 'buying' }
     | { kind: 'selling' }
+    | { kind: 'priceCheck'; query: string }
     | { kind: 'help' }
     | { kind: 'reset' }
     | { kind: 'none' };
@@ -64,6 +65,10 @@ export function parseCommand(text: string): Command {
         return NONE;
     }
 
+    if (head === 'pc') {
+        const query = parts.slice(1).join(' ');
+        return query.length > 0 ? { kind: 'priceCheck', query } : NONE;
+    }
     if (!BUYING.has(head) && !SELLING.has(head)) {
         return NONE;
     }
@@ -86,6 +91,7 @@ export const HELP_LINES: readonly string[] = [
     'To SELL to me: trade me and add items. I value each one as you put it up.',
     "To BUY: 'buying 100 iron ore' or 'buying 10 rune sets', then trade with coins.",
     "Say 'list' for what I hold now. 'buying' and 'selling' show one side each.",
+    "Say 'pc iron ore' for one item's quote, stock and stock cap.",
     "Repeated names need a word: 'blue dragonhide', 'loop half of key', 'yew u'.",
     "If I name several and ask which, answer with the '#number' I gave you.",
     "Say 'reset' if I get stuck, or 'help' for this again."
@@ -145,17 +151,26 @@ export function formatAmbiguous(items: readonly Candidate[]): string {
 
 // Why: WordPack's alphabet has no '/', and a character it can't carry is silently sent as a space, so 18/22 arrives as "18 22".
 export function formatPriceList(
-    entries: readonly { name: string; buy: number; sell: number }[],
+    entries: readonly { name: string; buy?: number | null; sell?: number | null }[],
     side: 'both' | 'buy' | 'sell'
 ): string[] {
-    const parts = entries.map(e => {
+    const parts = entries.flatMap(e => {
         if (side === 'buy') {
-            return `${e.name} ${formatGp(e.buy)}`;
+            return e.buy != null ? [`${e.name} ${formatGp(e.buy)}`] : [];
         }
         if (side === 'sell') {
-            return `${e.name} ${formatGp(e.sell)}`;
+            return e.sell != null ? [`${e.name} ${formatGp(e.sell)}`] : [];
         }
-        return `${e.name} ${formatGp(e.buy)}-${formatGp(e.sell)}`;
+        if (e.buy != null && e.sell != null) {
+            return [`${e.name} ${formatGp(e.buy)}-${formatGp(e.sell)}`];
+        }
+        if (e.buy != null) {
+            return [`${e.name} ${formatGp(e.buy)}-x`];
+        }
+        if (e.sell != null) {
+            return [`${e.name} x-${formatGp(e.sell)}`];
+        }
+        return [];
     });
 
     const lines: string[] = [];

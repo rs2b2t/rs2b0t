@@ -29,7 +29,8 @@ async function fixture(settings: Record<string, unknown> = {}, stock: [number, n
     resetLiveCatalog();
     const records: ObjRecord[] = [
         { id: 995, name: 'Coins', cost: 1, stackable: true, members: false, equippable: false, certlink: -1, certtemplate: -1 },
-        { id: 989, name: 'Crystal key', cost: 100, stackable: false, members: true, equippable: false, certlink: -1, certtemplate: -1 }
+        { id: 989, name: 'Crystal key', cost: 100, stackable: false, members: true, equippable: false, certlink: -1, certtemplate: -1 },
+        { id: 440, name: 'Iron ore', cost: 20, stackable: false, members: false, equippable: false, certlink: -1, certtemplate: -1 }
     ];
     for (const [id, name] of [[1163, 'Rune full helm'], [1127, 'Rune platebody'], [1079, 'Rune platelegs']] as const) {
         records.push({ id, name, cost: 100, stackable: false, members: false, equippable: true, certlink: -1, certtemplate: -1 });
@@ -634,4 +635,138 @@ test('a stale feed on restart restores learned prices without applying temporary
     } finally {
         localStorage.removeItem(key);
     }
+});
+
+
+test('Dynamic pricing defaults off, leaving saved book prices fixed', async () => {
+    expect(MARKET_MAKER_SETTINGS.discoverPrices?.default).toBe(false);
+    const key = 'rs2b0t:market-signals-v1';
+    localStorage.setItem(key, JSON.stringify({ at: Date.now(), prices: [[989, 120, 80, 10]],
+        baseline: { book: 'Keys', rows: [{ item: 989, savedBuy: 100, savedSell: 101, buy: 98, sell: 110, through: 42 }] } }));
+    try {
+        const { bot } = await fixture();
+        expect(resolvePrices(bot.activeBook(), bot.activeBook().rows[0]!)).toEqual({ buy: 100, sell: 101 });
+    } finally {
+        localStorage.removeItem(key);
+    }
+});
+
+test('advertising marks one-sided rows with x and omits ineligible sides', async () => {
+    const { bot, state } = await fixture({}, [[989, 100], [1163, 0]]);
+    bot['book'] = {
+        name: 'Keys', margin: 0, maxTradeValue: 1_000_000,
+        rows: [
+            { id: 989, mid: 100, cap: 100, buying: true, selling: true },
+            { id: 1163, mid: 100, cap: 100, buying: true, selling: true }
+        ]
+    };
+    const said: string[] = [];
+    spyOn(bot, 'say').mockImplementation(text => said.push(text));
+    bot['advertCycle'] = 0;
+    bot['advertiseCursor'] = 0;
+    bot.advertiseNow();
+    expect(said).toEqual(['Trading: Crystal key x-101, Rune full helm 100-x']);
+
+    state.bank.set(989, 50);
+    await bot.refreshLedger();
+    said.length = 0;
+    bot['advertCycle'] = 0;
+    bot.advertiseNow();
+    expect(said).toEqual(['Trading: Crystal key 100-101, Rune full helm 100-x']);
+});
+
+test('price check replies with quote, stock and stock cap', async () => {
+    const { bot } = await fixture({}, [[440, 5_000]]);
+    bot['book'] = {
+        name: 'Ores', margin: 20, maxTradeValue: 1_000_000,
+        rows: [{ id: 440, mid: 20, cap: 15_000, buying: true, selling: true }]
+    };
+    const said: string[] = [];
+    spyOn(bot, 'say').mockImplementation(text => said.push(text));
+    bot.handleCommand('Alice', 'pc iron ore');
+    expect(said).toEqual(['Iron ore 18-22 stock: 5,000 stock cap: 15,000']);
+});
+
+test('clearing buys at the other marketmaker sell price and sells at their buy price', async () => {
+    const { bot } = await fixture({}, [[989, 0]]);
+    bot['book'] = {
+        name: 'Keys', margin: 0, maxTradeValue: 1_000_000,
+        rows: [{ id: 989, mid: 100, buy: 100, sell: 120, cap: 100, buying: true, selling: true }]
+    };
+    spyOn(Trade, 'active').mockReturnValue(true);
+    spyOn(Trade, 'partner').mockReturnValue('Alice');
+    spyOn(Trade, 'onConfirmScreen').mockReturnValue(false);
+    spyOn(Trade, 'accept').mockResolvedValue(true);
+    spyOn(Trade, 'myOffer').mockReturnValue([{ id: 995, name: 'Coins', count: 180 }]);
+    spyOn(Trade, 'theirOffer').mockReturnValue([{ id: 989, name: 'Crystal key', count: 2 }]);
+    bot.startClearing({ seller: 'Alice', side: 'buy', itemId: 989, qty: 2, price: 90 });
+    bot['clearing']!.stage = 'window';
+    for (let i = 0; i < 4; i++) await bot.runClearing();
+    expect(bot.clearingOrder()?.accepted).toEqual({
+        give: new Map([[995, 180]]),
+        get: new Map([[989, 2]])
+    });
+
+    // Sell side: their advertised bid (400) beats our ask (120), so we take their price.
+    bot['clearing'] = null;
+    bot['book'] = {
+        name: 'Keys', margin: 0, maxTradeValue: 1_000_000,
+        rows: [{ id: 989, mid: 200, buy: 100, sell: 120, cap: 100, buying: true, selling: true }]
+    };
+    spyOn(Trade, 'myOffer').mockReturnValue([{ id: 989, name: 'Crystal key', count: 10 }]);
+    spyOn(Trade, 'theirOffer').mockReturnValue([{ id: 995, name: 'Coins', count: 4_000 }]);
+    bot.startClearing({ seller: 'Alice', side: 'sell', itemId: 989, qty: 10, price: 400 });
+    bot['clearing']!.stage = 'window';
+    for (let i = 0; i < 4; i++) await bot.runClearing();
+    expect(bot.clearingOrder()?.accepted).toEqual({
+        give: new Map([[989, 10]]),
+        get: new Map([[995, 4_000]])
+    });
+});
+
+test('failed automated clearing blocks only that seller and item pair', async () => {
+    const { bot } = await fixture({}, [[989, 0], [1163, 0]]);
+    bot['book'] = {
+        name: 'Keys', margin: 0, maxTradeValue: 1_000_000,
+        rows: [
+            { id: 989, mid: 100, buy: 100, sell: 120, cap: 100, buying: true, selling: true },
+            { id: 1163, mid: 100, buy: 100, sell: 120, cap: 100, buying: true, selling: true }
+        ]
+    };
+    bot['noteCompetitorAd']('Alice', 'Trading: Crystal key 80-90, Rune full helm 80-90', Date.now());
+    bot['noteCompetitorAd']('Bob', 'Trading: Crystal key 80-90', Date.now());
+    bot.startClearing({ seller: 'Alice', side: 'buy', itemId: 989, qty: 10, price: 90 });
+    await bot.abortClearing('trade window never opened');
+    expect(bot.blocked('Alice')).toBe(false);
+    expect(bot.clearPairsBlocked().has('alice|989')).toBe(true);
+    const next = bot.nextClear();
+    expect(next).not.toBeNull();
+    expect(next?.seller).toBe('Alice');
+    expect(next?.itemId).toBe(1163);
+    bot['competitorQuotes'].delete('alice');
+    const bob = bot.nextClear();
+    expect(bob?.seller).toBe('Bob');
+    expect(bob?.itemId).toBe(989);
+});
+
+test('net worth values pack and bank cash plus stock at mid', async () => {
+    const { bot, state } = await fixture({}, [[989, 24]]);
+    // pack 200,000 coins + bank 200,000 coins + 24 keys at book mid 100.
+    expect(bot.currentWorth()).toBe(402_400);
+    state.pack.set(1163, 2);
+    expect(bot.currentWorth()).toBe(402_600);
+});
+
+
+test('clearing waits out the offer-to-confirm gap after accepting', async () => {
+    const { bot } = await fixture();
+    bot.startClearing({ seller: 'Alice', side: 'buy', itemId: 989, qty: 2, price: 90 });
+    const order = bot.clearingOrder()!;
+    order.stage = 'window';
+    order.accepted = { give: new Map([[995, 180]]), get: new Map([[989, 2]]) };
+    spyOn(Trade, 'active').mockReturnValue(false);
+    await bot.runClearing();
+    expect(bot.clearingOrder()).toBe(order);
+    expect(order.expectedReceipt).toBeUndefined();
+    expect(bot.clearPairsBlocked().size).toBe(0);
 });
