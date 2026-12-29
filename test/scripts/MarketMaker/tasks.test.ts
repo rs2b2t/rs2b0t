@@ -7,8 +7,10 @@ import { Game } from '#/bot/api/game/Game.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
 import { PriceBooks } from '#/bot/api/market/bookStore.js';
 import { resetLiveCatalog } from '#/bot/api/market/catalog.js';
+import { resolvePrices } from '#/bot/api/market/prices.js';
 import { Trade } from '#/bot/api/trade/Trade.js';
 import Tile from '#/bot/geometry/Tile.js';
+import ParamsModal from '#/bot/panel/ParamsModal.js';
 import { RandomEvents } from '#/bot/runtime/randomevents/RandomEvents.js';
 import { ScriptContext } from '#/bot/runtime/ScriptContext.js';
 import { SettingsBag, SettingsStore } from '#/bot/runtime/Settings.js';
@@ -20,6 +22,7 @@ afterEach(() => {
     mock.restore();
     resetLiveCatalog();
     SettingsStore.clear('MarketMaker', 'blacklist');
+    SettingsStore.clear('MarketMaker', 'discoverPrices');
 });
 
 async function fixture(settings: Record<string, unknown> = {}, stock: [number, number][] = []) {
@@ -522,6 +525,31 @@ test('a partially deposited purchase stays owed when the pack has room again', a
     expect(bot.settleForced()).toBe(true);
     expect(bot.bankReady(Date.now())).toBe(false);
     expect(state.bankOpen).toBe(false);
+});
+
+test('turning off Dynamic pricing in script parameters uses saved quotes even with a learned baseline', async () => {
+    const key = 'rs2b0t:market-signals-v1';
+    const modal = new ParamsModal(() => false, () => {});
+    try {
+        SettingsStore.save('MarketMaker', 'discoverPrices', 'true');
+        modal.open('MarketMaker', MARKET_MAKER_SETTINGS);
+        const label = Array.from(document.querySelectorAll('.rs2b0t-param-label')).find(el => el.textContent === 'Dynamic pricing');
+        const toggle = label?.parentElement?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+        expect(toggle?.checked).toBe(true);
+        toggle!.click();
+        modal.close();
+        expect(SettingsStore.saved('MarketMaker', 'discoverPrices')).toBe('false');
+
+        localStorage.setItem(key, JSON.stringify({ at: Date.now(), prices: [[989, 120, 80, 10]],
+            baseline: { book: 'Keys', rows: [{ item: 989, savedBuy: 100, savedSell: 101, buy: 98, sell: 110, through: 42 }] } }));
+        const { bot, tick } = await fixture(SettingsStore.resolve('MarketMaker', MARKET_MAKER_SETTINGS));
+        await tick();
+        const book = bot.activeBook();
+        expect(resolvePrices(book, book.rows[0])).toMatchObject({ buy: 100, sell: 101 });
+    } finally {
+        modal.dispose();
+        localStorage.removeItem(key);
+    }
 });
 
 test('discovered prices update between windows and invalidate only affected queued sales', async () => {

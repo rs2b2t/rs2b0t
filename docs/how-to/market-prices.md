@@ -1,6 +1,6 @@
 # Use recent trades in MarketMaker
 
-In the OG desktop client, select **Use recent market trades** on the MarketMaker profile, then start the script. The Book tab shows the live prices. The order book editor keeps your saved prices.
+In the OG desktop client, open **MarketMaker → Edit parameters**. **Dynamic pricing** is just below **Order book** and defaults to off. Check it to adjust quotes using recent trades, then start the script. The Book tab shows live quotes. The order book editor keeps your saved prices.
 
 Run the helper once a minute on the same Mac, using the profile's exact name.
 
@@ -42,4 +42,4 @@ Outside purchases can lift the ask. They never raise the bid. The higher of the 
 
 MarketMaker checks for updates every five seconds between trades. If a queued sale changes price, the buyer must request a fresh quote. An open trade keeps its price. A running script keeps its last prices if the feed fails or is more than five minutes old. On restart, a stale feed restores matching baseline prices without temporary adjustments. If the feed is missing, MarketMaker uses the saved book and logs a warning.
 
-To turn this off, clear **Use recent market trades** and restart MarketMaker. The helper exits without fetching data while the setting is off.
+To return to saved prices, stop MarketMaker, uncheck **Dynamic pricing** in **Edit parameters** and start it again. MarketMaker ignores learned prices and temporary adjustments while this is off. The scheduled helper exits without fetching data.

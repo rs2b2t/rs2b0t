@@ -1015,7 +1015,7 @@ Player shop — stands at a bank, buys and sells the items in an order book, quo
 | Setting | Type | Default | Notes |
 |---|---|---|---|
 | `priceBook` | string | `""` | Order book — one of:  |
-| `discoverPrices` | boolean | `false` | Use recent market trades |
+| `discoverPrices` | boolean | `false` | Dynamic pricing |
 | `spot` | tile | `{"x":2725,"z":3491,"level":0}` | Stand tile (x,z) |
 | `advertiseSeconds` | number (0–600) | `60` | Advertise every (s) |
 | `engagementTimeoutSeconds` | number (15–600) | `90` | Transaction window (s) |
