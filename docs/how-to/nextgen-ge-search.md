@@ -52,8 +52,9 @@ Rebuild with your usual launcher. Close the previous session, run
 
 ## For LostCity Client-TS and other clients
 
-Client-TS keeps its client in `src/client/Client.ts`. The WALL commit uses a
-different directory layout. Use the linked source and
+For LostCity Client-TS, port the changes to
+[its Client.ts](https://github.com/LostCityRS/Client-TS/blob/635441bd2e2463356b00b080e3d579faccd97941/src/client/Client.ts).
+Use [WALL's client](../../src/client/shell/Client.ts) and
 [chat test](../../test/client/shell/MarketChat.test.ts) as references.
 Keep these changes specific to NextGen. Use the
 [connection guide](nextgen.md#connect-a-custom-nextgen-client) for revision 291.
