@@ -14,20 +14,30 @@ const COLOUR_COMPLETE = 0x00f800;
 // Why: mid-progress stages are not on the wire as varps for almost every quest (`scope=perm` without `transmit`).
 // Why: so the client sees list colour (3-way), total QP, inventory, and journal text only once this API opens the log modal.
 
+/** Quests the game keeps no list row for, by lowercased name. */
+const unlisted = new Map<string, { name: string; status: () => QuestStatus }>();
+
 /**
  * Quest tab + journal.
  * @see docs/reference/quest-engine.md#what-the-client-can-see
  * @see docs/reference/api-quests.md
  */
 export const Quests = {
+    /** Say how a quest without a row in the quest list stands. */
+    addUnlisted(name: string, status: () => QuestStatus): void {
+        unlisted.set(name.toLowerCase(), { name, status });
+    },
     /** Every quest-list row: display name + colour-derived status. */
     all(): { name: string; status: QuestStatus }[] {
-        return reader.questStatuses().map(q => ({ name: q.name, status: toStatus(q.colour) }));
+        return [
+            ...reader.questStatuses().map(q => ({ name: q.name, status: toStatus(q.colour) })),
+            ...[...unlisted.values()].map(({ name }) => ({ name, status: unlistedStatus(name) }))
+        ];
     },
     /** Coarse status from the quest-list name colour (red / yellow / green); yellow covers every in-progress stage. */
     status(name: string): QuestStatus {
         const hit = reader.questStatuses().find(q => q.name.toLowerCase() === name.toLowerCase());
-        return hit ? toStatus(hit.colour) : 'unknown';
+        return hit ? toStatus(hit.colour) : unlistedStatus(name);
     },
     /**
      * Open the quest's journal scroll and return its text lines.
@@ -55,6 +65,12 @@ export const Quests = {
         return reader.varp(101);
     }
 };
+
+// Why: before the tab loads nothing is known about the account, and an unlisted quest that answered first would start ahead of one that is under way.
+function unlistedStatus(name: string): QuestStatus {
+    const quest = unlisted.get(name.toLowerCase());
+    return quest && reader.questStatuses().length > 0 ? quest.status() : 'unknown';
+}
 
 function toStatus(colour: number): QuestStatus {
     if (colour === COLOUR_COMPLETE) return 'complete';

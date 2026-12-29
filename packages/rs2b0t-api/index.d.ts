@@ -640,6 +640,8 @@ export const Quests: {
     /** Every quest on the quest tab with its journal-colour status. */
     all(): { name: string; status: QuestStatus }[];
     status(name: string): QuestStatus;
+    /** Say how a quest without a row on the quest tab stands; `status` and `all` then answer for it once the tab has loaded. */
+    addUnlisted(name: string, status: () => QuestStatus): void;
     /** Quest points shown on the tab. */
     points(): number;
     /** Open the journal and read its lines. Prefer an item or message check when it proves progress. */

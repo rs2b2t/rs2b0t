@@ -22,7 +22,7 @@ test('AIO quest options keep stable IDs but display canonical quest names', () =
 test('the quest picker lists every quest alphabetically by name, not in run order', () => {
     const names = (AIO_SETTINGS.quests.options ?? []).map(id => QUEST_OPTION_LABELS[id]);
     expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)));
-    expect(names[0]).toBe('Big Chompy Bird Hunting');
+    expect(names[0]).toBe("Alfred Grimhand's Barcrawl");
     expect(QUEST_DEFS[0].record.name).not.toBe(names[0]);
 });
 

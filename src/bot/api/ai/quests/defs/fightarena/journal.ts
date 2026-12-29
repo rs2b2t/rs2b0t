@@ -1,6 +1,8 @@
+import { Npcs } from '../../../../npcs/Npcs.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { normalizeJournal } from '../../journalText.js';
 import { Quests } from '../../../../ui/questlog/Quests.js';
+import { FA_NPC, pocketOf } from './areas.js';
 
 export const FIGHT_ARENA_QUEST = 'Fight Arena';
 
@@ -58,6 +60,18 @@ export function resetFightArenaStage(): void {
     lastRead = undefined;
 }
 
+const BEASTS: readonly number[] = [FA_NPC.OGRE, FA_NPC.SCORPION, FA_NPC.BOUNCER];
+
+// Why: the servils are freed in the tick the General turns on the player, and his blows keep the journal shut from then on, so the last stage read still asks for a beast that is dead.
+// Why: he also faces the player while he talks, so a beast loose in the arena rules it out.
+
+/** True while General Khazard himself fights us, which he only does once the servils are free. */
+function generalFightsUs(): boolean {
+    return (lastRead === undefined || lastRead === FA_STAGE.DEFEATED_SCORPION || lastRead === FA_STAGE.DEFEATED_BOUNCER)
+        && Npcs.query().where(n => n.id === FA_NPC.KHAZARD && n.targetsMe()).within(20).exists()
+        && !Npcs.query().where(n => BEASTS.includes(n.id) && pocketOf(n.networkTile()) === 'arena').within(20).exists();
+}
+
 // Why: the journal body is built only when the player opens the quest, and it is a main modal that hides every later read until it is closed.
 
 /** The stage, read from the quest list colour and the journal scroll. */
@@ -79,6 +93,9 @@ export async function readFightArenaStage(): Promise<number | undefined> {
     if (stage !== undefined) {
         lastRead = stage;
         return stage;
+    }
+    if (generalFightsUs()) {
+        lastRead = FA_STAGE.FREED_SERVILS;
     }
     return lastRead;
 }

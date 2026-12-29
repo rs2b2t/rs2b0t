@@ -388,6 +388,12 @@ const records = [
         items: []
     },
     {
+        // Why: a miniquest without a row in the quest list; `defs/barcrawl.ts` tells `Quests` how it stands.
+        id: 'barcrawl', name: "Alfred Grimhand's Barcrawl", questPoints: 0,
+        requirements: {},
+        items: []
+    },
+    {
         id: 'horror', name: 'Horror from the Deep', questPoints: 2,
         requirements: { skills: [{ skill: 'agility', level: 35 }] },
         items: [

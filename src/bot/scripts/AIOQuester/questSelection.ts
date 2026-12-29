@@ -23,7 +23,7 @@ export function planQuestSelection(
             && (record.requirements.minQuestPoints ?? 0) < required).reduce((sum, record) => sum + record.questPoints, 0);
         for (const candidate of records) {
             if (projected() >= required) break;
-            if ((candidate.requirements.minQuestPoints ?? 0) >= required) continue;
+            if (candidate.questPoints === 0 || (candidate.requirements.minQuestPoints ?? 0) >= required) continue;
             add(candidate.id);
         }
     }

@@ -30,3 +30,8 @@ test('herblore requirements include its training unlock unless explicitly exclud
     expect(planQuestSelection(new Set(['legends']), new Set(), records, new Set(), 200).has('druid')).toBe(true);
     expect(planQuestSelection(new Set(['legends']), new Set(['druid']), records, new Set(), 200).has('druid')).toBe(false);
 });
+
+test('a quest without points is not added to reach a quest point requirement', () => {
+    const picked = planQuestSelection(new Set(['dragon']), new Set(records.filter(r => r.questPoints > 0 && r.id !== 'dragon').map(r => r.id)), records, new Set(), 0);
+    expect([...picked]).toEqual(['dragon']);
+});

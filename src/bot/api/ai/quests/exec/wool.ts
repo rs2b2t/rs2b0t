@@ -3,6 +3,7 @@ import { Reachability } from '../../../../event/webwalk/geometry/Reachability.js
 import Tile from '../../../../geometry/Tile.js';
 import { findSceneTarget } from '../../../walking/Reach.js';
 import { Traversal } from '../../../walking/Traversal.js';
+import { GameMessages } from '../../../chatbox/gameMessages.js';
 import { ChatDialog } from '../../../ui/dialogue/ChatDialog.js';
 import { Inventory } from '../../../inventory/Inventory.js';
 import { Locs } from '../../../locs/Locs.js';
@@ -10,6 +11,9 @@ import { Npcs } from '../../../npcs/Npcs.js';
 import type { QuestSnapshot, QuestStep } from '../engine/types.js';
 
 export const UNSHEARED_SHEEP_ID = 43;
+
+// Why: one shear in four fails and another player may have been faster, and no wool follows either answer.
+const NO_WOOL = /manages to get away from you|already been shorn/i;
 
 export interface WoolSites {
     pen: Tile;
@@ -46,10 +50,13 @@ async function shearOne(pen: Tile, log: (m: string) => void): Promise<boolean> {
     }
     const shears = Inventory.first('Shears');
     log('shearing a sheep for its wool');
+    const mark = GameMessages.mark();
     if (!shears || !(await shears.useOn(sheep))) {
         return false;
     }
-    return Execution.delayUntil(() => Inventory.count('Wool') > before, 6000);
+    const gained = () => Inventory.count('Wool') > before;
+    await Execution.delayUntil(() => gained() || GameMessages.sawSince(mark, NO_WOOL), 6000);
+    return gained();
 }
 
 /** @see docs/decisions/level-change-lag.md, a wheel on an upper floor reads empty for a tick. */

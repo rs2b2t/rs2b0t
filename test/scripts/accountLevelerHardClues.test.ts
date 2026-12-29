@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import Skill from '#/client/shell/Skill.js';
 import { hardCluePlan, ownedClueId } from '#/bot/scripts/AccountLeveler/hardClues.js';
 import { clueRequirements, missingClueRequirements } from '#/bot/api/ai/clues/requirements.js';
+import { QUESTS } from '#/bot/api/ai/quests/data/quests.js';
 import type { LevelerSnapshot, SessionMemory } from '#/bot/scripts/AccountLeveler/types.js';
 
 const snapshot = (): LevelerSnapshot => ({ levels: Object.fromEntries(Skill.names.map(name => [name, 80])), stock: { coins: 100000, shark: 100, lobster: 100, 'superantipoison(3)': 10, 'dragon dagger': 1, 'dusty key': 1, 'dragonfire shield': 1 }, quests: { 'Lost City': true, 'Dragon Slayer': true }, bankReady: true, target: 70, wilderness: false, now: 1000 });
@@ -105,4 +106,11 @@ test('buying the guardian weapon resolves Zanaris access before attempting the s
     expect('script' in training && training.prerequisiteLevels?.crafting).toBeLessThanOrEqual(43);
     s.stock['dramen staff'] = 0;
     expect(hardCluePlan(s, memory(), () => 0)).toEqual({ reason: 'Need a Dramen staff to buy the hard clue guardian weapon; Lost City staff recovery is not supported' });
+});
+
+test('a quest without points is not run to reach a quest point requirement', () => {
+    const s = snapshot(); s.stock['dragonfire shield'] = 0; s.questPoints = 31;
+    s.quests = Object.fromEntries(QUESTS.map(quest => [quest.name, quest.questPoints > 0 && quest.id !== 'dragon']));
+    const plan = hardCluePlan(s, memory(), () => 0);
+    expect('script' in plan ? plan.quest : plan.reason).toBe('No supported quest can supply 32 quest points for Dragon Slayer');
 });

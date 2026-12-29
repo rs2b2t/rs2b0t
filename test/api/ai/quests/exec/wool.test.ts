@@ -1,8 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 
+import { reader, type NpcSnapshot } from '#/bot/adapter/ClientAdapter.js';
+import { GameMessages } from '#/bot/api/chatbox/gameMessages.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Inventory } from '#/bot/api/inventory/Inventory.js';
+import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
 import Tile from '#/bot/geometry/Tile.js';
 import { UNSHEARED_SHEEP_ID, gatherWool, type WoolSites } from '#/bot/api/ai/quests/exec/wool.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
+import { stubProps } from '../../../../lib/stubSingletons.js';
 
 const SITES: WoolSites = {
     pen: new Tile(3197, 3266, 0),
@@ -40,6 +46,45 @@ describe('gatherWool', () => {
     test('enough wool -> spin, under the caller-supplied label', () => {
         const step = gatherWool(snap([['shears', 1], ['wool', 3]]), 3, SITES);
         expect(step.kind === 'custom' && step.name).toBe('spin wool at Lumbridge');
+    });
+});
+
+describe('a shear that gives no wool', () => {
+    let wool = 0;
+
+    /** Shears once, the server answering with `reply`; returns the step's result and how many polls it waited. */
+    async function shear(reply: () => void): Promise<{ ok: boolean; polls: number }> {
+        let polls = 0;
+        const tile = { x: 3198, z: 3266, level: 0 };
+        const sheep: NpcSnapshot = { index: 1, id: UNSHEARED_SHEEP_ID, name: 'Sheep', anim: -1, level: 0, size: 1, tile, networkTile: tile,
+            distance: 1, ops: [], inCombat: false, health: 0, totalHealth: 0, faceEntity: -1 };
+        const undo = [
+            stubProps(reader, { npcs: () => [sheep] }),
+            stubProps(Reachability, { canReach: () => true }),
+            stubProps(Inventory, { count: () => wool, first: () => ({ useOn: async () => { reply(); return true; } }) as never }),
+            stubProps(Execution, { delayUntil: async condition => {
+                while (polls < 100 && !condition()) polls++;
+                return condition();
+            } })
+        ];
+        try {
+            const step = gatherWool(snap([['shears', 1]]), 3, SITES);
+            const ok = step.kind === 'custom' && await step.run(() => {});
+            return { ok, polls };
+        } finally {
+            undo.reverse().forEach(back => back());
+        }
+    }
+
+    test('the wait ends as soon as the server says so', async () => {
+        expect(await shear(() => GameMessages.record('The sheep manages to get away from you!'))).toEqual({ ok: false, polls: 0 });
+        expect(await shear(() => GameMessages.record('This sheep has already been shorn.'))).toEqual({ ok: false, polls: 0 });
+    });
+
+    test('an old message does not end it, and wool still counts', async () => {
+        GameMessages.record('The sheep manages to get away from you!');
+        expect(await shear(() => {})).toEqual({ ok: false, polls: 100 });
+        expect(await shear(() => { wool++; })).toEqual({ ok: true, polls: 0 });
     });
 });
 
