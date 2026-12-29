@@ -160,6 +160,14 @@ export default class MagicAxeHut extends TaskBot implements AxeHutContext {
         );
     }
 
+    override onPause(): void {
+        this.flicker.pause();
+    }
+
+    override onResume(): void {
+        this.flicker.resume();
+    }
+
     override onStop(): void {
         this.flicker.stop();
         if (this.retaliateWasOn && Game.ingame()) {
