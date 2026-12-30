@@ -488,6 +488,12 @@ const records = [
         items: []
     },
     {
+        id: 'misc', name: 'Throne of Miscellania', questPoints: 1,
+        requirements: { quests: ['hero', 'viking'] },
+        // Why: the iron bar, log, gifts and posy coins are drawn or bought by the module before each crossing, so none is listed as a gate.
+        items: []
+    },
+    {
         id: 'murder',
         name: 'Murder Mystery',
         questPoints: 3,
@@ -583,6 +589,19 @@ const records = [
             ],
             quests: ['death']
         },
+        items: []
+    },
+    {
+        id: 'trollromance',
+        name: 'Troll Romance',
+        questPoints: 2,
+        requirements: {
+            skills: [
+                { skill: 'agility', level: 28 }
+            ],
+            quests: ['death', 'troll']
+        },
+        // Why: the sled materials, wax, swamp tar and cake tin are sourced by the module from the bank, Arhein and the ground spawns, so none is listed as a gate.
         items: []
     },
     {

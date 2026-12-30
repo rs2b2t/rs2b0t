@@ -1382,6 +1382,10 @@ export const reader = {
     loginBusy(): boolean {
         return raw?.loginAttempt != null;
     },
+    /** The local player's body type from its appearance block: 0 male, 1 female; null before login. */
+    selfGender(): number | null {
+        return raw?.localPlayer?.gender ?? null;
+    },
 
     loginMessage(): string {
         if (!raw) {
