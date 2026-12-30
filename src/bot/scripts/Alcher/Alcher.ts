@@ -276,6 +276,8 @@ export default class Alcher extends BankMagicBot {
     countTrip(): void {
         this.trips++;
     }
+    get casts(): number { return this.alched; }
+
     countAlch(item: AlchItem, n: number): void {
         this.alched += n;
         this.gp += n * item.alchValue;

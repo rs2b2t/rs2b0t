@@ -1,4 +1,4 @@
-export const RATE_LIMIT_FIRST_MS = 20000;
+export const RATE_LIMIT_FIRST_MS = 65000;
 export const RATE_LIMIT_STEP_MS = 45000;
 
 export class LoginBackoff {

@@ -68,10 +68,16 @@ describe('judgeProbe', () => {
     test('first fresh terminal → fresh', () => {
         expect(judgeProbe(null, { ok: true, terminal: t(10, 10) })).toBe('probe-fresh');
     });
-    test('same terminal as the previous probe → dead (that plan already failed)', () => {
-        expect(judgeProbe(t(10, 10), { ok: true, terminal: t(10, 10) })).toBe('probe-dead');
+    const previous = { ok: true, terminal: t(10, 10), cost: 565 };
+    test('same terminal with less route left → fresh', () => {
+        expect(judgeProbe(previous, { ...previous, cost: 298 })).toBe('probe-fresh');
+    });
+    test('same terminal without a cheaper route → dead', () => {
+        expect(judgeProbe(previous, { ...previous })).toBe('probe-dead');
+        expect(judgeProbe(previous, { ...previous, cost: 566 })).toBe('probe-dead');
+        expect(judgeProbe(previous, { ok: true, terminal: t(10, 10) })).toBe('probe-dead');
     });
     test('a NEW terminal → fresh', () => {
-        expect(judgeProbe(t(10, 10), { ok: true, terminal: t(12, 10) })).toBe('probe-fresh');
+        expect(judgeProbe(previous, { ok: true, terminal: t(12, 10) })).toBe('probe-fresh');
     });
 });

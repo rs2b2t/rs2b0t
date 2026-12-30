@@ -4,12 +4,15 @@ import { Game } from '#/bot/api/game/Game.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
 import Tile from '#/bot/geometry/Tile.js';
+import { chasesTarget } from '#/bot/api/combat/hunting/combat.js';
+import { siteFor } from '#/bot/api/combat/hunting/sites.js';
 import { restoreScenario, scenario } from './scheduler.fixture.js';
 
 afterEach(restoreScenario);
 
 for (const [site, x, z] of [
     ['taverley-blue', 2898, 9788],
+    ['taverley-black', 2824, 9822],
     ['heroes-blue', 2925, 9908],
     ['gutanoth-blue', 2588, 9440],
     ['brimhaven-iron', 2728, 9440]
@@ -93,4 +96,26 @@ test('normal melee skips a failed approach instead of repeatedly selecting the b
     await fight.execute();
     expect(walk).toHaveBeenCalledTimes(1);
     expect(state.attacks).toBe(0);
+});
+
+test('black dragon melee chases a dragon from the anchor instead of waiting for it to close', async () => {
+    const { fight, state, dragon } = await scenario('taverley-black', 'melee');
+    const anchor = siteFor('taverley-black').meleeAnchor;
+    spyOn(Game, 'tile').mockReturnValue(anchor);
+    dragon.inCombat = false;
+    dragon.distance = 4;
+    dragon.tile = { x: anchor.x + 4, z: anchor.z, level: anchor.level };
+    spyOn(EventSignal, 'pending').mockImplementation(() => state.attacks > 0);
+
+    await fight.execute();
+
+    expect(state.attacks).toBe(1);
+    expect(fight['engaged']).toBe(17);
+});
+
+test('only black melee chases; its range and mage runs still hold the safespot', () => {
+    const black = siteFor('taverley-black');
+    expect(chasesTarget(black, 'melee')).toBe(true);
+    expect(chasesTarget(black, 'range')).toBe(false);
+    expect(chasesTarget(black, 'mage')).toBe(false);
 });

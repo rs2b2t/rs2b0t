@@ -23,7 +23,6 @@ export function poisonMark(): number {
 
 // Why: a fallback for a run restarted underground; above ground `taverleySupplies` has already put a dose in the pack.
 
-/** Cross to Musa Point for a dose before the dungeon. */
 export async function stockAntipoison(log: (m: string) => void): Promise<void> {
     if (heldDose() !== undefined) {
         return;
@@ -33,20 +32,21 @@ export async function stockAntipoison(log: (m: string) => void): Promise<void> {
         log(`scorpcatcher: ${coins} gp will not cover the ${ANTIPOISON_GP} the antipoison trip costs — running the spiders uncured`);
         return;
     }
-    log('scorpcatcher: crossing to Musa Point for an antipoison');
-    if (!(await Traversal.walkResilient(ANTIPOISON_SHOP.anchor, { radius: 3, attempts: 3, timeoutMs: WALK_MS, log }))) {
-        log('scorpcatcher: could not reach the Karamja general store — running the spiders uncured');
+    const { npc, anchor } = ANTIPOISON_SHOP;
+    log(`scorpcatcher: heading to ${npc} for an antipoison`);
+    if (!(await Traversal.walkResilient(anchor, { radius: 3, attempts: 3, timeoutMs: WALK_MS, log }))) {
+        log(`scorpcatcher: could not reach ${npc}, running the spiders uncured`);
         return;
     }
-    if (!(await Shop.open(ANTIPOISON_SHOP.npc))) {
-        log('scorpcatcher: the Karamja general store would not open — running the spiders uncured');
+    if (!(await Shop.open(npc))) {
+        log(`scorpcatcher: could not open ${npc}'s shop, running the spiders uncured`);
         return;
     }
     await Shop.buy(SC_ITEM.ANTIPOISON, 1);
     await Shop.close();
     log(heldDose() !== undefined
         ? `scorpcatcher: bought an ${SC_ITEM.ANTIPOISON}`
-        : 'scorpcatcher: the Karamja general store is out of antipoison — running the spiders uncured');
+        : `scorpcatcher: could not buy antipoison from ${npc}, running the spiders uncured`);
 }
 
 // Why: a dose cures and holds `%poison` negative for 5 poison ticks (90s); drunk where the spiders can still reach, that window expires and they poison you again.

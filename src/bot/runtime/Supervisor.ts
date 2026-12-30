@@ -5,6 +5,7 @@ import { RandomEvents } from './randomevents/RandomEvents.js';
 import { Traversal } from '../api/walking/Traversal.js';
 import { bus } from '../api/events/EventBus.js';
 import { WalkExecutor } from '../event/webwalk/WalkExecutor.js';
+import { Scheduler } from './Scheduler.js';
 import { ScriptAborted, type ScriptContext } from './ScriptContext.js';
 import { StallGuard } from './StallGuard.js';
 
@@ -23,6 +24,10 @@ class SupervisorImpl {
 
     constructor() {
         bus.on('skill.xp', () => (this.lastProgressAt = performance.now()));
+        bus.on('script.loopResumed', ({ heldMs }) => {
+            const progress = Math.max(this.lastProgressAt, Scheduler.active?.lastReportedProgressAt ?? 0);
+            this.lastProgressAt = Math.min(performance.now(), progress + heldMs);
+        });
     }
 
     resetProgress(): void {
@@ -54,6 +59,7 @@ class SupervisorImpl {
         // Why: handle() must not be double-entered (single-flight).
         const event = RandomEvents.detect();
         if (event || RandomEvents.handling) {
+            ctx.loopHeldAt ??= performance.now();
             const label = event ? `${event.kind}: ${event.name}` : (ctx.activeEvent ?? 'random event');
             if (ctx.activeEvent === null && event) {
                 ctx.addLog('warn', `⚡ random event: ${event.name} — script paused`);
@@ -84,6 +90,12 @@ class SupervisorImpl {
             };
         }
 
+        if (ctx.loopHeldAt !== null) {
+            const now = performance.now();
+            const heldMs = now - ctx.loopHeldAt;
+            ctx.loopHeldAt = null;
+            bus.emit('script.loopResumed', { heldMs, event: ctx.activeEvent });
+        }
         if (ctx.activeEvent !== null) {
             ctx.activeEvent = null;
             ctx.addLog('info', 'random event cleared — resuming script');
