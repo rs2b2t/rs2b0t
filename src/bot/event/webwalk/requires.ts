@@ -11,6 +11,13 @@ type RequiresFailure =
     | { ok: true }
     | { ok: false; reason: string };
 
+/** The toll or fare an edge takes from the pack, or undefined when it has none or its quest waives it. */
+export function paidFare(requires: TransportRequires | undefined, state: WorldState | undefined): { name: string; amount: number } | undefined {
+    if (!requires?.currency) return undefined;
+    if (state && requires.questWaivesItems !== undefined && state.questStatus(requires.questWaivesItems) === 'complete') return undefined;
+    return requires.currency;
+}
+
 /** Whether a planned edge is usable under the world state; an unknown quest status fails closed. */
 export function meetsRequires(requires: TransportRequires | undefined, state: WorldState): RequiresFailure {
     if (!requires) {
