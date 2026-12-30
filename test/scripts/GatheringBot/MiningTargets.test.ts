@@ -2,15 +2,16 @@ import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { reader, type LocSnapshot, type WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
-import { Game } from '#/bot/api/game/Game.js';
+import { Game, PLAYER_FACE_BASE } from '#/bot/api/game/Game.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
 import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { resolveRockIds } from '#/bot/data/miningRocks.js';
 import Tile from '#/bot/geometry/Tile.js';
 import { Input } from '#/bot/input/Input.js';
+import AccountLeveler from '#/bot/scripts/AccountLeveler/AccountLeveler.js';
 import GatheringBot from '#/bot/scripts/GatheringBot/GatheringBot.js';
-import { Gather } from '#/bot/scripts/GatheringBot/GatheringBotTasks.js';
+import { FleeCombat, Gather, WaitStickyCombat } from '#/bot/scripts/GatheringBot/GatheringBotTasks.js';
 import { profileForSetting } from '#/bot/scripts/GatheringBot/TickManipLogic.js';
 
 afterEach(() => mock.restore());
@@ -71,6 +72,69 @@ function fixture() {
 }
 
 describe('Miner target lifecycle', () => {
+    test('Dwarven coal resumes after the flee hold even if the idle King Scorpion still faces Miner', async () => {
+        const { bot, state, task } = fixture();
+        bot['locationSetting'] = 'Dwarven Mine';
+        bot['anchor'] = new Tile(3021, 9800);
+        bot['leash'] = 64;
+        bot.loopCadence = { kind: 'frame' };
+        bot['add'](new WaitStickyCombat(bot), new FleeCombat(bot), task);
+        state.here = new Tile(3037, 9775);
+        const coal = rock(3050, 9775);
+        state.locs = [coal];
+        const pack = [453, 333, 333, 333, 333, 453, 453, 453, 453];
+        spyOn(reader, 'inventory').mockImplementation(() => pack.map((id, slot) => ({
+            id, slot, name: id === 453 ? 'Coal' : 'Trout', count: 1, comId: 3214, ops: []
+        })));
+        const scorpion = {
+            index: 1, id: 144, name: 'King Scorpion', level: 32, size: 1, anim: -1,
+            tile: new Tile(3036, 9775), distance: 1, ops: ['Attack'],
+            faceEntity: PLAYER_FACE_BASE + 7, health: 30, totalHealth: 30, inCombat: false
+        };
+        spyOn(reader, 'selfSlot').mockReturnValue(7);
+        spyOn(reader, 'npcs').mockReturnValue([scorpion]);
+        spyOn(Game, 'sceneReady').mockReturnValue(true);
+        spyOn(Game, 'setAutoRetaliate').mockReturnValue(true);
+        spyOn(Game, 'tick').mockImplementation(() => state.ticks);
+        spyOn(Date, 'now').mockImplementation(() => 1000000 + 600 * state.ticks);
+        const combat = spyOn(Game, 'inCombat').mockReturnValue(true);
+        state.advance = () => {
+            combat.mockReturnValue(false);
+            scorpion.tile = new Tile(3044, 9775);
+            scorpion.distance = 5;
+        };
+        const leveler = new AccountLeveler();
+        leveler['phase'] = 'train';
+        leveler['activity'].child = bot;
+        leveler['session'].start({
+            id: 'mine-coal-dwarven-mine', label: 'mine coal at Dwarven Mine', script: 'Miner', objective: 'economy',
+            settings: { location: 'Dwarven Mine', rocks: ['Coal'] }, needs: [], output: { item: 'Coal', count: 1000 }
+        }, Date.now());
+        await leveler.loop();
+        expect(state.here).toEqual(new Tile(3049, 9775));
+        expect(bot.stallDetails()).toContain('fleeing King Scorpion');
+        state.ticks = 19;
+        await leveler.loop();
+        expect(state.clicks).toEqual([]);
+
+        state.ticks = 20;
+        combat.mockReturnValue(true);
+        expect(bot.shouldSuppressCampReentry()).toBe(true);
+        combat.mockReturnValue(false);
+        scorpion.inCombat = true;
+        expect(bot.shouldSuppressCampReentry()).toBe(true);
+        scorpion.inCombat = false;
+        state.advance = () => {
+            coal.id = 450;
+            pack.push(453);
+        };
+        await leveler.loop();
+        state.ticks = 302;
+        await leveler.loop();
+        expect(leveler['lastFailure']).toBeUndefined();
+        expect(state.clicks).toEqual([coal.tile]);
+    });
+
     test('power iron ignores a saved cadence and switches rocks without a post-roll wait', async () => {
         const { bot, state, near, far, task } = fixture();
         bot['powerMode'] = true;
@@ -293,4 +357,11 @@ describe('Miner tier preference', () => {
 
         expect(state.clicks).toEqual([nearCoal.tile]);
     });
+});
+
+test('mining diagnostics distinguish depleted rocks from idle mining', () => {
+    const { bot, state } = fixture();
+    expect(bot.stallDetails()).toContain('mineable=2');
+    state.locs = [rock(3019, 3590, 99999)];
+    expect(bot.stallDetails()).toContain('mineable=0');
 });

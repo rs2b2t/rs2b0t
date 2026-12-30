@@ -77,3 +77,19 @@ describe('ClientStream server liveness', () => {
         }
     });
 });
+
+test('an unopened login socket times out and closes instead of wedging the next attempt', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'WebSocket');
+    let closed = 0;
+    class PendingSocket extends EventTarget {
+        close() { closed++; }
+    }
+    Object.defineProperty(globalThis, 'WebSocket', { configurable: true, value: PendingSocket });
+    try {
+        await expect(ClientStream.openSocket('localhost', false, 1)).rejects.toThrow('timed out');
+        expect(closed).toBe(1);
+    } finally {
+        if (descriptor) Object.defineProperty(globalThis, 'WebSocket', descriptor);
+        else Reflect.deleteProperty(globalThis, 'WebSocket');
+    }
+}, 500);

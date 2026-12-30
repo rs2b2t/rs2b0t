@@ -403,6 +403,27 @@ export function agilityShortcutEdges(): TransportEdgeData[] {
         requires: membersAgi(40)
     });
     return [
+        {
+            from: { x: 2473, z: 3423, level: 1 },
+            to: { x: 2473, z: 3420, level: 2 },
+            locName: 'Tree branch', action: 'Climb', kind: 'shortcut',
+            locId: 2313, locX: 2473, locZ: 3422,
+            debugName: 'gnome_course_climb_up', options: ['Climb']
+        },
+        {
+            from: { x: 2477, z: 3420, level: 2 },
+            to: { x: 2483, z: 3420, level: 2 },
+            locName: 'Balancing rope', action: 'Walk-on', kind: 'shortcut',
+            locId: 2312, locX: 2478, locZ: 3420,
+            debugName: 'gnome_course_rope', options: ['Walk-on']
+        },
+        {
+            from: { x: 2485, z: 3419, level: 2 },
+            to: { x: 2487, z: 3420, level: 0 },
+            locName: 'Tree branch', action: 'Climb-down', kind: 'shortcut',
+            locId: 2314, locX: 2486, locZ: 3419,
+            debugName: 'gnome_course_climb_down', options: ['Climb-down']
+        },
         edge(
             castleFrom,
             castleTo,

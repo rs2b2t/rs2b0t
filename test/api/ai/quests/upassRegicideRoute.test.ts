@@ -6,6 +6,8 @@ import { GameMessages } from '#/bot/api/chatbox/gameMessages.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
+import { Sustain } from '#/bot/api/sustain/Sustain.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { Navigator } from '#/bot/event/webwalk/Navigator.js';
 import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
@@ -53,7 +55,52 @@ test('Regicide requests the completed Underground Pass route', async () => {
     expect(walk).toHaveBeenCalledWith(new Tile(2376, 9610), 1, expect.any(Function), UP_STAGE.COMPLETE);
 });
 
+function setupLedge() {
+    const ledge = OUT_OF_CAGES[2]!;
+    spyOn(Reachability, 'canReach').mockImplementation(to => ledge.stand.equals(to));
+    spyOn(Traversal, 'walkResilient').mockResolvedValue(true);
+    spyOn(reader, 'toLocal').mockImplementation((x, z) => ({ lx: x - 2368, lz: z - 9600 }));
+    spyOn(reader, 'locs').mockReturnValue([{
+        id: ledge.loc, typecode: ledge.loc << 14, name: 'Ledge', ops: ['Cross'], tile: ledge.at, distance: 1
+    }]);
+}
+
+test.each(['regen', 'food', 'timeout', 'interrupt'])('a ledge retry must survive another 5 HP fall (%s)', async outcome => {
+    setupLedge();
+    let hp = outcome === 'timeout' || outcome === 'interrupt' ? 5 : 3;
+    let interrupted = false;
+    const attempts: number[] = [];
+    spyOn(Game, 'tile').mockReturnValue(new Tile(2375, 9644));
+    spyOn(Skills, 'level').mockReturnValue(50);
+    spyOn(Skills, 'effective').mockImplementation(() => hp);
+    spyOn(EventSignal, 'pending').mockImplementation(() => interrupted);
+    spyOn(Sustain, 'run').mockImplementation(async () => {
+        if (outcome === 'food') hp += 12;
+    });
+    spyOn(Execution, 'delayUntil').mockImplementation(async ready => {
+        if (!ready() && !attempts.length) {
+            if (outcome === 'regen' || outcome === 'interrupt') hp++;
+            if (outcome === 'interrupt') interrupted = true;
+        }
+        return ready();
+    });
+    spyOn(Execution, 'delayTicks').mockResolvedValue(undefined);
+    spyOn(Navigator, 'findPath').mockResolvedValue({ ok: false, reason: 'unreachable', expanded: 0 });
+    spyOn(Input, 'interactLoc').mockImplementation(() => {
+        attempts.push(hp);
+        hp = Math.max(0, hp - 5);
+        GameMessages.record('You fall in to the rat pit.');
+        return true;
+    });
+
+    expect(await takeNextCrossing(() => {})).toBe(false);
+    expect(hp).toBeGreaterThan(0);
+    expect(attempts).toEqual(outcome === 'regen' ? [6] : outcome === 'food' ? [15] : []);
+});
+
 test.each([false, true])('waits for the ledge to finish, with a failed roll: %s', failed => {
+    setupLedge();
+    spyOn(Skills, 'effective').mockReturnValue(6);
     const ledge = OUT_OF_CAGES[2]!;
     let tile = ledge.stand;
     let elapsed = 0;
@@ -65,15 +112,9 @@ test.each([false, true])('waits for the ledge to finish, with a failed roll: %s'
         if (failed && elapsed >= 20_000) GameMessages.record('You fall in to the rat pit.');
     };
     spyOn(Game, 'tile').mockImplementation(() => tile);
-    spyOn(Reachability, 'canReach').mockImplementation(to => ledge.stand.equals(to));
     spyOn(Navigator, 'findPath').mockImplementation(async (_from, to) => tile.equals(to)
         ? { ok: true, waypoints: [to], cost: 0, expanded: 0, hops: [] }
         : { ok: false, reason: 'unreachable', expanded: 0 });
-    spyOn(Traversal, 'walkResilient').mockResolvedValue(true);
-    spyOn(reader, 'toLocal').mockImplementation((x, z) => ({ lx: x - 2368, lz: z - 9600 }));
-    spyOn(reader, 'locs').mockReturnValue([{
-        id: ledge.loc, typecode: ledge.loc << 14, name: 'Ledge', ops: ['Cross'], tile: ledge.at, distance: 1
-    }]);
     spyOn(Input, 'interactLoc').mockImplementation(() => {
         sent = true;
         GameMessages.record('You put your foot on the ledge and try to edge across...');

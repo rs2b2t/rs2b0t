@@ -48,8 +48,7 @@ export function huntFood(settings: SettingsBag, fallback: string, target: number
     return best;
 }
 
-function bankFoodForm(food: string): string {
-    const forms = foodForms(food);
+function bankFoodForm(food: string, forms: readonly string[]): string {
     const bank = Bank.items();
     for (const form of forms) {
         const item = bank.find(i => i.name?.toLowerCase() === form && i.count > 0);
@@ -65,12 +64,12 @@ export async function pickBankFood(host: { foodName(): string; pickFood?(): void
     if (previous !== host.foodName()) await Bank.depositAllMatching(name => isFoodItem(name, previous));
 }
 
-export async function withdrawHuntFood(food: string, target: number): Promise<number> {
-    const held = () => foodCount(Inventory.items(), food);
+export async function withdrawHuntFood(food: string, target: number, forms: readonly string[] = foodForms(food)): Promise<number> {
+    const held = () => foodCount(Inventory.items(), forms);
     for (let attempt = 0; attempt < 28 && held() < target && !Inventory.isFull(); attempt++) {
         const before = held();
         const need = target - before;
-        await Bank.withdraw(bankFoodForm(food), need >= 10 ? 'Withdraw-10' : need >= 5 ? 'Withdraw-5' : 'Withdraw-1');
+        await Bank.withdraw(bankFoodForm(food, forms), need >= 10 ? 'Withdraw-10' : need >= 5 ? 'Withdraw-5' : 'Withdraw-1');
         if (!await Execution.delayUntil(() => held() > before, 2500)) break;
     }
     return held();

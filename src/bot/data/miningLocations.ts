@@ -120,7 +120,7 @@ export const MINING_LOCATIONS: MiningLocation[] = [
         'Mining Guild',
         new Tile(3025, 9735, 0),
         BANK.faladorEast,
-        ['iron', 'coal', 'mithril'],
+        ['coal', 'mithril'],
         'Requires Mining 60; underground guild seed'
         // Inside guild door, no resident aggro; no combat rec.
     ),
