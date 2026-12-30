@@ -226,6 +226,15 @@ export function westOfBridge(t: { x: number; z: number }): boolean {
     return t.x >= 2630 && t.x <= 2647 && t.z >= 9815 && t.z <= 9835;
 }
 
+// Why: the server carries the player over in two moves a tick apart, and a walk clicked from the middle tile cancels the second.
+
+/** Off the lava bridge on the side asked for; its own 3 tiles are neither side. */
+export function acrossBridge(t: { x: number; z: number }, west: boolean): boolean {
+    const { minX, maxX, minZ, maxZ } = LAVA_BRIDGE_ZONE;
+    const onBridge = t.x >= minX && t.x <= maxX && t.z >= minZ && t.z <= maxZ;
+    return !onBridge && westOfBridge(t) === west;
+}
+
 /** South of the mended-lever gate: the cavern that loops east to the six ice-arrow chests. */
 export function inIceCavern(t: { x: number; z: number }): boolean {
     return t.z <= 9802 || t.x >= 2688;
@@ -264,4 +273,19 @@ export function inGuardianTemple(t: { x: number; z: number }): boolean {
 
 export function inTemple(t: { x: number; z: number; level: number }): boolean {
     return t.level === 0 && t.x >= 2624 && t.x <= 2751 && t.z >= 9728 && t.z <= 9919;
+}
+
+/** The Fire Warrior's room, between the trap-lever door and his own. */
+export function inFireWarriorRoom(t: { x: number; z: number }): boolean {
+    return t.x >= 2640 && t.x <= 2650 && t.z >= 9856 && t.z <= 9870;
+}
+
+// Why: the far side wraps the ledge and the warrior's room, so it is what is left of the temple once the near-side boxes are taken out; everything south of z 9856 is the near side.
+
+/** Anywhere the lava still lies between the bot and the guardians: Winelda's ferry is the only way over. */
+export function nearSideOfLava(t: { x: number; z: number; level: number }): boolean {
+    if (!inTemple(t)) {
+        return true;
+    }
+    return t.z <= 9855 || onWineldaLedge(t) || inFireWarriorRoom(t);
 }

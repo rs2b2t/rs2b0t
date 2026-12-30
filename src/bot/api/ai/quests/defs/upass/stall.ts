@@ -230,6 +230,8 @@ export function stalledWalkToLoc(
 export interface StalledCrossing extends StalledWalk {
     /** Put you back on the approach tile after a failed attempt; false if it can't. */
     recover: () => Promise<boolean>;
+    /** Waits on the approach tile until the op-click can go out, so a target that is away spends no attempt; false ends the crossing. */
+    ready?: () => Promise<boolean>;
     attempts?: number;
 }
 
@@ -240,6 +242,9 @@ export async function stalledCrossing(opts: StalledCrossing): Promise<boolean> {
         // Why: the crossing can land after `stalledWalk` has given up on its oracle, so ask again before recovering or you walk back east to re-approach a grid you're already west of.
         if (opts.arrived()) {
             return true;
+        }
+        if (opts.ready && !(await opts.ready())) {
+            return opts.arrived();
         }
         if (await stalledWalk(opts)) {
             return true;

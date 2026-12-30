@@ -16,6 +16,7 @@ import { SV_ITEM, SV_LOC, SV_TILE } from './areas.js';
 import { AH_ZA_RHOON_FINDS, type AhZaRhoonFind } from './finds.js';
 import { clearBoxes, driveUntil, heldId, here, locNear, promptLoc, settleScene, useOnLoc, type LocPrompt } from './scene.js';
 import { foodNames } from './supplies.js';
+import { promptPastUndead, type UndeadRetry } from './undead.js';
 
 const YES_CRAWL = ["Yes, I'll give it a go!"];
 const YES_SEARCH = ["Yes, I'm quite sure."];
@@ -24,6 +25,12 @@ const YES_PATH = ["Yes, I'll follow the path."];
 const YES_READ = ['Yes please.'];
 const YES_WRIGGLE = ["Yes, I'll wriggle through."];
 const JUNGLE_HP_RESERVE = 10;
+
+/** How long a chat here may take from the click to what it gives; a swing that closed it leaves nothing to wait for. */
+const CHAT_MS = 8_000;
+// Why: the cave-in and the rocks open their first page at once, so a click sent 3 ticks after a swing runs on the next one's tick, behind it, with the 4 ticks to the one after for the answers.
+const CAVE_IN_RETRY: UndeadRetry = { aim: 3, tries: 6 };
+const SEARCH_RETRY: UndeadRetry = { aim: 3 };
 
 function inCaves(): boolean {
     const area = here();
@@ -140,9 +147,10 @@ export async function crossCaveIn(to: 'ahZaRhoonNorth' | 'ahZaRhoonSouth', log: 
         return true;
     }
     const near = to === 'ahZaRhoonSouth' ? SV_TILE.CAVE_IN_NORTH : SV_TILE.CAVE_IN_SOUTH;
-    const ok = await promptLoc(
-        { name: SV_LOC.CAVE_IN, op: 'Search', near, prefer: YES_WRIGGLE, expect: () => here() === to },
-        log
+    const ok = await promptPastUndead(
+        { name: SV_LOC.CAVE_IN, op: 'Search', near, prefer: YES_WRIGGLE, expect: () => here() === to, expectMs: CHAT_MS },
+        log,
+        CAVE_IN_RETRY
     );
     if (ok) {
         await settleScene();
@@ -175,6 +183,9 @@ export async function takeCrumpledScroll(log: (m: string) => void): Promise<bool
     return searchForFind(AH_ZA_RHOON_FINDS.CRUMPLED, { name: SV_LOC.OLD_SACKS, op: 'Search', near: SV_TILE.OLD_SACKS }, log);
 }
 
+// Why: the gallows' first page opens 3 ticks after the search and wants three answers, so a click sent as the swing is seen has the next swing before the page and the one after it behind the corpse.
+const GALLOWS_RETRY: UndeadRetry = { aim: 0, tries: 12, alone: true };
+
 export async function takeZadimusCorpse(log: (m: string) => void): Promise<boolean> {
     if (heldId(SV_ITEM.ZADIMUS_CORPSE.id) > 0 || heldId(SV_ITEM.BONE_SHARD.id) > 0 || heldId(SV_ITEM.BONE_KEY.id) > 0) {
         return true;
@@ -184,8 +195,9 @@ export async function takeZadimusCorpse(log: (m: string) => void): Promise<boole
     }
     return searchForFind(
         AH_ZA_RHOON_FINDS.CORPSE,
-        { name: SV_LOC.GALLOWS, op: 'Search', near: SV_TILE.GALLOWS, prefer: YES_CORPSE },
-        log
+        { name: SV_LOC.GALLOWS, op: 'Search', near: SV_TILE.GALLOWS, prefer: YES_CORPSE, expectMs: CHAT_MS },
+        log,
+        GALLOWS_RETRY
     );
 }
 
@@ -209,7 +221,7 @@ async function roomForFind(find: AhZaRhoonFind, log: (m: string) => void): Promi
 }
 
 /** Search a spot for its find; a spot that answers "nothing" is reported as a copy in the bank. */
-async function searchForFind(find: AhZaRhoonFind, spot: Omit<LocPrompt, 'expect'>, log: (m: string) => void): Promise<boolean> {
+async function searchForFind(find: AhZaRhoonFind, spot: Omit<LocPrompt, 'expect'>, log: (m: string) => void, retry = SEARCH_RETRY): Promise<boolean> {
     if (!(await roomForFind(find, log))) {
         return false;
     }
@@ -217,7 +229,7 @@ async function searchForFind(find: AhZaRhoonFind, spot: Omit<LocPrompt, 'expect'
     const foods = find === AH_ZA_RHOON_FINDS.CORPSE ? foodNames().flatMap(foodForms) : null;
     let nothing = false;
     const found = (): boolean => heldId(find.item.id) > 0;
-    await promptLoc(
+    await promptPastUndead(
         {
             ...spot,
             expect: () => {
@@ -225,7 +237,8 @@ async function searchForFind(find: AhZaRhoonFind, spot: Omit<LocPrompt, 'expect'
                 return found() || nothing || (foods !== null && Game.inCombat() && foodCount(Inventory.items(), foods) === 0);
             }
         },
-        log
+        log,
+        retry
     );
     if (found()) {
         return true;
@@ -256,6 +269,9 @@ export function readScroll(itemId: number): (log: (m: string) => void) => Promis
         }
         if (!opened) return false;
         if (!(await driveUntil(() => reader.modals().main !== -1, YES_READ, log, 10_000))) return false;
+        if (itemId === SV_ITEM.CRUMPLED_SCROLL.id) {
+            CrumpledMemo.read = true;
+        }
         return Modals.close();
     };
 }
@@ -284,6 +300,39 @@ async function recoverBeforeWaterfall(log: (m: string) => void, progress: Custom
         hp = next;
     }
     return hp > 0 && !EventSignal.pending();
+}
+
+// Why: only the crumpled scroll's "Yes please." sets the bit the bronze wire wants, the varp is not sent, and the journal stops showing it once the dolmen notes are taken.
+
+/** What this run has learned about the crumpled scroll's bit. */
+export const CrumpledMemo = { read: false, refused: false };
+
+export function resetCrumpledMemo(): void {
+    CrumpledMemo.read = false;
+    CrumpledMemo.refused = false;
+}
+
+export type CrumpledMove = 'none' | 'read' | 'withdraw' | 'scanBank' | 'sacks';
+
+export interface CrumpledState {
+    journalRead: boolean;
+    readThisRun: boolean;
+    /** The wire said "Maybe Ah Za Rhoon has some instructions on this?". */
+    refused: boolean;
+    held: boolean;
+    banked: boolean;
+    bankKnown: boolean;
+    /** Off Karamja, where a bank trip costs no crossing. */
+    nearBank: boolean;
+}
+
+/** The crumpled scroll errand before wiring the bone beads. */
+export function crumpledMove(s: CrumpledState): CrumpledMove {
+    if (s.journalRead || s.readThisRun) return 'none';
+    if (s.held) return 'read';
+    if (s.banked && (s.refused || s.nearBank)) return 'withdraw';
+    if (!s.refused) return 'none';
+    return s.bankKnown ? 'sacks' : 'scanBank';
 }
 
 /** The waterfall path is the repeatable way out; the raft is a one-shot. */

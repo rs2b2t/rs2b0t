@@ -14,7 +14,7 @@ import { bankedName, hasName, heldName } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { talkChoosingBy } from '../../exec/primitives.js';
 import { FOOD_FLOAT, QUEST_FOOD_ITEMS, QuestFood, questFoodNames } from '../../food.js';
-import { COMBAT_FOODS, TENZING_BOOTS, TENZING_DONE_RULES } from '../trollstronghold/areas.js';
+import { COMBAT_FOODS, TENZING_BOOTS, TENZING_DONE_RULES, WALK_FOOD } from '../trollstronghold/areas.js';
 import { AXES, hasAxe } from '../treegnome/supplies.js';
 import { plannedGear, restBeforeMountainReturn, wearAll } from '../trollstronghold/index.js';
 import { guarded } from './travel.js';
@@ -305,6 +305,11 @@ export function prepare(snap: QuestSnapshot, zone: EadgarZone, scarecrowSlots = 
         return returnForSupplies(snap) ?? {
             kind: 'wait', reason: 'restock food for Trollheim', prepareFood: { item, count }
         };
+    }
+    // Why: every leg onto Trollheim crosses the Thrower Trolls, who open on sight, so a pack the bank could not fill does not set out.
+    const walkFood = Math.min(foodWant, WALK_FOOD);
+    if (foodHeld(snap) < walkFood) {
+        return waitStep(`not walking under the Thrower Trolls on ${foodHeld(snap)} food: ${walkFood} wanted and the bank has no more`);
     }
     return null;
 }

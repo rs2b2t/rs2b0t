@@ -1,12 +1,23 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 
+import { HERO_ID } from '#/bot/api/ai/quests/defs/heroquest/areas.js';
+import * as doors from '#/bot/api/ai/quests/defs/heroquest/doors.js';
 import { HERO_STAGE } from '#/bot/api/ai/quests/defs/heroquest/journal.js';
 import {
+    HeroHandoffState,
     LURE_RETRIES_BEFORE_REFETCH,
+    MEETINGS_BEFORE_SECOND_KILL,
     decideHeroHandoff,
+    resetHeroHandoffState,
+    runHeroHandoff,
     shouldFetchKey,
+    wantsSecondKill,
     type HeroHandoffInput
 } from '#/bot/api/ai/quests/defs/heroquest/partner.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Inventory } from '#/bot/api/inventory/Inventory.js';
+import { Trade } from '#/bot/api/trade/Trade.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
 
 function input(over: Partial<HeroHandoffInput> = {}): HeroHandoffInput {
     return {
@@ -44,6 +55,18 @@ describe('decideHeroHandoff', () => {
 
     test('a rival carrying the spare key does not get another offer', () => {
         expect(decideHeroHandoff(input({ stage: HERO_STAGE.BLACKARM_PAPERS_GIVEN, hasKey: true, partnerHasKey: true }))).toBeNull();
+    });
+
+    // Why: the keyring of a first kill can go to nobody, and only another kill drops a new one.
+    test('a rival that has killed Grip still gets the key while no keyring is held', () => {
+        const owed = { stage: HERO_STAGE.BLACKARM_PAPERS_GIVEN, hasKey: true, partnerStage: HERO_STAGE.PHOENIX_KILLED_GRIP };
+        expect(decideHeroHandoff(input(owed))).toBe('give-key');
+        expect(decideHeroHandoff(input({ ...owed, hasKeyring: true }))).toBeNull();
+    });
+
+    test('after the chest a key is only given while the candlesticks are lost', () => {
+        expect(decideHeroHandoff(input({ stage: HERO_STAGE.BLACKARM_LOOTED, hasKey: true }))).toBe('give-key');
+        expect(decideHeroHandoff(input({ stage: HERO_STAGE.BLACKARM_LOOTED, hasKey: true, candlesticks: 1 }))).toBeNull();
     });
 
     test('it does not give a key it has not been handed', () => {
@@ -138,5 +161,62 @@ describe('shouldFetchKey', () => {
     // Why: a rival that died holding the key needs a second one, and only an empty-handed bot can ask.
     test('a run of fruitless lures re-opens the fetch', () => {
         expect(shouldFetchKey({ gaveKey: true, lureFailures: LURE_RETRIES_BEFORE_REFETCH })).toBe(true);
+    });
+});
+
+describe('wantsSecondKill', () => {
+    const met = (emptyMeetings: number, rivalBroughtKey = false) => ({ emptyMeetings, rivalBroughtKey });
+
+    test('only a Phoenix bot with a key, after meetings that brought nothing', () => {
+        expect(wantsSecondKill({ hasKey: true }, met(MEETINGS_BEFORE_SECOND_KILL - 1))).toBe(false);
+        expect(wantsSecondKill({ hasKey: true }, met(MEETINGS_BEFORE_SECOND_KILL))).toBe(true);
+        expect(wantsSecondKill({ hasKey: false }, met(MEETINGS_BEFORE_SECOND_KILL))).toBe(false);
+    });
+
+    test('not for a rival known to have looted the chest, unless that one brought a key', () => {
+        const looted = { hasKey: true, partnerStage: HERO_STAGE.BLACKARM_LOOTED };
+        expect(wantsSecondKill({ ...looted, partnerStage: HERO_STAGE.BLACKARM_PAPERS_GIVEN }, met(MEETINGS_BEFORE_SECOND_KILL))).toBe(true);
+        expect(wantsSecondKill(looted, met(MEETINGS_BEFORE_SECOND_KILL))).toBe(false);
+        expect(wantsSecondKill(looted, met(0, true))).toBe(true);
+    });
+});
+
+// Why: a rival with no keyring comes to the candlestick meeting with a key, and neither offer answered the other.
+describe('the candlestick meeting', () => {
+    afterEach(() => {
+        mock.restore();
+        resetHeroHandoffState();
+    });
+
+    async function meet(brings: number | null): Promise<boolean> {
+        let accepts = 0;
+        const got = () => accepts === 2 && brings !== null;
+        spyOn(doors, 'returnToStreet').mockResolvedValue(true);
+        spyOn(Traversal, 'walkResilient').mockResolvedValue(true);
+        spyOn(Trade, 'partner').mockReturnValue(null);
+        spyOn(Trade, 'active').mockImplementation(() => brings !== null && accepts < 2);
+        spyOn(Trade, 'onConfirmScreen').mockImplementation(() => accepts === 1);
+        spyOn(Trade, 'theirOffer').mockReturnValue(brings === null ? [] : [{ id: brings, count: 1, name: null }]);
+        spyOn(Trade, 'myOffer').mockReturnValue([]);
+        spyOn(Trade, 'accept').mockImplementation(async () => { accepts++; return true; });
+        spyOn(Inventory, 'countById').mockImplementation(id => Number(got() && id === brings));
+        spyOn(Execution, 'delayTicks').mockResolvedValue(undefined);
+        spyOn(Execution, 'delayUntilTicks').mockImplementation(async ready => ready());
+        spyOn(Execution, 'delayUntil').mockImplementation(async ready => ready());
+        spyOn(performance, 'now').mockImplementation((() => { let now = 0; return () => now += 10_000; })());
+        return runHeroHandoff('take-candlestick', () => {});
+    }
+
+    test('takes the key a rival without a keyring brings, and shoots Grip again', async () => {
+        expect(await meet(HERO_ID.MISC_KEY)).toBe(true);
+        expect(wantsSecondKill({ hasKey: true })).toBe(true);
+    });
+
+    test('a candlestick ends it, and an empty meeting is counted', async () => {
+        expect(await meet(HERO_ID.CANDLESTICK)).toBe(true);
+        expect(HeroHandoffState).toMatchObject({ emptyMeetings: 0, rivalBroughtKey: false });
+        mock.restore();
+        expect(await meet(null)).toBe(false);
+        expect(HeroHandoffState).toMatchObject({ emptyMeetings: 1, rivalBroughtKey: false });
     });
 });

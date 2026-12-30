@@ -15,6 +15,7 @@ class ScriptedFight implements FightEnv {
     turned = 0;
     resumed = 0;
     hasOther = false;
+    serverRefuses = false;
     firstBack = false;
     prayerOn = false;
     canPray = true;
@@ -61,6 +62,10 @@ class ScriptedFight implements FightEnv {
         this.turned++;
         this.view = { ...this.view, npcId: 2, health: 0, total: 0, inCombat: false, otherAttacker: false };
         return true;
+    }
+
+    refused(): boolean {
+        return this.serverRefuses;
     }
 
     resume(): boolean {
@@ -179,6 +184,49 @@ describe('fightLoop', () => {
         expect(env.resumed).toBe(1);
         expect(end.outcome).toBe('won');
         expect(lines.some(line => line.includes('turning to it'))).toBe(true);
+    });
+
+    /** Two foes a long walk apart: the first blow lands 14 ticks after a turn, and the foe left behind keeps hitting. */
+    const farApart = (): ScriptedFight => {
+        const bars = [60, 60];
+        let at = 0;
+        let turns = 0;
+        let sinceTurn = 0;
+        const env = new ScriptedFight(e => {
+            if (e.turned !== turns) {
+                turns = e.turned;
+                at = 1 - at;
+                sinceTurn = 0;
+            }
+            sinceTurn++;
+            if (sinceTurn % 4 === 0) e.view.hp -= 3;
+            e.view.otherAttacker = true;
+            if (sinceTurn >= 14 && sinceTurn % 4 === 0) bars[at] = Math.max((bars[at] ?? 0) - 6, 0);
+            const bar = bars[at] ?? 0;
+            if (bar < 60) {
+                e.view.inCombat = true;
+                e.view.total = 60;
+                e.view.health = bar;
+                e.view.alive = bar > 0;
+            }
+        });
+        env.hasOther = true;
+        env.view.food = 25;
+        return env;
+    };
+
+    test('does not turn back to the foe it left before it reaches the new one', async () => {
+        const env = farApart();
+        const end = await fightLoop(env, options());
+        expect(env.turned).toBe(1);
+        expect(end.outcome).toBe('won');
+    });
+
+    test('turns again when the server refuses the attack on the new foe', async () => {
+        const env = farApart();
+        env.serverRefuses = true;
+        await fightLoop(env, options());
+        expect(env.turned).toBeGreaterThan(1);
     });
 
     test('tops up before the first blow and refuses a fight it would leave at once', async () => {

@@ -57,13 +57,28 @@ export async function enterHideout(log: (m: string) => void): Promise<boolean> {
     return false;
 }
 
-/** Reach an NPC that lives inside the hideout, entering it first. */
+/** Out of the chest's half of the hideout, to the side with the ladder and Straven. */
+async function leavePhoenixInner(log: (m: string) => void): Promise<boolean> {
+    if (!inPhoenixInner(Game.tile())) {
+        return true;
+    }
+    return crossDoor(SOA_LOC.PHOENIX_DOOR, SOA_TILE.PHOENIX_DOOR_INNER, t => inPhoenixHq(t) && !inPhoenixInner(t), log);
+}
+
+// Why: the gang door is out of the nav graph, so from the chest's side no walk or talk reaches Straven.
+
+/** Into the hideout, on Straven's side of the gang door. */
+export async function enterStravenSide(log: (m: string) => void): Promise<boolean> {
+    return (await enterHideout(log)) && (await leavePhoenixInner(log));
+}
+
+/** Reach an NPC on the ladder side of the hideout, entering it first. */
 export async function talkInHideout(
     stop: NpcStop,
     prefer: readonly string[],
     log: (m: string) => void
 ): Promise<boolean> {
-    if (!(await enterHideout(log))) {
+    if (!(await enterStravenSide(log))) {
         return false;
     }
     return walkAndTalk(stop, prefer, log);
@@ -74,8 +89,7 @@ export async function leaveHideout(log: (m: string) => void): Promise<boolean> {
         return true;
     }
     // Why: the chest sits behind the gang door, which is the pocket's only crossing in either direction.
-    if (inPhoenixInner(Game.tile())
-        && !(await crossDoor(SOA_LOC.PHOENIX_DOOR, SOA_TILE.PHOENIX_DOOR_INNER, t => inPhoenixHq(t) && !inPhoenixInner(t), log))) {
+    if (!(await leavePhoenixInner(log))) {
         return false;
     }
     const status = await Reach.locOp({

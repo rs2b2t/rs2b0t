@@ -225,10 +225,30 @@ export async function makeFireArrow(log: (m: string) => void): Promise<boolean> 
     return driveUntil(() => heldId(UP_ITEM.LIT_ARROW.id) > 0, [], log, 10_000);
 }
 
+// Why: the shortbow is two-handed, so wielding it puts the weapon and the shield in the pack, a slot more than the bow left. After a miss the next damp cloth and wrapped arrow then find one free slot of the two.
+let pushedOff: string[] = [];
+
+/** Put back the weapon and shield the bow pushed off; true once none of them is left in the pack. */
+export async function restorePushedOff(log: (m: string) => void): Promise<boolean> {
+    for (const name of pushedOff) {
+        if (!Equipment.contains(name) && Inventory.first(name) !== null && !(await Equipment.equip(name))) {
+            log(`could not put the ${name} back on after the missed shot`);
+        }
+    }
+    pushedOff = pushedOff.filter(name => !Equipment.contains(name) && Inventory.first(name) !== null);
+    return pushedOff.length === 0;
+}
+
 /** Bow in hand, lit arrow in the quiver, the rope shot reads both off `worn`. */
 export async function armFireArrow(log: (m: string) => void, bows: ReadonlySet<number> = BOW_IDS): Promise<boolean> {
     if (!Equipment.items().some(item => BOW_IDS.has(item.id))) {
         const bow = Inventory.items().find(item => bows.has(item.id));
+        if (bow) {
+            pushedOff = Equipment.items()
+                .filter(item => item.slot === 3 || item.slot === 5)
+                .map(item => item.name)
+                .filter((name): name is string => name !== null);
+        }
         if (!bow || !(await Equipment.equipById(bow.id))) {
             log(bow ? `could not wield the ${bow.name ?? 'bow'}` : 'no usable bow for the bridge');
             return false;
@@ -282,6 +302,7 @@ export async function shootGuiderope(log: (m: string) => void): Promise<boolean>
             continue;
         }
         log(`the shot did not carry from (${stand.x},${stand.z}) — server said: ${said}`);
+        await restorePushedOff(log);
         return false;
     }
     log('no shooting stand drew a reply from the guide rope');

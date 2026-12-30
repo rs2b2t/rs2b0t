@@ -27,7 +27,8 @@ function field(scene: 'delayed' | 'empty' | 'nearby') {
         stubProps(Game, { tile: () => state.walked || visible ? { x: 2646, z: 3349, level: 0 } : { x: 2616, z: 3332, level: 0 } }),
         stubProps(Traversal, { walkResilient: async () => { state.walked = true; return true; } }),
         stubProps(reader, { locs: () => visible ? [wheat] : [] }),
-        stubProps(Inventory, { count: name => name === 'Grain' ? state.grain : 0 }),
+        // Why: the pick checks for a free slot first, and the test reader has no backpack, so its capacity reads 0.
+        stubProps(Inventory, { count: name => name === 'Grain' ? state.grain : 0, free: () => 27 }),
         stubProps(Loc.prototype, { interact: action => {
             if (action === 'Pick' && state.yieldGrain) state.grain++;
             return true;

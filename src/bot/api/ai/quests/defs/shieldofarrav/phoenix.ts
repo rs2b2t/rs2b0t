@@ -13,7 +13,7 @@ import { bankedId, heldId, type QuestSnapshot, type QuestStep } from '../../engi
 import { promptLoc } from '../../exec/prompts.js';
 import { BARAEK, RELDO, SOA_ID, SOA_LOC, SOA_TILE, STRAVEN_HANDIN, STRAVEN_JOIN } from './areas.js';
 import { ArravConfig } from './config.js';
-import { enterHideout, enterPhoenixInner, leaveHideout, openContainer, talkInHideout, talkUntil, walkAndTalk } from './hideout.js';
+import { enterPhoenixInner, enterStravenSide, leaveHideout, openContainer, talkInHideout, talkUntil, walkAndTalk } from './hideout.js';
 import { SOA_STAGE } from './journal.js';
 import { liveItem, modalSaid } from './state.js';
 
@@ -123,7 +123,7 @@ export async function handInReport(log: (m: string) => void): Promise<boolean> {
 
 export async function recoverStoreKey(log: (m: string) => void): Promise<boolean> {
     const held = (): boolean => Inventory.countById(SOA_ID.STORE_KEY) > 0;
-    if (!held() && (!(await enterHideout(log)) || !(await talkUntil(STRAVEN_HANDIN, [], held, log)))) return false;
+    if (!held() && (!(await enterStravenSide(log)) || !(await talkUntil(STRAVEN_HANDIN, [], held, log)))) return false;
     return leaveHideout(log);
 }
 

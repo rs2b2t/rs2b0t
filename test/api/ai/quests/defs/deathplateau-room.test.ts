@@ -60,6 +60,11 @@ describe('Death Plateau make-room', () => {
         if (step.kind === 'wait') expect(step.reason).toContain("Tenzing's 10");
     });
 
+    test('iron bars past the one Dunstan takes go to the bank', () => {
+        const pack = { ...fullPack(6, 0), invIds: new Map<number, number>([[DEATH_ITEM.TROUT.id, 6], [DEATH_ITEM.IRON_BAR.id, 21]]) };
+        expect(spareFoodCaps(pack)).toEqual([{ id: DEATH_ITEM.IRON_BAR.id, qty: 1 }]);
+    });
+
     test('a pack with anything else still banks that first', () => {
         const step = decide(fullPack(10, 10, [['lobster', 6]]));
         expect(step.kind).toBe('deposit');

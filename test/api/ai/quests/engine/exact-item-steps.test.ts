@@ -14,6 +14,7 @@ const originals = {
     bankWithdrawX: Bank.withdrawX,
     bankWithdrawXById: Bank.withdrawXById,
     inventoryCount: Inventory.count,
+    inventoryFree: Inventory.free,
     walkResilient: Traversal.walkResilient
 };
 
@@ -22,11 +23,13 @@ afterEach(() => {
     (Bank as any).withdrawX = originals.bankWithdrawX;
     (Bank as any).withdrawXById = originals.bankWithdrawXById;
     (Inventory as any).count = originals.inventoryCount;
+    (Inventory as any).free = originals.inventoryFree;
     (Traversal as any).walkResilient = originals.walkResilient;
 });
 
 // Why: the buy step walks to the counter once the coin question is settled, and these tests only care about the coin question.
 function noWalk(): void {
+    (Inventory as any).free = () => 10;
     (Traversal as any).walkResilient = async () => false;
 }
 

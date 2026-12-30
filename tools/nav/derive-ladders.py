@@ -440,16 +440,20 @@ def point(target: Target) -> dict[str, int]:
 
 
 # Why: snap() can pick an isolated multi-tile pocket, such as the strip outside Sinclair Mansion's north wall.
-# Keyed by loc tile and approach level; both directions share the loc tile.
+# Why: it also skips a landing that only a forced move joins to the rest, such as the Barbarian Outpost ledge's end.
+# Keyed by loc tile and level; both directions share the loc tile, so an entry sets the approach and the landing.
 APPROACH_OVERRIDES: dict[tuple[int, int, int], tuple[int, int]] = {
     (2737, 3582, 0): (2736, 3582),
+    (2532, 3545, 0): (2532, 3546),
+    (2532, 3545, 1): (2532, 3546),
 }
 
 
 def make_edge(config, placement: EffectivePlacement, action: str, source: Target, target: Target, disabled_reason: str | None) -> dict:
-    override = APPROACH_OVERRIDES.get((placement.x, placement.z, source.level))
-    if override is not None:
-        source = Target(override[0], override[1], source.level)
+    source, target = (
+        Target(*APPROACH_OVERRIDES.get((placement.x, placement.z, end.level), (end.x, end.z)), end.level)
+        for end in (source, target)
+    )
     kind = "stair" if source.level != target.level else "dungeon"
     edge = {
         "from": point(source),

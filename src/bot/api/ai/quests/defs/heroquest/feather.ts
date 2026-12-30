@@ -1,3 +1,4 @@
+import { heldFood } from './state.js';
 import { customStep, waitStep } from '../../engine/questSteps.js';
 import { armourHeld, armourWorn, meleeArmourChoice } from '../../armour.js';
 import { bestBanked, bestHeld } from '../../weapons.js';
@@ -22,11 +23,13 @@ import { HERO_ID, HERO_NAMED, HERO_NPC, HERO_SHOP, HERO_TILE, onEntrana } from '
 import { purchaseStep, type Purchasable } from './shops.js';
 import { anywhere, bankedId, foodName, heldId, wornId } from './state.js';
 import { foeByNpc, foeMaxHit } from '../../fight/melee.js';
-import { carriedRations, FOOD_FLOAT, QUEST_FOOD_ITEMS, QUEST_RATIONS, rationLoadout } from '../../food.js';
+import { FOOD_FLOAT, QUEST_FOOD_ITEMS, QUEST_RATIONS } from '../../food.js';
 
 const RUNE_WEAPON: Purchasable = { id: 1303, name: 'Rune longsword', qty: 1, sources: [{ ...HERO_SHOP.SCAVVO, gp: 55_000 }] };
 
-const FOOD_TARGET = FOOD_FLOAT;
+// Why: she has 104 hitpoints, and a fight begun on the usual float or less was left with two bites in the pack and no gloves.
+/** Food for the Ice Queen, above the float most quests carry. */
+const ICE_QUEEN_FOOD = 10;
 const FIREBIRD_MS = 90_000;
 const ICE_QUEEN_TICKS = 600;
 const QUEEN = foeByNpc(HERO_NPC.ICE_QUEEN);
@@ -251,14 +254,11 @@ export function featherStep(snap: QuestSnapshot): QuestStep | null {
         }
         const pickaxe = pickaxeAt(snap, mining);
         if (pickaxe) return pickaxe;
-        const missing = FOOD_TARGET - carriedRations(snap);
-        if (missing > 0) {
-            if (!snap.bankKnown) return { kind: 'scanBank' };
-            const food = rationLoadout(missing, item => bankedId(snap, item.id));
-            if (food.reduce((sum, portion) => sum + portion.qty, 0) < missing) {
-                return { kind: 'wait', reason: 'restock food for the Ice Queen', prepareFood: { item: foodName(), count: FOOD_TARGET } };
-            }
-            return { kind: 'withdraw', items: food.map(({ item, qty }) => ({ ...item, qty })) };
+        const food = heldFood(snap);
+        const banked = snap.bank?.get(foodName().toLowerCase()) ?? 0;
+        // Why: a withdrawal adds to what the pack holds, so only the shortfall is asked for, and a bank with none left does not hold back a pack that has the usual float.
+        if (food < FOOD_FLOAT || food < ICE_QUEEN_FOOD && banked > 0) {
+            return { kind: 'withdraw', items: [{ name: foodName(), qty: ICE_QUEEN_FOOD - food }] };
         }
         return customStep('kill the Ice Queen for her gloves', killIceQueen);
     }

@@ -3,7 +3,7 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { questRecord } from '../../data/quests.js';
 import { QUEST_RATIONS } from '../../food.js';
 import { talkAndClose, talkUntil } from '../../exec/legs.js';
-import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
+import type { QuestModule, QuestSnapshot, QuestStep, QuestPocket } from '../../engine/types.js';
 import { DIG_ID } from '../digsite/areas.js';
 import { IKOV_OBJ } from '../ikov/areas.js';
 import { UP_ITEM } from '../upass/areas.js';
@@ -27,12 +27,13 @@ import {
 } from './areas.js';
 import { blackarmArmbandStep } from './blackarm.js';
 import { returnToStreet } from './doors.js';
-import { HeroConfig, heroGang, partnerConfigured } from './config.js';
+import { HeroConfig, heroGang, partnerConfigured, type HeroGang } from './config.js';
 import { eelStep, freeVelrak, leaveDeepDungeon } from './eel.js';
 import { featherStep } from './feather.js';
 import { HERO_STAGE, journalGang, readHeroQuestProgress } from './journal.js';
-import { decideHeroHandoff, heroHandoffStep } from './partner.js';
-import { phoenixArmbandStep, snipeKitStep } from './phoenix.js';
+import { decideHeroHandoff, heroHandoffStep, shouldFetchKey } from './partner.js';
+import { arrowSlitKitStep, phoenixArmbandStep } from './phoenix.js';
+import { roomStep } from './room.js';
 import { anywhere, bankedId, heldId } from './state.js';
 
 /** The 3 the quest is graded on, all taken from the pack by Achietties. */
@@ -64,11 +65,22 @@ function onArrowSlitRoute(tile: QuestSnapshot['tile']): boolean {
     return inSideRoom(tile) || inYard(tile) || inGarden(tile) || inKitchen(tile);
 }
 
+function sealedInBrimhaven(tile: QuestSnapshot['tile']): boolean {
+    return inBrimhavenHq(tile) || inMansion(tile) || inTreasureRoom(tile)
+        || inKitchen(tile) || inGarden(tile) || inYard(tile) || inSideRoom(tile);
+}
+
 /** The 6 Brimhaven pockets, none of which the navigator has an edge out of. */
 export function inSealedPocket(snap: QuestSnapshot): boolean {
-    return inBrimhavenHq(snap.tile) || inMansion(snap.tile) || inTreasureRoom(snap.tile)
-        || onArrowSlitRoute(snap.tile);
+    return sealedInBrimhaven(snap.tile);
 }
+
+// Why: `egress` only guards this quest's own steps. A bank walk the engine starts itself, or another quest after a restart, has no way out of these rooms unless they are declared.
+const POCKETS: readonly QuestPocket[] = [
+    { name: 'the sealed Brimhaven rooms', contains: sealedInBrimhaven, leave: returnToStreet },
+    { name: 'the deep Taverley dungeon', contains: inDeepDungeon, leave: leaveDeepDungeon },
+    { name: "Velrak's cell", contains: inVelrakCell, leave: freeVelrak }
+];
 
 // Why: a bank, shop or booth is a walk the navigator plans, and from inside a sealed pocket every such plan reads `unreachable`. The custom legs cross their own doors; these steps can't.
 const NEEDS_STREET = new Set(['buy', 'withdraw', 'deposit', 'scanBank', 'mineRock']);
@@ -76,6 +88,19 @@ const NEEDS_STREET = new Set(['buy', 'withdraw', 'deposit', 'scanBank', 'mineRoc
 // Why: `no path to (2793,3180,0): unreachable without 30x Coins`: the Ardougne ferry is 30 coins and the legs between purchases carry none, so the quest holds a float.
 const LOW_COINS = 200;
 const COIN_TOP_UP = 10_000;
+
+// Why: Grip's spare counts the bank as well as the pack, so a banked one is refused at every later ask; the candlesticks are drawn in `decideStage`.
+
+/** Grip's spare key when this stage needs it and an earlier bank visit put it away, or null. */
+function keyFromBank(snap: QuestSnapshot, gang: HeroGang, stage: number): QuestStep | null {
+    const wanted = gang === 'phoenix'
+        ? stage === HERO_STAGE.PHOENIX_CHARLIE
+        : stage === HERO_STAGE.BLACKARM_PAPERS_GIVEN && heldId(snap, HERO_ID.GRIP_KEYS) === 0 && shouldFetchKey();
+    if (!wanted || heldId(snap, HERO_ID.MISC_KEY) > 0 || bankedId(snap, HERO_ID.MISC_KEY) === 0) {
+        return null;
+    }
+    return { kind: 'withdraw', items: [{ id: HERO_ID.MISC_KEY, name: HERO_NAMED.MISC_KEY, qty: 1 }] };
+}
 
 export function decide(snap: QuestSnapshot): QuestStep {
     return decideJournalStage(snap, decideStage);
@@ -127,16 +152,25 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
                 return egress(snap, { kind: 'withdraw', items: [{ id: HERO_ID.MISC_KEY, name: HERO_NAMED.MISC_KEY, qty: 1 }] });
             }
         }
+        const bankedKey = keyFromBank(snap, gang, stage);
+        if (bankedKey) {
+            return egress(snap, bankedKey);
+        }
+        // Why: the trades outrank the gang legs: the rival is waiting at the rendezvous and every other leg on this side is blocked until the key or the candlestick has moved.
         const handoff = decideHeroHandoff({
             gang, stage,
             hasKey: hasKey && anywhere(snap, HERO_ID.GRIP_KEYS) === 0,
             candlesticks: held,
+            hasKeyring: heldId(snap, HERO_ID.GRIP_KEYS) > 0,
             partnerConfigured: partnerConfigured(),
             partnerStage: HeroConfig.partnerStage,
             partnerHasKey: HeroConfig.partnerHasKey,
-            ready: stage !== HERO_STAGE.PHOENIX_CHARLIE || snipeKitStep(snap) === null
+            ready: stage !== HERO_STAGE.PHOENIX_CHARLIE || arrowSlitKitStep(snap) === null
         });
-        if (handoff) return heroHandoffStep(handoff);
+        if (handoff) {
+            const room = handoff === 'take-key' || handoff === 'take-candlestick' ? roomStep(snap, 1, 'what the rival hands over') : null;
+            return room ? egress(snap, room) : heroHandoffStep(handoff);
+        }
         const armband = gang === 'phoenix'
             ? phoenixArmbandStep(snap, stage)
             : blackarmArmbandStep(snap, stage);
@@ -190,8 +224,8 @@ export const heroquest: QuestModule = {
     ],
     fullBankTools: [HERO_ID.DUSTY_KEY, HERO_ID.FISHING_ROD, HERO_ID.JAIL_KEY],
     resumeAt: onArrowSlitRoute,
-    pockets: [{ name: 'Brimhaven arrow slit route', contains: onArrowSlitRoute, leave: returnToStreet }],
     exit: returnToStreet,
+    pockets: [...POCKETS, { name: 'Brimhaven arrow slit route', contains: onArrowSlitRoute, leave: returnToStreet }],
     hops: [TAVERLEY_HOP_DOWN, TAVERLEY_HOP_UP],
     grind: ['Chaos druid', 'Grip', 'Ice Queen', 'Jailer'],
     tools: [

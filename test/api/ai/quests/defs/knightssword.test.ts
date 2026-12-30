@@ -280,3 +280,15 @@ test('restocks a capped food pack after depositing excess food', () => {
         kind: 'withdraw', items: [{ name: 'Lobster', qty: 8 }]
     });
 });
+
+describe('iron bars another script left', () => {
+    test('all above the two Thurgo takes are banked from a full pack', () => {
+        const step = decideAt({ ...snap({ stage: KS_STAGE.LOOKING_BLURITE, food: 8, invIds: [[KS_ID.IRON_BAR, 20]] }), freeSlots: 1 }, MAX_MINING, 15);
+        expect(step.kind === 'deposit' && step.caps).toEqual([{ id: KS_ID.IRON_BAR, qty: 2 }]);
+    });
+
+    test('the two bars of the sword stay', () => {
+        const step = decideAt({ ...snap({ stage: KS_STAGE.LOOKING_BLURITE, food: 8, invIds: [[KS_ID.IRON_BAR, 2]] }), freeSlots: 1 }, MAX_MINING, 15);
+        expect(step.kind).not.toBe('deposit');
+    });
+});

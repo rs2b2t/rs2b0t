@@ -31,7 +31,8 @@ import {
     WORKSHOP_ARRIVAL,
     ewArea
 } from './areas.js';
-import { COAL_NEED, isSlashName, isSlashWeaponName } from './supplies.js';
+import { COAL_NEED, isSlashName, isCombatWeaponName } from './supplies.js';
+import { liveBestWeapon } from '../../weapons.js';
 import { dropProtected } from '../../engine/dropGuard.js';
 
 const EARTH_ELEMENTAL = 'Earth elemental';
@@ -97,9 +98,13 @@ export async function readBatteredBook(log: (m: string) => void): Promise<boolea
     return true;
 }
 
+function isSlashToolName(name: string | null | undefined): boolean {
+    return isSlashName(name ?? '');
+}
+
 function findHeldSlashTool(): ReturnType<typeof Inventory.items>[number] | undefined {
     return Inventory.items().find(i => i.id === EW_ITEM.KNIFE.id)
-        ?? Inventory.items().find(i => isSlashName(i.name));
+        ?? Inventory.items().find(i => isSlashToolName(i.name));
 }
 
 export async function slashBookForKey(log: (m: string) => void): Promise<boolean> {
@@ -115,7 +120,7 @@ export async function slashBookForKey(log: (m: string) => void): Promise<boolean
     let knife = findHeldSlashTool();
     // useOn needs a pack item, so a worn-only blade comes off first.
     if (!knife) {
-        const wornBlade = Equipment.items().find(i => isSlashName(i.name));
+        const wornBlade = Equipment.items().find(i => isSlashToolName(i.name));
         if (wornBlade?.name) {
             log(`removing ${wornBlade.name} so it can cut the book spine`);
             await Equipment.unequip(wornBlade.name);
@@ -536,19 +541,42 @@ async function _waitOutCombat(ms: number): Promise<void> {
     await Execution.delayUntil(() => !Game.inCombat(), ms);
 }
 
-/** Prefer a wielded weapon; even maxed accounts stall forever unarmed on the rock elemental. */
-async function ensureMeleeWeapon(log: (m: string) => void): Promise<void> {
-    if (Equipment.items().some(i => isSlashWeaponName(i.name))) {
-        return;
+/** Sends of a wield or a removal before the rock is left alone. */
+const ARM_TRIES = 3;
+
+// Why: the rock sets its elemental on the account in the same tick and holds the account while it does, so a wield clicked then is dropped, and a bow with no arrows never swings. The hand is settled before the rock is mined.
+
+/** Put a melee weapon in the hand, or take an empty bow out of it; false when the hand still cannot swing. */
+export async function ensureMeleeWeapon(log: (m: string) => void): Promise<boolean> {
+    const worn = Equipment.items();
+    if (worn.some(i => isCombatWeaponName(i.name ?? ''))) {
+        return true;
     }
-    const weapon = Inventory.items().find(i =>
-        isSlashWeaponName(i.name) && i.actions().some(a => /wield|wear|equip/i.test(a)));
-    if (!weapon?.name) {
+    const weapon = liveBestWeapon()?.name ?? Inventory.items().find(i =>
+        isCombatWeaponName(i.name ?? '') && i.actions().some(a => /wield|wear|equip/i.test(a)))?.name;
+    if (weapon) {
+        log(`wielding ${weapon}`);
+        for (let i = 0; i < ARM_TRIES; i++) {
+            if (await Equipment.equip(weapon)) {
+                return true;
+            }
+        }
+        log(`the ${weapon} did not go on`);
+    } else {
         log('no melee weapon in pack — fighting unarmed');
-        return;
     }
-    log(`wielding ${weapon.name}`);
-    await Equipment.equip(weapon.name);
+    const bow = worn.find(i => /bow$/i.test(i.name ?? ''))?.name;
+    if (!bow || worn.some(i => /(arrow|bolts)(\(p\+*\))?$/i.test(i.name ?? ''))) {
+        return true;
+    }
+    log(`taking off the ${bow}, which has no arrows`);
+    for (let i = 0; i < ARM_TRIES; i++) {
+        if (await Equipment.unequip(bow)) {
+            return true;
+        }
+    }
+    log(`the ${bow} did not come off`);
+    return false;
 }
 
 /** Only the rock-spawn Earth elemental drops quest ore; the ones in the water/air wings don't. */
@@ -655,7 +683,11 @@ export async function mineElementalOre(log: (m: string) => void): Promise<boolea
         return true;
     }
 
-    await ensureMeleeWeapon(log);
+    // Why: a bow that comes off takes the slot the ore needs, so a slot is freed before and after.
+    await freeSlotForOre(log);
+    if (!(await ensureMeleeWeapon(log))) {
+        return false;
+    }
     await freeSlotForOre(log);
 
     if (!(await walkNear(ROCK_STAND, 5, log))) {
