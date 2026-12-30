@@ -30,6 +30,7 @@ import {
 } from './areas.js';
 import { crossTreasureDoorIn, crossTreasureDoorOut, enterBrimhavenHq, enterMansion, returnToStreet } from './doors.js';
 import { HERO_STAGE } from './journal.js';
+import { HeroConfig } from './config.js';
 import { HeroHandoffState, shouldFetchKey } from './partner.js';
 import { kitOwned, kitStep, type Purchasable } from './shops.js';
 import { bankedId, heldId } from './state.js';
@@ -54,6 +55,7 @@ const DISGUISE: readonly Purchasable[] = [
         id: HERO_ID.BLACK_FULL_HELM,
         name: HERO_NAMED.BLACK_FULL_HELM,
         qty: 1,
+        restockTicks: 1_000,
         sources: [{ ...HERO_SHOP.VALAINE, gp: 2_000 }]
     }
 ];
@@ -131,13 +133,16 @@ async function takeKeyring(log: (m: string) => void): Promise<boolean> {
 
 /** Walk Grip to the arrow slit over and over until the rival drops him, then take the keyring. */
 export async function lureGripAndTakeKeyring(log: (m: string) => void): Promise<boolean> {
-    if (Inventory.countById(HERO_ID.GRIP_KEYS) > 0) {
-        return true;
-    }
+    return lureGrip(log, false);
+}
+
+async function lureGrip(log: (m: string) => void, helping: boolean): Promise<boolean> {
+    const finished = () => helping ? HeroConfig.partnerStage !== HERO_STAGE.PHOENIX_CHARLIE : keyringOnFloor() !== null;
+    if (!helping && Inventory.countById(HERO_ID.GRIP_KEYS) > 0) return true;
     if (!(await enterMansion(log))) {
         return false;
     }
-    if (await takeKeyring(log)) {
+    if (!helping && await takeKeyring(log)) {
         return true;
     }
     if (!(await Traversal.walkResilient(HERO_TILE.CABINET_STAND, { radius: 1, attempts: 3, timeoutMs: 60_000, log }))) {
@@ -146,14 +151,14 @@ export async function lureGripAndTakeKeyring(log: (m: string) => void): Promise<
     const deadline = performance.now() + LURE_MS;
     let lures = 0;
     let reported = false;
-    while (performance.now() < deadline && keyringOnFloor() === null) {
+    while (performance.now() < deadline && !finished()) {
         if (EventSignal.pending()) {
             log('lure: yielding to a random event');
             return false;
         }
         // Why: a Grip already on the row needs no second summon, and re-clicking spends every tick on a dialogue the rival's shot needs.
         if (gripOnTheRow()) {
-            await Execution.delayUntil(() => keyringOnFloor() !== null || !gripOnTheRow(), LURE_HOLD_MS);
+            await Execution.delayUntil(() => finished() || !gripOnTheRow(), LURE_HOLD_MS);
             continue;
         }
         // Why: the cabinet is 2 locs, `gripcbshut` becomes `gripcbopen` for 500 ticks, and both run `summon_grip`, one under Open and one under Search.
@@ -176,7 +181,7 @@ export async function lureGripAndTakeKeyring(log: (m: string) => void): Promise<
         if (ChatDialog.isOpen() || ChatDialog.canContinue()) {
             await driveChoice([HERO_SAY.CABINET_PEEK], log);
         }
-        const onRow = await Execution.delayUntil(() => gripOnTheRow() || keyringOnFloor() !== null, LURE_HOLD_MS);
+        const onRow = await Execution.delayUntil(() => gripOnTheRow() || finished(), LURE_HOLD_MS);
         lures++;
         if (!reported || onRow) {
             const at = Npcs.query().where(n => n.id === HERO_NPC.GRIP).nearest()?.tile();
@@ -186,6 +191,10 @@ export async function lureGripAndTakeKeyring(log: (m: string) => void): Promise<
             reported = true;
         }
         await Modals.close();
+    }
+    if (helping) {
+        if (!finished()) HeroHandoffState.lureFailures++;
+        return HeroConfig.partnerStage === HERO_STAGE.PHOENIX_KILLED_GRIP;
     }
     if (await takeKeyring(log)) {
         log(`Grip dropped his keyring after ${lures} lures`);
@@ -304,6 +313,10 @@ export function blackarmArmbandStep(snap: QuestSnapshot, stage: number): QuestSt
             return candlestickLeg(snap);
 
         case HERO_STAGE.BLACKARM_LOOTED:
+            if (heldId(snap, HERO_ID.CANDLESTICK) >= 2 && HeroConfig.partnerStage === HERO_STAGE.PHOENIX_CHARLIE) {
+                if (!HeroConfig.partnerHasKey && shouldFetchKey()) return customStep('ask Grip for a replacement spare key', askGripForKey);
+                return { kind: 'custom', cooperative: true, name: 'lure Grip for the replacement Phoenix', run: log => lureGrip(log, true) };
+            }
             // Why: the chest fills its pair again once neither the pack nor the bank holds one, so a candlestick lost in a death is looted like the first.
             if (heldId(snap, HERO_ID.CANDLESTICK) === 0) {
                 return bankedCandlestick(snap) ?? candlestickLeg(snap);

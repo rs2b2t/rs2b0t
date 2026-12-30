@@ -2,7 +2,7 @@ import { TaskBot, type Task } from '../../api/bot/Bot.js';
 import { Execution } from '../../api/execution/Execution.js';
 import { Game } from '../../api/game/Game.js';
 import { Inventory, type InvItem } from '../../api/inventory/Inventory.js';
-import { Bank } from '../../api/bank/Bank.js';
+import { Bank, selectNoteMode, withdrawOp } from '../../api/bank/Bank.js';
 import { openNearestBank } from '../../api/bank/Banking.js';
 import { Skills } from '../../api/skills/Skills.js';
 import { Paint } from '../../paint/Paint.js';
@@ -11,6 +11,8 @@ import type { SettingsSchema } from '../../runtime/Settings.js';
 import { fmtDuration } from '../../paint/paintLogic.js';
 import {
     CHISEL_ID,
+    CRUSHED_GEMSTONE_ID,
+    gemByCutId,
     GEM_OPTIONS,
     eligibleGems,
     gemByUncutId,
@@ -166,9 +168,7 @@ class Cut implements Task {
         if (Bank.isOpen()) {
             return false;
         }
-        // Cutting needs both a chisel and an eligible gem.
-        const chisel = Inventory.items().find(i => i.id === CHISEL_ID);
-        return chisel !== null && this.bot.peekCuttable() !== null;
+        return Inventory.countById(CHISEL_ID) > 0 && this.bot.peekCuttable() !== null;
     }
 
     async execute(): Promise<void> {
@@ -205,40 +205,64 @@ class Cut implements Task {
             chisel.useOn(targetItem); // queue without waiting
         }
 
-        // Wait for the server to award XP.
         await Execution.delayUntil(
-            () => Skills.xp('crafting') > startXp,
+            () => Skills.xp('crafting') > startXp || Inventory.countById(targetGem.uncutId) === 0,
             3000
         );
 
         if (this.bot.takeRefusal()) {
             this.bot.deny(targetGem);
         }
-        await Execution.delayTicks(1);
+        if (this.bot.countEligibleUncuts()) await Execution.delayTicks(1);
     }
 }
 
 class BankTrip implements Task {
+    private confirmNext = false;
+
     constructor(private bot: GemCutter) {}
 
     validate(): boolean {
-        return this.bot.countEligibleUncuts() === 0;
+        return Bank.isOpen() || !Inventory.countById(CHISEL_ID) || !this.bot.countEligibleUncuts();
+    }
+
+    private async exchangeLoad(): Promise<boolean> {
+        const pack = Inventory.items();
+        const finished = pack.find(item => item.id !== CHISEL_ID);
+        if (!finished || !gemByCutId(finished.id) && finished.id !== CRUSHED_GEMSTONE_ID) return false;
+        if (pack.some(item => item.id !== CHISEL_ID && item.id !== finished.id)) return false;
+        const deposit = finished.actions().find(op => /^deposit[ -]*all$/i.test(op));
+        const next = this.bot.targets().find(gem => Bank.countById(gem.uncutId) > 0);
+        const row = next && Bank.items().find(item => item.id === next.uncutId);
+        const withdraw = row && withdrawOp(row.ops, 'all');
+        if (!deposit || !row || !withdraw || row.count < 27 || !await selectNoteMode(false)) return false;
+
+        // Why: the bank processes the deposit before Withdraw All, so both clicks can share the close acknowledgement.
+        if (!await finished.interact(deposit)) return false;
+        const sent = await Bank.withdrawById(row.id, withdraw);
+        const closed = await Bank.close();
+        this.confirmNext = !sent || !closed || !await Execution.delayUntil(
+            () => Inventory.countById(row.id) === 27 && Inventory.countById(CHISEL_ID) === 1, 2000
+        );
+        if (this.confirmNext) this.bot.log('Gem exchange unconfirmed, checking the next trip one step at a time');
+        else this.bot.countTrip();
+        return true;
     }
 
     async execute(): Promise<void> {
         const bank = await openNearestBank(this.bot);
-        if (!bank) return;
-
-        this.bot.log('bank opened, starting withdraw/deposit cycle');
-
-        // 1. Deposit everything EXCEPT chisel
-        this.bot.log('depositing inventory (keeping chisel)');
-        if (!(await Bank.waitReady()) || !(await Bank.backpackReady())) return;
+        if (!bank || !(await Bank.waitReady()) || !(await Bank.backpackReady())) return;
+        const chisels = Inventory.countById(CHISEL_ID);
+        if (chisels && this.bot.countEligibleUncuts()) {
+            await Bank.close();
+            return;
+        }
+        if (chisels === 1 && !this.confirmNext && await this.exchangeLoad()) return;
+        this.confirmNext = false;
         const occupied = Inventory.used();
-        await Bank.depositAllMatching((_name, id) => id !== CHISEL_ID);
+        await Bank.depositAllMatching((_name, id) => id !== CHISEL_ID, undefined, 5);
         const deposited = occupied - Inventory.used();
 
-        // 2. Ensure we have a chisel
         if (Inventory.countById(CHISEL_ID) === 0) {
             this.bot.log('withdrawing chisel');
             if (Bank.countById(CHISEL_ID) === 0) {
@@ -249,7 +273,6 @@ class BankTrip implements Task {
             this.bot.log('got chisel');
         }
 
-        // 3. Withdraw gems
         let withdrew = 0;
         for (const gem of this.bot.targets()) {
             if (!Bank.ready() || Inventory.free() <= 0) break;
@@ -260,7 +283,7 @@ class BankTrip implements Task {
             const want = Inventory.free();
             const before = Inventory.countById(gem.uncutId);
             this.bot.log(`trying to withdraw ${want} ${gem.name} (have ${before})`);
-            if (!(await Bank.withdrawXById(gem.uncutId, want))) {
+            if (!(await Bank.withdrawLoad(gem.uncutId))) {
                 this.bot.log(`withdraw ${gem.name} did not complete, retrying next trip`);
                 break;
             }

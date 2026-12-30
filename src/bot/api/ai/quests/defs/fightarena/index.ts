@@ -1,4 +1,6 @@
-import { customStep as custom, fightStep, journalStep, talkTo, waitStep } from '../../engine/questSteps.js';
+import { customStep as custom, journalStep, talkTo, waitStep, fightStep } from '../../engine/questSteps.js';
+import { questFoodNames, rationLoadout } from '../../food.js';
+import { foodForms } from '../../../../combat/food.js';
 import { prepareStrikeStaff, prepareStrikes, STRIKE_RUNES, STRIKE_STAVES } from '../../strike.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { talkStrict, type NpcStop } from '../../exec/primitives.js';
@@ -6,6 +8,10 @@ import { wornId as worn } from '../../engine/snapshotItems.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { selectTieredGear } from '../../tieredGear.js';
 import { questRecord } from '../../data/quests.js';
+import { BIO_ITEM } from '../biohazard/areas.js';
+import { DEATH_ITEM } from '../deathplateau/areas.js';
+import { HD_ID } from '../horror/areas.js';
+import { FEED_OBJ, JACKET_OBJ, TROUSERS_OBJ } from '../sheepherder/areas.js';
 import { FA_NPC, FA_OBJ, FA_TILE, pocketOf, type FaPocket } from './areas.js';
 import { FA_FIGHT } from './fights.js';
 import { FA_STAGE, readFightArenaStage } from './journal.js';
@@ -94,6 +100,22 @@ export function kitWanted(snap: QuestSnapshot): string[] {
     return selectTieredGear(snap, KIT_SLOTS, unwearable);
 }
 
+// Why: the fights are back to back with no bank between the jail and the escape, so the pack carries every meal the quest gets.
+const FOOD = 8;
+const ARENA_FOODS = ['Lobster', 'Swordfish', 'Shark', 'Tuna'];
+
+function entryFood(snap: QuestSnapshot): QuestStep | null {
+    const foods = questFoodNames(ARENA_FOODS).flatMap(foodForms);
+    if (foods.some(name => (snap.inv.get(name) ?? 0) > 0)) return null;
+    const reserve = [FA_OBJ.HELMET, FA_OBJ.ARMOUR].filter(id => worn(snap, id)).length;
+    const target = Math.min(FOOD, (snap.freeSlots ?? 28) - reserve);
+    if (target <= 0) return null;
+    const bank = FA_TILE.YANILLE_BANK;
+    if (!snap.bankKnown) return { kind: 'scanBank', bank };
+    const portions = rationLoadout(target, item => foods.includes(item.name.toLowerCase()) ? snap.bankIds?.get(item.id) ?? 0 : 0);
+    return portions.length ? { kind: 'withdraw', bank, items: portions.map(({ item, qty }) => ({ ...item, qty })) } : null;
+}
+
 function outsideStep(snap: QuestSnapshot, stage: number): QuestStep {
     if (stage <= FA_STAGE.NOT_STARTED || stage >= FA_STAGE.FREED_SERVILS) {
         return talkTo(LADY_SERVIL);
@@ -103,6 +125,10 @@ function outsideStep(snap: QuestSnapshot, stage: number): QuestStep {
         if (staff) return staff;
         const runes = prepareStrikes(snap, SUPPLY_KEEP);
         if (runes) return runes;
+        if (stage >= FA_STAGE.GIVEN_KHALI_BREW || held(snap, FA_OBJ.BREW)) {
+            const food = entryFood(snap);
+            if (food) return food;
+        }
     }
     if (stage >= FA_STAGE.SENT_JAIL) {
         return KNOCK_FOR_GUARD;
@@ -188,8 +214,10 @@ export function decide(snap: QuestSnapshot): QuestStep {
     return outsideStep(snap, stage);
 }
 
-// Why: the fights are back to back with no bank between the jail and the escape, so the pack carries every meal the quest gets.
-const FOOD = 8;
+export const AFTER_HORROR_KEEP = [
+    HD_ID.KEY, HD_ID.ZAMORAK_BOOK, FEED_OBJ, JACKET_OBJ, TROUSERS_OBJ,
+    BIO_ITEM.MOURNER_KEY.id, BIO_ITEM.DOCTOR_GOWN.id, DEATH_ITEM.CLIMBING_BOOTS.id, 1127, 1079, 1303
+] as const;
 
 export const fightarena: QuestModule = {
     autoRetaliate: false,
@@ -200,9 +228,10 @@ export const fightarena: QuestModule = {
     food: FOOD,
     grind: ['Khazard Ogre', 'Khazard Scorpion', 'Bouncer'],
     tools: [...SUPPLY_KEEP, 'coins', ...STRIKE_RUNES, ...KIT_KEEP],
+    fullBankKeep: AFTER_HORROR_KEEP,
     foodReady: snap => (snap.stage ?? 0) >= FA_STAGE.DEFEATED_BOUNCER || (prepareStrikeStaff(snap, SUPPLY_KEEP) === null && prepareStrikes(snap) === null),
     readStage: readFightArenaStage,
-    sustain: { foods: ['Lobster', 'Swordfish', 'Shark', 'Tuna'], eatBelowHp: 0.6 },
+    sustain: { foods: ARENA_FOODS, eatBelowHp: 0.6 },
     warnReadiness: () => 'Fight Arena ends on Bouncer — level 137, 116 hitpoints, 120 attack and defence',
     decide
 };

@@ -1,3 +1,4 @@
+import { FC_ID } from '../../api/ai/quests/defs/familycrest/areas.js';
 import { OBS_TILE } from '../../api/ai/quests/defs/observatory/areas.js';
 import { FC_TILE } from '../../api/ai/quests/defs/fishingcontest/areas.js';
 import { decantPrayerPlan } from './decantPrayerActivity.js';
@@ -5,7 +6,7 @@ import { STAND } from '../../api/thieving/cakeStallData.js';
 import Tile from '../../geometry/Tile.js';
 import { gatheringTool } from '../AccountLeveler/equipment.js';
 import { RUNE_AXE_ID, SEERS_MARKET_STAND } from '../AccountLeveler/market.js';
-import { SHOPPING_RESERVE } from '../AccountLeveler/offers.js';
+import { shoppingReserve } from '../AccountLeveler/offers.js';
 import { combatPlan, foodFor } from '../AccountLeveler/combat.js';
 import { pickpocketPlan } from '../AccountLeveler/thievingRecovery.js';
 import { stockOf, type ActivityPlan, type LevelerSnapshot, type Requirement, type SessionMemory } from '../AccountLeveler/types.js';
@@ -34,7 +35,7 @@ export function coinRun(s: LevelerSnapshot, count: number): ActivityPlan | null 
 }
 
 /** What a Rune axe is worth to a shop; the Seers Market quotes no less. */
-const RUNE_AXE_GP = 12_800;
+
 
 export function questSupplyProducer(s: LevelerSnapshot, need: Requirement, memory: SessionMemory, random: () => number, reserved: readonly Requirement[]): ActivityPlan | null {
     const ingredients = GLASS_RECIPES.get(need.item.toLowerCase());
@@ -44,10 +45,24 @@ export function questSupplyProducer(s: LevelerSnapshot, need: Requirement, memor
             needs: ingredients.map(item => ({ item, count: 1, carry: 1 })) };
     }
     switch (need.item.toLowerCase()) {
+        case 'leather':
+            if (need.count !== 1) return null;
+            return { id: 'quest-leather', label: 'Tan a cowhide for the bellows', objective: 'supplies', script: 'TannerBot',
+                travel: new Tile(3269, 3167, 0), settings: { hideType: 'Soft leather', hidesPerTrip: 1, buyThread: false, coinsPerTrip: 100 },
+                output: { item: 'Leather', count: 1 }, needs: [{ item: 'Cowhide', count: 1, carry: 0 }, { item: 'Coins', count: 100, carry: 100 }] };
+        case 'cowhide':
+            if (need.count !== 1 || !reserved.some(item => item.item.toLowerCase() === 'leather')) return null;
+            return combatPlan({ ...s, preferOwnedMelee: true }, 'attack', memory, random, 'Cowhide');
+        case 'ruby': {
+            const coins = stockOf(s, 'Coins');
+            const reserve = Math.max(shoppingReserve(coins), ...reserved.filter(r => r.id === 995 || r.item.toLowerCase() === 'coins').map(r => r.count));
+            if (!s.seersWorld || need.count > 2 || coins <= reserve) return null;
+            return { id: 'quest-rubies', label: 'Buy rubies at Seers Market', objective: 'supplies', script: '',
+                settings: { reserve }, travel: SEERS_MARKET_STAND, needs: [], output: { item: 'Ruby', id: FC_ID.RUBY, count: need.count } };
+        }
         case 'coins': return coinRun(s, need.count);
         case 'rune axe':
             if (!s.seersWorld || need.count !== 1) return null;
-            if (stockOf(s, 'Coins') < RUNE_AXE_GP + SHOPPING_RESERVE) return coinRun(s, RUNE_AXE_GP + SHOPPING_RESERVE);
             return { id: 'quest-rune-axe', label: 'Buy a Rune axe at Seers Market', objective: 'supplies', script: '',
                 settings: {}, travel: SEERS_MARKET_STAND, needs: [], output: { item: 'Rune axe', id: RUNE_AXE_ID, count: 1 } };
         case 'prayer potion(4)': return decantPrayerPlan(s, need, reserved);
@@ -68,9 +83,12 @@ export function questSupplyProducer(s: LevelerSnapshot, need: Requirement, memor
                     { item: secondary, count: missing, carry: 0 }
                 ] };
         }
-        case 'snape grass':
+        case 'snape grass': {
+            const food = foodFor(s, 6);
             return { id: 'quest-snape-grass', label: 'Gather snape grass', objective: 'supplies', script: 'HerbloreSecondaries',
-                settings: { secondary: 'Snape grass', foodWithdraw: 0 }, needs: [], output: { item: 'Snape grass', count: need.count } };
+                food, settings: { secondary: 'Snape grass', food, foodWithdraw: 6 },
+                needs: [{ item: food, count: 6, carry: 6 }], output: { item: 'Snape grass', count: need.count } };
+        }
         case 'toadflax': {
             const tickets = (need.count - stockOf(s, 'Toadflax')) * 3;
             return { id: 'quest-toadflax', label: 'Trade Brimhaven tickets for Toadflax', objective: 'supplies', script: 'QuestToadflax',
@@ -117,6 +135,13 @@ export function questSupplyProducer(s: LevelerSnapshot, need: Requirement, memor
         case 'bat bones': {
             const plan = combatPlan({ ...s, preferOwnedMelee: true }, 'attack', memory, random);
             if (!plan) return null;
+            if (plan.deathWalk) {
+                const food = foodFor(s, 12);
+                plan.deathWalk = false;
+                plan.food = food;
+                plan.needs.push({ item: food, count: 12, carry: 12 });
+                Object.assign(plan.settings, { food, foodWithdraw: 12, panicHp: 15 });
+            }
             const tile = new Tile(2589, 3478, 0);
             return { ...plan, id: 'quest-bat-bones', label: 'Gather Giant bat bones', travel: tile,
                 output: { item: 'Bat bones', count: need.count },

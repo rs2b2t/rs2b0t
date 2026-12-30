@@ -183,3 +183,9 @@ test('walkable loot behind a door still reaches the existing interaction recover
     await loot.execute();
     expect(attempts).toEqual([3111]);
 });
+
+test('loot diagnostics retain the item and failed pickup outcome', async () => {
+    const { bot, loot } = await scenario();
+    await loot.execute();
+    expect(bot.stallDetails()).toContain('pickup=532:retry');
+});

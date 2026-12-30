@@ -1,10 +1,12 @@
 import { Equipment } from '../../../../equipment/Equipment.js';
 import { QuestLoadout, questWornGear } from '../../gear.js';
 import Tile from '../../../../../geometry/Tile.js';
+import { UNBANKABLE_IDS } from '../../engine/room.js';
 import { bankedName as bankedNamed, heldName as heldNamed } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
-import { ITEMS_BY_ID } from '../../../../../data/itemIndex.js';
-import { ITEM_DB } from '../../../../../data/itemdb.js';
+import { NO_PROGRESS_WARN } from '../../engine/watchdog.js';
+import { ITEMS_BY_ID, ITEMS_BY_NAME } from '../../../../../data/itemIndex.js';
+import { BOW_TIERS } from '../../../../../data/bows.js';
 import { nearestSpade } from '../fishingcontest/areas.js';
 import { KHAZARD_SHOP } from '../seaslug/areas.js';
 import { PASS_ARROW_TARGET, UP_ITEM, UP_TILE, banked, carried, held, type UpassItem } from './areas.js';
@@ -17,15 +19,17 @@ export const FOOD_TARGET = FOOD_FLOAT;
 
 // Why: upass_bridge.rs2 gates the rope shot on oc_category = weapon_bow, which is 13 items. A crossbow is weapon_crossbow, fires bolts and must not qualify.
 
-/** Every obj in the weapon_bow category, by id. */
-export const BOW_IDS: ReadonlySet<number> = new Set(
-    ITEM_DB.filter(i => /^(?:[a-z]+_)?(?:short|long)bow$|^ogre_bow$/.test(i.obj)).map(i => i.id)
-);
+const BOWS = [...BOW_TIERS, { id: 2883, name: 'Ogre bow', level: 30 }];
+export const BOW_IDS: ReadonlySet<number> = new Set(BOWS.map(i => i.id));
 
+export function usableBows(ranged = 99): ReadonlySet<number> {
+    return new Set(BOWS.filter(bow => bow.level <= ranged).map(bow => bow.id));
+}
 
-const firstBow = (ids: Iterable<[number, number]> | undefined): number | null => {
+const firstBow = (ids: Iterable<[number, number]> | undefined, ranged?: number): number | null => {
+    const usable = usableBows(ranged);
     for (const [id, n] of ids ?? []) {
-        if (n > 0 && BOW_IDS.has(id)) {
+        if (n > 0 && usable.has(id)) {
             return id;
         }
     }
@@ -42,9 +46,13 @@ export function bowWorn(snap: QuestSnapshot): boolean {
     return false;
 }
 
+export function emptyBowWorn(snap: QuestSnapshot): boolean {
+    return bowWorn(snap) && ![...snap.wornIds ?? []].some(id => ITEMS_BY_ID.get(id)?.slot === 'quiver');
+}
+
 /** True once a bow is worn or carried, which is what the cave mouth waits for. */
 export function bowCarried(snap: QuestSnapshot): boolean {
-    return bowWorn(snap) || firstBow(snap.invIds) !== null;
+    return bowWorn(snap) || firstBow(snap.invIds, snap.ranged) !== null;
 }
 
 const AEMAD = { npc: 'Aemad', anchor: UP_TILE.AEMAD };
@@ -87,20 +95,30 @@ export function fromBank(snap: QuestSnapshot, item: UpassItem, qty: number): Que
 export const KIT: readonly {
     item: UpassItem;
     qty: number;
+    reentryMin?: number;
     reason: string;
     /** Set only where a counter sells it, so a dry bank is not the end of the road. */
     shop?: { npc: string; anchor: Tile };
     unitGp?: number;
 }[] = [
     // Why: `upass_rock_ropeswing` deletes the rope before it rolls agility, so a failed swing costs one and drops you in the swamp.
-    { item: UP_ITEM.ROPE, qty: 3, reason: 'the rock swing east, which eats one per attempt', shop: AEMAD, unitGp: ROPE_GP },
-    { item: UP_ITEM.BRONZE_ARROW, qty: PASS_ARROW_TARGET, reason: 'the fire arrow', shop: AEMAD, unitGp: 6 },
+    { item: UP_ITEM.ROPE, qty: 3, reentryMin: 1, reason: 'the rock swing east, which eats one per attempt', shop: AEMAD, unitGp: ROPE_GP },
+    { item: UP_ITEM.BRONZE_ARROW, qty: PASS_ARROW_TARGET, reentryMin: 1, reason: 'the fire arrow', shop: AEMAD, unitGp: 6 },
     { item: UP_ITEM.TINDERBOX, qty: 1, reason: 'lighting the cloth arrow and burning the tomb', shop: AEMAD, unitGp: 2 },
     // Why: from inside the slave cages the only reachable thing is the mud, `upass_mud` takes a spade and nothing else, and every route south to the unicorn is behind it.
     { item: UP_ITEM.SPADE, qty: 1, reason: 'the filled-in tunnel out of the slave cages' },
     { item: UP_ITEM.BUCKET, qty: 1, reason: "the dwarf brew for Iban's tomb", shop: KHAZARD_SHOP, unitGp: 5 },
     { item: UP_ITEM.LOBSTER, qty: FOOD_TARGET, reason: 'the demons, Kalrag and the trap falls' }
 ];
+
+export function canBuyPassSupplies(count: (name: string) => number): boolean {
+    const hasBow = BOWS.some(item => count(item.name) > 0);
+    let gp = hasBow ? 0 : BOW_GP;
+    for (const { item, qty, unitGp } of KIT) {
+        if (unitGp) gp += Math.max(0, qty - count(item.name)) * unitGp;
+    }
+    return count(UP_ITEM.COINS.name) >= gp;
+}
 
 export const KEEP_IDS: readonly number[] = [
     ...Object.values(UP_ITEM).map(item => item.id),
@@ -112,6 +130,12 @@ export const KEEP_IDS: readonly number[] = [
 /** True when pack and bank between them cover the asking price. */
 function canAfford(snap: QuestSnapshot, gp: number): boolean {
     return held(snap, UP_ITEM.COINS) + banked(snap, UP_ITEM.COINS) >= gp;
+}
+
+export function ropeShop(snap: QuestSnapshot, aemad: typeof AEMAD) {
+    if (!snap.tile) return aemad;
+    const stalled = snap.noProgress >= NO_PROGRESS_WARN && aemad.anchor.distanceTo(snap.tile) <= 3;
+    return stalled || KHAZARD_SHOP.anchor.distanceTo(snap.tile) <= 3 ? KHAZARD_SHOP : aemad;
 }
 
 /** Buy the shortfall, or ask for its price first. Null when nothing is missing. */
@@ -127,6 +151,7 @@ function buyAt(
     if (missing <= 0) {
         return null;
     }
+    if (item.id === UP_ITEM.ROPE.id) shop = ropeShop(snap, shop);
     return canAfford(snap, gp)
         ? { kind: 'buy', item: item.name, qty: missing, shop, estGp: gp, bank: UP_TILE.ARDOUGNE_BANK }
         : needCoins(gp, `need ~${gp} gp for ${missing} ${item.name}`);
@@ -140,7 +165,7 @@ function sourceBow(snap: QuestSnapshot): QuestStep | null {
     if (!snap.bankKnown) {
         return scanBank();
     }
-    const stocked = firstBow(snap.bankIds);
+    const stocked = firstBow(snap.bankIds, snap.ranged);
     if (stocked !== null) {
         return withdraw([{ name: ITEMS_BY_ID.get(stocked)?.name ?? BOW_TO_BUY.name, id: stocked, qty: 1 }]);
     }
@@ -148,8 +173,9 @@ function sourceBow(snap: QuestSnapshot): QuestStep | null {
 }
 
 /** The next missing piece of kit, or null once the pack is ready to go underground. */
-export function sourceKit(snap: QuestSnapshot): QuestStep | null {
-    for (const { item, qty, shop, unitGp } of KIT) {
+export function sourceKit(snap: QuestSnapshot, reentry = false): QuestStep | null {
+    for (const { item, qty, reentryMin, shop, unitGp } of KIT) {
+        if (reentry && reentryMin !== undefined && carried(snap, item) >= reentryMin) continue;
         if (item.id === UP_ITEM.LOBSTER.id) {
             const food = drawQuestRations(snap, qty, UP_TILE.ARDOUGNE_BANK);
             if (food) return food;
@@ -175,13 +201,12 @@ export function sourceKit(snap: QuestSnapshot): QuestStep | null {
 
 /** What the kit is still short of, for the stop message. */
 export function kitShortfall(snap: QuestSnapshot, reentry = false): string[] {
-    const kit = reentry ? KIT.map(supply => supply.item === UP_ITEM.BRONZE_ARROW || supply.item === UP_ITEM.ROPE
-        ? { ...supply, qty: 1 } : supply) : KIT;
+    const kit = reentry ? KIT.map(supply => ({ ...supply, qty: supply.reentryMin ?? supply.qty })) : KIT;
     const have = (item: UpassItem) => item.id === UP_ITEM.LOBSTER.id ? carriedRations(snap) : carried(snap, item);
     const short = kit.filter(({ item, qty }) => have(item) < qty)
         .map(({ item, qty, reason }) => `${qty}x ${item.id === UP_ITEM.LOBSTER.id ? 'food' : item.name} (${reason}), have ${have(item)}`);
     if (!bowCarried(snap)) {
-        short.push('a bow (firing the bridge stay rope), have none');
+        short.push('a bow we can wield to fire at the bridge stay rope');
     }
     return short;
 }
@@ -259,16 +284,39 @@ export function plannedGear(snap: QuestSnapshot, slots: 'all' | 'weapon' = 'all'
     return out;
 }
 
+export function plannedGearIds(snap: QuestSnapshot): number[] {
+    return plannedGear(snap).flatMap(name => {
+        const matches = ITEMS_BY_NAME.get(name.toLowerCase());
+        return matches?.length === 1 ? [matches[0].id] : [];
+    });
+}
+
+export function bridgeDeposit(snap: QuestSnapshot, room: number): QuestStep | null {
+    const keepIds = new Set([...KEEP_IDS, ...UNBANKABLE_IDS, ...plannedGearIds(snap)]);
+    const weapon = packWeapon(snap);
+    if (weapon) {
+        for (const item of ITEMS_BY_NAME.get(weapon) ?? []) keepIds.add(item.id);
+    }
+    if (![...snap.invIds ?? []].some(([id, qty]) => qty > 0 && !keepIds.has(id))) return null;
+    return { kind: 'deposit', bank: UP_TILE.ARDOUGNE_BANK, room, keep: [], keepIds: [...keepIds] };
+}
+
 /** Draw and wear the melee kit; refusals are shed. */
 export function wearGear(snap: QuestSnapshot, slots: 'all' | 'weapon' = 'all'): QuestStep | null {
     const names = plannedGear(snap, slots);
+    if (!snap.bankKnown && (names.length > 0 || !meleeCarried(snap))) {
+        return scanBank();
+    }
     if (names.length === 0) {
         return null;
     }
-    if (!snap.bankKnown) {
-        return scanBank();
-    }
     const toDraw = names.filter(name => heldNamed(snap, name) === 0 && bankedNamed(snap, name) > 0);
+    if (slots === 'all' && snap.freeSlots !== undefined && snap.freeSlots < toDraw.length) {
+        return {
+            kind: 'deposit', bank: UP_TILE.ARDOUGNE_BANK, room: toDraw.length,
+            keep: names, exactKeep: true, keepIds: [...KEEP_IDS, ...UNBANKABLE_IDS]
+        };
+    }
     if (toDraw.length > 0) {
         return {
             kind: 'withdraw',

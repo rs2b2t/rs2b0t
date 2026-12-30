@@ -62,3 +62,10 @@ test('a gate the quest itself crosses is a requirement', () => {
     expect(skills('grail')).toContainEqual({ skill: 'attack', level: 20 });
     expect(skills('upass')).toContainEqual({ skill: 'thieving', level: 50 });
 });
+
+test('levels that only a journal lists train nobody', () => {
+    const skills = (id: string) => (QUESTS.find(q => q.id === id)!.requirements.skills ?? []).map(s => s.skill);
+    // Observatory Quest: no script reads Crafting. Tai Bwo Wannai Trio: no script reads the player's Agility.
+    expect(skills('itgronigen')).toEqual([]);
+    expect(skills('tbwt')).toEqual(['cooking', 'fishing']);
+});

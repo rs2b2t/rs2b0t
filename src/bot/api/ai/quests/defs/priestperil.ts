@@ -38,6 +38,7 @@ const CELL_DOOR = new Tile(3415, 3489, 2);
 const CELL_DOOR_STAND = new Tile(3414, 3489, 2);
 const COFFIN = new Tile(3413, 3486, 2);
 const AUBURY_TILE = new Tile(3253, 3402, 0);
+const AUBURY_RADIUS = 4;
 const VARROCK_EAST_BANK = new Tile(3253, 3420, 0);
 const VARROCK_GENERAL = { npc: 'Shop keeper', anchor: new Tile(3218, 3414, 0) };
 const BOB = { npc: 'Bob', anchor: new Tile(3232, 3203, 0) };
@@ -492,7 +493,7 @@ async function mineEssence(log: (m: string) => void): Promise<boolean> {
             await executeStep({ kind: 'buy', item: 'Bronze pickaxe', qty: 1, shop: BOB, estGp: 10 }, HOPS, log);
             if (!liveQuestPickaxe({ carriedOnly: true })) return false;
         }
-        if (!(await walkTo(AUBURY_TILE, 4, log))) {
+        if (!(await walkTo(AUBURY_TILE, AUBURY_RADIUS, log))) {
             return false;
         }
         const aubury = Npcs.query().name('Aubury').action('Teleport').within(10).nearest();
@@ -571,6 +572,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
 export const priestperil: QuestModule = {
     record: questRecord('priestperil'),
     bank: new Tile(3253, 3420, 0),
+    travelArea: tile => AUBURY_TILE.distanceTo(tile) <= AUBURY_RADIUS ? 'aubury' : 'unknown',
     food: 8,
     grind: ['temple guardian', 'monk of zamorak'],
     tools: ['golden key', 'iron key', 'bucket', 'wolfbane', 'rune essence', 'pickaxe', 'coins'],

@@ -23,7 +23,7 @@ import { castsAvailable, runeWithdrawList } from '../../api/combat/CombatStyleLo
 import { SPELL_DB } from '../../data/spelldb.js';
 import { DROP_DB } from '../../data/dropdb.js';
 import { STAFFS } from '../../api/combat/equipment.js';
-import { foodCount as foodCountIn, isFoodItem } from '../../api/combat/food.js';
+import { foodCount as foodCountIn, isEdibleFood } from '../../api/combat/food.js';
 import { shouldEatNow } from '../../api/combat/eating.js';
 import { combatKeepNames } from '../../api/combat/keepList.js';
 import { depositAllExcept, matchesCommonBankLoot } from '../../api/bank/Banking.js';
@@ -223,7 +223,7 @@ function keepNames(): string[] {
 }
 
 async function eatOnce(bot: MossGiant, forLoot = false): Promise<boolean> {
-    const food = Inventory.items().find(i => isFoodItem(i.name, FOOD_NAME));
+    const food = Inventory.items().find(i => isEdibleFood(i, FOOD_NAME));
     if (!food) {
         return false;
     }

@@ -116,7 +116,7 @@ const items = (counts: ReadonlyMap<number, number>): InvItem[] => [...counts].ma
 /** The loadout reset banks the pack and gives nothing back, which is all these tests need of it. */
 function stubReset(state: EngineState): (() => void)[] {
     const prepare = spyOn(QuestBankReset.prototype, 'prepare').mockImplementation(async function (this: QuestBankReset, module) {
-        this['saved'] = { module, inventory: [], equipment: [] };
+        this['saved'] = { module, inventory: [], equipment: [], checkRationsOnArrival: false };
         for (const [id, count] of [...state.pack]) move(state.pack, state.bank, id, count);
         state.bankOpen = true;
         return true;

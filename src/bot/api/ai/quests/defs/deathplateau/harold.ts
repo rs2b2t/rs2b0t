@@ -269,6 +269,12 @@ export function purseAfter(purse: number, stake: number, result: 'win' | 'loss')
     return Math.min(MAX_BET, purse * 2 + 1);
 }
 
+let purse = HAROLD_PURSE_START;
+
+export function resetHaroldPurse(): void {
+    purse = HAROLD_PURSE_START;
+}
+
 /** Roll against Harold, raising the stake past his purse, until he writes the IOU. */
 export async function gambleWithHarold(log: (m: string) => void): Promise<boolean> {
     if (combinationFound()) {
@@ -277,7 +283,6 @@ export async function gambleWithHarold(log: (m: string) => void): Promise<boolea
     if (!(await enterHaroldRoom(log))) return false;
     if ((held(DEATH_ITEM.BLURBERRY_SPECIAL.id) || held(DEATH_ITEM.PREMADE_BLURBERRY_SPECIAL.id))
         && !(await giveBlurberryToHarold(log))) return false;
-    let purse = HAROLD_PURSE_START;
     for (let round = 1; round <= MAX_ROUNDS && !combinationFound(); round++) {
         const bet = nextStake(purse, coins());
         if (bet <= 0) {
@@ -291,11 +296,12 @@ export async function gambleWithHarold(log: (m: string) => void): Promise<boolea
         } finally {
             await closeDiceIfOpen(log);
         }
-        if (result === 'iou') {
-            break;
-        }
         if (result === 'abort') {
             return combinationFound();
+        }
+        Execution.noteProgress();
+        if (result === 'iou') {
+            break;
         }
         purse = purseAfter(purse, bet, result);
         if (!insideHaroldRoom(Game.tile()) && !(await enterHaroldRoom(log))) {

@@ -1,4 +1,4 @@
-import { customStep, fightStep, talkTo, waitForJournal, waitStep } from '../engine/questSteps.js';
+import { customStep, talkTo, waitForJournal, waitStep, fightStep } from '../engine/questSteps.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
 import { Quests } from '../../../ui/questlog/Quests.js';
 import { EventSignal } from '../../../execution/EventSignal.js';
@@ -14,11 +14,44 @@ import { Sustain } from '../../../sustain/Sustain.js';
 import { Traversal } from '../../../walking/Traversal.js';
 import Tile from '../../../../geometry/Tile.js';
 import { afterDialogueAction, gotoNpc, openDialogue, pickPreferred, talkThrough, type NpcStop } from '../exec/primitives.js';
+import { clearBoxes, driveBoxes } from '../exec/prompts.js';
 import { buyOrWait } from '../engine/provisioning.js';
-import { hasName as has } from '../engine/snapshotItems.js';
+import { bankedName, hasName as has } from '../engine/snapshotItems.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { questRecord } from '../data/quests.js';
 import { FOOD_FLOAT } from '../food.js';
+
+const BAT_ANCHOR = new Tile(2589, 3478, 0);
+
+async function killGiantBat(log: (m: string) => void): Promise<boolean> {
+    if (Inventory.contains(BAT_BONES)) {
+        return true;
+    }
+    const drop = GroundItems.query().name(BAT_BONES).within(6).nearest();
+    if (drop) {
+        if (!(await drop.interact('Take'))) {
+            return false;
+        }
+        return Execution.delayUntil(() => Inventory.contains(BAT_BONES), 6000);
+    }
+    if (!(await Traversal.walkResilient(BAT_ANCHOR, { radius: 6, attempts: 3, timeoutMs: 120_000, log }))) {
+        return false;
+    }
+    await wieldWeapon(log);
+    Game.setCombatStyle('strength');
+    const bat = Npcs.query().name('Giant bat').action('Attack').within(10).nearest();
+    if (!bat) {
+        log('killGiantBat: no Giant bat near the anchor — LIVE-VERIFY the spawn is reachable');
+        return false;
+    }
+    await bat.interact('Attack');
+    await Execution.delayUntil(
+        () => GroundItems.query().name(BAT_BONES).within(6).nearest() !== null || Npcs.query().name('Giant bat').within(2).nearest() === null,
+        5000
+    );
+    await Sustain.run();
+    return false;
+}
 
 const EXCALIBUR = 'Excalibur';
 const UNLIT_CANDLE = 'Black candle';
@@ -80,7 +113,6 @@ const CRYSTAL_STAND = new Tile(2767, 3494, 2);
 const JEWELLER_DOOR_STAND = new Tile(3016, 3247, 0);
 const BEEHIVE_STAND = new Tile(2758, 3444, 0);
 const REPELLENT_SPAWN = new Tile(2807, 3450, 0);
-const BAT_ANCHOR = new Tile(2589, 3478, 0);
 const BAKER_SHOP = { npc: 'Baker', anchor: new Tile(2669, 3310, 0) };
 const RIMMINGTON_SHOP = { npc: 'Shop keeper', anchor: new Tile(2947, 3216, 0) };
 
@@ -95,6 +127,14 @@ async function wieldWeapon(log: (m: string) => void): Promise<void> {
 
 export function breadPlan(snap: QuestSnapshot, _thievingLevel = 0, _passesUsed = 0): QuestStep {
     return buyOrWait(snap, { kind: 'buy', item: 'Bread', qty: 1, shop: BAKER_SHOP, estGp: 20 });
+}
+
+function buyBucket(snap: QuestSnapshot): QuestStep {
+    return buyOrWait(snap, { kind: 'buy', item: BUCKET, qty: 1, shop: RIMMINGTON_SHOP, estGp: 15 });
+}
+
+function buyTinderbox(snap: QuestSnapshot): QuestStep {
+    return buyOrWait(snap, { kind: 'buy', item: TINDERBOX, qty: 1, shop: RIMMINGTON_SHOP, estGp: 15 });
 }
 
 async function driveDialogue(prefer: string[], log: (m: string) => void, maxPages = 60): Promise<boolean> {
@@ -424,36 +464,6 @@ async function openingLeg(log: (m: string) => void): Promise<boolean> {
     return fortress(log);
 }
 
-async function killGiantBat(log: (m: string) => void): Promise<boolean> {
-    if (Inventory.contains(BAT_BONES)) {
-        return true;
-    }
-    const drop = GroundItems.query().name(BAT_BONES).within(6).nearest();
-    if (drop) {
-        if (!(await drop.interact('Take'))) {
-            return false;
-        }
-        return Execution.delayUntil(() => Inventory.contains(BAT_BONES), 6000);
-    }
-    if (!(await Traversal.walkResilient(BAT_ANCHOR, { radius: 6, attempts: 3, timeoutMs: 120_000, log }))) {
-        return false;
-    }
-    await wieldWeapon(log);
-    Game.setCombatStyle('strength');
-    const bat = Npcs.query().name('Giant bat').action('Attack').within(10).nearest();
-    if (!bat) {
-        log('killGiantBat: no Giant bat near the anchor — LIVE-VERIFY the spawn is reachable');
-        return false;
-    }
-    await bat.interact('Attack');
-    await Execution.delayUntil(
-        () => GroundItems.query().name(BAT_BONES).within(6).nearest() !== null || Npcs.query().name('Giant bat').within(2).nearest() === null,
-        5000
-    );
-    await Sustain.run();
-    return false;
-}
-
 async function getWax(log: (m: string) => void): Promise<boolean> {
     if (Inventory.contains(WAX)) {
         return true;
@@ -482,15 +492,16 @@ async function getWax(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     const rep = Inventory.first(REPELLENT);
-    if (rep) {
-        await rep.useOn(hive);
-        await Execution.delayTicks(2);
-    }
+    if (!rep || !(await rep.useOn(hive))) return false;
+    const boxOpen = () => ChatDialog.canContinue() || Modals.isOpen();
+    if (!(await Execution.delayUntil(boxOpen, 6000))) return false;
+    await clearBoxes();
+    if (boxOpen() || EventSignal.pending()) return false;
     const bucket = Inventory.first(BUCKET);
-    if (bucket) {
-        await bucket.useOn(hive);
-    }
-    return Execution.delayUntil(() => Inventory.contains(WAX), 8000);
+    if (!bucket || !(await bucket.useOn(hive))) return false;
+    if (!(await driveBoxes(() => Inventory.contains(WAX), 8000, [], log))) return false;
+    await clearBoxes();
+    return true;
 }
 
 async function lightCandle(log: (m: string) => void): Promise<boolean> {
@@ -734,12 +745,22 @@ export function decide(snap: QuestSnapshot): QuestStep {
         return fightStep('kill a Giant bat for bones', killGiantBat);
     }
     if (!hasUnlit && !hasLit && !hasWax) {
+        if (!has(snap, BUCKET)) {
+            if (!snap.bankKnown) return { kind: 'scanBank' };
+            if (bankedName(snap, BUCKET) > 0) return { kind: 'withdraw', items: [{ name: BUCKET, qty: 1 }] };
+            return buyBucket(snap);
+        }
         return refetch(snap, BUCKET) ?? customStep('gather wax for the black candle', getWax);
     }
     if (hasWax && !hasUnlit && !hasLit) {
         return talkTo(CANDLE_MAKER);
     }
     if (hasUnlit && !hasLit) {
+        if (!has(snap, TINDERBOX)) {
+            if (!snap.bankKnown) return { kind: 'scanBank' };
+            if (bankedName(snap, TINDERBOX) > 0) return { kind: 'withdraw', items: [{ name: TINDERBOX, qty: 1 }] };
+            return buyTinderbox(snap);
+        }
         return refetch(snap, TINDERBOX) ?? customStep('light the black candle', lightCandle);
     }
     if (!hasExcalibur) {

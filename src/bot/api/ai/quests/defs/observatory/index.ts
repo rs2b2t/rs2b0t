@@ -121,8 +121,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
     return talkProfessor;
 }
 
-// Why: the server gates nothing here, `craft_telescope_disc` has no level check, but the quest is listed at Crafting 10 and an account short of it is short of the rest of the trip too.
-const OBS_PROVEN_SKILLS = { crafting: 10, mining: 1, smithing: 1, cooking: 1 } as const;
+const OBS_PROVEN_SKILLS = { crafting: 1, mining: 1, smithing: 1, cooking: 1 } as const;
 
 export function warnObservatoryReadiness(): string | null {
     const short = (Object.keys(OBS_PROVEN_SKILLS) as (keyof typeof OBS_PROVEN_SKILLS)[])

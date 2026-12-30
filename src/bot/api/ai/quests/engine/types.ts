@@ -106,8 +106,15 @@ export interface FightStep {
     escape?: EscapePlan;
 }
 
+export interface CustomStepProgress {
+    progressAt?: number;
+    interruptedHealHp?: number;
+}
+
 /** A leg the quest runs itself. */
-export interface CustomStep {
+export interface CustomStep extends CustomStepProgress {
+    waitMs?: number;
+    timeoutReason?: string;
     kind: 'custom';
     name: string;
     cooperative?: boolean;
@@ -121,6 +128,8 @@ export interface CustomStep {
 
 /** Nothing to do this pass, or something only the host's preparation can bring. */
 interface WaitStep {
+    bankLoadout?: boolean;
+    minCombat?: number;
     kind: 'wait';
     reason: string;
     /** A partner bot moves the quest on. */
@@ -141,9 +150,9 @@ export type QuestStep =
     | { kind: 'equip'; item: string }
     | { kind: 'scanBank'; bank?: Tile }
     | { kind: 'withdraw'; items: { name: string; qty: number; id?: number; stackable?: boolean }[]; bank?: Tile; leaveOpen?: boolean; kit?: string; room?: RoomKeep }
-    | { kind: 'deposit'; keep: string[]; caps?: readonly { id: number; qty: number }[]; keepIds?: readonly number[]; bank?: Tile; leaveOpen?: boolean; exactKeep?: boolean; shed?: readonly number[]; room?: number; roomKeep?: RoomKeep; reason?: string }
+    | { kind: 'deposit'; keep: string[]; caps?: readonly { id: number; qty: number }[]; keepIds?: readonly number[]; fullBankTools?: readonly number[]; fullBankKeep?: readonly number[]; fullBankFallback?: { id: number; qty: number }; onBankShortfall?: (slots: number) => void; bank?: Tile; leaveOpen?: boolean; exactKeep?: boolean; shed?: readonly number[]; room?: number; roomKeep?: RoomKeep; reason?: string }
     | { kind: 'mineRock'; rock: string; item: string; qty: number; anchor: Tile }
-    | { kind: 'buy'; item: string; alternative?: string; qty: number; shop: { npc: string; anchor: Tile }; estGp: number; bank?: Tile }
+    | { kind: 'buy'; item: string; alternative?: string; qty: number; shop: { npc: string; anchor: Tile }; estGp: number; bank?: Tile; restockTicks?: number }
     | CustomStep
     | FightStep
     | WaitStep
@@ -191,12 +200,16 @@ export interface QuestModule {
     food?: number;
     gather?: Record<string, (snap: QuestSnapshot, need: number) => QuestStep>;
     tools?: string[];
+    fullBankTools?: readonly number[] | ((snap: QuestSnapshot) => readonly number[]);
+    fullBankKeep?: readonly number[];
+    fullBankFallback?: { id: number; qty: number };
     // Why: for the quests that end somewhere the navigator can't leave on its own.
 
     /** Walked when the quest is finished, before the retreat to a bank; true once a bank walk can start. */
     exit?: (log: (m: string) => void) => Promise<boolean>;
     recover?: (tile: WorldTile) => QuestStep | null;
     resumeAt?: (tile: WorldTile) => boolean;
+    resumeWithPack?: (snap: QuestSnapshot) => boolean;
     /** Places no walk leaves, with their way out; while stranded in one, only quests whose pocket or `resumeAt` covers the tile run. */
     pockets?: readonly QuestPocket[];
     /** The module owns all banking/loadout decisions, including restarts in bankless areas. */

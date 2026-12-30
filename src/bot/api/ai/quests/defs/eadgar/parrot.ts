@@ -21,9 +21,9 @@ async function dicePineapple(log: (m: string) => void): Promise<boolean> {
     if (Inventory.countById(ER_ITEM.PINEAPPLE_CHUNKS.id) > 0) {
         return true;
     }
-    // Why: this runs the tick after Heckel Funch's counter shuts, and a use-on issued into the closing shop interface is swallowed.
     await Modals.closeIfOpen();
-    await Execution.delayTicks(1);
+    // Why: The first tick can already be in flight when the journal closes, so the server can cancel the knife prompt.
+    await Execution.delayTicks(2);
     const knife = invById(ER_ITEM.KNIFE.id);
     const fruit = invById(ER_ITEM.PINEAPPLE.id);
     if (!knife || !fruit) {

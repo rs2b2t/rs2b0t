@@ -1,42 +1,63 @@
 import { ITEM_BONUS_DB } from '../../../../../data/itembonusdb.js';
 import { ITEMS_BY_ID } from '../../../../../data/itemIndex.js';
-import Tile from '../../../../../geometry/Tile.js';
 import { nearestAltar } from '../../../../altar/Altars.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
 import { Game } from '../../../../game/Game.js';
 import { Prayer } from '../../../../prayer/Prayer.js';
 import { Reach } from '../../../../walking/Reach.js';
-import { customStep, needLevels, waitStep } from '../../engine/questSteps.js';
+import { customStep, waitStep, needLevels } from '../../engine/questSteps.js';
+import { BANK_SLOTS, ROOM_FOOD_FLOOR } from '../../engine/room.js';
 import { deadEnd } from '../../engine/sourcing.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
+import { FOOD_FLOAT } from '../../food.js';
 import { BOSS_FOOD, fightFood } from './food.js';
 import { ZAFF } from '../witchshouse/areas.js';
-import { HD_ID } from './areas.js';
+import { BETTY, HD_ID, HD_STAGE } from './areas.js';
 import { leaveForSupplies } from './dungeon.js';
 import { countDoses, dosesFor, PRAYER_DOSES, MELEE_PRAYER_LEVEL, MISSILES_PRAYER_LEVEL } from './prayer.js';
-import { prayerKit } from './supplies.js';
+import { prayerKit, TRAVEL_FOOD } from './supplies.js';
 
 const STAFF = [1381, 1387, 1383, 1385, 1389, 1379, 772];
 const BATTLESTAFF = [1397, 1393, 1395, 1399, 1391, 3053];
 const MYSTIC = [1405, 1401, 1403, 1407, 3054];
-const HAT_SHOP = { npc: 'Betty', anchor: new Tile(3012, 3259, 0) };
 const ROBES = [577, 581, 1033, 1035, 426, 428, 544, 542, 540, 538];
 const HATS = [579, 1017, 656, 658, 660, 662, 664, 2900, 2910, 2920, 2930, 2940];
 const AMULETS = [1727, 1478, 616, 1704, 1706, 1708, 1710, 1712, 1731];
 
-const CAVERN_ITEMS = [HD_ID.KEY, HD_ID.COINS, HD_ID.TINDERBOX, HD_ID.MOLTEN_GLASS, HD_ID.SWAMP_TAR,
+const CAVERN_ITEMS = [HD_ID.KEY, HD_ID.COINS,
     HD_ID.DAGGER, HD_ID.ARROW, HD_ID.LAW_RUNE, HD_ID.DEATH_RUNE, HD_ID.CHAOS_RUNE, HD_ID.FIRE_RUNE,
     HD_ID.EARTH_RUNE, HD_ID.AIR_RUNE, HD_ID.WATER_RUNE, 558, ...BOSS_FOOD.map(f => f.id), ...PRAYER_DOSES.map(p => p.id)];
+const LAMP_ITEMS = [HD_ID.TINDERBOX, HD_ID.MOLTEN_GLASS, HD_ID.SWAMP_TAR];
+const SINGLE_ITEMS: readonly number[] = [HD_ID.KEY, HD_ID.DAGGER, ...LAMP_ITEMS];
+
+function needsLight(snap: QuestSnapshot): boolean {
+    return (snap.progress?.stage ?? snap.stage ?? HD_STAGE.STARTED) < HD_STAGE.REPAIRED_LIGHTHOUSE;
+}
+
+function roomDeposit(snap: QuestSnapshot): QuestStep | null {
+    let slots = BANK_SLOTS - (snap.bankIds?.size ?? 0);
+    const keepIds = needsLight(snap) ? [...CAVERN_ITEMS, ...LAMP_ITEMS] : [...CAVERN_ITEMS];
+    const caps = [];
+    let deposit = false;
+    for (const [id, count] of snap.invIds ?? []) {
+        const keep = keepIds.includes(id);
+        if (keep && (count <= 1 || !SINGLE_ITEMS.includes(id))) continue;
+        if (!snap.bankIds?.has(id)) {
+            if (slots <= 0) {
+                if (!keep) keepIds.push(id);
+                continue;
+            }
+            slots--;
+        }
+        if (keep) caps.push({ id, qty: 1 });
+        deposit = true;
+    }
+    return deposit ? { kind: 'deposit', keep: [], keepIds, caps } : null;
+}
 
 function makeRoom(snap: QuestSnapshot, inside: boolean): QuestStep {
     if (inside) return exitForKit();
-    if ([...snap.invIds?.keys() ?? []].some(id => !CAVERN_ITEMS.includes(id))) {
-        return { kind: 'deposit', keep: [], keepIds: CAVERN_ITEMS };
-    }
-    const caps = [HD_ID.KEY, HD_ID.TINDERBOX, HD_ID.MOLTEN_GLASS, HD_ID.SWAMP_TAR, HD_ID.DAGGER]
-        .filter(id => (snap.invIds?.get(id) ?? 0) > 1).map(id => ({ id, qty: 1 }));
-    if (caps.length) return { kind: 'deposit', keep: [], keepIds: CAVERN_ITEMS, caps };
-    return waitStep('need more pack space for the cavern fight kit');
+    return roomDeposit(snap) ?? waitStep('need more pack space for the cavern fight kit');
 }
 
 const exitForKit = () => customStep('leave the lighthouse to prepare for the cavern fight', leaveForSupplies);
@@ -69,7 +90,7 @@ function castingGear(snap: QuestSnapshot, inside: boolean): QuestStep | null {
         }
     }
     if (!worn.some(id => ITEMS_BY_ID.get(id)?.slot !== 'righthand' && (ITEM_BONUS_DB[id]?.magicAttack ?? 0) > 0)) {
-        return { kind: 'buy', item: 'Wizards hat', qty: 1, shop: HAT_SHOP, estGp: 10 };
+        return { kind: 'buy', item: 'Wizards hat', qty: 1, shop: BETTY, estGp: 10 };
     }
     return null;
 }
@@ -78,6 +99,10 @@ async function restorePrayer(log: (message: string) => void): Promise<boolean> {
     const here = Game.tile();
     const altar = here && await nearestAltar(here);
     return !!altar && await Reach.locOp({ name: altar.loc, near: altar.tile, op: 'Pray-at', expect: () => Prayer.full(), log }) === 'done';
+}
+
+function kitSlots(step: QuestStep | null): number {
+    return step?.kind === 'withdraw' ? step.items.reduce((n, item) => n + item.qty, 0) : Number(step?.kind === 'buy');
 }
 
 export function bossKit(snap: QuestSnapshot, junior: boolean, inside: boolean): QuestStep | null {
@@ -90,9 +115,27 @@ export function bossKit(snap: QuestSnapshot, junior: boolean, inside: boolean): 
     const refill = dosesFor(level, snap.prayer, level);
     if (refill && !inside) return customStep('restore full prayer at an altar', restorePrayer);
     if (inside && countDoses(snap.invIds) < refill) return exitForKit();
-    const step = fightFood(snap, inside) ?? castingGear(snap, inside) ?? prayerKit(snap, junior, level);
+    const potions = prayerKit(snap, junior, level);
+    let target = FOOD_FLOAT;
+    if (snap.bankIds?.size === BANK_SLOTS && !roomDeposit(snap)) {
+        const held = BOSS_FOOD.reduce((n, item) => n + (snap.invIds?.get(item.id) ?? 0), 0);
+        const capacity = held + (snap.freeSlots ?? 28);
+        if (needsLight(snap)) {
+            if (capacity >= TRAVEL_FOOD && capacity < FOOD_FLOAT) {
+                if (held >= TRAVEL_FOOD) return null;
+                return inside ? exitForKit() : fightFood(snap, false, TRAVEL_FOOD);
+            }
+        } else {
+            const spentDagger = inside && !snap.invIds?.has(HD_ID.DAGGER);
+            const available = capacity - kitSlots(potions) - Number(spentDagger);
+            if (available >= ROOM_FOOD_FLOOR) target = Math.min(FOOD_FLOAT, available);
+        }
+    }
+    const step = fightFood(snap, inside, target) ?? castingGear(snap, inside) ?? potions;
     if (inside && step && step.kind !== 'custom' && deadEnd(step) === null) return exitForKit();
-    const slots = step?.kind === 'withdraw' ? step.items.reduce((n, item) => n + item.qty, 0) : Number(step?.kind === 'buy');
-    if (slots > (snap.freeSlots ?? 28)) return makeRoom(snap, inside);
+    if (step?.kind === 'deposit' && snap.bankIds?.size === BANK_SLOTS && step.caps?.some(cap => !snap.bankIds?.has(cap.id))) {
+        return makeRoom(snap, inside);
+    }
+    if (kitSlots(step) > (snap.freeSlots ?? 28)) return makeRoom(snap, inside);
     return step;
 }

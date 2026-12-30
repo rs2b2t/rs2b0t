@@ -2,13 +2,15 @@ import { fightStep, talkTo } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
+import type { WorldTile } from '../../../../../adapter/ClientAdapter.js';
+import { Reachability } from '../../../../../event/webwalk/geometry/Reachability.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { hasFlag, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
 import { attackable, fight } from '../trollstronghold/combat.js';
 import { FT_ID, SIGLI } from './areas.js';
-import { combatKit, heldId } from './supplies.js';
+import { combatKit, fromBank, heldId } from './supplies.js';
 
 const HERE = /the draugen is here/i;
 const GUIDE = /the talisman guides you (north-west|south-west|north-east|south-east|north|south|east|west)/i;
@@ -26,6 +28,7 @@ const DIRECTION: Record<string, { dx: number; dz: number }> = {
 
 /** Locates per hunt before the step gives the tick budget back. */
 const LOCATES = 20;
+const MISSING_POLLS = 5;
 
 // Why: `draugen_locate` compares the 2 coordinates axis by axis, so each bearing is the sign of dx and the sign of dz, 2 independent bisections.
 // Why: `spawn_draugen_butterfly` rolls (2688,3572), (2720,3616), (2656,3616) or (2720,3680), each scattered up to 20 tiles by `map_findsquare`, and this box is their union.
@@ -45,6 +48,14 @@ const SETTLED = 2;
 
 // Why: the Draugen wanders, so a box that closed on where it was contradicts itself; reopening around you keeps the evidence and reopening wide finds it after a long drift.
 const LOCAL = 12;
+const SPAWNS = [new Tile(2688, 3572), new Tile(2720, 3616), new Tile(2656, 3616), new Tile(2720, 3680)];
+const SPAWN_RADIUS = 20;
+
+export function draugenArea(tile: NonNullable<QuestSnapshot['tile']>): string {
+    const distances = SPAWNS.map(spawn => spawn.distanceTo(tile));
+    const nearest = Math.min(...distances);
+    return nearest <= SPAWN_RADIUS + LOCAL ? `draugen-${distances.indexOf(nearest)}` : 'unknown';
+}
 
 /** Sigli's trial: track the invisible Draugen with his talisman, then kill it. */
 export function hunterStep(snap: QuestSnapshot): QuestStep | null {
@@ -54,12 +65,18 @@ export function hunterStep(snap: QuestSnapshot): QuestStep | null {
     if (heldId(snap, FT_ID.TALISMAN_CHARGED) > 0) {
         return talkTo(SIGLI([]));
     }
+    const started = hasFlag(snap.progress, 'hunter-started');
+    if (started) {
+        const draw = fromBank(snap, [{ name: "Hunters' talisman", qty: 1, id: FT_ID.TALISMAN_CHARGED }])
+            ?? fromBank(snap, [{ name: "Hunters' talisman", qty: 1, id: FT_ID.TALISMAN }]);
+        if (draw) return draw;
+    }
     // Why: dressing before the first walk north costs 1 bank trip; dressing after Sigli hands the talisman over costs 2.
     const kit = combatKit(snap);
     if (kit) {
         return kit;
     }
-    if (!hasFlag(snap.progress, 'hunter-started') || heldId(snap, FT_ID.TALISMAN) === 0) {
+    if (!started || heldId(snap, FT_ID.TALISMAN) === 0) {
         // Sigli replaces a missing talisman.
         return talkTo(SIGLI(["What's a Draugen?", 'Yes']));
     }
@@ -120,12 +137,12 @@ export function narrow(box: Box, at: { x: number; z: number }, dir: string): Box
 }
 
 /** The box reopened around the character, clamped to the ground the butterfly can be on. */
-export function around(at: { x: number; z: number }): Box {
+export function around(at: { x: number; z: number }, radius = LOCAL): Box {
     return {
-        xlo: Math.max(ANCHORS.xlo, at.x - LOCAL),
-        xhi: Math.min(ANCHORS.xhi, at.x + LOCAL),
-        zlo: Math.max(ANCHORS.zlo, at.z - LOCAL),
-        zhi: Math.min(ANCHORS.zhi, at.z + LOCAL)
+        xlo: Math.max(ANCHORS.xlo, at.x - radius),
+        xhi: Math.min(ANCHORS.xhi, at.x + radius),
+        zlo: Math.max(ANCHORS.zlo, at.z - radius),
+        zhi: Math.min(ANCHORS.zhi, at.z + radius)
     };
 }
 
@@ -133,9 +150,28 @@ export function middle(box: Box): Tile {
     return new Tile(Math.round((box.xlo + box.xhi) / 2), Math.round((box.zlo + box.zhi) / 2), 0);
 }
 
+function reachableAim(at: WorldTile, aim: Tile): Tile {
+    if (aim.distanceTo(at) > LOCAL) return aim;
+    const reachable = Reachability.routeProbe(at, 1200);
+    if (reachable(aim)) return aim;
+    let best = aim;
+    let distance = Infinity;
+    for (let dx = -SETTLED; dx <= SETTLED; dx++) {
+        for (let dz = -SETTLED; dz <= SETTLED; dz++) {
+            const d = dx * dx + dz * dz;
+            if (d === 0 || d >= distance) continue;
+            const tile = aim.translate(dx, dz);
+            if (!reachable(tile)) continue;
+            best = tile;
+            distance = d;
+        }
+    }
+    return best;
+}
+
 async function hunt(log: (m: string) => void): Promise<boolean> {
     let box: Box = { ...ANCHORS };
-    let reopens = 0;
+    let reopenWide = false;
     for (let i = 0; i < LOCATES; i++) {
         if (Inventory.countById(FT_ID.TALISMAN_CHARGED) > 0) {
             return true;
@@ -150,36 +186,44 @@ async function hunt(log: (m: string) => void): Promise<boolean> {
                 return false;
             }
             const cut = narrow(box, at, reading);
-            if (!cut) {
-                box = reopens++ % 2 === 0 ? around(at) : { ...ANCHORS };
-                continue;
-            }
-            const aim = middle(cut);
-            if (aim.distanceTo(at) <= SETTLED) {
-                box = reopens++ % 2 === 0 ? around(at) : { ...ANCHORS };
+            const aim = cut && middle(cut);
+            if (!cut || !aim || aim.distanceTo(at) <= SETTLED) {
+                box = reopenWide ? ANCHORS : around(at);
+                reopenWide = !reopenWide;
                 continue;
             }
             box = cut;
-            log(`the talisman points ${reading} — aiming for (${aim.x},${aim.z})`);
-            const arrived = await Traversal.walkResilient(aim, { radius: 2, attempts: 2, timeoutMs: 60_000, log });
+            const dest = reachableAim(at, aim);
+            log(`the talisman points ${reading} — aiming for (${dest.x},${dest.z})`);
+            const arrived = await Traversal.walkResilient(dest, { radius: dest.equals(aim) ? SETTLED : 0, attempts: 2, timeoutMs: 60_000, log });
             // Why: half the box is sea and fenced field, so re-aiming at the same unreachable middle reads the same bearing from the same tile forever.
             if (!arrived) {
-                box = around(Game.tile() ?? at);
+                const landed = Game.tile() ?? at;
+                const stalled = landed.x === at.x && landed.z === at.z;
+                box = around(landed, stalled ? Math.min(LOCAL, aim.distanceTo(at)) : LOCAL);
+                if (stalled) reopenWide = true;
             }
             continue;
         }
         log('the Draugen has surfaced — fighting it for the talisman charge');
+        let missing = 0;
         const won = await fight(
             {
                 what: 'The Draugen',
-                target: () => attackable('The Draugen', 12),
+                target: () => {
+                    const npc = attackable('The Draugen', 12);
+                    if (npc) missing = 0;
+                    return npc;
+                },
+                onMissing: async () => ++missing <= MISSING_POLLS,
                 won: () => Inventory.countById(FT_ID.TALISMAN_CHARGED) > 0,
                 protect: 'melee',
                 guard: 600
             },
             log
         );
-        return won;
+        if (won || missing <= MISSING_POLLS) return won;
+        log('no attackable Draugen in sight, checking the talisman again');
     }
     return Inventory.countById(FT_ID.TALISMAN_CHARGED) > 0;
 }
