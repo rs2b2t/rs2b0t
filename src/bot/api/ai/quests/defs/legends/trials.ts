@@ -12,6 +12,7 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import type Tile from '../../../../../geometry/Tile.js';
 import { GEM_ROCKS, LQ_ID, LQ_LOC, LQ_LOC_ID, LQ_TILE, WALL_RUNES, inOctagram, legendsArea } from './areas.js';
 import { legendsPocket, type LegendsPocket } from './pockets.js';
+import { FOOD_FOR_SLOT } from './supplies.js';
 import { clearBoxes, driveBoxes, driveUntil, heldId, locNear, modalText, promptLoc, settleScene, useOnLoc } from './scene.js';
 
 /** Which sealed pocket of the cave complex we are standing in. */
@@ -450,7 +451,44 @@ export async function placeGems(log: (m: string) => void): Promise<boolean> {
 }
 
 const GEM_SETTLED = /glows and starts spinning|already placed/;
-const BOOK_MS = 90_000;
+const BOOK_CALLED = /powerful force picking you up|a book has appeared|a book appears/;
+const BOOK_MS = 60_000;
+
+const gemsHeld = (): number => GEM_ROCKS.filter(gem => heldId(gem.id) > 0).length;
+
+// Why: the book lies there for 500 ticks, and once all 7 gems count, offering one again only answers "You have already placed a ... above this rock";
+// a Search of any of the rocks conjures the book again.
+
+/** Search a carved rock, which calls the book back for a player whose gems were all placed before. */
+async function callBook(log: (m: string) => void): Promise<boolean> {
+    const mark = GameMessages.mark();
+    const called = await promptLoc(
+        {
+            name: LQ_LOC.CARVED_ROCK,
+            op: 'Search',
+            near: GEM_ROCKS[GEM_ROCKS.length - 1]!.rock,
+            within: 4,
+            id: LQ_LOC_ID.GEM_ROCK,
+            expect: () => findBook() !== null || GameMessages.sawSince(mark, BOOK_CALLED)
+        },
+        log
+    );
+    log(`the gems were all placed before: a search of the rock ${called ? 'calls the book' : 'did not call the book'}`);
+    return called;
+}
+
+/** Eat the worst food held, for the slot. */
+export async function eatOne(log: (m: string) => void): Promise<boolean> {
+    const held = Inventory.items();
+    const worst = FOOD_FOR_SLOT.find(f => held.some(item => item.id === f.id));
+    const food = worst ? held.find(item => item.id === worst.id) : undefined;
+    if (!food) {
+        log('no food left to eat for the slot');
+        return false;
+    }
+    if (!(await food.interact('Eat'))) return false;
+    return Execution.delayUntilTicks(() => Inventory.items().every(item => item.slot !== food.slot || item.id !== food.id), 2);
+}
 
 function findBook(): GroundItem | null {
     return GroundItems.query().where(item => item.id === LQ_ID.BOOK_OF_BINDING).within(20).nearest();
@@ -461,15 +499,26 @@ export async function takeBookOfBinding(log: (m: string) => void): Promise<boole
     if (heldId(LQ_ID.BOOK_OF_BINDING) > 0) {
         return true;
     }
-    if (!findBook() && !(await placeGems(log))) {
-        return false;
+    const shown = (): Promise<boolean> => Execution.delayUntil(() => findBook() !== null, BOOK_MS);
+    if (!findBook()) {
+        const before = gemsHeld();
+        if (!(await placeGems(log))) {
+            return false;
+        }
+        if (before > 0 && gemsHeld() === before && !(await callBook(log))) {
+            return false;
+        }
     }
     // The conjuring is a 13-tick cutscene that blows you to the middle of the room.
-    if (!(await Execution.delayUntil(() => findBook() !== null, BOOK_MS))) {
+    if (!(await shown()) && !(await callBook(log) && await shown())) {
         log('the seven gems are placed but no book appeared');
         return false;
     }
     if (!(await Traversal.walkResilient(LQ_TILE.BOOK_SPAWN, { radius: 2, attempts: 3, timeoutMs: 60_000, log }))) {
+        return false;
+    }
+    // Why: gems that all counted before stay in the pack, and in this room the server keeps a dropped one there too, so food makes the slot.
+    if (Inventory.isFull() && !(await eatOne(log))) {
         return false;
     }
     const book = findBook();

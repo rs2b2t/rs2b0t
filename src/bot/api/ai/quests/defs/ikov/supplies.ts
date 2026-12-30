@@ -17,6 +17,7 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import { Reachability } from '../../../../../event/webwalk/geometry/Reachability.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { axeHeld, chopStopped, treeStands } from '../../exec/chop.js';
+import { slotForGift } from '../../exec/giftSlot.js';
 import { heldId } from '../../exec/prompts.js';
 import { IKOV_BOWS, IKOV_FOODS, IKOV_LOC, IKOV_NAME, IKOV_NPC, IKOV_OBJ, IKOV_TILE, ROOTS_WANTED } from './areas.js';
 import { meleeWeaponStep, rangedArmourStep } from './gear.js';
@@ -227,12 +228,12 @@ async function killHobgoblin(target: Npc, log: (m: string) => void): Promise<boo
 
 /** One unit of root farming: take a drop, kill a hobgoblin, or close on the camp. */
 async function farmRoots(log: (m: string) => void): Promise<boolean> {
+    // Why: a pack full of rations has no slot for a root, and nothing else here empties it.
+    if (!(await slotForGift('a limpwurt root', log))) {
+        return false;
+    }
     if (await takeRoot(log)) {
         return true;
-    }
-    if (Inventory.free() === 0) {
-        log('ikov: the pack is full mid-farm');
-        return false;
     }
     const hob = hobgoblin();
     if (hob) {

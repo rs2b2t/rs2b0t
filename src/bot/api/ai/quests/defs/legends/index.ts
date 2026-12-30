@@ -9,6 +9,7 @@ import { Npcs } from '../../../../npcs/Npcs.js';
 import { questRecord } from '../../data/quests.js';
 import type { CustomStepProgress, QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { GEM_ROCKS, LQ_ID, LQ_ITEM, LQ_NPC, LQ_STAGE, inOctagram, legendsArea, type LegendsArea } from './areas.js';
+import { dropProtected } from '../../engine/dropGuard.js';
 import {
     askGujuoForWater,
     askForSeeds,
@@ -29,7 +30,7 @@ import { fight } from './fight.js';
 import { foodRoom } from './foodRoom.js';
 import { enterJungle, getBullroarer, leaveJungle, mapJungle, talkGujuo } from './jungle.js';
 import { legendsPocket, type LegendsPocket } from './pockets.js';
-import { climbDownWinch, descendToGemRoom, descendToWinch, dropTrialRocks, takeBookOfBinding } from './trials.js';
+import { climbDownWinch, descendToGemRoom, descendToWinch, dropTrialRocks, eatOne, takeBookOfBinding } from './trials.js';
 import { growTotemPole, replaceEvilTotem, takeGildedTotem } from './totem.js';
 import {
     banishSourceDemon,
@@ -62,6 +63,7 @@ import {
     heldFood,
     ditchIds,
     junkHeld,
+    junkIds,
     owned,
     PRAYER_POTIONS,
     potionTopUp,
@@ -249,6 +251,16 @@ function upkeep(snap: QuestSnapshot, food: number, pots = 0): QuestStep | null {
 /** Free slots at or below which a bank trip empties the pack of junk on its way past. */
 const JUNK_RESERVE = 4;
 
+/** Kinds of another job's goods that are worth a walk to the bank; fewer than that is a random event's gift. */
+const STRAY_KINDS = 3;
+
+// Why: the quest owns its pack, so no spillover step runs before it, and a run resumed away from a bank with another job's goods aboard threw all of them on the ground.
+
+/** The full pack is another job's, and a bank can be walked to from here. A bank trip that got nowhere twice leaves the drop as the way out. */
+function bankTheStrays(snap: QuestSnapshot): boolean {
+    return legendsArea(snap.tile) === 'mainland' && snap.noProgress < 2 && junkIds(snap).length >= STRAY_KINDS;
+}
+
 /** Make room: at the booth the step was going to anyway, or on the ground. */
 function makeRoom(snap: QuestSnapshot, chosen: QuestStep): QuestStep {
     // Why: a deposit makes the room itself, and eating for a slot first would cost the food it is made for.
@@ -262,7 +274,11 @@ function makeRoom(snap: QuestSnapshot, chosen: QuestStep): QuestStep {
         return chosen;
     }
     // Why: a pack with spent kit in it is already being dropped by the step above, and 2 drops racing each other shed one item a pass.
-    const junk = spentNow(snap).length > 0 ? [] : ditchIds(snap);
+    const spent = spentNow(snap).length > 0;
+    if (!spent && bankTheStrays(snap)) {
+        return chosen.kind === 'scanBank' ? chosen : deposit();
+    }
+    const junk = spent ? [] : ditchIds(snap).filter(id => dropProtected(id, 'legends') === null);
     if (junk.length > 0) {
         return step('drop what the quest has no use for', ditch(junk));
     }
@@ -271,19 +287,6 @@ function makeRoom(snap: QuestSnapshot, chosen: QuestStep): QuestStep {
     const spare = heldFood(snap) - Math.ceil(foodFor(snap, snap.stage ?? 0) / 2);
     const worst = FOOD_FOR_SLOT.find(f => held(snap, f.id) > 0);
     return spare > 0 && worst ? step(`eat a ${worst.name.toLowerCase()} to make room`, eatOne) : chosen;
-}
-
-/** Eat the worst food held, for the slot. */
-async function eatOne(log: (m: string) => void): Promise<boolean> {
-    const held = Inventory.items();
-    const worst = FOOD_FOR_SLOT.find(f => held.some(item => item.id === f.id));
-    const food = worst ? held.find(item => item.id === worst.id) : undefined;
-    if (!food) {
-        log('no food left to eat for the slot');
-        return false;
-    }
-    if (!(await food.interact('Eat'))) return false;
-    return Execution.delayUntilTicks(() => Inventory.items().every(item => item.slot !== food.slot || item.id !== food.id), 2);
 }
 
 // Why: the pack is tightest through the trials and the fights want the most food, so the float is chosen by where the quest is.
@@ -607,6 +610,13 @@ function stageSpirit(snap: QuestSnapshot): QuestStep {
     }
     if (held(snap, LQ_ID.DEATH_DAGGER) > 0) {
         return step('take the black dagger to Ungadulu', daggerToUngadulu);
+    }
+    // Why: Echned hands out no second dagger while the first one lies in the bank, so the descent for one would never end.
+    if (snap.bankKnown && banked(snap, LQ_ID.DEATH_DAGGER) > 0) {
+        const draw = fromBank(snap, { id: LQ_ID.DEATH_DAGGER, name: LQ_ITEM.DEATH_DAGGER });
+        if (draw) {
+            return inTheOpen(snap, draw);
+        }
     }
     return viyeldiStep(snap, 'push the boulder and hear Echned Zekin out', takeBlackDagger);
 }

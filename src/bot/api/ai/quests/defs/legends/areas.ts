@@ -517,8 +517,9 @@ export function legendsArea(tile: QuestSnapshot['tile']): LegendsArea {
     if (x >= 2368 && x <= 2431 && z >= 4672 && z <= 4735) {
         return 'viyeldiCaves';
     }
+    // Why: the quest is often resumed from another quest's dungeon, and the walker leaves that one like any open ground.
     if (z >= 4000) {
-        return 'unknown';
+        return 'mainland';
     }
     // The Kharazi Jungle: the southern strip of Karamja, sealed behind the dense band.
     // Why: the band's own 3 rows count as jungle, so a chop that lands halfway through never has a mainland step decided against it; no band tile has a walkable path out either way.

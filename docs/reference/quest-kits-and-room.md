@@ -11,6 +11,7 @@ resume trim are unchanged.
 | Kits by id | [`engine/kit.ts`](../../src/bot/api/ai/quests/engine/kit.ts) | a module calling `kitStep` |
 | Room for a withdrawal | [`exec/room.ts`](../../src/bot/api/ai/quests/exec/room.ts) | `room` on a `withdraw` step |
 | Room for a deposit | [`engine/room.ts`](../../src/bot/api/ai/quests/engine/room.ts) | `room` and `roomKeep` on a `deposit` step |
+| A slot for a script's gift | [`exec/giftSlot.ts`](../../src/bot/api/ai/quests/exec/giftSlot.ts) | a step calling `slotForGift` |
 | Spent items | `QuestModule.spent`, `deposit.shed` | the module |
 | Banked draws | [`engine/bankedDraw.ts`](../../src/bot/api/ai/quests/engine/bankedDraw.ts) | `QuestModule.toolIds` |
 | Food redraw | `foodRedrawPlan` in [`engine/provisioning.ts`](../../src/bot/api/ai/quests/engine/provisioning.ts) | `QuestModule.foodAgain` |
@@ -79,6 +80,17 @@ watchdog's eight steps.
 A trim checks the pack after its redraw. When a kept count did not come back, it logs the count
 the pack holds, not the count it meant to keep, and fails the step while the bank is still open,
 so the quest can retry there. A withdrawal that fails this way draws none of its kit.
+
+## A slot for what a script hands over
+
+A script's `inv_add` never asks for room: into a full pack the item falls to the ground, and
+the step that wanted it reads as a failure and asks again. `slotForGift(what, log)` in
+[`exec/giftSlot.ts`](../../src/bot/api/ai/quests/exec/giftSlot.ts) is called before the click
+or the talk. With a slot free it does nothing. On a full pack it eats the worst quest food,
+up to three bites for a cake or a pizza, and skips a curry, a stew or a pie, whose bowl or dish
+keeps the slot. With no food to eat it returns false, and the step fails before anything is
+handed over. Tenzing's Climbing boots, Regicide's sulphur and Temple of Ikov's limpwurt roots
+use it.
 
 ## Spent items
 
