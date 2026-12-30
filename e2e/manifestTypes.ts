@@ -1,12 +1,12 @@
 // Why: a runtime array makes the union checkable against the registry; a bare type union cannot be.
 export const SCRIPT_NAMES = [
     'AccountLeveler',
-    'AgilityBot', 'AIOQuester', 'AIOTeleport', 'ArdyCakes', 'ArdyFighter',
+    'AgilityBot', 'AIOQuester', 'AIOTeleport', 'ArdyCakes', 'ArdyFighter', 'ArdyMassacre',
     'ArdyThiever', 'ArravSupplier', 'AutoFighter', 'AutoGatherer', 'BankFletcher', 'BankSorter', 'Barcrawl', 'BoneBurier',
     'BrimhavenAgility', 'BrimhavenMossGiants', 'ChaosDruidKiller', 'ChickenKiller', 'ClimbingBoots', 'ClueSolver',
     'CoalTrucks', 'CookBot', 'DartFletcher', 'DoorOpener', 'DragonfireShield', 'DuelArena', 'EdgevilleMonkeyBars',
     'EssMiner', 'FireGiant', 'Firemaker', 'FlaxAIO', 'FlaxPicker', 'FlaxRunner',
-    'FlaxSpinner', 'FlourCollector', 'GatheringBot', 'GemCutter', 'GnomeMagicChopper', 'HerbCleaner',
+    'FlaxSpinner', 'FlourCollector', 'GatheringBot', 'GemCutter', 'GeneralStoreJunkSeller', 'GnomeMagicChopper', 'HerbCleaner',
     'HerbloreSecondaries', 'HillGiant', 'JiveBalls', 'JiveCaskets', 'JiveChests', 'JiveCrafting', 'JiveDemons', 'JiveDragons', 'JiveEnchanter', 'JiveKQ', 'JiveMarketDumper', 'LeatherCrafter', 'MagicAxeHut', 'MarketMaker', 'MossGiant',
     'MuleCrafter', 'MuleDepot', 'JiveRC', 'PotionMaker', 'RangingGuild', 'RockCrab', 'RoguesPurse',
     'RuneCrafter', 'ShadesOfMortton', 'ShopBuyout', 'ShopRunner', 'SmelterBot', 'SmithingBot', 'Superheater',

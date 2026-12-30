@@ -20,7 +20,14 @@ export const POTION_SECONDARIES: readonly PotionSecondary[] = [
     { key: 'jangerberries', name: 'Jangerberries', id: 247 }
 ];
 
+export const BREWING_SECONDARIES: readonly PotionSecondary[] = [
+    ...POTION_SECONDARIES,
+    { key: 'chocolate dust', name: 'Chocolate dust', id: 1975 },
+    { key: 'mort myre fungi', name: 'Mort myre fungi', id: 2970 },
+    { key: 'potato cactus', name: 'Potato cactus', id: 3138 }
+];
+
 /** Find a secondary by in-game name (exact, then substring), case-insensitive. */
 export function potionSecondaryByName(name: string): PotionSecondary | null {
-    return potionIngredientByName(POTION_SECONDARIES, name);
+    return potionIngredientByName(BREWING_SECONDARIES, name);
 }

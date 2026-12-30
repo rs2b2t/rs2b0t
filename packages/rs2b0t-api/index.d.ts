@@ -322,10 +322,9 @@ export class InvItem {
  */
 export const Inventory: {
     items(): InvItem[];
-    first(name: string): InvItem | null;
-    contains(name: string): boolean;
-    /** Total quantity of an item across the backpack (sums stacks + slots). */
-    count(name: string): number;
+    first(item: string | number, form?: 'unnoted' | 'noted' | 'any'): InvItem | null;
+    contains(item: string | number, form?: 'unnoted' | 'noted' | 'any'): boolean;
+    count(item: string | number, form?: 'unnoted' | 'noted' | 'any'): number;
     /** Occupied slots. */
     used(): number;
     isFull(): boolean;
@@ -464,7 +463,7 @@ export const Bank: {
     /** `withdraw` by object id (default op `'Withdraw-1'`). */
     withdrawById(id: number, op?: string): boolean | Promise<boolean>;
     /** Withdraw-X + count dialog for an exact quantity. */
-    withdrawX(name: string, count: number): Promise<boolean>;
+    withdrawX(item: string | number, count: number, form?: 'unnoted' | 'noted'): Promise<boolean>;
     /** `withdrawX` by object id; in note mode `landsAsId` names the noted obj the pack receives. */
     withdrawXById(id: number, count: number, landsAsId?: number): Promise<boolean>;
     /** Fill the pack: Withdraw-All when present, otherwise Withdraw-X for free slots. */
@@ -503,6 +502,7 @@ export const Bank: {
         access: BankObjectAccess,
         log?: (msg: string) => void
     ): Promise<boolean>;
+    closePending(): boolean;
     /** Close the bank modal so inventory ops (Wield, Use, Bury, ...) hit the backpack again. */
     close(timeoutMs?: number): Promise<boolean>;
 };
@@ -899,6 +899,7 @@ export interface ChatLine {
  */
 export interface EventMap {
     'script.finish': { reason: string };
+    'script.loopResumed': { heldMs: number; event: string | null };
     tick: { tick: number };
     'chat.message': ChatLine;
     'skill.xp': { skill: number; name: string; xp: number; delta: number };

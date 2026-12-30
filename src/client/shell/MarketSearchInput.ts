@@ -1,3 +1,5 @@
+export const SEARCH_CHAT = 30404;
+export const SEARCH_RESULTS = 30405;
 export const SEARCH_FIELD = 30400;
 export const SEARCH_CLEAR = 30401;
 export const SEARCH_ACK = 30402;
@@ -36,6 +38,7 @@ export function displayedSearchItem(list: SearchComponent[], root: number, id: n
     if (item > 0 && ack) return { query: ack.text ?? '', item };
 }
 export class MarketSearchInput {
+    chat = -1;
     private field: SearchComponent | undefined;
     private list: SearchComponent[] = [];
     private root = -1;
@@ -53,12 +56,14 @@ export class MarketSearchInput {
             this.field = undefined;
             this.dirty = false;
             this.root = -1;
+            this.chat = -1;
             return;
         }
         this.list = list;
         this.root = root;
         if (!this.field) {
-            this.focused = false;
+            this.chat = visibleSearchComponent(list, root, SEARCH_CHAT)?.id ?? -1;
+            this.focused = this.chat !== -1;
             const receipt = visibleSearchComponent(list, root, SEARCH_ACK);
             this.query = receipt?.text ?? (field.text === SEARCH_PLACEHOLDER ? '' : (field.text ?? ''));
             this.dirty = false;
@@ -68,7 +73,7 @@ export class MarketSearchInput {
         this.paint();
     }
     private paint() {
-        if (this.field) this.field.text = this.query ? (this.query.length > 32 ? '...' + this.query.slice(-32) : this.query) + '*' : this.focused ? '*' : SEARCH_PLACEHOLDER;
+        if (this.field) this.field.text = this.query ? (this.query.length > 24 ? '...' + this.query.slice(-24) : this.query) + '*' : this.focused ? '*' : SEARCH_PLACEHOLDER;
     }
     private flush() {
         if (this.field && this.dirty) {
@@ -94,6 +99,8 @@ export class MarketSearchInput {
         }
         if (key === 10 || key === 13) {
             this.flush();
+            const result = visibleSearchComponent(this.list, this.root, RESULT_BUTTON);
+            if (result && this.query.trim()) this.click(result.id);
             return true;
         }
         let next = this.query;

@@ -5,14 +5,14 @@
 
 # Bundled scripts
 
-- Scripts: 80. Categories: 22.
+- Scripts: 82. Categories: 22.
 - Source: [`src/bot/scripts/`](../src/bot/scripts/). API: [scripting API](API.md).
 - Settings are the parameters the panel exposes before a script starts.
 
 ## Contents
 
 - [Agility](#agility) — 4
-- [Combat](#combat) — 16
+- [Combat](#combat) — 17
 - [Cooking](#cooking) — 2
 - [Crafting](#crafting) — 8
 - [Firemaking](#firemaking) — 1
@@ -31,7 +31,7 @@
 - [Smithing](#smithing) — 3
 - [Thieving](#thieving) — 3
 - [Treasure Trails](#treasure-trails) — 1
-- [Utility](#utility) — 3
+- [Utility](#utility) — 4
 - [Woodcutting](#woodcutting) — 3
 
 ## Agility
@@ -115,6 +115,24 @@ Fights East Ardougne market guards, feeds itself from the Baker's stall, loots r
 | `bankEveryItems` | number (1–27) | `15` | Bank at N loot items |
 | `bankEveryMinutes` | number (1–120) | `10` | Bank every N minutes |
 | `bankCommonJunk` | boolean | `true` | Also bank gems/fruit/beer/kebabs/caskets |
+
+### ArdyMassacre
+
+Camp a Knight, Paladin or Hero spawn or patrol East Ardougne market, prioritizing NPCs being pickpocketed. Equip banked melee gear, stock food and super potions, collect selected loot and solve clues.
+
+- Tags: `ardougne`, `melee`, `market`, `clues`
+
+| Setting | Type | Default | Notes |
+|---|---|---|---|
+| `station` | string | `"Roam"` | Market assignment — one of: Roam, West Hero, Northeast Hero, Northwest Paladin, Market Paladin, Northwest Knight, Southwest Knight, Southeast Knight, East Knight, West Guard, Central Guard, North Guard, South Guard |
+| `meleeStyle` | string | `"minimum"` | Train — one of: attack, strength, controlled, defence, minimum |
+| `foodWithdraw` | number (1–20) | `4` | Best food per trip |
+| `useSuperAttack` | boolean | `true` | Use super attack when stocked |
+| `superAttackCount` | number (1–10) | `5` | Super attack bottles per trip |
+| `useSuperStrength` | boolean | `true` | Use super strength when stocked |
+| `superStrengthCount` | number (1–10) | `5` | Super strength bottles per trip |
+| `solveClues` | boolean | `true` | Solve clue drops |
+| `loot` | string[] | `["Clue scroll","Half of a key","Shield left half","Dragon spear","Rune spear","Uncut diamond","Rune javelin","Nature talisman"]` | Market drops to pick up — one of: Clue scroll, Half of a key, Shield left half, Dragon spear, Rune spear, Uncut diamond, Rune javelin, Nature talisman, Uncut ruby, Uncut emerald, Uncut sapphire, Herb, Steel sword, Steel longsword, Steel full helm, Iron bar, Steel bar, Mithril bar, Water rune, Blood rune, Air rune, Earth rune, Fire rune, Chaos rune, Nature rune, Iron dagger, Body talisman, Grain, Iron ore, Steel arrow, Bronze arrow, Coins, Bones |
 
 ### AutoFighter
 
@@ -734,37 +752,37 @@ Banks logs and burns them along the longest clear lane next to the bank — Varr
 
 ### Fisher
 
-Fishes a chosen method at the spot that offers it; banks the catch, optionally cooks at a nearby range, or drops it. Change Cook mode to reveal fish filter, burnt policy, and (for bank-raw-then-cook) the N quantity. Optional Buy/repair buys missing gear from the nearest fishing shop (Harry at Catherby, Gerrant for feathers/fly rod) and can buy bait/feathers up to Bait qty.
+Fish at a camp or a chosen tile. Bank, cook or drop catches. Fly fishing and harpooning support 3-tick fishing with a knife and log.
 
 - Tags: `gathering`, `drop`, `banking`, `cooking`
 
 | Setting | Type | Default | Notes |
 |---|---|---|---|
 | `fishMethod` | string | `"Small net — shrimp/anchovy"` | Fishing method — one of: Small net — shrimp/anchovy, Bait rod — sardine/herring, Fly fishing — trout/salmon, Bait rod — pike, Big net — mackerel/cod/bass, Lobster cage — lobster, Harpoon — tuna/swordfish, Harpoon — sharks, Oily rod — lava eel |
-| `baitQty` | number (1–) | `1000` | Bait / feathers qty |
-| `leashRadius` | number (2–64) | `18` | Leash radius (tiles) |
-| `tickManip` | string | `"Off"` | Tick manip — one of: Off |
-| `threeTickFly` | boolean | `false` | 3-tick fly fishing (knife + shortbow) |
-| `guildFeatherMinutes` | number (0–120) | `0` | Feather supply trip every (minutes) |
-| `location` | string | `"Auto"` | Location / full inventory — one of: Auto, Use Closest, Use Start Position, Use Custom Position, None, Draynor Village, Catherby, Fishing Guild, Barbarian Village, Seers (fly fishing), Karamja (Musa Point), Taverley Dungeon (lava eels), Gnome Stronghold (fishing), Shilo Village |
-| `customLocation` | tile | `{"x":3200,"z":3200,"level":0}` | Custom position (x,z) |
+| `location` | string | `"Auto"` | Fishing location — one of: Auto, Use Closest, Use Start Position, Use Custom Position, Draynor Village, Catherby, Fishing Guild, Barbarian Village, Seers (fly fishing), Karamja (Musa Point), Taverley Dungeon (lava eels), Gnome Stronghold (fishing), Shilo Village, None (legacy, drops catches) |
+| `customLocation` | tile | `{"x":3200,"z":3200,"level":0}` | Fishing tile |
+| `threeTickFly` | boolean | `false` | 3-tick fishing (knife + log) |
+| `baitQty` | number (1–) | `1000` | Bait or feathers per restock |
+| `guildFeatherMinutes` | number (0–120) | `0` | Buy feathers every (minutes) |
+| `toolAcquire` | string | `"Off"` | Missing fishing gear — one of: Bank only, Buy from shops |
 | `bank` | boolean | `true` | Bank haul |
 | `bankLocation` | string | `"Auto"` | Bank location — one of: Auto, Nearest, Varrock East, Varrock West, Al Kharid, Draynor, Falador East, Falador West, Edgeville, Seers, Catherby, Yanille, Ardougne West, Ardougne East, Canifis, Shilo Village, Zanaris, Fishing Guild, Legends Guild, Shantay Pass, Mage Arena, Grand Tree, Duel Arena |
 | `cookMode` | string | `"Off"` | Cook mode — one of: Off, Cook then bank, Bank raw then cook |
 | `cookFish` | string | `"All raw"` | Fish to cook — one of: All raw, Tuna, Swordfish, Lobster, Shark, Salmon, Trout, Shrimps, Anchovies, Custom |
 | `cookFishCustom` | string | `""` | Custom cook filter |
 | `burntPolicy` | string | `"Drop"` | Burnt fish — one of: Drop, Bank |
-| `bankRawBeforeCook` | number (1–) | `56` | Bank N raw before cook |
-| `afterCookCycle` | string | `"Stop"` | After cook cycle — one of: Stop, Continue |
-| `muleMode` | string | `"Off"` | Mule mode — one of: Off, Gatherer, Mule, Cooker, Supplier |
-| `mulePartner` | string | `""` | Mule partner name(s) |
-| `toolAcquire` | string | `"Off"` | Acquire tools — one of: Off, Buy / repair |
-| `forgetfulBank` | boolean | `false` | Forgetful bank exits |
+| `bankRawBeforeCook` | number (1–) | `56` | Raw fish per batch |
+| `afterCookCycle` | string | `"Stop"` | After cooking a batch — one of: Stop, Continue |
+| `advanced` | boolean | `false` | Show advanced settings |
+| `leashRadius` | number (2–64) | `18` | Fishing radius (tiles) |
 | `purgePackOnStart` | boolean | `true` | Bank junk on start |
 | `packJunk` | string | `"Bank"` | Event junk while gathering — one of: Bank, Drop, Off |
 | `withdrawCoins` | number (0–) | `0` | Coins to withdraw at bank |
 | `bankTeleport` | string | `"Off"` | Teleport runes — one of: Off, Varrock teleport, Lumbridge teleport, Falador teleport, Camelot teleport, Ardougne teleport, Watchtower teleport, Trollheim teleport |
 | `teleCasts` | number (1–) | `1` | Teleport casts to stock |
+| `forgetfulBank` | boolean | `false` | Forgetful bank exits |
+| `muleMode` | string | `"Off"` | Mule mode — one of: Off, Gatherer, Mule, Cooker, Supplier |
+| `mulePartner` | string | `""` | Mule partner name(s) |
 
 ## Fletching
 
@@ -805,7 +823,7 @@ Randomly rotates between unfinished combat and skilling tasks up to level 70 and
 | `mode` | string | `"Train skills"` | Goal — one of: Train skills, Hard clue farming |
 | `supplierOnly` | boolean | `false` | Legacy Seers supplier |
 | `supplySeers` | boolean | `true` | Supply Seers after target |
-| `targetLevel` | number (2–70) | `70` | Target level |
+| `targetLevel` | number (2–99) | `70` | Target level |
 | `wilderness` | boolean | `true` | Allow Wilderness |
 
 ### AutoGatherer
@@ -845,16 +863,13 @@ Collects red spiders' eggs, snape grass, eye of newt, chocolate dust, white berr
 
 ### PotionMaker
 
-Brews up to 14 potions per bank trip. Select a herb and secondary from the dropdowns or enter their names with Custom.
+Select a potion to brew up to 14 per bank trip. The recipe determines both ingredients.
 
 - Tags: `herblore`, `potion`, `banking`, `members`, `afk`
 
 | Setting | Type | Default | Notes |
 |---|---|---|---|
-| `herb` | string | `"Custom"` | Herb — one of: Guam leaf, Marrentill, Tarromin, Harralander, Ranarr weed, Toadflax, Irit leaf, Avantoe, Kwuarm, Snapdragon, Cadantine, Lantadyme, Dwarf weed, Torstol, Custom |
-| `herbCustom` | string | `"Guam leaf"` | Custom herb |
-| `secondary` | string | `"Custom"` | Secondary — one of: Toad's legs, Eye of newt, Red spiders' eggs, Limpwurt root, Snape grass, Unicorn horn dust, White berries, Dragon scale dust, Wine of zamorak, Jangerberries, Custom |
-| `secondaryCustom` | string | `"Eye of newt"` | Custom secondary |
+| `potion` | string | `"Attack potion"` | Potion — one of: Attack potion (level 3), Antipoison (level 5), Strength potion (level 12), Restore potion (level 22), Energy potion (level 26), Defence potion (level 30), Agility potion (level 34), Prayer potion (level 38), Super attack (level 45), Superantipoison (level 48), Fishing potion (level 50), Super energy (level 52), Super strength (level 55), Weapon poison (level 60), Super restore (level 63), Super defence (level 66), Antifire potion (level 69), Ranging potion (level 72), Magic potion (level 76), Zamorak potion (level 78) |
 
 ### RoguesPurse
 
@@ -962,7 +977,7 @@ Mines the selected rock types, then banks the ore or drops the whole haul in a b
 | `bank` | boolean | `true` | Bank haul |
 | `bankLocation` | string | `"Auto"` | Bank location — one of: Auto, Nearest, Varrock East, Varrock West, Al Kharid, Draynor, Falador East, Falador West, Edgeville, Seers, Catherby, Yanille, Ardougne West, Ardougne East, Canifis, Shilo Village, Zanaris, Fishing Guild, Legends Guild, Shantay Pass, Mage Arena, Grand Tree, Duel Arena |
 | `food` | string | `"Lobster"` | Food — one of: Manta ray, Sea turtle, Shark, Cod, Mackerel, Curry, Lobster, Swordfish, Tuna, Salmon, Trout, Pike, Bass, Herring, Sardine, Anchovies, Shrimps, Cooked meat, Cooked chicken, Bread, Stew, Cake, Chocolate cake, Plain pizza, Meat pizza, Anchovy pizza, Pineapple pizza, Redberry pie, Meat pie, Apple pie |
-| `foodWithdraw` | number (0–27) | `0` | Food to withdraw |
+| `foodWithdraw` | number (0–4) | `0` | Food to withdraw |
 | `tickManip` | string | `"Off"` | Tick manip — one of: Off |
 | `muleMode` | string | `"Off"` | Mule mode — one of: Off, Gatherer, Mule, Cooker, Supplier |
 | `mulePartner` | string | `""` | Mule partner name(s) |
@@ -1028,6 +1043,7 @@ Player shop — stands at a bank, buys and sells the items in an order book, quo
 | Setting | Type | Default | Notes |
 |---|---|---|---|
 | `priceBook` | string | `""` | Order book — one of:  |
+| `discoverPrices` | boolean | `false` | Dynamic pricing |
 | `spot` | tile | `{"x":2725,"z":3491,"level":0}` | Stand tile (x,z) |
 | `advertiseSeconds` | number (0–600) | `60` | Advertise every (s) |
 | `engagementTimeoutSeconds` | number (15–600) | `90` | Transaction window (s) |
@@ -1130,6 +1146,7 @@ Bank-standing Prayer trainer — withdraws full loads of an exact bone name and 
 | Setting | Type | Default | Notes |
 |---|---|---|---|
 | `boneName` | string | `"Bones"` | Bone name (exact) |
+| `fastBank` | boolean | `true` | Instant bank leg |
 
 ## Quest
 
@@ -1194,7 +1211,7 @@ Solo or master/runner crafting for Nature, Air, Cosmic and Law runes. Solo banks
 | `mode` | string | `"Master"` | Mode — one of: Master, Runner, Solo |
 | `partner` | string | `""` | Partner name(s) |
 | `bankEvery` | number (0–) | `60` | Bank everything every N minutes (0 = never) |
-| `withdrawEss` | number (0–) | `0` | Essence per restock (0 = default) |
+| `withdrawEss` | number (0–) | `1000` | Essence per restock (0 = all for Nature) |
 | `withdrawCoins` | number (0–) | `10000` | Coins target at restock |
 | `stayInAltar` | boolean | `false` | Stay in the altar |
 
@@ -1348,15 +1365,21 @@ Solves the clue scroll or opens the casket in your pack. Wears the best availabl
 
 ### BankSorter
 
-Walks to a bank and rewrites the slot order into categories, coins first and junk last, then stops. Optionally reports, and drops, quest items a finished quest no longer needs
+Sorts the bank and reports disposable items by ID. Optional cleanup drops listed quest leftovers after completion, low-tier shade remains after Shades of Mortton, rotten food and burnt food.
 
 - Tags: `bank`, `sort`, `tidy`, `quest`
 
 | Setting | Type | Default | Notes |
 |---|---|---|---|
 | `sortBank` | boolean | `true` | Sort the bank |
-| `reportQuestJunk` | boolean | `true` | Report obsolete quest items |
-| `dropQuestJunk` | boolean | `false` | Drop what the report found |
+| `reportQuestJunk` | boolean | `true` | Report quest leftovers and junk |
+| `dropQuestJunk` | boolean | `false` | Drop eligible quest leftovers and junk |
+
+### GeneralStoreJunkSeller
+
+Sells banked unstrung bows below yew and plain gold rings, necklaces and amulets at a nearby general store. Banks the proceeds and any unsold notes, then stops.
+
+- Tags: `banking`, `junk`, `general store`, `bows`, `jewellery`
 
 ### JiveCaskets
 

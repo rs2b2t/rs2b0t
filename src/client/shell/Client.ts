@@ -1,5 +1,5 @@
 import { MarketOfferMenu } from './MarketOfferMenu.js';
-import { MarketSearchInput, SEARCH_FIELD } from './MarketSearchInput.js';
+import { MarketSearchInput, SEARCH_ACK, SEARCH_CHAT, SEARCH_FIELD, SEARCH_RESULTS } from './MarketSearchInput.js';
 import { playWave, setWaveVolume } from '#/client/3rdparty/audio.js';
 import { stopMidi, setMidiVolume, playMidi } from '#/client/3rdparty/tinymidipcm.js';
 import { audioEnabled } from '#/client/config/audio.js';
@@ -27,6 +27,7 @@ import VarBitType from '#/client/config/VarBitType.js';
 import IfType from '#/client/config/IfType.js';
 import { ComponentType, ButtonType } from '#/client/config/IfType.js';
 import { gameHttpUrl, LOGIN_REVISION, NEXTGEN_ACCOUNT, TARGET } from '#/client/config/target.js';
+import { fetchJagChecksums } from '#/client/config/jagChecksums.js';
 import { loginExponent, loginModulus, refreshLoginKey } from '#/client/config/loginKey.js';
 
 import ClientEntity from '#/client/dash3d/ClientEntity.js';
@@ -96,6 +97,7 @@ const SCROLLBAR_GRIP_HIGHLIGHT = 0x766654;
 const SCROLLBAR_GRIP_LOWLIGHT = 0x332d25;
 
 interface LoginAttempt {
+    keyRetried?: boolean;
     cancelled: boolean;
     stream: ClientStream | null;
     done: Promise<void>;
@@ -721,58 +723,39 @@ export class Client extends GameShell {
         }
     }
 
-    private async getJagChecksums() {
+    private async getJagChecksums(): Promise<void> {
         let wait = 5;
-        let retries = 0;
-
-        this.jagChecksum[8] = 0;
-
-        while (this.jagChecksum[8] === 0) {
-            let error = 'Unknown problem';
+        for (;;) {
             await this.drawProgress('Connecting to web server', 10);
-
-            try {
-                const checksums: Packet = new Packet(await downloadUrl(gameHttpUrl('/crc')));
-                for (let i: number = 0; i < 9; i++) {
-                    this.jagChecksum[i] = checksums.g4();
-                }
-
-                const expected = checksums.g4();
-                let calculated = 1234;
-                for (let i = 0; i < 9; i++) {
-                    calculated = ((calculated << 1) + this.jagChecksum[i]) | 0;
-                }
-
-                if (expected !== calculated) {
-                    error = 'checksum problem';
-                    this.jagChecksum[8] = 0;
-                }
-            } catch (_err) {
-                error = 'connection problem';
-                this.jagChecksum[8] = 0;
+            const checksums = await fetchJagChecksums();
+            if (checksums) {
+                this.jagChecksum = checksums;
+                return;
             }
 
-            if (this.jagChecksum[8] === 0) {
-                retries++;
-
-                for (let remaining = wait; remaining > 0; remaining--) {
-                    if (retries >= 10) {
-                        await this.drawProgress('Game updated - please reload page', 10);
-                        remaining = 10;
-                    } else {
-                        await this.drawProgress(`${error} - Will retry in ${remaining} secs.`, 10);
-                    }
-
-                    await sleep(1000);
-                }
-
-                wait *= 2;
-                if (wait > 60) {
-                    wait = 60;
-                }
-
+            for (let remaining = wait; remaining > 0; remaining--) {
+                await this.drawProgress(`Error loading checksums - Will retry in ${remaining} secs.`, 10);
+                await sleep(1000);
             }
+            wait = Math.min(wait * 2, 60);
         }
+    }
+
+    private async refreshJagCache(attempt?: LoginAttempt): Promise<boolean> {
+        const checksums = await fetchJagChecksums();
+        if (!checksums || !checksums.some((value, i) => value !== this.jagChecksum[i])) return false;
+        if (this.worldSwitchPending || (attempt && !this.isLoginAttemptActive(attempt))) return false;
+        if (typeof history !== 'undefined' && Date.now() - history.state?.cacheReloadAt < 60000) return false;
+        this.reloadGameCache(!!attempt);
+        return true;
+    }
+
+    onGameCacheUpdate?: (login: boolean) => void;
+
+    protected reloadGameCache(login: boolean): void {
+        history.replaceState({ ...history.state, cacheReloadAt: Date.now() }, '');
+        this.onGameCacheUpdate?.(login);
+        window.location.reload();
     }
 
     private async getJagFile(displayName: string, progress: number, filename: string, index: number): Promise<JagFile> {
@@ -792,7 +775,6 @@ export class Client extends GameShell {
             data = undefined;
         }
 
-        let loops = 0;
         while (!data) {
             await this.drawProgress(`Requesting ${displayName}`, progress);
 
@@ -809,21 +791,15 @@ export class Client extends GameShell {
                     }
                 } else {
                     data = undefined;
-                    loops++;
                 }
             } catch (_e) {
                 data = undefined;
             }
 
             if (!data) {
+                if (await this.refreshJagCache()) throw new Error('Reloading updated game data');
                 for (let i: number = retry; i > 0; i--) {
-                    if (loops >= 3) {
-                        await this.drawProgress('Game updated - please reload page', progress);
-                        i = 10;
-                    } else {
-                        await this.drawProgress(`Error loading - Will retry in ${i} secs.`, progress);
-                    }
-
+                    await this.drawProgress(`Error loading - Will retry in ${i} secs.`, progress);
                     await sleep(1000);
                 }
 
@@ -1746,6 +1722,10 @@ export class Client extends GameShell {
 
     protected onLogoutRequested(): void {}
 
+    protected allowLoginRetry(): boolean {
+        return true;
+    }
+
     public requestLogout(): void {
         if (!this.ingame) return;
         this.logoutRequested = true;
@@ -1951,7 +1931,7 @@ export class Client extends GameShell {
                 if (!this.isLoginAttemptActive(attempt)) {
                     return;
                 }
-                await this.performLogin(username, password, reconnect, attempt);
+                if (this.allowLoginRetry()) await this.performLogin(username, password, reconnect, attempt);
             } else if (response === 2) {
                 const staffmodlevel = await stream.read();
                 const mouseTracked = (await stream.read()) === 1;
@@ -2080,12 +2060,15 @@ export class Client extends GameShell {
                 this.loginMes2 = 'Try again in 60 secs...';
             } else if (response === 6) {
                 this.closeLoginStream(attempt);
-                const refreshed = await refreshLoginKey();
+                if (await this.refreshJagCache(attempt)) return;
+                if (!this.isLoginAttemptActive(attempt) || this.worldSwitchPending) return;
+                const refreshed = !attempt.keyRetried && await refreshLoginKey();
                 if (!this.isLoginAttemptActive(attempt) || this.worldSwitchPending) {
                     return;
                 }
                 if (refreshed) {
-                    await this.performLogin(username, password, reconnect, attempt);
+                    attempt.keyRetried = true;
+                    if (this.allowLoginRetry()) await this.performLogin(username, password, reconnect, attempt);
                 } else {
                     this.loginMes1 = 'RuneScape has been updated!';
                     this.loginMes2 = 'Please reload this page.';
@@ -2153,7 +2136,7 @@ export class Client extends GameShell {
                 if (!this.isLoginAttemptActive(attempt)) {
                     return;
                 }
-                await this.performLogin(username, password, reconnect, attempt);
+                if (this.allowLoginRetry()) await this.performLogin(username, password, reconnect, attempt);
             } else {
                 console.log('response:' + response);
                 this.loginMes1 = 'Unexpected server response';
@@ -2699,7 +2682,9 @@ export class Client extends GameShell {
         const oldStream = this.stream;
 
         this.ingame = false;
-        await this.login(this.loginUser, this.loginPass, true);
+        this.loginMes1 = '';
+        this.loginMes2 = '';
+        if (this.allowLoginRetry()) await this.login(this.loginUser, this.loginPass, true);
         if (!this.ingame) {
             await this.logout();
         }
@@ -2749,14 +2734,16 @@ export class Client extends GameShell {
         this.lastOverComId = 0;
 
         if (this.mouseX > 17 && this.mouseY > 357 && this.mouseX < 496 && this.mouseY < 453) {
-            if (this.chatModalId !== -1) {
+            if (this.marketChat !== -1) {
+                this.addComponentOptions(IfType.list[this.marketChat], this.mouseX, this.mouseY, 17, 357, 0);
+            } else if (this.chatModalId !== -1) {
                 this.addComponentOptions(IfType.list[this.chatModalId], this.mouseX, this.mouseY, 17, 357, 0);
             } else if (this.mouseY < 434 && this.mouseX < 426) {
                 this.addChatOptions(this.mouseX - 17, this.mouseY - 357);
             }
         }
 
-        if (this.chatModalId !== -1 && this.lastOverComId !== this.overChatComId) {
+        if ((this.marketChat !== -1 || this.chatModalId !== -1) && this.lastOverComId !== this.overChatComId) {
             this.redrawChat = true;
             this.overChatComId = this.lastOverComId;
         }
@@ -3125,6 +3112,9 @@ export class Client extends GameShell {
     }
 
     private static readonly NEXTGEN_MARKET_SEARCH = 243;
+    private marketChat = -1;
+    private marketQuery: string | null = null;
+    private marketResults = -1;
     private readonly marketOffers = process.env.RS2B0T_TARGET === 'nextgen' ? new MarketOfferMenu() : undefined;
     private readonly marketSearchInput = process.env.RS2B0T_TARGET === 'nextgen' ? new MarketSearchInput((query, item) => {
         this.out.p1Enc(Client.NEXTGEN_MARKET_SEARCH);
@@ -3147,7 +3137,11 @@ export class Client extends GameShell {
             this.out.p1Enc(ClientProt.IF_BUTTON);
             this.out.p2(shortcut);
         }
+        const lastSearch = this.marketChat;
         this.marketSearchInput?.sync(IfType.list, this.mainModalId, this.dialogInputOpen);
+        this.marketChat = this.marketSearchInput?.chat ?? -1;
+        if (this.marketChat !== lastSearch) this.marketResults = -1;
+        if (this.marketChat !== -1 || lastSearch !== -1) this.redrawChat = true;
         Client.cyclelogic4++;
         if (Client.cyclelogic4 > 192) {
             Client.cyclelogic4 = 0;
@@ -4147,7 +4141,7 @@ export class Client extends GameShell {
             this.redrawSide = false;
         }
 
-        if (this.chatModalId === -1) {
+        if (this.marketChat === -1 && this.chatModalId === -1) {
             this.chatInterface.scrollPos = this.chatScrollHeight - this.chatScrollPos - 77;
 
             if (this.mouseX > 448 && this.mouseX < 560 && this.mouseY > 332) {
@@ -9868,6 +9862,7 @@ export class Client extends GameShell {
             let childX: number = com.childX[i] + x;
             let childY: number = com.childY[i] + y - scrollPosition;
             const child: IfType = IfType.list[com.children[i]];
+            if (this.marketSearchInput && child.clientCode === SEARCH_CHAT) continue;
 
             childX += child.x;
             childY += child.y;
@@ -10160,6 +10155,7 @@ export class Client extends GameShell {
             let childY: number = com.childY[i] + y - scrollY;
 
             const child: IfType = IfType.list[com.children[i]];
+            if (this.marketSearchInput && child.clientCode === SEARCH_CHAT) continue;
             childX += child.x;
             childY += child.y;
 
@@ -11354,8 +11350,24 @@ export class Client extends GameShell {
             this.b12?.centreString(this.socialInputHeader, 239, 40, Colour.BLACK);
             this.b12?.centreString(this.socialInput + '*', 239, 60, Colour.DARKBLUE);
         } else if (this.dialogInputOpen) {
-            this.b12?.centreString('Enter amount:', 239, 40, Colour.BLACK);
+            this.b12?.centreString(this.marketOffers?.prompt(IfType.list, this.mainModalId) ?? 'Enter amount:', 239, 40, Colour.BLACK);
             this.b12?.centreString(this.dialogInput + '*', 239, 60, Colour.DARKBLUE);
+        } else if (this.marketChat !== -1) {
+            const chat = IfType.list[this.marketChat];
+            const ack = chat.children?.find(id => IfType.list[id].clientCode === SEARCH_ACK);
+            const query = ack === undefined ? null : IfType.list[ack].text;
+            for (const id of chat.children ?? []) {
+                const layer = IfType.list[id];
+                if (layer.clientCode !== SEARCH_RESULTS) continue;
+                const rows = (layer.children ?? []).filter(child => !IfType.list[child].hide);
+                const icon = rows.length ? IfType.list[rows[0]].children?.[0] : undefined;
+                const first = icon === undefined ? -1 : IfType.list[icon]?.linkObjType?.[0] ?? -1;
+                if (query !== this.marketQuery || first !== this.marketResults) layer.scrollPos = 0;
+                this.marketQuery = query;
+                this.marketResults = first;
+                layer.scrollHeight = Math.max(layer.height, Math.ceil(rows.length / 3) * 38);
+            }
+            this.drawInterface(chat, 0, 0, 0);
         } else if (this.tutComMessage) {
             this.b12?.centreString(this.tutComMessage, 239, 40, Colour.BLACK);
             this.b12?.centreString('Click to continue', 239, 60, Colour.DARKBLUE);

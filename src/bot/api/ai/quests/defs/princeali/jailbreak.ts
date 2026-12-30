@@ -74,6 +74,13 @@ export function decideJailbreak(snap: QuestSnapshot): QuestStep {
 
 async function tieKeli(stage: number, log: (m: string) => void): Promise<boolean> {
     const find = () => Npcs.query().name(PA_NPC.KELI).within(KELI_BLOCK_RADIUS).nearest();
+    const here = Game.tile();
+    if (stage >= PRINCE_STAGE.TIED_KELI && (!here || PA_TILE.DOOR_STAND.distanceTo(here) > 6)) {
+        if (!(await Traversal.walkResilient(PA_TILE.DOOR_STAND, { radius: 2, attempts: 4, timeoutMs: 90_000, log }))) {
+            return false;
+        }
+        await settleScene();
+    }
     let keli = find();
     if (!keli && stage < PRINCE_STAGE.TIED_KELI) {
         // Why: the cell door refuses everyone who has not tied her themself, so a Keli missing at this stage is out of view or on another player's rope.
@@ -99,14 +106,13 @@ async function tieKeli(stage: number, log: (m: string) => void): Promise<boolean
     if (!target || !(await rope.useOn(target))) {
         return false;
     }
-    const gone = (): boolean => Npcs.query().name(PA_NPC.KELI).within(KELI_BLOCK_RADIUS).nearest() === null;
-    return driveUntil(gone, [], log, 12_000);
+    return driveUntil(() => find() === null, [], log, 12_000);
 }
 
 async function unlockCell(log: (m: string) => void): Promise<boolean> {
     const inCell = (): boolean => {
         const here = Game.tile();
-        return here !== null && here.z <= PA_TILE.CELL.z && Math.abs(here.x - PA_TILE.CELL.x) <= 1;
+        return here !== null && here.z <= PA_TILE.CELL.z && PA_TILE.CELL.distanceTo(here) <= 1;
     };
     if (inCell()) {
         return true;

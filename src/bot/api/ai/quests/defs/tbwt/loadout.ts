@@ -4,6 +4,19 @@ import { QUEST_RATIONS, QuestFood, questFoodNames } from '../../food.js';
 import { flagValue, hasFlag, type QuestSnapshot } from '../../engine/types.js';
 import { FOOD_TARGET, KARAMBWAN_BAIT, TB_ID, TB_LUBUFU, TB_MAIN, TB_POTIONS, TB_SPEARS, TB_TAMAYU, TB_TIADECHE, TB_TINSAY } from './areas.js';
 import { TB_FLAG } from './journal.js';
+import { BANK_SLOTS } from '../../engine/room.js';
+
+export const TOADFLAX = 2998, SWAMP_TOAD = 2150, TOAD_LEGS = 2152, VIAL = 229, WATER_VIAL = 227;
+const UNFINISHED_TOADFLAX = 3002;
+
+export function canResumeAgilityBatch(pack: readonly PackItem[], bank: ReadonlyMap<number, number>): boolean {
+    const count = pack.length;
+    if (count !== 2 || pack.some(item => item.id !== TOADFLAX || item.count !== 1 || item.noted)) return false;
+    const toads = bank.get(SWAMP_TOAD) ?? 0;
+    return bank.size === BANK_SLOTS && toads > 0 && toads <= count && (bank.get(VIAL) ?? 0) >= count
+        && bank.has(TB_ID.NET) && bank.has(TB_ID.SEAWEED) && !bank.has(TOADFLAX) && !bank.has(TOAD_LEGS)
+        && !bank.has(UNFINISHED_TOADFLAX) && !TB_POTIONS.some(potion => bank.has(potion.id));
+}
 
 export const TB_FOODS = QUEST_RATIONS;
 export function foodNames(configured = QuestFood.name): string[] {

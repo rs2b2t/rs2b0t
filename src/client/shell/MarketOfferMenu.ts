@@ -8,6 +8,7 @@ type State = {
     screen: string;
     offers: Offer[];
     selectedOffer: number | null;
+    input?: string;
     controls: Record<string, number>;
 };
 
@@ -33,6 +34,13 @@ function available(offer: Offer, action: Action) {
 
 export class MarketOfferMenu {
     private pending?: { session: number; id: number; action: Action; revision: number; expires: number };
+
+    prompt(list: SearchComponent[], root: number) {
+        const data = state(list, root);
+        if (data?.screen !== 'draft') return;
+        if (data.input === 'quantity') return 'How many would you like to trade?';
+        if (data.input === 'price') return 'Set a price for each item:';
+    }
 
     options(list: SearchComponent[], root: number, component: number) {
         const data = state(list, root);
