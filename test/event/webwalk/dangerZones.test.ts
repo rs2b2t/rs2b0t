@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { existsSync, readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import type { WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import {
     KNOWN_DANGER_ZONES,
     knownDangerZone,
@@ -6,7 +9,10 @@ import {
     resolveDangerZones,
     tileInDangerZones
 } from '#/bot/event/webwalk/data/dangerZones.js';
+import { expandWaypoints } from '#/bot/event/webwalk/geometry/pathExpand.js';
+import { loadDefaultNavEdges } from '#/bot/event/webwalk/loadTransportGraph.js';
 import { PathFinder } from '#/bot/event/webwalk/PathFinder.js';
+import { emptyWorldStateData } from '#/bot/event/webwalk/worldStateData.js';
 import { twoLevelCollisionPack } from '../../fixtures/two-level-collision-pack.js';
 
 describe('known danger zones catalog', () => {
@@ -123,6 +129,80 @@ describe('white wolf sample tiles', () => {
         expect(tileInDangerZones(2809, 3441, 0, zones)).toBe(false);
         // Taverley centre
         expect(tileInDangerZones(2895, 3435, 0, zones)).toBe(false);
+    });
+});
+
+describe('white-wolf-pass', () => {
+    const taverley = { x: 2895, z: 3435, level: 0 };
+    const catherby = { x: 2809, z: 3441, level: 0 };
+    const context = { includeAutomatic: true, combatLevel: 25, coins: 60, start: taverley, destination: catherby };
+    // Why: the Draynor jail zone is automatic as well, so the list itself is never empty at these levels.
+    const shut = (over: Partial<typeof context>) => tileInDangerZones(2850, 3495, 0, resolveDangerZones(undefined, { ...context, ...over }));
+
+    test('keeps a low level off the pass when it can pay both ships', () => {
+        expect(shut({})).toBe(true);
+    });
+
+    test('is off above combat 40, without the fares, and while the coins are unknown', () => {
+        expect(shut({ combatLevel: 41 })).toBe(false);
+        expect(shut({ coins: 59 })).toBe(false);
+        expect(shut({ coins: undefined })).toBe(false);
+    });
+
+    test('a walk to a dwarf at either end of the tunnel stays off it, one to the glider goes up', () => {
+        for (const destination of [{ x: 2820, z: 3486, level: 0 }, { x: 2876, z: 3482, level: 0 }]) {
+            const zones = resolveDangerZones(undefined, { ...context, destination });
+            expect(tileInDangerZones(2850, 3495, 0, zones)).toBe(true);
+            expect(tileInDangerZones(destination.x, destination.z, 0, zones)).toBe(false);
+        }
+        expect(shut({ destination: { x: 2847, z: 3499, level: 0 } })).toBe(false);
+    });
+});
+
+const PACK = 'out/collision.lcnav.gz';
+
+describe.skipIf(!existsSync(PACK))('white-wolf-pass on the baked map', () => {
+    const finder = existsSync(PACK) ? new PathFinder(gunzipSync(readFileSync(PACK))) : null;
+    if (finder) loadDefaultNavEdges(finder);
+    const ends = {
+        doric: { x: 2951, z: 3451, level: 0 },
+        taverley: { x: 2895, z: 3435, level: 0 },
+        dwarfEast: { x: 2876, z: 3482, level: 0 },
+        dwarfWest: { x: 2820, z: 3486, level: 0 },
+        catherby: { x: 2809, z: 3441, level: 0 },
+        seers: { x: 2725, z: 3491, level: 0 }
+    };
+    const plan = (from: WorldTile, to: WorldTile, coins: number) => {
+        const zones = resolveDangerZones(undefined, { includeAutomatic: true, combatLevel: 20, coins, start: from, destination: to });
+        return finder!.findPath(from, to, {
+            state: { ...emptyWorldStateData(), members: true, items: { Coins: coins } },
+            avoidZones: zones,
+            useTeleportCatalog: false
+        });
+    };
+    const onPass = (tiles: readonly WorldTile[]) => tiles.filter(tile => tileInDangerZones(tile.x, tile.z, tile.level, knownDangerZone('white-wolf-pass')!.rects)).length;
+
+    test('with the fares there is a way round in both directions, and without them the pass is still taken', () => {
+        const pairs = [
+            [ends.doric, ends.dwarfWest], [ends.dwarfWest, ends.doric],
+            [ends.taverley, ends.catherby], [ends.seers, ends.taverley],
+            [ends.catherby, ends.dwarfEast], [ends.dwarfEast, ends.catherby]
+        ] as const;
+        for (const [from, to] of pairs) {
+            const round = plan(from, to, 60);
+            const over = plan(from, to, 59);
+            expect(round.ok && over.ok).toBe(true);
+            if (!round.ok || !over.ok) continue;
+            expect(onPass(expandWaypoints(round.waypoints))).toBe(0);
+            expect(onPass(expandWaypoints(over.waypoints))).toBeGreaterThan(0);
+            expect(round.cost).toBeGreaterThan(over.cost);
+        }
+    });
+
+    test('the dwarf west of the mountain is reached from Catherby as before', () => {
+        const paid = plan(ends.catherby, ends.dwarfWest, 60);
+        const unpaid = plan(ends.catherby, ends.dwarfWest, 0);
+        expect(paid.ok && unpaid.ok && paid.cost === unpaid.cost).toBe(true);
     });
 });
 

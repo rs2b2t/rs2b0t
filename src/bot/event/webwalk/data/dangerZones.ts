@@ -21,6 +21,10 @@ interface KnownDangerZone {
 
     /** Skip the zone when either route endpoint is inside it. */
     allowWhenEndpointInside?: boolean;
+    // Why: a zone whose way round is a paid ship would leave a character without the fare no way at all.
+
+    /** Only avoid this zone while the pack holds this many coins, the fares of the way round. */
+    detourCoins?: number;
     /** Operator-facing note (settings help / docs). */
     help?: string;
 }
@@ -36,6 +40,8 @@ interface DangerZoneResolveContext {
     includeAutomatic?: boolean;
     /** Current player combat level. Unknown levels fail safe and keep conditional zones active. */
     combatLevel?: number;
+    /** Coins in the pack. Unknown counts as none, so a zone with a paid way round stays open. */
+    coins?: number;
     start?: DangerZoneEndpoint;
     destination?: DangerZoneEndpoint;
 }
@@ -50,6 +56,19 @@ export const KNOWN_DANGER_ZONES: readonly KnownDangerZone[] = [
             + 'should avoid and take the long coastal route / ship instead.',
         // Surface + caves: Taverley west slope through summit toward Catherby.
         rects: [{ minX: 2828, maxX: 2878, minZ: 3468, maxZ: 3538 }]
+    },
+    {
+        id: 'white-wolf-pass',
+        label: 'White Wolf Mountain pass',
+        automatic: true,
+        avoidAtOrBelowCombat: 40,
+        allowWhenEndpointInside: true,
+        detourCoins: 60,
+        help:
+            'Seventeen wolves of level 25, 38 and 73 hunt players on the pass between Taverley and Catherby. '
+            + 'Avoid as transit for combat 40 and below with the 60 coins of the two ships round it, but permit destinations on it.',
+        // Why: narrower than white-wolf-mountain, so the dwarves at both ends of the tunnel stay outside it and a walk to one of them does not open the whole pass.
+        rects: [{ minX: 2828, maxX: 2871, minZ: 3468, maxZ: 3538, level: 0 }]
     },
     {
         id: 'draynor-jail-guards',
@@ -127,6 +146,9 @@ export function resolveDangerZones(
                     && combat !== undefined
                     && combat > known.avoidAtOrBelowCombat
                 ) {
+                    continue;
+                }
+                if (known.detourCoins !== undefined && (context?.coins ?? 0) < known.detourCoins) {
                     continue;
                 }
                 if (
