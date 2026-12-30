@@ -36,6 +36,11 @@ inside can path out. Combat level 51 and above does not activate this bot-safety
 policy. This threshold is navigation policy, not a claim that the guards stop
 being aggressive at that level.
 
+`varrock-stone-circle` works the same way up to combat level 40. Eleven dark wizards
+stand there, on the straight line between western Varrock and the cadava berries by the
+east mine; the way round by the east side of the city is about 25 to 55 tiles longer. The road from
+Varrock's south gate to Lumbridge runs clear of the zone.
+
 The Draynor bounds conservatively expand the four guard spawns by their maximum
 interaction tether. Background configuration/map references:
 [`draynor.npc`](https://github.com/LostCityRS/Content/blob/274/scripts/areas/area_draynor/configs/draynor.npc),

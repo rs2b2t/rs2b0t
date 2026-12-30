@@ -82,7 +82,11 @@ const JEWELLER_DOOR_STAND = new Tile(3016, 3247, 0);
 const BEEHIVE_STAND = new Tile(2758, 3444, 0);
 const REPELLENT_SPAWN = new Tile(2807, 3450, 0);
 const BAKER_SHOP = { npc: 'Baker', anchor: new Tile(2669, 3310, 0) };
+// Why: Arhein stands beside the crate the quest hides in, 435 tiles nearer than Rimmington, but he keeps 2 tinderboxes for everybody.
+const ARHEIN_STORE = { npc: 'Arhein', anchor: new Tile(2803, 3430, 0) };
 const RIMMINGTON_SHOP = { npc: 'Shop keeper', anchor: new Tile(2947, 3216, 0) };
+/** Tries in a row without a sale after which Rimmington is tried instead. */
+const ARHEIN_GIVE_UP = 2;
 
 async function wieldWeapon(log: (m: string) => void): Promise<void> {
     if (Equipment.contains(WEAPON) || !Inventory.contains(WEAPON)) {
@@ -97,12 +101,9 @@ export function breadPlan(snap: QuestSnapshot, _thievingLevel = 0, _passesUsed =
     return buyOrWait(snap, { kind: 'buy', item: 'Bread', qty: 1, shop: BAKER_SHOP, estGp: 20 });
 }
 
-function buyBucket(snap: QuestSnapshot): QuestStep {
-    return buyOrWait(snap, { kind: 'buy', item: BUCKET, qty: 1, shop: RIMMINGTON_SHOP, estGp: 15 });
-}
-
-function buyTinderbox(snap: QuestSnapshot): QuestStep {
-    return buyOrWait(snap, { kind: 'buy', item: TINDERBOX, qty: 1, shop: RIMMINGTON_SHOP, estGp: 15 });
+function hardwarePlan(snap: QuestSnapshot, item: 'Tinderbox' | 'Bucket'): QuestStep {
+    const shop = snap.noProgress < ARHEIN_GIVE_UP ? ARHEIN_STORE : RIMMINGTON_SHOP;
+    return buyOrWait(snap, { kind: 'buy', item, qty: 1, shop, estGp: 15 });
 }
 
 async function driveDialogue(prefer: string[], log: (m: string) => void, maxPages = 60): Promise<boolean> {
@@ -699,7 +700,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
         if (!has(snap, BUCKET)) {
             if (!snap.bankKnown) return { kind: 'scanBank' };
             if (bankedName(snap, BUCKET) > 0) return { kind: 'withdraw', items: [{ name: BUCKET, qty: 1 }] };
-            return buyBucket(snap);
+            return hardwarePlan(snap, 'Bucket');
         }
         return customStep('gather wax for the black candle', getWax);
     }
@@ -710,7 +711,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
         if (!has(snap, TINDERBOX)) {
             if (!snap.bankKnown) return { kind: 'scanBank' };
             if (bankedName(snap, TINDERBOX) > 0) return { kind: 'withdraw', items: [{ name: TINDERBOX, qty: 1 }] };
-            return buyTinderbox(snap);
+            return hardwarePlan(snap, 'Tinderbox');
         }
         return customStep('light the black candle', lightCandle);
     }
@@ -729,8 +730,8 @@ export const merlinscrystal: QuestModule = {
     gather: {
         'insect repellent': () => ({ kind: 'grabGround', item: 'Insect repellent', anchor: REPELLENT_SPAWN }),
         'bread': s => breadPlan(s),
-        'tinderbox': buyTinderbox,
-        'bucket': buyBucket
+        'tinderbox': s => hardwarePlan(s, 'Tinderbox'),
+        'bucket': s => hardwarePlan(s, 'Bucket')
     },
     tools: ['excalibur', 'black candle', 'lit black candle', 'bat bones', 'bucket of wax', 'bucket', 'insect repellent', 'bread', 'tinderbox', 'coins', 'rune mace'],
     decide

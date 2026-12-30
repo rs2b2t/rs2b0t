@@ -80,6 +80,7 @@ export const PC_TILE = {
     SNAPE_GRASS: new Tile(2906, 3297, 0),
     JATIX: new Tile(2899, 3427, 0),
     WYDIN: new Tile(3014, 3204, 0),
+    HECKEL: new Tile(2493, 3488, 1),
     SEWER_LANDING: new Tile(2562, 9737, 0),
     MUD_PILE: new Tile(2561, 9737, 0),
     SEWER_EDMOND: new Tile(2535, 9719, 0),

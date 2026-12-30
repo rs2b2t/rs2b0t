@@ -4,6 +4,7 @@ import Tile from '../../../../../geometry/Tile.js';
 import { Locs, type Loc } from '../../../../locs/Locs.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
+import { Quests } from '../../../../ui/questlog/Quests.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { findSceneTarget, driveUntil, heldId, settleScene, useOnLoc } from '../../exec/prompts.js';
 import { gotoNpc, openDialogue, talkThrough, type NpcStop } from '../../exec/primitives.js';
@@ -202,9 +203,24 @@ export async function flyToKaramja(log: Log): Promise<boolean> {
 
 // Why: at stage 90 the gate guards turn you away and Femi's food cart is the only way back in; she charges only on the 1000gp branch, which the pay option answers.
 
-/** Ride Femi's cart back into the stronghold. */
+const GATE_ZONE = [{ minX: 2455, maxX: 2467, minZ: 3383, maxZ: 3386, level: 0 }];
+/** Nearer to Femi than this, her cart is the shorter way in. */
+const CART_NEAR = 64;
+
+// Why: an account with Tree Gnome Village done rides the spirit trees anyway, and they land inside the walls, so walking out again to Femi is a detour and may cost her fare.
+async function spiritTreeIn(log: Log): Promise<boolean> {
+    const t = here();
+    if (Quests.status('Tree Gnome Village') !== 'complete' || (t !== null && GT_TILE.femi.distanceTo(t) <= CART_NEAR)) {
+        return false;
+    }
+    log('the spirit trees land inside the walls: riding them instead of the cart');
+    await Traversal.walkResilient(GT_TILE.spiritTree, { radius: 4, attempts: 4, timeoutMs: 300_000, avoidZones: GATE_ZONE, log });
+    return inStronghold(here());
+}
+
+/** Back into the stronghold: by the spirit trees for those who may ride them, else on Femi's cart. */
 export async function femiCart(log: Log): Promise<boolean> {
-    if (inStronghold(here())) {
+    if (inStronghold(here()) || await spiritTreeIn(log)) {
         return true;
     }
     // Why: this leg runs from the Karamja jungle to the gnome gate, 600 tiles, a log balance and a ship, which is more than `gotoNpc`'s 2 45s passes.

@@ -104,6 +104,8 @@ export const GT_TILE = {
     karamjaCrash: new Tile(2917, 3058, 0),
     foreman: new Tile(2999, 3043, 0),
     femi: new Tile(2460, 3382, 0),
+    /** The Stronghold's spirit tree, inside the walls. */
+    spiritTree: new Tile(2461, 3444, 0),
     /** Where Femi's cart drops the player, inside the stronghold. */
     femiLanding: new Tile(2459, 3409, 0),
     anitaStairs: new Tile(2388, 3512, 0),
@@ -160,11 +162,13 @@ export const NARNODE: NpcStop = {
     prefer: ['You seem worried, what\'s up?', 'I\'d be happy to help!', ...NARNODE_TRANSLATION]
 };
 
+// Why: after the demon he calls his guard, and king_narnode.rs2 shuts the chat for 7 ticks and then for 5 more before the speech that moves the quest.
 export const NARNODE_UNDER: NpcStop = {
     npc: 'King Narnode Shareen',
     anchor: GT_TILE.narnodeUnder,
     leash: 8,
-    prefer: []
+    prefer: [],
+    gapMs: 6_000
 };
 
 export const HAZELMERE: NpcStop = {

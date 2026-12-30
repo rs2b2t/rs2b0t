@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { princeali } from '#/bot/api/ai/quests/defs/princeali/index.js';
 import { resumePreparation } from '#/bot/api/ai/quests/engine/resumePreparation.js';
 import type { QuestModule, QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 
@@ -63,6 +64,14 @@ describe('resumePreparation', () => {
         const inventory = Array.from({ length: 28 }, () => item(333, 'Trout'));
         expect(resumePreparation(moduleFor(), snap(), inventory, 'Trout'))
             .toEqual({ keepIds: [333], caps: [{ id: 333, qty: 8 }] });
+    });
+
+    test('a quest that draws no food itself leaves the usual float in the pack', () => {
+        const inventory = Array.from({ length: 28 }, () => item(333, 'Trout'));
+        expect(resumePreparation(moduleFor('prince', { food: 0 }), snap(), inventory, 'Trout'))
+            .toEqual({ keepIds: [333], caps: [{ id: 333, qty: 8 }] });
+        expect(resumePreparation(princeali, snap(), [...inventory.slice(0, 6), item(1436, 'Rune essence')], 'Trout'))
+            .toEqual({ keepIds: [333], caps: [] });
     });
 
     test('keeps the strongest mixed survival food within the shared allowance', () => {

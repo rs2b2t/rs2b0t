@@ -52,6 +52,18 @@ export const KNOWN_DANGER_ZONES: readonly KnownDangerZone[] = [
         rects: [{ minX: 2828, maxX: 2878, minZ: 3468, maxZ: 3538 }]
     },
     {
+        id: 'varrock-stone-circle',
+        label: 'Dark wizards south of Varrock',
+        automatic: true,
+        avoidAtOrBelowCombat: 40,
+        allowWhenEndpointInside: true,
+        help:
+            'Eleven dark wizards of level 7 and 20 stand in the stone circle south of Varrock and cast on players who pass. '
+            + 'Avoid as transit for combat 40 and below, but permit fights and quest destinations inside.',
+        // Why: each wanders 3 tiles from its spawn and hunts 3 tiles further, 5 for level 20; the road south from Varrock's gate runs clear of them at x 3211.
+        rects: [{ minX: 3217, maxX: 3238, minZ: 3357, maxZ: 3382, level: 0 }]
+    },
+    {
         id: 'draynor-jail-guards',
         label: 'Draynor jail guards',
         automatic: true,

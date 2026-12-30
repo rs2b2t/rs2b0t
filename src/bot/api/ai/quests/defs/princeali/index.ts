@@ -144,6 +144,7 @@ export const princeali: QuestModule = {
     record: questRecord('prince'),
     bank: PA_TILE.DRAYNOR_BANK,
     ownsInventory: true,
+    food: 0,
     sustain: { foods: QUEST_RATIONS, eatBelowHp: 0.6 },
     readProgress: readPrinceProgress,
     decide
