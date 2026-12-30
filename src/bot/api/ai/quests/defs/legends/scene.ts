@@ -43,7 +43,7 @@ export function here(): LegendsArea {
 // Why: a chain can also run to the wrong end: Gujuo greets, chats and says goodbye without offering the rescue, and that ending looks identical to the right one.
 
 // Why: the chat modal shuts for a tick or 2 between a page and the option list behind it, most of a 3-tick silence at 200ms ticks, so a short quiet counter reads Gujuo's chain as ended one option short of the rescue.
-const ENDED_TICKS = 10;
+export const ENDED_TICKS = 10;
 const NEVER_OPENED_TICKS = 25;
 
 /** Drive a self-terminating conversation, abandoning when no option matches. */

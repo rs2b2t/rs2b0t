@@ -125,6 +125,22 @@ export function bestBanked(snap: QuestSnapshot): MeleeWeapon | null {
     return snap.bankKnown ? bankedWeapon(snap.bankIds, attackOf(snap), questDone) : null;
 }
 
+// Why: the metal alone would put a Dragon dagger in the place of a Rune scimitar, so the type may not get worse.
+
+/** Whether a weapon is of a better metal than another, and no worse a type. */
+export function outranks(weapon: MeleeWeapon, other: MeleeWeapon): boolean {
+    const metal = (w: MeleeWeapon): number => TIERS.findIndex(({ tier }) => tier === w.tier);
+    const type = (w: MeleeWeapon): number => TYPES.indexOf(w.name.slice(w.tier.length + 1));
+    return metal(weapon) < metal(other) && type(weapon) <= type(other);
+}
+
+/** The best weapon in the pack or a read bank that outranks the tiered one in hand. */
+export function betterWeapon(snap: QuestSnapshot): MeleeWeapon | null {
+    const inHand = wieldedWeapon(snap);
+    const has = (id: number): boolean => (snap.invIds?.get(id) ?? 0) > 0 || (snap.bankKnown === true && (snap.bankIds?.get(id) ?? 0) > 0);
+    return inHand && (wieldable(attackOf(snap), questDone).find(w => outranks(w, inHand) && has(w.id)) ?? null);
+}
+
 // Why: some fight loops resolve a weapon with no snapshot to hand, so the live pack, worn set and bank stand in for one.
 
 /** The best weapon this account may wield, read from the live pack and worn set. */

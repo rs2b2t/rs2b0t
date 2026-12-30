@@ -13,6 +13,7 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import { LQ_BANK, LQ_ID, LQ_LOC, LQ_LOC_ID, LQ_NPC, LQ_TILE, inOctagram } from './areas.js';
 import { leaveCaves } from './viyeldi.js';
 import { drinkPrayer } from './fight.js';
+import { clearHunters } from './gujuoTalk.js';
 import { enterJungle, leaveJungle, summonGujuo, talkGujuoStatus, type GujuoTalk } from './jungle.js';
 import { climbOutOfTrials, leaveOctagram } from './trials.js';
 import type { JungleHerb } from '../../data/jungleHerbs.js';
@@ -62,6 +63,7 @@ export async function enterShamanCave(log: (m: string) => void): Promise<boolean
             return false;
         }
         if (!(await rock.interact('Search'))) {
+            await Execution.delayTicks(1);
             continue;
         }
         await driveUntil(() => here() === 'shamanCaves', ["Yes, I'll crawl through"], log, 25_000);
@@ -71,7 +73,8 @@ export async function enterShamanCave(log: (m: string) => void): Promise<boolean
 }
 
 // Why: "Who are you?" unlocks Gujuo's pure-water branch and must be asked before the water question.
-const UNGADULU_PREFER = ["Attract the shaman's attention.", 'Who are you?', 'Where do I get pure water from?'];
+// Why: while another player stands in the ring the flames ask first, and their only other answer is a leap into the fire.
+export const UNGADULU_PREFER = ["Attract the shaman's attention.", 'Who are you?', 'Where do I get pure water from?', "Attract the shaman's attention."];
 
 /** Talk to Ungadulu through the flames until he has named the sacred water. */
 export async function speakToUngadulu(log: (m: string) => void): Promise<boolean> {
@@ -174,6 +177,8 @@ export async function blessBowl(log: (m: string) => void): Promise<boolean> {
     }
     // Why: The use-on sometimes produces no dialogue, so retry the offer after a short wait.
     for (let i = 0; i < BLESS_ATTEMPTS; i++) {
+        // Why: a blow shuts the offer like any other page of his.
+        await clearHunters(log);
         const gujuo = Npcs.query().name(LQ_NPC.GUJUO).within(12).nearest();
         if (!gujuo) {
             log('no Gujuo in range for the bowl');
@@ -305,6 +310,7 @@ export async function makeGoldenBowl(log: (m: string) => void): Promise<boolean>
             () => heldId(LQ_ID.GOLD_BOWL) > 0,
             log
         );
+        await Execution.delayTicks(1);
     }
     return heldId(LQ_ID.GOLD_BOWL) > 0;
 }

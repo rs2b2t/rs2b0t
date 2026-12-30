@@ -306,10 +306,6 @@ export function blackarmArmbandStep(snap: QuestSnapshot, stage: number): QuestSt
             return { kind: 'custom', cooperative: true, name: 'lure Grip to the arrow slit for the rival', run: lureGripAndTakeKeyring };
 
         case HERO_STAGE.BLACKARM_LOOTED:
-            if (heldId(snap, HERO_ID.CANDLESTICK) >= 2 && HeroConfig.partnerStage === HERO_STAGE.PHOENIX_CHARLIE) {
-                if (!HeroConfig.partnerHasKey && shouldFetchKey()) return customStep('ask Grip for a replacement spare key', askGripForKey);
-                return { kind: 'custom', cooperative: true, name: 'lure Grip for the replacement Phoenix', run: log => lureGrip(log, true) };
-            }
             if (heldId(snap, HERO_ID.CANDLESTICK) === 0) {
                 return waitStep('the chest is looted but no candlestick is carried');
             }

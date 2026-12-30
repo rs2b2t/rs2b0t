@@ -25,6 +25,7 @@ import {
     inYard,
     onEntrana
 } from './areas.js';
+import { islandStep, soloStep } from './alone.js';
 import { blackarmArmbandStep } from './blackarm.js';
 import { returnToStreet } from './doors.js';
 import { HeroConfig, heroGang, partnerConfigured } from './config.js';
@@ -101,6 +102,11 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
     }
 
     if (anywhere(snap, HERO_ID.ARMBAND) === 0) {
+        // Why: a rival can turn up in the middle of a solo leg, and no walk to it starts behind a Taverley door.
+        const unfinished = taverleyExit(snap) ?? islandStep(snap);
+        if (unfinished) {
+            return unfinished;
+        }
         const gang = journalGang(stage) ?? heroGang();
         const hasKey = heldId(snap, HERO_ID.MISC_KEY) > 0;
         if (stage === HERO_STAGE.PHOENIX_CHARLIE && !hasKey && bankedId(snap, HERO_ID.MISC_KEY) > 0) {
@@ -112,19 +118,6 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
             const draw = Math.min(wanted - held, bankedId(snap, HERO_ID.CANDLESTICK));
             if (draw > 0) {
                 return egress(snap, { kind: 'withdraw', items: [{ id: HERO_ID.CANDLESTICK, name: HERO_NAMED.CANDLESTICK, qty: draw }] });
-            }
-        }
-        const needsSniper = stage === HERO_STAGE.BLACKARM_PAPERS_GIVEN && !anywhere(snap, HERO_ID.GRIP_KEYS);
-        const owesCandle = stage === HERO_STAGE.BLACKARM_LOOTED && held >= 2;
-        if (!partnerConfigured() && (needsSniper || owesCandle)) {
-            return egress(snap, { kind: 'wait', cooperative: true, reason: owesCandle
-                ? 'waiting for a Phoenix partner to collect the spare candlestick'
-                : 'waiting for a Phoenix partner to shoot Grip' });
-        }
-        if (owesCandle && HeroConfig.partnerStage === HERO_STAGE.PHOENIX_CHARLIE && HeroConfig.partnerHasKey !== true) {
-            if (hasKey) return heroHandoffStep('give-key');
-            if (bankedId(snap, HERO_ID.MISC_KEY) > 0) {
-                return egress(snap, { kind: 'withdraw', items: [{ id: HERO_ID.MISC_KEY, name: HERO_NAMED.MISC_KEY, qty: 1 }] });
             }
         }
         const handoff = decideHeroHandoff({
@@ -140,6 +133,10 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         const armband = gang === 'phoenix'
             ? phoenixArmbandStep(snap, stage)
             : blackarmArmbandStep(snap, stage);
+        const alone = soloStep(snap, stage);
+        if (alone) {
+            return inSealedPocket(snap) ? customStep('leave the sealed Brimhaven pocket', returnToStreet) : alone;
+        }
         if (armband) {
             return egress(snap, armband);
         }
@@ -160,15 +157,20 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
 }
 
 // Why: a restart mid-leg can leave a bot in either Taverley pocket, and both doors open from the inside without a key, so the way out is never the way in.
+function taverleyExit(snap: QuestSnapshot): QuestStep | null {
+    if (inDeepDungeon(snap.tile)) {
+        return customStep('leave the deep dungeon', leaveDeepDungeon);
+    }
+    return inVelrakCell(snap.tile) ? customStep("leave Velrak's cell", freeVelrak) : null;
+}
+
 function egress(snap: QuestSnapshot, step: QuestStep): QuestStep {
     if (!NEEDS_STREET.has(step.kind) && !(step.kind === 'wait' && step.cooperative)) {
         return step;
     }
-    if (inDeepDungeon(snap.tile)) {
-        return customStep('leave the deep dungeon', leaveDeepDungeon);
-    }
-    if (inVelrakCell(snap.tile)) {
-        return customStep("leave Velrak's cell", freeVelrak);
+    const exit = taverleyExit(snap);
+    if (exit) {
+        return exit;
     }
     if (!inSealedPocket(snap)) {
         return step;
