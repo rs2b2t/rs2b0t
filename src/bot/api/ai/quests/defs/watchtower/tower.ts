@@ -44,7 +44,7 @@ async function climbTowerLadder(log: (m: string) => void): Promise<boolean> {
         log('no Watchtower ladder in range');
         return false;
     }
-    return Execution.delayUntil(() => level() === 1, 10_000);
+    return driveBoxes(() => level() === 1, 10_000, [], log);
 }
 
 export async function climbToWizard(stage: number, log: (m: string) => void): Promise<boolean> {

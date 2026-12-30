@@ -13,6 +13,7 @@ import { Traversal } from '../../../walking/Traversal.js';
 import { questRecord } from '../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { isUnderground, talkStrict, walkWithHops, type LadderHop, type NpcStop } from '../exec/primitives.js';
+import { chopStopped, chopTree, treeStands } from '../exec/chop.js';
 import { heldId, settleScene, useOnLoc } from '../exec/prompts.js';
 
 const QUEST = "Monk's Friend";
@@ -190,15 +191,15 @@ async function chopLogs(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     for (let attempt = 0; attempt < 3; attempt++) {
-        const tree = Locs.query().name('Tree').action('Chop down').within(8).nearest();
+        if (chopStopped(log)) {
+            return false;
+        }
+        const tree = Locs.query().name('Tree').action('Chop down').where(treeStands).within(8).nearest();
         if (!tree) {
             log(`monksfriend: no standing tree near (${TREE.x},${TREE.z})`);
             return false;
         }
-        if (!(await tree.interact('Chop down'))) {
-            return false;
-        }
-        if (await Execution.delayUntil(() => Inventory.contains(LOGS), 30_000)) {
+        if (await chopTree(tree, () => Inventory.contains(LOGS), 30_000)) {
             return true;
         }
     }

@@ -23,6 +23,12 @@ function bank(stock: Dumpable[]) {
     const rows = stock.map((line, slot) => ({ id: line.id, count: line.count, name: line.name, ops, slot, comId: 5382 }));
     const pack: InvItemSnapshot[] = [];
     const state = { open: true, dropOnce: -1, ignore: false, dialog: -1, closeOnUpdate: false, wrongForm: false };
+    let mode = 0;
+    spyOn(reader, 'varp').mockImplementation(index => index === 115 ? mode : 0);
+    spyOn(actions, 'ifButton').mockImplementation(button => {
+        mode = Number(button === 5386);
+        return true;
+    });
     spyOn(reader, 'bankComId').mockImplementation(() => state.open ? 5382 : -1);
     spyOn(reader, 'modals').mockImplementation(() => ({ main: 5292, side: 5063, chat: -1 }));
     spyOn(reader, 'bankSnapshotReady').mockImplementation(() => state.open);
@@ -84,6 +90,14 @@ test('the capped non-stackable row uses one exact withdrawal after the batch lan
     expect(rows[1].count).toBe(31);
 });
 
+test('a dropped Note button prevents bulk withdrawals', async () => {
+    const stock = [line(453, 10, 454)];
+    const { batches } = bank(stock);
+    spyOn(actions, 'ifButton').mockReturnValue(true);
+    expect(await withdrawPile(planPile(stock))).toBe(false);
+    expect(batches).toEqual([]);
+});
+
 test('a dropped click retries only the missing bank row', async () => {
     const stock = [line(100, 1), line(101, 2), line(102, 1)];
     const { state, batches } = bank(stock);
@@ -112,7 +126,6 @@ test('restock recovers an incomplete load before the dumper approaches the maker
     spyOn(Game, 'tile').mockReturnValue(site.tile);
     spyOn(reader, 'objCatalog').mockReturnValue([ring, { ...ring, id: 1638, stackable: true, certlink: 1637, certtemplate: 799 }]);
     spyOn(reader, 'inventory').mockImplementation(() => pack);
-    spyOn(Bank, 'setNoteMode').mockResolvedValue(undefined);
     spyOn(Bank, 'close').mockImplementation(async () => { state.open = false; return true; });
     spyOn(Bank, 'depositAllMatching').mockImplementation(async () => {
         rows[0].count += pack.reduce((n, item) => n + item.count, 0);
@@ -133,7 +146,7 @@ test('restock recovers an incomplete load before the dumper approaches the maker
     expect(pack.map(row => [row.id, row.count])).toEqual([[1638, 10]]);
     expect(state.open).toBe(false);
     expect(next().constructor.name).toBe('Approach');
-    expect(Bank.setNoteMode).toHaveBeenCalledWith(true);
+    expect(actions.ifButton).toHaveBeenCalledWith(5386);
 });
 
 test.each(['sold out', 'maker absent'])('the leveler keeps protected stock and finishes only its child: %s', async outcome => {
@@ -149,7 +162,6 @@ test.each(['sold out', 'maker absent'])('the leveler keeps protected stock and f
         spyOn(Game, 'tile').mockReturnValue(site.tile);
         spyOn(reader, 'objCatalog').mockReturnValue([catalog(453, 'Coal'), catalog(454, 'Coal', true, 453), catalog(556, 'Air rune', true), catalog(1359, 'Rune axe'), catalog(995, 'Coins', true)]);
         spyOn(reader, 'inventory').mockImplementation(() => pack);
-        spyOn(Bank, 'setNoteMode').mockResolvedValue(undefined);
         spyOn(Bank, 'close').mockImplementation(async () => { state.open = false; return true; });
         const bot = new MarketSeller();
         const finish = mock(() => {});

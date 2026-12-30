@@ -31,7 +31,3 @@ The September 29, 2026 run passed:
   `5, 5, 5, 5, 5, 2` and `5, 5, 3`, and all dust was deposited.
   The script stopped when the bank ran out of horns.
 - Both accounts retained their pestle; gathered counts matched inventory changes.
-
-![Chocolate grinding result](../e2e/herblore-grinding-chocolate-live.png)
-
-![Unicorn grinding result](../e2e/herblore-grinding-unicorn-live.png)

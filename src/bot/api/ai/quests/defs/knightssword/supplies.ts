@@ -1,5 +1,6 @@
 import { questPickaxe } from '../../pickaxe.js';
 import { customStep, waitStep } from '../../engine/questSteps.js';
+import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
@@ -74,6 +75,9 @@ const DOUGH_USES = 3;
 const DOUGH_MENU_MS = 4000;
 
 async function mixDough(log: (m: string) => void): Promise<boolean> {
+    // Why: The server closes the journal at tick end, cancelling a dough prompt opened in the same tick.
+    await Execution.delayTicks(2);
+    if (EventSignal.pending()) return false;
     const mixed = (): boolean => Inventory.countById(KS_ID.PASTRY_DOUGH) > 0;
     for (let use = 1; use <= DOUGH_USES; use++) {
         const flour = Inventory.first(KS_NAME.POT_OF_FLOUR);
