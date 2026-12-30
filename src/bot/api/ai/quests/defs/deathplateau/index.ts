@@ -41,6 +41,7 @@ import {
     giveAleToHarold,
     insideHaroldRoom,
     reclaimIouFromHarold,
+    resetHaroldPurse,
     talkInHaroldRoom
 } from './harold.js';
 import { onSecretPath, talkAt, walkSecretPath, walkTo } from './nav.js';
@@ -286,6 +287,8 @@ async function openTenzingDoor(log: (m: string) => void): Promise<boolean> {
 }
 
 async function readIou(log: (m: string) => void): Promise<boolean> {
+    // Why: A queued journal close cancels the first IOU page, and one tick can already be in flight.
+    await Execution.delayTicks(2);
     if (liveId(DEATH_ITEM.COMBINATION.id) > 0) {
         return true;
     }
@@ -773,6 +776,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
 export const deathplateau: QuestModule = {
     record: questRecord('death'),
+    onStart: resetHaroldPurse,
     bank: FALADOR_WEST_BANK,
     ownsInventory: true,
     coinFloat: COIN_FLOAT,

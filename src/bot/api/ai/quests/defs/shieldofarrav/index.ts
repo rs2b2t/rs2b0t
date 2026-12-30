@@ -2,10 +2,11 @@ import { customStep, decideJournalStage } from '../../engine/questSteps.js';
 import { Game } from '../../../../game/Game.js';
 import { questRecord } from '../../data/quests.js';
 import { bankedId, heldId, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
-import { SOA_HOPS, SOA_ID } from './areas.js';
+import { inPhoenixHq, SOA_HOPS, SOA_ID, SOA_TILE } from './areas.js';
 import { blackarmStep } from './blackarm.js';
 import { certStep, certsBanked, certsHeld, curatorStep } from './certs.js';
 import { ArravConfig, resolveGang, type ArravGang } from './config.js';
+import { leaveHideout } from './hideout.js';
 import { readShieldOfArravProgress, SOA_STAGE } from './journal.js';
 import { ArravHandoffState, decideHandoff, handoffStep } from './partner.js';
 import { phoenixStep, recoverStoreKey } from './phoenix.js';
@@ -37,6 +38,13 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
 function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
     const mine = gang();
+    if (ArravConfig.awaitingReplacement) {
+        return { kind: 'wait', cooperative: true, reason: ArravConfig.partner ? `waiting for ${ArravConfig.partner} to accept help` : 'waiting for a replacement to finish the certificate trade' };
+    }
+    if (mine === 'phoenix' && inPhoenixHq(snap.tile) && heldId(snap, SOA_ID.SHIELD_PHOENIX) > 0) {
+        return customStep('leave the Phoenix hideout with the shield half', leaveHideout);
+    }
+
     // Why: `ownsInventory` skips the engine's provisioning, so nothing else opens a booth and a banked certificate or traded store key stays invisible until one read.
     if (!snap.bankKnown) {
         return { kind: 'scanBank' };
@@ -61,6 +69,11 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         return customStep('recover the Phoenix weapon-store key', recoverStoreKey);
     }
 
+    if (mine === 'blackarm' && stage === SOA_STAGE.BLACKARM_JOINED && certsHeld(snap) + certsBanked(snap) > 0
+        && ArravConfig.partnerCertificates === 0 && ArravHandoffState.halvesGiven * 2 >= (ArravConfig.partnerCertTarget ?? 2)) {
+        return { kind: 'wait', cooperative: true, reason: `waiting for ${ArravConfig.partner} to mint certificates` };
+    }
+
     const handoff = decideHandoff({
         gang: mine,
         stage,
@@ -73,14 +86,21 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         partnerConfigured: ArravConfig.partner.trim().length > 0,
         partnerStage: ArravConfig.partnerStage,
         partnerHasKey: ArravConfig.partnerHasKey,
+        partnerCertificates: ArravConfig.partnerCertificates,
+        partnerCertTarget: ArravConfig.partnerCertTarget,
         halvesGiven: ArravHandoffState.halvesGiven,
         gaveCert: ArravHandoffState.gaveCert
     });
     if (handoff) {
-        return handoffStep(handoff, mine);
+        return handoffStep(handoff, mine, snap);
     }
 
-    const certs = certStep(snap, mine);
+    if (mine === 'phoenix' && ArravConfig.partnerStage !== undefined && ArravConfig.partnerStage < SOA_STAGE.BLACKARM_JOINED
+        && certsHeld(snap) + certsBanked(snap) > 0 && !ArravHandoffState.gaveCert) {
+        return { kind: 'wait', cooperative: true, reason: `waiting for ${ArravConfig.partner} to join Black Arm` };
+    }
+    const joined = stage === SOA_STAGE.PHOENIX_JOINED || stage === SOA_STAGE.BLACKARM_JOINED;
+    const certs = joined ? certStep(snap, mine) : null;
     if (certs) {
         return certs;
     }
@@ -97,6 +117,7 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
 
 export const shieldofarrav: QuestModule = {
     record: questRecord('blackarmgang'),
+    travelArea: tile => SOA_TILE.RENDEZVOUS.distanceTo(tile) <= 2 ? 'rendezvous' : 'unknown',
     // Why: the quest never leaves Varrock, which has 2 booths.
     bank: 'nearest',
     // Why: the bribe and the certificate get acquired at the stage that needs them.

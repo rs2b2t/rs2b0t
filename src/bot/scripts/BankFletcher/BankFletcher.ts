@@ -499,9 +499,13 @@ class FletchDialog implements Task {
 class BankTrip implements Task {
     constructor(private bot: BankFletcher) {}
     validate(): boolean {
-        return this.bot.mustRestock();
+        return Bank.isOpen() || this.bot.mustRestock();
     }
     async execute(): Promise<void> {
+        if (this.bot.canWork()) {
+            await Bank.close();
+            return;
+        }
         this.bot.setStatus('banking');
         const opened = await Banking.open({
             stand: this.bot.bankTile(),

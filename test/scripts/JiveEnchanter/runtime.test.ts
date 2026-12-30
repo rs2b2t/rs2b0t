@@ -142,7 +142,8 @@ describe('JiveEnchanter bank access', () => {
         const object = spyOn(Bank, 'openNearestAccess').mockImplementation(async access => access === bank.access);
         await bot.onStart();
         expect(await bot.openBank()).toBe(true);
-        expect(bank.npcAccess ? npc : object).toHaveBeenCalledWith(bank.npcAccess ?? bank.access, expect.any(Function));
+        if (bank.npcAccess) expect(npc).toHaveBeenCalledWith(bank.npcAccess, expect.any(Function));
+        else expect(object).toHaveBeenCalledWith(bank.access, expect.any(Function), undefined);
         expect(bank.npcAccess ? object : npc).not.toHaveBeenCalled();
     });
 });

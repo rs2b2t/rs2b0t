@@ -7,7 +7,7 @@ import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.j
 import { QuestFood } from '../../food.js';
 import { DIG_ID, DIG_ITEM, DIG_NPC, DIG_TILE, DIG_ZONE, inAltarCave, inDigCave, inShaftWest } from './areas.js';
 import { barrelLeg, blastLeg, chestLeg, leaveCaveStep, mixStep, tabletLeg, westShaftLeg } from './caves.js';
-import { KEEP_IDS, KEEP_LIMIT, bankedId, heldId, useOnNpcId } from './common.js';
+import { DIG_FULL_BANK_KEEP, bankedId, heldId, useOnNpcId, KEEP_IDS, KEEP_LIMIT } from './common.js';
 import {
     DELIVER_GREEN,
     DELIVER_ORANGE,
@@ -405,6 +405,9 @@ export const digsite: QuestModule = {
     bank: DIG_TILE.VARROCK_BANK,
     // Why: 9 of the 10 items are stolen, panned, dug or mixed at the stage that needs them, which the engine's up-front provisioning can't express.
     ownsInventory: true,
+    fullBankKeep: DIG_FULL_BANK_KEEP,
+    fullBankFallback: { id: DIG_ID.ROPE, qty: ROPE_TARGET },
+    fullBankTools: [DIG_ID.CHISEL, DIG_ID.PESTLE, DIG_ID.TINDERBOX],
     tools: ['coins', 'trowel', 'specimen jar', 'specimen brush', 'panning tray', 'rope', 'vial', 'pestle and mortar', 'tinderbox', 'chisel'],
     // Literals: this object is built at import, when QuestFood.name still holds its default.
     sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.5 },

@@ -6,7 +6,9 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs } from '../../../../locs/Locs.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { findSceneTarget, driveUntil, settleScene } from '../../exec/prompts.js';
+import { talkStrict } from '../../exec/primitives.js';
 import { HD_ID, HD_ITEM, HD_LOC, HD_TILE } from './areas.js';
+import { bestFood } from './food.js';
 import { Reach } from '../../../../walking/Reach.js';
 import { inBasement, inQuestLighthouse } from './lighthouse.js';
 
@@ -38,20 +40,42 @@ export function inLighthouse(tile: { x: number; z: number; level: number } | nul
     return tile.x >= 2505 + inset && tile.x <= 2512 - inset;
 }
 
-async function leaveLighthouse(log: (m: string) => void): Promise<boolean> {
+async function changeFloor(level: number, target: number): Promise<boolean> {
+    const op = target > level ? 'Climb-up' : 'Climb-down';
+    const stairs = Locs.query().name(HD_LOC.STAIRS).action(op).within(12)
+        .where(loc => loc.tile().level === level).nearest();
+    if (!stairs || !(await stairs.interact(op))) return false;
+    if (!(await Execution.delayUntil(() => Game.tile()?.level === target, 8000))) return false;
     await settleScene();
+    return true;
+}
+
+async function claimZamorakBook(log: (m: string) => void): Promise<boolean> {
+    const here = Game.tile();
+    if (!here || !inLighthouse(here)) return false;
+    if (here.level !== 1 && !(await changeFloor(here.level, 1))) return false;
+    if (!Inventory.countById(HD_ID.CASKET) && Inventory.isFull()) {
+        const food = bestFood();
+        if (!food || !(await food.interact('Eat')) || !(await Execution.delayUntil(() => !Inventory.isFull(), 4000))) return false;
+    }
+    log('claiming the Zamorak book from Jossik');
+    await talkStrict('Jossik', ['Zamorak'], log);
+    return Execution.delayUntil(() => Inventory.countById(HD_ID.ZAMORAK_BOOK) > 0, 4000);
+}
+
+let pendingBookFor: string | null = null;
+
+async function leaveLighthouse(log: (m: string) => void, justFinished = false): Promise<boolean> {
+    await settleScene();
+    if (justFinished || (pendingBookFor && pendingBookFor === Game.myName()) || Inventory.countById(HD_ID.CASKET) > 0) {
+        if (!Inventory.countById(HD_ID.ZAMORAK_BOOK) && !(await claimZamorakBook(log))) return false;
+        pendingBookFor = null;
+    }
     for (let i = 0; i < 2; i++) {
         const here = Game.tile();
         if (!here) return false;
         if (here.level === 0) break;
-        const stairs = Locs.query().name(HD_LOC.STAIRS).action('Climb-down').within(12)
-            .where(loc => loc.tile().level === here.level).nearest();
-        if (!stairs || !(await stairs.interact('Climb-down'))) return false;
-        if (!(await Execution.delayUntil(() => {
-            const tile = Game.tile();
-            return tile !== null && tile.level < here.level;
-        }, 8000))) return false;
-        await settleScene();
+        if (!(await changeFloor(here.level, here.level - 1))) return false;
     }
     const doorway = HD_TILE.REAL_LIGHTHOUSE_L0.translate(0, -1);
     if (!(await Traversal.walkResilient(doorway, { radius: 0, attempts: 3, timeoutMs: 30_000, log }))) return false;
@@ -211,8 +235,12 @@ export async function exitAfterQuest(log: (m: string) => void): Promise<boolean>
         return false;
     }
     if (!inPostquestCavern(here)) {
-        return inLighthouse(here) ? leaveLighthouse(log) : true;
+        if (inLighthouse(here)) return leaveLighthouse(log);
+        pendingBookFor = null;
+        return true;
     }
+    const justFinished = HD_TILE.POSTQUEST_CAVERN.equals(here);
+    if (justFinished) pendingBookFor = Game.myName();
     Game.setAutoRetaliate(false);
     try {
         if (!(await Traversal.walkResilient(HD_TILE.POSTQUEST_LADDER, { radius: 2, attempts: 4, timeoutMs: 120_000, log }))) {
@@ -231,5 +259,5 @@ export async function exitAfterQuest(log: (m: string) => void): Promise<boolean>
     } finally {
         Game.setAutoRetaliate(true);
     }
-    return leaveLighthouse(log);
+    return leaveLighthouse(log, justFinished);
 }

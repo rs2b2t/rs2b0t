@@ -14,6 +14,7 @@ import { Input } from '#/bot/input/Input.js';
 
 const originals = {
     bankIsOpen: Bank.isOpen,
+    bankOpenBooth: Bank.openBooth,
     bankOpenNearest: Bank.openNearest,
     bankOpenNearestAccess: Bank.openNearestAccess,
     bankDepositAllMatching: Bank.depositAllMatching,
@@ -30,6 +31,7 @@ const originals = {
 
 afterEach(() => {
     (Bank as any).isOpen = originals.bankIsOpen;
+    Bank.openBooth = originals.bankOpenBooth;
     (Bank as any).openNearest = originals.bankOpenNearest;
     (Bank as any).openNearestAccess = originals.bankOpenNearestAccess;
     (Bank as any).depositAllMatching = originals.bankDepositAllMatching;

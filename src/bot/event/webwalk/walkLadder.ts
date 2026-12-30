@@ -103,17 +103,20 @@ export function pickUnstickStep(canStep: (dx: number, dz: number) => boolean, st
     return null;
 }
 
-interface ProbeResult {
+export interface ProbeResult {
     ok: boolean;
     terminal: { x: number; z: number; level: number } | null;
+    cost?: number;
+    doorRetryAt?: number;
 }
 
-export function judgeProbe(prev: { x: number; z: number; level: number } | null, probe: ProbeResult): ProbeOutcome {
+export function judgeProbe(prev: ProbeResult | null, probe: ProbeResult): ProbeOutcome {
     if (!probe.ok || probe.terminal === null) {
         return 'probe-dead';
     }
-    if (prev && prev.x === probe.terminal.x && prev.z === probe.terminal.z && prev.level === probe.terminal.level) {
-        return 'probe-dead';
+    const last = prev?.terminal;
+    if (last && last.x === probe.terminal.x && last.z === probe.terminal.z && last.level === probe.terminal.level) {
+        return prev.cost !== undefined && probe.cost !== undefined && probe.cost < prev.cost ? 'probe-fresh' : 'probe-dead';
     }
     return 'probe-fresh';
 }
