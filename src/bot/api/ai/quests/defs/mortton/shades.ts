@@ -72,15 +72,16 @@ export async function huntShade(log: (m: string) => void): Promise<boolean> {
         return true;
     }
     let shade = target();
-    if (!shade) {
-        if (!(await Traversal.walkResilient(SM_TILE.TOWN, { radius: 4, attempts: 3, timeoutMs: 180_000, log }))) {
+    for (const site of [SM_TILE.TOWN, SM_TILE.TEMPLE_DOOR]) {
+        if (shade) break;
+        if (!(await Traversal.walkResilient(site, { radius: 4, attempts: 3, timeoutMs: 180_000, log }))) {
             return false;
         }
         shade = await findSceneTarget(target, 6);
-        if (!shade) {
-            log('no reachable Loar Shadow in the streets yet — they respawn on their own timer');
-            return false;
-        }
+    }
+    if (!shade) {
+        log('no reachable Loar Shadow in town or by the temple');
+        return false;
     }
     return fightShade(shade, log);
 }

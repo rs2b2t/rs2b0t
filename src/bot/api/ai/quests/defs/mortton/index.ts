@@ -1,8 +1,8 @@
 import { customStep as custom, decideJournalStage, waitStep } from '../../engine/questSteps.js';
 import { questRecord } from '../../data/quests.js';
+import { QUEST_RATIONS } from '../../food.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { flagValue } from '../../engine/types.js';
-import { QUEST_RATIONS } from '../../food.js';
 import { KIT_KEEP, kitWanted } from '../fightarena/index.js';
 import { wearKit } from '../fightarena/legs.js';
 import { SM_ID, SM_NPC, SM_STAGE, SM_TILE } from './areas.js';

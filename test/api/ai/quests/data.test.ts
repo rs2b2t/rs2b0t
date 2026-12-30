@@ -56,3 +56,10 @@ test("the knight's sword requires Mining and Cooking 10 and acquires its items",
         { skill: 'cooking', level: 10 }
     ]);
 });
+
+test('levels that only a journal lists train nobody', () => {
+    const skills = (id: string) => (QUESTS.find(q => q.id === id)!.requirements.skills ?? []).map(s => s.skill);
+    // Observatory Quest: no script reads Crafting. Tai Bwo Wannai Trio: no script reads the player's Agility.
+    expect(skills('itgronigen')).toEqual([]);
+    expect(skills('tbwt')).toEqual(['cooking', 'fishing']);
+});

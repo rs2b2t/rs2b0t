@@ -1,7 +1,7 @@
 import { journalStep, talkTo } from '../engine/questSteps.js';
 import Tile from '../../../../geometry/Tile.js';
 import type { NpcStop } from '../exec/primitives.js';
-import { gatherWool, type WoolSites } from '../exec/wool.js';
+import { buyWool, gatherWool, type WoolSites } from '../exec/wool.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { questRecord } from '../data/quests.js';
 
@@ -13,12 +13,18 @@ const BALLS_NEEDED = 20;
 
 const SITES: WoolSites = {
     pen: new Tile(3197, 3266, 0),
-    wheelStand: new Tile(2982, 3315, 0),
+    wheelStand: new Tile(3209, 3213, 1),
     shearsSpawn: new Tile(3152, 3306, 0),
-    spinLabel: 'spin wool at Falador'
+    spinLabel: 'spin wool at Lumbridge Castle'
 };
 
 export function gatherBalls(snap: QuestSnapshot, need: number): QuestStep {
+    const buy = buyWool(snap, need, SITES.pen);
+    if (buy) {
+        return (snap.freeSlots ?? need) < need
+            ? { kind: 'deposit', keep: ['coins', 'ball of wool', 'shears'], reason: `room for ${need} balls of wool` }
+            : buy;
+    }
     return gatherWool(snap, need, SITES);
 }
 
@@ -34,9 +40,9 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
 export const sheepshearer: QuestModule = {
     record: questRecord('sheep'),
-    bank: new Tile(3093, 3243, 0),
+    bank: 'nearest',
     coinFloat: 0,
-    tools: ['shears', 'wool'],
+    tools: ['shears', 'wool', 'coins'],
     gather: { 'ball of wool': gatherBalls },
     decide
 };

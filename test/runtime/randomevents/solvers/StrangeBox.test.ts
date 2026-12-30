@@ -99,7 +99,7 @@ describe('solveAllBoxes overlays', () => {
         Shop.isOpen = () => false;
         Bank.isOpen = () => true;
         Bank.close = async () => false;
-        Inventory.contains = name => name.toLowerCase() === 'strange box';
+        Inventory.contains = name => String(name).toLowerCase() === 'strange box';
         Inventory.first = () =>
             ({
                 interact: async () => {
@@ -121,7 +121,7 @@ describe('solveAllBoxes overlays', () => {
             order.push('close');
             return true;
         };
-        Inventory.contains = name => name.toLowerCase() === 'strange box';
+        Inventory.contains = name => String(name).toLowerCase() === 'strange box';
         Inventory.first = () =>
             ({
                 interact: async (op: string) => {
@@ -144,7 +144,7 @@ describe('rubLamp overlays', () => {
         Shop.isOpen = () => false;
         Bank.isOpen = () => true;
         Bank.close = async () => false;
-        Inventory.contains = name => name.toLowerCase() === 'lamp';
+        Inventory.contains = name => String(name).toLowerCase() === 'lamp';
         Inventory.first = () =>
             ({
                 interact: async () => {

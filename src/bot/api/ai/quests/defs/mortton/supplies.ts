@@ -5,7 +5,7 @@ import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { Bank } from '../../../../bank/Bank.js';
-import { QUEST_RATIONS, QuestFood } from '../../food.js';
+import { QuestFood, QUEST_RATIONS } from '../../food.js';
 import { cachedBankId as bankedId, heldId } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { findSceneTarget, settleScene, useOnLoc } from '../../exec/prompts.js';
@@ -202,9 +202,11 @@ export function foodDraw(snap: QuestSnapshot, want: number): { name: string; qty
 
 /** Coins, food, tinderbox and logs, bank first. Null once the approach pack is ready. */
 export function kit(snap: QuestSnapshot, stage: number): QuestStep | null {
+    const foodName = QuestFood.name?.trim();
+    const temple = stage >= SM_STAGE.ULSQUIRE_TEMPLE && stage <= SM_STAGE.CAN_LIGHT_ALTAR;
     const foodHeld = carriedFood(snap);
     const needCoins = heldId(snap, SM_ID.COINS) < COIN_LOW;
-    const needFood = Boolean(QuestFood.name?.trim()) && foodHeld < FOOD_LOW;
+    const needFood = (temple || Boolean(foodName)) && foodHeld < FOOD_LOW;
     const needTinderbox = heldId(snap, SM_ID.TINDERBOX) === 0;
     const needLogs = logsShort(snap, stage) > 0;
 
