@@ -42,8 +42,13 @@ multibox-accounts.recovered.json
 
 # local bot wall lockfiles
 .b0t-launch.lock/
-# live-harness screenshots; attach to PRs
+
+# screenshots and recordings; attach to PRs
 screenshots/
+*.png
+*.jpg
+*.jpeg
+*.mp4
 
 # local operator notes
 docs/local/

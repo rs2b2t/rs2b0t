@@ -28,14 +28,14 @@ import {
 } from './geometry/followMath.js';
 import { PATH_CORRIDOR, resolvePathFollowConfig, type PathFollowOverrides } from './pathFollowPolicy.js';
 import { BotHost } from '../../runtime/BotHost.js';
-import { classifyReason } from './walkLadder.js';
+import { classifyReason, type ProbeResult } from './walkLadder.js';
 import { isArrived } from './geometry/arrival.js';
 import { snapshotWorldStateData } from './worldStateLive.js';
 import type { PathPolicy } from './types.js';
 import type { WorldStateData } from './worldStateData.js';
 import { formatHops } from './hops.js';
 import { executeTeleportHop } from './teleportExecute.js';
-import { missingItemsForPath, pathHasTeleport, planBankLeg, type MissingItem } from './bankPlan.js';
+import { missingItemsForPath, pathHasTeleport, planBankLeg, WITHDRAW_COST, type MissingItem } from './bankPlan.js';
 import { explainUnreachable, gateItemCandidates } from './gateItems.js';
 import { virtualizeWithItems } from './virtualState.js';
 import { findForwardRecoveryIndex, stallPhase } from './routeRecovery.js';
@@ -115,6 +115,7 @@ const REACH_CHECK_STEPS = 1200;
 
 export interface WalkOptions {
     radius?: number;
+    sustainAfterFirstClick?: boolean;
     timeoutMs?: number;
     log?: (msg: string) => void;
     maxExpansions?: number;
@@ -348,7 +349,7 @@ class WalkExecutorImpl {
                     this.lastOutcome = 'failed';
                     return false;
                 }
-                const result = await this.followPath(tiles, dest, radius, deadline, log, settleBudget);
+                const result = await this.followPath(tiles, dest, radius, deadline, log, settleBudget, opts?.sustainAfterFirstClick);
                 if (result === 'arrived') {
                     this.lastOutcome = 'arrived';
                     return true;
@@ -496,7 +497,7 @@ class WalkExecutorImpl {
             return [];
         }
         this.lastMissingGateItems = await explainUnreachable(
-            probeState => this.requestPath(from, dest, maxExpansions, probeState),
+            probeState => this.requestPath(from, dest, maxExpansions, { state: probeState }),
             state
         );
         return this.lastMissingGateItems;
@@ -522,7 +523,7 @@ class WalkExecutorImpl {
         }
 
         const directMissing = directPath.ok ? missingItemsForPath(directPath.waypoints, state) : [];
-        if (directPath.ok && directMissing.length === 0 && pathHasTeleport(directPath.waypoints)) {
+        if (directPath.ok && directMissing.length === 0 && (directPath.cost <= WITHDRAW_COST || pathHasTeleport(directPath.waypoints))) {
             return false;
         }
         const virtual = virtualizeWithItems(state, bankItems);
@@ -536,7 +537,7 @@ class WalkExecutorImpl {
         if (!toBank.ok || missingItemsForPath(toBank.waypoints, state).length > 0) {
             return false;
         }
-        const bankToDest = await this.requestPath(stand, dest, maxExpansions, virtual);
+        const bankToDest = await this.requestPath(stand, dest, maxExpansions, { state: virtual });
         if (!bankToDest.ok) {
             return false;
         }
@@ -663,13 +664,20 @@ class WalkExecutorImpl {
         from: WorldTile,
         to: WorldTile,
         maxExpansions?: number,
-        stateOverride?: WorldStateData
+        options: { state?: WorldStateData; afterDoorCooldown?: boolean } = {}
     ): Promise<PathResult> {
         let result: PathResult | null = null;
+        let state = options.state;
+        if (!state) {
+            try {
+                state = snapshotWorldStateData();
+            } catch (e) {
+                console.warn('[nav] worldState snapshot failed', e);
+            }
+        }
         // Why: a virtual bank plan recomputes item-gated avoids against the virtual inventory, or the live blacklist would hide the tolls banking unlocks (#338).
-        // Why: session-failed doors and skill gates stay in the avoid list either way.
-        const avoid = stateOverride
-            ? this.avoidListForState(stateOverride)
+        const avoid = state && (options.state || options.afterDoorCooldown)
+            ? this.avoidListForState(state, options.afterDoorCooldown)
             : [
                 ...this.avoidDoors,
                 ...[...this.sessionBlacklistDoors].map(k => {
@@ -678,18 +686,6 @@ class WalkExecutorImpl {
                 })
             ];
 
-        // Snapshot WorldState so gated transports (shortcuts, quest doors, tolls) are judged for the live player.
-        let state: WorldStateData | undefined;
-        if (stateOverride) {
-            state = stateOverride;
-        } else {
-            try {
-                state = snapshotWorldStateData();
-            } catch (e) {
-                state = undefined;
-                console.warn('[nav] worldState snapshot failed', e);
-            }
-        }
         const policy: PathPolicy = {
             useTeleports: this.walkUseTeleports,
             distanceBeforeTeleport: DEFAULT_DISTANCE_BEFORE_TELEPORT,
@@ -722,7 +718,7 @@ class WalkExecutorImpl {
     // Why: item requirements are re-evaluated against `state.items` so bank-planned routes can use tolls the live inventory cannot.
 
     /** Avoid list for a virtual WorldState; session blacklists and skill-gated specials are kept. */
-    private avoidListForState(state: WorldStateData): { x: number; z: number }[] {
+    private avoidListForState(state: WorldStateData, afterDoorCooldown = false): { x: number; z: number }[] {
         const avoid: { x: number; z: number }[] = [];
         for (const sc of SPECIAL_CROSSINGS) {
             const itemCount = sc.requires
@@ -740,6 +736,7 @@ class WalkExecutorImpl {
             }
         }
         for (const key of this.sessionBlacklistDoors) {
+            if (afterDoorCooldown && this.doorRetryAt.has(key)) continue;
             const [x, z] = key.split('|').map(Number);
             avoid.push({ x: x!, z: z! });
         }
@@ -824,7 +821,7 @@ class WalkExecutorImpl {
         }
     }
 
-    async probeDest(dest: WorldTile, maxExpansions: number): Promise<{ ok: boolean; terminal: WorldTile | null }> {
+    async probeDest(dest: WorldTile, maxExpansions: number): Promise<ProbeResult> {
         const me = reader.worldTile();
         if (!me) {
             return { ok: false, terminal: null };
@@ -836,11 +833,23 @@ class WalkExecutorImpl {
         };
         this.resetAvoids();
         const path = await this.requestPath(me, dest, maxExpansions);
+        if (!path.ok && path.reason === 'unreachable' && this.doorRetryAt.size > 0) {
+            const retry = await this.requestPath(me, dest, maxExpansions, { afterDoorCooldown: true });
+            if (retry.ok) {
+                let doorRetryAt = 0;
+                for (const { transport } of retry.waypoints) {
+                    if (!transport) continue;
+                    const until = this.doorRetryAt.get(`${transport.locX}|${transport.locZ}`);
+                    if (until !== undefined) doorRetryAt = Math.max(doorRetryAt, until);
+                }
+                if (doorRetryAt) return { ok: false, terminal: null, doorRetryAt };
+            }
+        }
         if (!path.ok || path.waypoints.length === 0) {
             return { ok: false, terminal: null };
         }
         const last = path.waypoints[path.waypoints.length - 1];
-        return { ok: true, terminal: { x: last.x, z: last.z, level: last.level } };
+        return { ok: true, terminal: { x: last.x, z: last.z, level: last.level }, cost: path.cost };
     }
 
     private async followPath(
@@ -849,7 +858,8 @@ class WalkExecutorImpl {
         radius: number,
         deadline: number,
         log: (msg: string) => void,
-        settleBudget: { left: number } = { left: CANDIDATE_SETTLE_TRIES }
+        settleBudget: { left: number } = { left: CANDIDATE_SETTLE_TRIES },
+        sustainAfterFirstClick = false
     ): Promise<FollowResult> {
         let pathIdx = 0;
         let stallRetries = 0;
@@ -1170,6 +1180,10 @@ class WalkExecutorImpl {
                     // Why: only tile movement, hop landings and stall-recovery clicks reset `lastMoveTick`; a plain click never does.
                     // Why: resetting it here on top of the unreach re-picks starved the 9-tick stall and walks thrashed until "walk timed out".
                     this.publishPath(tiles, pathIdx, clickIdx);
+                    if (sustainAfterFirstClick && clicks === 1) {
+                        await Execution.delayTicks(1);
+                        continue;
+                    }
                 } else {
                     walkClickMark = null;
                     walkClickAt = null;

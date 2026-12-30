@@ -33,6 +33,12 @@ import { RecoveryHints } from '../../runtime/RecoveryHints.js';
 import type { SettingsSchema } from '../../runtime/Settings.js';
 import { fmtDuration } from '../../paint/paintLogic.js';
 import { Reach } from '../../api/walking/Reach.js';
+import {
+    CHICKEN_LOCATION_OPTIONS,
+    nearestChickenLocation,
+    resolveChickenLocation,
+    type ChickenLocation
+} from '../../data/chickenLocations.js';
 
 const COMBAT_SKILLS = ['attack', 'strength', 'defence', 'hitpoints', 'ranged', 'magic'];
 
@@ -43,12 +49,32 @@ const SHOW_MELEE = { key: 'combatStyle', anyOf: ['melee'] };
 /** Legacy ChickenKiller saved `combatStyle` as a melee training style. */
 const LEGACY_MELEE = new Set(['attack', 'strength', 'controlled', 'defence', 'accurate', 'aggressive', 'defensive', 'shared']);
 
+export const DEFAULT_CHICKEN_TARGET = 'Chicken';
+/** Ground item is singular `Feather`; matching is substring-based. */
+export const DEFAULT_CHICKEN_LOOT = 'bones|feather';
+
+export function parseLootTerms(raw: string): string[] {
+    return raw.toLowerCase().split('|').map(s => s.trim()).filter(s => s.length > 0);
+}
+
+export function matchesLootTerms(name: string | null | undefined, terms: readonly string[]): boolean {
+    const n = (name ?? '').toLowerCase();
+    return terms.some(term => n.includes(term));
+}
+
 export const SETTINGS: SettingsSchema = {
+    location: {
+        type: 'string',
+        default: 'Auto',
+        options: CHICKEN_LOCATION_OPTIONS,
+        label: 'Chicken hotspot',
+        help: 'Auto picks the nearest supported chicken hotspot; Start tile keeps the custom anchor where you stand'
+    },
     leashRadius: { type: 'number', default: 12, min: 3, max: 30, label: 'Leash radius (tiles)' },
     fightHpGate: { type: 'number', default: 45, min: 0, max: 100, label: 'Stop fighting below HP%' },
     restUntilHp: { type: 'number', default: 70, min: 0, max: 100, label: 'Rest until HP%' },
-    targetName: { type: 'string', default: 'Chicken', label: 'Target NPC name' },
-    lootMatch: { type: 'string', default: 'bones', label: 'Loot name match (| = OR)', help: 'e.g. "cowhide|bones"' },
+    targetName: { type: 'string', default: DEFAULT_CHICKEN_TARGET, label: 'Target NPC name' },
+    lootMatch: { type: 'string', default: DEFAULT_CHICKEN_LOOT, label: 'Loot name match (| = OR)', help: 'e.g. "bones|feather|cowhide"' },
     buryBones: { type: 'boolean', default: true, label: 'Bury bones?' },
     combatStyle: {
         type: 'string',
@@ -132,9 +158,10 @@ export default class ChickenKiller extends TaskBot {
     private leash = 12;
     private fightHpGate = 0.45;
     private restHp = 0.7;
-    private target = 'Chicken';
-    private loot = ['bones'];
+    private target = DEFAULT_CHICKEN_TARGET;
+    private loot = parseLootTerms(DEFAULT_CHICKEN_LOOT);
     private buryEnabled = true;
+    private chickenLocation: ChickenLocation | null = null;
 
     private fightKind: FightKind = 'melee';
     private meleeStyle: MeleeCombatStyle = 'strength';
@@ -151,13 +178,8 @@ export default class ChickenKiller extends TaskBot {
         this.leash = this.settings.num('leashRadius', 12);
         this.fightHpGate = this.settings.num('fightHpGate', 45) / 100;
         this.restHp = this.settings.num('restUntilHp', 70) / 100;
-        this.target = this.settings.str('targetName', 'Chicken');
-        this.loot = this.settings
-            .str('lootMatch', 'bones')
-            .toLowerCase()
-            .split('|')
-            .map(s => s.trim())
-            .filter(s => s.length > 0);
+        this.target = this.settings.str('targetName', DEFAULT_CHICKEN_TARGET);
+        this.loot = parseLootTerms(this.settings.str('lootMatch', DEFAULT_CHICKEN_LOOT));
         this.buryEnabled = this.settings.bool('buryBones', true);
         this.parseCombatSettings();
         this.trackedGear = Equipment.items()
@@ -261,6 +283,20 @@ export default class ChickenKiller extends TaskBot {
     }
 
     protected selectAnchor(here: Tile, hinted: Tile | null): Tile {
+        const setting = this.settings.str('location', 'Auto');
+        const selected = resolveChickenLocation(setting, here);
+        if (setting.trim().toLowerCase() === 'auto' && hinted) {
+            this.chickenLocation = nearestChickenLocation(hinted);
+            this.log(`recovery restart — resuming chicken hotspot ${this.chickenLocation.name}`);
+            return hinted;
+        }
+        if (selected) {
+            this.chickenLocation = selected;
+            this.log(`chicken hotspot: ${selected.name} at ${selected.anchor}`);
+            return selected.anchor;
+        }
+        this.chickenLocation = null;
+        this.log('chicken hotspot: custom start tile');
         return hinted ?? here;
     }
 
@@ -275,7 +311,7 @@ export default class ChickenKiller extends TaskBot {
     }
 
     protected bankDestination(): BankDestination | null {
-        return null;
+        return this.chickenLocation?.bankDestination ?? null;
     }
 
     leashRadius(): number {
@@ -294,14 +330,10 @@ export default class ChickenKiller extends TaskBot {
         return this.loot;
     }
     wantsLoot(name: string | null): boolean {
-        const n = (name ?? '').toLowerCase();
-        return this.loot.some(t => n.includes(t));
+        return matchesLootTerms(name, this.loot);
     }
     acceptsLootAt(_tile: Tile): boolean {
         return true;
-    }
-    carriedLoot(): number {
-        return Inventory.items().filter(i => this.wantsLoot(i.name)).length;
     }
     keepList(): string[] {
         const keep: string[] = [];
@@ -565,13 +597,13 @@ class BuryBones implements Task {
 
 /** How long a failed pickup keeps its tile and id blacklisted. */
 const LOOT_SKIP_MS = 30_000;
-const lootSkip = new Map<string, number>();
 
 function lootDropKey(id: number, tile: Tile): string {
     return `${id}|${tile.x}|${tile.z}|${tile.level}`;
 }
 
 class LootDrops implements Task {
+    private readonly skip = new Map<string, number>();
     constructor(private bot: ChickenKiller) {}
 
     validate(): boolean {
@@ -605,10 +637,10 @@ class LootDrops implements Task {
             log: message => this.bot.log(message)
         });
         if (status === 'done' && (Inventory.used() > before || Inventory.count(name) > countBefore)) {
-            lootSkip.delete(key);
+            this.skip.delete(key);
             this.bot.log(`looted ${name}`);
         } else if (status === 'retry' || status === 'unreachable') {
-            lootSkip.set(key, performance.now() + LOOT_SKIP_MS);
+            this.skip.set(key, performance.now() + LOOT_SKIP_MS);
             this.bot.log(
                 `loot attempt did not complete — ignoring ${name} at ${tile.x},${tile.z} for ${LOOT_SKIP_MS / 1000}s (#424)`
             );
@@ -621,7 +653,7 @@ class LootDrops implements Task {
         return GroundItems.query()
             .where(g => terms.some(t => t.length > 0 && (g.name?.toLowerCase() ?? '').includes(t)))
             .where(g => this.bot.acceptsLootAt(g.tile()))
-            .where(g => (lootSkip.get(lootDropKey(g.id, g.tile())) ?? 0) < now)
+            .where(g => (this.skip.get(lootDropKey(g.id, g.tile())) ?? 0) < now)
             .within(this.bot.leashRadius() + 4)
             .nearest();
     }

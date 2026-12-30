@@ -290,3 +290,26 @@ test('stop() without a reason still stops the run', () => {
     expect(stopReasonOf('  ')).toContain('no reason given');
     expect(stopReasonOf('out of food')).toBe('out of food');
 });
+
+test.each(['crash', 'fail', 'stop'] as const)('repair restart tracks only the terminal report from this run (%s)', async outcome => {
+    const { listQuestReports } = await import('#/bot/runtime/QuestReports.js');
+    const name = 'Repair fixture ' + outcome;
+    ScriptRunner.start({
+        name, description: '', create: () => new class extends StartProbeBot {
+            override onStart(): void {
+                if (outcome === 'crash') throw new Error(name);
+                if (outcome === 'fail') ScriptRunner.fail(name);
+                else ScriptRunner.stop(name);
+            }
+        }()
+    });
+    await settle();
+    await settle();
+    const reports = listQuestReports().filter(r => r.kind === 'script' && r.script === name);
+    try {
+        expect(reports).toHaveLength(outcome === 'stop' ? 0 : 1);
+        expect([...(ScriptRunner.ctx?.restartOnRepair ?? [])]).toEqual(reports.map(r => r.occurrence));
+    } finally {
+        for (const report of reports) localStorage.removeItem('rs2b0t:quest-report:' + report.occurrence);
+    }
+});

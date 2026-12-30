@@ -1,7 +1,7 @@
 import Skill from '../../../client/shell/Skill.js';
 import type { ActivityPlan } from './types.js';
 
-export const enabledSkills = Skill.names.filter((name, index) => Skill.used[index] && name !== '-unused-');
+export const enabledSkills = Skill.names.filter((name, index) => Skill.used[index] && name !== '-unused-' && name !== 'slayer');
 
 export function deferPrayer(levels: Record<string, number>, target: number): boolean {
     return levels.prayer >= 50 && levels.prayer < target

@@ -16,6 +16,22 @@ test('banked food satisfies exact quantities without training fishing', () => {
     expect(plan(s, { food: { item: 'Shark', count: 20 } }).kind).toBe('complete');
 });
 
+test('Elemental Workshop can replace one missing leather above combat 60', () => {
+    const s = snapshot();
+    Object.assign(s.levels, { attack: 65, strength: 65, defence: 65, hitpoints: 65 });
+    Object.assign(s.stock, { 'rune scimitar': 1, 'rune platebody': 1, 'rune platelegs': 1 });
+    const request = { items: [{ item: 'Leather', count: 1 }] };
+    expect(plan(s, request)).toMatchObject({ kind: 'activity', plan: {
+        settings: { target: 'Cow' }, output: { item: 'Cowhide', count: 1 }
+    } });
+    s.stock.cowhide = 1;
+    expect(plan(s, request)).toMatchObject({ kind: 'activity', plan: {
+        script: 'TannerBot', settings: { hideType: 'Soft leather', hidesPerTrip: 1 }, output: { item: 'Leather', count: 1 }
+    } });
+    s.stock.leather = 1;
+    expect(plan(s, request).kind).toBe('complete');
+});
+
 test('Death Plateau can source missing bread from the Ardougne baker', () => {
     const s = snapshot();
     s.stock.trout = 10;
@@ -34,6 +50,20 @@ test('Death Plateau sources cooked trout when the account has none', () => {
     expect(plan(s, request)).toMatchObject({ kind: 'activity', plan: { script: 'Fisher' } });
     s.stock['raw trout'] = 15;
     expect(plan(s, request)).toMatchObject({ kind: 'activity', plan: { script: 'CookBot', output: { item: 'Trout', count: 10 } } });
+});
+
+test('Demon Slayer trains melee until the reported combat level reaches 42', () => {
+    const s = { ...snapshot(), combatLevel: 37 };
+    Object.assign(s.levels, { attack: 30, strength: 30, defence: 30, hitpoints: 35, prayer: 12, ranged: 10, magic: 10 });
+    const request = { minCombat: 42 };
+    expect(plan(s, request)).toMatchObject({ kind: 'activity', plan: {
+        script: 'AutoFighter', settings: { combatStyle: 'melee' }, prerequisiteLevels: { strength: 35 }
+    } });
+    s.levels.strength = 35;
+    s.combatLevel = 41;
+    expect(plan(s, request).kind).toBe('activity');
+    s.combatLevel = 42;
+    expect(plan(s, request).kind).toBe('complete');
 });
 
 test('prayer 43 trains prayer without starting another quest', () => {
@@ -143,6 +173,19 @@ test('cake stealing first trains its required thieving level', () => {
     const s = snapshot(); s.levels.thieving = 1;
     const result = plan(s, { food: { item: 'Cake', count: 8 } });
     expect(result.kind === 'activity' && result.plan.prerequisiteLevels).toEqual({ thieving: 5 });
+});
+
+test('Giant bat supplies include food and a retreat threshold below combat 15', () => {
+    const s = snapshot();
+    s.levels = Object.fromEntries(enabledSkills.map(skill => [skill, 10]));
+    s.stock = { coins: 1624269, trout: 297, 'iron scimitar': 93, 'iron platebody': 1 };
+    const result = plan(s, { items: [{ item: 'Bat bones', count: 1 }] });
+    expect(result.kind).toBe('activity');
+    if (result.kind !== 'activity') return;
+    expect(result.plan.deathWalk).toBe(false);
+    expect(result.plan.settings).toMatchObject({ target: 'Giant bat', food: 'Trout', foodWithdraw: 12 });
+    expect(result.plan.settings.panicHp).toBeGreaterThan(0);
+    expect(result.plan.needs.find(need => need.item === 'Trout')?.carry).toBe(12);
 });
 
 test('Watchtower bat bones are looted from Giant bats without burying the output', () => {

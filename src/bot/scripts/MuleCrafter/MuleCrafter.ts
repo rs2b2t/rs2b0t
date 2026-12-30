@@ -132,15 +132,14 @@ export default class MuleCrafter extends TaskBot implements MuleCrafterContext {
     private async cleanCrafterInventory(): Promise<void> {
         this.log('Crafter cleanup: starting');
         if (!this.bankVisitsEnabled()) {
-            if (!Inventory.contains(this.conf.talisman)) {
+            if (!Inventory.contains(this.conf.talismanId)) {
                 throw new Error(`MuleCrafter: bankFill is off and ${this.conf.talisman} is missing; cannot visit the bank`);
             }
             this.log('Crafter cleanup: skipped because bank visits are disabled');
             return;
         }
-        const keepNames = new Set([this.conf.talisman.toLowerCase()]);
-        const hasExtraItems = Inventory.items().some(item => item.name && !keepNames.has(item.name.toLowerCase()) && item.id !== ESSENCE_ID);
-        if (!hasExtraItems && Inventory.contains(this.conf.talisman)) return;
+        const hasExtraItems = Inventory.items().some(item => item.id !== this.conf.talismanId && item.id !== ESSENCE_ID);
+        if (!hasExtraItems && Inventory.contains(this.conf.talismanId)) return;
         this.log('Crafter inventory contains unauthorized items or missing talisman. Opening bank to clean inventory...');
         this.log(`Crafter cleanup: bank tile ${this.bank.x},${this.bank.z}`);
         await this.walkTo(this.bank, 3);
@@ -148,9 +147,7 @@ export default class MuleCrafter extends TaskBot implements MuleCrafterContext {
             throw new Error('MuleCrafter: Failed to open bank for initial inventory cleanup.');
         }
         this.log('Crafter cleanup: bank opened');
-        const talismanId = Bank.items().find(item => item.name?.toLowerCase() === this.conf.talisman.toLowerCase())?.id
-            ?? Inventory.items().find(item => item.name?.toLowerCase() === this.conf.talisman.toLowerCase())?.id
-            ?? -1;
+        const talismanId = this.conf.talismanId;
         const runeId = Inventory.items().find(item => item.name?.toLowerCase() === this.conf.rune.toLowerCase())?.id
             ?? Bank.items().find(item => item.name?.toLowerCase() === this.conf.rune.toLowerCase())?.id
             ?? -1;
@@ -166,24 +163,21 @@ export default class MuleCrafter extends TaskBot implements MuleCrafterContext {
 
     private async cleanMuleInventory(): Promise<void> {
         const keepTalisman = this.meeting === 'Altar (inside)';
-        const keepNames = new Set([this.conf.rune.toLowerCase()]);
-        if (keepTalisman) keepNames.add(this.conf.talisman.toLowerCase());
-        const hasExtraItems = Inventory.items().some(item => item.name && item.id !== ESSENCE_ID && !keepNames.has(item.name.toLowerCase()));
-        const needsTalisman = keepTalisman && !Inventory.contains(this.conf.talisman);
+        const hasExtraItems = Inventory.items().some(item => item.id !== ESSENCE_ID
+            && (!keepTalisman || item.id !== this.conf.talismanId) && item.name !== this.conf.rune);
+        const needsTalisman = keepTalisman && !Inventory.contains(this.conf.talismanId);
         if (!hasExtraItems && !needsTalisman) return;
         this.log('Mule inventory contains unauthorized items or needs a talisman. Opening bank to clean inventory...');
         await this.walkTo(this.bank, 3);
         if (!await this.openBank()) {
             throw new Error('MuleCrafter: Failed to open bank for initial inventory cleanup.');
         }
-        const talismanId = Bank.items().find(item => item.name?.toLowerCase() === this.conf.talisman.toLowerCase())?.id
-            ?? Inventory.items().find(item => item.name?.toLowerCase() === this.conf.talisman.toLowerCase())?.id
-            ?? -1;
+        const talismanId = this.conf.talismanId;
         const runeId = Inventory.items().find(item => item.name?.toLowerCase() === this.conf.rune.toLowerCase())?.id
             ?? Bank.items().find(item => item.name?.toLowerCase() === this.conf.rune.toLowerCase())?.id
             ?? -1;
         const keep = new Set([runeId, ESSENCE_ID]);
-        if (keepTalisman && talismanId !== -1) keep.add(talismanId);
+        if (keepTalisman) keep.add(talismanId);
         await Bank.depositAllMatching((name, id) => name.length > 0 && !keep.has(id), message => this.log(`  ${message}`));
         if (keepTalisman && !await this.ensureTalisman()) {
             throw new Error(`MuleCrafter: ${this.conf.talisman} not found`);
@@ -198,11 +192,8 @@ export default class MuleCrafter extends TaskBot implements MuleCrafterContext {
     }
 
     private async ensureTalisman(): Promise<boolean> {
-        if (Inventory.contains(this.conf.talisman)) return true;
-        const item = Bank.items().find(row => row.name?.toLowerCase() === this.conf.talisman.toLowerCase());
-        if (!item?.name) return false;
-        await Bank.withdraw(this.conf.talisman, 'Withdraw-1');
-        return Execution.delayUntil(() => Inventory.contains(this.conf.talisman), 3000);
+        if (Inventory.contains(this.conf.talismanId)) return true;
+        return Bank.withdrawX(this.conf.talismanId, 1);
     }
 
     override onPaint(ctx: CanvasRenderingContext2D): void {
@@ -303,9 +294,10 @@ export default class MuleCrafter extends TaskBot implements MuleCrafterContext {
 
     async enterAltar(): Promise<boolean> {
         if (this.inTemple()) return true;
+        if (!Inventory.contains(this.conf.talismanId)) return false;
         await this.walkTo(this.conf.ruins, 1);
         const ruins = Locs.query().name(RUINS).nearest();
-        const talisman = Inventory.first(this.conf.talisman);
+        const talisman = Inventory.first(this.conf.talismanId);
         if (!ruins || !talisman) return false;
         if (!await talisman.useOn(ruins)) return false;
         return Execution.delayUntil(() => this.inTemple(), 10_000);
