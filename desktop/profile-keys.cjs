@@ -1,3 +1,4 @@
+const { nextgenOrigin, validFrame } = require('./wall-origin.cjs');
 const { createHash } = require('node:crypto');
 const { execFile } = require('node:child_process');
 const { join } = require('node:path');
@@ -21,13 +22,16 @@ function registerProfileKeys(ipc, safeStorage, directory, origin) {
     const store = sharedStorage(join(directory, 'Profile Keys'));
     const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(origin).hostname);
     const scope = createHash('sha256').update(loopback ? 'local WALL' : origin).digest('hex');
+    const nextOrigin = nextgenOrigin(origin);
     ipc.handle('rs2b0t-profile-key', async (event, action, id, value) => {
         const frame = event.senderFrame;
-        if (!frame || frame !== event.sender.mainFrame || frame.isDestroyed() || frame.detached) throw new Error('Invalid profile key request');
+        const main = event.sender.mainFrame;
+        const next = nextOrigin && validFrame(frame, nextOrigin) && frame.parent === main && validFrame(main, origin);
+        if (!next && (!frame || frame !== main || frame.isDestroyed() || frame.detached)) throw new Error('Invalid profile key request');
         const url = new URL(frame.url);
-        if (url.origin !== origin || !url.pathname.endsWith('/multibox.html') || typeof id !== 'string' || !/^[A-Za-z0-9+/]{22}==$/.test(id)) throw new Error('Invalid profile key request');
+        if (url.origin !== (next ? nextOrigin : origin) || !url.pathname.endsWith('/multibox.html') || typeof id !== 'string' || !/^[A-Za-z0-9+/]{22}==$/.test(id)) throw new Error('Invalid profile key request');
         if (url.protocol !== 'https:' && !loopback) throw new Error('Profile keys require a secure connection');
-        const name = 'rs2b0t:' + scope + ':' + id;
+        const name = (next ? 'rs2b0t:nextgen:' : 'rs2b0t:') + scope + ':' + id;
         if (action === 'remove') return store.removeItem(name);
         const saved = store.getItem(name);
         if (action === 'read' && !saved) return null;

@@ -6,6 +6,7 @@ import { Execution } from '#/bot/api/execution/Execution.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Game } from '#/bot/api/game/Game.js';
 import { InvItem } from '#/bot/api/inventory/Inventory.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
 import { Sustain } from '#/bot/api/sustain/Sustain.js';
 import { Quests } from '#/bot/api/ui/questlog/Quests.js';
 import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
@@ -107,4 +108,90 @@ test('an unmet quest requirement does not trigger navigation recovery', async ()
     expect(await ClueExecutor.solveHeldClue(log)).toBe('abandon');
     expect(resets).toBe(0);
     expect(walks).toBe(0);
+});
+
+test.each([
+    [3614, 3444, 3459],
+    [3615, 3493, 3471]
+])('clue %i skips navigation recovery until Priest in Peril is complete', async (id, x, z) => {
+    pack = [item(id)];
+    blocked = false;
+    spyOn(reader, 'npcs').mockReturnValue([]);
+    spyOn(Traversal, 'walkResilient').mockImplementation(async () => { walks++; return false; });
+    spyOn(Quests, 'status').mockImplementation(quest => quest === 'Priest in Peril' ? 'inProgress' : 'complete');
+    expect(await ClueExecutor.solveHeldClue(log)).toBe('abandon');
+    expect(logs.some(line => line.includes('Priest in Peril reads inProgress'))).toBe(true);
+    expect(walks).toBe(0);
+    expect(resets).toBe(0);
+
+    spyOn(Quests, 'status').mockReturnValue('complete');
+    spyOn(Traversal, 'walkResilient').mockImplementation(async () => { pending = true; return true; });
+    expect(await ClueExecutor.solveHeldClue(log)).toBe('yield');
+    expect(Traversal.walkResilient).toHaveBeenCalledWith(new Tile(x, z, 0), expect.anything());
+});
+
+test.each([3582, 3584])('%i skips the dig walk and recovery until Priest in Peril is complete', async id => {
+    pack = [item(id), item(952), { ...item(2574), name: 'Sextant' }, { ...item(2575), name: 'Watch' },
+        { ...item(2576), name: 'Chart' }, { ...item(995), name: 'Coins', count: 1000 }];
+    spyOn(Quests, 'status').mockImplementation(quest => quest === 'Priest in Peril' ? 'inProgress' : 'complete');
+    expect(await ClueExecutor.solveHeldClue(log)).toBe('abandon');
+    expect(logs.some(line => line.includes('Priest in Peril reads inProgress'))).toBe(true);
+    expect(walks).toBe(0);
+    expect(Traversal.requestRepath).not.toHaveBeenCalled();
+
+    blocked = false;
+    spyOn(Quests, 'status').mockReturnValue('complete');
+    expect(await ClueExecutor.solveHeldClue(log)).toBe('done');
+    expect(walks).toBe(1);
+});
+
+test('the Crandor dig stops before walking until Dragon Slayer is complete', async () => {
+    pack = [item(2815), item(952), { ...item(2574), name: 'Sextant' }, { ...item(2575), name: 'Watch' },
+        { ...item(2576), name: 'Chart' }, { ...item(995), name: 'Coins', count: 1000 }];
+    spyOn(Quests, 'status').mockImplementation(quest => quest === 'Dragon Slayer' ? 'inProgress' : 'complete');
+    expect(await ClueExecutor.solveHeldClue(log)).toBe('abandon');
+    expect(logs.some(line => line.includes('Dragon Slayer'))).toBe(true);
+    expect(walks).toBe(0);
+    expect(resets).toBe(0);
+
+    blocked = false;
+    spyOn(Quests, 'status').mockReturnValue('complete');
+    expect(await ClueExecutor.solveHeldClue(log)).toBe('done');
+    expect(walks).toBe(1);
+});
+
+test('clue 2805 skips recovery below Agility 10 and digs at 10', async () => {
+    pack = [item(2805), item(952), { ...item(2574), name: 'Sextant' }, { ...item(2575), name: 'Watch' },
+        { ...item(2576), name: 'Chart' }, { ...item(995), name: 'Coins', count: 1000 }];
+    const here = new Tile(2613, 3095);
+    spyOn(Game, 'tile').mockReturnValue(here);
+    spyOn(reader, 'worldTile').mockReturnValue(here);
+    spyOn(Skills, 'level').mockImplementation(skill => skill === 'agility' ? 9 : 60);
+    expect(await ClueExecutor.solveHeldClue(log)).toBe('abandon');
+    expect(logs.some(line => line.includes('Agility 10'))).toBe(true);
+    expect(walks).toBe(0);
+    expect(resets).toBe(0);
+
+    blocked = false;
+    spyOn(Skills, 'level').mockImplementation(skill => skill === 'agility' ? 10 : 60);
+    expect(await ClueExecutor.solveHeldClue(log)).toBe('done');
+    expect(walks).toBe(1);
+});
+
+test('the Baxtorian dig skips recovery until Waterfall Quest is started', async () => {
+    pack = [item(2811), item(952), { ...item(2574), name: 'Sextant' }, { ...item(2575), name: 'Watch' },
+        { ...item(2576), name: 'Chart' }, { ...item(954), name: 'Rope' }];
+    const here = new Tile(2560, 3407);
+    spyOn(Game, 'tile').mockReturnValue(here);
+    spyOn(reader, 'worldTile').mockReturnValue(here);
+    spyOn(Quests, 'status').mockImplementation(quest => quest === 'Waterfall Quest' ? 'notStarted' : 'complete');
+    expect(await ClueExecutor.solveHeldClue(log)).toBe('abandon');
+    expect(logs.some(line => line.includes('Waterfall Quest reads notStarted'))).toBe(true);
+    expect(walks).toBe(0);
+    expect(Traversal.requestRepath).not.toHaveBeenCalled();
+
+    blocked = false;
+    spyOn(Quests, 'status').mockReturnValue('inProgress');
+    expect(await ClueExecutor.solveHeldClue(log)).toBe('done');
+    expect(walks).toBe(1);
 });

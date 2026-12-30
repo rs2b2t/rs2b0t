@@ -4,7 +4,7 @@ import { Execution } from '../../api/execution/Execution.js';
 import { Game } from '../../api/game/Game.js';
 import { Input } from '../../input/Input.js';
 import { Inventory, type InvItem } from '../../api/inventory/Inventory.js';
-import { Bank } from '../../api/bank/Bank.js';
+import { Bank, selectNoteMode } from '../../api/bank/Bank.js';
 import { openBankAccess } from '../../api/bank/Banking.js';
 import { nearestBank, type BankLocation } from '../../api/bank/BankLocations.js';
 import { Skills } from '../../api/skills/Skills.js';
@@ -13,16 +13,7 @@ import { Traversal } from '../../api/walking/Traversal.js';
 import { ScriptRunner } from '../../runtime/ScriptRunner.js';
 import type { SettingsSchema } from '../../runtime/Settings.js';
 import { fmtDuration } from '../../paint/paintLogic.js';
-import {
-    CHISEL_ID,
-    EMPTY_CONFIRMATIONS,
-    EmptyConfirmations,
-    GEM_OPTIONS,
-    eligibleGems,
-    gemByUncutId,
-    opIndex,
-    type GemDef
-} from './GemCutterLogic.js';
+import { CHISEL_ID, EMPTY_CONFIRMATIONS, EmptyConfirmations, GEM_OPTIONS, eligibleGems, gemByUncutId, opIndex, type GemDef } from './GemCutterLogic.js';
 
 const BOOTH = { name: 'Bank booth', op: 'Use-quickly' };
 
@@ -156,7 +147,7 @@ export default class GemCutter extends TaskBot {
 
     /** Why: bank requests are handled in send order, so the deposit-alls, the Withdraw-Alls and the close can all go without a wait between them. */
     async fastBankTrip(): Promise<boolean> {
-        if (!this.fastBank || !Bank.ready()) {
+        if (!this.fastBank || !Bank.ready() || !await selectNoteMode(false)) {
             return false;
         }
         const side = reader.bankSideItems();
@@ -308,9 +299,7 @@ class Cut implements Task {
         if (Bank.isOpen()) {
             return false;
         }
-        // Cutting needs both a chisel and an eligible gem.
-        const chisel = Inventory.items().find(i => i.id === CHISEL_ID);
-        return chisel !== null && this.bot.peekCuttable() !== null;
+        return Inventory.countById(CHISEL_ID) > 0 && this.bot.peekCuttable() !== null;
     }
 
     async execute(): Promise<void> {
@@ -347,9 +336,8 @@ class Cut implements Task {
             chisel.useOn(targetItem); // queue without waiting
         }
 
-        // Why: waiting only on XP timed out for the full 3 s when the last burst landed after the final gem converted, so also settle when no uncut gems remain.
         await Execution.delayUntil(
-            () => Skills.xp('crafting') > startXp || this.bot.countEligibleUncuts() === 0,
+            () => Skills.xp('crafting') > startXp || Inventory.countById(targetGem.uncutId) === 0,
             3000
         );
 
@@ -360,7 +348,7 @@ class Cut implements Task {
         if (this.bot.countEligibleUncuts() === 0) {
             return;
         }
-        await Execution.delayTicks(1);
+        if (this.bot.countEligibleUncuts()) await Execution.delayTicks(1);
     }
 }
 
@@ -368,7 +356,7 @@ class BankTrip implements Task {
     constructor(private bot: GemCutter) {}
 
     validate(): boolean {
-        return this.bot.countEligibleUncuts() === 0;
+        return Bank.isOpen() || !Inventory.countById(CHISEL_ID) || !this.bot.countEligibleUncuts();
     }
 
     async execute(): Promise<void> {
@@ -419,10 +407,9 @@ class BankTrip implements Task {
         // 1. Deposit everything EXCEPT chisel
         this.bot.log('depositing inventory (keeping chisel)');
         const occupied = Inventory.used();
-        await Bank.depositAllMatching((_name, id) => id !== CHISEL_ID);
+        await Bank.depositAllMatching((_name, id) => id !== CHISEL_ID, undefined, 5);
         const deposited = occupied - Inventory.used();
 
-        // 2. Ensure we have a chisel
         if (Inventory.countById(CHISEL_ID) === 0) {
             this.bot.log('withdrawing chisel');
             if (Bank.countById(CHISEL_ID) === 0) {
@@ -433,7 +420,6 @@ class BankTrip implements Task {
             this.bot.log('got chisel');
         }
 
-        // 3. Withdraw gems; each gem needs EMPTY_CONFIRMATIONS settled trips with no stock before it is retired.
         let withdrew = 0;
         for (const gem of this.bot.targets()) {
             if (!Bank.ready() || Inventory.free() <= 0) break;
@@ -444,7 +430,7 @@ class BankTrip implements Task {
             const want = Inventory.free();
             const before = Inventory.countById(gem.uncutId);
             this.bot.log(`trying to withdraw ${want} ${gem.name} (have ${before})`);
-            if (!(await Bank.withdrawXById(gem.uncutId, want))) {
+            if (!(await Bank.withdrawLoad(gem.uncutId))) {
                 this.bot.log(`withdraw ${gem.name} did not complete, retrying next trip`);
                 // Why: stock is visible, so a rejected withdraw is not evidence the gem is empty.
                 this.bot.notePresent(gem);

@@ -6,11 +6,13 @@ import { QUEST_FOOD_ITEMS, questFoodNames } from '../../food.js';
 import { TAVERLEY_FOODS, taverleySupplies } from './supplies.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { BARCRAWL_CARD, BARCRAWL_GP } from '../../barcrawl/BarcrawlLogic.js';
+import { AFTER_HORROR_KEEP } from '../fightarena/index.js';
 import {
     ANTIPOISON_DOSES, ANTIPOISON_GP, CAGE_ID, CAGE_NAME, EVERY_CAGE, EVERY_SCORPION, SC_ID, SC_ITEM,
     SC_STAGE, SC_TILE, SCORPION_LABEL, THORMAC, caughtIn
 } from './areas.js';
 import { readScorpionProgress } from './journal.js';
+import { leaveDeepDungeon } from './dungeon.js';
 import { CATCH_LEG, askTheSeer } from './legs.js';
 import { FOOD_FLOAT } from '../../food.js';
 import { bankedId, heldId } from '../../engine/snapshotItems.js';
@@ -115,8 +117,10 @@ export const scorpcatcher: QuestModule = {
     // Why: the 10-bar barcrawl is the only way past the outpost gate and the Karamja antipoison is 2 ferry fares on top, both from the engine's coin float.
     coinFloat: Math.max(1000, BARCRAWL_GP * 2 + ANTIPOISON_GP),
     tools: [CAGE_NAME, SC_ITEM.DUSTY_KEY, SC_ITEM.JAIL_KEY, BARCRAWL_CARD, ...ANTIPOISON_DOSES],
+    fullBankKeep: AFTER_HORROR_KEEP,
     sustain: { foods: TAVERLEY_FOODS, eatBelowHp: 0.6 },
     readProgress: readScorpionProgress,
+    exit: leaveDeepDungeon,
     warnReadiness,
     decide
 };
