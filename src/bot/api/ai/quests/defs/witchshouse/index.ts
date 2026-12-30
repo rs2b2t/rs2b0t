@@ -3,7 +3,7 @@ import { prepareStrikes, STRIKE_CASTS, STRIKE_RUNES } from '../../strike.js';
 import { questRecord } from '../../data/quests.js';
 import { bankedId, heldId, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
 import { FALADOR_WEST_BANK, BOY, EXPERIMENT_NAMES, FIRE_STAVES, SHOP_GP, THESSALIA, WH_NAME, WH_OBJ, WYDIN, ZAFF, inGarden, inShed } from './areas.js';
-import { fountainKey, killExperiment, takeBall, leaveGarden } from './garden.js';
+import { fountainKey, killExperiment, takeBall, leaveGarden, WH_FOOD_RESERVE, WH_FOODS } from './garden.js';
 import { diaryWanted, dropStaleMagnet, fetchDiary, fetchMagnet, readDiary, takeDoorKey, unlockBackDoor } from './house.js';
 import { WH_STAGE, readWitchsHouseProgress } from './journal.js';
 
@@ -11,8 +11,6 @@ export { WH_STAGE, parseWitchsHouseJournal, readWitchsHouseProgress } from './jo
 export { WH_OBJ, WH_TILE, inGarden, inShed } from './areas.js';
 export { DiaryState, resetDiaryState } from './house.js';
 
-/** The 4 forms carry 144 hitpoints between them, more than the 8-piece default covers. */
-const WH_FOOD = 12;
 const STAFF_GP = 2000;
 const KEEP = ['door key', 'key', 'magnet', 'cheese', 'ball', 'diary', 'leather gloves', 'coins', ...STRIKE_RUNES, ...FIRE_STAVES.map(staff => staff.name.toLowerCase())];
 
@@ -129,12 +127,12 @@ export const witchshouse: QuestModule = {
     record: questRecord('ball'),
     bank: FALADOR_WEST_BANK,
     pray: { protect: 'melee', potions: 2 },
-    food: WH_FOOD,
+    food: WH_FOOD_RESERVE,
     foodReady: snap => (snap.progress?.stage ?? snap.stage ?? 0) >= WH_STAGE.DEFEATED || (fireStaff(snap) === null && prepareStrikes(snap, [], [...snap.worn]) === null),
     grind: [...EXPERIMENT_NAMES],
     tools: KEEP,
     readProgress: readWitchsHouseProgress,
-    sustain: { foods: ['Lobster', 'Swordfish', 'Trout'], eatBelowHp: 0.6 },
+    sustain: { foods: WH_FOODS, eatBelowHp: 0.6 },
     // Why: neither spawns anywhere and the record calls both acquirable, so with an empty bank the engine had no route to either and blocked the quest.
     gather: {
         'cheese': (_snap, need) => ({ kind: 'buy', item: WH_NAME.CHEESE, qty: need, shop: WYDIN, estGp: SHOP_GP }),

@@ -4,7 +4,7 @@ import { TaskBot, type Task } from '../../api/bot/Bot.js';
 import { Execution } from '../../api/execution/Execution.js';
 import { Game, waitForPlayerTile } from '../../api/game/Game.js';
 import { Inventory } from '../../api/inventory/Inventory.js';
-import { liveCatalog, notedId as catalogNotedId } from '../../api/market/catalog.js';
+import { ambiguousItemName, liveCatalog, notedId as catalogNotedId, resolveByName, unnotedId } from '../../api/market/catalog.js';
 import { Players } from '../../api/players/Players.js';
 import { ContinueDialog } from '../../api/tasks/ContinueDialog.js';
 import { Trade } from '../../api/trade/Trade.js';
@@ -297,8 +297,19 @@ export default class MuleDepot extends TaskBot implements MuleDepotContext {
         for (const problem of problems) {
             this.log(`MuleDepot: loadout line ${problem.line} (${problem.raw}) — ${problem.reason}`);
         }
-        this.lines = lines;
-        this.batches = planDeliveries(lines, slotsForLoadoutLine, this.slotWidth);
+        const catalog = liveCatalog();
+        const resolved = new Map<string, LoadoutLine>();
+        for (const line of lines) {
+            const matches = line.id < 0 ? resolveByName(catalog, line.name, { exactOnly: true }) : [];
+            if (matches.length > 1 || (line.id < 0 && ambiguousItemName(line.name))) throw new Error(`MuleDepot: ambiguous item '${line.name}', use the item ID`);
+            const id = unnotedId(catalog, matches[0]?.id ?? line.id);
+            const key = id < 0 ? lineKey(line) : `#${id}`;
+            const previous = resolved.get(key);
+            if (previous) previous.quantity += line.quantity;
+            else resolved.set(key, { ...line, id });
+        }
+        this.lines = [...resolved.values()];
+        this.batches = planDeliveries(this.lines, slotsForLoadoutLine, this.slotWidth);
     }
 
     private describeRole(): string {
@@ -401,65 +412,31 @@ export default class MuleDepot extends TaskBot implements MuleDepotContext {
         return planWithdrawal(this.items, bankRows(), this.packFree(), notedIds());
     }
 
-    /** How much of a line the pack holds, noted and unnoted, since note mode decides which arrives. */
-    private heldOf(line: DeliveryLine): { unnoted: number; noted: number; notedId: number } {
-        // Why: a name-only loadout line carries no id, so it is counted by name and given the id
-        // of the slot it sits in, or it reads as holding nothing and stakes nothing.
-        if (line.id < 0) {
-            const slot = Inventory.items().find(item => (item.name ?? '').toLowerCase() === line.name.toLowerCase());
-            return {
-                unnoted: line.name.length > 0 ? Inventory.count(line.name) : 0,
-                noted: 0,
-                notedId: slot?.id ?? -1
-            };
-        }
-        const catalog = liveCatalog();
-        const noted = catalogNotedId(catalog, line.id);
-        return {
-            unnoted: Inventory.countById(line.id),
-            noted: noted === null ? 0 : Inventory.countById(noted),
-            notedId: noted ?? line.id
-        };
+    private matchesLine(line: DeliveryLine, item: { id: number; name: string | null }): boolean {
+        if (line.id < 0) return item.name?.toLowerCase() === line.name.toLowerCase();
+        return unnotedId(liveCatalog(), item.id) === line.id;
     }
 
-    /**
-     * The batch trimmed to what the pack holds. Why: staking more than is carried has the window
-     * refuse the offer, leaving the loop offering into a window that never opens.
-     */
     loadoutInPack(): DeliveryLine[] {
         const batch = this.currentBatch();
-        if (!batch) {
-            return [];
-        }
+        if (!batch) return [];
+        const pack = Inventory.items();
         const out: DeliveryLine[] = [];
         for (const line of batch.lines) {
-            const held = this.heldOf(line);
-            const quantity = Math.min(line.quantity, held.unnoted + held.noted);
-            if (quantity < 1) {
-                continue;
+            let remaining = line.quantity;
+            const stacks = new Map<number, DeliveryLine>();
+            for (const item of pack) {
+                if (!item.name || !this.matchesLine(line, item)) continue;
+                const stack = stacks.get(item.id) ?? { id: item.id, name: item.name, quantity: 0 };
+                const take = Math.min(remaining, item.count);
+                stack.quantity += take;
+                stacks.set(item.id, stack);
+                remaining -= take;
+                if (!remaining) break;
             }
-            // Why: an id-only line carries no name, and an offer click can only be aimed by the name
-            // the client shows, so take both off whichever form the pack holds.
-            const packId = held.noted > 0 ? held.notedId : line.id;
-            const name = line.name.length > 0
-                ? line.name
-                : Inventory.items().find(item => item.id === packId)?.name ?? '';
-            out.push({ id: packId, name, quantity });
+            out.push(...stacks.values());
         }
         return out;
-    }
-
-    /** How much of a line is already on our side of the open trade, if there is one. */
-    private offeredOf(line: DeliveryLine): number {
-        if (!Trade.active()) {
-            return 0;
-        }
-        return Trade.myOffer().reduce((sum, offer) => {
-            const matches = line.name.length > 0
-                ? (offer.name ?? '').toLowerCase() === line.name.toLowerCase()
-                : offer.id === line.id;
-            return sum + (matches ? Math.max(1, offer.count) : 0);
-        }, 0);
     }
 
     isPartner(name: string | null): boolean {
@@ -540,12 +517,9 @@ export default class MuleDepot extends TaskBot implements MuleDepotContext {
             return [];
         }
         const wanted = batch.lines.filter(line => !this.unavailable.has(lineKey(line)));
-        return shortfallFor(wanted, line => {
-            const held = this.heldOf(line);
-            // Why: staking takes the goods out of the pack, so a batch that is already up must still
-            // count as complete or the supplier declines the window it just opened.
-            return held.unnoted + held.noted + this.offeredOf(line);
-        });
+        const items = [...Inventory.items(), ...(Trade.active() ? Trade.myOffer() : [])];
+        return shortfallFor(wanted, line => items.reduce((sum, item) =>
+            this.matchesLine(line, item) ? sum + Math.max(1, item.count) : sum, 0));
     }
 
     batchComplete(): boolean {
@@ -574,7 +548,8 @@ export default class MuleDepot extends TaskBot implements MuleDepotContext {
         }
         const delivered = this.delivered.get(client) ?? new Map<string, number>();
         for (const line of this.pendingDelivery) {
-            const key = lineKey(line);
+            const requested = this.currentBatch()?.lines.find(request => this.matchesLine(request, line));
+            const key = lineKey(requested ?? line);
             delivered.set(key, (delivered.get(key) ?? 0) + line.quantity);
         }
         this.delivered.set(client, delivered);

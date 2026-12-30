@@ -1,8 +1,15 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 
 import { QUESTS } from '#/bot/api/ai/quests/data/quests.js';
 import { QUEST_DEFS, defById } from '#/bot/api/ai/quests/defs/index.js';
-import { HERO_ID } from '#/bot/api/ai/quests/defs/heroquest/areas.js';
+import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { Game } from '#/bot/api/game/Game.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { EventSignal } from '#/bot/api/execution/EventSignal.js';
+import { Inventory } from '#/bot/api/inventory/Inventory.js';
+import { Reach } from '#/bot/api/walking/Reach.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { HERO_ID, HERO_NPC, HERO_TILE } from '#/bot/api/ai/quests/defs/heroquest/areas.js';
 import { HeroConfig, resetHeroGangCache } from '#/bot/api/ai/quests/defs/heroquest/config.js';
 import { decide, heroquest, inSealedPocket } from '#/bot/api/ai/quests/defs/heroquest/index.js';
 import { HERO_STAGE } from '#/bot/api/ai/quests/defs/heroquest/journal.js';
@@ -37,6 +44,8 @@ function kitted(gang: 'phoenix' | 'blackarm'): Map<number, number> {
 afterEach(() => {
     ArravConfig.gang = 'random';
     HeroConfig.partner = '';
+    HeroConfig.partnerStage = undefined;
+    HeroConfig.partnerHasKey = undefined;
     resetHeroGangCache();
 });
 
@@ -97,9 +106,11 @@ describe("hero's quest decide", () => {
         expect(step).toMatchObject({ kind: 'custom' });
     });
 
-    test('without a partner the armband stalls with a readable reason', () => {
-        withGang('blackarm');
-        const step = decide(snap({ stage: HERO_STAGE.BLACKARM_ARMBAND }));
+    test('without a partner a kitted Phoenix waits for the spare key', () => {
+        const step = decide(snap({
+            stage: HERO_STAGE.PHOENIX_CHARLIE,
+            wornIds: new Set([HERO_ID.OAK_LONGBOW, HERO_ID.STEEL_ARROW])
+        }));
         expect(step).toMatchObject({ kind: 'wait' });
         expect((step as { reason: string }).reason).toContain('heroPartner');
     });
@@ -166,6 +177,31 @@ describe("hero's quest gang branches", () => {
         expect(step).toMatchObject({ kind: 'custom' });
     });
 
+    test('Black Arm resumes the lure after a restart when Phoenix already has the key', () => {
+        HeroConfig.partner = 'Zarldaer';
+        HeroConfig.partnerStage = HERO_STAGE.PHOENIX_CHARLIE;
+        HeroConfig.partnerHasKey = true;
+        expect(decide(snap({ stage: HERO_STAGE.BLACKARM_PAPERS_GIVEN }))).toMatchObject({
+            kind: 'custom', name: 'lure Grip to the arrow slit for the rival'
+        });
+    });
+
+    test('Black Arm uses a banked spare before asking Grip for a duplicate', () => {
+        HeroConfig.partner = 'Zarldaer';
+        const state = { stage: HERO_STAGE.BLACKARM_PAPERS_GIVEN, bankIds: new Map([[1586, 1]]) };
+        expect(decide(snap(state))).toMatchObject({ kind: 'withdraw', items: [{ id: 1586, qty: 1 }] });
+        HeroConfig.partnerHasKey = true;
+        expect(decide(snap(state))).toMatchObject({ name: 'lure Grip to the arrow slit for the rival' });
+    });
+
+    test('the keyring takes priority over handing out a second spare', () => {
+        HeroConfig.partner = 'Zarldaer';
+        const state = { stage: HERO_STAGE.BLACKARM_PAPERS_GIVEN, invIds: new Map([[1586, 1]]) };
+        expect(decide(snap({ ...state, bankIds: new Map([[1588, 1]]) }))).toMatchObject({ kind: 'withdraw', items: [{ id: 1588 }] });
+        state.invIds.set(1588, 1);
+        expect(decide(snap(state))).toMatchObject({ name: 'open the treasure room and the chest' });
+    });
+
     test('the Black Arm bot hands the spare key over the moment Grip gives it', () => {
         withGang('blackarm');
         HeroConfig.partner = 'rival';
@@ -197,6 +233,21 @@ describe("hero's quest gang branches", () => {
         });
         expect(decide(snap({ ...state, tile: { x: 2788, z: 3189, level: 0 } }))).toMatchObject({
             kind: 'withdraw', items: [{ id: HERO_ID.STEEL_ARROW }]
+        });
+    });
+
+    test('Phoenix withdraws its banked key before asking the rival for another', () => {
+        HeroConfig.partner = 'rival';
+        const state = {
+            stage: HERO_STAGE.PHOENIX_CHARLIE,
+            wornIds: new Set([HERO_ID.OAK_LONGBOW, HERO_ID.STEEL_ARROW]),
+            bankIds: new Map([[HERO_ID.MISC_KEY, 1], [HERO_ID.CANDLESTICK, 1]])
+        };
+        expect(decide(snap({ ...state, tile: { x: 2793, z: 3180, level: 0 } }))).toMatchObject({
+            kind: 'withdraw', items: [{ id: HERO_ID.MISC_KEY, qty: 1 }]
+        });
+        expect(decide(snap({ ...state, tile: { x: 2788, z: 3190, level: 0 } }))).toMatchObject({
+            kind: 'custom', name: 'leave the sealed Brimhaven pocket'
         });
     });
 
@@ -244,6 +295,34 @@ describe("hero's quest gang branches", () => {
 });
 
 describe("Hero's Quest after the candlestick trade", () => {
+    test.each([
+        { stage: HERO_STAGE.BLACKARM_ARMBAND, partner: 'New York', npc: 'Katrine' },
+        { stage: HERO_STAGE.BLACKARM_ARMBAND, partner: '', npc: 'Katrine' },
+        { stage: HERO_STAGE.PHOENIX_ARMBAND, partner: '', npc: 'Straven' }
+    ])('reclaims a lost armband from $npc at stage $stage with partner "$partner"', async ({ stage, partner, npc }) => {
+        HeroConfig.partner = partner;
+        const tile = stage === HERO_STAGE.BLACKARM_ARMBAND ? { x: 3012, z: 3355, level: 0 } : { x: 3246, z: 9780, level: 0 };
+        const invIds = new Map<number, number>([[HERO_ID.COINS, 10_000]]);
+        const step = decide(snap({ stage, tile, invIds }));
+        expect(step).toMatchObject({ kind: 'custom' });
+        if (step.kind !== 'custom') throw new Error('expected armband recovery');
+        expect(step.cooperative).toBeFalsy();
+        try {
+            spyOn(Game, 'tile').mockReturnValue(tile);
+            spyOn(Traversal, 'walkResilient').mockResolvedValue(true);
+            spyOn(Inventory, 'countById').mockImplementation(id => invIds.get(id) ?? 0);
+            spyOn(Reach, 'npcDialog').mockImplementation(async ({ name }) => {
+                expect(name).toBe(npc);
+                invIds.set(HERO_ID.ARMBAND, 1);
+                return 'done';
+            });
+            expect(await step.run(() => {})).toBe(true);
+            expect(invIds.get(HERO_ID.ARMBAND)).toBe(1);
+        } finally {
+            mock.restore();
+        }
+    });
+
     test.each([
         { setting: 'phoenix', stage: HERO_STAGE.BLACKARM_LOOTED, name: 'give Katrine the candlestick' },
         { setting: 'blackarm', stage: HERO_STAGE.PHOENIX_KILLED_GRIP, name: 'give Straven the candlestick' }
@@ -342,4 +421,68 @@ describe("hero's quest module", () => {
         HeroConfig.partner = 'rival';
         expect(heroquest.warnReadiness?.()).toBeNull();
     });
+});
+
+test('Black Arm keeps both candlesticks available when the partner goes offline', () => {
+    expect(decide(snap({ stage: HERO_STAGE.BLACKARM_LOOTED, invIds: new Map([[1577, 2]]) })))
+        .toMatchObject({ kind: 'wait', cooperative: true });
+});
+
+test('a spare key waits for an available Phoenix before luring Grip', () => {
+    expect(decide(snap({ stage: HERO_STAGE.BLACKARM_PAPERS_GIVEN, invIds: new Map([[1586, 1]]) })))
+        .toMatchObject({ kind: 'wait', cooperative: true });
+});
+
+test('Black Arm can still loot with the keyring when the sniper has left', () => {
+    expect(decide(snap({ stage: HERO_STAGE.BLACKARM_PAPERS_GIVEN, invIds: new Map([[1588, 1]]) })))
+        .toMatchObject({ name: 'open the treasure room and the chest' });
+});
+
+test('a replacement Phoenix receives a spare key, a lure and only then the extra candlestick', () => {
+    HeroConfig.partner = 'New York';
+    HeroConfig.partnerStage = HERO_STAGE.PHOENIX_CHARLIE;
+    HeroConfig.partnerHasKey = false;
+    const invIds = new Map<number, number>([[HERO_ID.CANDLESTICK, 2], [HERO_ID.GRIP_KEYS, 1]]);
+    const stage = HERO_STAGE.BLACKARM_LOOTED;
+    expect(decide(snap({ stage, invIds, bankIds: new Map([[HERO_ID.MISC_KEY, 1]]) }))).toMatchObject({
+        kind: 'withdraw', items: [{ id: HERO_ID.MISC_KEY, qty: 1 }]
+    });
+    invIds.set(HERO_ID.MISC_KEY, 1);
+    expect(decide(snap({ stage, invIds }))).toMatchObject({ name: 'give-key with New York' });
+    invIds.delete(HERO_ID.MISC_KEY);
+    HeroConfig.partnerHasKey = true;
+    expect(decide(snap({ stage, invIds }))).toMatchObject({ cooperative: true, name: 'lure Grip for the replacement Phoenix' });
+    HeroConfig.partnerStage = HERO_STAGE.PHOENIX_KILLED_GRIP;
+    expect(decide(snap({ stage, invIds }))).toMatchObject({ name: 'give-candlestick with New York' });
+    invIds.set(HERO_ID.CANDLESTICK, 1);
+    expect(decide(snap({ stage, invIds }))).toMatchObject({ name: 'give Katrine the candlestick' });
+});
+
+test('a helper carrying an old keyring stays at the cabinet until the new shooter gets credit', async () => {
+    HeroConfig.partner = 'New York';
+    HeroConfig.partnerStage = HERO_STAGE.PHOENIX_CHARLIE;
+    HeroConfig.partnerHasKey = true;
+    const step = decide(snap({
+        stage: HERO_STAGE.BLACKARM_LOOTED, tile: HERO_TILE.CABINET_STAND,
+        invIds: new Map([[HERO_ID.CANDLESTICK, 2], [HERO_ID.GRIP_KEYS, 1]])
+    }));
+    if (step.kind !== 'custom') throw new Error('expected the lure');
+    try {
+        spyOn(Game, 'tile').mockReturnValue(HERO_TILE.CABINET_STAND);
+        spyOn(EventSignal, 'pending').mockReturnValue(false);
+        spyOn(Inventory, 'countById').mockImplementation(id => id === HERO_ID.GRIP_KEYS ? 1 : 0);
+        spyOn(reader, 'npcs').mockReturnValue([{ id: HERO_NPC.GRIP, name: 'Grip', index: 7, size: 1, anim: -1, level: 26,
+            tile: HERO_TILE.GRIP_LURE, distance: 2, faceEntity: -1, inCombat: false, health: 20, totalHealth: 20, ops: [] }]);
+        const walk = spyOn(Traversal, 'walkResilient').mockResolvedValue(true);
+        const wait = spyOn(Execution, 'delayUntil').mockImplementation(async check => {
+            expect(check()).toBe(false);
+            HeroConfig.partnerStage = HERO_STAGE.PHOENIX_KILLED_GRIP;
+            return check();
+        });
+        expect(await step.run(() => {})).toBe(true);
+        expect(walk).toHaveBeenCalledTimes(1);
+        expect(wait).toHaveBeenCalledTimes(1);
+    } finally {
+        mock.restore();
+    }
 });

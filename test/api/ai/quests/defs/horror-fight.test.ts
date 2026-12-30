@@ -13,7 +13,7 @@ import { item } from '../startup-bank.fixture.js';
 
 afterEach(() => mock.restore());
 
-function cavern() {
+function cavern(magic = 60) {
     const state = { points: 30, hp: 35, overhead: '', npc: 0, tick: 10 };
     const ops: string[] = [];
     spyOn(Game, 'openSideTab').mockResolvedValue(true);
@@ -22,7 +22,7 @@ function cavern() {
     spyOn(Traversal, 'walkResilient').mockResolvedValue(true);
     spyOn(Execution, 'delayTicks').mockResolvedValue();
     spyOn(Execution, 'delayUntilTicks').mockImplementation(async done => done());
-    spyOn(Skills, 'level').mockReturnValue(60);
+    spyOn(Skills, 'level').mockImplementation(skill => skill === 'magic' ? magic : 60);
     spyOn(Skills, 'effective').mockImplementation(skill => skill === 'prayer' ? state.points : state.hp);
     spyOn(Prayer, 'active').mockImplementation(name => state.overhead === name);
     spyOn(Prayer, 'set').mockImplementation(async (name, on) => {
@@ -71,19 +71,25 @@ test('holds off summoning when carried doses cannot fill the bar', async () => {
     expect(talk).not.toHaveBeenCalled();
 });
 
-test('switches from Melee to Missiles and refills as soon as the junior dies', async () => {
-    const { state, ops } = cavern();
+test.each([
+    { magic: 16, spell: 'Wind strike' },
+    { magic: 17, spell: 'Wind bolt' },
+    { magic: 31, spell: 'Wind bolt' },
+    { magic: 41, spell: 'Wind blast' },
+    { magic: 60, spell: 'Wind blast' }
+])('casts %j and switches to Missiles with full prayer when the junior dies', async ({ magic, spell }) => {
+    const { state, ops } = cavern(magic);
     state.npc = 1347;
     state.hp = 60;
     state.points = 60;
-    spyOn(Game, 'castOnNpc').mockImplementation(async spell => {
-        ops.push(spell);
+    spyOn(Game, 'castOnNpc').mockImplementation(async cast => {
+        ops.push(cast);
         state.npc = 1351;
         state.points = 51;
         return true;
     });
     expect(await fightJunior(() => {})).toBe(true);
-    expect(ops).toEqual(['protect from melee', 'Wind blast', 'protect from missiles', 'Drink Prayer potion(3)']);
+    expect(ops).toEqual(['protect from melee', spell, 'protect from missiles', 'Drink Prayer potion(3)']);
     expect(state.points).toBe(60);
     expect(state.overhead).toBe('protect from missiles');
 });

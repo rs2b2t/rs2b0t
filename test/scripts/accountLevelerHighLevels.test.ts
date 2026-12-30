@@ -36,10 +36,10 @@ const methodCases: [string, string, Record<string, unknown>][] = [
     ['cooking', 'CookBot', { fish: 'Raw swordfish' }],
     ['crafting', 'LeatherCrafter', { leatherType: 'Hard leather' }],
     ['smithing', 'SmithingBot', { bar: 'Steel', product: 'Platebody' }],
-    ['herblore', 'PotionMaker', { herb: 'Kwuarm', secondary: 'Limpwurt root' }],
+    ['herblore', 'PotionMaker', { potion: 'Super strength' }],
     ['prayer', 'BoneBurier', { boneName: 'Dragon bones' }],
     ['thieving', 'ArdyThiever', { thieveTarget: 'Knight of Ardougne' }],
-    ['agility', 'WildyAgility', {}],
+    ['agility', 'EdgevilleMonkeyBars', {}],
     ['runecraft', 'JiveRC', { rune: 'Law runes', mode: 'Solo' }]
 ];
 
@@ -80,6 +80,23 @@ test('stocked gold and gauntlets do not replace steel platebodies', () => {
     expect(plan.needs).toContainEqual({ item: 'Steel bar', count: 25, minimum: 5 });
 });
 
+test('crafting 29 falls back to spinning flax when the last skill cannot source gold bars', () => {
+    const s = snapshot();
+    s.target = 30;
+    Object.assign(s.levels, { crafting: 29, smithing: 30, mining: 30 });
+    delete s.stock['hard leather'];
+    Object.assign(s.stock, { sapphire: 1, 'amulet mould': 1 });
+    const memory = emptyMemory();
+    expect(planNext(s, memory, () => 0)).toMatchObject({ kind: 'activity', queue: [{
+        script: 'FlaxAIO', objective: 'crafting', settings: { picking: true, spinning: true },
+        travel: { x: 2725, z: 3493 }, needs: [{ item: 'Coins', count: 200, carry: 200 }]
+    }] });
+    s.marketItem = need => need.item === 'Gold bar' ? 2357 : undefined;
+    expect(planNext(s, memory, () => 0)).toMatchObject({ plan: { script: 'SeersMarket', output: { item: 'Gold bar' } } });
+    s.stock['gold bar'] = 1;
+    expect(planNext(s, memory, () => 0)).toMatchObject({ plan: { script: 'JiveCrafting', settings: { product: 'Sapphire amulet' } } });
+});
+
 test('combat 109 with crafting 56 sources gold after the leather market misses', () => {
     const s = snapshot();
     Object.assign(s.levels, { attack: 90, strength: 90, defence: 85, hitpoints: 90, prayer: 56, crafting: 56 });
@@ -100,6 +117,64 @@ test('combat 109 with crafting 56 sources gold after the leather market misses',
     expect(resolve()).toMatchObject({ plan: { script: 'SeersMarket', output: { item: 'Gold bar' } } });
     s.stock['cowhide'] = 26;
     expect(resolve()).toMatchObject({ plan: { script: 'TannerBot', settings: { hideType: 'Hard leather' } } });
+});
+
+test.each([
+    { emeralds: 0, count: 27 },
+    { emeralds: 13, count: 13 }
+])('crafting skips a crowded gold mine but can still smelt $count banked ore', ({ emeralds, count }) => {
+    const s = snapshot();
+    for (const skill of enabledSkills) s.levels[skill] = 70;
+    s.levels.crafting = 56;
+    s.levels.agility = 60;
+    s.stock.emerald = emeralds;
+    delete s.stock['hard leather'];
+    const memory = emptyMemory();
+    memory.objective = 'crafting';
+    memory.cooldowns['crowd:2733,3224,0'] = s.now + 30 * 60000;
+    expect(planNext(s, memory, () => 0)).toMatchObject({ kind: 'activity', plan: { objective: 'agility' } });
+    memory.cooldowns['crowd:3121,9964,0'] = s.now + 30 * 60000;
+    expect(planNext(s, memory, () => 0)).toMatchObject({ kind: 'blocked', reason: expect.stringContaining('crowd cooldown at North Brimhaven Mine') });
+    s.stock['gold ore'] = count;
+    expect(planNext(s, memory, () => 0)).toMatchObject({ plan: { script: 'SmelterBot', settings: { bar: 'Gold' } } });
+});
+
+test.each(['emerald', 'ruby'])('crafting %s amulets resumes mining when the North Brimhaven cooldown expires', gem => {
+    const s = snapshot();
+    for (const skill of enabledSkills) s.levels[skill] = 70;
+    s.levels.crafting = 56;
+    s.stock = { coins: 100000, 'rune pickaxe': 1, [gem]: 13 };
+    const memory = emptyMemory();
+    memory.cooldowns['crowd:2733,3224,0'] = s.now + 30 * 60000;
+    expect(planNext(s, memory, () => 0).kind).toBe('blocked');
+    s.now += 30 * 60000;
+    expect(planNext(s, memory, () => 0)).toMatchObject({ kind: 'activity', queue: [
+        { id: 'mine-gold-north-brimhaven-mine', output: { item: 'Gold ore', count: 13 } },
+        { script: 'SmelterBot', label: 'smelt gold at Al Kharid' },
+        { id: `craft-${gem}-amulet`, script: 'JiveCrafting', objective: 'crafting' }
+    ] });
+});
+
+test('combat 60 can finish early crafting after Seers runs out of cowhides', () => {
+    const s = snapshot();
+    s.target = 30;
+    Object.assign(s.levels, { attack: 49, strength: 49, defence: 49, hitpoints: 49, prayer: 30, crafting: 1, mining: 30, smithing: 30 });
+    const memory = emptyMemory();
+    const next = () => planNext(s, memory, () => 0);
+    s.marketItem = need => need.item === 'Cowhide' ? 1739 : undefined;
+    expect(next()).toMatchObject({ plan: { id: 'seers-market-1739', objective: 'crafting' } });
+    s.marketItem = () => undefined;
+    expect(next()).toMatchObject({ kind: 'activity', queue: [
+        { script: 'AutoFighter', settings: { target: 'Cow' }, output: { item: 'Cowhide', count: 26 } },
+        { script: 'TannerBot', settings: { hideType: 'Soft leather' } },
+        { script: 'LeatherCrafter', prerequisiteLevels: { crafting: 10 } }
+    ] });
+    s.levels.crafting = 9;
+    expect(next()).toMatchObject({ plan: { output: { item: 'Cowhide', count: 26 } } });
+    expect(producer(s, 'economy', { item: 'Cowhide', count: 1000 }, memory, () => 0)).toBeNull();
+    s.levels.crafting = 10;
+    expect(next()).toMatchObject({ plan: { script: 'FlaxAIO' } });
+    expect(producer(s, 'crafting', { item: 'Cowhide', count: 26 }, memory, () => 0)).toBeNull();
 });
 
 test('cowhide collection stops at combat 60 even when gold cannot be sourced', () => {

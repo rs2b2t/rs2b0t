@@ -1,3 +1,4 @@
+import { TRIP_COINS } from '../BrimhavenAgility/BrimhavenAgilityLogic.js';
 import { BARCRAWL_CARD, BARCRAWL_GP, GUARD_TILE } from '../../api/ai/quests/barcrawl/BarcrawlLogic.js';
 import { xpAtLevel } from '../../paint/levelProgress.js';
 import { OUTPOST_MIN_AGILITY } from '../BarbarianAgility/BarbarianAgilityLogic.js';
@@ -64,11 +65,20 @@ const COURSES: readonly Course[] = [
                 ...(!s.barcrawlDone && stockOf(s, BARCRAWL_CARD) > 0 ? [{ item: BARCRAWL_CARD, count: 1, carry: 1 }] : [])]
         })
     },
+    {
+        id: 'brimhaven-agility',
+        level: 15,
+        open: () => true,
+        plan: (_, food) => ({
+            script: 'BrimhavenAgility', settings: { foodWithdraw: 12, loadout: '' },
+            needs: [meals(food, 12), { item: 'Coins', count: TRIP_COINS, carry: TRIP_COINS }]
+        })
+    },
     GNOME
 ];
 
 /** Ids of the courses that are left alone after failing. The Gnome course is what they fall back to, so it never is. */
-export const RESTING_COURSES: ReadonlySet<string> = new Set(COURSES.filter(course => course !== GNOME).map(course => course.id));
+export const RESTING_COURSES: ReadonlySet<string> = new Set(COURSES.filter(course => course !== GNOME && course.id !== 'brimhaven-agility').map(course => course.id));
 
 /** The best course the character may enter, trained until a better one is due. */
 export function agilityPlan(s: LevelerSnapshot, objective: string, memory: SessionMemory): ActivityPlan {
@@ -78,7 +88,7 @@ export function agilityPlan(s: LevelerSnapshot, objective: string, memory: Sessi
     const ready = (course: Course): boolean => level >= course.level && !(memory.cooldowns[course.id] > s.now) && !crowdBlocked(draw(course), memory, s.now);
 
     const open = COURSES.filter(course => course.open(s));
-    const chosen = open.find(course => course === GNOME || ready(course))!;
+    const chosen = open.find(course => course === GNOME || (course.id === 'brimhaven-agility' && level >= 15) || ready(course))!;
     // Why: a better course that only rests is looked at again on every level.
     const next = Math.min(...open.slice(0, open.indexOf(chosen)).map(course => Math.max(course.level, level + 1)));
     return next < s.target ? { ...draw(chosen), prerequisiteLevels: { agility: next } } : draw(chosen);

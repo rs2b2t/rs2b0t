@@ -1,13 +1,21 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { decantPrayerActivity } from '#/bot/scripts/AIOQuester/decantPrayerActivity.js';
-import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { actions, reader } from '#/bot/adapter/ClientAdapter.js';
+import { familycrest } from '#/bot/api/ai/quests/defs/familycrest/index.js';
+import { ikov } from '#/bot/api/ai/quests/defs/ikov/index.js';
+import { tbwt } from '#/bot/api/ai/quests/defs/tbwt/index.js';
+import { questPreparationRequest } from '#/bot/api/ai/quests/engine/preparationPolicy.js';
+import { Bank } from '#/bot/api/bank/Bank.js';
+import { Banking } from '#/bot/api/bank/Banking.js';
+import { Input } from '#/bot/input/Input.js';
 import { InvItem } from '#/bot/api/inventory/Inventory.js';
 import { AgilityCourseBot } from '#/bot/api/bot/AgilityCourseBot.js';
 import { LoopingBot } from '#/bot/api/bot/Bot.js';
-import { emptyMemory, enabledSkills } from '#/bot/scripts/AccountLeveler/planner.js';
+import { COMBAT_CAMPS } from '#/bot/scripts/AccountLeveler/combat.js';
+import { enabledSkills, emptyMemory } from '#/bot/scripts/AccountLeveler/planner.js';
 import type { ActivityPlan, LevelerSnapshot } from '#/bot/scripts/AccountLeveler/types.js';
 import { QuestPreparation, PreparationError, type PreparationEnvironment } from '#/bot/scripts/AIOQuester/preparationRuntime.js';
-import { SupplyStockError } from '#/bot/scripts/AccountLeveler/supplies.js';
+import { gameSupplyPort, provision, SupplyStockError } from '#/bot/scripts/AccountLeveler/supplies.js';
 import { Scheduler } from '#/bot/runtime/Scheduler.js';
 import { ScriptAborted, ScriptContext } from '#/bot/runtime/ScriptContext.js';
 import { Sustain } from '#/bot/api/sustain/Sustain.js';
@@ -57,6 +65,75 @@ test('preparation banks, trains a real child to the requested target, then stops
     expect(f.hooks()).toBeGreaterThan(0);
 });
 
+test('combat 42 ends the current melee milestone but still honors explicit skill requirements', async () => {
+    const f = fixture((plan, s) => {
+        s.levels[plan.objective]++;
+        s.combatLevel = 42;
+    });
+    Object.assign(f.s.levels, { attack: 35, strength: 36, defence: 30, hitpoints: 38, prayer: 4, ranged: 10, magic: 10 });
+    f.s.combatLevel = 41;
+    const request = { minCombat: 42 };
+    let result = await f.runtime.tick(request);
+    for (let tick = 0; tick < 8 && result !== 'ready'; tick++) result = await f.runtime.tick(request);
+    expect(result).toBe('ready');
+    expect(f.s.levels.strength).toBe(37);
+    const skills = { minCombat: 42, skills: [{ skill: 'attack', level: 36 }] };
+    result = await f.runtime.tick(skills);
+    for (let tick = 0; tick < 8 && result !== 'ready'; tick++) result = await f.runtime.tick(skills);
+    expect(result).toBe('ready');
+    expect(f.s.levels.attack).toBe(36);
+});
+
+test('Yanille prayer preparation uses the banked med helm after Peksa sells out of full helms', async () => {
+    const f = fixture((_, s) => { s.levels.prayer = 43; });
+    f.s.stock = { coins: 1624769, trout: 311, 'mithril scimitar': 1, 'mithril platebody': 1, 'adamant platelegs': 1, 'adamant med helm': 1 };
+    for (const camp of COMBAT_CAMPS) {
+        if (camp.id !== 'yanille-giants') f.runtime['memory'].cooldowns[camp.id] = 1000;
+    }
+    const helmets: string[] = [];
+    const prepare = f.environment.prepare;
+    f.environment.prepare = async plan => {
+        const helm = plan.needs.find(need => need.equip && need.item.endsWith(' helm'))!;
+        helmets.push(helm.item);
+        if (helm.item === 'Adamant full helm') throw new SupplyStockError('Insufficient shop stock: Adamant full helm', [helm.item]);
+        await prepare(plan);
+    };
+    const request = { skills: [{ skill: 'prayer', level: 43 }] };
+    let result = await f.runtime.tick(request);
+    expect(f.runtime.queue[0]).toBe('Giant at yanille giants: prayer 43');
+    for (let tick = 0; tick < 8 && result !== 'ready'; tick++) result = await f.runtime.tick(request);
+    expect(result).toBe('ready');
+    expect(helmets).toEqual(['Adamant full helm', 'Adamant med helm']);
+});
+
+test('Falador guard prayer preparation falls back to banked gear when armour upgrades sell out', async () => {
+    const f = fixture((_, s) => { s.levels.prayer = 43; });
+    f.s.stock = { coins: 2111452, trout: 972, lobster: 13, 'mithril scimitar': 1, 'adamant platebody': 1, 'black platelegs': 1, 'steel full helm': 1 };
+    for (const camp of COMBAT_CAMPS) {
+        if (camp.id !== 'falador-west-guards') f.runtime['memory'].cooldowns[camp.id] = 1000;
+    }
+    const kits: string[][] = [];
+    const prepare = f.environment.prepare;
+    f.environment.prepare = async plan => {
+        const kit = plan.needs.filter(need => need.equip).map(need => need.item);
+        kits.push(kit);
+        const missing = kit.filter(item => !f.s.stock[item.toLowerCase()]);
+        if (missing.length) throw new SupplyStockError(`Insufficient shop stock: ${missing.join(', ')}`, missing);
+        await prepare(plan);
+    };
+    const request = { skills: [{ skill: 'prayer', level: 43 }], food: { item: 'Lobster', count: 12 } };
+    let result = await f.runtime.tick(request);
+    expect(f.runtime.queue[0]).toBe('Guard at falador west guards: prayer 43');
+    for (let tick = 0; tick < 8 && result !== 'ready'; tick++) result = await f.runtime.tick(request);
+    expect(result).toBe('ready');
+    expect(kits).toEqual([
+        ['Mithril scimitar', 'Adamant platebody', 'Adamant platelegs', 'Adamant full helm'],
+        ['Mithril scimitar', 'Adamant platebody', 'Black platelegs', 'Steel full helm']
+    ]);
+    await f.runtime.tick({ skills: [{ skill: 'prayer', level: 44 }] });
+    expect(kits[2]).toEqual(kits[0]);
+});
+
 test('empty raw stock runs Fisher then CookBot and completes only at the requested food count', async () => {
     const scripts: string[] = [];
     const f = fixture((plan, s) => {
@@ -70,6 +147,100 @@ test('empty raw stock runs Fisher then CookBot and completes only at the request
     expect(result).toBe('ready');
     expect(scripts).toEqual(['Fisher', 'CookBot']);
     expect(f.s.stock.lobster).toBe(35);
+});
+
+test.each([
+    { outcome: 'mines after a long trip', arrived: true, stalled: false },
+    { outcome: 'times out at the rocks', arrived: true, stalled: true },
+    { outcome: 'times out en route', arrived: false, stalled: true }
+])('Family Crest at North Brimhaven $outcome', async ({ arrived, stalled }) => {
+    const bank = { x: 3269, z: 3167, level: 0 };
+    const mine = { x: 2732, z: 3226, level: 0 };
+    let here = bank;
+    let attempts = 0;
+    const f = fixture((_, s) => {
+        if (here === bank) {
+            f.advance(181_000);
+            if (arrived) here = mine;
+            return;
+        }
+        attempts++;
+        if (stalled) f.advance(181_000);
+        else s.stock['gold ore'] = 13;
+    });
+    Object.assign(f.s.levels, { crafting: 35, mining: 55, attack: 65, strength: 65, defence: 65 });
+    Object.assign(f.s.stock, { 'rune pickaxe': 1, ruby: 6, emerald: 13, sapphire: 40 });
+    const request = questPreparationRequest(familycrest, null, 'notStarted', new Map(Object.entries(f.s.stock)))!;
+    const openBank = f.environment.bank;
+    f.environment.bank = async () => { here = bank; await openBank(); };
+    const tile = spyOn(reader, 'worldTile').mockImplementation(() => here);
+    try {
+        await f.runtime.tick(request);
+        expect(f.runtime.queue[0]).toBe('Mine quest gold at North Brimhaven: 13 Gold ore');
+        const run = async () => {
+            for (let tick = 0; tick < 15 && !f.runtime.status.startsWith('Completed'); tick++) await f.runtime.tick(request);
+        };
+        if (stalled) await expect(run()).rejects.toThrow('attempt 3/3: No progress for three minutes: Mine quest gold');
+        else {
+            await run();
+            expect(f.runtime.status).toContain('Completed Mine quest gold');
+        }
+        expect(f.banks()).toBe(stalled ? 3 : 1);
+        expect(attempts).toBe(arrived ? f.banks() : 0);
+    } finally {
+        tile.mockRestore();
+    }
+});
+
+async function purseTrip(stalled: boolean) {
+    const bank = { x: 3093, z: 3243, level: 0 };
+    const wall = { x: 2850, z: 9477, level: 0 };
+    let here = bank;
+    let searches = 0;
+    const f = fixture((plan, s) => {
+        if (plan.script !== 'RoguesPurse') return;
+        if (here === wall) {
+            searches++;
+            if (stalled) f.advance(181_000);
+            else s.levels.herblore = 34;
+        } else {
+            f.advance(181_000);
+            here = wall;
+        }
+    });
+    f.s.levels.herblore = 10;
+    f.s.quests = { 'Druidic Ritual': true, 'Jungle Potion': true };
+    f.s.stock = { coins: 1620909, trout: 55, '#203': 4, 'vial of water': 27, 'small fishing net': 1, seaweed: 277 };
+    const openBank = f.environment.bank;
+    f.environment.bank = async () => { here = bank; await openBank(); };
+    const request = questPreparationRequest(tbwt, 'Trout', 'notStarted', new Map(Object.entries(f.s.stock)))!;
+    const tile = spyOn(reader, 'worldTile').mockImplementation(() => here);
+    let failure: unknown;
+    try {
+        for (let tick = 0; tick < 20 && f.s.levels.herblore < 34; tick++) await f.runtime.tick(request);
+        await f.runtime.tick(request);
+    } catch (error) {
+        failure = error;
+    } finally {
+        tile.mockRestore();
+    }
+    return { ...f, searches, failure };
+}
+
+test('TBWT can train Herblore after a three-minute trip to the Rogues purse wall', async () => {
+    const f = await purseTrip(false);
+    expect(f.failure).toBeUndefined();
+    expect(f.s.levels.herblore).toBe(34);
+    expect(f.banks()).toBe(1);
+    expect(f.runtime.child).toBeNull();
+});
+
+test('reaching the Rogues purse wall without gaining XP still exhausts three attempts', async () => {
+    const f = await purseTrip(true);
+    expect(f.failure).toBeInstanceOf(PreparationError);
+    expect(String(f.failure)).toContain('No progress for three minutes: rogues purse');
+    expect(f.searches).toBe(3);
+    expect(f.stops()).toBe(3);
 });
 
 test('stalled children terminate with a bounded failure across restarts', async () => {
@@ -98,7 +269,7 @@ test('a course that fails three times is left for the next one, and the last one
         try { await f.runtime.tick(AGILITY); } catch (error) { failure = error; }
         f.advance(181000);
     }
-    expect(started).toEqual([...Array(3).fill('BarbarianAgility'), ...Array(3).fill('GnomeCourse')]);
+    expect(started).toEqual([...Array(3).fill('BarbarianAgility'), ...Array(3).fill('BrimhavenAgility')]);
     expect(failure).toBeInstanceOf(PreparationError);
 });
 
@@ -114,7 +285,7 @@ test('a course that killed the character is not run again by the next preparatio
         runtime.died();
         runtime.stop();
     }
-    expect(started).toEqual(['BarbarianAgility', 'GnomeCourse']);
+    expect(started).toEqual(['BarbarianAgility', 'BrimhavenAgility']);
 });
 
 test('a reached level stops a course when its lap is over', async () => {
@@ -144,6 +315,79 @@ test('the barcrawl a course starts with does not count as three minutes without 
     await f.runtime.tick(AGILITY);
     await f.runtime.tick(AGILITY);
     expect(f.runtime.child).not.toBeNull();
+});
+
+test.each(['late', 'missing'])('Ikov waits for a stalled knife deposit to close at Draynor (%s acknowledgement)', async outcome => {
+    const f = fixture();
+    Object.assign(f.s.levels, { thieving: 94, ranged: 40, fletching: 55, woodcutting: 60 });
+    Object.assign(f.s.stock, { knife: 2, 'maple logs': 910 });
+    const request = questPreparationRequest(ikov, null, 'notStarted', new Map(Object.entries(f.s.stock)))!;
+    const port = gameSupplyPort(() => {});
+    const session = Symbol();
+    const knife = { id: 946, name: 'Knife', slot: 0, count: 1, comId: 5064, ops: ['Deposit-All'] };
+    const pack = [knife];
+    let open = true;
+    let closedAt = Infinity;
+    let generation = 1;
+    const acknowledged = () => outcome === 'late' && f.environment.now() - closedAt >= 21000;
+    const patches = [
+        spyOn(reader, 'worldTile').mockReturnValue({ x: 3092, z: 3243, level: 0 }),
+        spyOn(reader, 'bankComId').mockImplementation(() => open ? 5382 : -1),
+        spyOn(reader, 'modals').mockImplementation(() => ({ main: open ? 5292 : -1, side: open ? 5063 : -1, chat: -1 })),
+        spyOn(reader, 'bankSnapshotReady').mockImplementation(() => open),
+        spyOn(reader, 'bankSnapshotGeneration').mockImplementation(() => generation),
+        spyOn(reader, 'bankItems').mockImplementation(() => [{ ...knife, count: 2 - pack.length, comId: 5382 },
+            { id: 1517, name: 'Maple logs', slot: 1, count: 910, comId: 5382, ops: [] }]),
+        spyOn(reader, 'bankSideSnapshotReady').mockImplementation(() => open),
+        spyOn(reader, 'bankSideItems').mockImplementation(() => open ? pack.slice() : []),
+        spyOn(reader, 'inventory').mockImplementation(() => pack.slice()),
+        spyOn(reader, 'modalCloseObservation').mockImplementation(() => ({ session, generation: Number(acknowledged()) })),
+        spyOn(actions, 'closeModal').mockImplementation(() => { open = false; closedAt = f.environment.now(); return true; }),
+        spyOn(Banking, 'open').mockImplementation(async () => {
+            if (!open) expect(acknowledged()).toBe(true);
+            open = true;
+            return true;
+        }),
+        spyOn(Bank, 'setNoteMode').mockResolvedValue(),
+        spyOn(Execution, 'delayUntil').mockImplementation(async (check, ms = 6000) => {
+            if (!check()) f.advance(ms);
+            return check();
+        }),
+        spyOn(Input, 'invButton').mockImplementation(() => {
+            if (acknowledged()) { pack.pop(); generation++; }
+            return true;
+        })
+    ];
+    const prepare = f.environment.prepare;
+    f.environment.bank = async () => { f.s.bankReady = await port.bank(); };
+    f.environment.prepare = async plan => { await provision(plan, port); await prepare(plan); };
+    port.withdraw = async name => {
+        if (name !== 'Knife' || pack.length) return false;
+        pack.push(knife);
+        return true;
+    };
+    port.closeBank = async () => { open = false; return true; };
+    try {
+        const run = async () => {
+            for (let tick = 0; tick < 30 && !f.runtime.child; tick++) {
+                await f.runtime.tick(request);
+                f.advance(600);
+            }
+        };
+        if (outcome === 'late') {
+            await run();
+            expect(f.runtime.child).not.toBeNull();
+            expect(generation).toBe(2);
+        } else {
+            await expect(run()).rejects.toThrow('attempt 3/3: Inventory did not empty at the bank. Waiting for bank close acknowledgement');
+            expect(generation).toBe(1);
+        }
+        expect(actions.closeModal).toHaveBeenCalledTimes(1);
+        expect(pack).toEqual([knife]);
+    } finally {
+        patches.forEach(patch => patch.mockRestore());
+        await Bank.close();
+    }
 });
 
 test('unsupported supplies do not launch children or retry indefinitely', async () => {

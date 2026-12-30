@@ -35,10 +35,8 @@ On 2026-10-01, Entrana → Kharazi passed against bot commit `49acda7f` at
 normal server speed. It restored all ten slots and 100 Bronze arrows before
 fighting the Saradomin Wizard, recovered from both injected failures without
 restarting, and completed the trail at 81 Hitpoints.
-[Completion screenshot](../e2e/jivedragons-entrana-kharazi-transition-live.png).
 
 The ordinary map → Kharazi run also passed, at 89 Hitpoints. It detected the
 new leg's missing tools, banked at Varrock East, retried the discarded Machete
 withdrawal and completed the guardian fight with the same outfit. Both runs
 opened the reward casket and kept the same JiveDragons instance throughout.
-[Completion screenshot](../e2e/jivedragons-map-kharazi-transition-live.png).

@@ -15,6 +15,7 @@ export interface FishingMethod {
     op: string;
 
     pair: string;
+    threeTickAnim?: number;
 
     gear: FishingGearPiece[];
 }
@@ -40,6 +41,7 @@ export const FISHING_METHODS: FishingMethod[] = [
     {
         name: 'Fly fishing — trout/salmon',
         op: 'Lure',
+        threeTickAnim: 623,
         pair: 'Bait',
         gear: [tool('Fly fishing rod'), bait('Feather')]
     },
@@ -64,12 +66,14 @@ export const FISHING_METHODS: FishingMethod[] = [
     {
         name: 'Harpoon — tuna/swordfish',
         op: 'Harpoon',
+        threeTickAnim: 618,
         pair: 'Cage',
         gear: [tool('Harpoon')]
     },
     {
         name: 'Harpoon — sharks',
         op: 'Harpoon',
+        threeTickAnim: 618,
         pair: 'Net',
         gear: [tool('Harpoon')]
     },
@@ -94,10 +98,8 @@ export const FISH_RECIPES = [
 
 export const FISHING_METHOD_OPTIONS = FISHING_METHODS.map(m => m.name);
 
-/** Knife + carrier log that the 3-tick fly method keeps alongside the rod and feathers. */
 export const THREE_TICK_FLY_GEAR: FishingGearPiece[] = [tool('Knife'), tool('Logs')];
 
-/** The rod/feather kit plus the knife and carrier log while 3-tick fly is on. */
 export function withThreeTickFlyGear(method: Pick<FishingMethod, 'gear'>): FishingGearPiece[] {
     return [...method.gear, ...THREE_TICK_FLY_GEAR];
 }

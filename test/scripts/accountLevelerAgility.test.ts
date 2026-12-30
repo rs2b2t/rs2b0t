@@ -22,13 +22,13 @@ const HOUR = 60 * 60_000;
 
 const snapshot = (agility: number, change: Partial<LevelerSnapshot> = {}): LevelerSnapshot => ({
     levels: { ...Object.fromEntries(enabledSkills.map(skill => [skill, 40])), agility },
-    stock: { coins: 5000, lobster: 100 }, quests: {}, bankReady: true, target: 56, wilderness: false, now: NOW, ...change
+    questTraining: true, stock: { coins: 5000, lobster: 100 }, quests: {}, bankReady: true, target: 56, wilderness: false, now: NOW, ...change
 });
 const course = (s: LevelerSnapshot, memory = emptyMemory()) => methodFor(s, 'agility', memory, () => 0)!;
 
 test.each([
-    { level: 1, wilderness: false, barcrawlDone: false, script: 'GnomeCourse', until: 35 },
-    { level: 34, wilderness: false, barcrawlDone: true, script: 'GnomeCourse', until: 35 },
+    { level: 1, wilderness: false, barcrawlDone: false, script: 'GnomeCourse', until: 15 },
+    { level: 34, wilderness: false, barcrawlDone: true, script: 'BrimhavenAgility', until: 35 },
     { level: 35, wilderness: false, barcrawlDone: false, script: 'BarbarianAgility', until: 56 },
     { level: 35, wilderness: false, barcrawlDone: true, script: 'BarbarianAgility', until: 56 },
     { level: 55, wilderness: false, barcrawlDone: true, script: 'BarbarianAgility', until: 56 },
@@ -54,9 +54,9 @@ test.each([
 });
 
 test('the barcrawl is done for the outpost course when the coins and the training left are worth it', () => {
-    expect(course(snapshot(40, { stock: { coins: 815, lobster: 100 } })).script).toBe('GnomeCourse');
+    expect(course(snapshot(40, { stock: { coins: 815, lobster: 100 } })).script).toBe('BrimhavenAgility');
     expect(course(snapshot(40, { stock: { coins: 816, lobster: 100 } })).needs).toContainEqual({ item: 'Coins', count: 816, carry: 816 });
-    expect(course(snapshot(40, { target: 42 })).script).toBe('GnomeCourse');
+    expect(course(snapshot(40, { target: 42 })).script).toBe('BrimhavenAgility');
     expect(course(snapshot(1, { target: 36 })).prerequisiteLevels).toEqual({ agility: 15 });
 });
 
@@ -92,27 +92,27 @@ test('a course that killed the character rests for the session at once', () => {
     const memory = emptyMemory();
     const s = snapshot(40);
     expect(restCourse(course(s), memory, NOW, true)).toBe(true);
-    expect(course({ ...s, now: NOW + 100 * HOUR }, memory).script).toBe('GnomeCourse');
+    expect(course({ ...s, now: NOW + 100 * HOUR }, memory).script).toBe('BrimhavenAgility');
 });
 
-test('with every other course resting the Gnome one is still trained, and it never rests itself', () => {
+test('with every other course resting Brimhaven is still trained, and it never rests itself', () => {
     const memory = emptyMemory();
     const s = snapshot(54, { wilderness: true });
     const scripts: string[] = [];
     for (let i = 0; i < 4; i++) {
         const plan = course(s, memory);
         scripts.push(plan.script);
-        expect(restCourse(plan, memory, NOW)).toBe(plan.script !== 'GnomeCourse');
+        expect(restCourse(plan, memory, NOW)).toBe(plan.script !== 'BrimhavenAgility');
     }
-    expect(scripts).toEqual(['WildyAgility', 'EdgevilleMonkeyBars', 'BarbarianAgility', 'GnomeCourse']);
-    expect(course(s, memory).script).toBe('GnomeCourse');
+    expect(scripts).toEqual(['WildyAgility', 'EdgevilleMonkeyBars', 'BarbarianAgility', 'BrimhavenAgility']);
+    expect(course(s, memory).script).toBe('BrimhavenAgility');
 });
 
 test('a crowded course is passed over for the next best one', () => {
     const memory = emptyMemory();
     const s = snapshot(40);
     memory.cooldowns[crowdKey(trainingArea(course(s))!.spot)] = NOW + 1;
-    expect(course(s, memory).script).toBe('GnomeCourse');
+    expect(course(s, memory).script).toBe('BrimhavenAgility');
     expect(course({ ...s, now: NOW + 1 }, memory).script).toBe('BarbarianAgility');
 });
 
@@ -136,7 +136,7 @@ test('the leveler leaves a course after two failures and goes on with the next o
     expect(session.failure(NOW)).toBe('reset');
     expect(session.failure(NOW)).toBe('rotate');
     expect(session.memory.cooldowns).toEqual({ 'barbarian-course': NOW + HOUR });
-    expect(next().script).toBe('GnomeCourse');
+    expect(next().script).toBe('BrimhavenAgility');
 });
 
 class Course extends AgilityCourseBot {
@@ -211,7 +211,7 @@ test('the outpost course is planned again on a bank trip, as the card it was pla
         bot['shoppingChecked'] = true;
         bot['retry'] = stale;
         await expect(bot['selectAndStart']()).rejects.toThrow('test bank failure');
-        expect(bot['session'].plan?.script).toBe('BarbarianAgility');
+        expect(bot['session'].plan?.script).toBe('BrimhavenAgility');
         expect(bot['session'].plan?.needs.map(need => need.item)).not.toContain('Barcrawl card');
     } finally { bot.onStop(); }
 });

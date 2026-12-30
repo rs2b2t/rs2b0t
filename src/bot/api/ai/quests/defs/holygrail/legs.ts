@@ -1,5 +1,6 @@
 import { findSceneTarget } from '../../exec/prompts.js';
 import type { WorldTile } from '../../../../../adapter/ClientAdapter.js';
+import { foodForms, shouldEatFood } from '../../../../combat/food.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
@@ -17,6 +18,9 @@ import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { WalkExecutor } from '../../../../../event/webwalk/WalkExecutor.js';
 import { afterDialogueAction, driveDialog, talkThrough } from '../../exec/primitives.js';
+import { fightEatLine } from '../../fight/decide.js';
+import { foeByNpc, foePeakHit } from '../../fight/melee.js';
+import { QuestFood, QUEST_FOOD_ITEMS } from '../../food.js';
 import { unwearable } from './armour.js';
 import {
     FISHERMAN,
@@ -135,6 +139,38 @@ export async function wearArmour(names: readonly string[], log: (m: string) => v
     return true;
 }
 
+/** The ration to eat for a slot: the one that heals least of those held, or null when the pack holds none. */
+export function slotRation(heldIds: readonly number[]): number | null {
+    for (let i = QUEST_FOOD_ITEMS.length - 1; i >= 0; i--) {
+        if (heldIds.includes(QUEST_FOOD_ITEMS[i].id)) {
+            return QUEST_FOOD_ITEMS[i].id;
+        }
+    }
+    return null;
+}
+
+/** Eat rations, the poorest first, until `need` slots are free. */
+async function eatForSlots(need: number, log: (m: string) => void): Promise<boolean> {
+    // Why: a cake takes three bites to give its slot back, so the bound is above the pack's size.
+    for (let bite = 0; bite < 40 && Inventory.free() < need; bite++) {
+        if (EventSignal.pending()) {
+            return false;
+        }
+        const items = Inventory.items();
+        const id = slotRation(items.map(item => item.id));
+        const food = id === null ? undefined : items.find(item => item.id === id);
+        if (!food) {
+            log(`${Inventory.free()} free slots for ${need} Magic whistles, and no food to eat for the rest`);
+            return false;
+        }
+        if (!(await food.interact('Eat'))) {
+            return false;
+        }
+        await Execution.delayUntilTicks(() => Inventory.items().every(item => item.slot !== food.slot || item.id !== food.id), 3);
+    }
+    return Inventory.free() >= need;
+}
+
 // Why: the door checks the napkin and the whistle count itself, so opening it while carrying the cloth is all there is to it.
 // Why: the pair despawns after 100 ticks, so both are taken inside one step.
 
@@ -148,6 +184,10 @@ export async function draynorWhistles(want: number, log: (m: string) => void): P
         return false;
     }
     if (!(await walkTo(GRAIL_TILE.WHISTLE_STAND, 0, log))) {
+        return false;
+    }
+    // Why: the server answers a Take into a full pack with one chat line and leaves the whistle on the floor, where it is gone after 100 ticks.
+    if (!(await eatForSlots(want - Inventory.count(ITEM.WHISTLE), log))) {
         return false;
     }
     for (let round = 0; round < 3 && Inventory.count(ITEM.WHISTLE) < want; round++) {
@@ -217,16 +257,19 @@ export async function whistleOut(log: (m: string) => void): Promise<boolean> {
 }
 
 const TITAN_GUARD_TICKS = 900;
+const TITAN = foeByNpc(TITAN_ID);
+const TITAN_PEAK_HIT = TITAN ? foePeakHit(TITAN) : 0;
+export const TITAN_FOODS = ['Lobster', 'Swordfish', 'Tuna'];
+
+export function titanFoodForms(food = QuestFood.name): string[] {
+    return [...TITAN_FOODS, 'Cake', ...(food ? [food.trim()] : [])].flatMap(foodForms);
+}
+
 /** A lobster's worth of damage is enough to eat on; waiting spends the margin. */
 const EAT_AT_MISSING = 15;
 
 const PROTECT_MELEE = 'protect from melee';
 export const PROTECT_LEVEL = 43;
-
-function hungry(): boolean {
-    const max = Skills.level('hitpoints');
-    return max > 0 && Skills.effective('hitpoints') <= max - EAT_AT_MISSING;
-}
 
 // Why: the titan attacks in melee and nothing else, so Protect from Melee zeroes the fight for as long as the points last.
 
@@ -256,6 +299,7 @@ async function fightTitan(log: (m: string) => void): Promise<boolean> {
     let reported = -1;
     let swings = 0;
     let attacking = -1;
+    const foods = titanFoodForms();
     try {
         for (let i = 0; i < TITAN_GUARD_TICKS; i++) {
             if (EventSignal.pending()) {
@@ -278,13 +322,26 @@ async function fightTitan(log: (m: string) => void): Promise<boolean> {
                 continue;
             }
             // Why: the server takes 1 op a tick and drops the rest, so the order is pray, eat, swing; a re-arm skipped for food never comes back while the hits land.
-            if (shouldProtect(Skills.level('prayer'), Prayer.points(), Prayer.active(PROTECT_MELEE))) {
+            const protectedMelee = Prayer.active(PROTECT_MELEE);
+            if (shouldProtect(Skills.level('prayer'), Prayer.points(), protectedMelee)) {
                 await Prayer.set(PROTECT_MELEE, true);
                 continue;
             }
-            if (hungry()) {
-                await Sustain.run();
-                continue;
+            const hp = Skills.effective('hitpoints');
+            const maxHp = Skills.level('hitpoints');
+            const danger = !protectedMelee && hp <= fightEatLine(maxHp, TITAN_PEAK_HIT);
+            if (maxHp > 0 && (danger || hp <= maxHp - EAT_AT_MISSING)) {
+                const food = Inventory.items().filter(item => !item.noted && item.actions().includes('Eat')
+                    && foods.includes(item.name?.toLowerCase() ?? ''));
+                if (danger && !food.length) {
+                    log(`titan: leaving at ${hp}/${maxHp} hp with no food`);
+                    await whistleOut(log);
+                    return false;
+                }
+                if (food.some(({ name }) => name && shouldEatFood(name, { hp, maxHp, foodCount: food.length }))) {
+                    await Sustain.run();
+                    continue;
+                }
             }
             const titan = Npcs.query().where(n => n.id === TITAN_ID).action('Attack').nearest();
             if (!titan) {
