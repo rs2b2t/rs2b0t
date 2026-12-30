@@ -36,6 +36,8 @@ import { dropProtected } from '../../engine/dropGuard.js';
 
 const EARTH_ELEMENTAL = 'Earth elemental';
 const BOOK_MODAL_MS = 8_000;
+/** What a crate says as it gives something. */
+const CRATE_FOUND = /^you find (?:a|some) /i;
 
 function dist2(a: { x: number; z: number }, b: { x: number; z: number }): number {
     const dx = a.x - b.x;
@@ -370,6 +372,8 @@ async function makeRoomForCrate(log: (m: string) => void): Promise<boolean> {
     if (Inventory.free() > 0) return true;
     if (!Inventory.isFull()) return false;
 
+    const meal = Inventory.items().find(item => QUEST_FOOD_ITEMS.some(food => food.id === item.id) && item.actions().includes('Eat'));
+    if (meal && await meal.interact('Eat') && await Execution.delayUntil(() => Inventory.free() > 0, 3000)) return true;
     const junk = Inventory.items().find(item =>
         CRATE_JUNK.has(item.id) && dropProtected(item.id, 'elemental_workshop') === null && item.actions().includes('Drop')
     );
@@ -379,6 +383,21 @@ async function makeRoomForCrate(log: (m: string) => void): Promise<boolean> {
     }
     log(`dropping ${itemName(junk.id, junk.name)} to make room for workshop supplies`);
     return await junk.interact('Drop') && Execution.delayUntil(() => Inventory.free() > 0, 3_000);
+}
+
+/** Pick up a find that a full pack let fall to the floor. */
+async function takeFallenSupply(log: (m: string) => void): Promise<void> {
+    const supplies: number[] = [EW_ITEM.STONE_BOWL.id, EW_ITEM.LEATHER.id, EW_ITEM.NEEDLE.id];
+    const fallen = GroundItems.query().where(g => supplies.includes(g.id)).within(2).nearest();
+    if (!fallen) {
+        return;
+    }
+    if (!(await makeRoomForCrate(log))) return;
+    const before = heldId(fallen.id);
+    log(`taking ${itemName(fallen.id, fallen.name)} from the floor`);
+    if (await fallen.interact('Take')) {
+        await Execution.delayUntil(() => heldId(fallen.id) > before, 5_000);
+    }
 }
 
 export async function searchCratesFor(
@@ -415,6 +434,7 @@ export async function searchCratesFor(
         }
         if (!(await walkNear(crate.tile(), 1, log))) return false;
         if (!(await makeRoomForCrate(log))) return false;
+        const mark = GameMessages.mark();
         const beforeBowl = heldId(EW_ITEM.STONE_BOWL.id);
         const beforeLeather = heldId(EW_ITEM.LEATHER.id);
         const beforeNeedle = heldId(EW_ITEM.NEEDLE.id);
@@ -422,12 +442,15 @@ export async function searchCratesFor(
         if (!(await crate.interact('Search'))) {
             continue;
         }
-        await Execution.delayUntil(
+        const gained = await Execution.delayUntil(
             () => heldId(EW_ITEM.STONE_BOWL.id) > beforeBowl
                 || heldId(EW_ITEM.LEATHER.id) > beforeLeather
                 || heldId(EW_ITEM.NEEDLE.id) > beforeNeedle,
             3_000
         );
+        if (!gained && GameMessages.sawSince(mark, CRATE_FOUND)) {
+            await takeFallenSupply(log);
+        }
     }
 
     if (needBowl() || needLeather() || needNeedle()) {
