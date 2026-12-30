@@ -8,7 +8,8 @@ import { wearKit } from '../fightarena/legs.js';
 import { SM_ID, SM_NPC, SM_STAGE, SM_TILE } from './areas.js';
 import { readMorttonProgress, SM_FLAG } from './journal.js';
 import { bodiedPyre, cremateShade, DOSES_PER_PYRE_LOG, loadedPyre, makePyreLogs } from './pyre.js';
-import { huntShade, REMAINS_WANTED } from './shades.js';
+import { REMAINS_WANTED, shadeKit } from './shadeFight.js';
+import { huntShade } from './shades.js';
 import {
     ashesShort,
     fillVial,
@@ -222,6 +223,10 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
     const gear = gearLeg(snap);
     if (gear) {
         return gear;
+    }
+    const shades = shadeKit(snap, stage);
+    if (shades) {
+        return shades;
     }
     // Why: the ashes and the pyre log both come from the Varrock spawns, so the burn happens once, before the swamp crossing.
     if (ashesShort(snap, supplyStage) > 0 || logsShort(snap, supplyStage) > 0) {

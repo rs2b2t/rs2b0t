@@ -13,6 +13,7 @@ import { Modals } from '../../../../ui/widgets/Modals.js';
 import { Reach } from '../../../../walking/Reach.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { findSceneTarget, promptLoc, settleScene } from '../../exec/prompts.js';
+import { clearAttackers, undisturbed } from './attackers.js';
 import { inHouse, SM_HOUSE, SM_ID, SM_LOC, SM_LOC_ID, SM_NAME, SM_NPC, SM_TILE, type VillagerHouse } from './areas.js';
 import { permSerumVialId, serumVialId } from './supplies.js';
 
@@ -110,6 +111,10 @@ export async function talkVillager(
         return false;
     }
     await settleScene();
+    // Why: a blow closes the dialogue, and the step then came back to the same talk with the attacker still there, a dose of serum poorer once the cure ran out.
+    if (!(await clearAttackers(log))) {
+        return false;
+    }
     if (Npcs.query().name(cured).within(12).nearest()) {
         const status = await Reach.npcDialog({ name: cured, near: anchor, log });
         if (status === 'done') {
@@ -166,8 +171,10 @@ export async function takeDiary(log: (m: string) => void): Promise<boolean> {
 // Why: the quest only starts once the reader reaches page 25, so the book has to be paged all the way through.
 // Why: `[opheld1,serum_book]` puts an `~objbox` in front of the book, which ends in `p_pausebutton`, so the book opens after the continue.
 
-/** Read the diary to its last page. */
-export async function readDiary(log: (m: string) => void): Promise<boolean> {
+/** Read the diary to its last page, fighting off whatever closes it. */
+export const readDiary = (log: (m: string) => void): Promise<boolean> => undisturbed(() => pageDiary(log), log);
+
+async function pageDiary(log: (m: string) => void): Promise<boolean> {
     const diary = Inventory.items().find(i => i.id === SM_ID.DIARY);
     if (!diary) {
         log('no diary in the pack to read');
