@@ -7,6 +7,9 @@ import { bankShortfall } from '../../api/ai/quests/engine/recovery.js';
 import { BANK_SLOTS } from '../../api/ai/quests/engine/room.js';
 import { QUEST_FOOD_ITEMS, rationLoadout } from '../../api/ai/quests/food.js';
 import { buyMarketItem } from '../AccountLeveler/market.js';
+import { gateKnownOpen } from '../../api/ai/quests/barcrawl/RunBarcrawl.js';
+import { AgilityCourseBot } from '../../api/bot/AgilityCourseBot.js';
+import { restCourse } from '../AccountLeveler/agility.js';
 import { Traversal } from '../../api/walking/Traversal.js';
 import Tile from '../../geometry/Tile.js';
 import { levelerTravelZones } from '../AccountLeveler/travel.js';
@@ -35,7 +38,7 @@ import { enabledSkills, emptyMemory } from '../AccountLeveler/planner.js';
 import { LevelerStock } from '../AccountLeveler/stock.js';
 import { VIAL_FOUNTAIN } from '../AccountLeveler/vials.js';
 import { BankDepositError, gameSupplyPort, makeBankRoom, provision, type SupplyPort, SupplyStockError } from '../AccountLeveler/supplies.js';
-import { requirementKey, stockOf, type ActivityPlan, type LevelerSnapshot } from '../AccountLeveler/types.js';
+import { requirementKey, stockOf, type ActivityPlan, type LevelerSnapshot, type SessionMemory } from '../AccountLeveler/types.js';
 import { planPreparation } from './preparation.js';
 import { cakeSupplyActivity } from './cakeSupplyActivity.js';
 import { decantPrayerActivity } from './decantPrayerActivity.js';
@@ -64,6 +67,7 @@ export interface PreparationEnvironment {
 
 interface PreparationOptions {
     wilderness?: boolean;
+    memory?: SessionMemory;
     restoreHooks?: () => void;
     environment?: PreparationEnvironment;
 }
@@ -73,7 +77,7 @@ export class QuestPreparation {
     queue: string[] = [];
     private readonly activity: ScriptActivity;
     private readonly environment: PreparationEnvironment;
-    private readonly memory = emptyMemory();
+    private readonly memory: SessionMemory;
     private plan: ActivityPlan | null = null;
     private request = '';
     private readonly unavailableItems = new Set<string>();
@@ -90,6 +94,7 @@ export class QuestPreparation {
     constructor(private readonly log: (message: string) => void, private readonly options: PreparationOptions = {}) {
         this.activity = new ScriptActivity(log);
         this.environment = options.environment ?? gameEnvironment(log, options.wilderness ?? false);
+        this.memory = options.memory ?? emptyMemory();
     }
 
     get child() { return this.activity.child; }
@@ -122,10 +127,11 @@ export class QuestPreparation {
                     this.failures = 0;
                 }
                 const combatReady = plan.combatTarget !== undefined && (s.combatLevel ?? 0) >= plan.combatTarget;
+                const snape = plan.id === 'quest-snape-grass';
                 const reached = plan.output ? stockOf(s, plan.output.item) >= plan.output.count
                     : combatReady || !!plan.prerequisiteLevels && Object.entries(plan.prerequisiteLevels).every(([skill, level]) => s.levels[skill] >= level);
-                const snape = plan.id === 'quest-snape-grass';
-                if (reached && (snape || this.environment.canStop())) {
+                const course = this.activity.child instanceof AgilityCourseBot ? this.activity.child : null;
+                if (reached && this.environment.canStop() && (!course || course.betweenLaps())) {
                     this.memory.recent = [...this.memory.recent, plan.id].slice(-6);
                     this.reset();
                     if ((snape || plan.id === 'quest-sand') && plan.food) Sustain.set(() => this.environment.eat(plan.food));
@@ -193,6 +199,8 @@ export class QuestPreparation {
             this.progressAt = this.environment.now();
             this.setStatus(this.queue[0]);
             await this.activity.start(meta, decision.plan.settings);
+            // Why: a start can take longer than the three minutes a plan may go without progress, as the barcrawl does.
+            this.progressAt = this.environment.now();
             if (!this.activity.child) this.options.restoreHooks?.();
             return 'working';
         } catch (error) {
@@ -241,6 +249,12 @@ export class QuestPreparation {
         Scheduler.active?.abortWaiters();
     }
 
+    // Why: the third death ends the quest, so a course that killed the character is not run again.
+    died(): void {
+        if (this.plan) restCourse(this.plan, this.memory, this.environment.now(), true);
+        this.interrupt('player died');
+    }
+
     stop(): void {
         this.stopped = true;
         this.reset();
@@ -258,11 +272,16 @@ export class QuestPreparation {
     }
 
     private fail(reason: string, category: PreparationFailure): QuestPreparationResult {
+        const plan = this.plan;
         const exhausted = ++this.failures >= 3;
         if (!exhausted && !this.plan && category === 'bank unavailable') this.environment.invalidate();
         else this.reset();
         this.setStatus(`Quest preparation attempt ${this.failures}/3: ${reason}`);
-        if (exhausted) throw new PreparationError(this.status, category);
+        if (exhausted) {
+            if (!plan || !restCourse(plan, this.memory, this.environment.now())) throw new PreparationError(this.status, category);
+            this.failures = 0;
+            this.setStatus(`Trying another course than the ${plan.label}: ${reason}`);
+        }
         return 'working';
     }
 
@@ -426,7 +445,7 @@ function gameEnvironment(log: (message: string) => void, wilderness: boolean): P
         observe();
         return { levels: Object.fromEntries(enabledSkills.map(skill => [skill, Skills.level(skill)])), combatLevel: reader.combatLevel(),
             stock: stock.total([...Inventory.items(), ...Equipment.items()]), bankReady: stock.ready,
-            quests: Object.fromEntries(Quests.all().map(quest => [quest.name, quest.status === 'complete'])),
+            quests: Object.fromEntries(Quests.all().map(quest => [quest.name, quest.status === 'complete'])), barcrawlDone: gateKnownOpen(),
             target: 99, wilderness, seersWorld: dragonArmourTrip.world() === 1, now: Date.now() };
     };
     return {

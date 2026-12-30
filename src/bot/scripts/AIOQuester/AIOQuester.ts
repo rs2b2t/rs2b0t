@@ -49,6 +49,7 @@ import { QUEUE_COLOUR, blockedLines, focusRow, queueEntry, queueSummary, questCl
 import { exitPreparationActivity, makeLegendsBankRoom, QuestPreparation } from './preparationRuntime.js';
 import { inQuestArena } from './agilitySupplyActivities.js';
 import { gameSupplyPort, makeBankRoom } from '../AccountLeveler/supplies.js';
+import { emptyMemory } from '../AccountLeveler/planner.js';
 import { QuestPartnerships, establishedQuestGang } from './QuestPartnerships.js';
 import { PARTNER_QUESTS, type PartnershipSnapshot } from './partnerships.js';
 import { planQuestSelection } from './questSelection.js';
@@ -94,6 +95,12 @@ export const AIO_SETTINGS: SettingsSchema = {
         help: '+ Do queues a quest; - Skip leaves it out. The queue adds prerequisites and quests for missing quest points, respects explicit skips, and trains missing requirements.'
     },
     gatherWildernessPlanks: { type: 'boolean', default: true, label: 'Gather Wilderness planks', help: 'Dragon Slayer gathers missing planks in the Wilderness; disable to require banked planks' },
+    wildernessAgility: {
+        type: 'boolean',
+        default: false,
+        label: 'Wilderness Agility training',
+        help: 'Trains the Agility a quest needs on the fastest courses, where other players can attack: the Edgeville monkey bars from level 15 and the Wilderness course from 52. When off, it uses the Gnome course and, from level 35, the Barbarian Outpost course, doing the barcrawl first if enough training is left.'
+    },
     loadout: LOADOUT_SETTING,
     food: {
         type: 'string',
@@ -164,6 +171,7 @@ export default class AIOQuester extends TaskBot {
     private skipRequested = false;
     private restartRequested = false;
     private preparation: QuestPreparation | null = null;
+    private readonly preparationMemory = emptyMemory();
     private engine: QuestEngine | null = null;
     private foodChoice?: { quest: string; configured: string; bank?: ReadonlyMap<string, number>; item: string };
     private partnerships: QuestPartnerships | null = null;
@@ -197,7 +205,7 @@ export default class AIOQuester extends TaskBot {
             if (DEATH_RE.test(e.text)) {
                 this.died = this.preparation ? { preparationStep: this.preparation.status } : true;
                 this.deaths++;
-                this.preparation?.interrupt('player died');
+                this.preparation?.died();
                 this.partnerships?.refresh();
             }
         });
@@ -502,7 +510,11 @@ export default class AIOQuester extends TaskBot {
     }
 
     async prepare(request: QuestPreparationRequest): Promise<QuestPreparationResult> {
-        this.preparation ??= new QuestPreparation(message => this.log(message), { restoreHooks: () => this.restoreQuestHooks() });
+        this.preparation ??= new QuestPreparation(message => this.log(message), {
+            wilderness: this.settings.bool('wildernessAgility', false),
+            memory: this.preparationMemory,
+            restoreHooks: () => this.restoreQuestHooks()
+        });
         return this.preparation.tick(request);
     }
 

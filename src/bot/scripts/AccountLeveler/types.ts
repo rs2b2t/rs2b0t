@@ -12,6 +12,8 @@ export interface LevelerSnapshot {
     questPoints?: number;
     dragonStage?: number;
     jungleStage?: number;
+    barcrawlDone?: boolean;
+    questTraining?: boolean;
     target: number;
     mode?: string;
     wilderness: boolean;
