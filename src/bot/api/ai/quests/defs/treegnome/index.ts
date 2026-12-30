@@ -116,6 +116,7 @@ export const treegnome: QuestModule = {
     food: FOOD_FLOAT,
     tools: ['logs', 'axe', 'orb of protection', 'gnome amulet'],
     readProgress: readTreeGnomeProgress,
+    journalIgnoresPack: true,
     exit: leaveStronghold,
     warnReadiness,
     decide

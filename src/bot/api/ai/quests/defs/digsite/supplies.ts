@@ -32,13 +32,15 @@ export const SHOP = {
 
 // Why: the panning invite is a `%itexam_bits` bit the client never sees and the guide's greeting wraps across components, so the pan attempt itself is the oracle.
 
-/** What the last refused pan taught this session. */
+/** What the last refused pan taught this session, and how often the early trip to the herblore counter came to nothing. */
 export const DigsiteState = {
-    teaWanted: false
+    teaWanted: false,
+    herbloreMisses: 0
 };
 
 export function resetDigsiteState(): void {
     DigsiteState.teaWanted = false;
+    DigsiteState.herbloreMisses = 0;
 }
 
 // Why: `ownsInventory` opts the module out of the engine's coin and food withdrawal, so both are drawn here.
@@ -74,7 +76,7 @@ export function buy(item: string, qty: number, shop: { npc: string; anchor: Tile
 // Why: Jatix is 400 tiles from the site and the only counter in reach that stocks either, so one trip buys both.
 
 /** The vial and the pestle, from the nearest herblore counter, in a single visit. */
-export function herbloreKit(needVial: boolean, needPestle: boolean): QuestStep {
+export function herbloreKit(needVial: boolean, needPestle: boolean): Extract<QuestStep, { kind: 'custom' }> {
     const wanted = [needVial ? DIG_ITEM.VIAL : '', needPestle ? DIG_ITEM.PESTLE : ''].filter(Boolean);
     return {
         kind: 'custom',
@@ -345,6 +347,8 @@ export async function digUntil(zone: DigZone, want: () => boolean, log: (m: stri
     }
     const deadline = performance.now() + DIG_MS;
     let refusals = 0;
+    // Why: two ticks let the scene fill in after a walk; between two digs on one tile nothing has changed, and a talisman takes twenty of them.
+    let settled = false;
     while (performance.now() < deadline && !want()) {
         if (EventSignal.pending()) {
             return want();
@@ -357,7 +361,10 @@ export async function digUntil(zone: DigZone, want: () => boolean, log: (m: stri
             log('no trowel in the pack to dig with');
             return false;
         }
-        await settleScene();
+        if (!settled) {
+            await settleScene();
+        }
+        settled = false;
         const soil = locByIds(DIG_SOIL_IDS, 2, l => {
             const t = l.tile();
             return t.x >= zone.minX && t.x <= zone.maxX && t.z >= zone.minZ && t.z <= zone.maxZ;
@@ -381,7 +388,7 @@ export async function digUntil(zone: DigZone, want: () => boolean, log: (m: stri
         if (want() || GameMessages.sawSince(mark, DUG_THROUGH)) {
             refusals = 0;
             // Why: the find lands 6 ticks after that message and you're delayed until it does, so a trowel clicked on the message is dropped and the loop pays a full timeout.
-            await Execution.delayUntil(() => want() || GameMessages.sawSince(mark, DIG_SETTLED), 12_000);
+            settled = await Execution.delayUntil(() => want() || GameMessages.sawSince(mark, DIG_SETTLED), 12_000);
         } else if (++refusals >= 3) {
             for (const line of GameMessages.since(mark)) {
                 log(`dig refused: ${line.text}`);

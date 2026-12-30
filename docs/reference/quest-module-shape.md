@@ -28,6 +28,7 @@ export interface QuestModule {
     recover?: (tile: WorldTile) => QuestStep | null;
     resumeAt?: (tile: WorldTile) => boolean;
     pockets?: readonly QuestPocket[];         // places no walk leaves, with their way out
+    journalIgnoresPack?: boolean;             // the journal reads the same whatever is carried
     readStage?: () => number | undefined | Promise<number | undefined>;
     sustain?: QuestSustain;                   // quest-specific food and eat threshold
     warnReadiness?: () => string | null;      // soft: untested combat / power level
@@ -51,6 +52,23 @@ resumes outside. If the area owner is blocked, skipped, or unselected, the engin
 stops with that reason instead of attempting another quest's bank trip, unless the
 area lies in a declared pocket, which it leaves first. `pockets` are the ways out a
 stranded account takes; see [stranded walk-out](quest-stranded.md).
+
+## When the journal is opened
+
+The engine reads the journal before every decision, with two exceptions, both good for the
+next pass only and dropped by a failed step, a random event, a death or a recovery:
+
+- **After a `scanBank`.** Looking into the bank moves no quest, so the last reading stands,
+  and the bank stays open for the draw the look was made for. Any other step, and the yield
+  to a random event, shuts it first.
+- **After a step that only moves the pack** (`withdraw`, `deposit`, `buy`, `equip`,
+  `grabGround`, `mineRock`, `pickLoc`), for a module that sets `journalIgnoresPack: true`,
+  as long as the step changed something and the page was opened less than three minutes ago.
+
+Set `journalIgnoresPack` only after reading the quest's `*_journal.rs2`: many print a line by
+`inv_total` or `~obj_gettotal`, and it is safe only when the module reads the same stage and
+the same flags off both versions. Elemental Workshop's made bar, for one, is a flag read off
+such a line.
 
 ## See also
 

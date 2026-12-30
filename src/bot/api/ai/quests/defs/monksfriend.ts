@@ -315,5 +315,6 @@ export const monksfriend: QuestModule = {
     food: 6,
     tools: [BLANKET.toLowerCase(), 'jug', 'logs', 'axe', 'coins'],
     readStage: readMonksFriendStage,
+    journalIgnoresPack: true,
     decide
 };

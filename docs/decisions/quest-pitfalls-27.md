@@ -29,9 +29,9 @@ The quest is five hand-overs and a cavern. Most of what it cost was geography.
 - **The keep gate teleports rather than swings.** `@open_keep_gate` deletes the loc, moves
   the player one tile across and re-adds it three ticks later. From the north it refuses
   with `mes("The gate is locked.")`, which is a chat line and not a click that fails, so the player's
-  own tile is the only test of whether the crossing happened, and the only test of whether
-  the key is needed. Trying the gate first and fetching the key on the refusal reads
-  `%itkeepgatelock` without being able to see it.
+  own tile is the only test of whether the crossing happened, and that line the only test of
+  whether the key is needed. Trying the gate first and fetching the key on the refusal reads
+  `%itkeepgatelock` without being able to see it, for ten tiles more than the chest first.
 - **The keep is one tile wide, and the offline pack disagrees.** A `smashedtable` fills
   (2389,9455) and the sack fills (2389,9454), leaving the column at x 2390 as the only
   walkable ground inside. `route-probe` answers "cost 1, ok" for the tile beside the sack
@@ -44,7 +44,7 @@ The quest is five hand-overs and a cavern. Most of what it cost was geography.
   gate is touched rather than fought through the search that follows.
 - **Soda ash exists only as burnt seaweed.** `cooking_generic_seaweed` is the one recipe
   that names it, and it cooks and burns to the same ash, so one weed off the shore is one
-  soda ash on any range, and the item appears in no shop inventory, drop table or ground
+  soda ash on any range or fire, and the item appears in no shop inventory, drop table or ground
   spawn in the game. Searching for a source finds nothing and reads as "not implemented"
   rather than "made, not sold".
 - **A quest that spends its items must not list them in its record.**

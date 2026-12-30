@@ -1,82 +1,93 @@
-import { expect, test } from 'bun:test';
-import { actions, reader } from '#/bot/adapter/ClientAdapter.js';
-import { decideAt, knightssword } from '#/bot/api/ai/quests/defs/knightssword/index.js';
-import { Execution } from '#/bot/api/execution/Execution.js';
-import { Quests } from '#/bot/api/ui/questlog/Quests.js';
-import { itemName } from '#/bot/data/itemName.js';
-import { Input } from '#/bot/input/Input.js';
-import { stubProps } from '../../../../lib/stubSingletons.js';
-import { knightsSwordSnapshot } from './knightssword-snapshot.fixture.js';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 
-test.each(['pending', 'settled', 'tick in flight'])('stage 2 mixes pastry dough with the journal close %s', async close => {
-    const invIds = new Map([[995, 985], [1891, 8], [2313, 1], [1929, 1], [1933, 1], [1951, 1]]);
-    const snap = knightsSwordSnapshot({ journal: 'inProgress', defaultCoins: 985, tile: { x: 3012, z: 3206, level: 0 } });
-    const options = ['Bread dough.', 'Pastry dough.', 'Pizza dough.', 'Pitta dough.'].map((text, i) => ({ text, comId: 2482 + i }));
-    let now = 0;
-    let main = 1;
-    let chat = -1;
-    let closeQueued = false;
-    let mixQueued = false;
-    const tick = () => {
-        if (close === 'tick in flight' && now === 0) {
-            now += 60;
-            return;
+import { KS_ID } from '#/bot/api/ai/quests/defs/knightssword/areas.js';
+import { pie } from '#/bot/api/ai/quests/defs/knightssword/supplies.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Inventory } from '#/bot/api/inventory/Inventory.js';
+import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
+import { COINS, knightsSwordSnapshot } from './knightssword-snapshot.fixture.js';
+
+let clock: number;
+let uses: number;
+let dough: number;
+let menu: boolean;
+/** The use the server answers; every earlier one is dropped. */
+let landsOn: number;
+/** Whether an answered use opens the menu or has already made the dough. */
+let opensMenu: boolean;
+let restores: { mockRestore(): void }[];
+
+beforeEach(() => {
+    clock = 0;
+    uses = 0;
+    dough = 0;
+    menu = false;
+    landsOn = 1;
+    opensMenu = false;
+    const item = {
+        useOn: async () => {
+            uses++;
+            if (uses === landsOn) {
+                if (opensMenu) menu = true;
+                else dough = 1;
+            }
+            return true;
         }
-        now += 600;
-        if (mixQueued) chat = 2480;
-        if (closeQueued) chat = -1;
-        mixQueued = false;
-        closeQueued = false;
     };
-    const restores = [
-        stubProps(performance, { now: () => now }),
-        stubProps(Quests, {
-            status: () => 'inProgress',
-            journal: async () => ["Reldo couldn't give me much information about the Imcando"]
+    restores = [
+        spyOn(performance, 'now').mockImplementation(() => clock),
+        spyOn(Execution, 'delayTicks').mockImplementation(async ticks => { clock += ticks * 600; }),
+        spyOn(Execution, 'delayUntil').mockImplementation(async (cond, ms = 0) => {
+            if (cond()) return true;
+            clock += ms;
+            return cond();
         }),
-        stubProps(reader, {
-            bankComId: () => -1,
-            inventory: () => [...invIds].map(([id, count], slot) => ({ id, count, slot, name: itemName(id), comId: 3214, ops: [] })),
-            modals: () => ({ main, side: -1, chat }),
-            chatContinueComId: () => -1,
-            chatOptions: () => chat === 2480 ? options : []
-        }),
-        stubProps(actions, {
-            closeModal: () => {
-                main = -1;
-                closeQueued = true;
-                return true;
-            },
-            ifButton: id => {
-                if (chat !== 2480 || id !== 2483) return false;
-                chat = -1;
-                invIds.delete(1933);
-                invIds.delete(1929);
-                invIds.set(1953, 1);
-                return true;
-            }
-        }),
-        stubProps(Input, {
-            useItemOnItem: (from, _slot, _com, to) => {
-                mixQueued = from === 1933 && to === 1929;
-                return mixQueued;
-            }
-        }),
-        stubProps(Execution, {
-            delayUntil: async check => check(),
-            delayTicks: async n => { for (let i = 0; i < n; i++) tick(); }
+        spyOn(Inventory, 'first').mockImplementation(() => item as never),
+        spyOn(Inventory, 'countById').mockImplementation(id => (id === KS_ID.PASTRY_DOUGH ? dough : 0)),
+        spyOn(ChatDialog, 'isOpen').mockImplementation(() => menu),
+        spyOn(ChatDialog, 'canContinue').mockImplementation(() => false),
+        spyOn(ChatDialog, 'options').mockImplementation(() => (menu ? ['Bread dough', 'Pastry dough', 'Pizza dough'] : [])),
+        spyOn(ChatDialog, 'chooseOption').mockImplementation(async option => {
+            if (option === 'Pastry dough') dough = 1;
+            menu = false;
+            return true;
         })
     ];
-    try {
-        const progress = await knightssword.readProgress?.();
-        if (close === 'settled') tick();
-        const decide = () => decideAt({ ...snap, progress, invIds }, 10, 1);
-        const step = decide();
-        if (step.kind !== 'custom') throw new Error('expected dough step');
-        const mixed = await step.run(() => {});
-        expect(mixed, `mix after ${now} ms`).toBe(true);
-        expect(decide()).toMatchObject({ kind: 'useOn', product: 'Pie shell' });
-    } finally {
-        restores.reverse().forEach(restore => restore());
-    }
+});
+
+afterEach(() => restores.forEach(restore => restore.mockRestore()));
+
+async function mix(): Promise<boolean> {
+    const step = pie(knightsSwordSnapshot({
+        journal: 'inProgress',
+        defaultCoins: 1000,
+        invIds: [
+            [COINS, 1000], [KS_ID.PIE_DISH, 1], [KS_ID.POT_OF_FLOUR, 1], [KS_ID.REDBERRIES, 1], [KS_ID.BUCKET_OF_WATER, 1]
+        ]
+    }));
+    if (step.kind !== 'custom') throw new Error(`expected the dough step, got ${step.kind}`);
+    expect(step.name).toBe('mix pastry dough');
+    return step.run(() => {});
+}
+
+describe('mixing the pastry dough', () => {
+    test('one use and one choice when the menu opens', async () => {
+        opensMenu = true;
+        expect(await mix()).toBe(true);
+        expect(uses).toBe(1);
+        expect(dough).toBe(1);
+    });
+
+    test('a use the server dropped is sent again within seconds', async () => {
+        landsOn = 2;
+        expect(await mix()).toBe(true);
+        expect(uses).toBe(2);
+        expect(clock).toBeLessThan(10_000);
+    });
+
+    test('three unanswered uses end the step', async () => {
+        landsOn = 99;
+        expect(await mix()).toBe(false);
+        expect(uses).toBe(3);
+    });
 });

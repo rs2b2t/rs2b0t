@@ -1,7 +1,6 @@
 import Tile from '../../../../../geometry/Tile.js';
 import { barbarianOutpostPlankSpawns } from '../../data/barbarianOutpost.js';
 import type { NpcStop } from '../../exec/primitives.js';
-import { CATHERBY_RANGE } from '../../../../../data/cookingRanges.js';
 
 export const OBS_QUEST = 'Observatory Quest';
 
@@ -69,7 +68,7 @@ export const OBS_LOC_NAME = {
     GATE: 'Keep gate',
     SACK: 'Sack',
     TELESCOPE: 'Telescope',
-    RANGE: 'Range',
+    FIRE: 'Fire',
     FURNACE: 'Furnace'
 } as const;
 
@@ -108,10 +107,8 @@ export const OBS_TILE = {
     MINE: new Tile(2631, 3146, 0),
     // Why: `furnace1` is `forceapproach=east` placed at angle 2, so the only legal side is west in world space, the furnace spans (2601-2603,3310-3312).
     FURNACE: new Tile(2600, 3310, 0),
-    // Why: Catherby; the Fishing Guild range's stand sits inside the fence and reports `no path`, and Yanille's is 629 tiles from the seaweed shore against Catherby's 284.
-    // Why: the pair comes from `CATHERBY_RANGE` so the stand can't drift from the one the cook loops walk; `useOnLocFrom` stands on that tile and a wrong side is dropped in silence.
-    RANGE_LOC: CATHERBY_RANGE.loc,
-    RANGE_STAND: CATHERBY_RANGE.stand,
+    // Why: beside the map's own fire at (2573,3384), in the camp north-west of Ardougne: 585 tiles from the seaweed shore over it to the furnace, against 700 over Catherby's range.
+    FIRE_STAND: new Tile(2574, 3384, 0),
 
     BANK: new Tile(2655, 3283, 0)
 } as const;
