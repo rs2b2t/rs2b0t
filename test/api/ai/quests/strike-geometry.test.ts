@@ -2,12 +2,13 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { besideBody, NOOK, NOOK_MOUTH } from '#/bot/api/ai/quests/defs/horror/noPrayer.js';
 import { ARENA_COVER, DEMON_COVER, EXPERIMENT_COVER, EXPERIMENT_TRAP } from '#/bot/api/ai/quests/strikeCombat.js';
 import { hasLineOfSightLocal } from '#/bot/event/webwalk/geometry/lineOfSight.js';
 import CollisionEngine from '#/bot/event/webwalk/rsmod/CollisionEngine.js';
 import { canTravel } from '#/bot/event/webwalk/rsmod/StepValidator.js';
 import { changeLocCollision } from '#/bot/event/webwalk/rsmod/collision.js';
-import { CollisionType } from '#/bot/event/webwalk/rsmod/flags.js';
+import { CollisionFlag, CollisionType } from '#/bot/event/webwalk/rsmod/flags.js';
 import { Reader, bridgedLevel, forEachLoc, loadLocTypes, loadMapsquares, packCoord, parseLands } from '../../../../tools/nav/lib.js';
 
 const engine = process.env.ENGINE_DIR ?? join(homedir(), 'code/rs2b2t-engine');
@@ -21,7 +22,7 @@ describe.skipIf(!present)('quest Strike packed geometry', () => {
     beforeAll(async () => {
         naive = (await import(pathfinder)).findNaivePath;
         const types = loadLocTypes(engine).configs;
-        for (const square of loadMapsquares(engine).filter(s => (s.mx === 40 && s.mz === 49) || (s.mx === 38 && s.mz === 154) || (s.mx === 45 && s.mz === 54))) {
+        for (const square of loadMapsquares(engine).filter(s => (s.mx === 40 && s.mz === 49) || (s.mx === 38 && s.mz === 154) || (s.mx === 45 && s.mz === 54) || (s.mx === 39 && s.mz === 72))) {
             const ox = square.mx * 64, oz = square.mz * 64;
             const lands = parseLands(new Reader(square.land));
             for (let level = 0; level < 4; level++) for (let x = 0; x < 64; x++) for (let z = 0; z < 64; z++) {
@@ -71,6 +72,32 @@ describe.skipIf(!present)('quest Strike packed geometry', () => {
         for (let tick = 0; tick < 1000; tick++) npc = step(npc, EXPERIMENT_COVER, 1);
         expect(npc).toMatchObject({ x: 2937, z: 3466 });
         expect(sight(EXPERIMENT_COVER, npc, 1)).toBe(true);
+    });
+    test('neither dagannoth can stand beside the nook, and spells leave it', () => {
+        const fits = (at: Point, size: number): boolean => {
+            for (let x = at.x; x < at.x + size; x++) for (let z = at.z; z < at.z + size; z++) {
+                if (collision.get(x, z, 0) & CollisionFlag.WALK_BLOCKED) return false;
+            }
+            return true;
+        };
+        for (const [size, start, tiles] of [[2, { x: 2517, z: 4635 }, [NOOK]], [3, { x: 2514, z: 4637 }, [NOOK, NOOK_MOUTH]]] as const) {
+            expect(fits(start, size), `a body of ${size} at ${start.x},${start.z}`).toBe(true);
+            const seen = new Set([`${start.x},${start.z}`]);
+            const edge: Point[] = [start];
+            for (let at = edge.pop(); at; at = edge.pop()) {
+                expect(tiles.filter(tile => besideBody(tile, at!, size)), `${size} tiles at ${at.x},${at.z}`).toEqual([]);
+                for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+                    const to = { x: at.x + dx, z: at.z + dz };
+                    if (seen.has(`${to.x},${to.z}`) || !canTravel(collision, 0, at.x, at.z, dx, dz, size, 0, CollisionType.NORMAL)) continue;
+                    seen.add(`${to.x},${to.z}`);
+                    edge.push(to);
+                }
+            }
+            expect(seen.size).toBeGreaterThan(20);
+        }
+        let junior: Point = { x: 2517, z: 4635 };
+        for (let tick = 0; tick < 100; tick++) junior = step(junior, NOOK, 2);
+        expect(sight(NOOK, junior, 2)).toBe(true);
     });
     test('the bear cannot enter the southern one-tile gap', () => {
         const cover = { x: 2936, z: 3459 };

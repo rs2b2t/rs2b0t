@@ -8391,6 +8391,8 @@ export class Client extends GameShell {
                 let anim: number = buf.g2();
                 if (anim === 65535) {
                     anim = -1;
+                } else {
+                    npc.primaryAnimSerial++;
                 }
 
                 if (anim === npc.primaryAnim) {

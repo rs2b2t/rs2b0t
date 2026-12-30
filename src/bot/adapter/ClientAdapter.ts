@@ -228,6 +228,8 @@ export interface NpcSnapshot {
     index: number;
     id: number;
     anim: number;
+    /** Counts the animations the server started, a repeat of the running one too. */
+    animSerial?: number;
     name: string | null;
     level: number;
     /** Tiles along each side of the footprint. */
@@ -894,6 +896,7 @@ export const reader = {
                 index: raw.npcIds[i],
                 id: type?.id ?? -1,
                 anim: npc.primaryAnim,
+                animSerial: npc.primaryAnimSerial,
                 chatMessage: npc.chatMessage,
                 name: type?.name ?? null,
                 level: type?.vislevel ?? -1,

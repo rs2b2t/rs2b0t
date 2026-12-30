@@ -9,12 +9,13 @@ import { customStep, waitStep } from '../../engine/questSteps.js';
 import { BANK_SLOTS, ROOM_FOOD_FLOOR } from '../../engine/room.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { FOOD_FLOAT } from '../../food.js';
-import { BOSS_FOOD, fightFood } from './food.js';
+import { BOSS_FOOD, fightFood, healFood } from './food.js';
 import { ZAFF } from '../witchshouse/areas.js';
 import { BETTY, HD_ID, HD_STAGE } from './areas.js';
 import { leaveForSupplies } from './dungeon.js';
-import { countDoses, dosesFor, PRAYER_DOSES, MELEE_PRAYER_LEVEL, MISSILES_PRAYER_LEVEL } from './prayer.js';
+import { countDoses, dosesFor, PRAYER_DOSES, MISSILES_PRAYER_LEVEL } from './prayer.js';
 import { prayerKit, TRAVEL_FOOD } from './supplies.js';
+import { healNeeded, NO_PRAYER_LEVELS } from './noPrayer.js';
 
 const STAFF = [1381, 1387, 1383, 1385, 1389, 1379, 772];
 const BATTLESTAFF = [1397, 1393, 1395, 1399, 1391, 3053];
@@ -102,17 +103,27 @@ function kitSlots(step: QuestStep | null): number {
     return step?.kind === 'withdraw' ? step.items.reduce((n, item) => n + item.qty, 0) : Number(step?.kind === 'buy');
 }
 
+/** Why the mother is not fought without Protect from Missiles, or null when the levels do. */
+export function noPrayerShort(levels: { magic?: number; defence?: number; hitpoints?: number }): string | null {
+    const short = (['hitpoints', 'defence', 'magic'] as const).filter(skill => (levels[skill] ?? 0) < NO_PRAYER_LEVELS[skill]);
+    if (!short.length) return null;
+    return `the cavern fight requires Prayer ${MISSILES_PRAYER_LEVEL}, or without it Hitpoints ${NO_PRAYER_LEVELS.hitpoints}, Defence ${NO_PRAYER_LEVELS.defence} and Magic ${NO_PRAYER_LEVELS.magic}`;
+}
+
 export function bossKit(snap: QuestSnapshot, junior: boolean, inside: boolean): QuestStep | null {
     if ((snap.magic ?? 0) < 13) return waitStep('the cavern fight requires Magic 13 for Fire Strike');
     const level = snap.prayerLevel ?? 0;
-    const required = junior ? MELEE_PRAYER_LEVEL : MISSILES_PRAYER_LEVEL;
-    if (level < required) return waitStep(`the cavern fight requires Prayer ${required}`);
-    if (snap.prayer === undefined) return waitStep('waiting for prayer points');
+    const prayed = level >= MISSILES_PRAYER_LEVEL;
+    if (!prayed) {
+        const short = noPrayerShort(snap);
+        if (short) return waitStep(short);
+    }
+    if (prayed && snap.prayer === undefined) return waitStep('waiting for prayer points');
     if (!inside && !snap.bankKnown) return { kind: 'scanBank' };
-    const refill = dosesFor(level, snap.prayer, level);
+    const refill = prayed ? dosesFor(level, snap.prayer ?? 0, level) : 0;
     if (refill && !inside) return customStep('restore full prayer at an altar', restorePrayer);
     if (inside && countDoses(snap.invIds) < refill) return exitForKit();
-    const potions = prayerKit(snap, junior, level);
+    const potions = prayed ? prayerKit(snap, junior, level) : null;
     let target = FOOD_FLOAT;
     if (snap.bankIds?.size === BANK_SLOTS && !roomDeposit(snap)) {
         const held = BOSS_FOOD.reduce((n, item) => n + (snap.invIds?.get(item.id) ?? 0), 0);
@@ -128,7 +139,7 @@ export function bossKit(snap: QuestSnapshot, junior: boolean, inside: boolean): 
             if (available >= ROOM_FOOD_FLOOR) target = Math.min(FOOD_FLOAT, available);
         }
     }
-    const step = fightFood(snap, inside, target) ?? castingGear(snap, inside) ?? potions;
+    const step = (prayed ? fightFood(snap, inside, target) : healFood(snap, inside, healNeeded(snap.magic ?? 0, snap.defence ?? 0, snap.hitpoints ?? 0))) ?? castingGear(snap, inside) ?? potions;
     if (inside && step && step.kind !== 'custom' && !(step.kind === 'wait' && !step.prepareItems && !step.prepareFood)) return exitForKit();
     if (step?.kind === 'deposit' && snap.bankIds?.size === BANK_SLOTS && step.caps?.some(cap => !snap.bankIds?.has(cap.id))) {
         return makeRoom(snap, inside);
