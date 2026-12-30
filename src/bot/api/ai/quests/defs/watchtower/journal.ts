@@ -1,5 +1,5 @@
 import { questProgressAt, readQuestJournal } from '../../journalReader.js';
-import { normalizeJournal as normalize } from '../../journalText.js';
+import { journalFlags, normalizeJournal as normalize } from '../../journalText.js';
 import type { QuestProgress } from '../../engine/types.js';
 
 export const WATCHTOWER_STAGE = {
@@ -51,12 +51,7 @@ const IMPLIED: readonly [string, string][] = [
 ];
 
 function readFlags(text: string): Set<string> {
-    const flags = new Set<string>();
-    for (const [needle, flag] of FLAG_LINES) {
-        if (text.includes(needle)) {
-            flags.add(flag);
-        }
-    }
+    const flags = journalFlags(text, FLAG_LINES);
     for (const [source, implied] of IMPLIED) {
         if (flags.has(source)) {
             flags.add(implied);

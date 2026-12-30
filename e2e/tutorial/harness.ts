@@ -3,7 +3,9 @@ import type { Page } from 'playwright-core';
 import { pressCleanLogout } from '../lib/cleanLogout.js';
 import { ClientProt } from '../../src/client/io/ClientProt.js';
 import { MiniMenuAction } from '../../src/client/shell/MiniMenuAction.js';
-import { simUnreachable } from '../lib/harness.js';
+import { cheatQuiet, simUnreachable } from '../lib/harness.js';
+
+export { cheatQuiet };
 
 type Rs2b0t = {
     rs2b0t: {
@@ -165,21 +167,6 @@ export async function cheat(page: Page, command: string): Promise<void> {
     await page.keyboard.type(`::${command}`, { delay: 25 });
     await page.keyboard.press('Enter');
     await page.waitForTimeout(600);
-}
-
-export async function cheatQuiet(page: Page, command: string, waitMs = 700): Promise<boolean> {
-    const sent = await page.evaluate(c => {
-        const { client, protocol } = (globalThis as never as Rs2b0t).rs2b0t;
-        if (!client.ingame) {
-            return false;
-        }
-        client.out.p1Enc(protocol?.clientCheat ?? 224);
-        client.out.p1(c.length + 1);
-        client.out.pjstr(c);
-        return true;
-    }, command);
-    await page.waitForTimeout(waitMs);
-    return sent;
 }
 
 export async function getServerVar(page: Page, name: string): Promise<number | null> {

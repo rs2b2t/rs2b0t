@@ -2,6 +2,7 @@
  *  Why: `fishing_movement.enum` moves a spot to any of ten river tiles every 280 to 530 ticks, and only the ones with a walkable bank tile beside them on the village side can be fished, so the script carries the pairs this prints. */
 
 //   bun tools/nav/shilo-fishing-stands.ts [--content ~/code/rs2b2t-content] [--pack out/collision.lcnav.gz] [--from 2870,2971,0]
+import { parseTile } from './probe.js';
 import { readCollisionPack } from '../lib/readCollisionPack.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,14 +16,6 @@ const SQUARE = { mx: 44, mz: 46 };
 const SPOT_NPC = 317;
 /** A stand the pack paths to for more than this is on the far bank. */
 const FAR_BANK_COST = 60;
-
-function parseTile(s: string): NavPoint {
-    const [x, z, level] = s.split(',').map(Number);
-    if ([x, z, level].some(n => Number.isNaN(n))) {
-        throw new Error(`bad tile ${s}`);
-    }
-    return { x: x!, z: z!, level: level! };
-}
 
 const args = process.argv.slice(2);
 let content = path.join(homedir(), 'code/rs2b2t-content');

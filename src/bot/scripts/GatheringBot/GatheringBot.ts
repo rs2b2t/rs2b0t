@@ -189,7 +189,7 @@ import {
     type ToolVendor
 } from '../../api/acquisition/ToolAcquire.js';
 import {
-    executeFishingGearShopCart as execFishingGearShopCart,
+    executeBuyPlans,
     executeToolAcquirePlan as execToolAcquirePlan,
     type ToolAcquireHost
 } from './ToolAcquireExec.js';
@@ -1700,7 +1700,15 @@ export default class GatheringBot extends TaskBot {
         log: (m: string) => void = m => this.log(`  ${m}`),
         opts: { bankPrepared?: boolean } = {}
     ): Promise<boolean> {
-        return execFishingGearShopCart(this.toolAcquireHost(), plans, log, opts);
+        return executeBuyPlans(this.toolAcquireHost(), plans, log, opts);
+    }
+
+    async buyFishingCartFromBank(cart: readonly FishingGearBuyPlan[], log: (m: string) => void): Promise<boolean> {
+        const bankPrepared = Inventory.count(COINS) >= buyPlansCost(cart);
+        if (Bank.isOpen()) {
+            await this.closeScriptBank(log, { allowForgetful: false });
+        }
+        return this.executeFishingGearShopCart(cart, log, { bankPrepared });
     }
 
     async openBankAt(stand: Tile, log: (m: string) => void = m => this.log(`  ${m}`)): Promise<boolean> {
@@ -2880,6 +2888,15 @@ export default class GatheringBot extends TaskBot {
         }
         if (!(await this.waitBankReady(log))) return false;
 
+        const stop = async (message: string): Promise<false> => {
+            this.setStatus(`${message} — stopped`);
+            this.log(`${message}; stopping`);
+            if (Bank.isOpen()) {
+                await this.closeScriptBank(log, { allowForgetful: false });
+            }
+            this.requestFinish(message);
+            return false;
+        };
         const held = this.minerFoodCount();
         const target = Math.min(config.target, held + MINER_FOOD_LIMIT - withdrawn);
         const bankForms = this.desertCampRoute ? foodForms(config.name) : [config.name];
@@ -2899,14 +2916,7 @@ export default class GatheringBot extends TaskBot {
                     : reserved > 0
                         ? `pack needs ${plan.missing} more free slot(s) after reserving ${reserved} for supplies and gathering`
                         : `pack needs ${plan.missing} more free slot(s)`;
-            const message = `food: cannot prepare ${target} ${config.name} (${detail})`;
-            this.setStatus(`${message} — stopped`);
-            this.log(`${message}; stopping`);
-            if (Bank.isOpen()) {
-                await this.closeScriptBank(log, { allowForgetful: false });
-            }
-            this.requestFinish(message);
-            return false;
+            return stop(`food: cannot prepare ${target} ${config.name} (${detail})`);
         }
 
         if (plan.withdraw > 0) {
@@ -2928,28 +2938,14 @@ export default class GatheringBot extends TaskBot {
                 }
             }
             if (remaining !== 0) {
-                const message = `food: withdraw failed for ${plan.withdraw} ${config.name}`;
-                this.setStatus(`${message} — stopped`);
-                this.log(`${message}; stopping`);
-                if (Bank.isOpen()) {
-                    await this.closeScriptBank(log, { allowForgetful: false });
-                }
-                this.requestFinish(message);
-                return false;
+                return stop(`food: withdraw failed for ${plan.withdraw} ${config.name}`);
             }
             await Execution.delayUntilTicks(() => this.minerFoodCount() >= target, 7);
         }
 
         const after = this.minerFoodCount();
         if (after < target) {
-            const message = `food: restock verification failed (${after}/${target} ${config.name})`;
-            this.setStatus(`${message} — stopped`);
-            this.log(`${message}; stopping`);
-            if (Bank.isOpen()) {
-                await this.closeScriptBank(log, { allowForgetful: false });
-            }
-            this.requestFinish(message);
-            return false;
+            return stop(`food: restock verification failed (${after}/${target} ${config.name})`);
         }
         this.minerFoodStartupPending = false;
         this.log(`food: trip ready with ${after} ${config.name}`);
@@ -3207,16 +3203,8 @@ export default class GatheringBot extends TaskBot {
 
         this.setStatus(startup ? 'tools: startup bank check' : 'acquire: checking tool upgrades');
         this.log(startup ? 'tools: startup bank check for better axe/pick' : 'acquire: checking tool upgrades at bank');
-        if (!Bank.isOpen()) {
-            if (!(await this.openScriptBank(log))) {
-                if (startup) {
-                    this.clearStartupToolBankSync();
-                }
-                this.markAcquireBackoff(35);
-                return true;
-            }
-        }
-        if (!(await this.waitBankReady(log))) {
+        const opened = Bank.isOpen() || await this.openScriptBank(log);
+        if (!opened || !(await this.waitBankReady(log))) {
             if (startup) {
                 this.clearStartupToolBankSync();
             }
@@ -3298,6 +3286,32 @@ export default class GatheringBot extends TaskBot {
         return true;
     }
 
+    async withdrawRestock(
+        plan: readonly { name: string; qty: number }[],
+        source: 'fishing' | 'tools' | 'bait',
+        log: (m: string) => void = m => this.log(m)
+    ): Promise<void> {
+        for (const { name, qty } of plan) {
+            const before = Inventory.count(name);
+            const item = Bank.items().find(i => i.name?.toLowerCase() === name.toLowerCase());
+            if (!item) continue;
+
+            const all = source === 'fishing' && qty >= 50 && withdrawOp(item.ops, 'all');
+            if (all && Bank.count(name) <= qty) {
+                log(`restock: withdraw all ${name} (${Bank.count(name)})`);
+                await Bank.withdraw(name, all);
+            } else {
+                log(`${source === 'bait' ? 'bait' : 'restock'}: withdraw ${qty}× ${name}`);
+                if (qty === 1) {
+                    await Bank.withdraw(name, withdrawOp(item.ops, '1') ?? 'Withdraw-1');
+                } else {
+                    await Bank.withdrawX(name, qty);
+                }
+            }
+            await Execution.delayUntilTicks(() => Inventory.count(name) > before, 7);
+        }
+    }
+
     /**
      * Withdraw bait/feathers toward baitQty from an already-open bank.
      * If bank is short and Buy/repair is on, buy the remainder from Harry/Gerrant.
@@ -3320,21 +3334,7 @@ export default class GatheringBot extends TaskBot {
             return g != null && isFishingBaitPiece(g);
         });
 
-        for (const step of plan) {
-            const before = Inventory.count(step.name);
-            const item = Bank.items().find(i => (i.name ?? '').toLowerCase() === step.name.toLowerCase());
-            if (!item) {
-                continue;
-            }
-            log(`bait: withdraw ${step.qty}× ${step.name}`);
-            if (step.qty === 1) {
-                const one = withdrawOp(item.ops, '1') ?? 'Withdraw-1';
-                await Bank.withdraw(step.name, one);
-            } else {
-                await Bank.withdrawX(step.name, step.qty);
-            }
-            await Execution.delayUntilTicks(() => Inventory.count(step.name) > before, 7);
-        }
+        await this.withdrawRestock(plan, 'bait', log);
 
         // Shop buy when still under target and acquire is enabled.
         // Same-vendor cart so multi-bait lines (if any) share one shop visit.
@@ -3343,14 +3343,7 @@ export default class GatheringBot extends TaskBot {
                 p => isFishingBaitPiece({ name: p.name, restock: this.baitQty })
             );
             if (cart.length > 0) {
-                const cartCost = buyPlansCost(cart);
-                const invFunded = Inventory.count(COINS) >= cartCost;
-                if (Bank.isOpen()) {
-                    await this.closeScriptBank(log, { allowForgetful: false });
-                }
-                const ok = await this.executeFishingGearShopCart(cart, log, {
-                    bankPrepared: invFunded
-                });
+                const ok = await this.buyFishingCartFromBank(cart, log);
                 if (!ok) {
                     this.markAcquireBackoff(35);
                 }

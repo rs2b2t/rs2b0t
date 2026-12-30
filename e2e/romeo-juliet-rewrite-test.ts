@@ -3,10 +3,10 @@
 
 //   CHROME_PROFILE=/tmp/rs2b0t-rj bun e2e/romeo-juliet-rewrite-test.ts http://127.0.0.1:8950 10
 import { chromium, type BrowserContext, type Page } from 'playwright-core';
-import { createHash } from 'node:crypto';
 
 import { positionalArgs, startFromLibrary } from './lib/harness.js';
-import { bootAndLogin, cheatQuiet, getServerVarQuiet, relog } from './tutorial/harness.js';
+import { attestServedBundle, command, dismissDebugOverlay, fail } from './lib/liveFixture.js';
+import { bootAndLogin, getServerVarQuiet, relog } from './tutorial/harness.js';
 
 const args = positionalArgs(process.argv.slice(2), 'http://127.0.0.1:8950');
 const base = args[0];
@@ -74,46 +74,6 @@ interface ScenarioProof {
     questLogs: string[];
 }
 
-function fail(message: string): never {
-    throw new Error(`FAIL: ${message}`);
-}
-
-async function attestServedBundle(): Promise<string> {
-    const localBundle = Bun.file('out/botclient.js');
-    if (!(await localBundle.exists())) fail('out/botclient.js is missing; build and deploy this worktree first');
-
-    const response = await fetch(new URL('/bot/botclient.js', base));
-    if (!response.ok) fail(`served bot bundle returned HTTP ${response.status}`);
-
-    const localHash = createHash('sha256')
-        .update(new Uint8Array(await localBundle.arrayBuffer()))
-        .digest('hex');
-    const servedHash = createHash('sha256')
-        .update(new Uint8Array(await response.arrayBuffer()))
-        .digest('hex');
-    if (servedHash !== localHash) {
-        fail(`served bot bundle ${servedHash} does not match this worktree's built bundle ${localHash}`);
-    }
-    console.log(`BUNDLE ATTESTATION PASS: sha256=${localHash}`);
-    return localHash;
-}
-
-async function command(page: Page, value: string, waitMs = 700): Promise<void> {
-    if (!(await cheatQuiet(page, value))) fail(`could not send ::${value}`);
-    if (waitMs > 700) await page.waitForTimeout(waitMs - 700);
-}
-
-async function dismissDebugOverlay(page: Page): Promise<void> {
-    for (let attempt = 0; attempt < 5; attempt++) {
-        const message = await page.evaluate(() => (globalThis as never as BrowserGlobal).rs2b0t.client.tutComMessage);
-        if (message === null) return;
-        await page.locator('#canvas').click({ position: { x: 380, y: 250 } });
-        await page.waitForTimeout(300);
-    }
-    const message = await page.evaluate(() => (globalThis as never as BrowserGlobal).rs2b0t.client.tutComMessage);
-    if (message !== null) fail(`could not dismiss debug overlay '${message}'`);
-}
-
 async function snapshot(page: Page): Promise<Snapshot> {
     return page.evaluate(() => {
         const g = globalThis as never as BrowserGlobal;
@@ -147,7 +107,7 @@ async function newAccount(context: BrowserContext, username: string, options: { 
     if (options.fullPack) await command(page, 'give bones 28');
     await command(page, `tele ${options.tile ?? '0,50,53,11,33'}`, 1400);
     await relog(page, username);
-    await dismissDebugOverlay(page);
+    await dismissDebugOverlay(page, 5);
     // Scene-ready precedes the first inventory component update by one client
     // cycle. Without this settle a deliberately full pack briefly reads empty.
     await page.waitForTimeout(1200);
@@ -178,7 +138,7 @@ async function startAioQuester(page: Page): Promise<string> {
 
 async function serverStage(page: Page): Promise<number> {
     const stage = await getServerVarQuiet(page, 'rjquest');
-    await dismissDebugOverlay(page);
+    await dismissDebugOverlay(page, 5);
     if (stage === null) fail('server did not report rjquest');
     return stage;
 }
@@ -408,7 +368,7 @@ async function contentionScenario(context: BrowserContext, suffix: string): Prom
 }
 
 const suffix = Date.now().toString(36).slice(-5);
-const bundleSha256 = await attestServedBundle();
+const bundleSha256 = await attestServedBundle(base);
 const context = await chromium.launchPersistentContext(profile, {
     channel: 'chrome',
     headless: !process.env.HEADED,

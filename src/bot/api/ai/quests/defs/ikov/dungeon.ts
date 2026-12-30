@@ -225,7 +225,7 @@ async function slashWeb(log: (m: string) => void): Promise<boolean> {
     if (locById(IKOV_LOC.WEB, 6) === null) {
         return true;
     }
-    const knife = Inventory.items().find(i => i.id === IKOV_OBJ.KNIFE);
+    const knife = Inventory.first(IKOV_OBJ.KNIFE);
     if (!knife) {
         log('ikov: the web needs a knife and the pack has none');
         return false;
@@ -236,7 +236,7 @@ async function slashWeb(log: (m: string) => void): Promise<boolean> {
         if (!web) {
             return true;
         }
-        const held = Inventory.items().find(i => i.id === IKOV_OBJ.KNIFE);
+        const held = Inventory.first(IKOV_OBJ.KNIFE);
         if (!held || !(await held.useOn(web))) {
             return false;
         }
@@ -407,7 +407,7 @@ async function mendAndPullLever(log: (m: string) => void): Promise<boolean> {
     await settleScene();
     if (heldId(IKOV_OBJ.LEVER) > 0) {
         const bracket = locById(IKOV_LOC.LEVER_BRACKET, 6);
-        const lever = Inventory.items().find(i => i.id === IKOV_OBJ.LEVER);
+        const lever = Inventory.first(IKOV_OBJ.LEVER);
         if (!bracket || !lever) {
             log('ikov: no lever bracket in reach');
             return false;

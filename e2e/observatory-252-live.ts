@@ -7,16 +7,15 @@
 //   HEADED=1 bun e2e/observatory-252-live.ts --stage 4 --until 6 --minutes 30 --tick 200 --stocked
 //   HEADED=1 bun e2e/observatory-252-live.ts --stage 6 --until 7 --minutes 20 --tick 200
 import { parseQuestArgs, type QuestArgs } from './lib/questArgs.js';
-import { printQuestLogs, questSnapshot, setQuestStats, teleportToQuestStart } from './lib/questHarness.js';
-import { deployIsolatedClient, fail, launchBrowser, logBotConsole } from './lib/harness.js';
+import { openQuestPage, setQuestStats, startQuest, teleportToQuestStart } from './lib/questHarness.js';
+import { watchQuest } from './lib/questWatch.js';
+import { deployIsolatedClient, fail, launchBrowser } from './lib/harness.js';
 import {
     cheatQuiet,
     clearChatDialogs,
     getServerVarQuiet,
-    mainlandAccount,
     relog,
     seedItemsToBank,
-    startScript,
     type BankSeedItem
 } from './tutorial/harness.js';
 
@@ -75,25 +74,7 @@ process.on('exit', () => client?.cleanup());
 
 const browser = await launchBrowser({ swiftshader: true });
 try {
-    const page = await browser.newPage();
-    const t0 = Date.now();
-    logBotConsole(page, t0);
-
-    await mainlandAccount(page, args.base, args.user, clientPage);
-    console.log(`mainland-ready as '${args.user}'`);
-
-    const registered = await page.evaluate(() => {
-        const g = globalThis as never as {
-            rs2b0t: { registry: { get(n: string): { settingsSchema?: { quests?: { options?: string[] } } } | undefined } };
-        };
-        return (g.rs2b0t.registry.get('AIOQuester')?.settingsSchema?.quests?.options ?? []).includes('itgronigen');
-    });
-    if (!registered) {
-        fail(`the client at ${clientPage} has no ${QUEST} — this run's deploy did not land`);
-    }
-
-    await cheatQuiet(page, `speed ${args.tickMs}`);
-    console.log(`tick rate: ${args.tickMs}ms`);
+    const { page, t0 } = await openQuestPage(browser, args, { clientPage, registration: { id: 'itgronigen', name: QUEST } });
 
     const seed = bankSeed();
     console.log(`seeding ${seed.length} item type(s) into the Ardougne East bank`);
@@ -116,37 +97,16 @@ try {
     await teleportToQuestStart(page, ARDOUGNE_BANK);
     console.log(`start tile → ${ARDOUGNE_BANK.x},${ARDOUGNE_BANK.z},${ARDOUGNE_BANK.level}`);
 
-    await page.evaluate(() => sessionStorage.setItem('rs2b0t:set:AIOQuester:quests', 'itgronigen'));
-    await page.evaluate(f => sessionStorage.setItem('rs2b0t:set:AIOQuester:food', f), args.food);
-    await startScript(page, 'AIOQuester');
+    await startQuest(page, 'itgronigen', args.food);
     console.log(`started AIOQuester — watching for itgronigen >= ${args.until}`);
 
-    const deadline = Date.now() + args.minutes * 60_000;
-    let lastLogTime = 0;
-    let reached = args.stage;
-    while (Date.now() < deadline) {
-        const last = await questSnapshot(page, QUEST);
-        const stage = (await getServerVarQuiet(page, 'itgronigen')) ?? -1;
-        reached = Math.max(reached, stage);
-        const t = Math.round((Date.now() - t0) / 1000);
-        console.log(
-            `  t=${t}s pos=${last.pos ? `${last.pos.x},${last.pos.z},${last.pos.level}` : '?'}`
-            + ` itgronigen=${stage} journal=${last.status} qp=${last.qp} runner=${last.runner}`
-        );
-        lastLogTime = printQuestLogs(last.logs, lastLogTime);
-
-        // Why: a full run waits for the list to go green rather than the varp, the recolour and the QP award land a tick behind %itgronigen.
-        const done = args.until >= 7 ? last.status === 'complete' : stage >= args.until;
-        if (done) {
-            console.log(`PASS (itgronigen=${stage}, journal=${last.status}, QP=${last.qp}, ${Math.round(t / 60)}min)`);
-            process.exit(0);
-        }
-        if (last.runner === 'stopped') {
-            fail(`script stopped at itgronigen=${stage} (journal=${last.status})`);
-        }
-        await page.waitForTimeout(10_000);
-    }
-    fail(`timed out after ${args.minutes}min at itgronigen=${reached}, wanted ${args.until}`);
+    await watchQuest(page, args, t0, {
+        quest: QUEST,
+        counter: 'itgronigen',
+        complete: 7,
+        initial: args.stage,
+        timeout: reached => `timed out after ${args.minutes}min at itgronigen=${reached}, wanted ${args.until}`
+    });
 } finally {
     await browser.close();
 }

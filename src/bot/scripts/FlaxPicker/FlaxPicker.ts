@@ -1,17 +1,14 @@
-import { CARVE_DROP, carveFlaxPocket, flaxAt, flaxBlocksExit } from '../../api/acquisition/flaxPocket.js';
+import { atField, boxedByFlax, carveOut, EscapeFlaxTrap, GoToFieldTask, nearestFlax, PickTask } from '../../api/acquisition/flaxTasks.js';
+import { nearestStand, travelTo } from '../../api/acquisition/flaxTravel.js';
+import { flaxAt } from '../../api/acquisition/flaxPocket.js';
 import { TaskBot, type Task } from '../../api/bot/Bot.js';
-import { Execution } from '../../api/execution/Execution.js';
-import { Game, waitForPlayerTile } from '../../api/game/Game.js';
+import { waitForPlayerTile } from '../../api/game/Game.js';
 import Tile from '../../geometry/Tile.js';
-import { ChatDialog } from '../../api/ui/dialogue/ChatDialog.js';
 import { Inventory } from '../../api/inventory/Inventory.js';
 import { Bank } from '../../api/bank/Bank.js';
 import { Paint } from '../../paint/Paint.js';
 import { ContinueDialog } from '../../api/tasks/ContinueDialog.js';
-import { Locs, type Loc } from '../../api/locs/Locs.js';
-import { Traversal } from '../../api/walking/Traversal.js';
-import { Reachability } from '../../event/webwalk/geometry/Reachability.js';
-import { actions, reader } from '../../adapter/ClientAdapter.js';
+import type { Loc } from '../../api/locs/Locs.js';
 import { ScriptRunner } from '../../runtime/ScriptRunner.js';
 import type { SettingsSchema } from '../../runtime/Settings.js';
 import { fmtDuration } from '../../paint/paintLogic.js';
@@ -43,10 +40,10 @@ export default class FlaxPicker extends TaskBot {
     private status = 'starting';
     private startedAt = Date.now();
 
-    private flaxName = 'Flax';
+    private nameOfFlax = 'Flax';
     private pickOp = 'Pick';
     private fieldTile = DEFAULT_FIELD;
-    private fieldGate = DEFAULT_FIELD_GATE;
+    private gate = DEFAULT_FIELD_GATE;
     private bankEntrance = DEFAULT_BANK_ENTRANCE;
     private bankStand = DEFAULT_BANK_STAND;
     private boothName = 'Bank booth';
@@ -57,15 +54,15 @@ export default class FlaxPicker extends TaskBot {
         await waitForPlayerTile();
 
         this.startedAt = Date.now();
-        this.flaxName = this.settings.str('flaxName', 'Flax');
+        this.nameOfFlax = this.settings.str('flaxName', 'Flax');
         this.pickOp = this.settings.str('pickOp', 'Pick');
         this.fieldTile = this.settings.tile('fieldTile', DEFAULT_FIELD);
-        this.fieldGate = this.settings.tile('fieldGate', DEFAULT_FIELD_GATE);
+        this.gate = this.settings.tile('fieldGate', DEFAULT_FIELD_GATE);
         this.bankEntrance = this.settings.tile('bankEntrance', DEFAULT_BANK_ENTRANCE);
         this.bankStand = this.settings.tile('bankStand', DEFAULT_BANK_STAND);
         this.boothName = this.settings.str('bankBooth', 'Bank booth');
 
-        this.log(`FlaxPicker picking '${this.flaxName}' (${this.pickOp}) at ${this.fieldTile} — gate ${this.fieldGate}, bank entrance ${this.bankEntrance}, stand ${this.bankStand}`);
+        this.log(`FlaxPicker picking '${this.nameOfFlax}' (${this.pickOp}) at ${this.fieldTile} — gate ${this.gate}, bank entrance ${this.bankEntrance}, stand ${this.bankStand}`);
 
         this.on('inventory.changed', e => {
             if (e.id !== -1 && this.isFlax(e.name)) {
@@ -73,7 +70,7 @@ export default class FlaxPicker extends TaskBot {
             }
         });
 
-        this.add(new ContinueDialog(), new EscapeFlaxTrap(this), new StartupReset(this), new BankTrip(this), new Pick(this), new GoToField(this));
+        this.add(new ContinueDialog(), new EscapeFlaxTrap(this), new StartupReset(this), new BankTrip(this), new PickTask(this), new GoToFieldTask(this));
     }
 
     override recoveryAnchor(): Tile | null {
@@ -86,7 +83,7 @@ export default class FlaxPicker extends TaskBot {
 
         const size = Inventory.isFull() ? 0 : Math.max(0, 28 - Inventory.used());
         const mins = (Date.now() - this.startedAt) / 60_000;
-        p.row(`Runtime: ${fmtDuration(mins)}`, `${this.flaxName} picked: ${this.picked}`, `Trips: ${this.trips}`);
+        p.row(`Runtime: ${fmtDuration(mins)}`, `${this.nameOfFlax} picked: ${this.picked}`, `Trips: ${this.trips}`);
         p.row(`Free slots: ${size}`, `Held: ${this.flaxCount()}`);
 
         p.gap();
@@ -96,95 +93,33 @@ export default class FlaxPicker extends TaskBot {
 
     setStatus(s: string): void { this.status = s; }
     countTrip(): void { this.trips++; }
-    flaxLocName(): string { return this.flaxName; }
+    flaxLocName(): string { return this.nameOfFlax; }
     pickOpName(): string { return this.pickOp; }
     fieldCentre(): Tile { return this.fieldTile; }
-    flaxCount(): number { return Inventory.count(this.flaxName); }
+    flaxCount(): number { return Inventory.count(this.nameOfFlax); }
 
     isFlax(name: string | null | undefined): boolean {
-        return (name ?? '').toLowerCase().includes(this.flaxName.toLowerCase());
+        return (name ?? '').toLowerCase().includes(this.nameOfFlax.toLowerCase());
     }
 
-    atField(): boolean {
-        const here = Game.tile();
-        return here !== null && this.fieldTile.distanceTo(here) <= FIELD_SCOPE;
-    }
+    readonly picking = true;
+    flaxName(): string { return this.flaxLocName(); }
+    fieldGate(): Tile { return this.gate; }
+    fieldScope(): number { return FIELD_SCOPE; }
+    fieldArrive(): number { return FIELD_ARRIVE; }
 
-    nearestFlax(): Loc | null {
-        const me = Game.tile();
-        const flax = Locs.query()
-            .name(this.flaxName)
-            .action(this.pickOp)
-            .where(l => l.tile().distanceTo(this.fieldTile) <= FIELD_SCOPE)
-            .results();
-        if (flax.length === 0) { return null; }
-        if (me) { flax.sort((a, b) => a.tile().distanceTo(me) - b.tile().distanceTo(me)); }
-        for (const f of flax) {
-            if (Reachability.canReach(f.tile(), { adjacentOk: true, maxSteps: 400 })) { return f; }
-        }
-        return null;
-    }
+    atField(): boolean { return atField(this); }
+    nearestFlax(): Loc | null { return nearestFlax(this); }
+    boxedByFlax(): boolean { return boxedByFlax(this); }
+    carveOut(): Promise<void> { return carveOut(this); }
+    travelTo(dest: Tile, radius: number): Promise<boolean> { return travelTo(this, dest, radius); }
 
     flaxLocAt(x: number, z: number, level: number): Loc | null {
-        return flaxAt(this.flaxName, this.pickOp, x, z, level);
+        return flaxAt(this.flaxName(), this.pickOp, x, z, level);
     }
 
     flaxStillAt(tile: Tile): boolean {
         return this.flaxLocAt(tile.x, tile.z, tile.level) !== null;
-    }
-
-    boxedByFlax(): boolean {
-        if (!Inventory.isFull()) { return false; }
-        return flaxBlocksExit(this.flaxName, this.pickOp);
-    }
-
-    async carveOut(): Promise<void> {
-        this.setStatus('boxed in by flax — carving a way out');
-        this.log(`boxed in by flax with a full pack — dropping ${CARVE_DROP} flax to pick a way out`);
-        await carveFlaxPocket({
-            name: this.flaxName, op: this.pickOp, gate: this.fieldGate,
-            timing: 'time', log: m => this.log(m)
-        });
-    }
-
-    private nearestStand(): Tile {
-        const me = Game.tile();
-        const z = this.bankStand.z, level = this.bankStand.level;
-        const row: Tile[] = [];
-        for (let x = this.bankStand.x - BANK_STAND_SPAN; x <= this.bankStand.x + BANK_STAND_SPAN; x++) {
-            row.push(new Tile(x, z, level));
-        }
-        const pool = row.filter(t => Reachability.canReach(t));
-        const pick = pool.length > 0 ? pool : row;
-        if (!me) { return pick[Math.floor(pick.length / 2)]; }
-        return pick.sort((a, b) => a.distanceTo(me) - b.distanceTo(me))[0];
-    }
-
-    private async walkLocal(dest: Tile, radius: number): Promise<boolean> {
-        let last: { x: number; z: number } | null = null;
-        for (let w = 0; w < 30; w++) {
-            const now = Game.tile();
-            if (now && dest.distanceTo(now) <= radius) { return true; }
-            const local = reader.toLocal(dest.x, dest.z);
-            if (!local) { return false; }
-            actions.walkTo(local.lx, local.lz);
-            await Execution.delayUntil(() => {
-                const t = Game.tile();
-                return t !== null && dest.distanceTo(t) <= radius;
-            }, 1800);
-            const moved = Game.tile();
-            if (moved && last && moved.x === last.x && moved.z === last.z) { return false; }
-            last = moved ? { x: moved.x, z: moved.z } : null;
-        }
-        const fin = Game.tile();
-        return fin !== null && dest.distanceTo(fin) <= radius;
-    }
-
-    async travelTo(dest: Tile, radius: number): Promise<boolean> {
-        if (reader.toLocal(dest.x, dest.z) !== null && await this.walkLocal(dest, radius)) {
-            return true;
-        }
-        return Traversal.walkResilient(dest, { radius: Math.max(radius, 2), attempts: 4, timeoutMs: 180_000, log: m => this.log(`  ${m}`) });
     }
 
     async bankRun(): Promise<boolean> {
@@ -192,14 +127,14 @@ export default class FlaxPicker extends TaskBot {
         const had = this.flaxCount();
         if (this.atField()) {
             this.setStatus('leaving the field via the gate');
-            await this.travelTo(this.fieldGate, 0);
+            await this.travelTo(this.gate, 0);
         }
         this.setStatus('walking to the bank entrance');
         if (!(await this.travelTo(this.bankEntrance, 1))) {
             this.log('could not reach the bank entrance — will retry');
             return false;
         }
-        const stand = this.nearestStand();
+        const stand = nearestStand(this.bankStand, BANK_STAND_SPAN);
         this.setStatus('stepping to the bank counter');
         await this.travelTo(stand, 0);
         const opened = (await Bank.openBooth(stand, this.boothName, BOOTH.op, log))
@@ -210,19 +145,13 @@ export default class FlaxPicker extends TaskBot {
         }
         await Bank.depositInventory();
         this.countTrip();
-        this.log(`banked ${had} ${this.flaxName} (+ any junk)`);
+        this.log(`banked ${had} ${this.nameOfFlax} (+ any junk)`);
         this.setStatus('returning to the field');
         await this.travelTo(this.bankEntrance, 1);
-        await this.travelTo(this.fieldGate, 0);
+        await this.travelTo(this.gate, 0);
         await this.travelTo(this.fieldTile, FIELD_ARRIVE);
         return true;
     }
-}
-
-class EscapeFlaxTrap implements Task {
-    constructor(private bot: FlaxPicker) {}
-    validate(): boolean { return this.bot.boxedByFlax(); }
-    async execute(): Promise<void> { await this.bot.carveOut(); }
 }
 
 class StartupReset implements Task {
@@ -240,40 +169,4 @@ class BankTrip implements Task {
     constructor(private bot: FlaxPicker) {}
     validate(): boolean { return Inventory.isFull(); }
     async execute(): Promise<void> { await this.bot.bankRun(); }
-}
-
-class Pick implements Task {
-    constructor(private bot: FlaxPicker) {}
-    validate(): boolean {
-        return !Inventory.isFull() && this.bot.atField() && this.bot.nearestFlax() !== null;
-    }
-    async execute(): Promise<void> {
-        for (let n = 0; n < 30 && !Inventory.isFull(); n++) {
-            if (ChatDialog.canContinue()) { return; }
-            const flax = this.bot.nearestFlax();
-            if (!flax) { return; }
-            const target = flax.tile();
-            this.bot.setStatus(`picking ${this.bot.flaxLocName()} at ${target}`);
-            const before = this.bot.flaxCount();
-            if (!(await flax.interact(this.bot.pickOpName()))) { await Execution.delayTicks(2); continue; }
-            await Execution.delayUntil(
-                () => this.bot.flaxCount() > before || Inventory.isFull() || ChatDialog.canContinue() || !this.bot.flaxStillAt(target),
-                6000
-            );
-        }
-    }
-}
-
-class GoToField implements Task {
-    constructor(private bot: FlaxPicker) {}
-    validate(): boolean { return !Inventory.isFull() && this.bot.nearestFlax() === null; }
-    async execute(): Promise<void> {
-        const here = Game.tile();
-        if (here && this.bot.fieldCentre().distanceTo(here) <= FIELD_ARRIVE) {
-            await Execution.delayTicks(2); // at the centre, flax respawning, wait it out
-            return;
-        }
-        this.bot.setStatus('travelling to the flax field');
-        await this.bot.travelTo(this.bot.fieldCentre(), FIELD_ARRIVE);
-    }
 }

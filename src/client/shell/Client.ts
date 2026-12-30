@@ -8,7 +8,7 @@ import ClientBuild from '#/client/shell/ClientBuild.js';
 import { ClientCode } from '#/client/shell/ClientCode.js';
 import GameShell from '#/client/shell/GameShell.js';
 import { rebaseGroundItems } from '#/client/shell/rebaseGroundItems.js';
-import { MiniMenuAction } from '#/client/shell/MiniMenuAction.js';
+import { MiniMenuAction, NPC_OPS, PLAYER_OPS, LOC_OPS, OBJ_OPS, HELD_OPS, INV_BUTTONS } from '#/client/shell/MiniMenuAction.js';
 import MobileKeyboard from '#/client/shell/MobileKeyboard.js';
 import MouseTracking from '#/client/shell/MouseTracking.js';
 import Skill from '#/client/shell/Skill.js';
@@ -2492,10 +2492,7 @@ export class Client extends GameShell {
                 World.groundX = -1;
 
                 if (success) {
-                    this.crossX = this.mouseClickX;
-                    this.crossY = this.mouseClickY;
-                    this.crossMode = 1;
-                    this.crossCycle = 0;
+                    this.showCross(1);
                 }
             }
         }
@@ -2809,18 +2806,12 @@ export class Client extends GameShell {
 
                     if (this.mouseX > 4 && this.mouseX < 516 && this.mouseY - 4 > y - 10 && this.mouseY - 4 <= y + 3) {
                         if (this.staffmodlevel) {
-                            this.menuOption[this.menuNumEntries] = 'Report abuse @whi@' + sender;
-                            this.menuAction[this.menuNumEntries] = MiniMenuAction._PRIORITY + MiniMenuAction.ABUSE_REPORT;
-                            this.menuNumEntries++;
+                            this.addMenuEntry('Report abuse @whi@' + sender, MiniMenuAction._PRIORITY + MiniMenuAction.ABUSE_REPORT);
                         }
 
-                        this.menuOption[this.menuNumEntries] = 'Add ignore @whi@' + sender;
-                        this.menuAction[this.menuNumEntries] = MiniMenuAction._PRIORITY + MiniMenuAction.IGNORELIST_ADD;
-                        this.menuNumEntries++;
+                        this.addMenuEntry('Add ignore @whi@' + sender, MiniMenuAction._PRIORITY + MiniMenuAction.IGNORELIST_ADD);
 
-                        this.menuOption[this.menuNumEntries] = 'Add friend @whi@' + sender;
-                        this.menuAction[this.menuNumEntries] = MiniMenuAction._PRIORITY + MiniMenuAction.FRIENDLIST_ADD;
-                        this.menuNumEntries++;
+                        this.addMenuEntry('Add friend @whi@' + sender, MiniMenuAction._PRIORITY + MiniMenuAction.FRIENDLIST_ADD);
                     }
 
                     line++;
@@ -2865,44 +2856,30 @@ export class Client extends GameShell {
             } else if ((type == 1 || type == 2) && (type == 1 || this.chatPublicMode == 0 || (this.chatPublicMode == 1 && this.isFriend(sender)))) {
                 if (mouseY > y - 14 && mouseY <= y && this.localPlayer && sender !== this.localPlayer.name) {
                     if (this.staffmodlevel >= 1) {
-                        this.menuOption[this.menuNumEntries] = 'Report abuse @whi@' + sender;
-                        this.menuAction[this.menuNumEntries] = MiniMenuAction.ABUSE_REPORT;
-                        this.menuNumEntries++;
+                        this.addMenuEntry('Report abuse @whi@' + sender, MiniMenuAction.ABUSE_REPORT);
                     }
 
-                    this.menuOption[this.menuNumEntries] = 'Add ignore @whi@' + sender;
-                    this.menuAction[this.menuNumEntries] = MiniMenuAction.IGNORELIST_ADD;
-                    this.menuNumEntries++;
+                    this.addMenuEntry('Add ignore @whi@' + sender, MiniMenuAction.IGNORELIST_ADD);
 
-                    this.menuOption[this.menuNumEntries] = 'Add friend @whi@' + sender;
-                    this.menuAction[this.menuNumEntries] = MiniMenuAction.FRIENDLIST_ADD;
-                    this.menuNumEntries++;
+                    this.addMenuEntry('Add friend @whi@' + sender, MiniMenuAction.FRIENDLIST_ADD);
                 }
 
                 line++;
             } else if ((type === 3 || type === 7) && this.splitPrivateChat === 0 && (type === 7 || this.chatPrivateMode === 0 || (this.chatPrivateMode === 1 && this.isFriend(sender)))) {
                 if (mouseY > y - 14 && mouseY <= y) {
                     if (this.staffmodlevel >= 1) {
-                        this.menuOption[this.menuNumEntries] = 'Report abuse @whi@' + sender;
-                        this.menuAction[this.menuNumEntries] = MiniMenuAction.ABUSE_REPORT;
-                        this.menuNumEntries++;
+                        this.addMenuEntry('Report abuse @whi@' + sender, MiniMenuAction.ABUSE_REPORT);
                     }
 
-                    this.menuOption[this.menuNumEntries] = 'Add ignore @whi@' + sender;
-                    this.menuAction[this.menuNumEntries] = MiniMenuAction.IGNORELIST_ADD;
-                    this.menuNumEntries++;
+                    this.addMenuEntry('Add ignore @whi@' + sender, MiniMenuAction.IGNORELIST_ADD);
 
-                    this.menuOption[this.menuNumEntries] = 'Add friend @whi@' + sender;
-                    this.menuAction[this.menuNumEntries] = MiniMenuAction.FRIENDLIST_ADD;
-                    this.menuNumEntries++;
+                    this.addMenuEntry('Add friend @whi@' + sender, MiniMenuAction.FRIENDLIST_ADD);
                 }
 
                 line++;
             } else if (type === 4 && (this.chatTradeMode === 0 || (this.chatTradeMode === 1 && this.isFriend(sender)))) {
                 if (mouseY > y - 14 && mouseY <= y) {
-                    this.menuOption[this.menuNumEntries] = 'Accept trade @whi@' + sender;
-                    this.menuAction[this.menuNumEntries] = MiniMenuAction.ACCEPT_TRADEREQ;
-                    this.menuNumEntries++;
+                    this.addMenuEntry('Accept trade @whi@' + sender, MiniMenuAction.ACCEPT_TRADEREQ);
                 }
 
                 line++;
@@ -2910,9 +2887,7 @@ export class Client extends GameShell {
                 line++;
             } else if (type === 8 && (this.chatTradeMode === 0 || (this.chatTradeMode === 1 && this.isFriend(sender)))) {
                 if (mouseY > y - 14 && mouseY <= y) {
-                    this.menuOption[this.menuNumEntries] = 'Accept duel @whi@' + sender;
-                    this.menuAction[this.menuNumEntries] = MiniMenuAction.ACCEPT_DUELREQ;
-                    this.menuNumEntries++;
+                    this.addMenuEntry('Accept duel @whi@' + sender, MiniMenuAction.ACCEPT_DUELREQ);
                 }
 
                 line++;
@@ -5814,10 +5789,7 @@ export class Client extends GameShell {
             this.tryMove(this.localPlayer.routeX[0], this.localPlayer.routeZ[0], x, z, false, 0, 0, angle, shape + 1, 0, 2);
         }
 
-        this.crossX = this.mouseClickX;
-        this.crossY = this.mouseClickY;
-        this.crossMode = 2;
-        this.crossCycle = 0;
+        this.showCross(2);
 
         this.out.p1Enc(opcode);
         this.out.p2(x + this.mapBuildBaseX);
@@ -8767,6 +8739,21 @@ export class Client extends GameShell {
         return action === MiniMenuAction.FRIENDLIST_ADD;
     }
 
+    private selectInventorySlot(component: number, slot: number): void {
+        this.selectedCycle = 0;
+        this.selectedComId = component;
+        this.selectedItem = slot;
+        const layer = IfType.list[component].layerId;
+        this.selectedArea = layer === this.chatModalId ? 3 : layer === this.mainModalId ? 1 : 2;
+    }
+
+    private showCross(mode: 1 | 2): void {
+        this.crossX = this.mouseClickX;
+        this.crossY = this.mouseClickY;
+        this.crossMode = mode;
+        this.crossCycle = 0;
+    }
+
     private doAction(optionId: number): void {
         if (optionId < 0) {
             return;
@@ -8786,17 +8773,14 @@ export class Client extends GameShell {
             action -= MiniMenuAction._PRIORITY;
         }
 
-        if (action === MiniMenuAction.OP_OBJ1 || action === MiniMenuAction.OP_OBJ2 || action === MiniMenuAction.OP_OBJ3 || action === MiniMenuAction.OP_OBJ4 || action === MiniMenuAction.OP_OBJ5) {
+        if (OBJ_OPS.includes(action)) {
             if (this.localPlayer) {
                 const success: boolean = this.tryMove(this.localPlayer.routeX[0], this.localPlayer.routeZ[0], b, c, false, 0, 0, 0, 0, 0, 2);
                 if (!success) {
                     this.tryMove(this.localPlayer.routeX[0], this.localPlayer.routeZ[0], b, c, false, 1, 1, 0, 0, 0, 2);
                 }
 
-                this.crossX = this.mouseClickX;
-                this.crossY = this.mouseClickY;
-                this.crossMode = 2;
-                this.crossCycle = 0;
+                this.showCross(2);
 
                 if (action === MiniMenuAction.OP_OBJ1) {
                     if ((b & 0x3) == 0) {
@@ -8864,10 +8848,7 @@ export class Client extends GameShell {
                     this.tryMove(this.localPlayer.routeX[0], this.localPlayer.routeZ[0], b, c, false, 1, 1, 0, 0, 0, 2);
                 }
 
-                this.crossX = this.mouseClickX;
-                this.crossY = this.mouseClickY;
-                this.crossMode = 2;
-                this.crossCycle = 0;
+                this.showCross(2);
 
                 this.out.p1Enc(ClientProt.OPOBJT);
                 this.out.p2(b + this.mapBuildBaseX);
@@ -8884,10 +8865,7 @@ export class Client extends GameShell {
                     this.tryMove(this.localPlayer.routeX[0], this.localPlayer.routeZ[0], b, c, false, 1, 1, 0, 0, 0, 2);
                 }
 
-                this.crossX = this.mouseClickX;
-                this.crossY = this.mouseClickY;
-                this.crossMode = 2;
-                this.crossCycle = 0;
+                this.showCross(2);
 
                 this.out.p1Enc(ClientProt.OPOBJU);
                 this.out.p2(b + this.mapBuildBaseX);
@@ -8899,15 +8877,12 @@ export class Client extends GameShell {
             }
         }
 
-        if (action === MiniMenuAction.OP_NPC1 || action === MiniMenuAction.OP_NPC2 || action === MiniMenuAction.OP_NPC3 || action === MiniMenuAction.OP_NPC4 || action === MiniMenuAction.OP_NPC5) {
+        if (NPC_OPS.includes(action)) {
             const npc: ClientNpc | null = this.npc[a];
             if (npc && this.localPlayer) {
                 this.tryMove(this.localPlayer.routeX[0], this.localPlayer.routeZ[0], npc.routeX[0], npc.routeZ[0], false, 1, 1, 0, 0, 0, 2);
 
-                this.crossX = this.mouseClickX;
-                this.crossY = this.mouseClickY;
-                this.crossMode = 2;
-                this.crossCycle = 0;
+                this.showCross(2);
 
                 if (action === MiniMenuAction.OP_NPC1) {
                     this.out.p1Enc(ClientProt.OPNPC1);
@@ -8953,10 +8928,7 @@ export class Client extends GameShell {
             if (npc && this.localPlayer) {
                 this.tryMove(this.localPlayer.routeX[0], this.localPlayer.routeZ[0], npc.routeX[0], npc.routeZ[0], false, 1, 1, 0, 0, 0, 2);
 
-                this.crossX = this.mouseClickX;
-                this.crossY = this.mouseClickY;
-                this.crossMode = 2;
-                this.crossCycle = 0;
+                this.showCross(2);
 
                 this.out.p1Enc(ClientProt.OPNPCT);
                 this.out.p2(a);
@@ -8970,10 +8942,7 @@ export class Client extends GameShell {
             if (npc && this.localPlayer) {
                 this.tryMove(this.localPlayer.routeX[0], this.localPlayer.routeZ[0], npc.routeX[0], npc.routeZ[0], false, 1, 1, 0, 0, 0, 2);
 
-                this.crossX = this.mouseClickX;
-                this.crossY = this.mouseClickY;
-                this.crossMode = 2;
-                this.crossCycle = 0;
+                this.showCross(2);
 
                 this.out.p1Enc(ClientProt.OPNPCU);
                 this.out.p2(a);
@@ -9037,15 +9006,12 @@ export class Client extends GameShell {
             }
         }
 
-        if (action === MiniMenuAction.OP_PLAYER1 || action === MiniMenuAction.OP_PLAYER2 || action === MiniMenuAction.OP_PLAYER3 || action === MiniMenuAction.OP_PLAYER4 || action === MiniMenuAction.OP_PLAYER5) {
+        if (PLAYER_OPS.includes(action)) {
             const player: ClientPlayer | null = this.players[a];
             if (player && this.localPlayer) {
                 this.tryMove(this.localPlayer.routeX[0], this.localPlayer.routeZ[0], player.routeX[0], player.routeZ[0], false, 1, 1, 0, 0, 0, 2);
 
-                this.crossX = this.mouseClickX;
-                this.crossY = this.mouseClickY;
-                this.crossMode = 2;
-                this.crossCycle = 0;
+                this.showCross(2);
 
                 if (action === MiniMenuAction.OP_PLAYER1) {
                     Client.oplogic4++;
@@ -9136,10 +9102,7 @@ export class Client extends GameShell {
             if (player && this.localPlayer) {
                 this.tryMove(this.localPlayer.routeX[0], this.localPlayer.routeZ[0], player.routeX[0], player.routeZ[0], false, 1, 1, 0, 0, 0, 2);
 
-                this.crossX = this.mouseClickX;
-                this.crossY = this.mouseClickY;
-                this.crossMode = 2;
-                this.crossCycle = 0;
+                this.showCross(2);
 
                 this.out.p1Enc(ClientProt.OPPLAYERT);
                 this.out.p2(a);
@@ -9152,10 +9115,7 @@ export class Client extends GameShell {
             if (player && this.localPlayer) {
                 this.tryMove(this.localPlayer.routeX[0], this.localPlayer.routeZ[0], player.routeX[0], player.routeZ[0], false, 1, 1, 0, 0, 0, 2);
 
-                this.crossX = this.mouseClickX;
-                this.crossY = this.mouseClickY;
-                this.crossMode = 2;
-                this.crossCycle = 0;
+                this.showCross(2);
 
                 this.out.p1Enc(ClientProt.OPPLAYERU);
                 this.out.p2(a);
@@ -9165,7 +9125,7 @@ export class Client extends GameShell {
             }
         }
 
-        if (action === MiniMenuAction.OP_HELD1 || action === MiniMenuAction.OP_HELD2 || action === MiniMenuAction.OP_HELD3 || action === MiniMenuAction.OP_HELD4 || action === MiniMenuAction.OP_HELD5) {
+        if (HELD_OPS.includes(action)) {
             if (action === MiniMenuAction.OP_HELD1) {
                 this.out.p1Enc(ClientProt.OPHELD1);
             }
@@ -9196,18 +9156,7 @@ export class Client extends GameShell {
             this.out.p2(b);
             this.out.p2(c);
 
-            this.selectedCycle = 0;
-            this.selectedComId = c;
-            this.selectedItem = b;
-            this.selectedArea = 2;
-
-            if (IfType.list[c].layerId === this.mainModalId) {
-                this.selectedArea = 1;
-            }
-
-            if (IfType.list[c].layerId === this.chatModalId) {
-                this.selectedArea = 3;
-            }
+            this.selectInventorySlot(c, b);
         }
 
         if (action === MiniMenuAction.OP_HELD6) {
@@ -9273,18 +9222,7 @@ export class Client extends GameShell {
             this.out.p2(c);
             this.out.p2(this.targetComId);
 
-            this.selectedCycle = 0;
-            this.selectedComId = c;
-            this.selectedItem = b;
-            this.selectedArea = 2;
-
-            if (IfType.list[c].layerId === this.mainModalId) {
-                this.selectedArea = 1;
-            }
-
-            if (IfType.list[c].layerId === this.chatModalId) {
-                this.selectedArea = 3;
-            }
+            this.selectInventorySlot(c, b);
         }
 
         if (action === MiniMenuAction.USEHELD_ONHELD) {
@@ -9296,21 +9234,10 @@ export class Client extends GameShell {
             this.out.p2(this.objSelectedSlot);
             this.out.p2(this.objSelectedComId);
 
-            this.selectedCycle = 0;
-            this.selectedComId = c;
-            this.selectedItem = b;
-            this.selectedArea = 2;
-
-            if (IfType.list[c].layerId === this.mainModalId) {
-                this.selectedArea = 1;
-            }
-
-            if (IfType.list[c].layerId === this.chatModalId) {
-                this.selectedArea = 3;
-            }
+            this.selectInventorySlot(c, b);
         }
 
-        if (action === MiniMenuAction.INV_BUTTON1 || action === MiniMenuAction.INV_BUTTON2 || action === MiniMenuAction.INV_BUTTON3 || action === MiniMenuAction.INV_BUTTON4 || action === MiniMenuAction.INV_BUTTON5) {
+        if (INV_BUTTONS.includes(action)) {
             if (action === MiniMenuAction.INV_BUTTON1) {
                 if ((a & 0x3) == 0) {
                     Client.oplogic6++;
@@ -9343,18 +9270,7 @@ export class Client extends GameShell {
             this.out.p2(b);
             this.out.p2(c);
 
-            this.selectedCycle = 0;
-            this.selectedComId = c;
-            this.selectedItem = b;
-            this.selectedArea = 2;
-
-            if (IfType.list[c].layerId === this.mainModalId) {
-                this.selectedArea = 1;
-            }
-
-            if (IfType.list[c].layerId === this.chatModalId) {
-                this.selectedArea = 3;
-            }
+            this.selectInventorySlot(c, b);
         }
 
         if (action === MiniMenuAction.MARKET_CANCEL || action === MiniMenuAction.MARKET_COLLECT) {
@@ -9497,13 +9413,22 @@ export class Client extends GameShell {
         this.redrawSide = true;
     }
 
+    private addButton(option: string, action: number, component: number): void {
+        this.addMenuEntry(option, action, undefined, undefined, component);
+    }
+
+    private addMenuEntry(option: string, action: number, a?: number, b?: number, c?: number): void {
+        const index = this.menuNumEntries++;
+        this.menuOption[index] = option;
+        this.menuAction[index] = action;
+        if (a !== undefined) this.menuParamA[index] = a;
+        if (b !== undefined) this.menuParamB[index] = b;
+        if (c !== undefined) this.menuParamC[index] = c;
+    }
+
     private addWorldOptions(): void {
         if (this.useMode === 0 && this.targetMode === 0) {
-            this.menuOption[this.menuNumEntries] = 'Walk here';
-            this.menuAction[this.menuNumEntries] = MiniMenuAction.WALK;
-            this.menuParamB[this.menuNumEntries] = this.mouseX;
-            this.menuParamC[this.menuNumEntries] = this.mouseY;
-            this.menuNumEntries++;
+            this.addMenuEntry('Walk here', MiniMenuAction.WALK, undefined, this.mouseX, this.mouseY);
         }
 
         let lastTypecode: number = -1;
@@ -9527,20 +9452,10 @@ export class Client extends GameShell {
                 }
 
                 if (this.useMode === 1) {
-                    this.menuOption[this.menuNumEntries] = 'Use ' + this.objSelectedName + ' with @cya@' + loc.name;
-                    this.menuAction[this.menuNumEntries] = MiniMenuAction.USEHELD_ONLOC;
-                    this.menuParamA[this.menuNumEntries] = typecode;
-                    this.menuParamB[this.menuNumEntries] = x;
-                    this.menuParamC[this.menuNumEntries] = z;
-                    this.menuNumEntries++;
+                    this.addMenuEntry('Use ' + this.objSelectedName + ' with @cya@' + loc.name, MiniMenuAction.USEHELD_ONLOC, typecode, x, z);
                 } else if (this.targetMode === 1) {
                     if ((this.targetMask & 0x4) === 4) {
-                        this.menuOption[this.menuNumEntries] = this.targetOp + ' @cya@' + loc.name;
-                        this.menuAction[this.menuNumEntries] = MiniMenuAction.TGT_LOC;
-                        this.menuParamA[this.menuNumEntries] = typecode;
-                        this.menuParamB[this.menuNumEntries] = x;
-                        this.menuParamC[this.menuNumEntries] = z;
-                        this.menuNumEntries++;
+                        this.addMenuEntry(this.targetOp + ' @cya@' + loc.name, MiniMenuAction.TGT_LOC, typecode, x, z);
                     }
                 } else {
                     if (loc.op) {
@@ -9549,33 +9464,11 @@ export class Client extends GameShell {
                                 continue;
                             }
 
-                            this.menuOption[this.menuNumEntries] = loc.op[i] + ' @cya@' + loc.name;
-
-                            if (i === 0) {
-                                this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_LOC1;
-                            } else if (i === 1) {
-                                this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_LOC2;
-                            } else if (i === 2) {
-                                this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_LOC3;
-                            } else if (i === 3) {
-                                this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_LOC4;
-                            } else if (i === 4) {
-                                this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_LOC5;
-                            }
-
-                            this.menuParamA[this.menuNumEntries] = typecode;
-                            this.menuParamB[this.menuNumEntries] = x;
-                            this.menuParamC[this.menuNumEntries] = z;
-                            this.menuNumEntries++;
+                            this.addMenuEntry(loc.op[i] + ' @cya@' + loc.name, LOC_OPS[i], typecode, x, z);
                         }
                     }
 
-                    this.menuOption[this.menuNumEntries] = 'Examine @cya@' + loc.name;
-                    this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_LOC6;
-                    this.menuParamA[this.menuNumEntries] = typecode;
-                    this.menuParamB[this.menuNumEntries] = x;
-                    this.menuParamC[this.menuNumEntries] = z;
-                    this.menuNumEntries++;
+                    this.addMenuEntry('Examine @cya@' + loc.name, MiniMenuAction.OP_LOC6, typecode, x, z);
                 }
             } else if (entityType === 1) {
                 const npc: ClientNpc | null = this.npc[typeId];
@@ -9626,58 +9519,21 @@ export class Client extends GameShell {
                 for (let obj = objs.tail(); obj !== null; obj = objs.prev()) {
                     const type: ObjType = ObjType.list(obj.id);
                     if (this.useMode === 1) {
-                        this.menuOption[this.menuNumEntries] = 'Use ' + this.objSelectedName + ' with @lre@' + type.name;
-                        this.menuAction[this.menuNumEntries] = MiniMenuAction.USEHELD_ONOBJ;
-                        this.menuParamA[this.menuNumEntries] = obj.id;
-                        this.menuParamB[this.menuNumEntries] = x;
-                        this.menuParamC[this.menuNumEntries] = z;
-                        this.menuNumEntries++;
+                        this.addMenuEntry('Use ' + this.objSelectedName + ' with @lre@' + type.name, MiniMenuAction.USEHELD_ONOBJ, obj.id, x, z);
                     } else if (this.targetMode === 1) {
                         if ((this.targetMask & 0x1) === 1) {
-                            this.menuOption[this.menuNumEntries] = this.targetOp + ' @lre@' + type.name;
-                            this.menuAction[this.menuNumEntries] = MiniMenuAction.TGT_OBJ;
-                            this.menuParamA[this.menuNumEntries] = obj.id;
-                            this.menuParamB[this.menuNumEntries] = x;
-                            this.menuParamC[this.menuNumEntries] = z;
-                            this.menuNumEntries++;
+                            this.addMenuEntry(this.targetOp + ' @lre@' + type.name, MiniMenuAction.TGT_OBJ, obj.id, x, z);
                         }
                     } else {
                         for (let op: number = 4; op >= 0; op--) {
                             if (type.op && type.op[op]) {
-                                this.menuOption[this.menuNumEntries] = type.op[op] + ' @lre@' + type.name;
-
-                                if (op === 0) {
-                                    this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_OBJ1;
-                                } else if (op === 1) {
-                                    this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_OBJ2;
-                                } else if (op === 2) {
-                                    this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_OBJ3;
-                                } else if (op === 3) {
-                                    this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_OBJ4;
-                                } else if (op === 4) {
-                                    this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_OBJ5;
-                                }
-
-                                this.menuParamA[this.menuNumEntries] = obj.id;
-                                this.menuParamB[this.menuNumEntries] = x;
-                                this.menuParamC[this.menuNumEntries] = z;
-                                this.menuNumEntries++;
+                                this.addMenuEntry(type.op[op] + ' @lre@' + type.name, OBJ_OPS[op], obj.id, x, z);
                             } else if (op === 2) {
-                                this.menuOption[this.menuNumEntries] = 'Take @lre@' + type.name;
-                                this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_OBJ3;
-                                this.menuParamA[this.menuNumEntries] = obj.id;
-                                this.menuParamB[this.menuNumEntries] = x;
-                                this.menuParamC[this.menuNumEntries] = z;
-                                this.menuNumEntries++;
+                                this.addMenuEntry('Take @lre@' + type.name, MiniMenuAction.OP_OBJ3, obj.id, x, z);
                             }
                         }
 
-                        this.menuOption[this.menuNumEntries] = 'Examine @lre@' + type.name;
-                        this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_OBJ6;
-                        this.menuParamA[this.menuNumEntries] = obj.id;
-                        this.menuParamB[this.menuNumEntries] = x;
-                        this.menuParamC[this.menuNumEntries] = z;
-                        this.menuNumEntries++;
+                        this.addMenuEntry('Examine @lre@' + type.name, MiniMenuAction.OP_OBJ6, obj.id, x, z);
                     }
                 }
             }
@@ -9695,20 +9551,10 @@ export class Client extends GameShell {
         }
 
         if (this.useMode === 1) {
-            this.menuOption[this.menuNumEntries] = 'Use ' + this.objSelectedName + ' with @yel@' + tooltip;
-            this.menuAction[this.menuNumEntries] = MiniMenuAction.USEHELD_ONNPC;
-            this.menuParamA[this.menuNumEntries] = a;
-            this.menuParamB[this.menuNumEntries] = b;
-            this.menuParamC[this.menuNumEntries] = c;
-            this.menuNumEntries++;
+            this.addMenuEntry('Use ' + this.objSelectedName + ' with @yel@' + tooltip, MiniMenuAction.USEHELD_ONNPC, a, b, c);
         } else if (this.targetMode === 1) {
             if ((this.targetMask & 0x2) === 2) {
-                this.menuOption[this.menuNumEntries] = this.targetOp + ' @yel@' + tooltip;
-                this.menuAction[this.menuNumEntries] = MiniMenuAction.TGT_NPC;
-                this.menuParamA[this.menuNumEntries] = a;
-                this.menuParamB[this.menuNumEntries] = b;
-                this.menuParamC[this.menuNumEntries] = c;
-                this.menuNumEntries++;
+                this.addMenuEntry(this.targetOp + ' @yel@' + tooltip, MiniMenuAction.TGT_NPC, a, b, c);
             }
         } else {
             if (npc.op) {
@@ -9717,24 +9563,7 @@ export class Client extends GameShell {
                         continue;
                     }
 
-                    this.menuOption[this.menuNumEntries] = npc.op[i] + ' @yel@' + tooltip;
-
-                    if (i === 0) {
-                        this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_NPC1;
-                    } else if (i === 1) {
-                        this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_NPC2;
-                    } else if (i === 2) {
-                        this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_NPC3;
-                    } else if (i === 3) {
-                        this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_NPC4;
-                    } else if (i === 4) {
-                        this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_NPC5;
-                    }
-
-                    this.menuParamA[this.menuNumEntries] = a;
-                    this.menuParamB[this.menuNumEntries] = b;
-                    this.menuParamC[this.menuNumEntries] = c;
-                    this.menuNumEntries++;
+                    this.addMenuEntry(npc.op[i] + ' @yel@' + tooltip, NPC_OPS[i], a, b, c);
                 }
             }
 
@@ -9749,33 +9578,11 @@ export class Client extends GameShell {
                         priority = MiniMenuAction._PRIORITY;
                     }
 
-                    this.menuOption[this.menuNumEntries] = npc.op[i] + ' @yel@' + tooltip;
-
-                    if (i === 0) {
-                        this.menuAction[this.menuNumEntries] = priority + MiniMenuAction.OP_NPC1;
-                    } else if (i === 1) {
-                        this.menuAction[this.menuNumEntries] = priority + MiniMenuAction.OP_NPC2;
-                    } else if (i === 2) {
-                        this.menuAction[this.menuNumEntries] = priority + MiniMenuAction.OP_NPC3;
-                    } else if (i === 3) {
-                        this.menuAction[this.menuNumEntries] = priority + MiniMenuAction.OP_NPC4;
-                    } else if (i === 4) {
-                        this.menuAction[this.menuNumEntries] = priority + MiniMenuAction.OP_NPC5;
-                    }
-
-                    this.menuParamA[this.menuNumEntries] = a;
-                    this.menuParamB[this.menuNumEntries] = b;
-                    this.menuParamC[this.menuNumEntries] = c;
-                    this.menuNumEntries++;
+                    this.addMenuEntry(npc.op[i] + ' @yel@' + tooltip, priority + NPC_OPS[i], a, b, c);
                 }
             }
 
-            this.menuOption[this.menuNumEntries] = 'Examine @yel@' + tooltip;
-            this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_NPC6;
-            this.menuParamA[this.menuNumEntries] = a;
-            this.menuParamB[this.menuNumEntries] = b;
-            this.menuParamC[this.menuNumEntries] = c;
-            this.menuNumEntries++;
+            this.addMenuEntry('Examine @yel@' + tooltip, MiniMenuAction.OP_NPC6, a, b, c);
         }
     }
 
@@ -9792,20 +9599,10 @@ export class Client extends GameShell {
         }
 
         if (this.useMode === 1) {
-            this.menuOption[this.menuNumEntries] = 'Use ' + this.objSelectedName + ' with @whi@' + tooltip;
-            this.menuAction[this.menuNumEntries] = MiniMenuAction.USEHELD_ONPLAYER;
-            this.menuParamA[this.menuNumEntries] = a;
-            this.menuParamB[this.menuNumEntries] = b;
-            this.menuParamC[this.menuNumEntries] = c;
-            this.menuNumEntries++;
+            this.addMenuEntry('Use ' + this.objSelectedName + ' with @whi@' + tooltip, MiniMenuAction.USEHELD_ONPLAYER, a, b, c);
         } else if (this.targetMode === 1) {
             if ((this.targetMask & 0x8) === 8) {
-                this.menuOption[this.menuNumEntries] = this.targetOp + ' @whi@' + tooltip;
-                this.menuAction[this.menuNumEntries] = MiniMenuAction.TGT_PLAYER;
-                this.menuParamA[this.menuNumEntries] = a;
-                this.menuParamB[this.menuNumEntries] = b;
-                this.menuParamC[this.menuNumEntries] = c;
-                this.menuNumEntries++;
+                this.addMenuEntry(this.targetOp + ' @whi@' + tooltip, MiniMenuAction.TGT_PLAYER, a, b, c);
             }
         } else {
             for (let i = 4; i >= 0; i--) {
@@ -9813,8 +9610,6 @@ export class Client extends GameShell {
                 if (op === null || !this.localPlayer) {
                     continue;
                 }
-
-                this.menuOption[this.menuNumEntries] = op + ' @whi@' + tooltip;
 
                 let priority = 0;
                 if (op.toLowerCase() === 'attack') {
@@ -9825,22 +9620,7 @@ export class Client extends GameShell {
                     priority = MiniMenuAction._PRIORITY;
                 }
 
-                if (i === 0) {
-                    this.menuAction[this.menuNumEntries] = priority + MiniMenuAction.OP_PLAYER1;
-                } else if (i === 1) {
-                    this.menuAction[this.menuNumEntries] = priority + MiniMenuAction.OP_PLAYER2;
-                } else if (i === 2) {
-                    this.menuAction[this.menuNumEntries] = priority + MiniMenuAction.OP_PLAYER3;
-                } else if (i === 3) {
-                    this.menuAction[this.menuNumEntries] = priority + MiniMenuAction.OP_PLAYER4;
-                } else if (i === 4) {
-                    this.menuAction[this.menuNumEntries] = priority + MiniMenuAction.OP_PLAYER5;
-                }
-
-                this.menuParamA[this.menuNumEntries] = a;
-                this.menuParamB[this.menuNumEntries] = b;
-                this.menuParamC[this.menuNumEntries] = c;
-                this.menuNumEntries++;
+                this.addMenuEntry(op + ' @whi@' + tooltip, priority + PLAYER_OPS[i], a, b, c);
             }
         }
 
@@ -9911,75 +9691,31 @@ export class Client extends GameShell {
 
                         if (this.useMode === 1 && child.objOps) {
                             if (child.id !== this.objSelectedComId || slot !== this.objSelectedSlot) {
-                                this.menuOption[this.menuNumEntries] = 'Use ' + this.objSelectedName + ' with @lre@' + obj.name;
-                                this.menuAction[this.menuNumEntries] = MiniMenuAction.USEHELD_ONHELD;
-                                this.menuParamA[this.menuNumEntries] = obj.id;
-                                this.menuParamB[this.menuNumEntries] = slot;
-                                this.menuParamC[this.menuNumEntries] = child.id;
-                                this.menuNumEntries++;
+                                this.addMenuEntry('Use ' + this.objSelectedName + ' with @lre@' + obj.name, MiniMenuAction.USEHELD_ONHELD, obj.id, slot, child.id);
                             }
                         } else if (this.targetMode === 1 && child.objOps) {
                             if ((this.targetMask & 0x10) === 16) {
-                                this.menuOption[this.menuNumEntries] = this.targetOp + ' @lre@' + obj.name;
-                                this.menuAction[this.menuNumEntries] = MiniMenuAction.TGT_HELD;
-                                this.menuParamA[this.menuNumEntries] = obj.id;
-                                this.menuParamB[this.menuNumEntries] = slot;
-                                this.menuParamC[this.menuNumEntries] = child.id;
-                                this.menuNumEntries++;
+                                this.addMenuEntry(this.targetOp + ' @lre@' + obj.name, MiniMenuAction.TGT_HELD, obj.id, slot, child.id);
                             }
                         } else {
                             if (child.objOps) {
                                 for (let op: number = 4; op >= 3; op--) {
                                     if (obj.iop && obj.iop[op]) {
-                                        this.menuOption[this.menuNumEntries] = obj.iop[op] + ' @lre@' + obj.name;
-
-                                        if (op === 3) {
-                                            this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_HELD4;
-                                        } else if (op === 4) {
-                                            this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_HELD5;
-                                        }
-
-                                        this.menuParamA[this.menuNumEntries] = obj.id;
-                                        this.menuParamB[this.menuNumEntries] = slot;
-                                        this.menuParamC[this.menuNumEntries] = child.id;
-                                        this.menuNumEntries++;
+                                        this.addMenuEntry(obj.iop[op] + ' @lre@' + obj.name, HELD_OPS[op], obj.id, slot, child.id);
                                     } else if (op === 4) {
-                                        this.menuOption[this.menuNumEntries] = 'Drop @lre@' + obj.name;
-                                        this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_HELD5;
-                                        this.menuParamA[this.menuNumEntries] = obj.id;
-                                        this.menuParamB[this.menuNumEntries] = slot;
-                                        this.menuParamC[this.menuNumEntries] = child.id;
-                                        this.menuNumEntries++;
+                                        this.addMenuEntry('Drop @lre@' + obj.name, MiniMenuAction.OP_HELD5, obj.id, slot, child.id);
                                     }
                                 }
                             }
 
                             if (child.objUse) {
-                                this.menuOption[this.menuNumEntries] = 'Use @lre@' + obj.name;
-                                this.menuAction[this.menuNumEntries] = MiniMenuAction.USEHELD_START;
-                                this.menuParamA[this.menuNumEntries] = obj.id;
-                                this.menuParamB[this.menuNumEntries] = slot;
-                                this.menuParamC[this.menuNumEntries] = child.id;
-                                this.menuNumEntries++;
+                                this.addMenuEntry('Use @lre@' + obj.name, MiniMenuAction.USEHELD_START, obj.id, slot, child.id);
                             }
 
                             if (child.objOps && obj.iop) {
                                 for (let op: number = 2; op >= 0; op--) {
                                     if (obj.iop[op]) {
-                                        this.menuOption[this.menuNumEntries] = obj.iop[op] + ' @lre@' + obj.name;
-
-                                        if (op === 0) {
-                                            this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_HELD1;
-                                        } else if (op === 1) {
-                                            this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_HELD2;
-                                        } else if (op === 2) {
-                                            this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_HELD3;
-                                        }
-
-                                        this.menuParamA[this.menuNumEntries] = obj.id;
-                                        this.menuParamB[this.menuNumEntries] = slot;
-                                        this.menuParamC[this.menuNumEntries] = child.id;
-                                        this.menuNumEntries++;
+                                        this.addMenuEntry(obj.iop[op] + ' @lre@' + obj.name, HELD_OPS[op], obj.id, slot, child.id);
                                     }
                                 }
                             }
@@ -9987,34 +9723,12 @@ export class Client extends GameShell {
                             if (child.iop) {
                                 for (let op: number = 4; op >= 0; op--) {
                                     if (child.iop[op]) {
-                                        this.menuOption[this.menuNumEntries] = child.iop[op] + ' @lre@' + obj.name;
-
-                                        if (op === 0) {
-                                            this.menuAction[this.menuNumEntries] = MiniMenuAction.INV_BUTTON1;
-                                        } else if (op === 1) {
-                                            this.menuAction[this.menuNumEntries] = MiniMenuAction.INV_BUTTON2;
-                                        } else if (op === 2) {
-                                            this.menuAction[this.menuNumEntries] = MiniMenuAction.INV_BUTTON3;
-                                        } else if (op === 3) {
-                                            this.menuAction[this.menuNumEntries] = MiniMenuAction.INV_BUTTON4;
-                                        } else if (op === 4) {
-                                            this.menuAction[this.menuNumEntries] = MiniMenuAction.INV_BUTTON5;
-                                        }
-
-                                        this.menuParamA[this.menuNumEntries] = obj.id;
-                                        this.menuParamB[this.menuNumEntries] = slot;
-                                        this.menuParamC[this.menuNumEntries] = child.id;
-                                        this.menuNumEntries++;
+                                        this.addMenuEntry(child.iop[op] + ' @lre@' + obj.name, INV_BUTTONS[op], obj.id, slot, child.id);
                                     }
                                 }
                             }
 
-                            this.menuOption[this.menuNumEntries] = 'Examine @lre@' + obj.name;
-                            this.menuAction[this.menuNumEntries] = MiniMenuAction.OP_HELD6;
-                            this.menuParamA[this.menuNumEntries] = obj.id;
-                            this.menuParamB[this.menuNumEntries] = slot;
-                            this.menuParamC[this.menuNumEntries] = child.id;
-                            this.menuNumEntries++;
+                            this.addMenuEntry('Examine @lre@' + obj.name, MiniMenuAction.OP_HELD6, obj.id, slot, child.id);
                         }
 
                         slot++;
@@ -10031,17 +9745,10 @@ export class Client extends GameShell {
                         if (this.marketOffers && child.buttonText === 'View offer') {
                             for (const option of this.marketOffers.options(IfType.list, this.mainModalId, child.id)) {
                                 const cancel = option.action === 'cancel';
-                                this.menuOption[this.menuNumEntries] = cancel ? 'Abort offer' : 'Collect';
-                                this.menuAction[this.menuNumEntries] = cancel ? MiniMenuAction.MARKET_CANCEL : MiniMenuAction.MARKET_COLLECT;
-                                this.menuParamA[this.menuNumEntries] = option.id;
-                                this.menuParamB[this.menuNumEntries] = option.session;
-                                this.menuParamC[this.menuNumEntries++] = child.id;
+                                this.addMenuEntry(cancel ? 'Abort offer' : 'Collect', cancel ? MiniMenuAction.MARKET_CANCEL : MiniMenuAction.MARKET_COLLECT, option.id, option.session, child.id);
                             }
                         }
-                        this.menuOption[this.menuNumEntries] = child.buttonText;
-                        this.menuAction[this.menuNumEntries] = MiniMenuAction.IF_BUTTON;
-                        this.menuParamC[this.menuNumEntries] = child.id;
-                        this.menuNumEntries++;
+                        this.addButton(child.buttonText, MiniMenuAction.IF_BUTTON, child.id);
                     }
                 } else if (child.buttonType === ButtonType.BUTTON_TARGET && this.targetMode === 0) {
                     let prefix: string | null = child.targetVerb;
@@ -10049,30 +9756,15 @@ export class Client extends GameShell {
                         prefix = prefix.substring(0, prefix.indexOf(' '));
                     }
 
-                    this.menuOption[this.menuNumEntries] = prefix + ' @gre@' + child.targetBase;
-                    this.menuAction[this.menuNumEntries] = MiniMenuAction.TGT_BUTTON;
-                    this.menuParamC[this.menuNumEntries] = child.id;
-                    this.menuNumEntries++;
+                    this.addButton(prefix + ' @gre@' + child.targetBase, MiniMenuAction.TGT_BUTTON, child.id);
                 } else if (child.buttonType === ButtonType.BUTTON_CLOSE) {
-                    this.menuOption[this.menuNumEntries] = 'Close';
-                    this.menuAction[this.menuNumEntries] = MiniMenuAction.CLOSE_BUTTON;
-                    this.menuParamC[this.menuNumEntries] = child.id;
-                    this.menuNumEntries++;
+                    this.addButton('Close', MiniMenuAction.CLOSE_BUTTON, child.id);
                 } else if (child.buttonType === ButtonType.BUTTON_TOGGLE && child.buttonText) {
-                    this.menuOption[this.menuNumEntries] = child.buttonText;
-                    this.menuAction[this.menuNumEntries] = MiniMenuAction.TOGGLE_BUTTON;
-                    this.menuParamC[this.menuNumEntries] = child.id;
-                    this.menuNumEntries++;
+                    this.addButton(child.buttonText, MiniMenuAction.TOGGLE_BUTTON, child.id);
                 } else if (child.buttonType === ButtonType.BUTTON_SELECT && child.buttonText) {
-                    this.menuOption[this.menuNumEntries] = child.buttonText;
-                    this.menuAction[this.menuNumEntries] = MiniMenuAction.SELECT_BUTTON;
-                    this.menuParamC[this.menuNumEntries] = child.id;
-                    this.menuNumEntries++;
+                    this.addButton(child.buttonText, MiniMenuAction.SELECT_BUTTON, child.id);
                 } else if (child.buttonType === ButtonType.BUTTON_CONTINUE && !this.resumedPauseButton && child.buttonText) {
-                    this.menuOption[this.menuNumEntries] = child.buttonText;
-                    this.menuAction[this.menuNumEntries] = MiniMenuAction.PAUSE_BUTTON;
-                    this.menuParamC[this.menuNumEntries] = child.id;
-                    this.menuNumEntries++;
+                    this.addButton(child.buttonText, MiniMenuAction.PAUSE_BUTTON, child.id);
                 }
             }
         }
@@ -10092,18 +9784,12 @@ export class Client extends GameShell {
                 clientCode--;
             }
 
-            this.menuOption[this.menuNumEntries] = 'Remove @whi@' + this.friendUsername[clientCode];
-            this.menuAction[this.menuNumEntries] = MiniMenuAction.FRIENDLIST_DEL;
-            this.menuNumEntries++;
+            this.addMenuEntry('Remove @whi@' + this.friendUsername[clientCode], MiniMenuAction.FRIENDLIST_DEL);
 
-            this.menuOption[this.menuNumEntries] = 'Message @whi@' + this.friendUsername[clientCode];
-            this.menuAction[this.menuNumEntries] = MiniMenuAction.MESSAGE_PRIVATE;
-            this.menuNumEntries++;
+            this.addMenuEntry('Message @whi@' + this.friendUsername[clientCode], MiniMenuAction.MESSAGE_PRIVATE);
             return true;
         } else if (clientCode >= ClientCode.CC_IGNORES_START && clientCode <= ClientCode.CC_IGNORES_END) {
-            this.menuOption[this.menuNumEntries] = 'Remove @whi@' + component.text;
-            this.menuAction[this.menuNumEntries] = MiniMenuAction.IGNORELIST_DEL;
-            this.menuNumEntries++;
+            this.addMenuEntry('Remove @whi@' + component.text, MiniMenuAction.IGNORELIST_DEL);
             return true;
         }
 

@@ -796,7 +796,7 @@ export class MapView extends GameShell {
         }
     }
 
-    loadObj(data: Packet): void {
+    private loadFlags(data: Packet, flags: boolean[][]): void {
         while (data.available > 0) {
             const mx: number = data.g1() * 64 - this.mapOriginX;
             const mz: number = data.g1() * 64 - this.mapOriginZ;
@@ -806,7 +806,7 @@ export class MapView extends GameShell {
                     let zIndex: number = this.mapHeight - mz - 1;
 
                     for (let z: number = -64; z < 0; z++) {
-                        this.objPos[x + mx][zIndex--] = data.g1() == 1;
+                        flags[x + mx][zIndex--] = data.g1() == 1;
                     }
                 }
             } else {
@@ -815,62 +815,10 @@ export class MapView extends GameShell {
         }
     }
 
-    loadNpc(data: Packet): void {
-        while (data.available > 0) {
-            const mx: number = data.g1() * 64 - this.mapOriginX;
-            const mz: number = data.g1() * 64 - this.mapOriginZ;
-
-            if (mx > 0 && mz > 0 && mx + 64 < this.mapWidth && mz + 64 < this.mapHeight) {
-                for (let x: number = 0; x < 64; x++) {
-                    let zIndex: number = this.mapHeight - mz - 1;
-
-                    for (let z: number = -64; z < 0; z++) {
-                        this.npcPos[x + mx][zIndex--] = data.g1() == 1;
-                    }
-                }
-            } else {
-                data.pos += 4096;
-            }
-        }
-    }
-
-    loadMulti(data: Packet): void {
-        while (data.available > 0) {
-            const mx: number = data.g1() * 64 - this.mapOriginX;
-            const mz: number = data.g1() * 64 - this.mapOriginZ;
-
-            if (mx > 0 && mz > 0 && mx + 64 < this.mapWidth && mz + 64 < this.mapHeight) {
-                for (let x: number = 0; x < 64; x++) {
-                    let zIndex: number = this.mapHeight - mz - 1;
-
-                    for (let z: number = -64; z < 0; z++) {
-                        this.multiPos[x + mx][zIndex--] = data.g1() == 1;
-                    }
-                }
-            } else {
-                data.pos += 4096;
-            }
-        }
-    }
-
-    loadFree(data: Packet): void {
-        while (data.available > 0) {
-            const mx: number = data.g1() * 64 - this.mapOriginX;
-            const mz: number = data.g1() * 64 - this.mapOriginZ;
-
-            if (mx > 0 && mz > 0 && mx + 64 < this.mapWidth && mz + 64 < this.mapHeight) {
-                for (let x: number = 0; x < 64; x++) {
-                    let zIndex: number = this.mapHeight - mz - 1;
-
-                    for (let z: number = -64; z < 0; z++) {
-                        this.freePos[x + mx][zIndex--] = data.g1() == 1;
-                    }
-                }
-            } else {
-                data.pos += 4096;
-            }
-        }
-    }
+    loadObj(data: Packet): void { this.loadFlags(data, this.objPos); }
+    loadNpc(data: Packet): void { this.loadFlags(data, this.npcPos); }
+    loadMulti(data: Packet): void { this.loadFlags(data, this.multiPos); }
+    loadFree(data: Packet): void { this.loadFlags(data, this.freePos); }
 
     getRgb(hue: number, saturation: number, lightness: number): number {
         let r: number = lightness;
@@ -1348,439 +1296,66 @@ export class MapView extends GameShell {
             rotation = (rotation + 3) & 0x3;
         }
 
-        if (shape == 1) {
-            if (rotation == 0) {
-                for (let y: number = 0; y < height; y++) {
-                    for (let x: number = 0; x < width; x++) {
-                        if (x <= y) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            } else if (rotation == 1) {
-                for (let y: number = height - 1; y >= 0; y--) {
-                    for (let x: number = 0; x < width; x++) {
-                        if (x <= y) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            } else if (rotation == 2) {
-                for (let y: number = 0; y < height; y++) {
-                    for (let x: number = 0; x < width; x++) {
-                        if (x >= y) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            } else if (rotation == 3) {
-                for (let y: number = height - 1; y >= 0; y--) {
-                    for (let x: number = 0; x < width; x++) {
-                        if (x >= y) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
+        if (shape < 1 || shape > 8 || rotation < 0 || rotation > 3) return;
+        const halfHeight = height >> 1;
+        const odd = (rotation & 1) !== 0;
+        let flipX = false;
+        let flipY = false;
+        let lessThanOrEqual = true;
+        if (shape === 1) {
+            flipY = odd;
+            lessThanOrEqual = rotation < 2;
+        } else if (shape <= 5) {
+            const mirrored = shape === 3 || shape === 5;
+            flipX = mirrored ? rotation === 0 || rotation === 3 : rotation >= 2;
+            flipY = mirrored ? rotation < 2 : rotation === 0 || rotation === 3;
+            lessThanOrEqual = shape <= 3 ? !odd : odd;
+        } else if (shape === 6) {
+            lessThanOrEqual = rotation < 2;
+        } else {
+            flipX = rotation >= 2;
+            flipY = rotation === 1 || rotation === 2;
+            lessThanOrEqual = shape === 7;
+        }
+
+        for (let row = 0; row < height; row++) {
+            const y = flipY ? height - 1 - row : row;
+            let boundary = y;
+            if (shape >= 2 && shape <= 5) boundary = odd ? y << 1 : y >> 1;
+            if (shape === 6) boundary = odd ? halfHeight : width >> 1;
+            if (shape >= 7) boundary = y - halfHeight;
+
+            for (let column = 0; column < width; column++) {
+                const x = flipX ? width - 1 - column : column;
+                const coordinate = shape === 6 && odd ? y : x;
+                const covered = lessThanOrEqual ? coordinate <= boundary : coordinate >= boundary;
+                data[off++] = covered ? overlay : underlay;
             }
-        } else if (shape == 2) {
-            if (rotation == 0) {
-                for (let y: number = height - 1; y >= 0; y--) {
-                    for (let x: number = 0; x < width; x++) {
-                        if (x <= y >> 1) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            } else if (rotation == 1) {
-                for (let y: number = 0; y < height; y++) {
-                    for (let x: number = 0; x < width; x++) {
-                        if (x >= y << 1) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            } else if (rotation == 2) {
-                for (let y: number = 0; y < height; y++) {
-                    for (let x: number = width - 1; x >= 0; x--) {
-                        if (x <= y >> 1) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            } else if (rotation == 3) {
-                for (let y: number = height - 1; y >= 0; y--) {
-                    for (let x: number = width - 1; x >= 0; x--) {
-                        if (x >= y << 1) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            }
-        } else if (shape == 3) {
-            if (rotation == 0) {
-                for (let y: number = height - 1; y >= 0; y--) {
-                    for (let x: number = width - 1; x >= 0; x--) {
-                        if (x <= y >> 1) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            } else if (rotation == 1) {
-                for (let y: number = height - 1; y >= 0; y--) {
-                    for (let x: number = 0; x < width; x++) {
-                        if (x >= y << 1) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            } else if (rotation == 2) {
-                for (let y: number = 0; y < height; y++) {
-                    for (let x: number = 0; x < width; x++) {
-                        if (x <= y >> 1) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            } else if (rotation == 3) {
-                for (let y: number = 0; y < height; y++) {
-                    for (let x: number = width - 1; x >= 0; x--) {
-                        if (x >= y << 1) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            }
-        } else if (shape == 4) {
-            if (rotation == 0) {
-                for (let y: number = height - 1; y >= 0; y--) {
-                    for (let x: number = 0; x < width; x++) {
-                        if (x >= y >> 1) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            } else if (rotation == 1) {
-                for (let y: number = 0; y < height; y++) {
-                    for (let x: number = 0; x < width; x++) {
-                        if (x <= y << 1) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            } else if (rotation == 2) {
-                for (let y: number = 0; y < height; y++) {
-                    for (let x: number = width - 1; x >= 0; x--) {
-                        if (x >= y >> 1) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            } else if (rotation == 3) {
-                for (let y: number = height - 1; y >= 0; y--) {
-                    for (let x: number = width - 1; x >= 0; x--) {
-                        if (x <= y << 1) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            }
-        } else if (shape == 5) {
-            if (rotation == 0) {
-                for (let y: number = height - 1; y >= 0; y--) {
-                    for (let x: number = width - 1; x >= 0; x--) {
-                        if (x >= y >> 1) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            } else if (rotation == 1) {
-                for (let y: number = height - 1; y >= 0; y--) {
-                    for (let x: number = 0; x < width; x++) {
-                        if (x <= y << 1) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            } else if (rotation == 2) {
-                for (let y: number = 0; y < height; y++) {
-                    for (let x: number = 0; x < width; x++) {
-                        if (x >= y >> 1) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            } else if (rotation == 3) {
-                for (let y: number = 0; y < height; y++) {
-                    for (let x: number = width - 1; x >= 0; x--) {
-                        if (x <= y << 1) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            }
-        } else if (shape == 6) {
-            if (rotation == 0) {
-                for (let y: number = 0; y < height; y++) {
-                    for (let x: number = 0; x < width; x++) {
-                        if (x <= ((width / 2) | 0)) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            } else if (rotation == 1) {
-                for (let y: number = 0; y < height; y++) {
-                    for (let x: number = 0; x < width; x++) {
-                        if (y <= ((height / 2) | 0)) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            } else if (rotation == 2) {
-                for (let y: number = 0; y < height; y++) {
-                    for (let x: number = 0; x < width; x++) {
-                        if (x >= ((width / 2) | 0)) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            } else if (rotation == 3) {
-                for (let y: number = 0; y < height; y++) {
-                    for (let x: number = 0; x < width; x++) {
-                        if (y >= ((height / 2) | 0)) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            }
-        } else if (shape == 7) {
-            if (rotation == 0) {
-                for (let y: number = 0; y < height; y++) {
-                    for (let x: number = 0; x < width; x++) {
-                        if (x <= y - ((height / 2) | 0)) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            } else if (rotation == 1) {
-                for (let y: number = height - 1; y >= 0; y--) {
-                    for (let x: number = 0; x < width; x++) {
-                        if (x <= y - ((height / 2) | 0)) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            } else if (rotation == 2) {
-                for (let y: number = height - 1; y >= 0; y--) {
-                    for (let x: number = width - 1; x >= 0; x--) {
-                        if (x <= y - ((height / 2) | 0)) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            } else if (rotation == 3) {
-                for (let y: number = 0; y < height; y++) {
-                    for (let x: number = width - 1; x >= 0; x--) {
-                        if (x <= y - ((height / 2) | 0)) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            }
-        } else if (shape == 8) {
-            if (rotation == 0) {
-                for (let y: number = 0; y < height; y++) {
-                    for (let x: number = 0; x < width; x++) {
-                        if (x >= y - ((height / 2) | 0)) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            } else if (rotation == 1) {
-                for (let y: number = height - 1; y >= 0; y--) {
-                    for (let x: number = 0; x < width; x++) {
-                        if (x >= y - ((height / 2) | 0)) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            } else if (rotation == 2) {
-                for (let y: number = height - 1; y >= 0; y--) {
-                    for (let x: number = width - 1; x >= 0; x--) {
-                        if (x >= y - ((height / 2) | 0)) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            } else if (rotation == 3) {
-                for (let y: number = 0; y < height; y++) {
-                    for (let x: number = width - 1; x >= 0; x--) {
-                        if (x >= y - ((height / 2) | 0)) {
-                            data[off++] = overlay;
-                        } else {
-                            data[off++] = underlay;
-                        }
-                    }
-                    off += step;
-                }
-            }
+            off += step;
         }
     }
 
-    async reloadMain() {
-        if (this.mapArea === 0) {
-            return;
-        }
+    reloadMain() { return this.reloadArea(0); }
+    reloadDungeon() { return this.reloadArea(1); }
+    reloadExtra() { return this.reloadArea(2); }
 
-        this.mapStartX = 50 << 6;
-        this.mapStartZ = 50 << 6;
-        this.mapWidth = 25 << 6;
-        this.mapHeight = 19 << 6;
-        this.mapOriginX = 32 << 6;
-        this.mapOriginZ = 44 << 6;
-        this.mapArea = 0;
+    private async reloadArea(area: 0 | 1 | 2): Promise<void> {
+        if (this.mapArea === area) return;
+        const extra = area === 2;
+        const zOffset = area === 1 ? 100 : 0;
+        this.mapStartX = (extra ? 39 : 50) << 6;
+        this.mapStartZ = (extra ? 74 : 50 + zOffset) << 6;
+        this.mapWidth = (extra ? 21 : 25) << 6;
+        this.mapHeight = (extra ? 15 : 19) << 6;
+        this.mapOriginX = (extra ? 28 : 32) << 6;
+        this.mapOriginZ = (extra ? 65 : 44 + zOffset) << 6;
+        this.mapArea = area;
         this.focusX = this.mapStartX - this.mapOriginX;
         this.focusZ = this.mapOriginZ + this.mapHeight - this.mapStartZ;
         this.dragFocusX = -1;
         this.dragFocusZ = -1;
         this.redraw = true;
-
-        Pix2D.cls();
-        await this.maininit();
-    }
-
-    async reloadDungeon() {
-        if (this.mapArea === 1) {
-            return;
-        }
-
-        this.mapStartX = 50 << 6;
-        this.mapStartZ = 150 << 6;
-        this.mapWidth = 25 << 6;
-        this.mapHeight = 19 << 6;
-        this.mapOriginX = 32 << 6;
-        this.mapOriginZ = 144 << 6;
-        this.mapArea = 1;
-        this.focusX = this.mapStartX - this.mapOriginX;
-        this.focusZ = this.mapOriginZ + this.mapHeight - this.mapStartZ;
-        this.dragFocusX = -1;
-        this.dragFocusZ = -1;
-        this.redraw = true;
-
-        Pix2D.cls();
-        await this.maininit();
-    }
-
-    async reloadExtra() {
-        if (this.mapArea === 2) {
-            return;
-        }
-
-        this.mapStartX = 39 << 6;
-        this.mapStartZ = 74 << 6;
-        this.mapWidth = 21 << 6;
-        this.mapHeight = 15 << 6;
-        this.mapOriginX = 28 << 6;
-        this.mapOriginZ = 65 << 6;
-        this.mapArea = 2;
-        this.focusX = this.mapStartX - this.mapOriginX;
-        this.focusZ = this.mapOriginZ + this.mapHeight - this.mapStartZ;
-        this.dragFocusX = -1;
-        this.dragFocusZ = -1;
-        this.redraw = true;
-
+        if (!extra) Pix2D.cls();
         await this.maininit();
     }
 

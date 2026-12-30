@@ -61,7 +61,7 @@ const ON_ISLAND = { x: 2797, z: 3320, level: 0 };
 
 function snap(options: Options = {}): QuestSnapshot {
     return {
-        ...progressSnapshot(options, () => ({ stage: options.stage ?? SS_STAGE.STARTED, flags: new Set() })),
+        ...progressSnapshot(options, options.stage ?? SS_STAGE.STARTED),
         bankIds: new Map(options.bankIds?.map(id => [id, 1])),
         tile: options.tile ?? ON_SHORE,
         freeSlots: options.freeSlots ?? 28

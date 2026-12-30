@@ -3,7 +3,7 @@
 
 // Usage: HEADED=1 bun e2e/jivemarketdumper-live.ts [--base url] [--flood] [--minutes n] [--no-deploy]
 import type { Page } from 'playwright-core';
-import { deployIsolatedClient, fail, launchBrowser, requireSim, stopScript } from './lib/harness.js';
+import { deployIsolatedClient, fail, launchBrowser, requireSim, stopScript, writeStorage } from './lib/harness.js';
 import { requireTeleport } from './lib/teleport.js';
 import { cheatQuiet, clearChatDialogs, mainlandAccount, maxmeAndClearDialogs, startScript, seedItemsToBank } from './tutorial/harness.js';
 
@@ -81,19 +81,6 @@ interface Snapshot {
 }
 
 const fmt = (p: Point | null): string => (p ? `(${p.x},${p.z},${p.level})` : '(?)');
-
-async function writeStorage(page: Page, entries: Record<string, string>): Promise<void> {
-    await page.evaluate(map => {
-        for (const [k, v] of Object.entries(map)) {
-            sessionStorage.setItem(k, v);
-            try {
-                localStorage.setItem(k, v);
-            } catch {
-                /* private mode */
-            }
-        }
-    }, entries);
-}
 
 async function runnerLogs(page: Page, n = 12): Promise<string[]> {
     return page.evaluate(k => ((globalThis as never as { rs2b0t: { runner: { ctx?: { log?: { msg: string }[] } | null } } }).rs2b0t.runner.ctx?.log ?? []).slice(-k).map(l => l.msg), n);

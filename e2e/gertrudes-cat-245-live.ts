@@ -5,20 +5,18 @@
 //   HEADED=1 bun e2e/gertrudes-cat-245-live.ts --stage 0 --until 6 --minutes 60 --tick 200
 //   HEADED=1 bun e2e/gertrudes-cat-245-live.ts --stage 4 --until 5 --minutes 20 --tick 200
 import { parseQuestArgs } from './lib/questArgs.js';
-import { printQuestLogs, questSnapshot, setQuestStats, teleportToQuestStart } from './lib/questHarness.js';
+import { openQuestPage, setQuestStats, startQuest, teleportToQuestStart, questSupplies } from './lib/questHarness.js';
+import { watchQuest } from './lib/questWatch.js';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 
-import { deployIsolatedClient, fail, launchBrowser, logBotConsole, type IsolatedClient } from './lib/harness.js';
+import { deployIsolatedClient, fail, launchBrowser, type IsolatedClient } from './lib/harness.js';
 import {
     cheatQuiet,
     clearChatDialogs,
     getServerVarQuiet,
-    mainlandAccount,
     relog,
-    seedItemsToBank,
-    startScript,
-    type BankSeedItem
+    seedItemsToBank
 } from './tutorial/harness.js';
 
 const args = parseQuestArgs(process.argv.slice(2), {
@@ -49,10 +47,7 @@ function packCoord(level: number, x: number, z: number): number {
  * sardine all have a source in the world, and banking one would hide whether
  * the bot can find it.
  */
-const BANK_SEED: BankSeedItem[] = [
-    { debugName: 'coins', displayName: 'Coins', qty: 2_000_000 },
-    { debugName: 'lobster', displayName: 'Lobster', qty: 40 }
-];
+const BANK_SEED = questSupplies(40);
 
 const STAGE_NAME = ['not started', 'started', 'paid the boy', 'gave the milk', 'gave the sardine', 'rescued', 'complete'];
 
@@ -84,15 +79,7 @@ const clientPage = isolated?.page ?? '/bot.html';
 
 const browser = await launchBrowser({ swiftshader: true });
 try {
-    const page = await browser.newPage();
-    const t0 = Date.now();
-    logBotConsole(page, t0);
-
-    await mainlandAccount(page, args.base, args.user, clientPage);
-    console.log(`mainland-ready as '${args.user}'`);
-
-    await cheatQuiet(page, `speed ${args.tickMs}`);
-    console.log(`tick rate: ${args.tickMs}ms`);
+    const { page, t0 } = await openQuestPage(browser, args, { clientPage });
 
     await setQuestStats(page, args.stats);
     console.log(`stats: ${args.stats} across the board`);
@@ -123,47 +110,20 @@ try {
     await teleportToQuestStart(page, VARROCK_WEST_BANK);
     console.log(`start tile → ${VARROCK_WEST_BANK.x},${VARROCK_WEST_BANK.z},${VARROCK_WEST_BANK.level}`);
 
-    await page.evaluate(() => sessionStorage.setItem('rs2b0t:set:AIOQuester:quests', 'fluffs'));
-    await page.evaluate(f => sessionStorage.setItem('rs2b0t:set:AIOQuester:food', f), args.food);
-    await startScript(page, 'AIOQuester');
+    await startQuest(page, 'fluffs', args.food);
     console.log(`started AIOQuester — watching for ${args.until >= 6 ? 'the journal to go green' : `%fluffs ${args.until} (${STAGE_NAME[args.until]})`}`);
 
-    const deadline = Date.now() + args.minutes * 60_000;
-    let lastLogTime = 0;
-    let reached = args.stage;
-    let queueChecked = false;
-    while (Date.now() < deadline) {
-        const last = await questSnapshot(page, QUEST);
-        // Why: `--no-deploy` runs on the shared bundle, where another session's deploy decides what this run executes.
-        const queue = last.logs.find(l => l.msg.startsWith('AIOQuester — queue:'));
-        if (!queueChecked && queue) {
-            queueChecked = true;
-            if (!queue.msg.includes(QUEST)) {
-                fail(`the loaded bundle has no ${QUEST} — it is somebody else's (${queue.msg})`);
-            }
+    await watchQuest(page, args, t0, {
+        quest: QUEST,
+        counter: '%fluffs',
+        complete: 6,
+        initial: args.stage,
+        queue: message => `the loaded bundle has no ${QUEST} — it is somebody else's (${message})`,
+        async read() {
+            const stage = (await getServerVarQuiet(page, 'fluffs')) ?? 0;
+            return { stage, summary: `fluffs=${stage}/6`, progress: `fluffs=${stage}/6 (${STAGE_NAME[stage] ?? '?'})`, stopped: `at %fluffs ${stage}` };
         }
-        const stage = (await getServerVarQuiet(page, 'fluffs')) ?? 0;
-        reached = Math.max(reached, stage);
-        const t = Math.round((Date.now() - t0) / 1000);
-        console.log(
-            `  t=${t}s pos=${last.pos ? `${last.pos.x},${last.pos.z},${last.pos.level}` : '?'}`
-            + ` fluffs=${stage}/6 (${STAGE_NAME[stage] ?? '?'})`
-            + ` journal=${last.status} qp=${last.qp} runner=${last.runner}`
-        );
-        lastLogTime = printQuestLogs(last.logs, lastLogTime);
-
-        // Why: a full run waits for the list to go green rather than the varp, the recolour and the QP award land a tick behind %fluffs.
-        const done = args.until >= 6 ? last.status === 'complete' : stage >= args.until;
-        if (done) {
-            console.log(`PASS (fluffs=${stage}/6, journal=${last.status}, QP=${last.qp}, ${Math.round(t / 60)}min)`);
-            process.exit(0);
-        }
-        if (last.runner === 'stopped') {
-            fail(`script stopped at %fluffs ${stage} (journal=${last.status})`);
-        }
-        await page.waitForTimeout(10_000);
-    }
-    fail(`%fluffs reached ${reached}, wanted ${args.until}, within ${args.minutes}min`);
+    });
 } finally {
     await browser.close();
     isolated?.cleanup();

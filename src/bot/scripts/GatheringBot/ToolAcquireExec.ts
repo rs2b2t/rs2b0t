@@ -19,7 +19,6 @@ import {
     acquireKeepNames,
     buyPlansCost,
     walkToToolVendor,
-    type FishingGearBuyPlan,
     type ToolAcquirePlan,
     type ToolVendor
 } from '../../api/acquisition/ToolAcquire.js';
@@ -72,21 +71,7 @@ export async function executeToolAcquirePlan(
     return executeSmithPlan(host, plan, log, opts);
 }
 
-/** Buy several fishing gear lines at one vendor in a single bank fund + shop visit. */
-export async function executeFishingGearShopCart(
-    host: ToolAcquireHost,
-    plans: readonly FishingGearBuyPlan[],
-    log: (m: string) => void = m => host.log(`  ${m}`),
-    opts: { bankPrepared?: boolean } = {}
-): Promise<boolean> {
-    if (plans.length === 0) {
-        return false;
-    }
-    if (plans.length === 1) {
-        return executeBuyPlans(host, [plans[0]!], log, opts);
-    }
-    return executeBuyPlans(host, plans, log, opts);
-}
+export { executeBuyPlans as executeFishingGearShopCart };
 
 export async function executeRepairPlan(
     host: ToolAcquireHost,
@@ -187,7 +172,7 @@ export async function executeRepairPlan(
 export async function executeBuyPlans(
     host: ToolAcquireHost,
     plans: readonly Extract<ToolAcquirePlan, { kind: 'buy' }>[],
-    log: (m: string) => void,
+    log: (m: string) => void = m => host.log(`  ${m}`),
     opts: { bankPrepared?: boolean } = {}
 ): Promise<boolean> {
     if (plans.length === 0) {

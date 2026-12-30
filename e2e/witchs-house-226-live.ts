@@ -4,40 +4,25 @@
 //   HEADED=1 bun e2e/witchs-house-226-live.ts --stage 0 --minutes 60
 //   HEADED=1 bun e2e/witchs-house-226-live.ts --stage 2 --until 3 --stocked --minutes 20   # the mouse and the magnet
 //   HEADED=1 bun e2e/witchs-house-226-live.ts --stage 5 --until 6 --at 2901,3466,0 --stocked --minutes 25   # the fountain and the fight
-import { parseQuestArgs, type QuestArgs } from './lib/questArgs.js';
-import { printQuestLogs, teleportToQuestStart } from './lib/questHarness.js';
+import type { WorldTile as Tile } from '../src/bot/adapter/ClientAdapter.js';
+import { parseQuestArgs, parseQuestTile, type QuestArgs } from './lib/questArgs.js';
+import { openQuestPage, printQuestLogs, setCombatQuestStats, startQuest, teleportToQuestStart } from './lib/questHarness.js';
 import type { Page } from 'playwright-core';
 
-import { deployIsolatedClient, fail, launchBrowser, logBotConsole } from './lib/harness.js';
+import { deployIsolatedClient, fail, launchBrowser } from './lib/harness.js';
 import {
     cheatQuiet,
     clearChatDialogs,
     getServerVarQuiet,
-    mainlandAccount,
     relog,
     seedItemsToBank,
-    startScript,
     type BankSeedItem
 } from './tutorial/harness.js';
-
-interface Tile {
-    x: number;
-    z: number;
-    level: number;
-}
 
 interface Args extends QuestArgs {
     skills: number;
     at: Tile | null;
     stocked: boolean;
-}
-
-function parseTile(s: string): Tile {
-    const [x, z, level] = s.split(',').map(Number);
-    if ([x, z, level].some(n => !Number.isFinite(n))) {
-        throw new Error(`bad tile '${s}', want x,z,level`);
-    }
-    return { x: x!, z: z!, level: level! };
 }
 
 const args = parseQuestArgs<Args>(process.argv.slice(2), {
@@ -55,18 +40,12 @@ const args = parseQuestArgs<Args>(process.argv.slice(2), {
     switches: { '--stocked': { stocked: true } },
     values: {
         '--skills': value => ({ skills: Number(value) }),
-        '--at': value => ({ at: parseTile(value) })
+        '--at': value => ({ at: parseQuestTile(value) })
     }
 });
 
 const QUEST = "Witch's House";
 const FALADOR_BANK: Tile = { x: 2946, z: 3369, level: 0 };
-
-const SKILLS = [
-    'attack', 'strength', 'defence', 'hitpoints', 'ranged', 'prayer', 'magic',
-    'agility', 'thieving', 'herblore', 'crafting', 'mining', 'smithing',
-    'fishing', 'cooking', 'firemaking', 'woodcutting', 'runecraft', 'fletching'
-];
 
 /**
  * Coins, food and a melee kit. Nothing the quest itself supplies: the cheese and the gloves are what
@@ -142,21 +121,9 @@ process.on('exit', () => client?.cleanup());
 
 const browser = await launchBrowser({ swiftshader: true });
 try {
-    const page = await browser.newPage();
-    const t0 = Date.now();
-    logBotConsole(page, t0);
+    const { page, t0 } = await openQuestPage(browser, args, { clientPage, showSpeed: true });
 
-    await mainlandAccount(page, args.base, args.user, clientPage);
-    console.log(`mainland-ready as '${args.user}'`);
-
-    await cheatQuiet(page, `speed ${args.tickMs}`);
-    console.log(`tick rate: ${args.tickMs}ms (${(600 / args.tickMs).toFixed(1)}x)`);
-
-    for (const skill of SKILLS) {
-        await cheatQuiet(page, `setstat ${skill} ${args.skills}`);
-    }
-    await clearChatDialogs(page, 'post-setstat dialog(s)');
-    console.log(`skills → ${args.skills}`);
+    await setCombatQuestStats(page, args.skills);
 
     console.log(`seeding ${BANK_SEED.length} item type(s) into the Falador bank`);
     await seedItemsToBank(page, BANK_SEED, FALADOR_BANK);
@@ -203,8 +170,7 @@ try {
     });
     console.log('seeded the quest loadout');
 
-    await page.evaluate(() => sessionStorage.setItem('rs2b0t:set:AIOQuester:quests', 'ball'));
-    await startScript(page, 'AIOQuester');
+    await startQuest(page, 'ball');
 
     // Why: `public/bot` is shared across sessions, so another deploy can land inside this page's boot
     // window and the run then silently exercises a bundle that has never heard of this quest.

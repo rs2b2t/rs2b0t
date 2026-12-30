@@ -7,17 +7,15 @@
 //   HEADED=1 bun e2e/fishing-contest-244-live.ts --stage 2 --until 4 --minutes 20 --tick 150
 //   HEADED=1 bun e2e/fishing-contest-244-live.ts --stage 3 --until 4 --minutes 30 --tick 150
 import { parseQuestArgs } from './lib/questArgs.js';
-import { printQuestLogs, questSnapshot, setQuestStats, teleportToQuestStart } from './lib/questHarness.js';
-import { deployIsolatedClient, fail, launchBrowser, logBotConsole } from './lib/harness.js';
+import { openQuestPage, setQuestStats, startQuest, teleportToQuestStart, questSupplies } from './lib/questHarness.js';
+import { watchQuest } from './lib/questWatch.js';
+import { deployIsolatedClient, fail, launchBrowser } from './lib/harness.js';
 import {
     cheatQuiet,
     clearChatDialogs,
     getServerVarQuiet,
-    mainlandAccount,
     relog,
-    seedItemsToBank,
-    startScript,
-    type BankSeedItem
+    seedItemsToBank
 } from './tutorial/harness.js';
 
 const args = parseQuestArgs(process.argv.slice(2), {
@@ -41,10 +39,7 @@ const CATHERBY_BANK = { x: 2809, z: 3441, level: 0 };
  * Draynor, the spade in Falador, the rod at Harry's and the worms in McGrubor's
  * Wood, and banking one would hide whether the bot can find it.
  */
-const BANK_SEED: BankSeedItem[] = [
-    { debugName: 'coins', displayName: 'Coins', qty: 2_000_000 },
-    { debugName: 'lobster', displayName: 'Lobster', qty: 40 }
-];
+const BANK_SEED = questSupplies(40);
 
 /** `%hemenster_comp_stage`: 0 not entered, 1 fee paid, 4 three fish caught. */
 const COMP_PAID = 1;
@@ -90,15 +85,7 @@ const START = args.stage >= 2 ? CATHERBY_BANK : DRAYNOR_BANK;
 
 const browser = await launchBrowser({ swiftshader: true });
 try {
-    const page = await browser.newPage();
-    const t0 = Date.now();
-    logBotConsole(page, t0);
-
-    await mainlandAccount(page, args.base, args.user, clientPage);
-    console.log(`mainland-ready as '${args.user}'`);
-
-    await cheatQuiet(page, `speed ${args.tickMs}`);
-    console.log(`tick rate: ${args.tickMs}ms`);
+    const { page, t0 } = await openQuestPage(browser, args, { clientPage });
 
     await setQuestStats(page, args.stats);
     console.log(`stats: ${args.stats} across the board`);
@@ -128,46 +115,20 @@ try {
     await teleportToQuestStart(page, START);
     console.log(`start tile → ${START.x},${START.z},${START.level}`);
 
-    await page.evaluate(() => sessionStorage.setItem('rs2b0t:set:AIOQuester:quests', 'fishingcompo'));
-    await page.evaluate(f => sessionStorage.setItem('rs2b0t:set:AIOQuester:food', f), args.food);
-    await startScript(page, 'AIOQuester');
+    await startQuest(page, 'fishingcompo', args.food);
     console.log(`started AIOQuester — watching for %fishingcompo to reach ${args.until}`);
 
-    const deadline = Date.now() + args.minutes * 60_000;
-    let lastLogTime = 0;
-    let reached = args.stage;
-    let queueChecked = false;
-    while (Date.now() < deadline) {
-        const last = await questSnapshot(page, QUEST);
-        // Why: this should not fire now that the client is per-run, so if it ever does the isolation broke rather than a neighbour winning a race.
-        const queue = last.logs.find(l => l.msg.startsWith('AIOQuester — queue:'));
-        if (!queueChecked && queue) {
-            queueChecked = true;
-            if (!queue.msg.includes(QUEST)) {
-                fail(`the loaded bundle has no ${QUEST} — the per-run client isolation broke (${queue.msg})`);
-            }
+    await watchQuest(page, args, t0, {
+        quest: QUEST,
+        counter: '%fishingcompo',
+        complete: 5,
+        initial: args.stage,
+        queue: message => `the loaded bundle has no ${QUEST} — the per-run client isolation broke (${message})`,
+        async read() {
+            const stage = (await getServerVarQuiet(page, 'fishingcompo')) ?? 0;
+            return { stage, summary: `fishingcompo=${stage}`, progress: `fishingcompo=${stage}/${args.until}`, stopped: `at %fishingcompo=${stage}` };
         }
-        const stage = (await getServerVarQuiet(page, 'fishingcompo')) ?? 0;
-        reached = Math.max(reached, stage);
-        const t = Math.round((Date.now() - t0) / 1000);
-        console.log(
-            `  t=${t}s pos=${last.pos ? `${last.pos.x},${last.pos.z},${last.pos.level}` : '?'}`
-            + ` fishingcompo=${stage}/${args.until} journal=${last.status} qp=${last.qp} runner=${last.runner}`
-        );
-        lastLogTime = printQuestLogs(last.logs, lastLogTime);
-
-        // Why: a full run waits for the list to go green rather than the varp, the recolour and the QP award land a tick behind %fishingcompo.
-        const done = args.until >= 5 ? last.status === 'complete' : stage >= args.until;
-        if (done) {
-            console.log(`PASS (fishingcompo=${stage}, journal=${last.status}, QP=${last.qp}, ${Math.round(t / 60)}min)`);
-            process.exit(0);
-        }
-        if (last.runner === 'stopped') {
-            fail(`script stopped at %fishingcompo=${stage} (journal=${last.status})`);
-        }
-        await page.waitForTimeout(10_000);
-    }
-    fail(`%fishingcompo reached ${reached}, wanted ${args.until}, within ${args.minutes}min`);
+    });
 } finally {
     await browser.close();
 }

@@ -1,15 +1,13 @@
 import { customStep, talkTo, waitForJournal } from '../engine/questSteps.js';
 import { Execution } from '../../../execution/Execution.js';
-import { Game } from '../../../game/Game.js';
-import { ChatDialog } from '../../../ui/dialogue/ChatDialog.js';
-import { Inventory, type InvItem } from '../../../inventory/Inventory.js';
+import { AL_KHARID_TOLL, buyAndEatKebab, fundAtAlKharid, SAFE_PICKPOCKET_HP } from '../exec/fundCoins.js';
+import { EventSignal } from '../../../execution/EventSignal.js';
+import { Inventory } from '../../../inventory/Inventory.js';
 import { Skills } from '../../../skills/Skills.js';
-import { Npcs } from '../../../npcs/Npcs.js';
-import { Traversal } from '../../../walking/Traversal.js';
 import Tile from '../../../../geometry/Tile.js';
 import { ITEMS_BY_ID } from '../../../../data/itemIndex.js';
 import { ITEM_DB } from '../../../../data/itemdb.js';
-import { afterDialogueAction, gotoNpc, talkThrough, type NpcStop } from '../exec/primitives.js';
+import { gotoNpc, talkThrough, type NpcStop } from '../exec/primitives.js';
 import { executeStep } from '../exec/steps.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { questRecord } from '../data/quests.js';
@@ -33,19 +31,10 @@ const AGGIE_BLUE: NpcStop = { npc: 'Aggie', anchor: AGGIE_ANCHOR, leash: 6, pref
 const WYSON: NpcStop = { npc: 'Wyson the gardener', anchor: new Tile(3027, 3379, 0), leash: 10, prefer: ["I'm looking for woad leaves.", 'How about 20 coins?'] };
 
 const ONION_PATCH = new Tile(3188, 3267, 0);
-const VARROCK_FUNDING_MAN = new Tile(3240, 3405, 0);
-const AL_KHARID_FUNDING_MAN = new Tile(3279, 3188, 0);
-const KEBAB_SELLER = new Tile(3272, 3182, 0);
-
 export const GOBLIN_DIPLOMACY_COIN_TARGET = 200;
 export const GOBLIN_DIPLOMACY_QUEST_COIN_RESERVE = 100;
 const FALLBACK_FOOD = 'Kebab';
-const AL_KHARID_TOLL = 10;
-const AL_KHARID_ENTRY_CASH = AL_KHARID_TOLL + 3;
 const GOBLIN_DIPLOMACY_FUNDING_TARGET = GOBLIN_DIPLOMACY_COIN_TARGET + AL_KHARID_TOLL;
-const FUNDING_MAN_LEASH = 24;
-const SAFE_PICKPOCKET_HP = 3;
-const FUNDING_STALL_MS = 120_000;
 const FUNDING_REGEN_WAIT_MS = 60_000;
 const has = (snap: QuestSnapshot, name: string): boolean => (snap.inv.get(name) ?? 0) > 0;
 const qty = (snap: QuestSnapshot, name: string): number => snap.inv.get(name) ?? 0;
@@ -57,118 +46,6 @@ function combatFoodNames(): string[] {
 
 function liveCombatFoodCount(): number {
     return combatFoodNames().reduce((total, food) => total + Inventory.count(food, 'unnoted'), 0);
-}
-
-function liveItem(name: string): InvItem | null {
-    return Inventory.items().find(item => item.name?.toLowerCase() === name.toLowerCase()) ?? null;
-}
-
-function inAlKharidFundingArea(tile: ReturnType<typeof Game.tile>): boolean {
-    return tile !== null && tile.level === 0 && tile.x >= 3230 && tile.x <= 3330 && tile.z >= 3120 && tile.z <= 3227;
-}
-
-function fundingMan(anchor: Tile) {
-    return Npcs.query()
-        .name('Man')
-        .action('Pickpocket')
-        .where(npc => npc.tile().distanceTo(anchor) <= FUNDING_MAN_LEASH)
-        .nearest();
-}
-
-async function reachFundingMan(anchor: Tile, log: (message: string) => void): Promise<boolean> {
-    if (!(await Traversal.walkResilient(anchor, { radius: 6, attempts: 4, timeoutMs: 180_000, log }))) {
-        return false;
-    }
-    if (fundingMan(anchor) || (await Execution.delayUntil(() => fundingMan(anchor) !== null, 15_000))) {
-        return true;
-    }
-    log(`no pickpocketable Man returned within ${FUNDING_MAN_LEASH} tiles of (${anchor.x},${anchor.z})`);
-    return false;
-}
-
-async function clearFundingDialog(): Promise<void> {
-    for (let pages = 0; pages < 12 && ChatDialog.canContinue(); pages++) {
-        await afterDialogueAction(await ChatDialog.continue(), 1);
-    }
-}
-
-async function pickpocketFundingMan(anchor: Tile, log: (message: string) => void): Promise<boolean> {
-    let man = fundingMan(anchor);
-    if (!man) {
-        if (!(await reachFundingMan(anchor, log))) {
-            return false;
-        }
-        man = fundingMan(anchor);
-    }
-    if (!man) {
-        return false;
-    }
-
-    const coinsBefore = Inventory.count('Coins');
-    const xpBefore = Skills.xp('thieving');
-    const hpBefore = Skills.effective('hitpoints');
-    if (!(await man.interact('Pickpocket'))) {
-        await Execution.delayTicks(2);
-        return true;
-    }
-    const resolved = await Execution.delayUntil(() => Inventory.count('Coins') > coinsBefore || Skills.xp('thieving') > xpBefore || Skills.effective('hitpoints') < hpBefore || ChatDialog.canContinue(), 8000);
-    if (!resolved) {
-        log(`pickpocketing Man at ${man.tile()} produced no coin, XP, health, or dialogue change`);
-        await Execution.delayTicks(2);
-        return true;
-    }
-    await clearFundingDialog();
-    if (Skills.effective('hitpoints') < hpBefore) {
-        await Execution.delayTicks(8);
-    }
-    return true;
-}
-
-async function buyOneKebab(log: (message: string) => void): Promise<boolean> {
-    if (!(await Traversal.walkResilient(KEBAB_SELLER, { radius: 2, attempts: 3, timeoutMs: 60_000, log }))) {
-        return false;
-    }
-    const seller = Npcs.query().name('Kebab seller').action('Talk-to').within(8).nearest();
-    if (!seller) {
-        log(`no talkable Kebab seller near (${KEBAB_SELLER.x},${KEBAB_SELLER.z})`);
-        return false;
-    }
-    const before = Inventory.count(FALLBACK_FOOD);
-    if (!(await seller.interact('Talk-to'))) {
-        return false;
-    }
-    for (let step = 0; step < 40; step++) {
-        if (Inventory.count(FALLBACK_FOOD) > before) {
-            return true;
-        }
-        if (ChatDialog.canContinue()) {
-            await afterDialogueAction(await ChatDialog.continue(), 1);
-            continue;
-        }
-        const options = ChatDialog.options();
-        if (options.length > 0) {
-            const yes = options.find(option => option.trim().toLowerCase() === 'yes please.');
-            if (!yes || !(await ChatDialog.chooseOption(yes))) {
-                log(`Kebab seller offered unexpected options: [${options.join(' | ')}]`);
-                return false;
-            }
-        }
-        await Execution.delayTicks(1);
-    }
-    log('Kebab seller did not complete a purchase within 40 dialogue steps');
-    return false;
-}
-
-async function eatFundingKebab(): Promise<boolean> {
-    const kebab = liveItem(FALLBACK_FOOD);
-    if (!kebab) {
-        return false;
-    }
-    const before = Inventory.count(FALLBACK_FOOD);
-    if (!(await kebab.interact('Eat'))) {
-        return false;
-    }
-    return Execution.delayUntil(() => Inventory.count(FALLBACK_FOOD) < before, 5000);
 }
 
 async function eatCarriedCombatFood(): Promise<boolean> {
@@ -192,17 +69,18 @@ async function eatCarriedCombatFood(): Promise<boolean> {
 
 async function restoreFundingHealth(canBuyKebabs: boolean, log: (message: string) => void): Promise<boolean> {
     while (Skills.effective('hitpoints') < SAFE_PICKPOCKET_HP) {
+        if (EventSignal.pending()) return false;
         if (await eatCarriedCombatFood()) {
             continue;
         }
         if (canBuyKebabs && Inventory.count('Coins') > 0) {
-            if (!(await buyOneKebab(log)) || !(await eatFundingKebab())) {
+            if (!(await buyAndEatKebab(log))) {
                 return false;
             }
             continue;
         }
         log(`waiting up to ${FUNDING_REGEN_WAIT_MS / 1000}s for ${SAFE_PICKPOCKET_HP} Hitpoints before another Man pickpocket`);
-        if (!(await Execution.delayUntil(() => Skills.effective('hitpoints') >= SAFE_PICKPOCKET_HP, FUNDING_REGEN_WAIT_MS))) {
+        if (!(await Execution.delayUntil(() => Skills.effective('hitpoints') >= SAFE_PICKPOCKET_HP || EventSignal.pending(), FUNDING_REGEN_WAIT_MS))) {
             log(`still below ${SAFE_PICKPOCKET_HP} Hitpoints with no usable food or Kebab funds — pausing funding`);
             return false;
         }
@@ -210,56 +88,13 @@ async function restoreFundingHealth(canBuyKebabs: boolean, log: (message: string
     return true;
 }
 
-async function farmFundingCoins(anchor: Tile, target: number, canBuyKebabs: boolean, log: (message: string) => void): Promise<boolean> {
-    if (!(await reachFundingMan(anchor, log))) {
-        return false;
-    }
-    let reportedHundreds = Math.floor(Inventory.count('Coins') / 100);
-    let lastEvidenceAt = performance.now();
-    while (Inventory.count('Coins') < target) {
-        const coinsBefore = Inventory.count('Coins');
-        const xpBefore = Skills.xp('thieving');
-        const hpBefore = Skills.effective('hitpoints');
-        if (!(await restoreFundingHealth(canBuyKebabs, log)) || !(await pickpocketFundingMan(anchor, log))) {
-            return false;
-        }
-        if (Inventory.count('Coins') !== coinsBefore || Skills.xp('thieving') !== xpBefore || Skills.effective('hitpoints') !== hpBefore) {
-            lastEvidenceAt = performance.now();
-        } else if (performance.now() - lastEvidenceAt >= FUNDING_STALL_MS) {
-            log(`no cash, Thieving XP, or Hitpoints change for ${FUNDING_STALL_MS / 1000}s at the verified Man`);
-            return false;
-        }
-        const hundreds = Math.floor(Inventory.count('Coins') / 100);
-        if (hundreds > reportedHundreds) {
-            reportedHundreds = hundreds;
-            log(`Goblin Diplomacy funding: ${Inventory.count('Coins')}/${target} gp`);
-        }
-    }
-    return true;
-}
-
 async function earnGoblinDiplomacyCoins(log: (message: string) => void): Promise<boolean> {
-    if (Inventory.count('Coins') >= GOBLIN_DIPLOMACY_FUNDING_TARGET) {
-        return true;
-    }
-    if (!inAlKharidFundingArea(Game.tile())) {
-        if (Inventory.count('Coins') < AL_KHARID_ENTRY_CASH) {
-            log(`earning ${AL_KHARID_ENTRY_CASH} gp for the Al Kharid toll and a food reserve`);
-            if (!(await farmFundingCoins(VARROCK_FUNDING_MAN, AL_KHARID_ENTRY_CASH, false, log))) {
-                return false;
-            }
-        }
-        if (!(await Traversal.walkResilient(AL_KHARID_FUNDING_MAN, { radius: 6, attempts: 4, timeoutMs: 240_000, log }))) {
-            return false;
-        }
-        if (!inAlKharidFundingArea(Game.tile())) {
-            log('did not cross the Al Kharid toll gate into the verified Man/Kebab area');
-            return false;
-        }
-    }
-
-    log(`pickpocketing the Al Kharid Man to ${GOBLIN_DIPLOMACY_FUNDING_TARGET} gp, buying exact Kebabs when hurt`);
-    return farmFundingCoins(AL_KHARID_FUNDING_MAN, GOBLIN_DIPLOMACY_FUNDING_TARGET, true, log);
+    return fundAtAlKharid(GOBLIN_DIPLOMACY_FUNDING_TARGET, log, {
+        label: 'Goblin Diplomacy',
+        coins: () => Inventory.count('Coins'),
+        restoreHealth: restoreFundingHealth,
+        retryRefused: true
+    });
 }
 
 function foodAcquisitionSpace(snap: QuestSnapshot, slots: number): QuestStep | null {

@@ -1,8 +1,8 @@
 import type { Page } from 'playwright-core';
 
 import { launchBrowser, positionalArgs, startFromLibrary } from './lib/harness.js';
+import { command, dismissDebugOverlay, fail } from './lib/liveFixture.js';
 import {
-    cheatQuiet,
     getServerVarQuiet,
     mainlandAccount,
     relog
@@ -110,10 +110,6 @@ interface BrowserGlobal {
     __touristCartSeedResult?: SeederResult;
 }
 
-function fail(message: string): never {
-    throw new Error(`FAIL: ${message}`);
-}
-
 function count(items: readonly Item[], id: number): number {
     return items.filter(item => item.id === id).reduce((sum, item) => sum + item.count, 0);
 }
@@ -130,11 +126,6 @@ function area(tile: Tile | null): string {
     if (tile.level === 0 && tile.z < 3117) return 'desert';
     if (tile.level === 0) return 'mainland';
     return 'unknown';
-}
-
-async function command(page: Page, value: string, waitMs = 700): Promise<void> {
-    if (!(await cheatQuiet(page, value))) fail(`could not send ::${value}`);
-    if (waitMs > 700) await page.waitForTimeout(waitMs - 700);
 }
 
 async function snapshot(page: Page): Promise<Snapshot> {
@@ -155,21 +146,10 @@ async function snapshot(page: Page): Promise<Snapshot> {
     });
 }
 
-async function dismissDebugOverlay(page: Page): Promise<void> {
-    for (let attempt = 0; attempt < 5; attempt++) {
-        const message = await page.evaluate(() => (globalThis as never as BrowserGlobal).rs2b0t.client.tutComMessage);
-        if (message === null) return;
-        await page.locator('#canvas').click({ position: { x: 380, y: 250 } });
-        await page.waitForTimeout(300);
-    }
-    const message = await page.evaluate(() => (globalThis as never as BrowserGlobal).rs2b0t.client.tutComMessage);
-    if (message !== null) fail(`could not dismiss debug overlay '${message}'`);
-}
-
 async function serverRescueState(page: Page): Promise<{ stage: number; mechanisms: number }> {
     const stage = await getServerVarQuiet(page, 'desertrescue');
     const mechanisms = await getServerVarQuiet(page, 'desertrescue_map_mechanisms');
-    await dismissDebugOverlay(page);
+    await dismissDebugOverlay(page, 5);
     if (stage === null || mechanisms === null) {
         fail(`server did not report rescue state: stage=${stage}, mechanisms=${mechanisms}`);
     }
@@ -304,7 +284,7 @@ async function seedRealCartFailure(page: Page): Promise<SeederResult[]> {
             START,
             { timeout: 15_000 }
         );
-        await dismissDebugOverlay(page);
+        await dismissDebugOverlay(page, 5);
         await page.evaluate(() => {
             const g = globalThis as never as BrowserGlobal;
             g.__touristCartSeedResult = undefined;
@@ -359,7 +339,7 @@ async function prepareFixture(page: Page): Promise<SeederResult[]> {
         START,
         { timeout: 15_000 }
     );
-    await dismissDebugOverlay(page);
+    await dismissDebugOverlay(page, 5);
     await equipSlaveOutfit(page);
 
     const reloggedServer = await serverRescueState(page);

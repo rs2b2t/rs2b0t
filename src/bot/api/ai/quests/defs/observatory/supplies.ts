@@ -1,12 +1,8 @@
 import { questPickaxe } from '../../pickaxe.js';
 import { customStep } from '../../engine/questSteps.js';
-import { findSceneTarget } from '../../exec/prompts.js';
-import { Execution } from '../../../../execution/Execution.js';
+import { produceAt } from '../../exec/prompts.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { Game } from '../../../../game/Game.js';
-import { Inventory } from '../../../../inventory/Inventory.js';
-import { Locs } from '../../../../locs/Locs.js';
-import { Traversal } from '../../../../walking/Traversal.js';
 import { cachedBankId as bankedId, heldId } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { OBS_ID, OBS_ITEM, OBS_LOC_NAME, OBS_TILE, PLANKS_NEEDED } from './areas.js';
@@ -74,44 +70,8 @@ export function oreShort(snap: QuestSnapshot): boolean {
     return heldId(snap, OBS_ID.COPPER_ORE) === 0 || heldId(snap, OBS_ID.TIN_ORE) === 0;
 }
 
-// Why: both the Range and the Furnace carry `forceapproach=east`, which names the only side that works and rotates with the placement.
-// Why: from anywhere else the use-on is silently dropped, so a radius-2 walk is a coin flip.
-
-/** Use a held item on a loc from an exact tile. */
-async function useOnLocFrom(
-    stand: Tile,
-    itemId: number,
-    locName: string,
-    done: () => boolean,
-    log: (m: string) => void
-): Promise<boolean> {
-    if (done()) {
-        return true;
-    }
-    if (!(await Traversal.walkResilient(stand, { radius: 0, attempts: 4, timeoutMs: 300_000, log }))) {
-        log(`observatory: could not stand on (${stand.x},${stand.z}) to use the ${locName}`);
-        return false;
-    }
-    const loc = await findSceneTarget(() => Locs.query().name(locName).within(6).nearest());
-    const item = Inventory.items().find(entry => entry.id === itemId);
-    if (!loc || !item) {
-        log(`observatory: no ${locName} in reach, or nothing to use on it`);
-        return false;
-    }
-    if (!(await item.useOn(loc))) {
-        return false;
-    }
-    return Execution.delayUntil(done, 12_000);
-}
-
 // Why: an ore used on a furnace runs `smelt_ore_single`, which reads the bar off the ore's `smeltsto` param (1 bar, no quantity panel), and copper and tin each name bronze.
-const smeltBronzeRun = (log: (m: string) => void): Promise<boolean> => useOnLocFrom(
-    OBS_TILE.FURNACE,
-    OBS_ID.COPPER_ORE,
-    OBS_LOC_NAME.FURNACE,
-    () => Inventory.countById(OBS_ID.BRONZE_BAR) > 0,
-    log
-);
+const smeltBronzeRun = produceAt(OBS_TILE.FURNACE, OBS_LOC_NAME.FURNACE, OBS_ID.COPPER_ORE, OBS_ID.BRONZE_BAR);
 
 export const smeltBronze: QuestStep = customStep('smelt a bronze bar', smeltBronzeRun);
 
@@ -122,13 +82,7 @@ export function sand(snap: QuestSnapshot): QuestStep {
 }
 
 /** `cooking_generic_seaweed` always succeeds and burns to the same ash, so one weed is one soda ash. */
-export const cookSeaweed = (log: (m: string) => void): Promise<boolean> => useOnLocFrom(
-    OBS_TILE.RANGE_STAND,
-    OBS_ID.SEAWEED,
-    OBS_LOC_NAME.RANGE,
-    () => Inventory.countById(OBS_ID.SODA_ASH) > 0,
-    log
-);
+export const cookSeaweed = produceAt(OBS_TILE.RANGE_STAND, OBS_LOC_NAME.RANGE, OBS_ID.SEAWEED, OBS_ID.SODA_ASH);
 
 // Why: nothing sells soda ash or seaweed, and the shore Horror from the Deep walks to is the nearest one off an islet.
 // Why: it cooks down on the Ardougne range the furnace leg passes on the way home.
@@ -143,12 +97,6 @@ export function sodaAsh(snap: QuestSnapshot): QuestStep {
 }
 
 /** Sand and soda ash used on a furnace run `smelt_glass`. */
-export const smeltGlassRun = (log: (m: string) => void): Promise<boolean> => useOnLocFrom(
-    OBS_TILE.FURNACE,
-    OBS_ID.BUCKET_OF_SAND,
-    OBS_LOC_NAME.FURNACE,
-    () => Inventory.countById(OBS_ID.MOLTEN_GLASS) > 0,
-    log
-);
+export const smeltGlassRun = produceAt(OBS_TILE.FURNACE, OBS_LOC_NAME.FURNACE, OBS_ID.BUCKET_OF_SAND, OBS_ID.MOLTEN_GLASS);
 
 export const smeltGlass: QuestStep = customStep('smelt molten glass', smeltGlassRun);

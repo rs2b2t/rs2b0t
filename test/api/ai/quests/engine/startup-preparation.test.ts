@@ -93,6 +93,52 @@ function fixture(pack = essencePack()) {
     return {state, host, engine: new QuestEngine(host)};
 }
 
+function recordReports(host: QuestHost) {
+    const report = mock<NonNullable<QuestHost['reportQuest']>>();
+    host.reportQuest = report;
+    return report;
+}
+
+function recordDecisions(quest: QuestModule) {
+    const decide = quest.decide;
+    const steps: QuestStep[] = [];
+    spyOn(quest, 'decide').mockImplementation(snap => {
+        steps.push(decide(snap));
+        return {kind: 'wait', reason: 'ready'};
+    });
+    return steps;
+}
+
+function mockInventoryReady(ready = true) {
+    spyOn(reader, 'inventorySnapshotReady').mockReturnValue(ready);
+    spyOn(reader, 'inventorySize').mockReturnValue(28);
+}
+
+type ItemEntry = number | readonly number[];
+
+function items(entries: readonly ItemEntry[], firstSlot = 0) {
+    return entries.map((entry, index) => {
+        const [id, count = 1] = typeof entry === 'number' ? [entry] : entry;
+        return {...item(id, itemName(id), firstSlot + index), count};
+    });
+}
+
+function mockWorn(entries: readonly ItemEntry[]) {
+    const worn = items(entries);
+    spyOn(Equipment, 'items').mockReturnValue(worn.map(row => new InvItem(row)));
+    return worn;
+}
+
+function mockMutableEquipment(worn: InvItemSnapshot[]) {
+    spyOn(reader, 'equipment').mockImplementation(() => worn);
+    spyOn(Equipment, 'items').mockImplementation(() => worn.map(row => new InvItem(row)));
+}
+
+function resumeIkov(stage: number) {
+    spyOn(Quests, 'status').mockImplementation(name => name === ikov.record.name ? 'inProgress' : 'complete');
+    spyOn(ikov, 'readProgress').mockImplementation(async () => ({stage, flags: new Set<string>()}));
+}
+
 test("Cook's Assistant withdraws banked flour despite its ambiguous name", async () => {
     const {engine, host, state} = fixture([]);
     state.tile = new Tile(3092, 3242, 0);
@@ -144,12 +190,10 @@ test('a resumed quest can prepare at the bank it already requested', async () =>
 test('Ikov leaves the Brimhaven pit before routing its first bank scan on resume', async () => {
     const {host, state} = fixture([item(2996, itemName(2996), 0), {...item(995, 'Coins', 1), count: 30}]);
     state.tile = new Tile(2786, 9545, 0);
-    const report = mock();
-    host.reportQuest = report;
+    const report = recordReports(host);
     host.pickedIds = () => new Set(['ikov']);
     const engine = new QuestEngine(Object.assign(new AIOQuester(), host));
-    spyOn(Quests, 'status').mockImplementation(name => name === ikov.record.name ? 'inProgress' : 'complete');
-    spyOn(ikov, 'readProgress').mockImplementation(async () => ({stage: 30, flags: new Set<string>()}));
+    resumeIkov(30);
     spyOn(Game, 'autoRetaliateOn').mockReturnValue(true);
     const surface = Tile.from(ARENA_ENTRANCE);
     const leave = spyOn(BrimhavenAgility.prototype, 'leaveArena').mockImplementation(async () => {
@@ -237,6 +281,20 @@ function questAtBank(quest: QuestModule, slots: number, stock: InvItemSnapshot[]
     return {engine, host, state, rows};
 }
 
+function afterUndergroundPass(quest: QuestModule, slots: number, stock: number[][]) {
+    const supplies = [[560, 247], [554, 3584], [882, 202], [855, 1], [2313, 6], [145, 869],
+        [952, 1], [1925, 193], [590, 191]];
+    const f = questAtBank(quest, slots, items([...supplies, ...stock], 1));
+    f.state.tile = new Tile(2655, 3283, 0);
+    const pack = [[954], [954], [882, 9], [590], [952], [1925], [855], [2313], [2313],
+        [1409], [1494], [145], [127], [1033], [1035], [1495], [560, 15], [554, 30]];
+    return {...f, pack};
+}
+
+function stockLobsters(rows: InvItemSnapshot[], count: number) {
+    Object.assign(rows.find(row => row.id === 385)!, {id: 379, name: 'Lobster', count});
+}
+
 test.each(['Shantay', 'Draynor', 'neither', 'interrupted'])('Vampire Slayer startup banking at Shantay (%s)', async outcome => {
     const openBank = Banking.open;
     const {engine, host, state, rows} = questAtBank(vampireslayer, 157, [item(1917, 'Beer', 1)]);
@@ -245,8 +303,7 @@ test.each(['Shantay', 'Draynor', 'neither', 'interrupted'])('Vampire Slayer star
     state.tile = shantay;
     const pack = [995, 1848, 1839, 1845, 806, 1841, 1844, 1846, 1843, ...Array<number>(6).fill(1971), 2347];
     state.bank.pack = pack.map((id, slot) => ({...item(id, itemName(id), slot), count: id === 995 ? 785 : id === 806 ? 6 : 1}));
-    const report = mock();
-    host.reportQuest = report;
+    const report = recordReports(host);
     let dialogue = false;
     let sent = false;
     spyOn(Banking, 'open').mockImplementation(openBank);
@@ -376,12 +433,9 @@ function resumeIkovAtSeers(stock: InvItemSnapshot[]) {
     const boots = item(89, 'Boots of lightness', 10);
     spyOn(reader, 'equipment').mockReturnValue([boots]);
     spyOn(Equipment, 'items').mockReturnValue([new InvItem(boots)]);
-    spyOn(reader, 'inventorySnapshotReady').mockReturnValue(true);
-    spyOn(reader, 'inventorySize').mockReturnValue(28);
-    spyOn(Quests, 'status').mockImplementation(name => name === ikov.record.name ? 'inProgress' : 'complete');
-    spyOn(ikov, 'readProgress').mockImplementation(async () => ({stage: 10, flags: new Set<string>()}));
-    const report = mock();
-    host.reportQuest = report;
+    mockInventoryReady();
+    resumeIkov(10);
+    const report = recordReports(host);
     return {engine, report, state, rows};
 }
 
@@ -422,26 +476,19 @@ test.each([
     {slots: 284, partiallyBanked: false, short: 1},
     {slots: 283, partiallyBanked: false, short: 0}
 ])('Ikov accounts for the boots kit when banking Underground Pass spillover at $slots occupied slots (partially banked: $partiallyBanked)', async ({slots, partiallyBanked, short}) => {
-    const stock = [[560, 247], [554, 3584], [882, 202], [855, 1], [2313, 6], [145, 869],
-        [952, 1], [1925, 193], [590, 191], [946, 1], [33, 1], [86, 1], [857, 5], [1161, 4]];
+    const stock = [[946, 1], [33, 1], [86, 1], [857, 5], [1161, 4]];
     if (partiallyBanked) stock.push([1486, 1]);
-    const f = questAtBank(ikov, slots, stock.map(([id, count], slot) => ({...item(id, itemName(id), slot + 1), count})));
-    const {engine, host, state, rows} = f;
-    state.tile = new Tile(2655, 3283, 0);
+    const f = afterUndergroundPass(ikov, slots, stock);
+    const {engine, host, state, rows, pack} = f;
     state.food = 'Lobster';
-    Object.assign(rows.find(row => row.id === 385)!, {id: 379, name: 'Lobster', count: 17});
+    stockLobsters(rows, 17);
     rows[0].count = partiallyBanked ? 50859330 : 50858405;
-    const pack = [[954], [954], [882, 9], [590], [952], [1925], [855], [2313], [2313],
-        [1409], [1494], [145], [127], [1033], [1035], [1495], [560, 15], [554, 30]];
     if (!partiallyBanked) pack.unshift([995, 925], [1486]);
-    state.bank.pack = pack.map(([id, count = 1], slot) => ({...item(id, itemName(id), slot), count}));
-    const worn = [1161, 1305, 1127, 1079].map((id, slot) => item(id, itemName(id), slot));
-    spyOn(Equipment, 'items').mockReturnValue(worn.map(row => new InvItem(row)));
-    const withdraw = mockLegendsBank(f, worn);
-    spyOn(Quests, 'status').mockImplementation(name => name === ikov.record.name ? 'inProgress' : 'complete');
-    spyOn(ikov, 'readProgress').mockImplementation(async () => ({stage: 10, flags: new Set<string>()}));
-    const report = mock();
-    host.reportQuest = report;
+    state.bank.pack = items(pack);
+    const worn = mockWorn([1161, 1305, 1127, 1079]);
+    const withdraw = mockBankTransfers(f, worn);
+    resumeIkov(10);
+    const report = recordReports(host);
     for (let i = 0; i < 5 && !report.mock.calls.length && state.bank.pack.some(row => row.id === 954); i++) await engine.execute();
     if (!short) {
         expect(report.mock.calls).toEqual([]);
@@ -464,14 +511,12 @@ test('Ikov resumes at a full Ardougne bank by swapping wizard boots for the knif
     const {engine, host, state, rows} = ikovAtBank(288);
     state.tile = new Tile(2615, 3332, 0);
     state.food = 'Lobster';
-    Object.assign(rows.find(row => row.id === 385)!, {id: 379, name: 'Lobster', count: 19});
+    stockLobsters(rows, 19);
     const pack = [995, ...Array(6).fill(379), 86, 2579];
-    state.bank.pack = pack.map((id, slot) => item(id, itemName(id), slot));
+    state.bank.pack = items(pack);
     state.bank.pack[0].count = 1000;
-    spyOn(Quests, 'status').mockImplementation(name => name === ikov.record.name ? 'inProgress' : 'complete');
-    spyOn(ikov, 'readProgress').mockImplementation(async () => ({stage: 10, flags: new Set<string>()}));
-    const report = mock();
-    host.reportQuest = report;
+    resumeIkov(10);
+    const report = recordReports(host);
     const decide = spyOn(ikov, 'decide');
     for (let i = 0; i < 4 && !decide.mock.calls.length; i++) await engine.execute();
     expect(report.mock.calls.map(([event]) => [event.step, event.reason])).toEqual([]);
@@ -491,9 +536,8 @@ test.each([
     state.tile = new Tile(2615, 3332, 0);
     state.food = 'Shark';
     const pack = [1127, 423, 430, 1079];
-    state.bank.pack = pack.map((id, slot) => item(id, itemName(id), slot));
-    const report = mock();
-    host.reportQuest = report;
+    state.bank.pack = items(pack);
+    const report = recordReports(host);
     const withdraw = spyOn(Bank, 'withdrawX').mockResolvedValue(true);
     for (let i = 0; i < 4 && !withdraw.mock.calls.length; i++) await engine.execute();
     expect(report.mock.calls.map(([event]) => [event.step, event.reason])).toEqual([]);
@@ -514,14 +558,10 @@ test.each([
     state.bank.open = false;
     state.food = 'Shark';
     const pack = [1127, 423, 430, 1079];
-    state.bank.pack = pack.map((id, slot) => item(id, itemName(id), slot));
-    const worn = [1506, 616, 1303, 426, 428, 3105, 890].map((id, slot) =>
-        new InvItem({...item(id, itemName(id), slot), count: id === 890 ? 197 : 1}));
-    spyOn(Equipment, 'items').mockReturnValue(worn);
-    spyOn(reader, 'inventorySnapshotReady').mockReturnValue(true);
-    spyOn(reader, 'inventorySize').mockReturnValue(28);
-    const report = mock();
-    host.reportQuest = report;
+    state.bank.pack = items(pack);
+    mockWorn([1506, 616, 1303, 426, 428, 3105, [890, 197]]);
+    mockInventoryReady();
+    const report = recordReports(host);
     const withdraw = spyOn(Bank, 'withdrawX').mockResolvedValue(true);
     for (let i = 0; i < 5 && !withdraw.mock.calls.length && !report.mock.calls.length; i++) await engine.execute();
     expect(state.bank.pack.map(row => row.id)).toEqual(pack);
@@ -544,9 +584,8 @@ test.each([
 ])('Hazeel Cult keeps the bank closed with rum or an incomplete pack (ready: $ready)', async ({pack, ready}) => {
     const {engine, state} = questAtBank(hazeelcult, 288, []);
     state.bank.open = false;
-    state.bank.pack = pack.map((id, slot) => item(id, itemName(id), slot));
-    spyOn(reader, 'inventorySnapshotReady').mockReturnValue(ready);
-    spyOn(reader, 'inventorySize').mockReturnValue(28);
+    state.bank.pack = items(pack);
+    mockInventoryReady(ready);
     await engine.execute();
     expect(state.bank.openCalls).toHaveLength(0);
     expect(state.bank.pack.map(row => row.id)).toEqual(pack);
@@ -569,9 +608,8 @@ test.each([
     const {engine, host, state, rows} = questAtBank(tribaltotem, slots, [item(425, 'Pigeon cage', 1)]);
     state.tile = new Tile(2655, 3283, 0);
     const pack = [1127, 423, 430, 1079];
-    state.bank.pack = pack.map((id, slot) => item(id, itemName(id), slot));
-    const report = mock();
-    host.reportQuest = report;
+    state.bank.pack = items(pack);
+    const report = recordReports(host);
     const withdraw = spyOn(Bank, 'withdrawX').mockResolvedValue(true);
     for (let i = 0; i < 4 && !withdraw.mock.calls.length && !report.mock.calls.length; i++) await engine.execute();
     expect(report.mock.calls.map(([event]) => [event.step, event.reason])).toEqual([]);
@@ -593,12 +631,10 @@ test.each([
     state.food = 'Shark';
     rows.find(row => row.id === 385)!.count = 48302;
     const pack = [[1494], [1033], [1035], [560, 15], [554, 30], [385], [385], [385], [857]];
-    state.bank.pack = pack.map(([id, count = 1], slot) => ({...item(id, itemName(id), slot), count}));
-    const worn = [1303, 1127, 1079].map((id, slot) => item(id, itemName(id), slot));
-    spyOn(Equipment, 'items').mockReturnValue(worn.map(row => new InvItem(row)));
-    const withdraw = mockLegendsBank(f, worn).mockResolvedValue(true);
-    const report = mock();
-    host.reportQuest = report;
+    state.bank.pack = items(pack);
+    const worn = mockWorn([1303, 1127, 1079]);
+    const withdraw = mockBankTransfers(f, worn).mockResolvedValue(true);
+    const report = recordReports(host);
     for (let i = 0; i < 4 && !withdraw.mock.calls.length && !report.mock.calls.length; i++) await engine.execute();
     expect(report.mock.calls.map(([event]) => [event.step, event.reason])).toEqual([]);
     expect(withdraw.mock.calls).toEqual([[995, 10000]]);
@@ -609,22 +645,16 @@ test.each([
 });
 
 test.each([288, 281])('Hero banks both ropes and Iban\'s staff at Ardougne with %i occupied slots', async slots => {
-    const stock = [[560, 247], [554, 3584], [882, 202], [855, 1], [2313, 6], [145, 869],
-        [952, 1], [1925, 193], [590, 191], [1591, 1], [1590, 1], [307, 1]];
-    const f = questAtBank(heroquest, slots, stock.map(([id, count], slot) => ({...item(id, itemName(id), slot + 1), count})));
-    const {engine, host, state, rows} = f;
-    state.tile = new Tile(2655, 3283, 0);
+    const stock = [[1591, 1], [1590, 1], [307, 1]];
+    const f = afterUndergroundPass(heroquest, slots, stock);
+    const {engine, host, state, rows, pack} = f;
     state.food = 'Lobster';
-    Object.assign(rows.find(row => row.id === 385)!, {id: 379, name: 'Lobster', count: 17});
+    stockLobsters(rows, 17);
     rows[0].count = 50859330;
-    const pack = [[954], [954], [882, 9], [590], [952], [1925], [855], [2313], [2313],
-        [1409], [1494], [145], [127], [1033], [1035], [1495], [560, 15], [554, 30]];
-    state.bank.pack = pack.map(([id, count = 1], slot) => ({...item(id, itemName(id), slot), count}));
-    const worn = [1161, 1305, 1127, 1079].map((id, slot) => item(id, itemName(id), slot));
-    spyOn(Equipment, 'items').mockReturnValue(worn.map(row => new InvItem(row)));
-    const withdraw = mockLegendsBank(f, worn);
-    const report = mock();
-    host.reportQuest = report;
+    state.bank.pack = items(pack);
+    const worn = mockWorn([1161, 1305, 1127, 1079]);
+    const withdraw = mockBankTransfers(f, worn);
+    const report = recordReports(host);
     for (let i = 0; i < 4 && state.bank.pack.some(row => row.id === 1409) && !report.mock.calls.length; i++) await engine.execute();
     expect(report.mock.calls.map(([event]) => [event.status, event.step, event.reason])).toEqual([]);
     expect(rows).toHaveLength(288);
@@ -641,18 +671,17 @@ function afterDigsite(quest: QuestModule, slots: number, lobsters = 9) {
     const stock = [[590, 191], [1755, 1], [952, 2], [1161, 4], [1275, 1], [882, 211], [843, 1], [453, 453]];
     if (quest === heroquest) stock.push([1590, 1], [307, 1], [1591, 1]);
     if (quest === ikov) stock.push([946, 1], [33, 1], [86, 1], [857, 5]);
-    const f = questAtBank(quest, slots, stock.map(([id, count], slot) => ({...item(id, itemName(id), slot + 1), count})));
+    const f = questAtBank(quest, slots, items(stock, 1));
     const {state, rows} = f;
     rows[0].count = 50854330;
-    Object.assign(rows.find(row => row.id === 385)!, {id: 379, name: 'Lobster', count: lobsters});
+    stockLobsters(rows, lobsters);
     state.tile = new Tile(3252, 3420, 0);
     const pack = [233, 995, 2357, 2357, 677, 670, 693, 1625, 1625, 1625, 1625, 379, 379, 379, 379,
         1494, 127, 1033, 1035, 1495, 676, 691, 692, 1755, 669, 590];
     state.bank.pack = pack.map((id, slot) => ({...item(id, itemName(id), slot), count: id === 995 ? 5009 : 1}));
-    const worn = [1161, 1305, 1127, 1079].map((id, slot) => item(id, itemName(id), slot));
-    spyOn(Equipment, 'items').mockReturnValue(worn.map(row => new InvItem(row)));
+    const worn = mockWorn([1161, 1305, 1127, 1079]);
     if (quest === regicide) spyOn(Quests, 'status').mockImplementation(name => name === regicide.record.name ? 'inProgress' : 'complete');
-    mockLegendsBank(f, worn);
+    mockBankTransfers(f, worn);
     return {...f, pack};
 }
 
@@ -667,8 +696,7 @@ test.each([
     state.food = 'Lobster';
     spyOn(Quests, 'status').mockImplementation(name => name === ikov.record.name ? 'inProgress' : 'complete');
     spyOn(ikov, 'readProgress').mockReturnValue(Promise.resolve({stage: 10, flags: new Set<string>()}));
-    const report = mock();
-    host.reportQuest = report;
+    const report = recordReports(host);
     for (let i = 0; i < 4 && !report.mock.calls.length && state.bank.pack.some(row => row.id === 677); i++) await engine.execute();
     if (slots === 276) {
         expect(report).not.toHaveBeenCalled();
@@ -690,8 +718,7 @@ test.each([
 
 test.each([288, 273])('Hero banks gold bars and opals after Digsite with %i occupied bank slots', async slots => {
     const {engine, host, state, rows} = afterDigsite(heroquest, slots);
-    const report = mock();
-    host.reportQuest = report;
+    const report = recordReports(host);
     for (let i = 0; i < 4 && state.bank.pack.some(row => row.id === 2357) && !report.mock.calls.length; i++) await engine.execute();
     expect(report.mock.calls.map(([event]) => [event.status, event.step, event.reason])).toEqual([]);
     expect(state.bank.openCalls).toHaveLength(1);
@@ -721,8 +748,7 @@ test.each([9, 4, 3])('Regicide checks the closed bank for %i lobsters before res
     const {engine, host, state, pack} = afterDigsite(regicide, 288, lobsters);
     state.bank.open = false;
     const progress = spyOn(regicide, 'readProgress').mockReturnValue(Promise.resolve(undefined));
-    const report = mock();
-    host.reportQuest = report;
+    const report = recordReports(host);
     const steps: string[] = [];
     host.noteState = (_rows, _id, step) => { steps.push(step); };
     for (let i = 0; i < 5 && !report.mock.calls.length && !steps.includes('Regicide journal stage unavailable'); i++) {
@@ -756,8 +782,7 @@ test.each([288, 279, 278])('Regicide stage 1 checks the Digsite deposit once wit
     state.bank.open = false;
     engine['freshened'].add('regicide');
     host.automaticRecovery = () => true;
-    const report = mock();
-    host.reportQuest = report;
+    const report = recordReports(host);
     await engine.execute();
     expect(state.bank.openCalls).toHaveLength(1);
     expect(state.bank.open).toBe(false);
@@ -781,28 +806,22 @@ test.each([
     {slots: 288, ranged: 25, ropes: 2, bow: 841},
     {slots: 281, ranged: 50, ropes: 0, bow: 861}
 ])('Regicide provisions after Underground Pass with $slots occupied bank slots and $ranged Ranged', async ({slots, ranged, ropes, bow, cachedBows}) => {
-    const stock = [[560, 247], [554, 3584], [882, 202], [855, 1], [2313, 6], [145, 869],
-        [952, 1], [1925, 193], [590, 191], [233, 1], [453, 453], [1275, 1], [1271, 4], [1273, 1],
+    const stock = [[233, 1], [453, 453], [1275, 1], [1271, 4], [1273, 1],
         [841, 380], [861, 1], [1897, 1], [1891, 137], [2309, 5], [1486, 1]];
     stock.push(...cachedBows ?? [[857, 1]]);
-    const f = questAtBank(regicide, slots, stock.map(([id, count], slot) => ({...item(id, itemName(id), slot + 1), count})));
-    const {engine, host, state, rows} = f;
+    const f = afterUndergroundPass(regicide, slots, stock);
+    const {engine, host, state, rows, pack} = f;
     spyOn(Skills, 'level').mockImplementation(skill => skill === 'ranged' ? ranged : 60);
-    state.tile = new Tile(2655, 3283, 0);
     rows[0].count = 50859330;
-    Object.assign(rows.find(row => row.id === 385)!, {id: 379, name: 'Lobster', count: 17});
+    stockLobsters(rows, 17);
     if (cachedBows) {
         engine['refreshBankCounts']();
         state.bank.open = false;
     }
-    const pack = [[954], [954], [882, 9], [590], [952], [1925], [855], [2313], [2313],
-        [1409], [1494], [145], [127], [1033], [1035], [1495], [560, 15], [554, 30]];
-    state.bank.pack = pack.map(([id, count = 1], slot) => ({...item(id, itemName(id), slot), count}));
-    const worn = [1161, 1305, 1127, 1079].map((id, slot) => item(id, itemName(id), slot));
-    spyOn(Equipment, 'items').mockReturnValue(worn.map(row => new InvItem(row)));
-    mockLegendsBank(f, worn);
-    const report = mock();
-    host.reportQuest = report;
+    state.bank.pack = items(pack);
+    const worn = mockWorn([1161, 1305, 1127, 1079]);
+    mockBankTransfers(f, worn);
+    const report = recordReports(host);
     for (let i = 0; i < 4 && state.bank.pack.some(row => row.id === 1409) && !report.mock.calls.length; i++) await engine.execute();
     expect(report.mock.calls.map(([event]) => [event.status, event.step, event.reason])).toEqual([]);
     expect(rows).toHaveLength(288);
@@ -851,12 +870,10 @@ function afterHorror(quest: QuestModule, slots: number) {
         [1079, 1], [285, 1], [3105, 1], [1303, 1], [139, 1], [556, 253], [555, 107], [557, 107],
         [554, 129], [560, 58], [562, 65], ...Array.from({length: 5}, () => [385, 1])
     ];
-    state.bank.pack = pack.map(([id, count], slot) => ({...item(id, itemName(id), slot), count}));
-    spyOn(Equipment, 'items').mockReturnValue([1506, 1478, 1393, 426, 428, 890].map((id, slot) =>
-        new InvItem({...item(id, itemName(id), slot), count: id === 890 ? 197 : 1})));
+    state.bank.pack = items(pack);
+    mockWorn([1506, 1478, 1393, 426, 428, [890, 197]]);
     spyOn(Game, 'autoRetaliateOn').mockReturnValue(quest === chompybird);
-    const report = mock();
-    host.reportQuest = report;
+    const report = recordReports(host);
     return {engine, report, state, rows};
 }
 
@@ -869,8 +886,7 @@ test.each([
     state.food = 'Shark';
     const pack = [1127, 1079, 1303, 995, 1591, 385, 385, 385, 385, 177, 1590];
     state.bank.pack = pack.map((id, slot) => ({...item(id, itemName(id), slot), count: id === 995 ? 1416 : 1}));
-    const report = mock();
-    host.reportQuest = report;
+    const report = recordReports(host);
     const equip = spyOn(Equipment, 'equip').mockResolvedValue(true);
     for (let i = 0; i < 4 && !equip.mock.calls.length && !report.mock.calls.length; i++) await engine.execute();
     expect(report.mock.calls.map(([event]) => [event.status, event.step, event.reason])).toEqual([]);
@@ -919,8 +935,7 @@ test.each([{stocked: true}, {stocked: false}])('Fight Arena checks for food afte
     state.bank.open = false;
     state.food = 'Shark';
     state.tile = new Tile(2600, 3168, 0);
-    spyOn(reader, 'inventorySnapshotReady').mockReturnValue(true);
-    spyOn(reader, 'inventorySize').mockReturnValue(28);
+    mockInventoryReady();
     spyOn(Quests, 'status').mockImplementation(name => name === 'Fight Arena' ? 'inProgress' : 'complete');
     spyOn(fightarena, 'readStage').mockImplementation(async () => 10).mockImplementationOnce(async () => 9);
     spyOn(Game, 'autoRetaliateOn').mockReturnValue(false);
@@ -931,7 +946,7 @@ test.each([{stocked: true}, {stocked: false}])('Fight Arena checks for food afte
     await engine.execute();
     state.tile = new Tile(3220, 3219, 0);
     const gear = [1127, 1079, 1303];
-    state.bank.pack = gear.map((id, slot) => item(id, itemName(id), slot));
+    state.bank.pack = items(gear);
     host.consumeDeath = mock(() => false).mockReturnValueOnce(true);
     await engine.execute();
     const withdraw = spyOn(Bank, 'withdrawXById').mockImplementation(async (id, qty) => {
@@ -976,12 +991,9 @@ test.each([288, 284, 279])('Horror draws bridge supplies after Sheep Herder with
     state.tile = new Tile(2615, 3332, 0);
     state.food = 'Shark';
     const pack = [279, 426, 1127, 423, 430, 1079, 428, 3105, 1303];
-    state.bank.pack = pack.map((id, slot) => item(id, itemName(id), slot));
-    const worn = [1506, 616, 278, 284, 285, 890].map((id, slot) =>
-        new InvItem({...item(id, itemName(id), slot), count: id === 890 ? 197 : 1}));
-    spyOn(Equipment, 'items').mockReturnValue(worn);
-    const report = mock();
-    host.reportQuest = report;
+    state.bank.pack = items(pack);
+    mockWorn([1506, 616, 278, 284, 285, [890, 197]]);
+    const report = recordReports(host);
     spyOn(Game, 'autoRetaliateOn').mockReturnValue(false);
     spyOn(Bank, 'withdrawXById').mockImplementation(async (id, qty) => {
         const row = rows.find(entry => entry.id === id);
@@ -1003,19 +1015,17 @@ test.each([288, 284, 279])('Horror draws bridge supplies after Sheep Herder with
 
 test.each([20, 7])('Shield of Arrav checks the bank for %i swordfish before resetting the Black Arm loadout', async swordfish => {
     const stock = [[563, 3117], [555, 4217], [464, 93], [2996, 261], [379, 5]];
-    const {engine, host, state, rows} = questAtBank(shieldofarrav, 286, stock.map(([id, count], slot) => ({...item(id, itemName(id), slot + 1), count})));
+    const {engine, host, state, rows} = questAtBank(shieldofarrav, 286, items(stock, 1));
     Object.assign(rows.find(row => row.id === 385)!, {id: 373, name: 'Swordfish', count: swordfish});
     state.tile = new Tile(2655, 3283, 0);
     state.bank.open = false;
     const pack = [[995, 260], [563, 2], [555, 2], [333, 1], [1619, 1], [464, 1], [2996, 8]];
-    state.bank.pack = pack.map(([id, count], slot) => ({...item(id, itemName(id), slot), count}));
-    spyOn(Equipment, 'items').mockReturnValue([1833, 1835, 1837].map((id, slot) => new InvItem(item(id, itemName(id), slot))));
-    spyOn(reader, 'inventorySnapshotReady').mockReturnValue(true);
-    spyOn(reader, 'inventorySize').mockReturnValue(28);
+    state.bank.pack = items(pack);
+    mockWorn([1833, 1835, 1837]);
+    mockInventoryReady();
     spyOn(Quests, 'status').mockImplementation(name => name === shieldofarrav.record.name ? 'inProgress' : 'complete');
     spyOn(shieldofarrav, 'readProgress').mockImplementation(async () => ({stage: SOA_STAGE.KATRINE_TASK, flags: new Set<string>()}));
-    const report = mock();
-    host.reportQuest = report;
+    const report = recordReports(host);
     const steps: string[] = [];
     host.noteState = (_rows, _id, step) => { steps.push(step); };
     const config = {...ArravConfig};
@@ -1043,7 +1053,7 @@ test.each([20, 7])('Shield of Arrav checks the bank for %i swordfish before rese
 
 test.each([{stocked: true}, {stocked: false}])('Horror checks the full bank for food before resetting the lighthouse kit (stocked: $stocked)', async ({stocked}) => {
     const stock = [590, 882, 2347, 556, 555, 557, 554, 560, 562, 1775, 890, 139, 1393, 1387, 1478];
-    const {engine, host, state, rows} = questAtBank(horror, 288, stock.map((id, i) => item(id, itemName(id), i + 1)));
+    const {engine, host, state, rows} = questAtBank(horror, 288, items(stock, 1));
     if (!stocked) Object.assign(rows.find(row => row.id === 385)!, item(1755, 'Chisel', stock.length + 1));
     state.tile = new Tile(3092, 3245, 0);
     state.bank.open = false;
@@ -1053,18 +1063,14 @@ test.each([{stocked: true}, {stocked: false}])('Horror checks the full bank for 
         [423, 1], [430, 1], [1079, 1], [428, 1], [3105, 1], [1303, 1], [2347, 1], [556, 350],
         [555, 120], [557, 120], [554, 130], [560, 80], [562, 80], [1939, 1], [1775, 1]
     ];
-    state.bank.pack = pack.map(([id, count], slot) => ({...item(id, itemName(id), slot), count}));
-    const worn = [1506, 616, 278, 284, 285, 890].map((id, slot) =>
-        new InvItem({...item(id, itemName(id), slot), count: id === 890 ? 197 : 1}));
-    spyOn(Equipment, 'items').mockReturnValue(worn);
-    spyOn(reader, 'inventorySnapshotReady').mockReturnValue(true);
-    spyOn(reader, 'inventorySize').mockReturnValue(28);
+    state.bank.pack = items(pack);
+    mockWorn([1506, 616, 278, 284, 285, [890, 197]]);
+    mockInventoryReady();
     spyOn(Quests, 'status').mockImplementation(name => name === horror.record.name ? 'inProgress' : 'complete');
     spyOn(horror, 'readProgress').mockReturnValue({stage: 1, flags: new Set(['bridge', 'key'])});
     spyOn(Game, 'autoRetaliateOn').mockReturnValue(false);
     spyOn(Traversal, 'teleportsEnabled').mockReturnValue(false);
-    const report = mock();
-    host.reportQuest = report;
+    const report = recordReports(host);
     const withdraw = spyOn(Bank, 'withdrawXById').mockResolvedValue(true);
     for (let i = 0; i < 6 && !withdraw.mock.calls.length && !report.mock.calls.length; i++) await engine.execute();
     if (stocked) {
@@ -1084,8 +1090,7 @@ test.each([{id: 431}, {id: 723}, {id: null}])('Family Crest skips the stock chec
     const {engine, state} = questAtBank(familycrest, 288, []);
     state.bank.open = false;
     state.bank.pack = id ? [item(id, itemName(id), 0)] : [];
-    spyOn(reader, 'inventorySnapshotReady').mockReturnValue(id !== null);
-    spyOn(reader, 'inventorySize').mockReturnValue(28);
+    mockInventoryReady(id !== null);
     await engine.execute();
     expect(state.bank.openCalls).toHaveLength(0);
 });
@@ -1096,33 +1101,22 @@ test.each([
     {open: false, slots: 281, mining: 40},
     {open: false, slots: 288, mining: 39}
 ])('Family Crest after Underground Pass with $slots bank slots occupied, Mining $mining, bank open $open', async ({open, slots, mining}) => {
-    const stock = [[560, 247], [554, 3584], [882, 202], [855, 1], [2313, 6], [145, 869], [952, 1], [1925, 193],
-        [590, 191], [1161, 4], [315, 400], [363, 924], [1891, 137], [309, 1], [311, 1], [1592, 1], [1619, 1], [1275, 1]];
-    const f = questAtBank(familycrest, slots, stock.map(([id, count], slot) => ({...item(id, itemName(id), slot + 1), count})));
-    const {engine, host, state, rows} = f;
-    Object.assign(rows.find(row => row.id === 385)!, {id: 379, name: 'Lobster', count: 17});
-    state.tile = new Tile(2655, 3283, 0);
+    const stock = [[1161, 4], [315, 400], [363, 924], [1891, 137], [309, 1], [311, 1], [1592, 1], [1619, 1], [1275, 1]];
+    const f = afterUndergroundPass(familycrest, slots, stock);
+    const {engine, host, state, rows, pack} = f;
+    stockLobsters(rows, 17);
     state.food = 'Lobster';
     state.bank.open = open;
-    const pack = [[954], [954], [882, 9], [590], [952], [1925], [855], [2313], [2313], [1409], [1494], [145],
-        [127], [1033], [1035], [1495], [560, 15], [554, 30]];
-    state.bank.pack = pack.map(([id, count = 1], slot) => ({...item(id, itemName(id), slot), count}));
+    state.bank.pack = items(pack);
     const gear = [1161, 1305, 1127, 1079];
     const worn = gear.map((id, slot) => ({...item(id, itemName(id), slot), comId: 1688, ops: ['Remove']}));
-    spyOn(reader, 'equipment').mockImplementation(() => worn);
-    spyOn(Equipment, 'items').mockImplementation(() => worn.map(row => new InvItem(row)));
+    mockMutableEquipment(worn);
     const levels: Record<string, number> = {mining, hitpoints: 82, magic: 70, prayer: 58, herblore: 70, fishing: 76, cooking: 72};
     spyOn(Skills, 'level').mockImplementation(skill => levels[skill] ?? 60);
     spyOn(Skills, 'effective').mockImplementation(skill => skill === 'hitpoints' ? 29 : Skills.level(skill));
-    const withdraw = mockLegendsBank(f, worn);
-    const report = mock();
-    host.reportQuest = report;
-    const decide = familycrest.decide;
-    const steps: QuestStep[] = [];
-    spyOn(familycrest, 'decide').mockImplementation(snap => {
-        steps.push(decide(snap));
-        return {kind: 'wait', reason: 'ready'};
-    });
+    const withdraw = mockBankTransfers(f, worn);
+    const report = recordReports(host);
+    const steps = recordDecisions(familycrest);
     for (let i = 0; i < 6 && !steps.length && !report.mock.calls.length; i++) await engine.execute();
     expect(worn.map(row => row.id)).toEqual(gear);
     if (mining < 40) {
@@ -1145,25 +1139,18 @@ test.each([
 
 test.each([288, 284])('Fremennik Trials banks the Underground Pass pack before Brundt with %i occupied slots', async slots => {
     const stock = [[560, 142113], [554, 180414], [383, 130956], [590, 1], [946, 1], [1351, 1], [1942, 1], [1965, 1]];
-    const f = questAtBank(fremenniktrials, slots, stock.map(([id, count], slot) => ({...item(id, itemName(id), slot + 1), count})));
+    const f = questAtBank(fremenniktrials, slots, items(stock, 1));
     const {engine, host, state, rows} = f;
     state.tile = new Tile(2655, 3283, 0);
     rows.find(row => row.id === 385)!.count = 48302;
     const pack = [1494, 1033, 1035, 560, 554, 385, 385, 385, 857];
     state.bank.pack = pack.map((id, slot) => ({...item(id, itemName(id), slot), count: id === 560 ? 15 : id === 554 ? 30 : 1}));
     const worn = [1303, 1127, 1079].map((id, slot) => ({...item(id, itemName(id), slot), comId: 1688, ops: ['Remove']}));
-    spyOn(Equipment, 'items').mockImplementation(() => worn.map(row => new InvItem(row)));
-    spyOn(reader, 'equipment').mockImplementation(() => worn);
-    mockLegendsBank(f, worn);
+    mockMutableEquipment(worn);
+    mockBankTransfers(f, worn);
     spyOn(fremenniktrials, 'readProgress').mockReturnValue({stage: FT_STAGE.NOT_STARTED, flags: new Set<string>()});
-    const report = mock();
-    host.reportQuest = report;
-    const decide = fremenniktrials.decide;
-    const steps: QuestStep[] = [];
-    spyOn(fremenniktrials, 'decide').mockImplementation(snap => {
-        steps.push(decide(snap));
-        return {kind: 'wait', reason: 'ready'};
-    });
+    const report = recordReports(host);
+    const steps = recordDecisions(fremenniktrials);
     for (let i = 0; i < 5 && !steps.length && !report.mock.calls.length; i++) await engine.execute();
     expect(report.mock.calls.map(([event]) => [event.step, event.reason])).toEqual([]);
     expect(steps[0]).toMatchObject({kind: 'talk', stop: {npc: 'Brundt the Chieftain'}});
@@ -1202,17 +1189,16 @@ test.each([
         stock.push([329, salmon], [333, 20], [315, 16]);
         if (raw) stock.push([331, raw]);
     }
-    const f = questAtBank(fremenniktrials, 288, stock.map(([id, count], slot) => ({...item(id, itemName(id), slot + 1), count})));
+    const f = questAtBank(fremenniktrials, 288, items(stock, 1));
     const {engine, host, rows, state} = f;
     rows.find(row => row.id === 385)!.count = reserve;
     state.tile = new Tile(x, 3493, 0);
     state.bank.open = false;
     const pack = message ? [3206, 946, 1351, 3689] : [946, 1351, 3689];
     const gear = [1159, 1303, 1127, 1079];
-    state.bank.pack = pack.map((id, slot) => item(id, itemName(id), slot));
+    state.bank.pack = items(pack);
     const worn = gear.map((id, slot) => ({...item(id, itemName(id), slot), comId: 1688, ops: ['Remove']}));
-    spyOn(Equipment, 'items').mockImplementation(() => worn.map(row => new InvItem(row)));
-    spyOn(reader, 'equipment').mockImplementation(() => worn);
+    mockMutableEquipment(worn);
     spyOn(Quests, 'status').mockImplementation(name => name === fremenniktrials.record.name ? 'inProgress' : 'complete');
     const flags = new Set(['navigator-done', 'merchant-done', 'hunter-done', 'seer-started', 'warrior-started', 'reveller-done', 'bard-done']);
     let reads = 0;
@@ -1221,9 +1207,8 @@ test.each([
         return {stage: 5, flags};
     });
     spyOn(Skills, 'effective').mockImplementation(skill => skill === 'herblore' ? level : 60);
-    const withdraw = mockLegendsBank(f, worn);
-    const report = mock();
-    host.reportQuest = report;
+    const withdraw = mockBankTransfers(f, worn);
+    const report = recordReports(host);
     const prepare = mock(async () => 'working' as const);
     host.prepare = prepare;
     const steps: QuestStep[] = [];
@@ -1284,20 +1269,15 @@ test.each([
     {slots: 287, kept: [1486, 1494, 127, 1033, 1035, 1495, 233]},
     {slots: 280, kept: []}
 ])('Digsite provisions after Underground Pass with $slots occupied bank slots', async ({slots, kept}) => {
-    const stock = [[560, 247], [554, 3584], [882, 202], [855, 1], [2313, 6], [145, 869],
-        [952, 1], [1925, 193], [590, 191], [1755, 2], [233, 1]];
+    const stock = [[1755, 2], [233, 1]];
     if (slots === 288) stock.push([1486, 1]);
-    const f = questAtBank(digsite, slots, stock.map(([id, count], slot) => ({...item(id, itemName(id), slot + 1), count})));
-    const {engine, host, state, rows} = f;
-    state.tile = new Tile(2655, 3283, 0);
+    const f = afterUndergroundPass(digsite, slots, stock);
+    const {engine, host, state, rows, pack} = f;
     rows[0].count = slots === 288 ? 50859330 : 50858405;
-    const pack = [[954], [954], [882, 9], [590], [952], [1925], [855], [2313], [2313],
-        [1409], [1494], [145], [127], [1033], [1035], [1495], [560, 15], [554, 30]];
     if (slots < 288) pack.unshift([995, 925], [1486]);
-    state.bank.pack = pack.map(([id, count = 1], slot) => ({...item(id, itemName(id), slot), count}));
-    mockLegendsBank(f);
-    const report = mock();
-    host.reportQuest = report;
+    state.bank.pack = items(pack);
+    mockBankTransfers(f);
+    const report = recordReports(host);
     for (let i = 0; i < 4 && state.bank.pack.some(row => row.id === 1409) && !report.mock.calls.length; i++) await engine.execute();
     expect(report.mock.calls.map(([event]) => [event.status, event.step, event.reason])).toEqual([]);
     expect(rows).toHaveLength(288);
@@ -1316,7 +1296,7 @@ test.each([
     {pack: [954, 954, 1409]}
 ])('Digsite still blocks when keeping exactly two ropes cannot free enough room for $pack', async ({pack}) => {
     const {engine, state} = questAtBank(digsite, 288, []);
-    state.bank.pack = pack.map((id, slot) => item(id, itemName(id), slot));
+    state.bank.pack = items(pack);
     for (let i = 0; i < 4; i++) await engine.execute();
     expect(engine['blocked'].get('itexam')?.join(' ')).toContain('could not prepare inventory');
     expect(Input.invButton).not.toHaveBeenCalled();
@@ -1373,8 +1353,7 @@ function grandTreeAtBank(stage: number | undefined, pack = [item(1478, 'Amulet o
     state.tile = new Tile(2448, 3482, 1);
     host.pickedIds = () => new Set(['grandtree']);
     host.prepare = async () => 'ready';
-    spyOn(reader, 'inventorySnapshotReady').mockReturnValue(true);
-    spyOn(reader, 'inventorySize').mockReturnValue(28);
+    mockInventoryReady();
     spyOn(Game, 'autoRetaliateOn').mockReturnValue(true);
     spyOn(Quests, 'status').mockImplementation(name => name === grandtree.record.name ? 'inProgress' : 'complete');
     const readStage = spyOn(grandtree, 'readStage').mockReturnValue(stage);
@@ -1401,8 +1380,7 @@ function grandTreeAtArdougne(stage?: number) {
     while (rows.length < 288) rows.push(item(5000 + rows.length, 'Other', rows.length));
     spyOn(reader, 'bankSnapshotReady').mockImplementation(() => state.bank.open);
     spyOn(reader, 'bankItems').mockReturnValue(rows);
-    const report = mock();
-    host.reportQuest = report;
+    const report = recordReports(host);
     return {engine, state, report, readStage};
 }
 
@@ -1501,10 +1479,25 @@ for (const status of ['notStarted', 'inProgress'] as const) {
     });
 }
 
-function mockLegendsBank({state, rows, host}: ReturnType<typeof questAtBank>, worn: InvItemSnapshot[] = []) {
+function mockScriptStart() {
+    spyOn(ScriptRegistry, 'get').mockImplementation(name => ({name, description: '', create: () => { throw new Error('Unexpected script start'); }}));
+    return spyOn(ScriptActivity.prototype, 'start').mockResolvedValue();
+}
+
+function mockLegendsPrerequisites() {
+    spyOn(Quests, 'points').mockReturnValue(107);
+    spyOn(Quests, 'all').mockReturnValue([]);
+}
+
+async function beginPreparation(engine: QuestEngine, host: QuestHost) {
+    host.prepare = async () => 'working';
+    for (let i = 0; i < 4 && engine['preparation']?.phase !== 'work'; i++) await engine.execute();
+    expect(engine['preparation']?.phase).toBe('work');
+}
+
+function mockBankTransfers({state, rows, host}: ReturnType<typeof questAtBank>, worn: InvItemSnapshot[] = []) {
     host.makeBankRoom = AIOQuester.prototype.makeBankRoom;
-    spyOn(reader, 'inventorySnapshotReady').mockReturnValue(true);
-    spyOn(reader, 'inventorySize').mockReturnValue(28);
+    mockInventoryReady();
     spyOn(reader, 'inventory').mockImplementation(() => state.bank.pack.map(row => ({...row, comId: 3214, ops: [row.id === 329 ? 'Eat' : 'Identify']})));
     spyOn(Bank, 'close').mockImplementation(async () => { state.bank.open = false; return true; });
     let generation = 1;
@@ -1554,13 +1547,13 @@ test.each([
     {toads: 1, vials: 1, blocked: true}
 ])('TBWT starts with two Toadflax at a full bank (toads $toads, vials $vials)', async ({toads, vials, blocked}) => {
     const stock = [[303, 1], [401, 1], [946, 2], [590, 191], [233, 1], [1891, 158], [2150, toads], [229, vials]];
-    const f = questAtBank(tbwt, 288, stock.map(([id, count], slot) => ({...item(id, itemName(id), slot + 1), count})));
+    const f = questAtBank(tbwt, 288, items(stock, 1));
     const {engine, host, state, rows} = f;
     state.bank.pack = [item(2998, 'Toadflax', 0), item(2998, 'Toadflax', 1)];
     Object.assign(rows.find(row => row.id === 385)!, item(383, 'Raw shark', stock.length + 1), {count: 4401});
     spyOn(tbwt, 'readProgress').mockImplementation(async () => ({stage: 0, flags: new Set(['tiadeche:0'])}));
     spyOn(Quests, 'all').mockReturnValue([]);
-    mockLegendsBank(f);
+    mockBankTransfers(f);
     spyOn(reader, 'locs').mockReturnValue([{id: 512, name: 'Fountain', typecode: 2, ops: [], tile: VIAL_FOUNTAIN, distance: 1}]);
     spyOn(reader, 'toLocal').mockReturnValue({lx: 50, lz: 50});
     spyOn(Input, 'useItemOnLoc').mockImplementation((id, slot) => {
@@ -1572,8 +1565,7 @@ test.each([
     host.finish = reason => { failures.push(reason); };
     const runtime = new QuestPreparation(() => {});
     host.prepare = request => runtime.tick(request);
-    spyOn(ScriptRegistry, 'get').mockImplementation(name => ({name, description: '', create: () => { throw new Error('Unexpected script start'); }}));
-    const start = spyOn(ScriptActivity.prototype, 'start').mockResolvedValue();
+    const start = mockScriptStart();
     try {
         for (let i = 0; i < 5 && !start.mock.calls.length && !failures.length; i++) await engine.execute();
         if (blocked) {
@@ -1604,14 +1596,14 @@ test.each([
 });
 
 function watchtowerAtBank() {
-    const stock = [379, 405, 1275, 1271].map((id, slot) => item(id, itemName(id), slot + 1));
+    const stock = items([379, 405, 1275, 1271], 1);
     const f = questAtBank(watchtower, 279, stock);
     const {state} = f;
     const pack = [2372, 2376, 379, 379, 379, 379, 373, 373, 373, 995, 33, 365, 405];
     state.bank.pack = pack.map((id, slot) => ({...item(id, itemName(id), slot), count: id === 995 ? 1980 : 1}));
     const gear = [1305, 1833, 1540, 1835, 1837];
     const worn = gear.map((id, slot) => ({...item(id, itemName(id), slot), comId: 1688, ops: ['Remove']}));
-    mockLegendsBank(f, worn);
+    mockBankTransfers(f, worn);
     spyOn(reader, 'equipment').mockReturnValue(worn);
     spyOn(Equipment, 'items').mockImplementation(() => worn.map(row => new InvItem(row)));
     spyOn(Quests, 'status').mockImplementation(name => name === watchtower.record.name ? 'inProgress' : 'complete');
@@ -1624,8 +1616,7 @@ test('Watch Tower resumes with eight mixed rations before the first bank scan', 
     state.bank.open = false;
     spyOn(watchtower, 'readProgress').mockImplementation(async () => undefined);
     const decide = spyOn(watchtower, 'decide');
-    const report = mock();
-    host.reportQuest = report;
+    const report = recordReports(host);
     for (let i = 0; i < 4 && !report.mock.calls.length && !decide.mock.calls.length; i++) await engine.execute();
     expect(report.mock.calls.map(([event]) => [event.stage, event.step, event.reason])).toEqual([]);
     expect(decide).toHaveBeenCalled();
@@ -1643,8 +1634,7 @@ test('Watch Tower replaces the east gate bar when the loadout exceeds the bank b
     spyOn(gutanoth, 'goldGateNeedsPayment').mockReturnValue(true);
     engine['freshened'].add('itwatchtower');
     engine['prepared'].add('itwatchtower');
-    const report = mock();
-    host.reportQuest = report;
+    const report = recordReports(host);
     spyOn(Traversal, 'walkResilient').mockImplementation(async tile => { state.tile = Tile.from(tile); return true; });
     spyOn(reader, 'locs').mockImplementation(() => state.tile.equals(new Tile(2733, 3225))
         ? [{id: 2098, name: 'Rocks', typecode: 0, ops: ['Mine'], tile: state.tile, distance: 1}]
@@ -1672,15 +1662,14 @@ test('Watch Tower replaces the east gate bar when the loadout exceeds the bank b
 
 test('Watch Tower waits for the deposited shield before planning the Falador food restock', async () => {
     const stock = [[379, 3], [377, 2], [381, 119], [335, 323], [1590, 1], [1323, 53]];
-    const f = questAtBank(watchtower, 0, stock.map(([id, count], slot) => ({...item(id, itemName(id), slot + 1), count})));
+    const f = questAtBank(watchtower, 0, items(stock, 1));
     const {engine, host, state, rows} = f;
     rows.pop();
     state.tile = new Tile(2945, 3368);
     state.bank.pack = [];
     const worn = [1323, 1540].map((id, i) => ({...item(id, itemName(id), 3 + i * 2), comId: 1688, ops: ['Remove']}));
-    mockLegendsBank(f, worn);
-    spyOn(reader, 'equipment').mockImplementation(() => worn);
-    spyOn(Equipment, 'items').mockImplementation(() => worn.map(row => new InvItem(row)));
+    mockBankTransfers(f, worn);
+    mockMutableEquipment(worn);
     spyOn(Quests, 'status').mockReturnValue('inProgress');
     spyOn(watchtower, 'readProgress').mockReturnValue({stage: 2, flags: new Set(['helped-og', 'spoken-og', 'spoken-toban'])});
     engine['freshened'].add('itwatchtower');
@@ -1688,8 +1677,7 @@ test('Watch Tower waits for the deposited shield before planning the Falador foo
     let settled = false;
     spyOn(reader, 'bankItems').mockImplementation(() => rows.filter(row => settled || row.id !== 1540));
     spyOn(Quests, 'all').mockReturnValue([]);
-    spyOn(ScriptRegistry, 'get').mockImplementation(name => ({name, description: '', create: () => { throw new Error('Unexpected script start'); }}));
-    const start = spyOn(ScriptActivity.prototype, 'start').mockResolvedValue();
+    const start = mockScriptStart();
     const runtime = new QuestPreparation(() => {});
     host.prepare = request => runtime.tick(request);
     try {
@@ -1710,20 +1698,18 @@ test('Watch Tower waits for the deposited shield before planning the Falador foo
 test.each([54, 1])('Death Plateau makes one slot at Seers only with identifiable herbs at Herblore %i', async level => {
     const stock = [[2347, 2], [890, 7545], [2309, 275], [333, 2], [335, 420], [2351, 6491],
         [199, 30], [249, 18163], [203, 7], [253, 10367], [213, 2], [263, 4096]];
-    const f = questAtBank(deathplateau, 277, stock.map(([id, count], slot) => ({...item(id, itemName(id), slot + 1), count})));
+    const f = questAtBank(deathplateau, 277, items(stock, 1));
     const {engine, host, state, rows} = f;
     state.tile = new Tile(2721, 3493, 0);
     state.bank.open = false;
     const pack = [2886, 946, 2887, 1275, 2347, 2890, 2888, 1733, ...Array(7).fill(385)];
-    state.bank.pack = pack.map((id, slot) => item(id, itemName(id), slot));
+    state.bank.pack = items(pack);
     const gear = [1145, 616, 1303, 1127, 1079, 890];
     const worn = gear.map((id, slot) => ({...item(id, itemName(id), slot), count: id === 890 ? 197 : 1, comId: 1688, ops: ['Remove']}));
-    spyOn(Equipment, 'items').mockImplementation(() => worn.map(row => new InvItem(row)));
-    spyOn(reader, 'equipment').mockImplementation(() => worn);
+    mockMutableEquipment(worn);
     spyOn(Skills, 'effective').mockImplementation(skill => skill === 'herblore' ? level : 60);
-    const withdraw = mockLegendsBank(f, worn);
-    const report = mock();
-    host.reportQuest = report;
+    const withdraw = mockBankTransfers(f, worn);
+    const report = recordReports(host);
     const prepare = mock(async () => 'working' as const);
     host.prepare = prepare;
     for (let i = 0; i < 4 && !prepare.mock.calls.length && !report.mock.calls.length; i++) await engine.execute();
@@ -1751,23 +1737,22 @@ test.each([54, 1])('Death Plateau makes one slot at Seers only with identifiable
 
 test('Legends replaces the spent orb after the dagger trade when the loadout exceeds the bank by four slots', async () => {
     const stock = [[1755, 1], [1127, 1], [1197, 2], [1785, 1], [401, 2], [1925, 5], [564, 61], [555, 867], [954, 1]];
-    const f = questAtBank(legends, 276, stock.map(([id, count], slot) => ({...item(id, itemName(id), slot + 1), count})));
+    const f = questAtBank(legends, 276, items(stock, 1));
     const {engine, host, state, rows} = f;
     Object.assign(rows.find(row => row.id === 385)!, item(373, 'Swordfish', stock.length + 1));
     state.tile = new Tile(2852, 2954, 0);
     const pack = [995, ...Array(7).fill(373), 722, 736, 736, 736, 715, 975, 1359, 716, 730, 2434, 385, 385, 1755, 1275, 727, 748, 1523];
-    state.bank.pack = pack.map((id, slot) => item(id, itemName(id), slot));
+    state.bank.pack = items(pack);
     state.bank.pack[0].count = 1346;
-    const worn = [2613, 1305, 1127, 1197, 1093].map((id, slot) => item(id, itemName(id), slot));
+    const worn = items([2613, 1305, 1127, 1197, 1093]);
     spyOn(Equipment, 'items').mockImplementation(() => worn.map(row => new InvItem(row)));
     spyOn(reader, 'equipment').mockReturnValue(worn);
     spyOn(Quests, 'points').mockReturnValue(107);
     spyOn(Quests, 'status').mockImplementation(name => name === legends.record.name ? 'inProgress' : 'complete');
     spyOn(legends, 'readProgress').mockImplementation(async () => ({stage: 20, flags: new Set(['told-ungadulu', 'crystals-placed:0'])}));
     engine['freshened'].add('legends');
-    mockLegendsBank(f, worn);
-    const report = mock();
-    host.reportQuest = report;
+    mockBankTransfers(f, worn);
+    const report = recordReports(host);
     const replace = (from: number, to: number) => {
         const slot = state.bank.pack.findIndex(row => row.id === from);
         expect(slot).toBeGreaterThanOrEqual(0);
@@ -1817,19 +1802,14 @@ test('Legends replaces the spent orb after the dagger trade when the loadout exc
 
 test.each(['startup', 'provision', 'oversized stack'])('Legends banks the glassblowing pipe at Seers with Rogues purse: %s', async phase => {
     const stock = [[1359, 1], [1523, 1], [564, 64], [373, 12], [213, 1], [217, 44], [1533, phase === 'oversized stack' ? 28 : 8], [1534, 38]];
-    const {engine, host, state, rows} = questAtBank(legends, 288, stock.map(([id, count], slot) =>
-        ({...item(id, itemName(id), slot + 1), count})));
+    const {engine, host, state, rows} = questAtBank(legends, 288, items(stock, 1));
     state.tile = new Tile(2721, 3493, 0);
-    spyOn(Quests, 'points').mockReturnValue(107);
-    spyOn(Quests, 'all').mockReturnValue([]);
-    const withdraw = mockLegendsBank({engine, host, state, rows});
-    const report = mock();
-    host.reportQuest = report;
+    mockLegendsPrerequisites();
+    const withdraw = mockBankTransfers({engine, host, state, rows});
+    const report = recordReports(host);
     if (phase === 'provision') {
         state.bank.pack = [];
-        host.prepare = async () => 'working';
-        for (let i = 0; i < 4 && engine['preparation']?.phase !== 'work'; i++) await engine.execute();
-        expect(engine['preparation']?.phase).toBe('work');
+        await beginPreparation(engine, host);
     }
     state.bank.open = false;
     state.bank.pack = [item(1785, itemName(1785), 0)];
@@ -1860,13 +1840,12 @@ test.each(['startup', 'provision', 'oversized stack'])('Legends banks the glassb
 test.each(['startup', 'provision', 'leftover food', 'no merge', 'unconfirmed'])('Legends banks sand at Ardougne and keeps the soda ash for smelting: %s', async phase => {
     const stock = [[1359, 1], [1523, 1], [564, 64], [1785, 1], [401, 3], [373, 12], [213, 1], [217, 44],
         [1534, 46], [1929, 1], [1925, 3], [1825, 2], [phase === 'no merge' ? 1827 : 1823, 4]];
-    const fixture = questAtBank(legends, 288, stock.map(([id, count], slot) => ({...item(id, itemName(id), slot + 1), count})));
+    const fixture = questAtBank(legends, 288, items(stock, 1));
     const {engine, host, state, rows} = fixture;
     rows.find(row => row.id === 385)!.count = 6;
     state.tile = new Tile(2615, 3332, 0);
-    spyOn(Quests, 'points').mockReturnValue(107);
-    spyOn(Quests, 'all').mockReturnValue([]);
-    const withdraw = mockLegendsBank(fixture);
+    mockLegendsPrerequisites();
+    const withdraw = mockBankTransfers(fixture);
     const transfer = spyOn(Input, 'useItemOnItem').mockImplementation((skin, from, _, water, to) => {
         if (state.bank.open || skin !== 1825 || water !== 1929 || state.bank.pack[from]?.id !== skin || state.bank.pack[to]?.id !== water) return false;
         if (phase === 'unconfirmed') return true;
@@ -1874,13 +1853,10 @@ test.each(['startup', 'provision', 'leftover food', 'no merge', 'unconfirmed'])(
         state.bank.pack[to] = item(1925, itemName(1925), to);
         return true;
     });
-    const report = mock();
-    host.reportQuest = report;
+    const report = recordReports(host);
     if (phase === 'provision' || phase === 'leftover food') {
         state.bank.pack = [];
-        host.prepare = async () => 'working';
-        for (let i = 0; i < 4 && engine['preparation']?.phase !== 'work'; i++) await engine.execute();
-        expect(engine['preparation']?.phase).toBe('work');
+        await beginPreparation(engine, host);
     }
     state.bank.open = false;
     state.bank.pack = [item(1783, itemName(1783), 0)];
@@ -1938,10 +1914,10 @@ test.each(['startup', 'provision', 'leftover food', 'no merge', 'unconfirmed'])(
 test('Legends resumes banking when the first waterskin transfer after each fountain refill has no effect', async () => {
     const f = questAtBank(legends, 285, [item(1925, itemName(1925), 1), item(1823, itemName(1823), 2)]);
     const {engine, host, state, rows} = f;
-    const withdraw = mockLegendsBank(f);
+    const withdraw = mockBankTransfers(f);
     state.tile = new Tile(2945, 3368, 0);
     state.bank.open = false;
-    state.bank.pack = [231, 231, 231, 231, 1829, 1829, 1827, 1827, 1823, 1929].map((id, slot) => item(id, itemName(id), slot));
+    state.bank.pack = items([231, 231, 231, 231, 1829, 1829, 1827, 1827, 1823, 1929]);
     spyOn(Quests, 'points').mockReturnValue(107);
     spyOn(reader, 'locs').mockReturnValue([{id: 512, name: 'Fountain', typecode: 2, ops: [], tile: VIAL_FOUNTAIN, distance: 1}]);
     spyOn(reader, 'toLocal').mockReturnValue({lx: 50, lz: 50});
@@ -1966,13 +1942,10 @@ test('Legends resumes banking when the first waterskin transfer after each fount
         state.bank.pack[to] = item(1925, itemName(1925), to);
         return true;
     });
-    const report = mock();
-    host.reportQuest = report;
-    host.prepare = async () => 'working';
-    for (let i = 0; i < 4 && engine['preparation']?.phase !== 'work'; i++) await engine.execute();
+    const report = recordReports(host);
+    await beginPreparation(engine, host);
     expect(missedPack).toEqual([231, 231, 231, 231, 1829, 1829, 1825, 1827, 1823, 1929]);
     expect(report.mock.calls).toEqual([]);
-    expect(engine['preparation']?.phase).toBe('work');
     expect(withdraw).not.toHaveBeenCalled();
     expect(state.bank.pack).toEqual([]);
     expect(rows.map(row => [row.id, row.count])).toEqual(expect.arrayContaining([[231, 4], [1823, 6], [1925, 2]]));
@@ -1982,13 +1955,12 @@ test.each([0, 1, 2])('Horror eats on the snape grass return with %i bank retries
     const openBank = Banking.open;
     const f = questAtBank(horror, 235, [{...item(99, itemName(99), 1), count: 3}]);
     const {state, rows} = f;
-    Object.assign(rows.find(row => row.id === 385)!, {id: 379, name: 'Lobster', count: 12});
+    stockLobsters(rows, 12);
     state.bank.pack = [];
-    mockLegendsBank(f);
+    mockBankTransfers(f);
     spyOn(Quests, 'all').mockReturnValue([]);
     spyOn(Skills, 'level').mockImplementation(skill => skill === 'hitpoints' ? 56 : 39);
-    spyOn(ScriptRegistry, 'get').mockImplementation(name => ({name, description: '', create: () => { throw new Error('Unexpected script start'); }}));
-    spyOn(ScriptActivity.prototype, 'start').mockResolvedValue();
+    mockScriptStart();
     const runtime = new QuestPreparation(() => {});
     const request = {items: [{item: 'Prayer potion(3)', count: 3}]};
     try {
@@ -2037,10 +2009,9 @@ test.each([4, 21])('Horror returns to bank under attack with %i snape grass for 
     const {state, rows} = f;
     Object.assign(rows.find(row => row.id === 385)!, {id: 373, name: 'Swordfish', count: 12});
     state.bank.pack = [];
-    mockLegendsBank(f);
+    mockBankTransfers(f);
     spyOn(Quests, 'all').mockReturnValue([]);
-    spyOn(ScriptRegistry, 'get').mockImplementation(name => ({name, description: '', create: () => { throw new Error('Unexpected script start'); }}));
-    const start = spyOn(ScriptActivity.prototype, 'start').mockResolvedValue();
+    const start = mockScriptStart();
     const collect = spyOn(ScriptActivity.prototype, 'loop').mockResolvedValue();
     const runtime = new QuestPreparation(() => {});
     const request = {items: [{item: 'Prayer potion(3)', count: 4}]};
@@ -2079,16 +2050,13 @@ test.each([
 ])('Legends handles snape grass at a full bank during prayer preparation: %s', async phase => {
     const stock = [[1359, 1], [1523, 1], [564, 64], [1785, 1], [1783, 1], [401, 3], [373, 12], [213, 1], [217, 44],
         [1534, 46], [257, 179], [229, 194], [1925, 4], [1823, 5], [1825, 1], [1827, 2], [1829, 2], [1831, 2]];
-    const f = questAtBank(legends, 288, stock.map(([id, count], slot) => ({...item(id, itemName(id), slot + 1), count})));
+    const f = questAtBank(legends, 288, items(stock, 1));
     const {engine, host, state, rows} = f;
     state.bank.pack = [];
     state.tile = new Tile(2615, 3332, 0);
-    spyOn(Quests, 'points').mockReturnValue(107);
-    spyOn(Quests, 'all').mockReturnValue([]);
-    const withdraw = mockLegendsBank(f);
-    host.prepare = async () => 'working';
-    for (let i = 0; i < 4 && engine['preparation']?.phase !== 'work'; i++) await engine.execute();
-    expect(engine['preparation']?.phase).toBe('work');
+    mockLegendsPrerequisites();
+    const withdraw = mockBankTransfers(f);
+    await beginPreparation(engine, host);
     if (phase !== 'restore') {
         Object.assign(rows.find(row => row.id === 1783)!, {id: 567, name: itemName(567)});
         rows.find(row => row.id === 401)!.count--;
@@ -2129,8 +2097,7 @@ test.each([
         return true;
     });
     if (interrupted) transfer.mockImplementationOnce(interruptTransfer);
-    spyOn(ScriptRegistry, 'get').mockImplementation(name => ({name, description: '', create: () => { throw new Error('Unexpected script start'); }}));
-    const start = spyOn(ScriptActivity.prototype, 'start').mockResolvedValue();
+    const start = mockScriptStart();
     const finish = mock();
     const runtime = new QuestPreparation(() => {});
     host.finish = finish;
@@ -2200,14 +2167,13 @@ function sandTrip({hp, slots, sharks, damage}: {hp: number; slots: number; shark
     const openBank = Banking.open;
     const walk = Traversal.walkResilient;
     const stock = [[1359, 1], [1523, 1], [564, 64], [1785, 1], [373, 12], [379, 4], [401, 1]];
-    const fixture = questAtBank(legends, slots, stock.map(([id, count], slot) => ({...item(id, itemName(id), slot + 1), count})));
+    const fixture = questAtBank(legends, slots, items(stock, 1));
     const {engine, host, state, rows} = fixture;
     rows.find(row => row.id === 385)!.count = sharks;
     state.tile = new Tile(2721, 3493, 0);
     state.bank.pack = [];
-    mockLegendsBank(fixture);
-    spyOn(Quests, 'points').mockReturnValue(107);
-    spyOn(Quests, 'all').mockReturnValue([]);
+    mockBankTransfers(fixture);
+    mockLegendsPrerequisites();
     spyOn(Skills, 'effective').mockImplementation(skill => skill === 'hitpoints' ? hp : 60);
     spyOn(reader, 'inventory').mockImplementation(() => state.bank.pack.map(row => ({...row, comId: 3214, ops: ['Eat']})));
     spyOn(Input, 'heldOp').mockImplementation((id, slot) => {
@@ -2275,7 +2241,7 @@ test('sand preparation stays at the bank at 2 HP without food', async () => {
     const fixture = questAtBank(legends, 2, []);
     fixture.rows.pop();
     fixture.state.bank.pack = [];
-    mockLegendsBank(fixture);
+    mockBankTransfers(fixture);
     spyOn(Quests, 'all').mockReturnValue([]);
     spyOn(Skills, 'effective').mockImplementation(skill => skill === 'hitpoints' ? 2 : 60);
     spyOn(ScriptActivity.prototype, 'start').mockResolvedValue();
@@ -2296,17 +2262,14 @@ test.each(['provision', 'restore'])('Legends frees a slot for the Yanille lockpi
     rows.find(row => row.id === 385)!.count = 7;
     state.tile = new Tile(2946, 3369, 0);
     state.bank.pack = [item(1590, itemName(1590), 0)];
-    spyOn(Quests, 'points').mockReturnValue(107);
-    spyOn(Quests, 'all').mockReturnValue([]);
-    const withdraw = mockLegendsBank({engine, state, rows, host});
-    host.prepare = async () => 'working';
-    for (let i = 0; i < 4 && engine['preparation']?.phase !== 'work'; i++) await engine.execute();
+    mockLegendsPrerequisites();
+    const withdraw = mockBankTransfers({engine, state, rows, host});
+    await beginPreparation(engine, host);
     expect(rows).toHaveLength(288);
-    expect(engine['preparation']?.phase).toBe('work');
 
     state.tile = new Tile(2611, 3091, 0);
     state.bank.open = false;
-    state.bank.pack = [946, 1523, ...Array(5).fill(385)].map((id, slot) => item(id, itemName(id), slot));
+    state.bank.pack = items([946, 1523, ...Array(5).fill(385)]);
     const start = spyOn(ScriptActivity.prototype, 'start').mockResolvedValue();
     const runtime = new QuestPreparation(() => {});
     const finish = mock();
@@ -2343,23 +2306,20 @@ test.each(['provision', 'restore'])('Legends frees a slot for the Yanille lockpi
 test.each([45, 24])('Legends makes three bank slots only with enough identifiable herbs at Herblore %i', async level => {
     const stock = [[1359, 1], [564, 64], [199, 3], [249, 76], [205, 1], [255, 245],
         [207, 1], [257, 178], [209, 2], [259, 2], [213, 1], [217, 44], [1533, 8], [1534, 38]];
-    const {engine, host, state, rows} = questAtBank(legends, 287, stock.map(([id, count], slot) =>
-        ({...item(id, itemName(id), slot + 1), count})));
+    const {engine, host, state, rows} = questAtBank(legends, 287, items(stock, 1));
     Object.assign(rows.find(row => row.id === 385)!, {id: 373, name: 'Swordfish', count: 11});
     rows[0].count = 816952;
     state.tile = new Tile(2946, 3369, 0);
     spyOn(Quests, 'points').mockReturnValue(107);
     state.bank.open = false;
     const pack = [995, 1590, 1591, ...Array(7).fill(385), 373];
-    state.bank.pack = pack.map((id, slot) => item(id, itemName(id), slot));
+    state.bank.pack = items(pack);
     state.bank.pack[0].count = 8290;
     const worn = [{...item(1580, 'Ice gloves', 9), comId: 1688, ops: ['Remove']}];
-    spyOn(Equipment, 'items').mockImplementation(() => worn.map(row => new InvItem(row)));
-    spyOn(reader, 'equipment').mockImplementation(() => worn);
+    mockMutableEquipment(worn);
     spyOn(Skills, 'effective').mockImplementation(skill => skill === 'herblore' ? level : 60);
-    const withdraw = mockLegendsBank({engine, state, rows, host}, worn);
-    const report = mock();
-    host.reportQuest = report;
+    const withdraw = mockBankTransfers({engine, state, rows, host}, worn);
+    const report = recordReports(host);
     const prepare = mock(async () => 'working' as const);
     host.prepare = prepare;
     for (let i = 0; i < 4 && !prepare.mock.calls.length; i++) await engine.execute();
@@ -2398,10 +2358,8 @@ test.each([
     const worn = [87, 857, 1135, 1099, 1065, 89, 78].map((id, slot) =>
         new InvItem({...item(id, 'Worn', slot), count: id === 78 ? 11 : 1}));
     spyOn(Equipment, 'items').mockReturnValue(worn);
-    spyOn(reader, 'inventorySnapshotReady').mockReturnValue(true);
-    spyOn(reader, 'inventorySize').mockReturnValue(28);
-    const report = mock();
-    host.reportQuest = report;
+    mockInventoryReady();
+    const report = recordReports(host);
     for (let i = 0; i < 4; i++) await engine.execute();
     expect(Input.invButton).not.toHaveBeenCalled();
     expect(state.bank.pack.map(entry => entry.id)).toEqual(pack);
@@ -2416,28 +2374,21 @@ test.each([
     {open: true, slots: 282}, {open: false, slots: 282}, {open: true, slots: 284}
 ])('Underground Pass only draws planned gear if the pack will fit at $slots bank slots (open: $open)', async ({open, slots}) => {
     const stock = [[882, 44998], [857, 1], [952, 2], [590, 1], [2357, 18974], [1303, 1], [1127, 1], [1079, 1]];
-    const f = questAtBank(upass, slots, stock.map(([id, count], slot) => ({...item(id, itemName(id), slot + 1), count})));
+    const f = questAtBank(upass, slots, items(stock, 1));
     const {engine, host, state, rows} = f;
     rows[0].count = 139562179;
     rows.find(row => row.id === 385)!.count = 47310;
     state.tile = new Tile(3252, 3420, 0);
     state.bank.open = open;
     const pack = [995, ...Array(8).fill(385), 677, 670, 2357, 2357, 676, 2875, 691, 692, 693, 669, 590, 233];
-    state.bank.pack = pack.map((id, slot) => item(id, itemName(id), slot));
+    state.bank.pack = items(pack);
     state.bank.pack[0].count = 720;
     const gear = [87, 857, 1135, 1099, 1065, 89, 78];
     const worn = gear.map((id, slot) => ({...item(id, itemName(id), slot), count: id === 78 ? 9 : 1, comId: 1688, ops: ['Remove']}));
-    spyOn(Equipment, 'items').mockImplementation(() => worn.map(row => new InvItem(row)));
-    spyOn(reader, 'equipment').mockImplementation(() => worn);
-    mockLegendsBank(f, worn);
-    const report = mock();
-    host.reportQuest = report;
-    const decide = upass.decide;
-    const steps: QuestStep[] = [];
-    spyOn(upass, 'decide').mockImplementation(snap => {
-        steps.push(decide(snap));
-        return {kind: 'wait', reason: 'ready'};
-    });
+    mockMutableEquipment(worn);
+    mockBankTransfers(f, worn);
+    const report = recordReports(host);
+    const steps = recordDecisions(upass);
     for (let i = 0; i < 6 && !steps.length && !report.mock.calls.length; i++) await engine.execute();
     expect(worn.map(row => row.id)).toEqual(gear);
     if (slots === 284) {

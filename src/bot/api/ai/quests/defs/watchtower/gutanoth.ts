@@ -41,7 +41,7 @@ async function offerRelic(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     const guard = Npcs.query().name(WT_NPC.OGRE_GUARD).nearest();
-    const relic = Inventory.items().find(item => item.id === WT_ITEM.OGRE_RELIC.id);
+    const relic = Inventory.first(WT_ITEM.OGRE_RELIC.id);
     if (!guard || !relic) {
         log('no ogre guard at the north-west gate, or no relic in the pack');
         return false;
@@ -120,7 +120,7 @@ export async function crossBattlement(log: (m: string) => void): Promise<boolean
         return true;
     }
     // Otherwise he has only asked; hand the cake over now.
-    const cake = Inventory.items().find(item => item.id === WT_ITEM.ROCK_CAKE.id);
+    const cake = Inventory.first(WT_ITEM.ROCK_CAKE.id);
     if (cake && (await cake.useOn(guard))) {
         if (await awaitDialogue('the battlement guard', log)) {
             await driveDialog([], log);
@@ -240,7 +240,7 @@ export async function answerRiddle(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     const guard = Npcs.query().name(WT_NPC.CITY_GUARD).nearest();
-    const rune = Inventory.items().find(item => item.id === WT_ITEM.DEATH_RUNE.id);
+    const rune = Inventory.first(WT_ITEM.DEATH_RUNE.id);
     if (!guard || !rune || !(await rune.useOn(guard))) {
         return false;
     }
@@ -270,7 +270,7 @@ async function offerGoldBar(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     const guard = Npcs.query().name(WT_NPC.OGRE_GUARD).nearest();
-    const bar = Inventory.items().find(item => item.id === WT_ITEM.GOLD_BAR.id);
+    const bar = Inventory.first(WT_ITEM.GOLD_BAR.id);
     if (!guard || !bar) {
         log('no ogre guard at the east gate, or no gold bar in the pack');
         return false;

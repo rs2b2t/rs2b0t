@@ -21,9 +21,6 @@ const VIAL_PRICE = 10;
 /** Middle of the 5 thistle hops; all of them are inside one loaded scene from here. */
 const THISTLE_STAND = THISTLE_SPOTS[2]!;
 
-const invById = (id: number): ReturnType<typeof Inventory.items>[number] | undefined =>
-    Inventory.items().find(item => item.id === id);
-
 /** Bank, then Aemad's counter beside the Ardougne zoo. */
 function sourceVial(snap: QuestSnapshot): QuestStep | null {
     if (held(snap, ER_ITEM.VIAL_WATER) > 0) {
@@ -42,8 +39,8 @@ async function mixIds(fromId: number, ontoId: number, productId: number, log: (m
     if (Inventory.countById(productId) > 0) {
         return true;
     }
-    const from = invById(fromId);
-    const onto = invById(ontoId);
+    const from = Inventory.first(fromId);
+    const onto = Inventory.first(ontoId);
     if (!from || !onto) {
         log(`mix: missing ${itemName(!from ? fromId : ontoId)}`);
         return false;
@@ -56,7 +53,7 @@ async function mixIds(fromId: number, ontoId: number, productId: number, log: (m
 
 async function identifyRanarr(): Promise<boolean> {
     if (Inventory.countById(ER_ITEM.RANARR.id) > 0) return true;
-    const herb = invById(UNID_RANARR.id);
+    const herb = Inventory.first(UNID_RANARR.id);
     if (!herb || !(await herb.interact('Identify'))) return false;
     return Execution.delayUntil(() => Inventory.countById(ER_ITEM.RANARR.id) > 0, 6_000);
 }
@@ -132,8 +129,8 @@ async function dryThistle(log: (m: string) => void): Promise<boolean> {
     let fire = nearbyFire();
     // Why: `area_allow_loc_add` refuses a tile another loc sits on and only says so in a game message, so a refusal means stand somewhere else.
     for (let tile = 0; !fire && tile < 4; tile++) {
-        const tinderbox = invById(ER_ITEM.TINDERBOX.id);
-        const logs = invById(ER_ITEM.LOGS.id);
+        const tinderbox = Inventory.first(ER_ITEM.TINDERBOX.id);
+        const logs = Inventory.first(ER_ITEM.LOGS.id);
         if (!tinderbox || !logs) {
             log('no Tinderbox or no Logs to light a drying fire');
             return false;
@@ -149,7 +146,7 @@ async function dryThistle(log: (m: string) => void): Promise<boolean> {
         }
         fire = nearbyFire();
     }
-    const thistle = invById(ER_ITEM.THISTLE.id);
+    const thistle = Inventory.first(ER_ITEM.THISTLE.id);
     if (!fire || !thistle) {
         log('the logs never caught — nothing on this patch would take a fire');
         return false;

@@ -1,17 +1,15 @@
 import { customStep, prepareItem, waitStep } from '../../engine/questSteps.js';
-import { Execution } from '../../../../execution/Execution.js';
 import { ITEMS_BY_NAME } from '../../../../../data/itemIndex.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Skills } from '../../../../skills/Skills.js';
-import { Locs } from '../../../../locs/Locs.js';
 import { BOSS_FOOD, isBossFood } from './food.js';
 import { FOOD_FLOAT, QuestFood } from '../../food.js';
 import { steelBarsForNails } from '../../nails.js';
 import { cachedBankId as bankedId, heldId } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
-import { findSceneTarget, useOnLoc } from '../../exec/prompts.js';
+import { produceAt, useOnLoc } from '../../exec/prompts.js';
 import { smithNails } from '../dragonslayer/supplies.js';
 import { questPickaxe } from '../../pickaxe.js';
 import {
@@ -178,43 +176,7 @@ export function nails(snap: QuestSnapshot): QuestStep {
     return { kind: 'custom', name: `smith ${need} nails`, run: log => smithNails(need, log, snap) };
 }
 
-// Why: both the Range and the Furnace are `forceapproach=east`, which rotates with placement: the Yanille range is angle 0 so east is east, the Ardougne furnace angle 2 so its "east" is west.
-// Why: from any other side the use-on is silently dropped, so this lands on the exact tile.
-
-/** Use a held item on a loc from an exact tile. */
-async function useOnLocFrom(
-    stand: Tile,
-    itemId: number,
-    locName: string,
-    done: () => boolean,
-    log: (m: string) => void
-): Promise<boolean> {
-    if (done()) {
-        return true;
-    }
-    if (!(await Traversal.walkResilient(stand, { radius: 0, attempts: 4, timeoutMs: 300_000, log }))) {
-        log(`could not stand on (${stand.x},${stand.z}) to use the ${locName}`);
-        return false;
-    }
-    const loc = await findSceneTarget(() => Locs.query().name(locName).within(6).nearest());
-    const item = Inventory.items().find(entry => entry.id === itemId);
-    if (!loc || !item) {
-        log(`no ${locName} in reach, or nothing to use on it`);
-        return false;
-    }
-    if (!(await item.useOn(loc))) {
-        return false;
-    }
-    return Execution.delayUntil(done, 12_000);
-}
-
-const cookSeaweed = (log: (m: string) => void): Promise<boolean> => useOnLocFrom(
-    HD_TILE.YANILLE_RANGE,
-    HD_ID.SEAWEED,
-    HD_LOC.RANGE,
-    () => Inventory.countById(HD_ID.SODA_ASH) > 0,
-    log
-);
+const cookSeaweed = produceAt(HD_TILE.YANILLE_RANGE, HD_LOC.RANGE, HD_ID.SEAWEED, HD_ID.SODA_ASH);
 
 /** `[oplocu,_sand_pit]`. The pit carries no ops of its own, and no forced side. */
 const fillSand = (log: (m: string) => void): Promise<boolean> => useOnLoc(
@@ -226,13 +188,7 @@ const fillSand = (log: (m: string) => void): Promise<boolean> => useOnLoc(
 );
 
 // Why: sand and soda ash on a furnace run `smelt_glass`; Rellekka's furnace is nearer but refuses anyone without The Fremennik Trials, so this is East Ardougne's.
-const smeltGlass = (log: (m: string) => void): Promise<boolean> => useOnLocFrom(
-    HD_TILE.FURNACE,
-    HD_ID.BUCKET_OF_SAND,
-    HD_LOC.FURNACE,
-    () => Inventory.countById(HD_ID.MOLTEN_GLASS) > 0,
-    log
-);
+const smeltGlass = produceAt(HD_TILE.FURNACE, HD_LOC.FURNACE, HD_ID.BUCKET_OF_SAND, HD_ID.MOLTEN_GLASS);
 
 // Why: the chain is read backwards from the glass so a part-built one resumes at the right rung; nothing sells glass, soda ash, sand or seaweed.
 // Why: seaweed is the Rellekka shore (Catherby's spawns are on an unwalkable islet) and cooks to soda ash on the Yanille range, 7 tiles from the sand pit.

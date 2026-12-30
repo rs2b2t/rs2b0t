@@ -34,7 +34,7 @@ export async function enterEnclave(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     const guard = Npcs.query().name(WT_NPC.ENCLAVE_GUARD).nearest();
-    const shade = Inventory.items().find(item => item.id === WT_ITEM.NIGHTSHADE.id);
+    const shade = Inventory.first(WT_ITEM.NIGHTSHADE.id);
     if (!guard || !shade || !(await shade.useOn(guard))) {
         log('could not use Nightshade on the enclave guard');
         return false;
@@ -91,7 +91,7 @@ export async function dissolveShamans(log: (m: string) => void): Promise<boolean
         }
         if (!(await safeToContinue(log))) return false;
         const shaman = Npcs.query().name(WT_NPC.SHAMAN).where(npc => npc.distance() <= 4).nearest();
-        const potion = Inventory.items().find(item => item.id === WT_ITEM.MAGIC_OGRE_POTION.id);
+        const potion = Inventory.first(WT_ITEM.MAGIC_OGRE_POTION.id);
         if (!shaman || !potion) continue;
         const mark = GameMessages.mark();
         if (!(await potion.useOn(shaman))) return false;
@@ -148,7 +148,7 @@ export async function searchShamanRobe(log: (m: string) => void): Promise<boolea
             return false;
         }
     }
-    const carried = Inventory.items().find(item => item.id === WT_ITEM.SHAMAN_ROBE.id);
+    const carried = Inventory.first(WT_ITEM.SHAMAN_ROBE.id);
     if (!carried || !(await carried.interact('Search'))) {
         return false;
     }

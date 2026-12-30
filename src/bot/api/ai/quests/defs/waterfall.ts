@@ -1,3 +1,4 @@
+import { readQuestJournal } from '../journalReader.js';
 import { customStep, talkTo, waitForJournal, waitStep } from '../engine/questSteps.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
 import { normalizeJournal } from '../journalText.js';
@@ -11,7 +12,7 @@ import { Inventory, type InvItem } from '../../../inventory/Inventory.js';
 import { Quests } from '../../../ui/questlog/Quests.js';
 import { Skills } from '../../../skills/Skills.js';
 import { Locs, type Loc } from '../../../locs/Locs.js';
-import { Npcs } from '../../../npcs/Npcs.js';
+import { AL_KHARID_TOLL, buyAndEatKebab, farmFundingCoins, fundAtAlKharid, SAFE_PICKPOCKET_HP } from '../exec/fundCoins.js';
 import { Sustain } from '../../../sustain/Sustain.js';
 import { Traversal } from '../../../walking/Traversal.js';
 import Tile from '../../../../geometry/Tile.js';
@@ -22,6 +23,7 @@ import { foodForms } from '../../../combat/food.js';
 import { FOOD_FLOAT as FOOD_TARGET, QuestFood } from '../food.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { afterDialogueAction, talkThrough, walkWithHops, type LadderHop, type NpcStop } from '../exec/primitives.js';
+import { heldId } from '../exec/prompts.js';
 import { executeStep } from '../exec/steps.js';
 import { stealCakes } from '../../../thieving/CakeStall.js';
 import { FLEE_TILE, STAND } from '../../../thieving/cakeStallData.js';
@@ -109,15 +111,6 @@ const ARDOUGNE_BANK = new Tile(2616, 3332, 0);
 const AEMAD_SHOP = { npc: 'Aemad', anchor: new Tile(2614, 3293, 0) };
 const BETTY_SHOP = { npc: 'Betty', anchor: new Tile(3012, 3259, 0) };
 const ARDOUGNE_MAN = new Tile(2614, 3318, 0);
-const VARROCK_MAN = new Tile(3240, 3405, 0);
-const AL_KHARID_MAN = new Tile(3279, 3188, 0);
-const KEBAB_SELLER = new Tile(3272, 3182, 0);
-const AL_KHARID_TOLL = 10;
-const AL_KHARID_ENTRY_CASH = AL_KHARID_TOLL + 3;
-const SAFE_PICKPOCKET_HP = 3;
-const FUNDING_MAN_LEASH = 24;
-const FUNDING_STALL_MS = 120_000;
-
 const ALMERA: NpcStop = {
     npc: 'Almera',
     anchor: new Tile(2522, 3498, 0),
@@ -215,16 +208,8 @@ export function parseWaterfallJournal(lines: readonly string[] | string): number
     return undefined;
 }
 
-export async function readWaterfallStage(): Promise<number | undefined> {
-    const status = Quests.status('Waterfall Quest');
-    if (status === 'complete') return WATERFALL_STAGE.COMPLETE;
-    if (status === 'notStarted') return WATERFALL_STAGE.NOT_STARTED;
-    if (status !== 'inProgress') return undefined;
-
-    // Varp 65 never reaches a revision-274 client, so the rendered journal is the stage oracle.
-    const stage = parseWaterfallJournal(await Quests.journal('Waterfall Quest'));
-    await Modals.closeIfOpen();
-    return stage;
+export function readWaterfallStage(): Promise<number | undefined> {
+    return readQuestJournal('Waterfall Quest', WATERFALL_STAGE, parseWaterfallJournal, stage => stage);
 }
 
 function countId(map: ReadonlyMap<number, number> | undefined, id: number): number {
@@ -252,11 +237,11 @@ function owned(snap: QuestSnapshot, item: WaterfallItem): number {
 }
 
 function liveItem(item: WaterfallItem): InvItem | null {
-    return Inventory.items().find(candidate => candidate.id === item.id) ?? null;
+    return Inventory.first(item.id);
 }
 
 function liveCount(item: WaterfallItem): number {
-    return Inventory.items().filter(candidate => candidate.id === item.id).reduce((sum, candidate) => sum + candidate.count, 0);
+    return heldId(item.id);
 }
 
 function liveWorn(item: WaterfallItem): boolean {
@@ -297,120 +282,11 @@ function liveCoins(): number {
     return liveCount(ITEM.COINS);
 }
 
-function inAlKharidFundingArea(tile: ReturnType<typeof Game.tile>): boolean {
-    return tile !== null
-        && tile.level === 0
-        && tile.x >= 3230
-        && tile.x <= 3330
-        && tile.z >= 3120
-        && tile.z <= 3227;
-}
-
-function fundingMan(anchor: Tile) {
-    return Npcs.query()
-        .name('Man')
-        .action('Pickpocket')
-        .where(npc => npc.tile().distanceTo(anchor) <= FUNDING_MAN_LEASH)
-        .nearest();
-}
-
-async function reachFundingMan(anchor: Tile, log: (message: string) => void): Promise<boolean> {
-    if (!(await Traversal.walkResilient(anchor, { radius: 6, attempts: 4, timeoutMs: 180_000, log }))) {
-        return false;
-    }
-    if (fundingMan(anchor)) return true;
-    if (await Execution.delayUntil(() => fundingMan(anchor) !== null, 15_000)) return true;
-    log(`no pickpocketable Man returned within ${FUNDING_MAN_LEASH} tiles of (${anchor.x},${anchor.z})`);
-    return false;
-}
-
-async function clearFundingContinues(): Promise<void> {
-    for (let pages = 0; pages < 12 && ChatDialog.canContinue(); pages++) {
-        await afterDialogueAction(await ChatDialog.continue(), 1);
-    }
-}
-
-async function pickpocketFundingMan(anchor: Tile, log: (message: string) => void): Promise<boolean> {
-    let man = fundingMan(anchor);
-    if (!man) {
-        if (!(await reachFundingMan(anchor, log))) return false;
-        man = fundingMan(anchor);
-    }
-    if (!man) return false;
-
-    const coinsBefore = liveCoins();
-    const xpBefore = Skills.xp('thieving');
-    const hpBefore = Skills.effective('hitpoints');
-    if (!(await man.interact('Pickpocket'))) return false;
-    const resolved = await Execution.delayUntil(
-        () => liveCoins() > coinsBefore
-            || Skills.xp('thieving') > xpBefore
-            || Skills.effective('hitpoints') < hpBefore
-            || ChatDialog.canContinue(),
-        8000
-    );
-    if (!resolved) {
-        log(`pickpocketing Man at ${man.tile()} produced no coin, XP, health, or dialogue change`);
-        // A walking target can step away after the packet is accepted; re-query the live NPC.
-        await Execution.delayTicks(2);
-        return true;
-    }
-    await clearFundingContinues();
-    if (Skills.effective('hitpoints') < hpBefore) {
-        // A failed level-1 Man pickpocket stuns for 8 ticks.
-        await Execution.delayTicks(8);
-    }
-    return true;
-}
-
-async function buyFundingKebab(log: (message: string) => void): Promise<boolean> {
-    if (!(await Traversal.walkResilient(KEBAB_SELLER, { radius: 2, attempts: 3, timeoutMs: 60_000, log }))) {
-        return false;
-    }
-    const seller = Npcs.query().name('Kebab seller').action('Talk-to').within(8).nearest();
-    if (!seller) {
-        log(`no talkable Kebab seller near (${KEBAB_SELLER.x},${KEBAB_SELLER.z})`);
-        return false;
-    }
-    const kebabsBefore = liveCount(ITEM.KEBAB);
-    if (!(await seller.interact('Talk-to'))) return false;
-
-    for (let step = 0; step < 40; step++) {
-        if (liveCount(ITEM.KEBAB) > kebabsBefore) return true;
-        if (ChatDialog.canContinue()) {
-            await afterDialogueAction(await ChatDialog.continue(), 1);
-            continue;
-        }
-        const options = ChatDialog.options();
-        if (options.length > 0) {
-            const choice = options.find(option => option.trim().toLowerCase() === 'yes please.');
-            if (!choice) {
-                log(`Kebab seller offered unexpected options: [${options.join(' | ')}]`);
-                return false;
-            }
-            if (!(await ChatDialog.chooseOption(choice))) return false;
-            await Execution.delayTicks(1);
-            continue;
-        }
-        await Execution.delayTicks(1);
-    }
-    log('Kebab seller accepted no exact purchase within 40 dialogue steps');
-    return false;
-}
-
-async function eatFundingKebab(): Promise<boolean> {
-    const kebab = liveItem(ITEM.KEBAB);
-    if (!kebab) return false;
-    const before = liveCount(ITEM.KEBAB);
-    if (!(await kebab.interact('Eat'))) return false;
-    return Execution.delayUntil(() => liveCount(ITEM.KEBAB) < before, 5000);
-}
-
 async function restoreFundingHealth(kebabsAvailable: boolean, log: (message: string) => void): Promise<boolean> {
     while (Skills.effective('hitpoints') < SAFE_PICKPOCKET_HP) {
         if (EventSignal.pending()) return false;
         if (kebabsAvailable && liveCoins() > 0) {
-            if (!(await buyFundingKebab(log)) || !(await eatFundingKebab())) return false;
+            if (!(await buyAndEatKebab(log, ITEM.KEBAB.id))) return false;
             continue;
         }
         log(`waiting for ${SAFE_PICKPOCKET_HP} Hitpoints before another Man pickpocket`);
@@ -419,39 +295,7 @@ async function restoreFundingHealth(kebabsAvailable: boolean, log: (message: str
     return true;
 }
 
-async function farmWaterfallCoins(
-    anchor: Tile,
-    target: number,
-    kebabsAvailable: boolean,
-    log: (message: string) => void,
-    thievingTarget = 1
-): Promise<boolean> {
-    if (!(await reachFundingMan(anchor, log))) return false;
-    let reportedHundreds = Math.floor(liveCoins() / 100);
-    let lastEvidenceAt = performance.now();
-    while (liveCoins() < target || Skills.level('thieving') < thievingTarget) {
-        if (EventSignal.pending()) return false;
-        const coinsBefore = liveCoins();
-        const xpBefore = Skills.xp('thieving');
-        const hpBefore = Skills.effective('hitpoints');
-        if (!(await restoreFundingHealth(kebabsAvailable, log))) return false;
-        if (!(await pickpocketFundingMan(anchor, log))) return false;
-        if (liveCoins() !== coinsBefore
-            || Skills.xp('thieving') !== xpBefore
-            || Skills.effective('hitpoints') !== hpBefore) {
-            lastEvidenceAt = performance.now();
-        } else if (performance.now() - lastEvidenceAt >= FUNDING_STALL_MS) {
-            log(`no cash, Thieving XP, or Hitpoints change for ${FUNDING_STALL_MS / 1000}s at the verified Man`);
-            return false;
-        }
-        const hundreds = Math.floor(liveCoins() / 100);
-        if (hundreds > reportedHundreds) {
-            reportedHundreds = hundreds;
-            log(`Waterfall funding: ${liveCoins()}/${target} gp`);
-        }
-    }
-    return true;
-}
+const funding = { label: 'Waterfall', coins: liveCoins, restoreHealth: restoreFundingHealth };
 
 export function waterfallFundingTarget(minimum: number, returnBank: Tile): number {
     const returnFare = AL_KHARID_TOLL + (returnBank.x < 3100 ? EASTERN_SUPPLY_FARE : 0);
@@ -459,35 +303,7 @@ export function waterfallFundingTarget(minimum: number, returnBank: Tile): numbe
 }
 
 async function fundWaterfallCoins(minimum: number, returnBank: Tile, log: (message: string) => void): Promise<boolean> {
-    if (liveCoins() >= minimum && !inAlKharidFundingArea(Game.tile())) return true;
-
-    if (!inAlKharidFundingArea(Game.tile())) {
-        if (liveCoins() < AL_KHARID_ENTRY_CASH) {
-            log(`earning the ${AL_KHARID_TOLL} gp Al Kharid toll and a food reserve from a Varrock Man`);
-            if (!(await farmWaterfallCoins(VARROCK_MAN, AL_KHARID_ENTRY_CASH, false, log))) return false;
-        }
-        if (liveCoins() >= minimum) return true;
-        if (!(await Traversal.walkResilient(AL_KHARID_MAN, { radius: 6, attempts: 4, timeoutMs: 240_000, log }))) {
-            return false;
-        }
-        if (!inAlKharidFundingArea(Game.tile())) {
-            log('did not cross the Al Kharid toll gate into the verified Man/Kebab area');
-            return false;
-        }
-    }
-
-    // Returning to Varrock only pays the gate; the western supply bank costs the 2 30-gp ship edges on the safe route.
-    const target = waterfallFundingTarget(minimum, returnBank);
-    log(`pickpocketing the Al Kharid Man to ${target} gp, buying exact Kebabs below ${SAFE_PICKPOCKET_HP} HP`);
-    if (!(await farmWaterfallCoins(AL_KHARID_MAN, target, true, log))) return false;
-    if (!(await Traversal.walkResilient(returnBank, { radius: 3, attempts: 4, timeoutMs: 300_000, log }))) {
-        return false;
-    }
-    if (liveCoins() < minimum) {
-        log(`returned from self-funding with ${liveCoins()} gp, below the required ${minimum}`);
-        return false;
-    }
-    return true;
+    return fundAtAlKharid(minimum, log, funding, { bank: returnBank, target: waterfallFundingTarget(minimum, returnBank) });
 }
 
 function ensureCoins(snap: QuestSnapshot, minimum: number = CASH_FLOAT, bank: Tile = ARDOUGNE_BANK): QuestStep | null {
@@ -531,7 +347,7 @@ async function stealWaterfallCakes(log: (message: string) => void): Promise<bool
     await Sustain.run();
     if (!Game.inCombat() && Skills.level('thieving') < 5) {
         log('pickpocketing the Ardougne Man to level 5 Thieving for cakes');
-        if (!(await farmWaterfallCoins(ARDOUGNE_MAN, 0, false, log, 5))) return false;
+        if (!(await farmFundingCoins(ARDOUGNE_MAN, 0, log, funding, 5))) return false;
     }
     if (!Game.inCombat()
         && !(await Traversal.walkResilient(STAND, { radius: 0, attempts: 3, timeoutMs: 120_000, log }))) return false;
@@ -1121,11 +937,6 @@ function recoverRelics(snap: QuestSnapshot): QuestStep | null {
     return missing.length > 0 ? prepareTombEntry(snap) : null;
 }
 
-function resumePebbleRecovery(snap: QuestSnapshot, area: WaterfallArea): QuestStep | null {
-    if (area !== 'tgvDungeon' || !recoverRelics(snap)) return null;
-    return customStep('recover Glarial pebble from Golrie', pebbleLeg);
-}
-
 function withdrawBankedRelics(snap: QuestSnapshot, bank: Tile = ARDOUGNE_BANK): QuestStep | null {
     const items: WithdrawItem[] = [];
     for (const item of [ITEM.AMULET, ITEM.FULL_URN, ITEM.BAXTORIAN_KEY]) {
@@ -1237,10 +1048,10 @@ function stageThree(snap: QuestSnapshot, area: WaterfallArea): QuestStep {
     return prepareTombEntry(snap);
 }
 
-function stageFour(snap: QuestSnapshot, area: WaterfallArea): QuestStep {
-    if (area === 'glarialTomb') return customStep('loot Glarial amulet and urn', tombLeg);
-    const pebbleRecovery = resumePebbleRecovery(snap, area);
-    if (pebbleRecovery) return pebbleRecovery;
+function crossingRecovery(snap: QuestSnapshot, area: WaterfallArea): QuestStep | null {
+    if (area === 'tgvDungeon') {
+        return recoverRelics(snap) ? customStep('recover Glarial pebble from Golrie', pebbleLeg) : escapeUnexpectedArea(area);
+    }
     if (area === 'fallsLedge' && !held(snap, ITEM.AMULET) && !worn(snap, ITEM.AMULET)) {
         return customStep('leave the ledge without risking the amulet door', barrelEscape);
     }
@@ -1250,6 +1061,13 @@ function stageFour(snap: QuestSnapshot, area: WaterfallArea): QuestStep {
     if (area === 'fallsTreeBank' && !held(snap, ITEM.ROPE)) {
         return waitStep('Rope missing on the one-way Waterfall crossing');
     }
+    return null;
+}
+
+function stageFour(snap: QuestSnapshot, area: WaterfallArea): QuestStep {
+    if (area === 'glarialTomb') return customStep('loot Glarial amulet and urn', tombLeg);
+    const recovery = crossingRecovery(snap, area);
+    if (recovery) return recovery;
     if (area === 'hudonMound' || area === 'fallsTreeBank' || area === 'fallsLedge') {
         return customStep('enter Baxtorian Falls', fallsLeg);
     }
@@ -1268,18 +1086,8 @@ function stageFiveOrSix(snap: QuestSnapshot, stage: number, area: WaterfallArea)
         };
     }
     if (area === 'glarialTomb') return customStep('finish recovering Glarial relics', tombLeg);
-    const pebbleRecovery = resumePebbleRecovery(snap, area);
-    if (pebbleRecovery) return pebbleRecovery;
-    if (area === 'tgvDungeon') return customStep('leave the Tree Gnome Village dungeon', leaveTgvDungeon);
-    if (area === 'fallsLedge' && !held(snap, ITEM.AMULET) && !worn(snap, ITEM.AMULET)) {
-        return customStep('leave the ledge without risking the amulet door', barrelEscape);
-    }
-    if (area === 'hudonMound' && !held(snap, ITEM.ROPE)) {
-        return customStep('swim back from Hudon mound', leaveHudonMound);
-    }
-    if (area === 'fallsTreeBank' && !held(snap, ITEM.ROPE)) {
-        return waitStep('Rope missing on the one-way Waterfall crossing');
-    }
+    const recovery = crossingRecovery(snap, area);
+    if (recovery) return recovery;
     if (area !== 'mainland') return customStep('cross into Baxtorian Falls', fallsLeg);
     const prep = prepareDungeon(snap, false);
     return prep ?? customStep('cross into Baxtorian Falls', fallsLeg);
@@ -1300,18 +1108,8 @@ function stageEight(snap: QuestSnapshot, area: WaterfallArea): QuestStep {
         };
     }
     if (area === 'glarialTomb') return customStep('recover final Glarial relics', tombLeg);
-    const pebbleRecovery = resumePebbleRecovery(snap, area);
-    if (pebbleRecovery) return pebbleRecovery;
-    if (area === 'tgvDungeon') return customStep('leave the Tree Gnome Village dungeon', leaveTgvDungeon);
-    if (area === 'fallsLedge' && !held(snap, ITEM.AMULET) && !worn(snap, ITEM.AMULET)) {
-        return customStep('leave the ledge without risking the amulet door', barrelEscape);
-    }
-    if (area === 'hudonMound' && !held(snap, ITEM.ROPE)) {
-        return customStep('swim back from Hudon mound', leaveHudonMound);
-    }
-    if (area === 'fallsTreeBank' && !held(snap, ITEM.ROPE)) {
-        return waitStep('Rope missing on the one-way Waterfall crossing');
-    }
+    const recovery = crossingRecovery(snap, area);
+    if (recovery) return recovery;
     if (area !== 'mainland') return customStep('return to the Waterfall dungeon', fallsLeg);
     const prep = prepareDungeon(snap, true);
     return prep ?? customStep('return to the Waterfall dungeon', fallsLeg);

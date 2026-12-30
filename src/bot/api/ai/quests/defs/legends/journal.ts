@@ -1,6 +1,5 @@
-import { Modals } from '../../../../ui/widgets/Modals.js';
-import { normalizeJournal as normalize } from '../../journalText.js';
-import { Quests } from '../../../../ui/questlog/Quests.js';
+import { questProgressAt, readQuestJournal } from '../../journalReader.js';
+import { matchJournal, normalizeJournal as normalize } from '../../journalText.js';
 import type { QuestProgress } from '../../engine/types.js';
 import { LEGENDS_QUEST, LQ_STAGE } from './areas.js';
 
@@ -69,21 +68,11 @@ function crystalsPlaced(text: string): number {
     return 0;
 }
 
-function readFlags(text: string): Set<string> {
-    const flags = new Set<string>();
-    for (const [needle, flag] of FLAG_LINES) {
-        if (text.includes(needle)) {
-            flags.add(flag);
-        }
-    }
-    flags.add(`crystals-placed:${crystalsPlaced(text)}`);
-    return flags;
-}
-
 export function parseLegendsJournal(lines: readonly string[] | string): QuestProgress | undefined {
     const text = normalize(lines);
-    const hit = STAGE_LINES.find(([needle]) => text.includes(needle));
-    return hit ? { stage: hit[1], flags: readFlags(text) } : undefined;
+    const progress = matchJournal(text, STAGE_LINES, FLAG_LINES);
+    progress?.flags.add(`crystals-placed:${crystalsPlaced(text)}`);
+    return progress;
 }
 
 // Why: a read taken while a message box is up comes back empty, and this quest raises one for nearly every action it takes, mapping, mining, jumping, climbing.
@@ -96,25 +85,7 @@ export function resetLegendsProgress(): void {
 }
 
 export async function readLegendsProgress(): Promise<QuestProgress | undefined> {
-    const status = Quests.status(LEGENDS_QUEST);
-    if (status === 'complete') {
-        lastRead = { stage: LQ_STAGE.COMPLETE, flags: new Set() };
-        return lastRead;
-    }
-    if (status === 'notStarted') {
-        lastRead = { stage: LQ_STAGE.NOT_STARTED, flags: new Set() };
-        return lastRead;
-    }
-    if (status !== 'inProgress') {
-        return lastRead;
-    }
-
-    const progress = parseLegendsJournal(await Quests.journal(LEGENDS_QUEST));
-    // Why: the journal is a main modal, and leaving it up makes every later read come back empty.
-    await Modals.closeIfOpen();
-    if (progress !== undefined) {
-        lastRead = progress;
-        return progress;
-    }
+    const result = await readQuestJournal(LEGENDS_QUEST, LQ_STAGE, parseLegendsJournal, questProgressAt);
+    if (result !== undefined) lastRead = result;
     return lastRead;
 }

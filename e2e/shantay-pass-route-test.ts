@@ -10,7 +10,8 @@ import { mkdir } from 'node:fs/promises';
 import type { Page } from 'playwright-core';
 
 import { launchBrowser } from './lib/harness.js';
-import { cheatQuiet, getServerVarQuiet, mainlandAccount, relog } from './tutorial/harness.js';
+import { command, dismissDebugOverlay, fail } from './lib/liveFixture.js';
+import { getServerVarQuiet, mainlandAccount, relog } from './tutorial/harness.js';
 
 const START = { x: 3246, z: 3092, level: 0 } as const;
 const VARROCK = { x: 3213, z: 3424, level: 0 } as const;
@@ -77,10 +78,6 @@ interface BrowserGlobal {
     };
     __issue182CrossingTile?: Tile;
     __issue182RouteResult?: RouteResult;
-}
-
-function fail(message: string): never {
-    throw new Error(`FAIL: ${message}`);
 }
 
 function parseArgs(argv: string[]): HarnessArgs {
@@ -153,22 +150,6 @@ async function attestServedArtifacts(base: string): Promise<Record<string, strin
     }
     console.log(`ARTIFACT ATTESTATION PASS: ${JSON.stringify(hashes)}`);
     return hashes;
-}
-
-async function command(page: Page, value: string, waitMs = 700): Promise<void> {
-    if (!(await cheatQuiet(page, value))) fail(`could not send ::${value}`);
-    if (waitMs > 700) await page.waitForTimeout(waitMs - 700);
-}
-
-async function dismissDebugOverlay(page: Page): Promise<void> {
-    for (let attempt = 0; attempt < 6; attempt++) {
-        const message = await page.evaluate(() => (globalThis as never as BrowserGlobal).rs2b0t.client.tutComMessage);
-        if (message === null) return;
-        await page.locator('#canvas').click({ position: { x: 380, y: 250 } });
-        await page.waitForTimeout(300);
-    }
-    const message = await page.evaluate(() => (globalThis as never as BrowserGlobal).rs2b0t.client.tutComMessage);
-    if (message !== null) fail(`could not dismiss debug overlay '${message}'`);
 }
 
 async function enforceTickRate(page: Page): Promise<void> {

@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { MiniMenuAction } from '#/client/shell/MiniMenuAction.js';
 import { registerSilentAudio } from './fixtures/silentAudio.js';
 
 registerSilentAudio();
@@ -79,7 +80,10 @@ afterAll(() => {
 function menu(varValue: number): {
     menuOption: string[];
     menuNumEntries: number;
+    menuAction: Int32Array;
     menuParamA: Int32Array;
+    menuParamB: Int32Array;
+    menuParamC: Int32Array;
     var: number[];
     doAction(optionId: number): void;
     addChat(type: number, text: string, from: string): void;
@@ -106,6 +110,17 @@ describe('multiloc placement', () => {
         expect(result.menuOption).toContain('Enter @cya@Secret passage');
         expect(result.menuOption).not.toContain('Open @cya@Raw door');
         expect(result.menuParamA[1]).toBe(typecode);
+    });
+
+    test('sparse actions retain their slot codes and placement coordinates in reverse order', () => {
+        locs.get(transformedId)!.op = ['Enter', null, 'Search', null, 'Climb'];
+        const result = menu(0);
+        expect(result.menuOption.map((label, i) => [label, result.menuAction[i], result.menuParamA[i], result.menuParamB[i], result.menuParamC[i]]).slice(1)).toEqual([
+            ['Climb @cya@Secret passage', MiniMenuAction.OP_LOC5, typecode, 1, 2],
+            ['Search @cya@Secret passage', MiniMenuAction.OP_LOC3, typecode, 1, 2],
+            ['Enter @cya@Secret passage', MiniMenuAction.OP_LOC1, typecode, 1, 2],
+            ['Examine @cya@Secret passage', MiniMenuAction.OP_LOC6, typecode, 1, 2]
+        ]);
     });
 
     test('hidden child has no menu or snapshot entry', () => {

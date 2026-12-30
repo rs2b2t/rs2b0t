@@ -12,21 +12,19 @@ import { Shop } from '../../../../shop/Shop.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import Tile from '../../../../../geometry/Tile.js';
-import { findSceneTarget, settleScene, useOnLoc } from '../../exec/prompts.js';
+import { findSceneTarget, heldId, settleScene, useOnLoc } from '../../exec/prompts.js';
 import { TB_ID, TB_LOC, TB_NAME, TB_NPC, TB_TILE } from './areas.js';
 import { foodFormsForQuest } from './loadout.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { type Log, walkTo } from './talk.js';
-
-const heldId = (id: number): number => Inventory.items().filter(i => i.id === id).reduce((n, i) => n + i.count, 0);
 
 /** Use one carried item on another and wait for the product to land. */
 export async function combine(useId: number, targetId: number, productId: number, log: Log): Promise<boolean> {
     if (heldId(productId) > 0) {
         return true;
     }
-    const use = Inventory.items().find(i => i.id === useId);
-    const target = Inventory.items().find(i => i.id === targetId);
+    const use = Inventory.first(useId);
+    const target = Inventory.first(targetId);
     if (!use || !target) {
         log(`pack is missing ${itemName(use ? targetId : useId)}`);
         return false;
@@ -220,7 +218,7 @@ export function cookOnFire(itemId: number, productId: number, what: string): (lo
             return false;
         }
         log(`the ${what} burned — sourcing another`);
-        const ruined = Inventory.items().find(i => i.id === TB_ID.BURNT_KARAMBWAN);
+        const ruined = Inventory.first(TB_ID.BURNT_KARAMBWAN);
         if (ruined) {
             await ruined.interact('Drop');
         }
@@ -321,8 +319,8 @@ export async function burnJogreBones(log: Log): Promise<boolean> {
     if (heldId(TB_ID.JOGRE_BONES) === 0) {
         await takeGround([TB_ID.JOGRE_BONES], TB_NAME.JOGRE_BONES, () => undefined);
     }
-    const bones = Inventory.items().find(i => i.id === TB_ID.JOGRE_BONES);
-    const tinderbox = Inventory.items().find(i => i.id === TB_ID.TINDERBOX);
+    const bones = Inventory.first(TB_ID.JOGRE_BONES);
+    const tinderbox = Inventory.first(TB_ID.TINDERBOX);
     if (!bones || !tinderbox) {
         log('need both Jogre bones and a Tinderbox to burn them');
         return false;

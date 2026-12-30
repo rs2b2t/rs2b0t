@@ -4,11 +4,11 @@
 //   bun e2e/doric-level3-test.ts http://127.0.0.1:8990 staged 12
 //   bun e2e/doric-level3-test.ts http://127.0.0.1:8990 natural 30
 //   bun e2e/doric-level3-test.ts http://127.0.0.1:8990 all 40
-import { createHash } from 'node:crypto';
 import { chromium, type Browser, type Page } from 'playwright-core';
 
 import { positionalArgs, startFromLibrary } from './lib/harness.js';
-import { cheatQuiet, getServerVarQuiet, mainlandAccount, relog } from './tutorial/harness.js';
+import { attestServedBundle, command, dismissDebugOverlay, fail, setTickRate } from './lib/liveFixture.js';
+import { getServerVarQuiet, mainlandAccount, relog } from './tutorial/harness.js';
 
 const args = positionalArgs(process.argv.slice(2), 'http://127.0.0.1:8990');
 const base = args[0];
@@ -124,10 +124,6 @@ interface ScenarioProof {
     questLogs: string[];
 }
 
-function fail(message: string): never {
-    throw new Error(`FAIL: ${message}`);
-}
-
 function assertLocalBase(): void {
     const url = new URL(base);
     if (!['127.0.0.1', 'localhost', '::1'].includes(url.hostname)) {
@@ -136,41 +132,6 @@ function assertLocalBase(): void {
     if (url.port === '8081') {
         fail("refusing port 8081: that is reserved for the user's live multibox session");
     }
-}
-
-async function attestServedBundle(): Promise<string> {
-    const local = Bun.file('out/botclient.js');
-    if (!(await local.exists())) fail('out/botclient.js is missing; build this worktree first');
-    const response = await fetch(new URL('/bot/botclient.js', base));
-    if (!response.ok) fail(`served bot bundle returned HTTP ${response.status}`);
-    const hash = (bytes: ArrayBuffer | Uint8Array): string => createHash('sha256').update(new Uint8Array(bytes)).digest('hex');
-    const localHash = hash(await local.arrayBuffer());
-    const servedHash = hash(await response.arrayBuffer());
-    if (servedHash !== localHash) fail(`served bundle ${servedHash} != worktree bundle ${localHash}`);
-    console.log(`BUNDLE ATTESTATION PASS: sha256=${localHash}`);
-    return localHash;
-}
-
-async function command(page: Page, value: string, waitMs = 700): Promise<void> {
-    if (!(await cheatQuiet(page, value))) fail(`could not send ::${value}`);
-    if (waitMs > 700) await page.waitForTimeout(waitMs - 700);
-}
-
-async function enforceDoubleTickRate(page: Page): Promise<void> {
-    await command(page, `speed ${serverTickMs}`);
-    const confirmed = await page.evaluate(expected => (globalThis as never as BrowserGlobal).__rs2b0t.reader.chat(5).some(line => line.text.includes(`World speed was changed to ${expected}ms`)), serverTickMs);
-    if (!confirmed) fail(`server did not confirm the ${serverTickMs}ms tick rate`);
-}
-
-async function dismissDebugOverlay(page: Page): Promise<void> {
-    for (let attempt = 0; attempt < 6; attempt++) {
-        const message = await page.evaluate(() => (globalThis as never as BrowserGlobal).rs2b0t.client.tutComMessage);
-        if (message === null) return;
-        await page.locator('#canvas').click({ position: { x: 380, y: 250 } });
-        await page.waitForTimeout(300);
-    }
-    const message = await page.evaluate(() => (globalThis as never as BrowserGlobal).rs2b0t.client.tutComMessage);
-    if (message !== null) fail(`could not dismiss debug overlay '${message}'`);
 }
 
 async function snapshot(page: Page): Promise<Snapshot> {
@@ -239,7 +200,7 @@ async function freshFixture(browser: Browser, username: string, options: Fixture
     page.on('pageerror', error => console.error(`[${username}] PAGEERROR: ${error}`));
     page.on('requestfailed', request => console.error(`[${username}] REQUEST FAILED: ${request.url()} — ${request.failure()?.errorText ?? 'unknown'}`));
     await mainlandAccount(page, base, username);
-    await enforceDoubleTickRate(page);
+    await setTickRate(page, serverTickMs, 5);
     await command(page, '~clearinv inv');
     await command(page, '~clearinv worn');
     await command(page, '~clearbank');
@@ -509,7 +470,7 @@ async function naturalScenario(browser: Browser, suffix: string): Promise<Scenar
 
 assertLocalBase();
 if (!['staged', 'natural', 'all'].includes(mode)) fail(`mode must be staged, natural, or all (got '${mode}')`);
-const bundleSha256 = await attestServedBundle();
+const bundleSha256 = await attestServedBundle(base);
 const browser = await chromium.launch({
     channel: 'chrome',
     headless: !process.env.HEADED,

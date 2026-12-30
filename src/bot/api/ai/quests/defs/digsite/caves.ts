@@ -67,7 +67,7 @@ export async function descendWinch(
         // The bucket stopped short: the shaft has no rope on it yet.
         await driveChoice([], log);
         await Modals.closeIfOpen();
-        const rope = Inventory.items().find(i => i.id === DIG_ID.ROPE);
+        const rope = Inventory.first(DIG_ID.ROPE);
         if (!rope) {
             log('the winch needs a rope tied to its bucket and the pack has none');
             return false;
@@ -174,7 +174,7 @@ export function chestLeg(): QuestStep {
             }
             await settleScene();
             if (!locByIdAction([DIG_LOC.CHEST_OPEN], 'Search', 4)) {
-                const key = Inventory.items().find(i => i.id === DIG_ID.CHEST_KEY);
+                const key = Inventory.first(DIG_ID.CHEST_KEY);
                 const shut = locByIds([DIG_LOC.CHEST_SHUT], 4);
                 if (!key || !shut) {
                     log('the chest is shut and the pack has no chest key');
@@ -217,7 +217,7 @@ export function barrelLeg(): QuestStep {
             }
             await settleScene();
             // Why: the lid flag is a `%itexam_bits` bit, so the trowel goes on first every pass; a second lever is a no-op and a missing one leaves "It's not open!".
-            const trowel = Inventory.items().find(i => i.id === DIG_ID.TROWEL);
+            const trowel = Inventory.first(DIG_ID.TROWEL);
             const barrel = locByIds([DIG_LOC.BARREL], 6);
             if (!trowel || !barrel) {
                 log('no trowel or no barrel at (3364,3377)');
@@ -245,8 +245,8 @@ export async function mixItems(aId: number, bId: number, productId: number, log:
         return true;
     }
     for (const [fromId, toId] of [[aId, bId], [bId, aId]]) {
-        const from = Inventory.items().find(i => i.id === fromId);
-        const to = Inventory.items().find(i => i.id === toId);
+        const from = Inventory.first(fromId);
+        const to = Inventory.first(toId);
         if (!from || !to) {
             log(`mix: the pack is missing ${fromId} or ${toId}`);
             return false;
@@ -302,7 +302,7 @@ export function blastLeg(pour: boolean): QuestStep {
                 return false;
             }
             if (pour) {
-                const compound = Inventory.items().find(i => i.id === DIG_ID.COMPOUND);
+                const compound = Inventory.first(DIG_ID.COMPOUND);
                 if (!compound) {
                     log('no chemical compound in the pack to pour');
                     return false;
@@ -314,7 +314,7 @@ export function blastLeg(pour: boolean): QuestStep {
                 await Modals.closeIfOpen();
                 return poured;
             }
-            const tinderbox = Inventory.items().find(i => i.id === DIG_ID.TINDERBOX);
+            const tinderbox = Inventory.first(DIG_ID.TINDERBOX);
             if (!tinderbox) {
                 log('no tinderbox in the pack to strike');
                 return false;

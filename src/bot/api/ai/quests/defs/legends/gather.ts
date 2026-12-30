@@ -97,19 +97,4 @@ export function pickHerb(herb: JungleHerb): (log: (m: string) => void) => Promis
     };
 }
 
-export function identifyHerb(herb: JungleHerb): (log: (m: string) => void) => Promise<boolean> {
-    return async log => {
-        if (heldId(herb.id) > 0) {
-            return true;
-        }
-        const unid = Inventory.items().find(item => item.id === herb.unidId);
-        if (!unid) {
-            log(`no unidentified ${herb.name} in the pack`);
-            return false;
-        }
-        if (!(await unid.interact('Identify'))) {
-            return false;
-        }
-        return Execution.delayUntil(() => heldId(herb.id) > 0, 6000);
-    };
-}
+export { identifyHerb } from '../../exec/legs.js';

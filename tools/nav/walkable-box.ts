@@ -2,18 +2,11 @@
  *  Why: a stand the pack calls walkable can still sit where the live client refuses every click, and the first thing to check is which tiles the two disagree on. */
 
 //   bun tools/nav/walkable-box.ts --at 2854,2974,0 --radius 6 --to 2870,2971,0
+import { parseTile } from './probe.js';
 import { readCollisionPack } from '../lib/readCollisionPack.js';
 
 import { PathFinder, type NavPoint } from '#/bot/event/webwalk/PathFinder.js';
 import { loadDefaultNavEdges } from '#/bot/event/webwalk/loadTransportGraph.js';
-
-function parseTile(s: string): NavPoint {
-    const [x, z, level] = s.split(',').map(Number);
-    if ([x, z, level].some(n => Number.isNaN(n))) {
-        throw new Error(`bad tile ${s}`);
-    }
-    return { x: x!, z: z!, level: level! };
-}
 
 const args = process.argv.slice(2);
 let packPath = 'out/collision.lcnav.gz';

@@ -1,17 +1,15 @@
+import { questProgressAt, readQuestJournal } from '../journalReader.js';
 import { customStep, journalStep, waitStep } from '../engine/questSteps.js';
-import { Modals } from '../../../ui/widgets/Modals.js';
 import { normalizeJournal as normalize } from '../journalText.js';
-import { Execution } from '../../../execution/Execution.js';
 import { Game } from '../../../game/Game.js';
 import Tile from '../../../../geometry/Tile.js';
 import { Traversal } from '../../../walking/Traversal.js';
-import { Inventory } from '../../../inventory/Inventory.js';
-import { Quests } from '../../../ui/questlog/Quests.js';
 import { questRecord } from '../data/quests.js';
 import { ARDRIGAL, SNAKE_WEED, type JungleHerb } from '../data/jungleHerbs.js';
 import type { QuestModule, QuestProgress, QuestSnapshot, QuestStep } from '../engine/types.js';
+import { identifyHerb } from '../exec/legs.js';
 import { talkStrict } from '../exec/primitives.js';
-import { heldId, promptLoc, settleScene } from '../exec/prompts.js';
+import { heldId, promptLoc, promptTransition } from '../exec/prompts.js';
 import { QuestFood } from '../food.js';
 import { COIN_FLOAT, floatWithdraw } from '../engine/provisioning.js';
 
@@ -31,13 +29,11 @@ interface JunglePotionHerb extends JungleHerb {
 
 export const JUNGLE_HERBS: readonly JunglePotionHerb[] = [
     {
-        key: 'snake weed', name: SNAKE_WEED.name, id: SNAKE_WEED.id, unidId: SNAKE_WEED.unidId,
-        loc: SNAKE_WEED.loc, op: 'Search',
+        ...SNAKE_WEED, key: 'snake weed', op: 'Search',
         at: new Tile(2760, 3014, 0), stand: Tile.from(SNAKE_WEED.stand)
     },
     {
-        key: 'ardrigal', name: ARDRIGAL.name, id: ARDRIGAL.id, unidId: ARDRIGAL.unidId,
-        loc: ARDRIGAL.loc, op: 'Search',
+        ...ARDRIGAL, key: 'ardrigal', op: 'Search',
         // The palm is 2x2 over (2870-2871, 3115-3116); only its west side is open.
         at: new Tile(2870, 3115, 0), stand: Tile.from(ARDRIGAL.stand)
     },
@@ -137,14 +133,8 @@ export function parseJungleJournal(lines: readonly string[] | string): QuestProg
     return undefined;
 }
 
-export async function readJungleProgress(): Promise<QuestProgress | undefined> {
-    const status = Quests.status(JUNGLE_POTION_QUEST);
-    if (status === 'complete') return { stage: JP_STAGE.COMPLETE, flags: new Set() };
-    if (status === 'notStarted') return { stage: JP_STAGE.NOT_STARTED, flags: new Set() };
-    if (status !== 'inProgress') return undefined;
-    const progress = parseJungleJournal(await Quests.journal(JUNGLE_POTION_QUEST));
-    await Modals.closeIfOpen();
-    return progress;
+export function readJungleProgress(): Promise<QuestProgress | undefined> {
+    return readQuestJournal(JUNGLE_POTION_QUEST, JP_STAGE, parseJungleJournal, questProgressAt);
 }
 
 /** The cave mouth raises a message box first, then the yes/no prompt. */
@@ -152,7 +142,7 @@ export async function enterPothole(log: (m: string) => void): Promise<boolean> {
     if (inCaves(Game.tile())) {
         return true;
     }
-    const ok = await promptLoc(
+    return promptTransition(
         {
             name: POTHOLE_ENTRANCE.loc,
             op: POTHOLE_ENTRANCE.op,
@@ -162,10 +152,6 @@ export async function enterPothole(log: (m: string) => void): Promise<boolean> {
         },
         log
     );
-    if (ok) {
-        await settleScene();
-    }
-    return ok;
 }
 
 export async function leavePothole(log: (m: string) => void): Promise<boolean> {
@@ -175,7 +161,7 @@ export async function leavePothole(log: (m: string) => void): Promise<boolean> {
     if (!(await Traversal.walkResilient(POTHOLE_EXIT.stand, { radius: 2, attempts: 4, timeoutMs: 90_000, log }))) {
         return false;
     }
-    const ok = await promptLoc(
+    return promptTransition(
         {
             name: POTHOLE_EXIT.loc,
             op: POTHOLE_EXIT.op,
@@ -184,10 +170,6 @@ export async function leavePothole(log: (m: string) => void): Promise<boolean> {
         },
         log
     );
-    if (ok) {
-        await settleScene();
-    }
-    return ok;
 }
 
 function pickHerb(herb: JunglePotionHerb): (log: (m: string) => void) => Promise<boolean> {
@@ -211,23 +193,6 @@ function pickHerb(herb: JunglePotionHerb): (log: (m: string) => void) => Promise
             },
             log
         );
-    };
-}
-
-function identifyHerb(herb: JunglePotionHerb): (log: (m: string) => void) => Promise<boolean> {
-    return async log => {
-        if (heldId(herb.id) > 0) {
-            return true;
-        }
-        const unid = Inventory.items().find(item => item.id === herb.unidId);
-        if (!unid) {
-            log(`no unidentified ${herb.name} in the pack`);
-            return false;
-        }
-        if (!(await unid.interact('Identify'))) {
-            return false;
-        }
-        return Execution.delayUntil(() => heldId(herb.id) > 0, 6000);
     };
 }
 

@@ -38,8 +38,8 @@ export abstract class HuntingBot extends TaskBot {
     died = false;
     targetIdx: number | null = null;
 
-    private bankEmpty = false;
-    private supplyEmpty = false;
+    protected bankEmpty = false;
+    protected supplyEmpty = false;
 
     protected beginHunt(): void {
         this.startedAt = Date.now();

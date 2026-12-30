@@ -1,3 +1,4 @@
+import { walkTo } from '../../exec/legs.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Execution } from '../../../../execution/Execution.js';
@@ -5,21 +6,12 @@ import { Game } from '../../../../game/Game.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs } from '../../../../locs/Locs.js';
-import { Traversal } from '../../../../walking/Traversal.js';
 import type Tile from '../../../../../geometry/Tile.js';
 import { isUnderground, talkThrough, walkWithHops } from '../../exec/primitives.js';
 import { driveUntil, findSceneTarget } from '../../exec/prompts.js';
 import { CANNON_PARTS, CAVE_HOPS, DWARF_CHILD, MC_LOC, MC_OBJ, MC_TILE, RAILINGS } from './areas.js';
 
-const WALK = { attempts: 3, timeoutMs: 180_000 } as const;
-
-export async function walkTo(tile: Tile, radius: number, log: (m: string) => void): Promise<boolean> {
-    const here = Game.tile();
-    if (here && here.level === tile.level && tile.distanceTo(here) <= radius) {
-        return true;
-    }
-    return Traversal.walkResilient(tile, { ...WALK, radius, log });
-}
+export { walkTo };
 
 // Why: the content sets a `%mcannonmulti` bit and leaves the loc alone, so nothing in the scene tells a fixed railing from a broken one; the message is the only oracle.
 

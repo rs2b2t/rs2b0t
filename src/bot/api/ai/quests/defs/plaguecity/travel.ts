@@ -1,10 +1,8 @@
+import { locById, walkTo } from '../../exec/legs.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
 import { Game } from '../../../../game/Game.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
-import { Locs, type Loc } from '../../../../locs/Locs.js';
-import { Traversal } from '../../../../walking/Traversal.js';
-import type Tile from '../../../../../geometry/Tile.js';
 import { findSceneTarget, driveUntil, settleScene } from '../../exec/prompts.js';
 import { PC_ITEM, PC_LOC, PC_TILE, plagueArea, type PlagueArea } from './areas.js';
 
@@ -12,19 +10,7 @@ export function area(): PlagueArea {
     return plagueArea(Game.tile());
 }
 
-export function locById(ids: readonly number[] | number, op: string | null, within = 10): Loc | null {
-    const wanted = new Set(typeof ids === 'number' ? [ids] : ids);
-    const base = Locs.query().where(loc => wanted.has(loc.id));
-    return (op === null ? base : base.action(op)).within(within).nearest();
-}
-
-export async function walkTo(to: Tile, radius: number, log: (m: string) => void): Promise<boolean> {
-    const here = Game.tile();
-    if (here && here.level === to.level && to.distanceTo(here) <= radius) {
-        return true;
-    }
-    return Traversal.walkResilient(to, { radius, attempts: 3, timeoutMs: 180_000, log });
-}
+export { locById, walkTo };
 
 // Why: the garden dig hands the spade objbox before it teleports, so a plain tile poll times out while the crossing waits on a click nobody made.
 export async function arrive(want: PlagueArea, log: (m: string) => void, ms = 20_000): Promise<boolean> {
@@ -43,7 +29,7 @@ async function digIntoSewer(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     await settleScene();
-    const spade = Inventory.items().find(item => item.id === PC_ITEM.SPADE.id);
+    const spade = Inventory.first(PC_ITEM.SPADE.id);
     const patch = locById(PC_LOC.MUD_PATCH, null, 6);
     if (!spade || !patch) {
         log(`no ${spade ? 'Mud patch' : 'Spade'} for the dig into the sewer`);

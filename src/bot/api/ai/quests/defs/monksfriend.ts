@@ -1,5 +1,5 @@
+import { readQuestJournal } from '../journalReader.js';
 import { customStep, journalStep, talkTo, waitStep } from '../engine/questSteps.js';
-import { Modals } from '../../../ui/widgets/Modals.js';
 import { normalizeJournal as normalize } from '../journalText.js';
 // docs/QUESTS.md
 import Tile from '../../../../geometry/Tile.js';
@@ -100,14 +100,8 @@ export function parseMonksFriendJournal(lines: readonly string[] | string): numb
     return undefined;
 }
 
-export async function readMonksFriendStage(): Promise<number | undefined> {
-    const status = Quests.status(QUEST);
-    if (status === 'complete') return MF_STAGE.COMPLETE;
-    if (status === 'notStarted') return MF_STAGE.NOT_STARTED;
-    if (status !== 'inProgress') return undefined;
-    const stage = parseMonksFriendJournal(await Quests.journal(QUEST));
-    await Modals.closeIfOpen();
-    return stage;
+export function readMonksFriendStage(): Promise<number | undefined> {
+    return readQuestJournal(QUEST, MF_STAGE, parseMonksFriendJournal, stage => stage);
 }
 
 function inCave(tile: { x: number; z: number } | null | undefined): boolean {

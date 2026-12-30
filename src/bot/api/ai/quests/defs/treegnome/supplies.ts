@@ -1,5 +1,5 @@
+import { wearAvailable } from '../../exec/legs.js';
 import { foodForms } from '../../../../combat/food.js';
-import { Equipment } from '../../../../equipment/Equipment.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs } from '../../../../locs/Locs.js';
@@ -136,17 +136,6 @@ function plannedGear(snap: QuestSnapshot): string[] {
     return declared.filter(name => !unwearable.has(name.toLowerCase()) && !snap.worn.has(name.toLowerCase()));
 }
 
-async function wearAll(names: readonly string[], log: (m: string) => void): Promise<boolean> {
-    for (const name of names) {
-        if (Equipment.contains(name) || (await Equipment.equip(name))) {
-            continue;
-        }
-        log(`cannot wear ${name} — level or quest requirement; moving on without it`);
-        unwearable.add(name.toLowerCase());
-    }
-    return true;
-}
-
 /** Wield the best melee kit the bank and pack can offer, or null when dressed. */
 export function armForTheWarlord(snap: QuestSnapshot): QuestStep | null {
     if (snap.bankKnown !== true) {
@@ -160,5 +149,5 @@ export function armForTheWarlord(snap: QuestSnapshot): QuestStep | null {
     if (missing.length > 0) {
         return { kind: 'withdraw', items: missing.map(name => ({ name, qty: 1 })), bank: TG_TILE.BANK };
     }
-    return { kind: 'custom', name: `wear ${wanted.join(', ')}`, run: log => wearAll(wanted, log) };
+    return { kind: 'custom', name: `wear ${wanted.join(', ')}`, run: log => wearAvailable(wanted, log, unwearable) };
 }

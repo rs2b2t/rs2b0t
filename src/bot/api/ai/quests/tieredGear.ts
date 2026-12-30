@@ -2,11 +2,18 @@ import type { QuestSnapshot } from './engine/types.js';
 
 const TIERS = ['rune', 'adamant', 'mithril', 'black', 'steel', 'iron', 'bronze'] as const;
 
-function bestForSlot(snap: QuestSnapshot, kinds: readonly string[], unwearable: ReadonlySet<string>): string | null {
+export const ARMOUR_SLOTS = [
+    ['chainbody', 'platebody'],
+    ['platelegs', 'plateskirt'],
+    ['full helm', 'med helm'],
+    ['kiteshield', 'sq shield']
+] as const;
+
+function bestForSlot(snap: QuestSnapshot, kinds: readonly string[], unwearable?: ReadonlySet<string>): string | null {
     for (const tier of TIERS) {
         for (const kind of kinds) {
             const name = `${tier} ${kind}`;
-            if (unwearable.has(name)) continue;
+            if (unwearable?.has(name)) continue;
             if ((snap.bank?.get(name) ?? 0) > 0 || (snap.inv.get(name) ?? 0) > 0) {
                 return name[0]!.toUpperCase() + name.slice(1);
             }
@@ -18,7 +25,7 @@ function bestForSlot(snap: QuestSnapshot, kinds: readonly string[], unwearable: 
 export function selectTieredGear(
     snap: QuestSnapshot,
     slots: readonly (readonly string[])[],
-    unwearable: ReadonlySet<string>
+    unwearable?: ReadonlySet<string>
 ): string[] {
     const wanted: string[] = [];
     const worn = [...snap.worn];

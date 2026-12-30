@@ -22,9 +22,9 @@ import { GroundItems } from '../../api/grounditems/GroundItems.js';
 import { Npcs, type Npc } from '../../api/npcs/Npcs.js';
 import { matchesEntityName } from '../../api/query/Query.js';
 import type { SettingsSchema } from '../../runtime/Settings.js';
-import { countMatching, matchesAny, shouldBank, shouldEat, shouldPanic, slotsMatching } from '../../api/inventory/packRules.js';
-import { foodHealAmount } from '../../api/combat/food.js';
-import { needsCakeRestock, stealCakes } from '../../api/thieving/CakeStall.js';
+import { countMatching, matchesAny, shouldBank, shouldPanic, slotsMatching } from '../../api/inventory/packRules.js';
+import { EatFood, needEat } from '../../api/thieving/EatFood.js';
+import { carriedCakes as foodCount, needsCakeRestock, stealCakes } from '../../api/thieving/CakeStall.js';
 import { CAKE_ITEMS } from '../../api/thieving/cakeStallData.js';
 import { SolveClue } from '../../api/ai/clues/SolveClue.js';
 import { paintClueProgress } from '../../api/ai/clues/cluePaint.js';
@@ -73,23 +73,6 @@ let BANK_AT = 12;
 let BANK_COMMON = true;
 let COMBAT_STYLE: MeleeCombatStyle = 'strength';
 let SOLVE_CLUES = true;
-
-function foodCount(): number {
-    return countMatching(Inventory.items(), FOOD);
-}
-
-function needEat(): boolean {
-    const item = Inventory.items().find(i => matchesAny(i.name, FOOD));
-    if (!item || foodCount() <= 0) {
-        return false;
-    }
-    return shouldEat(
-        Skills.effective('hitpoints'),
-        Skills.level('hitpoints'),
-        foodHealAmount(item.name ?? FOOD[0] ?? 'Cake'),
-        foodCount()
-    );
-}
 
 function lootSlots(): number {
     return slotsMatching(Inventory.items(), LOOT);
@@ -142,17 +125,8 @@ export default class ArdyFighter extends TaskBot {
             weaponName: () => weapon,
             enabled: () => SOLVE_CLUES
         });
-        Sustain.set(async () => {
-            if (needEat()) {
-                const food = Inventory.items().find(i => matchesAny(i.name, FOOD));
-                if (food) {
-                    const before = Skills.effective('hitpoints');
-                    if (await food.interact('Eat')) {
-                        await Execution.delayUntil(() => Skills.effective('hitpoints') > before, 3000);
-                    }
-                }
-            }
-        });
+        const eat = new EatFood(this);
+        Sustain.set(() => eat.sustain());
 
         if (Skills.level('thieving') < 5) {
             this.log(`ArdyFighter needs Thieving 5 for the Baker's stall (have ${Skills.level('thieving')}), stopping.`);
@@ -164,18 +138,13 @@ export default class ArdyFighter extends TaskBot {
 
         this.log(`ArdyFighter starting, anchor ${ANCHOR} r${LEASH}, target '${TARGET}', stall via shared driver, bank ${BANK_STAND}`);
 
-        this.on('chat.message', e => {
-            if (/oh dear.*you are dead/i.test(e.text)) {
-                this.died = true;
-            }
-        });
-
         this.add(
             new ContinueDialog(),
             new DeathRecovery(this, {
                 anchor: ANCHOR,
                 radius: 6,
                 onDeath: () => {
+                    this.died = true;
                     this.setStatus('died, recovering');
                     this.countDeath();
                     this.solveClue?.noteDeath();
@@ -186,7 +155,7 @@ export default class ArdyFighter extends TaskBot {
                 }
             }),
             new LootDrops(this),
-            new EatFood(this),
+            eat,
             new PanicRetreat(this),
             this.solveClue!,
             new PeriodicBank({
@@ -291,38 +260,6 @@ class ReturnToAnchor implements Task {
     }
 }
 
-class EatFood implements Task {
-    constructor(private bot: ArdyFighter) {}
-
-    validate(): boolean {
-        return needEat();
-    }
-
-    async execute(): Promise<void> {
-        for (let bite = 0; bite < 28; bite++) {
-            if (this.bot.died || ChatDialog.canContinue() || EventSignal.pending()) {
-                return;
-            }
-            if (!needEat()) {
-                return;
-            }
-            const food = Inventory.items().find(i => matchesAny(i.name, FOOD));
-            if (!food) {
-                return;
-            }
-            this.bot.setStatus(`eating ${food.name} (${Math.round(Skills.hpFraction() * 100)}% hp)`);
-            const before = Skills.effective('hitpoints');
-            if (!(await food.interact('Eat'))) {
-                return;
-            }
-            await Execution.delayUntil(() => Skills.effective('hitpoints') > before || foodCount() === 0, 3000);
-            if (Skills.effective('hitpoints') > before) {
-                this.bot.countEat();
-            }
-        }
-    }
-}
-
 class RestockCakes implements Task {
     constructor(private bot: ArdyFighter) {}
 
@@ -335,7 +272,7 @@ class RestockCakes implements Task {
         await stealCakes({
             fillTo: FOOD_TARGET,
             abort: () => EventSignal.pending() || this.bot.died || ChatDialog.canContinue(),
-            shouldEat: () => needEat(),
+            shouldEat: needEat,
             setStatus: s => this.bot.setStatus(s),
             log: m => this.bot.log(m),
             onSteal: () => this.bot.countSteal()

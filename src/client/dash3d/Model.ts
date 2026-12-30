@@ -1937,10 +1937,7 @@ export default class Model extends ModelSource {
 
                 const faces: Int32Array = Model.tmpDepthFaces[depth];
                 for (let f: number = 0; f < count; f++) {
-                    try {
-                        this.render3(faces[f]);
-                    } catch (_e) {
-                    }
+                    this.drawFace(faces[f]);
                 }
             }
 
@@ -1981,130 +1978,41 @@ export default class Model extends ModelSource {
             }
         }
 
-        let averagePriorityDepthSum1_2: number = 0;
-        if (Model.tmpPriorityFaceCount[1] > 0 || Model.tmpPriorityFaceCount[2] > 0) {
-            averagePriorityDepthSum1_2 = ((Model.tmpPriorityDepthSum[1] + Model.tmpPriorityDepthSum[2]) / (Model.tmpPriorityFaceCount[1] + Model.tmpPriorityFaceCount[2])) | 0;
-        }
+        const counts = Model.tmpPriorityFaceCount;
+        let special = 10;
+        let next = 0;
+        for (let priority = 0; priority <= 10; priority++) {
+            let threshold = Infinity;
+            if (priority === 0) threshold = Model.averageDepth(1, 2);
+            if (priority === 3) threshold = Model.averageDepth(3, 4);
+            if (priority === 5) threshold = Model.averageDepth(6, 8);
+            if (priority === 10) threshold = -1;
 
-        let averagePriorityDepthSum3_4: number = 0;
-        if (Model.tmpPriorityFaceCount[3] > 0 || Model.tmpPriorityFaceCount[4] > 0) {
-            averagePriorityDepthSum3_4 = ((Model.tmpPriorityDepthSum[3] + Model.tmpPriorityDepthSum[4]) / (Model.tmpPriorityFaceCount[3] + Model.tmpPriorityFaceCount[4])) | 0;
-        }
-
-        let averagePriorityDepthSum6_8: number = 0;
-        if (Model.tmpPriorityFaceCount[6] > 0 || Model.tmpPriorityFaceCount[8] > 0) {
-            averagePriorityDepthSum6_8 = ((Model.tmpPriorityDepthSum[6] + Model.tmpPriorityDepthSum[8]) / (Model.tmpPriorityFaceCount[6] + Model.tmpPriorityFaceCount[8])) | 0;
-        }
-
-        let priorityFace: number = 0;
-        let priorityFaceCount: number = Model.tmpPriorityFaceCount[10];
-
-        let priorityFaces: Int32Array = Model.tmpPriorityFaces[10];
-        let priorityFaceDepths: Int32Array | null = Model.tmpPriority10FaceDepth;
-        if (priorityFace === priorityFaceCount) {
-            priorityFace = 0;
-            priorityFaceCount = Model.tmpPriorityFaceCount[11];
-            priorityFaces = Model.tmpPriorityFaces[11];
-            priorityFaceDepths = Model.tmpPriority11FaceDepth;
-        }
-
-        let priorityDepth: number;
-        if (priorityFace < priorityFaceCount && priorityFaceDepths) {
-            priorityDepth = priorityFaceDepths[priorityFace];
-        } else {
-            priorityDepth = -1000;
-        }
-
-        for (let priority: number = 0; priority < 10; priority++) {
-            while (priority === 0 && priorityDepth > averagePriorityDepthSum1_2) {
-                try {
-                    this.render3(priorityFaces[priorityFace++]);
-
-                    if (priorityFace === priorityFaceCount && priorityFaces !== Model.tmpPriorityFaces[11]) {
-                        priorityFace = 0;
-                        priorityFaceCount = Model.tmpPriorityFaceCount[11];
-                        priorityFaces = Model.tmpPriorityFaces[11];
-                        priorityFaceDepths = Model.tmpPriority11FaceDepth;
-                    }
-
-                    if (priorityFace < priorityFaceCount && priorityFaceDepths) {
-                        priorityDepth = priorityFaceDepths[priorityFace];
-                    } else {
-                        priorityDepth = -1000;
-                    }
-                } catch (_e) {
+            while (special <= 11) {
+                if (next === counts[special]) {
+                    special++;
+                    next = 0;
+                    continue;
                 }
+                const depths = special === 10 ? Model.tmpPriority10FaceDepth : Model.tmpPriority11FaceDepth;
+                if (depths[next] <= threshold) break;
+                this.drawFace(Model.tmpPriorityFaces[special][next++]);
             }
-
-            while (priority === 3 && priorityDepth > averagePriorityDepthSum3_4) {
-                try {
-                    this.render3(priorityFaces[priorityFace++]);
-
-                    if (priorityFace === priorityFaceCount && priorityFaces !== Model.tmpPriorityFaces[11]) {
-                        priorityFace = 0;
-                        priorityFaceCount = Model.tmpPriorityFaceCount[11];
-                        priorityFaces = Model.tmpPriorityFaces[11];
-                        priorityFaceDepths = Model.tmpPriority11FaceDepth;
-                    }
-
-                    if (priorityFace < priorityFaceCount && priorityFaceDepths) {
-                        priorityDepth = priorityFaceDepths[priorityFace];
-                    } else {
-                        priorityDepth = -1000;
-                    }
-                } catch (_e) {
-                }
-            }
-
-            while (priority === 5 && priorityDepth > averagePriorityDepthSum6_8) {
-                try {
-                    this.render3(priorityFaces[priorityFace++]);
-
-                    if (priorityFace === priorityFaceCount && priorityFaces !== Model.tmpPriorityFaces[11]) {
-                        priorityFace = 0;
-                        priorityFaceCount = Model.tmpPriorityFaceCount[11];
-                        priorityFaces = Model.tmpPriorityFaces[11];
-                        priorityFaceDepths = Model.tmpPriority11FaceDepth;
-                    }
-
-                    if (priorityFace < priorityFaceCount && priorityFaceDepths) {
-                        priorityDepth = priorityFaceDepths[priorityFace];
-                    } else {
-                        priorityDepth = -1000;
-                    }
-                } catch (_e) {
-                }
-            }
-
-            const count: number = Model.tmpPriorityFaceCount[priority];
-            const faces: Int32Array = Model.tmpPriorityFaces[priority];
-
-            for (let i: number = 0; i < count; i++) {
-                try {
-                    this.render3(faces[i]);
-                } catch (_e) {
-                }
-            }
+            if (priority === 10) break;
+            const faces = Model.tmpPriorityFaces[priority];
+            for (let i = 0; i < counts[priority]; i++) this.drawFace(faces[i]);
         }
+    }
 
-        while (priorityDepth !== -1000) {
-            try {
-                this.render3(priorityFaces[priorityFace++]);
+    private static averageDepth(a: number, b: number): number {
+        const count = Model.tmpPriorityFaceCount[a] + Model.tmpPriorityFaceCount[b];
+        return count ? ((Model.tmpPriorityDepthSum[a] + Model.tmpPriorityDepthSum[b]) / count) | 0 : 0;
+    }
 
-                if (priorityFace === priorityFaceCount && priorityFaces !== Model.tmpPriorityFaces[11]) {
-                    priorityFace = 0;
-                    priorityFaces = Model.tmpPriorityFaces[11];
-                    priorityFaceCount = Model.tmpPriorityFaceCount[11];
-                    priorityFaceDepths = Model.tmpPriority11FaceDepth;
-                }
-
-                if (priorityFace < priorityFaceCount && priorityFaceDepths) {
-                    priorityDepth = priorityFaceDepths[priorityFace];
-                } else {
-                    priorityDepth = -1000;
-                }
-            } catch (_e) {
-            }
+    private drawFace(face: number): void {
+        try {
+            this.render3(face);
+        } catch (_e) {
         }
     }
 
@@ -2122,317 +2030,91 @@ export default class Model extends ModelSource {
             Pix3D.hclip = Model.faceClippedX[face];
         }
 
-        if (!this.faceAlpha) {
-            Pix3D.trans = 0;
-        } else {
-            Pix3D.trans = this.faceAlpha[face];
-        }
-
-        let type: number;
-        if (!this.faceRenderType) {
-            type = 0;
-        } else {
-            type = this.faceRenderType[face] & 0x3;
-        }
-
-        if (type === 0) {
-            Pix3D.gouraudTriangle(
-                Model.vertexScreenX[a], Model.vertexScreenX[b], Model.vertexScreenX[c],
-                Model.vertexScreenY[a], Model.vertexScreenY[b], Model.vertexScreenY[c],
-                this.faceColourA![face], this.faceColourB![face], this.faceColourC![face]
-            );
-        } else if (type === 1) {
-            Pix3D.flatTriangle(
-                Model.vertexScreenX[a], Model.vertexScreenX[b], Model.vertexScreenX[c],
-                Model.vertexScreenY[a], Model.vertexScreenY[b], Model.vertexScreenY[c],
-                Pix3D.colourTable[this.faceColourA![face]]
-            );
-        } else if (type === 2) {
-            const texturedFace: number = this.faceRenderType![face] >> 2;
-            const tA: number = this.faceTextureP![texturedFace];
-            const tB: number = this.faceTextureM![texturedFace];
-            const tC: number = this.faceTextureN![texturedFace];
-
-            Pix3D.textureTriangle(
-                Model.vertexScreenX[a], Model.vertexScreenX[b], Model.vertexScreenX[c],
-                Model.vertexScreenY[a], Model.vertexScreenY[b], Model.vertexScreenY[c],
-                this.faceColourA![face], this.faceColourB![face], this.faceColourC![face],
-                Model.vertexViewSpaceX[tA], Model.vertexViewSpaceY[tA], Model.vertexViewSpaceZ[tA],
-                Model.vertexViewSpaceX[tB], Model.vertexViewSpaceX[tC],
-                Model.vertexViewSpaceY[tB], Model.vertexViewSpaceY[tC],
-                Model.vertexViewSpaceZ[tB], Model.vertexViewSpaceZ[tC],
-                this.faceColour![face]
-            );
-        } else if (type === 3) {
-            const texturedFace: number = this.faceRenderType![face] >> 2;
-            const tA: number = this.faceTextureP![texturedFace];
-            const tB: number = this.faceTextureM![texturedFace];
-            const tC: number = this.faceTextureN![texturedFace];
-
-            Pix3D.textureTriangle(
-                Model.vertexScreenX[a], Model.vertexScreenX[b], Model.vertexScreenX[c],
-                Model.vertexScreenY[a], Model.vertexScreenY[b], Model.vertexScreenY[c],
-                this.faceColourA![face], this.faceColourA![face], this.faceColourA![face],
-                Model.vertexViewSpaceX[tA], Model.vertexViewSpaceY[tA], Model.vertexViewSpaceZ[tA],
-                Model.vertexViewSpaceX[tB], Model.vertexViewSpaceX[tC],
-                Model.vertexViewSpaceY[tB], Model.vertexViewSpaceY[tC],
-                Model.vertexViewSpaceZ[tB], Model.vertexViewSpaceZ[tC],
-                this.faceColour![face]
-            );
-        }
+        Pix3D.trans = this.faceAlpha ? this.faceAlpha[face] : 0;
+        this.drawTriangle(face, Model.vertexScreenX, Model.vertexScreenY, a, b, c);
     }
 
-    private render3ZClip(face: number): void {
-        let elements: number = 0;
-
-        const centerX: number = Pix3D.originX;
-        const centerY: number = Pix3D.originY;
-
-        const a: number = this.faceVertexA![face];
-        const b: number = this.faceVertexB![face];
-        const c: number = this.faceVertexC![face];
-
-        const zA: number = Model.vertexViewSpaceZ[a];
-        const zB: number = Model.vertexViewSpaceZ[b];
-        const zC: number = Model.vertexViewSpaceZ[c];
-
-        if (zA >= 50) {
-            Model.clippedX[elements] = Model.vertexScreenX[a];
-            Model.clippedY[elements] = Model.vertexScreenY[a];
-            Model.clippedColour[elements++] = this.faceColourA![face];
-        } else {
-            const xA: number = Model.vertexViewSpaceX[a];
-            const yA: number = Model.vertexViewSpaceY[a];
-            const colourA: number = this.faceColourA![face];
-
-            if (zC >= 50) {
-                const scalar: number = (50 - zA) * Pix3D.divTable2[zC - zA];
-                Model.clippedX[elements] = centerX + ((((xA + (((Model.vertexViewSpaceX[c] - xA) * scalar) >> 16)) << 9) / 50) | 0);
-                Model.clippedY[elements] = centerY + ((((yA + (((Model.vertexViewSpaceY[c] - yA) * scalar) >> 16)) << 9) / 50) | 0);
-                Model.clippedColour[elements++] = colourA + (((this.faceColourC![face] - colourA) * scalar) >> 16);
-            }
-
-            if (zB >= 50) {
-                const scalar: number = (50 - zA) * Pix3D.divTable2[zB - zA];
-                Model.clippedX[elements] = centerX + ((((xA + (((Model.vertexViewSpaceX[b] - xA) * scalar) >> 16)) << 9) / 50) | 0);
-                Model.clippedY[elements] = centerY + ((((yA + (((Model.vertexViewSpaceY[b] - yA) * scalar) >> 16)) << 9) / 50) | 0);
-                Model.clippedColour[elements++] = colourA + (((this.faceColourB![face] - colourA) * scalar) >> 16);
-            }
-        }
-
-        if (zB >= 50) {
-            Model.clippedX[elements] = Model.vertexScreenX[b];
-            Model.clippedY[elements] = Model.vertexScreenY[b];
-            Model.clippedColour[elements++] = this.faceColourB![face];
-        } else {
-            const xB: number = Model.vertexViewSpaceX[b];
-            const yB: number = Model.vertexViewSpaceY[b];
-            const colourB: number = this.faceColourB![face];
-
-            if (zA >= 50) {
-                const scalar: number = (50 - zB) * Pix3D.divTable2[zA - zB];
-                Model.clippedX[elements] = centerX + ((((xB + (((Model.vertexViewSpaceX[a] - xB) * scalar) >> 16)) << 9) / 50) | 0);
-                Model.clippedY[elements] = centerY + ((((yB + (((Model.vertexViewSpaceY[a] - yB) * scalar) >> 16)) << 9) / 50) | 0);
-                Model.clippedColour[elements++] = colourB + (((this.faceColourA![face] - colourB) * scalar) >> 16);
-            }
-
-            if (zC >= 50) {
-                const scalar: number = (50 - zB) * Pix3D.divTable2[zC - zB];
-                Model.clippedX[elements] = centerX + ((((xB + (((Model.vertexViewSpaceX[c] - xB) * scalar) >> 16)) << 9) / 50) | 0);
-                Model.clippedY[elements] = centerY + ((((yB + (((Model.vertexViewSpaceY[c] - yB) * scalar) >> 16)) << 9) / 50) | 0);
-                Model.clippedColour[elements++] = colourB + (((this.faceColourC![face] - colourB) * scalar) >> 16);
-            }
-        }
-
-        if (zC >= 50) {
-            Model.clippedX[elements] = Model.vertexScreenX[c];
-            Model.clippedY[elements] = Model.vertexScreenY[c];
-            Model.clippedColour[elements++] = this.faceColourC![face];
-        } else {
-            const xC: number = Model.vertexViewSpaceX[c];
-            const yC: number = Model.vertexViewSpaceY[c];
-            const colourC: number = this.faceColourC![face];
-
-            if (zB >= 50) {
-                const scalar: number = (50 - zC) * Pix3D.divTable2[zB - zC];
-                Model.clippedX[elements] = centerX + ((((xC + (((Model.vertexViewSpaceX[b] - xC) * scalar) >> 16)) << 9) / 50) | 0);
-                Model.clippedY[elements] = centerY + ((((yC + (((Model.vertexViewSpaceY[b] - yC) * scalar) >> 16)) << 9) / 50) | 0);
-                Model.clippedColour[elements++] = colourC + (((this.faceColourB![face] - colourC) * scalar) >> 16);
-            }
-
-            if (zA >= 50) {
-                const scalar: number = (50 - zC) * Pix3D.divTable2[zA - zC];
-                Model.clippedX[elements] = centerX + ((((xC + (((Model.vertexViewSpaceX[a] - xC) * scalar) >> 16)) << 9) / 50) | 0);
-                Model.clippedY[elements] = centerY + ((((yC + (((Model.vertexViewSpaceY[a] - yC) * scalar) >> 16)) << 9) / 50) | 0);
-                Model.clippedColour[elements++] = colourC + (((this.faceColourA![face] - colourC) * scalar) >> 16);
-            }
-        }
-
-        const x0: number = Model.clippedX[0];
-        const x1: number = Model.clippedX[1];
-        const x2: number = Model.clippedX[2];
-        const y0: number = Model.clippedY[0];
-        const y1: number = Model.clippedY[1];
-        const y2: number = Model.clippedY[2];
-
-        if ((x0 - x1) * (y2 - y1) - (y0 - y1) * (x2 - x1) <= 0) {
+    private drawTriangle(face: number, x: Int32Array, y: Int32Array, a: number, b: number, c: number, clipped?: Int32Array): void {
+        const type = this.faceRenderType ? this.faceRenderType[face] & 3 : 0;
+        if (type === 1) {
+            if (this.faceColourA) Pix3D.flatTriangle(x[a], x[b], x[c], y[a], y[b], y[c], Pix3D.colourTable[this.faceColourA[face]]);
             return;
         }
 
+        let colourA = this.faceColourA![face];
+        let colourB = colourA;
+        let colourC = colourA;
+        if (type !== 3) {
+            colourA = clipped ? clipped[a] : colourA;
+            colourB = clipped ? clipped[b] : this.faceColourB![face];
+            colourC = clipped ? clipped[c] : this.faceColourC![face];
+        }
+        if (type === 0) {
+            Pix3D.gouraudTriangle(x[a], x[b], x[c], y[a], y[b], y[c], colourA, colourB, colourC);
+            return;
+        }
+
+        const texture = this.faceRenderType![face] >> 2;
+        const tA = this.faceTextureP![texture];
+        const tB = this.faceTextureM![texture];
+        const tC = this.faceTextureN![texture];
+        Pix3D.textureTriangle(
+            x[a], x[b], x[c], y[a], y[b], y[c], colourA, colourB, colourC,
+            Model.vertexViewSpaceX[tA], Model.vertexViewSpaceY[tA], Model.vertexViewSpaceZ[tA],
+            Model.vertexViewSpaceX[tB], Model.vertexViewSpaceX[tC],
+            Model.vertexViewSpaceY[tB], Model.vertexViewSpaceY[tC],
+            Model.vertexViewSpaceZ[tB], Model.vertexViewSpaceZ[tC],
+            this.faceColour![face]
+        );
+    }
+
+    private static clipEdge(index: number, from: number, to: number, colour: number, endColour: number): number {
+        const z = Model.vertexViewSpaceZ[from];
+        const endZ = Model.vertexViewSpaceZ[to];
+        if (endZ < 50) return index;
+        const scalar = (50 - z) * Pix3D.divTable2[endZ - z];
+        const x = Model.vertexViewSpaceX[from];
+        const y = Model.vertexViewSpaceY[from];
+        const edgeX = x + (((Model.vertexViewSpaceX[to] - x) * scalar) >> 16);
+        const edgeY = y + (((Model.vertexViewSpaceY[to] - y) * scalar) >> 16);
+        Model.clippedX[index] = Pix3D.originX + (((edgeX << 9) / 50) | 0);
+        Model.clippedY[index] = Pix3D.originY + (((edgeY << 9) / 50) | 0);
+        Model.clippedColour[index] = colour + (((endColour - colour) * scalar) >> 16);
+        return index + 1;
+    }
+
+    private static clipVertex(index: number, vertex: number, prev: number, next: number, colour: number, prevColour: number, nextColour: number): number {
+        if (Model.vertexViewSpaceZ[vertex] >= 50) {
+            Model.clippedX[index] = Model.vertexScreenX[vertex];
+            Model.clippedY[index] = Model.vertexScreenY[vertex];
+            Model.clippedColour[index] = colour;
+            return index + 1;
+        }
+        index = Model.clipEdge(index, vertex, prev, colour, prevColour);
+        return Model.clipEdge(index, vertex, next, colour, nextColour);
+    }
+
+    private render3ZClip(face: number): void {
+        const a = this.faceVertexA![face];
+        const b = this.faceVertexB![face];
+        const c = this.faceVertexC![face];
+        const ca = this.faceColourA![face];
+        const cb = this.faceColourB![face];
+        const cc = this.faceColourC![face];
+        let count = Model.clipVertex(0, a, c, b, ca, cc, cb);
+        count = Model.clipVertex(count, b, a, c, cb, ca, cc);
+        count = Model.clipVertex(count, c, b, a, cc, cb, ca);
+
+        const x = Model.clippedX;
+        const y = Model.clippedY;
+        if (count < 3 || (x[0] - x[1]) * (y[2] - y[1]) - (y[0] - y[1]) * (x[2] - x[1]) <= 0) return;
+
         Pix3D.hclip = false;
-
-        if (elements === 3) {
-            if (x0 < 0 || x1 < 0 || x2 < 0 || x0 > Pix2D.sizeX || x1 > Pix2D.sizeX || x2 > Pix2D.sizeX) {
-                Pix3D.hclip = true;
-            }
-
-            let type: number;
-            if (!this.faceRenderType) {
-                type = 0;
-            } else {
-                type = this.faceRenderType[face] & 0x3;
-            }
-
-            if (type === 0) {
-                Pix3D.gouraudTriangle(
-                    x0, x1, x2,
-                    y0, y1, y2,
-                    Model.clippedColour[0], Model.clippedColour[1], Model.clippedColour[2]
-                );
-            } else if (type === 1 && this.faceColourA) {
-                Pix3D.flatTriangle(
-                    x0, x1, x2,
-                    y0, y1, y2,
-                    Pix3D.colourTable[this.faceColourA[face]]
-                );
-            } else if (type === 2) {
-                const texturedFace: number = this.faceRenderType![face] >> 2;
-                const tA: number = this.faceTextureP![texturedFace];
-                const tB: number = this.faceTextureM![texturedFace];
-                const tC: number = this.faceTextureN![texturedFace];
-
-                Pix3D.textureTriangle(
-                    x0, x1, x2,
-                    y0, y1, y2,
-                    Model.clippedColour[0], Model.clippedColour[1], Model.clippedColour[2],
-                    Model.vertexViewSpaceX[tA], Model.vertexViewSpaceY[tA], Model.vertexViewSpaceZ[tA],
-                    Model.vertexViewSpaceX[tB], Model.vertexViewSpaceX[tC],
-                    Model.vertexViewSpaceY[tB], Model.vertexViewSpaceY[tC],
-                    Model.vertexViewSpaceZ[tB], Model.vertexViewSpaceZ[tC],
-                    this.faceColour![face]
-                );
-            } else if (type === 3) {
-                const texturedFace: number = this.faceRenderType![face] >> 2;
-                const tA: number = this.faceTextureP![texturedFace];
-                const tB: number = this.faceTextureM![texturedFace];
-                const tC: number = this.faceTextureN![texturedFace];
-
-                Pix3D.textureTriangle(
-                    x0, x1, x2,
-                    y0, y1, y2,
-                    this.faceColourA![face], this.faceColourA![face], this.faceColourA![face],
-                    Model.vertexViewSpaceX[tA], Model.vertexViewSpaceY[tA], Model.vertexViewSpaceZ[tA],
-                    Model.vertexViewSpaceX[tB], Model.vertexViewSpaceX[tC],
-                    Model.vertexViewSpaceY[tB], Model.vertexViewSpaceY[tC],
-                    Model.vertexViewSpaceZ[tB], Model.vertexViewSpaceZ[tC],
-                    this.faceColour![face]
-                );
-            }
-        } else if (elements === 4) {
-            if (x0 < 0 || x1 < 0 || x2 < 0 || x0 > Pix2D.sizeX || x1 > Pix2D.sizeX || x2 > Pix2D.sizeX || Model.clippedX[3] < 0 || Model.clippedX[3] > Pix2D.sizeX) {
-                Pix3D.hclip = true;
-            }
-
-            let type: number;
-            if (!this.faceRenderType) {
-                type = 0;
-            } else {
-                type = this.faceRenderType[face] & 0x3;
-            }
-
-            if (type === 0) {
-                Pix3D.gouraudTriangle(
-                    x0, x1, x2,
-                    y0, y1, y2,
-                    Model.clippedColour[0], Model.clippedColour[1], Model.clippedColour[2]
-                );
-
-                Pix3D.gouraudTriangle(
-                    x0, x2, Model.clippedX[3],
-                    y0, y2, Model.clippedY[3],
-                    Model.clippedColour[0], Model.clippedColour[2], Model.clippedColour[3]
-                );
-            } else if (type === 1) {
-                if (this.faceColourA) {
-                    const colour: number = Pix3D.colourTable[this.faceColourA[face]];
-
-                    Pix3D.flatTriangle(
-                        x0, x1, x2,
-                        y0, y1, y2,
-                        colour
-                    );
-
-                    Pix3D.flatTriangle(
-                        x0, x2, Model.clippedX[3],
-                        y0, y2, Model.clippedY[3],
-                        colour
-                    );
-                }
-            } else if (type === 2) {
-                const texturedFace: number = this.faceRenderType![face] >> 2;
-                const tA: number = this.faceTextureP![texturedFace];
-                const tB: number = this.faceTextureM![texturedFace];
-                const tC: number = this.faceTextureN![texturedFace];
-
-                Pix3D.textureTriangle(
-                    x0, x1, x2,
-                    y0, y1, y2,
-                    Model.clippedColour[0], Model.clippedColour[1], Model.clippedColour[2],
-                    Model.vertexViewSpaceX[tA], Model.vertexViewSpaceY[tA], Model.vertexViewSpaceZ[tA],
-                    Model.vertexViewSpaceX[tB], Model.vertexViewSpaceX[tC],
-                    Model.vertexViewSpaceY[tB], Model.vertexViewSpaceY[tC],
-                    Model.vertexViewSpaceZ[tB], Model.vertexViewSpaceZ[tC],
-                    this.faceColour![face]
-                );
-
-                Pix3D.textureTriangle(
-                    x0, x2, Model.clippedX[3],
-                    y0, y2, Model.clippedY[3],
-                    Model.clippedColour[0], Model.clippedColour[2], Model.clippedColour[3],
-                    Model.vertexViewSpaceX[tA], Model.vertexViewSpaceY[tA], Model.vertexViewSpaceZ[tA],
-                    Model.vertexViewSpaceX[tB], Model.vertexViewSpaceX[tC],
-                    Model.vertexViewSpaceY[tB], Model.vertexViewSpaceY[tC],
-                    Model.vertexViewSpaceZ[tB], Model.vertexViewSpaceZ[tC],
-                    this.faceColour![face]
-                );
-            } else if (type === 3) {
-                const texturedFace: number = this.faceRenderType![face] >> 2;
-                const tA: number = this.faceTextureP![texturedFace];
-                const tB: number = this.faceTextureM![texturedFace];
-                const tC: number = this.faceTextureN![texturedFace];
-
-                Pix3D.textureTriangle(
-                    x0, x1, x2,
-                    y0, y1, y2,
-                    this.faceColourA![face], this.faceColourA![face], this.faceColourA![face],
-                    Model.vertexViewSpaceX[tA], Model.vertexViewSpaceY[tA], Model.vertexViewSpaceZ[tA],
-                    Model.vertexViewSpaceX[tB], Model.vertexViewSpaceX[tC],
-                    Model.vertexViewSpaceY[tB], Model.vertexViewSpaceY[tC],
-                    Model.vertexViewSpaceZ[tB], Model.vertexViewSpaceZ[tC],
-                    this.faceColour![face]
-                );
-
-                Pix3D.textureTriangle(
-                    x0, x2, Model.clippedX[3],
-                    y0, y2, Model.clippedY[3],
-                    this.faceColourA![face], this.faceColourA![face], this.faceColourA![face],
-                    Model.vertexViewSpaceX[tA], Model.vertexViewSpaceY[tA], Model.vertexViewSpaceZ[tA],
-                    Model.vertexViewSpaceX[tB], Model.vertexViewSpaceX[tC],
-                    Model.vertexViewSpaceY[tB], Model.vertexViewSpaceY[tC],
-                    Model.vertexViewSpaceZ[tB], Model.vertexViewSpaceZ[tC],
-                    this.faceColour![face]
-                );
-            }
+        for (let i = 0; i < count; i++) {
+            if (x[i] < 0 || x[i] > Pix2D.sizeX) Pix3D.hclip = true;
+        }
+        for (let i = 2; i < count; i++) {
+            this.drawTriangle(face, x, y, 0, i - 1, i, Model.clippedColour);
         }
     }
 

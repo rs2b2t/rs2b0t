@@ -4,17 +4,15 @@
 //   HEADED=1 bun e2e/biohazard-234-live.ts --stage 0 --until 16 --minutes 90 --tick 100
 //   HEADED=1 bun e2e/biohazard-234-live.ts --stage 5 --until 7 --minutes 25 --tick 100
 import { parseQuestArgs } from './lib/questArgs.js';
-import { printQuestLogs, questSnapshot, teleportToQuestStart } from './lib/questHarness.js';
-import { deployIsolatedClient, fail, launchBrowser, logBotConsole } from './lib/harness.js';
+import { openQuestPage, printQuestLogs, questSnapshot, startQuest, teleportToQuestStart, questSupplies } from './lib/questHarness.js';
+import { questQueue } from './lib/questWatch.js';
+import { deployIsolatedClient, fail, launchBrowser } from './lib/harness.js';
 import {
     cheatQuiet,
     clearChatDialogs,
     getServerVarQuiet,
-    mainlandAccount,
     relog,
-    seedItemsToBank,
-    startScript,
-    type BankSeedItem
+    seedItemsToBank
 } from './tutorial/harness.js';
 
 const args = parseQuestArgs(process.argv.slice(2), {
@@ -43,10 +41,7 @@ const RIMMINGTON = { x: 2934, z: 3211, level: 0 };
  * Coins and food only. Everything else this quest carries has a source in the
  * world, and banking one hides whether the bot can find it.
  */
-const BANK_SEED: BankSeedItem[] = [
-    { debugName: 'coins', displayName: 'Coins', qty: 2_000_000 },
-    { debugName: 'lobster', displayName: 'Lobster', qty: 20 }
-];
+const BANK_SEED = questSupplies(20);
 
 const SKILLS = [
     'attack', 'defence', 'strength', 'hitpoints', 'ranged', 'prayer', 'magic',
@@ -81,15 +76,7 @@ process.on('exit', () => client?.cleanup());
 
 const browser = await launchBrowser({ swiftshader: true });
 try {
-    const page = await browser.newPage();
-    const t0 = Date.now();
-    logBotConsole(page, t0);
-
-    await mainlandAccount(page, args.base, args.user, clientPage);
-    console.log(`mainland-ready as '${args.user}' on ${clientPage}`);
-
-    await cheatQuiet(page, `speed ${args.tickMs}`);
-    console.log(`tick rate: ${args.tickMs}ms`);
+    const { page, t0 } = await openQuestPage(browser, args, { clientPage, logClient: true });
 
     // Why: `setstat` is a built-in branch with no level-up cascade, so it leaves the player
     // undelayed, unlike `~maxme`, which swallows the next typed command.
@@ -126,15 +113,13 @@ try {
     await teleportToQuestStart(page, start);
     console.log(`start tile → ${start.x},${start.z},${start.level}`);
 
-    await page.evaluate(() => sessionStorage.setItem('rs2b0t:set:AIOQuester:quests', 'biohazard'));
-    await page.evaluate(f => sessionStorage.setItem('rs2b0t:set:AIOQuester:food', f), args.food);
-    await startScript(page, 'AIOQuester');
+    await startQuest(page, 'biohazard', args.food);
     console.log(`started AIOQuester — watching for biohazard >= ${args.until}`);
 
     const deadline = Date.now() + args.minutes * 60_000;
     let lastLogTime = 0;
     let reached = 0;
-    let queueChecked = false;
+    const checkQueue = questQueue(QUEST, message => `the client at ${clientPage} has no ${QUEST} ('${message}') — this run's deploy did not land`);
     while (Date.now() < deadline) {
         const last = await questSnapshot(page, QUEST);
         const stage = (await getServerVarQuiet(page, 'biohazard')) ?? -1;
@@ -149,13 +134,7 @@ try {
         // Why: one engine serves every worktree, so a concurrent session's deploy silently
         // replaces this bundle and the queue line is the first place it shows.
         // Why: this runs after the log dump so the failure prints the queue it read.
-        const queue = last.logs.find(l => l.msg.startsWith('AIOQuester — queue:'));
-        if (!queueChecked && queue) {
-            queueChecked = true;
-            if (!queue.msg.includes(QUEST)) {
-                fail(`the client at ${clientPage} has no ${QUEST} ('${queue.msg}') — this run's deploy did not land`);
-            }
-        }
+        checkQueue(last.logs);
 
         // The journal recolour and QP award trail `%biohazard` by one tick.
         const done = args.until >= BIOHAZARD_COMPLETE ? last.status === 'complete' : stage >= args.until;

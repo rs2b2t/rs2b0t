@@ -4,21 +4,14 @@
 //   bun tools/nav/route-probe.ts --from 3222,3218,0 --to 2965,3378,0 --explain
 //   bun tools/nav/route-probe.ts --from 3019,9849,0 --to 2965,3378,0 --explain
 //   bun tools/nav/route-probe.ts --from 3222,3218,0 --to 3213,3424,0 --tele --magic 99 --runes
+import { parseTile } from './probe.js';
 import { readCollisionPack } from '../lib/readCollisionPack.js';
 
-import { PathFinder, type NavPoint } from '#/bot/event/webwalk/PathFinder.js';
+import { PathFinder } from '#/bot/event/webwalk/PathFinder.js';
 import { loadDefaultNavEdges } from '#/bot/event/webwalk/loadTransportGraph.js';
 import { formatHops } from '#/bot/event/webwalk/hops.js';
 import type { PathPolicy } from '#/bot/event/webwalk/types.js';
 import type { WorldStateData } from '#/bot/event/webwalk/worldStateData.js';
-
-function parseTile(s: string): NavPoint {
-    const [x, z, level] = s.split(',').map(Number);
-    if ([x, z, level].some(n => Number.isNaN(n))) {
-        throw new Error(`bad tile ${s}`);
-    }
-    return { x: x!, z: z!, level: level! };
-}
 
 const args = process.argv.slice(2);
 let packPath = 'out/collision.lcnav.gz';

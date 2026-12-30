@@ -1,6 +1,5 @@
+import { readQuestJournal } from '../journalReader.js';
 import { journalStep, talkTo } from '../engine/questSteps.js';
-import { Modals } from '../../../ui/widgets/Modals.js';
-import { Quests } from '../../../ui/questlog/Quests.js';
 import { normalizeJournal } from '../journalText.js';
 import Tile from '../../../../geometry/Tile.js';
 import type { NpcStop, LadderHop } from '../exec/primitives.js';
@@ -65,13 +64,6 @@ export function parseRuneMysteriesJournal(lines: readonly string[] | string): nu
     return stage < 0 ? undefined : stage;
 }
 
-async function readStage(): Promise<number | undefined> {
-    const quest = runemysteries.record.name;
-    const status = Quests.status(quest);
-    if (status === 'complete') return 6;
-    if (status === 'notStarted') return 0;
-    if (status !== 'inProgress') return undefined;
-    const stage = parseRuneMysteriesJournal(await Quests.journal(quest));
-    await Modals.closeIfOpen();
-    return stage;
+function readStage(): Promise<number | undefined> {
+    return readQuestJournal(runemysteries.record.name, { COMPLETE: 6, NOT_STARTED: 0 }, parseRuneMysteriesJournal, stage => stage);
 }

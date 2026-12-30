@@ -7,18 +7,17 @@
 //   HEADED=1 bun e2e/regicide-257-live.ts --stage 3 --until 8 --minutes 30 --tick 150
 //   HEADED=1 bun e2e/regicide-257-live.ts --stage 11 --until 12 --minutes 60 --tick 150
 import { parseQuestArgs, type QuestArgs } from './lib/questArgs.js';
-import { setQuestStats } from './lib/questHarness.js';
+import { openQuestPage, setQuestStats, startQuest } from './lib/questHarness.js';
+import { questQueue } from './lib/questWatch.js';
 import type { Page } from 'playwright-core';
 
-import { deployIsolatedClient, fail, launchBrowser, logBotConsole } from './lib/harness.js';
+import { deployIsolatedClient, fail, launchBrowser } from './lib/harness.js';
 import {
     cheatQuiet,
     clearChatDialogs,
     getServerVarQuiet,
-    mainlandAccount,
     relog,
     seedItemsToBank,
-    startScript,
     teleTo,
     type BankSeedItem
 } from './tutorial/harness.js';
@@ -241,15 +240,7 @@ process.on('exit', () => client?.cleanup());
 
 const browser = await launchBrowser({ swiftshader: true });
 try {
-    const page = await browser.newPage();
-    const t0 = Date.now();
-    logBotConsole(page, t0);
-
-    await mainlandAccount(page, args.base, args.user, clientPage);
-    console.log(`mainland-ready as '${args.user}'`);
-
-    await cheatQuiet(page, `speed ${args.tickMs}`);
-    console.log(`tick rate: ${args.tickMs}ms`);
+    const { page, t0 } = await openQuestPage(browser, args, { clientPage });
 
     await setQuestStats(page, args.stats);
     console.log(`stats: ${args.stats} across the board`);
@@ -323,9 +314,7 @@ try {
         console.log(`gave ${args.give.map(g => `${g.debugName} x${g.qty}`).join(', ')}`);
     }
 
-    await page.evaluate(() => sessionStorage.setItem('rs2b0t:set:AIOQuester:quests', 'regicide'));
-    await page.evaluate(f => sessionStorage.setItem('rs2b0t:set:AIOQuester:food', f), args.food);
-    await startScript(page, 'AIOQuester');
+    await startQuest(page, 'regicide', args.food);
     console.log(`started AIOQuester — watching for %regicide_quest to reach ${args.until}`);
 
     const deadline = Date.now() + args.minutes * 60_000;
@@ -335,17 +324,11 @@ try {
     // log, so a parked leg looked like it had one thing to say when it had three.
     const printed = new Set<string>();
     let reached = args.stage;
-    let queueChecked = false;
+    const checkQueue = questQueue(QUEST);
     while (Date.now() < deadline) {
         const last = await snapshot(page);
-        const queue = last.logs.find(l => l.msg.startsWith('AIOQuester — queue:'));
-        if (!queueChecked && queue) {
-            queueChecked = true;
-            if (!queue.msg.includes(QUEST)) {
-                fail(`the loaded bundle has no ${QUEST} — another session redeployed over it (${queue.msg})`);
-            }
-            console.log(`queue confirmed: ${queue.msg}`);
-        }
+        const queue = checkQueue(last.logs);
+        if (queue) console.log(`queue confirmed: ${queue}`);
         for (const line of last.logs) {
             const key = `${line.time}|${line.msg}`;
             if (printed.has(key)) {

@@ -14,7 +14,7 @@ import { RandomEvents } from '#/bot/runtime/randomevents/RandomEvents.js';
 import { ScriptRegistry } from '#/bot/runtime/ScriptRegistry.js';
 import GatheringBot from '#/bot/scripts/GatheringBot/GatheringBot.js';
 import { BankCatch, DropProduct } from '#/bot/scripts/GatheringBot/GatheringBotTasks.js';
-import { wcTickManipProfile } from '#/bot/scripts/GatheringBot/TickManipLogic.js';
+import { fishTickManipProfile, wcTickManipProfile } from '#/bot/scripts/GatheringBot/TickManipLogic.js';
 import '#/bot/scripts/index.js';
 
 afterEach(() => mock.restore());
@@ -230,6 +230,29 @@ test('drops raw fish in one batch and keeps cooked food and fishing gear', async
     await bot.dropProducts();
     expect(state.items.map(item => item.name)).toEqual(['Fly fishing rod', 'Feather', 'Trout', 'Lobster']);
     expect(state.batches).toEqual([[2, 3]]);
+});
+
+test('tannerfishing bounds retries for unconfirmed burnt drops', async () => {
+    const { bot, state, task } = fixture(['Burnt fish', 'Trout']);
+    bot['tickManip'] = fishTickManipProfile('tannerfish');
+    state.confirm = () => {};
+    await task.execute();
+    expect(state.batches).toEqual(Array(30).fill([0]));
+});
+
+test('tannerfishing trims a full pack down to three cooked fish', async () => {
+    const { bot, state, task } = fixture(['Fly fishing rod', ...Array<string>(27).fill('Trout')]);
+    bot['tickManip'] = fishTickManipProfile('tannerfish');
+    await task.execute();
+    expect(state.items.map(i => i.name)).toEqual(['Fly fishing rod', 'Trout', 'Trout', 'Trout']);
+});
+
+test('knife delay stops clearing byproducts on an unconfirmed drop', async () => {
+    const { bot, state, task } = fixture(['Knife', 'Arrow shaft', 'Shortbow (u)']);
+    bot['tickManip'] = wcTickManipProfile('knife-delay');
+    state.confirm = () => {};
+    await task.execute();
+    expect(state.batches).toEqual([[1]]);
 });
 
 test('drops logs in one batch and keeps the axe', async () => {

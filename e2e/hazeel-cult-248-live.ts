@@ -5,17 +5,15 @@
 //   HEADED=1 bun e2e/hazeel-cult-248-live.ts --stage 0 --until 9 --minutes 60 --tick 200
 //   HEADED=1 bun e2e/hazeel-cult-248-live.ts --stage 4 --until 6 --minutes 30 --tick 200
 import { parseQuestArgs } from './lib/questArgs.js';
-import { printQuestLogs, questSnapshot, setQuestStats, teleportToQuestStart } from './lib/questHarness.js';
-import { deploySharedBundles, fail, launchBrowser, logBotConsole } from './lib/harness.js';
+import { openQuestPage, setQuestStats, startQuest, teleportToQuestStart, questSupplies } from './lib/questHarness.js';
+import { watchQuest } from './lib/questWatch.js';
+import { deploySharedBundles, fail, launchBrowser } from './lib/harness.js';
 import {
     cheatQuiet,
     clearChatDialogs,
     getServerVarQuiet,
-    mainlandAccount,
     relog,
-    seedItemsToBank,
-    startScript,
-    type BankSeedItem
+    seedItemsToBank
 } from './tutorial/harness.js';
 
 const args = parseQuestArgs(process.argv.slice(2), {
@@ -36,10 +34,7 @@ const ARDOUGNE_BANK = { x: 2655, z: 3283, level: 0 };
 /** `%hazeelcultquest`; 5 is the cult side's poison, and 8 is unused. */
 const STAGES = [0, 2, 3, 4, 6, 7, 9];
 
-const BANK_SEED: BankSeedItem[] = [
-    { debugName: 'coins', displayName: 'Coins', qty: 2_000_000 },
-    { debugName: 'lobster', displayName: 'Lobster', qty: 40 }
-];
+const BANK_SEED = questSupplies(40);
 
 if (!STAGES.includes(args.stage)) {
     fail(`--stage is %hazeelcultquest and must be one of ${STAGES.join(', ')}`);
@@ -51,15 +46,7 @@ if (args.deploy) {
 
 const browser = await launchBrowser({ swiftshader: true });
 try {
-    const page = await browser.newPage();
-    const t0 = Date.now();
-    logBotConsole(page, t0);
-
-    await mainlandAccount(page, args.base, args.user);
-    console.log(`mainland-ready as '${args.user}'`);
-
-    await cheatQuiet(page, `speed ${args.tickMs}`);
-    console.log(`tick rate: ${args.tickMs}ms`);
+    const { page, t0 } = await openQuestPage(browser, args);
 
     await setQuestStats(page, args.stats);
     console.log(`stats: ${args.stats} across the board`);
@@ -84,46 +71,20 @@ try {
     await teleportToQuestStart(page, ARDOUGNE_BANK);
     console.log(`start tile → ${ARDOUGNE_BANK.x},${ARDOUGNE_BANK.z},${ARDOUGNE_BANK.level}`);
 
-    await page.evaluate(() => sessionStorage.setItem('rs2b0t:set:AIOQuester:quests', 'hazeelcult'));
-    await page.evaluate(f => sessionStorage.setItem('rs2b0t:set:AIOQuester:food', f), args.food);
-    await startScript(page, 'AIOQuester');
+    await startQuest(page, 'hazeelcult', args.food);
     console.log(`started AIOQuester — watching for ${args.until >= 9 ? 'the journal to go green' : `stage ${args.until}`}`);
 
-    const deadline = Date.now() + args.minutes * 60_000;
-    let lastLogTime = 0;
-    let reached = args.stage;
-    let queueChecked = false;
-    while (Date.now() < deadline) {
-        const last = await questSnapshot(page, QUEST);
-        // Why: reject a shared bundle replaced by another session during boot.
-        const queue = last.logs.find(l => l.msg.startsWith('AIOQuester — queue:'));
-        if (!queueChecked && queue) {
-            queueChecked = true;
-            if (!queue.msg.includes(QUEST)) {
-                fail(`the loaded bundle has no ${QUEST} — another session redeployed over it (${queue.msg})`);
-            }
+    await watchQuest(page, args, t0, {
+        quest: QUEST,
+        counter: 'stage',
+        complete: 9,
+        initial: args.stage,
+        queue: true,
+        async read() {
+            const stage = (await getServerVarQuiet(page, 'hazeelcultquest')) ?? 0;
+            return { stage, stopped: `at stage ${stage}` };
         }
-        const stage = (await getServerVarQuiet(page, 'hazeelcultquest')) ?? 0;
-        reached = Math.max(reached, stage);
-        const t = Math.round((Date.now() - t0) / 1000);
-        console.log(
-            `  t=${t}s pos=${last.pos ? `${last.pos.x},${last.pos.z},${last.pos.level}` : '?'}`
-            + ` stage=${stage} journal=${last.status} qp=${last.qp} runner=${last.runner}`
-        );
-        lastLogTime = printQuestLogs(last.logs, lastLogTime);
-
-        // Why: a full run waits for the list to go green rather than the varp, the recolour and the QP award land a tick behind %hazeelcultquest.
-        const done = args.until >= 9 ? last.status === 'complete' : stage >= args.until;
-        if (done) {
-            console.log(`PASS (stage=${stage}, journal=${last.status}, QP=${last.qp}, ${Math.round(t / 60)}min)`);
-            process.exit(0);
-        }
-        if (last.runner === 'stopped') {
-            fail(`script stopped at stage ${stage} (journal=${last.status})`);
-        }
-        await page.waitForTimeout(10_000);
-    }
-    fail(`stage reached ${reached}, wanted ${args.until}, within ${args.minutes}min`);
+    });
 } finally {
     await browser.close();
 }

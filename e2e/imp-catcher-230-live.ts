@@ -4,19 +4,17 @@
 //   HEADED=1 bun e2e/imp-catcher-230-live.ts --stage 1 --beads 3 --start ardougne --minutes 30
 //   HEADED=1 bun e2e/imp-catcher-230-live.ts --stage 0 --beads 0 --minutes 120
 import { parseQuestArgs } from './lib/questArgs.js';
-import { printQuestLogs, setQuestStats, teleportToQuestStart } from './lib/questHarness.js';
+import { openQuestPage, printQuestLogs, setQuestStats, startQuest, teleportToQuestStart, questSupplies } from './lib/questHarness.js';
 
 import type { Page } from 'playwright-core';
 
-import { deploySharedBundles, fail, launchBrowser, logBotConsole } from './lib/harness.js';
+import { deploySharedBundles, fail, launchBrowser } from './lib/harness.js';
 import {
     cheatQuiet,
     clearChatDialogs,
     getServerVarQuiet,
-    mainlandAccount,
     relog,
     seedItemsToBank,
-    startScript,
     type BankSeedItem
 } from './tutorial/harness.js';
 
@@ -65,8 +63,7 @@ if (args.beads < 0 || args.beads > BEADS.length) {
  * unseeded bead has an imp to be killed for, and seeding one hides that.
  */
 const BANK_SEED: BankSeedItem[] = [
-    { debugName: 'coins', displayName: 'Coins', qty: 2_000_000 },
-    { debugName: 'lobster', displayName: 'Lobster', qty: 40 },
+    ...questSupplies(40),
     ...BEADS.slice(0, args.beads).map(bead => ({ debugName: bead.debugName, displayName: bead.displayName, qty: 1 }))
 ];
 
@@ -131,15 +128,7 @@ if (args.deploy) {
 
 const browser = await launchBrowser({ swiftshader: true });
 try {
-    const page = await browser.newPage();
-    const t0 = Date.now();
-    logBotConsole(page, t0);
-
-    await mainlandAccount(page, args.base, args.user);
-    console.log(`mainland-ready as '${args.user}'`);
-
-    await cheatQuiet(page, `speed ${args.tickMs}`);
-    console.log(`tick rate: ${args.tickMs}ms`);
+    const { page, t0 } = await openQuestPage(browser, args);
 
     await setQuestStats(page, args.stats);
     console.log(`stats: ${args.stats} across the board`);
@@ -167,9 +156,7 @@ try {
     await teleportToQuestStart(page, start);
     console.log(`start tile → ${args.start} (${start.x},${start.z},${start.level})`);
 
-    await page.evaluate(() => sessionStorage.setItem('rs2b0t:set:AIOQuester:quests', 'imp'));
-    await page.evaluate(f => sessionStorage.setItem('rs2b0t:set:AIOQuester:food', f), args.food);
-    await startScript(page, 'AIOQuester');
+    await startQuest(page, 'imp', args.food);
     console.log(`started AIOQuester — watching for imp >= ${args.until}`);
 
     const deadline = Date.now() + args.minutes * 60_000;

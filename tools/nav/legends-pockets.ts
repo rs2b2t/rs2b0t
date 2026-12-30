@@ -1,49 +1,10 @@
 // Why: the Legends pockets' bounding boxes overlap, so the tile sets are flooded from the baked pack.
 
 /** Emit `defs/legends/pockets.ts` as z-indexed x runs: `bun tools/nav/legends-pockets.ts > src/bot/api/ai/quests/defs/legends/pockets.ts`. */
-import { readCollisionPack } from '../lib/readCollisionPack.js';
+import type { NavPoint } from '#/bot/event/webwalk/PathFinder.js';
+import { rawFinder, flood } from './probe.js';
 
-import doorsJson from '../../src/bot/event/webwalk/data/doors.json';
-import stairsJson from '../../src/bot/event/webwalk/data/stairEdges.json';
-import transportsJson from '../../src/bot/event/webwalk/data/transports.json';
-import { PathFinder, type DoorEdgeData, type NavPoint } from '../../src/bot/event/webwalk/PathFinder.js';
-
-const finder = new PathFinder(readCollisionPack('out/collision.lcnav.gz'));
-finder.addEdges(doorsJson as DoorEdgeData[], transportsJson as never, stairsJson);
-
-const DX = [0, 1, 0, -1, 1, 1, -1, -1];
-const DZ = [1, 0, -1, 0, 1, -1, -1, 1];
-const nodeId = (x: number, z: number, level: number): number => (level << 28) | (x << 14) | z;
-const edges: Map<number, { to: number }[]> = (finder as unknown as { edges: Map<number, { to: number }[]> }).edges;
-
-function flood(seed: NavPoint): Set<number> {
-    const seen = new Set<number>([nodeId(seed.x, seed.z, seed.level)]);
-    const stack = [...seen];
-    while (stack.length > 0) {
-        const cur = stack.pop()!;
-        const x = (cur >> 14) & 0x3fff;
-        const z = cur & 0x3fff;
-        const level = (cur >> 28) & 0x3;
-        const mask = finder.exitMask(x, z, level);
-        for (let d = 0; d < 8; d++) {
-            if ((mask & (1 << d)) === 0) {
-                continue;
-            }
-            const next = nodeId(x + DX[d], z + DZ[d], level);
-            if (!seen.has(next)) {
-                seen.add(next);
-                stack.push(next);
-            }
-        }
-        for (const edge of edges.get(cur) ?? []) {
-            if (!seen.has(edge.to)) {
-                seen.add(edge.to);
-                stack.push(edge.to);
-            }
-        }
-    }
-    return seen;
-}
+const finder = rawFinder();
 
 /** One seed per pocket, each taken from a tile the quest stands on. */
 const POCKETS: readonly [string, NavPoint][] = [
@@ -97,7 +58,7 @@ function runsOf(tiles: Set<number>): [number, number, number][] {
 const seen = new Map<string, string>();
 const lines: string[] = [];
 for (const [name, seed] of POCKETS) {
-    const tiles = flood(seed);
+    const tiles = flood(finder, seed);
     const key = [...tiles].sort((a, b) => a - b)[0];
     if (seen.has(String(key))) {
         throw new Error(`${name} floods the same component as ${seen.get(String(key))}`);

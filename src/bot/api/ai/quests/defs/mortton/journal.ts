@@ -1,7 +1,6 @@
-import { Modals } from '../../../../ui/widgets/Modals.js';
+import { readQuestJournal, type JournalCache } from '../../journalReader.js';
 import { normalizeJournal as normalize } from '../../journalText.js';
 import { reader } from '../../../../../adapter/ClientAdapter.js';
-import { Quests } from '../../../../ui/questlog/Quests.js';
 import type { QuestProgress } from '../../engine/types.js';
 import { SM_QUEST, SM_STAGE, SM_VARP } from './areas.js';
 
@@ -57,25 +56,9 @@ export function templeFlags(): Set<string> {
 }
 
 /** Stands in when a read fails. */
-let lastStage: number | undefined;
+const cache: JournalCache<number> = {};
 
 export async function readMorttonProgress(): Promise<QuestProgress | undefined> {
-    const status = Quests.status(SM_QUEST);
-    if (status === 'complete') {
-        return { stage: SM_STAGE.COMPLETE, flags: templeFlags() };
-    }
-    if (status === 'notStarted') {
-        return { stage: SM_STAGE.NOT_STARTED, flags: templeFlags() };
-    }
-    if (status !== 'inProgress') {
-        return undefined;
-    }
-    const stage = parseMorttonJournal(await Quests.journal(SM_QUEST));
-    // Why: a mesbox left on main blanks every journal read behind it, and the temple refuses in mesboxes.
-    await Modals.closeIfOpen();
-    if (stage !== undefined) {
-        lastStage = stage;
-    }
-    const settled = stage ?? lastStage;
-    return settled === undefined ? undefined : { stage: settled, flags: templeFlags() };
+    const stage = await readQuestJournal(SM_QUEST, SM_STAGE, parseMorttonJournal, stage => stage, cache);
+    return stage === undefined ? undefined : { stage, flags: templeFlags() };
 }

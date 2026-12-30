@@ -9,7 +9,7 @@
 //   HEADED=1 bun e2e/heros-quest-pair-249-live.ts --tick 300 --minutes 150
 //   HEADED=1 bun e2e/heros-quest-pair-249-live.ts --stage armband --minutes 75
 //   HEADED=1 bun e2e/heros-quest-pair-249-live.ts --stage grip --minutes 20
-import { setQuestStats } from './lib/questHarness.js';
+import { setQuestStats, questSupplies } from './lib/questHarness.js';
 import type { Page } from 'playwright-core';
 
 import { deployIsolatedClient, fail, launchBrowser } from './lib/harness.js';
@@ -84,8 +84,7 @@ const GRIP_SEED: Record<'phoenix' | 'blackarm', BankSeedItem[]> = {
 
 // Why: seeded ice gloves keep this harness focused on the paired quest legs.
 const BANK_SEED: BankSeedItem[] = [
-    { debugName: 'coins', displayName: 'Coins', qty: 2_000_000 },
-    { debugName: 'lobster', displayName: 'Lobster', qty: 60 },
+    ...questSupplies(60),
     { debugName: 'ice_gloves', displayName: 'Ice gloves', qty: 1 }
 ];
 

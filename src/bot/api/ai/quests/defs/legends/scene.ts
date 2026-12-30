@@ -11,13 +11,13 @@ import { afterDialogueAction, pickPreferred } from '../../exec/primitives.js';
 import { settleScene } from '../../exec/prompts.js';
 import { legendsArea, type LegendsArea } from './areas.js';
 
-export { findSceneTarget, clearBoxes, driveBoxes, driveChoice, driveUntil, heldId, locNear, promptLoc, settleScene, useOnLoc } from '../../exec/prompts.js';
+export { findSceneTarget, clearBoxes, driveBoxes, driveChoice, driveUntil, heldId, locNear, promptLoc, promptTransition, settleScene, useOnLoc } from '../../exec/prompts.js';
 
 // Why: Use-on does not approach the target, so move next to the NPC before sending it.
 
 /** Offer an item to an npc, having first walked close enough for the offer to land. */
 export async function offerTo(itemId: number, npc: Npc, log: (m: string) => void): Promise<boolean> {
-    const item = Inventory.items().find(i => i.id === itemId);
+    const item = Inventory.first(itemId);
     if (!item) {
         log(`no ${itemName(itemId)} in the pack to offer`);
         return false;

@@ -5,16 +5,15 @@
 //   HEADED=1 bun e2e/treegnome-263-live.ts --stage 4 --until 6 --minutes 30 --tick 200
 //   HEADED=1 bun e2e/treegnome-263-live.ts --stage 7 --until 9 --minutes 45 --tick 200
 import { parseQuestArgs } from './lib/questArgs.js';
-import { printQuestLogs, questSnapshot, setQuestStats, teleportToQuestStart } from './lib/questHarness.js';
-import { deployIsolatedClient, fail, launchBrowser, logBotConsole } from './lib/harness.js';
+import { openQuestPage, setQuestStats, startQuest, teleportToQuestStart, questSupplies } from './lib/questHarness.js';
+import { watchQuest } from './lib/questWatch.js';
+import { deployIsolatedClient, fail, launchBrowser } from './lib/harness.js';
 import {
     cheatQuiet,
     clearChatDialogs,
     getServerVarQuiet,
-    mainlandAccount,
     relog,
     seedItemsToBank,
-    startScript,
     type BankSeedItem
 } from './tutorial/harness.js';
 
@@ -42,8 +41,7 @@ const COMPLETE = 9;
  * source in the world, and banking one would hide whether the bot can find it.
  */
 const BANK_SEED: BankSeedItem[] = [
-    { debugName: 'coins', displayName: 'Coins', qty: 2_000_000 },
-    { debugName: 'lobster', displayName: 'Lobster', qty: 40 },
+    ...questSupplies(40),
     { debugName: 'rune_scimitar', displayName: 'Rune scimitar', qty: 1 },
     { debugName: 'rune_full_helm', displayName: 'Rune full helm', qty: 1 },
     // Why: rune platebody wants Dragon Slayer complete, and the refusal is a bare false.
@@ -67,25 +65,7 @@ process.on('exit', () => client?.cleanup());
 
 const browser = await launchBrowser({ swiftshader: true });
 try {
-    const page = await browser.newPage();
-    const t0 = Date.now();
-    logBotConsole(page, t0);
-
-    await mainlandAccount(page, args.base, args.user, clientPage);
-    console.log(`mainland-ready as '${args.user}'`);
-
-    const registered = await page.evaluate(() => {
-        const g = globalThis as never as {
-            rs2b0t: { registry: { get(n: string): { settingsSchema?: { quests?: { options?: string[] } } } | undefined } };
-        };
-        return (g.rs2b0t.registry.get('AIOQuester')?.settingsSchema?.quests?.options ?? []).includes('tree');
-    });
-    if (!registered) {
-        fail(`the client at ${clientPage} has no ${QUEST} — this run's deploy did not land`);
-    }
-
-    await cheatQuiet(page, `speed ${args.tickMs}`);
-    console.log(`tick rate: ${args.tickMs}ms`);
+    const { page, t0 } = await openQuestPage(browser, args, { clientPage, registration: { id: 'tree', name: QUEST } });
 
     await setQuestStats(page, args.stats);
     console.log(`stats: ${args.stats} across the board`);
@@ -112,37 +92,10 @@ try {
     await teleportToQuestStart(page, ARDOUGNE_BANK);
     console.log(`start tile → ${ARDOUGNE_BANK.x},${ARDOUGNE_BANK.z},${ARDOUGNE_BANK.level}`);
 
-    await page.evaluate(() => sessionStorage.setItem('rs2b0t:set:AIOQuester:quests', 'tree'));
-    await page.evaluate(f => sessionStorage.setItem('rs2b0t:set:AIOQuester:food', f), args.food);
-    await startScript(page, 'AIOQuester');
+    await startQuest(page, 'tree', args.food);
     console.log(`started AIOQuester — watching for ${args.until >= COMPLETE ? 'the journal to go green' : `treequest >= ${args.until}`}`);
 
-    const deadline = Date.now() + args.minutes * 60_000;
-    let lastLogTime = 0;
-    let reached = args.stage;
-    while (Date.now() < deadline) {
-        const last = await questSnapshot(page, QUEST);
-        const stage = (await getServerVarQuiet(page, 'treequest')) ?? -1;
-        reached = Math.max(reached, stage);
-        const t = Math.round((Date.now() - t0) / 1000);
-        console.log(
-            `  t=${t}s pos=${last.pos ? `${last.pos.x},${last.pos.z},${last.pos.level}` : '?'}`
-            + ` treequest=${stage} journal=${last.status} qp=${last.qp} runner=${last.runner}`
-        );
-        lastLogTime = printQuestLogs(last.logs, lastLogTime);
-
-        // Why: a full run waits for the list to go green rather than the varp, the recolour and the QP award land a tick behind %treequest.
-        const done = args.until >= COMPLETE ? last.status === 'complete' : stage >= args.until;
-        if (done) {
-            console.log(`PASS (treequest=${stage}, journal=${last.status}, QP=${last.qp}, ${Math.round(t / 60)}min)`);
-            process.exit(0);
-        }
-        if (last.runner === 'stopped') {
-            fail(`script stopped at treequest=${stage} (journal=${last.status})`);
-        }
-        await page.waitForTimeout(10_000);
-    }
-    fail(`treequest reached ${reached}, wanted ${args.until}, within ${args.minutes}min`);
+    await watchQuest(page, args, t0, { quest: QUEST, counter: 'treequest', complete: COMPLETE, initial: args.stage });
 } finally {
     await browser.close();
 }

@@ -1,5 +1,5 @@
+import { readQuestJournal } from '../journalReader.js';
 import { customStep, talkTo, waitForJournal, waitStep } from '../engine/questSteps.js';
-import { Modals } from '../../../ui/widgets/Modals.js';
 import { findSceneTarget } from '../exec/prompts.js';
 import { BankTeleport, bankTeleportSpec, bankTeleportSupplies } from '../../../bank/BankTeleport.js';
 import { Execution } from '../../../execution/Execution.js';
@@ -7,7 +7,6 @@ import { Game } from '../../../game/Game.js';
 import Tile from '../../../../geometry/Tile.js';
 import { Equipment } from '../../../equipment/Equipment.js';
 import { Inventory } from '../../../inventory/Inventory.js';
-import { Quests } from '../../../ui/questlog/Quests.js';
 import { Skills } from '../../../skills/Skills.js';
 import { GroundItems } from '../../../grounditems/GroundItems.js';
 import { Locs } from '../../../locs/Locs.js';
@@ -51,16 +50,8 @@ export function parseLostCityJournal(lines: readonly string[] | string): number 
     return undefined;
 }
 
-async function readLostCityStage(): Promise<number | undefined> {
-    const status = Quests.status('Lost City');
-    if (status === 'complete') return LOST_CITY_STAGE.COMPLETE;
-    if (status === 'notStarted') return LOST_CITY_STAGE.NOT_STARTED;
-    if (status !== 'inProgress') return undefined;
-
-    const lines = await Quests.journal('Lost City');
-    const stage = parseLostCityJournal(lines);
-    await Modals.closeIfOpen();
-    return stage;
+function readLostCityStage(): Promise<number | undefined> {
+    return readQuestJournal('Lost City', LOST_CITY_STAGE, parseLostCityJournal, stage => stage);
 }
 
 const KNIFE = 'Knife';

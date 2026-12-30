@@ -121,7 +121,7 @@ export async function mirrorLeg(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     const target = findSpirit();
-    const mirror = Inventory.items().find(i => i.id === NS_ID.MIRROR);
+    const mirror = Inventory.first(NS_ID.MIRROR);
     if (!target || !mirror) {
         return false;
     }
@@ -146,7 +146,7 @@ export async function journalLeg(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     const target = findSpirit();
-    const journal = Inventory.items().find(i => i.id === NS_ID.JOURNAL);
+    const journal = Inventory.first(NS_ID.JOURNAL);
     if (!target || !journal) {
         return false;
     }
@@ -249,7 +249,7 @@ export async function bloomWithScroll(log: (m: string) => void): Promise<boolean
         if (!(await standBeside(log, [NS_LOC.LOG]))) {
             return false;
         }
-        const scroll = Inventory.items().find(i => i.id === NS_ID.SPELL);
+        const scroll = Inventory.first(NS_ID.SPELL);
         if (!scroll) {
             log('no Druidic spell held — Filliman re-issues one on request');
             return false;
@@ -273,7 +273,7 @@ async function useOnStone(itemId: number, at: Tile, expect: () => boolean, log: 
         return false;
     }
     const stone = await findSceneTarget(() => Locs.query().name(NS_LOC.STONE).where(l => l.tile().distanceTo(at) === 0).nearest());
-    const item = Inventory.items().find(i => i.id === itemId);
+    const item = Inventory.first(itemId);
     if (!stone || !item) {
         log(`no stone at (${at.x},${at.z}) or no ${itemName(itemId)} to place on it`);
         return false;

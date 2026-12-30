@@ -1,5 +1,5 @@
 import { questProgressAt, readQuestJournal } from '../../journalReader.js';
-import { normalizeJournal as normalize } from '../../journalText.js';
+import { journalFlags, normalizeJournal as normalize } from '../../journalText.js';
 import type { QuestProgress } from '../../engine/types.js';
 
 export const SHILO_QUEST = 'Shilo Village';
@@ -40,12 +40,7 @@ const FLAG_LINES: readonly [string, string][] = [
 ];
 
 function readFlags(text: string): Set<string> {
-    const flags = new Set<string>();
-    for (const [needle, flag] of FLAG_LINES) {
-        if (text.includes(needle)) {
-            flags.add(flag);
-        }
-    }
+    const flags = journalFlags(text, FLAG_LINES);
     if (text.includes("i've placed three bones")) {
         flags.add('bones-placed:3');
     } else if (text.includes("i've placed two bones")) {

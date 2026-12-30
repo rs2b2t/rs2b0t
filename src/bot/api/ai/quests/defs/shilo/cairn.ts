@@ -6,7 +6,7 @@ import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Quests } from '../../../../ui/questlog/Quests.js';
 import { SV_ITEM, SV_LOC, SV_TILE, type ShiloItem } from './areas.js';
 import { SHILO_QUEST } from './journal.js';
-import { driveUntil, heldId, here, promptLoc, settleScene, useOnLoc } from './scene.js';
+import { driveUntil, heldId, here, promptLoc, promptTransition, useOnLoc } from './scene.js';
 
 const YES_CRAWL = ['Yes Please, I can think of nothing nicer!'];
 const YES_NOTES = ["Yes, I'll make some notes."];
@@ -16,7 +16,7 @@ async function enterBerviriusTomb(log: (m: string) => void): Promise<boolean> {
     if (here() === 'berviriusTomb') {
         return true;
     }
-    const ok = await promptLoc(
+    return promptTransition(
         {
             name: SV_LOC.WELL_STACKED_ROCKS,
             op: 'Search',
@@ -27,17 +27,13 @@ async function enterBerviriusTomb(log: (m: string) => void): Promise<boolean> {
         },
         log
     );
-    if (ok) {
-        await settleScene();
-    }
-    return ok;
 }
 
 export async function leaveBerviriusTomb(log: (m: string) => void): Promise<boolean> {
     if (here() !== 'berviriusTomb') {
         return true;
     }
-    const ok = await promptLoc(
+    return promptTransition(
         {
             name: SV_LOC.HANDHOLDS,
             op: 'Climb',
@@ -46,10 +42,6 @@ export async function leaveBerviriusTomb(log: (m: string) => void): Promise<bool
         },
         log
     );
-    if (ok) {
-        await settleScene();
-    }
-    return ok;
 }
 
 // Why: The first search gives three items and sets `used_dolmen_paper`; later searches request papyrus and charcoal.
@@ -139,8 +131,8 @@ async function useItemOnItem(craft: Craft, log: (m: string) => void): Promise<bo
     const refused = (): boolean => pages.some(text => CRAFT_REFUSED.test(text)) || GameMessages.sawSince(mark, CRAFT_REFUSED);
     let tries = 0;
     for (;;) {
-        const source = Inventory.items().find(item => item.id === craft.source.id);
-        const target = Inventory.items().find(item => item.id === craft.target.id);
+        const source = Inventory.first(craft.source.id);
+        const target = Inventory.first(craft.target.id);
         if (!source) {
             log(`${craft.what}: no ${craft.source.name} in the pack`);
             return false;

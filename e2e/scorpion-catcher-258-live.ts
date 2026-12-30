@@ -5,19 +5,18 @@
 //   HEADED=1 bun e2e/scorpion-catcher-258-live.ts --stage 0 --until 4 --minutes 180 --tick 200
 //   HEADED=1 bun e2e/scorpion-catcher-258-live.ts --stage 3 --until 2 --minutes 45 --tick 200
 import { parseQuestArgs } from './lib/questArgs.js';
-import { printQuestLogs, setQuestStats, teleportToQuestStart } from './lib/questHarness.js';
+import { openQuestPage, printQuestLogs, setQuestStats, startQuest, teleportToQuestStart, questSupplies } from './lib/questHarness.js';
+import { questQueue } from './lib/questWatch.js';
 
 import type { Page } from 'playwright-core';
 
-import { deploySharedBundles, fail, launchBrowser, logBotConsole } from './lib/harness.js';
+import { deploySharedBundles, fail, launchBrowser } from './lib/harness.js';
 import {
     cheatQuiet,
     clearChatDialogs,
     getServerVarQuiet,
-    mainlandAccount,
     relog,
     seedItemsToBank,
-    startScript,
     type BankSeedItem
 } from './tutorial/harness.js';
 
@@ -48,10 +47,7 @@ const QUEST = 'Scorpion Catcher';
 const FALADOR_WEST_BANK = { x: 2946, z: 3369, level: 0 };
 
 /** Coins and food only. The cage comes from Thormac and both keys are earned in the dungeon. */
-const BANK_SEED: BankSeedItem[] = [
-    { debugName: 'coins', displayName: 'Coins', qty: 2_000_000 },
-    { debugName: 'lobster', displayName: 'Lobster', qty: 60 }
-];
+const BANK_SEED = questSupplies(60);
 
 /** `%scorpcatcher` and the cage each stage starts from; the cage debug name carries which scorpions are already in it. */
 const STAGES: { varp: number; cage: string | null; caught: number; what: string }[] = [
@@ -115,15 +111,7 @@ const seed = STAGES[args.stage];
 
 const browser = await launchBrowser({ swiftshader: true });
 try {
-    const page = await browser.newPage();
-    const t0 = Date.now();
-    logBotConsole(page, t0);
-
-    await mainlandAccount(page, args.base, args.user);
-    console.log(`mainland-ready as '${args.user}'`);
-
-    await cheatQuiet(page, `speed ${args.tickMs}`);
-    console.log(`tick rate: ${args.tickMs}ms`);
+    const { page, t0 } = await openQuestPage(browser, args);
 
     await setQuestStats(page, args.stats);
     console.log(`stats: ${args.stats} across the board`);
@@ -166,25 +154,17 @@ try {
     await teleportToQuestStart(page, FALADOR_WEST_BANK);
     console.log(`start tile → ${FALADOR_WEST_BANK.x},${FALADOR_WEST_BANK.z},${FALADOR_WEST_BANK.level}`);
 
-    await page.evaluate(() => sessionStorage.setItem('rs2b0t:set:AIOQuester:quests', 'scorpcatcher'));
-    await page.evaluate(f => sessionStorage.setItem('rs2b0t:set:AIOQuester:food', f), args.food);
-    await startScript(page, 'AIOQuester');
+    await startQuest(page, 'scorpcatcher', args.food);
     console.log(`started AIOQuester — watching for ${args.until >= 4 ? 'the journal to go green' : `${args.until} scorpion(s) caught`}`);
 
     const deadline = Date.now() + args.minutes * 60_000;
     let lastLogTime = 0;
     let reached = seed.caught;
-    let queueChecked = false;
+    const checkQueue = questQueue(QUEST);
     while (Date.now() < deadline) {
         const last = await snapshot(page);
         // Why: reject a shared bundle replaced by another session during boot.
-        const queue = last.logs.find(l => l.msg.startsWith('AIOQuester — queue:'));
-        if (!queueChecked && queue) {
-            queueChecked = true;
-            if (!queue.msg.includes(QUEST)) {
-                fail(`the loaded bundle has no ${QUEST} — another session redeployed over it (${queue.msg})`);
-            }
-        }
+        checkQueue(last.logs);
         const varp = (await getServerVarQuiet(page, 'scorpcatcher')) ?? 0;
         const caught = last.cage === null ? 0 : CAGE_CAUGHT[last.cage] ?? 0;
         reached = Math.max(reached, caught);

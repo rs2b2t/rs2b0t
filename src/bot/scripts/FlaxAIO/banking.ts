@@ -1,14 +1,14 @@
 import { Bank, withdrawOp } from '../../api/bank/Bank.js';
 import { Execution } from '../../api/execution/Execution.js';
 import type { Task } from '../../api/bot/Bot.js';
-import { nearestStand, travelTo } from './walking.js';
+import { nearestStand, travelTo } from '../../api/acquisition/flaxTravel.js';
 import type FlaxAIO from './flaxaio.js';
 
 const BOOTH = { op: 'Use-quickly' };
 
 export async function bankRun(bot: FlaxAIO): Promise<boolean> {
     const log = (m: string): void => bot.log(`  ${m}`);
-    const stand = nearestStand(bot);
+    const stand = nearestStand(bot.bankStand(), bot.bankStandSpan());
     bot.setStatus('stepping to the bank counter');
     if (!(await travelTo(bot, stand, 0))) {
         return false;

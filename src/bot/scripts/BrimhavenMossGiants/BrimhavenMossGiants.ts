@@ -1,14 +1,10 @@
-import { configuredLootNames } from '../../api/bank/bankRules.js';
-import { rangedItem } from '../../api/combat/rangedSettings.js';
 import { TaskBot } from '../../api/bot/Bot.js';
 import { Game, waitForPlayerTile } from '../../api/game/Game.js';
 import Tile from '../../geometry/Tile.js';
-import { DeathRecovery } from '../../api/tasks/DeathRecovery.js';
+import { describeStyle, mossRecovery } from '../../api/combat/giants/moss.js';
 import { ContinueDialog } from '../../api/tasks/ContinueDialog.js';
 import { Skills } from '../../api/skills/Skills.js';
-import { parseCombatStyle, parseRangeStyle } from '../../api/combat/CombatStyle.js';
-import { rangeLoadoutOf } from '../../api/combat/ranged.js';
-import { cfg, FIELD_TILE, BANK_TILE, TARGET, type CombatStyle } from './config.js';
+import { cfg, FIELD_TILE, BANK_TILE, TARGET } from './config.js';
 import { DEFAULT_LOOT } from './settings.js';
 import { Fight } from './attack.js';
 import { Eat, LootCorpse, BuryBones } from './loot.js';
@@ -41,59 +37,23 @@ export default class BrimhavenMossGiants extends TaskBot {
         await waitForPlayerTile();
         Game.setAutoRetaliate(true); // Why: this script drives combat through auto-retaliate.
 
-        cfg.style = (this.settings.str('combatStyle', 'melee') as CombatStyle);
-        cfg.meleeStyle = parseCombatStyle(this.settings.str('meleeStyle', 'strength'));
-        cfg.rangeMode = parseRangeStyle(this.settings.str('rangeStyle', 'rapid'));
-        cfg.spell = this.settings.str('spell', 'Wind Strike');
-        cfg.ammo = cfg.style === 'range' ? rangedItem(this.settings, 'ammo', 'Iron arrow') : '';
-        cfg.weapon = cfg.style === 'mage' ? this.settings.str('staff', 'Staff of air')
-            : cfg.style === 'range' ? rangedItem(this.settings, 'bow', 'Maple shortbow') : '';
-        cfg.foodName = this.settings.str('food', 'Lobster');
-
-        cfg.panicHp = this.settings.num('panicHp', 25) / 100;
-        cfg.runesWithdraw = this.settings.num('runesWithdraw', 150);
-        cfg.ammoWithdraw = this.settings.num('ammoWithdraw', 500);
-        cfg.foodWithdraw = this.settings.num('foodWithdraw', 20);
-        cfg.lootSet = new Set(configuredLootNames(this.settings.list('loot', DEFAULT_LOOT)));
-        cfg.bankCommon = this.settings.bool('bankCommonJunk', true);
-        cfg.buryBones = this.settings.bool('buryBones', false);
-        if (cfg.buryBones) {
-            cfg.lootSet.add('big bones');
-        }
+        cfg.configure(this.settings, DEFAULT_LOOT, this.settings.str('food', 'Lobster'));
         cfg.cake = this.settings.bool('lootCake', false);
         cfg.lootAmmo = this.settings.bool('lootAmmo', true);
         cfg.fieldTile = this.settings.tile('fieldTile', FIELD_TILE);
         cfg.bankTile = this.settings.tile('bankTile', BANK_TILE);
 
-        this.on('chat.message', e => {
-            if (/oh dear.*you are dead/i.test(e.text)) {
-                this.died = true;
-            }
-        });
-
         this.startedAt = Date.now();
         this.xpAtStartVal = XP_SKILLS.reduce((n, sk) => n + Skills.xp(sk), 0);
 
-        const loadout = rangeLoadoutOf(cfg.weapon, cfg.ammo);
-        const rangeNote =
-            cfg.style === 'range'
-                ? loadout.thrown
-                    ? ` darts '${loadout.projectile}'`
-                    : ` bow '${loadout.weapon}' + '${loadout.projectile}'`
-                : '';
         this.log(
-            `BrimhavenMossGiants — style ${cfg.style}${cfg.style === 'mage' ? ` w/ ${cfg.weapon} (${cfg.spell})` : rangeNote}${cfg.style === 'melee' ? ` (${cfg.meleeStyle})` : ''}, food '${cfg.foodName}' (smart-eat, panic<${Math.round(cfg.panicHp * 100)}%), field ${cfg.fieldTile}, bank ${cfg.bankTile} (Ardougne↔Brimhaven boat)${cfg.buryBones ? ', burying big bones' : ''}`
+            `BrimhavenMossGiants — style ${describeStyle(cfg)}, food '${cfg.foodName}' (smart-eat, panic<${Math.round(cfg.panicHp * 100)}%), field ${cfg.fieldTile}, bank ${cfg.bankTile} (Ardougne↔Brimhaven boat)${cfg.buryBones ? ', burying big bones' : ''}`
         );
 
         this.add(
             new PhaseDirector(this),
             new ContinueDialog(),
-            new DeathRecovery(this, {
-                anchor: cfg.fieldTile,
-                radius: 6,
-                onDeath: () => { this.setStatus('died — recovering'); this.log('died! recovering'); },
-                onRecovered: () => { this.died = false; }
-            }),
+            mossRecovery(this, cfg.fieldTile),
             new Eat(this),
             new GearEquip(this),
             new SetAttackStyle(this),

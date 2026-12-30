@@ -1,5 +1,5 @@
+import { readQuestJournal } from '../journalReader.js';
 import { customStep, prepareItem, talkTo, waitForJournal, waitStep } from '../engine/questSteps.js';
-import { Modals } from '../../../ui/widgets/Modals.js';
 import { findSceneTarget } from '../exec/prompts.js';
 import { Execution } from '../../../execution/Execution.js';
 import { Game } from '../../../game/Game.js';
@@ -42,16 +42,8 @@ export function parseVampireSlayerJournal(lines: readonly string[] | string): nu
     return undefined;
 }
 
-async function readVampireSlayerStage(): Promise<number | undefined> {
-    const status = Quests.status('Vampire Slayer');
-    if (status === 'complete') return VAMPIRE_SLAYER_STAGE.COMPLETE;
-    if (status === 'notStarted') return VAMPIRE_SLAYER_STAGE.NOT_STARTED;
-    if (status !== 'inProgress') return undefined;
-
-    const lines = await Quests.journal('Vampire Slayer');
-    const stage = parseVampireSlayerJournal(lines);
-    await Modals.closeIfOpen();
-    return stage;
+function readVampireSlayerStage(): Promise<number | undefined> {
+    return readQuestJournal('Vampire Slayer', VAMPIRE_SLAYER_STAGE, parseVampireSlayerJournal, stage => stage);
 }
 
 const ITEM = {

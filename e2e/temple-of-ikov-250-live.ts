@@ -9,18 +9,16 @@
 //   HEADED=1 bun e2e/temple-of-ikov-250-live.ts --until 100 --tick 200 --minutes 180
 //   HEADED=1 bun e2e/temple-of-ikov-250-live.ts --stage 40 --kit warrior --until 60 --tick 200 --minutes 60
 import { parseQuestArgs, type QuestArgs } from './lib/questArgs.js';
-import { setQuestStats, teleportToQuestStart } from './lib/questHarness.js';
+import { openQuestPage, setQuestStats, startQuest, teleportToQuestStart } from './lib/questHarness.js';
 import type { Page } from 'playwright-core';
 
-import { deployIsolatedClient, fail, launchBrowser, logBotConsole } from './lib/harness.js';
+import { deployIsolatedClient, fail, launchBrowser } from './lib/harness.js';
 import {
     cheatQuiet,
     clearChatDialogs,
     getServerVarQuiet,
-    mainlandAccount,
     relog,
     seedItemsToBank,
-    startScript,
     type BankSeedItem
 } from './tutorial/harness.js';
 
@@ -141,15 +139,7 @@ process.on('exit', () => client?.cleanup());
 
 const browser = await launchBrowser({ swiftshader: true });
 try {
-    const page = await browser.newPage();
-    const t0 = Date.now();
-    logBotConsole(page, t0);
-
-    await mainlandAccount(page, args.base, args.user, clientPage);
-    console.log(`mainland-ready as '${args.user}'`);
-
-    await cheatQuiet(page, `speed ${args.tickMs}`);
-    console.log(`tick rate: ${args.tickMs}ms`);
+    const { page, t0 } = await openQuestPage(browser, args, { clientPage });
 
     await setQuestStats(page, args.stats);
     console.log(`stats: ${args.stats} across the board`);
@@ -176,8 +166,7 @@ try {
     await teleportToQuestStart(page, ARDOUGNE_WEST_BANK);
     console.log(`start tile -> ${ARDOUGNE_WEST_BANK.x},${ARDOUGNE_WEST_BANK.z},${ARDOUGNE_WEST_BANK.level}`);
 
-    await page.evaluate(() => sessionStorage.setItem('rs2b0t:set:AIOQuester:quests', 'ikov'));
-    await startScript(page, 'AIOQuester');
+    await startQuest(page, 'ikov');
     console.log(`started AIOQuester — watching for ikov >= ${args.until}`);
 
     const deadline = Date.now() + args.minutes * 60_000;

@@ -2,31 +2,19 @@
  *  Why: combat.ts and supply.ts carry no unit tests because every function in them drives a live client, so this run is the only proof either of them holds in the pocket past the blue lair. */
 
 // Usage: HEADED=1 bun e2e/jivedemons-live.ts [--base url] [--style mage|range] [--minutes n] [--tick ms] [--dusty] [--no-starve]
-import { createHash } from 'node:crypto';
-import { mkdir } from 'node:fs/promises';
-
-import type { Page } from 'playwright-core';
-
-import { deployIsolatedClient, launchBrowser, logout, setSettings, stopScript } from './lib/harness.js';
-import { cheatQuiet, clearChatDialogs, mainlandAccount, seedItemsToBank, startScript, teleTo, type BankSeedItem } from './tutorial/harness.js';
+import type { BankSeedItem } from './tutorial/harness.js';
+import { finalState, openJiveRun, seedCombat, startCombat, type RunArgs } from './lib/jiveHarness.js';
+import { assertRunning, BANK_READ_LINE, checkBudget, checkpoints, StarveCheck, verifyDustyKey } from './lib/jiveMilestones.js';
+import { inBox, samePoint, sample, type Box, type DemonProbe as Probe, type DemonSample as Sample, type Point } from './lib/jiveSample.js';
+import { fail } from './lib/liveFixture.js';
 import { demonExposure, type NonTargetAttacker } from './jivedemons-exposure.js';
 
 type Style = 'mage' | 'range';
 const STYLES: Style[] = ['mage', 'range'];
 
-interface Args {
-    base: string;
-    user: string;
+interface Args extends RunArgs {
     style: Style;
-    minutes: number;
-    tickMs: number;
     dusty: boolean;
-    starve: boolean;
-    deploy: boolean;
-}
-
-function fail(msg: string): never {
-    throw new Error(`FAIL: ${msg}`);
 }
 
 function parse(argv: readonly string[]): Args {
@@ -60,9 +48,6 @@ function parse(argv: readonly string[]): Args {
 
 const args = parse(process.argv.slice(2));
 
-interface Point { x: number; z: number; level: number }
-interface Box { minX: number; maxX: number; minZ: number; maxZ: number; level: number }
-
 // Why: sites.ts is not on the harness ABI, so the three area boxes and the safespots are mirrored here and a drift in either copy shows up as a failed milestone rather than a silent pass.
 const BLUE: Box = { minX: 2888, maxX: 2923, minZ: 9769, maxZ: 9816, level: 0 };
 const POCKET: Box = { minX: 2850, maxX: 2880, minZ: 9762, maxZ: 9797, level: 0 };
@@ -90,12 +75,6 @@ const SPOT_MS = 300_000;
 const KILL_MS = 600_000;
 const BANK_MS = 900_000;
 const SOAK_MS = 120_000;
-const STARVE_WAIT_MS = 180_000;
-const STARVE_BANK_MS = 900_000;
-/** How long after the harness sends its own ~hit a drop of that size is the harness rather than a demon's hit. */
-const HARNESS_HIT_GRACE_MS = 2500;
-/** The substring acquireKey logs once it has read the bank and found no key there. */
-const BANK_READ_LINE = 'in the bank or in the pack';
 
 const PROOF_PATH = 'out/jivedemons-proof.json';
 const SHOT_PATH = 'out/jivedemons-live.png';
@@ -139,10 +118,6 @@ const bankSeed: BankSeedItem[] = args.dusty
     ? [...kit.bank, { debugName: 'dusty_key', displayName: 'Dusty key', qty: 1 }]
     : [...kit.bank];
 
-function inBox(t: Point | null, b: Box): boolean {
-    return t !== null && t.level === b.level && t.x >= b.minX && t.x <= b.maxX && t.z >= b.minZ && t.z <= b.maxZ;
-}
-
 function inLair(t: Point | null): boolean {
     return AREA.some(b => inBox(t, b));
 }
@@ -151,171 +126,22 @@ function inPocket(t: Point | null): boolean {
     return inBox(t, POCKET);
 }
 
-function samePoint(a: Point | null, b: Point): boolean {
-    return a !== null && a.x === b.x && a.z === b.z && a.level === b.level;
-}
-
 function onSafespot(t: Point | null): boolean {
     return SAFESPOTS.some(spot => samePoint(t, spot));
 }
 
-interface BlueView { index: number; dist: number; aims: boolean }
-
-interface LogLine { time: number; level: string; msg: string }
-
-interface Sample {
-    at: number;
-    tick: number;
-    tile: Point | null;
-    hp: number;
-    maxHp: number;
-    runner: string;
-    randomEvent: string | null;
-    nonTargetAttackers: NonTargetAttacker[];
-    status: string;
-    parked: boolean;
-    parkReason: string;
-    died: boolean;
-    kills: number;
-    trips: number;
-    looted: number;
-    keyState: string;
-    spotIdx: number;
-    bankOpen: boolean;
-    dusty: number;
-    jailKey: number;
-    food: number;
-    law: number;
-    worn: string[];
-    adults: number;
-    blues: BlueView[];
-    logs: LogLine[];
-}
-
-interface Probe { dustyId: number; jailKeyId: number; food: string; law: string; target: string; blue: string }
-
-interface Api {
-    __rs2b0t: {
-        Bank: { isOpen(): boolean };
-        Equipment: { items(): { name: string | null }[] };
-        Game: { tile(): Point | null };
-        Inventory: { count(name: string): number; countById(id: number): number };
-        Npcs: { all(): { name: string | null; id: number; index: number; distance(): number; targetsMe(): boolean }[] };
-        Skills: { effective(name: string): number; level(name: string): number };
-    };
-    rs2b0t: {
-        host: { tickCount: number };
-        runner: { state: string; bot: Record<string, unknown> | null; ctx: { log: LogLine[]; watchdogHold: string | null } | null };
-    };
-}
-
-// Why: a page.evaluate callback is serialised into the browser, so every id and name it reads has to arrive through the argument list rather than off a module constant.
-function sample(page: Page, probe: Probe): Promise<Sample> {
-    return page.evaluate(p => {
-        const g = globalThis as never as Api;
-        const a = g.__rs2b0t;
-        const bot = g.rs2b0t.runner.bot;
-        const num = (key: string): number => Number(bot?.[key] ?? 0);
-        const npcs = a.Npcs.all();
-        const hold = g.rs2b0t.runner.ctx?.watchdogHold ?? null;
-        return {
-            at: Date.now(),
-            tick: g.rs2b0t.host.tickCount,
-            tile: a.Game.tile(),
-            hp: a.Skills.effective('hitpoints'),
-            maxHp: a.Skills.level('hitpoints'),
-            runner: g.rs2b0t.runner.state,
-            randomEvent: hold?.startsWith('random event:') ? hold : null,
-            nonTargetAttackers: npcs.filter(n => n.name !== p.target && n.targetsMe())
-                .map(n => ({ id: n.id, index: n.index, name: n.name, distance: n.distance() })),
-            status: String(bot?.status ?? ''),
-            parked: bot?.parked === true,
-            parkReason: String(bot?.parkReason ?? ''),
-            died: bot?.died === true,
-            kills: num('killsTotal'),
-            trips: num('bankTrips'),
-            looted: num('looted'),
-            keyState: String(bot?.keyState ?? ''),
-            spotIdx: num('safespotIdx'),
-            bankOpen: a.Bank.isOpen(),
-            dusty: a.Inventory.countById(p.dustyId),
-            jailKey: a.Inventory.countById(p.jailKeyId),
-            food: a.Inventory.count(p.food),
-            law: a.Inventory.count(p.law),
-            worn: a.Equipment.items().map(i => i.name ?? '?'),
-            adults: npcs.filter(n => n.name === p.target).length,
-            blues: npcs.filter(n => n.name === p.blue).map(n => ({ index: n.index, dist: n.distance(), aims: n.targetsMe() })),
-            logs: (g.rs2b0t.runner.ctx?.log ?? []).slice(-500).map(l => ({ time: l.time, level: l.level, msg: l.msg }))
-        };
-    }, probe);
-}
-
-async function command(page: Page, value: string, waitMs = 700): Promise<void> {
-    if (!(await cheatQuiet(page, value, waitMs))) { fail(`could not send ::${value}`); }
-}
-
-async function heldCount(page: Page, name: string): Promise<number> {
-    return page.evaluate(n => (globalThis as never as Api).__rs2b0t.Inventory.count(n), name);
-}
-
-async function seedPack(page: Page): Promise<void> {
-    for (const [debug, display, qty] of kit.pack) {
-        let held = 0;
-        for (let attempt = 0; attempt < 5 && held < qty; attempt++) {
-            await command(page, `give ${debug} ${qty}`);
-            held = await heldCount(page, display);
-        }
-        if (held < qty) { fail(`could not seed ${qty} ${display} into the pack, got ${held}`); }
-    }
-    console.log(`pack seeded: ${kit.pack.map(([, display, qty]) => `${qty}x ${display}`).join(', ')}`);
-}
-
-async function setLevels(page: Page): Promise<void> {
-    for (const [skill, level] of LEVELS) {
-        for (let attempt = 0; attempt < 4; attempt++) {
-            await command(page, `setstat ${skill} ${level}`);
-            const actual = await page.evaluate(s => (globalThis as never as Api).__rs2b0t.Skills.level(s), skill);
-            if (actual === level) { break; }
-            if (attempt === 3) { fail(`${skill} is ${actual}, expected ${level}`); }
-        }
-    }
-    console.log(`stats: ${LEVELS.map(([skill, level]) => `${skill} ${level}`).join(', ')}`);
-}
-
-async function attestBundle(bundleUrl: string): Promise<string> {
-    const local = Bun.file('out/botclient.js');
-    if (!(await local.exists())) { fail('out/botclient.js is missing, build this worktree before the run'); }
-    const response = await fetch(bundleUrl);
-    if (!response.ok) { fail(`the served bundle at ${bundleUrl} returned HTTP ${response.status}`); }
-    const digest = (data: ArrayBuffer): string => createHash('sha256').update(new Uint8Array(data)).digest('hex');
-    const here = digest(await local.arrayBuffer());
-    const served = digest(await response.arrayBuffer());
-    if (here !== served) { fail(`the served bundle ${served} is not this worktree's ${here}`); }
-    console.log(`bundle attested: sha256=${here}`);
-    return here;
-}
-
-const tag = `jm${Date.now().toString(36).slice(-6)}`;
-const client = args.deploy ? deployIsolatedClient(tag) : { page: '/bot.html', cleanup: (): void => {} };
-const bundleUrl = `${args.base}${args.deploy ? `/bot/${tag}/botclient.js` : '/bot/botclient.js'}`;
-
 interface HpDrop { at: number; from: number; to: number; adults: number; tile: Point | null; was: Point | null; bothEnds: boolean; eitherEnd: boolean; harness: boolean; explained: number; unexplained: number; cleanInterval: boolean; reasons: string[]; nonTargetAttackers: NonTargetAttacker[] }
 interface ExcludedInterval { fromMs: number; toMs: number; reasons: string[]; nonTargetAttackers: NonTargetAttacker[]; bothEnds: boolean }
-interface StarveRecord { at: number; hitAt: number | null; hp: number; maxHp: number; food: number; law: number; damage: number | null; hitTile: Point | null; tripsBefore: number }
 interface BlueRoll { seen: number; nearest: number; offPocket: number }
 
-await mkdir('out', { recursive: true });
-const bundleSha256 = await attestBundle(bundleUrl).catch((error: unknown) => { client.cleanup(); throw error; });
-
-const browser = await launchBrowser({ swiftshader: true });
-const page = await browser.newPage();
-const pageErrors: string[] = [];
-const met: Record<string, { atMs: number; note: string }> = {};
+const run = await openJiveRun('jm', args, PROOF_PATH, SHOT_PATH);
+const { page, t0, bundleSha256, pageErrors } = run;
+const { met, stamp, mark, freshLogs, verify } = checkpoints(t0);
+const starve = new StarveCheck(t0, LOBSTER_HEAL, PANIC_PCT, run.send);
 const hpDrops: HpDrop[] = [];
 const violations: HpDrop[] = [];
 const excludedIntervals: ExcludedInterval[] = [];
 const blueRoll = new Map<number, BlueRoll>();
-const printed = new Set<string>();
 
 let last: Sample | null = null;
 let finalSample: Sample | null = null;
@@ -325,7 +151,6 @@ let jailerFights = 0;
 let jailKeyPickups = 0;
 let deaths = 0;
 let bothEndsDrops = 0;
-let harnessCredit = 0;
 let engagingLines = 0;
 let coinLoots = 0;
 let ashLoots = 0;
@@ -338,49 +163,19 @@ let tripsAtWalkOut = -1;
 let walkOutTile: Point | null = null;
 let walkOutSaid = false;
 let outOfLairSaid = false;
-let starve: StarveRecord | null = null;
-let starveDue = 0;
-let proofWritten = false;
 let stopRequested = false;
 const requestStop = (): void => { stopRequested = true; };
 process.on('SIGUSR2', requestStop);
 console.log(`harness pid ${process.pid}: SIGUSR2 stops with proof and logout`);
 
-const t0 = Date.now();
-const stamp = (): string => `[${Math.round((Date.now() - t0) / 1000)}s]`;
-const mark = (id: string, note: string): void => {
-    if (met[id]) { return; }
-    met[id] = { atMs: Date.now() - t0, note };
-    console.log(`${stamp()} PASS(${id}) ${note}`);
-};
 const blueFacing = (): { index: number; seen: number; nearest: number; offPocket: number }[] =>
     [...blueRoll.entries()].map(([index, roll]) => ({ index, ...roll }));
 
 try {
-    page.on('pageerror', error => {
-        pageErrors.push(error.stack ?? error.message);
-        console.error(`pageerror: ${error.stack ?? error.message}`);
-    });
+    await run.login(`a ${args.style} run of ${args.minutes} minutes${args.dusty ? ' with a banked Dusty key' : ''}`);
 
-    await mainlandAccount(page, args.base, args.user, client.page);
-    console.log(`mainland-ready as '${args.user}' for a ${args.style} run of ${args.minutes} minutes${args.dusty ? ' with a banked Dusty key' : ''}`);
-
-    if (args.tickMs > 0) {
-        await command(page, `speed ${args.tickMs}`);
-        console.log(`world tick: ${args.tickMs}ms`);
-    }
-
-    await command(page, '~clearinv inv');
-    await command(page, '~clearinv worn');
-    await command(page, '~clearbank');
-    await seedItemsToBank(page, bankSeed, BANK);
-    await seedPack(page);
-    await setLevels(page);
-    await clearChatDialogs(page, 'seed dialog(s)');
-    if (!(await teleTo(page, BANK, 6, 30_000))) { fail(`could not stand at the Falador bank (${BANK.x},${BANK.z})`); }
-
-    await setSettings(page, 'JiveDemons', kit.settings);
-    await startScript(page, 'JiveDemons');
+    await seedCombat(page, BANK, bankSeed, kit.pack, LEVELS);
+    await startCombat(page, 'JiveDemons', kit.settings, BANK, 'Falador bank');
     console.log(`JiveDemons started; watching the key, the gate, the pocket, the safespot at ${SAFESPOTS[0].x},${SAFESPOTS[0].z}, a kill and a bank trip`);
 
     const probe: Probe = { dustyId: DUSTY_ID, jailKeyId: JAIL_KEY_ID, food: FOOD.name, law: 'Law rune', target: TARGET, blue: BLUE_DRAGON };
@@ -400,11 +195,7 @@ try {
         finalSample = s;
         const elapsed = Date.now() - t0;
 
-        for (const line of s.logs) {
-            const key = `${line.time}|${line.msg}`;
-            if (printed.has(key)) { continue; }
-            printed.add(key);
-            console.log(`${stamp()} [${line.level}] ${line.msg.slice(0, 300)}`);
+        for (const line of freshLogs(s.logs)) {
             if (/^engaging black demon /i.test(line.msg)) { engagingLines++; }
             if (/^looted Coins$/i.test(line.msg)) { coinLoots++; }
             if (/^looted Ashes$/i.test(line.msg)) { ashLoots++; }
@@ -414,10 +205,7 @@ try {
             if (/^out of the dragon lair/i.test(line.msg)) { outOfLairSaid = true; }
         }
 
-        if (s.runner === 'crashed') { fail(`the runner crashed: ${s.logs.slice(-8).map(l => l.msg).join(' | ')}`); }
-        if (s.runner === 'stopped') { fail(`the runner stopped before the run finished: ${s.logs.slice(-8).map(l => l.msg).join(' | ')}`); }
-        if (s.parked) { fail(`the bot parked: ${s.parkReason}`); }
-
+        assertRunning(s);
         if (s.bankOpen && !(last?.bankOpen ?? false)) { bankOpens++; }
         if (/fighting the Jailer/i.test(s.status) && !/fighting the Jailer/i.test(last?.status ?? '')) { jailerFights++; }
         if (s.jailKey > 0 && (last?.jailKey ?? 0) === 0) { jailKeyPickups++; }
@@ -428,9 +216,7 @@ try {
             const step = s.at - last.at;
             if (inLair(s.tile)) { lairMs += step; }
             const fell = Math.max(0, last.hp - s.hp);
-            const inGrace = starve !== null && starve.hitAt !== null && elapsed - starve.hitAt <= HARNESS_HIT_GRACE_MS;
-            const explained = inGrace ? Math.min(fell, harnessCredit) : 0;
-            harnessCredit -= explained;
+            const explained = starve.explain(fell, elapsed);
             const exposure = demonExposure(last, s, SAFESPOTS, fell - explained);
             safespotMs += exposure.heldMs;
             if (!exposure.clean) {
@@ -475,18 +261,7 @@ try {
         // Why: killJailer is skipped whenever the Jail key is already held, so a Jail key arriving twice is what a per-retry re-kill looks like from out here, and the status transition alone would miss a retry that never changed it.
         // Why: Bank.isOpen() is sampled every 750ms and the booth the harness starts on opens and shuts inside one interval, so the bank stop is proved by the line acquireKey logs rather than by a counted transition.
         if (s.dusty > 0 && !met['key']) {
-            const cost = `${jailerFights} Jailer fight(s), ${jailKeyPickups} Jail key pickup(s), ${bankReads} bank read line(s), ${bankOpens} sampled bank open(s)`;
-            mark('key', `holding the Dusty key after ${cost}, keyState=${s.keyState}`);
-            if (args.dusty && jailerFights === 0 && jailKeyPickups === 0) { mark('bankedkey', 'the banked key cost no Jailer kill'); }
-            if (args.dusty && (jailerFights > 0 || jailKeyPickups > 0)) { fail(`a banked Dusty key still cost ${cost}`); }
-            if (!args.dusty) {
-                const wrong: string[] = [];
-                if (jailerFights !== 1) { wrong.push(`${jailerFights} Jailer fight(s), expected 1`); }
-                if (jailKeyPickups !== 1) { wrong.push(`${jailKeyPickups} Jail key pickup(s), expected 1`); }
-                if (bankReads < 1) { wrong.push(`no log line containing '${BANK_READ_LINE}', expected the bank read that comes before the fetch`); }
-                if (wrong.length > 0) { fail(`a cold key run went wrong on ${wrong.length} clause(s): ${wrong.join('; ')}. Observed ${cost}`); }
-                mark('coldkey', `the cold key cost one Jailer fight and one Jail key pickup, after ${bankReads} bank read(s) that found no key`);
-            }
+            verifyDustyKey(args.dusty, s.keyState, { bankReads, bankOpens, jailerFights, jailKeyPickups }, mark);
         }
         if (inLair(s.tile)) { mark('gate', `inside the lair at ${s.tile?.x},${s.tile?.z}`); }
         if (inPocket(s.tile)) { mark('pocket', `inside the demon pocket at ${s.tile?.x},${s.tile?.z}`); }
@@ -511,38 +286,17 @@ try {
             mark('hpheld', `no unexplained hp lost across ${Math.round(safespotMs / 1000)}s of clean demon exposure on a safespot`);
         }
 
-        if (args.starve && starve === null && met['kill'] && lairMs >= SOAK_MS) {
-            if (starveDue === 0) { starveDue = Date.now(); }
+        if (args.starve && !starve.record && met['kill'] && lairMs >= SOAK_MS) {
             const clean = !onSafespot(s.tile) && !onSafespot(last?.tile ?? null);
-            if (inLair(s.tile) && !s.bankOpen && (clean || Date.now() - starveDue > STARVE_WAIT_MS)) {
-                starve = { at: elapsed, hitAt: null, hp: s.hp, maxHp: s.maxHp, food: s.food, law: s.law, damage: null, hitTile: s.tile, tripsBefore: s.trips };
-                console.log(`${stamp()} STARVE: emptying the pack (food ${s.food}, Law rune ${s.law}) at ${s.tile?.x},${s.tile?.z}`);
-                await command(page, '~clearinv inv', 0);
-                await command(page, 'give dusty_key 1', 0);
-                const want = Math.round(s.maxHp * 0.55);
-                const damage = s.hp - want;
-                if (clean && damage >= LOBSTER_HEAL + 1 && want > Math.ceil((s.maxHp * PANIC_PCT) / 100)) {
-                    await command(page, `~hit ${damage}`, 0);
-                    starve.damage = damage;
-                    starve.hitAt = Date.now() - t0;
-                    harnessCredit = damage;
-                }
-            }
+            await starve.trigger(s, elapsed, {
+                inside: inLair(s.tile),
+                clean,
+                restore: ['dusty_key 1'],
+                announce: () => console.log(`${stamp()} STARVE: emptying the pack (food ${s.food}, Law rune ${s.law}) at ${s.tile?.x},${s.tile?.z}`)
+            });
         }
-        if (starve !== null && s.trips > starve.tripsBefore) {
-            mark('starvebank', `the emptied pack reached the bank, trip ${s.trips} from ${starve.hp}/${starve.maxHp} hp`);
-        }
-        if (starve !== null && !met['starvebank'] && elapsed - starve.at > STARVE_BANK_MS) {
-            fail(`the emptied pack never reached the bank within ${STARVE_BANK_MS / 1000}s, status '${s.status}'`);
-        }
-
-        let from = 0;
-        for (const [id, budget] of chain) {
-            const hit = met[id];
-            if (hit) { from = hit.atMs; continue; }
-            if (elapsed > from + budget) { fail(`milestone '${id}' missed its ${Math.round(budget / 1000)}s budget, status '${s.status}' at ${s.tile?.x},${s.tile?.z}`); }
-            break;
-        }
+        starve.check(s, elapsed, met, mark);
+        checkBudget(chain, met, elapsed, s);
 
         if (Date.now() - lastState >= 15_000) {
             lastState = Date.now();
@@ -556,7 +310,6 @@ try {
     }
 
     const final = finalSample ?? (await sample(page, probe));
-    const missing = required.filter(id => met[id] === undefined);
     const blueLine = [...blueRoll.entries()].map(([index, roll]) => `${index} nearest ${roll.nearest} over ${roll.seen} poll(s), ${roll.offPocket} of them outside the pocket`).join('; ') || 'none';
     console.log(`BLUES facing us: ${blueLine}`);
     const oneEndDrops = hpDrops.filter(d => d.eitherEnd && !d.bothEnds).length;
@@ -564,8 +317,7 @@ try {
     console.log(`LOOT: ${final.looted} pickup(s), ${arrowLoots} of them Rune arrow, ${coinLoots} of them Coins, ${ashLoots} of them Ashes`);
     if (violations.length > 0) { fail(`hp fell ${violations.length} time(s) while standing on a safespot: ${JSON.stringify(violations)}`); }
     if (ashLoots > 0) { fail(`it picked up Ashes ${ashLoots} time(s) with Ashes left unticked`); }
-    if (missing.length > 0) { fail(`the budget ran out with these unproven: ${missing.join(', ')} (status '${final.status}' at ${final.tile?.x},${final.tile?.z})`); }
-    if (pageErrors.length > 0) { fail(`${pageErrors.length} browser page error(s): ${pageErrors.join('\n')}`); }
+    verify(required, final, pageErrors);
 
     const proof = {
         generatedAt: new Date().toISOString(),
@@ -585,50 +337,22 @@ try {
         safespot: { spots: SAFESPOTS, heldMs: safespotMs, cleanExposureMs: safespotMs, requiredCleanMs: SOAK_MS, excludedIntervals, lairMs, drops: hpDrops.length, bothEndsDrops, oneEndDrops, violations: violations.length, hpDrops, violationDrops: violations },
         blues: { facing: blueFacing() },
         walkOut: { sawTeleportRefused: walkOutSaid, sawGateExit: outOfLairSaid, endedOutside: walkOutTile, tripsAtWalkOut },
-        starve,
-        final: { tick: final.tick, tile: final.tile, hp: final.hp, maxHp: final.maxHp, worn: final.worn, status: final.status, logs: final.logs.slice(-40) }
+        starve: starve.record,
+        final: finalState(final)
     };
-    await Bun.write(PROOF_PATH, JSON.stringify(proof, null, 2));
-    proofWritten = true;
-    await page.screenshot({ path: SHOT_PATH, fullPage: true });
-    console.log(`PASS: ${required.length} assertion(s) in ${Math.round((Date.now() - t0) / 1000)}s`);
-    console.log(`  proof: ${PROOF_PATH}`);
-    console.log(`  screenshot: ${SHOT_PATH}`);
+    await run.pass(proof);
 } catch (error) {
-    console.error(String(error));
-    try {
-        await page.screenshot({ path: SHOT_PATH, fullPage: true });
-    } catch {
-        /* the page may already be gone */
-    }
-    if (!proofWritten) {
-        await Bun.write(PROOF_PATH, JSON.stringify({
-            generatedAt: new Date().toISOString(),
-            result: 'FAIL',
-            base: args.base,
-            username: args.user,
-            style: args.style,
-            error: String(error),
-            elapsedMs: Date.now() - t0,
-            assertions: met,
-            counters: { bankReads, bankOpens, jailerFights, jailKeyPickups, deaths, engagingLines, waitingPolls, arrowLoots, coinLoots, ashLoots },
-            safespot: { heldMs: safespotMs, cleanExposureMs: safespotMs, requiredCleanMs: SOAK_MS, excludedIntervals, lairMs, drops: hpDrops.length, bothEndsDrops, violations: violations.length, hpDrops, violationDrops: violations },
-            blues: { facing: blueFacing() },
-            walkOut: { sawTeleportRefused: walkOutSaid, sawGateExit: outOfLairSaid, endedOutside: walkOutTile, tripsAtWalkOut },
-            starve,
-            final: finalSample
-        }, null, 2));
-    }
-    process.exitCode = 1;
+    await run.failure(error, {
+        style: args.style,
+        assertions: met,
+        counters: { bankReads, bankOpens, jailerFights, jailKeyPickups, deaths, engagingLines, waitingPolls, arrowLoots, coinLoots, ashLoots },
+        safespot: { heldMs: safespotMs, cleanExposureMs: safespotMs, requiredCleanMs: SOAK_MS, excludedIntervals, lairMs, drops: hpDrops.length, bothEndsDrops, violations: violations.length, hpDrops, violationDrops: violations },
+        blues: { facing: blueFacing() },
+        walkOut: { sawTeleportRefused: walkOutSaid, sawGateExit: outOfLairSaid, endedOutside: walkOutTile, tripsAtWalkOut },
+        starve: starve.record,
+        final: finalSample
+    });
 } finally {
     process.off('SIGUSR2', requestStop);
-    // Why: dropping the socket leaves the engine holding the player online for its disconnect grace period, which costs the next run a minute of "already logged in".
-    try {
-        await stopScript(page);
-        await logout(page);
-    } catch {
-        /* the page may already be gone */
-    }
-    client.cleanup();
-    await browser.close();
+    await run.close();
 }

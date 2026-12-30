@@ -5,19 +5,17 @@
 //   HEADED=1 bun e2e/murder-mystery-256-live.ts --stage 0 --until 5 --minutes 90 --tick 200
 //   HEADED=1 bun e2e/murder-mystery-256-live.ts --stage 2 --until 3 --minutes 40 --tick 200
 import { parseQuestArgs } from './lib/questArgs.js';
-import { printQuestLogs, questSnapshot, setQuestStats, teleportToQuestStart } from './lib/questHarness.js';
+import { openQuestPage, setQuestStats, startQuest, teleportToQuestStart, questSupplies } from './lib/questHarness.js';
+import { watchQuest } from './lib/questWatch.js';
 import type { Page } from 'playwright-core';
 
-import { deployIsolatedClient, fail, launchBrowser, logBotConsole } from './lib/harness.js';
+import { deployIsolatedClient, fail, launchBrowser } from './lib/harness.js';
 import {
     cheatQuiet,
     clearChatDialogs,
     getServerVarQuiet,
-    mainlandAccount,
     relog,
-    seedItemsToBank,
-    startScript,
-    type BankSeedItem
+    seedItemsToBank
 } from './tutorial/harness.js';
 
 const args = parseQuestArgs(process.argv.slice(2), {
@@ -44,10 +42,7 @@ const MANSION_GUARD = { x: 2741, z: 3562, level: 0 };
  * keepsakes and the dagger are all at the mansion, and banking one would hide
  * whether the bot can find it.
  */
-const BANK_SEED: BankSeedItem[] = [
-    { debugName: 'coins', displayName: 'Coins', qty: 2_000_000 },
-    { debugName: 'lobster', displayName: 'Lobster', qty: 20 }
-];
+const BANK_SEED = questSupplies(20);
 
 /** `%murdersus` 1-6, in the order the content's own constants name them. */
 const SUSPECTS = ['Anna', 'Bob', 'Carol', 'David', 'Elizabeth', 'Frank'];
@@ -98,15 +93,7 @@ process.on('exit', () => client?.cleanup());
 
 const browser = await launchBrowser({ swiftshader: true });
 try {
-    const page = await browser.newPage();
-    const t0 = Date.now();
-    logBotConsole(page, t0);
-
-    await mainlandAccount(page, args.base, args.user, clientPage);
-    console.log(`mainland-ready as '${args.user}'`);
-
-    await cheatQuiet(page, `speed ${args.tickMs}`);
-    console.log(`tick rate: ${args.tickMs}ms`);
+    const { page, t0 } = await openQuestPage(browser, args, { clientPage });
 
     await setQuestStats(page, args.stats);
     console.log(`stats: ${args.stats} across the board`);
@@ -143,48 +130,19 @@ try {
     await teleportToQuestStart(page, start);
     console.log(`start tile → ${start.x},${start.z},${start.level}`);
 
-    await page.evaluate(() => sessionStorage.setItem('rs2b0t:set:AIOQuester:quests', 'murder'));
-    await page.evaluate(f => sessionStorage.setItem('rs2b0t:set:AIOQuester:food', f), args.food);
-    await startScript(page, 'AIOQuester');
+    await startQuest(page, 'murder', args.food);
     console.log(`started AIOQuester — watching for leg >= ${args.until}`);
 
-    const deadline = Date.now() + args.minutes * 60_000;
-    let lastLogTime = 0;
-    let reached = 0;
-    let queueChecked = false;
-    while (Date.now() < deadline) {
-        const last = await questSnapshot(page, QUEST);
-        // Why: the isolated client removes the race, so a queue line without this quest is
-        // this run's own deploy failing rather than a neighbour's landing on top of it.
-        const queue = last.logs.find(l => l.msg.startsWith('AIOQuester — queue:'));
-        if (!queueChecked && queue) {
-            queueChecked = true;
-            if (!queue.msg.includes(QUEST)) {
-                fail(`the client at ${clientPage} has no ${QUEST} — this run's deploy did not land`);
-            }
+    await watchQuest(page, args, t0, {
+        quest: QUEST,
+        counter: 'leg',
+        complete: LEG.COMPLETE,
+        queue: () => `the client at ${clientPage} has no ${QUEST} — this run's deploy did not land`,
+        async read() {
+            const leg = await readLeg(page);
+            return { stage: leg };
         }
-        const leg = await readLeg(page);
-        reached = Math.max(reached, leg);
-        const t = Math.round((Date.now() - t0) / 1000);
-        console.log(
-            `  t=${t}s pos=${last.pos ? `${last.pos.x},${last.pos.z},${last.pos.level}` : '?'}`
-            + ` leg=${leg} journal=${last.status} qp=${last.qp} runner=${last.runner}`
-        );
-        lastLogTime = printQuestLogs(last.logs, lastLogTime);
-
-        // A full run waits for the journal to go green: the quest-complete
-        // recolour and the QP award land a tick behind %murderquest.
-        const done = args.until >= LEG.COMPLETE ? last.status === 'complete' : leg >= args.until;
-        if (done) {
-            console.log(`PASS (leg=${leg}, journal=${last.status}, QP=${last.qp}, ${Math.round(t / 60)}min)`);
-            process.exit(0);
-        }
-        if (last.runner === 'stopped') {
-            fail(`script stopped at leg=${leg} (journal=${last.status})`);
-        }
-        await page.waitForTimeout(10_000);
-    }
-    fail(`leg reached ${reached}, wanted ${args.until}, within ${args.minutes}min`);
+    });
 } finally {
     await browser.close();
 }

@@ -1,5 +1,5 @@
 import Tile from '../../geometry/Tile.js';
-import type { MeleeCombatStyle } from '../../api/combat/CombatStyle.js';
+import { GiantKit } from '../../api/combat/giants/GiantKit.js';
 
 export const TARGET = 'Moss giant';
 
@@ -15,56 +15,13 @@ export const FIELD_RADIUS = 10;
 // How far from the field tile the bot will roam to find/engage moss giants.
 export const HUNT_RADIUS = 25;
 
-export const ASSERT_BATCH = 5;
-export const ASSERT_RETRY_MS = 60_000;
+export type CombatStyle = GiantKit['style'];
 
-export type CombatStyle = 'melee' | 'mage' | 'range';
-
-// Runtime config shared by the task modules.
-export interface RuntimeConfig {
-    style: CombatStyle;
-    meleeStyle: MeleeCombatStyle;
-    rangeMode: number;
-    weapon: string;
-    spell: string;
-    ammo: string;
-    foodName: string;
-
-    panicHp: number;
-    runesWithdraw: number;
-    ammoWithdraw: number;
-    foodWithdraw: number;
-
-    lootSet: Set<string>;
-    bankCommon: boolean;
-    buryBones: boolean;
-    cake: boolean;
-    lootAmmo: boolean;
-
-    fieldTile: Tile;
-    bankTile: Tile;
+export class RuntimeConfig extends GiantKit {
+    cake = false;
+    lootAmmo = true;
+    fieldTile = FIELD_TILE;
+    bankTile = BANK_TILE;
 }
 
-export const cfg: RuntimeConfig = {
-    style: 'melee',
-    meleeStyle: 'strength',
-    rangeMode: 1,
-    weapon: '',
-    spell: 'Wind Strike',
-    ammo: 'Iron arrow',
-    foodName: 'Lobster',
-
-    panicHp: 0.25,
-    runesWithdraw: 150,
-    ammoWithdraw: 500,
-    foodWithdraw: 20,
-
-    lootSet: new Set<string>(),
-    bankCommon: true,
-    buryBones: false,
-    cake: false,
-    lootAmmo: true,
-
-    fieldTile: FIELD_TILE,
-    bankTile: BANK_TILE
-};
+export const cfg = new RuntimeConfig();

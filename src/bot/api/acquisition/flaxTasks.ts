@@ -1,21 +1,33 @@
-import { carveFlaxPocket, flaxAt, flaxBlocksExit } from '../../api/acquisition/flaxPocket.js';
-import type { Task } from '../../api/bot/Bot.js';
-import { Execution } from '../../api/execution/Execution.js';
-import { Game } from '../../api/game/Game.js';
-import { Inventory } from '../../api/inventory/Inventory.js';
-import { Locs, type Loc } from '../../api/locs/Locs.js';
+import { CARVE_DROP, carveFlaxPocket, flaxAt, flaxBlocksExit } from './flaxPocket.js';
+import type { Task } from '../bot/Bot.js';
+import { Execution } from '../execution/Execution.js';
+import { Game } from '../game/Game.js';
+import { Inventory } from '../inventory/Inventory.js';
+import { Locs, type Loc } from '../locs/Locs.js';
 import { Reachability } from '../../event/webwalk/geometry/Reachability.js';
-import { ChatDialog } from '../../api/ui/dialogue/ChatDialog.js';
-import { travelTo } from './walking.js';
-import type FlaxAIO from './flaxaio.js';
+import { ChatDialog } from '../ui/dialogue/ChatDialog.js';
+import { travelTo } from './flaxTravel.js';
+import type Tile from '../../geometry/Tile.js';
 
+interface FlaxGatherer {
+    readonly picking: boolean;
+    flaxName(): string;
+    pickOpName(): string;
+    fieldCentre(): Tile;
+    fieldGate(): Tile;
+    fieldScope(): number;
+    fieldArrive(): number;
+    flaxCount(): number;
+    setStatus(status: string): void;
+    log(message: string): void;
+}
 
-export function atField(bot: FlaxAIO): boolean {
+export function atField(bot: FlaxGatherer): boolean {
     const here = Game.tile();
     return here !== null && bot.fieldCentre().distanceTo(here) <= bot.fieldScope();
 }
 
-export function nearestFlax(bot: FlaxAIO): Loc | null {
+export function nearestFlax(bot: FlaxGatherer): Loc | null {
     const me = Game.tile();
     const flax = Locs.query()
         .name(bot.flaxName())
@@ -36,20 +48,20 @@ export function nearestFlax(bot: FlaxAIO): Loc | null {
     return null;
 }
 
-function flaxLocAt(bot: FlaxAIO, x: number, z: number, level: number): Loc | null {
+function flaxLocAt(bot: FlaxGatherer, x: number, z: number, level: number): Loc | null {
     return flaxAt(bot.flaxName(), bot.pickOpName(), x, z, level);
 }
 
-export function boxedByFlax(bot: FlaxAIO): boolean {
+export function boxedByFlax(bot: FlaxGatherer): boolean {
     if (!Inventory.isFull()) {
         return false;
     }
     return flaxBlocksExit(bot.flaxName(), bot.pickOpName());
 }
 
-export async function carveOut(bot: FlaxAIO): Promise<void> {
+export async function carveOut(bot: FlaxGatherer): Promise<void> {
     bot.setStatus('boxed in by flax — carving a way out');
-    bot.log('boxed in by flax with a full pack — dropping flax to pick a way out');
+    bot.log(`boxed in by flax with a full pack, dropping ${CARVE_DROP} flax to pick a way out`);
     await carveFlaxPocket({
         name: bot.flaxName(), op: bot.pickOpName(), gate: bot.fieldGate(),
         timing: 'time', log: m => bot.log(m)
@@ -57,7 +69,7 @@ export async function carveOut(bot: FlaxAIO): Promise<void> {
 }
 
 export class EscapeFlaxTrap implements Task {
-    constructor(private bot: FlaxAIO) {}
+    constructor(private bot: FlaxGatherer) {}
     validate(): boolean {
         return this.bot.picking && boxedByFlax(this.bot);
     }
@@ -67,7 +79,7 @@ export class EscapeFlaxTrap implements Task {
 }
 
 export class PickTask implements Task {
-    constructor(private bot: FlaxAIO) {}
+    constructor(private bot: FlaxGatherer) {}
     validate(): boolean {
         return this.bot.picking && !Inventory.isFull() && atField(this.bot) && nearestFlax(this.bot) !== null;
     }
@@ -96,7 +108,7 @@ export class PickTask implements Task {
 }
 
 export class GoToFieldTask implements Task {
-    constructor(private bot: FlaxAIO) {}
+    constructor(private bot: FlaxGatherer) {}
     validate(): boolean {
         return this.bot.picking && !Inventory.isFull() && nearestFlax(this.bot) === null;
     }

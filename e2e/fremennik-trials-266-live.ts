@@ -6,16 +6,15 @@
 //   HEADED=1 bun e2e/fremennik-trials-266-live.ts --stage 5 --until 8 --minutes 45 --tick 200
 //   HEADED=1 bun e2e/fremennik-trials-266-live.ts --stage 1 --until 2 --minutes 60 --tick 200 --shark-shop
 import { parseQuestArgs } from './lib/questArgs.js';
-import { printQuestLogs, questSnapshot, setQuestStats, teleportToQuestStart } from './lib/questHarness.js';
-import { deployIsolatedClient, fail, launchBrowser, logBotConsole } from './lib/harness.js';
+import { openQuestPage, setQuestStats, startQuest, teleportToQuestStart, questSupplies } from './lib/questHarness.js';
+import { watchQuest } from './lib/questWatch.js';
+import { deployIsolatedClient, fail, launchBrowser } from './lib/harness.js';
 import {
     cheatQuiet,
     clearChatDialogs,
     getServerVarQuiet,
-    mainlandAccount,
     relog,
     seedItemsToBank,
-    startScript,
     type BankSeedItem
 } from './tutorial/harness.js';
 
@@ -44,8 +43,7 @@ const PRIEST_PERIL_COMPLETE = 60;
  * banking any of them would hide whether the bot can find them.
  */
 const BANK_SEED: BankSeedItem[] = [
-    { debugName: 'coins', displayName: 'Coins', qty: 2_000_000 },
-    { debugName: 'lobster', displayName: 'Lobster', qty: 40 },
+    ...questSupplies(40),
     { debugName: 'rune_scimitar', displayName: 'Rune scimitar', qty: 1 },
     { debugName: 'rune_chainbody', displayName: 'Rune chainbody', qty: 1 },
     { debugName: 'rune_platelegs', displayName: 'Rune platelegs', qty: 1 },
@@ -93,25 +91,7 @@ process.on('exit', () => client?.cleanup());
 
 const browser = await launchBrowser({ swiftshader: true });
 try {
-    const page = await browser.newPage();
-    const t0 = Date.now();
-    logBotConsole(page, t0);
-
-    await mainlandAccount(page, args.base, args.user, clientPage);
-    console.log(`mainland-ready as '${args.user}'`);
-
-    const registered = await page.evaluate(() => {
-        const g = globalThis as never as {
-            rs2b0t: { registry: { get(n: string): { settingsSchema?: { quests?: { options?: string[] } } } | undefined } };
-        };
-        return (g.rs2b0t.registry.get('AIOQuester')?.settingsSchema?.quests?.options ?? []).includes('viking');
-    });
-    if (!registered) {
-        fail(`the client at ${clientPage} has no ${QUEST} — this run's deploy did not land`);
-    }
-
-    await cheatQuiet(page, `speed ${args.tickMs}`);
-    console.log(`tick rate: ${args.tickMs}ms`);
+    const { page, t0 } = await openQuestPage(browser, args, { clientPage, registration: { id: 'viking', name: QUEST } });
 
     await setQuestStats(page, args.stats);
     console.log(`stats: ${args.stats} across the board`);
@@ -144,37 +124,19 @@ try {
     await teleportToQuestStart(page, SEERS_BANK);
     console.log(`start tile → ${SEERS_BANK.x},${SEERS_BANK.z},${SEERS_BANK.level}`);
 
-    await page.evaluate(() => sessionStorage.setItem('rs2b0t:set:AIOQuester:quests', 'viking'));
-    await page.evaluate(f => sessionStorage.setItem('rs2b0t:set:AIOQuester:food', f), args.food);
-    await startScript(page, 'AIOQuester');
+    await startQuest(page, 'viking', args.food);
     console.log(`started AIOQuester — watching for ${args.until >= 8 ? 'the journal to go green' : `${args.until} vote(s)`}`);
 
-    const deadline = Date.now() + args.minutes * 60_000;
-    let lastLogTime = 0;
-    let reached = 0;
-    while (Date.now() < deadline) {
-        const last = await questSnapshot(page, QUEST);
-        const viking = (await getServerVarQuiet(page, 'viking')) ?? 0;
-        const votes = votesOf(viking);
-        reached = Math.max(reached, votes);
-        const t = Math.round((Date.now() - t0) / 1000);
-        console.log(
-            `  t=${t}s pos=${last.pos ? `${last.pos.x},${last.pos.z},${last.pos.level}` : '?'}`
-            + ` votes=${votes}/7 journal=${last.status} qp=${last.qp} runner=${last.runner}`
-        );
-        lastLogTime = printQuestLogs(last.logs, lastLogTime);
-
-        const done = args.until >= 8 ? last.status === 'complete' : votes >= args.until;
-        if (done) {
-            console.log(`PASS (votes=${votes}/7, journal=${last.status}, QP=${last.qp}, ${Math.round(t / 60)}min)`);
-            process.exit(0);
+    await watchQuest(page, args, t0, {
+        quest: QUEST,
+        counter: 'votes',
+        complete: 8,
+        async read() {
+            const viking = (await getServerVarQuiet(page, 'viking')) ?? 0;
+            const votes = votesOf(viking);
+            return { stage: votes, summary: `votes=${votes}/7`, stopped: `with ${votes}/7 votes` };
         }
-        if (last.runner === 'stopped') {
-            fail(`script stopped with ${votes}/7 votes (journal=${last.status})`);
-        }
-        await page.waitForTimeout(10_000);
-    }
-    fail(`votes reached ${reached}, wanted ${args.until}, within ${args.minutes}min`);
+    });
 } finally {
     await browser.close();
 }

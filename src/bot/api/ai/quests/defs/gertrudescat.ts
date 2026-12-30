@@ -1,3 +1,4 @@
+import { questProgressAt, readQuestJournal } from '../journalReader.js';
 import { customStep, journalStep, talkTo, waitStep } from '../engine/questSteps.js';
 import { normalizeJournal as normalize } from '../journalText.js';
 // docs/QUESTS.md
@@ -12,7 +13,6 @@ import { Locs } from '../../../locs/Locs.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
 import { Npcs, type Npc } from '../../../npcs/Npcs.js';
 import { ChatDialog } from '../../../ui/dialogue/ChatDialog.js';
-import { Quests } from '../../../ui/questlog/Quests.js';
 import { Traversal } from '../../../walking/Traversal.js';
 import { questRecord } from '../data/quests.js';
 import type { QuestModule, QuestProgress, QuestSnapshot, QuestStep } from '../engine/types.js';
@@ -144,20 +144,8 @@ export function parseGertrudesCatJournal(lines: readonly string[] | string): Que
     return undefined;
 }
 
-export async function readGertrudesCatProgress(): Promise<QuestProgress | undefined> {
-    const status = Quests.status(QUEST);
-    if (status === 'complete') {
-        return { stage: FLUFFS_STAGE.COMPLETE, flags: new Set() };
-    }
-    if (status === 'notStarted') {
-        return { stage: FLUFFS_STAGE.NOT_STARTED, flags: new Set() };
-    }
-    if (status !== 'inProgress') {
-        return undefined;
-    }
-    const progress = parseGertrudesCatJournal(await Quests.journal(QUEST));
-    await Modals.closeIfOpen();
-    return progress;
+export function readGertrudesCatProgress(): Promise<QuestProgress | undefined> {
+    return readQuestJournal(QUEST, FLUFFS_STAGE, parseGertrudesCatJournal, questProgressAt);
 }
 
 function inYard(t: { x: number; z: number; level: number }): boolean {
@@ -262,7 +250,7 @@ function offerToCat(objId: number, what: string): (log: (m: string) => void) => 
         // Why: the first use lands while the ladder still has you delayed and the engine drops it, which looks the same as a refusal.
         for (let attempt = 0; attempt < OFFER_ATTEMPTS && !gone(); attempt++) {
             const cat = findCat();
-            const held = Inventory.items().find(item => item.id === objId);
+            const held = Inventory.first(objId);
             if (!cat || !held) {
                 log(`gertrudescat: no Fluffs in reach, or no ${what} to offer her`);
                 return false;
@@ -347,8 +335,8 @@ async function seasonSardine(log: (m: string) => void): Promise<boolean> {
     for (let attempt = 0; attempt < SEASON_ATTEMPTS && !seasoned(); attempt++) {
         await Modals.closeIfOpen();
         await Execution.delayTicks(1);
-        const leaves = Inventory.items().find(item => item.id === FLUFFS_OBJ.doogleLeaves);
-        const raw = Inventory.items().find(item => item.id === FLUFFS_OBJ.rawSardine);
+        const leaves = Inventory.first(FLUFFS_OBJ.doogleLeaves);
+        const raw = Inventory.first(FLUFFS_OBJ.rawSardine);
         if (!leaves || !raw) {
             log('gertrudescat: no doogle leaves or no raw sardine to rub them over');
             return false;

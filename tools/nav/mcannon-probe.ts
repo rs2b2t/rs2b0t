@@ -1,42 +1,9 @@
 /** Check Dwarf Cannon stand tiles for walkability and connected components.
  * Why: the goblin cave uses scripted telejumps absent from the transport graph. */
-import { readCollisionPack } from '../lib/readCollisionPack.js';
+import type { NavPoint } from '#/bot/event/webwalk/PathFinder.js';
+import { rawFinder, flood, nodeId, DX, DZ } from './probe.js';
 
-import doorsJson from '../../src/bot/event/webwalk/data/doors.json';
-import stairsJson from '../../src/bot/event/webwalk/data/stairEdges.json';
-import transportsJson from '../../src/bot/event/webwalk/data/transports.json';
-import { PathFinder, type DoorEdgeData, type NavPoint } from '../../src/bot/event/webwalk/PathFinder.js';
-
-const finder = new PathFinder(readCollisionPack('out/collision.lcnav.gz'));
-finder.addEdges(doorsJson as DoorEdgeData[], transportsJson as never, stairsJson);
-
-const DX = [0, 1, 0, -1, 1, 1, -1, -1];
-const DZ = [1, 0, -1, 0, 1, -1, -1, 1];
-const nodeId = (x: number, z: number, level: number): number => (level << 28) | (x << 14) | z;
-
-function flood(p: NavPoint, cap = 400_000): Set<number> {
-    const start = nodeId(p.x, p.z, p.level);
-    const seen = new Set<number>([start]);
-    const stack = [start];
-    while (stack.length > 0 && seen.size < cap) {
-        const cur = stack.pop()!;
-        const x = (cur >> 14) & 0x3fff;
-        const z = cur & 0x3fff;
-        const level = (cur >> 28) & 0x3;
-        const mask = finder.exitMask(x, z, level);
-        for (let d = 0; d < 8; d++) {
-            if ((mask & (1 << d)) === 0) {
-                continue;
-            }
-            const id = nodeId(x + DX[d], z + DZ[d], level);
-            if (!seen.has(id)) {
-                seen.add(id);
-                stack.push(id);
-            }
-        }
-    }
-    return seen;
-}
+const finder = rawFinder();
 
 const TILES: Record<string, NavPoint> = {
     faladorBank: { x: 2946, z: 3369, level: 0 },
@@ -76,7 +43,7 @@ for (const [seed, p] of Object.entries(TILES)) {
     if (!walkable[seed] || seen.has(seed)) {
         continue;
     }
-    const set = flood(p);
+    const set = flood(finder, p, { walkOnly: true, cap: 400_000 });
     const inside = Object.entries(TILES)
         .filter(([, q]) => set.has(nodeId(q.x, q.z, q.level)))
         .map(([n]) => n);

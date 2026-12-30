@@ -260,7 +260,7 @@ async function monumentLeg(log: (m: string) => void): Promise<boolean> {
         if (heldId(IRON_KEY_ID)) {
             break;
         }
-        const key = Inventory.items().find(i => i.id === GOLDEN_KEY_ID);
+        const key = Inventory.first(GOLDEN_KEY_ID);
         if (!key) {
             return false;
         }
@@ -295,7 +295,7 @@ async function unlockLeg(log: (m: string) => void): Promise<boolean> {
     }
     const door = Locs.query().name('Cell door')
         .where(l => l.tile().level === 2 && l.tile().distanceTo(CELL_DOOR) <= 2).nearest();
-    const key = Inventory.items().find(i => i.id === IRON_KEY_ID);
+    const key = Inventory.first(IRON_KEY_ID);
     if (!door || !key) {
         return false;
     }
@@ -321,7 +321,7 @@ async function waterLeg(log: (m: string) => void): Promise<boolean> {
         }
         const coffin = Locs.query().name('Coffin')
             .where(l => l.tile().level === 2).within(8).nearest();
-        const water = Inventory.items().find(i => i.id === BLESSED_ID);
+        const water = Inventory.first(BLESSED_ID);
         if (!coffin || !water) {
             return false;
         }
@@ -349,7 +349,7 @@ async function waterLeg(log: (m: string) => void): Promise<boolean> {
             return false;
         }
         const drezel = Npcs.query().name('Drezel').within(8).nearest();
-        const water = Inventory.items().find(i => i.id === MURKY_ID);
+        const water = Inventory.first(MURKY_ID);
         if (!drezel || !water) {
             return false;
         }

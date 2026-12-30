@@ -11,7 +11,19 @@
 
 // The harness builds and deploys its own isolated client; no manual redeploy needed.
 import type { Page } from 'playwright-core';
-import { deployIsolatedClient, fail, launchBrowser, parseArgs } from './lib/harness.js';
+import { deployIsolatedClient, fail, launchBrowser, parseArgs, writeStorage } from './lib/harness.js';
+import {
+    marketMaker,
+    chatMark,
+    countById,
+    heldOf,
+    makerLogs,
+    offerItem,
+    unitsOn,
+    where,
+    type MarketApi,
+    type Slot
+} from './lib/marketMaker.js';
 import { requireTeleport } from './lib/teleport.js';
 import {
     cheatQuiet,
@@ -56,122 +68,14 @@ const YEW_BUY = 288;
 /** Short, so the cooldown leg is provable without a slow test. */
 const COOLDOWN_S = 20;
 
-type Tile = { x: number; z: number; level: number };
-type Slot = { id: number; count: number };
-
-type Abi = {
-    __rs2b0t: {
-        reader: {
-            worldTile(): Tile | null;
-            chat(n: number): { type: number; username: string | null; text: string }[];
-        };
-        Inventory: { countById(id: number): number };
-        Trade: {
-            active(): boolean;
-            onOfferScreen(): boolean;
-            onConfirmScreen(): boolean;
-            myOffer(): Slot[];
-            theirOffer(): Slot[];
-            request(name: string): Promise<boolean>;
-            offer(name: string, n: number, pick?: (i: { id: number }) => boolean): Promise<boolean>;
-            accept(): Promise<boolean>;
-            decline(): Promise<void>;
-        };
-    };
-    rs2b0t: {
-        actions: { sayPublic(text: string): boolean };
-        runner: { state: string; ctx?: { log?: { msg: string }[] } | null };
-        registry: { get(n: string): unknown };
-    };
-};
-
-const t0 = Date.now();
-const at = (): string => `[${Math.round((Date.now() - t0) / 1000)}s]`;
-
-async function writeStorage(page: Page, entries: Record<string, string>): Promise<void> {
-    await page.evaluate(map => {
-        for (const [k, v] of Object.entries(map)) {
-            sessionStorage.setItem(k, v);
-            try {
-                localStorage.setItem(k, v);
-            } catch {
-                /* private mode */
-            }
-        }
-    }, entries);
-}
-
-async function say(page: Page, text: string): Promise<void> {
-    if (!(await page.evaluate(t => (globalThis as never as Abi).rs2b0t.actions.sayPublic(t), text))) {
-        fail(`customer could not say '${text}'`);
-    }
-    console.log(`${at()} customer says: ${text}`);
-    await page.waitForTimeout(1200);
-}
-
-async function chatMark(page: Page): Promise<string> {
-    return page.evaluate(() => {
-        const top = (globalThis as never as Abi).__rs2b0t.reader.chat(1)[0];
-        return top ? `${top.type}|${top.username ?? ''}|${top.text}` : '';
-    });
-}
-
-/** Wait for a public line from the maker that arrived after `mark`. */
-// Why: chat(20) is a rolling buffer, so a bare search matches the previous leg's line and a leg that should fail passes.
-async function waitForMakerLine(page: Page, re: RegExp, ms: number, mark: string): Promise<string | null> {
-    const deadline = Date.now() + ms;
-    while (Date.now() < deadline) {
-        const hit = await page.evaluate(
-            ([name, source, since]) => {
-                const lines = (globalThis as never as Abi).__rs2b0t.reader.chat(20);
-                const sig = (l: { type: number; username: string | null; text: string }) =>
-                    `${l.type}|${l.username ?? ''}|${l.text}`;
-                const from = (u: string | null) => (u ?? '').replace(/^@cr\d@/, '').trim().toLowerCase();
-                const want = new RegExp(source, 'i');
-                for (const line of lines) {
-                    if (sig(line) === since) {
-                        break;
-                    }
-                    if (from(line.username) === name.toLowerCase() && want.test(line.text)) {
-                        return line.text;
-                    }
-                }
-                return null;
-            },
-            [MAKER, re.source, mark] as [string, string, string]
-        );
-        if (hit) {
-            return hit;
-        }
-        await page.waitForTimeout(600);
-    }
-    return null;
-}
-
-/** Say a command until the maker answers, since a random event can put it out of chat range. */
-async function askUntilAnswered(page: Page, command: string, re: RegExp, tries = 5): Promise<string | null> {
-    for (let i = 0; i < tries; i++) {
-        const mark = await chatMark(page);
-        await say(page, command);
-        const hit = await waitForMakerLine(page, re, 20_000, mark);
-        if (hit) {
-            return hit;
-        }
-        console.log(`${at()} no answer to '${command}' (try ${i + 1}/${tries})`);
-    }
-    return null;
-}
-
-async function countById(page: Page, id: number): Promise<number> {
-    return page.evaluate(i => (globalThis as never as Abi).__rs2b0t.Inventory.countById(i), id);
-}
+const { at, say, waitForMakerLine, askUntilAnswered, waitBotSide, settle } = marketMaker(MAKER);
 
 async function oreCount(page: Page): Promise<number> {
-    return (await countById(page, IRON)) + (await countById(page, IRON_NOTE));
+    return heldOf(page, IRON, IRON_NOTE);
 }
 
 async function yewCount(page: Page): Promise<number> {
-    return (await countById(page, YEW)) + (await countById(page, YEW_NOTE));
+    return heldOf(page, YEW, YEW_NOTE);
 }
 
 // Why: the script log is a capped list, so a line is found by counting matches rather than by its index.
@@ -188,28 +92,17 @@ async function waitForMakerLog(page: Page, re: RegExp, timeoutMs: number, seen =
     return null;
 }
 
-async function makerLogs(page: Page): Promise<string[]> {
-    return page.evaluate(() => ((globalThis as never as Abi).rs2b0t.runner.ctx?.log ?? []).map(l => l.msg));
-}
-
-async function where(page: Page): Promise<string> {
-    return page.evaluate(() => {
-        const t = (globalThis as never as Abi).__rs2b0t.reader.worldTile();
-        return t ? `${t.x},${t.z},${t.level}` : 'nowhere';
-    });
-}
-
 async function dump(makerPage: Page, custPage: Page, label: string): Promise<string> {
     const logs = (await makerLogs(makerPage)).slice(-26);
     const chat = await custPage.evaluate(() =>
-        (globalThis as never as Abi).__rs2b0t.reader.chat(12).map(l => `${l.type}|${l.username ?? ''}|${l.text}`)
+        (globalThis as typeof globalThis & MarketApi).__rs2b0t.reader.chat(12).map(l => `${l.type}|${l.username ?? ''}|${l.text}`)
     );
     const [makerAt, custAt, state, custTrade] = await Promise.all([
         where(makerPage),
         where(custPage),
-        makerPage.evaluate(() => (globalThis as never as Abi).rs2b0t.runner.state),
+        makerPage.evaluate(() => (globalThis as typeof globalThis & MarketApi).rs2b0t.runner.state),
         custPage.evaluate(() => {
-            const t = (globalThis as never as Abi).__rs2b0t.Trade;
+            const t = (globalThis as typeof globalThis & MarketApi).__rs2b0t.Trade;
             return `active=${t.active()} offer=${t.onOfferScreen()} confirm=${t.onConfirmScreen()} mine=${t.myOffer().length} theirs=${t.theirOffer().length}`;
         })
     ]);
@@ -226,7 +119,7 @@ async function dump(makerPage: Page, custPage: Page, label: string): Promise<str
 async function countGameLines(page: Page, re: RegExp): Promise<number> {
     return page.evaluate(source => {
         const want = new RegExp(source, 'i');
-        return (globalThis as never as Abi).__rs2b0t.reader.chat(20).filter(l => l.type === 0 && want.test(l.text)).length;
+        return (globalThis as typeof globalThis & MarketApi).__rs2b0t.reader.chat(20).filter(l => l.type === 0 && want.test(l.text)).length;
     }, re.source);
 }
 
@@ -235,11 +128,11 @@ async function countGameLines(page: Page, re: RegExp): Promise<number> {
 async function openTrade(page: Page, label: string): Promise<boolean> {
     for (let attempt = 0; attempt < 8; attempt++) {
         const busyBefore = await countGameLines(page, /busy at the moment/);
-        await page.evaluate(m => (globalThis as never as Abi).__rs2b0t.Trade.request(m), MAKER);
+        await page.evaluate(m => (globalThis as typeof globalThis & MarketApi).__rs2b0t.Trade.request(m), MAKER);
         const deadline = Date.now() + 40_000;
         while (Date.now() < deadline) {
-            if (await page.evaluate(() => (globalThis as never as Abi).__rs2b0t.Trade.onOfferScreen())) {
-                const partner = await page.evaluate(() => (globalThis as never as Abi).__rs2b0t.Trade.myOffer().length);
+            if (await page.evaluate(() => (globalThis as typeof globalThis & MarketApi).__rs2b0t.Trade.onOfferScreen())) {
+                const partner = await page.evaluate(() => (globalThis as typeof globalThis & MarketApi).__rs2b0t.Trade.myOffer().length);
                 console.log(`${at()} ${label}: window open (request ${attempt + 1}, my slots ${partner})`);
                 return true;
             }
@@ -255,60 +148,8 @@ async function openTrade(page: Page, label: string): Promise<boolean> {
     return false;
 }
 
-async function offerItem(page: Page, give: { name: string; id: number; qty: number }): Promise<boolean> {
-    return page.evaluate(
-        g => (globalThis as never as Abi).__rs2b0t.Trade.offer(g.name, g.qty, i => i.id === g.id),
-        give
-    );
-}
-
-/** The maker's side, as the customer's client sees it. */
-async function botSide(page: Page): Promise<Slot[]> {
-    return page.evaluate(() =>
-        (globalThis as never as Abi).__rs2b0t.Trade.theirOffer().map(s => ({ id: s.id, count: s.count }))
-    );
-}
-
-async function waitBotSide(
-    page: Page,
-    want: (side: Slot[]) => boolean,
-    ms: number,
-    label: string
-): Promise<Slot[] | null> {
-    const deadline = Date.now() + ms;
-    while (Date.now() < deadline) {
-        if (!(await page.evaluate(() => (globalThis as never as Abi).__rs2b0t.Trade.active()))) {
-            console.log(`${at()} ${label}: window closed while waiting on the maker`);
-            return null;
-        }
-        const side = await botSide(page);
-        if (want(side)) {
-            return side;
-        }
-        await page.waitForTimeout(500);
-    }
-    return null;
-}
-
 function coinsOn(side: Slot[]): number {
     return side.filter(s => s.id === COINS).reduce((sum, s) => sum + Math.max(1, s.count), 0);
-}
-
-function unitsOn(side: Slot[], plain: number, noted: number): number {
-    return side.filter(s => s.id === plain || s.id === noted).reduce((sum, s) => sum + Math.max(1, s.count), 0);
-}
-
-/** Accept until the window closes. The maker re-checks on the confirm screen before it confirms. */
-async function settle(page: Page, label: string): Promise<boolean> {
-    for (let i = 0; i < 30; i++) {
-        if (!(await page.evaluate(() => (globalThis as never as Abi).__rs2b0t.Trade.active()))) {
-            console.log(`${at()} ${label}: window closed`);
-            return true;
-        }
-        await page.evaluate(() => (globalThis as never as Abi).__rs2b0t.Trade.accept());
-        await page.waitForTimeout(900);
-    }
-    return !(await page.evaluate(() => (globalThis as never as Abi).__rs2b0t.Trade.active()));
 }
 
 console.log(`marketmaker-pair base=${base} maker=${MAKER} customer=${CUSTOMER} budget=${Math.round(BUDGET_MS / 1000)}s`);
@@ -354,7 +195,7 @@ try {
     await cheatQuiet(custPage, 'give cert_yew_logs 500');
     await requireTeleport(custPage, SPOT, 6);
 
-    if (!(await makerPage.evaluate(() => Boolean((globalThis as never as Abi).rs2b0t.registry.get('MarketMaker'))))) {
+    if (!(await makerPage.evaluate(() => Boolean((globalThis as typeof globalThis & MarketApi).rs2b0t.registry.get('MarketMaker'))))) {
         fail('MarketMaker missing from the registry — the deployed bundle is stale');
     }
 
@@ -368,7 +209,7 @@ try {
     }
     console.log(`${at()} startup: ${sortedAtStart}`);
 
-    const state = await makerPage.evaluate(() => (globalThis as never as Abi).rs2b0t.runner.state);
+    const state = await makerPage.evaluate(() => (globalThis as typeof globalThis & MarketApi).rs2b0t.runner.state);
     if (state !== 'running') {
         fail(`MarketMaker did not stay up (${state}): ${(await makerLogs(makerPage)).slice(-4).join(' | ')}`);
     }
@@ -524,7 +365,7 @@ try {
     if ((await waitForMakerLine(custPage, /not counted/i, 20_000, mark5)) === null) {
         fail(await dump(makerPage, custPage, 'coins leg: the maker never said the coins were not counted'));
     }
-    await custPage.evaluate(() => (globalThis as never as Abi).__rs2b0t.Trade.decline());
+    await custPage.evaluate(() => (globalThis as typeof globalThis & MarketApi).__rs2b0t.Trade.decline());
     await custPage.waitForTimeout(4000);
     results.push('ignored coins in a purchase and said so before accepting');
     console.log(`${at()} PASS leg 5: ${results[4]}`);

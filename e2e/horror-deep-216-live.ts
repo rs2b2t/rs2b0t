@@ -9,17 +9,15 @@
 //   HEADED=1 bun e2e/horror-deep-216-live.ts --stage 0 --until 10 --teleports
 //   HEADED=1 bun e2e/horror-deep-216-live.ts --stage 0 --until 2 --stocked --teleports
 import { parseQuestArgs, type QuestArgs } from './lib/questArgs.js';
-import { printQuestLogs, teleportToQuestStart } from './lib/questHarness.js';
+import { openQuestPage, teleportToQuestStart } from './lib/questHarness.js';
+import { watchQuest } from './lib/questWatch.js';
 
-import type { Page } from 'playwright-core';
-
-import { deploySharedBundles, fail, launchBrowser, logBotConsole } from './lib/harness.js';
+import { deploySharedBundles, fail, launchBrowser } from './lib/harness.js';
 import {
     cheatQuiet,
     clearChatDialogs,
     clearMainModal,
     getServerVarQuiet,
-    mainlandAccount,
     maxmeAndClearDialogs,
     relog,
     seedItemsToBank,
@@ -125,55 +123,13 @@ const STAGE_START: Record<number, { x: number; z: number; level: number }> = {
     5: { x: 2508, z: 3634, level: 0 }
 };
 
-interface Snapshot {
-    pos: { x: number; z: number; level: number } | null;
-    status: string;
-    qp: number;
-    runner: string;
-    modal: { main: number; chat: number };
-    logs: { time: number; level: string; msg: string }[];
-}
-
-async function snapshot(page: Page): Promise<Snapshot> {
-    return page.evaluate(quest => {
-        const g = globalThis as never as {
-            __rs2b0t: {
-                reader: {
-                    worldTile(): { x: number; z: number; level: number } | null;
-                    modals(): { main: number; chat: number };
-                };
-                Quests: { status(n: string): string; points(): number };
-            };
-            rs2b0t: { runner: { state: string; ctx?: { log?: { time: number; level: string; msg: string }[] } } };
-        };
-        const ring = g.rs2b0t.runner.ctx?.log ?? [];
-        return {
-            pos: g.__rs2b0t.reader.worldTile(),
-            status: g.__rs2b0t.Quests.status(quest),
-            qp: g.__rs2b0t.Quests.points(),
-            runner: g.rs2b0t.runner.state,
-            // Why: a main modal nobody closed refuses every talk in silence, so the poll reports it rather than leaving a stall looking like a bad decide().
-            modal: g.__rs2b0t.reader.modals(),
-            logs: ring.slice(-80).map(l => ({ time: l.time, level: l.level, msg: l.msg }))
-        };
-    }, QUEST);
-}
-
 if (args.deploy) {
     deploySharedBundles(args.base);
 }
 
 const browser = await launchBrowser({ swiftshader: true });
 try {
-    const page = await browser.newPage();
-    const t0 = Date.now();
-    logBotConsole(page, t0);
-
-    await mainlandAccount(page, args.base, args.user);
-    console.log(`mainland-ready as '${args.user}'`);
-
-    await cheatQuiet(page, `speed ${args.tickMs}`);
-    console.log(`tick rate: ${args.tickMs}ms`);
+    const { page, t0 } = await openQuestPage(browser, args);
 
     if (args.teleports) {
         await page.evaluate(() => sessionStorage.setItem('rs2b0t:set:Global:navTeleports', 'true'));
@@ -225,34 +181,7 @@ try {
     await startScript(page, 'AIOQuester');
     console.log(`started AIOQuester — watching for horrorquest >= ${args.until}`);
 
-    const deadline = Date.now() + args.minutes * 60_000;
-    let lastLogTime = 0;
-    let reached = 0;
-    while (Date.now() < deadline) {
-        const last = await snapshot(page);
-        const stage = (await getServerVarQuiet(page, 'horrorquest')) ?? -1;
-        reached = Math.max(reached, stage);
-        const t = Math.round((Date.now() - t0) / 1000);
-        console.log(
-            `  t=${t}s pos=${last.pos ? `${last.pos.x},${last.pos.z},${last.pos.level}` : '?'}`
-            + ` horrorquest=${stage} journal=${last.status} qp=${last.qp} runner=${last.runner}`
-            + (last.modal.main === -1 ? '' : ` MAIN-MODAL=${last.modal.main}`)
-        );
-        lastLogTime = printQuestLogs(last.logs, lastLogTime);
-
-        // A full run waits for the journal to go green, not the varp: the
-        // completion recolour and the QP award land a tick behind %horrorquest.
-        const done = args.until >= 10 ? last.status === 'complete' : stage >= args.until;
-        if (done) {
-            console.log(`PASS (horrorquest=${stage}, journal=${last.status}, QP=${last.qp}, ${Math.round(t / 60)}min)`);
-            process.exit(0);
-        }
-        if (last.runner === 'stopped') {
-            fail(`script stopped at horrorquest=${stage} (journal=${last.status})`);
-        }
-        await page.waitForTimeout(10_000);
-    }
-    fail(`horrorquest reached ${reached}, wanted ${args.until}, within ${args.minutes}min`);
+    await watchQuest(page, args, t0, { quest: QUEST, counter: 'horrorquest', complete: 10, modal: true });
 } finally {
     await browser.close();
 }

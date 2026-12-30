@@ -156,53 +156,10 @@ export default class Pix32 extends Pix2D {
     }
 
     quickPlotSprite(x: number, y: number): void {
-        x |= 0;
-        y |= 0;
-
-        x += this.xof;
-        y += this.yof;
-
-        let dstOff: number = x + y * Pix2D.width;
-        let srcOff: number = 0;
-
-        let h: number = this.hi;
-        let w: number = this.wi;
-
-        let dstStep: number = Pix2D.width - w;
-        let srcStep: number = 0;
-
-        if (y < Pix2D.clipMinY) {
-            const cutoff: number = Pix2D.clipMinY - y;
-            h -= cutoff;
-            y = Pix2D.clipMinY;
-            srcOff += cutoff * w;
-            dstOff += cutoff * Pix2D.width;
-        }
-
-        if (y + h > Pix2D.clipMaxY) {
-            h -= y + h - Pix2D.clipMaxY;
-        }
-
-        if (x < Pix2D.clipMinX) {
-            const cutoff: number = Pix2D.clipMinX - x;
-            w -= cutoff;
-            x = Pix2D.clipMinX;
-            srcOff += cutoff;
-            dstOff += cutoff;
-            srcStep += cutoff;
-            dstStep += cutoff;
-        }
-
-        if (x + w > Pix2D.clipMaxX) {
-            const cutoff: number = x + w - Pix2D.clipMaxX;
-            w -= cutoff;
-            srcStep += cutoff;
-            dstStep += cutoff;
-        }
-
-        if (w > 0 && h > 0) {
-            this.plotQuick(w, h, this.data, srcOff, srcStep, Pix2D.pixels, dstOff, dstStep);
-        }
+        const clip = Pix2D.clipSprite(x, y, this);
+        if (!clip) return;
+        const { w, h, srcOff, dstOff, srcStep, dstStep } = clip;
+        this.plotQuick(w, h, this.data, srcOff, srcStep, Pix2D.pixels, dstOff, dstStep);
     }
 
     private plotQuick(w: number, h: number, src: Int32Array, srcOff: number, srcStep: number, dst: Int32Array, dstOff: number, dstStep: number): void {
@@ -227,53 +184,10 @@ export default class Pix32 extends Pix2D {
     }
 
     plotSprite(x: number, y: number): void {
-        x |= 0;
-        y |= 0;
-
-        x += this.xof;
-        y += this.yof;
-
-        let dstOff: number = x + y * Pix2D.width;
-        let srcOff: number = 0;
-
-        let h: number = this.hi;
-        let w: number = this.wi;
-
-        let dstStep: number = Pix2D.width - w;
-        let srcStep: number = 0;
-
-        if (y < Pix2D.clipMinY) {
-            const cutoff: number = Pix2D.clipMinY - y;
-            h -= cutoff;
-            y = Pix2D.clipMinY;
-            srcOff += cutoff * w;
-            dstOff += cutoff * Pix2D.width;
-        }
-
-        if (y + h > Pix2D.clipMaxY) {
-            h -= y + h - Pix2D.clipMaxY;
-        }
-
-        if (x < Pix2D.clipMinX) {
-            const cutoff: number = Pix2D.clipMinX - x;
-            w -= cutoff;
-            x = Pix2D.clipMinX;
-            srcOff += cutoff;
-            dstOff += cutoff;
-            srcStep += cutoff;
-            dstStep += cutoff;
-        }
-
-        if (x + w > Pix2D.clipMaxX) {
-            const cutoff: number = x + w - Pix2D.clipMaxX;
-            w -= cutoff;
-            srcStep += cutoff;
-            dstStep += cutoff;
-        }
-
-        if (w > 0 && h > 0) {
-            this.plot(w, h, this.data, srcOff, srcStep, Pix2D.pixels, dstOff, dstStep);
-        }
+        const clip = Pix2D.clipSprite(x, y, this);
+        if (!clip) return;
+        const { w, h, srcOff, dstOff, srcStep, dstStep } = clip;
+        this.plot(w, h, this.data, srcOff, srcStep, Pix2D.pixels, dstOff, dstStep);
     }
 
     private plot(w: number, h: number, src: Int32Array, srcOff: number, srcStep: number, dst: Int32Array, dstOff: number, dstStep: number): void {
@@ -326,51 +240,10 @@ export default class Pix32 extends Pix2D {
     }
 
     transPlotSprite(x: number, y: number, alpha: number): void {
-        x |= 0;
-        y |= 0;
-
-        x += this.xof;
-        y += this.yof;
-
-        let dstStep: number = x + y * Pix2D.width;
-        let srcStep: number = 0;
-        let h: number = this.hi;
-        let w: number = this.wi;
-        let dstOff: number = Pix2D.width - w;
-        let srcOff: number = 0;
-
-        if (y < Pix2D.clipMinY) {
-            const cutoff: number = Pix2D.clipMinY - y;
-            h -= cutoff;
-            y = Pix2D.clipMinY;
-            srcStep += cutoff * w;
-            dstStep += cutoff * Pix2D.width;
-        }
-
-        if (y + h > Pix2D.clipMaxY) {
-            h -= y + h - Pix2D.clipMaxY;
-        }
-
-        if (x < Pix2D.clipMinX) {
-            const cutoff: number = Pix2D.clipMinX - x;
-            w -= cutoff;
-            x = Pix2D.clipMinX;
-            srcStep += cutoff;
-            dstStep += cutoff;
-            srcOff += cutoff;
-            dstOff += cutoff;
-        }
-
-        if (x + w > Pix2D.clipMaxX) {
-            const cutoff: number = x + w - Pix2D.clipMaxX;
-            w -= cutoff;
-            srcOff += cutoff;
-            dstOff += cutoff;
-        }
-
-        if (w > 0 && h > 0) {
-            this.tranSprite(Pix2D.pixels, this.data, srcStep, dstStep, w, h, dstOff, srcOff, alpha);
-        }
+        const clip = Pix2D.clipSprite(x, y, this);
+        if (!clip) return;
+        const { w, h, srcOff, dstOff, srcStep, dstStep } = clip;
+        this.tranSprite(Pix2D.pixels, this.data, srcOff, dstOff, w, h, dstStep, srcStep, alpha);
     }
 
     private tranSprite(dst: Int32Array, src: Int32Array, srcOff: number, dstOff: number, w: number, h: number, dstStep: number, srcStep: number, alpha: number): void {
@@ -477,51 +350,10 @@ export default class Pix32 extends Pix2D {
     }
 
     scanlinePlotSprite(mask: Pix8, x: number, y: number): void {
-        x |= 0;
-        y |= 0;
-
-        x += this.xof;
-        y += this.yof;
-
-        let dstStep: number = x + y * Pix2D.width;
-        let srcStep: number = 0;
-        let h: number = this.hi;
-        let w: number = this.wi;
-        let dstOff: number = Pix2D.width - w;
-        let srcOff: number = 0;
-
-        if (y < Pix2D.clipMinY) {
-            const cutoff: number = Pix2D.clipMinY - y;
-            h -= cutoff;
-            y = Pix2D.clipMinY;
-            srcStep += cutoff * w;
-            dstStep += cutoff * Pix2D.width;
-        }
-
-        if (y + h > Pix2D.clipMaxY) {
-            h -= y + h - Pix2D.clipMaxY;
-        }
-
-        if (x < Pix2D.clipMinX) {
-            const cutoff: number = Pix2D.clipMinX - x;
-            w -= cutoff;
-            x = Pix2D.clipMinX;
-            srcStep += cutoff;
-            dstStep += cutoff;
-            srcOff += cutoff;
-            dstOff += cutoff;
-        }
-
-        if (x + w > Pix2D.clipMaxX) {
-            const cutoff: number = x + w - Pix2D.clipMaxX;
-            w -= cutoff;
-            srcOff += cutoff;
-            dstOff += cutoff;
-        }
-
-        if (w > 0 && h > 0) {
-            this.plotScanline(Pix2D.pixels, this.data, srcStep, dstStep, w, h, dstOff, srcOff, mask.data);
-        }
+        const clip = Pix2D.clipSprite(x, y, this);
+        if (!clip) return;
+        const { w, h, srcOff, dstOff, srcStep, dstStep } = clip;
+        this.plotScanline(Pix2D.pixels, this.data, srcOff, dstOff, w, h, dstStep, srcStep, mask.data);
     }
 
     private plotScanline(dst: Int32Array, src: Int32Array, srcOff: number, dstOff: number, w: number, h: number, dstStep: number, srcStep: number, mask: Int8Array): void {

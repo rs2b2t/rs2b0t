@@ -1,3 +1,4 @@
+import { InvItem } from '#/bot/api/inventory/Inventory.js';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { reader, type InvItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
@@ -94,4 +95,16 @@ test.each([man, stall])('a wounded thief at %s retreats and waits for regen befo
     expect(hp).toBe(6);
     expect(here).toEqual(man);
     expect(actions).toEqual([]);
+});
+
+test('a thief waits for a full chocolate slice heal before eating during a walk', async () => {
+    pack = [{ id: 1895, name: 'Chocolate slice', count: 1, slot: 0, comId: 3214, ops: ['Eat'] }];
+    spyOn(Skills, 'level').mockReturnValue(50);
+    const eat = spyOn(InvItem.prototype, 'interact').mockReturnValue(true);
+    hp = 46;
+    await Sustain.run();
+    expect(eat).not.toHaveBeenCalled();
+    hp = 45;
+    await Sustain.run();
+    expect(eat).toHaveBeenCalledWith('Eat');
 });

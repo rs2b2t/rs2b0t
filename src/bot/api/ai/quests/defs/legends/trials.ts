@@ -12,7 +12,7 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import type Tile from '../../../../../geometry/Tile.js';
 import { GEM_ROCKS, LQ_ID, LQ_LOC, LQ_LOC_ID, LQ_TILE, WALL_RUNES, inOctagram, legendsArea } from './areas.js';
 import { legendsPocket, type LegendsPocket } from './pockets.js';
-import { clearBoxes, driveBoxes, driveUntil, heldId, locNear, modalText, promptLoc, settleScene, useOnLoc } from './scene.js';
+import { clearBoxes, driveBoxes, driveUntil, heldId, locNear, modalText, promptLoc, promptTransition, settleScene, useOnLoc } from './scene.js';
 
 /** Which sealed pocket of the cave complex we are standing in. */
 export function pocket(): LegendsPocket | null {
@@ -98,7 +98,7 @@ export async function crawlBackFromCrevice(log: (m: string) => void): Promise<bo
     if (pocket() !== 'crevice') {
         return true;
     }
-    const ok = await promptLoc(
+    return promptTransition(
         {
             name: LQ_LOC.CREVICE,
             op: 'Search',
@@ -109,10 +109,6 @@ export async function crawlBackFromCrevice(log: (m: string) => void): Promise<bo
         },
         log
     );
-    if (ok) {
-        await settleScene();
-    }
-    return ok;
 }
 
 const PICK_ATTEMPTS = 10;
@@ -227,7 +223,7 @@ export async function dropTrialRocks(): Promise<boolean> {
     if (Bank.isOpen() && !await Bank.close()) return false;
     let count = Inventory.countById(LQ_ID.SWAMP_ROCK);
     while (count > 0) {
-        const rock = Inventory.items().find(item => item.id === LQ_ID.SWAMP_ROCK);
+        const rock = Inventory.first(LQ_ID.SWAMP_ROCK);
         if (!rock || !await rock.interact('Drop')) return false;
         if (!await Execution.delayUntil(() => Inventory.countById(LQ_ID.SWAMP_ROCK) < count, 3000)) return false;
         count = Inventory.countById(LQ_ID.SWAMP_ROCK);
@@ -520,7 +516,7 @@ export async function fallThroughMagicGate(log: (m: string) => void): Promise<bo
     if (pocket() === 'gemRoom') {
         return true;
     }
-    const ok = await promptLoc(
+    return promptTransition(
         {
             name: LQ_LOC.ANCIENT_GATE,
             op: 'Open',
@@ -532,10 +528,6 @@ export async function fallThroughMagicGate(log: (m: string) => void): Promise<bo
         },
         log
     );
-    if (ok) {
-        await settleScene();
-    }
-    return ok;
 }
 
 /** Tie the rope to the winch and climb down into the Viyeldi caves. */
@@ -601,7 +593,7 @@ export async function climbUpRope(log: (m: string) => void): Promise<boolean> {
     if (pocket() === 'winchRoom') {
         return true;
     }
-    const ok = await promptLoc(
+    return promptTransition(
         {
             name: LQ_LOC.CLIMB_ROPE,
             op: 'Climb',
@@ -612,10 +604,6 @@ export async function climbUpRope(log: (m: string) => void): Promise<boolean> {
         },
         log
     );
-    if (ok) {
-        await settleScene();
-    }
-    return ok;
 }
 
 // Why: the descent is 9 one-way scripted teleports, so the leg is an ordered chain and each rung is a no-op once behind us.
@@ -740,7 +728,7 @@ export async function leaveOctagram(log: (m: string) => void): Promise<boolean> 
             return true;
         }
     }
-    const ok = await promptLoc(
+    return promptTransition(
         {
             name: LQ_LOC.FIRE_WALL,
             op: 'Touch',
@@ -750,8 +738,4 @@ export async function leaveOctagram(log: (m: string) => void): Promise<boolean> 
         },
         log
     );
-    if (ok) {
-        await settleScene();
-    }
-    return ok;
 }

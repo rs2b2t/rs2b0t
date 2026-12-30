@@ -7,7 +7,7 @@ import { openBankLeg } from '../../exec/steps.js';
 import { Quests } from '../../../../ui/questlog/Quests.js';
 import { LEGENDS_QUEST, LQ_ID, LQ_LOC, LQ_LOC_ID, LQ_NPC, LQ_TILE } from './areas.js';
 import { LegendsConfig } from './config.js';
-import { driveUntil, heldId, locNear, modalText, promptLoc, settleScene } from './scene.js';
+import { driveUntil, heldId, locNear, modalText, promptLoc, promptTransition, settleScene } from './scene.js';
 
 /** Inside the guild wall: the gate sits on z=3349 and everything past it is the compound. */
 export function insideGuild(): boolean {
@@ -110,6 +110,19 @@ export async function enterGuild(log: (m: string) => void): Promise<boolean> {
     return entered;
 }
 
+async function openRadimusDialogue(log: (m: string) => void, purpose = ''): Promise<boolean> {
+    if (!(await enterGuild(log))) {
+        return false;
+    }
+    if (!(await Traversal.walkResilient(LQ_TILE.RADIMUS_STUDY, { radius: 2, attempts: 3, timeoutMs: 120_000, log }))) {
+        return false;
+    }
+    await settleScene();
+    const status = await Reach.npcDialog({ name: LQ_NPC.RADIMUS, near: LQ_TILE.RADIMUS_STUDY, log });
+    if (status !== 'done') log(`Radimus Erkle never opened a dialogue${purpose}`);
+    return status === 'done';
+}
+
 const START_PREFER = [
     'Yes, it sounds great!',
     "Yes actually, what's involved?",
@@ -121,18 +134,7 @@ export async function startQuest(log: (m: string) => void): Promise<boolean> {
     if (heldId(LQ_ID.MAP) > 0 || heldId(LQ_ID.MAP_COMPLETE) > 0) {
         return true;
     }
-    if (!(await enterGuild(log))) {
-        return false;
-    }
-    if (!(await Traversal.walkResilient(LQ_TILE.RADIMUS_STUDY, { radius: 2, attempts: 3, timeoutMs: 120_000, log }))) {
-        return false;
-    }
-    await settleScene();
-    const status = await Reach.npcDialog({ name: LQ_NPC.RADIMUS, near: LQ_TILE.RADIMUS_STUDY, log });
-    if (status !== 'done') {
-        log('Radimus Erkle never opened a dialogue');
-        return false;
-    }
+    if (!(await openRadimusDialogue(log))) return false;
     return driveUntil(() => heldId(LQ_ID.MAP) > 0, START_PREFER, log, 60_000);
 }
 
@@ -148,18 +150,7 @@ export async function replaceMap(log: (m: string) => void): Promise<boolean> {
     if (heldId(LQ_ID.MAP) > 0 || heldId(LQ_ID.MAP_COMPLETE) > 0) {
         return true;
     }
-    if (!(await enterGuild(log))) {
-        return false;
-    }
-    if (!(await Traversal.walkResilient(LQ_TILE.RADIMUS_STUDY, { radius: 2, attempts: 3, timeoutMs: 120_000, log }))) {
-        return false;
-    }
-    await settleScene();
-    const status = await Reach.npcDialog({ name: LQ_NPC.RADIMUS, near: LQ_TILE.RADIMUS_STUDY, log });
-    if (status !== 'done') {
-        log('Radimus Erkle never opened a dialogue for the replacement map');
-        return false;
-    }
+    if (!(await openRadimusDialogue(log, ' for the replacement map'))) return false;
     if (await driveUntil(() => heldId(LQ_ID.MAP) > 0, LOST_MAP_PREFER, log, 60_000)) return true;
     if (!ChatDialog.options().includes("I've completed the quest.")) return false;
     log('Radimus says you already own the notes. Checking the bank.');
@@ -205,18 +196,7 @@ const HAND_IN_PREFER = ['Yes', 'Ok'];
 
 /** Hand the gilded totem and the completed map to Radimus. */
 export async function handInTotem(log: (m: string) => void): Promise<boolean> {
-    if (!(await enterGuild(log))) {
-        return false;
-    }
-    if (!(await Traversal.walkResilient(LQ_TILE.RADIMUS_STUDY, { radius: 2, attempts: 3, timeoutMs: 120_000, log }))) {
-        return false;
-    }
-    await settleScene();
-    const status = await Reach.npcDialog({ name: LQ_NPC.RADIMUS, near: LQ_TILE.RADIMUS_STUDY, log });
-    if (status !== 'done') {
-        log('Radimus Erkle never opened a dialogue for the hand-in');
-        return false;
-    }
+    if (!(await openRadimusDialogue(log, ' for the hand-in'))) return false;
     return driveUntil(() => heldId(LQ_ID.GILDED_TOTEM) === 0, HAND_IN_PREFER, log, 60_000);
 }
 
@@ -228,7 +208,7 @@ export async function enterMainHall(log: (m: string) => void): Promise<boolean> 
     if (!(await enterGuild(log))) {
         return false;
     }
-    const ok = await promptLoc(
+    return promptTransition(
         {
             name: LQ_LOC.GUILD_DOOR,
             op: 'Open',
@@ -237,10 +217,6 @@ export async function enterMainHall(log: (m: string) => void): Promise<boolean> 
         },
         log
     );
-    if (ok) {
-        await settleScene();
-    }
-    return ok;
 }
 
 // Why: one conversation walks all 4 sessions, each choice re-offers the menu until the 4th, which queues the completion.

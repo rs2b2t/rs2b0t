@@ -2,8 +2,8 @@
  *  Why: main's Alcher is High only and stops below 55 Magic, so a 21-54 account cannot alch. */
 
 //   ENGINE_DIR=~/Documents/engine HEADED=1 EXPECT_MODE=after bun e2e/alcher-low-744-live.ts --base http://localhost:8888
-import type { Page } from 'playwright-core';
 import { cheatQuiet, deployIsolatedClient, fail, launchBrowser, parseArgs, setSettings } from './lib/harness.js';
+import { depositPack, seedPackItem, type PackApi } from './lib/packFixture.js';
 import { clearChatDialogs, mainlandAccount, startScript, teleTo } from './tutorial/harness.js';
 
 const { base, minutes } = parseArgs(process.argv.slice(2), { base: 'http://localhost:8888', minutes: 8 });
@@ -28,69 +28,6 @@ const LOW_XP = 31;
 const NEEDS_HIGH = /High Level Alchemy needs 55 Magic/i;
 const CAST_LOW = /Low Level Alchemy/i;
 
-interface Api {
-    __rs2b0t: {
-        Inventory: { count(name: string): number; used(): number };
-        Skills: { xp(name: string): number; level(name: string): number };
-        Bank: {
-            isOpen(): boolean;
-            openNearest(name: string, op: string): Promise<boolean>;
-            close(): Promise<boolean>;
-            depositAllMatching(match: (name: string) => boolean): Promise<void>;
-        };
-        LoopingBot: new () => { loop(): Promise<void | number> };
-        registerScript(meta: { name: string; create: () => unknown }): unknown;
-    };
-    rs2b0t: {
-        runner: { state: string; start(meta: unknown): void; stop(reason: string): void; ctx: { log: { msg: string }[] } | null };
-    };
-}
-
-async function seedGive(page: Page, command: string, prove: () => Promise<boolean>): Promise<void> {
-    for (let attempt = 0; attempt < 6; attempt++) {
-        if (await cheatQuiet(page, command, 1500) && (await prove())) {
-            return;
-        }
-    }
-    fail(`could not seed '${command}'`);
-}
-
-function held(page: Page, name: string): Promise<number> {
-    return page.evaluate(n => (globalThis as never as Api).__rs2b0t.Inventory.count(n), name);
-}
-
-async function depositPack(page: Page): Promise<void> {
-    const name = `AlchDeposit_${Date.now()}`;
-    await page.evaluate(scriptName => {
-        const g = globalThis as never as Api;
-        const api = g.__rs2b0t;
-        class Seed extends api.LoopingBot {
-            override async loop(): Promise<void> {
-                try {
-                    await api.Bank.openNearest('Bank booth', 'Use-quickly');
-                    if (api.Bank.isOpen()) {
-                        await api.Bank.depositAllMatching(() => true);
-                        await api.Bank.close();
-                    }
-                } finally {
-                    g.rs2b0t.runner.stop('harness stop');
-                }
-            }
-        }
-        g.rs2b0t.runner.start(api.registerScript({ name: scriptName, create: () => new Seed() }));
-    }, name);
-    const t0 = Date.now();
-    while (Date.now() - t0 < 45_000) {
-        if ((await page.evaluate(() => (globalThis as never as Api).rs2b0t.runner.state)) === 'idle') {
-            break;
-        }
-        await page.waitForTimeout(200);
-    }
-    if ((await page.evaluate(() => (globalThis as never as Api).__rs2b0t.Inventory.used())) > 0) {
-        fail('pack was not empty after deposit');
-    }
-}
-
 const client = deploy
     ? deployIsolatedClient(`alL${Date.now().toString(36).slice(-6)}`, process.env.ENGINE_DIR)
     : { page: '/bot.html', cleanup: () => undefined };
@@ -108,16 +45,16 @@ try {
 
     // Why: the kit starts in the bank so the run exercises withdrawal and gearing.
     await cheatQuiet(page, '~clearinv', 800);
-    await seedGive(page, `give ${ALCH_OBJ} ${BANKED_STOCK}`, async () => (await held(page, ALCH_ITEM)) >= BANKED_STOCK);
-    await seedGive(page, 'give naturerune 200', async () => (await held(page, 'Nature rune')) >= 200);
-    await seedGive(page, 'give staff_of_fire 1', async () => (await held(page, 'Staff of fire')) >= 1);
-    await depositPack(page);
+    await seedPackItem(page, ALCH_OBJ, ALCH_ITEM, BANKED_STOCK);
+    await seedPackItem(page, 'naturerune', 'Nature rune', 200);
+    await seedPackItem(page, 'staff_of_fire', 'Staff of fire', 1);
+    await depositPack(page, 'Alch');
     console.log(`banked ${BANKED_STOCK} ${ALCH_ITEM}, natures, Staff of fire`);
 
     await setSettings(page, 'Alcher', { items: ALCH_OBJ, alchs: ALCHS_PER_TRIP, spell: 'Low' });
 
-    const magicBefore = await page.evaluate(() => (globalThis as never as Api).__rs2b0t.Skills.xp('magic'));
-    const magicLevel = await page.evaluate(() => (globalThis as never as Api).__rs2b0t.Skills.level('magic'));
+    const magicBefore = await page.evaluate(() => (globalThis as typeof globalThis & PackApi).__rs2b0t.Skills.xp('magic'));
+    const magicLevel = await page.evaluate(() => (globalThis as typeof globalThis & PackApi).__rs2b0t.Skills.level('magic'));
     await startScript(page, 'Alcher');
     console.log(`Alcher started at Magic ${magicLevel} with spell=Low on ${BANKED_STOCK} banked ${ALCH_ITEM} (${expectMode})`);
 
@@ -130,7 +67,7 @@ try {
     let logs: string[] = [];
     while (Date.now() < deadline) {
         const snap = await page.evaluate(item => {
-            const g = globalThis as never as Api;
+            const g = globalThis as typeof globalThis & PackApi;
             return {
                 state: g.rs2b0t.runner.state,
                 logs: (g.rs2b0t.runner.ctx?.log ?? []).map(l => l.msg),
@@ -160,7 +97,7 @@ try {
     }
     await page.screenshot({ path: screenshot });
     if (state === 'running') {
-        await page.evaluate(() => (globalThis as never as Api).rs2b0t.runner.stop('harness stop'));
+        await page.evaluate(() => (globalThis as typeof globalThis & PackApi).rs2b0t.runner.stop('harness stop'));
     }
 
     if (expectMode === 'before') {

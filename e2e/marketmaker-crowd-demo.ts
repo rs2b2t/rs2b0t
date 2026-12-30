@@ -8,7 +8,7 @@
 //   BASE=http://localhost:8890 CUSTOMERS=4 BUDGET_S=1800 SEED=7 bun e2e/marketmaker-crowd-demo.ts
 
 import type { Page } from 'playwright-core';
-import { deployIsolatedClient, launchBrowser, logout } from './lib/harness.js';
+import { deployIsolatedClient, launchBrowser, logout, writeStorage } from './lib/harness.js';
 import { tryTeleport } from './lib/teleport.js';
 import { cheatQuiet, clearChatDialogs, mainlandAccount, maxmeAndClearDialogs, startScript, seedItemsToBank } from './tutorial/harness.js';
 
@@ -194,19 +194,6 @@ function pick<T>(xs: readonly T[]): T {
 function sellPrice(mid: number): number {
     const buy = Math.max(1, Math.floor((mid * (200 - MARGIN)) / 200));
     return Math.max(buy + 1, Math.ceil((mid * (200 + MARGIN)) / 200));
-}
-
-async function writeStorage(page: Page, entries: Record<string, string>): Promise<void> {
-    await page.evaluate(map => {
-        for (const [k, v] of Object.entries(map)) {
-            sessionStorage.setItem(k, v);
-            try {
-                localStorage.setItem(k, v);
-            } catch {
-                /* private mode */
-            }
-        }
-    }, entries);
 }
 
 // Why: a run that ends without a clean logout leaves the account in-world, and every name here is fixed, so the next run is refused for 60s at the login screen with a message about map lag.
