@@ -16,6 +16,8 @@ import { Sustain } from '../../sustain/Sustain.js';
 import { Traversal } from '../../walking/Traversal.js';
 import { strikeSpell } from './strike.js';
 
+const AMMO_SLOT = 13;
+
 export const ARENA_COVER = new Tile(2594, 3167, 0);
 export const ARENA_LURE = [new Tile(2598, 3167, 0), new Tile(2598, 3169, 0), new Tile(2594, 3169, 0), ARENA_COVER];
 export const DEMON_COVER = new Tile(2472, 9865, 0);
@@ -40,7 +42,7 @@ export function castFromCover(spot: Tile, target: Npc): boolean {
 
 /** Worn pieces that come off before casting, since metal armour makes most Strikes splash. */
 export function strikeHindrances(): string[] {
-    return Equipment.items().flatMap(item => item.name && !/staff|amulet|cape|leather gloves|leather boots|robe|wizard/i.test(item.name) ? [item.name] : []);
+    return Equipment.items().flatMap(item => item.slot !== AMMO_SLOT && item.name && !/staff|amulet|cape|leather gloves|leather boots|robe|wizard/i.test(item.name) ? [item.name] : []);
 }
 
 // Why: the server keeps the style's number when the weapon changes, and the third one is defensive on a staff and on bare hands.
@@ -60,12 +62,12 @@ export async function disarmAutocast(): Promise<boolean> {
     return Execution.delayUntilTicks(() => !Autocast.armed(), 5);
 }
 
-export async function readyStrikes(log: (m: string) => void): Promise<boolean> {
+export async function readyStrikes(log: (m: string) => void, freeSlot?: () => Promise<boolean>): Promise<boolean> {
     Game.setAutoRetaliate(false);
     if (!(await Execution.delayUntilTicks(() => !Game.autoRetaliateOn(), 5))) return false;
     if (!(await disarmAutocast())) return false;
     for (const name of strikeHindrances()) {
-        if (!(await Equipment.unequip(name))) { log(`need room to remove ${name} before casting`); return false; }
+        if ((freeSlot && Inventory.isFull() && !await freeSlot()) || !(await Equipment.unequip(name))) { log(`need room to remove ${name} before casting`); return false; }
     }
     if (!(await offensiveStyle())) { log('could not leave the defensive style, so not casting'); return false; }
     return strikeSpell(Skills.effective('magic'), rune => Inventory.count(rune), Equipment.items().flatMap(item => item.name ? [item.name] : [])) !== null;

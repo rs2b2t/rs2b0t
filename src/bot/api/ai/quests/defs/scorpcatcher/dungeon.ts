@@ -13,7 +13,7 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import type Tile from '../../../../../geometry/Tile.js';
 import { driveDialog } from '../../exec/primitives.js';
 import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
-import { inDeepDungeon as pastDeepGate } from '../heroquest/areas.js';
+import { inDeepDungeon } from '../heroquest/areas.js';
 import { JAILER_NPC, SC_ID, SC_TILE, VELRAK } from './areas.js';
 
 const WALK_MS = 300_000;
@@ -205,13 +205,6 @@ export async function fetchDustyKey(log: (m: string) => void): Promise<boolean> 
     return openLoc(SC_ID.JAIL_DOOR, 'Open', () => !inCell(), 'cell door', log);
 }
 
-// Why: the Black Knights' hall in front of the prison lies south of the dragon cave at the same x, and a run held up there has not been through the gate yet.
-
-/** Past the dusty-key gate, by the same flood of the collision pack as Hero's Quest. */
-function inDeepDungeon(): boolean {
-    return pastDeepGate(here());
-}
-
 // Why: blue dragons hit 30 through the corridor between the gate and the coffins and 50 when they roll through the defence check, which Protect from Magic caps at 10.
 // Why: nothing behind the coffin wall breathes and the catch in there runs for minutes, so the prayer comes down at the wall.
 
@@ -226,7 +219,7 @@ async function dragonGuard(on: boolean, log: (m: string) => void): Promise<void>
 
 /** Through the dusty-key gate into the blue dragon half of Taverley Dungeon. */
 export async function enterDeepDungeon(log: (m: string) => void): Promise<boolean> {
-    if (inDeepDungeon()) {
+    if (inDeepDungeon(here())) {
         await dragonGuard(!inSecretRoom(), log);
         return true;
     }
@@ -238,20 +231,23 @@ export async function enterDeepDungeon(log: (m: string) => void): Promise<boolea
     }
     await dragonGuard(true, log);
     log('scorpcatcher: unlocking the deep dungeon gate');
-    return unlockWithKey(SC_ID.DUSTY_KEY, SC_ID.DEEP_GATE, inDeepDungeon, 'deep dungeon gate', log);
+    return unlockWithKey(SC_ID.DUSTY_KEY, SC_ID.DEEP_GATE, () => inDeepDungeon(here()), 'deep dungeon gate', log);
 }
 
 // Why: the walker would path back out through this gate on its own, but one refused Open blacklists it for the session, and the way out is then gone.
 
 /** Back through the gate, so the next leg starts on a route the walker owns. */
 export async function leaveDeepDungeon(log: (m: string) => void): Promise<boolean> {
-    if (!inDeepDungeon()) {
+    if (!inDeepDungeon(here())) {
         return true;
+    }
+    if (!(await crossSecretWall(false, log))) {
+        return false;
     }
     if (!(await walkTo(SC_TILE.DEEP_DUNGEON, 0, log))) {
         return false;
     }
-    const out = await openLoc(SC_ID.DEEP_GATE, 'Open', () => !inDeepDungeon(), 'deep dungeon gate', log);
+    const out = await openLoc(SC_ID.DEEP_GATE, 'Open', () => !inDeepDungeon(here()), 'deep dungeon gate', log);
     if (out) {
         await dragonGuard(false, log);
     }

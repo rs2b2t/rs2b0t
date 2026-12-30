@@ -1,3 +1,4 @@
+import { offeredEssence } from '../../data/runeEssence.js';
 export { bankTile } from '../../api/bank/BankLocations.js';
 import { type TradeItem } from '../../api/trade/Trade.js';
 import { RUNES, RUNE_OPTIONS, DEFAULT_RUNE, type RuneRoute, type RuneType } from '../../data/runeCraftLocations.js';
@@ -75,9 +76,5 @@ export function tradeRequestDue(lastRequestAt: number | null, now: number, inter
 }
 
 export function classifyMuleState(theirOffer: TradeItem[]): MuleTradeState {
-    const totalEssence = theirOffer
-        .filter(item => item.name?.toLowerCase() === 'rune essence')
-        .reduce((sum, item) => sum + item.count, 0);
-
-    return totalEssence > 0 ? 'has-essence' : 'empty';
+    return offeredEssence(theirOffer) > 0 ? 'has-essence' : 'empty';
 }

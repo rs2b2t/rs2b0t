@@ -1,4 +1,9 @@
-import { customStep as custom, talkTo, waitForJournal, waitStep } from '../../engine/questSteps.js';
+import { customStep as custom, prepareItem, talkTo, waitForJournal, waitStep } from '../../engine/questSteps.js';
+import { actions, type WorldTile } from '../../../../../adapter/ClientAdapter.js';
+import { approxRunTilesBeforeEmpty } from '../../../../../event/webwalk/geometry/edgeCosts.js';
+import { GameMessages } from '../../../../chatbox/gameMessages.js';
+import { foodCount as edibleCount, foodForms, foodHealAmount, isEdibleFood } from '../../../../combat/food.js';
+import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import Tile from '../../../../../geometry/Tile.js';
@@ -9,12 +14,17 @@ import { Skills } from '../../../../skills/Skills.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Locs } from '../../../../locs/Locs.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
+import { Prayer } from '../../../../prayer/Prayer.js';
+import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { questRecord } from '../../data/quests.js';
+import { questFoodRequest } from '../../engine/preparationPolicy.js';
 import { bankedName as banked, hasName as held, heldName as heldCount, wornName as worn } from '../../engine/snapshotItems.js';
-import { hasFlag, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
+import { hasFlag, type CustomStepProgress, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
 import { talkChoosingBy } from '../../exec/primitives.js';
-import { questFoodNames } from '../../food.js';
+import { DEFAULT_ATTACK_TICKS, foeByNpc, foeMaxHit } from '../../fight/melee.js';
+import { bitesIn, foodPoolHeal, PRAYER_DRAIN_TICKS } from '../../fight/model.js';
+import { QuestFood, questFoodNames } from '../../food.js';
 import { QuestLoadout, questWornGear } from '../../gear.js';
 import { STRIKE_RUNES, STRIKE_STAVES, strikeSupplies } from '../../strike.js';
 import { runToCover } from '../../strikeCombat.js';
@@ -38,7 +48,7 @@ import {
     trollZone,
     type TrollZone
 } from './areas.js';
-import { attackable, fight, protectedWalk } from './combat.js';
+import { attackable, fight, PROTECT, protectedWalk } from './combat.js';
 import { canStrike, coverFoes, DAD_COVER, fightFromCover, GENERAL_COVER, GUARD_COVER, openCover, redress, redressStep, type TrollCover } from './cover.js';
 import { TROLL_FLAG, TROLL_STAGE, readTrollStrongholdProgress } from './journal.js';
 
@@ -53,12 +63,94 @@ export { trollZone, committed, ITEM, COMBAT_FOODS, FOOD_TARGET, FALADOR_WEST_BAN
 
 // Snapshot helpers
 
-function foodNames(): string[] {
-    return questFoodNames(COMBAT_FOODS);
+const CAKE_SLICE = 'Slice of cake';
+const CAKES = [CAKE_SLICE, 'Cake', '2/3 cake'];
+const GENERAL_RETRY_FOODS = [...COMBAT_FOODS, 'Shrimps'];
+
+function healingPerSlot(name: string): number {
+    return bitesIn(name) * foodHealAmount(name);
 }
 
-function foodHeld(snap: QuestSnapshot): number {
-    return foodNames().reduce((total, name) => total + heldCount(snap, name), 0);
+function foodNames(snap?: QuestSnapshot): string[] {
+    if (!snap) return questFoodNames(GENERAL_RETRY_FOODS);
+    if ((snap.progress?.stage ?? snap.stage) !== TROLL_STAGE.DEFEATED_DAD || held(snap, ITEM.PRISON_KEY)) {
+        return questFoodNames(COMBAT_FOODS);
+    }
+    const carried = heldCount(snap, CAKE_SLICE);
+    const availableHp = (carried + banked(snap, CAKE_SLICE)) * foodHealAmount(CAKE_SLICE);
+    const retry = hasFlag(snap.progress, TROLL_FLAG.ENTERED_STRONGHOLD);
+    const foods = retry ? GENERAL_RETRY_FOODS : COMBAT_FOODS;
+    const topUp = retry && foodPoolHeal(snap.inv, COMBAT_FOODS) >= GENERAL_FOOD_HP;
+    if (retry && !topUp && availableHp < GENERAL_FOOD_HP) {
+        const cakeHp = CAKES.reduce((sum, name) => sum + (heldCount(snap, name) + banked(snap, name)) * healingPerSlot(name), 0);
+        if (cakeHp >= GENERAL_FOOD_HP) return questFoodNames([...foods, ...CAKES]);
+    }
+    return questFoodNames(carried >= FOOD_FLOOR || availableHp >= GENERAL_FOOD_HP || topUp ? [...foods, CAKE_SLICE] : foods);
+}
+
+function foodCount(snap: QuestSnapshot, foods = foodNames(snap)): number {
+    return foods.reduce((total, name) => total + heldCount(snap, name), 0);
+}
+
+const DAD = foeByNpc(1125);
+const DAD_MAX_HIT = DAD ? foeMaxHit(DAD) : 27;
+// Why: eight Trout (56 HP) ran out with a max hit (27 HP) still to cover.
+const DAD_FOOD_HP = 56 + DAD_MAX_HIT;
+const GENERAL = foeByNpc(1115);
+const GENERAL_MAX_HIT = GENERAL ? foeMaxHit(GENERAL) : 38;
+// Why: the crossing can use eight Bread (32 HP) before the General's 38 max hit.
+const CROSSING_FOOD_HP = 32;
+const GENERAL_FOOD_HP = CROSSING_FOOD_HP + GENERAL_MAX_HIT;
+
+function generalOpeningHeal(maxHp: number): number {
+    // Why: the second swing can land before the retreat clears melee range.
+    return 2 * GENERAL_MAX_HIT + 1 - maxHp;
+}
+
+function hasFightFood(snap: QuestSnapshot, foods = foodNames(snap), count = foodCount(snap, foods)): boolean {
+    if (count < FOOD_FLOOR) return false;
+    if ((snap.progress?.stage ?? snap.stage) !== TROLL_STAGE.DEFEATED_DAD || held(snap, ITEM.PRISON_KEY)) return true;
+    const prayer = (snap.prayer ?? 0) > 0 ? snap.prayerLevel ?? 0 : 0;
+    if (prayer >= PROTECT.melee.level) return true;
+    const healing = foodPoolHeal(snap.inv, foods);
+    const zone = trollZone(snap.tile);
+    const crossingAhead = zone !== 'stronghold' && (zone !== 'mountain' || !snap.tile || onEastApproach(snap.tile));
+    if (crossingAhead && prayer < PROTECT.missiles.level && healing < CROSSING_FOOD_HP) return false;
+    return !snap.hitpoints || healing >= generalOpeningHeal(snap.hitpoints);
+}
+
+function hasMissileProtection(snap: QuestSnapshot): boolean {
+    return (snap.prayer ?? 0) > 0 && (snap.prayerLevel ?? 0) >= PROTECT.missiles.level;
+}
+
+function generalFoodHp(snap: QuestSnapshot): number {
+    const reserve = RETURN_HP - (snap.hitpoints ?? RETURN_HP);
+    if (reserve <= 0) return GENERAL_FOOD_HP;
+    // Why: trips can cost nine Lobsters before the return crossing, or 25 Shrimps on a retry.
+    const retry = hasFlag(snap.progress, TROLL_FLAG.ENTERED_STRONGHOLD);
+    let remaining = FOOD_TARGET;
+    let healing = 0;
+    for (const name of foodNames(snap)) {
+        const available = heldCount(snap, name) + banked(snap, name);
+        const count = Math.min(remaining, available);
+        healing += count * foodHealAmount(name);
+        remaining -= count;
+        if (!remaining) {
+            if (available > count) healing += foodHealAmount(name);
+            break;
+        }
+    }
+    if (!retry) return Math.max(GENERAL_FOOD_HP, healing + reserve);
+    const retryHp = Math.max(25 * foodHealAmount('Shrimps'), healing) + reserve;
+    if (held(snap, 'Shrimps')) return retryHp;
+    if (hasMissileProtection(snap)) {
+        const ticks = (snap.prayer ?? 0) * PRAYER_DRAIN_TICKS;
+        if (ticks >= 2 * THROWER_TICKS || PRAYER_POTIONS.some(name => held(snap, name) || banked(snap, name) > 0)) return retryHp;
+    }
+    const availableHp = COMBAT_FOODS.reduce((sum, name) =>
+        sum + (heldCount(snap, name) + banked(snap, name)) * foodHealAmount(name), 0);
+    const tripHp = THROWER_DAMAGE + GENERAL_MAX_HIT + TROLL_MAX_HIT + reserve;
+    return Math.max(retryHp, Math.min(availableHp, tripHp));
 }
 
 // Loadout
@@ -128,7 +220,7 @@ function potionsHeld(snap: QuestSnapshot): number {
     return PRAYER_POTIONS.reduce((total, name) => total + heldCount(snap, name), 0);
 }
 
-function keepSet(snap: QuestSnapshot): string[] {
+function keepSet(snap: QuestSnapshot, foods: string[]): string[] {
     return [
         ...PRAYER_POTIONS,
         ITEM.COINS,
@@ -138,7 +230,7 @@ function keepSet(snap: QuestSnapshot): string[] {
         ITEM.CELL_KEY_2,
         ...STRIKE_RUNES,
         ...STRIKE_STAVES,
-        ...foodNames(),
+        ...foods,
         ...plannedGear(snap)
     ].map(n => n.toLowerCase());
 }
@@ -186,10 +278,13 @@ function withdraw(items: { name: string; qty: number }[]): QuestStep {
 // Why: a step that does not change the snapshot spins here forever.
 
 /** The loadout, in one pure pass; null when the pack is ready. */
-export function prepare(snap: QuestSnapshot, zone: TrollZone = 'mainland'): QuestStep | null {
+export function prepare(snap: QuestSnapshot, zone: TrollZone = 'mainland', foodHp = 0): QuestStep | null {
     const bootsReady = held(snap, ITEM.CLIMBING_BOOTS) || worn(snap, ITEM.CLIMBING_BOOTS);
+    const foods = foodNames(snap);
+    const have = foodCount(snap, foods);
+    const ready = hasFightFood(snap, foods, have);
     // Past the stile a bank trip means climbing back down the secret way; only a spent pack or missing boots is worth that.
-    if (committed(zone) && bootsReady && foodHeld(snap) >= FOOD_FLOOR) {
+    if (committed(zone) && bootsReady && ready) {
         if (!worn(snap, ITEM.CLIMBING_BOOTS)) {
             return wearBoots();
         }
@@ -205,7 +300,7 @@ export function prepare(snap: QuestSnapshot, zone: TrollZone = 'mainland'): Ques
         return scanBank();
     }
 
-    const keep = keepSet(snap);
+    const keep = keepSet(snap, foods);
     if ([...snap.inv.keys()].some(name => !keep.includes(name))) {
         return { kind: 'deposit', keep, bank: FALADOR_WEST_BANK, exactKeep: true };
     }
@@ -251,15 +346,18 @@ export function prepare(snap: QuestSnapshot, zone: TrollZone = 'mainland'): Ques
     // Optional too. With them every troll is fought from cover; without them the melee fights stand.
     fromBank.push(...strikeSupplies(snap, coverFoes(snap)));
 
-    const have = foodHeld(snap);
-    if (have < FOOD_TARGET) {
-        for (const name of foodNames()) {
-            const available = banked(snap, name);
-            if (available > 0) {
-                fromBank.push({ name, qty: Math.min(FOOD_TARGET - have, available) });
-                break;
-            }
+    const food = foods.find(name => banked(snap, name) > 0);
+    if (food) {
+        let qty = FOOD_TARGET - have;
+        if (foodHp > 0) {
+            const heal = hasFlag(snap.progress, TROLL_FLAG.ENTERED_STRONGHOLD) ? healingPerSlot : foodHealAmount;
+            const healing = foods.reduce((sum, name) => sum + heldCount(snap, name) * heal(name), 0);
+            const kitSlots = fromBank.reduce((sum, item) => sum + (item.name === ITEM.COINS ? 1 : item.qty), 0);
+            const roomBeforeKey = (snap.freeSlots ?? 28) - kitSlots - 1;
+            const needed = Math.ceil((foodHp - healing) / heal(food));
+            qty = Math.min(roomBeforeKey, Math.max(qty, needed));
         }
+        if (qty > 0) fromBank.push({ name: food, qty: Math.min(qty, banked(snap, food)) });
     }
     if (fromBank.length > 0) {
         return withdraw(fromBank);
@@ -281,8 +379,21 @@ export function prepare(snap: QuestSnapshot, zone: TrollZone = 'mainland'): Ques
         return wearBoots();
     }
 
-    if (foodHeld(snap) === 0) {
-        return waitStep(`no combat food in the bank (tried ${foodNames().join(', ')})`);
+    const stage = snap.progress?.stage ?? snap.stage;
+    const huntingGeneral = stage === TROLL_STAGE.DEFEATED_DAD && !held(snap, ITEM.PRISON_KEY);
+    if (huntingGeneral && zone === 'mainland' && held(snap, 'Shrimps') && !hasMissileProtection(snap)
+        && hasFlag(snap.progress, TROLL_FLAG.ENTERED_STRONGHOLD) && (snap.hitpoints ?? RETURN_HP) < RETURN_HP
+        && foodPoolHeal(snap.inv, foods) < foodHp) {
+        return prepareItem('Trout', Math.ceil(foodHp / foodHealAmount('Trout')));
+    }
+    if (have === 0 || (huntingGeneral && !ready)) {
+        const step = waitStep(`no combat food in the bank (tried ${foods.join(', ')})`);
+        if (stage === TROLL_STAGE.STARTED || huntingGeneral) {
+            const preferred = QuestFood.name || 'Trout';
+            const item = questFoodRequest(trollstronghold, preferred, snap.bank)?.item ?? preferred;
+            step.prepareFood = { item, count: Math.max(FOOD_TARGET, Math.ceil(foodHp / foodHealAmount(item))) };
+        }
+        return step;
     }
     // Missing armour is survivable; a missing weapon is not worth walking up for.
     const weapon = weaponOf(QuestLoadout.current);
@@ -299,18 +410,57 @@ export function prepare(snap: QuestSnapshot, zone: TrollZone = 'mainland'): Ques
 
 const WALK = { radius: 4, attempts: 4, timeoutMs: 300_000 } as const;
 
-async function walkTo(tile: Tile, radius: number, log: (m: string) => void): Promise<boolean> {
+async function walkTo(tile: Tile, radius: number, log: (m: string) => void, sustainAfterFirstClick = false): Promise<boolean> {
     const here = Game.tile();
     if (here && here.level === tile.level && tile.distanceTo(here) <= radius) {
         return true;
     }
-    return Traversal.walkResilient(tile, { ...WALK, radius, log });
+    return Traversal.walkResilient(tile, { ...WALK, radius, log, sustainAfterFirstClick });
 }
 
 /** Mountain side of the troll pass, where the thrower gauntlet begins. */
 const CAVE_MOUTH = new Tile(2908, 3654, 0);
+const INSIDE_PASS = new Tile(2907, 10035, 0);
+const THROWER_CORRIDOR = { minX: 2879, maxX: 2920, minZ: 3685, maxZ: 3711, level: 0 };
+const PASS_BEND = new Tile(2916, 10025, 0);
+const EAST_BEND = new Tile(2908, 3696, 0);
+const THROWER_APPROACH = new Tile(2902, 3700, 0);
+const THROWER_BEND = new Tile(2898, 3701, 0);
+// Why: 34 HP and five Shrimps ran out from the bend. 49 HP and a Lobster made it through from the approach.
+const THROWER_DAMAGE = 49;
+// Why: throwers can keep hitting from tick 25 through 54 of the return run.
+const THROWER_TICKS = 30;
+const THROWER_DIRECT_HP = 61;
+const SOUTH_BEND = new Tile(2862, 3663, 0);
+// Why: the path to the cave takes 107 to 110 steps from within one tile of the bend.
+const RETURN_STEPS = 110;
+const MOUNTAIN_TROLL = foeByNpc(1138);
+const TROLL_MAX_HIT = MOUNTAIN_TROLL ? foeMaxHit(MOUNTAIN_TROLL) : 13;
+// Why: the bank walk takes hits in both the arena and the Secret Way.
+const PASS_HP = 1 + 2 * TROLL_MAX_HIT;
+// Why: the foodless bank walk took 45 damage at the arena cave exit before the fatal hit.
+const FOODLESS_PASS_HP = 45 + TROLL_MAX_HIT + 1;
+// Why: the foodless return took 53 damage before the last hit.
+const RETURN_HP = 53 + TROLL_MAX_HIT + 1;
 /** troll_thrower attackrange is 8; arm a little before they can start. */
 const THROWER_RANGE = 11;
+
+function throwerNear(): boolean {
+    return Npcs.query().name('Thrower Troll').within(THROWER_RANGE).nearest() !== null;
+}
+
+function onEastApproach(tile: WorldTile): boolean {
+    return tile.x >= EAST_BEND.x
+        || EAST_BEND.distanceTo(tile) <= EAST_BEND.distanceTo(THROWER_APPROACH)
+        || THROWER_APPROACH.distanceTo(tile) <= THROWER_APPROACH.distanceTo(THROWER_BEND);
+}
+
+function crossingSupplies(foods: string[]): { stocked: boolean; healing: number } {
+    const pack = Inventory.items().filter(item => isEdibleFood(item, foods));
+    const healing = pack.reduce((hp, item) => hp + healingPerSlot(item.name!), 0);
+    const stocked = pack.length >= FOOD_FLOOR && (Prayer.available('Protect from Missiles') || healing >= CROSSING_FOOD_HP);
+    return { healing, stocked };
+}
 
 // Why: 5 thrower trolls between the cave exit and the stronghold door open on sight at 8 tiles, and a walk never fights back, so the crossing is pure damage Protect from Missiles blocks outright.
 // Why: prayer drains per tick, and held from Falador it empties the bar before the level-113 general is in sight.
@@ -325,9 +475,169 @@ async function walkToStronghold(tile: Tile, radius: number, log: (m: string) => 
     if (zone !== 'mountain' && !(await walkTo(CAVE_MOUTH, 3, log))) {
         return false;
     }
-    const throwerNear = (): boolean =>
-        Npcs.query().name('Thrower Troll').within(THROWER_RANGE).nearest() !== null;
-    return protectedWalk('missiles', throwerNear, () => walkTo(tile, radius, log), log);
+    return protectedWalk('missiles', throwerNear, async () => {
+        const here = Game.tile();
+        if (tile === TILE.GENERAL && here && here.x >= SOUTH_BEND.x) {
+            const foods = [...foodNames(), 'Cake'].flatMap(foodForms);
+            let turnBack = false;
+            if (onEastApproach(here)) {
+                const beforeEastBend = here.x >= EAST_BEND.x && here.z <= EAST_BEND.z;
+                if (beforeEastBend && crossingSupplies(foods).stocked && !(await walkTo(EAST_BEND, 0, log))) return false;
+                const { stocked, healing } = crossingSupplies(foods);
+                turnBack = !stocked;
+                if (stocked && healing < GENERAL_FOOD_HP && !Prayer.available('Protect from Missiles')) {
+                    const pastApproach = here.x < THROWER_APPROACH.x;
+                    if (!pastApproach && !(await walkTo(THROWER_APPROACH, 0, log))) return false;
+                    const hp = Skills.effective('hitpoints');
+                    const approachHp = hp + crossingSupplies(foods).healing;
+                    turnBack = approachHp <= THROWER_DAMAGE;
+                    const direct = hp >= THROWER_DAMAGE && approachHp >= THROWER_DIRECT_HP;
+                    if (!turnBack && !direct) {
+                        if (!(await walkTo(THROWER_BEND, 0, log))) return false;
+                        const bend = crossingSupplies(foods);
+                        turnBack = !bend.stocked || Skills.effective('hitpoints') + bend.healing <= THROWER_DAMAGE;
+                    }
+                }
+            }
+            if (!turnBack && !(await walkTo(SOUTH_BEND, 1, log))) return false;
+            if (turnBack || edibleCount(Inventory.items(), foods) < FOOD_FLOOR) {
+                if (Game.autoRetaliateOn()) Game.setAutoRetaliate(false);
+                if (turnBack) await walkTo(CAVE_MOUTH, 1, log);
+                return false;
+            }
+        }
+        return walkTo(tile, radius, log);
+    }, log);
+}
+
+function targeted(): boolean {
+    return Npcs.query().where(npc => npc.targetsMe()).exists();
+}
+
+function saveFoodForThrowers(minHp: number): boolean {
+    const here = Game.tile();
+    if (!here || Skills.level('hitpoints') >= minHp || Skills.effective('hitpoints') < PASS_HP) return false;
+    return SOUTH_BEND.distanceTo(here) <= 1
+        || (TILE.OUTSIDE_STRONGHOLD.distanceTo(here) <= 1 && !Game.inCombat() && !targeted());
+}
+
+function safeToSaveFood(): boolean {
+    return saveFoodForThrowers(RETURN_HP) && !Game.inCombat() && !targeted() && !throwerNear();
+}
+
+export function reserveTrollReturnFood(stage: number | undefined): boolean {
+    return stage === TROLL_STAGE.DEFEATED_DAD && safeToSaveFood()
+        && !Prayer.available('Protect from Missiles') && !Inventory.contains(ITEM.PRISON_KEY)
+        && edibleCount(Inventory.items(), [...foodNames(), 'Cake'].flatMap(foodForms)) < FOOD_FLOOR;
+}
+
+const REGEN_TICKS = 100;
+type CrossingProgress = CustomStepProgress & { nextRegenTick?: number };
+
+async function restBeforeCrossing(
+    minHp: number, before: string, step: CrossingProgress, log: (m: string) => void
+): Promise<boolean> {
+    const target = Math.min(minHp, Skills.level('hitpoints'));
+    let hp = Skills.effective('hitpoints');
+    let lastHeal = -Infinity;
+    // Why: the combat flag can linger for six seconds after the last hit.
+    const underAttack = () => Game.inCombat() && (Skills.effective('hitpoints') < hp || targeted());
+    while (hp > 0 && hp < target && !underAttack() && !throwerNear()) {
+        if (EventSignal.pending()) return false;
+        if (!saveFoodForThrowers(minHp)) await Sustain.run();
+        if (Skills.effective('hitpoints') === hp && !EventSignal.pending() && !underAttack()) {
+            log(`resting at ${hp} HP before ${before}`);
+            await Execution.delayUntil(() => EventSignal.pending() || Skills.effective('hitpoints') !== hp || underAttack(), 90_000);
+        }
+        if (EventSignal.pending()) {
+            step.interruptedHealHp = hp;
+            return false;
+        }
+        if (underAttack()) break;
+        const next = Skills.effective('hitpoints');
+        if (next <= hp) return false;
+        const tick = Game.tick();
+        step.nextRegenTick = next === hp + 1 && tick - lastHeal === REGEN_TICKS ? tick + REGEN_TICKS : undefined;
+        lastHeal = next === hp + 1 ? tick : -Infinity;
+        Execution.noteProgress();
+        step.progressAt = Date.now();
+        hp = next;
+    }
+    return !EventSignal.pending() && Skills.effective('hitpoints') > 0;
+}
+
+export function restBeforeMountainReturn(step: CustomStepProgress, log: (m: string) => void): Promise<boolean> {
+    const target = Prayer.available('Protect from Missiles') ? PASS_HP : RETURN_HP;
+    return restBeforeCrossing(target, 'the mountain', step, log);
+}
+
+function passHp(approach: boolean): number {
+    if (Prayer.available('Protect from Melee')) return PASS_HP;
+    if (!edibleCount(Inventory.items(), [...foodNames(), 'Cake'].flatMap(foodForms))) return FOODLESS_PASS_HP;
+    return approach ? PASS_HP + TROLL_MAX_HIT : PASS_HP;
+}
+
+function recoverInPass(here: QuestSnapshot['tile']): QuestStep | null {
+    const hp = Skills.effective('hitpoints');
+    if (!here || hp <= 0) return null;
+    const approach = here.z > PASS_BEND.z + 1;
+    if (hp >= Math.min(passHp(approach), Skills.level('hitpoints'))) return null;
+    if (!approach && (targeted() || throwerNear())) return null;
+    const step = custom('recover in Troll Pass before the arena', async log => {
+        if (approach && !(await walkTo(PASS_BEND, 1, log))) return false;
+        return restBeforeCrossing(passHp(false), 'the arena', step, log);
+    });
+    return step;
+}
+
+async function prepareReturnRun(step: CrossingProgress, log: (m: string) => void): Promise<boolean> {
+    const food = edibleCount(Inventory.items(), [...foodNames(), 'Cake'].flatMap(foodForms));
+    if (food >= FOOD_FLOOR) return true;
+    const threatened = () => Game.inCombat() || targeted() || throwerNear();
+    const stop = () => EventSignal.pending() || Skills.effective('hitpoints') <= 0;
+    const interrupted = () => stop() || threatened();
+    let energy = Game.energy();
+    while (approxRunTilesBeforeEmpty(Game.weight(), energy * 100) < RETURN_STEPS) {
+        if (!(await Execution.delayUntilTicks(() => interrupted() || Game.energy() > energy, 30))) return false;
+        if (interrupted()) return !stop();
+        energy = Game.energy();
+        Execution.noteProgress();
+        step.progressAt = Date.now();
+    }
+    if (!food && step.nextRegenTick !== undefined && Skills.level('hitpoints') < RETURN_HP) {
+        // Why: the throwers dealt 55 damage on ticks 25 through 54 from the bend. Aim for a heal mid-run.
+        const wait = step.nextRegenTick - Game.tick() - 32;
+        if (wait > 0 && await Execution.delayUntilTicks(interrupted, wait)) return !stop();
+    }
+    if (Game.runEnabled() || interrupted()) return !stop();
+    log(`enabling run at ${energy}% energy before the throwers`);
+    if (!actions.setRun(true)) return false;
+    return await Execution.delayUntilTicks(() => interrupted() || Game.runEnabled(), 5) && !stop();
+}
+
+function returnThroughPass(): QuestStep {
+    const step = custom('return through Troll Pass to restock', async log => {
+        if (trollZone(Game.tile()) === 'stronghold' && !(await walkTo(TILE.OUTSIDE_STRONGHOLD, 1, log))) return false;
+        const here = Game.tile();
+        if (!here || EventSignal.pending() || Skills.effective('hitpoints') <= 0) return false;
+        if (CAVE_MOUTH.distanceTo(here) > 1) {
+            if (!Prayer.available('Protect from Missiles')) {
+                const atExit = TILE.OUTSIDE_STRONGHOLD.distanceTo(here) <= 1;
+                const fleeingToBend = here.x < SOUTH_BEND.x && !atExit && Game.inCombat();
+                if (!fleeingToBend && !(await restBeforeCrossing(RETURN_HP, 'the mountain', step, log))) return false;
+                if (here.x < SOUTH_BEND.x) {
+                    if (!(await walkSavingFood(() => walkTo(SOUTH_BEND, 1, log), safeToSaveFood))) return false;
+                    if (!Game.inCombat() && !(await restBeforeCrossing(RETURN_HP, 'the throwers', step, log))) return false;
+                }
+                const at = Game.tile();
+                if (at && SOUTH_BEND.distanceTo(at) <= 1 && !(await prepareReturnRun(step, log))) return false;
+            }
+            if (!(await protectedWalk('missiles', throwerNear, () => walkTo(CAVE_MOUTH, 1, log), log))) return false;
+        }
+        if (!(await restBeforeCrossing(passHp(true), 'Troll Pass', step, log))) return false;
+        return Traversal.walkResilient(INSIDE_PASS, { ...WALK, radius: 1, avoidZones: [THROWER_CORRIDOR], log });
+    });
+    return step;
 }
 
 async function buyBoots(log: (m: string) => void): Promise<boolean> {
@@ -403,6 +713,12 @@ async function fightDad(log: (m: string) => void): Promise<boolean> {
             onDialogue,
             dialogue,
             protect: 'melee',
+            retreat: {
+                maxHit: DAD_MAX_HIT,
+                panicHp: heal => DAD_MAX_HIT - 2 * heal,
+                foods: [...foodNames(), 'Cake'].flatMap(foodForms),
+                leave: () => retreatTo(TILE.ARENA_GATE, 0, log)
+            },
             guard: 600
         },
         log
@@ -422,6 +738,25 @@ async function takeGround(name: string, log: (m: string) => void): Promise<boole
         return false;
     }
     return Execution.delayUntil(() => Inventory.contains(name), 8000);
+}
+
+async function walkSavingFood(walk: () => Promise<boolean>, save: () => boolean): Promise<boolean> {
+    const host = Sustain.hook;
+    const sustain = async () => {
+        if (!save()) await host?.();
+    };
+    Sustain.set(sustain);
+    try {
+        return await walk();
+    } finally {
+        if (Sustain.hook === sustain) Sustain.set(host);
+    }
+}
+
+function retreatTo(tile: Tile, radius: number, log: (m: string) => void): Promise<boolean> {
+    const start = Game.tick();
+    // Why: both walkResilient and followPath can spend a tick eating before the first walk click.
+    return walkSavingFood(() => walkTo(tile, radius, log, tile === TILE.OUTSIDE_STRONGHOLD), () => Game.tick() === start);
 }
 
 async function huntGeneral(log: (m: string) => void): Promise<boolean> {
@@ -447,6 +782,21 @@ async function huntGeneral(log: (m: string) => void): Promise<boolean> {
             // Their cowardly hunt opens on a player within one tile only, so a missing general is a respawn wait.
             onMissing: async () => walkToStronghold(TILE.GENERAL, 5, log),
             protect: 'melee',
+            retreat: {
+                maxHit: GENERAL_MAX_HIT,
+                disableRetaliationBeforeAttack: true,
+                foodFloor: FOOD_FLOOR,
+                minOpeningHeal: generalOpeningHeal(Skills.level('hitpoints')),
+                panicHp: (heal, next = heal, hitGap) => {
+                    const maxHp = Skills.level('hitpoints');
+                    // Why: hits closer than one swing leave too little time to count on a second bite.
+                    const secondBite = hitGap < (GENERAL?.attackTicks ?? DEFAULT_ATTACK_TICKS) ? 0 : next;
+                    const oneBite = Math.min(Math.floor(maxHp / 2), GENERAL_MAX_HIT - heal);
+                    return Math.max(Math.floor(maxHp / 4), oneBite, GENERAL_MAX_HIT - heal - secondBite);
+                },
+                foods: [...foodNames(), 'Cake'].flatMap(foodForms),
+                leave: () => retreatTo(TILE.OUTSIDE_STRONGHOLD, 1, log)
+            },
             guard: 900
         },
         log
@@ -466,7 +816,13 @@ async function enterPrison(log: (m: string) => void): Promise<boolean> {
 // Why: a failed steal wakes the guard and killing the woken guard drops the same key, so neither outcome is a dead end.
 // Why: with Strikes to cast, the pocket is picked from the side the empty cell is on and the woken guard is run from, since he is fought from in there.
 
-/** Take a cell key off a sleeping guard. */
+const EMPTY_POCKET = /^You pick the guard's pocket but find nothing\.$/;
+
+async function freePrisoner(guard: string, key: string, stand: Tile, door: Tile, log: (m: string) => void): Promise<boolean> {
+    if (!await stealCellKey(guard, key, stand, log)) return false;
+    return !Inventory.contains(key) || unlockCell(key, door, stand, log);
+}
+
 export async function stealCellKey(guard: string, key: string, stand: Tile, log: (m: string) => void): Promise<boolean> {
     let at: TrollCover | undefined = GUARD_COVER[guard];
     for (let attempt = 0; attempt < 25; attempt++) {
@@ -484,7 +840,7 @@ export async function stealCellKey(guard: string, key: string, stand: Tile, log:
         }
         const sleeping = Npcs.query().name(guard).action('Pickpocket').within(6).nearest();
         if (sleeping && thief) {
-            const before = Inventory.count(key);
+            const mark = GameMessages.mark();
             const woken = (): boolean => Npcs.all().some(npc => npc.index === sleeping.index && npc.id !== sleeping.id);
             // Why: striking back would hold the player beside the woken guard.
             if (cover && Game.autoRetaliateOn()) {
@@ -492,9 +848,14 @@ export async function stealCellKey(guard: string, key: string, stand: Tile, log:
                 await Execution.delayUntilTicks(() => !Game.autoRetaliateOn(), 5);
             }
             if (await sleeping.interact('Pickpocket')) {
-                await Execution.delayUntil(() => Inventory.count(key) > before || (cover !== undefined && woken()), 5000);
-                if (Inventory.count(key) > before) {
+                await Execution.delayUntil(() => Inventory.contains(key) || GameMessages.sawSince(mark, EMPTY_POCKET) || (cover !== undefined && woken()), 5000);
+                if (Inventory.contains(key)) {
                     log(`pickpocketed ${guard} for ${key}`);
+                    return true;
+                }
+                // Why: a successful empty pickpocket means the key is held or the prisoner is already free.
+                if (GameMessages.sawSince(mark, EMPTY_POCKET)) {
+                    log(`${guard} has no ${key}, prisoner already free`);
                     return true;
                 }
             }
@@ -540,7 +901,7 @@ export async function stealCellKey(guard: string, key: string, stand: Tile, log:
     return false;
 }
 
-export async function unlockCell(key: string, door: Tile, stand: Tile, log: (m: string) => void): Promise<boolean> {
+async function unlockCell(key: string, door: Tile, stand: Tile, log: (m: string) => void): Promise<boolean> {
     if (!(await walkTo(stand, 1, log))) {
         return false;
     }
@@ -563,6 +924,10 @@ export async function unlockCell(key: string, door: Tile, stand: Tile, log: (m: 
 const GODRIC_DOOR = new Tile(2832, 10078, 0);
 const EADGAR_DOOR = new Tile(2832, 10082, 0);
 
+export function freeEadgarCell(log: (m: string) => void): Promise<boolean> {
+    return freePrisoner('Berry', ITEM.CELL_KEY_2, TILE.EADGAR_CELL, EADGAR_DOOR, log);
+}
+
 // Why: freeing Godric advances the stage and `decide()` then walks out to Dunstan, so anything optional happens first.
 // Why: Eadgar is optional here and required for Eadgar's Ruse, which is worth one pickpocket while standing here.
 
@@ -571,19 +936,10 @@ async function freePrisoners(freedEadgar: boolean, log: (m: string) => void): Pr
     if (!(await walkToStronghold(TILE.PRISON_LANDING, 4, log))) {
         return false;
     }
-    if (!freedEadgar) {
-        if (await stealCellKey('Berry', ITEM.CELL_KEY_2, TILE.EADGAR_CELL, log)) {
-            if (!(await unlockCell(ITEM.CELL_KEY_2, EADGAR_DOOR, TILE.EADGAR_CELL, log))) {
-                log("could not open Mad Eadgar's cell — carrying on to Godric");
-            }
-        } else {
-            log('could not free Mad Eadgar — carrying on to Godric');
-        }
+    if (!freedEadgar && !(await freeEadgarCell(log))) {
+        log('could not free Mad Eadgar, carrying on to Godric');
     }
-    if (!(await stealCellKey('Twig', ITEM.CELL_KEY_1, TILE.GODRIC_CELL, log))) {
-        return false;
-    }
-    return unlockCell(ITEM.CELL_KEY_1, GODRIC_DOOR, TILE.GODRIC_CELL, log);
+    return freePrisoner('Twig', ITEM.CELL_KEY_1, TILE.GODRIC_CELL, GODRIC_DOOR, log);
 }
 
 // decide
@@ -612,17 +968,22 @@ export function decide(snap: QuestSnapshot): QuestStep {
     const zone = trollZone(snap.tile);
 
     if (stage === TROLL_STAGE.NOT_STARTED) {
-        return prepare(snap) ?? talkTo(DENULTH_START);
+        return prepare(snap, 'mainland', DAD_FOOD_HP) ?? talkTo(DENULTH_START);
     }
     if (stage === TROLL_STAGE.STARTED) {
-        return prepare(snap, zone) ?? custom('defeat Dad in the troll arena', fightDad);
+        return prepare(snap, zone, DAD_FOOD_HP) ?? custom('defeat Dad in the troll arena', fightDad);
     }
     if (stage === TROLL_STAGE.DEFEATED_DAD) {
-        const prep = prepare(snap, zone);
+        const hasKey = held(snap, ITEM.PRISON_KEY);
+        const prep = prepare(snap, zone, hasKey ? 0 : generalFoodHp(snap));
         if (prep) {
+            if (!hasKey && (prep.kind === 'scanBank' || prep.kind === 'withdraw' || prep.kind === 'deposit' || (prep.kind === 'wait' && prep.prepareFood))) {
+                if (zone === 'stronghold' || zone === 'mountain') return returnThroughPass();
+                if (zone === 'trollPass') return recoverInPass(snap.tile) ?? prep;
+            }
             return prep;
         }
-        return held(snap, ITEM.PRISON_KEY)
+        return hasKey
             ? custom('unlock the troll prison', enterPrison)
             : custom('kill a Troll General for the Prison key', huntGeneral);
     }
@@ -664,8 +1025,13 @@ function warnTrollStrongholdReadiness(): string | null {
 
 export const trollstronghold: QuestModule = {
     record: questRecord('troll'),
+    autoRetaliate: snap => {
+        if ((snap.progress?.stage ?? snap.stage) !== TROLL_STAGE.DEFEATED_DAD || held(snap, ITEM.PRISON_KEY)) return true;
+        return !committed(trollZone(snap.tile)) || hasFightFood(snap);
+    },
     pray: { protect: 'melee', potions: 2 },
     bank: FALADOR_WEST_BANK,
+    travelArea: tile => FALADOR_WEST_BANK.distanceTo(tile) <= 2 ? 'faladorWestBank' : 'unknown',
     grind: ['Dad', 'Troll General', 'Twig', 'Berry'],
     tools: [
         'coins',

@@ -219,9 +219,9 @@ describe('the fight from cover', () => {
             stubProps(Equipment, {
                 items: () => worn.map(wearing),
                 contains: name => worn.includes(name),
-                unequip: async name => { worn = worn.filter(item => item !== name); pack.push(name); return true; },
+                unequip: async name => { worn = worn.filter(item => item !== name); pack.push(String(name)); return true; },
                 equip: async name => {
-                    if (!pack.includes(name)) return worn.includes(name);
+                    if (!pack.includes(String(name))) return worn.includes(name);
                     const weapon = /staff|scimitar|longsword/i;
                     const swapped = weapon.test(name) ? worn.filter(item => weapon.test(item)) : [];
                     pack = [...pack.filter(item => item !== name), ...swapped];
@@ -387,7 +387,7 @@ describe('the fight from cover', () => {
         restore.push(
             stubProps(Npcs, { query: () => chain(op => op === 'Attack' ? twig : null) as unknown as ReturnType<typeof Npcs.query> }),
             stubProps(GroundItems, { query: () => chain(() => dropped ? drop : null) as unknown as ReturnType<typeof GroundItems.query> }),
-            stubProps(Inventory, { contains: name => pack.includes(name) }),
+            stubProps(Inventory, { contains: name => pack.includes(String(name)) }),
             stubProps(Prayer, { active: () => true })
         );
         const fight = plan();

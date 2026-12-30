@@ -14,9 +14,7 @@ import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { findSceneTarget, useOnLoc } from '../../exec/prompts.js';
 import { smithNails } from '../dragonslayer/supplies.js';
 import { questPickaxe } from '../../pickaxe.js';
-import {
-    ARCHERY_SHOP, GENERAL_SHOP, HD_ID, HD_ITEM, HD_LOC, HD_TILE, RUNE_SHOP, SWORD_SHOP
-} from './areas.js';
+import { ARCHERY_SHOP, GENERAL_SHOP, HD_ID, HD_ITEM, HD_LOC, HD_TILE, RUNE_SHOP, SWORD_SHOP } from './areas.js';
 import { countDoses, doseDraw, dosesFor, fightPrayerNeed, MAX_FIGHT_DOSES } from './prayer.js';
 import { castsWith, RUNE_ID, runesReady } from './runes.js';
 
@@ -32,11 +30,12 @@ const SHOP_GP = 1_500;
 const FOOD_TARGET = FOOD_FLOAT;
 const FOOD_LOW = 4;
 /** What the errand legs carry: enough for a long walk. */
-const TRAVEL_FOOD = 4;
+export const TRAVEL_FOOD = 4;
 
 export const PLANKS_NEEDED = 2;
 /** 4 steel nails per plank, quest_horror.rs2 checks each half separately. */
 export const NAILS_NEEDED = 8;
+export const NAIL_SMITHING = 34;
 
 interface KitRune {
     id: number;
@@ -165,6 +164,9 @@ export function nails(snap: QuestSnapshot): QuestStep {
     const fromNails = fromBank(snap, HD_ID.NAILS, HD_ITEM.NAILS, need);
     if (fromNails) {
         return fromNails;
+    }
+    if (Skills.effective('smithing') < NAIL_SMITHING) {
+        return waitStep(`Smithing ${NAIL_SMITHING} is required to make nails. Train Smithing or bank ${need} Nails.`);
     }
     // Why: `smithNails` only reads steel in the pack, so banked bars (2 nails each) get withdrawn to skip the ore chain.
     const bars = steelBarsForNails(need);
@@ -412,7 +414,7 @@ export function prayerKit(snap: QuestSnapshot, juniorFirst: boolean, prayerLevel
 
 // Why: the server doesn't gate these but the quest needs them: `smithing` is the nails (2 to a steel bar at 34), `crafting` the glass, `magic` the mother fight's spell tier.
 // Why: `prayer` 43 covers both protections, melee for the junior and missiles for the mother, whose ranged attack hits 24.
-const HD_PROVEN_SKILLS = { smithing: 34, crafting: 1, magic: 59, prayer: 43 } as const;
+const HD_PROVEN_SKILLS = { smithing: NAIL_SMITHING, crafting: 1, magic: 59, prayer: 43 } as const;
 
 /** Below this the mother's forms cannot be answered at all. */
 const MAGIC_FLOOR = 13;

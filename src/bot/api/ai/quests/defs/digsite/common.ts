@@ -15,6 +15,7 @@ import type { QuestSnapshot } from '../../engine/types.js';
 import { findSceneTarget, driveChoice, settleScene } from '../../exec/prompts.js';
 import { driveDialog } from '../../exec/primitives.js';
 import { QuestFood } from '../../food.js';
+import { UP_ITEM } from '../upass/areas.js';
 import { DIG_ID, DIG_TILE, inDigCave } from './areas.js';
 
 export { bankedId, heldId };
@@ -168,8 +169,14 @@ export async function useOnNpcId(
     return driveUntilHeld(expect, prefer, log);
 }
 
+const RESTORE_POTION_3 = 127;
+export const DIG_FULL_BANK_KEEP = [
+    UP_ITEM.RAILING.id, UP_ITEM.HISTORY.id, UP_ITEM.ZAM_BOTTOM.id, UP_ITEM.ZAM_TOP.id, UP_ITEM.GAUNTLETS.id, RESTORE_POTION_3
+] as const;
+
 /** Everything this quest ever carries. Anything else in the pack is dig spoil, and the loops that fill the pack drop it on the spot. */
 const KEEP_IDS: ReadonlySet<number> = new Set<number>([
+    ...DIG_FULL_BANK_KEEP,
     DIG_ID.COINS, DIG_ID.TROWEL, DIG_ID.SPECIMEN_JAR, DIG_ID.SPECIMEN_BRUSH,
     DIG_ID.TRAY_EMPTY, DIG_ID.TRAY_MUD, DIG_ID.CHISEL, DIG_ID.TINDERBOX, DIG_ID.PESTLE,
     DIG_ID.VIAL, DIG_ID.CHARCOAL, DIG_ID.GROUND_CHARCOAL, DIG_ID.ARCENIA_ROOT,

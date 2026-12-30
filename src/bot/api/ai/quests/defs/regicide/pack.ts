@@ -1,4 +1,5 @@
 import { waitStep } from '../../engine/questSteps.js';
+import { UNBANKABLE_IDS } from '../../engine/room.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { RG_ITEM, RG_TILE, banked, carried, type RegicideItem } from './areas.js';
 
@@ -38,7 +39,7 @@ const capped = (plan: PackPlan, id: number): boolean =>
 /** Everything the plan allows, plus what's too expensive to replace to shed by accident. */
 function allowed(plan: PackPlan): number[] {
     const shed = new Set(plan.shed ?? []);
-    return [...plan.allow, ...KEEP_BY_DEFAULT.filter(id => !shed.has(id))];
+    return [...UNBANKABLE_IDS, ...plan.allow, ...KEEP_BY_DEFAULT.filter(id => !shed.has(id))];
 }
 
 /** True when the pack holds something this leg has no use for. */

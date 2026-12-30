@@ -32,7 +32,3 @@ The current run used clean commit `8edeb1e4b098c586182585dfbed86bcdcb7c61c1`.
 
 The 346 gathering tests cover all ten ore types, partial drops, bounded failures, food capacity,
 raw fish, logs, and the knife-delay reserve. Typecheck, ESLint, prose and API contract checks passed.
-
-![Miner resumes iron mining after dropping a full haul](iron-power.png)
-
-![Miner keeps food and supplies while dropping coal](coal-supplies.png)

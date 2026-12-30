@@ -16,6 +16,10 @@ import { Quests } from '../../../ui/questlog/Quests.js';
 import { evaluate } from '../EligibilityEvaluator.js';
 import { QUESTS } from '../data/quests.js';
 import { QUEST_DEFS, defById } from '../defs/index.js';
+import { isPeerBankStage } from '../defs/fremenniktrials/seer.js';
+import { IKOV_STAGE } from '../defs/ikov/journal.js';
+import { SOA_STAGE } from '../defs/shieldofarrav/journal.js';
+import { canResumeAgilityBatch } from '../defs/tbwt/loadout.js';
 import { executeStep } from '../exec/steps.js';
 import { takeLostFight } from '../exec/fight.js';
 import { ESCAPE_DRAWS, escapeDraw } from './escapeKit.js';
@@ -29,17 +33,18 @@ import { guardModules } from './dropGuard.js';
 import { RoomNotes, UNBANKABLE_IDS } from './room.js';
 
 export { COIN_FLOAT };
-import { nextQuest, queueRows, type QueueRow } from './queue.js';
+import { nextQuest, nextToPrepare, queueRows, type QueueRow } from './queue.js';
 import { resumePreparation } from './resumePreparation.js';
 import type { QuestIncident, QuestModule, QuestProgress, QuestSnapshot, QuestStep } from './types.js';
+import { takeRest } from './rest.js';
 import { NO_PROGRESS_PARK, NO_PROGRESS_WARN, ProgressWatchdog, progressSignature } from './watchdog.js';
 import { PRAYER_POTION, prayerUpkeep } from '../prayer.js';
 import { FAIL_WARN, StepTracker, formatDuration, formatTile, invDelta } from './trace.js';
 import { GameMessages } from '../../../chatbox/gameMessages.js';
-import { QuestBankReset } from './recovery.js';
+import { fragileCargoReason, QuestBankReset } from './recovery.js';
 import { questPreparationRequest } from './preparationPolicy.js';
 import { StrandLedger, pocketAt, pocketQuests, tileKey } from './stranded.js';
-import type { QuestPreparationRequest, QuestPreparationResult } from './preparationTypes.js';
+import { PreparationError, type QuestPreparationRequest, type QuestPreparationResult } from './preparationTypes.js';
 /** What the engine needs from whatever script is driving it. */
 export interface QuestHost {
     log(msg: string): void;
@@ -57,10 +62,16 @@ export interface QuestHost {
     restartPending?(): boolean;
     consumeRestart?(): boolean;
     prepare?(request: QuestPreparationRequest): Promise<QuestPreparationResult>;
+    makeBankRoom?(id: 'legends' | 'death' | 'viking', log: (message: string) => void): Promise<void>;
+    preparationActivity?(): string | undefined;
     preparationStatus?(): string;
     stopPreparation?(): void;
+    inPreparationArena?(): boolean;
     exitPreparation?(): Promise<void>;
     waitingForPartner?(id: string): boolean;
+    partnerInvited?(id: string): boolean;
+    seekPartner?(id: string, stalled?: boolean): boolean;
+    partnerEvidence?(id: string): Record<string, unknown> | undefined;
     partnerProgressKey?(id: string): string;
 }
 
@@ -68,6 +79,8 @@ const PARK_GIVE_UP = 3;
 
 const WAIT_PARK = 15;
 const COMBAT_STALL_MS = 60_000;
+const QUEST_STALL_MS = 300_000;
+const PARTNER_STALL_MS = 600_000;
 
 /** Walks back to a bank to try before leaving the character where it finished. */
 const RETREAT_GIVE_UP = 4;
@@ -101,6 +114,10 @@ import { Skills } from '../../../skills/Skills.js';
 /** `'nearest'` means "let the step work it out from where the bot is standing". */
 function bankFor(module: QuestModule): Tile | undefined {
     return module.bank === 'nearest' ? undefined : (module.bank ?? PROVISION_BANK);
+}
+
+function fullBankToolsFor(module: QuestModule, snap: QuestSnapshot): readonly number[] | undefined {
+    return typeof module.fullBankTools === 'function' ? module.fullBankTools(snap) : module.fullBankTools;
 }
 
 /** Main-modal roots the engine must not auto-close. Pack ids from content/pack/interface.pack (rev 274). */
@@ -159,6 +176,7 @@ export class QuestEngine implements Task {
     private readonly watchdog = new ProgressWatchdog();
     private readonly failedWatchdog = new ProgressWatchdog();
     private pendingFailure?: { signature: string; stage?: number; step: string; evidence?: Record<string, unknown> };
+    private interruptedHeal?: { id: string; stage?: number; hp: number };
     private noProgressCount = 0;
     private combatIdleSince: number | null = null;
     private combatXp = 0;
@@ -169,6 +187,7 @@ export class QuestEngine implements Task {
     private partnerProgressAt = 0;
 
     private readonly parked = new Set<string>();
+    private readonly awaitingInvitation = new Map<string, { reportAt: number; evidence?: QuestIncident['evidence'] } | null>();
     private readonly parkCounts = new Map<string, number>();
     private readonly parkedReasons = new Map<string, string[]>();
     private readonly provisioned = new Set<string>();
@@ -194,6 +213,7 @@ export class QuestEngine implements Task {
     private readonly readinessWarned = new Set<string>();
 
     get bankStock(): ReadonlyMap<string, number> { return this.lastBankCounts; }
+    bankedCount(id: number): number { return this.bankKnown ? this.lastBankIdCounts.get(id) ?? 0 : 0; }
 
     private lastBankCounts = new Map<string, number>();
     private lastBankIdCounts = new Map<number, number>();
@@ -214,10 +234,15 @@ export class QuestEngine implements Task {
     private readonly prepared = new Set<string>();
     private readonly deathCounts = new Map<string, number>();
     private readonly restartCounts = new Map<string, number>();
-    private recovery: { id: string; mode: 'refresh' | 'bank'; reset: QuestBankReset; tries: number; skip?: boolean; manual?: boolean; abort?: string } | null = null;
+    private recovery: {
+        id: string; mode: 'refresh' | 'bank'; reset: QuestBankReset; tries: number; emptyReads?: number; combatSince?: number;
+        skip?: boolean; manual?: boolean; abort?: string;
+    } | null = null;
     private preparation: {
-        id: string; request: QuestPreparationRequest; reset: QuestBankReset; progress?: QuestProgress; stageItems?: QuestPreparationRequest['items'];
-        phase: 'bank' | 'work' | 'restore'; tries: number; error?: string; skip?: boolean; retry?: boolean;
+        id: string; request: QuestPreparationRequest; reset: QuestBankReset; progress?: QuestProgress;
+        bankLoadout?: boolean;
+        stageItems?: QuestPreparationRequest['items']; stageFood?: QuestPreparationRequest['food'];
+        phase: 'bank' | 'work' | 'restore'; tries: number; combatSince?: number; error?: string; skip?: boolean; retry?: boolean;
     } | null = null;
 
     private readonly coordination = new Map<string, { stage?: number }>();
@@ -225,7 +250,7 @@ export class QuestEngine implements Task {
     private sessionStart = true;
     private readonly observations = new Map<string, Pick<QuestSnapshot, 'journal' | 'stage' | 'progress'>>();
     private readonly steps = new Map<string, string>();
-    private readonly traces = new Map<string, { step: string; ok: boolean; ms: number; dialogueMismatch?: string; tradeTimeout?: string }[]>();
+    private readonly traces = new Map<string, { step: string; ok: boolean; ms: number; dialogueMismatch?: string; tradeTimeout?: string; detail?: string }[]>();
     private readonly incidents = new Map<string, {
         event: QuestIncident;
         baseline?: Pick<QuestSnapshot, 'journal' | 'stage' | 'progress'>;
@@ -239,6 +264,8 @@ export class QuestEngine implements Task {
     constructor(private readonly host: QuestHost, private readonly previousQuest: string | null = null) {
         guardModules(QUEST_DEFS);
     }
+
+    seekingPartner(id: string): boolean { return this.awaitingInvitation.has(id) && !this.blocked.has(id); }
 
     coordinationProgress(): ReadonlyMap<string, { stage?: number }> { return this.coordination; }
 
@@ -318,6 +345,10 @@ export class QuestEngine implements Task {
         }
 
         const skip = this.host.consumeSkip();
+        if (skip && this.runningId === null) {
+            const waiting = this.order.find(id => picked.has(id) && this.seekingPartner(id));
+            if (waiting) this.applyUserSkip(waiting, elig);
+        }
         if (skip && this.runningId !== null) {
             if (this.host.automaticRecovery?.()) {
                 this.recovery = { id: this.runningId, mode: 'bank', reset: new QuestBankReset(this.host.foodItem()), tries: 0, skip: true };
@@ -335,10 +366,36 @@ export class QuestEngine implements Task {
         if (this.runningId === null) {
             // Why: every walk from a stranded tile fails alike, so only the quests whose legs go on from it may start.
             const inside = tile && stranded !== null ? pocketQuests(QUEST_DEFS, tile) : null;
-            const selectable = new Set([...picked].filter(id => !this.blocked.has(id) && !this.nearDeaths.held(id, Date.now()) && (!inside || inside.has(id))));
+            for (const [id, pending] of this.awaitingInvitation) {
+                if (!picked.has(id) || elig.get(id)?.status === 'DONE') {
+                    this.awaitingInvitation.delete(id);
+                    this.parked.delete(id);
+                    this.parkedReasons.delete(id);
+                    continue;
+                }
+                if (!this.host.partnerInvited?.(id)) {
+                    if (pending && Date.now() >= pending.reportAt) {
+                        const reason = this.parkedReasons.get(id)?.[0] ?? 'waiting for a partner';
+                        this.report(id, reason, 'open', this.steps.get(id), pending.evidence);
+                        this.awaitingInvitation.set(id, null);
+                    }
+                    continue;
+                }
+                this.awaitingInvitation.delete(id);
+                const incident = this.incidents.get(id);
+                if (incident?.event.status === 'blocked') incident.event = { ...incident.event, status: 'open' };
+                this.blocked.delete(id);
+                this.parked.delete(id);
+                this.parkedReasons.delete(id);
+                this.parkCounts.delete(id);
+            }
+            const selectable = new Set([...picked].filter(id => !this.awaitingInvitation.has(id) && !this.blocked.has(id) && !this.nearDeaths.held(id, Date.now()) && (!inside || inside.has(id))));
             const owner = tile && QUEST_DEFS.find(module => module.resumeAt?.(tile) && Quests.status(module.record.name) === 'inProgress');
             if (owner && tile) {
                 const id = owner.record.id;
+                if (this.seekingPartner(id) && ![...selectable].some(q => elig.get(q)?.status === 'READY')) {
+                    return this.waitForMatch(this.currentRows(), owner.record.name);
+                }
                 if (!selectable.has(id) || elig.get(id)?.status !== 'READY') {
                     const reasons = !picked.has(id) ? ['quest not selected'] : this.blocked.get(id) ?? elig.get(id)?.reasons ?? ['quest unavailable'];
                     const why = `${owner.record.name}: cannot switch quests from this area: ${reasons.join('; ')}`;
@@ -365,21 +422,23 @@ export class QuestEngine implements Task {
                     const underway = this.order.filter(id => statuses.get(id) === 'inProgress' && elig.get(id)?.status === 'READY');
                     this.runningId = previous && underway.includes(previous) ? previous : underway[0] ?? null;
                 }
-                this.runningId ??= nextQuest(this.order, selectable, elig, this.parked);
+                this.runningId ??= nextQuest(this.order, selectable, elig, this.parked, id => this.host.partnerInvited?.(id) ?? false);
                 if (!this.runningId && this.host.prepare) {
-                    this.runningId = this.order.find(id => {
+                    this.runningId = nextToPrepare(this.order, id => defById(id)?.record, player, id => {
                         const record = defById(id)?.record;
-                        return selectable.has(id) && record && elig.get(id)?.status !== 'DONE'
+                        return !!record && selectable.has(id) && elig.get(id)?.status !== 'DONE'
                             && Quests.status(record.name) !== 'unknown'
                             && player.questPoints >= (record.requirements.minQuestPoints ?? 0)
                             && (record.requirements.quests ?? []).every(q => player.completedQuests.has(q));
-                    }) ?? null;
+                    });
                 }
             }
         }
         const rows = this.applyBlocked(queueRows(this.order, picked, elig, this.parked, this.runningId));
 
         if (this.runningId === null) {
+            const waiting = rows.find(row => this.seekingPartner(row.id));
+            if (waiting && stranded === null) return this.waitForMatch(rows, waiting.name);
             this.host.noteState(rows, null, 'queue drained', this.noProgressCount, this.parked.size);
             for (const r of rows) {
                 this.host.log(`  ${r.name}: ${r.status}${r.reasons.length ? ' — ' + r.reasons.join('; ') : ''}`);
@@ -396,6 +455,11 @@ export class QuestEngine implements Task {
             this.host.log(`ERROR: no module for '${id}' — blocking`);
             this.block(id, ['internal: no module']);
             this.runningId = null;
+            return;
+        }
+        if (this.sessionStart && this.host.inPreparationArena?.() && this.host.exitPreparation) {
+            this.host.noteState(rows, id, 'leaving Brimhaven Agility Arena', this.noProgressCount, this.parked.size);
+            await this.host.exitPreparation();
             return;
         }
         if (!this.readinessWarned.has(id)) {
@@ -416,19 +480,25 @@ export class QuestEngine implements Task {
             return;
         }
         this.observeProgress(id, snap);
-        const inQuestArea = !!snap.tile && module.resumeAt?.(snap.tile) === true;
         const checkBank = snap.journal === 'inProgress' && !this.freshened.has(id)
             && (this.sessionStart || this.freshenTries.has(id));
         const nearby = checkBank && snap.tile ? nearestBank(snap.tile)?.tile : undefined;
         const atBank = !!nearby && !!snap.tile && nearby.distanceTo(snap.tile) <= NEARBY_BANK_RADIUS;
-        if (this.sessionStart && checkBank && !atBank) {
+        const resumeInField = this.sessionStart && checkBank && !atBank;
+        const checkPack = !resumeInField && snap.journal === 'inProgress' && !this.prepared.has(id)
+            && elig.get(id)?.status === 'READY' && !!module.resumeWithPack;
+        const waitingForStage = checkPack && stage === undefined;
+        const deferBanking = waitingForStage || (!!snap.tile && module.resumeAt?.(snap.tile) === true);
+        if (resumeInField || (checkPack && module.resumeWithPack?.(snap))) {
             this.prepared.add(id);
             this.deposited.add(id);
             this.provisioned.add(id);
             this.host.log(`${module.record.name}: resuming from the journal with the current pack`);
         }
-        this.sessionStart = false;
-        if (!inQuestArea && this.host.prepare && !this.prepared.has(id) && snap.journal !== 'complete') {
+        if (!waitingForStage) this.sessionStart = false;
+        const checkIkovBow = id === 'ikov' && snap.journal === 'inProgress' && !snap.bankKnown
+            && stage !== undefined && stage < IKOV_STAGE.KILLED_WARRIOR;
+        if (!deferBanking && this.host.prepare && !this.prepared.has(id) && snap.journal !== 'complete' && !checkIkovBow) {
             const stock = new Map(this.lastBankCounts);
             const stockIds = new Map(this.lastBankIdCounts);
             for (const item of [...Inventory.items(), ...Equipment.items()]) {
@@ -438,6 +508,25 @@ export class QuestEngine implements Task {
             }
             const request = questPreparationRequest(module, this.host.foodItem(), snap.journal, stock, stockIds, snap.progress);
             if (request && this.needsPreparation(request, stock)) {
+                const completePack = reader.inventorySnapshotReady() && reader.inventorySize() === 28;
+                const scanCrest = id === 'crest' && completePack && !fragileCargoReason(Inventory.items());
+                if ((id === 'upass' || scanCrest) && snap.journal === 'notStarted' && !snap.bankKnown && !Game.inCombat()
+                    && await executeStep({ kind: 'scanBank', bank: bankFor(module) }, module.hops ?? [], message => this.host.log(message))
+                    && await Bank.waitReady()) {
+                    this.refreshBankCounts();
+                    await Modals.close();
+                    return;
+                }
+                const keep = module.fullBankKeep;
+                const checkStockFirst = !snap.bankKnown && keep && !Game.inCombat() && completePack
+                    && Inventory.items().every(item => keep.includes(item.id));
+                const resumeArena = id === 'arena' && snap.journal === 'inProgress' && checkStockFirst;
+                const checkNearbyStock = id === 'horror' || id === 'regicide' || (id === 'blackarmgang' && stage === SOA_STAGE.KATRINE_TASK);
+                if (resumeArena || (checkNearbyStock && atBank && !snap.bankKnown && !Game.inCombat())) {
+                    const bank = resumeArena ? bankFor(module) : nearby;
+                    if (await executeStep({ kind: 'scanBank', bank }, module.hops ?? [], message => this.host.log(message))) return;
+                }
+                if (checkStockFirst && await this.freshenPack(module, id, snap, rows)) return;
                 this.preparation = { id, request, progress: snap.progress, reset: new QuestBankReset(this.host.foodItem()), phase: 'bank', tries: 0 };
                 await this.runPreparation();
                 return;
@@ -445,6 +534,17 @@ export class QuestEngine implements Task {
             if (id !== 'ikov' || (snap.bankKnown && stage !== undefined)) this.prepared.add(id);
         }
         const combatActive = this.combatAdvancing(snap);
+
+        const heal = this.interruptedHeal;
+        if (heal && (heal.id !== id || heal.stage === undefined || stage !== undefined)) this.interruptedHeal = undefined;
+        if (heal && heal.id === id && heal.stage === stage && heal.hp > 0 && Skills.effective('hitpoints') > heal.hp) {
+            this.pendingFailure = undefined;
+            this.failedWatchdog.reset();
+            this.noProgressCount = 0;
+            snap.noProgress = 0;
+            this.progressAt = Date.now();
+            Execution.noteProgress();
+        }
 
         const pending = this.pendingFailure;
         if (pending && (pending.stage === undefined || stage !== undefined || combatActive)) {
@@ -469,11 +569,11 @@ export class QuestEngine implements Task {
             return;
         }
 
-        if (!inQuestArea && await this.freshenPack(module, id, snap, rows)) {
+        if (!deferBanking && await this.freshenPack(module, id, snap, rows)) {
             return;
         }
 
-        if (atBank && !inQuestArea && await this.prepareResume(module, id, snap, rows, nearby)) return;
+        if (atBank && !deferBanking && await this.prepareResume(module, id, snap, rows, nearby)) return;
 
         if (module.ownsInventory) {
             // Some quests have one-way, bankless areas, so their stage oracle runs before any generic spillover banking or provisioning on the mainland.
@@ -510,7 +610,7 @@ export class QuestEngine implements Task {
         }
 
         let step: QuestStep;
-        if (!inQuestArea && !this.deposited.has(id)) {
+        if (!deferBanking && !this.deposited.has(id)) {
             const foodName = this.host.foodItem()?.toLowerCase();
             const keep = [
                 ...module.record.items.map(i => i.name.toLowerCase()),
@@ -523,9 +623,19 @@ export class QuestEngine implements Task {
             } else {
                 this.steps.set(id, 'banking spillover');
                 this.host.noteState(rows, id, 'banking spillover', this.noProgressCount, this.parked.size);
-                const banked = await executeStep({ ...spillover, bank: bankFor(module), leaveOpen: true }, module.hops ?? [], m => this.host.log(`  ${m}`));
+                const tools = fullBankToolsFor(module, snap);
+                let short = 0;
+                const banked = await executeStep({
+                    ...spillover, bank: bankFor(module), leaveOpen: true, fullBankTools: tools?.length ? tools : undefined,
+                    onBankShortfall: slots => { short = slots; }
+                }, module.hops ?? [], m => this.host.log(`  ${m}`));
+                await Bank.waitReady(3000);
+                this.refreshBankCounts();
                 if (banked) {
                     this.deposited.add(id);
+                } else if (short) {
+                    this.block(id, [`free ${short} more bank slot${short === 1 ? '' : 's'} for the spillover`]);
+                    this.runningId = null;
                 } else if (!(await this.bankWalkFailed(id, module, 'could not bank the spillover'))) {
                     const tries = (this.freshenTries.get(id) ?? 0) + 1;
                     this.freshenTries.set(id, tries);
@@ -534,14 +644,13 @@ export class QuestEngine implements Task {
                         this.runningId = null;
                     }
                 }
-                await Bank.waitReady(3000);
-                this.refreshBankCounts();
                 await Modals.closeIfOpen();
                 return;
             }
         }
-        if (!inQuestArea && !this.provisioned.has(id)) {
-            const plan = planProvisioning(snap.journal === 'inProgress' && this.host.prepare ? [] : module.record.items, snap.inv, this.lastBankCounts, equipmentCounts());
+        if (!deferBanking && !this.provisioned.has(id)) {
+            const items = snap.journal === 'inProgress' && this.host.prepare ? [] : module.record.items;
+            const plan = planProvisioning(items, snap.inv, this.lastBankCounts, equipmentCounts(), snap);
             // Why: restoring the float after every purchase made a 10gp gate emit withdraw Coins every tick while egg/milk/flour were outstanding.
             const coinPlan = coinFloatPlan(
                 snap.inv.get('coins') ?? 0,
@@ -628,39 +737,42 @@ export class QuestEngine implements Task {
             step = module.decide(snap);
         }
 
-        if (!inQuestArea) step = this.engineDraw(module, id, snap, step);
+        if (!deferBanking) step = this.engineDraw(module, id, snap, step);
 
-        if (!inQuestArea && (step.kind === 'scanBank' || step.kind === 'withdraw')
+        if (!deferBanking && (step.kind === 'scanBank' || step.kind === 'withdraw')
             && await this.prepareResume(module, id, snap, rows, step.bank)) return;
 
-        if (step.kind === 'wait' && (step.prepareFood || step.prepareItems?.length) && this.host.prepare) {
-            this.preparation = { id, request: { food: step.prepareFood }, stageItems: step.prepareItems, progress: snap.progress, reset: new QuestBankReset(this.host.foodItem()), phase: 'bank', tries: 0 };
+        if (step.kind === 'wait' && (step.bankLoadout || (this.host.prepare && (step.minCombat || step.prepareFood || step.prepareItems?.length)))) {
+            this.preparation = {
+                id, bankLoadout: step.bankLoadout, request: { minCombat: step.minCombat }, stageFood: step.prepareFood, stageItems: step.prepareItems,
+                progress: snap.progress, reset: new QuestBankReset(this.host.foodItem()), phase: 'bank', tries: 0
+            };
             await this.runPreparation();
             return;
         }
 
         const stepDesc = describeStep(step);
         this.steps.set(id, stepDesc);
+        const handoff = step.kind === 'custom' && !!step.handoffAt;
         const partnerWaiting = (step.kind === 'wait' || step.kind === 'custom') && step.cooperative === true
             && this.host.waitingForPartner?.(id) === true;
         const journalWait = !partnerWaiting && step.kind === 'wait' && stage === undefined && !!(module.readProgress || module.readStage);
         if (!journalWait) this.pendingFailure = undefined;
         if (partnerWaiting) {
-            const progress = `${id}|${progressSignature({ ...snap, tile: undefined })}|${this.host.partnerProgressKey?.(id) ?? ''}`;
-            if (progress !== this.partnerProgress) {
-                this.partnerProgress = progress;
-                this.partnerProgressAt = Date.now();
-            } else if (Date.now() - this.partnerProgressAt >= 600_000) {
+            if (this.partnerStalled(id, snap, handoff)) {
                 if (this.parkAtHandoff(id, module, step, snap)) return;
+                if (!handoff && this.parkForPartner(id, 'ten minutes without partnership progress')) return;
                 if (this.beginRecovery(id, 'ten minutes without partnership progress')) return;
             }
             this.watchdog.reset();
             this.failedWatchdog.reset();
             this.noProgressCount = 0;
-        } else {
+        } else if (!handoff) {
             this.partnerProgress = '';
         }
+        const rest = takeRest();
         if (this.host.automaticRecovery?.()) {
+            this.progressAt += rest;
             const key = `${id}|${progressSignature({ ...snap, tile: undefined })}`;
             if (key !== this.progressKey) this.visitedTravelAreas.clear();
             const area = snap.tile && module.travelArea?.(snap.tile);
@@ -669,10 +781,20 @@ export class QuestEngine implements Task {
             if (key !== this.progressKey || combatActive || partnerWaiting || newArea) {
                 this.progressKey = key;
                 this.progressAt = Date.now();
-            } else if (Date.now() - this.progressAt >= 300_000) {
-                if (this.parkAtHandoff(id, module, step, snap)) return;
-                this.beginRecovery(id, 'five minutes without quest, inventory or combat progress');
-                return;
+            } else {
+                const elapsed = Date.now() - this.progressAt;
+                const waitMs = step.kind === 'custom' ? step.waitMs : undefined;
+                if (elapsed >= (waitMs ?? QUEST_STALL_MS)) {
+                    if (this.parkAtHandoff(id, module, step, snap)) return;
+                    if (step.kind === 'custom' && step.cooperative && !handoff
+                        && this.parkForPartner(id, `partner unavailable for ${step.name}`)) return;
+                    const reason = step.kind === 'custom' && step.waitMs !== undefined
+                        ? step.timeoutReason ?? 'quest step wait timed out'
+                        : 'five minutes without quest, inventory or combat progress';
+                    this.beginRecovery(id, reason);
+                    return;
+                }
+                if (step.kind === 'custom' && step.waitMs !== undefined) step.waitMs -= elapsed;
             }
         }
 
@@ -706,7 +828,9 @@ export class QuestEngine implements Task {
             this.waitCount = key === this.waitKey ? this.waitCount + 1 : 1;
             this.waitKey = key;
             if (this.waitCount >= WAIT_PARK) {
-                if (this.beginRecovery(id, `waiting: ${step.reason}`)) return;
+                if (step.cooperative && this.parkForPartner(id, `waiting: ${step.reason}`, true)) return;
+                const canDefer = step.cooperative && rows.some(row => row.status === 'READY');
+                if (!canDefer && this.beginRecovery(id, `waiting: ${step.reason}`)) return;
                 this.host.log(`${module.record.name} waiting on '${step.reason}' with no way to resolve it — parking`);
                 this.parkOrGiveUp(id, module.record.name, [`waiting: ${step.reason}`]);
                 this.resetWatchdog();
@@ -740,11 +864,15 @@ export class QuestEngine implements Task {
         const bankAwareStep: QuestStep = runStep.kind === 'withdraw' || runStep.kind === 'deposit'
             ? { ...runStep, leaveOpen: true }
             : runStep;
+        let bankShort = 0;
+        if (bankAwareStep.kind === 'deposit') bankAwareStep.onBankShortfall ??= slots => { bankShort = slots; };
         const startedAt = Date.now();
         let dialogueMismatch: string | undefined;
         let tradeTimeout: string | undefined;
+        let detail: string | undefined;
         const ok = await prepareQuestRetaliation(module, snap) && await executeStep(bankAwareStep, module.hops ?? [], m => {
-            if (this.host.reportQuest && m.startsWith('Trade timed out: ')) tradeTimeout = m.slice(0, 240);
+            if (id === 'itwatchtower' && /Dragonfire shield|Dusty key|dragon-bone hunt/i.test(m)) detail ??= m.slice(0, 240);
+            if (m.startsWith('Trade timed out: ')) tradeTimeout = m.slice(0, 240);
             if (this.host.reportQuest && /^\s*(?:WARN: |driveDialogue: )?(?:mid-fight dialogue had )?no preferred option in \[/i.test(m)) {
                 dialogueMismatch = m.trim().slice(0, 600);
             }
@@ -759,13 +887,26 @@ export class QuestEngine implements Task {
             }
         });
         const took = Date.now() - startedAt;
+        const progressAt = runStep.kind === 'custom' ? runStep.progressAt : undefined;
+        const progressed = progressAt !== undefined && progressAt >= startedAt;
+        if (progressed) this.progressAt = progressAt;
+        const interruptedAfterProgress = !ok && progressed && EventSignal.pending();
+        if (!ok && runStep.kind === 'custom' && runStep.interruptedHealHp !== undefined) {
+            this.interruptedHeal = { id, stage, hp: runStep.interruptedHealHp };
+        }
         if (this.host.reportQuest) {
             const trace = this.traces.get(id) ?? [];
-            trace.push({ step: describeStep(runStep).slice(0, 180), ok, ms: took, dialogueMismatch, tradeTimeout });
+            trace.push({ step: describeStep(runStep).slice(0, 180), ok, ms: took, dialogueMismatch, tradeTimeout, ...(!ok && detail && { detail }) });
             if (trace.length > 12) trace.shift();
             this.traces.set(id, trace);
         }
         this.noteEngineDraw(id, step, ok, snap);
+
+        // Why: the supervisor checks the same ten-minute deadline before the next quest tick.
+        if (!ok && handoff && this.partnerProgress) {
+            const remaining = this.partnerProgressAt + PARTNER_STALL_MS - Date.now();
+            if (remaining > 0 && remaining <= 1_000) await Execution.delay(remaining);
+        }
 
         // Why: a cooperative step may have returned because death interrupted it.
         if (await this.recoverDeathIfPending()) {
@@ -785,11 +926,30 @@ export class QuestEngine implements Task {
                     this.host.log(`  ${line}`);
                 }
             }
+            if (!ok && handoff) {
+                const absent = !partnerWaiting && this.host.automaticRecovery?.()
+                    && !this.host.waitingForPartner?.(id);
+                const absentTimeout = absent && Date.now() - this.progressAt >= QUEST_STALL_MS
+                    && progressSignature(snap) === progressSignature(after);
+                const stalled = this.partnerStalled(id, after, handoff) || absentTimeout;
+                if ((stalled || (absent && tradeTimeout?.includes('was never in trade range')))
+                    && this.parkAtHandoff(id, module, step, after, !stalled)) return;
+            }
         }
 
-        if (!ok && walksToBank(step) && await this.bankWalkFailed(id, module, `could not ${stepDesc}`)) {
-            await Modals.closeIfOpen();
-            return;
+        if (!ok && walksToBank(step)) {
+            if (EventSignal.pending({ includeHandling: true })) return;
+            if (bankShort) {
+                this.refreshBankCounts();
+                await Modals.closeIfOpen();
+                this.block(id, [`free ${bankShort} more bank slot${bankShort === 1 ? '' : 's'} for the deposit`]);
+                this.runningId = null;
+                return;
+            }
+            if (await this.bankWalkFailed(id, module, `could not ${stepDesc}`)) {
+                await Modals.closeIfOpen();
+                return;
+            }
         }
 
         if (ok) {
@@ -809,12 +969,12 @@ export class QuestEngine implements Task {
         if (advancesWorld(step) && !partnerWaiting) {
             const after = this.buildSnapshot(module, stage, progress);
             const signature = progressSignature(after);
-            const combatActive = this.combatAdvancing(after);
-            if (combatActive) {
+            const advancing = this.combatAdvancing(after) || interruptedAfterProgress;
+            if (advancing) {
                 this.watchdog.reset();
                 this.failedWatchdog.reset();
             }
-            const count = combatActive ? 0 : ok
+            const count = advancing ? 0 : ok
                 ? this.watchdog.note(signature)
                 : this.failedWatchdog.noteFailure(progressSignature(snap), signature);
             this.noProgressCount = count;
@@ -856,10 +1016,24 @@ export class QuestEngine implements Task {
         this.host.noteState(this.currentRows(), id, message, this.noProgressCount, this.parked.size);
     }
 
+    private waitForCombat(task: { id: string; combatSince?: number }, message: string): boolean {
+        if (!Game.inCombat()) {
+            task.combatSince = undefined;
+            return false;
+        }
+        task.combatSince ??= Date.now();
+        if (Date.now() - task.combatSince >= COMBAT_STALL_MS) return false;
+        this.preparationNote(task.id, message);
+        return true;
+    }
+
     private async runPreparation(): Promise<void> {
         const task = this.preparation;
         if (!task) return;
         const module = defById(task.id)!;
+        const makeRoom = (task.progress?.stage === 0 && (task.id === 'legends' || task.id === 'death'))
+            || (task.id === 'viking' && isPeerBankStage(task.progress))
+            ? this.host.makeBankRoom?.bind(this.host, task.id) : undefined;
         const log = (message: string): void => this.host.log(`${module.record.name}: ${message}`);
         if (this.host.consumeSkip()) {
             this.host.stopPreparation?.();
@@ -873,18 +1047,37 @@ export class QuestEngine implements Task {
         if (EventSignal.pending()) return;
         try {
             if (task.phase === 'bank') {
+                if (this.waitForCombat(task, 'waiting for combat to end before quest preparation')) return;
                 this.preparationNote(task.id, 'banking before quest preparation');
-                if (!(await task.reset.prepare(module, this.buildSnapshot(module), log))) {
+                const snap = this.buildSnapshot(module);
+                const resumeBatch = task.id === 'tbwt' && task.progress?.stage === 0 && snap.journal === 'notStarted'
+                    && !task.skip && !task.retry && !task.bankLoadout && !task.progress.flags.has('agility')
+                    && Skills.level('herblore') >= 34 && task.request.skills?.every(req => Skills.level(req.skill) >= req.level);
+                const ready = await task.reset.prepare(module, snap, log, makeRoom, resumeBatch
+                    ? pack => canResumeAgilityBatch(pack, new Map(Bank.items().map(item => [item.id, item.count]))) : undefined);
+                if (!ready) {
                     if (++task.tries >= FRESH_GIVE_UP) {
+                        if (Bank.snapshotReady()) this.refreshBankCounts();
                         if (await this.leaveStrand(`cannot prepare ${module.record.name}`) === 'out') task.tries = 0;
                         else this.failQuest(task.id, `cannot safely prepare ${module.record.name}: ${task.reset.reason || 'could not reach the bank'}`);
+                    } else if (task.id === 'viking' && !task.progress && Bank.snapshotReady() && await Bank.close()) {
+                        task.progress = await module.readProgress?.();
+                        if (task.progress) this.observeProgress(task.id, this.buildSnapshot(module, task.progress.stage, task.progress));
                     }
                     return;
                 }
                 task.tries = 0;
                 this.refreshBankCounts(true);
+                if (task.bankLoadout && !task.skip && !task.retry) {
+                    this.preparation = null;
+                    this.resetWatchdog();
+                    return;
+                }
                 const request = questPreparationRequest(module, this.host.foodItem(), Quests.status(module.record.name), this.lastBankCounts, this.lastBankIdCounts, task.progress) ?? task.request;
-                task.request = { ...request, food: request.food ?? task.request.food, items: [...request.items ?? [], ...task.stageItems ?? [], ...task.reset.supplies] };
+                let food = request.food ?? task.stageFood ?? task.request.food;
+                if (task.stageFood && food?.item === task.stageFood.item && food.count < task.stageFood.count) food = task.stageFood;
+                task.request = { ...request, minCombat: task.request.minCombat, food, items: [...request.items ?? [], ...task.stageItems ?? [], ...task.reset.supplies] };
+                if (makeRoom && task.id === 'legends') task.request.allowHerbCleaning = true;
                 task.phase = task.skip || task.retry ? 'restore' : 'work';
             }
             if (task.phase === 'work') {
@@ -897,9 +1090,10 @@ export class QuestEngine implements Task {
             }
             this.preparationNote(task.id, 'leaving quest preparation activity');
             await this.host.exitPreparation?.();
+            if (task.reset.pending && this.waitForCombat(task, 'waiting for combat to end before restoring the quest loadout')) return;
             this.preparationNote(task.id, 'restoring quest inventory and equipment');
             this.forgetBankCounts();
-            if (task.reset.pending && !(await task.reset.restore(log, () => this.refreshBankCounts(true)))) {
+            if (task.reset.pending && !(await task.reset.restore(log, () => this.refreshBankCounts(true), makeRoom))) {
                 if (++task.tries >= FRESH_GIVE_UP) this.failQuest(task.id, `cannot restore ${module.record.name}: ${task.reset.reason}`);
                 return;
             }
@@ -925,7 +1119,10 @@ export class QuestEngine implements Task {
         } catch (error) {
             if (error instanceof Error && error.name === 'ScriptAborted') throw error;
             if (await this.recoverDeathIfPending()) return;
-            this.report(task.id, exceptionReason('quest preparation failed', error));
+            const activity = task.phase === 'work' ? this.host.preparationActivity?.() : undefined;
+            const evidence = error instanceof PreparationError && this.host.reportQuest
+                ? { ...this.evidence(task.id), preparationFailure: error.category } : undefined;
+            this.report(task.id, exceptionReason('quest preparation failed', error), 'open', activity, evidence);
             this.host.stopPreparation?.();
             task.error = error instanceof Error ? error.message : String(error);
             if (task.reset.pending) task.phase = 'restore';
@@ -959,13 +1156,19 @@ export class QuestEngine implements Task {
         if (this.host.consumeRestart?.()) { task.manual = true; task.mode = 'bank'; }
         if (EventSignal.pending()) return;
         try {
+            if (task.mode === 'bank' && this.waitForCombat(task, 'waiting for combat to end before restarting the quest')) return;
             this.preparationNote(task.id, task.mode === 'refresh' ? 'refreshing quest state' : 'restarting from a clean bank loadout');
             if (task.mode === 'refresh') {
                 await Modals.closeIfOpen();
-                module.onStart?.();
+                if (!task.emptyReads) module.onStart?.();
                 if (!Game.inCombat()) {
-                    await Quests.journal(module.record.name);
+                    const journal = await Quests.journal(module.record.name);
                     await Modals.closeIfOpen();
+                    if (journal.length) Execution.noteProgress();
+                    else if (module.readProgress) {
+                        task.emptyReads = (task.emptyReads ?? 0) + 1;
+                        if (task.emptyReads < FRESH_GIVE_UP) return;
+                    }
                 }
             } else {
                 const snap = this.buildSnapshot(module);
@@ -977,6 +1180,7 @@ export class QuestEngine implements Task {
                     }
                     return;
                 }
+                Execution.noteProgress();
                 this.prepared.delete(task.id);
                 this.provisioned.delete(task.id);
                 this.deposited.add(task.id);
@@ -1170,12 +1374,18 @@ export class QuestEngine implements Task {
         this.host.noteState(rows, id, 'banking the pack to nothing', this.noProgressCount, this.parked.size);
         this.host.log(`${module.record.name} not started, banking ${carried} carried slot(s) so it provisions from empty (${tries}/${FRESH_GIVE_UP})`);
         const emptied = await executeStep(
-            { kind: 'deposit', keep: [], keepIds: [...UNBANKABLE_IDS], bank: bankFor(module), leaveOpen: true },
+            {
+                kind: 'deposit', keep: [], keepIds: [...UNBANKABLE_IDS], bank: bankFor(module), leaveOpen: true,
+                fullBankTools: fullBankToolsFor(module, snap),
+                fullBankKeep: module.fullBankKeep, fullBankFallback: module.fullBankFallback
+            },
             module.hops ?? [],
             m => this.host.log(`  ${m}`)
         );
-        if (emptied) this.freshened.add(id);
-        else if (await this.bankWalkFailed(id, module, 'could not bank the pack')) this.freshenTries.set(id, tries - 1);
+        if (emptied) {
+            this.freshened.add(id);
+            if (module.fullBankKeep) this.deposited.add(id);
+        } else if (await this.bankWalkFailed(id, module, 'could not bank the pack')) this.freshenTries.set(id, tries - 1);
         else if (tries >= FRESH_GIVE_UP) {
             this.block(id, ['could not prepare inventory: bank unreachable or deposit refused']);
             this.runningId = null;
@@ -1189,11 +1399,15 @@ export class QuestEngine implements Task {
     private async prepareResume(module: QuestModule, id: string, snap: QuestSnapshot, rows: QueueRow[], bank?: Tile): Promise<boolean> {
         if (this.freshened.has(id) || snap.journal !== 'inProgress') return false;
         if (Inventory.countById(431) > 0) return false;
-        const plan = resumePreparation(module, snap, Inventory.items(), this.host.foodItem());
+        const inventory = Inventory.items();
+        const plan = resumePreparation(module, snap, inventory, this.host.foodItem());
         if (!plan) {
             this.freshened.add(id);
             return false;
         }
+        // Why: Ikov's spillover checks the whole deposit against the bank slots freed by the boots kit.
+        if (id === 'ikov' && !this.deposited.has(id) && fullBankToolsFor(module, snap)?.length
+            && !plan.caps.length && !inventory.some(item => item.noted)) return false;
         if (!snap.tile || Game.inCombat()) return false;
         const tries = (this.freshenTries.get(id) ?? 0) + 1;
         this.freshenTries.set(id, tries);
@@ -1364,6 +1578,7 @@ export class QuestEngine implements Task {
         this.watchdog.reset();
         this.failedWatchdog.reset();
         this.pendingFailure = undefined;
+        this.interruptedHeal = undefined;
         this.noProgressCount = 0;
         this.tracker.reset();
         this.failStreak = 0;
@@ -1466,7 +1681,15 @@ export class QuestEngine implements Task {
         try {
             const observation = this.observations.get(id);
             const tile = Game.tile();
+            const partner = this.host.partnerEvidence?.(id);
             return {
+                ...(partner && { partner }),
+                ...(id === 'itwatchtower' && { dragonSlayer: Quests.status('Dragon Slayer'), questPoints: Quests.points() }),
+                hitpoints: Skills.effective('hitpoints'),
+                levels: Object.fromEntries([
+                    'hitpoints', 'magic', 'prayer', 'herblore', 'fishing', 'cooking', 'mining', 'smithing', 'crafting',
+                    'attack', 'strength', 'defence', 'ranged', 'agility', 'thieving'
+                ].map(skill => [skill, Skills.level(skill)])),
                 tile: tile && { x: tile.x, z: tile.z, level: tile.level }, journal: observation?.journal,
                 flags: [...observation?.progress?.flags ?? []].slice(0, 32).map(flag => flag.slice(0, 80)),
                 inventory: [...packIds()].slice(0, 28), bankKnown: this.bankKnown,
@@ -1490,13 +1713,55 @@ export class QuestEngine implements Task {
 
     private block(id: string, reasons: string[], report = true): void {
         if (report) this.report(id, reasons.join('; '), 'blocked');
+        this.awaitingInvitation.delete(id);
         this.blocked.set(id, reasons);
         this.resetWatchdog();
     }
 
-    private parkAtHandoff(id: string, module: QuestModule, step: QuestStep, snap: QuestSnapshot): boolean {
+    private partnerStalled(id: string, snap: QuestSnapshot, handoff: boolean): boolean {
+        if (this.host.waitingForPartner?.(id)) {
+            const progress = `${id}|${progressSignature({ ...snap, tile: undefined })}|${this.host.partnerProgressKey?.(id) ?? ''}`;
+            if (progress !== this.partnerProgress) {
+                if (handoff) Execution.noteProgress();
+                this.partnerProgress = progress;
+                this.partnerProgressAt = Date.now();
+            }
+        }
+        return !!this.partnerProgress && Date.now() - this.partnerProgressAt >= PARTNER_STALL_MS;
+    }
+
+    private async waitForMatch(rows: QueueRow[], name: string): Promise<void> {
+        this.host.noteState(rows, null, `waiting for a ${name} partner`, 0, this.parked.size);
+        Execution.noteProgress();
+        await Execution.delayTicks(3);
+    }
+
+    private parkForPartner(id: string, reason: string, standby = false): boolean {
+        const stalled = !!this.partnerProgress && Date.now() - this.partnerProgressAt >= PARTNER_STALL_MS;
+        if (!stalled && (this.host.waitingForPartner?.(id) || this.host.partnerInvited?.(id))) return false;
+        const defer = standby && !stalled;
+        const evidence = this.host.reportQuest && !this.incidents.has(id) ? this.evidence(id) : undefined;
+        if (!this.host.seekPartner?.(id, stalled)) return false;
+        if (!defer) this.report(id, reason, 'open', this.steps.get(id), evidence);
+        this.awaitingInvitation.set(id, defer ? { reportAt: Date.now() + PARTNER_STALL_MS, evidence } : null);
+        this.parked.add(id);
+        this.parkedReasons.set(id, [reason, 'Searching for an available partner']);
+        this.runningId = null;
+        this.waitKey = '';
+        this.waitCount = 0;
+        this.resetWatchdog();
+        Execution.noteProgress();
+        return true;
+    }
+
+    private parkAtHandoff(id: string, module: QuestModule, step: QuestStep, snap: QuestSnapshot, seekOnly = false): boolean {
         if (step.kind !== 'custom' || !step.handoffAt || !snap.tile || step.handoffAt.distanceTo(snap.tile) > 2) return false;
-        this.parkOrGiveUp(id, module.record.name, [`partner handoff stalled at the meeting point: ${step.name}`]);
+        const reason = `partner handoff stalled at the meeting point: ${step.name}`;
+        if (this.parkForPartner(id, reason)) return true;
+        if (seekOnly) return false;
+        this.parkOrGiveUp(id, module.record.name, [reason]);
+        if (this.blocked.has(id) && !this.host.waitingForPartner?.(id) && !this.host.partnerInvited?.(id)) this.awaitingInvitation.set(id, null);
+        Execution.noteProgress();
         this.runningId = null;
         this.resetWatchdog();
         return true;

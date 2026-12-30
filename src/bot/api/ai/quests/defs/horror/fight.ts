@@ -1,3 +1,4 @@
+import { fightTier } from './prayer.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { Prayer } from '../../../../prayer/Prayer.js';
@@ -14,9 +15,9 @@ import { settleScene } from '../../exec/prompts.js';
 import { holdProtection, QuestPrayerState } from '../../prayer.js';
 import { atCover, castFromCover, disarmAutocast, runToCover } from '../../strikeCombat.js';
 import { HD_ID, HD_TILE } from './areas.js';
-import { PRAYER_DOSES, shouldDrink, shouldTopUpEat, TIERS } from './prayer.js';
+import { PRAYER_DOSES, shouldDrink, shouldTopUpEat } from './prayer.js';
 import { leaveForSupplies } from './dungeon.js';
-import { BOSS_FOOD } from './food.js';
+import { bestFood } from './food.js';
 import { canHurtMother, juniorSpell, motherSpell, RUNE_ID, type Caster, type Element } from './runes.js';
 
 const MAGIC_TAB = 6;
@@ -55,8 +56,8 @@ const ENTRANCE_TICKS = 12;
 const HANDOVER_CLICKS = 3;
 
 /** Best tier the account can cast. */
-export function spellTier(magic: number): string | null {
-    return TIERS.find(t => magic >= t.level)?.suffix ?? null;
+export function spellTier(magic: number, junior = false): string | null {
+    return fightTier(magic, junior)?.suffix ?? null;
 }
 
 const byIds = (ids: readonly number[]): Npc | null =>
@@ -71,15 +72,6 @@ function castingGearReady(): boolean {
     const gear = Equipment.items();
     return gear.some(item => /staff/i.test(item.name ?? ''))
         && gear.every(item => (ITEM_BONUS_DB[item.id]?.magicAttack ?? 0) >= 0);
-}
-
-function bestFood() {
-    const pack = Inventory.items();
-    for (const food of BOSS_FOOD) {
-        const item = pack.find(entry => entry.id === food.id && !entry.noted);
-        if (item) return item;
-    }
-    return null;
 }
 
 const doseItem = () => Inventory.items().find(item => PRAYER_DOSES.some(p => p.id === item.id));
@@ -420,7 +412,8 @@ async function fightLoop(plan: FightPlan, log: (m: string) => void): Promise<boo
 /** Kill the junior. It only becomes attackable on the 4th tick of its spawn. */
 export async function fightJunior(log: (m: string) => void): Promise<boolean> {
     const magic = Skills.level('magic');
-    if (!spellTier(magic)) {
+    const tier = spellTier(magic, true);
+    if (!tier) {
         log(`magic ${magic} cannot cast any combat spell`);
         return false;
     }

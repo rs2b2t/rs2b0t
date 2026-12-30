@@ -28,7 +28,7 @@ export interface Caster {
 /** Casts that fit one of the mother's 30-tick colours, at one every 5 ticks. */
 const COLOUR_CASTS = 6;
 
-const castable = (magic: number): SpellTier[] => TIERS.filter(tier => magic >= tier.level);
+const castable = (magic: number): SpellTier[] => TIERS.filter(tier => magic >= tier.fire);
 
 /** True when a spell this Magic level casts takes the rune. */
 export const castsWith = (magic: number, id: number): boolean => castable(magic).some(tier => ELEMENTS.some(element =>
