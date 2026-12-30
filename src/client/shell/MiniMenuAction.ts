@@ -51,6 +51,8 @@ export const enum MiniMenuAction {
 
     WALK = 718,
 
+    MARKET_CANCEL = 998,
+    MARKET_COLLECT = 999,
     IF_BUTTON = 231,
     TGT_BUTTON = 274,
     CLOSE_BUTTON = 737,

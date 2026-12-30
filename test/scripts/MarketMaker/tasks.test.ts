@@ -7,15 +7,22 @@ import { Game } from '#/bot/api/game/Game.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
 import { PriceBooks } from '#/bot/api/market/bookStore.js';
 import { resetLiveCatalog } from '#/bot/api/market/catalog.js';
+import { resolvePrices } from '#/bot/api/market/prices.js';
 import { Trade } from '#/bot/api/trade/Trade.js';
 import Tile from '#/bot/geometry/Tile.js';
+import ParamsModal from '#/bot/panel/ParamsModal.js';
+import { RandomEvents } from '#/bot/runtime/randomevents/RandomEvents.js';
+import { ScriptContext } from '#/bot/runtime/ScriptContext.js';
 import { SettingsBag, SettingsStore } from '#/bot/runtime/Settings.js';
+import { StallGuard } from '#/bot/runtime/StallGuard.js';
+import { Supervisor } from '#/bot/runtime/Supervisor.js';
 import MarketMaker, { MARKET_MAKER_SETTINGS } from '#/bot/scripts/MarketMaker/MarketMaker.js';
 
 afterEach(() => {
     mock.restore();
     resetLiveCatalog();
     SettingsStore.clear('MarketMaker', 'blacklist');
+    SettingsStore.clear('MarketMaker', 'discoverPrices');
 });
 
 async function fixture(settings: Record<string, unknown> = {}, stock: [number, number][] = []) {
@@ -366,6 +373,42 @@ test('requests that never opened do not count toward blacklisting', async () => 
     expect(bot.blocked('Alice')).toBe(true);
 });
 
+test('a trade arriving after its invitation expires does not wedge the Seers shop', async () => {
+    const { bot, tick } = await fixture({ advertiseSeconds: 0 });
+    bot.counter().open('Alice', Date.now() - 11_000);
+    await tick();
+    expect(bot.counter().current()).toBeNull();
+
+    let active = true;
+    spyOn(Trade, 'active').mockImplementation(() => active);
+    spyOn(Trade, 'decline').mockImplementation(async () => { active = false; });
+    spyOn(reader, 'modals').mockImplementation(() => ({ main: active ? 3323 : -1, side: active ? 3321 : -1, chat: -1 }));
+    spyOn(reader, 'worldTile').mockReturnValue({ x: 2725, z: 3491, level: 0 });
+    spyOn(RandomEvents, 'detect').mockReturnValue(null);
+    const restart = spyOn(StallGuard, 'requestRestart').mockImplementation(() => {});
+    const clock = spyOn(performance, 'now').mockReturnValue(1_000_000);
+    const ctx = new ScriptContext();
+    Supervisor.resetProgress();
+    try {
+        for (let minute = 0; minute <= 55; minute++) {
+            clock.mockReturnValue(1_000_000 + minute * 60_000);
+            const recovery = Supervisor.intercept(ctx, bot);
+            if (recovery) {
+                await recovery.run();
+                break;
+            }
+            await tick();
+        }
+        expect(restart.mock.calls).toEqual([]);
+        bot.requests().add('Bob');
+        await tick();
+        expect(bot.counter().current()?.customer).toBe('Bob');
+    } finally {
+        clock.mockRestore();
+        Supervisor.resetProgress();
+    }
+});
+
 test('counts each closed trade once after the screen transition grace period', async () => {
     const { bot } = await fixture();
     let now = Date.now();
@@ -482,4 +525,113 @@ test('a partially deposited purchase stays owed when the pack has room again', a
     expect(bot.settleForced()).toBe(true);
     expect(bot.bankReady(Date.now())).toBe(false);
     expect(state.bankOpen).toBe(false);
+});
+
+test('turning off Dynamic pricing in script parameters uses saved quotes even with a learned baseline', async () => {
+    const key = 'rs2b0t:market-signals-v1';
+    const modal = new ParamsModal(() => false, () => {});
+    try {
+        SettingsStore.save('MarketMaker', 'discoverPrices', 'true');
+        modal.open('MarketMaker', MARKET_MAKER_SETTINGS);
+        const label = Array.from(document.querySelectorAll('.rs2b0t-param-label')).find(el => el.textContent === 'Dynamic pricing');
+        const toggle = label?.parentElement?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+        expect(toggle?.checked).toBe(true);
+        toggle!.click();
+        modal.close();
+        expect(SettingsStore.saved('MarketMaker', 'discoverPrices')).toBe('false');
+
+        localStorage.setItem(key, JSON.stringify({ at: Date.now(), prices: [[989, 120, 80, 10]],
+            baseline: { book: 'Keys', rows: [{ item: 989, savedBuy: 100, savedSell: 101, buy: 98, sell: 110, through: 42 }] } }));
+        const { bot, tick } = await fixture(SettingsStore.resolve('MarketMaker', MARKET_MAKER_SETTINGS));
+        await tick();
+        const book = bot.activeBook();
+        expect(resolvePrices(book, book.rows[0])).toMatchObject({ buy: 100, sell: 101 });
+    } finally {
+        modal.dispose();
+        localStorage.removeItem(key);
+    }
+});
+
+test('discovered prices update between windows and invalidate only affected queued sales', async () => {
+    const key = 'rs2b0t:market-signals-v1';
+    let now = Date.now();
+    spyOn(Date, 'now').mockImplementation(() => now);
+    const update = (percent: number) => localStorage.setItem(key, JSON.stringify({ at: now, prices: [[989, 120, 80, percent]] }));
+    try {
+        update(10);
+        const { bot, order } = await fixture({ discoverPrices: true });
+        expect(bot.activeBook().rows[0]).toMatchObject({ buy: 78, sell: 111 });
+        spyOn(Trade, 'theirOffer').mockReturnValue([{ id: 989, name: 'Crystal key', count: 2 }]);
+        expect(bot.appraiseNow('Bob').total).toBe(156);
+        order();
+        bot.counter().remember({ itemId: 1163, maxQty: 1, customer: 'Bob', askedAtMs: now });
+        bot.requests().add('Alice');
+        bot.counter().open('Carol', now);
+        now += 6000;
+        update(20);
+        bot['refreshPrices']();
+        expect(bot.activeBook().rows[0].sell).toBe(111);
+        bot.counter().close();
+        bot['refreshPrices']();
+        expect(bot.activeBook().rows[0].sell).toBe(121);
+        expect(bot.counter().intentFor('Alice', now, 90000)).toBeNull();
+        expect(bot.requests().has('Alice')).toBe(false);
+        expect(bot.counter().intentFor('Bob', now, 90000)).not.toBeNull();
+
+        now += 600000;
+        bot['refreshPrices']();
+        expect(bot.activeBook().rows[0].sell).toBe(121);
+        now += 6000;
+        localStorage.setItem(key, JSON.stringify({ at: now, prices: [] }));
+        bot['refreshPrices']();
+        expect(bot.activeBook().rows[0].sell).toBeUndefined();
+    } finally {
+        localStorage.removeItem(key);
+    }
+});
+
+test('settled items change the pack once and leave the bank snapshot untouched', async () => {
+    const { bot, state } = await fixture();
+    state.pack.set(989, 2);
+    bot.completed({ give: new Map([[995, 200]]), get: new Map([[989, 2]]) }, 'Alice');
+    expect(bot.stocked(989)).toBe(26);
+    state.pack.delete(989);
+    bot.completed({ give: new Map([[989, 2]]), get: new Map([[995, 202]]) }, 'Bob');
+    expect(bot.stocked(989)).toBe(24);
+});
+
+test('inventory pricing waits for the initial bank snapshot and reacts to changes between updates', async () => {
+    const key = 'rs2b0t:market-signals-v1';
+    let now = Date.now();
+    spyOn(Date, 'now').mockImplementation(() => now);
+    const update = () => localStorage.setItem(key, JSON.stringify({ at: now, prices: [], activity: [
+        { item: 989, bought: 0, sold: 10, cost: 0, realized: 101, buyers: 2, sellers: 0 }
+    ] }));
+    try {
+        update();
+        const { bot, state } = await fixture({ discoverPrices: true });
+        expect(bot.stocked(989)).toBe(24);
+        expect(bot.activeBook().rows[0].sell).toBeUndefined();
+        state.bank.delete(989);
+        await bot.refreshLedger();
+        await Bank.close();
+        now += 60_000;
+        update();
+        bot['refreshPrices']();
+        expect(bot.activeBook().rows[0].sell).toBe(131);
+    } finally {
+        localStorage.removeItem(key);
+    }
+});
+
+test('a stale feed on restart restores learned prices without applying temporary adjustments', async () => {
+    const key = 'rs2b0t:market-signals-v1';
+    localStorage.setItem(key, JSON.stringify({ at: Date.now() - 600_000, prices: [[989, 150, 30, 30]],
+        baseline: { book: 'Keys', rows: [{ item: 989, savedBuy: 100, savedSell: 101, buy: 98, sell: 110, through: 42 }] } }));
+    try {
+        const { bot } = await fixture({ discoverPrices: true });
+        expect(bot.activeBook().rows[0]).toMatchObject({ buy: 98, sell: 110 });
+    } finally {
+        localStorage.removeItem(key);
+    }
 });

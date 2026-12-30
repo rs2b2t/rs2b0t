@@ -1,3 +1,4 @@
+import { origin as nextgenOrigin, prepareNextgen, wallPort, type NextgenWall } from './nextgen.js';
 import { questInboxCommand } from './quest-inbox';
 import { openQuestInbox, questInboxResponse } from './lib/QuestInbox';
 import { existsSync } from 'fs';
@@ -16,16 +17,22 @@ export interface LiveProxyOptions {
     root?: string;
     defaultWorld?: WorldNumber;
     upstreams?: Record<WorldNumber, string>;
+    nextgenWall?: NextgenWall;
+    openNextgen?: (origin: string) => Promise<void>;
 }
 
 export async function startLiveProxy(options: LiveProxyOptions = {}) {
+    const ng = options.nextgenWall;
+    const target = ng ? 'nextgen' : 'proxy';
     const PORT = options.port ?? Number(process.env.PORT ?? 8081);
+    if (!ng && PORT === wallPort) throw Error('Port 18889 is reserved for NextGen.');
     const liveHost = process.env.LIVE_HOST ?? 'w1.rs2b2t.com';
     if (!['w1.rs2b2t.com', 'w2.rs2b2t.com', 'w3.rs2b2t.com'].includes(liveHost)) throw new Error('LIVE_HOST must be an official W1, W2 or W3 host');
     const defaultWorld = options.defaultWorld ?? (liveHost === 'w3.rs2b2t.com' ? 3 : liveHost === 'w2.rs2b2t.com' ? 2 : 1);
     const upstreams = options.upstreams ?? { 1: 'https://w1.rs2b2t.com', 2: 'https://w2.rs2b2t.com', 3: 'https://w3.rs2b2t.com' };
+    const publicGame = options.upstreams?.[1] ?? nextgenOrigin;
     const REPO = options.root ?? join(import.meta.dir, '..');
-    const OUT = join(REPO, 'out');
+    const OUT = join(ng?.root ?? REPO, 'out');
     const BOT_HTML = join(REPO, 'public-bot', 'bot.html');
     const MULTIBOX_HTML = join(REPO, 'public-bot', 'multibox.html');
     const SOUNDFONT = process.env.SOUNDFONT ?? join(homedir(), 'code/rs2b2t-engine/public/bot/SCC1_Florestan.sf2');
@@ -44,7 +51,7 @@ export async function startLiveProxy(options: LiveProxyOptions = {}) {
     const bundleHash = createHash('sha256')
         .update(new Uint8Array(await Bun.file(join(OUT, 'botclient.js')).arrayBuffer()))
         .digest('hex');
-    if (metadata.target !== 'proxy' || metadata.worldRouting !== 1 || metadata.botclientSha256 !== bundleHash) {
+    if (metadata.target !== target || (ng && metadata.account !== ng.account) || metadata.worldRouting !== 1 || metadata.botclientSha256 !== bundleHash) {
         throw new Error('Stale proxy build metadata. Rebuild with TARGET=proxy LIVE_RSAN=<modulus> bun run build:bot');
     }
     if (!existsSync(join(OUT, 'collision.lcnav.gz'))) {
@@ -59,7 +66,7 @@ export async function startLiveProxy(options: LiveProxyOptions = {}) {
         scriptBuild ??= (async () => {
             const proc = Bun.spawn([process.execPath, 'run', 'build:bot', '--reload-scripts'], {
                 cwd: join(import.meta.dir, '..'),
-                env: { ...process.env, TARGET: 'proxy', B0T_OUT_DIR: OUT },
+                env: { ...process.env, ...ng?.env, TARGET: target, B0T_OUT_DIR: OUT },
                 stdout: 'ignore', stderr: 'inherit'
             });
             if (await proc.exited !== 0) throw new Error('Script build failed');
@@ -70,7 +77,7 @@ export async function startLiveProxy(options: LiveProxyOptions = {}) {
 
     function localBotAsset(pathname: string): string | null {
         const name = pathname.slice('/bot/'.length);
-        if (name === 'SCC1_Florestan.sf2') return existsSync(SOUNDFONT) ? SOUNDFONT : null;
+        if (!ng && name === 'SCC1_Florestan.sf2') return existsSync(SOUNDFONT) ? SOUNDFONT : null;
         const p = join(OUT, name);
         return existsSync(p) ? p : null;
     }
@@ -78,7 +85,11 @@ export async function startLiveProxy(options: LiveProxyOptions = {}) {
     // Cross-origin isolation lets every bot's nav worker share one copy of the collision pack instead of decompressing its own 12 MB.
     const ISOLATION_HEADERS: Record<string, string> = {
         'cross-origin-opener-policy': 'same-origin',
-        'cross-origin-embedder-policy': 'require-corp'
+        'cross-origin-embedder-policy': 'require-corp',
+        ...(ng && {
+            'cross-origin-resource-policy': 'same-site',
+            'content-security-policy': `frame-ancestors 'self' ${ng.parent}; connect-src 'self' ws://localhost:${wallPort} ws://127.0.0.1:${wallPort}`
+        })
     };
 
     function localFile(path: string, noStore = false): Response {
@@ -153,15 +164,31 @@ export async function startLiveProxy(options: LiveProxyOptions = {}) {
             async fetch(req, srv) {
                 const url = new URL(req.url);
 
-                if (url.pathname === '/__rs2b0t/quest-reports') return questInboxResponse(req, () => questInbox ??= openQuestInbox());
+                if (ng && url.hostname !== new URL(ng.parent).hostname) return new Response(null, { status: 403 });
+                if (url.pathname === '/__rs2b0t/nextgen' && options.openNextgen && !ng) {
+                    if (req.method !== 'POST' || req.headers.get('origin') !== url.origin || !['localhost', '127.0.0.1'].includes(url.hostname)
+                        || req.headers.get('x-wall-nextgen') !== '1') return new Response(null, { status: 403 });
+                    try {
+                        await options.openNextgen(url.origin);
+                        return json({ port: wallPort });
+                    } catch (error) {
+                        const message = error instanceof Error && 'code' in error && error.code === 'EADDRINUSE'
+                            ? 'NextGen is already open in another WALL or its port is busy.'
+                            : error instanceof Error && !('code' in error) ? error.message : 'NextGen failed to start. Check the WALL terminal and retry.';
+                        return json({ message }, 503);
+                    }
+                }
+                if (url.pathname === '/__rs2b0t/quest-reports') return questInboxResponse(req, () => questInbox ??= openQuestInbox(ng?.inbox));
                 const prefixed = /^\/__rs2b0t\/world\/([123])(?:(\/.*)|$)/.exec(url.pathname);
                 const world = prefixed ? (Number(prefixed[1]) as WorldNumber) : defaultWorld;
+                const upstreamOrigin = ng ? publicGame : upstreams[world];
                 const gamePath = prefixed ? prefixed[2] || '/' : url.pathname;
                 const reserved = url.pathname.startsWith('/__rs2b0t/world');
-                if (reserved && !prefixed) return new Response('not found', { status: 404 });
+                if (reserved && (ng || !prefixed)) return new Response('not found', { status: 404 });
                 if (req.headers.get('upgrade')?.toLowerCase() === 'websocket') {
+                    if (ng && req.headers.get('origin') !== url.origin) return new Response(null, { status: 403 });
                     if (gamePath !== '/') return new Response('not found', { status: 404 });
-                    const data: WsData = { live: null, buf: [], ready: false, closed: false, upstream: upstreams[world].replace(/^http/, 'ws') + '/' };
+                    const data: WsData = { live: null, buf: [], ready: false, closed: false, upstream: upstreamOrigin.replace(/^http/, 'ws') + (ng ? '/rs2b0t/socket' : '/') };
                     if (srv.upgrade(req, { data })) return undefined;
                     return new Response('ws upgrade failed', { status: 400 });
                 }
@@ -170,10 +197,13 @@ export async function startLiveProxy(options: LiveProxyOptions = {}) {
                 const path = url.pathname === '/' ? '/multibox.html' : url.pathname;
 
                 if (path === '/__rs2b0t/resources') return resourceResponse();
+                if (ng && path === '/multibox.html' && req.headers.get('sec-fetch-dest') !== 'iframe') return new Response(null, { status: 403 });
+                if (ng && path === '/bot.html' && (req.headers.get('sec-fetch-dest') !== 'iframe' || (ng.account && url.searchParams.get('box') !== ng.account) ||
+                    url.searchParams.has('world') || url.searchParams.has('nodeid'))) return new Response(null, { status: 403 });
                 if (path === '/multibox.html') return localFile(MULTIBOX_HTML, true);
                 if (path === '/bot.html') return localFile(BOT_HTML, true);
                 if (path === '/bot/scripts.json' && req.headers.get('x-wall-reload') === '1' &&
-                    process.env.B0T_INSTANCE_DIR && process.env.LIVE_RSAN) {
+                    process.env.B0T_INSTANCE_DIR && (ng || process.env.LIVE_RSAN)) {
                     if (req.headers.get('sec-fetch-site') !== 'same-origin') return new Response('Forbidden', { status: 403 });
                     try { await rebuildScripts(); }
                     catch { return new Response('Script build failed', { status: 503 }); }
@@ -192,7 +222,7 @@ export async function startLiveProxy(options: LiveProxyOptions = {}) {
                 }
                 let upstream: Response;
                 try {
-                    upstream = await fetch(upstreams[world] + gamePath + url.search, {
+                    upstream = await fetch(upstreamOrigin + gamePath + url.search, {
                         method: req.method,
                         headers: { accept: req.headers.get('accept') ?? '*/*' },
                         redirect: 'manual'
@@ -274,6 +304,7 @@ export async function startLiveProxy(options: LiveProxyOptions = {}) {
         });
 
     for (let port = PORT; ; port++) {
+        if (!ng && port === wallPort) continue;
         try {
             return listen(port);
         } catch (error) {
@@ -283,7 +314,18 @@ export async function startLiveProxy(options: LiveProxyOptions = {}) {
 }
 
 if (import.meta.main) {
-    const server = await startLiveProxy({ root: process.env.B0T_INSTANCE_DIR, autoPort: process.env.B0T_AUTO_PORT === '1' });
+    const root = process.env.B0T_INSTANCE_DIR;
+    let opening: Promise<void> | undefined;
+    const openNextgen = async (parent: string) => {
+        if (!root) throw Error('Launch WALL with bun run b0t to use NextGen.');
+        await (opening ??= prepareNextgen(parent, root).then(async nextgenWall => {
+            await startLiveProxy({ port: wallPort, root, nextgenWall });
+        }).catch(error => {
+            opening = undefined;
+            throw error;
+        }));
+    };
+    const server = await startLiveProxy({ root, autoPort: process.env.B0T_AUTO_PORT === '1', openNextgen });
     if (process.env.B0T_PORT_FILE) await Bun.write(process.env.B0T_PORT_FILE, String(server.port));
     console.log(`live-proxy: http://localhost:${server.port}/multibox.html -> worlds 1, 2 and 3`);
     console.log('Log in with a REGISTERED rs2b2t account.');

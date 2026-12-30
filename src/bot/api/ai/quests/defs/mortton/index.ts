@@ -1,5 +1,6 @@
 import { customStep as custom, decideJournalStage, waitStep } from '../../engine/questSteps.js';
 import { questRecord } from '../../data/quests.js';
+import { QUEST_RATIONS } from '../../food.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { flagValue } from '../../engine/types.js';
 import { KIT_KEEP, kitWanted } from '../fightarena/index.js';
@@ -318,7 +319,7 @@ export const mortton: QuestModule = {
     tools: [...SM_TOOLS, ...KIT_KEEP],
     ownsInventory: true,
     readProgress: readMorttonProgress,
-    sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.5 },
+    sustain: { foods: QUEST_RATIONS, eatBelowHp: 0.5 },
     warnReadiness: () =>
         `Mort'ton is proven at 70s: ${BUILD_SETS} sets of plank, brick and ${PASTE_PER_SET} paste rebuild`
         + ' the temple at Crafting 70, and lower Crafting spends more of the pool per wall.',

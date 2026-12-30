@@ -88,7 +88,7 @@ export const Shop = {
                 break;
             }
 
-            const gone = await tradeBatch(it, 'sell', n - sold, () => countHeld(name));
+            const gone = await tradeBatch(it, 'sell', n - sold, () => Inventory.countById(it.id));
             if (gone <= 0) {
                 break;
             }
@@ -107,7 +107,7 @@ export const Shop = {
             if (!it) {
                 break;
             }
-            const gone = await tradeBatch(it, 'sell', SELL_STACK_STEP, () => countHeld(name));
+            const gone = await tradeBatch(it, 'sell', SELL_STACK_STEP, () => Inventory.countById(it.id));
             if (gone <= 0) {
                 break;
             }

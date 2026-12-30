@@ -70,7 +70,6 @@ async function talkAt(npcId: number, near: Tile, prefer: string[], log: (m: stri
 }
 
 // Why: neither Plague City's nor Biohazard's crossing survives here: the garden dig is refused once Biohazard starts ("the ground's been filled in and packed hard") and Omart won't re-hang the rope ladder after it. `west_ardougne_open_city_doors` opens the city gates outright at `%biohazard = complete`.
-// Why: the navigator has no edge through them, so the crossing is walked and opened by hand.
 
 async function openWallGate(from: Tile, to: Tile, log: (m: string) => void): Promise<boolean> {
     if (!(await walkTo(from, 1, log))) {
@@ -84,18 +83,12 @@ async function openWallGate(from: Tile, to: Tile, log: (m: string) => void): Pro
     if (!(await gate.interact('Open'))) {
         return false;
     }
-    if (!(await driveUntil(() => {
+    const landing = gate.tile().translate(2 * Math.sign(to.x - from.x), 0);
+    return driveUntil(() => {
         const now = Game.tile();
-        return now !== null && Math.abs(now.x - to.x) <= 3 && Math.abs(now.z - to.z) <= 4;
-    }, [], log, 12_000))) {
-        return false;
-    }
-    // Why: the gate leaves you in the gateway, which the region test counts as neither side, so a step that stopped here would be asked to cross again through a shut gate. The last 3 tiles onto the far stand are a plain walk.
-    await Traversal.walkResilient(to, { radius: 1, attempts: 2, timeoutMs: 20_000, log });
-    return upassArea(Game.tile()) === upassArea(to);
+        return now !== null && landing.equals(now) && upassArea(now) === upassArea(to);
+    }, [], log, 12_000);
 }
-
-// Why: the gate teleport lands 1 tile short of the stand on either side, so "am I across yet" is the region test the rest of the module uses.
 
 /** Through the Ardougne wall gates into West Ardougne. */
 export async function crossToWest(log: (m: string) => void): Promise<boolean> {
@@ -150,6 +143,18 @@ export async function enterCave(log: (m: string) => void): Promise<boolean> {
 /** Koftik, sane again once Iban is dead, leads the way up to the landing chamber. */
 export function leaveWithKoftik(log: (m: string) => void): Promise<boolean> {
     return talkAt(UP_NPC.KOFTIK_LAST, UP_TILE.LAST_OUT, [], log);
+}
+
+export async function returnAcrossBridge(log: (m: string) => void): Promise<boolean> {
+    const stand = UP_TILE.BRIDGE_LEVER.translate(0, -1);
+    if (!(await Traversal.walkResilient(stand, { radius: 0, attempts: 2, log, ...Traversal.pureWalk }))) return false;
+    const lever = await findSceneTarget(() => locById(UP_LOC.BRIDGE_LEVER, 'Pull', 1));
+    if (!lever || !(await lever.interact('Pull'))) return false;
+    const landing = new Tile(2447, 9716);
+    return Execution.delayUntil(() => {
+        const tile = Game.tile();
+        return tile !== null && landing.equals(tile);
+    }, 12_000);
 }
 
 /** Out through the cave exit at the top of the landing chamber. */
@@ -236,24 +241,22 @@ export async function restorePushedOff(log: (m: string) => void): Promise<boolea
 
 /** Bow in hand, lit arrow in the quiver, the rope shot reads both off `worn`. */
 export async function armFireArrow(log: (m: string) => void, bows: ReadonlySet<number> = BOW_IDS): Promise<boolean> {
-    const bow = Inventory.items().find(item => bows.has(item.id));
-    if (bow) {
-        pushedOff = Equipment.items()
-            .filter(item => item.slot === 3 || item.slot === 5)
-            .map(item => item.name)
-            .filter((name): name is string => name !== null);
-    }
-    if (bow && !(await bow.interact('Wield'))) {
-        log(`could not wield the ${bow.name ?? 'bow'}`);
-        return false;
-    }
-    if (heldId(UP_ITEM.LIT_ARROW.id) > 0) {
-        const lit = Inventory.items().find(item => item.id === UP_ITEM.LIT_ARROW.id);
-        if (!lit || !(await lit.interact('Wield'))) {
-            log('could not equip the lit arrow');
+    if (!Equipment.items().some(item => BOW_IDS.has(item.id))) {
+        const bow = Inventory.items().find(item => bows.has(item.id));
+        if (bow) {
+            pushedOff = Equipment.items()
+                .filter(item => item.slot === 3 || item.slot === 5)
+                .map(item => item.name)
+                .filter((name): name is string => name !== null);
+        }
+        if (!bow || !(await Equipment.equipById(bow.id))) {
+            log(bow ? `could not wield the ${bow.name ?? 'bow'}` : 'no usable bow for the bridge');
             return false;
         }
-        await Execution.delayTicks(2);
+    }
+    if (!(await Equipment.equipById(UP_ITEM.LIT_ARROW.id))) {
+        log('could not equip the lit arrow');
+        return false;
     }
     return true;
 }
@@ -270,6 +273,7 @@ const SHOT_STANDS: readonly Tile[] = [
 
 /** Fire the lit arrow at the bridge stay rope; the script walks the player across on a hit. */
 export async function shootGuiderope(log: (m: string) => void): Promise<boolean> {
+    if (!(await walkTo(UP_TILE.KOFTIK_BRIDGE, 6, log))) return false;
     for (const stand of SHOT_STANDS) {
         // Why: these 5 stands are a few tiles apart in one pocket, so an unwalkable stand is the next stand's turn. `walkTo` reaches for the pocket traveller, and one bad stand sent it sweeping the cavern end to end.
         if (!(await Traversal.walkResilient(stand, { radius: 0, attempts: 1, timeoutMs: 20_000 }))) {

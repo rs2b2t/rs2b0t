@@ -58,6 +58,7 @@ export const TILE = {
     GENERAL: new Tile(2831, 10086, 2),
     /** Stronghold arrival from the surface door. */
     STRONGHOLD_TOP: new Tile(2837, 10090, 2),
+    OUTSIDE_STRONGHOLD: new Tile(2840, 3690, 0),
     /** West of the Prison Door, on the locked side's approach. */
     PRISON_DOOR: new Tile(2847, 10107, 1),
     /** Prison-floor landing from the lower staircase. */

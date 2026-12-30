@@ -203,3 +203,43 @@ describe('LoginCoordinator', () => {
         expect(() => new LoginCoordinator({ spacingMs: 10, cooldownMs: 5 })).toThrow(RangeError);
     });
 });
+
+test('a 60-client wall stays inside both rolling idle limits in FIFO order', () => {
+    let now = 0;
+    const coordinator = new LoginCoordinator({ now: () => now });
+    const clients = Array.from({ length: 60 }, () => coordinator.register());
+    const grants: number[] = [];
+    let last = -Infinity;
+    let address = 0;
+    let device = 0;
+    for (; now < 500_000 && grants.length < clients.length; now += 500) {
+        for (const [i, client] of clients.entries()) {
+            if (grants.includes(i) || !client.requestPermit()) continue;
+            if (now - last >= 60_000) address = 0;
+            if (now - last >= 15_000) device = 0;
+            expect(++address).toBeLessThan(30);
+            expect(++device).toBeLessThan(5);
+            grants.push(i);
+            last = now;
+        }
+    }
+    expect(grants).toEqual(clients.map((_, i) => i));
+});
+
+test('a suspended renderer cannot hold the front forever after the shared hold expires', () => {
+    let now = 0;
+    const coordinator = new LoginCoordinator({ now: () => now });
+    const asleep = coordinator.register();
+    const awake = coordinator.register();
+    coordinator.holdFor(65_000);
+    expect(asleep.requestPermit()).toBe(false);
+    expect(awake.requestPermit()).toBe(false);
+    now = 65_000;
+    expect(awake.requestPermit()).toBe(false);
+    now += 10_000;
+    expect(awake.requestPermit()).toBe(true);
+    expect(asleep.queueStatus()).toBeNull();
+    expect(asleep.requestPermit()).toBe(false);
+    now += 1000;
+    expect(asleep.requestPermit()).toBe(true);
+});

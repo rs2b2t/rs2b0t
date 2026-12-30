@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { PC_ITEM } from '#/bot/api/ai/quests/defs/plaguecity/areas.js';
+import { PC_ITEM, PC_TILE } from '#/bot/api/ai/quests/defs/plaguecity/areas.js';
+import { KHAZARD_SHOP } from '#/bot/api/ai/quests/defs/seaslug/areas.js';
 import { PC_STAGE } from '#/bot/api/ai/quests/defs/plaguecity/journal.js';
 import { decide, plaguecity, tidyFrees } from '#/bot/api/ai/quests/defs/plaguecity/index.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
@@ -101,11 +102,27 @@ describe('plague city decide — East Ardougne', () => {
         expect(name(decide(snapshot({ stage: PC_STAGE.GASMASK })))).toBe('ask Edmond about the way into West Ardougne');
     });
 
-    test('the water block gathers four buckets, fills them, then pours them', () => {
+    test('the garden reuses the first bucket when there are no more in the bank', () => {
         const empty = decide(snapshot({ stage: PC_STAGE.MUD_START, bankIds: new Map() }));
-        expect(empty.kind).toBe('grabGround');
-        const short = decide(snapshot({ stage: PC_STAGE.MUD_START, bankIds: new Map(), invIds: carrying([PC_ITEM.BUCKET, 2]) }));
-        expect(short.kind === 'grabGround' && short.item).toBe(PC_ITEM.BUCKET.name);
+        expect(empty).toMatchObject({ kind: 'grabGround', item: 'Bucket', waitIfMissing: true });
+        const picked = snapshot({
+            stage: PC_STAGE.MUD_START,
+            tile: { x: 2616, z: 3255, level: 0 },
+            invIds: carrying([PC_ITEM.BUCKET, 1])
+        });
+        expect(name(decide(picked))).toBe('fill buckets at the Ardougne fountain');
+        const filled = { ...picked, tile: PC_TILE.FOUNTAIN, invIds: carrying([PC_ITEM.BUCKET_WATER, 1]) };
+        expect(name(decide(filled))).toBe('pour water on the garden soil');
+        expect(name(decide({ ...picked, tile: PC_TILE.GARDEN }))).toBe('fill buckets at the Ardougne fountain');
+    });
+
+    test('the water block tops up from the bank, fills four buckets, then pours them', () => {
+        const short = decide(snapshot({
+            stage: PC_STAGE.MUD_START,
+            bankIds: carrying([PC_ITEM.BUCKET, 5]),
+            invIds: carrying([PC_ITEM.BUCKET, 2])
+        }));
+        expect(short).toMatchObject({ kind: 'withdraw', items: [{ id: PC_ITEM.BUCKET.id, qty: 2 }] });
         const fill = decide(snapshot({ stage: PC_STAGE.MUD_START, invIds: carrying([PC_ITEM.BUCKET, 4]) }));
         expect(name(fill)).toBe('fill buckets at the Ardougne fountain');
         const pour = decide(snapshot({ stage: PC_STAGE.MUD_START, invIds: carrying([PC_ITEM.BUCKET_WATER, 4]) }));
@@ -149,6 +166,15 @@ describe('plague city decide — East Ardougne', () => {
             invIds: carrying([PC_ITEM.SPADE, 1], [PC_ITEM.ROPE, 1])
         }));
         expect(name(dig)).toBe('drop into the Ardougne sewer');
+    });
+
+    test('a failed rope purchase at Aemad switches to Khazard and stays there on arrival', () => {
+        const snap = snapshot({ stage: PC_STAGE.MUD_SOFT, tile: { x: 2615, z: 3294, level: 0 },
+            invIds: carrying([PC_ITEM.SPADE, 1], [PC_ITEM.COINS, 2000]) });
+        expect(decide(snap)).toMatchObject({ kind: 'buy', item: 'Rope', shop: { npc: 'Aemad' }, restockTicks: 100 });
+        expect(decide({ ...snap, noProgress: 3 })).toMatchObject({ kind: 'buy', shop: KHAZARD_SHOP, restockTicks: 20 });
+        expect(decide({ ...snap, tile: KHAZARD_SHOP.anchor })).toMatchObject({ kind: 'buy', shop: KHAZARD_SHOP });
+        expect(decide({ ...snap, noProgress: 3, bankIds: new Map([[PC_ITEM.ROPE.id, 1]]) })).toMatchObject({ kind: 'withdraw' });
     });
 
     test('stage 8 buys the rope on the mainland and ties it in the sewer', () => {

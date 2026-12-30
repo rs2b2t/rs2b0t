@@ -20,6 +20,11 @@ const pack = [
 ];
 
 describe('countRaw', () => {
+    test('a noted fish is neither cookable nor selectable', () => {
+        const fish = [{ name: 'Raw salmon' }, { name: 'Raw salmon', noted: true }];
+        expect(countRaw(fish, 'Raw salmon')).toBe(1);
+        expect(lastRawIndex(fish, 'Raw salmon')).toBe(0);
+    });
     test('counts case-insensitive substring matches only', () => {
         expect(countRaw(pack, 'Raw salmon')).toBe(3);
         expect(countRaw(pack, 'raw salmon')).toBe(3);

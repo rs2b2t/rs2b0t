@@ -11,7 +11,7 @@ interface Options {
 }
 
 type Kind = RosterCommand['kind'];
-const LABELS: Record<Kind, string> = { quest: 'Start AIOQuester', assign: 'Assign script', copy: 'Copy settings', travel: 'Travel to', world: 'Join world', start: '▷ Start', stop: '□ Stop', reload: 'Reload scripts' };
+const LABELS: Record<Kind, string> = { quest: 'Start AIOQuester', rescue: 'Rescue quest pairs', assign: 'Assign script', copy: 'Copy settings', travel: 'Travel to', world: 'Join world', start: '▷ Start', stop: '□ Stop', reload: 'Reload scripts' };
 
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
     const el = document.createElement(tag);
@@ -230,7 +230,9 @@ export class RosterPanel {
         this.all.checked = visible.length > 0 && visible.every(profile => this.selected.has(profile.username));
         this.all.indeterminate = visible.some(profile => this.selected.has(profile.username)) && !this.all.checked;
         this.paneTitle.textContent = LABELS[this.kind].replace(/[▷□] /, '').toLowerCase();
-        this.description.textContent = this.kind === 'quest' ? 'Load selected profiles and start AIOQuester with each bot’s saved settings. Active and paused bots are skipped.' : this.kind === 'copy' ? 'Use one bot’s configuration as the starting point for the others.' : this.kind === 'assign' ? 'Choose the script each selected profile will use.' : this.kind === 'travel' ? 'Start WalkTo for loaded, logged-in bots.' : this.kind === 'world' ? 'Switch loaded bots and save the world for unloaded profiles.' : this.kind === 'reload' ? 'Apply the latest script build to selected profiles. Active scripts restart with their saved settings.' : `${this.kind === 'start' ? 'Start' : 'Stop'} scripts on the selected loaded bots.`;
+        this.description.textContent = this.kind === 'rescue'
+            ? 'Search for a replacement for unmatched Arrav and Heroes partners on this world. Start idle loaded questers with their saved queue. Keep active pairs, trades, paused bots and other scripts unchanged.'
+            : this.kind === 'quest' ? 'Load selected profiles and start AIOQuester with each bot’s saved settings. Active and paused bots are skipped.' : this.kind === 'copy' ? 'Use one bot’s configuration as the starting point for the others.' : this.kind === 'assign' ? 'Choose the script each selected profile will use.' : this.kind === 'travel' ? 'Start WalkTo for loaded, logged-in bots.' : this.kind === 'world' ? 'Switch loaded bots and save the world for unloaded profiles.' : this.kind === 'reload' ? 'Apply the latest script build to selected profiles. Active scripts restart with their saved settings.' : `${this.kind === 'start' ? 'Start' : 'Stop'} scripts on the selected loaded bots.`;
         for (const [key, field] of this.fields) field.hidden = key === 'script' ? this.kind !== 'assign' && this.kind !== 'copy' : key === 'source' ? this.kind !== 'copy' : key !== this.kind;
         this.preview.hidden = this.kind !== 'copy';
         this.preview.replaceChildren();
@@ -312,7 +314,7 @@ export class RosterPanel {
         cells[1].querySelector('small')!.textContent = [profile.tab, values || (profile.slot ? '' : 'Saved profile')].filter(Boolean).join(' · ');
         cells[2].textContent = script || 'None';
         const slot = profile.slot;
-        cells[3].textContent = !slot ? `W${profile.world} (saved)` : slot.switchingWorld !== null ? `${slot.world === null ? 'World' : `W${slot.world}`} → W${slot.switchingWorld}` : slot.ingame && slot.world !== null ? `W${slot.world}` : `W${slot.targetWorld} (target)`;
+        cells[3].textContent = process.env.RS2B0T_TARGET === 'nextgen' ? 'NextGen' : !slot ? `W${profile.world} (saved)` : slot.switchingWorld !== null ? `${slot.world === null ? 'World' : `W${slot.world}`} → W${slot.switchingWorld}` : slot.ingame && slot.world !== null ? `W${slot.world}` : `W${slot.targetWorld} (target)`;
         const scriptState = slot ? slot.scriptState[0].toUpperCase() + slot.scriptState.slice(1) : '';
         const state = !slot ? 'Unloaded' : slot.switchingWorld !== null ? `Switching world · ${scriptState}` : !slot.ready ? 'Loading' : !slot.ingame ? `Logged out · ${scriptState}` : scriptState;
         const result = this.results.get(profile.username);
