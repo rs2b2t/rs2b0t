@@ -1,10 +1,12 @@
 import { findSceneTarget } from '../../exec/prompts.js';
+import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Locs, type Loc } from '../../../../locs/Locs.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
+import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { reader } from '../../../../../adapter/ClientAdapter.js';
@@ -141,7 +143,13 @@ async function killFor(leg: MazeLeg & { kind: 'kill' }, log: (m: string) => void
     if (!(await target.interact('Attack'))) {
         return false;
     }
-    await Execution.delayUntil(() => heldById(leg.keyId) || !target.valid(), 60_000);
+    const deadline = performance.now() + 60_000;
+    while (performance.now() < deadline) {
+        await Execution.delayTicks(1);
+        if (EventSignal.pending()) return false;
+        if (heldById(leg.keyId) || !target.valid()) break;
+        await Sustain.run();
+    }
     if (heldById(leg.keyId)) {
         return true;
     }

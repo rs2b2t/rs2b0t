@@ -9,8 +9,11 @@ import { Traversal } from './Traversal.js';
 
 const BOAT_FARE = 30;
 
-function onIsland(tile: WorldTile): boolean {
-    return tile.level === 0 && tile.x >= 2700 && tile.x < 3000 && tile.z >= 2880 && tile.z <= 3255;
+function onIsland({ x, z, level }: WorldTile): boolean {
+    if (level !== 0) return false;
+    const surface = x >= 2700 && x < 3000 && z >= 2880 && z <= 3255;
+    const volcano = x >= 2816 && x < 2880 && z >= 9536 && z < 9600;
+    return surface || volcano;
 }
 
 export function missingBoatFare(from: WorldTile | null, dest: WorldTile, coins: number, missing: readonly MissingItem[]): boolean {
@@ -34,7 +37,7 @@ export async function recoverBoatFare(dest: WorldTile, missing: readonly Missing
     try {
         log("no boat fare: earning 30 coins at Luthas's plantation");
         const talk = async (): Promise<boolean> => {
-            if (EventSignal.pending() || !(await Traversal.walkTo(LUTHAS.anchor, { radius: 2, timeoutMs: 120_000, log }))) {
+            if (EventSignal.pending() || !(await Traversal.walkResilient(LUTHAS.anchor, { radius: 2, attempts: 3, timeoutMs: 120_000, log }))) {
                 return false;
             }
             return talkStrict(LUTHAS.npc, LUTHAS.prefer, log);
@@ -45,7 +48,7 @@ export async function recoverBoatFare(dest: WorldTile, missing: readonly Missing
         if (coins() >= BOAT_FARE) {
             return true;
         }
-        if (EventSignal.pending() || !(await fillCrate(log)) || !(await talk())) {
+        if (EventSignal.pending() || !(await fillCrate(log, talk)) || !(await talk())) {
             return false;
         }
         return coins() >= BOAT_FARE;

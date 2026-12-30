@@ -106,10 +106,11 @@ function usesSafespot(style: Style): boolean {
     return style !== 'melee';
 }
 
-const BLUE_SITES = [TAVERLEY_BLUE.key, HEROES_BLUE.key, GUTANOTH_BLUE.key];
+// Why: every Taverley, Heroes' and Gu'Tanoth lair is an open room where a dragon rarely walks up to the anchor on its own, so melee clicks Attack and lets the server carry it beside the body. The black room was left out of the list when melee was added for the blue sites, and its melee run waited on the anchor forever for a dragon that never closed.
+const MELEE_CHASE_SITES = [TAVERLEY_BLUE.key, TAVERLEY_BLACK.key, HEROES_BLUE.key, GUTANOTH_BLUE.key];
 
 export function chasesTarget(site: DragonSite, style: Style): boolean {
-    return chaseMode(style, site.fireAtRange === true || BLUE_SITES.includes(site.key));
+    return chaseMode(style, site.fireAtRange === true || MELEE_CHASE_SITES.includes(site.key));
 }
 
 function holdsAnchor(site: DragonSite, style: Style): boolean {
@@ -346,7 +347,7 @@ export class Fight implements Task {
                 }
             }
             const field = this.field(FIELD_RADIUS);
-            if (BLUE_SITES.includes(this.site.key) && style === 'melee') {
+            if (MELEE_CHASE_SITES.includes(this.site.key) && style === 'melee') {
                 const dying = field.find(n => n.index === this.engaged && n.health === 0 && n.snap.totalHealth > 0);
                 if (dying) {
                     await this.idle();

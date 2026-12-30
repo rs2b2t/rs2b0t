@@ -18,6 +18,20 @@ case "$VIEWER" in
     *) echo "ERROR: unknown B0T_VIEWER '$VIEWER' (use electron, chrome, firefox, or none)." >&2; exit 1 ;;
 esac
 
+if [ "${B0T_GAME:-}" = nextgen ]; then
+    if command -v lsof >/dev/null && lsof -nP -iTCP:18889 -sTCP:LISTEN >/dev/null; then
+        echo "NextGen WALL port 18889 is already in use." >&2
+        exit 1
+    fi
+fi
+
+CHECK_NEXTGEN=0
+if [ "${B0T_GAME:-}" = nextgen ] && [ "${1:-}" = --check ]; then
+    CHECK_NEXTGEN=1
+    export B0T_AUTO_REPAIR=0 B0T_NEXTGEN_ACCOUNT=
+    VIEWER=none
+    shift
+fi
 [ "$#" -eq 0 ] || { echo 'ERROR: choose a world per profile in the wall; b0t takes no command-line options.' >&2; exit 1; }
 AUTO_PORT=1
 [ -z "${PORT:-}" ] || AUTO_PORT=0
@@ -211,6 +225,7 @@ for WORLD in 1 2 3; do
     MOD=$KEY
 done
 RUN_DIR=$(mktemp -d "${TMPDIR:-/tmp}/rs2b0t.XXXXXX")
+if [ "$CHECK_NEXTGEN" = 1 ]; then export B0T_PROFILE_DIR="$RUN_DIR/check"; fi
 RESOURCE_PID_FILE="$RUN_DIR/viewer.pid"
 PORT_FILE="$RUN_DIR/port"
 mkdir -p "$RUN_DIR/out" "$RUN_DIR/public-bot"
@@ -273,6 +288,10 @@ supervise_managed_viewer() {
         SUPERVISED_VIEWER_STATE="$CHILD_STATE"
         if [ "$SUPERVISED_VIEWER_STATE" != "running" ]; then
             reap_viewer
+            if [ "$SUPERVISED_VIEWER_KIND" = electron ] && { [ "${B0T_GAME:-}" = nextgen ] || [ -d "$RUN_DIR/nextgen" ]; }; then
+                echo "→ NextGen WALL closed (status $VIEWER_EXIT_STATUS). Stopping its proxy."
+                return "$VIEWER_EXIT_STATUS"
+            fi
             rm -f "$RESOURCE_PID_FILE" || true
             echo "→ $SUPERVISED_VIEWER_KIND viewer exited (status $VIEWER_EXIT_STATUS); CPU/RAM telemetry is unavailable."
             echo "→ proxy remains up at $URL; waiting for Ctrl-C/TERM or proxy exit."
@@ -319,6 +338,11 @@ done
 [ "$PROXY_READY" = "1" ] || { echo "ERROR: proxy did not come up on :$PORT" >&2; exit 1; }
 
 URL="http://localhost:$PORT/multibox.html?world=$DEFAULT_WORLD"
+if [ "$CHECK_NEXTGEN" = 1 ]; then
+    node e2e/nextgen-wall.mjs "$URL"
+    exit 0
+fi
+if [ "${B0T_GAME:-}" = nextgen ]; then URL="$URL#nextgen"; fi
 PROFILE_SUFFIX=''
 [ "$PORT" = "8081" ] || PROFILE_SUFFIX="-$PORT"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/rs2b0t"

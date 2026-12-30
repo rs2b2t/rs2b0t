@@ -1,8 +1,10 @@
+import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs } from '../../../../locs/Locs.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
+import { Players } from '../../../../players/Players.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { Skills } from '../../../../skills/Skills.js';
@@ -13,7 +15,6 @@ import { leaveCaves } from './viyeldi.js';
 import { drinkPrayer } from './fight.js';
 import { clearHunters } from './gujuoTalk.js';
 import { enterJungle, leaveJungle, summonGujuo, talkGujuoStatus, type GujuoTalk } from './jungle.js';
-import { enterFreeRing } from './octagram.js';
 import { climbOutOfTrials, leaveOctagram } from './trials.js';
 import type { JungleHerb } from '../../data/jungleHerbs.js';
 import { clearBoxes, findSceneTarget, driveBoxes, driveToEnd, driveUntil, heldId, here, locNear, modalText, offerTo, promptLoc, settleScene, useOnLoc } from './scene.js';
@@ -73,11 +74,10 @@ export async function enterShamanCave(log: (m: string) => void): Promise<boolean
 
 // Why: "Who are you?" unlocks Gujuo's pure-water branch and must be asked before the water question.
 // Why: while another player stands in the ring the flames ask first, and their only other answer is a leap into the fire.
-export const UNGADULU_PREFER = ['Who are you?', 'Where do I get pure water from?', "Attract the shaman's attention."];
+export const UNGADULU_PREFER = ["Attract the shaman's attention.", 'Who are you?', 'Where do I get pure water from?', "Attract the shaman's attention."];
 
 /** Talk to Ungadulu through the flames until he has named the sacred water. */
 export async function speakToUngadulu(log: (m: string) => void): Promise<boolean> {
-    // Why: From inside the ring, Investigate opens a different menu outside this driver's preference list.
     if (inOctagram(Game.tile()) && !(await leaveOctagram(log))) {
         log('cannot get out of the octagram to talk to Ungadulu through the flames');
         return false;
@@ -387,20 +387,50 @@ export async function enterOctagram(log: (m: string) => void, entry: 'water' | '
         return false;
     }
     await settleScene();
-    // Why: Chopping through the dense jungle empties the bowl, so fill it after the last crossing.
-    if (entry === 'water' && heldId(LQ_ID.GOLD_BOWL_BLESSED_PURE) === 0) {
-        log('no pure water in the bowl at the flames — the fill has to be the last thing before the cave, as crossing the band boils it off');
+    // Why: Before the demon dies, Touch can burn us for 4 HP and cannot cross the wall.
+    if (entry === 'water') {
+        for (let attempt = 0; attempt < 2; attempt++) {
+            if (!heldId(LQ_ID.GOLD_BOWL_BLESSED_PURE)) {
+                log('no pure water in the bowl at the flames');
+                return false;
+            }
+            const splashed = await useOnLoc(
+                LQ_ID.GOLD_BOWL_BLESSED_PURE,
+                { name: LQ_LOC.FIRE_WALL, near: LQ_TILE.FIRE_WALL_WEST, within: 2 },
+                [],
+                () => inOctagram(Game.tile()),
+                log
+            );
+            if (splashed) {
+                await settleScene();
+                return true;
+            }
+        }
+        log('still outside the octagram after two attempts with pure water');
         return false;
     }
-    const inside = (): boolean => inOctagram(Game.tile());
-    // Why: After the demon dies, Touch crosses the flames without water; earlier it never does and burns one time in 3, so the water is not followed by a Touch.
-    const entered = await enterFreeRing(() => entry === 'water'
-        ? useOnLoc(LQ_ID.GOLD_BOWL_BLESSED_PURE, { name: LQ_LOC.FIRE_WALL, near: LQ_TILE.FIRE_WALL_WEST, within: 2 }, [], inside, log)
-        : promptLoc({ name: LQ_LOC.FIRE_WALL, op: 'Touch', near: LQ_TILE.FIRE_WALL_WEST, within: 2, expect: inside, expectMs: 6000 }, log), log);
-    if (entered) {
+    const occupied = () => Players.query().where(player => inOctagram(player.tile())).exists();
+    if (occupied()) {
+        log('waiting for the other player to leave the octagram');
+        const ready = await Execution.delayUntil(() => EventSignal.pending() || !occupied(), 100_000);
+        if (!ready || EventSignal.pending()) return false;
+    }
+    const touched = await promptLoc(
+        {
+            name: LQ_LOC.FIRE_WALL,
+            op: 'Touch',
+            refused: /the shaman looks busy/i,
+            near: LQ_TILE.FIRE_WALL_WEST,
+            within: 2,
+            expect: () => inOctagram(Game.tile()),
+            expectMs: 6000
+        },
+        log
+    );
+    if (touched) {
         await settleScene();
     }
-    return entered;
+    return touched;
 }
 
 /** Open the Book of Binding in front of Ungadulu, which pulls the demon out of him. */

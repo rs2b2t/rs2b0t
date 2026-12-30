@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 
+import { stubProps } from '../../../../lib/stubSingletons.js';
+import { QuestFood } from '#/bot/api/ai/quests/food.js';
+import { decide, FT_TILE } from '#/bot/api/ai/quests/defs/fremenniktrials/index.js';
+import { itemName } from '#/bot/data/itemName.js';
 import {
     THORVALD_FOOD_FLOOR,
     koscheiHpLeft,
@@ -99,6 +103,28 @@ describe('fight, eat or leave', () => {
 });
 
 describe("Thorvald's food", () => {
+    test('restocks after a foodless retreat even when the configured fish is absent', () => {
+        const bankIds = new Map([[383, 153], [381, 228], [1891, 534], [2309, 189], [1897, 1], [1901, 75], [347, 1]]);
+        const bank = new Map([...bankIds].map(([id, count]) => [itemName(id).toLowerCase(), count]));
+        const flags = new Set(['navigator-done', 'merchant-done', 'hunter-done', 'seer-done', 'warrior-started', 'reveller-done', 'bard-done']);
+        const retry = {
+            journal: 'inProgress' as const, stage: 6, progress: { stage: 6, flags }, noProgress: 8,
+            bankKnown: true, bank, bankIds, bankCoins: 1603892, inv: new Map<string, number>(), worn: new Set<string>(),
+            tile: FT_TILE.WARRIOR_LADDER, freeSlots: 28, hitpoints: 58, prayerLevel: 48, prayer: 0
+        };
+        const restore = stubProps(QuestFood, { name: 'Trout' });
+        try {
+            expect(decide(retry)).toEqual({
+                kind: 'withdraw', bank: FT_TILE.SEERS_BANK,
+                items: [{ name: 'Chocolate cake', qty: 1 }, { name: 'Chocolate slice', qty: 27 }]
+            });
+            const inv = new Map([['2/3 chocolate cake', 1], ['chocolate slice', 27]]);
+            expect(decide({ ...retry, inv, freeSlots: 0 })).toMatchObject({ kind: 'custom', name: "climb down to Thorvald's battleground" });
+        } finally {
+            restore();
+        }
+    });
+
     test('fills every free slot with the best food the bank holds', () => {
         expect(thorvaldFoodDraw(0, 28, [{ name: 'Shark', count: 20 }, { name: 'Lobster', count: 50 }]))
             .toEqual([{ name: 'Shark', qty: 20 }, { name: 'Lobster', qty: 8 }]);
