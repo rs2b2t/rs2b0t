@@ -7,6 +7,7 @@ import { Skills } from '#/bot/api/skills/Skills.js';
 import { Input } from '#/bot/input/Input.js';
 import { ScriptRunner } from '#/bot/runtime/ScriptRunner.js';
 import { SettingsBag } from '#/bot/runtime/Settings.js';
+import { minerFoodConfig } from '#/bot/scripts/GatheringBot/MinerLogic.js';
 import GatheringBot from '#/bot/scripts/GatheringBot/GatheringBot.js';
 import { BankCatch } from '#/bot/scripts/GatheringBot/GatheringBotTasks.js';
 
@@ -18,7 +19,7 @@ function fixture(hp = 50, target = 2, foodName = 'Lobster', heal = 12, container
     bot['rockIds'] = new Set([2096]);
     bot['productKeywords'] = ['coal'];
     bot['gearKeep'] = ['Rune pickaxe', ...(target ? [foodName] : [])];
-    bot['minerFood'] = target ? { name: foodName, target } : null;
+    bot['minerFood'] = minerFoodConfig(foodName, target);
     const state = {
         hp, bankOpen: false, stock: 100, deposited: 0, eaten: 0,
         closeOk: true, withdrawOk: true, eatOk: true,
@@ -53,7 +54,7 @@ function fixture(hp = 50, target = 2, foodName = 'Lobster', heal = 12, container
     spyOn(Bank, 'count').mockImplementation(name => name.toLowerCase() === foodName.toLowerCase() ? state.stock : 0);
     spyOn(Bank, 'withdrawX').mockImplementation(async (name, qty) => {
         expect(state.bankOpen).toBe(true);
-        expect(name.toLowerCase()).toBe(foodName.toLowerCase());
+        expect(String(name).toLowerCase()).toBe(foodName.toLowerCase());
         if (!state.withdrawOk || state.stock < qty) return false;
         state.stock -= qty;
         state.pack.push(...Array<string>(qty).fill(foodName));
@@ -142,12 +143,12 @@ test.each(['withdrawOk', 'closeOk', 'eatOk'] as const)('does not return to the m
     expect(stop).toHaveBeenCalled();
 });
 
-test('deposits empty bowls before refilling a 27-food trip', async () => {
+test('deposits empty bowls and counts the bank heal toward the withdrawal limit', async () => {
     const { state, run } = fixture(69, 27, 'Stew', 11, 'Bowl');
     await run();
     expect(state.eaten).toBe(1);
     expect(state.pack).not.toContain('Bowl');
-    expect(state.home).toEqual([{ hp: 80, food: 27 }]);
+    expect(state.home).toEqual([{ hp: 80, food: 3 }]);
 });
 
 test('rechecks the healing threshold after a regen tick while closing the bank', async () => {
@@ -192,22 +193,38 @@ test('does not leave with leftover cake when its deposit fails', async () => {
     expect(stop).toHaveBeenCalled();
 });
 
-test.each([
-    { target: 27, tool: true, ok: false },
-    { target: 26, tool: true, ok: true },
-    { target: 27, tool: false, ok: true }
-])('power food provisioning reserves an ore slot: %j', async ({ target, tool, ok }) => {
-    const { bot, state, stop } = fixture(80, target);
+test.each([23, 24])('power mining leaves an ore slot beside %i occupied slots', async used => {
+    const { bot, state, stop } = fixture(80, 27);
     bot['powerMode'] = true;
     state.bankOpen = true;
-    state.pack = tool ? ['Rune pickaxe'] : [];
-    expect(await bot.topUpMinerFoodAtBank(() => {}, 0)).toBe(ok);
-    if (ok) {
-        expect(state.pack.filter(name => name === 'Lobster').length).toBe(target);
+    state.pack = Array<string>(used).fill('Rune pickaxe');
+    expect(await bot.topUpMinerFoodAtBank(() => {}, 0)).toBe(used === 23);
+    if (used === 23) {
+        expect(state.pack.filter(name => name === 'Lobster')).toHaveLength(4);
         expect(state.pack.length).toBeLessThan(28);
         expect(stop).not.toHaveBeenCalled();
     } else {
-        expect(state.pack).toEqual(['Rune pickaxe']);
+        expect(state.pack).toHaveLength(used);
         expect(stop).toHaveBeenCalled();
     }
+});
+
+test.each([80, 40])('saved 12-shark target withdraws at most four including healing at %i HP', async hp => {
+    const { state, run } = fixture(hp, 12, 'Shark', 20);
+    await run();
+    expect(state.stock).toBe(96);
+    expect(state.home).toEqual([{ hp: 80, food: hp === 80 ? 4 : 2 }]);
+});
+
+test.each([false, true])('bank healing leaves the minimum trip reserve within four withdrawals, desert=%s', async desert => {
+    const { bot, state } = fixture(10, 4);
+    spyOn(bot, 'strictDesertCampBanking').mockReturnValue(desert);
+    state.bankOpen = true;
+    state.pack = ['Rune pickaxe'];
+    const withdrawn = await bot.healMinerAtBank(() => {});
+    expect(withdrawn).toBe(desert ? 2 : 3);
+    if (withdrawn === false) throw new Error('healing failed');
+    expect(await bot.topUpMinerFoodAtBank(() => {}, 0, withdrawn)).toBe(true);
+    expect(state.stock).toBe(96);
+    expect(bot.minerFoodCount()).toBe(desert ? 2 : 1);
 });

@@ -1,5 +1,6 @@
 /** GatheringBot task implementations for combat, mule, bank, cooking, tools, and gathering. */
-import { beyondLeash, shouldSoftHomeFromGatherMiss, tileWithinLeash } from '../../api/tasks/Anchor.js';
+import { reader } from '../../adapter/ClientAdapter.js';
+import { beyondLeash, shouldSoftHomeFromGatherMiss, shouldWalkHomeToGatherAnchor, tileWithinLeash } from '../../api/tasks/Anchor.js';
 import type { Task } from '../../api/bot/Bot.js';
 import { EventSignal } from '../../api/execution/EventSignal.js';
 import { Execution } from '../../api/execution/Execution.js';
@@ -8,6 +9,7 @@ import { Sustain } from '../../api/sustain/Sustain.js';
 import Tile from '../../geometry/Tile.js';
 import type { Npc } from '../../api/model/Npc.js';
 import { Bank, withdrawOp } from '../../api/bank/Bank.js';
+import { bankTile } from '../../api/bank/BankLocations.js';
 import { ChatDialog } from '../../api/ui/dialogue/ChatDialog.js';
 import { Equipment } from '../../api/equipment/Equipment.js';
 import { Inventory } from '../../api/inventory/Inventory.js';
@@ -17,7 +19,9 @@ import { Npcs } from '../../api/npcs/Npcs.js';
 import { Traversal } from '../../api/walking/Traversal.js';
 import { isOpenableObstacle, openOp, walkOpening } from '../../event/webwalk/walkOpening.js';
 import { DirectNavigator } from '../../event/webwalk/DirectNavigator.js';
-import { stepOffCandidates } from '../../runtime/randomevents/eventEvade.js';
+import { knownDangerZone, tileInDangerZones } from '../../event/webwalk/data/dangerZones.js';
+import { Reachability } from '../../event/webwalk/geometry/Reachability.js';
+import { fleeCandidates, stepOffCandidates } from '../../runtime/randomevents/eventEvade.js';
 import {
     gatherHuntRadius,
     gatherSpotRangeOrigin,
@@ -82,6 +86,7 @@ function keyOf(t: { x: number; z: number }): string {
 const FLEE_STEP = 12;
 /** Second kite if still stuck after the first walk. */
 const FLEE_STEP_HARD = 20;
+const JAIL_GUARD_ID = 917;
 
 /**
  * Keep empty shortbow equipped + rapid style for 3t shortbow retaliate WC (#160).
@@ -269,6 +274,11 @@ export class MaintainWildernessMinerStance implements Task {
     }
 }
 
+function gatherAttacker(): Npc | null {
+    return Npcs.query().action('Attack').where(n => n.targetsMe()).nearest()
+        ?? Npcs.query().action('Attack').within(2).where(n => n.inCombat && !n.targetsAnotherPlayer()).nearest();
+}
+
 /**
  * Sticky combatCycle with no face-target attacker: wait (do not east-kite).
  * Lets burn/gather resume once the cycle drains instead of deadlocking the loop.
@@ -285,38 +295,20 @@ export class WaitStickyCombat implements Task {
             && !shouldFleeCombat({
                 inCombat: true,
                 eventPending: false,
-                hasAttacker: this.hasAttacker() || this.bot.wildernessMinerPlayerAttack()
+                hasAttacker: gatherAttacker() !== null || this.bot.wildernessMinerPlayerAttack()
             })
-        );
-    }
-
-    private hasAttacker(): boolean {
-        return (
-            Npcs.query()
-                .where(n => n.inCombat && n.targetsMe() && n.actions().includes('Attack'))
-                .nearest() !== null
-            || Npcs.query()
-                .where(
-                    n =>
-                        n.inCombat
-                        && !n.targetsAnotherPlayer()
-                        && n.actions().includes('Attack')
-                        && n.distance() <= 2
-                )
-                .nearest() !== null
         );
     }
 
     async execute(): Promise<void> {
         Game.setAutoRetaliate(false);
         this.bot.setStatus('combat: waiting clear (no attacker)');
-        await Execution.delayUntilTicks(() => !Game.inCombat() || this.hasAttacker(), 5);
+        await Execution.delayUntilTicks(() => !Game.inCombat() || gatherAttacker() !== null, 5);
     }
 }
 
 // Why: random events are handled by Supervisor and RandomEvents first, so this is not for them.
 // Why: Auto Retaliate is off at start, so walking away ends the fight instead of trading hits.
-// Why: the kite always heads away from the attacker, never back onto the camp anchor while spiders sit on it.
 // Why: east is preferred when the vector is ambiguous, which is the Lava Maze exit.
 // Why: a sticky combatCycle with no face target goes to {@link WaitStickyCombat}, since blind-kiting east freezes chop-then-burn and pier gather for 60–90s.
 
@@ -332,19 +324,8 @@ export class FleeCombat implements Task {
         return shouldFleeCombat({
             inCombat: Game.inCombat(),
             eventPending: EventSignal.pending(),
-            hasAttacker: this.attacker() !== null || this.bot.wildernessMinerPlayerAttack()
+            hasAttacker: gatherAttacker() !== null || this.bot.wildernessMinerPlayerAttack()
         });
-    }
-
-    private attacker(): Npc | null {
-        return (
-            Npcs.query()
-                .where(n => n.inCombat && n.targetsMe() && n.actions().includes('Attack'))
-                .nearest() ??
-            Npcs.query()
-                .where(n => n.inCombat && !n.targetsAnotherPlayer() && n.actions().includes('Attack') && n.distance() <= 2)
-                .nearest()
-        );
     }
 
     private fleeTile(
@@ -357,6 +338,13 @@ export class FleeCombat implements Task {
             return new Tile(here.x + step, here.z, here.level);
         }
         const at = attacker.tile();
+        const reachable = Reachability.routeProbe(here, 2000);
+        if (attacker.id === JAIL_GUARD_ID && tileInDangerZones(here.x, here.z, here.level, knownDangerZone('draynor-jail-guards')?.rects)) {
+            const bank = bankTile('Draynor');
+            if (bank.distanceTo(here) <= FLEE_STEP_HARD && reachable(bank)) return bank;
+            const west = fleeCandidates(here, at, FLEE_STEP_HARD).find(tile => tile.x <= bank.x && reachable(tile));
+            if (west) return Tile.from(west);
+        }
         let dx = here.x - at.x;
         let dz = here.z - at.z;
         // Stacked on the attacker or zero vector, default east (named wildy camps).
@@ -369,7 +357,10 @@ export class FleeCombat implements Task {
         // Pure north/south kite: bias a half-step east so we don't re-enter spider packs.
         const ox = sx === 0 ? 1 : sx;
         const oz = sz;
-        return new Tile(here.x + ox * step, here.z + oz * step, here.level);
+        const preferred = new Tile(here.x + ox * step, here.z + oz * step, here.level);
+        if (reachable(preferred)) return preferred;
+        const escape = fleeCandidates(here, at, step).find(reachable);
+        return escape ? Tile.from(escape) : preferred;
     }
 
     async execute(): Promise<void> {
@@ -391,11 +382,11 @@ export class FleeCombat implements Task {
         const playerAttack = this.bot.wildernessMinerPlayerAttack();
         // The policy exposes a live incoming-player target as a boolean; this task
         // does not retain that player's tile, so use the direction-neutral escape step.
-        const attacker = playerAttack ? null : this.attacker();
+        const attacker = playerAttack ? null : gatherAttacker();
         if (!attacker && !playerAttack) {
             // validate should have filtered this; still avoid a blind kite.
             this.bot.setStatus('combat: waiting clear (no attacker)');
-            await Execution.delayUntilTicks(() => !Game.inCombat() || this.attacker() !== null, 7);
+            await Execution.delayUntilTicks(() => !Game.inCombat() || gatherAttacker() !== null, 7);
             return;
         }
 
@@ -412,7 +403,7 @@ export class FleeCombat implements Task {
         if (Game.inCombat()) {
             // Still stuck, longer kite away from whoever is on us.
             const still = Game.tile();
-            const againAtk = this.attacker();
+            const againAtk = gatherAttacker();
             if (still && againAtk) {
                 const again = this.fleeTile(still, againAtk, FLEE_STEP_HARD);
                 this.bot.log(`combat: still in combat — second kite to ${again.x},${again.z}`);
@@ -969,7 +960,7 @@ export class BankCatch implements Task {
 
     async execute(): Promise<void> {
         // Stop the 3-tick batch before walking: a fletch started off-spot completes and eats the carrier log.
-        this.bot.setFourTickTarget(null);
+        this.bot.setFishingTickTarget(null);
         // Prefer cook-result count when banking after cook-then-bank (products() is raw-only).
         const had = Math.max(
             this.bot.products().length,
@@ -983,7 +974,6 @@ export class BankCatch implements Task {
             this.bot.stopStrictBankFailure('desert camp: normal backpack was unreadable before Shantay bank');
             return;
         }
-        const expectedAfterDeposit = beforeOpen?.filter(item => !deposit(item.name ?? '')) ?? null;
         const refreshRaw = async () => {
             if (!(this.bot.isFishing() && this.bot.getCookMode() === 'bank-raw-then-cook')) {
                 return;
@@ -995,8 +985,20 @@ export class BankCatch implements Task {
             this.bot.log(`bank: raw ${cookFilterLabel(this.bot.getCookFishFilter())} ${total}/${this.bot.getBankRawTarget()}`);
         };
 
+        let interrupted = false;
+        const onWalkInterrupted = () => { interrupted = true; };
+        const shouldYield = () => interrupted || EventSignal.pending({ includeHandling: true });
         this.bot.setStatus('bank: heading to bank');
-        if (!(await this.bot.openScriptBank(log))) {
+        let opened = await this.bot.openScriptBank(log, onWalkInterrupted);
+        if (!opened && shouldYield()) return;
+        const fallback = !opened && this.bot.woodcutBankFallback();
+        if (fallback) {
+            if (reader.countDialogOpen() || Bank.closePending()) return;
+            this.bot.setStatus('bank: Seers counters blocked, heading to Catherby');
+            opened = await Banking.open({ stand: fallback, preferNearby: false, onWalkInterrupted, log });
+            if (!opened) return;
+        }
+        if (!opened) {
             if (strict) {
                 this.bot.stopStrictBankFailure('desert camp: Shantay chest is unreachable');
                 return;
@@ -1004,12 +1006,14 @@ export class BankCatch implements Task {
             this.bot.setStatus('bank: nearest bank');
             const banked = await Banking.bankNearest({
                 deposit,
+                onWalkInterrupted,
                 log,
                 afterDeposit: async () => {
                     await refreshRaw();
                 }
             });
             if (!banked) {
+                if (shouldYield()) return;
                 if (this.bot.woodcutCycle) {
                     this.bot.setStatus('Bank unreachable, retrying with logs in pack');
                     return;
@@ -1019,37 +1023,45 @@ export class BankCatch implements Task {
                 await this.bot.dropProducts();
                 return;
             }
-        } else {
-            if (strict) {
+        } else if (beforeOpen) {
+            const expected = beforeOpen.filter(item => !deposit(item.name ?? ''));
+            for (let attempt = 0; ; attempt++) {
                 if (!(await this.bot.waitBankReady(log))) {
                     this.bot.stopStrictBankFailure('desert camp: Shantay bank item list did not load');
                     return;
                 }
-                if (!(await Bank.backpackReady(beforeOpen!, log))) {
+                if (!(await Bank.backpackReady(beforeOpen, log))) {
                     this.bot.stopStrictBankFailure('desert camp: Shantay side backpack did not load');
                     return;
                 }
-            }
-            const bankGenerationBeforeDeposit = strict ? Bank.snapshotGeneration() : -1;
-            try {
-                await Bank.depositAllMatching(deposit, log);
-            } catch (error) {
-                if (this.bot.strictDesertCampBanking()) {
+                if (shouldYield()) return;
+                const generation = Bank.snapshotGeneration();
+                try {
+                    await Bank.depositAllMatching(deposit, log);
+                } catch (error) {
                     this.bot.stopStrictBankFailure(`desert camp: Shantay deposit failed: ${error instanceof Error ? error.message : String(error)}`);
                     return;
                 }
-                throw error;
-            }
-            if (strict) {
-                if (!(await Bank.backpackReady(expectedAfterDeposit!, log))) {
+                if (await Bank.backpackReady(expected, log)) {
+                    if (expected.length < beforeOpen.length && !(await Bank.waitSnapshotAfter(generation))) {
+                        this.bot.stopStrictBankFailure('desert camp: Shantay bank stock did not update after deposit');
+                        return;
+                    }
+                    break;
+                }
+                if (shouldYield()) return;
+                if (attempt > 0 || Bank.isOpen() || Bank.closePending() || reader.countDialogOpen()) {
                     this.bot.stopStrictBankFailure('desert camp: Shantay deposit did not produce the expected backpack');
                     return;
                 }
-                if (expectedAfterDeposit!.length < beforeOpen!.length && !(await Bank.waitSnapshotAfter(bankGenerationBeforeDeposit))) {
-                    this.bot.stopStrictBankFailure('desert camp: Shantay bank stock did not update after deposit');
+                log('desert camp: Shantay bank closed during deposit, reopening to check the backpack');
+                if (!(await this.bot.openScriptBank(log, onWalkInterrupted))) {
+                    if (!shouldYield()) this.bot.stopStrictBankFailure('desert camp: Shantay chest is unreachable');
                     return;
                 }
             }
+        } else {
+            await Bank.depositAllMatching(deposit, log);
             await refreshRaw();
         }
         if (strict) {
@@ -1065,7 +1077,8 @@ export class BankCatch implements Task {
             }
         }
         await this.bot.woodcutCycle?.withdrawCarrier();
-        if (!(await this.bot.healMinerAtBank(log))) return;
+        const withdrawnForHealing = await this.bot.healMinerAtBank(log);
+        if (withdrawnForHealing === false) return;
 
         const routePlan = this.bot.desertCampSupplyPlanAtOpenBank();
         if (routePlan && !routePlan.ok) {
@@ -1093,7 +1106,7 @@ export class BankCatch implements Task {
             await this.bot.topUpFishingBaitAtBank(log);
         }
 
-        if (this.bot.minerFoodEnabled() && !(await this.bot.topUpMinerFoodAtBank(log, reservedRouteSlots))) {
+        if (this.bot.minerFoodEnabled() && !(await this.bot.topUpMinerFoodAtBank(log, reservedRouteSlots, withdrawnForHealing))) {
             return;
         }
 
@@ -1892,9 +1905,7 @@ export class RestockFishingGear implements Task {
         if (!method) {
             return;
         }
-        this.bot.setFourTickTarget(null);
-        // 3-tick fly treats the knife + carrier log as fishing gear; the bank path and
-        // deposit-except-gear keep them alongside the rod and feathers.
+        this.bot.setFishingTickTarget(null);
         const gear = { gear: this.bot.fishingGearPieces() };
         const missing = this.bot.missingGearNames();
         const power = this.bot.isPowerMode();
@@ -1906,7 +1917,7 @@ export class RestockFishingGear implements Task {
         );
         const log = (m: string) => this.bot.log(`  ${m}`);
         const kitFallback = async (): Promise<boolean> => {
-            if (!this.bot.threeTickFlyMode() || this.bot.hasGear()) {
+            if (!this.bot.threeTickFishingMode() || this.bot.hasGear()) {
                 return false;
             }
             if (Bank.isOpen()) {
@@ -1922,7 +1933,7 @@ export class RestockFishingGear implements Task {
         };
 
         // 3-tick: chop the carrier log before the bank trip when a tree and axe are at hand.
-        if (this.bot.threeTickFlyMode() && !this.bot.hasCarrierLog() && this.bot.hasAxe()) {
+        if (this.bot.threeTickFishingMode() && !this.bot.hasCarrierLog() && this.bot.hasAxe()) {
             this.bot.setStatus('kit: chopping a carrier log');
             if (await this.bot.chopThreeTickLog(log)) {
                 this.bot.log('restock: carrier log chopped before banking');
@@ -2504,6 +2515,7 @@ export class Gather implements Task {
         }
         // After FleeCombat, don't walk back onto spiders while the hold is active.
         if (this.bot.shouldSuppressCampReentry()) {
+            if (process.env.RS2B0T_TARGET === 'nextgen') this.bot.setStatus('combat: waiting to return to camp');
             return false;
         }
 
@@ -2536,12 +2548,9 @@ export class Gather implements Task {
             // to ReturnToAnchor when we've wandered off (e.g. after bank / whirlpool flee).
             return !beyondLeash(this.bot, Game.tile(), 4);
         }
-        // Why: loc gather stays active near the anchor, so it logs "no trees/rocks" instead of idling silently.
-        // Why: it yields past leash plus slack so ReturnToAnchor can pull the bot back, the Draynor bank is only ~12 from the willows.
-        if (this.findRock() !== null) {
-            return true;
-        }
-        return !beyondLeash(this.bot, Game.tile(), 4);
+        if (!this.bot.awayFromGatherSpot()) return true;
+        if (this.bot.woodcutting() && this.bot.isNamedCamp()) return false;
+        return this.findRock() !== null;
     }
 
     private gasAt(t: Tile): boolean {
@@ -2806,16 +2815,14 @@ export class Gather implements Task {
                 );
                 return;
             }
-            // Scene-local query found nothing. Soft-home only when clearly off-camp
-            // (bank square / long wander), not the tight 8-tile disk (hunt thrash).
             const here = Game.tile();
-            const anchor = this.bot.getAnchor();
-            if (
-                here &&
-                shouldSoftHomeFromGatherMiss(anchor.distanceTo(here), this.bot.leashRadius())
-            ) {
-                this.bot.setStatus('fish: returning to camp');
-                await this.bot.walkHomeIfNeeded(m => this.bot.log(`  ${m}`));
+            const distance = here && this.bot.getAnchor().distanceTo(here);
+            const camp = this.bot.getLocation();
+            const returnHome = camp && !camp.sweep?.length
+                ? shouldWalkHomeToGatherAnchor(distance)
+                : shouldSoftHomeFromGatherMiss(distance, this.bot.leashRadius());
+            if (returnHome) {
+                await this.bot.walkHomeIfNeeded();
                 return;
             }
             const stop = this.bot.nextSweepStop();
@@ -2824,8 +2831,7 @@ export class Gather implements Task {
                 await Traversal.walkResilient(stop, { radius: 1, attempts: 2, timeoutMs: SWEEP_WALK_MS, log: m => this.bot.log(`  ${m}`) });
                 return;
             }
-            // Named: membership disk from home. Freeform: hunt from player/start.
-            if (this.bot.isNamedCamp()) {
+            if (camp) {
                 this.bot.setStatus(`fish: no spots in camp (r${this.bot.leashRadius()} of home)`);
             } else {
                 this.bot.setStatus(`fish: no spots within ${this.freeformHuntRadius()} of you/start`);
@@ -2865,7 +2871,15 @@ export class Gather implements Task {
         const startTile = target.tile();
         const key = keyOf(startTile);
 
-        // Why: a fresh interact cancels a leftover cast anim, so there is no need to wait it out before re-clicking.
+        const harpoon = this.bot.actionName() === 'Harpoon';
+        // Why: clicking again while the server follows a moved spot cancels its queued rolls.
+        if (harpoon && !this.bot.threeTickFishingMode() && reader.selfFaceEntity() === index) {
+            this.activeFishIndex = index;
+            if (!Game.animating()) {
+                await Execution.delayTicks(1);
+                return;
+            }
+        }
         const needsClick = !Game.animating() || this.activeFishIndex !== index;
         if (needsClick) {
             this.bot.setStatus(`${this.bot.actionName()} ${this.bot.targetName()} at ${startTile}`);
@@ -2877,7 +2891,16 @@ export class Gather implements Task {
                 return;
             }
 
-            await Execution.delayUntilTicks(() => Inventory.used() > before || Game.animating() || this.fishingBroken(index, startTile), 20);
+            const castStartedOrBroken = () => Inventory.used() > before || Game.animating() || this.fishingBroken(index, startTile);
+            const firstWait = harpoon ? 4 : 20;
+            const ready = await Execution.delayUntilTicks(castStartedOrBroken, firstWait);
+            if (!ready && harpoon) {
+                const spot = this.spotByIndex(index);
+                if (spot && spot.distance() <= 1 && this.bot.matchesSpot(spot.actions())) {
+                    await spot.interact(this.bot.actionName());
+                }
+                await Execution.delayUntilTicks(castStartedOrBroken, 20 - firstWait);
+            }
 
             const live = this.spotByIndex(index);
             if (live && WHIRLPOOL_IDS.has(live.id)) {
@@ -2898,7 +2921,7 @@ export class Gather implements Task {
                 return;
             }
             this.activeFishIndex = index;
-            this.bot.setFourTickTarget(index);
+            this.bot.setFishingTickTarget(index);
             if (Inventory.used() > before) {
                 if (await this.afterRollTickManip(() => this.reclickFish(index, startTile))) {
                     return;
@@ -2906,7 +2929,7 @@ export class Gather implements Task {
             }
         }
         // Bank trips clear the controller target; re-arm it even when the spot is already active.
-        this.bot.setFourTickTarget(index);
+        this.bot.setFishingTickTarget(index);
 
         for (let guard = 0; guard < 200; guard++) {
             if (this.fishingBroken(index, startTile)) {
@@ -3009,7 +3032,8 @@ export class Gather implements Task {
                 log: message => this.bot.log(`  ${message}`)
             });
             if (!reached) {
-                this.bot.log(`gather: could not approach ${this.bot.targetName()} @ ${tile} from ${here}`);
+                if (process.env.RS2B0T_TARGET === 'nextgen') this.bot.cooldown(keyOf(tile), 50);
+                this.bot.log(`gather: could not approach ${this.bot.targetName()} @ ${tile} from ${Tile.from(here)}`);
                 this.activeMineTile = null;
                 return;
             }

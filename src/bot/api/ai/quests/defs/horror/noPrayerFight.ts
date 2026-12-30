@@ -16,9 +16,9 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import { atCover, castFromCover } from '../../strikeCombat.js';
 import { leaveForSupplies } from './dungeon.js';
 import {
-    bestFood, castingGearReady, fightJunior, fightMother, FORM_ELEMENT, junior, MAGIC_TAB, mother, motherDown, summonBoss
+    castingGearReady, fightJunior, fightMother, FORM_ELEMENT, junior, MAGIC_TAB, mother, motherDown, summonBoss
 } from './fight.js';
-import { isBossFood } from './food.js';
+import { bestFood, isBossFood } from './food.js';
 import {
     besideBody, EAT_AT, elementSpell, MotherTurn, nearestBeside, NOOK, NOOK_MOUTH, type Element, type MotherAct, type MotherLook
 } from './noPrayer.js';

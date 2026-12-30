@@ -1,18 +1,20 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
-import { reader, type InvItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
+import { actions, reader, type InvItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
 import { Banking } from '#/bot/api/bank/Banking.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
+import { resetLiveCatalog } from '#/bot/api/market/catalog.js';
 import { Input } from '#/bot/input/Input.js';
 import BankSorter from '#/bot/scripts/BankSorter/BankSorter.js';
 
-afterEach(() => mock.restore());
+afterEach(() => { mock.restore(); resetLiveCatalog(); });
 
 function item(id: number, slot: number, count = 1): InvItemSnapshot {
     return { id, name: 'Key', slot, count, comId: 3214, ops: [null, null, null, null, 'Drop'] };
 }
 
-function fixture(quantities: number[], rejectedSlot = -1) {
+function fixture(quantities: number[], rejectedSlot = -1, noteId?: number) {
+    resetLiveCatalog();
     const sorter = new BankSorter();
     sorter['sort'] = false;
     sorter.bindLog(() => {});
@@ -31,28 +33,55 @@ function fixture(quantities: number[], rejectedSlot = -1) {
     spyOn(Bank, 'isOpen').mockImplementation(() => open);
     spyOn(Bank, 'waitReady').mockImplementation(async () => open);
     spyOn(Bank, 'backpackReady').mockImplementation(async () => open);
-    spyOn(Bank, 'setNoteMode').mockResolvedValue(undefined);
+    let noted = false;
+    spyOn(reader, 'varp').mockImplementation(id => id === 115 && noted ? 1 : 0);
+    spyOn(actions, 'ifButton').mockImplementation(id => { noted = id === 5386; return true; });
+    spyOn(reader, 'modals').mockImplementation(() => ({ main: 5292, side: open ? 5063 : -1, chat: -1 }));
+    spyOn(reader, 'bankSideSnapshotReady').mockReturnValue(true);
     spyOn(reader, 'inventorySize').mockReturnValue(28);
-    spyOn(reader, 'objCatalog').mockReturnValue(quantities.map((_, i) => ({
+    const catalog = quantities.map((_, i) => ({
         id: i + 1, name: 'Key', stackable: i + 1 === stackId, cost: 1,
         members: false, equippable: false, certlink: -1, certtemplate: -1
-    })));
+    }));
+    if (noteId) catalog.push({ ...catalog[0], id: noteId, stackable: true, certlink: 1, certtemplate: 799 });
+    spyOn(reader, 'objCatalog').mockReturnValue(catalog);
     spyOn(reader, 'inventorySnapshotReady').mockReturnValue(true);
     spyOn(reader, 'bankComId').mockImplementation(() => open ? 1 : -1);
     spyOn(reader, 'bankSideItems').mockImplementation(() => [...pack.values()]);
     spyOn(reader, 'inventory').mockImplementation(() => [...pack.values()]);
-    spyOn(reader, 'bankItems').mockImplementation(() => [...bank].filter(([, n]) => n > 0).map(([id, n], i) => item(id, i, n)));
-    spyOn(Bank, 'withdrawLoad').mockImplementation(async id => {
+    spyOn(reader, 'bankItems').mockImplementation(() => [...bank].filter(([, n]) => n > 0).map(([id, n], i) => ({
+        ...item(id, i, n), ops: ['Withdraw-All', 'Withdraw-X']
+    })));
+    const withdraw = (key: number, requested: number) => {
         if (!open) throw new Error('withdraw while closed');
-        const key = Number(id);
-        let n = bank.get(key) ?? 0;
+        const held = noted && key === 1 && noteId ? noteId : key;
+        const available = bank.get(key) ?? 0;
+        let n = Math.min(available, requested);
+        const stack = held === stackId || held === noteId;
+        const carried = [...pack.values()].find(item => item.id === held);
+        if (stack && carried) {
+            pack.set(carried.slot, item(held, carried.slot, carried.count + n));
+            n = 0;
+        }
         for (let slot = 0; slot < 28 && n > 0; slot++) {
             if (pack.has(slot)) continue;
-            const amount = key === stackId ? n : 1;
-            pack.set(slot, item(key, slot, amount));
+            const amount = stack ? n : 1;
+            pack.set(slot, item(held, slot, amount));
             n -= amount;
         }
-        bank.set(key, n);
+        bank.set(key, available - Math.min(available, requested) + n);
+    };
+    let prompt: number | null = null;
+    spyOn(Input, 'invButton').mockImplementation((id, _slot, _com, op) => {
+        if (op === 1) withdraw(id, Infinity);
+        else prompt = id;
+        return true;
+    });
+    spyOn(reader, 'countDialogOpen').mockImplementation(() => prompt !== null);
+    spyOn(actions, 'answerCountDialog').mockImplementation(count => {
+        if (prompt === null) return false;
+        withdraw(prompt, count);
+        prompt = null;
         return true;
     });
     spyOn(Bank, 'close').mockImplementation(async () => { loads.push(pack.size - 1); open = false; return true; });
@@ -102,8 +131,31 @@ test('leaves a full backpack alone', async () => {
     const f = fixture([5]);
     for (let slot = 1; slot < 28; slot++) f.pack.set(slot, item(99, slot));
     expect(await f.run()).toBe(0);
-    expect(Bank.withdrawLoad).not.toHaveBeenCalled();
+    expect(f.bank.get(1)).toBe(5);
     expect(f.clicks).toEqual([]);
+});
+
+test('drops a whole bank stack as one note alongside unnoteable junk', async () => {
+    const f = fixture([80, 2], -1, 101);
+    f.pack.set(5, item(1, 5));
+    expect(await f.run()).toBe(82);
+    expect(f.clicks.flat()).toEqual([1, 2, 3]);
+    expect([...f.pack.values()]).toEqual([item(99, 0), item(1, 5)]);
+    expect([...f.bank.values()]).toEqual([0, 0]);
+});
+
+test('leaves banked junk alone when its notes would merge with carried notes', async () => {
+    const f = fixture([80, 2], -1, 101);
+    f.pack.set(1, item(101, 1, 7));
+    expect(await f.run()).toBe(2);
+    expect(f.bank.get(1)).toBe(80);
+    expect(f.pack.get(1)).toEqual(item(101, 1, 7));
+});
+
+test('a refused note drop leaves the whole stack out of the total', async () => {
+    const f = fixture([80, 2], 1, 101);
+    expect(await f.run()).toBe(2);
+    expect(f.pack.get(1)).toEqual(item(101, 1, 80));
 });
 
 test('reopens the bank after the final load when sorting is enabled', async () => {

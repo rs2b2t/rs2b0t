@@ -64,6 +64,11 @@ function full(client: ReturnType<typeof fakeClient>, comId: number): void {
     client.invUpdateState.set(comId, { generation, fullGeneration: generation, transmitting: true });
 }
 
+function partial(client: ReturnType<typeof fakeClient>, comId: number): void {
+    const previous = client.invUpdateState.get(comId)!;
+    client.invUpdateState.set(comId, { ...previous, generation: previous.generation + 1, transmitting: true });
+}
+
 async function packet(client: ReturnType<typeof fakeClient>, ptype: ServerProt): Promise<void> {
     client.packets.push(ptype);
     expect(await client.tcpIn()).toBe(true);
@@ -140,6 +145,24 @@ describe('bank snapshot packet generations', () => {
         expect(reader.bankSideSnapshotReady()).toBe(true);
     });
 
+    test('partial updates to a full bank and backpack stay ready after reopening', async () => {
+        installBankInterfaces();
+        const client = fakeClient();
+        attach(client);
+        await packet(client, ServerProt.IF_OPENMAIN_SIDE);
+        for (const id of [101, 201]) {
+            full(client, id);
+            partial(client, id);
+        }
+        expect(reader.bankSideSnapshotReady()).toBe(true);
+        await packet(client, ServerProt.IF_CLOSE);
+        await packet(client, ServerProt.IF_OPENMAIN_SIDE);
+
+        expect(reader.bankSideSnapshotReady()).toBe(true);
+        expect(reader.bankSnapshotReady()).toBe(true);
+        expect(reader.bankSnapshotGeneration()).toBe(2);
+    });
+
     test('stopped transmission still requires a new full after reopen', async () => {
         installBankInterfaces();
         const client = fakeClient();
@@ -155,6 +178,11 @@ describe('bank snapshot packet generations', () => {
         client.invUpdateState.set(201, { generation: side.generation + 1, fullGeneration: 0, transmitting: false });
         await packet(client, ServerProt.IF_CLOSE);
         await packet(client, ServerProt.IF_OPENMAIN_SIDE);
+        expect(reader.bankSnapshotReady()).toBe(false);
+        expect(reader.bankSideSnapshotReady()).toBe(false);
+
+        partial(client, 101);
+        partial(client, 201);
         expect(reader.bankSnapshotReady()).toBe(false);
         expect(reader.bankSideSnapshotReady()).toBe(false);
 

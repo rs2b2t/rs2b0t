@@ -1,8 +1,16 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { reader, type InvItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
+import { Bank } from '#/bot/api/bank/Bank.js';
+import { Banking } from '#/bot/api/bank/Banking.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { MINING_LOCATIONS } from '#/bot/data/miningLocations.js';
+import { DirectNavigator } from '#/bot/event/webwalk/DirectNavigator.js';
+import { Navigator } from '#/bot/event/webwalk/Navigator.js';
+import { WalkExecutor } from '#/bot/event/webwalk/WalkExecutor.js';
 import { Input } from '#/bot/input/Input.js';
+import { RandomEvents } from '#/bot/runtime/randomevents/RandomEvents.js';
 import { ScriptRegistry } from '#/bot/runtime/ScriptRegistry.js';
 import GatheringBot from '#/bot/scripts/GatheringBot/GatheringBot.js';
 import { BankCatch, DropProduct } from '#/bot/scripts/GatheringBot/GatheringBotTasks.js';
@@ -146,6 +154,63 @@ test('bank mode still sends a full ore inventory to the bank', () => {
     const { bot } = fixture(['Rune pickaxe', ...Array<string>(27).fill('Iron ore')]);
     bot['powerMode'] = false;
     expect(new BankCatch(bot).validate()).toBe(true);
+});
+
+test.each(['camp', 'nearest'])('a mime during the %s bank walk keeps the Rimmington iron haul for retry', async route => {
+    const { bot, state } = fixture(['Rune pickaxe', ...Array<string>(27).fill('Iron ore')]);
+    bot['powerMode'] = false;
+    const mine = MINING_LOCATIONS.find(loc => loc.name === 'Rimmington Mine')!;
+    bot['location'] = mine;
+    bot['anchor'] = mine.spot;
+    const task = new BankCatch(bot);
+    const handling = RandomEvents.handling;
+    const outcome = WalkExecutor.lastOutcome;
+    let here = { ...mine.spot };
+    spyOn(reader, 'worldTile').mockImplementation(() => here);
+    spyOn(reader, 'locs').mockReturnValue([]);
+    if (route === 'nearest') spyOn(bot, 'openScriptBank').mockResolvedValue(false);
+    spyOn(Navigator, 'findPath').mockResolvedValue({ ok: false, reason: 'unreachable', expanded: 1 });
+    spyOn(Traversal, 'walkTo').mockImplementation(async () => {
+        here = { x: 2008, z: 4762, level: 0 };
+        RandomEvents.handling = RandomEvents.detect()?.kind === 'mime';
+        WalkExecutor.lastOutcome = 'unreachable';
+        return false;
+    });
+    spyOn(DirectNavigator, 'walkTo').mockResolvedValue(false);
+    spyOn(WalkExecutor, 'tryNearbyDoor').mockResolvedValue(false);
+    spyOn(WalkExecutor, 'probeDest').mockResolvedValue({ ok: false, terminal: null });
+    spyOn(Execution, 'delayTicks').mockResolvedValue();
+    state.confirm = () => {};
+    try {
+        await task.execute();
+        expect(RandomEvents.handling).toBe(true);
+        expect(WalkExecutor.lastOutcome).toBe('interrupted');
+        expect(Traversal.walkTo).toHaveBeenCalledTimes(1);
+        expect(Input.heldOp).not.toHaveBeenCalled();
+
+        RandomEvents.handling = false;
+        here = mine.spot;
+        expect(task.validate()).toBe(true);
+        spyOn(bot, 'openScriptBank').mockResolvedValue(true);
+        spyOn(Bank, 'depositAllMatching').mockImplementation(async match => {
+            state.items = state.items.filter(item => !match(item.name ?? '', item.id));
+        });
+        await task.execute();
+        expect(bot['banked']).toBe(27);
+        expect(state.items.map(item => item.name)).toEqual(['Rune pickaxe']);
+    } finally {
+        RandomEvents.handling = handling;
+        WalkExecutor.lastOutcome = outcome;
+    }
+});
+
+test('unreachable banks still fall back to dropping the ore when no event interrupted travel', async () => {
+    const { bot, state } = fixture(['Rune pickaxe', ...Array<string>(27).fill('Iron ore')]);
+    bot['powerMode'] = false;
+    spyOn(Banking, 'open').mockResolvedValue(false);
+    await new BankCatch(bot).execute();
+    expect(state.items.map(item => item.name)).toEqual(['Rune pickaxe']);
+    expect(state.batches.map(batch => batch.length)).toEqual([27]);
 });
 
 test('a power miner with no ore space enters supply handling instead of stalling', () => {

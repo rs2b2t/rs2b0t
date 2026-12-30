@@ -52,6 +52,7 @@ const capabilities = call('snapshot');
 contextBridge.exposeInMainWorld('rs2b0tDesktopStorage', {
     getItem: key => snapshot.version >= 0 && key.startsWith('rs2b0t:') && key.includes(':set:') ? snapshot.data[key] ?? null : call('getItem', key),
     ...(capabilities?.getItems && { getItems: keys => call('getItems', keys) }),
+    ...(capabilities?.questPeers && { exchangeQuestPeers: message => ipcRenderer.invoke('rs2b0t-quest-peers', message) }),
     setItem: (key, value) => call('setItem', key, value),
     removeItem: key => call('removeItem', key),
     keys: () => snapshot.version >= 0 ? Object.keys(snapshot.data) : call('keys'),
@@ -59,7 +60,7 @@ contextBridge.exposeInMainWorld('rs2b0tDesktopStorage', {
     subscribe: callback => { listeners.add(callback); }
 });
 
-if (typeof process !== 'undefined' && process.isMainFrame) {
+if (typeof process !== 'undefined' && (process.isMainFrame || (location.port === '18889' && location.pathname === '/multibox.html'))) {
     contextBridge.exposeInMainWorld('rs2b0tProfileKeys', {
         read: id => ipcRenderer.invoke('rs2b0t-profile-key', 'read', id),
         write: (id, encoded) => ipcRenderer.invoke('rs2b0t-profile-key', 'write', id, encoded),

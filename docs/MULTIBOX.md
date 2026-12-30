@@ -8,6 +8,9 @@ full speed while that tab is visible.
 
 `multibox.html` locally, or `/rs2b0t/wall` on the hosted build.
 
+Run `sh tools/b0t-multi.sh 1` for OG or `sh tools/b0t-multi.sh 1 nextgen` for NextGen.
+See [Live WALL](how-to/run-the-live-wall.md) for game switching and saved logins.
+
 Run `sh tools/b0t-multi.sh 3` to open three numbered Electron walls. Each has
 its own renderer and startup queue. They share one client build, local proxy,
 login queue, and saved profile vault. The launcher distributes four concurrent
