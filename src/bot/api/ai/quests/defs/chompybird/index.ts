@@ -4,15 +4,18 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
-import { kitWanted } from '../fightarena/index.js';
+import { FC_ID } from '../familycrest/areas.js';
+import { AFTER_HORROR_KEEP, kitWanted } from '../fightarena/index.js';
 import { wearKit } from '../fightarena/legs.js';
+import { SC_ID } from '../scorpcatcher/areas.js';
 import {
     ANY_BELLOWS,
     CB_ID,
     CB_NAME,
     CB_NPC,
     CB_STAGE,
-    CB_TILE
+    CB_TILE,
+    inCave
 } from './areas.js';
 import { arrowStep, feathersNeeded, walkTo } from './arrows.js';
 import { settleScene } from '../../exec/prompts.js';
@@ -304,7 +307,9 @@ function warnReadiness(): string | null {
 export const chompybird: QuestModule = {
     record: questRecord('chompybird'),
     bank: CB_TILE.YANILLE_BANK,
+    travelArea: tile => inCave(tile) ? 'rantzCave' : 'unknown',
     ownsInventory: true,
+    fullBankKeep: [...AFTER_HORROR_KEEP, SC_ID.JAIL_KEY, SC_ID.DUSTY_KEY, FC_ID.ANTIPOISON_2],
     readProgress: readChompyProgress,
     warnReadiness,
     decide

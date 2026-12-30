@@ -3,7 +3,7 @@ import { reader } from '../../adapter/ClientAdapter.js';
 import { Navigator } from '../../event/webwalk/Navigator.js';
 import { DirectNavigator } from '../../event/webwalk/DirectNavigator.js';
 import { WalkExecutor, type WalkOptions } from '../../event/webwalk/WalkExecutor.js';
-import { advance, initialLadderState, judgeProbe, pickUnstickStep, type LadderState, type LastOutcome } from '../../event/webwalk/walkLadder.js';
+import { advance, initialLadderState, judgeProbe, pickUnstickStep, type LadderState, type LastOutcome, type ProbeResult } from '../../event/webwalk/walkLadder.js';
 import { isArrived, walkChebyshev } from '../../event/webwalk/geometry/arrival.js';
 import { Reachability } from '../../event/webwalk/geometry/Reachability.js';
 import { EventSignal } from '../execution/EventSignal.js';
@@ -18,6 +18,8 @@ import { recoverBoatFare } from './karamjaRecovery.js';
  */
 export interface WalkResilientOptions {
     radius: number;
+    sustainAfterFirstClick?: boolean;
+    interruptDuringEventHandling?: boolean;
     attempts?: number;
     timeoutMs?: number;
     sceneRadius?: number;
@@ -123,17 +125,22 @@ export const Traversal = {
         let state: LadderState = initialLadderState(dist());
         let lastOutcome: LastOutcome = null;
         let unstickDir = 0;
-        let lastProbeTerminal: WorldTile | null = null;
+        let doorRetryAt: number | undefined;
+        let lastProbe: ProbeResult | null = null;
         let lastLoggedAt = performance.now();
 
         for (let iter = 0; iter < 100_000; iter++) {
             await Sustain.run();
-            if (EventSignal.pending()) {
+            if (EventSignal.pending({ includeHandling: opts.interruptDuringEventHandling ?? false })) {
                 log('walk interrupted by a runtime event — yielding to the runtime');
                 WalkExecutor.lastOutcome = 'interrupted';
                 return false;
             }
 
+            if (doorRetryAt !== undefined && Date.now() < doorRetryAt && !withinRadius()) {
+                await Execution.delayTicks(1);
+                continue;
+            }
             const interrupted = lastOutcome === 'interrupted';
             const { action, state: next } = advance(state, { curDist: dist(), withinRadius: withinRadius(), interrupted, lastOutcome });
             state = next;
@@ -160,6 +167,7 @@ export const Traversal = {
             if (action.kind === 'baked') {
                 await Traversal.walkTo(dest, {
                     radius,
+                    ...(opts.sustainAfterFirstClick && { sustainAfterFirstClick: true }),
                     timeoutMs: bakedTimeout,
                     log,
                     ...(useTeleportCatalog !== undefined ? { useTeleportCatalog } : {}),
@@ -195,10 +203,14 @@ export const Traversal = {
                 lastOutcome = null;
             } else if (action.kind === 'verify') {
                 const probe = await WalkExecutor.probeDest(dest, maxBudget);
-                const outcome = judgeProbe(lastProbeTerminal, probe);
-                if (probe.ok && probe.terminal) {
-                    lastProbeTerminal = probe.terminal;
+                if (probe.doorRetryAt !== undefined && doorRetryAt === undefined) {
+                    doorRetryAt = probe.doorRetryAt;
+                    log('walkResilient: retrying once after the route door cooldown');
+                    lastOutcome = null;
+                    continue;
                 }
+                const outcome = judgeProbe(lastProbe, probe);
+                if (probe.ok && probe.terminal) lastProbe = probe;
                 log(`walkResilient: verify probe ${outcome === 'probe-dead' ? 'dead' : `fresh (terminal ${probe.terminal!.x},${probe.terminal!.z})`}`);
                 lastOutcome = outcome;
             } else if (action.kind === 'unreachable') {

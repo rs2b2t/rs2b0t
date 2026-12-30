@@ -20,6 +20,7 @@ const MONKEYBARS_APPROACH = new Tile(3121, 9964, 0);
 const MIN_AGILITY = 15; // required to swing across the monkey bars
 
 const FALLBACK_FOOD = 'Lobster';
+const EAT_AT_HP = 8;
 
 const RESTOCK_DUNGEON = 'Dungeon ladder (out of food)';
 const RESTOCK_DEATH = 'After death only';
@@ -329,9 +330,11 @@ class EatFood implements Task {
     constructor(private bot: EdgevilleMonkeyBars) {}
 
     private needEat(): boolean {
+        const maxHp = Skills.level('hitpoints');
         return shouldEatToUseFood({
             hp: Skills.effective('hitpoints'),
-            maxHp: Skills.level('hitpoints'),
+            maxHp,
+            minHp: Math.min(EAT_AT_HP, maxHp - 1),
             heal: foodHealAmount(this.bot.foodName),
             foodCount: foodCount(this.bot.foodName)
         });
@@ -354,7 +357,7 @@ class EatFood implements Task {
             }
             const before = Skills.effective('hitpoints');
             await food.interact('Eat');
-            if (await Execution.delayUntil(() => Skills.effective('hitpoints') > before, 3000)) {
+            if (await Execution.delayUntilTicks(() => Skills.effective('hitpoints') > before, 2)) {
                 this.bot.countEat();
                 if (this.needEat()) await Execution.delayTicks(3);
             }
