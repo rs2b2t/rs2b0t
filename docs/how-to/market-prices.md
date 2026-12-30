@@ -43,3 +43,9 @@ Outside purchases can lift the ask. They never raise the bid. The higher of the 
 MarketMaker checks for updates every five seconds between trades. If a queued sale changes price, the buyer must request a fresh quote. An open trade keeps its price. A running script keeps its last prices if the feed fails or is more than five minutes old. On restart, a stale feed restores matching baseline prices without temporary adjustments. If the feed is missing, MarketMaker uses the saved book and logs a warning.
 
 To return to saved prices, stop MarketMaker, uncheck **Dynamic pricing** in **Edit parameters** and start it again. MarketMaker ignores learned prices and temporary adjustments while this is off. The scheduled helper exits without fetching data.
+
+## Stock-gated ads and price checks
+
+Advertisements show only sides the shop can trade: selling when stock is held, buying while below the stock cap. One-sided quotes use `18-x` or `x-22`. Customers can ask `pc iron ore` for the quote, current stock and stock cap.
+
+The live check runs `ENGINE_DIR=/path/to/engine bun e2e/marketmaker-features-live.ts --base http://localhost:8888`.

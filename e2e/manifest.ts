@@ -1086,6 +1086,7 @@ export const CASES: readonly Case[] = [
         harness: 'marketmaker-features-live.ts',
         covers: { scripts: ['MarketMaker'] },
         status: 'documented',
+        documentedIn: 'docs/how-to/market-prices.md',
         budgetMin: 10,
         env: { BUDGET_S: '600' },
         note: 'one MarketMaker advertises only stock-backed sells and below-cap buys (18-22, buy-x, x-sell) and answers pc with stock and cap'
