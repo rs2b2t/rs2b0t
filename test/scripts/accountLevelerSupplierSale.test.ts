@@ -1,13 +1,16 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { reader, type InvItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
+import { Bank } from '#/bot/api/bank/Bank.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
 import { resetLiveCatalog } from '#/bot/api/market/catalog.js';
 import { Trade } from '#/bot/api/trade/Trade.js';
+import { BotHost } from '#/bot/runtime/BotHost.js';
+import AccountLeveler from '#/bot/scripts/AccountLeveler/AccountLeveler.js';
 import * as supplies from '#/bot/scripts/AccountLeveler/economySupplies.js';
 import { SEERS_MARKET_STAND } from '#/bot/scripts/AccountLeveler/market.js';
-import { cashDecision, cashSaleItem, emptyMemory } from '#/bot/scripts/AccountLeveler/planner.js';
+import { cashDecision, cashSaleItem, emptyMemory, enabledSkills, planNext } from '#/bot/scripts/AccountLeveler/planner.js';
 import { MarketSeller } from '#/bot/scripts/AccountLeveler/marketSeller.js';
 
 const initialLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
@@ -29,17 +32,24 @@ function catalog() {
         row(199, 'Herb'), row(200, 'Herb', true, 199), row(207, 'Herb'), row(208, 'Herb', true, 207),
         row(383, 'Raw shark'), row(384, 'Raw shark', true, 383),
         row(536, 'Dragon bones'), row(537, 'Dragon bones', true, 536),
+        row(453, 'Coal'), row(454, 'Coal', true, 453),
         row(556, 'Air rune', true), row(886, 'Steel arrow', true), row(995, 'Coins', true), row(1526, 'Snake weed'), row(526, 'Bones')
     ]);
 }
 
-async function seller(item?: string, limit?: number) {
+function sellerScene() {
     catalog();
     Object.defineProperty(globalThis, 'location', { configurable: true, value: { host: 'localhost', search: '?world=1' } });
     spyOn(Game, 'ingame').mockReturnValue(true);
     spyOn(Game, 'tile').mockReturnValue(SEERS_MARKET_STAND);
-    spyOn(Inventory, 'used').mockReturnValue(0);
+    const pack: InvItemSnapshot[] = [];
+    spyOn(reader, 'inventory').mockReturnValue(pack);
     spyOn(Execution, 'delayUntil').mockImplementation(async check => Boolean(await check()));
+    return pack;
+}
+
+async function seller(item?: string, limit?: number) {
+    sellerScene();
     const bot = new MarketSeller(true, item, limit);
     bot.bindLog(() => {});
     await bot.onStart();
@@ -90,6 +100,86 @@ test.each([{ id: 556, name: 'air rune' }, { id: 886, name: 'steel arrow' }])('re
         expect(supplies.supplierSaleItems({ [name]: count })).toEqual(expected);
         expect(supplies.supplierSaleItems({ [name]: count, ['#' + id]: count })).toEqual(expected);
         expect(bot.dumpable([{ id, count }], true).map(row => row.count)).toEqual(offer ? [offer] : []);
+    }
+});
+
+test.each([
+    { banked: 6350, quantity: 5000 },
+    { banked: 11000, quantity: 10000 },
+    { banked: 133587, quantity: 10000 }
+])('cash recovery offers $quantity air runes in one trade with $banked banked', async ({ banked, quantity }) => {
+    catalog();
+    const bank = { 'air rune': banked, '#556': banked };
+    const s = { bankReady: true, stock: bank, bankStock: bank, seersWorld: true, levels: {}, quests: {}, target: 70, wilderness: false, now: 1000 };
+    const decision = cashDecision(s, emptyMemory());
+    if (decision.kind !== 'activity') throw new Error('Expected a market sale');
+    const { settings } = decision.plan;
+    expect(settings).toEqual({ supplierOnly: true, item: 'Air rune', quantity });
+    const bot = await seller(String(settings.item), Number(settings.quantity));
+    expect(bot.dumpable([{ id: 556, count: banked }], true)).toMatchObject([{ count: quantity }]);
+    expect(bot.saleGoods(bot.dumpable([{ id: 556, count: quantity }]))).toEqual(new Map([[556, quantity]]));
+});
+
+test.each([
+    { sale: 'cash', name: 'Air rune', bankId: 556, banked: 11000, id: 556, count: 10000 },
+    { sale: 'surplus', name: 'Coal', bankId: 453, banked: 1100, id: 454, count: 1000 }
+] as const)('the seller banks the $sale lot before the leveler stalls when an adjacent maker never opens trade', async ({ sale, name, bankId, banked, id, count }) => {
+    const surplus = sale === 'surplus';
+    const pack = sellerScene();
+    let now = 1_000_000;
+    spyOn(Date, 'now').mockImplementation(() => now);
+    spyOn(Game, 'sceneReady').mockReturnValue(true);
+    spyOn(Game, 'inCombat').mockReturnValue(false);
+    spyOn(Game, 'tile').mockReturnValue(SEERS_MARKET_STAND.translate(-1, 0));
+    spyOn(reader, 'players').mockReturnValue([{ index: 1, name: 'Seers Market', tile: SEERS_MARKET_STAND, distance: 1, inCombat: false, combatLevel: 3, faceEntity: -1 }]);
+    spyOn(reader, 'chat').mockReturnValue([]);
+    spyOn(reader, 'tradeOfferOpen').mockReturnValue(false);
+    spyOn(reader, 'tradeConfirmOpen').mockReturnValue(false);
+    const request = spyOn(Trade, 'request').mockResolvedValue(true);
+    spyOn(Execution, 'delayUntil').mockImplementation(async (check, timeout) => {
+        if (check()) return true;
+        now += timeout ?? 0;
+        return false;
+    });
+    spyOn(Execution, 'delay').mockImplementation(async ms => { now += ms; });
+
+    const leveler = new AccountLeveler();
+    leveler.bindLog(() => {});
+    const stock = { [name.toLowerCase()]: banked, ['#' + bankId]: banked };
+    const levels = Object.fromEntries(enabledSkills.map(skill => [skill, 70]));
+    const snapshot = { stock, bankStock: stock, bankReady: true, seersWorld: true, supplySeers: surplus, levels, quests: {}, target: 70, wilderness: false, now };
+    const decision = surplus ? planNext(snapshot, emptyMemory()) : cashDecision(snapshot, emptyMemory());
+    if (decision.kind !== 'activity') throw new Error('Expected a market sale');
+    const { plan } = decision;
+    if (surplus) expect(plan.id).toBe('sell-seers-surplus');
+    leveler['snapshot'] = () => snapshot;
+    leveler['phase'] = 'train';
+    leveler['session'].start(plan, now);
+    const child = surplus ? new MarketSeller() : new MarketSeller(true, name, count);
+    await leveler['activity'].start({ name: plan.script, description: plan.label, create: () => child }, plan.settings);
+    expect(child.dumpable([{ id: bankId, count: banked }], true)).toMatchObject([{ count }]);
+    pack.push({ id, count, name, slot: 0, comId: 3214, ops: [] });
+    spyOn(child, 'openBank').mockResolvedValue(true);
+    spyOn(Bank, 'depositAllMatching').mockImplementation(async match => {
+        if (match(name, id)) pack.length = 0;
+    });
+    spyOn(Bank, 'close').mockResolvedValue(true);
+    leveler['observe']();
+    const tick = BotHost.tickCount;
+    try {
+        for (let i = 0; i < 8 && leveler['phase'] === 'train'; i++) {
+            BotHost.tickCount++;
+            await leveler.loop();
+        }
+        expect(request.mock.calls.length).toBeGreaterThan(1);
+        expect(leveler['lastFailure']).toBeUndefined();
+        expect(now - snapshot.now).toBeLessThan(180000);
+        expect(pack).toHaveLength(0);
+        expect(leveler['session'].memory.cooldowns[plan.id]).toBeGreaterThan(now);
+        expect(leveler).toHaveProperty('phase', 'bank');
+    } finally {
+        BotHost.tickCount = tick;
+        leveler['activity'].stop();
     }
 });
 

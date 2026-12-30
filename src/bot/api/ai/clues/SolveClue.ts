@@ -1,4 +1,4 @@
-import { ITEMS_BY_NAME } from '../../../data/itemIndex.js';
+import { ITEMS_BY_ID, ITEMS_BY_NAME } from '../../../data/itemIndex.js';
 import { wearClueArmour } from './clueArmour.js';
 import { bus } from '../../events/EventBus.js';
 import type { PathPolicy } from '../../../event/webwalk/types.js';
@@ -31,7 +31,8 @@ import { withdrawHuntFood } from '#/bot/api/combat/hunting/food.js';
 import { foodCount, foodHealAmount, shouldEatToUseFood } from '#/bot/api/combat/food.js';
 import { Locs } from '#/bot/api/locs/Locs.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
-import { Equipment } from '#/bot/api/equipment/Equipment.js';
+import { Equipment, gearKey } from '#/bot/api/equipment/Equipment.js';
+import { ambiguousItemName } from '#/bot/api/market/catalog.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { ClueExecutor, trailWalkOpts } from '#/bot/api/ai/clues/ClueExecutor.js';
@@ -91,6 +92,7 @@ export interface SolveClueHost {
     pickFood?(target: number): void;
     foodName(): string;
     foodWithdraw(): number;
+    shouldRetreat?(): boolean;
     hardFoodTarget?: number;
     weaponName?(): string;
     rangedLoadout?(): GuardianRangedLoadout | undefined;
@@ -123,6 +125,12 @@ export function walkToBank(tile: NavPoint, log: (m: string) => void, policy?: Pa
         return walkAcrossKharazi(tile, 3, log);
     }
     return Traversal.walkResilient(tile, { ...opts, attempts: 6, timeoutMs: 300_000 });
+}
+
+interface TrailGear {
+    name: string;
+    key: string | number;
+    count: number;
 }
 
 export class SolveClue implements Task {
@@ -204,8 +212,7 @@ export class SolveClue implements Task {
 
     private abandonedClueId: number | null = null;
 
-    private strippedGear: string[] = [];
-    private strippedCounts = new Map<string, number>();
+    private strippedGear: TrailGear[] = [];
     private entranaStripped = false;
 
     private status = 'idle';
@@ -340,7 +347,7 @@ export class SolveClue implements Task {
         if (held !== null && this.trailWeapon === null) {
             const original = Equipment.items().find(i => i.slot === 3);
             this.trailWeapon = original?.name ?? this.host.weaponName?.() ?? '';
-            if (this.trailWeapon !== '' && (original || hard) && !this.strippedGear.includes(this.trailWeapon)) this.strippedGear.push(this.trailWeapon);
+            if (this.trailWeapon && (original || hard)) this.rememberGear(this.trailWeapon, original?.id);
         }
         if (held !== null) this.hardTrail = hard;
         const prepare = !this.bankedThisSolve && !this.initialBankVisited && heldClueScrollId() !== null ? this.host.prepareInitialBank : undefined;
@@ -412,8 +419,10 @@ export class SolveClue implements Task {
 
         this.status = 'solving';
         this.host.setStatus('solving clue trail');
-        let outcome = await ClueExecutor.solveHeldClue(m => this.host.log(`[clue] ${m}`),
-            () => this.entranaStripped && heldClueScrollId() !== null && !heldClueNeedsEntranaStrip(), this.host.rangedLoadout?.(), this.host.beforeStep, !this.host.retryAbandoned || this.retriedAbandonment);
+        const solve = () => ClueExecutor.solveHeldClue(m => this.host.log(`[clue] ${m}`),
+            () => this.entranaStripped && heldClueScrollId() !== null && !heldClueNeedsEntranaStrip(),
+            this.host.rangedLoadout?.(), this.host.beforeStep, !this.host.retryAbandoned || this.retriedAbandonment, this.host.shouldRetreat);
+        let outcome = await solve();
         if (outcome === 'supplies-needed') {
             this.bankedThisSolve = false;
             this.retreatPending = Game.inCombat();
@@ -421,8 +430,7 @@ export class SolveClue implements Task {
             if (await this.bankFirst()) {
                 this.retreatPending = false;
                 this.bankedThisSolve = true;
-                outcome = await ClueExecutor.solveHeldClue(m => this.host.log(`[clue] ${m}`),
-                    () => this.entranaStripped && heldClueScrollId() !== null && !heldClueNeedsEntranaStrip(), this.host.rangedLoadout?.(), this.host.beforeStep, !this.host.retryAbandoned || this.retriedAbandonment);
+                outcome = await solve();
             } else if (this.blockedKit === null) {
                 this.status = 'waiting for hard kit bank';
                 return;
@@ -479,7 +487,7 @@ export class SolveClue implements Task {
             this.status = 'event: yielding';
             return;
         }
-        if (this.trailWeapon && this.strippedGear.includes(this.trailWeapon) && !Equipment.contains(this.trailWeapon)) {
+        if (this.trailWeapon && this.strippedGear.some(piece => piece.name === this.trailWeapon) && !Equipment.contains(this.trailWeapon)) {
             const current = Equipment.items().find(i => i.slot === 3)?.name ?? 'none';
             this.host.log(`[clue] ${outcome}: restoring starting weapon '${this.trailWeapon}' (equipped: '${current}')`);
         }
@@ -530,35 +538,52 @@ export class SolveClue implements Task {
         this.host.log('[clue] trail complete');
     }
 
+    private rememberGear(name: string, id?: number, count = 1): void {
+        if (id === undefined && this.strippedGear.some(piece => piece.name === name)) return;
+        const key = id !== undefined && ambiguousItemName(name) ? id : gearKey(name);
+        const piece = this.strippedGear.find(item => item.key === key);
+        if (piece) piece.count = count;
+        else this.strippedGear.push({ name, key, count });
+    }
+
+    private finishRestoring(preserveTrail: boolean): void {
+        if (preserveTrail) {
+            for (const piece of this.strippedGear) piece.count = 1;
+        } else {
+            this.strippedGear = [];
+            this.trailWeapon = null;
+        }
+        this.restoring = false;
+        this.entranaStripped = false;
+    }
+
     private async restoreStrippedGear(preserveTrail = false): Promise<boolean> {
         this.restoring = !preserveTrail;
-        const count = (name: string): number => this.strippedCounts.get(name) ?? 1;
-        const equipped = (name: string): number => Equipment.items().find(i => i.name?.toLowerCase() === name.toLowerCase())?.count ?? 0;
-        const restored = (name: string): boolean => equipped(name) >= count(name);
-        for (const name of this.strippedGear) {
-            if (!restored(name) && equipped(name) + Inventory.count(name) >= count(name)) await Equipment.equip(name);
+        const equipped = ({ key }: TrailGear): number =>
+            Equipment.items().find(i => typeof key === 'number' ? i.id === key : i.name?.toLowerCase() === key.toLowerCase())?.count ?? 0;
+        const held = ({ key }: TrailGear): number => Inventory.count(key, 'unnoted');
+        const equip = ({ key }: TrailGear) => typeof key === 'number' ? Equipment.equipById(key) : Equipment.equip(key);
+        const restored = (piece: TrailGear) => equipped(piece) >= piece.count;
+        const needed = (piece: TrailGear) => piece.count - equipped(piece) - held(piece);
+        for (const piece of this.strippedGear) {
+            if (!restored(piece) && needed(piece) <= 0) await equip(piece);
         }
-        const want = this.strippedGear.filter(n => !restored(n));
+        const want = this.strippedGear.filter(piece => !restored(piece));
         if (want.length === 0) {
-            if (!preserveTrail) {
-                this.strippedGear = [];
-                this.trailWeapon = null;
-            }
-            this.restoring = false;
-            this.entranaStripped = false;
-            this.strippedCounts.clear();
+            this.finishRestoring(preserveTrail);
             return true;
         }
 
+        const names = want.map(piece => piece.name).join(', ');
         const bank = this.bankForTrail();
         if (!bank) {
-            this.host.log(`[clue] no bank nearby to reclaim ${want.join(', ')} — will retry after the next trail`);
+            this.host.log(`[clue] no bank nearby to reclaim ${names} — will retry after the next trail`);
             return false;
         }
 
         this.status = 'restoring gear';
         this.host.setStatus('clue: reclaiming stripped gear');
-        this.host.log(`[clue] reclaiming trail gear: ${want.join(', ')}`);
+        this.host.log(`[clue] reclaiming trail gear: ${names}`);
 
         if (!(await walkToBank(bank.tile, m => this.host.log(`  ${m}`), this.host.bankWalkPolicy))) {
             this.host.log('[clue] walk to the bank failed — gear stays banked, will retry');
@@ -569,38 +594,32 @@ export class SolveClue implements Task {
             return false;
         }
         if (!(await Bank.waitReady())) return false;
-        if (Inventory.free() < want.filter(n => Inventory.first(n) === null).length) {
-            await Bank.depositAllMatching((name, id) => !want.includes(name) && CLUE_DB[id] === undefined && CASKET_IDS[id] === undefined);
+        if (Inventory.free() < want.filter(piece => held(piece) === 0).length) {
+            const keep = new Set(want.map(piece => piece.key));
+            await Bank.depositAllMatching((name, id) => !keep.has(id) && !keep.has(name) && CLUE_DB[id] === undefined && CASKET_IDS[id] === undefined);
         }
-        for (const name of want) {
-            const needed = count(name) - equipped(name) - Inventory.count(name);
-            if (needed > 0) {
-                if (needed > 1) await Bank.withdrawX(name, needed);
-                else await Bank.withdraw(name, 'Withdraw-1');
-                if (!(await Execution.delayUntil(() => equipped(name) + Inventory.count(name) >= count(name), 2500))) return false;
-            }
+        for (const piece of want) {
+            const quantity = needed(piece);
+            if (quantity <= 0) continue;
+            await Bank.withdrawX(piece.key, quantity);
+            if (!(await Execution.delayUntil(() => needed(piece) <= 0, 2500))) return false;
         }
         if (!(await Bank.close()) || !(await Execution.delayUntil(() => !Bank.isOpen(), 3000))) return false;
 
-        for (const name of want) {
-            if (!restored(name) && Inventory.first(name) !== null) {
-                await Equipment.equip(name);
-                await Execution.delayUntil(() => restored(name), 2500);
+        for (const piece of want) {
+            if (!restored(piece) && held(piece) > 0) {
+                await equip(piece);
+                await Execution.delayUntil(() => restored(piece), 2500);
             }
         }
 
-        const missing = this.strippedGear.filter(n => !restored(n));
-        if (!preserveTrail) this.strippedGear = missing;
-        this.restoring = !preserveTrail && missing.length > 0;
+        const missing = this.strippedGear.filter(piece => !restored(piece));
         if (missing.length > 0) {
-            this.host.log(`[clue] could not re-equip ${missing.join(', ')} — will retry`);
+            if (!preserveTrail) this.strippedGear = missing;
+            this.host.log(`[clue] could not re-equip ${missing.map(piece => piece.name).join(', ')} — will retry`);
             return false;
         }
-        this.entranaStripped = false;
-        this.strippedCounts.clear();
-        if (!preserveTrail) {
-            this.trailWeapon = null;
-        }
+        this.finishRestoring(preserveTrail);
         return true;
     }
 
@@ -655,18 +674,17 @@ export class SolveClue implements Task {
             for (const item of worn) {
                 const name = item.name;
                 if (!name || EventSignal.pending()) return false;
-                const slot = ITEMS_BY_NAME.get(name.toLowerCase())?.[0]?.slot;
+                const slot = ITEMS_BY_ID.get(item.id)?.slot;
                 const conflictsWithWeapon = slot === 'lefthand' && this.trailWeapon &&
                     ITEMS_BY_NAME.get(this.trailWeapon.toLowerCase())?.some(piece => piece.twoHanded);
                 if (this.host.wearBestArmour && slot && slot !== 'righthand') {
-                    this.strippedGear = this.strippedGear.filter(old => ITEMS_BY_NAME.get(old.toLowerCase())?.[0]?.slot !== slot);
+                    this.strippedGear = this.strippedGear.filter(({ key }) =>
+                        (typeof key === 'number' ? ITEMS_BY_ID.get(key) : ITEMS_BY_NAME.get(key.toLowerCase())?.[0])?.slot !== slot);
                 }
-                if (!conflictsWithWeapon && (!this.hardTrail || !GUARDIAN_WEAPON_IDS.includes(item.id))
-                    && !this.strippedGear.some(n => n.toLowerCase() === name.toLowerCase())) {
-                    this.strippedGear.push(name);
+                if (!conflictsWithWeapon && (!this.hardTrail || !GUARDIAN_WEAPON_IDS.includes(item.id))) {
+                    this.rememberGear(name, item.id, item.count);
                 }
-                if (this.strippedGear.includes(name)) this.strippedCounts.set(name, item.count);
-                if (!(await Equipment.unequip(name))) return false;
+                if (!(await Equipment.unequip(item.id))) return false;
             }
             if (!(await openClueBank()) || !(await Bank.waitReady())) return false;
             await deposit();
@@ -779,16 +797,17 @@ export class SolveClue implements Task {
         }
 
         const weaponName = this.trailWeapon ?? this.host.weaponName?.() ?? '';
+        const weaponItem = this.strippedGear.find(piece => piece.name === weaponName)?.key ?? gearKey(weaponName);
         if (
             !this.hardTrail && !entranaStrip
-            && weaponNeeded(weaponName, Inventory.first(weaponName) !== null, Equipment.contains(weaponName))
+            && weaponNeeded(weaponName, Inventory.contains(weaponItem, 'unnoted'), Equipment.contains(weaponName))
         ) {
-            await Bank.withdraw(weaponName, 'Withdraw-1');
-            await Execution.delayUntil(() => Inventory.first(weaponName) !== null, 2500);
+            await Bank.withdrawX(weaponItem, 1);
+            await Execution.delayUntil(() => Inventory.contains(weaponItem, 'unnoted'), 2500);
         }
 
         if (this.hardTrail && !(await stockHardWeapon(entranaStrip, name => {
-            if (!this.strippedGear.includes(name)) this.strippedGear.push(name);
+            this.rememberGear(name);
         }, this.host.weaponName?.(), this.host.hardFoodTarget, this.host.rangedLoadout?.()))) {
             this.blockHardKit('could not stock guardian weapon');
             return false;
@@ -843,7 +862,7 @@ export class SolveClue implements Task {
         const puzzleSlots = puzzleId !== undefined && Inventory.countById(puzzleId) === 0 ? 1 : 0;
         if (this.hardTrail) {
             const reserved = (fetchingCoordTools ? COORD_TOOL_SLOTS : 0) + puzzleSlots;
-            const bankable = [...this.strippedGear, ...(puzzleId !== undefined ? ['Sextant', 'Watch', 'Chart'] : [])];
+            const bankable = [...this.strippedGear.map(piece => piece.name), ...(puzzleId !== undefined ? ['Sextant', 'Watch', 'Chart'] : [])];
             const optionalRunes = kit.runes.map(rune => rune.name)
                 .sort((a, b) => Number(b === 'Law rune') - Number(a === 'Law rune')).reverse();
             if (!(await stockHardSupplies(reserved, bankable, this.host.hardFoodTarget, optionalRunes))) {

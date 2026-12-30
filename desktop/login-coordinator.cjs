@@ -1,12 +1,17 @@
 const LOGIN_BATCH_SIZE = 4;
 const LOGIN_ATTEMPT_SPACING_MS = 1000;
 const LOGIN_BATCH_COOLDOWN_MS = 16000;
+const ADDRESS_BATCH_SIZE = 28;
+const ADDRESS_COOLDOWN_MS = 65000;
+const HEAD_GRACE_MS = 10000;
 
 class LoginCoordinator {
     constructor(options = {}) {
         this.permitsInBatch = 0;
         this.lastPermitAt = null;
         this.blockedUntil = 0;
+        this.addressAttempts = 0;
+        this.headWaitSince = null;
         this.queue = [];
         this.now = options.now ?? (() => performance.now());
         this.batchSize = options.batchSize ?? LOGIN_BATCH_SIZE;
@@ -40,24 +45,27 @@ class LoginCoordinator {
         }
 
         const now = this.readNow();
-        if (now === null || now < this.blockedUntil || this.queue[0] !== request) {
-            return false;
+        if (now === null || now < this.blockedUntil) return false;
+
+        if (this.lastPermitAt !== null) {
+            const idle = now - this.lastPermitAt;
+            if (idle >= ADDRESS_COOLDOWN_MS) this.addressAttempts = 0;
+            if (idle >= this.cooldownMs) this.permitsInBatch = 0;
+            if (this.addressAttempts >= ADDRESS_BATCH_SIZE || this.permitsInBatch >= this.batchSize || idle < this.spacingMs) return false;
         }
 
-        if (this.lastPermitAt !== null && now - this.lastPermitAt >= this.cooldownMs) {
-            this.permitsInBatch = 0;
-            this.lastPermitAt = null;
-        }
-
-        if (this.permitsInBatch >= this.batchSize) {
-            return false;
-        }
-        if (this.lastPermitAt !== null && now - this.lastPermitAt < this.spacingMs) {
-            return false;
+        if (this.queue[0] !== request) {
+            this.headWaitSince ??= now;
+            if (now - this.headWaitSince < HEAD_GRACE_MS) return false;
+            this.queue.shift();
+            this.headWaitSince = null;
+            if (this.queue[0] !== request) return false;
         }
 
         this.queue.shift();
+        this.headWaitSince = null;
         this.permitsInBatch++;
+        this.addressAttempts++;
         this.lastPermitAt = now;
         return true;
     }
@@ -73,6 +81,7 @@ class LoginCoordinator {
     cancel(request) {
         const index = this.queue.indexOf(request);
         if (index >= 0) {
+            if (index === 0) this.headWaitSince = null;
             this.queue.splice(index, 1);
         }
     }
@@ -83,8 +92,7 @@ class LoginCoordinator {
             return;
         }
         this.blockedUntil = Math.max(this.blockedUntil, now + delayMs);
-        this.permitsInBatch = 0;
-        this.lastPermitAt = null;
+        this.headWaitSince = null;
     }
 
     readNow() {

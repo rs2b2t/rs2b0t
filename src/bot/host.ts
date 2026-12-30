@@ -1,8 +1,8 @@
 import './panel/desktopStorage.js';
-import { TARGET, supportsWorldRouting } from '../client/config/target.js';
+import { LOGIN_REVISION, NEXTGEN_WALL, TARGET, supportsWorldRouting } from '../client/config/target.js';
 import { resolveNodeId, hostedWorld } from '../client/config/worlds.js';
 import { worldSelector } from './panel/WorldSelector.js';
-import { CLIENT_VERSION, ClientProt } from '../client/io/ClientProt.js';
+import { ClientProt } from '../client/io/ClientProt.js';
 import { actions, reader } from './adapter/ClientAdapter.js';
 import BotClient from './runtime/BotClient.js';
 import { BotHost } from './runtime/BotHost.js';
@@ -34,7 +34,7 @@ import { paintState } from './paint/paintLogic.js';
 import { BUILD_INFO, formatBuildInfo } from './runtime/buildInfo.js';
 import { boxId } from './runtime/box.js';
 import { watchFailureRepairs } from './runtime/QuestReports.js';
-import { ScriptUpdates } from './runtime/ScriptUpdates.js';
+import { ScriptUpdates, type ClientRelease } from './runtime/ScriptUpdates.js';
 
 export { BotClient, BotHost };
 
@@ -43,8 +43,7 @@ export function startWall(builtins: ScriptMeta[], file: string, runtime: string)
     ScriptRegistry.runtime = runtime;
     if (typeof document === 'undefined' || !document.getElementById('canvas')) return;
     const scriptUpdates = new ScriptUpdates(file, runtime, import.meta.url);
-    // Bots on a wall are same-origin iframes, so the shared collision pack lives on the top window; a standalone bot is its own top.
-    const navHost = (window.top ?? window) as Window & NavPoolHost;
+    const navHost = (NEXTGEN_WALL ? window.parent : window.top ?? window) as Window & NavPoolHost;
     setNavPackHost(navHost);
     Navigator.useWorkerPool(navHost);
 
@@ -93,6 +92,18 @@ export function startWall(builtins: ScriptMeta[], file: string, runtime: string)
 
     const panelRoot = document.getElementById('bot-panel');
     let panel: BotPanel | null = null;
+    const saveProfile = (ingame: boolean, name: string | undefined, state: string, release: ClientRelease) => {
+        history.replaceState({ ...history.state, wallUpdate: {
+            release, name, state, autoLogin: AutoRelogin.isAutoLogin(), ingame,
+            renderMode: RenderGate.mode, backgroundIntervalMs: RenderGate.backgroundIntervalMs
+        } }, '');
+        AutoRelogin.shutdown();
+    };
+    client.onGameCacheUpdate = login => {
+        const state = AutoRelogin.isPausedForReconnect() ? 'running' : ScriptRunner.state;
+        const name = state === 'running' || state === 'paused' ? ScriptRunner.meta?.name : panel?.selectedScriptName();
+        saveProfile(login, name, state, scriptUpdates.currentRelease);
+    };
     if (panelRoot) {
         panel = new BotPanel(panelRoot, BotHost, {
             enabled: () => RenderGate.enabled,
@@ -101,11 +112,7 @@ export function startWall(builtins: ScriptMeta[], file: string, runtime: string)
                 document.body.classList.toggle('rs2b0t-renderer-off', !enabled);
             }
         }, ScriptRunner, scriptUpdates, (release, name, state) => {
-            history.replaceState({ ...history.state, wallUpdate: {
-                release, name, state, autoLogin: AutoRelogin.isAutoLogin(), ingame: client.ingame,
-                renderMode: RenderGate.mode, backgroundIntervalMs: RenderGate.backgroundIntervalMs
-            } }, '');
-            AutoRelogin.shutdown();
+            saveProfile(client.ingame, name, state, release);
             window.location.reload();
         });
     }
@@ -139,7 +146,7 @@ export function startWall(builtins: ScriptMeta[], file: string, runtime: string)
         AutoRelogin.enable(update?.autoLogin ?? (params.get('autologin') === '1'), update?.ingame === true);
     }
 
-    if (update && panel && ScriptRegistry.ownsBuiltin(update.name)) {
+    if (update?.name && panel && ScriptRegistry.ownsBuiltin(update.name)) {
         panel.assignScript(update.name);
         if (update.state === 'running' || update.state === 'paused') {
             ScriptRunner.start(ScriptRegistry.get(update.name)!, update.state === 'paused');
@@ -151,8 +158,8 @@ export function startWall(builtins: ScriptMeta[], file: string, runtime: string)
         watchFailureRepairs(() => {
             const script = ['running', 'paused'].includes(ScriptRunner.state) ? ScriptRunner.meta?.name : controls.selectedScriptName();
             return script && ScriptRegistry.ownsBuiltin(script) ? { profile: boxId() || reader.localPlayerName() || 'standalone', script } : null;
-        }, async sources => {
-            await controls.reloadScript(sources);
+        }, async repairs => {
+            await controls.reloadScript(repairs);
             return { source: scriptUpdates.installedSource, build: scriptUpdates.build, runtime };
         });
     }
@@ -187,7 +194,7 @@ export function startWall(builtins: ScriptMeta[], file: string, runtime: string)
         renderGate: RenderGate,
         build: BUILD_INFO,
         // Why: the harnesses send cheats as raw packets, and CLIENT_CHEAT moved from 224 to 34 at revision 289, so the number comes off the bundle rather than being copied into every harness.
-        protocol: { version: CLIENT_VERSION, clientCheat: ClientProt.CLIENT_CHEAT },
+        protocol: { version: LOGIN_REVISION, clientCheat: ClientProt.CLIENT_CHEAT },
         diag: () => BotDiag.drain(),
         setRenderMode: (mode: RenderMode) => RenderGate.setMode(mode),
         setCredentials: (u: string, p: string) => AutoRelogin.setCredentials(u, p),

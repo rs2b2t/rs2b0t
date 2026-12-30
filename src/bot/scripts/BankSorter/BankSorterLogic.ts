@@ -8,13 +8,16 @@ export function droppableOf(found: readonly QuestJunkFinding[], armed: boolean):
 
 // Why: no name rule can separate a live quest item from a dead one, because that lives in the journal.
 export function questCategories(found: readonly QuestJunkFinding[]): Map<number, BankCategory> {
-    return new Map(found.map(f => [f.id, f.status === 'complete' ? 'questObsolete' : 'questLive']));
+    return new Map(found.map(f => [f.id, f.quest === null ? 'junk' : f.droppable ? 'questObsolete' : 'questLive']));
 }
 
 // Why: the live harness surfaces a bounded number of log lines per poll, so one line per item reads as silence.
 export function reportLine(found: readonly QuestJunkFinding[]): string {
-    const parts = found.map(f => `${f.name} (${f.quest}, ${f.status})`);
-    return `BankSorter: quest leftovers — ${parts.join('; ') || 'none'}`;
+    const parts = found.map(f => {
+        const source = f.quest ? ` (${f.quest}, ${f.status})` : '';
+        return `${f.name}${source} #${f.id} ${f.droppable ? 'drop' : 'keep'}`;
+    });
+    return `BankSorter: quest leftovers and junk | ${parts.join(' | ') || 'none'}`;
 }
 
 export function summaryLine(
@@ -26,7 +29,7 @@ export function summaryLine(
         `BankSorter: ${result.reason}`,
         `${result.moves} moves (${result.mode ?? 'none'})`,
         `${result.unmatched.length} unfiled`,
-        `${found.length} quest leftovers`,
+        `${found.filter(f => f.droppable).length} of ${found.length} item types eligible`,
         `${dropped} dropped`
     ].join(', ');
 }

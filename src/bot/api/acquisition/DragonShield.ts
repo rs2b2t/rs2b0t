@@ -13,7 +13,10 @@ export function dragonShieldWorn(): boolean {
     return Equipment.items().some(item => item.slot === 5 && item.id === DS_ID.SHIELD);
 }
 
-export async function replaceMissingDragonShield(bank: Tile, food: string, log: (s: string) => void, stop: (s: string) => void): Promise<boolean> {
+export async function replaceMissingDragonShield(
+    bank: Tile, food: string, log: (s: string) => void, stop: (s: string) => void,
+    unlock?: (log: (s: string) => void) => Promise<boolean>
+): Promise<boolean> {
     if (dragonShieldWorn() || Inventory.countById(DS_ID.SHIELD) > 0) return true;
     if (!await Bank.waitReady()) return false;
     if (Bank.countById(DS_ID.SHIELD) > 0) return true;
@@ -28,6 +31,7 @@ export async function replaceMissingDragonShield(bank: Tile, food: string, log: 
         return false;
     }
     if (!await Bank.close()) return false;
+    if (unlock && !await unlock(log)) return false;
     log('Collecting a replacement Dragonfire shield from Duke Horacio in Lumbridge Castle.');
     const walk = (tile: Tile) => Traversal.walkResilient(tile, { radius: 2, attempts: 4, timeoutMs: 300_000, log });
     if (!await walk(DS_NPC.DUKE)) {
@@ -43,6 +47,7 @@ export async function replaceMissingDragonShield(bank: Tile, food: string, log: 
         stop('Could not equip the Dragonfire shield from Duke Horacio.');
         return false;
     }
+    Execution.noteProgress();
     if (!await walk(bank) || !await Bank.openNearest('Bank booth', 'Use-quickly', log) || !await Bank.waitReady()) {
         stop('Could not finish restocking at the bank after collecting the Dragonfire shield.');
         return false;

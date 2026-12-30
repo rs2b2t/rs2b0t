@@ -5,9 +5,9 @@ import { HuntingBot, Parked } from '../../api/combat/hunting/HuntingBot.js';
 import { RANGE_STYLE_OPTIONS, parseRangeStyle } from '../../api/combat/CombatStyle.js';
 import { castsAvailable } from '../../api/combat/CombatStyleLogic.js';
 import { ARROWS, BOWS, STAFFS } from '../../api/combat/equipment.js';
-import { foodCount as foodCountIn, isFoodItem } from '../../api/combat/food.js';
+import { foodCount as foodCountIn, isEdibleFood } from '../../api/combat/food.js';
 import { eatSelectedFood, shouldEatNow } from '../../api/combat/eating.js';
-import { Equipment } from '../../api/equipment/Equipment.js';
+import { Equipment, gearKey } from '../../api/equipment/Equipment.js';
 import { EventSignal } from '../../api/execution/EventSignal.js';
 import { Execution } from '../../api/execution/Execution.js';
 import { Game, waitForPlayerTile } from '../../api/game/Game.js';
@@ -141,7 +141,7 @@ function ammoLeft(): number {
     return quiverCount() + Inventory.count(AMMO);
 }
 function needStyleSupplies(): boolean {
-    if (SITE === CAGED_GREATER_DEMONS && !Equipment.contains(WEAPON) && Inventory.first(WEAPON) === null) {
+    if (SITE === CAGED_GREATER_DEMONS && !Equipment.contains(WEAPON) && Inventory.first(gearKey(WEAPON), 'unnoted') === null) {
         return true;
     }
     if (STYLE === 'mage') {
@@ -214,7 +214,7 @@ function slotAction(drop: GroundItem | null): SlotAction {
 }
 
 function eatOnce(bot: JiveDemons): Promise<boolean> {
-    const food = Inventory.items().find(i => isFoodItem(i.name, FOOD_NAME));
+    const food = Inventory.items().find(i => isEdibleFood(i, FOOD_NAME));
     return eatSelectedFood(bot, food, 'bite');
 }
 
@@ -268,7 +268,7 @@ async function freeSlot(bot: JiveDemons): Promise<void> {
     if (action !== 'drop') {
         return;
     }
-    const food = Inventory.items().find(i => isFoodItem(i.name, FOOD_NAME));
+    const food = Inventory.items().find(i => isEdibleFood(i, FOOD_NAME));
     if (!food) {
         return;
     }
@@ -296,7 +296,7 @@ class GearEquip implements Task {
     constructor(private readonly bot: JiveDemons) {}
     private missing(): string | null {
         const wear = [WEAPON, STYLE === 'range' ? AMMO : ''];
-        return wear.find(n => n !== '' && !Equipment.contains(n) && Inventory.first(n) !== null) ?? null;
+        return wear.find(n => n !== '' && !Equipment.contains(n) && Inventory.first(gearKey(n), 'unnoted') !== null) ?? null;
     }
     validate(): boolean {
         return Date.now() >= this.retryAt && this.missing() !== null;

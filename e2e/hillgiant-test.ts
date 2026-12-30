@@ -94,10 +94,10 @@ try {
     console.log(`PASS 2/3 — re-entered the pit via the hut at ${JSON.stringify(await tile())}`);
 
     const fought = await page
-        .waitForFunction(() => ((globalThis as never as Api).rs2b0t.runner.ctx?.log ?? []).some(l => /attacking Giant|looted/i.test(l.msg)), undefined, { timeout: 180_000 })
+        .waitForFunction(() => ((globalThis as never as Api).rs2b0t.runner.ctx?.log ?? []).some(l => /attacking (?:Giant|Hill Giant)|looted/i.test(l.msg)), undefined, { timeout: 180_000 })
         .then(() => true).catch(() => false);
     await dump('after combat leg');
-    if (!fought) fail('never engaged a Giant in the pit');
+    if (!fought) fail('never engaged a Giant/Hill Giant in the pit');
 
     await page.evaluate(() => (globalThis as never as Api).rs2b0t.runner.stop('harness stop'));
     console.log('PASS 3/3 — HillGiant fetched the key, entered via the hut, and fought');

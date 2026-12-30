@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 
+import { resetHaroldPurse } from '#/bot/api/ai/quests/defs/deathplateau/harold.js';
 import { actions, reader } from '#/bot/adapter/ClientAdapter.js';
 import { BLURBERRY_BAR, DEATH_DICE_MAIN, DEATH_ITEM } from '#/bot/api/ai/quests/defs/deathplateau/areas.js';
 import { decide, DP_STAGE } from '#/bot/api/ai/quests/defs/deathplateau/index.js';
@@ -15,6 +16,7 @@ import { stubProps } from '../../../../lib/stubSingletons.js';
 
 const restores: (() => void)[] = [];
 afterEach(() => {
+    resetHaroldPurse();
     while (restores.length > 0) {
         restores.pop()?.();
     }
