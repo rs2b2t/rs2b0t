@@ -36,6 +36,11 @@ export class Npc implements Interactable, Locatable {
         return this.snap.inCombat;
     }
 
+    /** The NPC's current primary animation sequence id. */
+    get anim(): number {
+        return this.snap.anim;
+    }
+
     get health(): number {
         return this.snap.health;
     }

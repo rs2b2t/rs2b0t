@@ -1,4 +1,5 @@
 import ShadesOfMortton from './ShadesOfMortton/ShadesOfMortton.js';
+import MagicAxeHut, { MAGIC_AXE_HUT_SETTINGS } from './MagicAxeHut/MagicAxeHut.js';
 import CannonRanger, { CANNON_RANGER_SETTINGS } from './CannonRanger/CannonRanger.js';
 import { SHADES_SETTINGS } from './ShadesOfMortton/settings.js';
 import AutoGatherer, { SETTINGS as AUTO_GATHERER_SETTINGS } from './AutoGatherer/AutoGatherer.js';
@@ -821,6 +822,15 @@ builtins.push({
     tags: ['shades', 'mortton', 'firemaking', 'prayer', 'self-supplying'],
     settingsSchema: SHADES_SETTINGS,
     create: () => new ShadesOfMortton()
+});
+
+builtins.push({
+    name: 'MagicAxeHut',
+    description: 'Narrow melee XP camp fighter: the Wilderness magic axe hut, the Taverley Dungeon magic axes or the Waterfall Dungeon fire giants. A two-batch timer-clear prayer cycle keeps Ultimate Strength, Incredible Reflexes and Protect from Melee up without spending prayer points, with super attack/strength upkeep, minimum-of-melee style, and a continuous weapon-speed attack loop.',
+    category: 'Combat',
+    tags: ['combat', 'melee', 'magic-axe', 'prayer-flick', 'xp'],
+    settingsSchema: MAGIC_AXE_HUT_SETTINGS,
+    create: () => new MagicAxeHut()
 });
 
 builtins.push({

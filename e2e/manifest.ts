@@ -12,6 +12,15 @@ export const CASES: readonly Case[] = [
         note: 'Varrock West stocked with 3000 dragon bones: default settings (instant bank leg) proved 103 buried in 150 s (41.1 bones/min, 177k Prayer XP/hr, 4/4 instant trips); FAST_BANK=0 runs the confirmed route for a baseline.'
     },
     {
+        id: 'magic-axe-hut-live',
+        harness: 'magic-axe-hut-live.ts',
+        covers: { scripts: ['MagicAxeHut'] },
+        status: 'vetted',
+        provenAt: '43319ed2',
+        budgetMin: 20,
+        note: 'East Ardougne start with only a rune scimitar equipped and lobsters, super potions, prayer potions and a lockpick banked: provisions with the default 5 super potions, takes the Deserted Keep lever, picks the hut door and reports combat XP. Proven: 1139 combat XP in 3 min and a 2 min default-settings pass fighting at (3191,3958).'
+    },
+    {
         id: 'cannon-ranger-live',
         harness: 'cannon-ranger-live.ts',
         covers: { scripts: ['CannonRanger'] },
