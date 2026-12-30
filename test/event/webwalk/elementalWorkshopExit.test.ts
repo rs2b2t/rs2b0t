@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { describe, expect, test } from 'bun:test';
 import { gunzipSync } from 'fflate';
 
+import { SEERS_BANK, SMITHY, STAIRS_TOP } from '#/bot/api/ai/quests/defs/elementalworkshop/areas.js';
 import transports from '#/bot/event/webwalk/data/transports.json';
 import { loadDefaultNavEdges } from '#/bot/event/webwalk/loadTransportGraph.js';
 import { PathFinder } from '#/bot/event/webwalk/PathFinder.js';
@@ -41,6 +42,16 @@ test('the odd wall only offers the free outward crossing', () => {
 });
 
 describe.skipIf(!fs.existsSync(PACK))('Elemental Workshop banking route', () => {
+    test('the entry stands reach their side of the odd wall without a detour', () => {
+        const finder = new PathFinder(gunzipSync(fs.readFileSync(PACK)));
+        const wall = transports.find(row => row.locId === 3391)!;
+        expect(finder.findPath(SEERS_BANK, SMITHY).ok).toBe(true);
+        for (const [stand, side] of [[SMITHY, wall.to], [STAIRS_TOP, wall.from]]) {
+            const route = finder.findPath(stand, side, { maxExpansions: 500 });
+            expect(route.ok && route.cost).toBeLessThanOrEqual(1);
+        }
+    });
+
     test('a character left inside can climb out and reach Seers bank', () => {
         const finder = new PathFinder(gunzipSync(fs.readFileSync(PACK)));
         loadDefaultNavEdges(finder);

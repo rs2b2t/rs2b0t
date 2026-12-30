@@ -3,6 +3,7 @@ import { reader, type InvItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
 import { SolveClue, type SolveClueHost } from '#/bot/api/ai/clues/SolveClue.js';
 import { ClueExecutor } from '#/bot/api/ai/clues/ClueExecutor.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
+import { bus } from '#/bot/api/events/EventBus.js';
 import { Loc } from '#/bot/api/locs/Locs.js';
 import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
@@ -144,7 +145,7 @@ test('restores Entrana gear at the default bank without caller preparation', asy
     spyOn(ClueExecutor, 'solveHeldClue').mockImplementation(async () => { events.push('solve'); return 'abandon'; });
     const task = new SolveClue({ ...host, prepareInitialBank });
     task['bankedThisSolve'] = true;
-    task['strippedGear'] = ['Rune platebody'];
+    task['strippedGear'] = [{ name: 'Rune platebody', key: 'Rune platebody', count: 1 }];
     await task.execute();
     expect(events).toEqual(['solve', 'walk:3094,3493', 'open:3094,3493']);
 });
@@ -311,6 +312,41 @@ test.each([false, true])('AutoFighter retries and discards clues only when deleg
             expect(fighter.canLoot(3490, here)).toBe(false);
         }
     } finally {
+        fighter.disposeSubscriptions();
+    }
+});
+
+test.each([
+    { id: 3582, combatStyle: 'range', x: 3011, z: 3355 },
+    { id: 3614, combatStyle: 'mage', x: 2721, z: 3493 }
+])('delegated Guard training retains $id without retrying while Priest in Peril is not started', async ({ id, combatStyle, x, z }) => {
+    here = new Tile(x, z, 0);
+    pack = [{ ...clue, id, name: 'Clue scroll (medium)', ops: ['Read', 'Drop'] }];
+    spyOn(ClueExecutor, 'solveHeldClue').mockRestore();
+    spyOn(Game, 'ingame').mockReturnValue(true);
+    spyOn(reader, 'questStatuses').mockReturnValue([{ comId: 1, name: 'Priest in Peril', colour: 0xf80000 }]);
+    spyOn(Bank, 'close').mockImplementation(async () => { open = false; return true; });
+    const drop = spyOn(Input, 'heldOp').mockReturnValue(false);
+    const finish = mock();
+    const failure = mock();
+    const off = bus.on('activity.failure', failure);
+    const fighter = new AutoFighter();
+    fighter.bindLog(() => {});
+    fighter.bindFinish(finish);
+    fighter.settings = new SettingsBag({ target: 'Guard', combatStyle, solveClues: true, foodWithdraw: 0 });
+    try {
+        await fighter.onStart();
+        const task = fighter['solveClue']!;
+        await task.execute();
+        await task.execute();
+        expect(failure).not.toHaveBeenCalled();
+        expect(finish).toHaveBeenCalledWith('Clue retained for prerequisite training');
+        expect(events.filter(event => event === 'deposit')).toHaveLength(1);
+        expect(pack.map(item => item.id)).toContain(id);
+        expect(drop).not.toHaveBeenCalled();
+        expect(task.validate()).toBe(false);
+    } finally {
+        off();
         fighter.disposeSubscriptions();
     }
 });

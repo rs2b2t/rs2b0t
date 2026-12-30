@@ -142,6 +142,8 @@ export const KELI_PRINT: NpcStop = {
     npc: 'Lady Keli',
     anchor: PA_TILE.KELI,
     leash: 8,
+    // Why: another player's rope removes her for 100 ticks.
+    awayMs: 90_000,
     prefer: [
         'Heard of you? You are famous in RuneScape!',
         'What is your latest plan then?',
