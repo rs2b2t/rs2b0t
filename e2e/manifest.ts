@@ -12,6 +12,15 @@ export const CASES: readonly Case[] = [
         note: 'Varrock West stocked with 3000 dragon bones: default settings (instant bank leg) proved 103 buried in 150 s (41.1 bones/min, 177k Prayer XP/hr, 4/4 instant trips); FAST_BANK=0 runs the confirmed route for a baseline.'
     },
     {
+        id: 'gemcutter-bank-live',
+        harness: 'gemcutter-bank-live.ts',
+        covers: { scripts: ['GemCutter'] },
+        status: 'vetted',
+        provenAt: 'b6d08709',
+        budgetMin: 5,
+        note: 'Varrock West stocked with 1500 uncut sapphires and a chisel: default settings (instant bank leg, three-check empty confirmation) proved 496 cut in 90 s (330.5/min, 19/19 instant trips) against 361 (238.5/min) with FAST_BANK=0.'
+    },
+    {
         id: 'magic-axe-hut-live',
         harness: 'magic-axe-hut-live.ts',
         covers: { scripts: ['MagicAxeHut'] },
