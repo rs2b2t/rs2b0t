@@ -38,6 +38,11 @@ describe('parseWitchsHouseJournal', () => {
         expect(parseWitchsHouseJournal(text)?.stage).toBe(WH_STAGE.UNLOCKED_DOOR);
     });
 
+    test('the newer back-door page names the shed and no longer the magnet', () => {
+        const text = INTRO + '@dbl@I should avoid the @dre@witch@dbl@ to reach the shed with the @dre@ball';
+        expect(parseWitchsHouseJournal(text)?.stage).toBe(WH_STAGE.UNLOCKED_DOOR);
+    });
+
     test('the experiment is dead', () => {
         const text = INTRO + "@dbl@Now the @dre@shapeshifter@dbl@ is dead I should return the boy's @dre@ball";
         expect(parseWitchsHouseJournal(text)?.stage).toBe(WH_STAGE.DEFEATED);
@@ -47,6 +52,13 @@ describe('parseWitchsHouseJournal', () => {
         const text =
             INTRO
             + '@str@After puzzling through the strangely elaborate security|@str@system, and defeating a very strange monster, I returned|'
+            + "@str@the child's ball to him, and he thanked me for my help.||@red@QUEST COMPLETE!";
+        expect(parseWitchsHouseJournal(text)?.stage).toBe(WH_STAGE.COMPLETE);
+    });
+
+    test('the newer complete page', () => {
+        const text =
+            '@str@A small boy kicked his ball over the fence into the|@str@nearby garden, and I agreed to retrieve it for him.|'
             + "@str@the child's ball to him, and he thanked me for my help.||@red@QUEST COMPLETE!";
         expect(parseWitchsHouseJournal(text)?.stage).toBe(WH_STAGE.COMPLETE);
     });

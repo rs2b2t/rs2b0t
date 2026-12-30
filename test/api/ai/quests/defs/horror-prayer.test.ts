@@ -92,6 +92,13 @@ describe('the cavern fights\' prayer need', () => {
         expect(killTicks(66, false)!).toBeLessThan(killTicks(40, false)!);
         expect(killTicks(12, false)).toBeNull();
     });
+
+    // Why: `pvm_magic_damage` deals the mother the full maximum on a landed cast and rolls the junior's from 0.
+    test('the mother is priced on full hits and the junior on half', () => {
+        expect(killTicks(55, false)).toBe(124);
+        expect(fightPrayerNeed(55, 43, false)).toBe(41);
+        expect(killTicks(55, true)).toBe(178);
+    });
 });
 
 describe('the pre-fight top-up', () => {
@@ -131,16 +138,24 @@ describe('prayerKit', () => {
     });
 
     test('a short fight kit requests the extra brews after counting loose doses', () => {
-        const want = dosesFor(fightPrayerNeed(66, 43, true), 0, 43);
+        // Why: the kit fills the bar and prices the junior apart, and the mother alone fits a full bar at 66.
+        const junior = fightPrayerNeed(66, 43, true) - fightPrayerNeed(66, 43, false);
+        const want = dosesFor(43, 0, 43) + dosesFor(junior, 0, 43);
         expect(prayerKit(snap({ prayer: 0, bankIds: [[P1, 1], [P3, 1]] }), true, 43)).toMatchObject({
             prepareItems: [{ item: 'Prayer potion(3)', count: 1 + Math.ceil((want - 4) / 3) }]
         });
     });
 
     test('a fight asking more than the kit carries waits', () => {
-        const step = prayerKit(snap({ prayer: 0, magic: 13, bankIds: [[P4, 50]] }), false, 43);
-        expect(dosesFor(fightPrayerNeed(13, 43, false), 0, 43)).toBeGreaterThan(MAX_FIGHT_DOSES);
+        const step = prayerKit(snap({ prayer: 0, magic: 13, bankIds: [[P4, 50]] }), true, 43);
+        expect(dosesFor(fightPrayerNeed(13, 43, true), 0, 43)).toBeGreaterThan(MAX_FIGHT_DOSES);
         expect(step?.kind).toBe('wait');
+    });
+
+    test('the mother alone fits the kit at the lowest Magic that can hurt her', () => {
+        expect(prayerKit(snap({ prayer: 0, magic: 13, bankIds: [[P4, 50]] }), false, 43)).toMatchObject({
+            kind: 'withdraw', items: [{ id: P4, qty: 2 }]
+        });
     });
 
     test('an unread bank is scanned first', () => {

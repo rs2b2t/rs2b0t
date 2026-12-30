@@ -146,7 +146,7 @@ async function inflateOne(pick: number, log: (m: string) => void): Promise<boole
     return Execution.delayUntil(() => held(CB_ID.TOAD) > before, 12_000);
 }
 
-// Why: a placed toad lasts about 100 ticks and only 1 roll in 6 brings a chompy, so one toad per pool trip spends the run walking.
+// Why: a placed toad lasts about 100 ticks and only 1 roll in 5 brings a chompy, so one toad per pool trip spends the run walking.
 // Why: 3 is the ceiling; inflating a fourth lets one of the others hop away.
 
 /** Fill the pack with bait, up to the 3 the quest lets you carry. */
@@ -158,6 +158,10 @@ export async function catchToad(log: (m: string) => void): Promise<boolean> {
 }
 
 const baitPlaced = (): boolean => Npcs.query().name(CB_NAME.TOAD).within(16).exists();
+
+// Why: the server throws away a click that reaches it while the account is still delayed, so one lost Drop used to fail the whole step.
+const DROP_CLICKS = 3;
+const DROP_WAIT_MS = 3000;
 
 /** Put a bloated toad down in the clearing Rantz pointed at. */
 async function dropBait(log: (m: string) => void): Promise<boolean> {
@@ -173,17 +177,17 @@ async function dropBait(log: (m: string) => void): Promise<boolean> {
         log('not standing inside the bait clearing — the toad would be refused');
         return false;
     }
-    const toad = Inventory.items().find(i => i.id === CB_ID.TOAD);
-    if (!toad) {
-        return false;
-    }
     const before = held(CB_ID.TOAD);
-    // Why: `iop1` on a bloated toad is the quest's placement op, so Drop here puts it down in the clearing.
-    if (!(await toad.interact('Drop'))) {
-        return false;
+    let placed = false;
+    for (let click = 0; click < DROP_CLICKS && !placed; click++) {
+        // Why: `iop1` on a bloated toad is the quest's placement op, so Drop here puts it down in the clearing.
+        const toad = Inventory.items().find(i => i.id === CB_ID.TOAD);
+        if (!toad || !(await toad.interact('Drop'))) {
+            return false;
+        }
+        placed = await Execution.delayUntil(() => held(CB_ID.TOAD) < before, DROP_WAIT_MS);
+        await clearBox();
     }
-    const placed = await Execution.delayUntil(() => held(CB_ID.TOAD) < before, 8000);
-    await clearBox();
     return placed;
 }
 

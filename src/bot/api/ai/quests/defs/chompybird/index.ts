@@ -310,6 +310,8 @@ export const chompybird: QuestModule = {
     travelArea: tile => inCave(tile) ? 'rantzCave' : 'unknown',
     ownsInventory: true,
     fullBankKeep: [...AFTER_HORROR_KEEP, SC_ID.JAIL_KEY, SC_ID.DUSTY_KEY, FC_ID.ANTIPOISON_2],
+    // Why: the wolves and ogres hunt accounts below combat 128 and only ever melee; at Defence 1 a wolf costs 30 hitpoints without the prayer, and next to none with it.
+    pray: { protect: 'melee' },
     readProgress: readChompyProgress,
     warnReadiness,
     decide

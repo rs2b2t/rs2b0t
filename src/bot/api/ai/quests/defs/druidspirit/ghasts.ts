@@ -13,7 +13,7 @@ import { pickable, standBeside } from './camp.js';
 const GHAST = 'Ghast';
 
 /** Pear, stem and fungus all count; 3 of any of them fill a pouch. */
-const POUCH_ITEMS: readonly number[] = [NS_ID.PEAR, NS_ID.STEM, NS_ID.FUNGI];
+export const POUCH_ITEMS: readonly number[] = [NS_ID.PEAR, NS_ID.STEM, NS_ID.FUNGI];
 
 const harvestHeld = (): number => POUCH_ITEMS.reduce((sum, id) => sum + heldId(id), 0);
 
@@ -36,6 +36,11 @@ export async function bloomWithSickle(log: (m: string) => void): Promise<boolean
             continue;
         }
         if (!(await standBeside(log))) {
+            return false;
+        }
+        // Why: each cast costs prayer and a full pack is refused the pick, so the next decision makes room first.
+        if (Inventory.free() < 3 - harvestHeld()) {
+            log('no room in the pack for the harvest');
             return false;
         }
         const sickle = Inventory.items().find(i => i.id === NS_ID.SICKLE_BLESSED);

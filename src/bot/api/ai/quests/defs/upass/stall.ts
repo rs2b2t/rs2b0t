@@ -104,7 +104,8 @@ export async function stalledApproach(opts: StalledApproach): Promise<boolean> {
             const at = tileNow();
             idle = at !== null && last !== null && at.x === last.x && at.z === last.z ? idle + 1 : 0;
             last = at;
-            if (idle >= IDLE_POLLS && modalOpen()) {
+            // Why: every hit closes the journal (`if_close` in npc_combat_melee) and the loop reopens it, so beside a monster no poll need see it up.
+            if (idle >= IDLE_POLLS && (modalOpen() || opened)) {
                 log(`stall: the walk stopped at (${at?.x},${at?.z}) and the journal is up — whatever was clicked cannot run until it comes down`);
                 return false;
             }

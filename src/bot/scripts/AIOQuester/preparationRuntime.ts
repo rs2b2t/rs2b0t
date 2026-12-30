@@ -132,6 +132,11 @@ export class QuestPreparation {
                     this.setStatus(`Completed ${plan.label}; checking remaining quest requirements`);
                     return 'working';
                 }
+                if (rawFishUsedUp(plan, s) && this.environment.canStop()) {
+                    this.reset();
+                    this.setStatus(`No ${plan.settings.fish} left to cook; checking what is still missing`);
+                    return 'working';
+                }
                 if (this.activity.outcome) return this.fail(this.activity.outcome.reason, 'activity ended');
                 const here = this.pendingMine && Game.tile();
                 if (this.pendingMine && here && this.pendingMine.distanceTo(here) <= HOME_ARRIVE_RADIUS) {
@@ -410,6 +415,11 @@ export async function makeLegendsBankRoom(port: SupplyPort): Promise<void> {
     } else return;
     if (interrupted() || !await port.bank()) throw new Error('Could not reopen the bank after filling the waterskin');
     await port.deposit({ retryClosedBank: true });
+}
+
+// Why: with no fish left CookBot only waits at the bank, so the ones that burnt are planned for again.
+function rawFishUsedUp(plan: ActivityPlan, s: LevelerSnapshot): boolean {
+    return plan.script === 'CookBot' && !!plan.output && s.bankReady && stockOf(s, String(plan.settings.fish)) === 0;
 }
 
 function gameEnvironment(log: (message: string) => void, wilderness: boolean): PreparationEnvironment {

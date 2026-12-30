@@ -107,7 +107,8 @@ export async function mirrorLeg(log: (m: string) => void): Promise<boolean> {
             await mirror.interact('Take');
             return Execution.delayUntil(() => heldId(NS_ID.MIRROR) > 0, 6000);
         }
-        const bowl = GroundItems.query().name(NS_NAME.BOWL).within(4).nearest();
+        // Why: only the bowl on its own tile covers a mirror, and one dropped beside it is picked up for nothing.
+        const bowl = GroundItems.query().name(NS_NAME.BOWL).withinOf(NS_TILE.BOWL, 0).nearest();
         if (!bowl) {
             log(`no ${NS_NAME.BOWL} at (${NS_TILE.BOWL.x},${NS_TILE.BOWL.z}) — the mirror is already taken`);
             return false;

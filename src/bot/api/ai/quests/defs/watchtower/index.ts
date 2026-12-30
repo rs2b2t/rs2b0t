@@ -3,7 +3,7 @@ import { questFoodRequest } from '../../engine/preparationPolicy.js';
 import { Game } from '../../../../game/Game.js';
 import { FOOD_OPTIONS, foodForms, isFoodItem } from '../../../../combat/food.js';
 import { TAVERLEY_BLUE } from '../../../../combat/hunting/sites.js';
-import { clearSpace, edibleNames, fitSupplies, foodCount, WATCHTOWER_FOODS } from './loadout.js';
+import { clearSpace, edibleNames, fitSupplies, foodCount, WATCHTOWER_FOODS, foodLimit, QUEST_RATION } from './loadout.js';
 import { drawQuestRations, FOOD_FLOAT, QuestFood } from '../../food.js';
 import { DRAGON_FOOD_COUNT, dragonBankPending, huntDragonBones, inDragonLair, leaveDragonLair, refreshDragonBank } from './bones.js';
 import { questRecord } from '../../data/quests.js';
@@ -59,6 +59,7 @@ import {
     sourceLightSource,
     sourcePestle,
     sourcePickaxe,
+    sourceEnclaveFood,
     sourceFood,
     sourceRope,
     sourceVial,
@@ -68,9 +69,6 @@ import {
 
 // Enough for both chasm tolls, a death rune and the odd shop trip.
 const CITY_PURSE = 2000;
-
-// Enough to survive a respawned shaman on the way to the rock.
-const ENCLAVE_FOOD = 8;
 
 function escapePocket(area: WatchtowerArea, wanted: WatchtowerArea): QuestStep | null {
     if (area === wanted) {
@@ -330,7 +328,7 @@ function stageEnclaveEntry(snap: QuestSnapshot, area: WatchtowerArea): QuestStep
         return needCaveKit(snap, area)
             ?? customStep('take Nightshade from the skavid cave', takeNightshade);
     }
-    const food = sourceFood(snap, ENCLAVE_FOOD);
+    const food = sourceFood(snap, QUEST_RATION);
     return food
         ? at(area, 'yanille', food)
         : customStep('feed the enclave guard Nightshade', enterEnclave);
@@ -384,7 +382,7 @@ function stageShamans(snap: QuestSnapshot, area: WatchtowerArea): QuestStep {
 
     // Why: dissolved shamans respawn, so any trip back in needs food, but only the steps that go back in.
     // Why: demanding it while carrying the crystals to the wizard parks the quest for no reason.
-    const enclaveFood = area === 'enclave' ? null : sourceFood(snap, ENCLAVE_FOOD);
+    const enclaveFood = area === 'enclave' ? null : sourceEnclaveFood(snap);
     const provisioned = (step: QuestStep): QuestStep => (enclaveFood ? at(area, 'yanille', enclaveFood) : step);
 
     if (left > 0) {
@@ -500,12 +498,12 @@ function decideNext(snap: QuestSnapshot): QuestStep {
         return customStep('climb down from the activated Watchtower', leaveWizardFloor);
     }
 
-    if ((snap.freeSlots ?? 28) < 2 || foodCount(snap) > 8) {
+    if ((snap.freeSlots ?? 28) < 2 || foodCount(snap) > foodLimit(snap)) {
         return at(area, 'yanille', clearSpace(snap));
     }
 
     if (snap.stage > WATCHTOWER_STAGE.NOT_STARTED && snap.stage <= WATCHTOWER_STAGE.MADE_POTION) {
-        const kit = questKit(snap, ENCLAVE_FOOD);
+        const kit = questKit(snap, QUEST_RATION);
         if (kit) {
             return at(area, 'yanille', kit);
         }

@@ -3,6 +3,7 @@ import { QuestEngine, type QuestHost } from '#/bot/api/ai/quests/engine/QuestEng
 import { BANKED_DRAW_KIT } from '#/bot/api/ai/quests/engine/bankedDraw.js';
 import { FOOD_REDRAW_KIT } from '#/bot/api/ai/quests/engine/provisioning.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import { Bank } from '#/bot/api/bank/Bank.js';
 import { Inventory, InvItem } from '#/bot/api/inventory/Inventory.js';
 
 const SEAL = 4004;
@@ -87,6 +88,16 @@ describe('the engine\'s food redraw', () => {
         engine['noteEngineDraw']('mm', step, false, snap({}));
         expect(engine['engineDraw'](hungry, 'mm', snap({}), walk)).toMatchObject({ kit: FOOD_REDRAW_KIT });
     });
+});
+
+test('a deposit for room that never reached a bank is not held against the pack', () => {
+    packOf(Array.from({ length: 28 }, () => ({ id: 1511, name: 'Logs', count: 1 })));
+    const open = spyOn(Bank, 'isOpen').mockReturnValue(false);
+    restores.push(() => open.mockRestore());
+    const engine = engineWith();
+    const step: QuestStep = { kind: 'deposit', keep: [], room: 1, reason: 'room for the mirror' };
+    engine['noteEngineDraw']('mm', step, false, snap({}));
+    expect(engine['roomNotes'].repeat(step, new Map([[1511, 28]]))).toBeNull();
 });
 
 test('a deposit for room left short is refused over the same pack', () => {

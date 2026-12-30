@@ -1,5 +1,6 @@
 import { QUEST_RATIONS } from '../../food.js';
 import { Reachability } from '../../../../../event/webwalk/geometry/Reachability.js';
+import { Skills } from '../../../../skills/Skills.js';
 import { customStep as custom, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
@@ -38,11 +39,13 @@ import {
     ascendFromDwarves,
     askKlank,
     askNilhoof,
+    buyMeals,
     catchCat,
     descendToDwarves,
     distractWitch,
     leaveWitchHouse,
     lootWitchChest,
+    mealsDue,
     reclaimDoll,
     wearGauntlets
 } from './cavern.js';
@@ -242,6 +245,9 @@ function dollLeg(snap: QuestSnapshot, area: UpassArea): QuestStep {
     }
     // Why: the collision pack floods the dwarf camp, Iban's tomb, Kalrag and both wall-tunnel exits into one pocket, so take the blood while already down here. Kalrag only gives it with the doll in the pack and the stage still `found`.
     if (inDwarvesCave(area)) {
+        if (mealsDue(snap)) {
+            return custom('buy food from Kamen', buyMeals);
+        }
         if (flag(snap, UP_FLAG.BLOOD_ON_DOLL)) return custom('climb back up out of the dwarves cave', ascendFromDwarves);
         const step = custom('kill Kalrag with the doll in hand', log => killKalrag(log, step));
         return step;
@@ -363,7 +369,8 @@ function stageStep(snap: QuestSnapshot, area: UpassArea, stage: number): QuestSt
             }
             if (flag(snap, UP_FLAG.DOLL_COMPLETE)) {
                 if (inDwarvesCave(area)) {
-                    return custom('climb back up out of the dwarves cave', ascendFromDwarves);
+                    return mealsDue(snap) ? custom('buy food from Kamen', buyMeals)
+                        : custom('climb back up out of the dwarves cave', ascendFromDwarves);
                 }
                 if (insideIbanTemple(snap.tile)) return custom('throw the doll into the pit of the damned', throwDoll);
                 const needsRobes = !carried(snap, UP_ITEM.ZAM_TOP) || !carried(snap, UP_ITEM.ZAM_BOTTOM);
@@ -415,5 +422,13 @@ export const upass: QuestModule = {
     readProgress: readUpassProgress,
     // Why: the corridor traps are timer damage on chokepoint tiles, and avoiding those tiles deletes 4 of the 6 routes through the orb corridor because the traps sit in the only walkable squares, so the eat threshold is high.
     sustain: { foods: QUEST_RATIONS, eatBelowHp: PASS_EAT_BELOW_HP },
+    // Why: `upass_ledge` rolls `stat_random(agility, 10, 260)`, and a fall lands back on the cage side of the lock and the dig.
+    warnReadiness: () => {
+        const agility = Skills.level('agility');
+        return agility < 50
+            ? `Agility ${agility}: the ledge out of the cages fails about half the time at 50 and two times in three at 30, `
+                + 'and each fall costs 5 hitpoints and the cage lock and the dig over again.'
+            : null;
+    },
     decide
 };

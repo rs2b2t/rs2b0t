@@ -80,6 +80,18 @@ describe('big chompy bird hunting decide', () => {
         expect(s.kind === 'withdraw' && s.items.map(i => i.id)).toEqual([CB_ID.KNIFE, CB_ID.CHISEL]);
     });
 
+    test('a pack full of the chosen food banks it for room before the tree refuses the log', () => {
+        const full = { stage: CB_STAGE.STARTED, invIds: TOOLED, freeSlots: 0 };
+        const s = step({ ...full, inv: [['trout', 20]] });
+        expect(s.kind).toBe('deposit');
+        expect(s.kind === 'deposit' && s.keep.includes('trout')).toBe(false);
+        expect(s.kind === 'deposit' && s.keep.includes('coins')).toBe(true);
+        // The loadout draws its own share back, and a pack at that share is not sent to the bank again.
+        const back = step({ ...full, inv: [['trout', 0]], bank: [['coins', 2_000_000], ['trout', 20]], freeSlots: 20 });
+        expect(back.kind === 'withdraw' && back.items).toEqual([{ name: 'Trout', qty: 6 }]);
+        expect(step({ ...full, freeSlots: 3 }).kind).not.toBe('deposit');
+    });
+
     test('with tools and no logs it chops an achey tree', () => {
         expect(named(step({ stage: CB_STAGE.STARTED, invIds: TOOLED }))).toBe('chop an achey tree');
     });

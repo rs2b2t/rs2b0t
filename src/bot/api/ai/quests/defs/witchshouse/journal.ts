@@ -18,12 +18,13 @@ function normalize(lines: readonly string[] | string): string {
     return ' ' + normalizeJournal(lines);
 }
 
-// Why: the page keeps every earlier line struck through, so the magnet line is still on the back-door page and only this order separates them.
+// Why: the older back-door page keeps the magnet line struck through, so this order separates them; the newer pages drop that line and show stages 1 and 2 alike.
 // Why: stages 3 and 5 render from one branch of `ball_journal.rs2`, so the diary read is invisible here and `DiaryState` carries it instead.
 const STAGES: readonly [string, number][] = [
     [' quest complete!', WH_STAGE.COMPLETE],
     [' now the shapeshifter is dead', WH_STAGE.DEFEATED],
     [' i have worked out how to unlock the back door', WH_STAGE.UNLOCKED_DOOR],
+    [' i should avoid the witch to reach the shed', WH_STAGE.UNLOCKED_DOOR],
     [' i have found a magnet in a cupboard', WH_STAGE.FOUND_MAGNET],
     [' i should find a way into the garden', WH_STAGE.STARTED],
     [' i can start this quest', WH_STAGE.NOT_STARTED]

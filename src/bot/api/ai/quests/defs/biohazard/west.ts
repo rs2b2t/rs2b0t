@@ -23,6 +23,8 @@ const EAT_AT_MISSING = 15;
 // Why: the key arrives from `queue,defeat_biohazard_mourner`, run after the death animation and `npc_del`, so the corpse is gone for several ticks before the pack changes.
 /** Empty-target ticks before treating the kill as complete without a key. */
 const MISSING_TO_WIN = 10;
+/** Longer than either sick mourner stays gone: 140 ticks. */
+const MOURNER_BACK_MS = 100_000;
 
 export async function takeRottenApples(log: (m: string) => void): Promise<boolean> {
     if (!(await walkTo(BIO_TILE.ROTTEN_APPLES, 1, log))) {
@@ -87,6 +89,18 @@ function sickMourner(): Npc | null {
         .where(npc => !npc.targetsAnotherPlayer())
         .within(12)
         .nearest();
+}
+
+// Why: only two sick mourners stand upstairs, and other players kill them too. A step that fails on an empty room parks the quest within half a minute.
+/** A sick mourner to talk to. Waits for one to come back when both are dead or fighting somebody else. */
+export async function freeMourner(log: (m: string) => void): Promise<Npc | null> {
+    const here = await findSceneTarget(() => sickMourner());
+    if (here) {
+        return here;
+    }
+    log('no sick Mourner is free on the headquarters first floor; waiting for one to come back');
+    await Execution.delayUntil(() => sickMourner() !== null || EventSignal.pending(), MOURNER_BACK_MS);
+    return EventSignal.pending() ? null : sickMourner();
 }
 
 function hungry(): boolean {
@@ -161,9 +175,9 @@ export async function takeMournerKey(log: (m: string) => void): Promise<boolean>
     if (!(await walkTo(BIO_TILE.HQ_UPSTAIRS, 2, log))) {
         return false;
     }
-    const npc = await findSceneTarget(() => sickMourner());
+    const npc = await freeMourner(log);
     if (!npc) {
-        log('no sick Mourner on the headquarters first floor');
+        log('no sick Mourner to take the key from yet');
         return false;
     }
     if (!(await npc.interact('Talk-to'))) {

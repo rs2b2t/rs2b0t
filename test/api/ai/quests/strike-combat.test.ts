@@ -13,7 +13,7 @@ import { Npc } from '#/bot/api/model/Npc.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { Sustain } from '#/bot/api/sustain/Sustain.js';
-import { ARENA_COVER, DEMON_COVER, castStrike, castFromCover, readyStrikes, takeStrikeCover } from '#/bot/api/ai/quests/strikeCombat.js';
+import { ARENA_COVER, DEMON_COVER, castStrike, castFromCover, lureStrike, readyStrikes, runToCover, strikeHindrances, takeStrikeCover } from '#/bot/api/ai/quests/strikeCombat.js';
 import { stubProps } from '../../../lib/stubSingletons.js';
 
 let restore: (() => void)[];
@@ -23,12 +23,14 @@ let casts: string[];
 let walks: Tile[];
 let delay: () => void;
 let npc: Npc;
+let mode: number;
 const makeNpc = (tile: Tile, size = 3) => new Npc({ index: 1, id: 677, name: 'Black Demon', anim: -1, level: 172,
     size, tile, networkTile: tile, distance: 7, ops: ['Attack'], inCombat: false, health: 100, totalHealth: 100, faceEntity: -1 });
 
 beforeEach(() => {
     here = DEMON_COVER;
     runes = 150;
+    mode = 0;
     casts = [];
     walks = [];
     delay = () => {};
@@ -38,6 +40,7 @@ beforeEach(() => {
         stubProps(Reachability, { lineOfSight: () => true }),
         stubProps(EventSignal, { pending: () => false }),
         stubProps(Game, { autoRetaliateOn: () => false, setAutoRetaliate: () => true,
+            combatMode: () => mode, setCombatMode: wanted => { mode = wanted; return true; },
             castOnNpc: async spell => { casts.push(spell); runes--; return true; } }),
         stubProps(Inventory, { count: () => runes }),
         stubProps(Equipment, { items: () => [] }),
@@ -61,6 +64,21 @@ describe('guarded quest Strikes', () => {
         );
         expect(await readyStrikes(() => {})).toBe(true);
         expect(armed).toBe(false);
+    });
+    // Why: a two-handed sword's third style is aggressive, and the number is kept when the staff is wielded, where it is defensive.
+    test('no Strike is cast in a style that would train Defence', async () => {
+        restore.push(
+            stubProps(Autocast, { armed: () => false }),
+            stubProps(Execution, { delayUntilTicks: async condition => condition() })
+        );
+        for (const [before, after] of [[0, 0], [1, 1], [2, 0], [3, 0]]) {
+            mode = before!;
+            expect(await readyStrikes(() => {})).toBe(true);
+            expect(mode).toBe(after!);
+        }
+        mode = 2;
+        restore.push(stubProps(Game, { setCombatMode: () => false }));
+        expect(await readyStrikes(() => {})).toBe(false);
     });
     test('a lost arena lure runs again even when already standing at cover', async () => {
         here = ARENA_COVER;
@@ -117,6 +135,46 @@ describe('guarded quest Strikes', () => {
         expect(await readyStrikes(() => {})).toBe(true);
         expect(await castStrike(DEMON_COVER, npc, () => {})).toBe(true);
         expect(casts).toEqual(['Fire Strike']);
+    });
+    test('only what spoils a cast comes off', () => {
+        const worn = ['Rune platebody', 'Climbing boots', 'Staff of fire', 'Amulet of magic', 'Legends cape', 'Leather boots'];
+        restore.push(stubProps(Equipment, { items: () => worn.map((name, slot) => new InvItem({ id: slot, name, count: 1, slot, comId: 1688, ops: [] })) }));
+        expect(strikeHindrances()).toEqual(['Rune platebody', 'Climbing boots']);
+    });
+    test('the run to a cover is clicked again only when it has stalled', async () => {
+        const route = [here.translate(3, 0), here.translate(2, 0), here.translate(2, 0), here.translate(1, 0), here];
+        here = route.shift()!;
+        delay = () => { here = route.shift() ?? here; };
+        expect(await runToCover(DEMON_COVER)).toBe(true);
+        expect(walks).toEqual([DEMON_COVER, DEMON_COVER]);
+    });
+    test('a lure casts once from its stand and turns back the tick the runes are gone', async () => {
+        const stand = DEMON_COVER.translate(2, 0);
+        const events: string[] = [];
+        let queued = 0;
+        restore.push(
+            stubProps(Traversal, { walkResilient: async tile => { here = new Tile(tile.x, tile.z, tile.level); return true; } }),
+            stubProps(Game, { castOnNpc: async spell => { casts.push(spell); queued = 2; events.push(`cast ${here.x - DEMON_COVER.x}`); return true; } }),
+            stubProps(Execution, { delayUntilTicks: async (condition, ticks) => {
+                for (let i = 0; i < ticks; i++) { if (condition()) return true; await Execution.delayTicks(1); }
+                return condition();
+            } }),
+            stubProps(DirectNavigator, { walk: async tile => { events.push(`run ${runes}`); here = new Tile(tile.x, tile.z, tile.level); return true; } })
+        );
+        delay = () => { if (queued > 0 && --queued === 0) runes--; };
+        expect(await lureStrike(DEMON_COVER, stand, () => npc, () => {})).toBe(true);
+        expect(events).toEqual(['cast 2', 'run 149']);
+        expect(casts).toEqual(['Wind Strike']);
+    });
+    test('a lure that cannot see its target comes back without a cast', async () => {
+        restore.push(
+            stubProps(Reachability, { lineOfSight: () => false }),
+            stubProps(Traversal, { walkResilient: async tile => { here = new Tile(tile.x, tile.z, tile.level); return true; } }),
+            stubProps(DirectNavigator, { walk: async tile => { here = new Tile(tile.x, tile.z, tile.level); return true; } })
+        );
+        expect(await lureStrike(DEMON_COVER, DEMON_COVER.translate(2, 0), () => npc, () => {})).toBe(false);
+        expect(casts).toEqual([]);
+        expect(DEMON_COVER.equals(here)).toBe(true);
     });
     test('empty runes never fall back to melee', async () => {
         runes = 0;
