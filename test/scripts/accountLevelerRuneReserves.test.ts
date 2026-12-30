@@ -39,6 +39,8 @@ test('market-only rune purchases reserve the rest of the bank and respect the ma
     expect(order.market).toEqual({ item: 'Law rune', id: 563, count: 1000 });
     expect(order.reserve).toBe(snapshot.stock.coins - order.budget);
     expect(order.reserve).toBeGreaterThan(500_000);
+    snapshot.stock.coins = 40200;
+    expect(runeReserveOrder(snapshot, [], {})).toMatchObject({ market: order.market, budget: 10000 });
     snapshot.stock.coins = 1000;
     expect(runeReserveOrder(snapshot, [], {})?.market).toBeUndefined();
 });

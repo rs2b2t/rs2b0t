@@ -27,7 +27,7 @@ function workshop(options: { free: number; undroppable?: boolean; onFloor?: () =
     const floor: number[] = [];
     const remove = (id: number) => pack.splice(pack.indexOf(id), 1);
     const give = (id: number, text: string) => ({
-        name: 'Crate',
+        name: 'Crate', tile: () => CRATE_HUB,
         given: false,
         interact(): boolean {
             if (this.given) {
@@ -35,6 +35,7 @@ function workshop(options: { free: number; undroppable?: boolean; onFloor?: () =
                 return true;
             }
             this.given = true;
+            if (options.onFloor && id === EW_ITEM.LEATHER.id) pack.push(EW_ITEM.COAL.id);
             if (pack.length < PACK_SLOTS) {
                 pack.push(id);
             } else {
@@ -47,7 +48,7 @@ function workshop(options: { free: number; undroppable?: boolean; onFloor?: () =
     });
     const crates = [give(EW_ITEM.NEEDLE.id, 'You find a needle.'), give(EW_ITEM.LEATHER.id, 'You find some leather.')];
     const locs = (found: unknown[]) => {
-        const q = { name: (n: string) => locs(n === 'Crate' ? crates : []), action: () => q, within: () => q, results: () => found };
+        const q = { name: (n: string) => locs(n === 'Crate' ? crates : []), action: () => q, within: () => q, withinOf: () => q, results: () => found };
         return q;
     };
     const ground = {
@@ -73,7 +74,7 @@ function workshop(options: { free: number; undroppable?: boolean; onFloor?: () =
         stubProps(Game, { tile: () => CRATE_HUB }),
         stubProps(Execution, { delayTicks: async () => {}, delayUntil: async (check: () => boolean) => check() }),
         stubProps(Inventory, {
-            isFull: () => pack.length >= PACK_SLOTS,
+            isFull: () => pack.length >= PACK_SLOTS, free: () => PACK_SLOTS - pack.length,
             items: () => pack.map(id => ({ id, name: String(id), count: 1, actions: () => id === FOOD ? ['Eat', 'Drop'] : [], interact: () => { remove(id); return true; } })) as never
         }),
         stubProps(Locs, { query: () => locs([]) as never }),
@@ -94,7 +95,7 @@ test('a pack with one free slot takes both the needle and the leather', async ()
 });
 
 test('a find that fell to the floor is taken once there is room', async () => {
-    const world: { pack: number[]; floor: number[] } = workshop({ free: 1, undroppable: true, onFloor: () => world.pack.splice(0, 1) });
+    const world: { pack: number[]; floor: number[] } = workshop({ free: 2, undroppable: true, onFloor: () => world.pack.splice(0, 1) });
     expect(await searchCratesFor(WANT, () => {})).toBe(true);
     expect(world.floor).toEqual([]);
     expect(world.pack).toContain(EW_ITEM.LEATHER.id);

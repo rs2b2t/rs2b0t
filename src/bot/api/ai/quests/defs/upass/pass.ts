@@ -17,7 +17,7 @@ import { orderSeams } from './rank.js';
 import { crossOnce } from './cross.js';
 import { bySideThatLands } from './stand.js';
 import { verdictSince } from './verdict.js';
-import { CAVERN_LINKS, PLATFORM_LINKS, inDwarvesCave, inPassCavern, upassArea, type PlatformLink, UP_ITEM, UP_LOC, UP_TILE, type UpassItem } from './areas.js';
+import { CAVERN_LINKS, PLATFORM_LINKS, inCrevasse, inDwarvesCave, inPassCavern, upassArea, type PlatformLink, UP_ITEM, UP_LOC, UP_TILE, type UpassItem } from './areas.js';
 
 // Why: every seam is a scripted obstacle on a tile the collision pack marks blocked, so `walkResilient` past one reports "unreachable" (a component report over the seam endpoints fails 10 of 14 anchors). Movement here is walk the pocket, cross one obstacle, repeat.
 // Why: The pass has 16 measured pockets separated by scripted crossings; only the main level-1 landing reaches both wall tunnels on foot.
@@ -45,7 +45,7 @@ interface HopKind {
 // Why: the 2 locked cages roll `stat_random(thieving, ...)` and a fail leaves you where you were, so one send is one roll.
 const LOCK_TRIES = 5;
 // Why: the rockslide, ledge, stone bridges and collapsed bridge each roll agility and drop you short on a fail (the ledge into a rat pit for 5), so one roll can't spend the obstacle.
-const ROLL_TRIES = 4;
+export const ROLL_TRIES = 4;
 
 // Why: Tunnel doors teleport by angle to distant landings, so rank them by landing rather than door position.
 const TUNNEL_TO_RAILINGS = new Tile(2401, 9610, 0);
@@ -856,6 +856,17 @@ async function sweepPocket(dest: Tile, log: (m: string) => void, spent: SpentSid
     return false;
 }
 
+export async function climbOutOfCrevasse(log: (m: string) => void): Promise<boolean> {
+    if (!(await travelTo(UP_TILE.CREVASSE_STAND, 0, log))) return false;
+    const rocks = await findSceneTarget(() => Locs.query()
+        .where(loc => loc.id === UP_LOC.CREVASSE_ROCKS).action('Climb').within(1).nearest());
+    if (!rocks || !(await rocks.interact('Climb'))) return false;
+    return Execution.delayUntil(() => {
+        const tile = here();
+        return tile !== null && UP_TILE.CREVASSE_RETURN.equals(tile);
+    }, HOP_TIMEOUT_MS);
+}
+
 export async function ascendFromDwarves(log: (m: string) => void): Promise<boolean> {
     const entrance = UP_TILE.TUNNEL_FROM_DWARVES;
     if (!(await Traversal.walkResilient(entrance, { radius: 3, attempts: 2, log, ...Traversal.pureWalk }))) return false;
@@ -900,6 +911,7 @@ export async function travelTo(dest: Tile, radius: number, log: (m: string) => v
         if (EventSignal.pending()) return false;
         let at = here();
         if (!at || !inPassCavern(at)) return false;
+        if (UP_TILE.GRID_APPROACH.equals(dest) && inCrevasse(at)) return false;
         if (dest.level === 1 && inPassCavern(dest) && inDwarvesCave(upassArea(at))) {
             if (!(await ascendFromDwarves(log))) return false;
             navWorthTrying = true;

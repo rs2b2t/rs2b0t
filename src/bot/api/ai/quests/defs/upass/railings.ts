@@ -8,7 +8,8 @@ import { Reachability } from '../../../../../event/webwalk/geometry/Reachability
 import { Traversal } from '../../../../walking/Traversal.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { settleScene } from '../../exec/prompts.js';
-import { UP_ITEM, UP_LOC } from './areas.js';
+import { UP_ITEM, UP_LOC, UP_TILE } from './areas.js';
+import { recoverHp } from './health.js';
 import { verdictSince } from './verdict.js';
 
 // Why: The six-crossing route is fixed; a free search also sees inaccessible ledges, tunnels, bridges, and cages.
@@ -47,7 +48,7 @@ export const OUT_OF_CAGES: readonly Crossing[] = [
     {
         what: 'the ledge south out of the mud pocket',
         stand: new Tile(2375, 9644, 0), at: new Tile(2374, 9644, 0),
-        loc: UP_LOC.LEDGE, op: 'Cross', lands: new Tile(2374, 9638, 0)
+        loc: UP_LOC.LEDGE, op: 'Cross', lands: UP_TILE.LEDGE_LANDING
     }
 ];
 
@@ -80,27 +81,33 @@ export function outstandingCrossing(chain: readonly Crossing[] = TO_RAILINGS): C
 }
 
 /** Take one crossing, the one you're in position for. */
-export async function takeNextCrossing(log: (m: string) => void, chain: readonly Crossing[] = TO_RAILINGS): Promise<boolean> {
+export async function takeNextCrossing(
+    log: (m: string) => void,
+    chain: readonly Crossing[] = TO_RAILINGS,
+    onLedgeFall?: () => void
+): Promise<boolean> {
     const step = outstandingCrossing(chain);
     if (step === null) {
         const me = Game.tile();
         log(`pass: (${me?.x},${me?.z}) is in position for no crossing of the run`);
         return false;
     }
-    return take(step, log);
+    return take(step, log, onLedgeFall);
 }
 
 /** How long a crossing gets to land once its script has spoken. */
 const CROSS_MS = 12_000;
 /** What a silent op gets; 3 ticks covers a teleport end to end. */
 const QUIET_MS = 1_800;
+const LEDGE_FALL_DAMAGE = 5;
+const RAT_PIT_TILES = [new Tile(2373, 9642), new Tile(2373, 9643)];
 
 async function canWalkTo(to: Tile): Promise<boolean> {
     const me = Game.tile();
     return me !== null && (await Navigator.findPath(me, to, { policy: { useTeleports: false } })).ok;
 }
 
-async function take(step: Crossing, log: (m: string) => void): Promise<boolean> {
+async function take(step: Crossing, log: (m: string) => void, onLedgeFall?: () => void): Promise<boolean> {
     for (const stone of step.via ?? []) {
         await Traversal.walkResilient(stone, { radius: 2, attempts: 1, timeoutMs: 30_000 });
     }
@@ -108,6 +115,7 @@ async function take(step: Crossing, log: (m: string) => void): Promise<boolean> 
         log(`pass: could not stand on (${step.stand.x},${step.stand.z}) for ${step.what}`);
         return false;
     }
+    if (step.loc === UP_LOC.LEDGE && !(await recoverHp(LEDGE_FALL_DAMAGE + 1, 'the ledge', log))) return false;
     // Why: by its own tile: both (2374,9644) and (2374,9643) are 1 tile from the stand and only the first can be crossed from there.
     const named = Locs.query()
         .where(l => l.id === step.loc && l.tile().x === step.at.x && l.tile().z === step.at.z);
@@ -139,6 +147,9 @@ async function take(step: Crossing, log: (m: string) => void): Promise<boolean> 
     await settleScene();
     const now = Game.tile();
     const done = await canWalkTo(step.lands);
+    if (!done && step.loc === UP_LOC.LEDGE && now && RAT_PIT_TILES.some(tile => tile.equals(now)) && verdictSince(mark) === 'failed') {
+        onLedgeFall?.();
+    }
     log(`pass: ${step.what} → (${now?.x},${now?.z})${done ? '' : ' — but it did not land'}`
         + (said === null ? '' : ` [${said}]`));
     return done;

@@ -18,7 +18,7 @@ try {
     assert(await cheatQuiet(page, 'give guamvial 14'));
     assert(await teleTo(page, { x: 3253, z: 3420, level: 0 }, 2, 30_000));
     await page.waitForFunction(() => (globalThis as never as Api).__rs2b0t.Inventory.countById(91) === 14, undefined, { timeout: 10_000 });
-    await setSettings(page, 'PotionMaker', { herb: 'Guam leaf', secondary: 'Eye of newt' });
+    await setSettings(page, 'PotionMaker', { potion: 'Attack potion' });
     await startScript(page, 'PotionMaker');
     await page.waitForFunction(() => (globalThis as never as Api).rs2b0t.runner.ctx?.log.some(row => row.msg.includes('no Eye of newt in the bank')), undefined, { timeout: 45_000 });
     await page.waitForFunction(() => (globalThis as never as Api).rs2b0t.runner.state === 'stopped', undefined, { timeout: 10_000 });
