@@ -1,14 +1,15 @@
-import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 
 import Tile from '#/bot/geometry/Tile.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
 import { GroundItems } from '#/bot/api/grounditems/GroundItems.js';
-import { Inventory } from '#/bot/api/inventory/Inventory.js';
+import { Inventory, InvItem } from '#/bot/api/inventory/Inventory.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { executeStep } from '#/bot/api/ai/quests/exec/steps.js';
 import { groundItemQuery } from '../../../../lib/groundItemQuery.js';
 import { stubProps } from '../../../../lib/stubSingletons.js';
+import { QuestFood } from '#/bot/api/ai/quests/food.js';
 
 const ANCHOR = new Tile(3227, 3300, 0);
 const FAR = { x: 3255, z: 3288, level: 0 };
@@ -141,5 +142,55 @@ describe('grabGround', () => {
         expect(await grab(true)).toBe(false);
         expect(walks).toBe(1);
         expect(waits).toBe(2);
+    });
+});
+
+describe('grabGround with a full pack', () => {
+    const CABBAGE = { id: 1965, name: 'Cabbage' };
+    const TROUT = { id: 333, name: 'Trout' };
+    const chosen = QuestFood.name;
+    let pack: { id: number; name: string }[];
+    let eaten: string[];
+    let restore: () => void;
+
+    beforeEach(() => {
+        QuestFood.name = 'Trout';
+        eaten = [];
+        pack = Array.from({ length: 28 }, () => CABBAGE);
+        const items = (): InvItem[] => pack.map((item, slot) => {
+            const carried = new InvItem({ ...item, count: 1, slot, comId: 0, ops: ['Eat'] });
+            carried.interact = async (action: string): Promise<boolean> => {
+                eaten.push(`${action} ${item.name}`);
+                pack.splice(slot, 1);
+                return true;
+            };
+            return carried;
+        });
+        restore = stubProps(Inventory, {
+            items,
+            first: name => items().find(item => item.name === name) ?? null,
+            free: () => 28 - pack.length,
+            isFull: () => pack.length === 28
+        });
+    });
+    afterEach(() => {
+        QuestFood.name = chosen;
+        restore();
+    });
+
+    test('eats one of the quest food for the slot before the walk', async () => {
+        pack[20] = TROUT;
+        pack[21] = TROUT;
+        await grab();
+        expect(eaten).toEqual(['Eat Trout']);
+        expect(walks).toBe(1);
+    });
+
+    test('without quest food makes no trip and eats nothing the quest may need', async () => {
+        const log: string[] = [];
+        expect(await executeStep({ kind: 'grabGround', item: 'Egg', anchor: ANCHOR }, [], m => log.push(m))).toBe(false);
+        expect(eaten).toEqual([]);
+        expect(walks).toBe(0);
+        expect(log.join()).toContain('1 free slot needed for Egg');
     });
 });
