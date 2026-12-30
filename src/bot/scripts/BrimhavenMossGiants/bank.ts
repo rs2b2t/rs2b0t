@@ -2,7 +2,7 @@ import { withdrawTo } from '../../api/bank/withdrawTo.js';
 import { Bank } from '../../api/bank/Bank.js';
 import { Execution } from '../../api/execution/Execution.js';
 import { EventSignal } from '../../api/execution/EventSignal.js';
-import { Equipment } from '../../api/equipment/Equipment.js';
+import { Equipment, gearKey } from '../../api/equipment/Equipment.js';
 import { Game } from '../../api/game/Game.js';
 import { Inventory } from '../../api/inventory/Inventory.js';
 import { Skills } from '../../api/skills/Skills.js';
@@ -11,7 +11,7 @@ import { Navigator } from '../../event/webwalk/Navigator.js';
 import type { DangerZoneRect } from '../../event/webwalk/data/dangerZones.js';
 import { depositAllExcept } from '../../api/bank/Banking.js';
 import { runeWithdrawList } from '../../api/combat/CombatStyleLogic.js';
-import { foodForms } from '../../api/combat/food.js';
+import { isEdibleFood, foodForms } from '../../api/combat/food.js';
 import { BOAT_FARE, cfg, PIER_TILE } from './config.js';
 import {
     castsLeft,
@@ -40,10 +40,10 @@ export async function withdrawStyleSupplies(bot: BrimhavenMossGiants): Promise<v
         cfg.weapon !== '' &&
         !(cfg.style === 'range' && rangeLoadout().thrown) &&
         !Equipment.contains(cfg.weapon) &&
-        Inventory.first(cfg.weapon) === null;
+        Inventory.first(gearKey(cfg.weapon), 'unnoted') === null;
     if (needWeapon) {
         bot.setStatus(`withdrawing ${cfg.weapon}`);
-        if ((await withdrawTo(cfg.weapon, 1)) > 0) {
+        if ((await withdrawTo(gearKey(cfg.weapon), 1)) > 0) {
             await Equipment.equip(cfg.weapon);
             bot.log(`withdrew and wielded ${cfg.weapon}`);
         } else {
@@ -123,7 +123,7 @@ export async function healAtBank(bot: BrimhavenMossGiants): Promise<void> {
         }
         // Prefer the configured food, then fall back to any edible item.
         const food =
-            Inventory.items().find(i => foodForms(cfg.foodName).includes((i.name ?? '').toLowerCase())) ??
+            Inventory.items().find(i => isEdibleFood(i, cfg.foodName)) ??
             Inventory.items().find(i => edibleAtBank(i.name));
         if (!food) {
             bot.log(`[healAtBank] no edible food found (inv=${Inventory.items().map(i => i.name).join(', ')}) — stopping`);

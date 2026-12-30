@@ -5,10 +5,11 @@
 ## Inventory & Equipment
 
 ```ts
+type ItemForm = 'unnoted' | 'noted' | 'any'
 Inventory.items(): InvItem[]
-Inventory.first(name: string): InvItem | null
-Inventory.contains(name: string): boolean
-Inventory.count(name: string): number   // total qty across stacks/slots
+Inventory.first(item: string | number, form?: ItemForm): InvItem | null
+Inventory.contains(item: string | number, form?: ItemForm): boolean
+Inventory.count(item: string | number, form?: ItemForm): number   // total qty across stacks/slots
 Inventory.countById(id: number): number // exact object ID across stacks/slots
 Inventory.used(): number                // occupied slots
 Inventory.free(): number                // unoccupied slots (0 if normal pack UI is unavailable)
@@ -20,11 +21,13 @@ Equipment.equip(name: string): Promise<boolean>    // Wield/Wear/Equip from pack
 Equipment.unequip(name: string): Promise<boolean>  // Remove into pack
 ```
 
+Numeric lookups match an exact ID. For example, `Inventory.first(1462)` selects a usable Nature talisman. Name lookups include both forms by default. Pass `'unnoted'` or `'noted'` to filter by form. `Inventory.items()` includes both forms.
+
 ### InvItem
 
 ```ts
 class InvItem {
-    name; id; slot; count;
+    name; id; slot; count; noted;
     actions(): string[];
     interact(action: string): boolean | Promise<boolean>;   // held op, e.g. 'Bury', 'Eat'
     useOn(target: InvItem | Loc | Npc): boolean | Promise<boolean>;
@@ -43,7 +46,7 @@ returns false until the bank is closed.
 raw fish→range, ess→altar. Returns false if a loc target is off-scene.
 
 ```ts
-const raw = Inventory.first('Raw shrimps');
+const raw = Inventory.first(317);
 const range = Locs.query().name('Range').within(3).nearest();
 if (raw && range) await raw.useOn(range);
 ```
@@ -67,8 +70,8 @@ Bank.count(name: string): number          // exact name, case-insensitive
 Bank.countById(id: number): number        // when two objects share a display name
 Bank.withdraw(name: string, op?: string): boolean | Promise<boolean>
 Bank.withdrawById(id: number, op?: string): boolean | Promise<boolean>
-Bank.withdrawX(name: string, count: number): Promise<boolean>   // Withdraw-X + dialog
-Bank.withdrawXById(id: number, count: number): Promise<boolean>
+Bank.withdrawX(item: string | number, count: number, form?: 'unnoted' | 'noted'): Promise<boolean>
+Bank.withdrawXById(id: number, count: number, landsAsId?: number): Promise<boolean>
 Bank.withdrawLoad(name: string | number): Promise<boolean>      // name or ID; All, else X for free slots
 Bank.deposit(name: string, op?: string): boolean | Promise<boolean>
 Bank.depositInventory(): Promise<void>
@@ -94,7 +97,9 @@ withdrawOp(ops, amount: 'all' | '10' | '5' | '1' | 'x' | 'any'): string | null
 - `withdraw`/`deposit`/`count` match names in full (case-insensitive).
   `op` is the context-menu label; use `withdrawOp(item.ops, 'all')` rather than
   hard-coding `'Withdraw-All'`.
-- Prefer `countById` / `withdrawById` / `withdrawXById` when two objects share a display name.
+- `Bank.withdraw`, `Bank.withdrawX` and `Bank.withdrawLoad` select Item mode by default and reject known duplicate names even when only one variant is in the bank. They also reject names matching multiple bank rows. Use an ID to select a specific row.
+- `Bank.withdrawX(1436, 1000, 'noted')` resolves the note ID from the item catalog, verifies Note mode before clicking and checks the exact ID on arrival. It returns false if no note exists.
+- `Bank.withdrawById` clicks the requested operation in the current mode. Use `Bank.withdrawX(id, count)` to verify Item mode and the arrival ID. With `Bank.withdrawXById`, a different `landsAsId` selects Note mode and specifies the ID to count.
 - Do **not** hand-roll walk + booth click in new scripts, use `Banking.open`.
 
 ```ts
@@ -102,8 +107,6 @@ if (!(await Banking.open({ stand: bankTile }))) return;
 await Bank.depositAllMatching(depositAllExcept(['Harpoon', 'Fishing bait']));
 await Bank.withdrawLoad('Fishing bait');
 await Bank.withdrawX('Feather', 100);
-// or by id when names collide:
-// await Bank.withdrawById(someId, op);
 ```
 
 ## See also

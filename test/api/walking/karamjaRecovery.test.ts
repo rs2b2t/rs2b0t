@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { reader, type WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
-import { Inventory } from '#/bot/api/inventory/Inventory.js';
+import { missingBoatFare } from '#/bot/api/walking/karamjaRecovery.js';
+import { Inventory, InvItem } from '#/bot/api/inventory/Inventory.js';
 import { WalkExecutor } from '#/bot/event/webwalk/WalkExecutor.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import * as primitives from '#/bot/api/ai/quests/exec/primitives.js';
 import * as karamja from '#/bot/api/ai/quests/defs/piratestreasure/karamja.js';
+import * as crate from '#/bot/api/ai/quests/defs/piratestreasure/crate.js';
+import { GameMessages } from '#/bot/api/chatbox/gameMessages.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
 
 const dock = { x: 2772, z: 3235, level: 0 };
 const mainland = { x: 3093, z: 3243, level: 0 };
@@ -34,11 +38,21 @@ beforeEach(() => {
 
 afterEach(() => {
     mock.restore();
+    GameMessages.reset();
     WalkExecutor.lastOutcome = null;
     WalkExecutor.lastMissingGateItems = [];
 });
 
 describe('walking home without a Karamja boat fare', () => {
+    test('the volcano side of the wall can reach the plantation without a crossing', () => {
+        const volcano = { x: 2836, z: 9599, level: 0 };
+        const fare = [{ name: 'Coins', count: 30 }];
+        expect(missingBoatFare(volcano, mainland, 0, fare)).toBe(true);
+        expect(missingBoatFare(dock, volcano, 0, fare)).toBe(false);
+        expect(missingBoatFare({ ...volcano, z: 9600 }, mainland, 0, fare)).toBe(false);
+        expect(missingBoatFare({ ...volcano, level: 1 }, mainland, 0, fare)).toBe(false);
+    });
+
     test('collects a completed crate payment and retries the original destination', async () => {
         const talk = spyOn(primitives, 'talkStrict').mockImplementation(async () => {
             coins += 30;
@@ -71,6 +85,27 @@ describe('walking home without a Karamja boat fare', () => {
         expect(talk).toHaveBeenCalledTimes(2);
         expect(fill).toHaveBeenCalledTimes(1);
         expect(here).toEqual(mainland);
+    });
+
+    test('stops after a second employment refusal and preserves the missing fare', async () => {
+        const talk = spyOn(primitives, 'talkStrict').mockResolvedValue(true);
+        spyOn(crate, 'searchBananaCrate').mockResolvedValue({ rum: false, bananas: 0 });
+        let now = 0;
+        spyOn(performance, 'now').mockImplementation(() => now);
+        spyOn(Execution, 'delayTicks').mockImplementation(async () => { now += 31000; });
+        spyOn(Inventory, 'countById').mockImplementation(id => id === 1963 ? 10 : 0);
+        spyOn(reader, 'inventory').mockReturnValue([{ id: 1963, slot: 0, count: 1, name: 'Banana', comId: 3214, ops: [] }]);
+        spyOn(reader, 'locs').mockReturnValue([{
+            id: 2072, typecode: 0, name: 'Crate', tile: { x: 2943, z: 3151, level: 0 }, distance: 1, ops: ['Search']
+        }]);
+        const pack = spyOn(InvItem.prototype, 'useOn').mockImplementation(() => {
+            GameMessages.record('Why would I want to do that?');
+            return true;
+        });
+        expect(await Traversal.walkTo(mainland)).toBe(false);
+        expect(talk).toHaveBeenCalledTimes(2);
+        expect(pack).toHaveBeenCalledTimes(2);
+        expect(WalkExecutor.lastMissingGateItems).toEqual([{ name: 'Coins', count: 30 }]);
     });
 
     test('preserves the missing fare when the plantation cannot fill the crate', async () => {

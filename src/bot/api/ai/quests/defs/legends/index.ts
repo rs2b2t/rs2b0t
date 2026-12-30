@@ -1,10 +1,14 @@
 import { customStep as step, prepareItem, waitForJournal, waitStep } from '../../engine/questSteps.js';
+import { EventSignal } from '../../../../execution/EventSignal.js';
+import { Game } from '../../../../game/Game.js';
+import { Skills } from '../../../../skills/Skills.js';
+import { Sustain } from '../../../../sustain/Sustain.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
 import { questRecord } from '../../data/quests.js';
-import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
-import { LQ_ID, LQ_ITEM, LQ_NPC, LQ_STAGE, inOctagram, legendsArea, type LegendsArea } from './areas.js';
+import type { CustomStepProgress, QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
+import { GEM_ROCKS, LQ_ID, LQ_ITEM, LQ_NPC, LQ_STAGE, inOctagram, legendsArea, type LegendsArea } from './areas.js';
 import {
     askGujuoForWater,
     askForSeeds,
@@ -22,6 +26,7 @@ import {
 } from './shaman.js';
 import { enterGuild, handInTotem, replaceMap, startQuest, takeMachete, takeTraining } from './guild.js';
 import { fight } from './fight.js';
+import { foodRoom } from './foodRoom.js';
 import { enterJungle, getBullroarer, leaveJungle, mapJungle, talkGujuo } from './jungle.js';
 import { legendsPocket, type LegendsPocket } from './pockets.js';
 import { climbDownWinch, descendToGemRoom, descendToWinch, dropTrialRocks, takeBookOfBinding } from './trials.js';
@@ -62,6 +67,7 @@ import {
     potionTopUp,
     potsHeld,
     provision,
+    replacementOrb,
     sourceBankOnly,
     sourceFrom,
     sourceGems,
@@ -98,8 +104,7 @@ function inTheOpen(snap: QuestSnapshot, whenOpen: QuestStep): QuestStep {
 // Why: Each leg has different fixed-slot costs, so food limits are set per leg from the remaining inventory space.
 const FOOD = { jungle: 4, trials: 3, fight: 9 } as const;
 
-const CHOP_KIT = [
-    { item: { id: LQ_ID.RUNE_AXE, name: LQ_ITEM.RUNE_AXE }, qty: 1 },
+const MACHETE_KIT = [
     { item: { id: LQ_ID.MACHETE, name: LQ_ITEM.MACHETE }, qty: 1 }
 ] as const;
 
@@ -212,11 +217,15 @@ function descentKit(snap: QuestSnapshot): QuestStep | null {
 
 /** Everything the trials swallow in one go, none of which can be fetched from inside. */
 function trialsKit(snap: QuestSnapshot): QuestStep | null {
-    return sourceBankOnly(snap, BANK_ONLY_KIT)
+    const kit = sourceBankOnly(snap, BANK_ONLY_KIT)
         ?? sourceFrom(snap, RUNE_KIT, LQ_SHOP.MAGIC_GUILD, SHOP_GP.MAGIC_GUILD, LEG_BANK.runes)
         ?? sourceGems(snap, LEG_BANK.karamja)
         ?? fromShop(snap, TRIALS_KIT)
         ?? gateKit(snap);
+    if (kit?.kind === 'withdraw' && held(snap, LQ_ID.CHISEL) && GEM_ROCKS.every(gem => held(snap, gem.id))) {
+        return { ...kit, room: { caps: [{ id: LQ_ID.CHISEL, qty: 0 }] } };
+    }
+    return kit;
 }
 
 // Why: At level 70, three flasks keep Protect from Melee active through the three aggressive guardians.
@@ -228,7 +237,8 @@ const FIGHT_POTS = 3;
 /** Coin, prayer potions, food and a melee kit, taken only where a booth is reachable. */
 function upkeep(snap: QuestSnapshot, food: number, pots = 0): QuestStep | null {
     const bank = LEG_BANK.karamja;
-    return coinTopUp(snap, undefined, bank)
+    return foodRoom(snap, food, bank)
+        ?? coinTopUp(snap, undefined, bank)
         ?? potionTopUp(snap, pots, bank)
         ?? (heldFood(snap) < Math.ceil(food / 2) ? foodTopUp(snap, food, bank) : null)
         ?? dressForCombat(snap, bank);
@@ -241,6 +251,8 @@ const JUNK_RESERVE = 4;
 
 /** Make room: at the booth the step was going to anyway, or on the ground. */
 function makeRoom(snap: QuestSnapshot, chosen: QuestStep): QuestStep {
+    // Why: a deposit makes the room itself, and eating for a slot first would cost the food it is made for.
+    if (chosen.kind === 'deposit') return chosen;
     // Why: Deposit before bank or shop errands when useful junk is present; otherwise the planner could repeat a no-op deposit.
     if ((chosen.kind === 'withdraw' || chosen.kind === 'buy') && (snap.freeSlots ?? 28) <= JUNK_RESERVE && junkHeld(snap)) {
         return deposit(chosen.bank ?? LEG_BANK.karamja);
@@ -326,7 +338,7 @@ function stageMapping(snap: QuestSnapshot): QuestStep {
             ?? step("take the machete from Radimus' cupboard", takeMachete));
     }
     const kit = legendsArea(snap.tile) === 'mainland'
-        ? fromShop(snap, CHOP_KIT) ?? fromShop(snap, MAP_KIT)
+        ? sourceBankOnly(snap, BANK_ONLY_KIT) ?? fromShop(snap, MAP_KIT)
         : null;
     if (kit) {
         return kit;
@@ -502,10 +514,14 @@ function stagePotion(snap: QuestSnapshot): QuestStep {
     if (open) {
         return open;
     }
-    if (legendsArea(snap.tile) === 'jungle') {
-        return step('cut back out of the Kharazi Jungle', leaveJungle);
+    const herbs = mixtures.length ? mixtures.map(mix => mix.herb) : [SNAKE_WEED, ARDRIGAL];
+    const missingHerbs = herbs.filter(herb => !held(snap, herb.id) && !held(snap, herb.unidId));
+    const needsVial = !mixtures.length && !held(snap, LQ_ID.VIAL_WATER);
+    if ((snap.freeSlots ?? 28) < missingHerbs.length + Number(needsVial)) {
+        const spareRunes = RUNE_KIT.map(({ item }) => item.id).filter(id => held(snap, id));
+        if (spareRunes.length) return deposit(LEG_BANK.karamja, spareRunes);
     }
-    for (const herb of mixtures.length ? mixtures.map(mix => mix.herb) : [SNAKE_WEED, ARDRIGAL]) {
+    for (const herb of herbs) {
         if (held(snap, herb.id) > 0) {
             continue;
         }
@@ -515,6 +531,9 @@ function stagePotion(snap: QuestSnapshot): QuestStep {
         return step(`pick the ${herb.name}`, pickHerb(herb));
     }
     const vial = fromShop(snap, BRAVERY_KIT);
+    if (vial?.kind === 'withdraw' && held(snap, LQ_ID.CHISEL)) {
+        return { ...vial, room: { caps: [{ id: LQ_ID.CHISEL, qty: 0 }] } };
+    }
     if (vial) {
         return vial;
     }
@@ -535,6 +554,8 @@ async function drinkBravery(log: (m: string) => void): Promise<boolean> {
     if (!dose) {
         return true;
     }
+    // Why: A pending journal close cancels the Drink dialogue opened in the same tick.
+    await Execution.delayTicks(2);
     if (!(await dose.interact('Drink'))) {
         return false;
     }
@@ -608,6 +629,31 @@ function stageSacredWater(snap: QuestSnapshot): QuestStep {
     return viyeldiStep(snap, 'shift the boulder and fill the bowl at the source', collectSacredWater);
 }
 
+const EAT_BELOW_HP = 0.6;
+
+async function recoverBeforeTrials(log: (m: string) => void, progress: CustomStepProgress): Promise<boolean> {
+    const target = Math.ceil(Skills.level('hitpoints') * EAT_BELOW_HP);
+    let hp = Skills.effective('hitpoints');
+    while (hp < target && !Game.inCombat()) {
+        if (hp <= 0 || EventSignal.pending()) return false;
+        await Sustain.run();
+        if (Skills.effective('hitpoints') === hp && !Game.inCombat() && !EventSignal.pending()) {
+            log(`resting at ${hp} HP before the trials corridor`);
+            await Execution.delayUntil(() => EventSignal.pending() || Game.inCombat() || Skills.effective('hitpoints') !== hp, 90_000);
+        }
+        if (EventSignal.pending()) {
+            progress.interruptedHealHp = hp;
+            return false;
+        }
+        const next = Skills.effective('hitpoints');
+        if (next <= hp) return next > 0 && Game.inCombat();
+        Execution.noteProgress();
+        progress.progressAt = Date.now();
+        hp = next;
+    }
+    return hp > 0 && !EventSignal.pending();
+}
+
 function stageGrow(snap: QuestSnapshot): QuestStep {
     // Why: the carve moves the varp only when the pole is lifted, so for one tick the tree is done and the stage still says it is not.
     if (held(snap, LQ_ID.TOTEM_POLE) > 0) {
@@ -643,6 +689,11 @@ function stageGrow(snap: QuestSnapshot): QuestStep {
         }
         return step('refill the blessed bowl at the restored jungle pool', fillBowlFromPool);
     }
+    const area = legendsArea(snap.tile);
+    if (area === 'viyeldiCaves' || area === 'shamanCaves') {
+        const exit = step('climb back out of the caves', log => leaveCaves(log, () => recoverBeforeTrials(log, exit)));
+        return exit;
+    }
     return step('grow a Yommi tree and carve a totem pole', growTotemPole);
 }
 
@@ -668,7 +719,13 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (snap.journal === 'inProgress' && (snap.stage ?? 0) < LQ_STAGE.COMPLETE && held(snap, LQ_ID.SWAMP_ROCK) > 0) {
         return step('drop the trial rocks', dropTrialRocks);
     }
-    return makeRoom(snap, choose(snap));
+    const chosen = choose(snap);
+    if (snap.journal === 'inProgress' && snap.stage === LQ_STAGE.RECEIVED_DAGGER
+        && held(snap, LQ_ID.HOLY_FORCE) && legendsArea(snap.tile) === 'mainland') {
+        const orb = replacementOrb(snap, chosen);
+        if (orb) return orb;
+    }
+    return makeRoom(snap, chosen);
 }
 
 function choose(snap: QuestSnapshot): QuestStep {
@@ -705,12 +762,10 @@ function choose(snap: QuestSnapshot): QuestStep {
         }
         // Why: the machete and the axe open the jungle band and every leg from the map onwards crosses it, so a death that drops them is a dead run unless they're replaced like food.
         // Why: stage 1 is left alone, since Radimus hands the first machete over for nothing.
-        const chop = stage >= LQ_STAGE.MAPPED_JUNGLE && stage < LQ_STAGE.RETURNED_TO_RADIMUS ? fromShop(snap, CHOP_KIT) : null;
-        if (chop) {
-            return chop;
-        }
         if (stage >= LQ_STAGE.MAPPED_JUNGLE && stage < LQ_STAGE.RETURNED_TO_RADIMUS) {
-            const missing = recoverJungleKit(snap, stage);
+            const missing = sourceBankOnly(snap, BANK_ONLY_KIT)
+                ?? fromShop(snap, MACHETE_KIT)
+                ?? recoverJungleKit(snap, stage);
             if (missing) return missing;
         }
     }
@@ -783,10 +838,12 @@ async function crossAndRouse(log: (m: string) => void): Promise<boolean> {
 export const legends: QuestModule = {
     record: questRecord('legends'),
     bank: LEG_BANK.karamja,
+    travelArea: tile => LEG_BANK.karamja.distanceTo(tile) <= 2 ? 'shiloBank' : 'unknown',
+    exit: async log => await leaveCaves(log) && await leaveJungle(log),
     ownsInventory: true,
     coinFloat: 0,
     readProgress: readLegendsProgress,
-    sustain: { foods: [...LQ_FOODS], eatBelowHp: 0.6 },
+    sustain: { foods: [...LQ_FOODS], eatBelowHp: EAT_BELOW_HP },
     warnReadiness: warnLegendsReadiness,
     decide
 };

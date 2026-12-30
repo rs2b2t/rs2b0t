@@ -1,3 +1,4 @@
+import { readVariants } from './variants.js';
 import { getIndexedDefinition, loadDefinitionIndex } from '#/client/config/configArchive.js';
 import LruCache from '#/client/datastruct/LruCache.js';
 
@@ -59,6 +60,7 @@ export default class LocType {
     breakroutefinding: boolean = false;
     raiseobject: number = 0;
     multivarbit: number = -1;
+    multivarp: number = -1;
     multiloc: number[] = [];
 
     static readonly STRICT: boolean = process.env.STRICT_CONFIG === '1';
@@ -113,6 +115,7 @@ export default class LocType {
         this.breakroutefinding = false;
         this.raiseobject = -1;
         this.multivarbit = -1;
+        this.multivarp = -1;
         this.multiloc = [];
     }
 
@@ -223,16 +226,7 @@ export default class LocType {
             } else if (code === 75) {
                 this.raiseobject = dat.g1();
             } else if (code === 77) {
-                this.multivarbit = dat.g2();
-
-                const count = dat.g1();
-                this.multiloc = new Array(count + 1);
-                for (let i = 0; i <= count; i++) {
-                    this.multiloc[i] = dat.g2();
-                    if (this.multiloc[i] === 65535) {
-                        this.multiloc[i] = -1;
-                    }
-                }
+                ({ multivarbit: this.multivarbit, multivarp: this.multivarp, variants: this.multiloc } = readVariants(dat, process.env.RS2B0T_TARGET === 'nextgen'));
             } else if (LocType.STRICT) {
                 throw new Error(`LocType ${this.id}: unknown config opcode ${code}`);
             }

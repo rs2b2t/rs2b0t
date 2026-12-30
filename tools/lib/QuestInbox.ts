@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { isQuestReport, mergeQuestReport, questReportSignature, reportRevision, transitionReport, unresolved } from '../../src/bot/runtime/QuestReports';
+import { isQuestReport, matchesRevision, mergeQuestReport, questReportSignature, reportRevision, reportState, transitionReport, unresolved } from '../../src/bot/runtime/QuestReports';
 import type { AgentReview, FailureReport, ReportAction, ReportRevision } from '../../src/bot/runtime/QuestReports';
 
 export function questInboxPath() {
@@ -36,7 +36,8 @@ export function openQuestInbox(path = questInboxPath(), readonly = false) {
     const liveReview = 'EXISTS (SELECT 1 FROM monitor m WHERE m.owner=a.owner AND m.expires > ?1) AND a.heartbeat > ?1 - 120000';
     function liveSummaries(): FailureReport[] {
         const activity = db.query<AgentReview & { signature: string }, [number]>(`
-            SELECT signature, 'reviewed' AS phase, checkedAt AS at FROM triage
+            SELECT signature, CASE WHEN verified=1 THEN 'resolved' ELSE 'reviewed' END AS phase, checkedAt AS at
+            FROM triage LEFT JOIN repairs USING(signature)
             UNION ALL
             SELECT signature, CASE WHEN ${liveReview} THEN phase ELSE 'interrupted' END, startedAt FROM agent_reviews a
         `).all(Date.now());
@@ -44,9 +45,14 @@ export function openQuestInbox(path = questInboxPath(), readonly = false) {
         for (const { signature, phase, at } of activity) bySignature.set(signature, { phase, at });
         return list().map(report => {
             const agentReview = bySignature.get(questReportSignature(report));
-            return agentReview ? { ...report, agentReview } : report;
+            if (!agentReview || (report.reopenedAt && agentReview.at <= report.reopenedAt)) return report;
+            return { ...report, agentReview };
         });
     }
+    const exportReports = db.transaction((all: boolean) => liveSummaries().filter(row => all || unresolved(row)).map(row => {
+        const review = reviewed(questReportSignature(row));
+        return { ...row, evidence: get(row.occurrence)!.evidence, ...(all && { workflow: reportState(row) }), ...(review && { review }) };
+    }));
     const save = db.transaction((r: FailureReport) => {
         const first = get(r.occurrence);
         const merged = mergeQuestReport(first, r);
@@ -59,12 +65,30 @@ export function openQuestInbox(path = questInboxPath(), readonly = false) {
     const update = db.transaction((action: ReportAction, reports: ReportRevision[]) => {
         const now = new Date().toISOString();
         let count = 0;
+        const removed = new Set<string>();
         for (const revision of reports) {
             const row = summaryById.get(revision.occurrence);
-            const next = row && transitionReport(JSON.parse(row.summary), revision, action, now);
+            if (!row) continue;
+            const current: FailureReport = JSON.parse(row.summary);
+            if (action === 'clear-archive') {
+                if (reportState(current) !== 'archived' || !matchesRevision(current, revision)) continue;
+                db.run('DELETE FROM reports WHERE id=?', [revision.occurrence]);
+                removed.add(questReportSignature(current));
+                count++;
+                continue;
+            }
+            const next = transitionReport(current, revision, action, now);
             if (!next) continue;
             db.run('UPDATE reports SET summary=? WHERE id=?', [JSON.stringify(next), revision.occurrence]);
             count++;
+        }
+        if (removed.size) {
+            for (const row of list()) removed.delete(questReportSignature(row));
+            for (const signature of removed) {
+                db.run('DELETE FROM triage WHERE signature=?', [signature]);
+                db.run('DELETE FROM repairs WHERE signature=?', [signature]);
+                db.run('DELETE FROM agent_reviews WHERE signature=?', [signature]);
+            }
         }
         return count;
     });
@@ -78,14 +102,11 @@ export function openQuestInbox(path = questInboxPath(), readonly = false) {
         liveSummaries,
         list,
         reviewed,
-        exportUnresolved: db.transaction(() => list().filter(unresolved).map(row => {
-            const report = get(row.occurrence)!;
-            const review = reviewed(questReportSignature(report));
-            return review ? { ...report, review } : report;
-        })),
+        exportAll: () => exportReports(true),
+        exportUnresolved: () => exportReports(false),
         pending: (profile: string, script: string): FailureReport[] => db.query<{ summary: string }, [string, string]>(
             `SELECT summary FROM reports WHERE json_extract(summary,'$.profile')=? AND
-            COALESCE(json_extract(summary,'$.script'),'AIOQuester')=?`).all(profile, script).map(r => JSON.parse(r.summary)).filter(unresolved),
+            COALESCE(json_extract(summary,'$.script'),'AIOQuester')=?`).all(profile, script).map(r => JSON.parse(r.summary)).filter(r => unresolved(r) && !r.repairLoadedAt),
         save: (r: FailureReport) => save.immediate(r),
         claim: (owner: string, now: number) => db.run('INSERT INTO monitor VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET owner=excluded.owner, expires=excluded.expires WHERE monitor.expires < ?', [owner, now + 2 * 60 * 60_000, now]).changes === 1,
         release: (owner: string) => db.run('DELETE FROM monitor WHERE id=1 AND owner=?', [owner]),
@@ -111,6 +132,7 @@ export async function questInboxResponse(req: Request, inbox: () => ReturnType<t
     if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) || req.headers.get('x-wall-inbox') !== '1' || (req.headers.has('origin') && req.headers.get('origin') !== url.origin)) return new Response(null, { status: 403 });
     const options = { headers: { 'cache-control': 'no-store' } };
     if (req.method === 'GET') {
+        if (url.searchParams.get('action') === 'export-all') return Response.json({ reports: inbox().exportAll() }, options);
         if (url.searchParams.get('action') === 'export-unresolved') return Response.json({ reports: inbox().exportUnresolved() }, options);
         if (url.searchParams.get('action') === 'repairs') {
             const db = inbox();
@@ -142,7 +164,7 @@ export async function questInboxResponse(req: Request, inbox: () => ReturnType<t
     const data = await req.json().catch(() => null);
     const action = url.searchParams.get('action');
     if (action !== null) {
-        if (action !== 'start' && action !== 'resolve' && action !== 'archive' && action !== 'reopen') return new Response(null, { status: 400 });
+        if (action !== 'start' && action !== 'resolve' && action !== 'archive' && action !== 'reopen' && action !== 'loaded' && action !== 'clear-archive') return new Response(null, { status: 400 });
         if (!Array.isArray(data) || data.length > 128 || !data.every(r => typeof r?.occurrence === 'string' && r.occurrence.length <= 240 &&
             typeof r.updatedAt === 'string' && Number.isFinite(Date.parse(r.updatedAt)) && ['open', 'blocked', 'recovered'].includes(r.status) &&
             (r.workflowVersion === undefined || Number.isSafeInteger(r.workflowVersion) && r.workflowVersion >= 0))) return new Response(null, { status: 400 });

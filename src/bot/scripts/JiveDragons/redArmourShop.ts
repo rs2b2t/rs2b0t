@@ -13,14 +13,16 @@ import { marketLotSize } from '../AccountLeveler/marketLots.js';
 import { shoppingReserve } from '../AccountLeveler/offers.js';
 
 interface Piece { id: number; name: string; plain?: boolean }
-type StockResult = { status: 'ready' } | { status: 'failed'; reason: string };
+type StockResult = { status: 'ready' } | { status: 'failed'; reason: string; unavailable?: boolean };
+class MarketUnavailable extends Error {}
 type Log = (message: string) => void;
 const COINS = 995;
 
-async function openBank(log?: Log): Promise<void> {
+async function openBank(log?: Log, afterOrder = false): Promise<void> {
     if (dragonArmourTrip.world() !== 1) throw new Error('Seers shopping requires World 1');
     if (!(await Bank.openNearest('Bank booth', 'Use-quickly', log)) || !(await Bank.waitReady()) || !(await Bank.backpackReady())) {
-        throw new Error('Could not read the bank and backpack at Seers');
+        const reason = 'Could not read the bank and backpack at Seers';
+        throw afterOrder ? new Error(reason) : new MarketUnavailable(reason);
     }
 }
 
@@ -83,6 +85,7 @@ export interface HuntSupply {
     name: string;
     choices: Piece[];
     quantity: number;
+    useFullBalance?: boolean;
     stocked(): Promise<boolean>;
 }
 
@@ -113,29 +116,30 @@ export function redHuntSupplies(plans: PotionPlan[], sharks: number, meleeWeapon
 }
 
 export function shopHuntSupply(supply: HuntSupply, log?: Log): Promise<StockResult> {
-    return shopAtSeers(reserve => buyMissing(supply.choices, supply.stocked, supply.quantity, reserve, log), log);
+    return shopAtSeers(reserve => buyMissing(supply.choices, supply.stocked, supply.quantity, supply.useFullBalance ? 'none' : reserve, log), log);
 }
 
 const funds = () => Inventory.countById(COINS) + Bank.countById(COINS);
 
-async function buyMissing(choices: readonly Piece[], owned: () => Promise<boolean>, quantity: number, reserve: number, log?: Log): Promise<void> {
+async function buyMissing(choices: readonly Piece[], owned: () => Promise<boolean>, quantity: number, reserve: number | 'none', log?: Log): Promise<void> {
     if (await owned()) return;
     for (const { id, name } of choices) {
         const row = liveCatalog().items.find(item => item.id === id);
         if (!row || (quantity === 1 && marketLotSize(row.name, 1) !== 1)) continue;
-        const maxUnitPrice = Math.floor((funds() - reserve) / quantity);
-        if (maxUnitPrice <= 0) throw new Error(`No coins available for ${name} after the shopping reserve`);
+        const maxUnitPrice = reserve === 'none' ? undefined : Math.floor((funds() - reserve) / quantity);
+        if (maxUnitPrice !== undefined && maxUnitPrice <= 0) throw new Error(`No coins available for ${name} after the shopping reserve`);
         const coins = Inventory.countById(COINS);
         if (coins && !(await Bank.depositXById(COINS, coins))) throw new Error('Could not bank carried coins before shopping');
         await makeRoom();
         if (!(await Bank.close())) throw new Error('Could not close the bank before shopping');
         if (dragonArmourTrip.world() !== 1) throw new Error('Left World 1 before the Seers trade');
-        const result = await buyMarketItem({ world: 1, id, quantity, exactQuantity: true, reserve, maxUnitPrice, log });
-        await openBank(log);
+        const result = await buyMarketItem({ world: 1, id, quantity, exactQuantity: true, reserve: reserve === 'none' ? 0 : reserve, maxUnitPrice, log });
+        await openBank(log, result !== 'unavailable');
         if (await owned()) return;
         if (result !== 'unavailable') throw new Error(`Could not verify the Seers Market trade for ${name}`);
     }
-    throw new Error(`Seers Market has no affordable stock for ${choices.map(piece => piece.name).join(' / ') || 'this slot'}`);
+    const items = choices.map(piece => piece.name).join(' / ') || 'this slot';
+    throw new MarketUnavailable(reserve === 'none' ? `Seers Market could not supply ${items}` : `Seers Market has no affordable stock for ${items}`);
 }
 
 export function shopRedArmour(groups: readonly (readonly Piece[])[], log?: Log): Promise<StockResult> {
@@ -163,6 +167,7 @@ async function shopAtSeers(buy: (reserve: number) => Promise<void>, log?: Log): 
         return closed ? { status: 'ready' } : { status: 'failed', reason: 'Could not close Seers bank' };
     } catch (error) {
         if (error instanceof ScriptAborted) throw error;
+        if (error instanceof MarketUnavailable) return { status: 'failed', reason: error.message, unavailable: true };
         return { status: 'failed', reason: error instanceof Error ? error.message : String(error) };
     }
 }
