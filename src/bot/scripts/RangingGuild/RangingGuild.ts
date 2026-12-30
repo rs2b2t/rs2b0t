@@ -1,3 +1,4 @@
+import { BOW_TIERS } from '../../data/bows.js';
 import { actions, reader } from '../../adapter/ClientAdapter.js';
 import { LoopingBot } from '../../api/bot/Bot.js';
 import { Execution } from '../../api/execution/Execution.js';
@@ -51,7 +52,6 @@ import {
     VARP_TARGET_COUNT,
     VARP_TARGET_HIT,
     VARP_TARGET_SCORE,
-    bestBow,
     classifyShot,
     decide,
     hitLabel,
@@ -182,7 +182,7 @@ export default class RangingGuild extends LoopingBot {
             tickets: Inventory.countById(ARCHERY_TICKET),
             coins: Math.max(0, Inventory.countById(COINS) - Math.max(0, this.coinsReserve() - this.bankedCoins)),
             bowWorn: worn.some(i => isBow(i.name)),
-            bowHeld: Inventory.items().some(i => isBow(i.name)),
+            bowHeld: Inventory.items().some(i => BOW_TIERS.some(bow => bow.id === i.id)),
             bronzeWorn: worn.filter(i => i.id === BRONZE_ARROW).reduce((n, i) => n + i.count, 0),
             bronzeHeld: Inventory.countById(BRONZE_ARROW)
         };
@@ -308,7 +308,7 @@ export default class RangingGuild extends LoopingBot {
     }
 
     private async wieldBow(): Promise<void> {
-        const bow = Inventory.items().find(i => isBow(i.name))?.name;
+        const bow = BOW_TIERS.find(bow => Inventory.contains(bow.id))?.name;
         if (!bow) {
             return;
         }
@@ -429,16 +429,17 @@ export default class RangingGuild extends LoopingBot {
             await Bank.depositAllMatching(depositAllExcept(KEEP));
             const view = this.view();
             if (!view.bowWorn && !view.bowHeld) {
-                const bow = bestBow(Skills.level('ranged'), name => Bank.count(name) > 0);
+                const level = Skills.level('ranged');
+                const bow = BOW_TIERS.find(bow => level >= bow.level && Bank.countById(bow.id) > 0);
                 if (!bow) {
                     this.stop('no bow held, worn or banked', true);
                     return;
                 }
-                if (!(await Bank.withdraw(bow))) {
-                    this.fail(`could not withdraw the ${bow}`);
+                if (!(await Bank.withdrawX(bow.id, 1))) {
+                    this.fail(`could not withdraw the ${bow.name}`);
                     return;
                 }
-                this.log(`withdrew a ${bow}`);
+                this.log(`withdrew a ${bow.name}`);
             }
             const carried = Inventory.countById(COINS);
             const want = this.coinsPerTrip() - carried;

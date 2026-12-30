@@ -91,6 +91,8 @@ export default abstract class ClientEntity extends ModelSource {
             }
         }
 
+        this.exactMoveEnd = 0;
+        this.exactMoveStart = 0;
         this.routeLength = 0;
         this.preanimRouteLength = 0;
         this.animDelayMove = 0;

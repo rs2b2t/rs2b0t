@@ -8,18 +8,27 @@ export default class ClientStream {
     private dummy: boolean = false;
     private remoteClosed: boolean = false;
 
-    static async openSocket(host: string, secured: boolean): Promise<WebSocket> {
+    static async openSocket(host: string, secured: boolean, timeoutMs = 15_000): Promise<WebSocket> {
         return await new Promise<WebSocket>((resolve, reject): void => {
             const protocol: string = secured ? 'wss' : 'ws';
             const ws: WebSocket = new WebSocket(`${protocol}://${host}`, 'binary');
 
-            ws.addEventListener('open', (): void => {
+            const timer = setTimeout(() => {
+                reject(new Error('WebSocket connection timed out'));
+                ws.close();
+            }, timeoutMs);
+            const failed = () => {
+                clearTimeout(timer);
+                reject(new Error('WebSocket connection failed'));
+            };
+            ws.addEventListener('open', () => {
+                clearTimeout(timer);
+                ws.removeEventListener('error', failed);
+                ws.removeEventListener('close', failed);
                 resolve(ws);
-            });
-
-            ws.addEventListener('error', (): void => {
-                reject(ws);
-            });
+            }, { once: true });
+            ws.addEventListener('error', failed, { once: true });
+            ws.addEventListener('close', failed, { once: true });
         });
     }
 

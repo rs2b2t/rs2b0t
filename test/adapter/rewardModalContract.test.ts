@@ -191,6 +191,28 @@ test('timeout retry keeps the original baseline without sending a duplicate clos
     expect(client['out'].pos).toBe(1);
 });
 
+test('reopening after a close timeout requires a new close packet and acknowledgement', async () => {
+    const client = await openBank();
+    const first = Bank.close(1);
+    await pump();
+    expect(await first).toBe(false);
+
+    const modal = new Packet(new Uint8Array(4));
+    modal.p2(5292);
+    modal.p2(5063);
+    await receive(client, ServerProt.IF_OPENMAIN_SIDE, modal);
+    const second = Bank.close(1);
+    await pump();
+    expect(await second).toBe(false);
+    expect(client['out'].pos).toBe(2);
+    expect(client['out'].data[1]).toBe(ClientProt.CLOSE_MODAL);
+    await receive(client, ServerProt.IF_CLOSE, new Packet(new Uint8Array(0)));
+    const retry = Bank.close();
+    await pump();
+    expect(await retry).toBe(true);
+    expect(client['out'].pos).toBe(2);
+});
+
 test('cancellation propagates and retry still waits for the pending close', async () => {
     const client = await openBank();
     const context = new ScriptContext();

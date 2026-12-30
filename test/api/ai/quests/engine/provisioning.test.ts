@@ -1,10 +1,19 @@
 import { expect, test, describe } from 'bun:test';
+import { questRecord } from '#/bot/api/ai/quests/data/quests.js';
 import { coinFloatWithdraw, coinFloatPlan, depositPlan, floatWithdraw, gpShort, planProvisioning, floatDrawPlan, shouldFreshenPack, buyPurseTopUp, COIN_FLOAT } from '#/bot/api/ai/quests/engine/provisioning.js';
 import type { QuestItem } from '#/bot/api/ai/quests/types.js';
 
 const it = (name: string, qty: number, kind: 'mustHave' | 'acquirable'): QuestItem => ({ name, qty, kind });
 
 describe('planProvisioning', () => {
+    test("tutorial flour cannot satisfy Cook's Assistant or trigger a withdrawal", () => {
+        const flour = new Map([['pot of flour', 1]]);
+        const tutorial = new Map([[2516, 1]]);
+        const plan = planProvisioning(questRecord('cook').items, flour, flour, new Map(), { invIds: tutorial, bankIds: tutorial });
+        expect(plan.withdraw).toEqual([]);
+        expect(plan.gather).toContainEqual({ name: 'Pot of flour', need: 1 });
+    });
+
     test('pack already satisfied -> nothing to do', () => {
         const p = planProvisioning([it('Egg', 1, 'acquirable')], new Map([['egg', 1]]), new Map());
         expect(p.satisfied).toBe(true);

@@ -1,6 +1,7 @@
-import type { WorldTile } from '../../adapter/ClientAdapter.js';
+import { SCENE_SIZE, type WorldTile } from '../../adapter/ClientAdapter.js';
 import {
     bankDistance,
+    bankTile,
     lockedBankAt,
     nearestBank,
     nearestBankReachable,
@@ -8,7 +9,9 @@ import {
     type BankNpcAccess,
     type BankObjectAccess
 } from './BankLocations.js';
+import { WalkExecutor } from '../../event/webwalk/WalkExecutor.js';
 import { Navigator } from '../../event/webwalk/Navigator.js';
+import { Reachability } from '../../event/webwalk/geometry/Reachability.js';
 import { Execution } from '../execution/Execution.js';
 import { Game } from '../game/Game.js';
 import Tile from '../../geometry/Tile.js';
@@ -24,6 +27,15 @@ import { walkOpening } from '../../event/webwalk/walkOpening.js';
  * Why: wider than a single booth tile so starting next to Draynor still counts when the script's camp bank is Edgeville (Barb fly restock).
  */
 export const NEARBY_BANK_RADIUS = 14;
+
+export function seersCountersBlocked(here: WorldTile): boolean {
+    if (bankTile('Seers').distanceTo(here) > 5 || !Reachability.probeable(here)) return false;
+    const booths = Locs.query().name('Bank booth').action('Use-quickly').within(NEARBY_BANK_RADIUS).results();
+    return booths.length > 0 && booths.every(booth => {
+        const tile = booth.tile();
+        return Reachability.probeable(tile) && !Reachability.canReach(tile, { adjacentOk: true, maxSteps: SCENE_SIZE ** 2 });
+    });
+}
 
 export {
     COMMON_BANK_LOOT,
@@ -51,12 +63,13 @@ export interface BankDestination {
 export function openBankAccess(
     dest: { access?: BankObjectAccess; npcAccess?: BankNpcAccess } | null,
     fallback: BankObjectAccess,
-    log?: (m: string) => void
+    log?: (m: string) => void,
+    onWalkInterrupted?: () => void
 ): boolean | Promise<boolean> {
     if (dest?.npcAccess) {
         return Bank.openNpcAccess(dest.npcAccess, log);
     }
-    return Bank.openNearestAccess(dest?.access ?? fallback, log);
+    return Bank.openNearestAccess(dest?.access ?? fallback, log, onWalkInterrupted);
 }
 
 export async function openNearestBank(bot: { setStatus(status: string): void; log(message: string): void }, status?: string): Promise<BankLocation | null> {
@@ -151,6 +164,8 @@ function realBooth(boothName: string, log: (message: string) => void) {
 }
 
 export interface OpenBankOpts {
+    onWalkInterrupted?: () => void;
+    onUnreachableBank?: (destination: BankDestination) => void;
     avoidZones?: WalkResilientOptions['avoidZones'];
     /**
      * Preset bank stand (location table). Used when no bank is already nearby.
@@ -239,7 +254,7 @@ export const Banking = {
             return true;
         }
 
-        const here = Game.tile();
+        let here = Game.tile();
         const sceneBooth = realBooth(boothName, log);
         const boothNear = preferNearby && sceneBooth && sceneBooth.distance() <= nearbyRadius ? sceneBooth : null;
         const nearest = here ? nearestBank(here) : null;
@@ -253,15 +268,42 @@ export const Banking = {
             nearbyRadius
         });
 
+        let interrupted = false;
+        const onInterrupted = opts.onWalkInterrupted && (() => {
+            interrupted = true;
+            opts.onWalkInterrupted?.();
+        });
+        const openAccess = (bank: BankDestination | null) =>
+            openBankAccess(bank, { name: boothName, op: boothOp }, log, onInterrupted);
+        const boothExists = (tile: Tile) => Locs.query().name(boothName).where(l => l.tile().equals(tile)).exists();
         if (route === 'scene-booth') {
             log(`bank: booth within ${nearbyRadius} — opening here (skip long walk)`);
-            return Bank.openNearestAccess({ name: boothName, op: boothOp }, log);
+            if (await openAccess(null)) return true;
+            const now = Game.tile();
+            if (interrupted || !now || !boothNear) return false;
+            const tile = boothNear.tile();
+            if (tile.distanceTo(now) <= nearbyRadius) {
+                if (boothName !== 'Bank booth' || boothExists(tile)) return false;
+                log(`bank: booth at ${tile} disappeared, routing from the current tile`);
+            } else {
+                log('bank: left the nearby booth during opening, routing from the current tile');
+            }
+            return Banking.open({ ...opts, preferNearby: false });
         }
+
+        const walk = async (tile: WorldTile, radius: number) => {
+            const arrived = await Traversal.walkResilient(asTile(tile), {
+                radius, timeoutMs: 120_000, avoidZones: opts.avoidZones, log,
+                interruptDuringEventHandling: !!opts.onWalkInterrupted
+            });
+            if (!arrived && WalkExecutor.lastOutcome === 'interrupted') opts.onWalkInterrupted?.();
+            return arrived;
+        };
 
         if (route === 'local-bank' && nearest) {
             log(`bank: local ${nearest.name} bank — using it instead of distant preset`);
-            if (!(await Traversal.walkResilient(asTile(nearest.tile), { radius: 4, timeoutMs: 120_000, avoidZones: opts.avoidZones, log }))) return false;
-            return openBankAccess(nearest, { name: boothName, op: boothOp }, log);
+            if (!(await walk(nearest.tile, 4))) return false;
+            return openAccess(nearest);
         }
 
         if (route === 'preset-stand' && opts.stand) {
@@ -274,7 +316,7 @@ export const Banking = {
             if (obstacles.length > 0) {
                 await walkOpening(stand, 2, obstacles, log);
             } else {
-                if (!(await Traversal.walkResilient(stand, { radius: 2, timeoutMs: 120_000, avoidZones: opts.avoidZones, log }))) return false;
+                if (!(await walk(stand, 2))) return false;
             }
             // Shantay / Duel Arena / Gundai: the known bank's access beats a generic booth name.
             const known = nearestBank(stand);
@@ -284,7 +326,7 @@ export const Banking = {
                 && bankDistance(stand, known.tile) <= nearbyRadius
             ) {
                 log(`bank: ${known.name} uses ${known.npcAccess ? 'npc' : 'object'} access`);
-                return openBankAccess(known, { name: boothName, op: boothOp }, log);
+                return openAccess(known);
             }
             return Bank.openBooth(stand, boothName, boothOp, log);
         }
@@ -292,29 +334,41 @@ export const Banking = {
         let destination: BankDestination | null = null;
         if (sceneBooth) {
             const tile = sceneBooth.tile();
-            const bank = boothName === 'Bank booth' && sceneBooth.distance() > nearbyRadius ? nearestBank(tile) : null;
+            const distantBooth = boothName === 'Bank booth' && sceneBooth.distance() > nearbyRadius;
+            const bank = distantBooth ? nearestBank(tile) : null;
             if (bank && bank.tile.distanceTo(tile) <= NEARBY_BANK_RADIUS) {
                 destination = bank;
-            } else {
+            } else if (!distantBooth || Reachability.canReach(tile, { adjacentOk: true, maxSteps: SCENE_SIZE ** 2 })) {
                 log(`bank: opening visible '${boothName}' at ${tile}`);
+                if (await openAccess(null)) return true;
+                if (interrupted || !distantBooth) return false;
+                if (boothExists(tile)) return false;
+                here = Game.tile();
+                if (!here) return false;
+                log(`bank: booth at ${tile} disappeared, routing from the current tile`);
+            } else {
+                log(`bank: skipping distant '${boothName}' at ${tile} with no local route`);
             }
-        } else {
+        }
+        if (!destination) {
             // Why: nearestBank is air-ranked and in a dungeon every bank floats ~the same distance, so rank real routes instead; the air-nearest bank remains the no-route fallback.
             destination = opts.destination ?? (here ? await nearestBankReachable(here, Navigator) : nearest);
         }
         if (destination) {
             log(`bank: web-walking to the ${destination.name} bank at ${destination.tile}`);
-            if (!(await Traversal.walkResilient(asTile(destination.tile), { radius: 4, timeoutMs: 120_000, avoidZones: opts.avoidZones, log }))) {
+            if (!(await walk(destination.tile, 4))) {
                 log(`bank: could not reach ${destination.name}`);
+                if (WalkExecutor.lastOutcome === 'unreachable') opts.onUnreachableBank?.(destination);
                 return false;
             }
         }
 
-        return openBankAccess(destination, { name: boothName, op: boothOp }, log);
+        return openAccess(destination);
     },
 
     async bankNearest(opts: {
         deposit: (name: string) => boolean;
+        onWalkInterrupted?: () => void;
         commonJunk?: boolean;
         destination?: BankDestination;
         returnTo?: WorldTile;
@@ -329,6 +383,7 @@ export const Banking = {
                 boothName: opts.boothName,
                 boothOp: opts.boothOp,
                 destination: opts.destination,
+                onWalkInterrupted: opts.onWalkInterrupted,
                 log
             }))
         ) {

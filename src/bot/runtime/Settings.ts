@@ -1,3 +1,4 @@
+import { legacyPotionRecipe } from '../data/potionRecipes.js';
 import Tile from '../geometry/Tile.js';
 import { WORLDMAP_KEY_NAMES } from '../../client/mapview/worldmapKeyNames.js';
 import { boxId, boxKey, clearBoxItem, readBoxItem } from './box.js';
@@ -611,6 +612,9 @@ class SettingsStoreImpl {
         if (hasLocal) {
             clearBoxItem(localStorage, suffix, id);
         }
+        if (name === 'PotionMaker' && key === 'potion') {
+            for (const old of ['herb', 'herbCustom', 'secondary', 'secondaryCustom']) this.clear(name, old);
+        }
         if (name === 'JiveRC') {
             this.clear('NatureCrafter', key);
         }
@@ -624,6 +628,10 @@ class SettingsStoreImpl {
         const saved = this.saved(name, key);
         if (saved !== undefined) {
             return { raw: saved, def };
+        }
+        if (name === 'PotionMaker' && key === 'potion') {
+            const recipe = legacyPotionRecipe(k => this.urlOverride(name, k) ?? this.saved(name, k));
+            return { raw: recipe?.name ?? null, def };
         }
         if (name !== 'Global' && key in GLOBAL_SETTINGS) {
             const gdef = GLOBAL_SETTINGS[key];

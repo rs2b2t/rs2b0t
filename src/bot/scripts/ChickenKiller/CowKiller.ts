@@ -21,6 +21,10 @@ import {
 function chickenPreset(overrides: Record<string, unknown>): SettingsSchema {
     const schema: SettingsSchema = {};
     for (const [key, def] of Object.entries(CHICKEN_SETTINGS)) {
+        // Why: CowKiller declares its own cow-field `location` above; do not overwrite it with chicken options.
+        if (key === 'location') {
+            continue;
+        }
         schema[key] = key in overrides ? { ...def, default: overrides[key] } : def;
     }
     return schema;
