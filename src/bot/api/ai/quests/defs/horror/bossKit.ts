@@ -9,8 +9,8 @@ import { customStep, waitStep } from '../../engine/questSteps.js';
 import { BANK_SLOTS, ROOM_FOOD_FLOOR } from '../../engine/room.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { FOOD_FLOAT } from '../../food.js';
+import { buyStaff } from '../../strike.js';
 import { BOSS_FOOD, fightFood } from './food.js';
-import { ZAFF } from '../witchshouse/areas.js';
 import { BETTY, HD_ID, HD_STAGE } from './areas.js';
 import { leaveForSupplies } from './dungeon.js';
 import { countDoses, dosesFor, PRAYER_DOSES, MELEE_PRAYER_LEVEL, MISSILES_PRAYER_LEVEL } from './prayer.js';
@@ -19,6 +19,8 @@ import { prayerKit, TRAVEL_FOOD } from './supplies.js';
 const STAFF = [1381, 1387, 1383, 1385, 1389, 1379, 772];
 const BATTLESTAFF = [1397, 1393, 1395, 1399, 1391, 3053];
 const MYSTIC = [1405, 1401, 1403, 1407, 3054];
+// Why: the cavern casts from full rune stacks, so any staff he sells will do; the plain one is last for its weaker magic bonus.
+const SHOP_STAVES = ['Staff of air', 'Staff of water', 'Staff of earth', 'Staff of fire', 'Magic staff', 'Staff'];
 const ROBES = [577, 581, 1033, 1035, 426, 428, 544, 542, 540, 538];
 const HATS = [579, 1017, 656, 658, 660, 662, 664, 2900, 2910, 2920, 2930, 2940];
 const AMULETS = [1727, 1478, 616, 1704, 1706, 1708, 1710, 1712, 1731];
@@ -78,7 +80,10 @@ function castingGear(snap: QuestSnapshot, inside: boolean): QuestStep | null {
         if (snap.invIds?.get(id)) return customStep('equip ' + item.name, () => Equipment.equipById(id));
         return { kind: 'withdraw', items: [{ name: item.name, id, qty: 1 }] };
     }
-    if (!worn.some(isStaff)) return { kind: 'buy', item: 'Staff of air', qty: 1, shop: ZAFF, estGp: 2000 };
+    if (!worn.some(isStaff)) {
+        if (inside) return exitForKit();
+        return snap.freeSlots === 0 ? makeRoom(snap, inside) : buyStaff('a staff', SHOP_STAVES);
+    }
     for (const id of worn) {
         const item = ITEMS_BY_ID.get(id);
         if (item && (ITEM_BONUS_DB[id]?.magicAttack ?? 0) < 0) {

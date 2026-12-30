@@ -3,7 +3,7 @@ import { questFoodRequest } from '../../engine/preparationPolicy.js';
 import { Game } from '../../../../game/Game.js';
 import { FOOD_OPTIONS, foodForms, isFoodItem } from '../../../../combat/food.js';
 import { TAVERLEY_BLUE } from '../../../../combat/hunting/sites.js';
-import { clearSpace, edibleNames, fitSupplies, foodCount, WATCHTOWER_FOODS } from './loadout.js';
+import { clearSpace, edibleNames, fitSupplies, foodCount, WATCHTOWER_FOODS, foodNames } from './loadout.js';
 import { drawQuestRations, FOOD_FLOAT, QuestFood } from '../../food.js';
 import { DRAGON_FOOD_COUNT, dragonBankPending, huntDragonBones, inDragonLair, leaveDragonLair, refreshDragonBank } from './bones.js';
 import { questRecord } from '../../data/quests.js';
@@ -38,6 +38,7 @@ import {
 } from './tower.js';
 import {
     JANGERBERRY_TARGET,
+    forgetGoradTrips,
     killGorad,
     leaveGrewIsland,
     leaveTobanCamp,
@@ -190,12 +191,11 @@ function stageTribes(snap: QuestSnapshot, area: WatchtowerArea): QuestStep {
                 ? at(area, 'yanille', rope)
                 : at(area, 'grewIsland', customStep('talk to Grew', talkToGrew));
         }
-        if (foodCount(snap) === 0) {
-            return at(area, 'yanille', drawQuestRations(snap, FOOD_FLOAT, WT_TILE.YANILLE_BANK) ?? {
-                kind: 'wait', reason: 'restock food for Gorad', prepareFood: { item: QuestFood.name || 'Lobster', count: FOOD_FLOAT }
-            });
-        }
-        return at(area, 'tobanCamp', customStep("knock out one of Gorad's teeth", killGorad));
+        // Why: the fight is worth starting without food too, so a bank with none does not hold the quest up.
+        const food = area === 'tobanCamp' ? null : sourceFood(snap, ENCLAVE_FOOD);
+        if (food && food.kind !== 'wait') return at(area, 'yanille', food);
+        const canRestock = !food && foodNames().some(name => (snap.bank?.get(name.toLowerCase()) ?? 0) > 0);
+        return at(area, 'tobanCamp', customStep("knock out one of Gorad's teeth", log => killGorad(log, canRestock)));
     }
 
     const shortOfBerries = owned(snap, WT_ITEM.JANGERBERRIES.id) < JANGERBERRY_TARGET;
@@ -570,7 +570,7 @@ export const watchtower: QuestModule = {
     record: questRecord('itwatchtower'),
     onStart: () => {
         resetRelicRecovery();
-        lastRetreatXp = undefined;
+        forgetGoradTrips();
     },
     bank: WT_TILE.YANILLE_BANK,
     travelArea: tile => {

@@ -8,6 +8,7 @@ import { ARROW_TARGET, COAL_TARGET, FOOD_TARGET, RETURN_KIT, ROPE_TARGET, STILL_
 import { UP_TILE } from '#/bot/api/ai/quests/defs/upass/areas.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 import { NO_PROGRESS_PARK, ProgressWatchdog, progressSignature } from '#/bot/api/ai/quests/engine/watchdog.js';
+import { packFields, runDeposit, slots, type PackSlot } from './deposit-step.fixture.js';
 
 // Why: decide() reads only a snapshot, so the routing table is testable end to end without a client.
 type Stack = number | [number, number];
@@ -724,6 +725,31 @@ describe('Regicide bow choices', () => {
     });
 });
 
+
+describe('Regicide clears its pack before the pass', () => {
+    const NAMES = new Map<number, string>(Object.values(RG_ITEM).map(item => [item.id, item.name]));
+    const kitSlots: PackSlot[] = KIT.flatMap(stack => {
+        const [id, qty] = Array.isArray(stack) ? stack : [stack, 1];
+        return id === RG_ITEM.BRONZE_ARROW.id ? [{ id, name: NAMES.get(id)!, count: qty }] : slots(id, NAMES.get(id)!, qty);
+    });
+
+    // Why: each one shares part of its name with a food the kit keeps.
+    test.each<[string, PackSlot[]]>([
+        ['raw lobsters', slots(377, 'Raw lobster', 2)],
+        ['burnt lobsters', slots(381, 'Burnt lobster', 2)],
+        ['spiked boots', slots(3107, 'Spiked boots', 2)],
+        ['noted food', [{ id: 380, name: 'Lobster', count: 40 }, { id: 386, name: 'Shark', count: 12 }]]
+    ])('%s are really banked, and the kit and the food stay', async (_, junk) => {
+        const pack = [...kitSlots, ...junk];
+        const state = (carried: readonly PackSlot[]): QuestSnapshot =>
+            snapshot({ stage: RG_STAGE.SPOKEN_LATHAS, tile: ARDOUGNE, ...packFields(carried) });
+        const after = await runDeposit(decide(state(pack)), pack);
+
+        expect(after.ok).toBe(true);
+        expect(after.held).toEqual(counts(KIT));
+        expect(name(decide(state(after.pack)))).toContain('Underground Pass');
+    });
+});
 
 describe('Regicide keeps chosen armour', () => {
     test.each([{ armour: ['leather body', 'leather chaps', 'coif'] }, { armour: ["monk's robe", 'wizard hat'] }, { armour: [] }])(

@@ -13,10 +13,11 @@ import type { Npc } from '../../../../model/Npc.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { driveBoxes, findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
 import type { CustomStepProgress, QuestSnapshot } from '../../engine/types.js';
+import { fightNpc } from '../../exec/npcFight.js';
 import { UP_AMULETS, UP_ITEM, UP_LOC, UP_NPC, UP_TILE, countHeld, insideIbanTemple, upassArea, type UpassItem } from './areas.js';
 import { locById, walkTo } from './bridge.js';
 import { askKlank } from './cavern.js';
-import { recoverForFight, waitForFight } from './health.js';
+import { recoverForFight } from './health.js';
 import { BOW_IDS } from './supplies.js';
 
 /** Rub an element into the doll. */
@@ -137,22 +138,11 @@ async function killNpc(
     await settleScene();
     if (EventSignal.pending() || Skills.effective('hitpoints') < minHp) return false;
     const find = (): Npc | null => Npcs.query().where(npc => npc.id === npcId).within(20).nearest();
-    const target = find();
-    if (!target) {
+    if (!find()) {
         log(`no ${name} near (${near.x},${near.z}) — already dead this spawn`);
         return true;
     }
-    if (!(await target.interact('Attack'))) {
-        log(`could not attack ${name}`);
-        return false;
-    }
-    if (!(await waitForFight(npcId, 20, retreat, log))) return false;
-    // Why: these all wander, so one absent poll can be "walked out of the query", and a false kill sends the leg looking for a drop that was never made. It has to still be gone a moment later.
-    if (await Execution.delayUntilTicks(() => find() !== null, 3)) {
-        log(`${name} only wandered out of range`);
-        return false;
-    }
-    return true;
+    return (await fightNpc({ name, find, log })) === 'won';
 }
 
 /** Kalrag's fluids smear onto the doll on her death, so the doll has to be in the pack. */
@@ -253,6 +243,8 @@ const ROBES = [UP_ITEM.ZAM_TOP, UP_ITEM.ZAM_BOTTOM];
 function hasRobe(robe: UpassItem): boolean {
     return heldId(robe.id) > 0 || Equipment.items().some(item => item.id === robe.id);
 }
+/** 45 seconds: a disciple in reach is wounded long before that, so one that is not has a wall in the way. */
+const DISCIPLE_STALL_TICKS = 75;
 
 /** Kill a disciple for both halves of the robe of Zamorak. */
 async function robeFromDisciple(log: (m: string) => void): Promise<boolean> {
@@ -270,10 +262,10 @@ async function robeFromDisciple(log: (m: string) => void): Promise<boolean> {
                 { adjacentOk: true, maxSteps: 600 }));
     };
     const tried: string[] = [];
-    const failed = new Set<number>();
+    const passedOver = new Set<number>();
     for (let round = 0; round < 4 && !ROBES.every(hasRobe); round++) {
         const target = Npcs.query()
-            .where(npc => npc.id === UP_NPC.DISCIPLE && !failed.has(npc.index))
+            .where(npc => npc.id === UP_NPC.DISCIPLE && !passedOver.has(npc.index))
             .within(20)
             .results()
             .filter(standable)
@@ -287,8 +279,16 @@ async function robeFromDisciple(log: (m: string) => void): Promise<boolean> {
         const mark = GameMessages.mark();
         // Why: disciples wander, so "no disciple on that tile" is satisfied by one walking away. The server index is the identity that dies.
         const slot = target.index;
-        const gone = (): boolean => Npcs.query().where(npc => npc.index === slot).nearest() === null;
-        if (await target.interact('Attack') && await driveUntil(gone, [], log, 45_000)) {
+        const end = await fightNpc({
+            name: 'an Iban disciple',
+            find: () => Npcs.query().where(npc => npc.index === slot).nearest(),
+            log,
+            stallTicks: DISCIPLE_STALL_TICKS
+        });
+        if (end === 'stopped') {
+            return false;
+        }
+        if (end === 'won') {
             for (const robe of ROBES) {
                 if (hasRobe(robe)) continue;
                 const drop = GroundItems.query().where(item => item.id === robe.id).within(10).nearest();
@@ -299,7 +299,7 @@ async function robeFromDisciple(log: (m: string) => void): Promise<boolean> {
             tried.push(`(${where.x},${where.z})dead`);
             continue;
         }
-        failed.add(slot);
+        passedOver.add(slot);
         const said = GameMessages.since(mark).map(m => m.text).filter(t => !t.startsWith('get ')).slice(-1).join('');
         tried.push(`(${where.x},${where.z})${said || 'nothing'}`);
     }

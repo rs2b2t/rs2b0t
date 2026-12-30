@@ -1,6 +1,7 @@
 import Tile from '../../../geometry/Tile.js';
 import { SPELL_DB, STAFF_RUNES } from '../../../data/spelldb.js';
 import { castsAvailable, runesPerCast } from '../../combat/CombatStyleLogic.js';
+import { Execution } from '../../execution/Execution.js';
 import { Shop } from '../../shop/Shop.js';
 import { Traversal } from '../../walking/Traversal.js';
 import type { QuestSnapshot, QuestStep } from './engine/types.js';
@@ -25,6 +26,42 @@ export function strikeSpell(magic: number, count: (rune: string) => number = () 
     return best;
 }
 
+// Why: Zaff keeps two of each elemental staff and restocks them slowly, so a retry finds the same empty shelf while the runes are for sale.
+const soldOut = new Set<string>();
+
+/** Ask Zaff for every staff again, for the `onStart` of a quest that shops there. */
+export function forgetSoldOutStaves(): void {
+    soldOut.clear();
+}
+
+/** True once Zaff's shelf was read without any of `staves` on it. */
+export function stavesSoldOut(staves: readonly string[]): boolean {
+    return staves.every(staff => soldOut.has(staff));
+}
+
+/** Buy the first of `staves` Zaff has in stock, remembering the ones he does not. */
+export function buyStaff(what: string, staves: readonly string[]): QuestStep {
+    return { kind: 'custom', name: `buy ${what} from Zaff`, run: async log => {
+        if (!(await Traversal.walkResilient(ZAFF.anchor, { radius: 3, attempts: 3, timeoutMs: 120_000, log })) || !(await Shop.open(ZAFF.npc))) return false;
+        try {
+            // Why: he always lists something, so an empty list is stock that has not arrived, not an empty shelf.
+            if (!(await Execution.delayUntilTicks(() => Shop.stock().length > 0, 5))) { log("Zaff's stock did not load"); return false; }
+            const stocked = staves.filter(staff => Shop.stock().some(item => item.name === staff && item.count > 0));
+            for (const staff of staves) {
+                if (stocked.includes(staff)) soldOut.delete(staff);
+                else soldOut.add(staff);
+            }
+            for (const staff of stocked) {
+                if (await Shop.buy(staff, 1) > 0) return true;
+            }
+            log(stocked.length ? `could not buy ${stocked.join(', ')} from Zaff` : `Zaff is out of ${staves.join(', ')}`);
+            return false;
+        } finally {
+            await Shop.close();
+        }
+    } };
+}
+
 function suppliedStrike(magic: number, wielded: string[]): string | null {
     return STRIKES.find(name => SPELL_DB[name]!.level <= magic
         && !runesPerCast(name, wielded)!.some(({ rune }) => rune === SPELL_DB[name]!.runes[1]!.rune)) ?? null;
@@ -46,7 +83,8 @@ export function prepareStrikeStaff(snap: QuestSnapshot, keep: readonly string[] 
     if (!snap.bankKnown) return { kind: 'scanBank' };
     const banked = usable.find(name => (snap.bank?.get(name.toLowerCase()) ?? 0) > 0);
     const short = STAFF_GP - (snap.inv.get('coins') ?? 0);
-    if (!banked && short > snap.bankCoins) return null;
+    const staves = elements.map(({ rune }) => `Staff of ${rune.split(' ')[0]!.toLowerCase()}`);
+    if (!banked && (short > snap.bankCoins || stavesSoldOut(staves))) return null;
     if ((snap.freeSlots ?? 28) < 1) {
         const preserve = [...keep, ...STRIKE_RUNES, ...STRIKE_STAVES, 'coins'];
         return [...snap.inv.keys()].some(name => !preserve.includes(name))
@@ -55,20 +93,7 @@ export function prepareStrikeStaff(snap: QuestSnapshot, keep: readonly string[] 
     }
     if (banked) return { kind: 'withdraw', items: [{ name: banked, qty: 1 }] };
     if (short > 0) return { kind: 'withdraw', items: [{ name: 'Coins', qty: short }] };
-    const staves = elements.map(({ rune }) => `Staff of ${rune.split(' ')[0]!.toLowerCase()}`);
-    return { kind: 'custom', name: 'buy a Strike staff from Zaff', run: async log => {
-        if (!(await Traversal.walkResilient(ZAFF.anchor, { radius: 3, attempts: 3, timeoutMs: 120_000, log })) || !(await Shop.open(ZAFF.npc))) return false;
-        try {
-            for (const staff of staves) {
-                if (!Shop.stock().some(item => item.name === staff && item.count > 0)) continue;
-                if (await Shop.buy(staff, 1) > 0) return true;
-            }
-            log('Zaff has no usable elemental staff in stock');
-            return false;
-        } finally {
-            await Shop.close();
-        }
-    } };
+    return buyStaff('a Strike staff', staves);
 }
 
 export function prepareStrikes(snap: QuestSnapshot, keep: readonly string[] = [], wielded: string[] = [...snap.worn]): QuestStep | null {

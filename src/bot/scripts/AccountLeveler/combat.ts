@@ -153,8 +153,11 @@ export function combatPlan(s: LevelerSnapshot, objective: string, memory: Sessio
     } else {
         needs.push(...magic!.needs);
     }
-    const step = style === 'melee' && !s.supplierOnly ? earlyMeleeStep(s.levels, s.target) : undefined;
-    const meleeStyle = isMeleeSkill(objective) ? objective : step?.skill ?? ['attack', 'strength', 'defence'].sort((a, b) => s.levels[a] - s.levels[b])[0];
+    const earlyStep = style === 'melee' && !s.supplierOnly ? earlyMeleeStep(s.levels, s.target) : undefined;
+    const step = s.oneDefence && earlyStep?.skill === 'defence' ? undefined : earlyStep;
+    const trained = s.oneDefence ? ['attack', 'strength'] : ['attack', 'strength', 'defence'];
+    const meleeStyle = isMeleeSkill(objective) && !(s.oneDefence && objective === 'defence') ? objective
+        : step?.skill ?? trained.sort((a, b) => s.levels[a] - s.levels[b])[0];
     const escape = camp.target === 'Baby blue dragon' ? dragonTeleport(s, 'blue') : camp.target === 'Baby red dragon' ? dragonTeleport(s, 'red') : null;
     for (const need of escape?.needs ?? []) {
         const existing = needs.find(item => item.item === need.item);
@@ -172,7 +175,7 @@ export function combatPlan(s: LevelerSnapshot, objective: string, memory: Sessio
             ...boosts,
             target: camp.target, spot: 'Custom coordinates', coordinates: new Tile(camp.x, camp.z, camp.level ?? 0), leashRadius: camp.leashRadius ?? 12,
             travelCoins: coins, travelItems: (camp.supplies ?? []).filter(need => !need.equip).map(need => need.item),
-            combatStyle: style, meleeStyle: dragonMeleeStyle(meleeStyle as MeleeCombatStyle, weapon, [camp.target]), rangeStyle: 'rapid', spell: magic?.spell ?? 'Wind Strike', runesWithdraw: magic?.casts ?? 150,
+            combatStyle: style, meleeStyle: s.oneDefence ? meleeStyle : dragonMeleeStyle(meleeStyle as MeleeCombatStyle, weapon, [camp.target]), rangeStyle: 'rapid', spell: magic?.spell ?? 'Wind Strike', runesWithdraw: magic?.casts ?? 150,
             ...(escape ? { bankTeleport: escape.name } : {}),
             ammo: ammo.item, ammoWithdraw: ammo.carry, useSpecial: style !== 'mage', solveClues: camp.target === 'Guard',
             banking: 'Auto', food: food ?? 'Shrimps', foodWithdraw: deathWalk ? 0 : 12, panicHp: deathWalk ? 0 : 15, buryBones: s.levels.prayer < LEVELER_REGULAR_BONE_LIMIT, buryBigBones: true,

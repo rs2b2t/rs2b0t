@@ -1,12 +1,14 @@
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { decide, fightarena } from '#/bot/api/ai/quests/defs/fightarena/index.js';
 import { FA_TILE } from '#/bot/api/ai/quests/defs/fightarena/areas.js';
 import { FA_STAGE } from '#/bot/api/ai/quests/defs/fightarena/journal.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
+import { forgetSoldOutStaves } from '#/bot/api/ai/quests/strike.js';
 import { Shop } from '#/bot/api/shop/Shop.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 
 const mocks: { mockRestore(): void }[] = [];
+beforeEach(forgetSoldOutStaves);
 afterEach(() => { mocks.splice(0).forEach(mock => mock.mockRestore()); });
 
 const snapshot = (extra: Partial<QuestSnapshot> = {}): QuestSnapshot => ({
@@ -101,6 +103,51 @@ describe('Fight Arena staff supplies', () => {
         if (step.kind !== 'custom') return;
         expect(await step.run(() => {})).toBe(true);
         expect(bought).toEqual(new Map([[expected, 1]]));
+    });
+
+    test.each([
+        { magic: 42, rune: 'Fire rune', qty: 92 }, { magic: 4, rune: 'Air rune', qty: 150 }
+    ])('buys the runes once every usable staff is sold out (%j)', async ({ magic, rune, qty }) => {
+        const state = snapshot({ magic });
+        if (magic < 13) state.inv.delete('air rune');
+        mocks.push(spyOn(Traversal, 'walkResilient').mockResolvedValue(true));
+        mocks.push(spyOn(Shop, 'open').mockResolvedValue(true));
+        mocks.push(spyOn(Shop, 'stock').mockReturnValue(['fire', 'earth', 'water', 'air']
+            .map((element, slot) => ({ name: `Staff of ${element}`, count: 0, slot }))));
+        mocks.push(spyOn(Shop, 'close').mockResolvedValue());
+        const step = decide(state);
+        expect(step).toMatchObject({ kind: 'custom', name: 'buy a Strike staff from Zaff' });
+        if (step.kind !== 'custom') return;
+        expect(await step.run(() => {})).toBe(false);
+        expect(decide(state)).toMatchObject({ kind: 'buy', item: rune, qty, shop: { npc: 'Betty' } });
+        state.bank = new Map([['staff of air', 1]]);
+        expect(decide(state)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Staff of air', qty: 1 }] });
+    });
+
+    test('asks Zaff again once the quest starts over', async () => {
+        mocks.push(spyOn(Traversal, 'walkResilient').mockResolvedValue(true));
+        mocks.push(spyOn(Shop, 'open').mockResolvedValue(true));
+        mocks.push(spyOn(Shop, 'stock').mockReturnValue([{ name: 'Staff', count: 5, slot: 0 }]));
+        mocks.push(spyOn(Shop, 'close').mockResolvedValue());
+        const step = decide(snapshot());
+        if (step.kind !== 'custom') throw new Error(`expected the staff purchase, got ${step.kind}`);
+        await step.run(() => {});
+        expect(decide(snapshot())).toMatchObject({ kind: 'buy' });
+        fightarena.onStart?.();
+        expect(decide(snapshot())).toMatchObject({ kind: 'custom', name: 'buy a Strike staff from Zaff' });
+    });
+
+    test('says so when a stocked staff cannot be bought', async () => {
+        const log: string[] = [];
+        mocks.push(spyOn(Traversal, 'walkResilient').mockResolvedValue(true));
+        mocks.push(spyOn(Shop, 'open').mockResolvedValue(true));
+        mocks.push(spyOn(Shop, 'stock').mockReturnValue([{ name: 'Staff of fire', count: 2, slot: 5 }]));
+        mocks.push(spyOn(Shop, 'buy').mockResolvedValue(0));
+        mocks.push(spyOn(Shop, 'close').mockResolvedValue());
+        const step = decide(snapshot());
+        if (step.kind !== 'custom') throw new Error(`expected the staff purchase, got ${step.kind}`);
+        expect(await step.run(message => log.push(message))).toBe(false);
+        expect(log.join(' ')).toContain('Staff of fire');
     });
 
     test('uses a full rune budget without a staff shopping trip', () => {

@@ -115,8 +115,11 @@ function pickaxe(snap: QuestSnapshot, miningLevel: number): QuestStep | null {
     return { kind: 'buy', item: 'Bronze pickaxe', qty: 1, shop: BOB, estGp: 500 };
 }
 
+/** Crafting the furnace asks for a silver sickle (jewellery.struct, levelrequired). */
+const SICKLE_CRAFTING = 18;
+
 /** Bank first, then Al Kharid: mould, ore, bar, cast. Null once a sickle is in hand. */
-export function sickleStep(snap: QuestSnapshot, miningLevel?: number, smithingLevel?: number): QuestStep | null {
+export function sickleStep(snap: QuestSnapshot, miningLevel?: number, smithingLevel?: number, craftingLevel?: number): QuestStep | null {
     if (heldId(snap, NS_ID.SICKLE_BLESSED) > 0 || heldId(snap, NS_ID.SICKLE) > 0) {
         return null;
     }
@@ -128,6 +131,10 @@ export function sickleStep(snap: QuestSnapshot, miningLevel?: number, smithingLe
     }
     if (bankedId(snap, NS_ID.SICKLE) > 0) {
         return withdraw(NS_NAME.SICKLE, NS_ID.SICKLE);
+    }
+    // Why: the furnace only answers a short level with a message box, so the cast would be tried for ever with the bar in hand.
+    if ((craftingLevel ?? Skills.level('crafting')) < SICKLE_CRAFTING) {
+        return waitStep(`need ${SICKLE_CRAFTING} Crafting to cast a silver sickle, or a Silver sickle in the bank`);
     }
     if (heldId(snap, NS_ID.MOULD) === 0) {
         if (bankedId(snap, NS_ID.MOULD) > 0) {

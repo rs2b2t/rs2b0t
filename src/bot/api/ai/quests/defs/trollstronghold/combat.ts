@@ -7,10 +7,17 @@ import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
+import { upkeepAte } from '../../exec/npcFight.js';
 import { afterDialogueAction, pickPreferred } from '../../exec/primitives.js';
-import { foodBites } from '../../fight/model.js';
 import { holdProtection, QuestPrayerState } from '../../prayer.js';
 import { PRAYER_SIP_AT } from './areas.js';
+
+const EAT_AT_MISSING = 12;
+
+function hungry(): boolean {
+    const max = Skills.level('hitpoints');
+    return max > 0 && Skills.effective('hitpoints') <= max - EAT_AT_MISSING;
+}
 
 export const PROTECT = {
     melee: { name: 'protect from melee', level: 43 },
@@ -160,8 +167,6 @@ export async function fight(plan: FightPlan, log: (m: string) => void): Promise<
     if (manual) await disableRetaliation();
     else Game.setAutoRetaliate(true);
     let lastTick = -1;
-    let lastHp = 0;
-    let lastHit = -Infinity;
     let reported = -1;
     let swings = 0;
     let attacking = -1;
@@ -198,50 +203,9 @@ export async function fight(plan: FightPlan, log: (m: string) => void): Promise<
                 await prayers.hold();
                 continue;
             }
-            const hp = Skills.effective('hitpoints');
-            const retreat = plan.retreat;
-            const exposed = retreat && hp > 0 && !prayers.up();
-            const opening = exposed && retreat.foodFloor && attacking === -1 && !plan.target()?.inCombat;
-            const arriving = opening && lastHp === 0;
-            const damaged = hp < lastHp;
-            const hitGap = damaged ? now - lastHit : Infinity;
-            if (damaged) lastHit = now;
-            const foodFloor = damaged || arriving ? retreat?.foodFloor ?? 0 : 0;
-            lastHp = hp;
-            if (exposed && (opening || hp <= retreat.maxHit || foodFloor > 0)) {
-                let remaining = 0;
-                const food = new Map<string, number>();
-                for (const item of Inventory.items()) {
-                    const name = item.name?.toLowerCase();
-                    if (item.noted || !name || !retreat.foods.includes(name)) continue;
-                    if (!item.actions().some(action => /^eat$/i.test(action))) continue;
-                    remaining++;
-                    food.set(name, (food.get(name) ?? 0) + 1);
-                }
-                const bites = foodBites(food, retreat.foods).sort((a, b) => b - a);
-                const [bestHeal = 0, nextHeal] = bites;
-                const hasFood = remaining > 0;
-                const shortOnArrival = arriving && (
-                    remaining < foodFloor || bites.reduce((sum, heal) => sum + heal, 0) < (retreat.minOpeningHeal ?? 0)
-                );
-                const critical = hp <= (retreat.panicHp?.(bestHeal, nextHeal, hitGap) ?? 0) || remaining < foodFloor;
-                if (hasFood && critical && !shortOnArrival && (!Game.inCombat() || !plan.target())) {
-                    await Sustain.run();
-                    continue;
-                }
-                if (!hasFood || shortOnArrival || critical) {
-                    log(`${plan.what}: leaving at ${hp} HP without protection${hasFood ? '' : ' or food'}`);
-                    await disableRetaliation();
-                    await retreat.leave();
-                    return false;
-                }
-            }
-            if (hp > 0 && hp < Skills.level('hitpoints')) {
-                await Sustain.run();
-                if (Game.tick() !== now || Skills.effective('hitpoints') !== hp) {
-                    if (manual) attacking = -1;
-                    continue;
-                }
+            // Why: food that would overheal is not eaten, so only a bite takes this tick from the attack.
+            if (hungry() && (await upkeepAte())) {
+                continue;
             }
 
             const target = plan.target();

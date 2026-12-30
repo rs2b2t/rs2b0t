@@ -1,6 +1,6 @@
 import { findSceneTarget } from '../../exec/prompts.js';
 import type { WorldTile } from '../../../../../adapter/ClientAdapter.js';
-import { foodForms, shouldEatFood } from '../../../../combat/food.js';
+import { foodForms } from '../../../../combat/food.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
@@ -14,12 +14,10 @@ import { Modals } from '../../../../ui/widgets/Modals.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
 import { Prayer } from '../../../../prayer/Prayer.js';
 import { Skills } from '../../../../skills/Skills.js';
-import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { WalkExecutor } from '../../../../../event/webwalk/WalkExecutor.js';
+import { upkeepAte } from '../../exec/npcFight.js';
 import { afterDialogueAction, driveDialog, talkThrough } from '../../exec/primitives.js';
-import { fightEatLine } from '../../fight/decide.js';
-import { foeByNpc, foePeakHit } from '../../fight/melee.js';
 import { QuestFood, QUEST_FOOD_ITEMS } from '../../food.js';
 import { unwearable } from './armour.js';
 import {
@@ -37,6 +35,11 @@ import {
     inCastleUpstairs,
     inFisherRealm
 } from './areas.js';
+
+function hungry(): boolean {
+    const max = Skills.level('hitpoints');
+    return max > 0 && Skills.effective('hitpoints') <= max - EAT_AT_MISSING;
+}
 
 const WALK = { attempts: 4, timeoutMs: 180_000 } as const;
 
@@ -257,8 +260,6 @@ export async function whistleOut(log: (m: string) => void): Promise<boolean> {
 }
 
 const TITAN_GUARD_TICKS = 900;
-const TITAN = foeByNpc(TITAN_ID);
-const TITAN_PEAK_HIT = TITAN ? foePeakHit(TITAN) : 0;
 export const TITAN_FOODS = ['Lobster', 'Swordfish', 'Tuna'];
 
 export function titanFoodForms(food = QuestFood.name): string[] {
@@ -299,7 +300,6 @@ async function fightTitan(log: (m: string) => void): Promise<boolean> {
     let reported = -1;
     let swings = 0;
     let attacking = -1;
-    const foods = titanFoodForms();
     try {
         for (let i = 0; i < TITAN_GUARD_TICKS; i++) {
             if (EventSignal.pending()) {
@@ -327,21 +327,9 @@ async function fightTitan(log: (m: string) => void): Promise<boolean> {
                 await Prayer.set(PROTECT_MELEE, true);
                 continue;
             }
-            const hp = Skills.effective('hitpoints');
-            const maxHp = Skills.level('hitpoints');
-            const danger = !protectedMelee && hp <= fightEatLine(maxHp, TITAN_PEAK_HIT);
-            if (maxHp > 0 && (danger || hp <= maxHp - EAT_AT_MISSING)) {
-                const food = Inventory.items().filter(item => !item.noted && item.actions().includes('Eat')
-                    && foods.includes(item.name?.toLowerCase() ?? ''));
-                if (danger && !food.length) {
-                    log(`titan: leaving at ${hp}/${maxHp} hp with no food`);
-                    await whistleOut(log);
-                    return false;
-                }
-                if (food.some(({ name }) => name && shouldEatFood(name, { hp, maxHp, foodCount: food.length }))) {
-                    await Sustain.run();
-                    continue;
-                }
+            // Why: food that would overheal is not eaten, so only a bite takes this tick from the attack.
+            if (hungry() && (await upkeepAte())) {
+                continue;
             }
             const titan = Npcs.query().where(n => n.id === TITAN_ID).action('Attack').nearest();
             if (!titan) {

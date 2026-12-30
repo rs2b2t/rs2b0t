@@ -46,13 +46,26 @@ shopping money remain visible blockers.
 For AIOQuester, a stalled quest first refreshes its module state and journal. Another
 stall banks inventory and equipment, then restores the quest pack by exact item ID.
 Five minutes without journal, inventory, equipment or combat progress also triggers
-recovery, even if movement keeps repeating. After those two attempts, the engine
+recovery, even if movement keeps repeating. Time spent paused, as through a
+disconnect, does not count towards it. After those two attempts, the engine
 retreats and aborts that quest for the session. Three deaths also abort the quest.
 Restart quest requests the bank reset directly; Skip cancels preparation and restores
 the pack before moving on. An unsafe retreat or incomplete restoration stops the run.
+A bank reset turned away by combat, or by a pack or tile not read yet, waits for that
+to clear before its three tries start to count: about a minute from the first refusal.
+Under attack it spends the wait leaving by the quest's exit and walking to the bank, and
+an exit that fails is tried again until the wait is over. Where it cannot leave, because
+the area declares no exit, the pack holds something that must not go to a bank, or neither
+a walk nor a way out leads to one, there is no wait and the tries count at once. Combat at
+the restore gets a wait of its own. A death before the reset has taken anything off the
+account ends the reset, and a Skip or abort it carried still takes the quest out of the
+session. A death later in a restart or Skip stops the run.
 A bank reset that cannot plan a route to any bank first tries the
-[stranded walk-out](../reference/quest-stranded.md).
+[stranded walk-out](../reference/quest-stranded.md); under attack, as soon as an exit or a
+walk fails.
 Coins stay banked and are redrawn through the quest's normal coin allowance.
+The bank refuses a Bloated toad, so one left over from Big Chompy Bird Hunting is
+released before any other quest decides its next step.
 
 
 ## Partner quests

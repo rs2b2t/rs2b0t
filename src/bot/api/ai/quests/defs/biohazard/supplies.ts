@@ -1,9 +1,10 @@
 import { waitStep } from '../../engine/questSteps.js';
+import { roomDepositFrees } from '../../engine/room.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { BIO_ITEM, BIO_TILE, banked, held, owned, type BioItem } from './areas.js';
 
 /** Slots free before Elena's 4-item hand-back is safe; she drops nothing that will not fit. */
-export const HANDBACK_SLOTS = 6;
+const HANDBACK_SLOTS = 6;
 
 /** How much food the module carries into West Ardougne when the bank has any. */
 export const FOOD_CARRY = 5;
@@ -69,12 +70,28 @@ export function sourceFood(snap: QuestSnapshot): QuestStep | null {
     return withdraw([{ name: FOOD.name, id: FOOD.id, qty: Math.min(FOOD_CARRY, banked(snap, FOOD)) }]);
 }
 
-/** Bank everything this quest does not need, so Elena's hand-back has somewhere to land. */
+const FOOD_CAP = [{ id: FOOD.id, qty: FOOD_CARRY }];
+
+/** Bank everything this quest does not need, food past the carry included; null when nothing in the pack may go. */
 export function tidy(snap: QuestSnapshot, floor: number): QuestStep | null {
-    if ((snap.freeSlots ?? 28) >= floor) {
+    if ((snap.freeSlots ?? 28) >= floor || roomDepositFrees(snap, KEEP_IDS, { caps: FOOD_CAP }) === 0) {
         return null;
     }
-    return { kind: 'deposit', keep: [], keepIds: KEEP_IDS, bank: BIO_TILE.ARDOUGNE_BANK };
+    return { kind: 'deposit', keep: [], keepIds: KEEP_IDS, caps: FOOD_CAP, bank: BIO_TILE.ARDOUGNE_BANK };
+}
+
+// Why: Elena keeps back what does not fit, so short of room this always asks; when nothing may go the engine parks the quest on what fills the pack.
+// Why: no fight follows the hand-back, so all of the food may go.
+
+/** The slots Elena's hand-back needs, or null when they are free. */
+export function handBackRoom(snap: QuestSnapshot): QuestStep | null {
+    if ((snap.freeSlots ?? 28) >= HANDBACK_SLOTS) {
+        return null;
+    }
+    return {
+        kind: 'deposit', keep: [], keepIds: KEEP_IDS, bank: BIO_TILE.ARDOUGNE_BANK,
+        room: HANDBACK_SLOTS, roomKeep: { caps: [{ id: FOOD.id, qty: 0 }] }, reason: 'room for what Elena hands back'
+    };
 }
 
 export function ownsAll(snap: QuestSnapshot, items: readonly BioItem[]): boolean {

@@ -4,6 +4,7 @@ import { BIO_STAGE } from '#/bot/api/ai/quests/defs/biohazard/journal.js';
 import { biohazard, decide } from '#/bot/api/ai/quests/defs/biohazard/index.js';
 import { FOOD } from '#/bot/api/ai/quests/defs/biohazard/supplies.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import { packFields, runDeposit, slots, type PackSlot } from '../deposit-step.fixture.js';
 import { ardougneSnapshot } from './ardougne-snapshot.fixture.js';
 
 const ARDOUGNE = { x: 2616, z: 3332, level: 0 };
@@ -471,6 +472,62 @@ describe('biohazard decide — the ending', () => {
     test('a stage past the ladder reached from the castle floor walks out first', () => {
         expect(name(decide(snapshot({ stage: BIO_STAGE.FOUND_SECRET, tile: { x: 2578, z: 3293, level: 1 } }))))
             .toBe('leave for the East Ardougne side');
+    });
+});
+
+describe('biohazard decide — room in the pack', () => {
+    const COINS: PackSlot = { ...BIO_ITEM.COINS, count: 5000 };
+    const JUNK: PackSlot[] = [{ id: 380, name: 'Lobster', count: 40 }, { id: 377, name: 'Raw lobster' }, { id: 1511, name: 'Logs' }, ...slots(526, 'Bones', 3)];
+    const holding = (stage: number, pack: readonly PackSlot[]): QuestSnapshot => snapshot({ stage, ...packFields(pack) });
+
+    test('lobsters past the carry amount go to the bank once, and the quest goes on', async () => {
+        const pack = [COINS, BIO_ITEM.DISTILLATOR, ...slots(FOOD.id, FOOD.name, 19)];
+        const after = await runDeposit(decide(holding(BIO_STAGE.FOUND_DISTILLATOR, pack)), pack);
+
+        expect(after.ok).toBe(true);
+        expect(after.held).toEqual(new Map([[BIO_ITEM.COINS.id, 5000], [BIO_ITEM.DISTILLATOR.id, 1], [FOOD.id, 5]]));
+        expect(name(decide(holding(BIO_STAGE.FOUND_DISTILLATOR, after.pack)))).toBe('hand Elena her distillator');
+    });
+
+    test('everything it has no use for leaves the pack', async () => {
+        const kept = [COINS, BIO_ITEM.DISTILLATOR, BIO_ITEM.DOCTOR_GOWN, BIO_ITEM.MOURNER_KEY, ...slots(FOOD.id, FOOD.name, 12)];
+        const pack = [...kept, ...JUNK];
+        const after = await runDeposit(decide(holding(BIO_STAGE.FOUND_DISTILLATOR, pack)), pack);
+
+        expect(after.ok).toBe(true);
+        for (const junk of JUNK) expect(after.held.has(junk.id)).toBe(false);
+        for (const item of kept) expect(after.held.has(item.id)).toBe(true);
+    });
+
+    // Why: a pack of needed items banked for nothing, over and over, instead of the step that would use one up.
+    test('a pack that only holds what it needs goes on with the stage', () => {
+        const cages = slots(BIO_ITEM.PIGEONS.id, BIO_ITEM.PIGEONS.name, 14);
+        const pack = [COINS, BIO_ITEM.BIRDFEED, ...cages, ...slots(FOOD.id, FOOD.name, 5)];
+        const snap = holding(BIO_STAGE.SPOKEN_JERICO, pack);
+
+        expect(snap.freeSlots).toBe(7);
+        expect(name(decide(snap))).toBe('throw the bird feed onto the watchtower');
+    });
+
+    describe('before Elena hands her four items back', () => {
+        const cages = (copies: number): PackSlot[] => slots(BIO_ITEM.EMPTY_CAGE.id, BIO_ITEM.EMPTY_CAGE.name, copies);
+
+        test('the last of the food goes when nothing else can', async () => {
+            const pack = [COINS, BIO_ITEM.DISTILLATOR, ...cages(17), ...slots(FOOD.id, FOOD.name, 5)];
+            const after = await runDeposit(decide(holding(BIO_STAGE.FOUND_DISTILLATOR, pack)), pack);
+
+            expect(after.ok).toBe(true);
+            expect(after.free).toBeGreaterThanOrEqual(6);
+            expect(name(decide(holding(BIO_STAGE.FOUND_DISTILLATOR, after.pack)))).toBe('hand Elena her distillator');
+        });
+
+        // Why: she keeps back what does not fit, so the hand-back is held up rather than run short of room.
+        test('a pack nothing can leave asks for the room by number, with a reason to park on', () => {
+            const step = decide(holding(BIO_STAGE.FOUND_DISTILLATOR, [COINS, BIO_ITEM.DISTILLATOR, ...cages(22)]));
+
+            expect(step).toMatchObject({ kind: 'deposit', room: 6 });
+            expect(step.kind === 'deposit' && step.reason).toBeTruthy();
+        });
     });
 });
 

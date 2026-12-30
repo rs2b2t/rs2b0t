@@ -40,6 +40,11 @@ export function castFromCover(spot: Tile, target: Npc): boolean {
     return Reachability.lineOfSight(spot, tile, target.size);
 }
 
+/** The Strike the pack and the worn staff can cast now, or null. */
+export function castableStrike(): string | null {
+    return strikeSpell(Skills.effective('magic'), rune => Inventory.count(rune), Equipment.items().flatMap(item => item.name ? [item.name] : []));
+}
+
 export async function readyStrikes(log: (m: string) => void, freeSlot?: () => Promise<boolean>): Promise<boolean> {
     Game.setAutoRetaliate(false);
     if (!(await Execution.delayUntilTicks(() => !Game.autoRetaliateOn(), 5))) return false;
@@ -56,7 +61,8 @@ export async function readyStrikes(log: (m: string) => void, freeSlot?: () => Pr
             return false;
         }
     }
-    return strikeSpell(Skills.effective('magic'), rune => Inventory.count(rune), Equipment.items().flatMap(item => item.name ? [item.name] : [])) !== null;
+    if (!castableStrike()) { log('no Strike can be cast with the runes and staff held'); return false; }
+    return true;
 }
 
 export async function takeStrikeCover(spot: Tile, log: (m: string) => void, lureTarget?: () => Npc | null): Promise<boolean> {
@@ -78,7 +84,7 @@ export async function takeStrikeCover(spot: Tile, log: (m: string) => void, lure
 
 export async function castStrike(spot: Tile, target: Npc, log: (m: string) => void): Promise<boolean> {
     if (EventSignal.pending() || Game.autoRetaliateOn() || !atCover(spot) || !castFromCover(spot, target)) return false;
-    const spell = strikeSpell(Skills.effective('magic'), rune => Inventory.count(rune), Equipment.items().flatMap(item => item.name ? [item.name] : []));
+    const spell = castableStrike();
     if (!spell) { log('out of Strike runes; holding cover'); return false; }
     const before = Inventory.count('Mind rune');
     let settled = false;

@@ -25,7 +25,7 @@ import { DragonSupplies } from '../../api/ai/quests/defs/dragonslayer/supplies.j
 import { QuestFood } from '../../api/ai/quests/food.js';
 import { prayerUpkeep, setQuestPrayer } from '../../api/ai/quests/prayer.js';
 import { QuestLoadout } from '../../api/ai/quests/gear.js';
-import { FOOD_OPTIONS } from '../../api/combat/food.js';
+import { FOOD_OPTIONS, foodCount } from '../../api/combat/food.js';
 import { LOADOUT_SETTING, selectedLoadout } from '../../api/loadout/loadoutSetting.js';
 import type { QuestIncident } from '../../api/ai/quests/engine/types.js';
 import type { QueueRow } from '../../api/ai/quests/engine/queue.js';
@@ -45,10 +45,13 @@ import {
     type ResolvedSustainPolicy,
     type SustainSelection
 } from './AIOQuesterLogic.js';
-import { QUEUE_COLOUR, blockedLines, focusRow, queueEntry, queueSummary, questClockRestarts } from './AIOQuesterPaint.js';
+import { QUEUE_COLOUR, blockedLines, focusRow, queueEntry, queueSummary, questClockRestarts, defenceBarredRows } from './AIOQuesterPaint.js';
 import { exitPreparationActivity, makeLegendsBankRoom, QuestPreparation } from './preparationRuntime.js';
 import { inQuestArena } from './agilitySupplyActivities.js';
 import { gameSupplyPort, makeBankRoom } from '../AccountLeveler/supplies.js';
+import { DefenceLock } from '../../api/combat/defenceLock.js';
+import { oneDefenceExclusions, oneDefenceNote, oneDefenceReadiness } from './oneDefence.js';
+import { defenceStyleNeedsFix, keepDefenceFreeStyle } from './defenceFreeStyle.js';
 import { QuestPartnerships, establishedQuestGang } from './QuestPartnerships.js';
 import { PARTNER_QUESTS, type PartnershipSnapshot } from './partnerships.js';
 import { planQuestSelection } from './questSelection.js';
@@ -92,6 +95,12 @@ export const AIO_SETTINGS: SettingsSchema = {
         },
         label: 'Quest queue',
         help: '+ Do queues a quest; - Skip leaves it out. The queue adds prerequisites and quests for missing quest points, respects explicit skips, and trains missing requirements.'
+    },
+    oneDefence: {
+        type: 'boolean',
+        default: false,
+        label: '1 Defence account',
+        help: "Never gain Defence xp: quests that pay Defence (Dragon Slayer, Holy Grail, Hero's Quest, Fremennik Trials, Nature Spirit, Observatory) and quests that need them are left out, preparation never trains Defence, and combat never uses Defensive, Controlled or Longrange."
     },
     gatherWildernessPlanks: { type: 'boolean', default: true, label: 'Gather Wilderness planks', help: 'Dragon Slayer gathers missing planks in the Wilderness; disable to require banked planks' },
     loadout: LOADOUT_SETTING,
@@ -168,6 +177,8 @@ export default class AIOQuester extends TaskBot {
     private foodChoice?: { quest: string; configured: string; bank?: ReadonlyMap<string, number>; item: string };
     private partnerships: QuestPartnerships | null = null;
     private establishedGang: ArravGang | null = null;
+    private oneDefence = false;
+    private defenceBarred: ReadonlyMap<string, string> = new Map();
 
     private died: boolean | { preparationStep: string } = false;
     private deaths = 0;
@@ -189,8 +200,18 @@ export default class AIOQuester extends TaskBot {
         const all = QUEST_DEFS.map(d => d.record.id);
         const choices = this.settings.list('quests', []);
         const excluded = new Set(choices.filter(value => value.trim().startsWith('-')).map(value => value.trim().slice(1).toLowerCase()));
-        this.picked = planQuestSelection(new Set(selectedOptions(choices, all)), excluded, QUEST_DEFS.map(module => module.record),
-            new Set(QUEST_DEFS.filter(module => Quests.status(module.record.name) === 'complete').map(module => module.record.id)), Quests.points());
+        const records = QUEST_DEFS.map(module => module.record);
+        const completed = new Set(QUEST_DEFS.filter(module => Quests.status(module.record.name) === 'complete').map(module => module.record.id));
+        this.oneDefence = this.settings.bool('oneDefence', false);
+        DefenceLock.on = this.oneDefence;
+        this.defenceBarred = this.oneDefence ? oneDefenceExclusions(records, completed) : new Map();
+        this.picked = planQuestSelection(new Set(selectedOptions(choices, all)), excluded, records, completed, Quests.points(), new Set(this.defenceBarred.keys()));
+        for (const [id, reason] of this.defenceBarred) this.log(`1 Defence: leaving out ${QUEST_OPTION_LABELS[id] ?? id}: ${reason}`);
+        if (this.oneDefence) {
+            const items = Inventory.items();
+            const warning = oneDefenceReadiness(Skills.level('hitpoints'), FOOD_OPTIONS.reduce((n, food) => n + foodCount(items, food), 0));
+            if (warning) this.log(`1 Defence: ${warning}`);
+        }
 
         this.on('tick', ({ tick }) => this.observeHealth(tick));
         this.on('chat.message', e => {
@@ -211,7 +232,9 @@ export default class AIOQuester extends TaskBot {
             certs: this.settings.num('arravCerts', 2)
         });
         applyHeroSettings({ partner: this.settings.str('heroPartner', '') });
-        applyLegendsSettings({ reward: this.settings.str('legendsReward', 'Prayer') });
+        const legendsReward = this.settings.str('legendsReward', 'Prayer');
+        applyLegendsSettings({ reward: legendsReward, oneDefence: this.oneDefence });
+        if (this.oneDefence && legendsReward === 'Defence') this.log('1 Defence: Legends Quest reward Defence replaced with Prayer');
         // Why: the server runs one op per tick and drops the rest, so a pass spends its tick on food or on prayer, never both, and food wins, as the fight it is losing is measured in hitpoints.
         this.restoreQuestHooks();
 
@@ -227,7 +250,19 @@ export default class AIOQuester extends TaskBot {
         this.partnerships.start();
         const market = new TamayuSpearMarket(message => this.log(message));
         TamayuMarket.offer = () => market.offer();
-        this.add(market, new ContinueDialog(), new EatFood(this), this.engine);
+        this.add(new DefenceFreeStyle(this), market, new ContinueDialog(), new EatFood(this), this.engine);
+    }
+
+    /** Under 1 Defence, move the combat tab off a Defence-paying mode; true when it acted. */
+    async keepDefenceFree(): Promise<boolean> {
+        const result = await keepDefenceFreeStyle();
+        if (result === 'switched') this.log('1 Defence: combat style moved off a Defence-paying mode');
+        if (result === 'none') this.finish('1 Defence: the wielded weapon offers no combat style without Defence xp');
+        return result !== 'ok';
+    }
+
+    defenceStyleNeedsFix(): boolean {
+        return defenceStyleNeedsFix();
     }
 
     private restoreQuestHooks(): void {
@@ -236,6 +271,7 @@ export default class AIOQuester extends TaskBot {
                 await this.eatOnce();
                 return;
             }
+            if (await this.keepDefenceFree()) return;
             await prayerUpkeep();
         });
         // A death must release the active quest operation before the engine can recover it.
@@ -250,6 +286,7 @@ export default class AIOQuester extends TaskBot {
         this.foodChoice = undefined;
         this.stopPreparation();
         DragonSupplies.wildernessPlanks = true;
+        DefenceLock.on = false;
         EventSignal.setInterrupt(null);
         Sustain.set(null);
         setQuestPrayer(null, null);
@@ -503,7 +540,12 @@ export default class AIOQuester extends TaskBot {
 
     async prepare(request: QuestPreparationRequest): Promise<QuestPreparationResult> {
         this.preparation ??= new QuestPreparation(message => this.log(message), { restoreHooks: () => this.restoreQuestHooks() });
-        return this.preparation.tick(request);
+        return this.preparation.tick(this.oneDefence ? { ...request, oneDefence: true } : request);
+    }
+
+    /** The quests 1 Defence mode left out, and why. */
+    defenceBarredIds(): ReadonlyMap<string, string> {
+        return this.defenceBarred;
     }
 
     preparationActivity(): string | undefined { return this.preparation?.queue[0]; }
@@ -515,8 +557,8 @@ export default class AIOQuester extends TaskBot {
         this.preparation = null;
         this.restoreQuestHooks();
     }
-    override onPause(): void { this.preparation?.pause(); this.partnerships?.pause(); }
-    override onResume(): void { this.preparation?.resume(); this.partnerships?.resume(); }
+    override onPause(): void { this.engine?.pause(); this.preparation?.pause(); this.partnerships?.pause(); }
+    override onResume(): void { this.engine?.resume(); this.preparation?.resume(); this.partnerships?.resume(); }
 
     finish(reason: string): void {
         if (ScriptRunner.bot === this && ScriptRunner.ctx?.state === 'running' && this.blockedReports.size) {
@@ -561,6 +603,8 @@ export default class AIOQuester extends TaskBot {
             ]);
             p.text('Step', DIM);
             p.wrap(this.stepDesc);
+            const defenceNote = this.oneDefence && running ? oneDefenceNote(running.id) : undefined;
+            if (defenceNote) p.wrap(`1 Defence: ${defenceNote.note}`);
             for (const task of this.preparation?.queue.slice(1, 4) ?? []) p.wrap(`Next: ${task}`);
             p.gap(2);
             p.cells([
@@ -569,7 +613,7 @@ export default class AIOQuester extends TaskBot {
                 { text: `Food: ${this.foodItem() ?? 'none'} x${this.foodHeld()}`, weight: 1.6 }
             ]);
         } else if (tab === 'Blocked') {
-            const lines: PaintLine[] = blockedLines(rows, p.cols()).map(l => ({
+            const lines: PaintLine[] = blockedLines([...rows, ...defenceBarredRows(this.defenceBarred, QUEST_OPTION_LABELS)], p.cols()).map(l => ({
                 text: l.text,
                 color: l.dim ? DIM : QUEUE_COLOUR.BLOCKED
             }));
@@ -618,6 +662,12 @@ export default class AIOQuester extends TaskBot {
         }
         p.end();
     }
+}
+
+class DefenceFreeStyle implements Task {
+    constructor(private bot: AIOQuester) {}
+    validate(): boolean { return this.bot.defenceStyleNeedsFix(); }
+    async execute(): Promise<void> { await this.bot.keepDefenceFree(); }
 }
 
 class EatFood implements Task {

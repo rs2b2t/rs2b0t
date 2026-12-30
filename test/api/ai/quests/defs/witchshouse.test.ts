@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import { WH_OBJ, inGarden, inShed } from '#/bot/api/ai/quests/defs/witchshouse/areas.js';
 import { DiaryState, decide, resetDiaryState, witchshouse } from '#/bot/api/ai/quests/defs/witchshouse/index.js';
@@ -6,6 +6,9 @@ import { WH_STAGE } from '#/bot/api/ai/quests/defs/witchshouse/journal.js';
 import { leaveGarden } from '#/bot/api/ai/quests/defs/witchshouse/garden.js';
 import { defById } from '#/bot/api/ai/quests/defs/index.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Shop } from '#/bot/api/shop/Shop.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
 
 interface Options {
     journal?: QuestSnapshot['journal'];
@@ -45,7 +48,8 @@ const named = (step: QuestStep): string => (step.kind === 'custom' ? step.name :
 
 const DRESSED = { worn: [WH_OBJ.GLOVES], ids: [WH_OBJ.DOOR_KEY] };
 
-beforeEach(() => resetDiaryState());
+beforeEach(() => { resetDiaryState(); witchshouse.onStart?.(); });
+afterEach(() => mock.restore());
 
 describe('witchshouse decide', () => {
     test('an unloaded journal waits rather than restarting the quest', () => {
@@ -247,9 +251,52 @@ describe('witchshouse uses a fire staff', () => {
 
     test('scans before buying and buys a basic fire staff from Zaff when no usable one is owned', () => {
         expect(decide({ ...base(), bankKnown: false })).toMatchObject({ kind: 'scanBank' });
-        expect(decide(base())).toMatchObject({ kind: 'buy', item: 'Staff of fire', qty: 1, shop: { npc: 'Zaff' } });
+        expect(decide(base())).toMatchObject({ kind: 'custom', name: 'buy a Staff of fire from Zaff' });
         expect(decide({ ...base(), attack: 1, bankIds: new Map([[1393, 1]]) }))
-            .toMatchObject({ kind: 'buy', item: 'Staff of fire', shop: { npc: 'Zaff' } });
+            .toMatchObject({ kind: 'custom', name: 'buy a Staff of fire from Zaff' });
+    });
+
+    const zaff = (stock: { name: string; count: number }[], arrived = true, open = true) => {
+        spyOn(Traversal, 'walkResilient').mockResolvedValue(arrived);
+        spyOn(Shop, 'open').mockResolvedValue(open);
+        spyOn(Shop, 'stock').mockReturnValue(stock.map((item, slot) => ({ ...item, slot })));
+        spyOn(Shop, 'close').mockResolvedValue();
+        spyOn(Execution, 'delayUntilTicks').mockImplementation(async condition => condition());
+        return spyOn(Shop, 'buy').mockImplementation(async (_name, qty) => qty);
+    };
+    const shopRun = async (): Promise<boolean> => {
+        const step = decide(base());
+        if (step.kind !== 'custom') throw new Error(`expected the staff purchase, got ${step.kind}`);
+        return step.run(() => {});
+    };
+    const SOLD_OUT = [{ name: 'Staff', count: 5 }, { name: 'Staff of air', count: 2 }, { name: 'Staff of fire', count: 0 }];
+
+    test('buys one Staff of fire while Zaff has any', async () => {
+        const buy = zaff([{ name: 'Staff of fire', count: 1 }]);
+        expect(await shopRun()).toBe(true);
+        expect(buy.mock.calls).toEqual([['Staff of fire', 1]]);
+    });
+
+    test('an empty staff shelf sends the quest to Betty for the runes until it starts again', async () => {
+        const buy = zaff(SOLD_OUT);
+        expect(await shopRun()).toBe(false);
+        expect(buy.mock.calls).toEqual([]);
+        expect(decide(base())).toMatchObject({ kind: 'buy', item: 'Fire rune', qty: 450, shop: { npc: 'Betty' } });
+        expect(decide({ ...base(), inv: new Map([['mind rune', 150], ['air rune', 300]]) }))
+            .toMatchObject({ kind: 'buy', item: 'Fire rune' });
+        expect(decide({ ...base(), bankIds: new Map([[1387, 1]]) })).toMatchObject({ kind: 'withdraw', items: [{ id: 1387 }] });
+        witchshouse.onStart?.();
+        expect(decide(base())).toMatchObject({ kind: 'custom', name: 'buy a Staff of fire from Zaff' });
+    });
+
+    test.each([
+        { why: 'the walk failed', stock: SOLD_OUT, arrived: false, open: true },
+        { why: 'the shop did not open', stock: SOLD_OUT, arrived: true, open: false },
+        { why: 'the stock never loaded', stock: [], arrived: true, open: true }
+    ])('does not call the shelf empty when $why', async ({ stock, arrived, open }) => {
+        zaff(stock, arrived, open);
+        expect(await shopRun()).toBe(false);
+        expect(decide(base())).toMatchObject({ kind: 'custom', name: 'buy a Staff of fire from Zaff' });
     });
 
     test('tops up the standard coin float before attempting the staff purchase', () => {

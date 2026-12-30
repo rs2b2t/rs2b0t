@@ -79,7 +79,11 @@ function outfit(snap: QuestSnapshot, area: RegicideArea): QuestStep | null {
     if (area !== 'mainland') {
         return null;
     }
-    return makeKitRoom(snap, SLOTS_NEEDED) ?? wearGear(snap, 'weapon') ?? sourceKit(snap);
+    const junk = [...(snap.invIds ?? [])].some(([id]) => !KEEP_IDS.includes(id));
+    if (junk && (snap.freeSlots ?? SLOTS_NEEDED) < SLOTS_NEEDED) {
+        return { kind: 'deposit', keep: [], keepIds: KEEP_IDS, bank: RG_TILE.ARDOUGNE_BANK };
+    }
+    return wearGear(snap, 'weapon') ?? sourceKit(snap);
 }
 
 // Why: past the Arandar palisade there's one shop and no bank, and the way back in is the Underground Pass walked end to end, so a pack short of the kit stops on the mainland and says what's missing.
