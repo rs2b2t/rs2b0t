@@ -509,6 +509,7 @@ export const hazeelcult: QuestModule = {
     bank: BANK,
     hops: HOPS,
     food: 6,
+    melee: true,
     tools: [ARMOUR_NAME.toLowerCase()],
     fullBankKeep: [BIO_ITEM.MOURNER_KEY.id, BIO_ITEM.DOCTOR_GOWN.id, 1127, 1079],
     readProgress: readHazeelProgress,

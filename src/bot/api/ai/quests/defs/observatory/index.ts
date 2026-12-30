@@ -137,6 +137,7 @@ export const observatory: QuestModule = {
     record: questRecord('itgronigen'),
     bank: OBS_TILE.BANK,
     food: 8,
+    melee: true,
     tools: [...OBSERVATORY_TOOLS],
     readStage: readObservatoryStage,
     warnReadiness: warnObservatoryReadiness,

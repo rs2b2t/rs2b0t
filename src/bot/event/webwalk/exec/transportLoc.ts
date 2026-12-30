@@ -2,6 +2,8 @@
 
 import type { TransportInfo } from '../PathFinder.js';
 import type { WorldTile } from '../../../adapter/ClientAdapter.js';
+import { Execution } from '../../../api/execution/Execution.js';
+import { Game } from '../../../api/game/Game.js';
 import { Locs, type Loc } from '../../../api/locs/Locs.js';
 import { chebyshev } from '../geometry/followMath.js';
 import { DESERT_MINING_CAMP_SCRIPTED_DOOR_IDS } from '../desertMiningCampDoors.js';
@@ -178,6 +180,20 @@ export async function awaitTransportLoc(
     }
     await delayUntil(() => find(transport) !== null, waitMs);
     return find(transport);
+}
+
+/** Frames for the client to notice the new level; the old scene can still answer before that. */
+const LEVEL_FRAMES_MS = 100;
+/** Two ticks, what a walk without `stairsOnScene` always waits. */
+const LEVEL_SCENE_MS = 1200;
+
+/**
+ * Wait until the client shows the level a stair led to: a built scene with a loc near us, which the stair itself is.
+ * @see docs/decisions/level-change-lag.md
+ */
+export async function awaitLevelScene(): Promise<void> {
+    await Execution.delay(LEVEL_FRAMES_MS);
+    await Execution.delayUntil(() => Game.sceneReady() && Locs.query().within(10).nearest() !== null, LEVEL_SCENE_MS);
 }
 
 export async function openShutTrapdoor(

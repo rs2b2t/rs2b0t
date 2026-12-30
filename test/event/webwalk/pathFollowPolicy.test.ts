@@ -1,10 +1,11 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import {
     DEFAULT_DOOR_STEP_TICKS,
     DEFAULT_PATH_DEVIATION_CHEBYSHEV,
     DEFAULT_PATH_STALL_TICKS,
     DEFAULT_TRANSPORT_APPROACH_CHEBYSHEV,
-    resolvePathFollowConfig
+    resolvePathFollowConfig,
+    setPathFollowDefaults
 } from '#/bot/event/webwalk/pathFollowPolicy.js';
 
 describe('resolvePathFollowConfig', () => {
@@ -21,6 +22,23 @@ describe('resolvePathFollowConfig', () => {
         const c = resolvePathFollowConfig({ stallTicks: 15, deviationChebyshev: 12 });
         expect(c.stallTicks).toBe(15);
         expect(c.deviationChebyshev).toBe(12);
+    });
+});
+
+describe('setPathFollowDefaults', () => {
+    afterEach(() => setPathFollowDefaults(null));
+
+    test('holds for every walk that does not name its own option', () => {
+        setPathFollowDefaults({ doorStepTicks: 0 });
+        expect(resolvePathFollowConfig().doorStepTicks).toBe(0);
+        expect(resolvePathFollowConfig({ stallTicks: 15 })).toMatchObject({ stallTicks: 15, doorStepTicks: 0 });
+        expect(resolvePathFollowConfig({ doorStepTicks: 1 }).doorStepTicks).toBe(1);
+    });
+
+    test('null puts the shipped timing back', () => {
+        setPathFollowDefaults({ doorStepTicks: 0 });
+        setPathFollowDefaults(null);
+        expect(resolvePathFollowConfig().doorStepTicks).toBe(DEFAULT_DOOR_STEP_TICKS);
     });
 });
 

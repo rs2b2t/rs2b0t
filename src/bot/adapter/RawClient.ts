@@ -14,6 +14,9 @@ export interface RawClient {
 
     mapBuildBaseX: number;
     mapBuildBaseZ: number;
+    /** Local x of the map flag, 0 when there is none. */
+    minimapFlagX: number;
+    minimapFlagZ: number;
     minusedlevel: number;
 
     localPlayer: ClientPlayer | null;
@@ -99,6 +102,8 @@ export const SELF_TEST = [
     'sceneState',
     'mapBuildBaseX',
     'mapBuildBaseZ',
+    'minimapFlagX',
+    'minimapFlagZ',
     'minusedlevel',
     'localPlayer',
     'players',

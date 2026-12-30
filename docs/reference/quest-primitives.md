@@ -47,6 +47,16 @@ const COOK: NpcStop = {
 Server-driven dialogue chains must be *driven to completion*, stopping at the first
 continue leaves the conversation half-finished and the quest un-advanced.
 
+A script that ends shuts the chat for good, so `talkThrough` counts a talk as over 300 ms after the tick
+that shut it. A script may also shut the chat itself, hold the player and then speak, hand over or
+teleport; [`exec/talkPauses.ts`](../../src/bot/api/ai/quests/exec/talkPauses.ts) lists the people whose
+scripts do that, and they keep 1,500 ms. Put a new quest's talker on the list when its script has a
+`p_delay` after an `if_close`, or name a longer `gapMs` on the stop.
+
+After a talk, and after a step that worked and changed the pack or the worn gear, AIOQuester starts
+the next step at once: the result is in. Every other step keeps the tick before the next one, since a
+custom step may return right after its click.
+
 `gotoNpc` is leash-limited by design. For an NPC that patrols, that is the wrong
 tool: it wanders out of leash and the step is abandoned. Use
 [`Reach.npcDialog`](../reference/nav-walker.md#the-reach-primitive), which searches the scene and

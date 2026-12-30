@@ -36,7 +36,8 @@ in that tick, and moves the player on the tick after it decodes the next click. 
 earliest crossing is one tick after the open, and it happens only if the walk click
 leaves on the frame the leaf swings. `doorStepTicks` in `pathFollow` is the wait
 between the open leaf showing and that click: the default of 1 keeps every walker on
-the timing its live proofs were recorded at, and 0 steps on the open frame.
+the timing its live proofs were recorded at, and 0 steps on the open frame. A script
+sets it for all of its walks with `setPathFollowDefaults`, as AIOQuester does.
 `walkOpening` takes the same option and, for a door the graph does not know, reads the
 passage off the client's collision, the one face of the door tile that became
 steppable, and steps to the far side of it before the next segment replans.

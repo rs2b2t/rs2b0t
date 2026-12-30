@@ -74,7 +74,8 @@ and clears space for displaced equipment. It selects reachable targets before at
 combat loop tracks an encounter through death or a bounded stall, resumes attacks after eating, and keeps incoming damage separate from
 the player's own attack progress.
 
-Merlin's Crystal excludes the Wilderness north of the Chaos temple approach on both altar
+Merlin's Crystal goes from the beggar in Port Sarim straight to the Chaos altar and climbs the
+tower only once Thrantax is bound: before that a dark force protects the crystal. It excludes the Wilderness north of the Chaos temple approach on both altar
 journeys. This prevents the Ardougne lever shortcut through poison spiders. A blocked route
 returns to the quest engine without an unrestricted scene-walking fallback.
 The crystal step waits for the shatter result and recognizes the already-freed dialogue after

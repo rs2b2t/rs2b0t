@@ -17,9 +17,14 @@ The executor settles after any level-changing transport before trusting the scen
 ```ts
 if (crossed) {
     if (transport.toLevel !== undefined) {
-        await Execution.delayTicks(2);
+        if (this.pathFollow.stairsOnScene) await awaitLevelScene();
+        else await Execution.delayTicks(2);
     }
 ```
+
+Two ticks is a guess on the safe side. `awaitLevelScene` waits for the evidence instead: 100 ms for
+the client to notice the new level, then a built scene that holds a loc near us, two ticks at most.
+A script opts in with the `stairsOnScene` follow option, as AIOQuester does.
 
 **Rule: require positive evidence of scene sync before concluding something is
 absent.** An empty result immediately after a level change means "ask again".

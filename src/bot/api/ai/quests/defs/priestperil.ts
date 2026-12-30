@@ -575,6 +575,7 @@ export const priestperil: QuestModule = {
     travelArea: tile => AUBURY_TILE.distanceTo(tile) <= AUBURY_RADIUS ? 'aubury' : 'unknown',
     food: 8,
     grind: ['temple guardian', 'monk of zamorak'],
+    melee: true,
     tools: ['golden key', 'iron key', 'bucket', 'wolfbane', 'rune essence', 'pickaxe', 'coins'],
     gather: {
         'bucket': gatherBucket

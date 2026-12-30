@@ -1,11 +1,17 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
+import { ITEM_DB } from '#/bot/data/itemdb.js';
+import { Equipment } from '#/bot/api/equipment/Equipment.js';
+import { InvItem } from '#/bot/api/inventory/Inventory.js';
+import { QUEST_DEFS } from '#/bot/api/ai/quests/defs/index.js';
+import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import {
     MELEE_WEAPONS,
     bankedWeapon,
     heldWeapon,
     wieldable,
     PICKAXES,
-    bankedPickaxe
+    bankedPickaxe,
+    bladeForHand
 } from '#/bot/api/ai/quests/weapons.js';
 
 const done = (): boolean => true;
@@ -108,5 +114,59 @@ describe('pickaxes ride the same tiers', () => {
 
     test('a pickaxe is never offered as a weapon to fight with', () => {
         expect(MELEE_WEAPONS.some(w => w.name.includes('pickaxe'))).toBe(false);
+    });
+});
+
+describe('a blade for an idle hand', () => {
+    const id = (name: string): number => ITEM_DB.find(r => r.name === name)!.id;
+    const snap = (worn: string[], pack: string[], bank: string[], attack = 40): QuestSnapshot => ({
+        journal: 'notStarted', noProgress: 0, bankCoins: 0, bankKnown: true, attack,
+        inv: new Map(pack.map(name => [name.toLowerCase(), 1])), invIds: new Map(pack.map(name => [id(name), 1])),
+        worn: new Set(worn.map(name => name.toLowerCase())), wornIds: new Set(worn.map(id)),
+        bankIds: new Map(bank.map(name => [id(name), 1]))
+    });
+    const pick = (s: QuestSnapshot, hand: string | null = [...s.worn][0] ?? null) => {
+        const arm = bladeForHand(s, hand);
+        return arm && [arm.blade.name, arm.inPack];
+    };
+
+    test('an empty hand and a staff get the best blade of pack and bank', () => {
+        expect(pick(snap([], ['Iron scimitar'], ['Adamant scimitar', 'Rune mace']))).toEqual(['Rune mace', false]);
+        expect(pick(snap(['Staff of air'], ['Rune scimitar'], ['Adamant scimitar']))).toEqual(['Rune scimitar', true]);
+        expect(pick(snap(['Staff of air'], [], ['Rune scimitar', 'Steel longsword'], 5))).toEqual(['Steel longsword', false]);
+        expect(pick(snap([], [], []))).toBeNull();
+    });
+
+    test('a hand that holds a weapon keeps it', () => {
+        for (const held of ['Iron sword', 'Rune 2h sword', 'Magic shortbow', 'Excalibur']) {
+            expect(pick(snap([held], [], ['Rune scimitar']))).toBeNull();
+        }
+    });
+
+    // Why: the whip has no item record and neither have the metal boots, so neither may be read off the worn ids.
+    test('the hand is read from its slot, so a weapon without an item record counts and boots do not', () => {
+        const worn = (id: number, name: string, slot: number) => new InvItem({ id, name, count: 1, slot, comId: 1688, ops: [] });
+        const equipment = spyOn(Equipment, 'items');
+        try {
+            const bank = snap([], [], ['Rune scimitar']);
+            equipment.mockReturnValue([worn(4131, 'Rune boots', 10)]);
+            expect(bladeForHand(bank)).toMatchObject({ blade: { name: 'Rune scimitar' }, inPack: false });
+            equipment.mockReturnValue([worn(4151, 'Abyssal whip', 3)]);
+            expect(bladeForHand(bank)).toBeNull();
+        } finally {
+            equipment.mockRestore();
+        }
+    });
+
+    test('only a quest that neither arms itself nor owns its inventory asks for it', () => {
+        const armed = QUEST_DEFS.filter(module => module.melee);
+        expect(armed.map(module => module.record.id).sort()).toEqual(['arthur', 'demon', 'hazeelcult', 'itgronigen', 'priestperil', 'scorpcatcher']);
+        expect(armed.some(module => module.ownsInventory)).toBe(false);
+    });
+
+    test('a staff stays while the pack has runes to cast with', () => {
+        const mage = snap(['Staff of air'], [], ['Rune scimitar']);
+        mage.inv.set('mind rune', 100);
+        expect(pick(mage)).toBeNull();
     });
 });
