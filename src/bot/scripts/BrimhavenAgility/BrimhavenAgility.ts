@@ -15,7 +15,7 @@ import { Inventory } from '../../api/inventory/Inventory.js';
 import { Paint } from '../../paint/Paint.js';
 import { Skills } from '../../api/skills/Skills.js';
 import { fmtDuration } from '../../paint/paintLogic.js';
-import { foodCount as foodCountIn, foodForms } from '../../api/combat/food.js';
+import { foodCount as foodCountIn, isEdibleFood, foodForms } from '../../api/combat/food.js';
 import { Locs, type Loc } from '../../api/locs/Locs.js';
 import { Npcs } from '../../api/npcs/Npcs.js';
 import { DirectNavigator } from '../../event/webwalk/DirectNavigator.js';
@@ -412,7 +412,7 @@ export default class BrimhavenAgility extends TaskBot {
 }
 
 function findEdible(food: string) {
-    const selected = Inventory.items().find(i => foodForms(food).includes((i.name ?? '').toLowerCase()));
+    const selected = Inventory.items().find(i => isEdibleFood(i, food));
     if (selected) {
         return selected;
     }
@@ -990,49 +990,29 @@ class SpikeWait implements Task {
 }
 
 async function leaveArena(bot: BrimhavenAgility): Promise<void> {
-    // climb rope / ladder up from the pit if fallen, then the exit ladder
     if (bot.inPitNow()) {
-        const rope = Locs.query().name('Climbing rope').within(20).nearest();
-        if (rope) {
-            bot.setStatus('climbing rope out of the pit');
-            const op = rope.actions().find(a => /climb/i.test(a)) ?? 'Climb';
-            await rope.interact(op);
-            await Execution.delayUntil(() => !bot.inPitNow() && !Game.animating(), 6000);
-        }
-    }
-    // exit ladder at local 53,54-ish, ladderup near SE of map
-    const exit = Locs.query().name('Ladder').action('Climb-up').within(40).nearest()
-        ?? Locs.query().name('Ladder').within(40).where(l => l.actions().some(a => /climb-up/i.test(a))).nearest();
-    if (!exit) {
-        // path toward platform 4 / SE where the exit ladder sits after climb dest 53,54
-        const here = bot.platform();
-        // ladder up is near platform area 20/SE, walk graph toward platform 4 then search
-        if (here >= 0) {
-            const hop = nextHop(here, 4, bot.agility()) ?? nextHop(here, 14, bot.agility());
-            if (hop !== null) {
-                const e = edgeBetween(here, hop, bot.agility());
-                if (e) {
-                    await crossEdge(bot, e, here, hop);
-                }
-            }
-        }
+        await new ClimbOutOfPit(bot).execute();
         return;
     }
-    bot.setStatus('climbing out of the arena');
-    // may need to path across platforms first if far
-    const dest = exit.tile();
-    const destPlat = platformAt(dest.x, dest.z, 12);
     const here = bot.platform();
-    if (here >= 0 && destPlat >= 0 && here !== destPlat) {
-        const hop = nextHop(here, destPlat, bot.agility());
-        if (hop !== null) {
-            const e = edgeBetween(here, hop, bot.agility());
-            if (e) {
-                await crossEdge(bot, e, here, hop);
-                return;
-            }
-        }
+    const landing = 24;
+    if (here < 0) return;
+    if (here !== landing) {
+        const hop = nextHop(here, landing, bot.agility(), bot.avoidHop);
+        if (hop === null) return;
+        const edge = edgeBetween(here, hop, bot.agility());
+        if (!edge) return;
+        bot.lastHopFrom = here;
+        bot.lastHopTo = hop;
+        bot.avoidHop = -1;
+        bot.setStatus(`leaving the arena via ${edge.kind} ${here}→${hop}`);
+        await crossEdge(bot, edge, here, hop);
+        return;
     }
+    const exit = Locs.query().name('Ladder').within(12)
+        .where(l => platformAt(l.tile().x, l.tile().z) === landing && l.actions().some(a => /climb-up/i.test(a))).nearest();
+    if (!exit) return;
+    bot.setStatus('climbing out of the arena');
     await exit.interact(exit.actions().find(a => /climb-up/i.test(a)) ?? 'Climb-up');
     await Execution.delayUntil(() => !bot.inArenaNow(), 8000);
 }

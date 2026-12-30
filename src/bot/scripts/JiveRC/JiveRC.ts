@@ -1,3 +1,4 @@
+import { ESSENCE, ESSENCE_ID, NOTED_ESSENCE_ID, offeredEssence } from '../../data/runeEssence.js';
 import { itemName } from '#/bot/data/itemName.js';
 import { TaskBot, type Task } from '../../api/bot/Bot.js';
 import { BotHost } from '../../runtime/BotHost.js';
@@ -26,8 +27,6 @@ import { type SettingsSchema } from '../../runtime/Settings.js';
 import { fmtDuration } from '../../paint/paintLogic.js';
 import { inRuneTemple, inZanaris, planStoreStep, offerCount, coinTargetFor, shortRouteWithdraw, RUNES, RUNE_OPTIONS, DEFAULT_RUNE, type RuneType, LOW_COINS, STORE_PASSES, TRADE_CAP, TRADE_ADJACENT, PICKUP_RANGE, SPIDER_SAFE, spiderSafeVia, runnerShouldWalkToMeet, runnerMayLeaveAltar, masterPickTradeTarget, masterOfferDecision, tradeWindowIsFor, masterShouldExitTemple, masterShouldEnterAltar, keepNames, isDroppableLitter, MASTER_HANDSHAKE_MS, runnerShouldRequestTrade } from './logic.js';
 
-const ESSENCE = 'Rune essence';
-const ESSENCE_ID = 1436; // blankrune (unnoted essence); the bank-note variant has a different id
 const RUINS = 'Mysterious ruins';
 const ALTAR = { name: 'Altar', op: 'Craft-rune', size: 3 };
 const PORTAL = { name: 'Portal', op: 'Use' };
@@ -41,39 +40,31 @@ const CLIMB_UP = 'Climb-up';
 const CLIMB_DOWN = 'Climb-down';
 const AGGRO_SHAKE_TICKS = 5; // ~3s upstairs, long enough for the spiders to drop us
 const SHAKE_COOLDOWN_MS = 60_000;
+const DEFAULT_WITHDRAW_ESS = 1000;
 
 export const SETTINGS: SettingsSchema = {
     rune: { type: 'string', default: DEFAULT_RUNE, options: RUNE_OPTIONS, label: 'Rune', help: 'Nature uses Ardougne bank and Jiminua unnoting. Air uses Falador East bank. Law uses Draynor bank and the direct Port Sarim ferry; crafting requires 54 Runecrafting and a Law talisman. Cosmic uses Zanaris bank; start in Zanaris or the cosmic altar.' },
     mode: { type: 'string', default: 'Master', options: ['Master', 'Runner', 'Solo'], label: 'Mode', help: 'Master crafts at the altar and takes essence from runners; Runner ferries essence to the master; Solo crafts and banks/unnotes its own essence without a partner' },
     partner: { type: 'string', default: '', label: 'Partner name(s)', help: 'Master: runner name(s) to accept essence from, comma-separated. Runner: the master to deliver to. Leave blank for Solo.' },
     bankEvery: { type: 'number', default: 60, min: 0, label: 'Bank everything every N minutes (0 = never)', help: 'Master: bank runes and junk on this timer, keeping the talisman and travel gear. Air banks at Falador East, Cosmic in Zanaris, Law in Draynor, and Nature in Shilo Village (quest required). Ignored in Solo mode.' },
-    withdrawEss: { type: 'number', default: 0, min: 0, label: 'Essence per restock (0 = default)', help: 'Runner/Solo: 0 takes all banked essence as notes for Nature. Other runes take one load (full pack for Solo, up to 25 for Runner).' },
+    withdrawEss: { type: 'number', default: DEFAULT_WITHDRAW_ESS, min: 0, label: 'Essence per restock (0 = all for Nature)', help: 'Solo and Runner withdraw noted essence for Nature. Set 0 to withdraw all banked essence. Other runes take at most one load (full pack for Solo, up to 25 for Runner).' },
     withdrawCoins: { type: 'number', default: 10000, min: 0, label: 'Coins target at restock', help: 'Runner/Solo: coins for Nature boat fares and shop buybacks. Air, Cosmic and Law do not spend coins.' },
     stayInAltar: { type: 'boolean', default: false, label: 'Stay in the altar', help: 'Master and runner trade inside the selected altar. Each runner needs the matching talisman. Ignored in Solo mode.' }
 };
 
-function essCount(): number {
-    return Inventory.count(ESSENCE);
-}
 function runeCount(bot: JiveRC): number {
     return Inventory.count(bot.cfg().rune);
 }
 function notedEssence(): number {
-    return Inventory.items().filter(i => i.name?.toLowerCase() === ESSENCE.toLowerCase() && i.id !== ESSENCE_ID).reduce((s, i) => s + i.count, 0);
+    return Inventory.countById(NOTED_ESSENCE_ID);
 }
 function unnotedEssence(): number {
-    return Inventory.items().filter(i => i.id === ESSENCE_ID).reduce((s, i) => s + i.count, 0);
-}
-
-function offerEss(items: { name: string | null; count: number }[]): number {
-    return items
-        .filter(o => (o.name ?? '').toLowerCase() === ESSENCE.toLowerCase())
-        .reduce((s, o) => s + Math.max(1, o.count), 0);
+    return Inventory.countById(ESSENCE_ID);
 }
 
 function tradeSnap(): string {
     const screen = Trade.onConfirmScreen() ? 'confirm' : Trade.onOfferScreen() ? 'offer' : Trade.active() ? 'open' : 'closed';
-    return `${screen} with=${Trade.partner() ?? '-'} mine=${offerEss(Trade.myOffer())} theirs=${offerEss(Trade.theirOffer())} unnoted=${unnotedEssence()}`;
+    return `${screen} with=${Trade.partner() ?? '-'} mine=${offeredEssence(Trade.myOffer())} theirs=${offeredEssence(Trade.theirOffer())} unnoted=${unnotedEssence()}`;
 }
 
 export default class JiveRC extends TaskBot {
@@ -84,7 +75,7 @@ export default class JiveRC extends TaskBot {
     private conf: RuneType = RUNES[DEFAULT_RUNE];
     private partners: string[] = [];
     private bankMs = 60 * 60_000;
-    private essPer = 0;
+    private essPer = DEFAULT_WITHDRAW_ESS;
     private coinsTarget = 10000;
     private stayInAltar = false;
     private nextBankAt = 0;
@@ -108,7 +99,7 @@ export default class JiveRC extends TaskBot {
         this.conf = RUNES[this.rune] ?? RUNES[DEFAULT_RUNE];
         this.partners = this.settings.str('partner', '').split(',').map(s => s.trim()).filter(Boolean);
         this.bankMs = Math.max(0, this.settings.num('bankEvery', 60)) * 60_000; // 0 = never bank
-        this.essPer = Math.max(0, this.settings.num('withdrawEss', 0));
+        this.essPer = Math.max(0, this.settings.num('withdrawEss', DEFAULT_WITHDRAW_ESS));
         this.coinsTarget = coinTargetFor(this.settings.num('withdrawCoins', 10000));
         this.stayInAltar = !this.isSolo() && this.settings.bool('stayInAltar', false);
         this.nextBankAt = Date.now() + this.bankMs;
@@ -124,18 +115,21 @@ export default class JiveRC extends TaskBot {
             throw new Error('JiveRC: start Cosmic crafting in Zanaris or the cosmic altar');
         }
 
+        if (this.mode !== 'Runner' && Skills.level('runecraft') < this.conf.level) {
+            this.log(`JiveRC: Runecrafting ${this.conf.level} required for ${this.rune} (have ${Skills.level('runecraft')}) — stopping.`);
+            throw new Error('JiveRC: runecrafting level too low');
+        }
         const inventoryTasks = [
             new DropLitter(this, this.mode !== 'Runner'),
             ...(this.conf.rune === 'Law rune' ? [new PrepareLawTravel(this)] : [])
         ];
-        if (this.mode === 'Runner') {
-            if (this.stayInAltar) {
-                await Execution.delayUntil(() => Inventory.first(this.conf.talisman) !== null, 3000);
-                if (Inventory.first(this.conf.talisman) === null) {
-                    this.finish('JiveRC runner: stay-in-altar needs a talisman in the pack');
-                    return;
-                }
+        if ((this.mode === 'Runner' && this.stayInAltar) || (this.mode === 'Master' && !this.inTemple())) {
+            if (!await Execution.delayUntil(() => Inventory.contains(this.conf.talismanId), 3000)) {
+                this.finish(`JiveRC: need an unnoted ${this.conf.talisman} in the pack`);
+                return;
             }
+        }
+        if (this.mode === 'Runner') {
             const route = this.conf.unnote ? `via the bank + ship + ${this.conf.unnote.npc}` : 'straight from the bank (unnoted)';
             this.log(`JiveRC runner starting — ferrying essence for ${this.rune} to [${this.partners.join(', ')}] ${route}${this.stayInAltar ? ', staying in the altar' : ''}`);
             this.add(
@@ -153,10 +147,6 @@ export default class JiveRC extends TaskBot {
             return;
         }
 
-        if (Skills.level('runecraft') < this.conf.level) {
-            this.log(`JiveRC: Runecrafting ${this.conf.level} required for ${this.rune} (have ${Skills.level('runecraft')}) — stopping.`);
-            throw new Error('JiveRC: runecrafting level too low');
-        }
         if (this.isSolo()) {
             this.log(`JiveRC solo starting: ${this.rune}, ${this.conf.unnote ? `unnoting at ${this.conf.unnote.npc}` : 'banking each load'}`);
             this.add(
@@ -340,7 +330,7 @@ class PrepareLawTravel implements Task {
         this.bot.setStatus('banking equipment for Entrana');
         await this.bot.walkTo(cfg.runnerBank, 3);
         if (!(await this.bot.openBank(cfg.runnerBank))) return;
-        const deposit = depositAllExcept([cfg.talisman]);
+        const deposit = (_name: string, id: number) => id !== cfg.talismanId;
         await Bank.depositAllMatching(deposit);
         if (!(await Bank.close())) return;
         for (const item of Equipment.items()) {
@@ -359,7 +349,7 @@ class DropLitter implements Task {
         const eventJunkOnly = this.bot.isSolo() || this.bot.cfg().rune === 'Law rune';
         const keep = this.bot.keepList(this.keepProductRune);
         return Inventory.items().find(i =>
-            (!eventJunkOnly || (!i.noted && (i.id === RANDOM_EVENT_CASKET_ID || EVENT_JUNK.has(i.name ?? ''))))
+            !i.noted && i.id !== this.bot.cfg().talismanId && (!eventJunkOnly || i.id === RANDOM_EVENT_CASKET_ID || EVENT_JUNK.has(i.name ?? ''))
             && isDroppableLitter(i.name, keep, i.actions())
         );
     }
@@ -397,11 +387,11 @@ class HandleOpenTrade implements Task {
             this.awaitingConfirm = true;
             this.bot.setStatus('confirming the essence trade');
             this.bot.say(`confirm-accept ${tradeSnap()}`);
-            const before = essCount();
+            const before = unnotedEssence();
             await Trade.accept();
-            if (!Trade.active() && essCount() > before) {
-                this.bot.countTrade(essCount() - before);
-                this.bot.say(`received ${essCount() - before} essence ${tradeSnap()}`);
+            if (!Trade.active() && unnotedEssence() > before) {
+                this.bot.countTrade(unnotedEssence() - before);
+                this.bot.say(`received ${unnotedEssence() - before} essence ${tradeSnap()}`);
                 this.awaitingConfirm = false;
             }
             return;
@@ -411,7 +401,7 @@ class HandleOpenTrade implements Task {
             return;
         }
         if (this.awaitingConfirm) {
-            const got = essCount();
+            const got = unnotedEssence();
             if (got > 0) {
                 this.bot.countTrade(got);
                 this.bot.say(`received ${got} essence ${tradeSnap()}`);
@@ -424,7 +414,14 @@ class HandleOpenTrade implements Task {
 
     private async driveOfferScreen(): Promise<boolean> {
         const who = Trade.partner();
-        const theirEssence = offerEss(Trade.theirOffer());
+        const offer = Trade.theirOffer();
+        if (offer.some(i => i.id === NOTED_ESSENCE_ID)) {
+            this.bot.setStatus('declining noted essence');
+            await Trade.decline();
+            this.awaitingConfirm = false;
+            return false;
+        }
+        const theirEssence = offeredEssence(offer);
         const decision = masterOfferDecision({
             who,
             isPartner: this.bot.isPartner(who),
@@ -541,7 +538,7 @@ class BankEverything implements Task {
     constructor(private bot: JiveRC) {}
     validate(): boolean {
         return this.bot.bankTripDue()
-            && !this.bot.inTemple() && essCount() === 0 && !Trade.active() && Date.now() >= this.backoffUntil;
+            && !this.bot.inTemple() && unnotedEssence() === 0 && !Trade.active() && Date.now() >= this.backoffUntil;
     }
     async execute(): Promise<void> {
         const cfg = this.bot.cfg();
@@ -559,7 +556,8 @@ class BankEverything implements Task {
         }
         const made = runeCount(this.bot);
         const before = Inventory.used();
-        await Bank.depositAllMatching(depositAllExcept([cfg.talisman, ...cfg.keepItems ?? []]), m => this.bot.log(`  ${m}`));
+        const deposit = depositAllExcept(cfg.keepItems ?? []);
+        await Bank.depositAllMatching((name, id) => id !== cfg.talismanId && deposit(name), m => this.bot.log(`  ${m}`));
         this.bot.log(`banked ${made} ${cfg.rune}s, cleared ${before - Inventory.used()} slot(s); back to the altar`);
         await this.bot.walkTo(cfg.ruins, 1);
     }
@@ -569,7 +567,7 @@ class AcceptRunner implements Task {
     private nextClickAt = 0;
     constructor(private bot: JiveRC) {}
     validate(): boolean {
-        return essCount() === 0 && !Trade.active()
+        return unnotedEssence() === 0 && !Trade.active()
             && Date.now() >= this.nextClickAt
             && this.bot.tradeTarget() !== null
             && (this.bot.stayInsideAltar() || !this.bot.inTemple());
@@ -604,7 +602,7 @@ class AcceptRunner implements Task {
 
 class WaitForRunner implements Task {
     constructor(private bot: JiveRC) {}
-    validate(): boolean { return essCount() === 0 && (this.bot.stayInsideAltar() || !this.bot.inTemple()); }
+    validate(): boolean { return unnotedEssence() === 0 && (this.bot.stayInsideAltar() || !this.bot.inTemple()); }
     async execute(): Promise<void> {
         if (this.bot.nearestPartner() !== null) {
             this.bot.setStatus('runner in sight — standing for the trade');
@@ -791,7 +789,7 @@ class GoBankPark implements Task {
 
 function groundRunnerSupplies(): GroundItem | null {
     return GroundItems.query()
-        .where(g => g.id === 995 || ((g.name ?? '').toLowerCase() === ESSENCE.toLowerCase() && g.id !== ESSENCE_ID))
+        .where(g => g.id === 995 || g.id === NOTED_ESSENCE_ID)
         .within(PICKUP_RANGE)
         .nearest();
 }
@@ -809,7 +807,7 @@ class PickupRunnerSupplies implements Task {
             return;
         }
         const label = drop.id === 995 ? 'coins' : 'noted essence';
-        const count = () => Inventory.items().filter(item => item.id === drop.id).reduce((sum, item) => sum + item.count, 0);
+        const count = () => Inventory.countById(drop.id);
         this.bot.setStatus(`picking up dropped ${label}`);
         this.bot.log(`${label} on the ground (${drop.count}), picking it up`);
         const before = count();
@@ -944,7 +942,7 @@ class UnNoteEssence implements Task {
             const before = { noted: notedEssence(), unnoted: unnotedEssence() };
             if (step.op === 'sell') {
                 this.bot.log(`selling ${step.n} noted essence to ${store.npc} (stock ${stock})`);
-                await Shop.sell(ESSENCE, step.n, i => i.id !== ESSENCE_ID);
+                await Shop.sell(ESSENCE, step.n, i => i.id === NOTED_ESSENCE_ID);
             } else {
                 this.bot.log(`buying ${step.n} essence from stock (${stock} in the shop)`);
                 await Shop.buy(ESSENCE, step.n);
@@ -965,7 +963,7 @@ class BankRestock implements Task {
     // coins only matter on the noting route (fares + buy-backs); the short route never spends any
     validate(): boolean {
         if (this.bot.inTemple() || Trade.active()) return false;
-        if (this.bot.isSolo() && !Inventory.contains(this.bot.cfg().talisman)) return true;
+        if (this.bot.isSolo() && !Inventory.contains(this.bot.cfg().talismanId)) return true;
         if (unnotedEssence() > 0) return false;
         return this.bot.cfg().unnote
             ? notedEssence() === 0 || Inventory.count(COINS) < LOW_COINS || Inventory.free() === 0
@@ -981,31 +979,35 @@ class BankRestock implements Task {
             return;
         }
 
+        if (!(await Bank.backpackReady())) return;
         await Bank.setNoteMode(false);
         // random events hand out items that eat the slots essence needs, dump anything unrelated
         const keep = [
             ...(cfg.unnote ? [ESSENCE] : []),
             ...cfg.keepItems ?? [],
-            ...(cfg.unnote ? [COINS] : []),
-            ...(this.bot.isSolo() || this.bot.stayInsideAltar() ? [cfg.talisman] : [])
+            ...(cfg.unnote ? [COINS] : [])
         ];
         const before = Inventory.used();
-        const missingTalisman = this.bot.isSolo() && !Inventory.contains(cfg.talisman);
+        const missingTalisman = this.bot.isSolo() && !Inventory.contains(cfg.talismanId);
         const deposit = depositAllExcept(keep);
-        await Bank.depositAllMatching((name, id) => deposit(name) || (missingTalisman && id === ESSENCE_ID), m => this.bot.log(`  ${m}`));
+        await Bank.depositAllMatching((name, id) => {
+            if (id === cfg.talismanId) return !this.bot.isSolo() && !this.bot.stayInsideAltar();
+            return deposit(name) || (missingTalisman && id === ESSENCE_ID);
+        }, m => this.bot.log(`  ${m}`));
         if (Inventory.used() < before) {
-            this.bot.log(`banked ${before - Inventory.used()} slot(s) of random-event litter`);
+            this.bot.log(`banked ${before - Inventory.used()} slot(s) during restock`);
         }
 
         // blank is not empty: the item list reads [] for a beat after opening and after a deposit,
         // and one stale read here used to stop a runner that had thousands of essence banked
         if (!(await Bank.waitReady(3000))) return;
-        if (this.bot.isSolo() && !Inventory.contains(cfg.talisman)) {
-            if (Bank.count(cfg.talisman) === 0) {
+        if (this.bot.isSolo() && !Inventory.contains(cfg.talismanId)) {
+            if (Inventory.used() < before && !await Execution.delayUntil(() => Bank.countById(cfg.talismanId) > 0, 3000)) return;
+            if (Bank.countById(cfg.talismanId) === 0) {
                 this.bot.finish(`JiveRC: missing ${cfg.talisman} in inventory and bank`);
                 return;
             }
-            if (!(await Bank.withdrawX(cfg.talisman, 1)) || !Inventory.contains(cfg.talisman)) return;
+            if (!(await Bank.withdrawX(cfg.talismanId, 1)) || !Inventory.contains(cfg.talismanId)) return;
         }
 
         if (cfg.unnote) {
@@ -1023,10 +1025,10 @@ class BankRestock implements Task {
             await Bank.close();
             return;
         }
-        const banked = Bank.count(ESSENCE);
+        const banked = Bank.countById(ESSENCE_ID);
         if (banked === 0) {
             // only believe an empty bank after it reads empty on three separate restocks
-            if (essCount() === 0 && ++this.emptyReads >= 3) {
+            if (unnotedEssence() === 0 && ++this.emptyReads >= 3) {
                 this.bot.finish('JiveRC: out of Rune essence in the bank (three reads)');
             }
             return;
@@ -1037,25 +1039,25 @@ class BankRestock implements Task {
             const want = this.bot.isSolo()
                 ? Math.min(per > 0 ? per : 28, banked, Inventory.free())
                 : shortRouteWithdraw(per, banked, Inventory.free());
-            if (want <= 0 || !(await Bank.withdrawX(ESSENCE, want)) || essCount() === 0) return;
-            this.bot.log(`withdrew ${essCount()} unnoted essence for the run`);
+            if (want <= 0 || !(await Bank.withdrawX(ESSENCE_ID, want)) || unnotedEssence() === 0) return;
+            this.bot.log(`withdrew ${unnotedEssence()} unnoted essence for the run`);
             await Bank.close();
             return;
         }
         const want = per > 0 ? Math.min(per, banked) : banked;
-        await Bank.setNoteMode(true);
-        const arrived = await Bank.withdrawX(ESSENCE, want);
+        const arrived = await Bank.withdrawX(ESSENCE_ID, want, 'noted');
         await Bank.setNoteMode(false);
-        if (!arrived || essCount() === 0) return;
-        this.bot.log(`withdrew ${essCount()} essence (${notedEssence() > 0 ? 'noted' : 'unnoted'}) + coins topped to ${Inventory.count(COINS)}`);
+        if (!arrived || notedEssence() === 0) return;
+        this.bot.log(`withdrew ${notedEssence()} noted essence + coins topped to ${Inventory.count(COINS)}`);
         await Bank.close();
     }
 }
 
 async function enterAltar(bot: JiveRC): Promise<boolean> {
+    if (!Inventory.contains(bot.cfg().talismanId)) return false;
     await bot.walkTo(bot.cfg().ruins, 1);
     const ruins = Locs.query().name(RUINS).nearest();
-    const talisman = Inventory.first(bot.cfg().talisman);
+    const talisman = Inventory.first(bot.cfg().talismanId);
     if (!ruins || !talisman) {
         await Execution.delayTicks(2);
         return false;

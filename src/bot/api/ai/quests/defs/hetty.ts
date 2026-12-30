@@ -1,4 +1,5 @@
 import { customStep, journalStep, talkTo, waitForJournal, waitStep } from '../engine/questSteps.js';
+import { NO_PROGRESS_WARN } from '../engine/watchdog.js';
 import { Execution } from '../../../execution/Execution.js';
 import { Game } from '../../../game/Game.js';
 import { Inventory } from '../../../inventory/Inventory.js';
@@ -28,6 +29,7 @@ const RATS = new Tile(2956, 3203, 0);
 const RAT_HOUSE = { minX: 2953, maxX: 2960, minZ: 3201, maxZ: 3205 };
 const ONION_FIELD = new Tile(2950, 3251, 0);
 const BETTY_SHOP = { npc: 'Betty', anchor: new Tile(3011, 3260, 0) };
+const JATIX_SHOP = { npc: 'Jatix', anchor: new Tile(2899, 3427, 0) };
 const WYDIN_SHOP = { npc: 'Wydin', anchor: new Tile(3014, 3204, 0) };
 const DRAYNOR_BANK = new Tile(3093, 3243, 0);
 // Why: Content @289 renamed the obj from "Rats tail" (274) to "Rat's tail"; name match is apostrophe-exact.
@@ -60,10 +62,14 @@ function startedOr(snap: QuestSnapshot, step: QuestStep): QuestStep {
 export const gatherOnion = (snap: QuestSnapshot): QuestStep =>
     startedOr(snap, { kind: 'pickLoc', loc: 'Onion', op: 'Pick', item: 'Onion', anchor: ONION_FIELD });
 
-export const gatherEyeOfNewt = (snap: QuestSnapshot): QuestStep =>
-    startedOr(snap, gpShort(snap, 20) > 0
+export const gatherEyeOfNewt = (snap: QuestSnapshot): QuestStep => {
+    const stalled = snap.noProgress >= NO_PROGRESS_WARN && snap.tile && BETTY_SHOP.anchor.distanceTo(snap.tile) <= 3;
+    const atJatix = snap.tile && JATIX_SHOP.anchor.distanceTo(snap.tile) <= 3;
+    const shop = stalled || atJatix ? JATIX_SHOP : BETTY_SHOP;
+    return startedOr(snap, gpShort(snap, 20) > 0
         ? waitStep('need ~20 gp for Eye of newt')
-        : { kind: 'buy', item: 'Eye of newt', qty: 1, shop: BETTY_SHOP, estGp: 20 });
+        : { kind: 'buy', item: 'Eye of newt', qty: 1, shop, estGp: 20 });
+};
 
 export const gatherRatsTail = (snap: QuestSnapshot): QuestStep =>
     startedOr(snap, customStep('kill a rat for its tail', killRatGrabTail, RATS));
@@ -197,6 +203,11 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
 export const hetty: QuestModule = {
     record: questRecord('hetty'),
+    travelArea: tile => {
+        if (BETTY_SHOP.anchor.distanceTo(tile) <= 3) return 'betty';
+        if (JATIX_SHOP.anchor.distanceTo(tile) <= 3) return 'jatix';
+        return HETTY.anchor.distanceTo(tile) <= HETTY.leash ? 'hetty' : 'unknown';
+    },
     bank: DRAYNOR_BANK,
     grind: ['Rat'],
     tools: ['coins', 'raw beef', 'cooked meat'],

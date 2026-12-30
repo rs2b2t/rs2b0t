@@ -3,6 +3,7 @@ import { customStep as custom, journalStep, talkTo, waitStep } from '../../engin
 import { questRecord } from '../../data/quests.js';
 import { heldId as held, wornId as wearing } from '../../engine/snapshotItems.js';
 import { hasFlag, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
+import { BIO_ITEM } from '../biohazard/areas.js';
 import {
     BANK,
     BONES_OBJ,
@@ -89,6 +90,7 @@ export const sheepherder: QuestModule = {
     record: questRecord('sheepherder'),
     bank: BANK,
     food: 4,
+    fullBankKeep: [BIO_ITEM.MOURNER_KEY.id, BIO_ITEM.DOCTOR_GOWN.id, 1127, 1079],
     tools: ['coins', PROD.toLowerCase(), FEED.toLowerCase(), JACKET.toLowerCase(), TROUSERS.toLowerCase(), 'bones'],
     readProgress: readSheepHerderProgress,
     decide

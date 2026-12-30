@@ -1,6 +1,8 @@
 // docs/reference/quest-engine.md#quest-state
 import { customStep, talkTo, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { questRecord } from '../../data/quests.js';
+import { carriedRations, FOOD_FLOAT, QUEST_RATIONS, rationLoadout } from '../../food.js';
+import { resolveDangerZones } from '../../../../../event/webwalk/data/dangerZones.js';
 import { gotoNpc, talkStrict } from '../../exec/primitives.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { HASSAN_REWARD, HASSAN_START, LEELA_STOP, OSMAN_BRIEF, PA_TILE } from './areas.js';
@@ -28,7 +30,7 @@ import {
     sourceWater,
     takeKeyPrint
 } from './key.js';
-import { PURSE_FLOOR, PURSE_TOP, scanBank, sourceCoins } from './supplies.js';
+import { banked, PURSE_FLOOR, PURSE_TOP, scanBank, sourceCoins, withdrawFrom } from './supplies.js';
 
 type Leg = (snap: QuestSnapshot) => QuestStep | null;
 
@@ -63,6 +65,15 @@ function prepLeg(snap: QuestSnapshot): QuestStep | null {
         }
     }
     return null;
+}
+
+function jailFood(snap: QuestSnapshot): QuestStep | null {
+    if (carriedRations(snap) > 0 || snap.freeSlots === 0) return null;
+    const guards = resolveDangerZones(['draynor-jail-guards'], { combatLevel: snap.combatLevel, start: snap.tile ?? undefined });
+    if (!guards.length) return null;
+    const target = Math.min(FOOD_FLOAT, snap.freeSlots ?? FOOD_FLOAT);
+    const food = rationLoadout(target, item => banked(snap, item.id));
+    return food.length ? withdrawFrom(food.map(({ item, qty }) => ({ ...item, qty }))) : null;
 }
 
 async function leelaHandover(log: (m: string) => void): Promise<boolean> {
@@ -119,7 +130,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
         case PRINCE_STAGE.PREP_FINISHED:
         case PRINCE_STAGE.GUARD_DRUNK:
         case PRINCE_STAGE.TIED_KELI:
-            return prepLeg(snap) ?? decideJailbreak(snap);
+            return prepLeg(snap) ?? jailFood(snap) ?? decideJailbreak(snap);
 
         case PRINCE_STAGE.SAVED:
             return talkTo(HASSAN_REWARD);
@@ -133,6 +144,7 @@ export const princeali: QuestModule = {
     record: questRecord('prince'),
     bank: PA_TILE.DRAYNOR_BANK,
     ownsInventory: true,
+    sustain: { foods: QUEST_RATIONS, eatBelowHp: 0.6 },
     readProgress: readPrinceProgress,
     decide
 };

@@ -104,7 +104,8 @@ export function areaKit(
     inv: Map<string, number>,
     bank: Map<string, number>,
     worn: ReadonlyMap<string, number>,
-    food: string | null
+    food: string | null,
+    ids: Parameters<typeof planProvisioning>[4] = {}
 ): { name: string; qty: number }[] {
     const wanted = new Map<string, QuestItem>();
     for (const module of quests.filter(quest => !started(quest))) {
@@ -120,7 +121,7 @@ export function areaKit(
     const [meal] = quests.map(module => questFoodRequest(module, food, stock)).filter(request => request !== undefined)
         .sort((a, b) => b.count - a.count);
     return [
-        ...planProvisioning([...wanted.values()], inv, bank, worn).withdraw,
+        ...planProvisioning([...wanted.values()], inv, bank, worn, ids).withdraw,
         floatWithdraw(inv, bank, 'Coins', Math.max(...quests.map(purseOf))),
         meal ? floatWithdraw(inv, bank, meal.item, meal.count) : null
     ].filter(item => item !== null);

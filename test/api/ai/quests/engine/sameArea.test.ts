@@ -370,7 +370,7 @@ describe('the shorter walk', () => {
 });
 describe('one bank visit', () => {
     const kit = (quests: string[], bank: Record<string, number>, inv: Record<string, number> = {}, started: string[] = []) => Object.fromEntries(
-        areaKit(quests.map(module), quest => started.includes(quest.record.id), new Map(Object.entries(inv)), new Map(Object.entries(bank)), new Map(), 'Trout')
+        areaKit(quests.map(module), quest => started.includes(quest.record.id), new Map(Object.entries(inv)), new Map(Object.entries(bank)), new Map(), 'Trout', { bankIds: new Map([[1933, bank['pot of flour'] ?? 0]]) })
             .map(item => [item.name, item.qty])
     );
 

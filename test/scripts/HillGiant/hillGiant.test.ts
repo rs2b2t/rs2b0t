@@ -7,11 +7,15 @@ import { describe, expect, test } from 'bun:test';
 import {
     BIG_BONES,
     BRASS_KEY,
+    HILL_GIANT_TARGETS,
     LIMPWURT,
+    MELEE_XP_SKILLS,
     PIT_SPOTS,
     bonesAction,
     isHillGiantKill,
+    isHillGiantName,
     keepOnDeposit,
+    meleeXpTotal,
     pickSpot,
     shouldBank,
     shouldEatForSpace,
@@ -190,5 +194,32 @@ describe('HillGiant settings', () => {
             default: 'strength',
             options: ['attack', 'strength', 'controlled', 'defence', 'minimum']
         });
+    });
+});
+
+describe('HillGiant 295 target names', () => {
+    test('accepts Giant (rev 274) and Hill Giant (NextGen 295)', () => {
+        expect(HILL_GIANT_TARGETS).toEqual(['Giant', 'Hill Giant']);
+        expect(isHillGiantName('Giant')).toBe(true);
+        expect(isHillGiantName('Hill Giant')).toBe(true);
+        expect(isHillGiantName('hill giant')).toBe(true);
+        expect(isHillGiantName(' Hill Giant ')).toBe(true);
+        expect(isHillGiantName('Giant rat')).toBe(false);
+        expect(isHillGiantName('Fire giant')).toBe(false);
+        expect(isHillGiantName(null)).toBe(false);
+    });
+});
+
+describe('HillGiant HUD melee XP', () => {
+    test('melee XP/hr sums Attack, Strength and Defence but not Hitpoints', () => {
+        expect([...MELEE_XP_SKILLS]).toEqual(['attack', 'strength', 'defence']);
+        const xp: Record<string, number> = {
+            attack: 100,
+            strength: 250,
+            defence: 75,
+            hitpoints: 9999,
+            magic: 500
+        };
+        expect(meleeXpTotal(skill => xp[skill] ?? 0)).toBe(425);
     });
 });

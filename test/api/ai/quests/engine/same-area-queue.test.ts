@@ -56,12 +56,13 @@ function play(areas: readonly string[], { legs, pack = [], bank = [{ id: COINS, 
         noteState: () => {}, finish: reason => { state.finished = reason; }
     };
     spyOn(reader, 'bankItems').mockImplementation(() => bank.map((entry, slot) => item(entry.id, entry.name, slot)).map((entry, slot) => ({ ...entry, count: bank[slot]!.count })));
+    spyOn(Bank, 'withdrawXById').mockImplementation((id, qty) => Bank.withdrawX(id, qty));
     spyOn(Bank, 'withdrawX').mockImplementation(async (name, qty) => {
-        const from = bank.find(entry => entry.name === name);
+        const from = bank.find(entry => entry.name === name || entry.id === name);
         if (!from) return false;
         from.count -= qty;
-        const slots = from.id === COINS ? [{ ...item(from.id, name, state.bank.pack.length), count: qty }]
-            : Array.from({ length: qty }, (_, i) => item(from.id, name, state.bank.pack.length + i));
+        const slots = from.id === COINS ? [{ ...item(from.id, from.name, state.bank.pack.length), count: qty }]
+            : Array.from({ length: qty }, (_, i) => item(from.id, from.name, state.bank.pack.length + i));
         state.bank.pack = [...state.bank.pack, ...slots];
         return true;
     });

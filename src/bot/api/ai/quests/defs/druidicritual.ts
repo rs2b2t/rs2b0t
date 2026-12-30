@@ -97,16 +97,18 @@ interface RitualMeat {
     npc: string;
     npcId: number;
     anchor: Tile;
+    respawnTicks?: number;
 }
 
 // All 4 NPCs have a guaranteed raw-meat drop; the order is one continuous route from Falador through Lumbridge.
 const RITUAL_MEATS: readonly RitualMeat[] = [
-    { raw: 'Raw bear meat', enchanted: 'Enchanted bear', npc: 'Bear', npcId: 105, anchor: new Tile(3159, 3233, 0) },
+    { raw: 'Raw bear meat', enchanted: 'Enchanted bear', npc: 'Bear', npcId: 105, anchor: new Tile(3159, 3233, 0), respawnTicks: 100 },
     { raw: 'Raw rat meat', enchanted: 'Enchanted rat', npc: 'Giant rat', npcId: 87, anchor: new Tile(3206, 3175, 0) },
     { raw: 'Raw chicken', enchanted: 'Enchanted chicken', npc: 'Chicken', npcId: 41, anchor: new Tile(3228, 3298, 0) },
     { raw: 'Raw beef', enchanted: 'Enchanted beef', npc: 'Cow', npcId: 81, anchor: new Tile(3243, 3295, 0) }
 ];
 
+const HUNT_RADIUS = 7;
 const KEEP_ITEMS = RITUAL_MEATS.flatMap(meat => [meat.raw.toLowerCase(), meat.enchanted.toLowerCase()]);
 
 type DruidicRitualArea = 'dungeon' | 'mainland' | 'unknown';
@@ -137,8 +139,12 @@ function acquisitionSpace(snap: QuestSnapshot, slots: number): QuestStep | null 
     };
 }
 
+function meatDrop(meat: RitualMeat) {
+    return GroundItems.query().name(meat.raw).within(15).nearest();
+}
+
 async function takeMeatDrop(meat: RitualMeat): Promise<boolean> {
-    const drop = GroundItems.query().name(meat.raw).within(15).nearest();
+    const drop = meatDrop(meat);
     if (!drop || !(await drop.interact('Take'))) {
         return false;
     }
@@ -152,9 +158,15 @@ async function huntMeat(meat: RitualMeat, log: (message: string) => void): Promi
     if (await takeMeatDrop(meat)) {
         return true;
     }
-    if (!(await Traversal.walkResilient(meat.anchor, { radius: 7, attempts: 3, timeoutMs: 180_000, log }))) {
+    if (!(await Traversal.walkResilient(meat.anchor, { radius: HUNT_RADIUS, attempts: 3, timeoutMs: 180_000, log }))) {
         return false;
     }
+    const findTarget = () => Npcs.query()
+        .where(n => n.id === meat.npcId && !n.inCombat && !n.targetsAnotherPlayer())
+        .action('Attack')
+        .within(15)
+        .nearest();
+    await findSceneTarget(() => Game.inCombat() || meatDrop(meat) || findTarget(), meat.respawnTicks);
     if (await takeMeatDrop(meat)) {
         return true;
     }
@@ -162,11 +174,7 @@ async function huntMeat(meat: RitualMeat, log: (message: string) => void): Promi
         await Execution.delayUntil(() => !Game.inCombat(), 120_000);
         return takeMeatDrop(meat);
     }
-    const target = await findSceneTarget(() => Npcs.query()
-        .where(n => n.id === meat.npcId && !n.inCombat && !n.targetsAnotherPlayer())
-        .action('Attack')
-        .within(15)
-        .nearest(), 2);
+    const target = findTarget();
     if (!target) {
         log(`waiting for an available ${meat.npc} at the guaranteed ${meat.raw} source`);
         return false;
@@ -176,7 +184,7 @@ async function huntMeat(meat: RitualMeat, log: (message: string) => void): Promi
     if (!(await target.interact('Attack'))) {
         return false;
     }
-    await Execution.delayUntil(() => GroundItems.query().name(meat.raw).within(15).nearest() !== null || !target.valid(), 120_000);
+    await Execution.delayUntil(() => meatDrop(meat) !== null || !target.valid(), 120_000);
     return takeMeatDrop(meat);
 }
 
@@ -369,6 +377,11 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
 export const druidicritual: QuestModule = {
     record: questRecord('druid'),
+    travelArea: tile => {
+        if (FALADOR_WEST_BANK.distanceTo(tile) <= 2) return 'faladorWestBank';
+        if (CAULDRON_DOOR_OUTSIDE.distanceTo(tile) <= 1) return 'cauldronDoor';
+        return RITUAL_MEATS.find(meat => meat.anchor.distanceTo(tile) <= HUNT_RADIUS)?.npc ?? 'unknown';
+    },
     hops: DRUIDIC_RITUAL_HOPS,
     bank: FALADOR_WEST_BANK,
     grind: ['Bear', 'Giant rat', 'Chicken', 'Cow', 'Suit of armour'],

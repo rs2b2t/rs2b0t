@@ -13,6 +13,10 @@ export class ScriptUpdates {
 
     constructor(private file: string, private readonly runtime: string, private readonly base: string) {}
 
+    get currentRelease(): ClientRelease {
+        return { file: this.file, runtime: this.runtime, host: new URL(this.base).pathname.split('/').pop()! };
+    }
+
     async prepare(name: string, verifiedSources?: ReadonlySet<string>): Promise<(() => void) | ClientRelease | null> {
         if (!ScriptRegistry.ownsBuiltin(name)) throw new Error('Select a built-in script to reload.');
         const url = new URL('./scripts.json', this.base);
