@@ -1,5 +1,7 @@
+import { waitStep } from '../engine/questSteps.js';
 import { customStep, journalStep, talkTo } from '../engine/questSteps.js';
 import { findSceneTarget } from '../exec/prompts.js';
+import { EventSignal } from '../../../execution/EventSignal.js';
 import { DirectNavigator } from '../../../../event/webwalk/DirectNavigator.js';
 import { Skills } from '../../../skills/Skills.js';
 import { prepareStrikes, strikeSpell, STRIKE_RUNES } from '../strike.js';
@@ -10,22 +12,23 @@ import { ChatDialog } from '../../../ui/dialogue/ChatDialog.js';
 import { Equipment } from '../../../equipment/Equipment.js';
 import { Inventory } from '../../../inventory/Inventory.js';
 import { Quests } from '../../../ui/questlog/Quests.js';
-import { GroundItems } from '../../../grounditems/GroundItems.js';
+import { GroundItems, type GroundItem } from '../../../grounditems/GroundItems.js';
 import { Locs } from '../../../locs/Locs.js';
-import { Npcs } from '../../../npcs/Npcs.js';
+import { Npcs, type Npc } from '../../../npcs/Npcs.js';
 import { Reach } from '../../../walking/Reach.js';
 import { Traversal } from '../../../walking/Traversal.js';
 import Tile from '../../../../geometry/Tile.js';
 import { afterDialogueAction, gotoNpc, isUnderground, talkThrough, type NpcStop } from '../exec/primitives.js';
 import { executeStep } from '../exec/steps.js';
 import { buyOrWait } from '../engine/provisioning.js';
-import { hasName as has, wornName as worn } from '../engine/snapshotItems.js';
+import { bankedId, hasName as has, wornName as worn } from '../engine/snapshotItems.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { questRecord } from '../data/quests.js';
 
 const TRAIBORN_KEY_ID = 2399;
 const ROVIN_KEY_ID = 2400;
 const DRAIN_KEY_ID = 2401;
+const BUCKET_ID = 1925;
 
 const GYPSY: NpcStop = { npc: 'Gypsy', anchor: new Tile(3203, 3424, 0), leash: 6, prefer: [
     'Ok, here you go.',
@@ -107,6 +110,23 @@ function fillBucket(snap: QuestSnapshot): QuestStep {
     return buyOrWait(snap, { kind: 'buy', item: 'Bucket', qty: 1, shop: VARROCK_GENERAL, estGp: 15 });
 }
 
+function nearbyBones(): GroundItem | null {
+    return GroundItems.query()
+        .name('Bones')
+        .where(item => item.id === BONES_ID)
+        .within(GOBLIN_RADIUS)
+        .nearest();
+}
+
+function idleGoblin(): Npc | null {
+    return Npcs.query()
+        .name('Goblin')
+        .action('Attack')
+        .where(n => n.id === GOBLIN_ID && !n.inCombat && !n.targetsAnotherPlayer())
+        .within(GOBLIN_RADIUS)
+        .nearest();
+}
+
 async function grindGoblins(log: (m: string) => void): Promise<boolean> {
     if (Inventory.count('Bones') >= BONES_NEEDED) {
         return true;
@@ -115,11 +135,7 @@ async function grindGoblins(log: (m: string) => void): Promise<boolean> {
         await Execution.delayTicks(2);
         return false;
     }
-    const drop = GroundItems.query()
-        .name('Bones')
-        .where(item => item.id === BONES_ID)
-        .within(GOBLIN_RADIUS)
-        .nearest();
+    const drop = nearbyBones();
     if (drop) {
         const before = Inventory.count('Bones');
         if (!(await drop.interact('Take'))) {
@@ -128,14 +144,11 @@ async function grindGoblins(log: (m: string) => void): Promise<boolean> {
         await Execution.delayUntil(() => Inventory.count('Bones') > before, 6000);
         return false;
     }
-    const goblin = Npcs.query()
-        .name('Goblin')
-        .action('Attack')
-        .where(n => n.id === GOBLIN_ID && !n.inCombat && !n.targetsAnotherPlayer())
-        .within(GOBLIN_RADIUS)
-        .nearest();
+    const goblin = idleGoblin();
     if (!goblin) {
-        await Traversal.walkResilient(GOBLIN_ANCHOR, { radius: 3, attempts: 3, timeoutMs: 90_000, log });
+        if (await Traversal.walkResilient(GOBLIN_ANCHOR, { radius: 3, attempts: 3, timeoutMs: 90_000, log })) {
+            await Execution.delayUntilTicks(() => EventSignal.pending() || Game.inCombat() || nearbyBones() !== null || idleGoblin() !== null, 10);
+        }
         return false;
     }
     if (!(await goblin.interact('Attack'))) {
@@ -499,6 +512,9 @@ async function driveIncantation(log: (m: string) => void, since: number): Promis
 export function decide(snap: QuestSnapshot): QuestStep {
     const journal = journalStep(snap.journal);
     if (journal) return journal;
+    const hunted = demonHuntShortfall(snap);
+    const underground = snap.tile && isUnderground(snap.tile);
+    if (hunted && !underground) { return { ...waitStep(hunted), minCombat: DEMON_MIN_COMBAT }; }
     if (snap.journal === 'notStarted') { return talkTo(GYPSY); }
 
     if (worn(snap, 'Silverlight')) {
@@ -510,9 +526,23 @@ export function decide(snap: QuestSnapshot): QuestStep {
     }
     if (has(snap, 'Silverlight')) { return { kind: 'equip', item: 'Silverlight' }; }
 
-    if ((snap.invIds?.get(ROVIN_KEY_ID) ?? 0) > 0 && (snap.invIds?.get(TRAIBORN_KEY_ID) ?? 0) === 0) {
-        const missing = BONES_NEEDED - (snap.invIds?.get(BONES_ID) ?? snap.inv.get('bones') ?? 0);
-        const room = snap.freeSlots ?? 28;
+    const ids = snap.invIds;
+    const room = snap.freeSlots ?? 28;
+    const hasRovin = (ids?.get(ROVIN_KEY_ID) ?? 0) > 0;
+    const hasTraiborn = (ids?.get(TRAIBORN_KEY_ID) ?? 0) > 0;
+    if (!underground && hasRovin && hasTraiborn && ids && !ids.has(DRAIN_KEY_ID)) {
+        const bucket = has(snap, 'Bucket') || has(snap, 'Bucket of water');
+        const slots = bucket ? 1 : 2;
+        if (room < slots && (ids.get(BONES_ID) ?? 0) > 0) {
+            return { kind: 'deposit', keep: [], keepIds: [...ids.keys()].filter(id => id !== BONES_ID) };
+        }
+        if (!bucket && room >= slots && bankedId(snap, BUCKET_ID) > 0) {
+            return { kind: 'withdraw', items: [{ name: 'Bucket', id: BUCKET_ID, qty: 1 }] };
+        }
+    }
+
+    if (hasRovin && !hasTraiborn) {
+        const missing = BONES_NEEDED - (ids?.get(BONES_ID) ?? snap.inv.get('bones') ?? 0);
         if (missing > 0 && room > 0) {
             if (!snap.bankKnown) { return { kind: 'scanBank' }; }
             const banked = snap.bankIds?.get(BONES_ID) ?? snap.bank?.get('bones') ?? 0;
@@ -527,6 +557,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
 export const demonslayer: QuestModule = {
     record: questRecord('demon'),
     bank: new Tile(3185, 3440, 0),
+    travelArea: tile => TRAIBORN.anchor.distanceTo(tile) <= TRAIBORN.leash ? 'traiborn' : 'unknown',
     grind: ['delrith', 'weakened delrith', 'dark wizard', 'goblin'],
     gather: {
         'bucket of water': fillBucket,

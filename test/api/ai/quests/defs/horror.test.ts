@@ -16,6 +16,9 @@ import { Execution } from '#/bot/api/execution/Execution.js';
 import { Shop } from '#/bot/api/shop/Shop.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { itemName } from '#/bot/data/itemName.js';
+import Tile from '#/bot/geometry/Tile.js';
+import { Input } from '#/bot/input/Input.js';
 import { item, mockStartupBank } from '../startup-bank.fixture.js';
 
 // QuestFood is a live module-level object several quest defs read, so restore it
@@ -129,11 +132,46 @@ describe('Horror from the Deep — the bridge', () => {
         expect(s.kind === 'buy' && s.item).toBe('Hammer');
     });
 
+    test('prepares Smithing 34 only while the bridge still needs nails', () => {
+        const smithing = { skill: 'smithing', level: 34 };
+        const stock = new Map([['steel bar', 4]]);
+        expect(questPreparationRequest(horror, null, 'notStarted', stock)?.skills).toContainEqual(smithing);
+        stock.set('nails', 8);
+        expect(questPreparationRequest(horror, null, 'notStarted', stock)?.skills).not.toContainEqual(smithing);
+        const progress = { stage: HD_STAGE.STARTED, flags: new Set<string>() };
+        const resume = () => questPreparationRequest(horror, null, 'inProgress', new Map([['nails', 7]]), undefined, progress);
+        expect(resume()?.skills).toContainEqual(smithing);
+        progress.flags.add(HD_FLAG.BRIDGE);
+        expect(resume()?.skills).not.toContainEqual(smithing);
+    });
+
+    test('stops before withdrawing or hammering steel below Smithing 34', () => {
+        const level = spyOn(Skills, 'effective').mockImplementation(skill => skill === 'smithing' ? 33 : 99);
+        try {
+            const atAnvil = {
+                ...snap({ tile: { x: 3188, z: 3425, level: 0 } }),
+                inv: new Map([['coins', 20000], ['swordfish', 4], ['hammer', 1], ['steel bar', 4]]),
+                invIds: new Map([[995, 20000], [373, 4], [2347, 1], [2353, 4]]), freeSlots: 18
+            };
+            const blocked = { kind: 'wait', reason: expect.stringContaining('Smithing 34') };
+            expect(decide(atAnvil)).toMatchObject(blocked);
+            expect(step({ bankIds: [[HD_ID.STEEL_BAR, 4]] })).toMatchObject(blocked);
+            level.mockReturnValue(34);
+            expect(decide(atAnvil)).toMatchObject({ kind: 'custom', name: 'smith 8 nails' });
+        } finally {
+            level.mockRestore();
+        }
+    });
+
     test('smiths the nails before fetching the planks', () => {
         // Strict order on purpose: the smithing leg banks the pack to make room
         // for ore, and a plank banked mid-leg is a plank fetched twice.
-        const s = step(started);
-        expect(customName(s)).toContain('nails');
+        const level = spyOn(Skills, 'effective').mockReturnValue(34);
+        try {
+            expect(customName(step(started))).toContain('nails');
+        } finally {
+            level.mockRestore();
+        }
     });
 
     test('keeps the configured cakes through ore cleanup and heads to the mine', async () => {
@@ -226,6 +264,81 @@ describe('Horror from the Deep — the key and the door', () => {
     test('talks to Larrissa once key and load are both in', () => {
         expect(talkTo(step({ ...bridged, invIds: [[HD_ID.KEY, 1]] }))).toBe('Larrissa');
     });
+
+    test('a full bank accepts the hammer and leaves the lamp repair reachable before the fight loadout', async () => {
+        const tile = new Tile(3092, 3245, 0);
+        const pack = new Map([
+            [995, 19662], [3848, 1], [590, 1], [1205, 1], [882, 5], [279, 1], [426, 1], [1127, 1],
+            [423, 1], [430, 1], [1079, 1], [428, 1], [3105, 1], [1303, 1], [2347, 1], [556, 350],
+            [555, 120], [557, 120], [554, 130], [560, 80], [562, 80], [1939, 1], [1775, 1]
+        ]);
+        const bankIds = new Map([[2347, 2], [385, 45840], [590, 1], [139, 362], [1393, 1], [1387, 1], [1478, 1]]);
+        for (const id of [995, 882, 556, 555, 557, 554, 560, 562, 1775]) bankIds.set(id, 1000);
+        while (bankIds.size < 288) bankIds.set(10000 + bankIds.size, 1);
+        const state = (stage: number, freeSlots: number) => ({
+            ...snap({ stage, flags: [HD_FLAG.BRIDGE, HD_FLAG.KEY], food: 0, tile }),
+            invIds: pack, bankIds, wornIds: new Set([1506, 616, 278, 284, 285, 890]), attack: 60, freeSlots
+        });
+        try {
+            spyOn(Traversal, 'teleportsEnabled').mockReturnValue(false);
+            const bank = mockStartupBank([...pack].map(([id, count], slot) => ({ ...item(id, itemName(id), slot), count })));
+            spyOn(Execution, 'delayUntil').mockImplementation(async condition => condition());
+            spyOn(Input, 'invButton').mockImplementation(id => {
+                if (!bankIds.has(id) && bankIds.size === 288) return false;
+                bankIds.set(id, (bankIds.get(id) ?? 0) + pack.get(id)!);
+                pack.delete(id);
+                bank.pack = bank.pack.filter(row => row.id !== id);
+                return true;
+            });
+            const room = decide(state(HD_STAGE.STARTED, 5));
+            if (room.kind !== 'deposit') throw new Error(room.kind);
+            expect(await steps.executeStep({ ...room, bank: tile }, [], () => {})).toBe(true);
+            expect(bankIds.get(2347)).toBe(3);
+            expect(pack.size).toBe(22);
+            expect(decide(state(HD_STAGE.STARTED, 6))).toMatchObject({ kind: 'withdraw', items: [{ id: 385, qty: 4 }] });
+            pack.set(385, 4);
+            expect(talkTo(decide(state(HD_STAGE.STARTED, 2)))).toBe('Larrissa');
+            const entered = state(HD_STAGE.ENTERED_LIGHTHOUSE, 2);
+            expect(customName(decide(entered))).toBe('enter the lighthouse');
+            expect(customName(decide({ ...entered, tile: QUEST_LIGHTHOUSE }))).toBe('repair the lighthouse light');
+            pack.delete(1939);
+            pack.delete(1775);
+            const repaired = state(HD_STAGE.REPAIRED_LIGHTHOUSE, 4);
+            expect(customName(decide({ ...repaired, tile: { x: 2506, z: 3640, level: 2 } }))).toContain('leave the lighthouse');
+            expect(decide(repaired)).toMatchObject({ kind: 'withdraw', items: [{ id: 385, qty: 4 }] });
+            pack.set(385, 8);
+            const gearRoom = decide({ ...repaired, freeSlots: 0 });
+            if (gearRoom.kind !== 'deposit') throw new Error(gearRoom.kind);
+            expect([...pack.keys()].filter(id => !gearRoom.keepIds?.includes(id))).toEqual([590]);
+            pack.delete(590);
+            expect(decide({ ...repaired, freeSlots: 1 })).toMatchObject({ kind: 'withdraw', items: [{ id: 1393, qty: 1 }] });
+        } finally {
+            mock.restore();
+        }
+    });
+
+    test('Magic 31 and Prayer 44 can prepare both fights before entering the lighthouse', () => {
+        const ready = {
+            ...snap({ ...bridged, flags: [HD_FLAG.BRIDGE, HD_FLAG.KEY], food: 8, tile: { x: 2655, z: 3283, level: 0 } }),
+            magic: 31, prayer: 44, prayerLevel: 44, freeSlots: 2,
+            wornIds: new Set([1478, 1387, 426, 428]),
+            invIds: new Map([
+                [3848, 1], [590, 1], [1925, 1], [1205, 1], [882, 5], [556, 224], [555, 120], [557, 120],
+                [554, 130], [560, 80], [562, 80], [558, 300], [405, 1], [1939, 1], [1775, 1], [379, 8],
+                [995, 18998], [2347, 1], [1275, 1]
+            ])
+        };
+        expect(decide(ready)).toMatchObject({ kind: 'wait', prepareItems: [{ item: 'Prayer potion(3)', count: 4 }] });
+        const banked = { ...ready, bankIds: new Map([[139, 4]]) };
+        const room = decide(banked);
+        expect(room.kind).toBe('deposit');
+        if (room.kind !== 'deposit') return;
+        const invIds = new Map([...ready.invIds].filter(([id]) => room.keepIds?.includes(id)));
+        const cleared = { ...banked, invIds, freeSlots: ready.freeSlots + ready.invIds.size - invIds.size };
+        expect(decide(cleared)).toMatchObject({ kind: 'withdraw', items: [{ id: 139, qty: 4 }] });
+        invIds.set(139, 4);
+        expect(talkTo(decide({ ...cleared, freeSlots: cleared.freeSlots - 4, bankIds: new Map() }))).toBe('Larrissa');
+    });
 });
 
 describe('Horror from the Deep — the lighthouse and the cavern', () => {
@@ -277,6 +390,48 @@ describe('Horror from the Deep — the lighthouse and the cavern', () => {
 
 describe('Dagannoth boss kit', () => {
     const stage = HD_STAGE.DEFEATED_DAGJR;
+    test('a full bank takes one shark to fit two prayer potions and the cavern kit stays ready', async () => {
+        let invIds = new Map([
+            [995, 19602], [3848, 1], [1205, 1], [882, 5], [279, 1], [284, 1], [1127, 1], [423, 1],
+            [430, 1], [1079, 1], [285, 1], [3105, 1], [1303, 1], [385, 8], [556, 350], [555, 120],
+            [557, 120], [554, 130], [560, 80], [562, 80]
+        ]);
+        const bankIds = new Map([[385, 46082], [139, 362], [141, 1], [1387, 1], [616, 1]]);
+        for (const id of [995, 882, 556, 555, 557, 554, 560, 562, 563]) bankIds.set(id, 1000);
+        while (bankIds.size < 288) bankIds.set(10000 + bankIds.size, 1);
+        const state = (freeSlots: number, tile = { x: 2722, z: 3493, level: 0 }) => ({
+            ...snap({ stage: HD_STAGE.REPAIRED_LIGHTHOUSE, flags: Object.values(HD_FLAG), tile }),
+            inv: new Map([['shark', invIds.get(385)!]]), invIds, bankIds, freeSlots,
+            wornIds: new Set([1506, 1478, 1393, 426, 428, 890]), attack: 60, magic: 50, prayer: 44, prayerLevel: 44
+        });
+        const noSharks = new Map(bankIds);
+        noSharks.delete(385);
+        noSharks.set(379, 10);
+        expect(decide({ ...state(1), bankIds: noSharks }).kind).toBe('wait');
+        const room = decide(state(1));
+        expect(room).toMatchObject({ kind: 'deposit', caps: [{ id: 385, qty: 7 }] });
+        if (room.kind !== 'deposit') return;
+        const pack = [...invIds].flatMap(([id, count]) => id === 385
+            ? Array.from({ length: count }, () => item(id, 'Shark', 0))
+            : [{ ...item(id, itemName(id), 0), count }]);
+        try {
+            const bank = mockStartupBank(pack.map((row, slot) => ({ ...row, slot })));
+            spyOn(Execution, 'delayUntil').mockImplementation(async condition => condition());
+            expect(await steps.executeStep({ ...room, bank: new Tile(2722, 3493, 0) }, [], () => {})).toBe(true);
+            expect(bank.pack).toHaveLength(26);
+            invIds = unnotedCounts(bank.pack);
+            expect(invIds.get(385)).toBe(7);
+        } finally {
+            mock.restore();
+        }
+        expect(decide(state(2))).toMatchObject({ kind: 'withdraw', items: [{ id: 139, qty: 2 }] });
+        invIds.set(139, 2);
+        expect(customName(decide(state(0)))).toBe('enter the lighthouse');
+        expect(customName(decide(state(0, BASEMENT)))).toBe('open the strange wall');
+        invIds.delete(1205);
+        expect(customName(decide(state(1, CAVERN)))).toBe('kill the dagannoth junior');
+    });
+
     test('packs the strongest eight available across stacks and banks the cakes', () => {
         const bankIds: [number, number][] = [[391, 2], [385, 10]];
         const withCake = step({ stage, food: 0, invIds: [[1891, 12]], bankIds });
@@ -425,6 +580,19 @@ describe('Horror from the Deep — teleport kit', () => {
 
     test('scans the bank before deciding law is not there', () => {
         expect(runeKit(snap({ bankKnown: false }), true)?.kind).toBe('scanBank');
+    });
+
+    test('a stall at Aubury still prioritizes banked Death runes and leaves other rune purchases alone', () => {
+        const stalled = { tile: { x: 3254, z: 3401, level: 0 }, noProgress: 2 };
+        const banked = snap({ invIds: [[560, 29]], bankIds: [[560, 51]] });
+        expect(runeKit({ ...banked, ...stalled }, false)).toMatchObject({ kind: 'withdraw', items: [{ id: 560, qty: 51 }] });
+        const chaos = snap({ invIds: [[562, 0]] });
+        expect(runeKit({ ...chaos, ...stalled }, false)).toMatchObject({ kind: 'buy', item: 'Chaos rune', shop: { npc: 'Aubury' } });
+    });
+
+    test('a partial purchase at Betty keeps the remaining Death rune order there', () => {
+        const partial = snap({ tile: { x: 3012, z: 3259, level: 0 }, invIds: [[560, 32]] });
+        expect(runeKit(partial, false)).toMatchObject({ kind: 'buy', item: 'Death rune', qty: 48, shop: { npc: 'Betty' } });
     });
 
     test('never rides the coin trip — that loop parks the quest', () => {

@@ -9,6 +9,8 @@ import { Input } from '#/bot/input/Input.js';
 
 const originals = {
     answerCountDialog: actions.answerCountDialog,
+    varp: reader.varp,
+    ifButton: actions.ifButton,
     bankComId: reader.bankComId,
     bankItems: reader.bankItems,
     bankSideItems: reader.bankSideItems,
@@ -23,6 +25,9 @@ const originals = {
 };
 
 beforeEach(() => {
+    let mode = 0;
+    reader.varp = () => mode;
+    actions.ifButton = id => { mode = Number(id === 5386); return true; };
     reader.bankSideSnapshotReady = () => true;
 });
 
@@ -32,6 +37,8 @@ afterEach(() => {
     (reader as any).bankItems = originals.bankItems;
     (reader as any).bankSideItems = originals.bankSideItems;
     reader.bankSideSnapshotReady = originals.bankSideSnapshotReady;
+    reader.varp = originals.varp;
+    actions.ifButton = originals.ifButton;
     (reader as any).countDialogOpen = originals.countDialogOpen;
     (reader as any).inventory = originals.inventory;
     (reader as any).inventorySize = originals.inventorySize;

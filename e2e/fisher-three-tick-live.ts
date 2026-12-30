@@ -69,12 +69,11 @@ async function main(): Promise<void> {
         await setSettings(page, 'Fisher', {
             fishMethod: 'Fly fishing — trout/salmon',
             location: 'Seers (fly fishing)',
-            bank: true,
+            bank: false,
             bankLocation: 'Seers',
             cookMode: 'Off',
             toolAcquire: 'Off',
             muleMode: 'Off',
-            tickManip: 'Off',
             threeTickFly: true,
             leashRadius: 18
         });

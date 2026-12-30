@@ -114,7 +114,7 @@ export class QuestRun {
                 waitReady: async () => this.bankOpen,
                 backpackReady: async () => this.bankOpen,
                 items: () => this.bank.filter(item => item.count > 0).map((item, slot) => ({ ...item, slot, comId: 5382, ops: [] })),
-                withdrawX: async (name, count) => this.draw(item => item.name.toLowerCase() === name.toLowerCase(), count),
+                withdrawX: async (name, count) => this.draw(item => item.name.toLowerCase() === String(name).toLowerCase(), count),
                 withdrawXById: async (id, count) => this.draw(item => item.id === id, count)
             })
         ];

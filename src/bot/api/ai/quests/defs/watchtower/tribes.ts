@@ -6,6 +6,7 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Locs, type Loc } from '../../../../locs/Locs.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
+import { Sustain } from '../../../../sustain/Sustain.js';
 import { Prayer } from '../../../../prayer/Prayer.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { Reach } from '../../../../walking/Reach.js';
@@ -14,6 +15,7 @@ import { FoodTrips, upkeepAte } from '../../exec/npcFight.js';
 import { talkStrict, talkThrough } from '../../exec/primitives.js';
 import { PROTECTION_NAME, holdProtection } from '../../prayer.js';
 import { WT_ITEM, WT_LOC, WT_NPC, WT_TILE, watchtowerArea } from './areas.js';
+import { edibleNames } from './loadout.js';
 import { settleScene } from './scene.js';
 
 export const JANGERBERRY_TARGET = 2;
@@ -26,8 +28,7 @@ export async function talkToOg(log: (m: string) => void): Promise<boolean> {
     if ((await Reach.npcDialog({ name: WT_NPC.OG, near: WT_TILE.OG, log })) !== 'done') {
         return false;
     }
-    // The unmatched option here is "I have come to kill you."
-    return talkStrict(WT_NPC.OG, ['I seek entrance to the city of ogres.', 'I have your gold.', 'I have lost the key!', 'I have lost the relic part you gave me.'], log);
+    return talkStrict(WT_NPC.OG, ['I seek entrance to the city of ogres.', 'I have lost the key!', 'I have lost the relic part you gave me.'], log);
 }
 
 async function enterTobanCamp(log: (m: string) => void): Promise<boolean> {
@@ -252,6 +253,7 @@ const goradTrips = new FoodTrips(856);
 export const forgetGoradTrips = (): void => goradTrips.forget();
 
 async function fightGorad(log: (m: string) => void, canRestock: boolean): Promise<boolean> {
+    const foods = new Set(edibleNames());
     let swung = -1;
     let swungAt = -RESWING_TICKS;
     for (let tick = 0; tick < GORAD_FIGHT_TICKS; tick++) {
@@ -261,6 +263,14 @@ async function fightGorad(log: (m: string) => void, canRestock: boolean): Promis
         if (EventSignal.pending()) {
             return false;
         }
+        if (!Inventory.items().some(item => !item.noted && foods.has(item.name?.toLowerCase() ?? ''))) {
+            log("out of food, leaving Toban's camp to restock");
+            await leaveTobanCamp(log);
+            return false;
+        }
+        const now = Game.tick();
+        await Sustain.run();
+        if (Game.tick() !== now) continue;
         if (await upkeepAte()) {
             continue;
         }

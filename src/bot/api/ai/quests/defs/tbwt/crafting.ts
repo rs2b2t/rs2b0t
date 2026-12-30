@@ -357,13 +357,17 @@ export async function burnJogreBones(log: Log): Promise<boolean> {
         return false;
     }
     const at = Game.tile();
-    const lit = await Execution.delayUntil(
-        () => GroundItems.query().where(g => g.id === TB_ID.BURNT_JOGRE_BONES).within(6).exists(),
-        90_000
-    );
-    if (!lit) {
-        log(`the bones never caught at (${at?.x},${at?.z}) — the roll never landed`);
-        return false;
+    const deadline = performance.now() + 90_000;
+    while (!EventSignal.pending()) {
+        if (GroundItems.query().where(g => g.id === TB_ID.BURNT_JOGRE_BONES).within(6).exists()) {
+            return takeGround([TB_ID.BURNT_JOGRE_BONES], TB_NAME.BURNT_JOGRE_BONES, log);
+        }
+        if (performance.now() >= deadline) {
+            log(`the bones never caught at (${at?.x},${at?.z}) — the roll never landed`);
+            return false;
+        }
+        await Sustain.run();
+        await Execution.delayTicks(1);
     }
-    return takeGround([TB_ID.BURNT_JOGRE_BONES], TB_NAME.BURNT_JOGRE_BONES, log);
+    return false;
 }

@@ -2,9 +2,35 @@
 
 # Run the live wall
 
-The multibox rail reports bot count, CPU, RAM, and bot traffic. What those readings
-mean, and the rule that no missing metric is ever replaced by a guess or a zero,
-is documented in [MultiBox](../reference/multibox.md#resource-telemetry).
+## OG worlds 1, 2 and 3
+
+Open [hosted WALL](https://w1.rs2b2t.com/rs2b0t/wall) or the
+[single client](https://w1.rs2b2t.com/rs2b0t/). Create a character in
+[Manage characters](https://rs2b2t.com/account) if you need one. In WALL,
+click **+ add bot**, select the character's world and enter your game login.
+Pick a script and click **Start**.
+
+## NextGen beta
+
+Run `sh tools/b0t-multi.sh 1 nextgen` after completing the setup below.
+See [NextGen](nextgen.md) for character selection, saved logins and custom clients.
+
+## Run OG WALL from source
+
+Install [Bun](https://bun.sh) and Node 24 or later. On a fresh checkout, run
+these commands from the repository root to use the hosted OG maps without
+building a game server.
+
+```bash
+bun install --frozen-lockfile
+mkdir -p out
+assets=https://w1.rs2b2t.com/rs2b0t/bot
+curl -fsS "$assets/collision.lcnav.gz" -o out/collision.lcnav.gz
+curl -fsS "$assets/worldmap.jag" -o out/worldmap.jag
+bun tools/map/build-basemap.ts --jag out/worldmap.jag --revision 289
+```
+
+Choose one launcher. Each connects to the live OG worlds.
 
 ```bash
 bun run b0t                         # dedicated Electron viewer (default)
@@ -13,15 +39,23 @@ B0T_VIEWER=firefox bun run b0t      # dedicated Firefox profile
 B0T_VIEWER=none bun run b0t         # proxy only; CPU/RAM unavailable
 ```
 
+The multibox rail reports bot count, CPU, RAM, and bot traffic.
+[MultiBox](../reference/multibox.md#resource-telemetry) explains the readings.
+
 Run `bun run b0t` again in another terminal to open another instance from the same
 checkout. Each launch builds the current code into a private directory and chooses
 the first free port starting at 8081. Source edits and later builds leave running
 instances on their original build, including when you reload a window.
 
+If login reports a game update or an archive fails to load, the client checks the selected world's CRC table. When it changes, only that profile reloads. WALL restores the built-in script and its pause state. For a new client version, launch a fresh wall with `bun run b0t`. Run `bun tools/proxy-check.ts localhost:8081` with the wall's port to check the CRC endpoint, client files and game handshake.
+
 Electron instances share one set of saved accounts and settings, including across
 different ports. Unlock the same vault passphrase in each window. Concurrent account
 edits preserve each other's changes; bot sessions and builds remain independent.
 `PORT=8082 bun run b0t` chooses a fixed port and fails if that port is busy.
+
+See [Pair accounts for quests](quest-pairs.md) to run Shield of Arrav and
+Hero's Quest across windows or rescue a pair waiting for a partner.
 
 The first launch migrates saved data from the existing localhost:8081 Electron
 storage. Older app versions keep using their old storage, so restart those windows
@@ -103,8 +137,8 @@ To verify multiple instances with real Electron windows and temporary test data:
 bun e2e/desktop-instances-test.ts
 ```
 
-The [recorded proof](../e2e/desktop-instances/README.md) includes screenshots from
-both instances, launcher output, and the shared-account checks.
+The [recorded proof](../e2e/desktop-instances/README.md) includes launcher output
+from both instances and the shared-account checks.
 
 ## See also
 

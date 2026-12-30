@@ -5,6 +5,7 @@ import Tile from '../../geometry/Tile.js';
 import { FISH, WOODS } from '../AccountLeveler/catalog.js';
 import { membersReady } from '../AccountLeveler/locations.js';
 import { methodFor, producer } from '../AccountLeveler/methods.js';
+import { earlyMeleeStep } from '../AccountLeveler/priority.js';
 import { purchaseBudget, supplyOffer } from '../AccountLeveler/offers.js';
 import { requirementKey, stockOf, type ActivityPlan, type Decision, type LevelerSnapshot, type Requirement, type SessionMemory } from '../AccountLeveler/types.js';
 
@@ -12,14 +13,14 @@ export function planPreparation(snapshot: LevelerSnapshot, request: QuestPrepara
     if (!snapshot.bankReady) return { kind: 'refresh' };
     const s = { ...snapshot, allowQuests: false, ...(request.oneDefence ? { oneDefence: true } : {}) };
     const blocked = (reason: string): Decision => ({ kind: 'blocked', reason });
-    const train = (skill: string, level: number, chain: string[]): Decision => {
+    const train = (skill: string, level: number, chain: string[], combatTarget?: number): Decision => {
         if (s.oneDefence && skill === 'defence') return blocked(`1 Defence account: Defence ${level} is never trained`);
         if (!Number.isFinite(s.levels[skill]) || s.levels[skill] < 1) return blocked(`Cannot train ${skill}: skill is unavailable`);
         const locked = skill === 'herblore' ? 'Druidic Ritual' : skill === 'runecraft' ? 'Rune Mysteries Quest' : undefined;
         if (locked && !s.quests[locked]) return blocked(`Complete ${locked} before training ${skill}`);
         const plan = methodFor({ ...s, target: level }, skill, memory, random);
         if (!plan || plan.quest || plan.script === 'AIOQuester') return blocked(`No supported training method for ${skill} ${level}`);
-        return resolve({ ...plan, prerequisiteLevels: plan.prerequisiteLevels ?? { [skill]: level } }, chain);
+        return resolve({ ...plan, combatTarget, prerequisiteLevels: plan.prerequisiteLevels ?? { [skill]: level } }, chain);
     };
     const resolve = (plan: ActivityPlan, chain: string[]): Decision => {
         if (chain.includes(plan.id) || chain.length >= 20) return blocked(`Preparation dependency cycle: ${[...chain, plan.id].join(' -> ')}`);
@@ -81,6 +82,11 @@ export function planPreparation(snapshot: LevelerSnapshot, request: QuestPrepara
     for (const { skill, level } of request.skills ?? []) {
         if (!Number.isInteger(level) || level < 1 || level > 99) return blocked(`Invalid target ${skill} ${level}`);
         if (!(s.levels[skill] >= level)) return train(skill, level, []);
+    }
+    if (request.minCombat && s.combatLevel && s.combatLevel < request.minCombat) {
+        const step = earlyMeleeStep(s.levels, request.minCombat);
+        if (!step) return blocked(`No supported training method for combat ${request.minCombat}`);
+        return train(step.skill, step.level, [], request.minCombat);
     }
     const needs: Requirement[] = [];
     for (const need of [...request.items ?? [], ...request.food ? [request.food] : []]) {

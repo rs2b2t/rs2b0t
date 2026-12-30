@@ -64,7 +64,7 @@ function fixture(pack: Slot[], bankStep: (snap: QuestSnapshot) => QuestStep | nu
         spyOn(Inventory, 'items').mockImplementation(() => state.pack.map((slot, i) => new InvItem({ ...slot, slot: i, comId: 0, ops: [] }))),
         spyOn(Inventory, 'used').mockImplementation(() => state.pack.length),
         spyOn(Inventory, 'free').mockImplementation(() => 28 - state.pack.length),
-        spyOn(Inventory, 'count').mockImplementation(name => count(slot => slot.name.toLowerCase() === name.toLowerCase())),
+        spyOn(Inventory, 'count').mockImplementation(name => count(slot => slot.name.toLowerCase() === String(name).toLowerCase())),
         spyOn(Inventory, 'countById').mockImplementation(id => count(slot => slot.id === id)),
         spyOn(Bank, 'isOpen').mockImplementation(() => state.bankOpen),
         spyOn(Bank, 'ready').mockReturnValue(true),

@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import type { QuestStatus } from '#/bot/api/ui/questlog/Quests.js';
-import { findQuestJunk, QUEST_JUNK } from '#/bot/api/bank/bankQuestJunk.js';
+import { findQuestJunk, QUEST_JUNK, BANK_WASTE } from '#/bot/api/bank/bankQuestJunk.js';
 import { parseObjPack } from '../../../tools/items/parse.js';
 
 const CONTENT = process.env.CONTENT_DIR ?? join(homedir(), 'code', 'rs2b2t-content');
@@ -143,6 +143,39 @@ describe('findQuestJunk', () => {
         expect(found[0].droppable).toBe(false);
     });
 
+    test('rotten food and burnt cooking failures are junk without a quest journal', () => {
+        const ids = [2959, 323, 381, 387, 1903, 2144, 2311, 2329, 2880, 3148, 3375, 3383];
+        const found = findQuestJunk(ids.map(id => ({ id })), statuses({}));
+        expect(found.filter(f => f.droppable).map(f => f.id).sort((a, b) => a - b)).toEqual(ids.toSorted((a, b) => a - b));
+        expect(found.every(f => f.quest === null)).toBe(true);
+    });
+
+    test.each([
+        { quest: "The Knight's Sword", ids: [2313] },
+        { quest: "Witch's Potion", ids: [2146] },
+        { quest: 'Biohazard', ids: [423, 1984] },
+        { quest: 'Prince Ali Rescue', ids: [2418, 2423, 2424] },
+        { quest: 'Priest in Peril', ids: [2944, 2945] },
+        { quest: 'The Tourist Trap', ids: [1840, 1852] },
+        { quest: 'The Fremennik Trials', ids: [3741, 3745] },
+        { quest: 'Waterfall Quest', ids: [293, 298] },
+        { quest: 'Murder Mystery', ids: [1815, 1822] },
+        { quest: 'Shades of Mortton', ids: [3395, 3396, 3398] }
+    ])('only removes $quest leftovers after that quest is complete', ({ quest, ids }) => {
+        const items = ids.map(id => ({ id }));
+        for (const state of ['unknown', 'notStarted', 'inProgress', 'complete'] as const) {
+            const found = findQuestJunk(items, statuses({ [quest]: state }));
+            expect(found).toHaveLength(items.length);
+            expect(found.every(f => f.quest === quest && f.droppable === (state === 'complete'))).toBe(true);
+        }
+    });
+
+    test('keeps reusable keys, partner supplies, clue keys, shade keys, top remains and unrelated lookalikes', () => {
+        const ids = [85, 294, 295, 759, 769, 983, 985, 987, 989, 991, 993, 1586, 1588, 1590, 1839, 1843, 2315, 2518,
+            2832, 2840, 2887, 3127, 3402, 3404, 3450, 3459, 3464, 3469, 3608, 3695, 4077];
+        expect(findQuestJunk(ids.map(id => ({ id })), () => 'complete').filter(f => f.droppable)).toEqual([]);
+    });
+
     test('items not on the list are ignored', () => {
         expect(findQuestJunk([{ id: 31337 }], statuses({}))).toEqual([]);
     });
@@ -160,7 +193,8 @@ describe('findQuestJunk', () => {
 
 describe('QUEST_JUNK', () => {
     test('the list has no duplicate ids', () => {
-        expect(new Set(QUEST_JUNK.map(e => e.id)).size).toBe(QUEST_JUNK.length);
+        const all = [...QUEST_JUNK, ...BANK_WASTE];
+        expect(new Set(all.map(e => e.id)).size).toBe(all.length);
     });
 
     test("Witch's Potion leftover is id 300 Rat's tail", () => {
@@ -211,7 +245,7 @@ describe.skipIf(!existsSync(PACK) || !existsSync(SCRIPTS))('QUEST_JUNK content p
         const pack = parseObjPack(readFileSync(PACK, 'utf8'));
         const byId = new Map([...pack.entries()].map(([dbg, id]) => [id, dbg]));
         const names = objNames();
-        for (const item of QUEST_JUNK) {
+        for (const item of [...QUEST_JUNK, ...BANK_WASTE]) {
             const dbg = byId.get(item.id);
             expect(dbg, `#${item.id}`).toBeDefined();
             expect(dbg!.startsWith('cert_'), dbg).toBe(false);

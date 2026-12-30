@@ -66,6 +66,7 @@ signal.signal(signal.SIGTERM,stop)
 while running: time.sleep(.02)
 path.unlink(missing_ok=True)
 ''')
+        (self.root / 'bin/lsof').write_text('#!/bin/sh\nexit 1\n')
         (self.root / 'bin/uname').write_text('#!/bin/sh\necho Darwin\n')
         (self.root / 'desktop/node_modules/.bin/electron').write_text('''#!/usr/bin/env python3
 import json,os,pathlib,signal,time,sys
@@ -175,6 +176,20 @@ path.unlink(missing_ok=True)
         self.stop(first)
         self.assertFalse(first_root.exists())
         self.assertTrue(lock.exists())
+
+    def test_nextgen_releases_proxy_when_electron_closes(self):
+        for game in ('nextgen', ''):
+            with self.subTest(game=game):
+                child = self.start({'B0T_VIEWER': 'electron', 'B0T_GAME': game, 'B0T_NEXTGEN_ACCOUNT': 'test'})
+                viewer, = self.wait_for_viewers(child, 1)
+                proxy, = self.processes('proxy')
+                root = Path(proxy['root'])
+                if not game:
+                    (root / 'nextgen').mkdir()
+                os.kill(viewer['pid'], signal.SIGTERM)
+                self.assertEqual(child.wait(timeout=3), 0)
+                self.assertEqual(self.processes('proxy'), [])
+                self.assertFalse(root.exists())
 
     def test_explicit_port_and_profile_are_preserved(self):
         profile = str(self.root / 'custom profile')

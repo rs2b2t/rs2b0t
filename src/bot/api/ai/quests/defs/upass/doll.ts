@@ -1,19 +1,23 @@
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
+import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
+import { Skills } from '../../../../skills/Skills.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { Reachability } from '../../../../../event/webwalk/geometry/Reachability.js';
 import type { Npc } from '../../../../model/Npc.js';
 import Tile from '../../../../../geometry/Tile.js';
+import { driveBoxes, findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
+import type { CustomStepProgress, QuestSnapshot } from '../../engine/types.js';
 import { fightNpc } from '../../exec/npcFight.js';
-import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
-import type { QuestSnapshot } from '../../engine/types.js';
 import { UP_AMULETS, UP_ITEM, UP_LOC, UP_NPC, UP_TILE, countHeld, insideIbanTemple, upassArea, type UpassItem } from './areas.js';
 import { locById, walkTo } from './bridge.js';
+import { askKlank } from './cavern.js';
+import { recoverForFight } from './health.js';
 import { BOW_IDS } from './supplies.js';
 
 /** Rub an element into the doll. */
@@ -61,6 +65,24 @@ export async function fillBrew(log: (m: string) => void): Promise<boolean> {
     return driveUntil(() => heldId(UP_ITEM.DWARF_BREW.id) > 0, [], log, 12_000);
 }
 
+async function reserveDollSlot(element: UpassItem, log: (m: string) => void): Promise<boolean> {
+    if (!Inventory.isFull()) return true;
+    const spent = Inventory.first(UP_ITEM.RAILING.id) ?? Inventory.first(UP_ITEM.HISTORY.id);
+    if (await spent?.interact('Drop') && await Execution.delayUntil(() => Inventory.free() > 0, 3000)) return true;
+    log(`need one free slot for ${element.name}`);
+    return false;
+}
+
+export async function takeGauntlets(log: (m: string) => void): Promise<boolean> {
+    const received = () => heldId(UP_ITEM.GAUNTLETS.id) > 0;
+    if (received()) return true;
+    if (!(await reserveDollSlot(UP_ITEM.GAUNTLETS, log))) return false;
+    if (!(await askKlank(log))) return false;
+    if (await Execution.delayUntilTicks(received, 3)) return true;
+    log('Klank dialogue ended without gauntlets in the pack');
+    return false;
+}
+
 // Why: the tomb only takes the brew with the doll in hand and only burns once soaked, so the pour and the light are 2 uses of the same loc, in that order.
 
 /** Pour the brew over Iban's tomb, then light it, and take the ashes. */
@@ -72,6 +94,7 @@ export async function burnTomb(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     await settleScene();
+    if (!(await reserveDollSlot(UP_ITEM.ASHES, log))) return false;
     if (heldId(UP_ITEM.DWARF_BREW.id) > 0) {
         const tomb = locById(UP_LOC.IBAN_TOMB_L, null, 8) ?? locById(UP_LOC.IBAN_TOMB_R, null, 8);
         const brew = Inventory.items().find(item => item.id === UP_ITEM.DWARF_BREW.id);
@@ -100,11 +123,20 @@ export async function burnTomb(log: (m: string) => void): Promise<boolean> {
 }
 
 // Why: a dead NPC leaves the scene, so "the target is gone" is the one completion signal that doesn't depend on a drop or a stale journal line.
-async function killNpc(npcId: number, near: Tile, name: string, log: (m: string) => void): Promise<boolean> {
-    if (!(await walkTo(near, 5, log))) {
+async function killNpc(
+    npcId: number, near: Tile, name: string, retreat: Tile, log: (m: string) => void, progress?: CustomStepProgress
+): Promise<boolean> {
+    const radius = 5;
+    const here = Game.tile();
+    // Why: After a pickup the next amulet can be across a bridge the retreat walk can't cross.
+    const nearby = here && DEMONS.find(d => d.tile.distanceTo(here) <= radius);
+    const minHp = await recoverForFight(name, nearby?.retreat ?? retreat, log, progress);
+    if (minHp === null) return false;
+    if (!(await walkTo(near, radius, log))) {
         return false;
     }
     await settleScene();
+    if (EventSignal.pending() || Skills.effective('hitpoints') < minHp) return false;
     const find = (): Npc | null => Npcs.query().where(npc => npc.id === npcId).within(20).nearest();
     if (!find()) {
         log(`no ${name} near (${near.x},${near.z}) — already dead this spawn`);
@@ -114,18 +146,19 @@ async function killNpc(npcId: number, near: Tile, name: string, log: (m: string)
 }
 
 /** Kalrag's fluids smear onto the doll on her death, so the doll has to be in the pack. */
-export async function killKalrag(log: (m: string) => void): Promise<boolean> {
+export async function killKalrag(log: (m: string) => void, progress?: CustomStepProgress): Promise<boolean> {
     if (heldId(UP_ITEM.DOLL.id) === 0) {
         log('no doll of Iban in the pack — killing Kalrag now would waste the blood');
         return false;
     }
-    return killNpc(UP_NPC.KALRAG, UP_TILE.KALRAG, 'Kalrag', log);
+    const killed = await killNpc(UP_NPC.KALRAG, UP_TILE.KALRAG, 'Kalrag', UP_TILE.KALRAG_RETREAT, log, progress);
+    return killed && !EventSignal.pending() && Skills.effective('hitpoints') > 0 && upassArea(Game.tile()) === 'kalrag';
 }
 
-const DEMONS: readonly { npc: number; amulet: UpassItem; tile: Tile; name: string }[] = [
-    { npc: UP_NPC.DOOMION, amulet: UP_ITEM.AMULET_DOOMION, tile: UP_TILE.DOOMION, name: 'Doomion' },
-    { npc: UP_NPC.HOLTHION, amulet: UP_ITEM.AMULET_HOLTHION, tile: UP_TILE.HOLTHION, name: 'Holthion' },
-    { npc: UP_NPC.OTHAINIAN, amulet: UP_ITEM.AMULET_OTHAINIAN, tile: UP_TILE.OTHAINIAN, name: 'Othainian' }
+const DEMONS: readonly { npc: number; amulet: UpassItem; tile: Tile; name: string; retreat: Tile }[] = [
+    { npc: UP_NPC.DOOMION, amulet: UP_ITEM.AMULET_DOOMION, tile: UP_TILE.DOOMION, name: 'Doomion', retreat: UP_TILE.DOOMION_RETREAT },
+    { npc: UP_NPC.HOLTHION, amulet: UP_ITEM.AMULET_HOLTHION, tile: UP_TILE.HOLTHION, name: 'Holthion', retreat: UP_TILE.HOLTHION_RETREAT },
+    { npc: UP_NPC.OTHAINIAN, amulet: UP_ITEM.AMULET_OTHAINIAN, tile: UP_TILE.OTHAINIAN, name: 'Othainian', retreat: UP_TILE.OTHAINIAN_RETREAT }
 ];
 
 export function amuletsHeld(snap: QuestSnapshot): number {
@@ -133,12 +166,12 @@ export function amuletsHeld(snap: QuestSnapshot): number {
 }
 
 /** Kill whichever demon still owes an amulet, then take it off the floor. */
-export async function killDemon(log: (m: string) => void): Promise<boolean> {
+export async function killDemon(log: (m: string) => void, progress?: CustomStepProgress): Promise<boolean> {
     const owed = DEMONS.find(d => heldId(d.amulet.id) === 0);
     if (!owed) {
         return true;
     }
-    if (!(await killNpc(owed.npc, owed.tile, owed.name, log))) {
+    if (!(await killNpc(owed.npc, owed.tile, owed.name, owed.retreat, log, progress))) {
         return false;
     }
     const drop = GroundItems.query().where(item => item.id === owed.amulet.id).within(10).nearest();
@@ -186,6 +219,7 @@ export async function searchCages(log: (m: string) => void): Promise<boolean> {
         log(`no soulless cage holding the dove within eight of (${at?.x},${at?.z})`);
         return false;
     }
+    if (!(await reserveDollSlot(UP_ITEM.DOVE, log))) return false;
     const mark = GameMessages.mark();
     if (!(await cage.interact(op))) {
         log(`'${op}' would not send at the cage`);
@@ -204,13 +238,17 @@ export async function searchCages(log: (m: string) => void): Promise<boolean> {
 
 // Why: 13 disciples line the approach and `nearest()` can pick one through the temple wall, where the attack sends and nothing happens. Take them by distance but only where a cardinal neighbour is standable, give each a short wait, and say what happened when none dies.
 
+const ROBES = [UP_ITEM.ZAM_TOP, UP_ITEM.ZAM_BOTTOM];
+
+function hasRobe(robe: UpassItem): boolean {
+    return heldId(robe.id) > 0 || Equipment.items().some(item => item.id === robe.id);
+}
 /** 45 seconds: a disciple in reach is wounded long before that, so one that is not has a wall in the way. */
 const DISCIPLE_STALL_TICKS = 75;
 
 /** Kill a disciple for both halves of the robe of Zamorak. */
 async function robeFromDisciple(log: (m: string) => void): Promise<boolean> {
-    const dressed = (): boolean => heldId(UP_ITEM.ZAM_TOP.id) > 0 && heldId(UP_ITEM.ZAM_BOTTOM.id) > 0;
-    if (dressed()) {
+    if (ROBES.every(hasRobe)) {
         return true;
     }
     if (!(await walkTo(UP_TILE.DISCIPLE, 6, log))) {
@@ -225,7 +263,7 @@ async function robeFromDisciple(log: (m: string) => void): Promise<boolean> {
     };
     const tried: string[] = [];
     const passedOver = new Set<number>();
-    for (let round = 0; round < 4 && !dressed(); round++) {
+    for (let round = 0; round < 4 && !ROBES.every(hasRobe); round++) {
         const target = Npcs.query()
             .where(npc => npc.id === UP_NPC.DISCIPLE && !passedOver.has(npc.index))
             .within(20)
@@ -251,7 +289,8 @@ async function robeFromDisciple(log: (m: string) => void): Promise<boolean> {
             return false;
         }
         if (end === 'won') {
-            for (const robe of [UP_ITEM.ZAM_TOP, UP_ITEM.ZAM_BOTTOM]) {
+            for (const robe of ROBES) {
+                if (hasRobe(robe)) continue;
                 const drop = GroundItems.query().where(item => item.id === robe.id).within(10).nearest();
                 if (drop && await drop.interact('Take')) {
                     await driveUntil(() => heldId(robe.id) > 0, [], log, 10_000);
@@ -264,7 +303,7 @@ async function robeFromDisciple(log: (m: string) => void): Promise<boolean> {
         const said = GameMessages.since(mark).map(m => m.text).filter(t => !t.startsWith('get ')).slice(-1).join('');
         tried.push(`(${where.x},${where.z})${said || 'nothing'}`);
     }
-    if (dressed()) {
+    if (ROBES.every(hasRobe)) {
         return true;
     }
     log(`no pair of robes off four disciples — ${tried.join(' | ')}`);
@@ -294,46 +333,43 @@ async function shedSpentKit(need: number, log: (m: string) => void): Promise<voi
     }
 }
 
-/** Strip to the robes: the door counts worn slots, so everything else has to come off first. */
 async function wearOnlyRobes(log: (m: string) => void): Promise<boolean> {
-    await shedSpentKit(Equipment.items().length, log);
-    for (const worn of Equipment.items()) {
+    for (const robe of ROBES) {
+        if (!(await Equipment.equipById(robe.id))) {
+            log(`the ${robe.name} would not go on`);
+            return false;
+        }
+    }
+    const extra = Equipment.items().filter(item => !ROBES.some(robe => robe.id === item.id));
+    await shedSpentKit(extra.length, log);
+    for (const worn of extra) {
         const name = worn.name;
         if (name !== null && !(await Equipment.unequip(name))) {
             log(`could not take off ${name}`);
             return false;
         }
     }
-    for (const robe of [UP_ITEM.ZAM_TOP, UP_ITEM.ZAM_BOTTOM]) {
-        const item = Inventory.items().find(i => i.id === robe.id);
-        const op = item?.actions().find(o => /wear|wield|equip/i.test(o));
-        if (!item || !op || !(await item.interact(op))) {
-            log(`the ${robe.name} would not go on`);
-            return false;
-        }
-        await Execution.delayTicks(2);
-    }
-    return Equipment.items().length === 2;
+    const on = Equipment.items();
+    return on.length === ROBES.length && ROBES.every(robe => on.some(item => item.id === robe.id));
 }
 
 // Why: opening a door swaps the loc to its open variant and you stay put, so the walk inside is a second step and standing on the temple floor is the only proof.
 
 /** Iban's temple doors, and the walk through them. */
-export async function openIbanDoor(log: (m: string) => void): Promise<boolean> {
+export async function openIbanDoor(log: (m: string) => void, progress?: CustomStepProgress): Promise<boolean> {
     if (!insideIbanTemple(Game.tile())) {
-        const robed = (): boolean => {
-            const on = Equipment.items();
-            return on.length === 2 && on.every(i => i.id === UP_ITEM.ZAM_TOP.id || i.id === UP_ITEM.ZAM_BOTTOM.id);
-        };
-        if (!robed() && !(await robeFromDisciple(log) && await wearOnlyRobes(log))) {
+        if (!(await robeFromDisciple(log)) || !(await wearOnlyRobes(log))) {
             return false;
         }
         if (!(await walkTo(UP_TILE.IBAN_DOOR, 3, log))) {
             return false;
         }
+        const minHp = await recoverForFight('Iban', UP_TILE.IBAN_DOOR.translate(1, 0), log, progress);
+        if (minHp === null) return false;
         const shut = await findSceneTarget(() => locById(UP_LOC.IBAN_DOOR_L, null, 8) ?? locById(UP_LOC.IBAN_DOOR_R, null, 8));
         const op = shut?.actions()[0];
         if (shut && op) {
+            if (EventSignal.pending() || Skills.effective('hitpoints') < minHp) return false;
             if (!(await shut.interact(op))) {
                 log("the doors on Iban's temple would not open");
                 return false;
@@ -359,21 +395,35 @@ export async function throwDoll(log: (m: string) => void): Promise<boolean> {
     }
     // Why: no walk first. The temple floor isn't in the collision pack, so any radius approach reports unreachable from where you stand; a use-on-loc leaves the pathing to the server, which can see the floor.
     const altar = await findSceneTarget(() => locById(UP_LOC.IBAN_ALTAR, null, 16));
-    const doll = Inventory.items().find(item => item.id === UP_ITEM.DOLL.id);
-    if (!altar || !doll) {
-        log(`missing ${altar ? 'the doll of Iban' : 'the well of the damned'}`);
+    if (!altar) {
+        log('missing the well of the damned');
         return false;
     }
     const mark = GameMessages.mark();
-    if (!(await doll.useOn(altar))) {
-        log('the doll would not go on the well');
-        return false;
+    const deadline = performance.now() + 30_000;
+    while (performance.now() < deadline && insideIbanTemple(Game.tile())) {
+        const doll = Inventory.first(UP_ITEM.DOLL.id);
+        if (!doll || !(await doll.useOn(altar))) {
+            log(doll ? 'the doll would not go on the well' : 'missing the doll of Iban');
+            return false;
+        }
+        let last = Game.tile();
+        let moved = Game.tick();
+        const done = await driveBoxes(() => {
+            const tile = Game.tile();
+            const area = upassArea(tile);
+            if (area === 'mainland' || (area === 'area2' && !Inventory.contains(UP_ITEM.DOLL.id))) return true;
+            if (!tile || !insideIbanTemple(tile)) return false;
+            if (!last || !Tile.from(tile).equals(last)) {
+                last = tile;
+                moved = Game.tick();
+            }
+            return Game.tick() - moved >= 3 && Inventory.contains(UP_ITEM.DOLL.id)
+                && !GameMessages.sawSince(mark, /^You throw the doll of Iban into the pit/i);
+        }, deadline - performance.now(), [], log);
+        if (!done) break;
+        if (!insideIbanTemple(Game.tile())) return upassArea(Game.tile()) === 'area2';
     }
-    const landed = await driveUntil(() => {
-        const area = upassArea(Game.tile());
-        return area === 'mainland' || (area === 'area2' && heldId(UP_ITEM.DOLL.id) === 0);
-    }, [], log, 30_000);
-    if (landed) return upassArea(Game.tile()) === 'area2';
     const said = GameMessages.since(mark).map(m => m.text).filter(t => !t.startsWith('get ')).slice(-3).join(' / ');
     log(`could not confirm the doll throw, heard ${said || 'nothing'}`);
     return false;

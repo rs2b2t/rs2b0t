@@ -1,4 +1,5 @@
 import { afterDialogueAction } from '../../exec/primitives.js';
+import { foodCount } from '../../../../combat/food.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
@@ -7,7 +8,6 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { Prayer } from '../../../../prayer/Prayer.js';
 import { Skills } from '../../../../skills/Skills.js';
-import { foodCount } from '../../../../combat/food.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { FoodTrips, upkeepAte } from '../../exec/npcFight.js';
@@ -29,6 +29,18 @@ const REPORT_TICKS = 40;
 function hungry(): boolean {
     const max = Skills.level('hitpoints');
     return max > 0 && Skills.effective('hitpoints') <= max - EAT_AT_MISSING;
+}
+
+function hasWarlordFood(): boolean {
+    const pack = Inventory.items();
+    return foodCount(pack, 'Cake') > 0 || (QuestFood.name !== null && foodCount(pack, QuestFood.name) > 0);
+}
+
+async function retreatFromWarlord(log: (m: string) => void): Promise<false> {
+    log('out of food without melee protection, leaving the warlord to restock');
+    if (Game.autoRetaliateOn()) Game.setAutoRetaliate(false);
+    await Traversal.walkResilient(TG_TILE.BANK, { radius: 3, attempts: 3, timeoutMs: 240_000, log });
+    return false;
 }
 
 function target(npcId: number, radius: number): Npc | null {
@@ -152,12 +164,16 @@ async function meleeFight(fight: MeleeFight, log: (m: string) => void): Promise<
             if (await fight.errand?.(log)) {
                 continue;
             }
-            if (canPray && Prayer.points() > 0 && !Prayer.active(PROTECT_MELEE)) {
-                await Prayer.set(PROTECT_MELEE, true);
-                continue;
+            const outOfFood = fight.npcId === WARLORD_ID && !hasWarlordFood();
+            if (!Prayer.active(PROTECT_MELEE)) {
+                if (canPray && Prayer.points() > 0) {
+                    const raised = await Prayer.set(PROTECT_MELEE, true);
+                    if (raised || !outOfFood) continue;
+                }
+                if (outOfFood) return await retreatFromWarlord(log);
             }
             // Why: food that would overheal is not eaten, so only a bite takes this tick from the attack.
-            if (hungry() && (await upkeepAte())) {
+            if (!outOfFood && hungry() && (await upkeepAte())) {
                 continue;
             }
             if (fight.outOfFood?.()) {
@@ -212,6 +228,9 @@ export const forgetWarlordTrips = (): void => warlordTrips.forget();
 export async function killTheWarlord(log: (m: string) => void, canRestock = false): Promise<boolean> {
     if (await takeFallenOrbs(log)) {
         return true;
+    }
+    if (!hasWarlordFood() && !Prayer.available(PROTECT_MELEE)) {
+        return Game.inCombat() ? retreatFromWarlord(log) : false;
     }
     if (!(await Traversal.walkResilient(TG_TILE.WARLORD, { radius: 4, attempts: 3, timeoutMs: 240_000, log }))) {
         return false;
