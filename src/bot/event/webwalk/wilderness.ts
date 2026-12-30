@@ -20,6 +20,11 @@ const WILD_X_MAX = 3391;
 const SURFACE_Z_MAX = 99 * 64 + 63; // 6399
 const UNDER_Z_MAX = 199 * 64 + 63; // 12799
 
+export const WILDERNESS_ZONES = [
+    { minX: WILD_X_MIN, maxX: WILD_X_MAX, minZ: WILDERNESS_SOUTH_Z, maxZ: SURFACE_Z_MAX },
+    { minX: WILD_X_MIN, maxX: WILD_X_MAX, minZ: WILDERNESS_UNDERGROUND_SOUTH_Z, maxZ: UNDER_Z_MAX, level: 0 }
+] as const;
+
 /** Standard spellbook + duel ring / games neck: blocked when wildy > 20. */
 export const SPELL_MAX_WILDERNESS = 20;
 

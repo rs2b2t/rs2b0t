@@ -2,15 +2,17 @@
 import { customStep, journalStep, talkTo, waitStep } from '../../engine/questSteps.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { questRecord } from '../../data/quests.js';
-import { questFoodNames } from '../../food.js';
+import { QUEST_FOOD_ITEMS, questFoodNames } from '../../food.js';
 import { TAVERLEY_FOODS, taverleySupplies } from './supplies.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { BARCRAWL_CARD, BARCRAWL_GP } from '../../barcrawl/BarcrawlLogic.js';
+import { AFTER_HORROR_KEEP } from '../fightarena/index.js';
 import {
     ANTIPOISON_DOSES, ANTIPOISON_GP, CAGE_ID, CAGE_NAME, EVERY_CAGE, EVERY_SCORPION, SC_ID, SC_ITEM,
     SC_STAGE, SC_TILE, SCORPION_LABEL, THORMAC, caughtIn
 } from './areas.js';
 import { readScorpionProgress } from './journal.js';
+import { leaveDeepDungeon } from './dungeon.js';
 import { CATCH_LEG, askTheSeer } from './legs.js';
 import { FOOD_FLOAT } from '../../food.js';
 import { bankedId, heldId } from '../../engine/snapshotItems.js';
@@ -24,13 +26,27 @@ function firstCage(counts: ReadonlyMap<number, number> | undefined): number | un
     return undefined;
 }
 
+// Why: `thormac_lost_cage` hands nothing to a full pack ("you had better free some space and come back"), and the first cage, a bare `inv_add` before the quest starts, drops to the floor.
+
+/** Thormac for a cage, with a slot freed at the bank first when the pack is full. */
+function askForCage(snap: QuestSnapshot): QuestStep {
+    if ((snap.freeSlots ?? 28) > 0) return talkTo(THORMAC);
+    return {
+        kind: 'deposit',
+        keep: [...(scorpcatcher.tools ?? []), 'coins', ...questFoodNames(TAVERLEY_FOODS)],
+        room: 1,
+        roomKeep: { foods: QUEST_FOOD_ITEMS.map(item => item.id) },
+        reason: "room for Thormac's cage"
+    };
+}
+
 // Why: Thormac replaces a cage only when none exists in inventory or bank, so withdraw banked cages first.
 
 export function decide(snap: QuestSnapshot): QuestStep {
     const journal = journalStep(snap.journal);
     if (journal) return journal;
     if (snap.journal === 'notStarted') {
-        return talkTo(THORMAC);
+        return firstCage(snap.invIds) === undefined ? askForCage(snap) : talkTo(THORMAC);
     }
 
     const held = firstCage(snap.invIds);
@@ -42,7 +58,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
         if (banked !== undefined) {
             return { kind: 'withdraw', items: [{ name: CAGE_NAME, qty: 1, id: banked }] };
         }
-        return talkTo(THORMAC);
+        return askForCage(snap);
     }
     if (held === CAGE_ID.FULL) {
         return talkTo(THORMAC);
@@ -102,8 +118,10 @@ export const scorpcatcher: QuestModule = {
     coinFloat: Math.max(1000, BARCRAWL_GP * 2 + ANTIPOISON_GP),
     melee: true,
     tools: [CAGE_NAME, SC_ITEM.DUSTY_KEY, SC_ITEM.JAIL_KEY, BARCRAWL_CARD, ...ANTIPOISON_DOSES],
+    fullBankKeep: AFTER_HORROR_KEEP,
     sustain: { foods: TAVERLEY_FOODS, eatBelowHp: 0.6 },
     readProgress: readScorpionProgress,
+    exit: leaveDeepDungeon,
     warnReadiness,
     decide
 };

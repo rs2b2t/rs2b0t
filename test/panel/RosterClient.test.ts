@@ -560,3 +560,110 @@ test.each(['idle', 'running', 'paused'] as const)('shared update reloads only th
         expect(requests).toEqual([[release, 'RosterDemo', state]]);
     } finally { owns.mockRestore(); }
 });
+
+test.each(['crashed', 'stopped'] as const)('a verified repair restarts the %s run that reported it', async state => {
+    const owns = spyOn(ScriptRegistry, 'ownsBuiltin').mockReturnValue(true);
+    const next = { ...ScriptRegistry.get('RosterDemo')!, version: 'fixed' };
+    const ctx = runner.ctx = new ScriptContext();
+    ctx.restartOnRepair = new Set(['failed']);
+    runner.meta = ScriptRegistry.get('RosterDemo')!;
+    runner.setState(state);
+    try {
+        panel = new BotPanel(root, BotHost, undefined, runner, {
+            prepare: async (_, sources) => {
+                expect([...sources!]).toEqual(['tested']);
+                return () => ScriptRegistry.register(next);
+            }
+        });
+        await panel.reloadScript([
+            { occurrence: 'other', source: 'older' }, { occurrence: 'failed', source: 'tested' }
+        ]);
+        expect(runner.starts).toEqual(['RosterDemo']);
+        expect(runner.meta).toBe(next);
+        expect(runner.state).toBe('running');
+    } finally { owns.mockRestore(); }
+});
+
+test('verified client updates resume only the run stopped by that failure', async () => {
+    const release = { host: 'wall-host-next.js', file: 'wall-builtins-next.js', runtime: 'next' };
+    const owns = spyOn(ScriptRegistry, 'ownsBuiltin').mockReturnValue(true);
+    const states: string[] = [];
+    try {
+        panel = new BotPanel(root, BotHost, undefined, runner, { prepare: async () => release },
+            (_, __, state) => { states.push(state); });
+        const ctx = runner.ctx = new ScriptContext();
+        ctx.restartOnRepair = new Set(['failed']);
+        runner.meta = ScriptRegistry.get('RosterDemo')!;
+        runner.setState('stopped');
+        const reload = (occurrence: string) => panel.reloadScript([{ occurrence, source: 'tested' }]);
+        await reload('other');
+        await reload('failed');
+        panel.stopScript();
+        await reload('failed');
+        expect(states).toEqual(['idle', 'running', 'idle']);
+    } finally { owns.mockRestore(); }
+});
+
+test('changing the selection cancels a pending restart even after switching back', async () => {
+    const owns = spyOn(ScriptRegistry, 'ownsBuiltin').mockReturnValue(true);
+    const ctx = runner.ctx = new ScriptContext();
+    ctx.restartOnRepair = new Set(['failed']);
+    runner.meta = ScriptRegistry.get('RosterDemo')!;
+    runner.setState('crashed');
+    try {
+        panel = new BotPanel(root, BotHost, undefined, runner, { prepare: async () => () => {} });
+        panel.assignScript('RosterOther');
+        panel.assignScript('RosterDemo');
+        await panel.reloadScript([{ occurrence: 'failed', source: 'tested' }]);
+        expect(runner.starts).toEqual([]);
+    } finally { owns.mockRestore(); }
+});
+
+test('a blocked quest queue restarts with the verified script before its report closes', async () => {
+    const { default: AIOQuester } = await import('#/bot/scripts/AIOQuester/AIOQuester.js');
+    const { ScriptRunner } = await import('#/bot/runtime/ScriptRunner.js');
+    const { checkFailureRepairs, listQuestReports } = await import('#/bot/runtime/QuestReports.js');
+    const owns = spyOn(ScriptRegistry, 'ownsBuiltin').mockReturnValue(true);
+    const occurrence = 'quest-repair-fixture';
+    const meta = ScriptRegistry.get('RosterDemo')!;
+    const fixed = { ...meta, create: () => new class extends AIOQuester {
+        override async onStart() {}
+        override async onStop() {}
+    }() };
+    try {
+        detach();
+        panel = new BotPanel(root, BotHost, undefined, ScriptRunner, {
+            prepare: async (_, sources) => {
+                expect([...sources!]).toEqual(['tested']);
+                return () => ScriptRegistry.register(fixed);
+            }
+        });
+        ScriptRunner.start({ ...meta, create: () => new class extends AIOQuester {
+            override async onStart() {
+                this.reportQuest({ quest: 'legends', stage: 15, reason: 'blocked', step: 'winch', occurrence, status: 'blocked', evidence: {} });
+                this.finish('queue drained');
+            }
+            override async onStop() {}
+        }() });
+        await Bun.sleep(0);
+        expect(ScriptRunner.state).toBe('stopped');
+        const report = listQuestReports().find(r => r.occurrence === occurrence)!;
+        expect(report.status).toBe('blocked');
+        let closed = false;
+        await checkFailureRepairs(() => ({ profile: report.profile, script: meta.name }), async repairs => {
+            await panel.reloadScript(repairs);
+            return { source: 'tested', build: 'updated', runtime: 'client' };
+        }, async () => [{ ...report, source: 'tested' }], async rows => {
+            expect(ScriptRunner.meta).toBe(fixed);
+            expect(ScriptRunner.state).toBe('running');
+            expect(rows.map(r => r.occurrence)).toEqual([occurrence]);
+            closed = true;
+            return 1;
+        });
+        expect(closed).toBe(true);
+    } finally {
+        ScriptRunner.stop('fixture cleanup');
+        await Bun.sleep(0);
+        owns.mockRestore();
+    }
+});

@@ -17,6 +17,7 @@ import { questRecord } from '../data/quests.js';
 import { hasFlag, type QuestModule, type QuestProgress, type QuestSnapshot, type QuestStep } from '../engine/types.js';
 import { gotoNpc, isUnderground, talkStrict, walkWithHops, type LadderHop, type NpcStop } from '../exec/primitives.js';
 import { driveChoice, driveUntil, heldId, settleScene } from '../exec/prompts.js';
+import { BIO_ITEM } from './biohazard/areas.js';
 
 const QUEST = 'Hazeel Cult';
 
@@ -510,6 +511,7 @@ export const hazeelcult: QuestModule = {
     food: 6,
     melee: true,
     tools: [ARMOUR_NAME.toLowerCase()],
+    fullBankKeep: [BIO_ITEM.MOURNER_KEY.id, BIO_ITEM.DOCTOR_GOWN.id, 1127, 1079],
     readProgress: readHazeelProgress,
     // Why: the quest ends in the mansion, but a run killed and resumed mid-fight can finish holding the armour inside the hideout, which has no walking exit.
     exit: leaveHideout,

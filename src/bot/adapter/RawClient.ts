@@ -77,6 +77,7 @@ export interface RawClient {
 
     loginUser: string;
     loginPass: string;
+    loginAttempt: object | null;
     loginMes1: string;
     loginMes2: string;
     startLogin(username: string, password: string): boolean;
@@ -149,6 +150,7 @@ export const SELF_TEST = [
     'deltime',
     'loginUser',
     'loginPass',
+    'loginAttempt',
     'loginMes1',
     'loginMes2',
     'startLogin',

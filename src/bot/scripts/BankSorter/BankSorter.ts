@@ -7,6 +7,7 @@ import { findQuestJunk, type QuestJunkFinding } from '../../api/bank/bankQuestJu
 import { Execution } from '../../api/execution/Execution.js';
 import { Game, waitForPlayerTile } from '../../api/game/Game.js';
 import { Inventory } from '../../api/inventory/Inventory.js';
+import { liveCatalog, notedId, unnotedId } from '../../api/market/catalog.js';
 import { Quests, type QuestStatus } from '../../api/ui/questlog/Quests.js';
 import { Paint } from '../../paint/Paint.js';
 import { ScriptRunner } from '../../runtime/ScriptRunner.js';
@@ -21,14 +22,14 @@ export const BANKSORTER_SETTINGS: SettingsSchema = {
     reportQuestJunk: {
         type: 'boolean',
         default: true,
-        label: 'Report obsolete quest items',
-        help: 'logs what a finished quest left behind, and changes nothing'
+        label: 'Report quest leftovers and junk',
+        help: 'Shows each item ID, quest status and whether the drop option would remove it.'
     },
     dropQuestJunk: {
         type: 'boolean',
         default: false,
-        label: 'Drop what the report found',
-        help: 'withdraws and drops them. There is no bank-side destroy, and a drop cannot be undone'
+        label: 'Drop eligible quest leftovers and junk',
+        help: 'Drops listed leftovers from completed quests, rotten food and burnt food. Withdraws notes when available. Review the report first. Drops cannot be undone.'
     }
 };
 
@@ -94,16 +95,7 @@ export default class BankSorter extends TaskBot {
     private async dropAll(found: readonly QuestJunkFinding[]): Promise<number> {
         const pending = new Set(found.map(item => item.id));
         if (!pending.size || !(await Bank.backpackReady())) return 0;
-        const carried = Inventory.items().filter(item => pending.has(item.id));
-        if (carried.length) {
-            const catalog = reader.objCatalog();
-            for (const item of carried) {
-                if (catalog.find(obj => obj.id === item.id)?.stackable !== false) {
-                    pending.delete(item.id);
-                    this.log(`Keeping the carried stack of ${item.name} separate from bank junk`);
-                }
-            }
-        }
+        const catalog = liveCatalog();
 
         let dropped = 0;
         while (pending.size && Bank.isOpen() && await Bank.waitReady() && await Bank.backpackReady()) {
@@ -111,16 +103,24 @@ export default class BankSorter extends TaskBot {
                 this.log('No free backpack slots for bank junk');
                 break;
             }
-            await Bank.setNoteMode(false);
             const occupied = new Set(Inventory.items().map(item => item.slot));
             const withdrawn = new Set<number>();
             for (const id of pending) {
                 if (!Bank.isOpen() || Inventory.isFull()) break;
+                const note = notedId(catalog, id);
+                const held = note ?? id;
+                const before = Inventory.countById(held);
+                if (before > 0 && (note !== null || catalog.byId.get(id)?.stackable !== false)) {
+                    pending.delete(id);
+                    this.log(`Keeping the carried stack of ${catalog.byId.get(id)?.name ?? id} separate from bank junk`);
+                    continue;
+                }
                 const banked = Bank.countById(id);
-                const before = Inventory.countById(id);
-                const ok = banked > 0 && await Bank.withdrawLoad(id);
-                const gained = Inventory.countById(id) - before;
-                if (gained > 0) withdrawn.add(id);
+                const ok = banked > 0 && (note === null
+                    ? await Bank.withdrawLoad(id)
+                    : await Bank.withdrawXById(id, banked, note));
+                const gained = Inventory.countById(held) - before;
+                if (gained > 0) withdrawn.add(held);
                 if (!ok || gained <= 0 || gained >= banked) pending.delete(id);
             }
             const load = reader.bankSideItems().filter(item => withdrawn.has(item.id) && !occupied.has(item.slot));
@@ -131,9 +131,9 @@ export default class BankSorter extends TaskBot {
                 const pack = Bank.normalBackpackSnapshot();
                 if (!pack) break;
                 for (const item of load) {
-                    if (pack.some(slot => slot.slot === item.slot && slot.id === item.id)) pending.delete(item.id);
+                    if (pack.some(slot => slot.slot === item.slot && slot.id === item.id)) pending.delete(unnotedId(catalog, item.id));
                 }
-                this.log('Some quest junk could not be dropped');
+                this.log('Some bank junk could not be dropped');
             }
             if (pending.size && !(await Banking.open())) break;
         }
@@ -153,12 +153,12 @@ export default class BankSorter extends TaskBot {
 
         let found: QuestJunkFinding[] = [];
         if (this.report || this.drop) {
-            this.status = 'reading quest leftovers';
+            this.status = 'checking quest leftovers and junk';
             found = findQuestJunk(reader.bankItems(), quest => statuses.get(quest) ?? 'unknown');
             this.log(reportLine(found));
         }
 
-        this.status = 'dropping quest leftovers';
+        this.status = 'dropping eligible bank junk';
         const dropped = this.drop ? await this.dropAll(droppableOf(found, true)) : 0;
 
         this.status = 'sorting';
@@ -180,7 +180,7 @@ export default class BankSorter extends TaskBot {
         const p = Paint.begin(ctx, { dock: 'chatbox', accent: this.done ? '#9be05b' : '#6cb6ff' });
         p.title(`BankSorter — ${this.status}`);
         p.row(`Moves sent: ${this.moves}`, this.sort ? 'sorting on' : 'sorting off');
-        p.row(`Quest report: ${this.report ? 'on' : 'off'}`, `Drop: ${this.drop ? 'ARMED' : 'off'}`);
+        p.row(`Junk report: ${this.report ? 'on' : 'off'}`, `Drop: ${this.drop ? 'ARMED' : 'off'}`);
         ScriptRunner.paintControls(p);
         p.end();
     }

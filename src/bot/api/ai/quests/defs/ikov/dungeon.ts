@@ -15,6 +15,7 @@ import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { driveUntil, heldId, settleScene } from '../../exec/prompts.js';
+import { QUEST_FOOD_ITEMS } from '../../food.js';
 import {
     ARROWS_WANTED,
     ICE_CHESTS,
@@ -131,8 +132,36 @@ async function climbTrapLadder(log: (m: string) => void): Promise<boolean> {
     return out;
 }
 
+/** Food ids, the one that heals least first. */
+const SPARE_FOOD: readonly number[] = QUEST_FOOD_ITEMS.map(food => food.id).reverse();
+/** A full pack of cakes, 3 bites each. */
+const BRIDGE_BITES = 84;
+
+// Why: the trim before the descent banks everything but the food, and there is no bank down here, so a pack with more food than the boots make up for was refused at the bridge for good.
+/** Eat the food that heals least until the pack is light enough for the bridge. */
+async function eatForTheBridge(log: (m: string) => void): Promise<void> {
+    for (let bite = 0; bite < BRIDGE_BITES && Game.weight() >= 0; bite++) {
+        const held = Inventory.items();
+        const id = SPARE_FOOD.find(spare => held.some(item => item.id === spare));
+        const food = held.find(item => item.id === id);
+        if (!food) {
+            return;
+        }
+        log(`ikov: ${Game.weight()}kg is too heavy for the lava bridge, eating the ${food.name ?? 'food'}`);
+        if (!(await food.interact('Eat'))) {
+            return;
+        }
+        if (!(await Execution.delayUntil(() => Inventory.items().every(item => item.slot !== food.slot || item.id !== food.id), 3_000))) {
+            return;
+        }
+        // Why: the weight arrives a tick behind the pack, and a bite inside the eat delay is dropped.
+        await Execution.delayTicks(3);
+    }
+}
+
 // Why: the crossing is a zone timer with no loc, so stepping onto the bridge is the action and the far side is the only oracle.
-async function crossBridge(goWest: boolean, log: (m: string) => void): Promise<boolean> {
+/** Walk over the lava bridge, west or east. Refuses while the pack is too heavy for it. */
+export async function crossBridge(goWest: boolean, log: (m: string) => void): Promise<boolean> {
     const start = goWest ? IKOV_TILE.BRIDGE_EAST : IKOV_TILE.BRIDGE_WEST;
     const step = goWest ? IKOV_TILE.BRIDGE_ZONE_EAST : IKOV_TILE.BRIDGE_ZONE_WEST;
     const landed = (): boolean => {
@@ -147,6 +176,9 @@ async function crossBridge(goWest: boolean, log: (m: string) => void): Promise<b
         return false;
     }
     // Why: the server tests `weight >= 0` in grams and the client gets truncated kilograms, so 0 could still be 100 grams over.
+    if (Game.weight() >= 0) {
+        await eatForTheBridge(log);
+    }
     if (Game.weight() >= 0) {
         log(`ikov: the pack reads ${Game.weight()}kg — the bridge gives way at anything but negative weight`);
         return false;

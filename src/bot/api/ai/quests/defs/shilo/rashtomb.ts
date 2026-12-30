@@ -1,5 +1,7 @@
+import { foodCount } from '../../../../combat/food.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
+import { Inventory } from '../../../../inventory/Inventory.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
@@ -8,6 +10,7 @@ import type { Npc } from '../../../../model/Npc.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
 import { SV_ITEM, SV_LOC, SV_NPC, SV_TILE, inDolmenRoom, type ShiloArea } from './areas.js';
 import { findSceneTarget, driveChoice, heldId, here, locNear, promptLoc, settleScene, useOnLoc } from './scene.js';
+import { foodNames } from './supplies.js';
 
 /** The doors hide themselves again about 50 ticks after the trees are searched. */
 function carvedDoors(): ReturnType<typeof locNear> {
@@ -142,38 +145,22 @@ export async function leaveRashTomb(log: (m: string) => void): Promise<boolean> 
 /** Cross the tomb gate in the named direction. */
 export async function passGate(dir: 'in' | 'out', log: (m: string) => void): Promise<boolean> {
     const want: ShiloArea = dir === 'in' ? 'rashLedge' : 'rashEntry';
-    if (here() === want) {
-        return true;
-    }
+    const finished = () => {
+        const area = here();
+        return area === want || (dir === 'out' && area === 'rashInner');
+    };
+    if (finished()) return here() === want;
     if (dir === 'in' && !Equipment.contains(SV_ITEM.DEAD_BEADS.name)) {
         log('the Beads of the Dead are not worn — the gate would summon Rashiliyia');
         return false;
     }
     const gate = locNear(SV_LOC.ANCIENT_GATE, 'Open', 12);
-    if (!gate) {
-        // Out of range: walk up to the gate and let the next pass click it.
-        const ok = await promptLoc(
-            {
-                name: SV_LOC.ANCIENT_GATE,
-                op: 'Open',
-                near: SV_TILE.ANCIENT_GATE,
-                expect: () => here() === want
-            },
-            log
-        );
-        if (ok) {
-            await settleScene();
-        }
-        return ok;
-    }
-    if (!(await gate.interact('Open'))) {
-        return false;
-    }
-    const ok = await Execution.delayUntil(() => here() === want, 15_000);
-    if (ok) {
-        await settleScene();
-    }
-    return ok;
+    const ok = gate
+        ? await gate.interact('Open') && await Execution.delayUntil(finished, 15_000)
+        : await promptLoc({ name: SV_LOC.ANCIENT_GATE, op: 'Open', near: SV_TILE.ANCIENT_GATE, expect: finished }, log);
+    if (!ok || here() !== want) return false;
+    await settleScene();
+    return true;
 }
 
 /** The rocks are clicked from wherever the gate dropped us; the ledge is unwalkable in the baked pack. */
@@ -258,6 +245,7 @@ export async function leaveTombChamber(log: (m: string) => void): Promise<boolea
 }
 
 const FIGHT_MS = 240_000;
+export const TOMB_LOW_HP = 0.6;
 
 // Why: searching the dolmen summons the next Nazastarool or, once all 3 are down, yields the remains; one step covers both since the journal can claim kills the engine has reset.
 
@@ -293,6 +281,11 @@ export async function workTheDolmen(log: (m: string) => void): Promise<boolean> 
     return fightNazastarool(log);
 }
 
+function needsRetreat(): boolean {
+    const items = Inventory.items();
+    return !foodNames().some(name => foodCount(items, name) > 0);
+}
+
 async function fightNazastarool(log: (m: string) => void): Promise<boolean> {
     const deadline = performance.now() + FIGHT_MS;
     while (performance.now() < deadline) {
@@ -301,6 +294,12 @@ async function fightNazastarool(log: (m: string) => void): Promise<boolean> {
             return true;
         }
         await Sustain.run();
+        if (needsRetreat()) {
+            log('leaving Nazastarool to restock food');
+            if (Game.autoRetaliateOn()) Game.setAutoRetaliate(false);
+            await leaveTombChamber(log);
+            return false;
+        }
         if (!Game.inCombat()) {
             await target.interact('Attack');
             await Execution.delayUntil(() => Game.inCombat(), 5000);

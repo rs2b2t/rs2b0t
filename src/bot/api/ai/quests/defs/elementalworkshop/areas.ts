@@ -36,10 +36,8 @@ export const PICKAXE_SPAWN = new Tile(2963, 3216, 0);
 export const BOOKCASE = new Tile(2716, 3481, 0);
 // House south of the smithy often has a ground Knife near the range.
 export const KNIFE_SPAWN = new Tile(2714, 3477, 0);
-// Outside the Seers smithy, walkable stand; the odd-looking wall tile itself is blocked.
-export const SMITHY = new Tile(2709, 3499, 0);
-// Spiral stairs land at 0_42_54_21_41, i.e. (2709, 3497). Approach from the west.
-export const STAIRS_TOP = new Tile(2708, 3497, 0);
+export const SMITHY = new Tile(2709, 3495, 0);
+export const STAIRS_TOP = new Tile(2709, 3497, 0);
 
 // Spiral stairs land at 0_42_154_28_32, i.e. (2716, 9888).
 export const WORKSHOP_ARRIVAL = new Tile(2716, 9888, 0);

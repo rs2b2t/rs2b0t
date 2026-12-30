@@ -1,7 +1,7 @@
 // docs/QUESTS.md
 import { customStep, journalStep, talkTo, waitStep } from '../../engine/questSteps.js';
 import { questRecord } from '../../data/quests.js';
-import { heldId as held } from '../../engine/snapshotItems.js';
+import { bankedId, heldId as held } from '../../engine/snapshotItems.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import {
     BAILEY,
@@ -46,8 +46,8 @@ function sourceTorch(snap: QuestSnapshot): QuestStep {
     if (snap.bankKnown !== true) {
         return { kind: 'scanBank' };
     }
-    if ((snap.bank?.get('torch') ?? 0) > 0) {
-        return { kind: 'withdraw', items: [{ name: 'Torch', qty: 1 }] };
+    for (const id of [SS_OBJ.TORCH_LIT, SS_OBJ.TORCH_UNLIT]) {
+        if (bankedId(snap, id) > 0) return { kind: 'withdraw', items: [{ name: 'Torch', id, qty: 1 }] };
     }
     return { kind: 'buy', item: 'Torch', qty: 1, shop: JIMINUA_SHOP, estGp: TORCH_GP };
 }

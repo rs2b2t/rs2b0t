@@ -1,6 +1,10 @@
-import { customName, nameCounts } from '../../../../lib/questSteps.js';
-import { describe, expect, test } from 'bun:test';
-import type { WorldTile } from '#/bot/adapter/ClientAdapter.js';
+import { customName, itemCounts, nameCounts } from '../../../../lib/questSteps.js';
+import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { reader, type WorldTile } from '#/bot/adapter/ClientAdapter.js';
+import { executeStep } from '#/bot/api/ai/quests/exec/steps.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Input } from '#/bot/input/Input.js';
+import { item, mockStartupBank } from '../startup-bank.fixture.js';
 import {
     countFloorShortfall,
     countPrayerAction,
@@ -107,6 +111,8 @@ describe('Vampire Slayer start and Harlow phases', () => {
 });
 
 describe('Vampire Slayer stake and supply recovery', () => {
+    afterEach(() => mock.restore());
+
     test('recovers a banked stake without buying another beer', () => {
         const step = decide(snap({ stage: 2, bank: ['Stake'] }));
         expect(step.kind === 'withdraw' && step.items).toEqual([{ name: 'Stake', qty: 1 }]);
@@ -143,7 +149,54 @@ describe('Vampire Slayer stake and supply recovery', () => {
 
     test('recovers banked beer before buying a replacement', () => {
         const step = decide(snap({ stage: 2, bank: ['Beer'] }));
-        expect(step.kind === 'withdraw' && step.items).toEqual([{ name: 'Beer', qty: 1 }]);
+        expect(step.kind === 'withdraw' && step.items).toEqual([{ name: 'Beer', id: 1917, qty: 1 }]);
+    });
+
+    const beerBanks = {
+        Draynor: { tile: { x: 3092, z: 3245, level: 0 }, sharks: 8, extra: item(1550, 'Garlic', 8), count: 1, slot: 0 },
+        'Varrock East': { tile: { x: 3252, z: 3420, level: 0 }, sharks: 12, extra: { ...item(995, 'Coins', 12), count: 200 }, count: 29, slot: 67 }
+    };
+    test.each(Object.entries(beerBanks))('stage 2 withdraws regular beer at %s and proceeds to Harlow', async (_, setup) => {
+        const { tile, sharks, extra, count, slot } = setup;
+        const bank = mockStartupBank([...Array.from({ length: sharks }, (_, i) => item(385, 'Shark', i)), extra]);
+        const beer = { ...item(1917, 'Beer', slot), count, comId: 5382, ops: ['Withdraw-1'] };
+        const stock = [beer];
+        spyOn(reader, 'bankItems').mockReturnValue(stock);
+        spyOn(reader, 'varp').mockReturnValue(0);
+        spyOn(Execution, 'delayUntil').mockImplementation(async check => check());
+        spyOn(Input, 'invButton').mockImplementation((id, slot, com, op) => {
+            if (!stock.length || id !== beer.id || slot !== beer.slot || com !== beer.comId || op !== 1) return false;
+            if (--beer.count === 0) stock.pop();
+            bank.pack.push(item(id, 'Beer', bank.pack.length));
+            return true;
+        });
+        const current = () => ({
+            ...snap({
+                stage: 2,
+                tile,
+                freeSlots: 28 - bank.pack.length,
+                inv: bank.pack.flatMap(i => Array<string>(i.count).fill(i.name ?? '')),
+                bank: Array<string>(beer.count).fill('Beer')
+            }),
+            invIds: itemCounts(bank.pack.flatMap(i => Array<number>(i.count).fill(i.id))),
+            bankIds: new Map(stock.map(i => [i.id, i.count]))
+        });
+        const step = decide(current());
+        if (step.kind !== 'withdraw') throw new Error('expected a withdrawal');
+        const log: string[] = [];
+        const ok = await executeStep(step, [], line => log.push(line));
+        expect(ok, log.join('\n')).toBe(true);
+        expect(beer.count).toBe(count - 1);
+        expect(decide(current())).toMatchObject({ kind: 'talk', stop: { npc: 'Dr Harlow' } });
+    });
+
+    test('a Viking tankard in the pack or bank still requires buying regular beer', () => {
+        const step = decide({
+            ...snap({ stage: 2, inv: ['Beer', ...Array(5000).fill('Coins')], bank: ['Beer'] }),
+            invIds: new Map([[3803, 1], [995, 5000]]),
+            bankIds: new Map([[3803, 1]])
+        });
+        expect(customName(step)).toBe('buy Dr Harlow a Beer');
     });
 
     test('recovers or sources each post-Harlow quest item in order', () => {

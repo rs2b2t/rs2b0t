@@ -19,6 +19,7 @@ export const MIN_COIN_TARGET = 3000;
 
 export interface RuneType {
     talisman: string;
+    talismanId: number;
     rune: string;
     level: number;
     ruins: Tile; // the Mysterious ruins, altar entrance for the master, trade spot for both
@@ -33,8 +34,8 @@ export interface RuneType {
     unnote: { npc: string; tile: Tile } | null;
 }
 
-function altarFields({ talisman, rune, level, ruins }: RuneRoute) {
-    return { talisman, rune, level, ruins: Tile.from(ruins) };
+function altarFields({ talisman, talismanId, rune, level, ruins }: RuneRoute) {
+    return { talisman, talismanId, rune, level, ruins: Tile.from(ruins) };
 }
 
 export const RUNES: Record<string, RuneType> = {

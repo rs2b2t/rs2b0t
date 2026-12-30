@@ -1,8 +1,14 @@
+import { BOW_TIERS } from '../../data/bows.js';
 import { reader } from '../../adapter/ClientAdapter.js';
 import { Input } from '../../input/Input.js';
 import { Execution } from '../execution/Execution.js';
 import { Bank } from '../bank/Bank.js';
 import { Inventory, InvItem } from '../inventory/Inventory.js';
+
+export function gearKey(name: string): string | number {
+    const target = name.toLowerCase();
+    return BOW_TIERS.find(bow => bow.name.toLowerCase() === target)?.id ?? name;
+}
 
 async function equip(equipped: () => boolean, findItem: () => InvItem | null | undefined): Promise<boolean> {
     if (equipped()) {
@@ -47,16 +53,19 @@ export const Equipment = {
     },
 
     equip(name: string): Promise<boolean> {
-        return equip(() => Equipment.contains(name), () => Inventory.first(name));
+        const key = gearKey(name);
+        if (typeof key === 'number') return Equipment.equipById(key);
+        return equip(() => Equipment.contains(name), () => Inventory.first(key, 'unnoted'));
     },
 
     equipById(id: number): Promise<boolean> {
-        return equip(() => reader.equipment().some(item => item.id === id), () => Inventory.items().find(item => item.id === id));
+        return equip(() => reader.equipment().some(item => item.id === id), () => Inventory.first(id, 'unnoted'));
     },
 
-    async unequip(name: string): Promise<boolean> {
-        const wanted = name.toLowerCase();
-        const worn = reader.equipment().find(i => i.name?.toLowerCase() === wanted);
+    async unequip(item: string | number): Promise<boolean> {
+        const wanted = typeof item === 'number' ? item : item.toLowerCase();
+        const find = () => reader.equipment().find(i => typeof wanted === 'number' ? i.id === wanted : i.name?.toLowerCase() === wanted);
+        const worn = find();
         if (!worn) {
             return true;
         }
@@ -67,6 +76,6 @@ export const Equipment = {
         }
 
         await Input.invButton(worn.id, worn.slot, worn.comId, opIndex + 1);
-        return Execution.delayUntil(() => !Equipment.contains(name), 3000);
+        return Execution.delayUntil(() => !find(), 3000);
     }
 };
