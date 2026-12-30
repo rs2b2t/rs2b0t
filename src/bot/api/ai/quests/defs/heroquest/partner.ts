@@ -80,7 +80,7 @@ export function decideHeroHandoff(input: HeroHandoffInput): HeroHandoff | null {
         }
         // Why: The chest gives two candlesticks and refuses while one is held or banked; one is reserved for the partner.
         if (input.stage === HERO_STAGE.BLACKARM_LOOTED
-            && input.candlesticks >= 2) {
+            && input.candlesticks >= 2 && input.partnerStage !== HERO_STAGE.PHOENIX_CHARLIE) {
             return 'give-candlestick';
         }
         return null;

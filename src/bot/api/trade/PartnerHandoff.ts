@@ -13,6 +13,8 @@ const MEET_MS = 90_000;
 const SCREEN_MS = 8_000;
 const HANDOFF_MS = 120_000;
 
+const MEET_RADIUS = Math.floor(DEFAULT_TRADE_RANGE / 2);
+
 /** How often the mutual Trade-with click is re-sent while the partner stands in range. */
 export const OPEN_REQUEST_EVERY_MS = 3_000;
 
@@ -94,6 +96,7 @@ export interface HandoffSpec {
     /** Display name of that object, for the offer click. */
     name: string;
     giving: boolean;
+    givingCount?: number;
     /** Other objects a taker accepts in place of `id`, for a partner whose turn it is to give something else. */
     orTake?: readonly number[];
     /** Log prefix, e.g. `give-key`. */
@@ -113,7 +116,7 @@ export async function runHandoff(spec: HandoffSpec): Promise<boolean> {
     // Why: the baseline is taken with no window open, because declining an open trade to grab one kills the partner's handshake.
     const wanted = giving ? [id] : [id, ...spec.orTake ?? []];
     const carried = (): number => wanted.reduce((sum, one) => sum + Inventory.countById(one), 0);
-    const before = Trade.active() ? null : carried();
+    const before = Trade.active() ? spec.givingCount ?? null : carried();
     const packReadable = (): boolean => Inventory.used() > 0;
     const landed = (): boolean => {
         const now = carried();
@@ -139,7 +142,7 @@ export async function runHandoff(spec: HandoffSpec): Promise<boolean> {
     if (!Trade.active() && reader.modals().main !== -1) {
         await Modals.close();
     }
-    if (!Trade.active() && !(await Traversal.walkResilient(spec.rendezvous, { radius: 2, attempts: 3, timeoutMs: MEET_MS, log }))) {
+    if (!Trade.active() && !(await Traversal.walkResilient(spec.rendezvous, { radius: MEET_RADIUS, attempts: 3, timeoutMs: MEET_MS, log }))) {
         return false;
     }
     // Why: a wait step would park the quest after 15 identical passes, so openTrade owns both the wait for a partner and the clicking.

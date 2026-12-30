@@ -13,6 +13,7 @@ import { questRecord } from '../data/quests.js';
 import { hasFlag, type QuestModule, type QuestProgress, type QuestSnapshot, type QuestStep } from '../engine/types.js';
 import type { NpcStop } from '../exec/primitives.js';
 import { driveUntil, heldId, promptLoc, settleScene, useOnLoc } from '../exec/prompts.js';
+import { BIO_ITEM } from './biohazard/areas.js';
 
 const QUEST = 'Tribal Totem';
 
@@ -366,6 +367,7 @@ export const tribaltotem: QuestModule = {
     bank: BANK,
     // Why: the mansion crate is the only source of the label, and both it and the totem have to survive the spillover deposit that opens every provisioning pass.
     tools: ['address label', 'totem', 'coins'],
+    fullBankKeep: [BIO_ITEM.MOURNER_KEY.id, BIO_ITEM.DOCTOR_GOWN.id, 1127, 1079],
     readProgress: readTribalTotemProgress,
     warnReadiness: () =>
         'Tribal Totem was proven at 70 across the board; the mansion guard dogs are level 44 and hunt cowardly, so they leave a grown account alone and nothing here is fought',

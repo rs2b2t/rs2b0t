@@ -16,7 +16,8 @@ import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { IKOV_BOWS, IKOV_FOODS, IKOV_LOC, IKOV_NAME, IKOV_NPC, IKOV_TILE, LAVA_BRIDGE_ZONE } from './areas.js';
-import { escapePocket, pullTrapLever, wearFearPendant } from './dungeon.js';
+import { escapePocket, pullTrapLever, templeWalk, wearFearPendant } from './dungeon.js';
+import { starving } from './supplies.js';
 
 /** Ticks the Fire Warrior is given before the leg hands the tick back to the engine. */
 const WARRIOR_GUARD = 900;
@@ -41,7 +42,7 @@ function hungry(): boolean {
 
 // Why: `Sustain.run()` does not report whether it ate, so an empty pack cannot drive the loop condition.
 function canEat(): boolean {
-    return IKOV_FOODS.some(food => Inventory.contains(food));
+    return IKOV_FOODS.some(food => Inventory.contains(food, 'unnoted'));
 }
 
 /** Every ice-arrow stack size renders under one display name, so the pack is counted by name. */
@@ -98,6 +99,10 @@ async function armForTheWarrior(log: (m: string) => void, bowId: number): Promis
     return true;
 }
 
+function shouldRetreat(npc: Npc | null): boolean {
+    return npc !== null && !(npc.snap.totalHealth > 0 && npc.health === 0) && starving();
+}
+
 async function pickUpArrows(log: (m: string) => void): Promise<void> {
     for (let sweep = 0; sweep < 12; sweep++) {
         const drop = GroundItems.query()
@@ -111,6 +116,7 @@ async function pickUpArrows(log: (m: string) => void): Promise<void> {
         const where = drop.tile();
         if (drop.distance() > 1) {
             await DirectNavigator.walkTo(where, 0, 6000);
+            if (shouldRetreat(warrior())) return;
         }
         const still = GroundItems.query()
             .where(g => (g.name ?? '').toLowerCase() === IKOV_NAME.ICE_ARROWS.toLowerCase())
@@ -121,6 +127,8 @@ async function pickUpArrows(log: (m: string) => void): Promise<void> {
             return;
         }
         await Execution.delayTicks(2);
+        await Sustain.run();
+        if (shouldRetreat(warrior())) return;
     }
     log(`ikov: recovered arrows, ${iceArrowsHeld()} held`);
 }
@@ -385,6 +393,14 @@ export async function fightFireWarrior(log: (m: string) => void, bowId: number):
             continue;
         }
         missing = 0;
+        if (shouldRetreat(npc)) {
+            log(`ikov: leaving the Fire Warrior at ${Skills.effective('hitpoints')} HP with no food`);
+            const disabled = Game.autoRetaliateOn() && Game.setAutoRetaliate(false);
+            if (disabled) await Execution.delayTicks(1);
+            const left = await templeWalk(IKOV_TILE.TRAPLEVER_DOOR_SOUTH, 0, log);
+            if (disabled && left && !Game.inCombat()) Game.setAutoRetaliate(true);
+            return false;
+        }
         // Why: 80% of shots land on the floor, so an empty quiver mid-fight is a sweep; only the quiver counts here, since `iceArrowsHeld` adds the pack and a swept pack reads as armed.
         const next = arrowAction(wornArrows(), Inventory.count(IKOV_NAME.ICE_ARROWS), !swept);
         if (next !== 'shoot') {
@@ -396,6 +412,7 @@ export async function fightFireWarrior(log: (m: string) => void, bowId: number):
                 log('ikov: the quiver is empty — sweeping the spent arrows');
                 swept = true;
                 await pickUpArrows(log);
+                continue;
             }
             if (!(await nockArrows())) {
                 log('ikov: nothing left to shoot the Fire Warrior with');

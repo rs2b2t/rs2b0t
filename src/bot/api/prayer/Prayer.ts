@@ -41,6 +41,11 @@ function def(name: string): PrayerDef | null {
     return PRAYERS[name.trim().toLowerCase()] ?? null;
 }
 
+export function togglePrayer(name: string): boolean {
+    const d = def(name);
+    return !!d && actions.ifButton(d.com);
+}
+
 interface Click {
     from: number;
     at: number;

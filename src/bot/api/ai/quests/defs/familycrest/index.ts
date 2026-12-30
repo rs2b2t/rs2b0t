@@ -1,5 +1,5 @@
 import { questPickaxe } from '../../pickaxe.js';
-import { customStep as custom, decideJournalStage, talkTo, waitStep } from '../../engine/questSteps.js';
+import { customStep as custom, decideJournalStage, prepareItem, talkTo, waitStep } from '../../engine/questSteps.js';
 import { bankedId } from '../../engine/snapshotItems.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Reach } from '../../../../walking/Reach.js';
@@ -12,6 +12,7 @@ import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { driveChoice, settleScene } from '../../exec/prompts.js';
 import type { NpcStop } from '../../exec/primitives.js';
+import { UP_ITEM } from '../upass/areas.js';
 import {
     ANTIPOISON_IDS,
     FC_ID,
@@ -44,6 +45,7 @@ import {
     FC_FOODS,
     foodTopUp,
     fromBank,
+    goldMineRoom,
     hasPickaxe,
     hasWeapon,
     held,
@@ -210,7 +212,12 @@ function sourceRunes(snap: QuestSnapshot): QuestStep | null {
         if (banked) {
             return banked;
         }
-        return { kind: 'buy', item: want.item.name, qty: want.qty, shop: SHOP.AUBURY, estGp: RUNE_GP };
+        const useBetty = want.item.id === FC_ID.DEATH_RUNE && snap.tile && (
+            SHOP.BETTY.anchor.distanceTo(snap.tile) <= 3 ||
+            (snap.noProgress >= 2 && SHOP.AUBURY.anchor.distanceTo(snap.tile) <= 3)
+        );
+        const shop = useBetty ? SHOP.BETTY : SHOP.AUBURY;
+        return { kind: 'buy', item: want.item.name, qty: want.qty, shop, estGp: RUNE_GP };
     }
     return null;
 }
@@ -411,9 +418,12 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         const made = (haveRing ? 1 : 0) + (haveNecklace ? 1 : 0);
         const outstanding = 2 - made;
         const supply = held(snap, FC_ID.PERFECT_GOLD_BAR) + held(snap, FC_ID.PERFECT_GOLD_ORE);
+        const oreShort = PERFECT_ORE_NEEDED - held(snap, FC_ID.PERFECT_GOLD_ORE);
 
         if (inMine) {
-            if (supply < outstanding && held(snap, FC_ID.PERFECT_GOLD_ORE) < PERFECT_ORE_NEEDED) {
+            // Why: with no slot and nothing to eat for one the rocks give nothing, and only a bank can change that.
+            const roomForOre = snap.freeSlots !== 0 || heldFood(snap) > 0;
+            if (supply < outstanding && oreShort > 0 && roomForOre) {
                 return custom('mine perfect gold', minePerfectGold);
             }
             return custom('climb out of the gold mine', leaveGoldMine);
@@ -433,6 +443,10 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
             // Why: scan before deciding "buy from Nurmof", or the bot crosses the map for a pickaxe that was in the bank.
             if (!snap.bankKnown && (!hasPickaxe(snap) || !hasWeapon(snap) || heldFood(snap) === 0)) {
                 return { kind: 'scanBank', bank: LEG_BANK.mine };
+            }
+            const room = goldMineRoom(snap, oreShort);
+            if (room) {
+                return room;
             }
             const pick = questPickaxe(snap);
             const pickaxe = pick?.carried ? null : pick ? fromBank(snap, pick, 1, LEG_BANK.mine)
@@ -473,7 +487,6 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
                 return step;
             }
         }
-        // Why: the Ardougne gem merchant restocks one cut ruby every 60k ticks and no other shop stocks one, so the shop is tried once and the shortfall reported.
         const rubyShort = outstanding - held(snap, FC_ID.RUBY);
         if (rubyShort > 0) {
             const banked = fromBank(snap, { id: FC_ID.RUBY, name: FC_ITEM.RUBY }, outstanding, LEG_BANK.gold);
@@ -488,10 +501,8 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
                 if (chisel) return chisel;
                 return { kind: 'useOn', item: 'Chisel', targetKind: 'item', target: uncut.name, anchor: LEG_BANK.gold, product: FC_ITEM.RUBY };
             }
-            if (snap.noProgress >= 2) {
-                return waitStep(`need ${rubyShort}x Ruby — none in the bank, and the Ardougne gem merchant stocks one`);
-            }
-            return { kind: 'buy', item: FC_ITEM.RUBY, qty: rubyShort, shop: SHOP.GEM_MERCHANT, estGp: RUBY_GP };
+            if (snap.noProgress >= 2) return prepareItem(FC_ITEM.RUBY, outstanding);
+            return { kind: 'buy', item: FC_ITEM.RUBY, qty: 1, shop: SHOP.GEM_MERCHANT, estGp: RUBY_GP };
         }
         if (held(snap, FC_ID.PERFECT_GOLD_ORE) > 0) {
             return custom('smelt the perfect gold', smeltPerfectBars);
@@ -536,9 +547,16 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
 }
 
 export const familycrest: QuestModule = {
+    travelArea: tile => {
+        if (LEG_BANK.mine.distanceTo(tile) <= 2) return 'ardougneBank';
+        if (SHOP.BETTY.anchor.distanceTo(tile) <= 3) return 'betty';
+        return SHOP.GEM_MERCHANT.anchor.distanceTo(tile) <= 3 ? 'gemMerchant' : 'unknown';
+    },
     autoRetaliate: snap => !inChronozonLair(snap.tile),
     record: questRecord('crest'),
     bank: 'nearest',
+    fullBankKeep: [UP_ITEM.HISTORY.id, UP_ITEM.ZAM_BOTTOM.id, UP_ITEM.ZAM_TOP.id],
+    fullBankTools: [311, 309, FC_ID.RING_MOULD, FC_ID.UNCUT_RUBY],
     ownsInventory: true,
     tools: ['coins', 'ruby', 'ring mould', 'necklace mould', 'antipoison'],
     readProgress: readFamilyCrestProgress,

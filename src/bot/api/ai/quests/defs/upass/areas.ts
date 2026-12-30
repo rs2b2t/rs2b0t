@@ -120,6 +120,7 @@ export const UP_LOC = {
     ROCKSWING_ANCHOR: 2276,
     ROCKSWING_BACK: 2274,
     ROCKSLIDE: 3309,
+    CREVASSE_ROCKS: 3265,
     COLLAPSED_A: 3254,
     COLLAPSED_B: 3255,
     WITCH_DOOR: 3270,
@@ -166,6 +167,8 @@ export const UP_TILE = {
     ROCKSWING_ANCHOR: new Tile(2460, 9699, 0),
     ROCKSWING_WEST: new Tile(2462, 9699, 0),
     ROCKSWING_EAST: new Tile(2466, 9699, 0),
+    CREVASSE_STAND: new Tile(2444, 9651, 0),
+    CREVASSE_RETURN: new Tile(2482, 9715, 0),
     GRID_PIT: new Tile(2395, 9559, 0),
     GRID_EAST: new Tile(2477, 9677, 0),
     // Why: the stall launches from Koftik's lip, a tile further out than the handhold return, so the journal is up before you're on the trapped ground; nothing east of here routes.
@@ -181,6 +184,7 @@ export const UP_TILE = {
     CORRIDOR_HUB: new Tile(2422, 9671, 0),
 
     AREA2_LANDING: new Tile(2423, 9660, 0),
+    LEDGE_LANDING: new Tile(2374, 9638, 0),
     RAILINGS_LOOSE: new Tile(2397, 9606, 0),
     // Why: the boulder's own tile is a 14-tile nook walled off from the cavern floor, so this is the nearest stand a walk can reach and the use is sent from here.
     BOULDER: new Tile(2398, 9596, 0),
@@ -190,6 +194,7 @@ export const UP_TILE = {
     MUD_DIG: new Tile(2393, 9650, 0),
 
     PALADINS: new Tile(2424, 9719, 0),
+    PALADIN_RETREAT: new Tile(2401, 9721, 0),
     BLOODWELL: new Tile(2373, 9718, 0),
     TEMPLE_DOOR: new Tile(2370, 9718, 0),
 
@@ -208,6 +213,7 @@ export const UP_TILE = {
     BREW_BARREL: new Tile(2327, 9799, 0),
     IBAN_TOMB: new Tile(2357, 9800, 0),
     KALRAG: new Tile(2356, 9911, 0),
+    KALRAG_RETREAT: new Tile(2349, 9851, 0),
 
     WITCH_DOOR: new Tile(2158, 4566, 1),
     WITCH_DOOR_OUT: new Tile(2158, 4567, 1),
@@ -217,6 +223,9 @@ export const UP_TILE = {
     DOOMION: new Tile(2134, 4565, 1),
     HOLTHION: new Tile(2132, 4554, 1),
     OTHAINIAN: new Tile(2122, 4562, 1),
+    DOOMION_RETREAT: new Tile(2137, 4579, 1),
+    HOLTHION_RETREAT: new Tile(2142, 4561, 1),
+    OTHAINIAN_RETREAT: new Tile(2124, 4580, 1),
 
     DISCIPLE: new Tile(2159, 4646, 1),
     IBAN_DOOR: new Tile(2144, 4647, 1),
@@ -323,6 +332,9 @@ export function upassArea(tile: QuestSnapshot['tile']): UpassArea {
     return inWestArdougne(tile) ? 'westardougne' : 'mainland';
 }
 
+export function inCrevasse(tile: QuestSnapshot['tile']): boolean {
+    return tile != null && tile.level === 0 && tile.x >= 2438 && tile.x <= 2491 && tile.z >= 9623 && tile.z <= 9661;
+}
 // Why: the boulder and the unicorn stand on z 9586-9599, a strip of the second area that no walk joins to the pit south of it.
 
 /** Where a fall off the spiked grid lands. */

@@ -129,7 +129,8 @@ async function walkClear(tile: Tile, log: (m: string) => void): Promise<boolean>
         const walked = await WalkExecutor.walkTo(tile, { radius: 0, timeoutMs: 30_000, avoidZones, log });
         const here = Game.tile();
         if (walked && here && tile.equals(here)) return true;
-        if (!walked && WalkExecutor.lastOutcome !== 'unreachable') return false;
+        const retryWithoutMargin = margin > 0 && live.length > 0 && WalkExecutor.lastOutcome === 'failed';
+        if (!walked && WalkExecutor.lastOutcome !== 'unreachable' && !retryWithoutMargin) return false;
         margin = 0;
         await Sustain.run();
         await Execution.delayTicks(1);

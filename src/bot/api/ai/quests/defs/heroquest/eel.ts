@@ -1,4 +1,5 @@
 import { customStep, waitStep } from '../../engine/questSteps.js';
+import { RANDOM_EVENT_CASKET_ID } from '../../../../bank/bankRules.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
@@ -60,7 +61,7 @@ export function eelLevelGate(levels: EelLevels, ahead: { brew: boolean; fish: bo
 }
 
 function withdraw(name: string, qty: number, id: number): QuestStep {
-    return { kind: 'withdraw', items: [{ name, qty, id }] };
+    return { kind: 'withdraw', items: [{ name, qty, id }], room: { caps: [{ id: RANDOM_EVENT_CASKET_ID, qty: 0 }] } };
 }
 
 /** Every unidentified herb is called Herb, so the pack is read by id and the Identify is clicked on it. */

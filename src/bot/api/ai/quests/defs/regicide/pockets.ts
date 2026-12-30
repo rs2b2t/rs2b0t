@@ -1,15 +1,21 @@
+import { reader } from '../../../../../adapter/ClientAdapter.js';
+import { EventSignal } from '../../../../execution/EventSignal.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
+import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs } from '../../../../locs/Locs.js';
 import type { Loc } from '../../../../model/Loc.js';
+import { Skills } from '../../../../skills/Skills.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal, type WalkResilientOptions } from '../../../../walking/Traversal.js';
 import Tile from '../../../../../geometry/Tile.js';
+import type { CustomStepProgress } from '../../engine/types.js';
 import { findSceneTarget } from '../../exec/prompts.js';
+import { QUEST_FOOD_ITEMS } from '../../food.js';
 import { REGICIDE_POCKETS, REGICIDE_SEAMS } from './seams.js';
 
-export type TirannwnTravelOptions = Pick<WalkResilientOptions, 'useTeleportCatalog' | 'policy'>;
+export type TirannwnTravelOptions = Pick<WalkResilientOptions, 'useTeleportCatalog' | 'policy'> & { quarryRun?: CustomStepProgress };
 
 export interface RegicideSeam {
     /** `forest` needs quest stage 8; `gate` southbound needs stage 13. The rest are always open. */
@@ -138,6 +144,34 @@ const LOCAL_WALK = { useTeleportCatalog: false, policy: { useTeleports: false } 
 const CROSS_FAILS = 3;
 /** `regicide_trap_hand_holds`, the way out of a spike pit. */
 const HAND_HOLDS = 3927;
+const PIT_DAMAGE = 15;
+// Why: Reserve 16 HP for combat at the quarry on top of the return pitfall.
+const QUARRY_DAMAGE = 16;
+
+async function readyToJump(log: (m: string) => void, quarryRun?: CustomStepProgress): Promise<boolean> {
+    let hp = Skills.effective('hitpoints');
+    while (!EventSignal.pending()) {
+        const noFood = quarryRun && !Inventory.items().some(item => !item.noted && QUEST_FOOD_ITEMS.some(food => food.id === item.id));
+        const damage = PIT_DAMAGE + (noFood ? QUARRY_DAMAGE : 0);
+        if (hp > damage) return true;
+        if (hp <= 0 || Skills.level('hitpoints') <= damage) return false;
+        await Sustain.run();
+        if (Skills.effective('hitpoints') === hp) {
+            log(`resting at ${hp} HP before the pitfall`);
+            await Execution.delayUntil(() => EventSignal.pending() || Skills.effective('hitpoints') !== hp, 90_000);
+        }
+        const next = Skills.effective('hitpoints');
+        if (EventSignal.pending()) {
+            if (quarryRun) quarryRun.interruptedHealHp = hp;
+            return false;
+        }
+        if (next <= hp) return false;
+        Execution.noteProgress();
+        if (quarryRun) quarryRun.progressAt = Date.now();
+        hp = next;
+    }
+    return false;
+}
 
 // Why: `pocketAt` returns undefined outside Tirannwn, while the graph calls that region ARDOUGNE; normalize them before checking arrival.
 function standingIn(): string {
@@ -156,7 +190,9 @@ function seamLoc(seam: RegicideSeam): Loc | null {
  * Why: a failed pitfall jump teleports you into mapsquare 36_150 with 15 damage and the protruding rocks are the only loc there, so every other leg reads "unreachable" until this has run.
  */
 export async function climbOutOfPit(log: (m: string) => void): Promise<boolean> {
-    const rocks = Locs.query().where(loc => loc.id === HAND_HOLDS).action('Climb').within(24).nearest();
+    const landing = reader.serverTile() ?? Game.tile();
+    if (!landing) return false;
+    const rocks = Locs.query().action('Climb').where(loc => loc.id === HAND_HOLDS && loc.tile().equals(landing)).first();
     if (!rocks) {
         log('fell into a spike pit with no protruding rocks in reach');
         return false;
@@ -176,7 +212,7 @@ export async function climbOutOfPit(log: (m: string) => void): Promise<boolean> 
  * Cross one seam: `crossed` only once the pocket has changed, `refused` once the server has said this account may not.
  * Why: the op walks you before its script resolves and the pitfall's agility roll drops a failure into a spike pit, both of which look like movement, so the pocket is the only signal. `regicide_move_trap_woodspring` p_walks a failed sticks roll to a tile beside the loc, sometimes the far side of the barrier, so a failure spends an attempt inside the loop and keeps the crossing.
  */
-async function crossSeam(leg: SeamLeg, log: (m: string) => void, options: TirannwnTravelOptions): Promise<'crossed' | 'refused' | 'failed'> {
+async function crossSeam(leg: SeamLeg, log: (m: string) => void, options: TirannwnTravelOptions): Promise<'crossed' | 'refused' | 'failed' | 'unsafe'> {
     const stand = new Tile(leg.from.stand.x, leg.from.stand.z, 0);
     const refusals = REFUSED.filter(refusal => refusal.kind === leg.seam.kind);
     let walkFails = 0;
@@ -206,6 +242,10 @@ async function crossSeam(leg: SeamLeg, log: (m: string) => void, options: Tirann
         if (!loc) {
             log(`no ${leg.seam.loc} at (${leg.seam.x},${leg.seam.z}) — retrying`);
             continue;
+        }
+        if (leg.seam.kind === 'pit') {
+            const quarryRun = leg.to.pocket === 'quarry' ? options.quarryRun : undefined;
+            if (!(await readyToJump(log, quarryRun))) return 'unsafe';
         }
         const before = Game.tile();
         const mark = GameMessages.mark();

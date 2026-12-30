@@ -1,4 +1,5 @@
 export interface DesktopStorage {
+    exchangeQuestPeers?(message: unknown): Promise<{ message: unknown; seen: number }[]>;
     getItem(key: string): string | null;
     getItems?(keys: string[]): (string | null)[];
     setItem(key: string, value: string): void;

@@ -27,7 +27,7 @@ const restores = [
     stubProps(Equipment, {
         items: () => worn.map(asItem),
         equip: async name => take(pack, worn, name),
-        unequip: async name => take(worn, pack, name)
+        unequip: async name => typeof name === 'string' && take(worn, pack, name)
     }),
     stubProps(Inventory, { items: () => pack.map(asItem) }),
     stubProps(Skills, { level: () => 40 })
