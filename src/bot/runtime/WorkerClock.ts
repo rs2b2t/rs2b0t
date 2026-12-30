@@ -117,7 +117,7 @@ export function installWorkerClockHub(owner: ClockGlobal = globalThis as unknown
 function parentHub(): WorkerClockHub | null {
     if (typeof window === 'undefined' || window.top === window) return null;
     try {
-        return (window.top as unknown as ClockGlobal)[HUB_KEY] ?? null;
+        return (window.parent as unknown as ClockGlobal)[HUB_KEY] ?? null;
     } catch {
         return null;
     }

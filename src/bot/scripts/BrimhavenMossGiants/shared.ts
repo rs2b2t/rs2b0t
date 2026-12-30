@@ -8,7 +8,7 @@ import { Skills } from '../../api/skills/Skills.js';
 import { Traversal } from '../../api/walking/Traversal.js';
 import { combatKeepNames } from '../../api/combat/keepList.js';
 import { castsAvailable } from '../../api/combat/CombatStyleLogic.js';
-import { foodForms, foodCount as foodCountIn, foodHealAmount, shouldEatToUseFood } from '../../api/combat/food.js';
+import { isEdibleFood, foodCount as foodCountIn, foodHealAmount, shouldEatToUseFood } from '../../api/combat/food.js';
 import { rangeLoadoutOf, rangeSupplyEmpty } from '../../api/combat/ranged.js';
 import Tile from '../../geometry/Tile.js';
 import { cfg, FIELD_RADIUS, HUNT_RADIUS, TARGET } from './config.js';
@@ -61,7 +61,7 @@ export function shouldEatNow(): boolean {
 export async function eatOnce(bot: BrimhavenMossGiants, forLoot = false): Promise<boolean> {
     const hp = Skills.effective('hitpoints');
     const maxHp = Skills.level('hitpoints');
-    const primary = Inventory.items().find(i => foodForms(cfg.foodName).includes((i.name ?? '').toLowerCase()));
+    const primary = Inventory.items().find(i => isEdibleFood(i, cfg.foodName));
     const cake = cfg.cake ? Inventory.items().find(i => (i.name ?? '').toLowerCase() === 'slice of cake') : null;
     // Prefer the selected food when a full heal fits; otherwise fall back to cake or any food (e.g. to free a slot).
     let food: ReturnType<typeof Inventory.items>[number] | null = null;

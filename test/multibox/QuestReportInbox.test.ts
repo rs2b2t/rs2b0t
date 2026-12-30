@@ -369,3 +369,66 @@ test('pins the agent pickup and shows its time before evidence is expanded', asy
     expect(trigger.textContent).not.toContain('Agent working');
     expect(preview.textContent).toContain('Reviewed by Codex');
 });
+
+test('header exports all evidence, closes across views, archives all closed and confirms permanent deletion', async () => {
+    const { listQuestReports, getQuestReport, reportState } = await import('#/bot/runtime/QuestReports.js');
+    const rows = [
+        report('bulk-active', { agentReview: { phase: 'resolved', at: '2026-12-02T11:00:00Z' }, review: { checkedAt: '2026-12-02T11:00:00Z', result: 'Fixed and verified' } }),
+        report('bulk-working', { workflow: 'in-progress', reason: 'working' }),
+        report('bulk-closed', { status: 'recovered' }),
+        report('bulk-archive', { workflow: 'archived' })
+    ];
+    const list = () => listQuestReports().filter(r => rows.some(other => r.occurrence === other.occurrence));
+    const body = new DOMParser().parseFromString(html, 'text/html').body;
+    const trigger = body.querySelector<HTMLButtonElement>('#mbx-reports')!;
+    const dialog = body.querySelector<HTMLDialogElement>('#mbx-report-dialog')!;
+    document.body.append(trigger, dialog);
+    const panel = installQuestReportInbox(trigger, dialog, list, getQuestReport, async () => true, () => true);
+    const click = async (selector: string) => {
+        const button = dialog.querySelector<HTMLButtonElement>(selector)!;
+        expect(button.hidden).toBe(false);
+        expect(button.disabled).toBe(false);
+        button.click();
+        await Bun.sleep(0);
+    };
+    const original = Object.getOwnPropertyDescriptor(window, 'showSaveFilePicker');
+    const confirm = spyOn(window, 'confirm').mockReturnValue(false);
+    let payload = '';
+    try {
+        Object.defineProperty(window, 'showSaveFilePicker', { configurable: true, value: async () => ({
+            createWritable: async () => ({ write: async (value: string) => { payload = value; }, close: async () => {} })
+        }) });
+        for (const r of rows) localStorage.setItem('rs2b0t:quest-report:' + r.occurrence, JSON.stringify(r));
+        trigger.click();
+        await Bun.sleep(0);
+        expect(trigger.textContent).toContain('1 unresolved');
+        expect(trigger.textContent).toContain('1 ready to close');
+        await click('[data-filter="resolved"]');
+        expect(dialog.querySelector('[data-queue]')!.textContent).not.toContain('unresolved');
+        expect(dialog.querySelector('[data-preview]')!.textContent).toContain('Codex resolved');
+        expect(dialog.querySelector('[data-group-actions]')!.textContent).toContain('Close issue');
+        await click('[data-filter="inbox"]');
+        await click('[data-clear-inbox]');
+        await click('header [data-export-all]');
+        const exported: FailureReport[] = JSON.parse(payload);
+        expect(exported.map(r => r.occurrence).sort()).toEqual(rows.map(r => r.occurrence).sort());
+        expect(exported.find(r => r.occurrence === 'bulk-active')).toMatchObject({ workflow: 'active', evidence: rows[0].evidence, review: rows[0].review });
+        expect(list().filter(r => reportState(r) === 'closed')).toHaveLength(1);
+        await click('header [data-close-all]');
+        expect(list().filter(r => reportState(r) === 'closed')).toHaveLength(3);
+        await click('header [data-archive-closed]');
+        expect(list().filter(r => reportState(r) === 'archived')).toHaveLength(4);
+        await click('header [data-clear-archive]');
+        expect(list()).toHaveLength(4);
+        confirm.mockReturnValue(true);
+        await click('header [data-clear-archive]');
+        expect(list()).toHaveLength(0);
+    } finally {
+        panel.close();
+        confirm.mockRestore();
+        if (original) Object.defineProperty(window, 'showSaveFilePicker', original);
+        else Reflect.deleteProperty(window, 'showSaveFilePicker');
+        for (const r of rows) localStorage.removeItem('rs2b0t:quest-report:' + r.occurrence);
+        localStorage.removeItem('rs2b0t:multibox:cleared-quest-reports');
+    }
+});

@@ -4,6 +4,7 @@ import { Inventory } from '../../../inventory/Inventory.js';
 import { GroundItems } from '../../../grounditems/GroundItems.js';
 import { Locs } from '../../../locs/Locs.js';
 import { Npcs } from '../../../npcs/Npcs.js';
+import { findSceneTarget } from '../../../walking/Reach.js';
 import Tile from '../../../../geometry/Tile.js';
 import { talkThrough, walkWithHops, type NpcStop } from '../exec/primitives.js';
 import { bankedId, type QuestModule, type QuestSnapshot, type QuestStep } from '../engine/types.js';
@@ -54,10 +55,17 @@ async function ghostAndSkull(log: (m: string) => void): Promise<boolean> {
     if (!(await walkWithHops(COFFIN_STAND, 2, WIZARD_HOPS, log))) {
         return false;
     }
-    await ensureCoffinOpen(log);
-    if (!Npcs.query().name('Restless ghost').within(8).nearest()) {
-        log('no ghost after opening the coffin — re-check next loop');
-        return false;
+    const ghost = () => Npcs.query().name('Restless ghost').within(8).nearest();
+    if (!ghost()) {
+        const coffin = await findSceneTarget(() => Locs.query().name('Coffin').within(6).nearest());
+        if (!coffin) return false;
+        // Why: The ghost can despawn before the coffin resets. Closing it also summons the ghost.
+        const action = coffin.actions().find(op => op === 'Open' || op === 'Close');
+        if (!action || !(await coffin.interact(action))) return false;
+        if (!(await findSceneTarget(ghost, 5))) {
+            log(`no ghost after ${action} on the coffin`);
+            return false;
+        }
     }
     if (!(await talkThrough('Restless ghost', GHOST_PREFER, log))) {
         return false;
@@ -105,6 +113,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
 export const restlessghost: QuestModule = {
     record: questRecord('priest'),
+    travelArea: tile => SKULL_TILE.distanceTo(tile) <= 3 ? 'skull' : 'unknown',
     bank: DRAYNOR_BANK,
     tools: ['ghostspeak amulet', 'skull'],
     hops: WIZARD_HOPS,

@@ -1,5 +1,5 @@
 import { Bank } from '../../api/bank/Bank.js';
-import { plannedPotions, potionToSip, SUPER_SET, type PotionPlan } from '../../api/combat/boostPotions.js';
+import { boostFaded, plannedPotions, potionToSip, SUPER_SET, type PotionPlan } from '../../api/combat/boostPotions.js';
 import { Execution } from '../../api/execution/Execution.js';
 import { EventSignal } from '../../api/execution/EventSignal.js';
 import { Game } from '../../api/game/Game.js';
@@ -20,7 +20,7 @@ export function fighterPotionPlans(settings: SettingsBag, style: string, carry: 
 export class FighterPotions {
     private retryAt = -1;
     private busy = false;
-    private warned = new Set<string>();
+    private readonly unavailable = new Set<string>();
 
     constructor(readonly plans: readonly PotionPlan[], private log: (message: string) => void) {}
 
@@ -34,6 +34,14 @@ export class FighterPotions {
         if (this.busy || Game.tick() < this.retryAt || Bank.isOpen() || EventSignal.pending()) return null;
         return potionToSip({ plans: this.plans, held: plan => this.held(plan),
             levels: skill => ({ base: Skills.level(skill), effective: Skills.effective(skill) }) });
+    }
+
+    refillDue(): PotionPlan | null {
+        if (this.busy || Game.tick() < this.retryAt || EventSignal.pending()) return null;
+        return this.plans.find(plan => {
+            const { skill } = plan.potion;
+            return !this.unavailable.has(skill) && !this.held(plan) && boostFaded(Skills.level(skill), Skills.effective(skill));
+        }) ?? null;
     }
 
     async sip(): Promise<boolean> {
@@ -71,10 +79,11 @@ export class FighterPotions {
                 await Execution.delayUntil(() => this.held(plan) > before || EventSignal.pending(), 3000);
                 if (this.held(plan) <= before) break;
             }
-            if (this.held(plan) > 0) this.warned.delete(plan.potion.skill);
-            else if (!this.warned.has(plan.potion.skill) && plan.potion.doses.every(name => Bank.count(name) === 0)) {
-                this.warned.add(plan.potion.skill);
-                this.log(`No ${plan.flask} in the bank; continuing unboosted`);
+            if (EventSignal.pending()) return;
+            if (this.held(plan) > 0) this.unavailable.delete(plan.potion.skill);
+            else if (!this.unavailable.has(plan.potion.skill)) {
+                this.unavailable.add(plan.potion.skill);
+                this.log(`Could not stock ${plan.flask}, continuing unboosted until the next bank trip`);
             }
         }
     }

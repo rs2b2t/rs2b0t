@@ -131,6 +131,16 @@ export class Desk {
         return this.intents.size;
     }
 
+    discardRepriced(before: PriceBook, after: PriceBook): string[] {
+        const customers: string[] = [];
+        for (const [name, intent] of this.intents) {
+            if (salePrice(before, intent) === salePrice(after, intent)) continue;
+            this.intents.delete(name);
+            customers.push(intent.customer);
+        }
+        return customers;
+    }
+
     /** Drop everything the desk is holding: what was asked for, who is waiting out a cooldown, and the window. */
     // Reset every desk state to recover from an unusable trade flow.
     clear(): void {

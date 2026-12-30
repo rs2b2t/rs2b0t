@@ -144,9 +144,9 @@ test('banked supplies unlock better smithing, crafting and herblore recipes', ()
     s.stock['ranarr weed'] = 14; s.stock['snape grass'] = 14;
     expect(method(s, 'smithing').settings).toMatchObject({ bar: 'Iron', product: 'Platebody' });
     expect(method(s, 'crafting').script).toBe('LeatherCrafter');
-    expect(method(s, 'herblore').settings).toMatchObject({ herb: 'Ranarr weed', secondary: 'Snape grass' });
+    expect(method(s, 'herblore').settings).toMatchObject({ potion: 'Prayer potion' });
     s.stock['snape grass'] = 0;
-    expect(method(s, 'herblore').settings.herb).toBe('Guam leaf');
+    expect(method(s, 'herblore').settings.potion).toBe('Attack potion');
 });
 
 test('thieving advances to Ardougne farmers at level 10 without banked food', () => {

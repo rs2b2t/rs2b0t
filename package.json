@@ -14,6 +14,7 @@
         "build:bot": "bun run bot.bundle.ts",
         "build:bot:dev": "bun run bot.bundle.ts dev",
         "b0t": "sh tools/b0t.sh",
+        "b0t:nextgen": "sh tools/b0t-multi.sh 1 nextgen",
         "quest:inbox": "bun tools/quest-inbox.ts",
         "failure:inbox": "bun tools/quest-inbox.ts",
         "test": "bun test",

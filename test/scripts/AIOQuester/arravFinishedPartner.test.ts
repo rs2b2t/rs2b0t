@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import AIOQuester from '#/bot/scripts/AIOQuester/AIOQuester.js';
 import { QuestPartnerships, type PartnershipChannel } from '#/bot/scripts/AIOQuester/QuestPartnerships.js';
-import type { PartnershipSnapshot } from '#/bot/scripts/AIOQuester/partnerships.js';
+import type { PartnershipMember } from '#/bot/scripts/AIOQuester/partnerships.js';
 import { SOA_ID, SOA_TILE } from '#/bot/api/ai/quests/defs/shieldofarrav/areas.js';
 import { ArravConfig, type ArravGang } from '#/bot/api/ai/quests/defs/shieldofarrav/config.js';
 import { HeroConfig } from '#/bot/api/ai/quests/defs/heroquest/config.js';
@@ -31,7 +31,7 @@ function namedPair(gang: ArravGang, stage: number) {
     running.push(bot);
     bot.start();
     ArravConfig.gang = gang;
-    const hear = (member: Partial<PartnershipSnapshot>, session = 'other'): void => {
+    const hear = (member: Partial<PartnershipMember>, session = 'other'): void => {
         channel?.onmessage?.(new MessageEvent('message', { data: {
             name: 'old_friend', gang: null, world: '1', available: true, tradeActive: false, activeQuest: 'cook', quests: {},
             session, startedAt: 0, claims: {}, overrides: {}, ...member
@@ -45,8 +45,9 @@ const FINISHED = { quests: { blackarmgang: { eligible: false, complete: true } }
 
 describe('a named Shield of Arrav partner that has completed the quest', () => {
     test('a Black Arm account takes its banked certificate instead of offering its half to nobody', () => {
-        const { logs, hear } = namedPair('blackarm', SOA_STAGE.BLACKARM_JOINED);
+        const { bot, logs, hear } = namedPair('blackarm', SOA_STAGE.BLACKARM_JOINED);
         const snap = arravSnapshot(SOA_TILE.RENDEZVOUS, SOA_STAGE.BLACKARM_JOINED, [], [[SOA_ID.SHIELD_BLACKARM, 1]], [[SOA_ID.CERTIFICATE, 1]]);
+        hear({ gang: 'phoenix', activeQuest: 'blackarmgang', claims: { blackarmgang: sessionOf(bot) }, quests: { blackarmgang: { eligible: true, stage: SOA_STAGE.PHOENIX_JOINED, certificates: 0 } } });
         expect(decide(snap)).toMatchObject({ kind: 'custom', name: 'give-half with Old Friend' });
         hear(FINISHED);
         expect(ArravConfig.partner).toBe('');
@@ -75,7 +76,7 @@ describe('a named Shield of Arrav partner that has completed the quest', () => {
         hear(stranger, 'stranger');
         expect(bot.partner('blackarmgang')).toBe('Old Friend');
         hear(FINISHED);
-        hear({ ...stranger, claims: { blackarmgang: sessionOf(bot) } } as Partial<PartnershipSnapshot>, 'stranger');
+        hear({ ...stranger, claims: { blackarmgang: sessionOf(bot) } } as Partial<PartnershipMember>, 'stranger');
         expect(bot.partner('blackarmgang')).toBe('Stranger');
     });
 

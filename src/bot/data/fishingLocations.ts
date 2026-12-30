@@ -178,6 +178,20 @@ export const FISHING_LOCATIONS: FishingLocation[] = (
     ] as FishingLocation[]
 ).map(withCampCook);
 
+if (process.env.RS2B0T_TARGET === 'nextgen') {
+    FISHING_LOCATIONS.push({
+        name: 'Al Kharid',
+        spot: new Tile(3269, 3149, 0),
+        bankStand: new Tile(...BANK_STAND_COORDINATES.alKharid),
+        boothName: 'Bank booth',
+        boothOp: 'Use-quickly',
+        verified: true,
+        campRadius: 4,
+        sweep: [new Tile(3269, 3149, 0)],
+        resources: ['shrimp', 'anchovies', 'sardine', 'herring']
+    });
+}
+
 export const FISHING_LOCATION_OPTIONS = locationOptions(FISHING_LOCATIONS);
 
 /** @deprecated Use FISHING_LOCATION_OPTIONS */

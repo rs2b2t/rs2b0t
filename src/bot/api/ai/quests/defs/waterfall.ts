@@ -1363,6 +1363,7 @@ export const waterfall: QuestModule = {
     tools: ['glarial', 'a key', 'rope', 'book on baxtorian', 'air rune', 'earth rune', 'water rune', 'coins'],
     ownsInventory: true,
     readStage: readWaterfallStage,
+    travelArea: waterfallArea,
     sustain: { foods: ['Cake', 'Bread', 'Chocolate slice'], eatBelowHp: 1 },
     decide
 };
