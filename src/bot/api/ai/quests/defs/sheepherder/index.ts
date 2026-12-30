@@ -9,6 +9,7 @@ import {
     BONES_OBJ,
     FEED,
     FEED_OBJ,
+    GATE_OUTSIDE,
     HALGRIVE,
     JACKET,
     JACKET_OBJ,
@@ -16,6 +17,7 @@ import {
     PROD,
     PROD_OBJ,
     SHEEP,
+    SHEEP_SPAWN,
     TROUSERS,
     TROUSERS_OBJ,
     type SheepIndex
@@ -42,7 +44,7 @@ function armed(snap: QuestSnapshot): QuestStep | null {
     if (wearing(snap, PROD_OBJ)) {
         return null;
     }
-    return custom(`fetch the ${PROD} from the barn`, log => fetchProd(log));
+    return custom(`fetch the ${PROD} from the barn`, log => fetchProd(log), GATE_OUTSIDE);
 }
 
 function nextSheep(snap: QuestSnapshot): SheepIndex | null {
@@ -73,7 +75,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (suit) { return suit; }
     // Why: the remains are already in hand, so the prod and the feed cannot block the burn.
     if (held(snap, BONES_OBJ[n]) > 0) {
-        return custom(`incinerate the remains of sheep ${n}`, log => incinerate(n, log));
+        return custom(`incinerate the remains of sheep ${n}`, log => incinerate(n, log), GATE_OUTSIDE);
     }
 
     const prod = armed(snap);
@@ -81,7 +83,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
     // Why: the feed is untradeable and never consumed, so one is enough, and Halgrive hands out another whenever the pack has none.
     if (held(snap, FEED_OBJ) === 0) { return talkTo(HALGRIVE); }
 
-    return custom(`herd and kill sheep ${n}`, log => penAndKill(n, log));
+    return custom(`herd and kill sheep ${n}`, log => penAndKill(n, log), SHEEP_SPAWN[n]);
 }
 
 export const sheepherder: QuestModule = {

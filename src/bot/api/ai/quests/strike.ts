@@ -56,7 +56,7 @@ export function prepareStrikeStaff(snap: QuestSnapshot, keep: readonly string[] 
     if (banked) return { kind: 'withdraw', items: [{ name: banked, qty: 1 }] };
     if (short > 0) return { kind: 'withdraw', items: [{ name: 'Coins', qty: short }] };
     const staves = elements.map(({ rune }) => `Staff of ${rune.split(' ')[0]!.toLowerCase()}`);
-    return { kind: 'custom', name: 'buy a Strike staff from Zaff', run: async log => {
+    return { kind: 'custom', name: 'buy a Strike staff from Zaff', at: ZAFF.anchor, run: async log => {
         if (!(await Traversal.walkResilient(ZAFF.anchor, { radius: 3, attempts: 3, timeoutMs: 120_000, log })) || !(await Shop.open(ZAFF.npc))) return false;
         try {
             for (const staff of staves) {

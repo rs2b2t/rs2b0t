@@ -30,7 +30,7 @@ function sourceItem(snap: QuestSnapshot, item: string): QuestStep {
     if (banked > 0) return { kind: 'withdraw', items: [{ name: item, ...(item === 'Cabbage' ? { id: CABBAGE } : {}), qty: 1 }] };
     if (item === IRON_CHAINBODY) return { kind: 'buy', item, qty: 1, shop: { npc: 'Wayne', anchor: new Tile(2973, 3312, 0) }, estGp: 300 };
     if (item === BRONZE_MED_HELM) return { kind: 'buy', item, qty: 1, shop: { npc: 'Peksa', anchor: new Tile(3076, 3429, 0) }, estGp: 50 };
-    return customStep('pick cabbage', pickCabbage);
+    return customStep('pick cabbage', pickCabbage, CABBAGE_FIELD);
 }
 
 async function readStage(): Promise<number | undefined> {
@@ -56,7 +56,8 @@ export function decide(snap: QuestSnapshot): QuestStep {
         if (!worn(snap, item)) return has(snap, item) ? { kind: 'equip', item } : sourceItem(snap, item);
     }
     if (!(snap.invIds ? (snap.invIds.get(CABBAGE) ?? 0) > 0 : has(snap, 'Cabbage'))) return sourceItem(snap, 'Cabbage');
-    return { kind: 'custom', name: snap.stage === 1 ? 'listen at the grill' : 'sabotage the potion', run: log => infiltrate(log, snap.stage === 1) };
+    const listen = snap.stage === 1;
+    return customStep(listen ? 'listen at the grill' : 'sabotage the potion', log => infiltrate(log, listen), listen ? GRILL : HOLE);
 }
 
 async function infiltrate(log: (m: string) => void, listen: boolean): Promise<boolean> {

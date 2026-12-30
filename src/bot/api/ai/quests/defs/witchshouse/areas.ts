@@ -107,6 +107,11 @@ export function inShed(t: WorldTile | null | undefined): boolean {
     return within(t, 2934, 2937, 3459, 3467, 0);
 }
 
+/** Anywhere the witch's front door leads to: both floors, the cellar, the garden and the shed. */
+export function behindFrontDoor(t: WorldTile | null | undefined): boolean {
+    return within(t, 2900, 2937, 3459, 3478, 0) || within(t, 2900, 2937, 3459, 3478, 1) || within(t, 2890, 2937, 9860, 9880, 0);
+}
+
 /** The 4 porch tiles the mouse hole is reachable from. */
 export function inPorch(t: WorldTile | null | undefined): boolean {
     return within(t, 2901, 2902, 3466, 3467, 0);

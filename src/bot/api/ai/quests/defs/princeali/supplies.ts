@@ -117,7 +117,7 @@ export function nedStep(stop: NpcStop, what: string): QuestStep {
     if (nedOnVoyage(nedVoyageSeenAt, Date.now(), Quests.status('Dragon Slayer'))) {
         return waitStep(`Ned is hired for the Dragon Slayer voyage to Crandor and makes no ${what} until that ship sails; sail to Crandor in Dragon Slayer first, or bank a ${what}`);
     }
-    return customStep(`ask Ned for a ${what}`, log => askNed(stop, log));
+    return customStep(`ask Ned for a ${what}`, log => askNed(stop, log), stop.anchor);
 }
 
 export function hasAnyPickaxe(snap: QuestSnapshot): boolean {

@@ -1,8 +1,9 @@
 import { customStep as custom, talkTo, waitForJournal, waitStep } from '../../engine/questSteps.js';
+import type Tile from '../../../../../geometry/Tile.js';
 import { prepareStrikes, STRIKE_CASTS, STRIKE_RUNES } from '../../strike.js';
 import { questRecord } from '../../data/quests.js';
 import { bankedId, heldId, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
-import { FALADOR_WEST_BANK, BOY, EXPERIMENT_NAMES, FIRE_STAVES, SHOP_GP, THESSALIA, WH_NAME, WH_OBJ, WYDIN, ZAFF, inGarden, inShed } from './areas.js';
+import { FALADOR_WEST_BANK, BOY, EXPERIMENT_NAMES, FIRE_STAVES, SHOP_GP, THESSALIA, WH_NAME, WH_OBJ, WYDIN, ZAFF, inGarden, inShed, WH_TILE, behindFrontDoor } from './areas.js';
 import { fountainKey, killExperiment, takeBall, leaveGarden, WH_FOOD_RESERVE, WH_FOODS } from './garden.js';
 import { diaryWanted, dropStaleMagnet, fetchDiary, fetchMagnet, readDiary, takeDoorKey, unlockBackDoor } from './house.js';
 import { WH_STAGE, readWitchsHouseProgress } from './journal.js';
@@ -13,6 +14,11 @@ export { DiaryState, resetDiaryState } from './house.js';
 
 const STAFF_GP = 2000;
 const KEEP = ['door key', 'key', 'magnet', 'cheese', 'ball', 'diary', 'leather gloves', 'coins', ...STRIKE_RUNES, ...FIRE_STAVES.map(staff => staff.name.toLowerCase())];
+
+// Why: inside, a caught player loses the shed key, so only a leg that starts at the front door says where it is.
+function atTheDoor(snap: QuestSnapshot): Tile | undefined {
+    return behindFrontDoor(snap.tile) ? undefined : WH_TILE.POT;
+}
 
 function fireStaff(snap: QuestSnapshot): QuestStep | null {
     if ((snap.magic ?? 1) < 13 || FIRE_STAVES.some(staff => snap.wornIds?.has(staff.id) || snap.worn.has(staff.name.toLowerCase()))) return null;
@@ -63,10 +69,10 @@ export function decide(snap: QuestSnapshot): QuestStep {
     }
     // Why: every remaining step is behind the front door, whose `oploc1` reads the key out of the pack.
     if (heldId(snap, WH_OBJ.DOOR_KEY) === 0) {
-        return custom("look under the witch's flower pot for the door key", takeDoorKey);
+        return custom("look under the witch's flower pot for the door key", takeDoorKey, WH_TILE.POT);
     }
     if (stage >= WH_STAGE.DEFEATED) {
-        return custom('take the ball from the shed', takeBall);
+        return custom('take the ball from the shed', takeBall, atTheDoor(snap));
     }
 
     if (stage === WH_STAGE.STARTED || stage === WH_STAGE.FOUND_MAGNET) {
@@ -83,7 +89,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
             if (bankedId(snap, WH_OBJ.MAGNET) > 0) {
                 return { kind: 'withdraw', items: [{ name: 'Magnet', id: WH_OBJ.MAGNET, qty: 1 }], bank: FALADOR_WEST_BANK };
             }
-            return custom('search the cellar cupboard for the magnet', fetchMagnet);
+            return custom('search the cellar cupboard for the magnet', fetchMagnet, atTheDoor(snap));
         }
         if (stage === WH_STAGE.STARTED) {
             return custom('drop the magnet the cupboard will not replace', dropStaleMagnet);
@@ -92,11 +98,11 @@ export function decide(snap: QuestSnapshot): QuestStep {
         if (heldId(snap, WH_OBJ.CHEESE) === 0) {
             return { kind: 'buy', item: WH_NAME.CHEESE, qty: 1, shop: WYDIN, estGp: SHOP_GP };
         }
-        return custom('lure the mouse and fit the magnet', unlockBackDoor);
+        return custom('lure the mouse and fit the magnet', unlockBackDoor, atTheDoor(snap));
     }
 
     if (heldId(snap, WH_OBJ.SHED_KEY) > 0 || inShed(snap.tile)) {
-        return custom('unlock the shed and kill the experiment', killExperiment);
+        return custom('unlock the shed and kill the experiment', killExperiment, atTheDoor(snap));
     }
     if (!snap.bankKnown || bankedId(snap, WH_OBJ.SHED_KEY) > 0) {
         if (inGarden(snap.tile)) return custom('leave the garden safely to recover the shed key', leaveGarden);
@@ -106,10 +112,10 @@ export function decide(snap: QuestSnapshot): QuestStep {
     // Why: the diary is read before the first garden trip and never while carrying a shed key, since the walk back through the garden is where that key is lost.
     if (diaryWanted()) {
         return heldId(snap, WH_OBJ.DIARY) > 0
-            ? custom("read the witch's diary so a catch cannot relock the back door", readDiary)
-            : custom("take the witch's diary from the bedroom", fetchDiary);
+            ? custom("read the witch's diary so a catch cannot relock the back door", readDiary, atTheDoor(snap))
+            : custom("take the witch's diary from the bedroom", fetchDiary, atTheDoor(snap));
     }
-    return custom('check the garden fountain for the shed key', fountainKey);
+    return custom('check the garden fountain for the shed key', fountainKey, atTheDoor(snap));
 }
 
 function wearingGloves(snap: QuestSnapshot): boolean {

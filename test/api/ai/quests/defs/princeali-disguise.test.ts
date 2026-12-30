@@ -127,6 +127,19 @@ describe('paste chain', () => {
     });
 });
 
+describe('what a bank trip put away is fetched again', () => {
+    test('banked ashes come out for the paste', () => {
+        const step = makeAshes(snap([[I.TINDERBOX.id, 1]], [[I.ASHES.id, 1]]));
+        expect(step?.kind === 'withdraw' && step.items).toEqual([{ name: 'Ashes', id: I.ASHES.id, qty: 1 }]);
+        expect(makeAshes(snap([], [[I.ASHES.id, 1]]))?.kind).toBe('withdraw');
+    });
+
+    test('banked dye comes out for the wig', () => {
+        const step = makeBlondWig(snap([[I.PLAIN_WIG.id, 1]], [[I.YELLOW_DYE.id, 1]]));
+        expect(step?.kind === 'withdraw' && step.items).toEqual([{ name: 'Yellow dye', id: I.YELLOW_DYE.id, qty: 1 }]);
+    });
+});
+
 describe('skirt and shears', () => {
     test('no skirt -> buy at Thessalia', () => {
         const step = sourcePinkSkirt(snap());

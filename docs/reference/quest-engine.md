@@ -122,10 +122,10 @@ Quests that can start run first, in queue order. When none can, the engine prepa
 (`nextToPrepare` in `engine/queue.ts`), because its reward often covers a level another quest waits for.
 
 [`QuestEngine`](../../src/bot/api/ai/quests/engine/QuestEngine.ts) runs quests in order,
-tracking `parked`, `parkCounts`, and `parkedReasons`. A quest that stops making
-progress is **parked with a reason** and the queue moves on, rather than looping on a
-step that cannot advance. `ProgressWatchdog` ([`engine/watchdog.ts`](../../src/bot/api/ai/quests/engine/watchdog.ts))
-is what notices.
+or [side by side](quest-same-area.md) for ticked areas, tracking `parked`, `parkCounts`,
+and `parkedReasons`. A quest that stops making progress is **parked with a reason** and the
+queue moves on, rather than looping on a step that cannot advance. `ProgressWatchdog`
+([`engine/watchdog.ts`](../../src/bot/api/ai/quests/engine/watchdog.ts)) is what notices.
 
 Combat XP also counts as progress. A cooperative fight can yield between hits
 without spending its failure budget. After 60 seconds in combat with no XP gain,

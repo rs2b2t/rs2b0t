@@ -123,7 +123,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
             if (!haveKey(snap) || !disguiseComplete(snap)) {
                 return waitStep('every prep leg is satisfied but the disguise or key is not in the pack');
             }
-            return customStep('show Leela the disguise and collect the key', leelaHandover);
+            return customStep('show Leela the disguise and collect the key', leelaHandover, LEELA_STOP.anchor);
         }
 
         // Dying here drops the untradeable quest items, so the prep legs run at these stages too and rebuild the disguise.

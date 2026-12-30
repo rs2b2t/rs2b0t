@@ -29,14 +29,14 @@ const MONTAI: NpcStop = {
 };
 
 const LEAVE = custom('walk out of the Khazard stronghold', leaveStronghold);
-const TAKE_ORB = custom("search the Khazard chest for the gnomes' orb", takeTheOrb);
-const KILL_WARLORD = custom('kill the Khazard warlord for the last two orbs', killTheWarlord);
+const TAKE_ORB = custom("search the Khazard chest for the gnomes' orb", takeTheOrb, TG_TILE.WALL_STAND);
+const KILL_WARLORD = custom('kill the Khazard warlord for the last two orbs', killTheWarlord, TG_TILE.WARLORD);
 
 function logsLeg(snap: QuestSnapshot): QuestStep {
     if (held(snap, TG_ITEM.LOGS) >= LOGS_WANTED) {
         return talkTo(MONTAI);
     }
-    return sourceAxe(snap) ?? custom(`chop ${LOGS_WANTED} logs on the battlefield`, chopLogs);
+    return sourceAxe(snap) ?? custom(`chop ${LOGS_WANTED} logs on the battlefield`, chopLogs, TG_TILE.TREES);
 }
 
 const CEREMONY_RANGE = 12;
@@ -68,7 +68,7 @@ function stageStep(snap: QuestSnapshot, stage: number): QuestStep {
         case TG_STAGE.SPOKEN_MONTAI:
             return logsLeg(snap);
         case TG_STAGE.FINDING_TRACKERS:
-            return custom('fire the gnome ballista at the stronghold', fireBallista);
+            return custom('fire the gnome ballista at the stronghold', fireBallista, TG_TILE.BALLISTA_STAND);
         case TG_STAGE.BALLISTA_FIRED:
             return TAKE_ORB;
         case TG_STAGE.RETRIEVED_ORB:

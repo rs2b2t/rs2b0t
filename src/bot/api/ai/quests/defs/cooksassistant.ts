@@ -119,7 +119,7 @@ export function gatherFlour(snap: QuestSnapshot): QuestStep {
     if (!snap.inv.has('grain')) {
         return { kind: 'pickLoc', loc: 'Wheat', op: 'Pick', item: 'Grain', anchor: WHEAT_FIELD };
     }
-    return customStep('mill flour', millFlour);
+    return customStep('mill flour', millFlour, MILL_BASE);
 }
 
 export function gatherMilk(snap: QuestSnapshot): QuestStep {

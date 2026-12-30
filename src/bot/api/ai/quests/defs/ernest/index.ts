@@ -12,13 +12,13 @@ import { heldId, kit } from './supplies.js';
 /** The next of tube, oil can, gauge that is still outstanding. */
 function parts(snap: QuestSnapshot): QuestStep {
     if (heldId(snap, EC_ID.RUBBER_TUBE) === 0) {
-        return customStep('fetch the rubber tube', fetchRubberTube);
+        return customStep('fetch the rubber tube', fetchRubberTube, EC_TILE.COMPOST_STAND);
     }
     if (heldId(snap, EC_ID.OIL_CAN) === 0) {
-        return customStep('fetch the oil can', fetchOilCan);
+        return customStep('fetch the oil can', fetchOilCan, EC_TILE.BOOKCASE_STAND);
     }
     if (heldId(snap, EC_ID.PRESSURE_GAUGE) === 0) {
-        return customStep('fetch the pressure gauge', fetchPressureGauge);
+        return customStep('fetch the pressure gauge', fetchPressureGauge, EC_TILE.FOUNTAIN_STAND);
     }
     return talk(ODDENSTEIN);
 }
