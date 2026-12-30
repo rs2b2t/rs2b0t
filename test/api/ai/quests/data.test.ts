@@ -39,8 +39,8 @@ test('item kinds are valid and quantities positive', () => {
     }
 });
 
-test('the dataset covers all 63 journal quests', () => {
-    expect(QUESTS.length).toBe(63);
+test('the dataset covers all 64 journal quests', () => {
+    expect(QUESTS.length).toBe(64);
 });
 
 test('blurite is a quest rock, and never a GatheringBot option', () => {
@@ -59,6 +59,8 @@ test("the knight's sword requires Mining and Cooking 10 and acquires its items",
 
 test('levels that only a journal lists train nobody', () => {
     const skills = (id: string) => (QUESTS.find(q => q.id === id)!.requirements.skills ?? []).map(s => s.skill);
+    // Haunted Mine: its carts, lift and crystal ask for no Agility or Crafting level.
+    expect(skills('hauntedmine')).toEqual([]);
     // Observatory Quest: no script reads Crafting. Tai Bwo Wannai Trio: no script reads the player's Agility.
     expect(skills('itgronigen')).toEqual([]);
     expect(skills('tbwt')).toEqual(['cooking', 'fishing']);
