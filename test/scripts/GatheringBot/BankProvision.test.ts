@@ -24,7 +24,7 @@ function fixture() {
     const pack = new Map<string, number>();
     const state = { open: false, ready: true, close: true, full: false, stock: true };
     spyOn(bot, 'log').mockImplementation(() => {});
-    spyOn(Inventory, 'count').mockImplementation(name => pack.get(name) ?? 0);
+    spyOn(Inventory, 'count').mockImplementation(name => pack.get(String(name)) ?? 0);
     spyOn(Inventory, 'isFull').mockImplementation(() => state.full);
     spyOn(Bank, 'isOpen').mockImplementation(() => state.open);
     spyOn(Bank, 'loaded').mockImplementation(() => state.ready);
@@ -156,6 +156,7 @@ test('trip coins top up only the missing amount and stay out of deposits', async
     pack.set('Coins', 40);
     spyOn(Bank, 'count').mockReturnValue(1000);
     const withdraw = spyOn(Bank, 'withdrawX').mockImplementation(async (name, amount) => {
+        if (typeof name !== 'string') return false;
         pack.set(name, (pack.get(name) ?? 0) + amount);
         return true;
     });

@@ -1,12 +1,17 @@
 import { itemName } from '#/bot/data/itemName.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { reader } from '../../../../../adapter/ClientAdapter.js';
+import { foodCount, foodForms } from '../../../../combat/food.js';
+import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
+import { Skills } from '../../../../skills/Skills.js';
+import { Sustain } from '../../../../sustain/Sustain.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Game } from '../../../../game/Game.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
+import type { CustomStepProgress } from '../../engine/types.js';
 import { SV_ITEM, SV_LOC, SV_TILE } from './areas.js';
 import { AH_ZA_RHOON_FINDS, type AhZaRhoonFind } from './finds.js';
 import { clearBoxes, driveUntil, heldId, here, locNear, promptLoc, settleScene, useOnLoc, type LocPrompt } from './scene.js';
@@ -18,6 +23,7 @@ const YES_CORPSE = ['Yes, I may find something else on the corpse.'];
 const YES_PATH = ["Yes, I'll follow the path."];
 const YES_READ = ['Yes please.'];
 const YES_WRIGGLE = ["Yes, I'll wriggle through."];
+const JUNGLE_HP_RESERVE = 10;
 
 function inCaves(): boolean {
     const area = here();
@@ -208,6 +214,7 @@ async function searchForFind(find: AhZaRhoonFind, spot: Omit<LocPrompt, 'expect'
         return false;
     }
     const mark = GameMessages.mark();
+    const foods = find === AH_ZA_RHOON_FINDS.CORPSE ? foodNames().flatMap(foodForms) : null;
     let nothing = false;
     const found = (): boolean => heldId(find.item.id) > 0;
     await promptLoc(
@@ -215,7 +222,7 @@ async function searchForFind(find: AhZaRhoonFind, spot: Omit<LocPrompt, 'expect'
             ...spot,
             expect: () => {
                 nothing ||= GameMessages.sawSince(mark, find.nothing) || ChatDialog.texts().some(text => find.nothing.test(text));
-                return found() || nothing;
+                return found() || nothing || (foods !== null && Game.inCombat() && foodCount(Inventory.items(), foods) === 0);
             }
         },
         log
@@ -253,14 +260,41 @@ export function readScroll(itemId: number): (log: (m: string) => void) => Promis
     };
 }
 
+async function recoverBeforeWaterfall(log: (m: string) => void, progress: CustomStepProgress): Promise<boolean> {
+    const base = Skills.level('hitpoints');
+    const fallDamage = Math.floor(base * 30 / 100) + 3;
+    const target = Math.min(base, fallDamage + JUNGLE_HP_RESERVE);
+    let hp = Skills.effective('hitpoints');
+    while (hp > 0 && hp < target && !Game.inCombat()) {
+        if (EventSignal.pending()) return false;
+        await Sustain.run();
+        const changed = () => EventSignal.pending() || Game.inCombat() || Skills.effective('hitpoints') !== hp;
+        if (!changed()) {
+            log(`resting at ${hp} HP before the waterfall`);
+            await Execution.delayUntil(changed, 90_000);
+        }
+        if (EventSignal.pending()) {
+            progress.interruptedHealHp = hp;
+            return false;
+        }
+        const next = Skills.effective('hitpoints');
+        if (next <= hp) return next > 0 && Game.inCombat();
+        Execution.noteProgress();
+        progress.progressAt = Date.now();
+        hp = next;
+    }
+    return hp > 0 && !EventSignal.pending();
+}
+
 /** The waterfall path is the repeatable way out; the raft is a one-shot. */
-export async function leaveAhZaRhoon(log: (m: string) => void): Promise<boolean> {
+export async function leaveAhZaRhoon(log: (m: string) => void, progress: CustomStepProgress = {}): Promise<boolean> {
     if (!inCaves()) {
         return true;
     }
     if (!(await crossCaveIn('ahZaRhoonNorth', log))) {
         return false;
     }
+    if (!(await recoverBeforeWaterfall(log, progress))) return false;
     const ok = await promptLoc(
         {
             name: SV_LOC.WATERFALL_ROCKS,

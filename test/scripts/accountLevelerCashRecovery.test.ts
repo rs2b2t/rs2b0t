@@ -1,4 +1,13 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
+import { BANK_SLOTS } from '#/bot/api/ai/quests/engine/room.js';
+import { Shop } from '#/bot/api/shop/Shop.js';
+import Tile from '#/bot/geometry/Tile.js';
+import { reader, type InvItemSnapshot } from '#/bot/adapter/ClientAdapter.js';
+import { resetLiveCatalog } from '#/bot/api/market/catalog.js';
+import Alcher from '#/bot/scripts/Alcher/Alcher.js';
+import { customAlchItem, selectedAlchItems } from '#/bot/api/magic/alchemy.js';
+import GeneralStoreJunkSeller from '#/bot/scripts/GeneralStoreJunkSeller/GeneralStoreJunkSeller.js';
+import { builtins } from '#/bot/scripts/builtins.js';
 import AccountLeveler from '#/bot/scripts/AccountLeveler/AccountLeveler.js';
 import { cashDecision, cashSaleItem, emptyMemory, enabledSkills } from '#/bot/scripts/AccountLeveler/planner.js';
 import { dragonArmourTrip as trip } from '#/bot/runtime/WorldSwitch.js';
@@ -11,7 +20,7 @@ import { RecoveryHints } from '#/bot/runtime/RecoveryHints.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { ScriptRegistry } from '#/bot/runtime/ScriptRegistry.js';
 
-afterEach(() => { mock.restore(); RecoveryHints.clear(); });
+afterEach(() => { mock.restore(); RecoveryHints.clear(); resetLiveCatalog(); });
 
 function setup(level: number) {
     const bot = new AccountLeveler();
@@ -42,6 +51,261 @@ function setup(level: number) {
     const start = spyOn(bot['activity'], 'start').mockResolvedValue();
     return { bot, s, start, saved: () => JSON.parse(saved), seed: (value: object) => { saved = JSON.stringify(value); } };
 }
+
+function junkBank(ids: number[], slots = ids.length) {
+    const { bot, s } = setup(55);
+    const port = bot['supplies'];
+    const pack: InvItemSnapshot[] = [];
+    const rows = Array.from({ length: slots }, (_, slot) => {
+        const id = ids[slot] ?? 10000 + slot;
+        const name = [62, 851].includes(id) ? 'Maple longbow' : [1673, 1692].includes(id) ? 'Gold amulet' : 'Item ' + id;
+        s.stock['#' + id] = s.bankStock['#' + id] = 12;
+        return { id, name, count: 12, slot, ops: [], comId: 5382 };
+    });
+    spyOn(Game, 'tile').mockReturnValue(new Tile(3184, 3436));
+    spyOn(reader, 'objCatalog').mockReturnValue(rows.flatMap(({ id, name }) => {
+        const base = { id, name, cost: 100, members: false, equippable: false, stackable: false, certlink: -1, certtemplate: -1 };
+        return [base, { ...base, id: id + 1, stackable: true, certlink: id, certtemplate: 799 }];
+    }));
+    spyOn(reader, 'bankComId').mockReturnValue(5382);
+    spyOn(reader, 'bankSideSnapshotReady').mockReturnValue(true);
+    spyOn(reader, 'bankSideItems').mockReturnValue(pack);
+    spyOn(Bank, 'ready').mockReturnValue(true);
+    spyOn(Bank, 'backpackReady').mockResolvedValue(true);
+    spyOn(Bank, 'items').mockReturnValue(rows);
+    const withdraw = spyOn(Bank, 'withdrawXById').mockImplementation(async (id, count, note) => {
+        pack.push({ ...rows.find(row => row.id === id)!, id: note!, count, noted: true });
+        return true;
+    });
+    spyOn(port, 'shop').mockResolvedValue(true);
+    spyOn(port, 'closeShop').mockResolvedValue();
+    const sell = spyOn(Shop, 'sell').mockImplementation(async (name, n, pick) => {
+        const item = pack.find(i => i.name === name && pick?.(i));
+        if (!item) return 0;
+        const qty = Math.min(n, item.count);
+        item.count -= qty;
+        return qty;
+    });
+    const normal = bot['enactDecision'] = mock(async () => {});
+    return { bot, s, port, withdraw, sell, normal, pack };
+}
+
+function standaloneSeller(ids: number[]) {
+    const meta = builtins.find(script => script.name === 'GeneralStoreJunkSeller');
+    if (!meta) throw new Error('GeneralStoreJunkSeller missing from the built-in catalog');
+    expect(meta.category).toBe('Utility');
+    const seller = meta.create();
+    if (!(seller instanceof GeneralStoreJunkSeller)) throw new Error('Unexpected seller');
+    const { port, withdraw, sell, pack } = junkBank(ids);
+    Object.assign(seller, { supplies: port });
+    const finished = mock((_reason: string) => {});
+    seller.bindFinish(finished);
+    seller.bindLog(() => {});
+    const deposited: number[] = [];
+    spyOn(Bank, 'depositAllMatching').mockImplementation(async match => {
+        for (const row of pack) {
+            if (!row.count || !match(row.name ?? '', row.id)) continue;
+            deposited.push(row.id);
+            row.count = 0;
+        }
+    });
+    const run = async () => {
+        await seller.onStart?.();
+        for (let i = 0; i < 5 && !finished.mock.calls.length; i++) await seller.loop();
+    };
+    return { run, port, withdraw, sell, pack, deposited, finished };
+}
+
+test('standalone seller banks the proceeds and stops without a GP or bank capacity trigger', async () => {
+    const { run, port, withdraw, sell, pack, deposited, finished } = standaloneSeller([62, 1635, 851, 66, 70, 1637, 1704]);
+    spyOn(port, 'closeShop').mockImplementation(async () => {
+        pack.push({ id: 995, name: 'Coins', count: 240, slot: 0, comId: 5064, ops: [] });
+        spyOn(Bank, 'items').mockReturnValue([]);
+    });
+    await run();
+    expect(withdraw.mock.calls.map(([id]) => id).sort((a, b) => a - b)).toEqual([62, 1635]);
+    expect(sell).toHaveBeenCalledTimes(2);
+    expect(port.walk).toHaveBeenCalledWith(expect.objectContaining({ x: 3218 }));
+    expect(port.bank).toHaveBeenCalledTimes(2);
+    expect(deposited).toEqual([995]);
+    expect(finished).toHaveBeenCalledTimes(1);
+});
+
+test('standalone seller returns refused notes to the bank without repeating the sale', async () => {
+    const { run, port, sell, deposited, finished } = standaloneSeller([62]);
+    sell.mockResolvedValue(0);
+    await run();
+    expect(port.closeShop).toHaveBeenCalledTimes(1);
+    expect(port.bank).toHaveBeenCalledTimes(2);
+    expect(sell).toHaveBeenCalledTimes(1);
+    expect(deposited).toEqual([63]);
+    expect(finished).toHaveBeenCalledWith(expect.stringContaining('incomplete'));
+});
+
+test('standalone seller retries the return bank after a shop interruption without reselling', async () => {
+    const { run, port, sell, deposited, finished } = standaloneSeller([62]);
+    sell.mockRejectedValueOnce(new Error('Shop closed'));
+    spyOn(port, 'bank').mockResolvedValueOnce(true).mockResolvedValueOnce(false).mockResolvedValue(true);
+    await run();
+    expect(port.bank).toHaveBeenCalledTimes(3);
+    expect(port.closeShop).toHaveBeenCalledTimes(1);
+    expect(sell).toHaveBeenCalledTimes(1);
+    expect(deposited).toEqual([63]);
+    expect(finished).toHaveBeenCalledWith(expect.stringContaining('incomplete'));
+});
+
+test('standalone seller stops at the bank when only protected items are present', async () => {
+    const { run, port, withdraw, finished } = standaloneSeller([851, 66, 70, 1637, 1704]);
+    await run();
+    expect(withdraw).not.toHaveBeenCalled();
+    expect(port.walk).not.toHaveBeenCalled();
+    expect(port.deposit).not.toHaveBeenCalled();
+    expect(finished).toHaveBeenCalledWith(expect.stringContaining('No eligible'));
+});
+
+test('a GP refill sells only exact notes of plain gold jewellery and unstrung bows below yew', async () => {
+    const junk = [48, 50, 54, 56, 58, 60, 62, 64, 1635, 1654, 1673, 1692];
+    const { bot, port, withdraw, sell, normal, pack } = junkBank([...junk, 851, 66, 68, 70, 72, 1637, 1694, 1704, 2357]);
+    await bot['selectAndStart']();
+    expect(withdraw.mock.calls.map(([id]) => id).sort((a, b) => a - b)).toEqual(junk);
+    for (const id of junk) expect(withdraw).toHaveBeenCalledWith(id, 12, id + 1);
+    expect(port.walk).toHaveBeenCalledWith(expect.objectContaining({ x: 3218 }));
+    expect(sell).toHaveBeenCalledTimes(junk.length);
+    expect(pack.every(i => i.count === 0)).toBe(true);
+    expect(port.closeShop).toHaveBeenCalled();
+    expect(normal).not.toHaveBeenCalled();
+});
+
+test.each([8, 9])('a funded account with %i free bank slots keeps queued supplies and its objective', async free => {
+    const { bot, s, withdraw, sell } = junkBank([62, 1635], BANK_SLOTS - free);
+    s.stock.coins = s.bankStock.coins = 200000;
+    bot['session'].memory.objective = 'crafting';
+    bot['pendingPlans'] = [{ id: 'keep-ring', objective: 'crafting', script: 'Test', settings: {}, label: 'Test', needs: [{ item: 'Gold ring', id: 1635, count: 1 }] }];
+    await bot['selectAndStart']();
+    expect(sell).toHaveBeenCalledTimes(free === 8 ? 1 : 0);
+    expect(withdraw).not.toHaveBeenCalledWith(1635, 12, 1636);
+    expect(bot['session'].memory.objective).toBe('crafting');
+    if (free === 8) expect(bot['pendingPlans']).toHaveLength(1);
+});
+
+test('cash alchemy takes priority and a refused junk sale backs off and returns the notes to the bank', async () => {
+    const { bot, s, port, sell, normal } = junkBank([62]);
+    s.levels.magic = 55;
+    Object.assign(s.stock, { 'staff of fire': 1, 'nature rune': 10, 'rune dagger': 1 });
+    s.bankStock['rune dagger'] = 1;
+    await bot['selectAndStart']();
+    expect(normal).toHaveBeenCalledWith(expect.objectContaining({ plan: expect.objectContaining({ script: 'Alcher' }) }), s);
+    expect(sell).not.toHaveBeenCalled();
+    s.stock['nature rune'] = 0;
+    sell.mockResolvedValue(0);
+    await bot['selectAndStart']();
+    expect(sell).toHaveBeenCalledTimes(1);
+    expect(port.closeShop).toHaveBeenCalled();
+    mock.clearAllMocks();
+    bot['load']();
+    await bot['selectAndStart']();
+    expect(port.deposit).toHaveBeenCalled();
+    expect(sell).not.toHaveBeenCalled();
+    expect(normal).toHaveBeenCalled();
+});
+
+test('an unconfirmed note withdrawal never leaves for the shop', async () => {
+    const { bot, withdraw, port, sell } = junkBank([62, 1635]);
+    withdraw.mockResolvedValue(false);
+    await bot['selectAndStart']();
+    expect(withdraw).toHaveBeenCalled();
+    expect(port.walk).not.toHaveBeenCalled();
+    expect(sell).not.toHaveBeenCalled();
+});
+
+test('a full bank can free a junk slot before depositing a new item', async () => {
+    const { bot, pack, sell, port } = junkBank([62], BANK_SLOTS);
+    pack.push({ id: 1513, name: 'Magic logs', count: 1, slot: 0, comId: 5064, ops: [] });
+    await bot['selectAndStart']();
+    expect(port.deposit).not.toHaveBeenCalled();
+    expect(sell).toHaveBeenCalledTimes(1);
+    expect(pack[0].count).toBe(1);
+});
+
+function alchBank(items: Record<string, number>) {
+    const state = setup(55);
+    const { s } = state;
+    spyOn(reader, 'objCatalog').mockReturnValue([{ id: 556, name: 'Air rune', cost: 4, stackable: true, members: false, equippable: false, certlink: -1, certtemplate: -1 }]);
+    s.levels.magic = 55;
+    Object.assign(s.bankStock, { 'nature rune': 50, 'staff of fire': 1, 'air rune': 2500, '#556': 2500 });
+    for (const [key, count] of Object.entries(items)) {
+        const item = customAlchItem(key)!;
+        s.bankStock['#' + item.id] = count;
+        const name = item.name.toLowerCase();
+        s.bankStock[name] = (s.bankStock[name] ?? 0) + count;
+    }
+    Object.assign(s.stock, s.bankStock);
+    return state;
+}
+
+test.each([
+    'steel_platebody', 'black_platebody', 'mithril_platebody', 'adamant_platebody',
+    'yew_longbow', 'magic_longbow', 'dragonhide_body', 'blue_dragonhide_body', 'red_dragonhide_body',
+    'battlestaff', 'earth_battlestaff', 'air_battlestaff', 'fire_battlestaff', 'water_battlestaff',
+    'rune_dagger', 'rune_2h_sword', 'rune_med_helm', 'rune_sq_shield'
+])('cash recovery targets only the banked %s', key => {
+    const { s } = alchBank({ [key]: 2, black_dragonhide_body: 20, rune_platebody: 20 });
+    const decision = cashDecision(s, emptyMemory());
+    if (decision.kind !== 'activity') throw new Error('Expected an alch plan');
+    const { plan } = decision;
+    expect(plan).toMatchObject({ script: 'Alcher', objective: 'economy', settings: { alchs: 2, spell: 'High', useFireRunes: false } });
+    expect(selectedAlchItems(plan.settings.items as string[], String(plan.settings.customItem))).toEqual([customAlchItem(key)!]);
+});
+
+test('cash recovery skips protected gear, cheap items, unstrung bows and carried items', () => {
+    const { s } = alchBank({ black_dragonhide_body: 12, black_dragonhide_chaps: 5, rune_scimitar: 5, rune_platebody: 2,
+        rune_platelegs: 3, rune_full_helm: 3, rune_kiteshield: 2, rune_axe: 3, rune_pickaxe: 8, rune_platebody_gold: 1,
+        lava_battlestaff: 2, iron_platebody: 20 });
+    Object.assign(s.stock, { 'rune dagger': 1, '#1213': 1 });
+    Object.assign(s.bankStock, { '#70': 30, 'magic longbow': 30 });
+    s.seersWorld = true;
+    expect(cashDecision(s, emptyMemory())).toMatchObject({ plan: { script: 'MarketSeller' } });
+});
+
+test('alchs richest first before a market trip, skipping individual failed items and stopping at the GP goal', async () => {
+    const { s, bot } = alchBank({ rune_2h_sword: 40, yew_longbow: 300 });
+    const visit = spyOn(trip, 'visit').mockReturnValue(true);
+    const start = bot['startPlannedActivity'] = mock(async () => {});
+    await bot['selectAndStart']();
+    expect(visit).not.toHaveBeenCalled();
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ settings: expect.objectContaining({ items: ['rune_2h_sword'], alchs: 24 }) }), s);
+    const memory = bot['session'].memory;
+    const decision = cashDecision(s, memory);
+    if (decision.kind !== 'activity') throw new Error('Expected an alch plan');
+    memory.cooldowns[decision.plan.id] = s.now + 60000;
+    expect(cashDecision(s, memory)).toMatchObject({ plan: { settings: { items: ['yew_longbow'], alchs: 50 } } });
+    s.stock.coins = 1000000;
+    expect(bot['reached'](decision.plan, s)).toBe(true);
+});
+
+test('uses complete casts only, preserving the last fire battlestaff and ending the batch before a second withdrawal', () => {
+    const { bot, s } = alchBank({ fire_battlestaff: 3, steel_platebody: 10 });
+    s.stock['staff of fire'] = s.bankStock['staff of fire'] = 0;
+    const decision = cashDecision(s, emptyMemory());
+    if (decision.kind !== 'activity') throw new Error('Expected an alch plan');
+    expect(decision.plan).toMatchObject({ script: 'Alcher', settings: { items: ['fire_battlestaff'], alchs: 2 } });
+    const child = bot['activity'].child = new Alcher();
+    expect(bot['reached'](decision.plan, s)).toBe(false);
+    child.countAlch(customAlchItem('fire_battlestaff')!, 2);
+    expect(bot['reached'](decision.plan, s)).toBe(true);
+    s.stock['fire battlestaff'] = s.stock['#1393'] = s.bankStock['fire battlestaff'] = s.bankStock['#1393'] = 1;
+    expect(cashDecision(s, emptyMemory())).toMatchObject({ plan: { settings: { items: ['steel_platebody'] } } });
+    s.levels.attack = 1;
+    s.stock['fire rune'] = 14;
+    expect(cashDecision(s, emptyMemory())).toMatchObject({ plan: { settings: { useFireRunes: true, alchs: 2 } } });
+    s.seersWorld = true;
+    for (const [magic, fires, natures] of [[54, 5, 1], [55, 4, 1], [55, 5, 0]]) {
+        s.levels.magic = magic;
+        s.stock['fire rune'] = fires;
+        s.stock['nature rune'] = natures;
+        expect(cashDecision(s, emptyMemory())).toMatchObject({ plan: { script: 'MarketSeller' } });
+    }
+});
 
 test.each([
     { skill: 'mining', level: 70, item: 'Adamantite ore', script: 'Miner' },

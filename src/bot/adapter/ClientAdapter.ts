@@ -4,7 +4,7 @@ import Skill from '#/client/shell/Skill.js';
 import { ButtonType, ComponentType } from '#/client/config/IfType.js';
 import IfType from '#/client/config/IfType.js';
 import LocType from '#/client/config/LocType.js';
-import { resolveMultiloc } from '#/client/config/resolveMultiloc.js';
+import { resolveMultiloc, resolveMultinpc } from '#/client/config/resolveMultiloc.js';
 import ObjType from '#/client/config/ObjType.js';
 import CollisionMap, { BuildArea } from '#/client/dash3d/CollisionMap.js';
 import Model from '#/client/dash3d/Model.js';
@@ -60,6 +60,14 @@ function invState(comId: number): { generation: number; fullGeneration: number; 
     return raw?.invUpdateState.get(comId) ?? { generation: 0, fullGeneration: 0, transmitting: false };
 }
 
+function rememberBankSnapshots(): void {
+    if (!bankInventorySession) return;
+    for (const id of [bankInventorySession.mainComId, bankInventorySession.sideComId]) {
+        const state = invState(id);
+        previousBankGeneration.set(id, state.transmitting ? state.fullGeneration : state.generation);
+    }
+}
+
 function noteModalPacket(ptype: number): void {
     if (!raw) {
         bankInventorySession = null;
@@ -71,16 +79,7 @@ function noteModalPacket(ptype: number): void {
         previousBankGeneration.clear();
     }
     if (ptype === ServerProt.IF_CLOSE) {
-        if (bankInventorySession) {
-            previousBankGeneration.set(
-                bankInventorySession.mainComId,
-                invState(bankInventorySession.mainComId).generation
-            );
-            previousBankGeneration.set(
-                bankInventorySession.sideComId,
-                invState(bankInventorySession.sideComId).generation
-            );
-        }
+        rememberBankSnapshots();
         bankInventorySession = null;
         return;
     }
@@ -98,16 +97,7 @@ function noteModalPacket(ptype: number): void {
     ) {
         return;
     }
-    if (bankInventorySession) {
-        previousBankGeneration.set(
-            bankInventorySession.mainComId,
-            invState(bankInventorySession.mainComId).generation
-        );
-        previousBankGeneration.set(
-            bankInventorySession.sideComId,
-            invState(bankInventorySession.sideComId).generation
-        );
-    }
+    rememberBankSnapshots();
     const mainComId = findInvComponentIn(
         raw.mainModalId,
         com => (com.iop?.[0] ?? '').toLowerCase().includes('withdraw')
@@ -234,6 +224,7 @@ interface StatSnapshot {
 }
 
 export interface NpcSnapshot {
+    chatMessage?: string | null;
     index: number;
     id: number;
     anim: number;
@@ -253,6 +244,7 @@ export interface NpcSnapshot {
 }
 
 export interface PlayerSnapshot {
+    anim?: number;
     index: number;
     name: string | null;
     tile: WorldTile;
@@ -894,19 +886,22 @@ export const reader = {
                 continue;
             }
 
+            const type = npc.type && resolveMultinpc(npc.type, raw.var);
+            if (npc.type && !type) continue;
             const x = raw.mapBuildBaseX + (npc.x >> 7);
             const z = raw.mapBuildBaseZ + (npc.z >> 7);
             out.push({
                 index: raw.npcIds[i],
-                id: npc.type?.id ?? -1,
+                id: type?.id ?? -1,
                 anim: npc.primaryAnim,
-                name: npc.type?.name ?? null,
-                level: npc.type?.vislevel ?? -1,
-                size: npc.type?.size ?? 1,
+                chatMessage: npc.chatMessage,
+                name: type?.name ?? null,
+                level: type?.vislevel ?? -1,
+                size: type?.size ?? 1,
                 tile: { x, z, level: raw.minusedlevel },
-                networkTile: { x: raw.mapBuildBaseX + npc.routeX[0] + Math.floor((npc.type?.size ?? 1) / 2), z: raw.mapBuildBaseZ + npc.routeZ[0] + Math.floor((npc.type?.size ?? 1) / 2), level: raw.minusedlevel },
+                networkTile: { x: raw.mapBuildBaseX + npc.routeX[0] + Math.floor((type?.size ?? 1) / 2), z: raw.mapBuildBaseZ + npc.routeZ[0] + Math.floor((type?.size ?? 1) / 2), level: raw.minusedlevel },
                 distance: Math.max(Math.abs(x - px), Math.abs(z - pz)),
-                ops: npc.type?.op ?? [],
+                ops: type?.op ?? [],
                 inCombat: combatShowing(npc.combatCycle),
                 health: npc.health,
                 totalHealth: npc.totalHealth,
@@ -944,6 +939,7 @@ export const reader = {
             const z = raw.mapBuildBaseZ + (player.z >> 7);
             out.push({
                 index: raw.playerIds[i],
+                anim: player.primaryAnim,
                 name: player.name,
                 tile: { x, z, level: raw.minusedlevel },
                 distance: Math.max(Math.abs(x - px), Math.abs(z - pz)),
@@ -1383,6 +1379,9 @@ export const reader = {
         return raw?.localPlayer?.combatLevel ?? 0;
     },
 
+    loginBusy(): boolean {
+        return raw?.loginAttempt != null;
+    },
     /** The local player's body type from its appearance block: 0 male, 1 female; null before login. */
     selfGender(): number | null {
         return raw?.localPlayer?.gender ?? null;

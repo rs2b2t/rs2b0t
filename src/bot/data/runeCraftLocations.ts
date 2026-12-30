@@ -3,6 +3,7 @@ import Tile from '../geometry/Tile.js';
 export interface RuneRoute {
     rune: string;
     talisman: string;
+    talismanId: number;
     level: number;
     bank: string;
     ruins: Tile;
@@ -13,6 +14,7 @@ export const RUNES: Record<string, RuneRoute> = {
     'Air rune': {
         rune: 'Air rune',
         talisman: 'Air talisman',
+        talismanId: 1438,
         level: 1,
         bank: 'Falador East',
         ruins: new Tile(2983, 3288, 0)
@@ -20,6 +22,7 @@ export const RUNES: Record<string, RuneRoute> = {
     'Mind rune': {
         rune: 'Mind rune',
         talisman: 'Mind talisman',
+        talismanId: 1448,
         level: 2,
         bank: 'Edgeville',
         ruins: new Tile(2980, 3511, 0)
@@ -27,6 +30,7 @@ export const RUNES: Record<string, RuneRoute> = {
     'Water rune': {
         rune: 'Water rune',
         talisman: 'Water talisman',
+        talismanId: 1444,
         level: 5,
         bank: 'Draynor',
         ruins: new Tile(3182, 3162, 0)
@@ -34,6 +38,7 @@ export const RUNES: Record<string, RuneRoute> = {
     'Earth rune': {
         rune: 'Earth rune',
         talisman: 'Earth talisman',
+        talismanId: 1440,
         level: 9,
         bank: 'Varrock East',
         ruins: new Tile(3303, 3477, 0)
@@ -41,6 +46,7 @@ export const RUNES: Record<string, RuneRoute> = {
     'Fire rune': {
         rune: 'Fire rune',
         talisman: 'Fire talisman',
+        talismanId: 1442,
         level: 14,
         bank: 'Al Kharid',
         ruins: new Tile(3310, 3252, 0)
@@ -48,6 +54,7 @@ export const RUNES: Record<string, RuneRoute> = {
     'Body rune': {
         rune: 'Body rune',
         talisman: 'Body talisman',
+        talismanId: 1446,
         level: 20,
         bank: 'Edgeville',
         ruins: new Tile(3050, 3442, 0)
@@ -55,6 +62,7 @@ export const RUNES: Record<string, RuneRoute> = {
     'Cosmic rune': {
         rune: 'Cosmic rune',
         talisman: 'Cosmic talisman',
+        talismanId: 1454,
         level: 27,
         bank: 'Draynor',
         ruins: new Tile(3173, 9501, 0)
@@ -62,6 +70,7 @@ export const RUNES: Record<string, RuneRoute> = {
     'Chaos rune': {
         rune: 'Chaos rune',
         talisman: 'Chaos talisman',
+        talismanId: 1452,
         level: 35,
         bank: 'Edgeville',
         ruins: new Tile(3060, 3585, 0)
@@ -69,6 +78,7 @@ export const RUNES: Record<string, RuneRoute> = {
     'Nature rune': {
         rune: 'Nature rune',
         talisman: 'Nature talisman',
+        talismanId: 1462,
         level: 44,
         bank: 'Draynor',
         ruins: new Tile(2865, 3022, 0)
@@ -76,6 +86,7 @@ export const RUNES: Record<string, RuneRoute> = {
     'Law rune': {
         rune: 'Law rune',
         talisman: 'Law talisman',
+        talismanId: 1458,
         level: 54,
         bank: 'Catherby',
         ruins: new Tile(2858, 3378, 0)
@@ -83,6 +94,7 @@ export const RUNES: Record<string, RuneRoute> = {
     'Death rune': {
         rune: 'Death rune',
         talisman: 'Death talisman',
+        talismanId: 1456,
         level: 65,
         bank: 'Edgeville',
         ruins: new Tile(3221, 3218, 0)
