@@ -4,6 +4,7 @@ import { Input } from '../../input/Input.js';
 import { Execution } from '../execution/Execution.js';
 import { CombatStyleController, type CombatModeLabel, type CombatStyleResolution, type MeleeCombatStyle } from '../combat/CombatStyle.js';
 import { resolveTeleport, resolveTeleportComponent } from '../map/Teleport.js';
+import type { GroundItem } from '../model/GroundItem.js';
 import type { Loc } from '../model/Loc.js';
 import type { Npc } from '../model/Npc.js';
 import type { InvItem } from '../inventory/Inventory.js';
@@ -205,6 +206,14 @@ export const Game = {
         }
 
         return Input.castOnLoc(comId, local.lx, local.lz, loc.snap.typecode);
+    },
+
+    /** Cast a targeted spell at an item on the ground, the `TGT_OBJ` menu action Telekinetic Grab needs. */
+    async castOnGroundItem(spell: string, item: GroundItem): Promise<boolean> {
+        const comId = reader.targetButtonByBase(reader.sideTabInterface(MAGIC_TAB), spell);
+        const tile = item.tile();
+        const local = reader.toLocal(tile.x, tile.z);
+        return comId !== -1 && local !== null && Input.castOnObj(comId, local.lx, local.lz, item.id);
     },
 
     /** Cast a targeted spell at a pack item, the `TGT_HELD` menu action Superheat Item needs. */

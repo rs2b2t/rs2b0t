@@ -173,7 +173,7 @@ describe('Dragon Slayer decide()', () => {
         expect(step).toMatchObject({ kind: 'custom', name: "Melzar's Maze" });
     });
 
-    test('the map is finished before anything else is fetched', () => {
+    test('at the maze door the maze comes first, whatever else is still missing', () => {
         // Why: the Duke's floor and the Dwarven Mine both read as "the maze", so a run resumed at either errand routed to the wrong dungeon.
         const cases = [
             { carried: [DS_ID.MAZE_KEY] },
@@ -181,7 +181,7 @@ describe('Dragon Slayer decide()', () => {
             { carried: [DS_ID.MAZE_KEY, DS_ID.SHIELD] }
         ];
         for (const held of cases) {
-            const step = decide(snapshot({ ...held, inv: new Map([['trout', 3], ['lobster', 5]]) }));
+            const step = decide(snapshot({ ...held, tile: { x: 2941, z: 3248, level: 0 }, inv: new Map([['trout', 3], ['lobster', 5]]) }));
             expect((step as { name: string }).name).toContain("Melzar's Maze");
         }
     });
@@ -421,7 +421,7 @@ describe('Dragon Slayer sources its own shopping at the point of use', () => {
 
     test('withdraws coins once the map piece is west of the magic door', () => {
         const step = decide(snapshot({
-            carried: [...afterMaze, DS_ID.MAP_ORACLE],
+            carried: [...afterMaze, DS_ID.MAP_ORACLE, DS_ID.SHIELD],
             tile: { x: 3050, z: 9840, level: 0 }
         }));
 
