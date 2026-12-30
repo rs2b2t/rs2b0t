@@ -22,7 +22,7 @@ import { QUEST_ROCK_TYPES, ROCK_TYPES } from '../../../../data/miningRocks.js';
 import { leavePothole } from '../defs/junglepotion.js';
 import type { QuestStep } from '../engine/types.js';
 import { gotoNpc, talkThrough, type LadderHop } from './primitives.js';
-import { buyPurseTopUp } from '../engine/provisioning.js';
+import { buyPurseTopUp, refusedPurseDraw } from '../engine/provisioning.js';
 import { NO_ROOM } from '../engine/room.js';
 import { depositForRoom, drawToolsForBankSpace, roomForWithdraw } from './room.js';
 import { runFightStep } from './fight.js';
@@ -103,6 +103,10 @@ async function waitForRestock(item: string, ticks: number, log: (m: string) => v
     const ready = await Execution.delayUntilTicks(() => interrupted() || (stock() ?? 0) > 0, ticks);
     return ready && !interrupted();
 }
+// Why: an empty bank leaves the purse as it was, and the engine asks for the same purchase several times over, so one walk per purse is enough.
+
+/** The purse the last trip for a refused purchase came back with unchanged. */
+let unhelpedPurse: number | null = null;
 
 export async function executeStep(step: QuestStep, hops: LadderHop[], log: (m: string) => void): Promise<boolean> {
     switch (step.kind) {
@@ -314,13 +318,26 @@ export async function executeStep(step: QuestStep, hops: LadderHop[], log: (m: s
             }
             const item = step.alternative && !Shop.stock().some(row => row.name.toLowerCase() === step.item.toLowerCase() && row.count > 0)
                 ? step.alternative : step.item;
+            const stocked = Shop.stock().some(row => row.name.toLowerCase() === item.toLowerCase() && row.count > 0);
             if (!step.restockTicks || await waitForRestock(item, step.restockTicks, log)) {
                 await Shop.buy(item, step.qty);
             }
             await Shop.close();
-            const bought = owned() > before;
-            if (step.restockTicks && bought) Execution.noteProgress();
-            return bought;
+            if (owned() > before) {
+                if (step.restockTicks) Execution.noteProgress();
+                return true;
+            }
+            const held = Inventory.count('Coins');
+            const draw = stocked && Inventory.free() > 0 && held !== unhelpedPurse ? refusedPurseDraw(held, step.estGp) : 0;
+            if (draw > 0) {
+                log(`buy: ${held} gp did not pay for ${item}, fetching ${draw} more`);
+                if (await openBankLeg('buy: no known bank for coins', step.bank, log)) {
+                    await Bank.withdrawX('Coins', draw);
+                    await Modals.close();
+                    unhelpedPurse = Inventory.count('Coins') > held ? null : held;
+                }
+            }
+            return false;
         }
         case 'mineRock': {
             const before = Inventory.count(step.item);
