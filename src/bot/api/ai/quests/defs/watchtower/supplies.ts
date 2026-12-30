@@ -1,6 +1,13 @@
 import { QuestFood } from '../../food.js';
 import { questPickaxe } from '../../pickaxe.js';
-import { prepareItem, waitStep } from '../../engine/questSteps.js';
+import { customStep, prepareItem, waitStep } from '../../engine/questSteps.js';
+import { BANK_SLOTS, UNBANKABLE_IDS } from '../../engine/room.js';
+import { Skills } from '../../../../skills/Skills.js';
+import { LQ_ID, LQ_TILE } from '../legends/areas.js';
+import { smeltGoldBar } from '../legends/gather.js';
+import { onKaramja } from '../tbwt/areas.js';
+import { NO_PROGRESS_WARN } from '../../engine/watchdog.js';
+import { KHAZARD_SHOP } from '../seaslug/areas.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { cachedBankId as banked, heldId as held, inventoryAndBankCount as owned } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
@@ -11,7 +18,6 @@ import { watchtowerArea } from './areas.js';
 export { banked, held, owned };
 
 // Why: every shop here was read out of the engine's own configs.
-// Why: nobody in this game is called 'Shop keeper'; the shop belongs to a named NPC through param=owned_shop, and Shop.open() matches on the display name.
 export const ARDOUGNE_ADVENTURER = { npc: 'Aemad', anchor: new Tile(2613, 3294, 0) };
 export const MAGIC_GUILD = { npc: 'Magic Store owner', anchor: new Tile(2595, 3087, 1) };
 export const OGRE_HERBLORE = { npc: 'Ogre merchant', anchor: new Tile(2528, 3048, 0) };
@@ -70,6 +76,25 @@ export function bankOnly(snap: QuestSnapshot, item: WatchtowerItem, qty: number 
     return prepareItem(item.name, qty);
 }
 
+export function sourceGateBar(snap: QuestSnapshot, refused: boolean): QuestStep | null {
+    const bar = bankOnly(snap, WT_ITEM.GOLD_BAR);
+    if (bar?.kind !== 'wait') return bar;
+    if (!refused) return null;
+    const ids = new Set([...snap.bankIds?.keys() ?? [], ...snap.wornIds ?? []]);
+    for (const id of snap.invIds?.keys() ?? []) if (!UNBANKABLE_IDS.has(id)) ids.add(id);
+    if (ids.size <= BANK_SLOTS || Skills.effective('smithing') < 40) return bar;
+    if (held(snap, LQ_ID.GOLD_ORE)) return customStep('smelt a gold bar at the Ardougne furnace', smeltGoldBar);
+    const free = snap.freeSlots ?? 0;
+    if (free < 3) return bar;
+    if (banked(snap, LQ_ID.GOLD_ORE)) return withdrawFrom([{ name: 'Gold ore', id: LQ_ID.GOLD_ORE, qty: 1 }]);
+    const fare = onKaramja(snap.tile) ? 30 : 60;
+    if ((snap.mining ?? 0) < 40 || held(snap, WT_ITEM.COINS.id) < fare) return bar;
+    const pick = questPickaxe(snap);
+    if (!pick || (!pick.carried && free < 4)) return bar;
+    if (!pick.carried) return withdrawFrom([{ name: pick.name, id: pick.id, qty: 1 }]);
+    return { kind: 'mineRock', rock: 'Gold', item: 'Gold ore', qty: 1, anchor: LQ_TILE.GOLD_ROCKS };
+}
+
 export function sourceCoins(snap: QuestSnapshot, want: number): QuestStep | null {
     if (held(snap, WT_ITEM.COINS.id) >= want) {
         return null;
@@ -85,7 +110,9 @@ export function sourceCoins(snap: QuestSnapshot, want: number): QuestStep | null
 }
 
 export function sourceRope(snap: QuestSnapshot): QuestStep | null {
-    return source(snap, WT_ITEM.ROPE, 1, ARDOUGNE_ADVENTURER, ROPE_PRICE);
+    const stalled = snap.noProgress >= NO_PROGRESS_WARN && snap.tile && ARDOUGNE_ADVENTURER.anchor.distanceTo(snap.tile) <= 3;
+    const atKhazard = snap.tile && KHAZARD_SHOP.anchor.distanceTo(snap.tile) <= 3;
+    return source(snap, WT_ITEM.ROPE, 1, stalled || atKhazard ? KHAZARD_SHOP : ARDOUGNE_ADVENTURER, ROPE_PRICE);
 }
 
 export function sourceDeathRune(snap: QuestSnapshot): QuestStep | null {

@@ -154,6 +154,30 @@ describe('Dragon Slayer decide()', () => {
         expect(name).toContain('stage=');
     });
 
+    test('checks the bank before returning to the maze with just the key after death', () => {
+        const dead = { carried: [DS_ID.MAZE_KEY], tile: { x: 3219, z: 3218, level: 0 } };
+        expect(decide(snapshot({ ...dead, bankKnown: false }))).toMatchObject({ kind: 'scanBank' });
+        expect(decide(snapshot(dead))).toMatchObject({ kind: 'wait', prepareFood: { count: 8 } });
+    });
+
+    test('tops up mixed food before entering and keeps a slot for the coloured key', () => {
+        const pack = {
+            carried: [DS_ID.MAZE_KEY], inv: new Map([['trout', 3]]),
+            bank: new Map([['lobster', 2], ['tuna', 10]])
+        };
+        expect(decide(snapshot({ ...pack, freeSlots: 6 }))).toMatchObject({
+            kind: 'withdraw', items: [{ name: 'Lobster', qty: 2 }, { name: 'Tuna', qty: 3 }]
+        });
+        expect(decide(snapshot({ ...pack, freeSlots: 5 })).kind).toBe('wait');
+    });
+
+    test('does not send a depleted run to a bank from the one-way basement', () => {
+        const step = decide(snapshot({
+            carried: [DS_ID.MAZE_KEY], bankKnown: false, tile: { x: 2936, z: 9655, level: 0 }
+        }));
+        expect(step).toMatchObject({ kind: 'custom', name: "Melzar's Maze" });
+    });
+
     test('the map is finished before anything else is fetched', () => {
         // Why: the Duke's floor and the Dwarven Mine both read as "the maze", so a run resumed at either errand routed to the wrong dungeon.
         const cases = [
@@ -162,7 +186,7 @@ describe('Dragon Slayer decide()', () => {
             { carried: [DS_ID.MAZE_KEY, DS_ID.SHIELD] }
         ];
         for (const held of cases) {
-            const step = decide(snapshot(held));
+            const step = decide(snapshot({ ...held, inv: new Map([['trout', 3], ['lobster', 5]]) }));
             expect((step as { name: string }).name).toContain("Melzar's Maze");
         }
     });
@@ -218,6 +242,16 @@ describe('Dragon Slayer decide()', () => {
             progress: { stage: DRAGON_STAGE.BOUGHT_SHIP, flags: new Set<string>() }
         }));
         expect(step.kind).toBe('withdraw');
+    });
+
+    test('banks spare maze food when the ore for twelve nails would not fit', () => {
+        const step = decide(snapshot({
+            progress: { stage: DRAGON_STAGE.BOUGHT_SHIP, flags: new Set<string>() },
+            carried: [DS_ID.MAP, DS_ID.MAZE_KEY, DS_ID.HAMMER, DS_ID.SHIELD, 995, 1275, [379, 8]],
+            inv: new Map([['lobster', 8]]), freeSlots: 14
+        }));
+        expect(step).toMatchObject({ kind: 'deposit', room: 18, roomKeep: { foodFloor: 3 } });
+        if (step.kind === 'deposit') expect(step.roomKeep?.foods).toContain(379);
     });
 
     test('banked planks stay in the bank until nail production is finished', () => {
@@ -336,6 +370,7 @@ describe('Dragon Slayer decide()', () => {
         const open = decide(snapshot({
             progress: { stage: DRAGON_STAGE.SAILED_TO_CRANDOR, flags: new Set(['secret-passage']) },
             wornIds: new Set([DS_ID.SHIELD]),
+            inv: new Map([['trout', 18]]),
             tile: landed
         }));
         expect((open as { name: string }).name).toContain('Elvarg');

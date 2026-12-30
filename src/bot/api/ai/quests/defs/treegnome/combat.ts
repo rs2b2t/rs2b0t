@@ -1,10 +1,10 @@
 import { afterDialogueAction } from '../../exec/primitives.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
+import { heldId } from '../../exec/prompts.js';
 import { fightFromCover } from '../../coverFight.js';
 import type { FightStep } from '../../engine/types.js';
 import { runFightStep } from '../../exec/fight.js';
-import { heldId } from '../../exec/prompts.js';
 import { COVERS } from '../../fight/covers.js';
 import { foeByNpc } from '../../fight/melee.js';
 import type { FightStyle, OpenFight } from '../../fight/style.js';

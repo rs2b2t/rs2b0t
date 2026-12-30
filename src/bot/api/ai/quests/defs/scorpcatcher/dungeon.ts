@@ -12,9 +12,10 @@ import type Tile from '../../../../../geometry/Tile.js';
 import { driveDialog } from '../../exec/primitives.js';
 import { takeJailKey } from '../../exec/jailer.js';
 import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
+import { inDeepDungeon } from '../heroquest/areas.js';
+import { SC_ID, SC_TILE, VELRAK } from './areas.js';
 import type { FightStyle } from '../../fight/style.js';
 import { protectedWalk } from '../../prayer.js';
-import { SC_ID, SC_TILE, VELRAK } from './areas.js';
 
 const WALK_MS = 300_000;
 const DOOR_MS = 8000;
@@ -157,17 +158,6 @@ export async function fetchDustyKey(log: (m: string) => void, jailer: FightStyle
     return openLoc(SC_ID.JAIL_DOOR, 'Open', () => !inCell(), 'cell door', log);
 }
 
-// Why: the entrance corridor from the Taverley ladder runs x 2881-2887 in the same z band as the deep half with only rock at x 2888 between, so a plain "west of the gate" box would count the way in.
-
-/** West of the dusty-key gate: the far half at x <= 2880, and the blue dragon cave east of it. */
-function inDeepDungeon(): boolean {
-    const at = here();
-    if (at === null || at.level !== 0 || at.z < 9700) {
-        return false;
-    }
-    return at.x <= 2880 || (at.x >= 2890 && at.x <= SC_TILE.DEEP_DUNGEON.x && at.z <= 9815);
-}
-
 /** They see four tiles, and the walk covers two a tick. */
 const DRAGON_NEAR = 8;
 const dragonNear = (): boolean => Npcs.query().name('Blue dragon').within(DRAGON_NEAR).nearest() !== null;
@@ -178,7 +168,7 @@ const walkPastDragons = (dest: Tile, log: (m: string) => void): Promise<boolean>
 
 /** Through the dusty-key gate into the blue dragon half of Taverley Dungeon. */
 export async function enterDeepDungeon(jailer: FightStyle, log: (m: string) => void): Promise<boolean> {
-    if (inDeepDungeon()) {
+    if (inDeepDungeon(here())) {
         return true;
     }
     if (!(await fetchDustyKey(log, jailer))) {
@@ -188,18 +178,21 @@ export async function enterDeepDungeon(jailer: FightStyle, log: (m: string) => v
         return false;
     }
     log('scorpcatcher: unlocking the deep dungeon gate');
-    return unlockWithKey(SC_ID.DUSTY_KEY, SC_ID.DEEP_GATE, inDeepDungeon, 'deep dungeon gate', log);
+    return unlockWithKey(SC_ID.DUSTY_KEY, SC_ID.DEEP_GATE, () => inDeepDungeon(here()), 'deep dungeon gate', log);
 }
 
 // Why: the walker would path back out through this gate on its own, but one refused Open blacklists it for the session, and the way out is then gone.
 
 /** Back through the gate, so the next leg starts on a route the walker owns. */
 export async function leaveDeepDungeon(log: (m: string) => void): Promise<boolean> {
-    if (!inDeepDungeon()) {
+    if (!inDeepDungeon(here())) {
         return true;
     }
+    if (!(await crossSecretWall(false, log))) {
+        return false;
+    }
     return await walkPastDragons(SC_TILE.DEEP_DUNGEON, log)
-        && openLoc(SC_ID.DEEP_GATE, 'Open', () => !inDeepDungeon(), 'deep dungeon gate', log);
+        && openLoc(SC_ID.DEEP_GATE, 'Open', () => !inDeepDungeon(here()), 'deep dungeon gate', log);
 }
 
 function inSecretRoom(): boolean {

@@ -13,11 +13,13 @@ import { InvItem } from '#/bot/api/inventory/Inventory.js';
 import { GroundItem } from '#/bot/api/grounditems/GroundItems.js';
 import { Sustain } from '#/bot/api/sustain/Sustain.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { Navigator } from '#/bot/event/webwalk/Navigator.js';
 import { PathFinder } from '#/bot/event/webwalk/PathFinder.js';
 import { WalkExecutor } from '#/bot/event/webwalk/WalkExecutor.js';
 import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
 import { loadDefaultNavEdges } from '#/bot/event/webwalk/loadTransportGraph.js';
 import { emptyWorldStateData } from '#/bot/event/webwalk/worldStateData.js';
+import * as liveState from '#/bot/event/webwalk/worldStateLive.js';
 import Tile from '#/bot/geometry/Tile.js';
 
 afterEach(() => { mock.restore(); GameMessages.reset(); });
@@ -89,13 +91,43 @@ test('moves away from an approaching spider during a blast and waits to loot a g
     expect(retaliate).toBe(false);
 });
 
+const bend = new Tile(3093, 9952, 0);
+const spider = new Tile(3089, 9945, 0);
+const passageSpider: NpcSnapshot = {
+    id: 134, index: 1, size: 1, tile: spider, distance: spider.distanceTo(bend), name: 'Poison spider',
+    ops: [], anim: -1, level: 64, inCombat: false, health: 1, totalHealth: 1, faceEntity: -1
+};
+
+test.each<['failed' | 'interrupted', number]>([
+    ['failed', 2],
+    ['interrupted', 1]
+])('walk outcome %s at the bend limits attempts to %i', async (outcome, attempts) => {
+    spyOn(Game, 'tile').mockReturnValue(bend);
+    spyOn(Game, 'autoRetaliateOn').mockReturnValue(false);
+    spyOn(Game, 'runEnabled').mockReturnValue(true);
+    spyOn(reader, 'npcs').mockReturnValue([passageSpider]);
+    spyOn(EventSignal, 'pending').mockReturnValue(false);
+    spyOn(Sustain, 'run').mockResolvedValue(undefined);
+    spyOn(Execution, 'delayTicks').mockResolvedValue(undefined);
+    const previous = WalkExecutor.lastOutcome;
+    const walk = spyOn(WalkExecutor, 'walkTo').mockImplementation(async () => {
+        WalkExecutor.lastOutcome = outcome;
+        return false;
+    });
+    try {
+        expect(await fightChronozon(() => {})).toBe(false);
+        expect(walk).toHaveBeenCalledTimes(attempts);
+    } finally {
+        WalkExecutor.lastOutcome = previous;
+    }
+});
+
 test.skipIf(!existsSync('out/collision.lcnav.gz'))('the gate approach and spider exclusions lead through the dungeon to a casting tile', async () => {
     const finder = new PathFinder(gunzipSync(readFileSync('out/collision.lcnav.gz')));
     loadDefaultNavEdges(finder);
     const options = { state: { ...emptyWorldStateData(), members: true }, useTeleportCatalog: false };
     let me = new Tile(3093, 3493, 0);
     let crossed = false;
-    let atBend = false;
     let dose = Number(FC_ID.ANTIPOISON_2);
     spyOn(reader, 'inventory').mockImplementation(() => [{ id: dose, slot: 0, count: 1, name: 'Antipoison', comId: 3214, ops: ['Drink'] }]);
     spyOn(InvItem.prototype, 'interact').mockImplementation(action => {
@@ -106,10 +138,7 @@ test.skipIf(!existsSync('out/collision.lcnav.gz'))('the gate approach and spider
     });
     spyOn(Execution, 'delayUntilTicks').mockImplementation(async cond => cond());
     spyOn(Execution, 'delayTicks').mockResolvedValue(undefined);
-    const spider = new Tile(3089, 9945, 0);
-    spyOn(reader, 'npcs').mockImplementation(() => atBend ? [{ id: 134, index: 1, size: 1, tile: spider,
-        distance: spider.distanceTo(me), name: 'Poison spider', ops: [], anim: -1, level: 64,
-        inCombat: false, health: 1, totalHealth: 1, faceEntity: -1 }] : []);
+    spyOn(reader, 'npcs').mockImplementation(() => me.equals(bend) ? [passageSpider] : []);
     spyOn(Game, 'tile').mockImplementation(() => me);
     spyOn(Game, 'autoRetaliateOn').mockReturnValue(false);
     spyOn(Game, 'runEnabled').mockReturnValue(true);
@@ -121,36 +150,31 @@ test.skipIf(!existsSync('out/collision.lcnav.gz'))('the gate approach and spider
         me = Tile.from(dest);
         return true;
     });
-    const cross = spyOn(WalkExecutor, 'walkTo').mockImplementation(async (dest, opts) => {
-        const avoidZones = (opts?.avoidZones ?? []).filter(z => typeof z !== 'string');
-        const route = finder.findPath(me, dest, { ...options, avoidZones });
+    spyOn(reader, 'worldTile').mockImplementation(() => me);
+    spyOn(reader, 'combatLevel').mockReturnValue(60);
+    spyOn(liveState, 'snapshotWorldStateData').mockReturnValue(options.state);
+    spyOn(Execution, 'delayUntil').mockImplementation(async cond => { await Promise.resolve(); return cond(); });
+    const walks = spyOn(WalkExecutor, 'walkTo');
+    spyOn(Navigator, 'findPath').mockImplementation(async (from, dest, opts) => finder.findPath(from, dest, {
+        ...opts, avoidDoors: new Set(opts?.avoidDoors?.map(t => `${t.x}|${t.z}`))
+    }));
+    spyOn(Object.getPrototypeOf(WalkExecutor), 'followPath').mockImplementation(async (tiles: WorldTile[]) => {
         expect(dose).toBe(FC_ID.ANTIPOISON_1);
-        if (!atBend) {
-            expect(avoidZones).toHaveLength(3);
-            expect(route.ok).toBe(true);
-            expect(dest.z).toBeGreaterThan(9945);
-            atBend = true;
-            me = Tile.from(dest);
-            return true;
-        }
-        expect(avoidZones).toHaveLength(4);
-        if (avoidZones.at(-1)!.minX === spider.x - 1) {
-            expect(route.ok).toBe(false);
-            WalkExecutor.lastOutcome = 'unreachable';
-            return false;
-        }
-        expect(avoidZones.at(-1)!.minX).toBe(spider.x);
-        expect(route.ok).toBe(true);
-        expect(dest.z).toBeLessThan(9934);
-        me = Tile.from(dest);
-        crossed = true;
-        return true;
+        expect(tiles.some(t => spider.equals(t))).toBe(false);
+        me = Tile.from(tiles.at(-1)!);
+        if (me.z < 9934) crossed = true;
+        else expect(me).toEqual(bend);
+        return 'arrived';
     });
     const outcome = WalkExecutor.lastOutcome;
     try {
         expect(await fightChronozon(() => {})).toBe(false);
         expect(approach).toHaveBeenCalledTimes(1);
-        expect(cross).toHaveBeenCalledTimes(3);
+        expect(me.z).toBeLessThan(9934);
+        const zones = walks.mock.calls.map(([, opts]) => opts?.avoidZones ?? []);
+        expect(zones.map(z => z.length)).toEqual([3, 4, 4]);
+        expect(zones[1]![3]).toEqual({ minX: 3088, maxX: 3090, minZ: 9944, maxZ: 9946, level: 0 });
+        expect(zones[2]![3]).toEqual({ minX: 3089, maxX: 3089, minZ: 9945, maxZ: 9945, level: 0 });
     } finally {
         WalkExecutor.lastOutcome = outcome;
     }

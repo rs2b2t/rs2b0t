@@ -1,22 +1,30 @@
+import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { Locs } from '../../../../locs/Locs.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
+import { Quests } from '../../../../ui/questlog/Quests.js';
+import { Modals } from '../../../../ui/widgets/Modals.js';
 import { Reach } from '../../../../walking/Reach.js';
 import { Traversal } from '../../../../walking/Traversal.js';
-import type Tile from '../../../../../geometry/Tile.js';
+import Tile from '../../../../../geometry/Tile.js';
 import { talkStrict } from '../../exec/primitives.js';
 import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
 import { RG_ITEM, RG_LOC, RG_NPC, RG_TILE } from './areas.js';
-import { RG_STAGE } from './journal.js';
-import { travelTirannwn } from './pockets.js';
+import { parseRegicideJournal, REGICIDE, RG_STAGE } from './journal.js';
+import { enterVoyageTemple, leaveVoyageTemple } from './pass.js';
+import { pocketAt, travelTirannwn } from './pockets.js';
+
+export const MESSENGER_WAIT_MS = 1_200 * 600 + 30_000;
 
 const IORWERTH = 'Lord Iorwerth';
 const TRACKER = 'Elf Tracker';
 const MESSENGER = 'Kings messenger';
 /** Idris, Essyllt and Morvran, the 3 elves of the scout ambush. */
 const SCOUT_IDS = [1186, 1187, 1188];
+const SCOUT_RETRY = new Tile(2300, 3210, 0);
+const SCOUTS_WAIT_MS = 45_000;
 
 /** Walk anywhere in Tirannwn, crossing whatever seals the target's pocket off. */
 export async function walkTo(dest: Tile, radius: number, stage: number, log: (m: string) => void): Promise<boolean> {
@@ -46,17 +54,24 @@ function findMessenger(): Npc | null {
 // Why: `start_king_messenger_timer` is armed at login and fires 400-1200 ticks later, so the messenger comes to you wherever you stand and there's nowhere to walk to. His `ai_opplayer2` opens the conversation and hands over the scroll before you click anything.
 
 /** Wait for the King's messenger and take his scroll. */
-export async function takeSummons(log: (m: string) => void): Promise<boolean> {
-    if (heldId(RG_ITEM.SUMMONS.id) > 0) {
-        return true;
-    }
-    if (findMessenger() === null && !ChatDialog.isOpen() && !ChatDialog.canContinue()) {
+export async function takeSummons(log: (m: string) => void, waitMs = MESSENGER_WAIT_MS): Promise<boolean> {
+    const hasSummons = () => heldId(RG_ITEM.SUMMONS.id) > 0;
+    const ready = () => findMessenger() !== null || ChatDialog.isOpen() || ChatDialog.canContinue();
+    if (hasSummons()) return true;
+    if (!ready()) {
         log("waiting for the King's messenger");
-        if (!(await Execution.delayUntil(() => findMessenger() !== null || ChatDialog.isOpen() || ChatDialog.canContinue(), 180_000))) {
-            return false;
+        const woke = await Execution.delayUntil(() => EventSignal.pending() || ready() || hasSummons(), waitMs);
+        if (EventSignal.pending()) return false;
+        if (!woke) {
+            const progress = parseRegicideJournal(await Quests.journal(REGICIDE));
+            await Modals.closeIfOpen();
+            if (!progress) return false;
+            Execution.noteProgress();
+            return progress.stage >= RG_STAGE.RECEIVED_MESSAGE;
         }
     }
-    if (await driveUntil(() => heldId(RG_ITEM.SUMMONS.id) > 0, [], log, 30_000)) {
+    if (await driveUntil(hasSummons, [], log, 30_000)) {
+        Execution.noteProgress();
         return true;
     }
     // Why: he only opens the dialogue himself once, so after that the scroll is asked for by hand.
@@ -71,18 +86,26 @@ export async function briefFromLathas(log: (m: string) => void): Promise<boolean
     return talkStrict('King Lathas', [], log);
 }
 
-// Why: the scout ambush is a `[timer,spawn_idris]` armed by walking into mapsquare 35_49, 35_50 or 36_50, and normal timers only run under `canAccess()`, so this step keeps the quest journal shut while it waits. It must not walk away either, since `spawn_evil_elves` delays whenever you're more than 1 tile from Idris.
-
-/** Stand still in the forest until the elf scouts stage their ambush, then hear them out. */
+// Why: Entering 35_50 rearms the 20-30 tick Idris timer, but moving during the ambush can break it.
 export async function meetScouts(log: (m: string) => void): Promise<boolean> {
     const elfNear = (): boolean =>
         Npcs.query().where(npc => SCOUT_IDS.includes(npc.id)).within(8).nearest() !== null;
-    if (!ChatDialog.isOpen() && !ChatDialog.canContinue() && !elfNear()) {
+    const ready = () => ChatDialog.isOpen() || ChatDialog.canContinue() || elfNear();
+    const wait = () => Execution.delayUntil(() => EventSignal.pending() || ready(), SCOUTS_WAIT_MS);
+    if (!ready()) {
         log('waiting in the forest for the elf scouts');
-        if (!(await Execution.delayUntil(() => ChatDialog.isOpen() || ChatDialog.canContinue() || elfNear(), 90_000))) {
-            return false;
+        if (!(await wait())) {
+            const here = Game.tile();
+            if (here && Locs.query().where(loc => loc.id === RG_LOC.TEMPLE_ENTRANCE).within(3).nearest()) {
+                return (await enterVoyageTemple(RG_STAGE.SPOKEN_LATHAS, log)) && leaveVoyageTemple(log);
+            }
+            if (!here || (here.x >> 6) !== 36 || pocketAt(here) !== 'isafdar-entry') return false;
+            log('crossing into 35_50 to restart the elf scout timer');
+            if (!(await walkTo(SCOUT_RETRY, 1, RG_STAGE.SPOKEN_LATHAS, log))) return false;
+            if (!ready() && !(await wait())) return false;
         }
     }
+    if (EventSignal.pending()) return false;
     // Why: the ambush is one scripted chain: Idris hails, is shot, and the pair who shot him speak, with `p_delay`s between the beats that outlast a dialogue driver's idle gap. The last line queues the elves leaving, so that's the goal.
     return driveUntil(() => !elfNear() && !ChatDialog.isOpen(), [], log, 120_000);
 }

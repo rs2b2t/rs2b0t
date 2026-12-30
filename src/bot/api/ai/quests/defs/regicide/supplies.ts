@@ -1,24 +1,19 @@
 import { questPickaxe, questPickaxes } from '../../pickaxe.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { buyOrWait } from '../../engine/provisioning.js';
+import { UNBANKABLE_IDS } from '../../engine/room.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
+import { NO_PROGRESS_WARN } from '../../engine/watchdog.js';
+import { gatherBalls } from '../sheepshearer.js';
 import { RG_ITEM, RG_TILE, banked, carried, type RegicideItem } from './areas.js';
+import { RG_STAGE } from './journal.js';
 import { FOOD_FLOAT, QUEST_FOOD_ITEMS, carriedRations, drawQuestRations } from '../../food.js';
-import { PASS_ARROW_TARGET } from '../upass/areas.js';
-import { BOW_IDS, bowWorn } from '../upass/supplies.js';
+import { PASS_ARROW_TARGET, upassArea } from '../upass/areas.js';
+import { BOW_IDS, bowCarried, ropeShop, usableBows } from '../upass/supplies.js';
 import { ITEM_DB } from '../../../../../data/itemdb.js';
 import { nearestSpade } from '../fishingcontest/areas.js';
 
-const BOW_LEVELS: Readonly<Record<string, number>> = { oak: 5, willow: 20, maple: 30, yew: 40, magic: 50, ogre: 30 };
-
-export function usableBows(ranged: number): ReadonlySet<number> {
-    return new Set(ITEM_DB.filter(item => BOW_IDS.has(item.id) && ranged >= (BOW_LEVELS[item.obj.split('_')[0]!] ?? 1)).map(item => item.id));
-}
-
-export function bowCarried(snap: QuestSnapshot): boolean {
-    const usable = usableBows(snap.ranged ?? 99);
-    return bowWorn(snap) || [...snap.invIds ?? []].some(([id, count]) => count > 0 && usable.has(id));
-}
+export { bowCarried, usableBows };
 
 // Why: Tirannwn has one shop and no bank, and the way out is the Arandar palisade or the Underground Pass walked end to end, so everything the forest consumes is bought and drawn in Ardougne before the quest leaves the mainland.
 
@@ -146,9 +141,11 @@ export const KIT: readonly Supply[] = [
 ];
 
 /** What the Strikes for the soldier are cast with: fire, water, air, earth and mind runes. */
-const RUNE_IDS = [554, 555, 556, 557, 558];
 
-export const KEEP_IDS: readonly number[] = [...Object.values(RG_ITEM).map(item => item.id), ...QUEST_FOOD_ITEMS.map(item => item.id), ...BOW_IDS, ...questPickaxes.map(p => p.id), ...RUNE_IDS];
+export const KEEP_IDS: readonly number[] = [
+    ...UNBANKABLE_IDS, ...Object.values(RG_ITEM).map(item => item.id), ...QUEST_FOOD_ITEMS.map(item => item.id),
+    ...BOW_IDS, ...questPickaxes.map(p => p.id)
+];
 
 // Why: the walk back in carries the crossings and the food and nothing that built the bomb: the wool is already cloth, the limestone already dust, and the pickaxe and pestle have no rock or lump left to work. The full kit would be 9 slots of dead weight beside a barrel bomb that has to fit too.
 const RETURN_IDS = new Set<number>([
@@ -163,6 +160,10 @@ export const RETURN_KIT: readonly Supply[] = KIT.filter(supply => RETURN_IDS.has
 export function sourceKit(snap: QuestSnapshot, kit: readonly Supply[] = KIT): QuestStep | null {
     for (const supply of kit) {
         if (supply.item.id === RG_ITEM.SHARK.id) {
+            if (snap.stage === RG_STAGE.SPOKEN_IORWERTH2 && snap.tile && carriedRations(snap) > supply.qty / 2) {
+                const stalled = snap.noProgress >= NO_PROGRESS_WARN && RG_TILE.ARDOUGNE_BANK.distanceTo(snap.tile) <= 3;
+                if (stalled || upassArea(snap.tile) === 'westardougne') continue;
+            }
             const food = drawQuestRations(snap, supply.qty, RG_TILE.ARDOUGNE_BANK);
             if (food) return food;
             continue;
@@ -179,22 +180,32 @@ export function sourceKit(snap: QuestSnapshot, kit: readonly Supply[] = KIT): Qu
             const bow = ITEM_DB.find(item => usable.has(item.id) && (snap.bankIds?.get(item.id) ?? 0) > 0);
             if (bow) return withdraw([{ name: bow.name, id: bow.id, qty: 1 }]);
         }
-        if (carried(snap, supply.item) >= supply.qty) {
+        const have = carried(snap, supply.item);
+        if (have >= supply.qty) {
             continue;
         }
         const drawn = fromBank(snap, supply.item, supply.qty);
         if (drawn) {
             return drawn;
         }
+        if (supply.item.id === RG_ITEM.BALL_OF_WOOL.id) {
+            const gather = gatherBalls(snap, supply.qty - carried(snap, supply.item));
+            const stalled = snap.noProgress >= NO_PROGRESS_WARN && snap.tile && ARDOUGNE_STORE.anchor.distanceTo(snap.tile) <= 3;
+            if (stalled || gather.kind !== 'grabGround' || (snap.tile && gather.anchor.distanceTo(snap.tile) <= 2)) {
+                return gather;
+            }
+        }
         if (supply.item.id === RG_ITEM.SPADE.id) {
             return { kind: 'grabGround', item: supply.item.name, anchor: nearestSpade(snap.tile), waitIfMissing: true };
         }
         if (supply.shop && supply.estGp !== undefined) {
+            // Why: Re-entry spends one rope and one arrow before the pass checks their minimums again.
+            if (snap.stage === RG_STAGE.SPOKEN_IORWERTH2 && supply.min !== undefined && have > supply.min) continue;
             return buyOrWait(snap, {
                 kind: 'buy',
                 item: supply.item.name,
-                qty: supply.qty - carried(snap, supply.item),
-                shop: supply.shop,
+                qty: supply.qty - have,
+                shop: supply.item.id === RG_ITEM.ROPE.id ? ropeShop(snap, supply.shop) : supply.shop,
                 estGp: supply.estGp
             });
         }

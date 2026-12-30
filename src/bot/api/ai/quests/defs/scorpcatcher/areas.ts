@@ -44,15 +44,13 @@ export const SC_ITEM = { DUSTY_KEY: 'Dusty key', JAIL_KEY: 'Jail key', ANTIPOISO
 
 // Why: 8 `poisonspider` spawns between (2850,9799) and (2876,9806) with `wanderrange=10` cover the coffin corridor and the secret-room wall.
 // Why: `poison_severity=27` is 6 damage every 18s for 8 minutes, and `%poison` is `scope=perm` with no transmit, so its opening chat line is the only reading.
-// Why: the Karamja general store is the one shop in the content that stocks the cure, so the leg pays a 30gp ferry each way for it.
 
 /** Every dose, fullest first; a drink turns (4) into (3) and leaves the rest in the pack, and a bank is likelier to hold the brewed (4). */
 export const ANTIPOISON_DOSES: readonly string[] = ['Antipoison(4)', 'Antipoison(3)', 'Antipoison(2)', 'Antipoison(1)'];
 
-/** `generalshop7` in Musa Point, the only `3doseantipoison` stock on the map. */
-export const ANTIPOISON_SHOP = { npc: 'Shop keeper', anchor: new Tile(2902, 3146, 0) } as const;
+export const ANTIPOISON_SHOP = { npc: 'Jiminua', anchor: new Tile(2767, 3122, 0) } as const;
 
-/** The potion at 1.3x its 288 base, plus both ferry fares. */
+/** The potion at 1.5x its 288 base, plus both ferry fares. */
 export const ANTIPOISON_GP = 600;
 
 const CAGE_CONTENTS: ReadonlyMap<number, readonly ScorpionKey[]> = new Map([

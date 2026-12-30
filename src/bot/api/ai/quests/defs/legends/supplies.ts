@@ -1,13 +1,16 @@
 import { QUEST_RATIONS as LQ_FOODS, QUEST_FOOD_ITEMS } from '../../food.js';
 import { questPickaxe, questPickaxes } from '../../pickaxe.js';
 import { customStep, prepareItem, waitStep } from '../../engine/questSteps.js';
+import { BANK_SLOTS } from '../../engine/room.js';
 import { RUNE_LEGS } from '../../../../../data/runeLegs.js';
 import type Tile from '../../../../../geometry/Tile.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { bankedName, cachedBankId as banked, heldId as held, heldName, wornId as worn } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { GEM_CUTS, GEM_ROCKS, LQ_BANK, LQ_ID, LQ_ITEM, LQ_SHOP, LQ_SKILLS, LQ_TILE } from './areas.js';
-import { mineGem, smeltGoldBar } from './gather.js';
+import { blowOrb, mineGem, smeltGoldBar } from './gather.js';
+import { OBS_ID, OBS_ITEM } from '../observatory/areas.js';
+import { sand, smeltGlass, sodaAsh } from '../observatory/supplies.js';
 import { MELEE_WEAPONS, bestBanked, packWeapon, wieldedWeapon } from '../../weapons.js';
 import { MELEE_ARMOUR_IDS, QUEST_ARMOUR, meleeArmourChoice, armourChoice, armourHeld, armourWorn } from '../../armour.js';
 
@@ -130,8 +133,38 @@ export function ditchIds(snap: QuestSnapshot): number[] {
     return [...junkIds(snap), ...spare];
 }
 
-export function deposit(bank?: Tile): QuestStep {
-    return { kind: 'deposit', keep: [...LQ_FOODS], keepIds: KEEP_IDS, bank };
+export function deposit(bank?: Tile, shed?: readonly number[]): QuestStep {
+    return { kind: 'deposit', keep: [...LQ_FOODS], keepIds: KEEP_IDS, bank, shed };
+}
+
+const PIPE = { id: 1785, name: 'Glassblowing pipe' };
+const GLASS_INPUTS = [
+    { id: OBS_ID.MOLTEN_GLASS, name: OBS_ITEM.MOLTEN_GLASS },
+    { id: OBS_ID.SODA_ASH, name: OBS_ITEM.SODA_ASH },
+    { id: OBS_ID.SEAWEED, name: OBS_ITEM.SEAWEED }
+];
+
+export function replacementOrb(snap: QuestSnapshot, chosen: QuestStep): QuestStep | null {
+    const pipe = held(snap, PIPE.id);
+    if (held(snap, LQ_ID.UNPOWERED_ORB)) return pipe ? deposit(undefined, [LQ_ID.CHISEL]) : null;
+    if (!snap.bankKnown || banked(snap, LQ_ID.UNPOWERED_ORB)) return null;
+    const input = GLASS_INPUTS.find(item => held(snap, item.id));
+    const material = input ?? GLASS_INPUTS.find(item => banked(snap, item.id));
+    if (!material) return null;
+    const draw = [];
+    if (!pipe) {
+        if (chosen.kind !== 'wait' || chosen.prepareItems?.[0]?.item !== LQ_ITEM.UNPOWERED_ORB || !banked(snap, PIPE.id)) return null;
+        const ids = new Set([...snap.bankIds?.keys() ?? [], ...snap.invIds?.keys() ?? [], ...snap.wornIds ?? []]);
+        if (ids.size <= BANK_SLOTS) return null;
+        draw.push({ ...PIPE, qty: 1 });
+    }
+    if (!input) draw.push({ ...material, qty: 1 });
+    const needsSand = material.id !== OBS_ID.MOLTEN_GLASS && !held(snap, OBS_ID.BUCKET_OF_SAND);
+    if ((snap.freeSlots ?? 0) < draw.length + Number(needsSand)) return null;
+    if (draw.length) return withdraw(draw);
+    if (material.id === OBS_ID.MOLTEN_GLASS) return customStep('blow a replacement unpowered orb', blowOrb);
+    if (material.id === OBS_ID.SEAWEED) return sodaAsh(snap);
+    return needsSand ? sand(snap) : smeltGlass;
 }
 
 // `null` means either the item is already owned or the bank cannot provide it; callers choose the next source.
@@ -162,13 +195,16 @@ export function source(snap: QuestSnapshot, item: LqItem, qty: number, shop: Sho
         ?? { kind: 'buy', item: item.name, qty: Math.max(stock, qty) - have, shop, estGp, bank };
 }
 
-/** Bank only, nothing in the game sells this. */
 export function bankOnly(snap: QuestSnapshot, item: LqItem, qty: number): QuestStep | null {
     if (owned(snap, item.id) >= qty) {
         return null;
     }
-    return fromBank(snap, item, qty)
-        ?? (item.id === LQ_ID.LOCKPICK || item.id === LQ_ID.UNPOWERED_ORB ? prepareItem(item.name, qty) : waitStep(`no ${item.name} in the pack or the bank, and no shop stocks one`));
+    const draw = fromBank(snap, item, qty);
+    if (draw) return draw;
+    if (item.id === LQ_ID.RUNE_AXE || item.id === LQ_ID.LOCKPICK || item.id === LQ_ID.UNPOWERED_ORB) {
+        return prepareItem(item.name, qty);
+    }
+    return waitStep(`no ${item.name} in the pack or the bank, and no shop stocks one`);
 }
 
 export function coinTopUp(snap: QuestSnapshot, want = COIN_CARRY, bank?: Tile): QuestStep | null {
@@ -317,7 +353,6 @@ export const ORB_RUNE_KIT: readonly { item: LqItem; qty: number; stock?: number 
     { item: { id: LQ_ID.WATER_RUNE, name: LQ_ITEM.WATER_RUNE }, qty: 30, stock: 30 * DESCENTS_STOCKED }
 ];
 
-/** Nothing in the game sells this, and the Yommi tree takes no lesser axe. */
 export const BANK_ONLY_KIT: readonly { item: LqItem; qty: number }[] = [
     { item: { id: LQ_ID.RUNE_AXE, name: LQ_ITEM.RUNE_AXE }, qty: 1 }
 ];

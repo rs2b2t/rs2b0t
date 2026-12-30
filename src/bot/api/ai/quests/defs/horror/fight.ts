@@ -17,13 +17,14 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import { CoverCaster } from '../../coverFight.js';
 import { driveDialog } from '../../exec/primitives.js';
 import { settleScene } from '../../exec/prompts.js';
-import { COVERS } from '../../fight/covers.js';
 import { holdProtection, PROTECTION_NAME, raiseProtection } from '../../prayer.js';
-import { atCover, readyToCast } from '../../strikeCombat.js';
 import { HD_ID } from './areas.js';
+import { shouldTopUpEat } from './prayer.js';
+import { COVERS } from '../../fight/covers.js';
+import { atCover, readyToCast } from '../../strikeCombat.js';
 import { leaveForSupplies } from './dungeon.js';
 import { BOSS_FOOD } from './food.js';
-import { fightPrayerNeed, shouldTopUpEat, TOP_UP_SLACK } from './prayer.js';
+import { fightPrayerNeed, TOP_UP_SLACK } from './prayer.js';
 
 type Log = (m: string) => void;
 

@@ -16,6 +16,7 @@ import { Modals } from '../../../../ui/widgets/Modals.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { Reachability } from '../../../../../event/webwalk/geometry/Reachability.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
+import { axeHeld, chopStopped, treeStands } from '../../exec/chop.js';
 import { heldId } from '../../exec/prompts.js';
 import { kitStep } from '../../kit.js';
 import { IKOV_BOWS, IKOV_FOODS, IKOV_LOC, IKOV_NAME, IKOV_NPC, IKOV_OBJ, IKOV_TILE, ROOTS_WANTED } from './areas.js';
@@ -35,7 +36,7 @@ const CHOP_MS = 120_000;
 const PICK_MS = 20_000;
 const KILL_MS = 120_000;
 const HOB_RADIUS = 20;
-/** Hitpoints fraction at which an unfed farm walks away rather than finishing the kill. */
+export const HOB_ARRIVAL_RADIUS = 4;
 const FLEE_HP = 0.45;
 const ROOT_RADIUS = 12;
 const REACH_STEPS = 20_000;
@@ -54,12 +55,12 @@ function kitCandleReady(snap: QuestSnapshot): boolean {
 }
 
 async function chopYew(log: (m: string) => void): Promise<boolean> {
-    if (!Inventory.contains(IKOV_NAME.IRON_AXE) && !Inventory.items().some(i => /axe$/i.test(i.name ?? ''))) {
+    if (!axeHeld()) {
         log('ikov: no axe in the pack for the yew');
         return false;
     }
     const before = Inventory.count(IKOV_NAME.YEW_LOGS);
-    const tree = Locs.query().where(l => l.id === IKOV_LOC.YEW_TREE).action('Chop down').within(10).nearest();
+    const tree = Locs.query().where(l => l.id === IKOV_LOC.YEW_TREE).where(treeStands).action('Chop down').within(10).nearest();
     if (!tree) {
         return Traversal.walkResilient(IKOV_TILE.YEW_TREES, { radius: 3, attempts: 3, timeoutMs: 300_000, log });
     }
@@ -72,7 +73,7 @@ async function chopYew(log: (m: string) => void): Promise<boolean> {
         if (Inventory.count(IKOV_NAME.YEW_LOGS) > before) {
             return true;
         }
-        if (EventSignal.pending()) {
+        if (chopStopped(log)) {
             return false;
         }
         await Sustain.run();
@@ -162,7 +163,7 @@ export function starving(): boolean {
     const max = Skills.level('hitpoints');
     return max > 0
         && Skills.effective('hitpoints') <= max * FLEE_HP
-        && !IKOV_FOODS.some(food => Inventory.contains(food));
+        && !IKOV_FOODS.some(food => Inventory.contains(food, 'unnoted'));
 }
 
 // Why: the camp's nine unarmed ones, level 28 on 29 hitpoints, drop a root as often as the level 42 one among them on his 49, so he is left alone until he comes for the account.
@@ -247,7 +248,7 @@ async function farmRoots(log: (m: string) => void): Promise<boolean> {
         return hobgoblin() !== null;
     }
     log(`ikov: walking to the hobgoblins at (${IKOV_TILE.HOBGOBLINS.x},${IKOV_TILE.HOBGOBLINS.z})`);
-    return Traversal.walkResilient(IKOV_TILE.HOBGOBLINS, { radius: 4, attempts: 3, timeoutMs: 420_000, log });
+    return Traversal.walkResilient(IKOV_TILE.HOBGOBLINS, { radius: HOB_ARRIVAL_RADIUS, attempts: 3, timeoutMs: 420_000, log });
 }
 
 // Why: the warrior fight leaves the yew shortbow worn over an empty quiver, and it answers every Attack click with "There is no ammo left in your quiver".

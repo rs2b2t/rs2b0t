@@ -1,6 +1,8 @@
 // docs/QUESTS.md
 import { customStep, talkTo, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { spilloverStep } from '../../engine/provisioning.js';
+import { BANK_SLOTS, UNBANKABLE_IDS } from '../../engine/room.js';
+import { carriedRations, QUEST_FOOD_ITEMS } from '../../food.js';
 import { Game } from '../../../../game/Game.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
 import { Skills } from '../../../../skills/Skills.js';
@@ -19,6 +21,7 @@ import {
     IKOV_OBJ,
     IKOV_TILE,
     LUCIEN_START,
+    pastSouthGate,
     ROOTS_WANTED,
     WINELDA_STOP,
     inTemple
@@ -38,7 +41,7 @@ import {
 import { fightFireWarrior, killLucien, LUCIEN, warriorPlan } from './fight.js';
 import { IKOV_GEAR_NAMES, RANGED_ARMOUR_NAMES, rangedArmourStep } from './gear.js';
 import { IKOV_STAGE, readIkovStage } from './journal.js';
-import { heldOrBanked, restockStep, suppliesStep } from './supplies.js';
+import { heldOrBanked, HOB_ARRIVAL_RADIUS, restockStep, suppliesStep } from './supplies.js';
 import { joinTheGuardians, leaveTheFarSide } from './temple.js';
 
 const IKOV_ID = 'ikov';
@@ -67,13 +70,15 @@ const IKOV_TOOLS = [
 const CAVERN_FOOD = 12;
 
 // Why: the lava bridge weighs the pack, and stackables are free, so the trim is about the non-stackables the surface legs leave behind, the yew shortbow (3lb) and the iron axe most of all.
-const BRIDGE_KEEP = ['coins', 'candle', 'tinderbox', 'knife', 'pendant', 'boots of lightness', 'ice arrows', 'lever', ...IKOV_FOODS.map(name => name.toLowerCase())];
+const BRIDGE_KEEP = ['coins', 'pendant', 'boots of lightness', 'ice arrows', 'lever', ...IKOV_FOODS.map(name => name.toLowerCase())];
+const BOOTS_KEEP = [...BRIDGE_KEEP, 'candle', 'tinderbox', 'knife'];
+const BOOTS_TOOLS = [IKOV_OBJ.KNIFE, IKOV_OBJ.TINDERBOX, IKOV_OBJ.LIT_CANDLE, IKOV_OBJ.UNLIT_CANDLE];
+const FULL_BANK_TOOLS = [IKOV_OBJ.KNIFE, IKOV_OBJ.LIT_CANDLE];
 const BRIDGE_WORN = new Set(['boots of lightness', 'pendant of lucien']);
 
-/** Bank whatever the crossing cannot afford to carry, before the bot is underground with no booth. */
-function bridgeTrimStep(snap: QuestSnapshot): QuestStep | null {
-    const trim = spilloverStep(snap, BRIDGE_KEEP);
-    if (trim) return trim;
+function bridgeTrimStep(snap: QuestSnapshot, needBoots: boolean): QuestStep | null {
+    const trim = spilloverStep(snap, BOOTS_KEEP);
+    if (trim) return needBoots ? { ...trim, fullBankTools: FULL_BANK_TOOLS } : trim;
     if ([...snap.worn].some(name => !BRIDGE_WORN.has(name))) {
         return { kind: 'custom', name: 'remove equipment for the lava bridge', run: async () => {
             for (const item of Equipment.items()) {
@@ -82,7 +87,24 @@ function bridgeTrimStep(snap: QuestSnapshot): QuestStep | null {
             return true;
         } };
     }
-    return null;
+    if (!wearingBoots() || Game.weight() < 0) return null;
+
+    const tools = BOOTS_TOOLS.filter(id => held(snap, id) > 0);
+    const slots = Math.max(0, BANK_SLOTS - (snap.bankIds?.size ?? 0));
+    const retained = tools.filter(id => !snap.bankIds?.has(id)).slice(slots);
+    const bankTools = tools.length > retained.length;
+    // Why: With the knife still in the pack, five sharks and the lever read 0 kg on the return crossing.
+    let remaining = retained.includes(IKOV_OBJ.KNIFE) ? 4 : 5;
+    if (!bankTools) remaining = Math.min(remaining, Math.max(1, carriedRations(snap) - 1));
+    const caps = [];
+    for (const { id } of QUEST_FOOD_ITEMS) {
+        const count = held(snap, id);
+        const qty = Math.min(count, remaining);
+        if (count > qty) caps.push({ id, qty });
+        remaining -= qty;
+    }
+    if (!caps.length && !bankTools) return null;
+    return { kind: 'deposit', keep: BRIDGE_KEEP, keepIds: [...UNBANKABLE_IDS, ...retained], caps };
 }
 
 /** Winelda's 20 roots are 20 slots; only coins, food and the pendant ride with them. */
@@ -252,7 +274,7 @@ export function decide(snap: QuestSnapshot, fletchingLevel?: number): QuestStep 
     if (!arrowsSecured(snap) || needBoots) {
         // Why: the boots and the lever are both on the far side of a bridge that fails at any non-negative weight, so that descent carries the crossing kit and no armour.
         if (needBoots || !southGateOpen()) {
-            const trim = bridgeTrimStep(snap);
+            const trim = bridgeTrimStep(snap, needBoots);
             if (trim) {
                 return trim;
             }
@@ -284,6 +306,10 @@ export function decide(snap: QuestSnapshot, fletchingLevel?: number): QuestStep 
 
 export const ikov: QuestModule = {
     record: questRecord(IKOV_ID),
+    travelArea: tile => {
+        if (IKOV_TILE.HOBGOBLINS.distanceTo(tile) <= HOB_ARRIVAL_RADIUS) return 'hobgoblinCamp';
+        return pastSouthGate(tile) ? 'iceCavern' : 'unknown';
+    },
     // Why: the quest touches Ardougne, Catherby, Seers and the temple, so no one booth is close to every leg.
     bank: 'nearest',
     // Why: Winelda's 20 unstackable roots plus coins and the pendant leave 7 slots for the float.
@@ -291,6 +317,11 @@ export const ikov: QuestModule = {
     grind: ['Hobgoblin', 'Fire Warrior of Lesarkus', 'Lucien'],
     pray: { protect: 'melee', optional: true },
     tools: IKOV_TOOLS,
+    fullBankTools: snap => {
+        if (snap.journal === 'notStarted') return FULL_BANK_TOOLS;
+        if (snap.stage !== IKOV_STAGE.STARTED || heldOrBanked(snap, IKOV_OBJ.BOOTS)) return [];
+        return snap.wornIds?.has(IKOV_OBJ.PENDANT_LUCIEN) ? FULL_BANK_TOOLS : [...FULL_BANK_TOOLS, IKOV_OBJ.PENDANT_LUCIEN];
+    },
     // Why: the ice cavern and the hobgoblin camp are crowds the bank may not dress for; 0.55 left 38 hp against 3 level-42 attackers and the bot died at 12 roots.
     sustain: { foods: IKOV_FOODS, eatBelowHp: 0.75 },
     readProgress: async () => {

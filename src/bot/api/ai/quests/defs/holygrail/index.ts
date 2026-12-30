@@ -21,11 +21,13 @@ import {
 import { GRAIL_STAGE, readHolyGrailProgress } from './journal.js';
 import { TITAN_GUARD_TICKS, titanTicks } from './titan.js';
 import {
+    TITAN_FOODS,
     draynorWhistles,
     freePercival,
     merlinLeg,
     realmLeg,
     takeGrail,
+    titanFoodForms,
     unequipAll,
     wearArmour,
     whistleIn,
@@ -106,6 +108,10 @@ const TOOLS = [
     ...ARMOUR_KEEP
 ];
 
+function mainlandKeep(food: string | null): string[] {
+    return food ? [...TOOLS, food.toLowerCase()] : TOOLS;
+}
+
 // Why: Galahad's napkin is an `inv_add` after his mesbox with no room check, so a full pack heard the line and got nothing.
 
 function napkinStep(snap: QuestSnapshot, food: string | null): QuestStep | null {
@@ -116,7 +122,7 @@ function napkinStep(snap: QuestSnapshot, food: string | null): QuestStep | null 
         return { kind: 'withdraw', items: [{ name: ITEM.NAPKIN, qty: 1 }] };
     }
     if ((snap.freeSlots ?? 28) === 0) {
-        return { kind: 'deposit', keep: food ? [...TOOLS, food.toLowerCase()] : TOOLS };
+        return { kind: 'deposit', keep: mainlandKeep(food) };
     }
     return talkTo(GALAHAD);
 }
@@ -124,8 +130,11 @@ function napkinStep(snap: QuestSnapshot, food: string | null): QuestStep | null 
 // Why: the whistles are the way in and the way home, and the door only drops them for a character carrying the napkin, so every leg that needs one has to check the cloth first.
 // Why: Galahad only replaces a lost napkin at stages 4 and 7, so past that a missing one parks with a reason.
 
+/** The door drops two at a time. */
+const WHISTLE_PAIR = 2;
+
 /** Withdraw the napkin if needed, then fetch whistles; null once `want` are in the pack. */
-function whistleStep(snap: QuestSnapshot, want: number): QuestStep | null {
+function whistleStep(snap: QuestSnapshot, want: number, food: string | null): QuestStep | null {
     if (held(snap, ITEM.WHISTLE) >= want) {
         return null;
     }
@@ -135,7 +144,13 @@ function whistleStep(snap: QuestSnapshot, want: number): QuestStep | null {
         }
         return waitStep('no Holy table napkin, and Galahad replaces one only before Sir Percival is the errand');
     }
-    return custom('collect Magic whistles from Draynor Manor', log => draynorWhistles(2, log));
+    // Why: a full pack takes nothing off the floor, so what the quest can spare is banked before the walk; the last slots come from food at the door.
+    const keep = mainlandKeep(food);
+    const spare = [...snap.inv.keys()].some(name => !keep.some(kept => name.includes(kept)));
+    if (spare && (snap.freeSlots ?? 28) < WHISTLE_PAIR - held(snap, ITEM.WHISTLE)) {
+        return { kind: 'deposit', keep };
+    }
+    return custom('collect Magic whistles from Draynor Manor', log => draynorWhistles(WHISTLE_PAIR, log));
 }
 
 /** Stages 4 and 7 are the same errand: arm, fetch 2 whistles, cross, and see the Fisher King. */
@@ -165,17 +180,24 @@ function crossingLeg(snap: QuestSnapshot, food: string | null): QuestStep {
         return waitStep(`Attack ${snap.attack} and Strength ${snap.strength} do not bring the Black Knight Titan down within an hour`);
     }
     // Why: 2, one for Sir Percival's ride home and one for the only way out of the realm.
-    return whistleStep(snap, 2) ?? custom("blow the whistle at Karamja's six heads", whistleIn);
+    const whistles = whistleStep(snap, WHISTLE_PAIR, food);
+    if (whistles) return whistles;
+    if (food && !titanFoodForms(food).some(name => held(snap, name) > 0)) {
+        const qty = Math.min(FOOD_FLOAT, banked(snap, food));
+        if (qty > 0) return { kind: 'withdraw', items: [{ name: food, qty }] };
+        return { kind: 'wait', reason: 'restock food for the Black Knight Titan', prepareFood: { item: food, count: FOOD_FLOAT } };
+    }
+    return custom("blow the whistle at Karamja's six heads", whistleIn);
 }
 
-function percivalLeg(snap: QuestSnapshot): QuestStep {
+function percivalLeg(snap: QuestSnapshot, food: string | null): QuestStep {
     if (inFisherRealm(snap.tile)) {
         return custom('leave the realm to find Sir Percival', whistleOut);
     }
-    return whistleStep(snap, 1) ?? custom('free Sir Percival from the Goblin Village sacks', freePercival);
+    return whistleStep(snap, 1, food) ?? custom('free Sir Percival from the Goblin Village sacks', freePercival);
 }
 
-function grailLeg(snap: QuestSnapshot): QuestStep {
+function grailLeg(snap: QuestSnapshot, food: string | null): QuestStep {
     if (held(snap, ITEM.GRAIL) > 0) {
         return inFisherRealm(snap.tile)
             ? custom('carry the Grail out of the realm', whistleOut)
@@ -187,7 +209,7 @@ function grailLeg(snap: QuestSnapshot): QuestStep {
     if (inBlightedRealm(snap.tile)) {
         return custom('leave the blighted realm', whistleOut);
     }
-    return whistleStep(snap, 1) ?? custom("blow the whistle at Karamja's six heads", whistleIn);
+    return whistleStep(snap, 1, food) ?? custom("blow the whistle at Karamja's six heads", whistleIn);
 }
 
 function selectedFood(): string | null {
@@ -221,9 +243,9 @@ export function decide(snap: QuestSnapshot, food: string | null = selectedFood()
         case GRAIL_STAGE.FAILED_TITAN:
             return crossingLeg(snap, food);
         case GRAIL_STAGE.FINDING_PERCIVAL:
-            return percivalLeg(snap);
+            return percivalLeg(snap, food);
         case GRAIL_STAGE.GIVEN_WHISTLE:
-            return grailLeg(snap);
+            return grailLeg(snap, food);
         default:
             return waitStep(`unmapped Holy Grail stage ${stage}`);
     }
@@ -233,13 +255,14 @@ export const holygrail: QuestModule = {
     record: questRecord('grail'),
     // Why: the quest crosses Camelot, Entrana, Seers', Draynor, Karamja and the Goblin Village, so no one bank is near enough to pin.
     bank: 'nearest',
+    travelArea: tile => inRenewedRealm(tile) ? 'renewedRealm' : 'unknown',
     resumeAt: tile => tile.level >= 0 && tile.level <= 2 && inFisherRealm(tile),
     food: FOOD_FLOAT,
     grind: ['Black Knight Titan'],
     tools: TOOLS,
     // Why: auto-retaliate would walk the account back beside the titan it has stepped away from.
     autoRetaliate: snap => !eastOfTitan(snap.tile),
-    sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.5 },
+    sustain: { foods: TITAN_FOODS, eatBelowHp: 0.5 },
     gather: { excalibur: excaliburPlan },
     readProgress: readHolyGrailProgress,
     warnReadiness: () => 'Holy Grail fights a level-120 Black Knight Titan (142 hp, 91 defence) from out of his reach: 30 minutes of it at Attack and Strength 20, 9 at 40',

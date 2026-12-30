@@ -19,6 +19,8 @@ import { spoilsSpells } from './fight/melee.js';
 import { renewProtection } from './prayer.js';
 import { strikeSpell } from './strike.js';
 
+const AMMO_SLOT = 13;
+
 export const ARENA_COVER = new Tile(2594, 3167, 0);
 export const ARENA_LURE = [new Tile(2598, 3167, 0), new Tile(2598, 3169, 0), new Tile(2594, 3169, 0), ARENA_COVER];
 export const DEMON_COVER = new Tile(2472, 9865, 0);
@@ -49,7 +51,7 @@ export const castableStrike = (): string | null =>
 export const spentRune = (spell: string): string => SPELL_DB[spell]!.runes[0]!.rune;
 
 /** Autocast and retaliation off, and nothing worn that spoils a spell. */
-export async function readyToCast(log: (m: string) => void): Promise<boolean> {
+export async function readyToCast(log: (m: string) => void, freeSlot?: () => Promise<boolean>): Promise<boolean> {
     Game.setAutoRetaliate(false);
     if (!(await Execution.delayUntilTicks(() => !Game.autoRetaliateOn(), 5))) return false;
     if (Autocast.armed()) {
@@ -58,13 +60,17 @@ export async function readyToCast(log: (m: string) => void): Promise<boolean> {
         if (!(await Execution.delayUntilTicks(() => !Autocast.armed(), 5))) return false;
     }
     for (const item of Equipment.items()) {
-        if (!item.name || !spoilsSpells(item.id)) continue;
-        if (!(await Equipment.unequip(item.name))) { log(`need room to remove ${item.name} before casting`); return false; }
+        if (item.slot === AMMO_SLOT || !item.name || !spoilsSpells(item.id)) continue;
+        const room = !freeSlot || !Inventory.isFull() || await freeSlot();
+        if (!room || !(await Equipment.unequip(item.name))) {
+            log(`need room to remove ${item.name} before casting`);
+            return false;
+        }
     }
     return true;
 }
 
-export const readyStrikes = async (log: (m: string) => void): Promise<boolean> => await readyToCast(log) && castableStrike() !== null;
+export const readyStrikes = async (log: (m: string) => void, freeSlot?: () => Promise<boolean>): Promise<boolean> => await readyToCast(log, freeSlot) && castableStrike() !== null;
 
 export async function takeStrikeCover(spot: Tile, log: (m: string) => void, lureTarget?: () => Npc | null): Promise<boolean> {
     if (atCover(spot) && !lureTarget) return true;

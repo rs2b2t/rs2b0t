@@ -69,6 +69,14 @@ describe('quest preparation policy', () => {
             .toContainEqual({ item: 'Bronze arrow', count: 10 });
     });
 
+    test('Underground Pass can buy the bucket only after budgeting for the ropes and missing bow', () => {
+        const bank = stock([['coins', 224], ['tinderbox', 1], ['bronze arrow', 10]]);
+        const items = () => questPreparationRequest(moduleFor('upass'), null, 'notStarted', bank)?.items;
+        expect(items()).toContainEqual({ item: 'Bucket', count: 1 });
+        bank.set('coins', 225);
+        expect(items()).not.toContainEqual({ item: 'Bucket', count: 1 });
+    });
+
     test('a mixed Underground Pass kit covers the trip without acquiring more fish', () => {
         const bank = stock([['shark', 3], ['swordfish', 5]]);
         const request = questPreparationRequest(moduleFor('upass'), 'Lobster', 'inProgress', bank);
@@ -193,4 +201,11 @@ test('Tai Bwo Wannai Trio does not replace potions already delivered to Tamayu',
     for (const progress of [{ stage: 3, flags: new Set(['agility']) }, { stage: 4, flags: new Set<string>() }]) {
         expect(questPreparationRequest(moduleFor('tbwt'), null, 'inProgress', new Map(), undefined, progress)?.items).toBeUndefined();
     }
+});
+
+test('Arrav does not send a joined gang member away for combat food during handoffs', () => {
+    const quest = moduleFor('blackarmgang');
+    const request = (stage: number) => questPreparationRequest(quest, null, 'inProgress', new Map(), undefined, { stage, flags: new Set() });
+    for (const stage of [8, 22]) expect(request(stage)?.food?.count).toBe(8);
+    for (const stage of [9, 23]) expect(request(stage)?.food).toBeUndefined();
 });

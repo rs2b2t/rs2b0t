@@ -15,12 +15,28 @@ import { foeByNpc, foePeakHit } from '../../fight/melee.js';
 import { holdProtection, releaseProtection } from '../../prayer.js';
 import { readyStrikes } from '../../strikeCombat.js';
 
+export const PROTECT = {
+    melee: { name: 'protect from melee', level: 43 },
+    missiles: { name: 'protect from missiles', level: 40 },
+    magic: { name: 'protect from magic', level: 37 }
+} as const;
+
 export interface FightPlan {
+    protect?: 'melee' | 'missiles' | 'none';
     what: string;
     /** The thing to hit, or null while it is out of range or not spawned. */
     target: () => Npc | null;
     /** True once this fight is over, a corpse, a dropped key, a varp move. */
     won: () => boolean;
+    retreat?: {
+        maxHit: number;
+        disableRetaliationBeforeAttack?: boolean;
+        foodFloor?: number;
+        minOpeningHeal?: number;
+        panicHp?: (bestHeal: number, nextHeal: number | undefined, hitGap: number) => number;
+        foods: readonly string[];
+        leave: () => Promise<boolean>;
+    };
     /** Ticks before the fight is declared stuck. */
     guard: number;
     /** Where to shoot it from with Strikes; it is fought hand to hand under Protect from Melee when absent. */
@@ -36,18 +52,23 @@ export interface FightPlan {
     onMissing?: () => Promise<boolean>;
 }
 
+async function disableRetaliation(): Promise<void> {
+    if (Game.autoRetaliateOn() && Game.setAutoRetaliate(false)) await Execution.delayTicks(1);
+}
+
 /** The server's answer to a spell on a foe that a fight broken off still claims. */
 const CLAIMED = /someone else is fighting that/i;
 const REPORT_TICKS = 40;
 
 /** Run one fight to its win condition. */
 export async function fight(plan: FightPlan, log: (m: string) => void): Promise<boolean> {
-    if (!plan.cover) Game.setAutoRetaliate(true);
+    if (plan.retreat?.disableRetaliationBeforeAttack) await disableRetaliation();
+    else if (!plan.cover) Game.setAutoRetaliate(true);
     else if (!(await readyStrikes(log))) {
         log(`${plan.what}: no Strike to cast`);
         return false;
     }
-    holdProtection(plan.cover ? 'none' : 'melee');
+    holdProtection(plan.cover ? 'none' : plan.protect ?? 'melee');
     try {
         return await exchange(plan, log);
     } finally {

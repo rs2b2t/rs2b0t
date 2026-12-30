@@ -6,8 +6,8 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
 import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
 import type { QuestSnapshot } from '../../engine/types.js';
-import type { FightStyle } from '../../fight/style.js';
 import { UP_BADGES, UP_ITEM, UP_LOC, UP_NPC, UP_TILE, countHeld } from './areas.js';
+import type { FightStyle } from '../../fight/style.js';
 import { locById, walkTo } from './bridge.js';
 import { PALADINS, winDrop } from './fights.js';
 
@@ -127,7 +127,7 @@ export async function crossTheTemple(style: FightStyle, log: (m: string) => void
 }
 
 /** Kill a paladin this crossing has not killed yet and take the crest it drops. */
-async function killPaladin(style: FightStyle, log: (m: string) => void, killed: Set<number>): Promise<boolean> {
+export async function killPaladin(style: FightStyle, log: (m: string) => void, killed: Set<number>): Promise<boolean> {
     // Why: which crest is owed can't be read once the well has eaten them, so the target is picked by who hasn't been killed yet.
     const next = PALADINS.find(({ drop }) => !killed.has(drop.id) && heldId(drop.id) === 0);
     if (!next) {

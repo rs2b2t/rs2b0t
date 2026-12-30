@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 
+import { FT_TILE } from '#/bot/api/ai/quests/defs/fremenniktrials/index.js';
 import { reader } from '#/bot/adapter/ClientAdapter.js';
-import { FT_ID, FT_TILE } from '#/bot/api/ai/quests/defs/fremenniktrials/areas.js';
+import { FT_ID } from '#/bot/api/ai/quests/defs/fremenniktrials/areas.js';
 import { hunterStep } from '#/bot/api/ai/quests/defs/fremenniktrials/hunter.js';
 import { DRAUGEN_NPC } from '#/bot/api/ai/quests/defs/fremenniktrials/supplies.js';
 import { battlegroundStep, koscheiHpLeft, koscheiTurn, pickOwnKoschei } from '#/bot/api/ai/quests/defs/fremenniktrials/warrior.js';

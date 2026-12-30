@@ -1,3 +1,4 @@
+import { stubProps } from '../../../../lib/stubSingletons.js';
 import { customName, itemCounts, nameCounts } from '../../../../lib/questSteps.js';
 import { describe, expect, test } from 'bun:test';
 import {
@@ -484,47 +485,24 @@ describe('decide', () => {
 describe('the dice interface never outlives a gamble round', () => {
     // Why: `death_dice` is on the engine's do-not-auto-close list, so a round that bailed with it up left a main modal nothing would shut and the run sat in Harold's room.
     // Why: `delayUntil` polls a game clock that never ticks in a unit test, so it answers the predicate directly.
-    (Execution as unknown as { delayUntil: (c: () => boolean) => Promise<boolean> }).delayUntil =
-        async (check: () => boolean) => check();
-
-    const stubClient = (mainSeq: number[]) => {
-        let call = 0;
-        (reader as unknown as { modals: () => { main: number } }).modals = () => ({
-            main: mainSeq[Math.min(call++, mainSeq.length - 1)]
-        });
-    };
-
-    test('an open dice interface is closed', async () => {
-        stubClient([DEATH_DICE_MAIN, DEATH_DICE_MAIN, -1]);
-        let closed = false;
-        (actions as unknown as { closeModal: () => boolean }).closeModal = () => {
-            closed = true;
-            return true;
-        };
-        await closeDiceIfOpen(() => {});
-        expect(closed).toBe(true);
-    });
-
-    test('a closed interface is left alone', async () => {
-        stubClient([-1]);
-        let touched = false;
-        (actions as unknown as { closeModal: () => boolean }).closeModal = () => {
-            touched = true;
-            return true;
-        };
-        await closeDiceIfOpen(() => {});
-        expect(touched).toBe(false);
-    });
-
-    test('another quest modal is not closed by this', async () => {
-        stubClient([8119]);
-        let touched = false;
-        (actions as unknown as { closeModal: () => boolean }).closeModal = () => {
-            touched = true;
-            return true;
-        };
-        await closeDiceIfOpen(() => {});
-        expect(touched).toBe(false);
+    test.each([
+        { name: 'an open dice interface is closed', main: [DEATH_DICE_MAIN, DEATH_DICE_MAIN, -1], closes: 1 },
+        { name: 'a closed interface is left alone', main: [-1], closes: 0 },
+        { name: 'another quest modal is left alone', main: [8119], closes: 0 }
+    ])('$name', async ({ main, closes }) => {
+        let calls = 0;
+        let closed = 0;
+        const restores = [
+            stubProps(Execution, { delayUntil: async check => check() }),
+            stubProps(reader, { modals: () => ({ main: main[Math.min(calls++, main.length - 1)]!, side: -1, chat: -1 }) }),
+            stubProps(actions, { closeModal: () => { closed++; return true; } })
+        ];
+        try {
+            await closeDiceIfOpen(() => {});
+            expect(closed).toBe(closes);
+        } finally {
+            for (const restore of restores.reverse()) restore();
+        }
     });
 });
 

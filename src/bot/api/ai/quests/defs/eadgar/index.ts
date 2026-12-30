@@ -8,19 +8,20 @@ import {
     BURNTMEAT_TALK,
     EADGAR_TALK,
     ER_ITEM,
+    ER_TILE,
     type EadgarItem,
     SANFEW_FINISH,
     SANFEW_START,
     TEGID_ROBE,
     banked,
+    committed,
     eadgarZone,
     held
 } from './areas.js';
-import { EADGAR_FLAG, EADGAR_STAGE, SCARECROW_NEED, readEadgarProgress } from './journal.js';
+import { EADGAR_FLAG, EADGAR_STAGE, SCARECROW_NEED, readEadgarProgress, resetEadgarRescue } from './journal.js';
 import { sourceParrot } from './parrot.js';
 import { retrieveParrot, takeGoutweed, takeStoreroomKey, unlockStoreroom } from './storeroom.js';
 import {
-    SCARECROW_FOOD_TARGET,
     foodNames,
     prepare,
     scanBank,
@@ -59,9 +60,6 @@ function scarecrowSlots(snap: QuestSnapshot, stage: number): number {
     return need.logs + need.chickens + need.grain;
 }
 
-/** Above this, the scarecrow load is what the pack is for and the food float gives way to it. */
-const SCARECROW_SLOT_SLACK = 4;
-
 /** Fetch whatever the scarecrow is still short of. Null once the pack can satisfy the turn-in. */
 function sourceScarecrow(snap: QuestSnapshot, stage: number): QuestStep | null {
     const need = scarecrowNeed(snap, stage);
@@ -81,7 +79,7 @@ function sourceRobe(snap: QuestSnapshot): QuestStep | null {
     if (banked(snap, ER_ITEM.DIRTY_ROBE) > 0) {
         return withdraw(snap, [{ name: ER_ITEM.DIRTY_ROBE.name, id: ER_ITEM.DIRTY_ROBE.id, qty: 1 }]);
     }
-    return talkTo(TEGID_ROBE);
+    return committed(eadgarZone(snap.tile)) ? guardedTalk(TEGID_ROBE) : talkTo(TEGID_ROBE);
 }
 
 function replacementItemInHand(snap: QuestSnapshot, item: EadgarItem): QuestStep | null {
@@ -123,10 +121,9 @@ export function decide(snap: QuestSnapshot): QuestStep {
     }
 
     const zone = eadgarZone(snap.tile);
-    const prep = (foodWant?: number): QuestStep | null => prepare(snap, zone, foodWant);
+    const prep = (): QuestStep | null => prepare(snap, zone);
 
-    // Why: every Eadgar leg walks into a cave he is only standing in once his cell has been opened.
-    if (!hasFlag(snap.progress, EADGAR_FLAG.EADGAR_FREED)) {
+    if (stage < EADGAR_STAGE.SPOKE_EADGAR && !hasFlag(snap.progress, EADGAR_FLAG.EADGAR_FREED)) {
         return prep() ?? guarded('free Mad Eadgar from the troll prison', log => freeEadgar(beatsGuards(snap), log));
     }
 
@@ -148,7 +145,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
                 ?? guarded('hide the parrot under the prison rack', hideParrot);
         case EADGAR_STAGE.HID_PARROT:
         case EADGAR_STAGE.NEEDS_ITEMS:
-            return prep(scarecrowSlots(snap, stage) > SCARECROW_SLOT_SLACK ? SCARECROW_FOOD_TARGET : undefined)
+            return prepare(snap, zone, scarecrowSlots(snap, stage))
                 ?? (stage === EADGAR_STAGE.NEEDS_ITEMS ? sourceRobe(snap) : null)
                 ?? sourceScarecrow(snap, stage)
                 ?? guardedTalk(EADGAR_TALK);
@@ -213,8 +210,14 @@ export const eadgar: QuestModule = {
         ...foodNames().map(name => name.toLowerCase())
     ],
     ownsInventory: true,
+    onStart: resetEadgarRescue,
     readProgress: readEadgarProgress,
-    travelArea: eadgarZone,
+    travelArea: tile => {
+        if (ER_TILE.SANFEW.distanceTo(tile) <= 3) return 'sanfew';
+        if (ER_TILE.WHEAT.distanceTo(tile) <= 2) return 'wheatField';
+        if (tile.level === 0 && (tile.x >> 6) === 45 && (tile.z >> 6) === 54) return 'taverley';
+        return eadgarZone(tile);
+    },
     // Why: the mountain is a ranged gauntlet with nothing to fight back at, so the margin is food and the only lever is eating sooner.
     sustain: { foods: foodNames(), eatBelowHp: 0.7 },
     warnReadiness: warnEadgarReadiness,

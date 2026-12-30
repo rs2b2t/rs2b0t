@@ -7,6 +7,24 @@ import { shouldEatToUseFood } from '../../api/combat/food.js';
 export const BIG_BONES = 'Big bones';
 export const LIMPWURT = 'Limpwurt root';
 export const BRASS_KEY = 'Brass key';
+
+/** Rev 274 names the Edgeville pit NPC `Giant`; NextGen 295 names it `Hill Giant`. */
+export const HILL_GIANT_TARGETS = ['Giant', 'Hill Giant'] as const;
+
+export function isHillGiantName(name: string | null | undefined): boolean {
+    if (name === null || name === undefined) {
+        return false;
+    }
+    const normalized = name.trim().toLowerCase();
+    return HILL_GIANT_TARGETS.some(target => target.toLowerCase() === normalized);
+}
+
+/** Melee XP total for the HUD; Hitpoints are tracked separately. */
+export const MELEE_XP_SKILLS = ['attack', 'strength', 'defence'] as const;
+
+export function meleeXpTotal(xp: (skill: string) => number): number {
+    return MELEE_XP_SKILLS.reduce((sum, skill) => sum + xp(skill), 0);
+}
 // Why: dungeon tile of the Edgeville-dungeon Brass key spawn, used to fetch the hut shortcut key.
 export const KEY_SPAWN = new Tile(3131, 9862, 0);
 

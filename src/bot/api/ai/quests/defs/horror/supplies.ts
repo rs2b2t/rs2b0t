@@ -14,9 +14,7 @@ import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { findSceneTarget, useOnLoc } from '../../exec/prompts.js';
 import { smithNails } from '../dragonslayer/supplies.js';
 import { questPickaxe } from '../../pickaxe.js';
-import {
-    ARCHERY_SHOP, GENERAL_SHOP, HD_ID, HD_ITEM, HD_LOC, HD_TILE, RUNE_SHOP, SWORD_SHOP
-} from './areas.js';
+import { ARCHERY_SHOP, GENERAL_SHOP, HD_ID, HD_ITEM, HD_LOC, HD_TILE, RUNE_SHOP, SWORD_SHOP } from './areas.js';
 import { runeCost } from '../../strike.js';
 import { MISSILES_PRAYER_LEVEL } from './prayer.js';
 
@@ -32,11 +30,12 @@ const SHOP_GP = 1_500;
 const FOOD_TARGET = FOOD_FLOAT;
 const FOOD_LOW = 4;
 /** What the errand legs carry: enough for a long walk. */
-const TRAVEL_FOOD = 4;
+export const TRAVEL_FOOD = 4;
 
 export const PLANKS_NEEDED = 2;
 /** 4 steel nails per plank, quest_horror.rs2 checks each half separately. */
 export const NAILS_NEEDED = 8;
+export const NAIL_SMITHING = 34;
 
 // Why: Carry about 60 casts plus one of each elemental rune for the strange wall; Aubury restocks depleted runes one at a time.
 // Why: with nav teleports on the air stack also pays hops, 3 per standard and 5 for Camelot over about 30 hops, so the headroom keeps routing out of the fight's supply.
@@ -170,6 +169,9 @@ export function nails(snap: QuestSnapshot): QuestStep {
     const fromNails = fromBank(snap, HD_ID.NAILS, HD_ITEM.NAILS, need);
     if (fromNails) {
         return fromNails;
+    }
+    if (Skills.effective('smithing') < NAIL_SMITHING) {
+        return waitStep(`Smithing ${NAIL_SMITHING} is required to make nails. Train Smithing or bank ${need} Nails.`);
     }
     // Why: `smithNails` only reads steel in the pack, so banked bars (2 nails each) get withdrawn to skip the ore chain.
     const bars = steelBarsForNails(need);
@@ -371,7 +373,7 @@ export function dungeonKit(snap: QuestSnapshot, needLight: boolean): QuestStep |
 }
 
 // Why: the server doesn't gate these but the quest needs them: `smithing` is the nails (2 to a steel bar at 34), `crafting` the glass, `magic` Fire Strike for the mother's fire form and `prayer` Protect from Missiles against her volleys.
-const HD_SKILLS = { smithing: 34, crafting: 1, magic: 13, prayer: MISSILES_PRAYER_LEVEL } as const;
+const HD_SKILLS = { smithing: NAIL_SMITHING, crafting: 1, magic: 13, prayer: MISSILES_PRAYER_LEVEL } as const;
 
 export function warnHorrorReadiness(): string | null {
     const have = {

@@ -283,6 +283,11 @@ const passesFoes = (snap: QuestSnapshot): boolean => druidicRitualArea(snap.tile
 
 export const druidicritual: QuestModule = {
     record: questRecord('druid'),
+    travelArea: tile => {
+        if (FALADOR_WEST_BANK.distanceTo(tile) <= 2) return 'faladorWestBank';
+        if (CAULDRON_DOOR_OUTSIDE.distanceTo(tile) <= 1) return 'cauldronDoor';
+        return 'unknown';
+    },
     hops: DRUIDIC_RITUAL_HOPS,
     bank: FALADOR_WEST_BANK,
     grind: ['Bear', 'Giant rat', 'Chicken', 'Cow', 'Suit of armour'],

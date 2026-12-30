@@ -2,10 +2,10 @@ import { journalStep, talkTo, waitStep } from '../../engine/questSteps.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { questRecord } from '../../data/quests.js';
 import { hasFlag, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
+import { ASKELADDEN, BRUNDT, FT_ID, FT_TILE, THORVALD } from './areas.js';
 import { PACKED_FOODS } from '../../food.js';
-import { BRUNDT, FT_TILE, THORVALD } from './areas.js';
 import { bardStep } from './bard.js';
-import { hunterStep } from './hunter.js';
+import { draugenArea, hunterStep } from './hunter.js';
 import { merchantStep } from './merchant.js';
 import { navigatorStep } from './navigator.js';
 import { revellerStep } from './reveller.js';
@@ -85,12 +85,19 @@ const beatsKoschei = sparedFrom(KOSCHEI_BY_FOOD);
 
 export const fremenniktrials: QuestModule = {
     record: questRecord('viking'),
+    travelArea: tile => {
+        if (FT_TILE.SEERS_BANK.distanceTo(tile) <= 4) return 'seersBank';
+        if (FT_TILE.RUFUS.distanceTo(tile) <= 3) return 'rufus';
+        if (ASKELADDEN([]).anchor.distanceTo(tile) <= 2) return 'askeladden';
+        return draugenArea(tile);
+    },
     pray: { protect: 'melee', optional: beatsKoschei },
     bank: FT_TILE.SEERS_BANK,
     // Why: 2 trials are walked with an empty pack and one with a full combat kit, so the module owns every banking decision.
     ownsInventory: true,
     grind: ['The Draugen', 'Koschei the deathless'],
     tools: ['coins', 'knife', 'axe', 'tinderbox', 'raw shark'],
+    fullBankTools: [590, FT_ID.KNIFE, 1351, FT_ID.CABBAGE, FT_ID.POTATO, FT_ID.ONION, FT_ID.RAW_SHARK],
     sustain: { foods: PACKED_FOODS, eatBelowHp: 0.5 },
     readProgress: readFremennikProgress,
     warnReadiness: readiness,

@@ -198,7 +198,7 @@ export function fightStartHp(maxHp: number, peakHit: number): number {
 }
 
 /** Bites left in one held item: a cake is three, a 2/3 cake two. */
-function bitesIn(name: string): number {
+export function bitesIn(name: string): number {
     const key = name.toLowerCase();
     for (const parent of ['cake', 'chocolate cake', 'plain pizza', 'meat pizza', 'anchovy pizza', 'pineapple pizza', 'redberry pie', 'meat pie', 'apple pie']) {
         const forms = foodForms(parent);

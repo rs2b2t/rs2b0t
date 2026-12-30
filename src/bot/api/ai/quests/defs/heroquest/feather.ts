@@ -16,14 +16,15 @@ import { Locs } from '../../../../locs/Locs.js';
 import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
+import { itemName } from '../../../../../data/itemName.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { talkThrough } from '../../exec/primitives.js';
 import { findSceneTarget } from '../../exec/prompts.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { HERO_ID, HERO_NAMED, HERO_NPC, HERO_SHOP, HERO_TILE, onEntrana } from './areas.js';
 import { purchaseStep, type Purchasable } from './shops.js';
-import { anywhere, bankedId, foodName, heldFood, heldId, wornId } from './state.js';
-import { FOOD_FLOAT } from '../../food.js';
+import { anywhere, bankedId, foodName, heldId, wornId, heldFood } from './state.js';
+import { FOOD_FLOAT, QUEST_FOOD_ITEMS } from '../../food.js';
 import { questPickaxes } from '../../pickaxe.js';
 
 const RUNE_WEAPON: Purchasable = { id: 1303, name: 'Rune longsword', qty: 1, sources: [{ ...HERO_SHOP.SCAVVO, gp: 55_000 }] };
@@ -44,10 +45,18 @@ const ICE_QUEEN_GROUND = { anchor: HERO_TILE.ICE_QUEEN, radius: 3, guard: 2000 }
 function entranaKeep(): string[] {
     return [HERO_NAMED.ICE_GLOVES.toLowerCase(), 'coins', foodName().toLowerCase()];
 }
+const ENTRANA_TOOLS = [HERO_ID.ARMBAND, HERO_ID.DUSTY_KEY, HERO_ID.JAIL_KEY, HERO_ID.GRIP_KEYS, HERO_ID.LAVA_EEL];
+const ENTRANA_ALLOWED = [...ENTRANA_TOOLS, ...QUEST_FOOD_ITEMS.map(item => item.id)];
 
-function hasEntranaSpillover(snap: QuestSnapshot): boolean {
-    const keep = entranaKeep();
-    return [...snap.inv.keys()].some(name => !keep.includes(name));
+function entranaDeposit(snap: QuestSnapshot): QuestStep | null {
+    const keepIds = [HERO_ID.ICE_GLOVES, HERO_ID.COINS, ...ENTRANA_ALLOWED.filter(id => heldId(snap, id) > 0)];
+    const keep = new Set(keepIds.map(id => itemName(id).toLowerCase()));
+    for (const name of entranaKeep()) keep.add(name);
+    if (![...snap.inv.keys()].some(name => !keep.has(name))) return null;
+    return {
+        kind: 'deposit', bank: HERO_TILE.DRAYNOR_BANK, exactKeep: true, keep: [...keep],
+        keepIds, fullBankTools: ENTRANA_TOOLS
+    };
 }
 
 // Why: The engine lowercases `inv` and `worn`, so compare normalized names or stripped equipment appears present.
@@ -223,9 +232,8 @@ export function featherStep(snap: QuestSnapshot): QuestStep | null {
         if (mining < 50) return waitStep('50 Mining is required to clear the Ice Queen rockslide');
         return iceQueenStep(snap, mining);
     }
-    if (hasEntranaSpillover(snap)) {
-        return { kind: 'deposit', keep: entranaKeep(), bank: HERO_TILE.DRAYNOR_BANK, exactKeep: true };
-    }
+    const deposit = entranaDeposit(snap);
+    if (deposit) return deposit;
     if (wearingAnythingElse(snap)) {
         return customStep('strip the Entrana-restricted equipment', unequipAll);
     }

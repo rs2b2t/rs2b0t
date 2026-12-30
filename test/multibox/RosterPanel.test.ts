@@ -362,3 +362,16 @@ test('Start AIOQuester submits selected profiles without a script dropdown', asy
     expect(get('[data-profile="alice"] .is-done').textContent).toBe('AIOQuester started.');
     expect(get('[data-profile="bob"]').querySelector('.is-done')).toBeNull();
 });
+
+test('Rescue quest pairs shows the live result for each selected quester', async () => {
+    const { profiles, client } = fixture();
+    profiles[0].slot!.scriptName = 'AIOQuester';
+    client.recoverQuestPairs = () => 'Searching for a Shield of Arrav partner in this world.';
+    select('alice');
+    get('[data-action="rescue"]').click();
+    expect(get('#mbx-roster-script').closest('label')!.hidden).toBe(true);
+    get('#mbx-roster-apply').click();
+    await settle();
+    expect(get('[data-profile="alice"] .is-done').textContent).toContain('Shield of Arrav');
+    expect(get('[data-profile="bob"]').querySelector('.is-done')).toBeNull();
+});

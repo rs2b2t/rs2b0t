@@ -1,6 +1,20 @@
+import { fullMapFinder, hasCollisionPack } from '../../../../lib/navCollision.js';
 import { itemCounts, nameCounts } from '../../../../lib/questSteps.js';
-import { describe, expect, test } from 'bun:test';
+import { stubProps } from '../../../../lib/stubSingletons.js';
+import { describe, expect, spyOn, test } from 'bun:test';
 
+import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { GameMessages } from '#/bot/api/chatbox/gameMessages.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Game } from '#/bot/api/game/Game.js';
+import { Inventory, InvItem } from '#/bot/api/inventory/Inventory.js';
+import { Prayer } from '#/bot/api/prayer/Prayer.js';
+import { Skills } from '#/bot/api/skills/Skills.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
+import Tile from '#/bot/geometry/Tile.js';
+import { Input } from '#/bot/input/Input.js';
+import * as combat from '#/bot/api/ai/quests/defs/trollstronghold/combat.js';
 import { FT_ID, FT_TILE, decide, fremenniktrials, riddleAnswer } from '#/bot/api/ai/quests/defs/fremenniktrials/index.js';
 import { FT_STAGE } from '#/bot/api/ai/quests/defs/fremenniktrials/journal.js';
 import { resetBardLatch } from '#/bot/api/ai/quests/defs/fremenniktrials/bard.js';
@@ -11,8 +25,6 @@ import { mazeLegAt } from '#/bot/api/ai/quests/defs/fremenniktrials/navigator.js
 import { wearing } from '#/bot/api/ai/quests/fight/plan.js';
 import { QuestLoadout } from '#/bot/api/ai/quests/gear.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
-import { Skills } from '#/bot/api/skills/Skills.js';
-import { stubProps } from '../../../../lib/stubSingletons.js';
 
 const ALL_TRIALS = ['navigator', 'merchant', 'hunter', 'seer', 'warrior', 'reveller', 'bard'] as const;
 
@@ -245,6 +257,69 @@ describe("Olaf's lyre", () => {
     });
 });
 
+describe("Sigli's hunt", () => {
+    const resumed = {
+        votes: 2, flags: ['hunter-started', 'reveller-done', 'bard-done'], tile: new Tile(2660, 3653),
+        inv: ['Knife', ...Array(8).fill('Shark'), 'Bloated toad', 'Bloated toad'],
+        worn: ['Rune full helm', 'Rune longsword', 'Rune platebody', 'Rune kiteshield', 'Rune platelegs']
+    };
+
+    test('withdraws the banked talisman by id and resumes tracking the Draugen', () => {
+        const step = decide(snap({ ...resumed, bankIds: [3697] }));
+        expect(step).toMatchObject({ kind: 'withdraw', bank: FT_TILE.SEERS_BANK, items: [{ id: 3697, qty: 1 }] });
+        expect(customName(decide(snap({ ...resumed, invIds: [3697] })))).toBe('track and kill the Draugen');
+    });
+
+    test('recovers a charged talisman for hand-in without gearing up', () => {
+        const step = decide(snap({ ...resumed, worn: [], bankIds: [3696] }));
+        expect(step).toMatchObject({ kind: 'withdraw', items: [{ id: 3696, qty: 1 }] });
+        expect(talkTo(decide(snap({ ...resumed, worn: [], invIds: [3696] })))).toBe('Sigli the Huntsman');
+    });
+
+    test('asks Sigli for a replacement when neither talisman is banked or carried', () => {
+        expect(talkTo(decide(snap(resumed)))).toBe('Sigli the Huntsman');
+    });
+});
+
+describe("Olaf's lyre parts in the bank", () => {
+    const flags = only('bard', ['bard-started']);
+    const drawn = (step: QuestStep): number[] =>
+        step.kind === 'withdraw' ? step.items.map(item => item.id ?? -1) : [];
+
+    test('a banked fleece is drawn, since Lalli gives its owner no second', () => {
+        // The stew is made, the vegetables and a lyre are in the pack, and a new rock may have been fetched meanwhile.
+        for (const rock of [[], [FT_ID.PET_ROCK]]) {
+            const step = decide(snap({ flags, invIds: [FT_ID.UNSTRUNG_LYRE, FT_ID.CABBAGE, FT_ID.POTATO, FT_ID.ONION, ...rock], bankIds: [FT_ID.GOLDEN_FLEECE] }));
+            expect(drawn(step)).toEqual([FT_ID.GOLDEN_FLEECE]);
+        }
+    });
+
+    test('the part nearest the song comes first, with an unstrung lyre when the pack holds none', () => {
+        const from = (bankIds: number[]): number[] => drawn(decide(snap({ flags, bankIds })));
+        expect(from([FT_ID.GOLDEN_FLEECE, FT_ID.GOLDEN_WOOL, FT_ID.LYRE, FT_ID.ENCHANTED_LYRE])).toEqual([FT_ID.ENCHANTED_LYRE]);
+        expect(from([FT_ID.UNSTRUNG_LYRE, FT_ID.GOLDEN_WOOL, FT_ID.LYRE])).toEqual([FT_ID.LYRE]);
+        expect(from([FT_ID.GOLDEN_FLEECE, FT_ID.GOLDEN_WOOL, FT_ID.UNSTRUNG_LYRE])).toEqual([FT_ID.GOLDEN_WOOL, FT_ID.UNSTRUNG_LYRE]);
+    });
+
+    test('a banked pet rock is drawn, since Askeladden gives its owner no second', () => {
+        expect(drawn(decide(snap({ flags, invIds: [FT_ID.UNSTRUNG_LYRE], bankIds: [FT_ID.PET_ROCK] })))).toEqual([FT_ID.PET_ROCK]);
+    });
+
+    test('a full pack banks what the trial can spare first, then the finished stew', () => {
+        const held = [FT_ID.UNSTRUNG_LYRE, FT_ID.CABBAGE, FT_ID.POTATO, FT_ID.ONION];
+        expect(decide(snap({ flags, invIds: [...held, 1511], bankIds: [FT_ID.GOLDEN_FLEECE], freeSlots: 0 })).kind).toBe('deposit');
+        const step = decide(snap({ flags, invIds: held, bankIds: [FT_ID.GOLDEN_FLEECE], freeSlots: 0 }));
+        expect(drawn(step)).toEqual([FT_ID.GOLDEN_FLEECE]);
+        expect(step.kind === 'withdraw' ? step.room?.caps?.map(cap => cap.id) : null)
+            .toEqual([FT_ID.PET_ROCK, FT_ID.CABBAGE, FT_ID.POTATO, FT_ID.ONION]);
+    });
+
+    test('a part in the pack goes on without the bank', () => {
+        const step = decide(snap({ flags, invIds: [FT_ID.UNSTRUNG_LYRE, FT_ID.GOLDEN_WOOL], bankIds: [FT_ID.GOLDEN_FLEECE, FT_ID.PET_ROCK] }));
+        expect(step.kind).not.toBe('withdraw');
+    });
+});
+
 describe("Sigmund's flower chain", () => {
     const merchant = (extra: string[] = []): string[] => only('merchant', ['merchant-started', ...extra]);
 
@@ -302,6 +377,15 @@ describe("Peer's puzzle house", () => {
 
     test('has Peer bank everything before the door', () => {
         expect(talkTo(decide(snap({ flags: seer(), inv: ['Coins'] })))).toBe('Peer the Seer');
+    });
+
+    test("counts only new bank stacks, including worn gear, before Peer's spell", () => {
+        const flags = ['navigator-done', 'merchant-done', 'hunter-done', 'seer-started', 'warrior-started', 'reveller-done', 'bard-done'];
+        const bankIds = [946, ...Array.from({ length: 286 }, (_, i) => 5000 + i)];
+        const state = snap({ votes: 5, flags, inv: ['Knife'], invIds: [946], bankIds, worn: ['Rune platebody'] });
+        expect(talkTo(decide({ ...state, wornIds: new Set([1127]) }))).toBe('Peer the Seer');
+        expect(decide({ ...state, worn: new Set(['Rune platebody', 'Rune platelegs']), wornIds: new Set([1127, 1079]) }))
+            .toMatchObject({ kind: 'wait', bankLoadout: true });
     });
 
     test("releases a Bloated toad before Peer's spell, which fails on anything unbankable", () => {
@@ -545,6 +629,116 @@ describe('what preparation trains', () => {
 
 describe("the Draugen's search box", () => {
     const full = { xlo: 2600, xhi: 2760, zlo: 3540, zhi: 3720 };
+
+    test.each([
+        { outcome: 'wins when the Draugen appears after a second reading', appearsOnRetry: true },
+        { outcome: 'yields before the watchdog expires if the Draugen stays missing', appearsOnRetry: false }
+    ])('locates again and $outcome', async ({ appearsOnRetry }) => {
+        const tile = new Tile(2651, 3672);
+        const step = decide(snap({
+            votes: 2, flags: ['hunter-started', 'reveller-done', 'bard-done'], tile,
+            invIds: [3697], inv: Array(8).fill('Shark'), worn: ['Dragon longsword']
+        }));
+        if (step.kind !== 'custom') throw new Error('expected the Draugen hunt');
+        const talisman = new InvItem({ id: 3697, name: "Hunters' talisman", count: 1, slot: 16, comId: 3214, ops: ['Locate'] });
+        const draugen = {
+            id: 1279, index: 1, name: 'The Draugen', tile, distance: 1, ops: ['Attack'],
+            anim: -1, size: 1, level: 69, inCombat: false, health: 60, totalHealth: 60, faceEntity: -1
+        };
+        let tick = 0;
+        let locates = 0;
+        let appears = Infinity;
+        let charged = false;
+        const restore = [
+            stubProps(Game, { tile: () => tile, tick: () => tick, setAutoRetaliate: () => true }),
+            stubProps(Skills, { level: () => 60, effective: () => 60 }),
+            stubProps(Prayer, { active: () => false, points: () => 0, max: () => 60 }),
+            stubProps(Inventory, { items: () => [talisman], countById: id => id === 3696 && charged ? 1 : 0 }),
+            stubProps(talisman, { interact: action => {
+                if (action !== 'Locate') return false;
+                if (++locates === 2 && appearsOnRetry) appears = tick + 4;
+                GameMessages.record('The Draugen is here! Beware!');
+                return true;
+            } }),
+            stubProps(reader, { npcs: () => tick >= appears ? [draugen] : [] }),
+            stubProps(Input, { interactNpc: () => { charged = true; return true; } }),
+            stubProps(Execution, { delayUntil: async check => check(), delayTicks: async n => { tick += n; } })
+        ];
+        try {
+            const won = await step.run(() => {});
+            expect(tick).toBeLessThan(500);
+            expect(locates).toBeGreaterThan(1);
+            if (appearsOnRetry) expect(locates).toBe(2);
+            expect(charged).toBe(appearsOnRetry);
+            expect(won).toBe(appearsOnRetry);
+        } finally {
+            restore.reverse().forEach(reset => reset());
+            GameMessages.reset();
+        }
+    });
+
+    async function expectHunt(
+        tile: Tile, target: Tile, routeProbe: typeof Reachability.routeProbe, walk: (from: Tile, aim: Tile) => Tile
+    ): Promise<void> {
+        const step = decide(snap({
+            votes: 2, flags: ['hunter-started', 'reveller-done', 'bard-done'], tile,
+            invIds: [FT_ID.TALISMAN], inv: Array(8).fill('Shrimps'), worn: ['Steel scimitar', 'Mithril platebody', 'Adamant platelegs']
+        }));
+        if (step.kind !== 'custom') throw new Error('expected the Draugen hunt');
+        const talisman = new InvItem({ id: FT_ID.TALISMAN, name: "Hunters' talisman", count: 1, slot: 14, comId: 3214, ops: ['Locate'] });
+        const fight = spyOn(combat, 'fight').mockResolvedValue(true);
+        const restore = [
+            stubProps(Game, { tile: () => tile }),
+            stubProps(Inventory, { items: () => [talisman], countById: () => 0 }),
+            stubProps(talisman, { interact: action => {
+                if (action !== 'Locate') return false;
+                const ns = target.z === tile.z ? '' : target.z > tile.z ? 'north' : 'south';
+                const ew = target.x === tile.x ? '' : target.x > tile.x ? 'east' : 'west';
+                const bearing = [ns, ew].filter(Boolean).join('-');
+                GameMessages.record(tile.distanceTo(target) < 4 ? 'The Draugen is here! Beware!' : `The talisman guides you ${bearing}.`);
+                return true;
+            } }),
+            stubProps(Execution, { delayUntil: async check => check() }),
+            stubProps(Reachability, { routeProbe }),
+            stubProps(Traversal, { walkResilient: async (aim, opts) => {
+                if (tile.distanceTo(aim) > opts.radius) tile = walk(tile, Tile.from(aim));
+                return tile.distanceTo(aim) <= opts.radius;
+            } })
+        ];
+        try {
+            expect(await step.run(() => {})).toBe(true);
+            expect(tile.distanceTo(target)).toBeLessThan(4);
+            expect(fight).toHaveBeenCalledTimes(1);
+        } finally {
+            fight.mockRestore();
+            restore.reverse().forEach(reset => reset());
+            GameMessages.reset();
+        }
+    }
+
+    test('closes on the Draugen when both the province and local midpoints are unreachable', async () => {
+        const blocked = [new Tile(2744, 3707), new Tile(2733, 3700)];
+        await expectHunt(new Tile(2726, 3693), new Tile(2730, 3694),
+            () => () => false,
+            (from, aim) => blocked.some(t => t.equals(aim)) ? from : aim);
+    });
+
+    test('takes a single reachable step off the south bearing to reveal the Draugen', async () => {
+        const approach = new Tile(2638, 3602);
+        await expectHunt(new Tile(2637, 3603), new Tile(2637, 3599),
+            () => dest => approach.equals(dest),
+            (from, aim) => approach.equals(aim) ? aim : from);
+    });
+
+    test.skipIf(!hasCollisionPack)('reaches the Draugen from the western search area when the last bearings point across blocked ground', async () => {
+        const finder = fullMapFinder();
+        await expectHunt(new Tile(2681, 3616), new Tile(2637, 3599),
+            (from, maxExpansions) => dest => finder.walkable(dest.x, dest.z, dest.level) && finder.findPath(from, dest, { maxExpansions }).ok,
+            (from, aim) => {
+                const path = finder.findPath(from, aim, { maxExpansions: 20_000 });
+                return path.ok ? Tile.from(path.waypoints.at(-1) ?? from) : from;
+            });
+    });
 
     test('starts aiming at the middle of the province', () => {
         expect(middle(full)).toMatchObject({ x: 2680, z: 3630 });

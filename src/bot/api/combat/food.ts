@@ -76,17 +76,20 @@ export function foodForms(foodName: string): string[] {
     return FOOD_FORMS[key] ?? [key];
 }
 
-export function isFoodItem(name: string | null | undefined, foodName: string): boolean {
-    return foodForms(foodName).includes((name ?? '').toLowerCase());
+export type FoodChoice = string | readonly string[];
+
+export function isFoodItem(name: string | null | undefined, foodName: FoodChoice): boolean {
+    const forms = typeof foodName === 'string' ? foodForms(foodName) : foodName;
+    return forms.includes((name ?? '').toLowerCase());
 }
 
 type FoodItem = { name: string | null | undefined; noted?: boolean };
 
-export function isEdibleFood(item: FoodItem, foodName: string): boolean {
+export function isEdibleFood(item: FoodItem, foodName: FoodChoice): boolean {
     return !item.noted && isFoodItem(item.name, foodName);
 }
 
-export function foodCount(items: readonly FoodItem[], foodName: string): number {
+export function foodCount(items: readonly FoodItem[], foodName: FoodChoice): number {
     return items.filter(i => isEdibleFood(i, foodName)).length;
 }
 

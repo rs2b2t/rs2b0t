@@ -2,6 +2,7 @@ import { QUEST_RATIONS } from '../../food.js';
 import { questPickaxe } from '../../pickaxe.js';
 import { planItemFromBank } from '../../engine/provisioning.js';
 import { prepareItem, waitStep } from '../../engine/questSteps.js';
+import { UNBANKABLE_IDS } from '../../engine/room.js';
 import {
     cachedBankId as banked,
     heldId as held,
@@ -9,6 +10,7 @@ import {
     inventoryAndBankCount as owned
 } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
+import { itemName } from '../../../../../data/itemName.js';
 import { meleeKit } from '../../kit.js';
 import { STRIKE_RUNES } from '../../strike.js';
 import { EW_ITEM, COAL_ROCKS, PICKAXES, PICKAXE_SPAWN, SEERS_BANK, type EwItem } from './areas.js';
@@ -24,14 +26,12 @@ export function hasPickaxe(snap: QuestSnapshot): boolean {
     return !!bestHeldPickaxe(snap);
 }
 
-function isSlashName(name: string): boolean {
-    const n = name.toLowerCase();
-    return n === 'knife'
-        || n.includes('scimitar')
-        || n.includes('sword')
-        || n.includes('longsword')
-        || n.includes('dagger')
-        || n.includes('battleaxe');
+export function isSlashWeaponName(name: string | null): boolean {
+    return /(?:scimitar|sword|dagger(?:\(p\))?|battleaxe)$/i.test(name ?? '');
+}
+
+export function isSlashName(name: string | null): boolean {
+    return name?.toLowerCase() === 'knife' || isSlashWeaponName(name);
 }
 
 // Why: the book spine accepts a knife or any slash weapon, as the server checks slashattack_anim.
@@ -86,7 +86,8 @@ function keepNamesForEntry(snap: QuestSnapshot): string[] {
         'coal', 'bronze pickaxe', 'iron pickaxe', 'steel pickaxe', 'mithril pickaxe',
         'adamant pickaxe', 'rune pickaxe', 'elemental ore', 'elemental metal', 'elemental shield',
         'a stone bowl', 'coins', ...QUEST_RATIONS.map(name => name.toLowerCase()), ...STRIKE_RUNES,
-        ...[...MELEE_WEAPONS, ...meleeKit(snap)].map(({ name }) => name.toLowerCase())
+        ...[...MELEE_WEAPONS, ...meleeKit(snap)].map(({ name }) => name.toLowerCase()),
+        ...Array.from(UNBANKABLE_IDS, id => itemName(id).toLowerCase())
     ];
 }
 
@@ -101,7 +102,8 @@ function gatherCoal(snap: QuestSnapshot): QuestStep | null {
     if ((snap.freeSlots ?? 28) < short + (best?.carried ? 0 : 1)) {
         const keep = [EW_ITEM.BATTERED_BOOK, EW_ITEM.BATTERED_KEY, EW_ITEM.ELEMENTAL_ORE,
             EW_ITEM.ELEMENTAL_METAL, EW_ITEM.ELEMENTAL_SHIELD, EW_ITEM.COAL, ...(best?.carried ? [best] : [])];
-        return { kind: 'deposit', keep: keep.map(item => item.name), keepIds: keep.map(item => item.id), bank: SEERS_BANK, exactKeep: true };
+        const keepIds = [...UNBANKABLE_IDS, ...keep.map(item => item.id)];
+        return { kind: 'deposit', keep: keep.map(item => item.name), keepIds, bank: SEERS_BANK, exactKeep: true };
     }
     if (inBank > 0) return withdraw([{ ...EW_ITEM.COAL, qty: Math.min(short, inBank) }]);
     if (mining < 30) return waitStep(`need Mining 30 to mine Coal, or ${short} Coal in the bank`);
@@ -197,12 +199,11 @@ export function surfaceLoadout(snap: QuestSnapshot, needBellowsFix: boolean, nee
         return withdraw(needed);
     }
 
-    // Hard waits when bank is known empty of critical tools.
     if (needSmelt && !hasPickaxe(snap) && !bestBankPickaxe(snap)) {
         return { kind: 'grabGround', item: 'Bronze pickaxe', anchor: PICKAXE_SPAWN, waitIfMissing: true };
     }
     if (held(snap, EW_ITEM.HAMMER.id) === 0 && banked(snap, EW_ITEM.HAMMER.id) === 0) {
-        return waitStep('need a Hammer in the bank to smith the Elemental shield');
+        return prepareItem(EW_ITEM.HAMMER.name);
     }
     if (needBellowsFix && held(snap, EW_ITEM.THREAD.id) < THREAD_NEED && banked(snap, EW_ITEM.THREAD.id) === 0) {
         return prepareItem(EW_ITEM.THREAD.name, THREAD_NEED);
@@ -212,6 +213,7 @@ export function surfaceLoadout(snap: QuestSnapshot, needBellowsFix: boolean, nee
 
 function workshopKeepIds(snap: QuestSnapshot): number[] {
     const ids = [
+        ...UNBANKABLE_IDS,
         EW_ITEM.BATTERED_BOOK.id,
         EW_ITEM.BATTERED_KEY.id,
         EW_ITEM.STONE_BOWL.id,

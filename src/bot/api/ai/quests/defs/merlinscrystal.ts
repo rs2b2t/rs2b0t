@@ -14,8 +14,9 @@ import { Traversal } from '../../../walking/Traversal.js';
 import Tile from '../../../../geometry/Tile.js';
 import { dropOf, runOpenFight, takeDrop } from '../exec/openFight.js';
 import { afterDialogueAction, gotoNpc, openDialogue, pickPreferred, talkThrough, type NpcStop } from '../exec/primitives.js';
+import { clearBoxes, driveBoxes } from '../exec/prompts.js';
 import { buyOrWait } from '../engine/provisioning.js';
-import { hasName as has } from '../engine/snapshotItems.js';
+import { bankedName, hasName as has } from '../engine/snapshotItems.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { questRecord } from '../data/quests.js';
 import { foeByNpc } from '../fight/melee.js';
@@ -110,6 +111,14 @@ const DOOR_TRIES = 3;
 
 export function breadPlan(snap: QuestSnapshot, _thievingLevel = 0, _passesUsed = 0): QuestStep {
     return buyOrWait(snap, { kind: 'buy', item: 'Bread', qty: 1, shop: BAKER_SHOP, estGp: 20 });
+}
+
+function buyBucket(snap: QuestSnapshot): QuestStep {
+    return buyOrWait(snap, { kind: 'buy', item: BUCKET, qty: 1, shop: RIMMINGTON_SHOP, estGp: 15 });
+}
+
+function buyTinderbox(snap: QuestSnapshot): QuestStep {
+    return buyOrWait(snap, { kind: 'buy', item: TINDERBOX, qty: 1, shop: RIMMINGTON_SHOP, estGp: 15 });
 }
 
 async function driveDialogue(prefer: string[], log: (m: string) => void, maxPages = 60): Promise<boolean> {
@@ -434,15 +443,16 @@ async function getWax(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     const rep = Inventory.first(REPELLENT);
-    if (rep) {
-        await rep.useOn(hive);
-        await Execution.delayTicks(2);
-    }
+    if (!rep || !(await rep.useOn(hive))) return false;
+    const boxOpen = () => ChatDialog.canContinue() || Modals.isOpen();
+    if (!(await Execution.delayUntil(boxOpen, 6000))) return false;
+    await clearBoxes();
+    if (boxOpen() || EventSignal.pending()) return false;
     const bucket = Inventory.first(BUCKET);
-    if (bucket) {
-        await bucket.useOn(hive);
-    }
-    return Execution.delayUntil(() => Inventory.contains(WAX), 8000);
+    if (!bucket || !(await bucket.useOn(hive))) return false;
+    if (!(await driveBoxes(() => Inventory.contains(WAX), 8000, [], log))) return false;
+    await clearBoxes();
+    return true;
 }
 
 async function lightCandle(log: (m: string) => void): Promise<boolean> {
@@ -459,6 +469,12 @@ async function lightCandle(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     return Execution.delayUntil(() => Inventory.contains(LIT_CANDLE), 6000);
+}
+
+function excaliburPlan(snap: QuestSnapshot): QuestStep {
+    if (has(snap, BREAD)) return customStep('get Excalibur (Lady of the Lake + Beggar)', getExcalibur);
+    if (bankedName(snap, BREAD) > 0) return { kind: 'withdraw', items: [{ name: BREAD, qty: 1 }] };
+    return breadPlan(snap);
 }
 
 async function getExcalibur(log: (m: string) => void): Promise<boolean> {
@@ -669,7 +685,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (snap.stage === 5) {
         return hasExcalibur
             ? customStep('summon Thrantax + break the crystal', summonAndBreak)
-            : customStep('get Excalibur (Lady of the Lake + Beggar)', getExcalibur);
+            : excaliburPlan(snap);
     }
     const hasUnlit = has(snap, UNLIT_CANDLE);
     const hasLit = has(snap, LIT_CANDLE);
@@ -682,16 +698,26 @@ export function decide(snap: QuestSnapshot): QuestStep {
         return supplies ?? customStep('kill a Giant bat for bones', log => killGiantBat(log, packed ?? fightStyle(snap, BAT_FIGHT)));
     }
     if (!hasUnlit && !hasLit && !hasWax) {
+        if (!has(snap, BUCKET)) {
+            if (!snap.bankKnown) return { kind: 'scanBank' };
+            if (bankedName(snap, BUCKET) > 0) return { kind: 'withdraw', items: [{ name: BUCKET, qty: 1 }] };
+            return buyBucket(snap);
+        }
         return customStep('gather wax for the black candle', getWax);
     }
     if (hasWax && !hasUnlit && !hasLit) {
         return talkTo(CANDLE_MAKER);
     }
     if (hasUnlit && !hasLit) {
+        if (!has(snap, TINDERBOX)) {
+            if (!snap.bankKnown) return { kind: 'scanBank' };
+            if (bankedName(snap, TINDERBOX) > 0) return { kind: 'withdraw', items: [{ name: TINDERBOX, qty: 1 }] };
+            return buyTinderbox(snap);
+        }
         return customStep('light the black candle', lightCandle);
     }
     if (!hasExcalibur) {
-        return customStep('get Excalibur (Lady of the Lake + Beggar)', getExcalibur);
+        return excaliburPlan(snap);
     }
     return customStep('summon Thrantax + break the crystal', summonAndBreak);
 }
@@ -707,8 +733,8 @@ export const merlinscrystal: QuestModule = {
     gather: {
         'insect repellent': () => ({ kind: 'grabGround', item: 'Insect repellent', anchor: REPELLENT_SPAWN }),
         'bread': s => breadPlan(s),
-        'tinderbox': s => buyOrWait(s, { kind: 'buy', item: 'Tinderbox', qty: 1, shop: RIMMINGTON_SHOP, estGp: 15 }),
-        'bucket': s => buyOrWait(s, { kind: 'buy', item: 'Bucket', qty: 1, shop: RIMMINGTON_SHOP, estGp: 15 })
+        'tinderbox': buyTinderbox,
+        'bucket': buyBucket
     },
     tools: TOOLS,
     decide

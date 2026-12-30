@@ -11,6 +11,7 @@ import { Modals } from '../../../../ui/widgets/Modals.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { eatAtLine } from '../../exec/fight.js';
 import { settleScene, useOnLoc } from '../../exec/prompts.js';
+import { QUEST_FOOD_ITEMS } from '../../food.js';
 import { foePeakHit } from '../../fight/melee.js';
 import { prayerUpkeep } from '../../prayer.js';
 import { inMortton, isTempleWall, SM_ID, SM_LOC, SM_LOC_ID, SM_TILE, SM_VARP } from './areas.js';
@@ -23,6 +24,7 @@ const WALL_RADIUS = 8;
 const EAT_AT_MISSING = 12;
 /** Ticks one visit to the temple is given before the step reports back. */
 const BUILD_GUARD = 3000;
+const BUILD_STALL_TICKS = 100;
 /** Consecutive idle ticks that mean the server-side build loop has stopped. */
 const IDLE_TO_RECLICK = 3;
 // Why: the leg builds sanctity before it strikes, and the climb from cold is about 200 ticks on its own, so the budget covers both.
@@ -74,7 +76,8 @@ function hungry(): boolean {
     return max > 0 && Skills.effective('hitpoints') <= max - EAT_AT_MISSING;
 }
 
-const foodHeld = (): number => Inventory.items().filter(i => i.actions().includes('Eat')).length;
+const rationIds = new Set(QUEST_FOOD_ITEMS.map(item => item.id));
+const foodHeld = (): number => Inventory.items().filter(i => !i.noted && rationIds.has(i.id) && i.actions().includes('Eat')).length;
 const SHADE_HIT = foePeakHit(SHADE_FIGHT.melee.foe);
 
 // Why: on a small bar twelve hitpoints missing is two of a shade's hits from death, and the host holds back a bite that would overheal, which must not hold up the work.
@@ -149,6 +152,7 @@ export async function repairTemple(log: (m: string) => void): Promise<boolean> {
     let target: { x: number; z: number } | null = null;
     // Why: a temple another run left finished reads 100% before this character has built anything, and only a build tick moves `%morttonquest` on.
     let built = false;
+    let lastBuildTick = Game.tick();
     let lastSanctity = templeSanctity();
     let lastPool = templeResources();
     for (let i = 0; i < BUILD_GUARD; i++) {
@@ -167,12 +171,21 @@ export async function repairTemple(log: (m: string) => void): Promise<boolean> {
             log(`temple stay over: ${end}, at ${templeRepaired()}% repaired`);
             return false;
         }
-        built = built || templeSanctity() > lastSanctity || templeResources() < lastPool;
-        lastSanctity = templeSanctity();
-        lastPool = templeResources();
+        const sanctity = templeSanctity();
+        const pool = templeResources();
+        if (sanctity > lastSanctity || pool < lastPool) {
+            built = true;
+            lastBuildTick = now;
+        }
+        lastSanctity = sanctity;
+        lastPool = pool;
         if (built && templeRepaired() >= 100 && altarUnlit() !== null) {
-            log(`temple rebuilt — sanctity ${templeSanctity()}%, pool ${templeResources()}%`);
+            log(`temple rebuilt — sanctity ${sanctity}%, pool ${pool}%`);
             return true;
+        }
+        if (now - lastBuildTick >= BUILD_STALL_TICKS) {
+            log(`no build progress for ${now - lastBuildTick} ticks at ${templeRepaired()}% repaired, pool ${pool}%, sanctity ${sanctity}%`);
+            return false;
         }
         const box = boxText();
         if (box !== null) {
@@ -194,7 +207,7 @@ export async function repairTemple(log: (m: string) => void): Promise<boolean> {
         }
         if (now - reported >= 100) {
             reported = now;
-            log(`building: repaired ${templeRepaired()}% pool ${templeResources()}% sanctity ${templeSanctity()}%`
+            log(`building: repaired ${templeRepaired()}% pool ${pool}% sanctity ${sanctity}%`
                 + ` bricks ${Inventory.countById(SM_ID.LIMESTONE_BRICK)} planks ${Inventory.countById(SM_ID.PLANK)}`
                 + ` paste ${Inventory.countById(SM_ID.SWAMP_PASTE)}`);
         }

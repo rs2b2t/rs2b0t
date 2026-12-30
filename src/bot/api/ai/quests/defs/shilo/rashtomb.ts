@@ -141,38 +141,22 @@ export async function leaveRashTomb(log: (m: string) => void): Promise<boolean> 
 /** Cross the tomb gate in the named direction. */
 export async function passGate(dir: 'in' | 'out', log: (m: string) => void): Promise<boolean> {
     const want: ShiloArea = dir === 'in' ? 'rashLedge' : 'rashEntry';
-    if (here() === want) {
-        return true;
-    }
+    const finished = () => {
+        const area = here();
+        return area === want || (dir === 'out' && area === 'rashInner');
+    };
+    if (finished()) return here() === want;
     if (dir === 'in' && !Equipment.contains(SV_ITEM.DEAD_BEADS.name)) {
         log('the Beads of the Dead are not worn — the gate would summon Rashiliyia');
         return false;
     }
     const gate = locNear(SV_LOC.ANCIENT_GATE, 'Open', 12);
-    if (!gate) {
-        // Out of range: walk up to the gate and let the next pass click it.
-        const ok = await promptLoc(
-            {
-                name: SV_LOC.ANCIENT_GATE,
-                op: 'Open',
-                near: SV_TILE.ANCIENT_GATE,
-                expect: () => here() === want
-            },
-            log
-        );
-        if (ok) {
-            await settleScene();
-        }
-        return ok;
-    }
-    if (!(await gate.interact('Open'))) {
-        return false;
-    }
-    const ok = await Execution.delayUntil(() => here() === want, 15_000);
-    if (ok) {
-        await settleScene();
-    }
-    return ok;
+    const ok = gate
+        ? await gate.interact('Open') && await Execution.delayUntil(finished, 15_000)
+        : await promptLoc({ name: SV_LOC.ANCIENT_GATE, op: 'Open', near: SV_TILE.ANCIENT_GATE, expect: finished }, log);
+    if (!ok || here() !== want) return false;
+    await settleScene();
+    return true;
 }
 
 /** The rocks are clicked from wherever the gate dropped us; the ledge is unwalkable in the baked pack. */
@@ -256,6 +240,7 @@ export async function leaveTombChamber(log: (m: string) => void): Promise<boolea
     return climbRashRocks('up', log);
 }
 
+export const TOMB_LOW_HP = 0.6;
 
 // Why: searching the dolmen summons the next Nazastarool or, once all 3 are down, yields the remains; one step covers both since the journal can claim kills the engine has reset.
 

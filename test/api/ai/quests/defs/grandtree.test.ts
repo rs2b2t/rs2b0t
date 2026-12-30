@@ -1,9 +1,13 @@
 import { customName, itemCounts, nameCounts, talkTarget } from '../../../../lib/questSteps.js';
+import { stubProps } from '../../../../lib/stubSingletons.js';
 import { afterEach, describe, expect, test } from 'bun:test';
 
 import { GT_OBJ, GT_ROOTS, GT_STAGE, GT_TILE, NARNODE_TRANSLATION } from '#/bot/api/ai/quests/defs/grandtree/areas.js';
 import { decide, decideAt, grandtree } from '#/bot/api/ai/quests/defs/grandtree/index.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
+import { talkThrough } from '#/bot/api/ai/quests/exec/primitives.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { KARAMJA_FARE } from '#/bot/api/ai/quests/defs/grandtree/index.js';
 
@@ -142,7 +146,37 @@ describe('The Grand Tree decide()', () => {
         expect(customName(decide(twoLeft))).toBe('lay twig 3 of 4 on its pillar');
     });
 
-    test('an empty pack at stage 120 asks the King for another set rather than waiting', () => {
+    test('stage 120 at the King withdraws all four banked Twigs by id', () => {
+        QuestFood.name = 'Shark';
+        const state = snap({ stage: 120, bankIds: [789, 790, 791, 792], freeSlots: 7 });
+        state.inv.set('shark', 15);
+        const step = decide(state);
+
+        expect(step.kind).toBe('withdraw');
+        expect(step.kind === 'withdraw' && step.items).toEqual([
+            { name: 'Twigs', id: 789, qty: 1 },
+            { name: 'Twigs', id: 790, qty: 1 },
+            { name: 'Twigs', id: 791, qty: 1 },
+            { name: 'Twigs', id: 792, qty: 1 }
+        ]);
+    });
+
+    test('stage 120 collects only missing banked twigs before climbing', () => {
+        const state = { stage: GT_STAGE.GIVEN_TWIGS, invIds: [789], bankIds: [789, 792] };
+        const step = decide(snap({ ...state, freeSlots: 1 }));
+
+        expect(step.kind === 'withdraw' && step.items).toEqual([{ name: 'Twigs', id: 792, qty: 1 }]);
+        expect(decide(snap({ ...state, freeSlots: 0 })).kind).toBe('deposit');
+        expect(customName(decide(snap({ ...state, tile: GT_TILE.pillarFloor }))))
+            .toBe("climb down out of Glough's tree for the kit");
+    });
+
+    test('stage 120 checks an unread bank before asking the King for replacements', () => {
+        QuestFood.name = null;
+        expect(decide(snap({ stage: GT_STAGE.GIVEN_TWIGS, bankKnown: false })).kind).toBe('scanBank');
+    });
+
+    test('stage 120 asks the King for replacements when the pack and bank hold no twigs', () => {
         expect(talkTarget(decide(snap({ stage: GT_STAGE.GIVEN_TWIGS })))).toBe('King Narnode Shareen');
     });
 
@@ -237,6 +271,41 @@ describe('The Grand Tree decide()', () => {
         const step = decide(snap({ stage: GT_STAGE.DEFEATED_BLACK_DEMON, tile: CAVES }));
 
         expect(step.kind === 'talk' && step.stop.anchor.z).toBe(GT_TILE.narnodeUnder.z);
+    });
+
+    test('stage 140 continues through the guard summon and passage inspection', async () => {
+        const step = decide(snap({ stage: 140, tile: { x: 2466, z: 9897, level: 0 } }));
+        if (step.kind !== 'talk') throw new Error('Expected the underground King');
+        const pauses = new Map([[5, 1], [6, 7], [8, 5]]);
+        let pages = 0;
+        let tick = 0;
+        let nextPage = 0;
+        const visible = () => pages < 17 && tick >= nextPage;
+        const restoreChat = stubProps(ChatDialog, {
+            isOpen: visible,
+            canContinue: visible,
+            options: () => [],
+            continue: async () => {
+                nextPage = tick + (pauses.get(++pages) ?? 0);
+                return true;
+            }
+        });
+        const restoreTime = stubProps(Execution, {
+            delayTicks: async n => { tick += n; },
+            delayUntil: async (ready, ms = 6000) => {
+                const deadline = tick + Math.floor(ms / 600);
+                while (!ready() && tick < deadline) tick++;
+                return ready();
+            }
+        });
+        try {
+            const { npc, prefer, gapMs } = step.stop;
+            expect(await talkThrough(npc, prefer, () => {}, gapMs)).toBe(true);
+            expect(pages).toBe(17);
+        } finally {
+            restoreTime();
+            restoreChat();
+        }
     });
 });
 

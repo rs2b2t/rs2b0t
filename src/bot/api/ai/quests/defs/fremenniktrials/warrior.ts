@@ -10,9 +10,9 @@ import { Prayer } from '../../../../prayer/Prayer.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { Reach } from '../../../../walking/Reach.js';
 import { hasFlag, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
+import { QUEST_RATIONS, questFoodNames } from '../../food.js';
 import { foeByNpc } from '../../fight/melee.js';
 import { rationStep, type PlannedFight } from '../../fight/plan.js';
-import { questFoodNames } from '../../food.js';
 import { FT_LOC, FT_TILE, THORVALD, inBattleground } from './areas.js';
 import { peerBankStep } from './seer.js';
 import { walkTo } from './supplies.js';
@@ -50,9 +50,8 @@ export function battlegroundStep(snap: QuestSnapshot): QuestStep | null {
     return inBattleground(snap.tile) ? customStep('fight Koschei to the death', fightKoschei) : null;
 }
 
-/** Best first; the configured quest food leads. */
 function thorvaldFoodNames(): string[] {
-    return questFoodNames(['Shark', 'Swordfish', 'Lobster', 'Tuna', 'Salmon', 'Trout']);
+    return questFoodNames(QUEST_RATIONS);
 }
 
 /** Ticks each form stands before Koschei is gone and the trial starts over. */

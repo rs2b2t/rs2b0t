@@ -138,7 +138,7 @@ describe('fighting from cover', () => {
         const counted = new Set<string>();
         restore.push(
             stubProps(Game, { castOnNpc: async spell => { thrown.push(spell); clicked = true; return true; } }),
-            stubProps(Inventory, { count: name => { counted.add(name); return runes; } })
+            stubProps(Inventory, { count: name => { counted.add(String(name)); return runes; } })
         );
         const caster = new CoverCaster({ stands: [STAND] }, quiet, () => 'Fire Bolt');
         expect(await caster.act(foe!)).toBe(true);

@@ -57,7 +57,7 @@ test.each([
     { label: 'equipping a bow without ammo preserves the next bank trip', style: 'range', weapon: 'Maple shortbow', empty: false, runes: false }
 ])('$label', async ({ style, weapon, empty, runes }) => {
     let worn = false;
-    const staff = { id: 1381, name: weapon, slot: 0, count: 1, ops: ['Wield'], comId: 1 };
+    const staff = { id: style === 'range' ? 853 : 1381, name: weapon, slot: 0, count: 1, ops: ['Wield'], comId: 1 };
     const mind = { id: 558, name: 'Mind rune', slot: 1, count: 100, ops: [], comId: 1 };
     const restores = [
         stubProps(reader, {

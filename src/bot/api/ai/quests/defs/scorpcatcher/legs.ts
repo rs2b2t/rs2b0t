@@ -154,9 +154,6 @@ export async function catchTaverleyScorpion(jailer: FightStyle, log: (m: string)
     if (!(await cageScorpion('a', log))) {
         return false;
     }
-    if (!(await crossSecretWall(false, log))) {
-        return false;
-    }
     if (!(await leaveDeepDungeon(log))) {
         return false;
     }

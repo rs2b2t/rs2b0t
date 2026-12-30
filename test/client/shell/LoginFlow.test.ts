@@ -4,6 +4,7 @@ import { MiniMenuAction } from '#/client/shell/MiniMenuAction.js';
 import { ClientProt } from '#/client/io/ClientProt.js';
 import LinkList from '#/client/datastruct/LinkList.js';
 import type ClientStream from '#/client/io/ClientStream.js';
+import { fetchJagChecksums } from '#/client/config/jagChecksums.js';
 import { resetLoginKey } from '#/client/config/loginKey.js';
 
 mock.module('#/client/3rdparty/audio.js', () => ({
@@ -25,6 +26,8 @@ interface AttemptView {
 }
 
 interface LoginClientView {
+    jagChecksum: number[];
+    reloadGameCache(login: boolean): void;
     ingame: boolean;
     loginscreen: number;
     loginSelect: number;
@@ -52,6 +55,7 @@ interface LoginClientView {
     doAction(optionId: number): void;
     gameLoop(): Promise<void>;
     lostCon(): Promise<void>;
+    allowLoginRetry(): boolean;
     clientButton(com: { clientCode: number }): boolean;
     onLogoutRequested(): void;
     logout(): Promise<void>;
@@ -136,6 +140,7 @@ function asClientStream(stream: FakeLoginStream | DeferredFirstReadStream): Clie
 function bareClient(openLoginStream: () => Promise<ClientStream>): LoginClientView {
     const client = Object.create(Client.prototype) as LoginClientView;
     Object.assign(client, {
+        jagChecksum: [0, 1, 2, 3, 4, 5, 6, 7, 8],
         ingame: false,
         loginscreen: 0,
         loginSelect: 0,
@@ -222,6 +227,53 @@ test('server retry stays inside one public login attempt', async () => {
     expect(client.loginMes2).toBe('Try again in 60 secs...');
 });
 
+function crcResponse(values: number[]): Response {
+    const buffer = new ArrayBuffer(40);
+    const data = new DataView(buffer);
+    values.forEach((value, index) => data.setInt32(index * 4, value));
+    data.setInt32(36, values.reduce((sum, value) => ((sum << 1) + value) | 0, 1234));
+    return new Response(buffer);
+}
+
+test('invalid CRC responses cannot replace a working cache', async () => {
+    const fetchBefore = globalThis.fetch;
+    const values = [0, 1, -1234, 3, 4, 5, 6, 7, 8];
+    const buffer = await crcResponse(values).arrayBuffer();
+    const corrupt = buffer.slice(0);
+    new DataView(corrupt).setInt32(8, 456);
+    try {
+        for (const response of [new Response(corrupt), new Response(buffer.slice(0, 36)), new Response(buffer, { status: 503 }), crcResponse([...values.slice(0, 8), 0])]) {
+            globalThis.fetch = Object.assign(async () => response, { preconnect: fetchBefore.preconnect });
+            expect(await fetchJagChecksums()).toBeNull();
+        }
+    } finally {
+        globalThis.fetch = fetchBefore;
+    }
+});
+
+test('a changed world CRC reloads game data before another login', async () => {
+    const rejected = new FakeLoginStream(6);
+    const client = bareClient(async () => asClientStream(rejected));
+    const reloads: boolean[] = [];
+    client.reloadGameCache = login => reloads.push(login);
+    const fetchBefore = globalThis.fetch;
+    const requests: string[] = [];
+    globalThis.fetch = Object.assign(async (url: RequestInfo | URL, init?: RequestInit) => {
+        requests.push(String(url) + ' ' + init?.cache);
+        return crcResponse([0, 1, -1234, 3, 4, 5, 6, 7, 8]);
+    }, { preconnect: fetchBefore.preconnect });
+    try {
+        expect(client.startLogin('alice', 'secret')).toBe(true);
+        await client.loginAttempt!.done;
+        expect(requests).toEqual(['/crc no-store']);
+        expect(reloads).toEqual([true]);
+        expect(client.jagChecksum[2]).toBe(2);
+        expect(rejected.closeCount).toBe(1);
+    } finally {
+        globalThis.fetch = fetchBefore;
+    }
+});
+
 test('a rotated login key retries and settles within the same public attempt', async () => {
     const rejected = new FakeLoginStream(6);
     const result = new FakeLoginStream(5);
@@ -231,7 +283,11 @@ test('a rotated login key retries and settles within the same public attempt', a
     const client = bareClient(async () => asClientStream(streams[opens++]));
     const fetchBefore = globalThis.fetch;
     resetLoginKey();
-    globalThis.fetch = Object.assign(async () => { refreshes++; return new Response('9'.repeat(309)); }, { preconnect: fetchBefore.preconnect });
+    globalThis.fetch = Object.assign(async (url: RequestInfo | URL) => {
+        if (url === '/crc') return crcResponse(client.jagChecksum);
+        refreshes++;
+        return new Response('9'.repeat(309));
+    }, { preconnect: fetchBefore.preconnect });
     try {
         expect(client.startLogin('alice', 'secret')).toBe(true);
         const done = client.loginAttempt!.done;
@@ -250,12 +306,14 @@ test('a rotated login key retries and settles within the same public attempt', a
     }
 });
 
-test('world switching during key refresh settles without retrying admission', async () => {
+test('world switching during CRC refresh prevents a stale frame reload', async () => {
     const rejected = new FakeLoginStream(6);
     const fetching = deferred<void>();
     const response = deferred<Response>();
     let opens = 0;
     const client = bareClient(async () => { opens++; return asClientStream(rejected); });
+    let reloads = 0;
+    client.reloadGameCache = () => { reloads++; };
     const fetchBefore = globalThis.fetch;
     resetLoginKey();
     globalThis.fetch = Object.assign(async () => { fetching.resolve(); return response.promise; }, { preconnect: fetchBefore.preconnect });
@@ -264,9 +322,10 @@ test('world switching during key refresh settles without retrying admission', as
         const done = client.loginAttempt!.done;
         await fetching.promise;
         expect(client.prepareWorldSwitch()).toBe(false);
-        response.resolve(new Response('9'.repeat(309)));
+        response.resolve(crcResponse([0, 1, -1234, 3, 4, 5, 6, 7, 8]));
         expect(await Promise.race([done.then(() => 'settled'), Bun.sleep(100).then(() => 'stuck')])).toBe('settled');
         expect(opens).toBe(1);
+        expect(reloads).toBe(0);
         expect(rejected.closeCount).toBe(1);
         expect(client.prepareWorldSwitch()).toBe(true);
         expect(client.startLogin('alice', 'secret')).toBe(false);
@@ -287,7 +346,11 @@ test('a cancelled key refresh cannot join or retry the replacement login', async
     const client = bareClient(async () => asClientStream(opens++ === 0 ? rejected : next));
     const fetchBefore = globalThis.fetch;
     resetLoginKey();
-    globalThis.fetch = Object.assign(async () => { fetching.resolve(); return response.promise; }, { preconnect: fetchBefore.preconnect });
+    globalThis.fetch = Object.assign(async (url: RequestInfo | URL) => {
+        if (url === '/crc') return crcResponse(client.jagChecksum);
+        fetching.resolve();
+        return response.promise;
+    }, { preconnect: fetchBefore.preconnect });
     try {
         expect(client.startLogin('alice', 'secret')).toBe(true);
         const oldDone = client.loginAttempt!.done;
@@ -523,4 +586,25 @@ test('an intentional logout never enters native reconnect after the logout timer
     await client.lostCon();
     expect(logouts).toBe(1);
     expect(attempts).toBe(0);
+});
+
+test('a dropped socket defers to the wall when a native reconnect has no permit', async () => {
+    let attempts = 0;
+    const client = bareClient(async () => { attempts++; return asClientStream(new FakeLoginStream(5)); });
+    client.ingame = true;
+    client.allowLoginRetry = () => false;
+    client.logout = async () => { client.ingame = false; };
+    await client.lostCon();
+    expect(client.ingame).toBe(false);
+    expect(attempts).toBe(0);
+});
+
+test('a server-directed retry also waits for a new wall permit', async () => {
+    let attempts = 0;
+    const client = bareClient(async () => asClientStream(new FakeLoginStream(++attempts === 1 ? 1 : 5)));
+    client.allowLoginRetry = () => false;
+    expect(client.startLogin('alice', 'test')).toBe(true);
+    await client.loginAttempt!.done;
+    expect(attempts).toBe(1);
+    expect(client.loginAttempt).toBeNull();
 });

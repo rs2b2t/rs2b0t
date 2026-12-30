@@ -192,6 +192,7 @@ export const HERO_TILE = {
     WWM_LADDER: new Tile(2845, 3526, 0),
     WWM_DUNGEON: new Tile(2845, 9926, 0),
     ICE_QUEEN: new Tile(2866, 9955, 0),
+    ICE_QUEEN_EXIT: new Tile(2859, 3520, 0),
 
     PORT_SARIM_MONK: new Tile(3048, 3236, 0),
     ENTRANA_DOCK: new Tile(2834, 3335, 0),

@@ -16,7 +16,8 @@ import { questRecord } from '../data/quests.js';
 import { hasFlag, type QuestModule, type QuestProgress, type QuestSnapshot, type QuestStep } from '../engine/types.js';
 import { runOpenFight, takeDrop, type FightGround } from '../exec/openFight.js';
 import { gotoNpc, isUnderground, talkStrict, walkWithHops, type LadderHop, type NpcStop } from '../exec/primitives.js';
-import { driveChoice, driveUntil, findSceneTarget, heldId, settleScene } from '../exec/prompts.js';
+import { driveChoice, driveUntil, heldId, settleScene, findSceneTarget } from '../exec/prompts.js';
+import { BIO_ITEM } from './biohazard/areas.js';
 import { COVERS } from '../fight/covers.js';
 import { foeByNpc } from '../fight/melee.js';
 import { armedSupplies, styleNow, type FightStyle, type OpenFight } from '../fight/style.js';
@@ -497,6 +498,7 @@ export const hazeelcult: QuestModule = {
     bank: BANK,
     hops: HOPS,
     tools: [ARMOUR_NAME.toLowerCase()],
+    fullBankKeep: [BIO_ITEM.MOURNER_KEY.id, BIO_ITEM.DOCTOR_GOWN.id, 1127, 1079],
     // Why: Alomone's fight packs what it takes, and a quest that eats is otherwise given eight rations before it starts.
     food: 0,
     sustain: { foods: PACKED_FOODS, eatBelowHp: 0.5 },
