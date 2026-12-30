@@ -1702,6 +1702,19 @@ export const actions = {
         return true;
     },
 
+    // Why: the client's own cast first sends a walk to the npc, which replaces the step the account is meant to cast from.
+
+    /** A spell on an npc with no walk of the client's before it. */
+    castOnNpcStanding(spellComId: number, index: number): boolean {
+        if (!raw || !raw.ingame || !raw.npc[index]) {
+            return false;
+        }
+        raw.out.p1Enc(ClientProt.OPNPCT);
+        raw.out.p2(index);
+        raw.out.p2(spellComId);
+        return true;
+    },
+
     answerCountDialog(value: number): boolean {
         if (!raw || !raw.ingame || !raw.out || !raw.dialogInputOpen) {
             return false;

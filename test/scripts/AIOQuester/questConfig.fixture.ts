@@ -4,6 +4,7 @@ import { DragonSupplies } from '#/bot/api/ai/quests/defs/dragonslayer/supplies.j
 import { ArravConfig } from '#/bot/api/ai/quests/defs/shieldofarrav/config.js';
 import { HeroConfig } from '#/bot/api/ai/quests/defs/heroquest/config.js';
 import { LegendsConfig } from '#/bot/api/ai/quests/defs/legends/config.js';
+import { MonkeyMadnessConfig } from '#/bot/api/ai/quests/defs/monkeymadness/config.js';
 
 export function snapshotQuestConfig(): () => void {
     const food = QuestFood.name;
@@ -12,6 +13,7 @@ export function snapshotQuestConfig(): () => void {
     const arrav = { ...ArravConfig };
     const hero = { ...HeroConfig };
     const legends = { ...LegendsConfig };
+    const monkeyMadness = { ...MonkeyMadnessConfig };
     return () => {
         QuestFood.name = food;
         QuestLoadout.current = loadout;
@@ -19,5 +21,6 @@ export function snapshotQuestConfig(): () => void {
         Object.assign(ArravConfig, arrav);
         Object.assign(HeroConfig, hero);
         Object.assign(LegendsConfig, legends);
+        Object.assign(MonkeyMadnessConfig, monkeyMadness);
     };
 }

@@ -124,6 +124,8 @@ export const Game: {
     myName(): string | null;
     openSideTab(tab: number): Promise<boolean>;
     castOnNpc(spell: string, npc: Npc): Promise<boolean>;
+    /** Cast at an npc from the tile you stand on or are walking to, without walking to it. Success means dispatched. */
+    castStanding(spell: string, npc: Npc): boolean;
     /** Cast a standard teleport by destination name, using the loaded button or its 2004 component ID. Does not switch tabs; success means dispatched, so check arrival. */
     teleport(name: string): Promise<boolean>;
     /** Cast a targeted spell at a piece of scenery. */
