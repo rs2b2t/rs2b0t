@@ -76,6 +76,9 @@ export const TILE = {
 
 export const TOSTIG_SHOP = { npc: 'Tostig', anchor: TILE.TOSTIG };
 
+/** The barmen upstairs in the Grand Tree sell the ready-made Blurberry special; the way there needs no quest. */
+export const BLURBERRY_BAR = { npc: 'Barman', anchor: new Tile(2480, 3490, 1) };
+
 export const DENULTH_START: NpcStop = {
     npc: 'Denulth',
     anchor: TILE.DENULTH,
@@ -161,3 +164,6 @@ export const MAX_BET = 1000;
 export const COIN_FLOAT = 2000;
 export const GAMBLE_STAKE_FLOAT = HAROLD_PURSE_START + 1;
 export const ALE_PRICE = 5;
+export const BLURBERRY_PRICE = 30;
+/** Four straight losses at `nextStake`: 101, 202, 404 and 808. */
+export const DICE_BANKROLL = 1515;
