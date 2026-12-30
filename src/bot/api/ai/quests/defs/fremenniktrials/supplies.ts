@@ -22,7 +22,7 @@ import {
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { FT_ID, FT_TILE } from './areas.js';
 
-export { banked, held, heldCount, heldId, worn };
+export { banked, bankedId, held, heldCount, heldId, worn };
 
 const COMBAT_FOODS = ['Lobster', 'Swordfish', 'Tuna', 'Salmon', 'Trout'] as const;
 
