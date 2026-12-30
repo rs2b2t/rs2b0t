@@ -3,6 +3,15 @@ import type { Case } from './manifestTypes.js';
 /** Every case the e2e suite can run. The runner iterates this; nothing globs the directory. */
 export const CASES: readonly Case[] = [
     {
+        id: 'boneburier-bank-live',
+        harness: 'boneburier-bank-live.ts',
+        covers: { scripts: ['BoneBurier'] },
+        status: 'vetted',
+        provenAt: 'f6700b76',
+        budgetMin: 5,
+        note: 'Varrock West stocked with 3000 dragon bones: default settings (instant bank leg) proved 103 buried in 150 s (41.1 bones/min, 177k Prayer XP/hr, 4/4 instant trips); FAST_BANK=0 runs the confirmed route for a baseline.'
+    },
+    {
         id: 'shades-of-mortton-expedition',
         harness: 'shades-of-mortton-live.ts',
         covers: { scripts: ['ShadesOfMortton'] },
