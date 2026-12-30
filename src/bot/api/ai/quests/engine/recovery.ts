@@ -11,6 +11,7 @@ import { liveCatalog } from '../../../market/catalog.js';
 import { executeStep, openBankLeg } from '../exec/steps.js';
 import { IKOV_OBJ } from '../defs/ikov/areas.js';
 import { QUEST_FOOD_ITEMS } from '../food.js';
+import { MM_OBJ } from '../defs/monkeymadness/areas.js';
 import { resumePreparation } from './resumePreparation.js';
 import { BANK_SLOTS, UNBANKABLE_IDS } from './room.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from './types.js';
@@ -167,7 +168,8 @@ export class QuestBankReset {
                 checkRationsOnArrival: module.record.id === 'mortton',
                 inventory: totals(inventory).filter(item => bankable(item) && item.id !== 995 && (!keep || keep.has(item.id)))
                     .map(item => ({ ...item, count: Math.min(item.count, caps.get(item.id) ?? item.count) })).filter(item => item.count > 0),
-                equipment: totals(this.port.equipment())
+                // Why: putting the 10th squad sigil on starts its teleport to the Jungle Demon (mm_demon.rs2 opheld2), so it stays in the bank.
+                equipment: totals(this.port.equipment()).filter(item => item.id !== MM_OBJ.SIGIL)
             };
         }
         if (!(await this.clearLoadout(module, log, makeRoom, canKeepPack))) return false;

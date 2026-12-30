@@ -378,6 +378,11 @@ const records = [
         items: []
     },
     {
+        id: 'mm', name: 'Monkey Madness', questPoints: 3,
+        requirements: { quests: ['tree', 'grandtree'] },
+        items: []
+    },
+    {
         id: 'hazeelcult', name: 'Hazeel Cult', questPoints: 1,
         requirements: {},
         items: []

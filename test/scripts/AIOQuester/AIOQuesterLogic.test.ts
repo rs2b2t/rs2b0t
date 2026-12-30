@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { LEGENDS_REWARD_OPTIONS, LegendsConfig } from '#/bot/api/ai/quests/defs/legends/config.js';
-import { applyLegendsSettings, resolveConsumeAction, resolveSustainPolicy, selectSustainConsumable } from '#/bot/scripts/AIOQuester/AIOQuesterLogic.js';
+import { DAERO_TRAINING_OPTIONS, MonkeyMadnessConfig } from '#/bot/api/ai/quests/defs/monkeymadness/config.js';
+import { applyLegendsSettings, applyMonkeyMadnessSettings, resolveConsumeAction, resolveSustainPolicy, selectSustainConsumable } from '#/bot/scripts/AIOQuester/AIOQuesterLogic.js';
 
 interface FoodStub {
     name: string | null;
@@ -173,5 +174,19 @@ describe('applyLegendsSettings', () => {
         expect(LEGENDS_REWARD_OPTIONS).toHaveLength(12);
         expect(LEGENDS_REWARD_OPTIONS).toContain('Prayer');
         expect(LEGENDS_REWARD_OPTIONS).not.toContain('Runecraft');
+    });
+});
+
+// Why: both trainings pay Defence experience, so a value he does not offer must not turn into one of them.
+describe('applyMonkeyMadnessSettings', () => {
+    test.each([...DAERO_TRAINING_OPTIONS])('takes %s', training => {
+        applyMonkeyMadnessSettings({ training });
+        expect(MonkeyMadnessConfig.training).toBe(training);
+    });
+
+    test('leaves the training for one Daero does not offer', () => {
+        applyMonkeyMadnessSettings({ training: 'Attack and Defence' });
+        applyMonkeyMadnessSettings({ training: 'Defence' });
+        expect(MonkeyMadnessConfig.training).toBe('Leave it');
     });
 });
