@@ -1,6 +1,7 @@
 import { VARROCK_ANVIL_STAND } from '../../../../acquisition/ToolAcquire.js';
 import { liveQuestPickaxe, questPickaxe } from '../../pickaxe.js';
 import { customStep as custom, waitStep } from '../../engine/questSteps.js';
+import { UNBANKABLE_IDS } from '../../engine/room.js';
 import { findSceneTarget } from '../../exec/prompts.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
@@ -317,7 +318,8 @@ export async function smithNails(need: number, log: (m: string) => void, snap: Q
         'iron ore', 'coal', 'steel bar', 'nails',
         'shark', 'lobster', 'swordfish', 'tuna', 'salmon', 'trout'];
     const food = QuestFood.name?.trim().toLowerCase();
-    const shouldBank = (name: string): boolean => {
+    const shouldBank = (name: string, id: number): boolean => {
+        if (UNBANKABLE_IDS.has(id)) return false;
         const key = name.toLowerCase();
         return key !== food && !KEEP.some(k => key.includes(k));
     };
@@ -327,13 +329,13 @@ export async function smithNails(need: number, log: (m: string) => void, snap: Q
     // Why: mine the load, smelt the load, hammer the load; per-bar it's 6 round trips between furnace and anvil.
     if (steel() === 0 && (ore() < bars || coal() < bars * 2)) {
         // Why: 6 bars is 18 slots of ore, so the shopping goes in the bank until the ship needs it.
-        if (Inventory.items().some(i => i.name !== null && shouldBank(i.name))) {
+        if (Inventory.items().some(i => i.name !== null && shouldBank(i.name, i.id))) {
             log('banking the shopping to make room for ore');
             if (!(await openBankLeg('no bank to clear the pack at', undefined, log))) {
                 return false;
             }
             const spare = Inventory.items()
-                .filter(i => i.name !== null && shouldBank(i.name))
+                .filter(i => i.name !== null && shouldBank(i.name, i.id))
                 .map(i => i.name);
             await Bank.depositAllMatching(shouldBank);
             log(`banked ${spare.length} items for ore room: ${spare.join(', ')}`);
@@ -411,7 +413,11 @@ export async function smithNails(need: number, log: (m: string) => void, snap: Q
     if (!(await ChatDialog.makeFromPanelMax('Nails'))) {
         return false;
     }
-    await Execution.delayUntil(() => steel() === 0, 180_000);
+    for (let remaining = steel(); remaining > 0; remaining = steel()) {
+        if (!(await Execution.delayUntil(() => steel() < remaining, 6000))) {
+            return false;
+        }
+    }
     return Inventory.count('Nails') >= need;
 }
 

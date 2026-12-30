@@ -31,7 +31,7 @@ function snap(over: Partial<QuestSnapshot> & { held?: Counts; banked?: Counts; f
     const { held = [], banked = [], flags = [], coins = 0, ...rest } = over;
     return {
         journal: 'inProgress',
-        inv: new Map([['coins', coins]]),
+        inv: new Map([['coins', coins], ['lobster', 8]]),
         invIds: new Map([[DS_ID.MAZE_KEY, 1], ...held] as Counts),
         worn: new Set(),
         wornIds: new Set(),
@@ -503,7 +503,7 @@ describe('the way home from Elvarg', () => {
             return true;
         };
         restore = [
-            stubProps(reader, { worldTile: () => LAIR, locs: () => [], npcs: () => [] }),
+            stubProps(reader, { worldTile: () => events.includes('teleport') && teleports ? OZIACH : LAIR, locs: () => [], npcs: () => [] }),
             stubProps(Quests, { status: () => (done ? 'complete' : 'inProgress') }),
             stubProps(WalkOut, { teleportOut: async () => { events.push('teleport'); return teleports; } }),
             stubProps(Inventory, { items: () => [{ name: 'Lobster', interact }] as never }),

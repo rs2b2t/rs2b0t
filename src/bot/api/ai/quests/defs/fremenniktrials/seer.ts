@@ -9,8 +9,9 @@ import { Locs } from '../../../../locs/Locs.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { Reach } from '../../../../walking/Reach.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
+import { BANK_SLOTS } from '../../engine/room.js';
 import { heldId as carried } from '../../engine/snapshotItems.js';
-import { hasFlag, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
+import { hasFlag, type QuestProgress, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
 import { afterDialogueAction, pickPreferred } from '../../exec/primitives.js';
 import { findSceneTarget, promptLoc, settleScene, useOnLoc } from '../../exec/prompts.js';
 import { FT_ID, FT_LOC, FT_TILE, PEER, inPuzzleRoom, inSeerEast, inSeerWest } from './areas.js';
@@ -52,10 +53,20 @@ export function peerSpellBlockers(invIds: ReadonlyMap<number, number> | undefine
     return PEER_SPELL_BLOCKERS.filter(id => (invIds?.get(id) ?? 0) > 0);
 }
 
+export function isPeerBankStage(progress?: QuestProgress): boolean {
+    return progress?.stage === 5 && progress.flags.has('seer-started') && progress.flags.has('warrior-started');
+}
+
 /** Peer's banking spell, after letting go of anything that would make the whole spell fail. */
 export function peerBankStep(snap: QuestSnapshot): QuestStep {
     if (peerSpellBlockers(snap.invIds).length > 0) {
         return customStep("release what Peer's spell cannot bank", releaseBlockers);
+    }
+    if (isPeerBankStage(snap.progress) && snap.bankIds) {
+        const ids = new Set([...snap.bankIds.keys(), ...(snap.invIds?.keys() ?? []), ...(snap.wornIds ?? [])]);
+        if (ids.size > BANK_SLOTS) {
+            return { kind: 'wait', reason: "bank the loadout before Peer's trial", bankLoadout: true };
+        }
     }
     return talkTo(PEER(PEER_BANK));
 }

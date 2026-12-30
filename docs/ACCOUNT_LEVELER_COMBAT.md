@@ -86,7 +86,7 @@ Ice Mountain sites require stronger stats because the western mine entrance can 
 
 Imps remain excluded because [their server script](https://github.com/ejtriple/rs2b2t-content/blob/1505e96cab12862c493ce63043e497530cc71068/scripts/npc/scripts/imp.rs2) can teleport them 20 tiles. Hidden rock crabs, poison targets, Port Sarim prison rats, Champions' Guild chickens and Lucien's house rats are not selected. Quest-gated camps require their declared quests complete. Static source and path checks do not replace live testing of crowding, wandering, doors and combat behavior.
 
-Delegated AutoFighter keeps loot within the camp leash plus four tiles. Returning to the anchor gets a 90-second walk attempt and succeeds only after the player is within three tiles. A failed return finishes only the child activity so AccountLeveler resets or replans; it does not stop the parent.
+Delegated AutoFighter keeps loot within the camp leash plus four tiles. The 90-second return walk aims for three tiles from the anchor or the leash radius, whichever is smaller. If the walk falls short, training can resume inside the leash when the anchor is reachable on the loaded map. Otherwise AutoFighter ends the child activity so AccountLeveler can reset or replan.
 
 Western travel carries 200 coins for boats and avoids White Wolf Mountain. New western skilling choices require Attack/Strength/Defence 20, HP 25 and 12 food already available; initial food gathering keeps the starter routes to avoid a circular supply requirement.
 

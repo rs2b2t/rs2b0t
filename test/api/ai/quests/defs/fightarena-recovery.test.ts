@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { reader, type NpcSnapshot } from '#/bot/adapter/ClientAdapter.js';
 import Tile from '#/bot/geometry/Tile.js';
 import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
-import { Equipment } from '#/bot/api/equipment/Equipment.js';
+import { Input } from '#/bot/input/Input.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
@@ -42,8 +42,10 @@ beforeEach(() => {
         stubProps(reader, { npcs: () => npcs(), serverTile: () => here }),
         stubProps(Game, { tile: () => here, tick: () => tick, autoRetaliateOn: () => false,
             setAutoRetaliate: () => true, inCombat: () => false }),
-        stubProps(Equipment, { items: () => [] }),
-        stubProps(Inventory, { count: () => 150, items: () => [] }),
+        stubProps(reader, { equipment: () => [], inventorySize: () => 28, bankComId: () => -1, inventory: () => [
+            { id: 558, name: 'Mind rune', count: 150, slot: 0, comId: 3214, ops: [] },
+            { id: 556, name: 'Air rune', count: 300, slot: 1, comId: 3214, ops: [] }
+        ] }),
         stubProps(Autocast, { armed: () => false }),
         stubProps(Skills, { level: () => 1, effective: () => 1 }),
         stubProps(Prayer, { active: () => false }),
@@ -70,6 +72,43 @@ beforeEach(() => {
 });
 
 afterEach(() => { for (const undo of restore.reverse()) undo(); });
+
+test('the ogre fight reaches cover and casts with a full pack and equipped arrows', async () => {
+    here = new Tile(2603, 3155, 0);
+    const ogre = { ...scorpion(2602, 3167), id: FA_NPC.OGRE, name: 'Khazard Ogre' };
+    const pack = reader.inventory();
+    for (const id of [995, 3848, 3841, 279, 284, 1127, 423, 430, 1079, 285, 3105, 1303,
+        ...Array<number>(8).fill(385), 426, 1506, 76, 74, 75, 428]) {
+        pack.push({ id, name: String(id), count: id === 995 ? 995 : 1, slot: pack.length, comId: 3214, ops: [] });
+    }
+    const worn = [
+        { id: 1478, name: 'Amulet of accuracy', count: 1, slot: 2 },
+        { id: 1393, name: 'Fire battlestaff', count: 1, slot: 3 },
+        { id: 890, name: 'Adamant arrow', count: 197, slot: 13 }
+    ].map(item => ({ ...item, comId: 1688, ops: ['Remove'] }));
+    const removals: number[] = [];
+    const casts: string[] = [];
+    npcs = () => casts.length < 2 ? [ogre] : [];
+    restore.push(
+        stubProps(reader, { inventory: () => pack, equipment: () => worn }),
+        stubProps(Input, { invButton: id => { removals.push(id); return !Inventory.isFull(); } }),
+        stubProps(Skills, { effective: () => 30 }),
+        stubProps(Reachability, { lineOfSight: () => true }),
+        stubProps(Game, { castOnNpc: async spell => {
+            casts.push(spell);
+            pack[0]!.count--;
+            pack[1]!.count -= 2;
+            return true;
+        } })
+    );
+    expect(Inventory.isFull()).toBe(true);
+    const log: string[] = [];
+    const won = await fightWithRelease(FA_FIGHT.ogre, FA_NPC.JEREMY_ARENA, line => log.push(line));
+    expect(won, log.join('\n')).toBe(true);
+    expect(removals).toEqual([]);
+    expect(here).toEqual(ARENA_COVER);
+    expect(casts).toEqual(['Fire Strike', 'Fire Strike']);
+});
 
 test('a beast returning to its cage during a fight requests release instead of repeating the lure', async () => {
     let reads = 0;
