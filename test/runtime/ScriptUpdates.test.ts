@@ -33,6 +33,7 @@ test('a catalog update is validated before installation and preserves external o
         expect(updates.installedSource).toBe('');
         install();
         expect(updates.installedSource).toBe('verified');
+        expect(updates.currentRelease).toEqual({ file, runtime: 'runtime', host: 'host.js' });
         expect(ScriptRegistry.get(name)?.description).toBe('second');
         expect(ScriptRegistry.get(external.name)).toBe(external);
         release('runtime');

@@ -145,15 +145,18 @@ async function closeJournal(): Promise<void> {
 
 // Why: Troll Stronghold can be finished without opening Mad Eadgar's cell, and an unfreed Eadgar leaves the Cave Entrance dropping you into an empty room.
 // Why: the completed Troll Stronghold journal still records it, "I've rescued Godric and Mad Eadgar."
-// Why: it is read once and cached, as every read opens and closes the quest-list modal.
 let freedCache: boolean | undefined;
+
+export function resetEadgarRescue(): void {
+    freedCache = undefined;
+}
 
 /** Called by the recovery that opens the cell, so the journal is not read again. */
 export function markEadgarFreed(): void {
     freedCache = true;
 }
 
-async function trollFreedEadgar(): Promise<boolean> {
+async function trollFreedEadgar(): Promise<boolean | undefined> {
     if (freedCache !== undefined) {
         return freedCache;
     }
@@ -163,6 +166,7 @@ async function trollFreedEadgar(): Promise<boolean> {
     }
     const progress = parseTrollStrongholdJournal(await Quests.journal(TROLL_QUEST));
     await closeJournal();
+    if (!progress) return undefined;
     freedCache = hasFlag(progress, TROLL_FLAG.FREED_EADGAR);
     return freedCache;
 }
@@ -178,12 +182,13 @@ export async function readEadgarProgress(): Promise<QuestProgress | undefined> {
 
     const freed = await trollFreedEadgar();
     if (status === 'notStarted') {
+        if (freed === undefined) return undefined;
         return { stage: EADGAR_STAGE.NOT_STARTED, flags: freed ? new Set([EADGAR_FLAG.EADGAR_FREED]) : new Set() };
     }
 
     const progress = parseEadgarJournal(await Quests.journal(EADGAR_QUEST));
     await closeJournal();
-    if (!progress) {
+    if (!progress || (progress.stage < EADGAR_STAGE.SPOKE_EADGAR && freed === undefined)) {
         return undefined;
     }
     const flags = new Set(progress.flags);

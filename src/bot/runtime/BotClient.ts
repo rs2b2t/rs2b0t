@@ -38,6 +38,10 @@ export default class BotClient extends Client {
         }
     }
 
+    protected override allowLoginRetry(): boolean {
+        return AutoRelogin.allowNativeRetry();
+    }
+
     protected override onLogoutRequested(): void {
         AutoRelogin.logoutRequested();
     }

@@ -10,6 +10,7 @@ interface Options {
     invIds?: number[];
     bankIds?: number[];
     bankKnown?: boolean;
+    freeSlots?: number;
 }
 
 export function snap(options: Options = {}): QuestSnapshot {
@@ -25,6 +26,6 @@ export function snap(options: Options = {}): QuestSnapshot {
         bank: new Map(),
         bankIds: itemCounts(options.bankIds ?? []),
         bankKnown: options.bankKnown ?? true,
-        freeSlots: 20
+        freeSlots: options.freeSlots ?? 20
     };
 }
