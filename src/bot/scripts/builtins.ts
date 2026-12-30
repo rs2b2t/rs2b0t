@@ -1,5 +1,6 @@
 import ShadesOfMortton from './ShadesOfMortton/ShadesOfMortton.js';
 import MagicAxeHut, { MAGIC_AXE_HUT_SETTINGS } from './MagicAxeHut/MagicAxeHut.js';
+import CannonRanger, { CANNON_RANGER_SETTINGS } from './CannonRanger/CannonRanger.js';
 import { SHADES_SETTINGS } from './ShadesOfMortton/settings.js';
 import AutoGatherer, { SETTINGS as AUTO_GATHERER_SETTINGS } from './AutoGatherer/AutoGatherer.js';
 import AccountLeveler, { SETTINGS as ACCOUNT_LEVELER_SETTINGS } from './AccountLeveler/AccountLeveler.js';
@@ -830,4 +831,13 @@ builtins.push({
     tags: ['combat', 'melee', 'magic-axe', 'prayer-flick', 'xp'],
     settingsSchema: MAGIC_AXE_HUT_SETTINGS,
     create: () => new MagicAxeHut()
+});
+
+builtins.push({
+    name: 'CannonRanger',
+    description: 'Cannon + rapid ranged XP at the Combat Training Camp ogres — places the Dwarf multicannon outside the cage, keeps it loaded, banks before decay and picks the best bow/arrows in the bank',
+    category: 'Combat',
+    tags: ['combat', 'ranged', 'cannon', 'dwarf cannon', 'ogres', 'training camp'],
+    settingsSchema: CANNON_RANGER_SETTINGS,
+    create: () => new CannonRanger()
 });

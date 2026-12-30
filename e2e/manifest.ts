@@ -21,6 +21,15 @@ export const CASES: readonly Case[] = [
         note: 'East Ardougne start with only a rune scimitar equipped and lobsters, super potions, prayer potions and a lockpick banked: provisions with the default 5 super potions, takes the Deserted Keep lever, picks the hut door and reports combat XP. Proven: 1139 combat XP in 3 min and a 2 min default-settings pass fighting at (3191,3958).'
     },
     {
+        id: 'cannon-ranger-live',
+        harness: 'cannon-ranger-live.ts',
+        covers: { scripts: ['CannonRanger'] },
+        status: 'vetted',
+        provenAt: 'a5a4933d',
+        budgetMin: 12,
+        note: 'Ardougne West start with the Dwarf cannon set, 6000 cannonballs, magic shortbow and rune arrows banked: default settings (5000-ball and 5000-arrow trip targets) place the cannon on the south tile 2528,3371, keep it loaded and prove ranged XP, ball consumption and firing from the balls each top-up takes. Proven: 3 min run gave rangedXp=2916, balls 6000 to 4915, 21 shot logs and firing confirmed.'
+    },
+    {
         id: 'shades-of-mortton-expedition',
         harness: 'shades-of-mortton-live.ts',
         covers: { scripts: ['ShadesOfMortton'] },
