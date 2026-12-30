@@ -41,6 +41,7 @@ beforeEach(() => {
     spyOn(EventSignal, 'pending').mockReturnValue(false);
     spyOn(Navigator, 'findPath').mockResolvedValue({ ok: false, reason: 'unreachable', expanded: 0 });
     spyOn(Game, 'tile').mockImplementation(() => here);
+    spyOn(Skills, 'effective').mockImplementation(name => name === 'hitpoints' ? 70 : 0);
     spyOn(reader, 'worldTile').mockImplementation(() => here);
     spyOn(Quests, 'status').mockReturnValue('complete');
     spyOn(Sustain, 'run').mockResolvedValue();

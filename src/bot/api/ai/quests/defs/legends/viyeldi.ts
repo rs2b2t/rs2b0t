@@ -481,7 +481,7 @@ export { LEDGES };
 // Why: every leg that starts on the mainland walks to a mainland tile, so a run resumed anywhere under Karamja has to climb all the way out before the walker has a path at all.
 
 /** Climb, crawl and squeeze out of the cave complex onto open jungle. */
-export async function leaveCaves(log: (m: string) => void): Promise<boolean> {
+export async function leaveCaves(log: (m: string) => void, beforeTrials?: () => Promise<boolean>): Promise<boolean> {
     // Why: a shaman-cave tile carries no pocket and isn't `viyeldiCaves`, so without the area check this reads as already outside while underground and the caller walks for the jungle mouth from a cave floor.
     const area = legendsArea(Game.tile());
     if (legendsPocket(Game.tile()) === null && area !== 'viyeldiCaves' && area !== 'shamanCaves') {
@@ -493,7 +493,7 @@ export async function leaveCaves(log: (m: string) => void): Promise<boolean> {
     if (!(await leaveOctagram(log))) {
         return false;
     }
-    if (!(await climbOutOfTrials(log))) {
+    if (!(await climbOutOfTrials(log, beforeTrials))) {
         return false;
     }
     return leaveShamanCave(log);

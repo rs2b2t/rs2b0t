@@ -22,7 +22,7 @@ function cannonLoc(tile: Tile): LocSnapshot {
 function fixture() {
     const state = {
         locs: [cannonLoc(otherTile)] as LocSnapshot[],
-        parts: new Map<string, number>(),
+        parts: new Map<string | number, number>(),
         logs: [] as string[]
     };
     spyOn(reader, 'locs').mockImplementation(() => state.locs);

@@ -7,6 +7,15 @@ import { Npc } from '../model/Npc.js';
 
 const BACKPACK_CAPACITY = 28;
 
+type ItemForm = 'unnoted' | 'noted' | 'any';
+
+function matchesItem(item: string | number, form: ItemForm) {
+    const target = typeof item === 'string' ? item.toLowerCase() : item;
+    return (slot: Pick<InvItemSnapshot, 'id' | 'name' | 'noted'>): boolean =>
+        (typeof target === 'number' ? slot.id === target : slot.name?.toLowerCase() === target)
+        && (form === 'any' || (slot.noted === true) === (form === 'noted'));
+}
+
 export function backpackSnapshots(): InvItemSnapshot[] {
     return reader.bankComId() !== -1 ? reader.bankSideItems() : reader.inventory();
 }
@@ -94,23 +103,21 @@ export const Inventory = {
         return backpackSnapshots().map(s => new InvItem(s, bankOpen));
     },
 
-    first(name: string): InvItem | null {
-        const wanted = name.toLowerCase();
-        return Inventory.items().find(i => i.name?.toLowerCase() === wanted) ?? null;
+    first(item: string | number, form: ItemForm = 'any'): InvItem | null {
+        return Inventory.items().find(matchesItem(item, form)) ?? null;
     },
 
-    contains(name: string): boolean {
-        return Inventory.first(name) !== null;
+    contains(item: string | number, form: ItemForm = 'any'): boolean {
+        return Inventory.first(item, form) !== null;
     },
 
     used(): number {
         return backpackSnapshots().length;
     },
 
-    count(name: string): number {
-        const wanted = name.toLowerCase();
+    count(item: string | number, form: ItemForm = 'any'): number {
         return backpackSnapshots()
-            .filter(i => i.name?.toLowerCase() === wanted)
+            .filter(matchesItem(item, form))
             .reduce((sum, i) => sum + i.count, 0);
     },
 

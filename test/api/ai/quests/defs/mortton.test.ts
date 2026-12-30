@@ -304,6 +304,29 @@ describe('the temple', () => {
         expect(named(s)).toBe('rebuild the Flamtaer temple');
     });
 
+    test('stage 50 restocks cake portions before retrying the rebuild with only strange fruit', () => {
+        const state = snap({
+            stage: SM_STAGE.ULSQUIRE_TEMPLE, food: 0,
+            flags: ['repaired:0', 'resources:0', 'sanctity:16'],
+            invIds: [[SM_ID.SERUM1, 1], [SM_ID.SERUM2, 1], [464, 1], [SM_ID.REMAINS, 2],
+                [SM_ID.HAMMER, 1], [SM_ID.PLANK, 5], [SM_ID.LIMESTONE_BRICK, 5], [SM_ID.SWAMP_PASTE, 30]],
+            bankIds: [[1895, 37], [1893, 4], [319, 5], [464, 17]]
+        });
+        state.bank = new Map([['slice of cake', 37], ['2/3 cake', 4], ['anchovies', 5], ['strange fruit', 17]]);
+        state.inv = new Map([['strange fruit', 1]]);
+        expect(decide(state)).toMatchObject({ kind: 'withdraw', items: [{ id: 1893, qty: 4 }, { id: 1895, qty: 2 }] });
+        expect(mortton.sustain?.foods).toContain('Slice of cake');
+        state.inv.set('slice of cake', 1);
+        state.invIds = new Map(state.invIds).set(1895, 1);
+        expect(named(decide(state))).toBe('rebuild the Flamtaer temple');
+    });
+
+    test('requests food preparation when neither the bank nor the pack can cover a rebuild', () => {
+        const state = snap({ stage: SM_STAGE.REBUILD_TEMPLE, food: 0, invIds: [...SERUMS, ...stocked] });
+        state.bank = new Map();
+        expect(decide(state)).toMatchObject({ kind: 'wait', prepareFood: { count: FOOD_TARGET } });
+    });
+
     test('the rebuilt temple lights the altar', () => {
         const s = step({ stage: SM_STAGE.CAN_LIGHT_ALTAR, invIds: [...SERUMS, ...stocked] });
         expect(named(s)).toBe('light the altar and sanctify the oil');

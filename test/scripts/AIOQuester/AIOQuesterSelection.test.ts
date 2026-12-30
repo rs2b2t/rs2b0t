@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { reader } from '#/bot/adapter/ClientAdapter.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
+import { QuestEngine } from '#/bot/api/ai/quests/engine/QuestEngine.js';
 import AIOQuester, { AIO_SETTINGS } from '#/bot/scripts/AIOQuester/AIOQuester.js';
 import { SettingsBag, SettingsStore } from '#/bot/runtime/Settings.js';
 import { renderControl } from '#/bot/panel/paramControls.js';
@@ -15,6 +16,24 @@ afterEach(() => {
     restore();
     sessionStorage.clear();
     localStorage.clear();
+});
+
+test('watchdog evidence identifies the active quest, last stage and step', async () => {
+    const bot = new AIOQuester();
+    const login = spyOn(Execution, 'delayUntil').mockResolvedValue(true);
+    const progress = spyOn(QuestEngine.prototype, 'coordinationProgress').mockReturnValue(new Map([['legends', { stage: 15 }]]));
+    try {
+        await bot.onStart();
+        bot.noteState([], 'legends', 'climb down the winch', 8, 0);
+        expect(bot.failureEvidence()).toMatchObject({ quest: 'legends', stage: 15, step: 'climb down the winch', noProgress: 8 });
+        bot.noteState([], null, 'checking the queue', 0, 0);
+        expect(bot.failureEvidence()).toMatchObject({ quest: null, stage: null });
+    } finally {
+        await bot.onStop();
+        bot.disposeSubscriptions();
+        progress.mockRestore();
+        login.mockRestore();
+    }
 });
 
 test.each([
