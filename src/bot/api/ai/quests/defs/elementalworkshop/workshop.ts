@@ -641,8 +641,8 @@ async function takeElementalOre(log: (m: string) => void): Promise<boolean> {
     return heldId(EW_ITEM.ELEMENTAL_ORE.id) > 0;
 }
 
-/** Free one pack slot: a full pack refuses a Take without a word, and lets what a crate gives fall to the floor. */
-async function freeSlot(what: string, log: (m: string) => void): Promise<void> {
+/** Free one pack slot so Take is not silently refused on a full inventory. */
+async function freeSlotForOre(log: (m: string) => void): Promise<void> {
     if (!Inventory.isFull()) {
         return;
     }
@@ -661,10 +661,10 @@ async function freeSlot(what: string, log: (m: string) => void): Promise<void> {
         i.id !== undefined && !keep.has(i.id) && dropProtected(i.id, 'elemental_workshop') === null
     );
     if (!junk) {
-        log(`inventory full and nothing safe to drop for ${what}`);
+        log('inventory full and nothing safe to drop for Elemental ore');
         return;
     }
-    log(`dropping ${itemName(junk.id, junk.name)} to free a slot for ${what}`);
+    log(`dropping ${itemName(junk.id, junk.name)} to free a slot for ore`);
     await junk.interact('Drop');
     await Execution.delayUntil(() => !Inventory.isFull(), 3_000);
 }
@@ -679,7 +679,7 @@ export async function mineElementalOre(log: (m: string) => void): Promise<boolea
     }
 
     await ensureMeleeWeapon(log);
-    await freeSlot('Elemental ore', log);
+    await freeSlotForOre(log);
 
     if (!(await walkNear(ROCK_STAND, 5, log))) {
         return false;
