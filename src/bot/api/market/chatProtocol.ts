@@ -85,13 +85,16 @@ export function parseCommand(text: string): Command {
         : { kind: 'quoteBuy', qty, query, qtyImplied };
 }
 
+/** Advertised reminder that the shop answers item price checks. */
+export const PRICE_CHECK_LINE = "Say 'pc iron ore' for an item's quote, stock and stock cap.";
+
 /** How to use the shop, in lines that fit the chat limit. */
 // Why: the engine's filter eats "pric" and a line leading with buy or sell parses back as a command, so the shop "values" things and no line starts on a keyword.
 export const HELP_LINES: readonly string[] = [
     'To SELL to me: trade me and add items. I value each one as you put it up.',
     "To BUY: 'buying 100 iron ore' or 'buying 10 rune sets', then trade with coins.",
     "Say 'list' for what I hold now. 'buying' and 'selling' show one side each.",
-    "Say 'pc iron ore' for one item's quote, stock and stock cap.",
+    PRICE_CHECK_LINE,
     "Repeated names need a word: 'blue dragonhide', 'loop half of key', 'yew u'.",
     "If I name several and ask which, answer with the '#number' I gave you.",
     "Say 'reset' if I get stuck, or 'help' for this again."

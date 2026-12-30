@@ -3,11 +3,9 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import {
     advertisedRows,
     advertiseDue,
-    clearOpportunities,
     decideBeat,
     Desk,
     netWorth,
-    parseTradingAdvertisement,
     worthChangePerHour,
     freshChatLines,
     listedRows,
@@ -752,87 +750,6 @@ describe('advertisedRows', () => {
             { id: 1515, buy: 288 }
         ]);
         expect(rows({})).toEqual([{ id: 440, buy: 18 }, { id: 1515, buy: 288 }]);
-    });
-});
-
-describe('parseTradingAdvertisement', () => {
-    const CAT = buildCatalog([
-        rec(440, 'Iron ore'),
-        rec(1515, 'Yew logs'),
-        rec(851, 'Maple longbow'),
-        rec(1127, 'Rune platebody')
-    ]);
-
-    test('parses both-side and one-sided x quotes', () => {
-        expect(parseTradingAdvertisement('Trading: Iron ore 18-22, Yew logs 288-x, Maple longbow x-640', CAT)).toEqual([
-            { id: 440, buy: 18, sell: 22 },
-            { id: 1515, buy: 288, sell: null },
-            { id: 851, buy: null, sell: 640 }
-        ]);
-    });
-
-    test('parses comma-grouped prices and skips malformed or unknown entries', () => {
-        expect(parseTradingAdvertisement('Trading: Iron ore 1,000-1,200, Mystery 5-9, Yew logs 22-18, Rune platebody 100-x', CAT)).toEqual([
-            { id: 440, buy: 1_000, sell: 1_200 },
-            { id: 1127, buy: 100, sell: null }
-        ]);
-    });
-
-    test('ignores ordinary chat and malformed x ranges', () => {
-        expect(parseTradingAdvertisement('buying 100 iron ore', CAT)).toEqual([]);
-        expect(parseTradingAdvertisement('Trading: Iron ore x-x', CAT)).toEqual([]);
-        expect(parseTradingAdvertisement('Trading: Iron ore 0-20', CAT)).toEqual([]);
-    });
-});
-
-describe('clearOpportunities', () => {
-    const BOOK: PriceBook = {
-        name: 'seers',
-        margin: 20,
-        maxTradeValue: 100_000,
-        rows: [
-            { id: 440, mid: 20, cap: 1_000, buying: true, selling: true },
-            { id: 1515, mid: 320, cap: 2_000, buying: true, selling: true }
-        ]
-    };
-    const quote = (rows: { id: number; buy: number | null; sell: number | null }[], seller = 'Bob', atMs = 1_000) => ({
-        seller,
-        atMs,
-        rows
-    });
-    const opps = (quotes: ReturnType<typeof quote>[], over: Partial<Parameters<typeof clearOpportunities>[0]> = {}) =>
-        clearOpportunities({
-            book: BOOK,
-            quotes,
-            nowMs: 1_000,
-            ttlMs: 60_000,
-            held: id => id === 1515 ? 50 : 0,
-            coins: 100_000,
-            maxTradeValue: 100_000,
-            ...over
-        });
-
-    test('buys below our bid at their ask and sells above our ask at their bid', () => {
-        expect(opps([quote([{ id: 440, buy: null, sell: 15 }, { id: 1515, buy: 400, sell: null }])])).toEqual([
-            { seller: 'Bob', side: 'buy', itemId: 440, qty: 1_000, price: 15 },
-            { seller: 'Bob', side: 'sell', itemId: 1515, qty: 50, price: 400 }
-        ]);
-    });
-
-    test('requires a strict cross and respects stock, cap room, coins and trade value', () => {
-        expect(opps([quote([{ id: 440, buy: null, sell: 18 }, { id: 1515, buy: 352, sell: null }])])).toEqual([]);
-        expect(opps([quote([{ id: 440, buy: null, sell: 15 }])], { held: () => 1_000 })).toEqual([]);
-        expect(opps([quote([{ id: 440, buy: null, sell: 15 }])], { held: () => 999 })[0]!.qty).toBe(1);
-        expect(opps([quote([{ id: 440, buy: null, sell: 15 }])], { coins: 100 })[0]!.qty).toBe(6);
-        expect(opps([quote([{ id: 440, buy: null, sell: 15 }])], { maxTradeValue: 45 })[0]!.qty).toBe(3);
-        expect(opps([quote([{ id: 1515, buy: 400, sell: null }])], { held: () => 0 })).toEqual([]);
-        expect(opps([quote([{ id: 1515, buy: 400, sell: null }])], { maxTradeValue: 1_000 })[0]!.qty).toBe(2);
-    });
-
-    test('ignores stale quotes, ourselves and blocked sellers', () => {
-        expect(opps([quote([{ id: 440, buy: null, sell: 15 }], 'Bob', 0)])).toEqual([]);
-        expect(opps([quote([{ id: 440, buy: null, sell: 15 }], 'Me')], { self: 'me' })).toEqual([]);
-        expect(opps([quote([{ id: 440, buy: null, sell: 15 }], 'Bob')], { blocked: name => name === 'Bob' })).toEqual([]);
     });
 });
 

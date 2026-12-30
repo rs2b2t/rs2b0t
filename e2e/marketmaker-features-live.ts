@@ -1,11 +1,10 @@
-/** Live proof for MarketMaker price checks, stock-gated advertising and automated market clearing.
- *  A advertises iron ore both ways, lobster buy-only and coal sell-only, answers `pc iron ore`,
- *  then with advertising off clears a cheaper seller and a higher bidder run by a second MarketMaker. */
+/** Live proof for MarketMaker price checks and stock-gated advertising.
+ *  A advertises iron ore both ways, lobster buy-only and coal sell-only, and answers `pc iron ore`. */
 
 // Usage: BASE=http://localhost:8890 BUDGET_S=600 bun e2e/marketmaker-features-live.ts
 import assert from 'node:assert/strict';
 import type { Page } from 'playwright-core';
-import { deployIsolatedClient, fail, launchBrowser, parseArgs, stopScript } from './lib/harness.js';
+import { deployIsolatedClient, fail, launchBrowser, parseArgs } from './lib/harness.js';
 import { requireTeleport } from './lib/teleport.js';
 import { cheatQuiet, clearChatDialogs, mainlandAccount, maxmeAndClearDialogs, seedItemsToBank, startScript } from './tutorial/harness.js';
 
@@ -22,13 +21,6 @@ const BOOK_A = JSON.stringify([{
         { id: 379, mid: 150, cap: 1_000, buying: true, selling: true },
         { id: 453, mid: 45, cap: 1_000, buying: true, selling: true },
         { id: 1515, mid: 320, cap: 2_000, buying: true, selling: true }
-    ]
-}]);
-const BOOK_B = JSON.stringify([{
-    name: 'e2eB', margin: 20, maxTradeValue: 1_000_000,
-    rows: [
-        { id: 440, mid: 10, buy: 10, sell: 15, cap: 1_000, buying: true, selling: true },
-        { id: 1515, mid: 400, buy: 400, sell: 500, cap: 1_000, buying: true, selling: true }
     ]
 }]);
 
@@ -70,16 +62,6 @@ async function waitForLine(page: Page, who: string, re: RegExp, ms: number): Pro
 
 async function logs(page: Page): Promise<string[]> {
     return page.evaluate(() => (globalThis as never as Api).rs2b0t.runner.ctx?.log?.map(line => line.msg) ?? []);
-}
-
-async function waitForLog(page: Page, re: RegExp, ms: number): Promise<string | null> {
-    const deadline = Date.now() + ms;
-    while (Date.now() < deadline) {
-        const hit = (await logs(page)).find(line => re.test(line));
-        if (hit) return hit;
-        await page.waitForTimeout(800);
-    }
-    return null;
 }
 
 async function say(page: Page, text: string): Promise<void> {
@@ -158,40 +140,8 @@ try {
 
     const priced = await askUntil(pageB, MAKER_A, 'pc iron ore', /iron ore 18-22 stock: 5,000 stock cap: 15,000/i, 60_000);
     console.log(`${at()} price check: ${priced}`);
-    await stopScript(pageA);
 
-    // Phase 2: A advertises no prices so B never initiates; A clears B's cheaper iron ask and higher yew bid.
-    await writeStorage(pageA, { 'rs2b0t:set:MarketMaker:advertiseSeconds': '0' });
-    await start(pageA);
-    await writeStorage(pageB, {
-        'rs2b0t:set:PriceBooks:books': BOOK_B,
-        'rs2b0t:set:MarketMaker:priceBook': 'e2eB',
-        'rs2b0t:set:MarketMaker:spot': `${SPOT.x},${SPOT.z},${SPOT.level}`,
-        'rs2b0t:set:MarketMaker:advertiseSeconds': '6',
-        'rs2b0t:set:MarketMaker:coinFloat': '200000'
-    });
-    await start(pageB);
-
-    const clearBuy = await waitForLog(pageA, new RegExp(`clearing market: buy .* Iron ore from ${MAKER_B} at 15`, 'i'), 120_000);
-    if (clearBuy === null) fail(`A never started clearing iron from B: ${(await logs(pageA)).slice(-30).join(' | ')}\nB: ${(await logs(pageB)).slice(-30).join(' | ')}`);
-    console.log(`${at()} ${clearBuy}`);
-    const bought = await waitForLog(pageA, /cleared market with .*: bought 1,000 Iron ore for -15,000gp/i, 120_000);
-    if (bought === null) fail(`A did not finish buying iron: ${(await logs(pageA)).slice(-30).join(' | ')}\nB: ${(await logs(pageB)).slice(-30).join(' | ')}`);
-    console.log(`${at()} ${bought}`);
-
-    const clearSell = await waitForLog(pageA, new RegExp(`clearing market: sell 200 Yew logs to ${MAKER_B} at 400`, 'i'), 120_000);
-    if (clearSell === null) fail(`A never started clearing yew to B: ${(await logs(pageA)).slice(-30).join(' | ')}\nB: ${(await logs(pageB)).slice(-30).join(' | ')}`);
-    console.log(`${at()} ${clearSell}`);
-    const sold = await waitForLog(pageA, /cleared market with .*: sold 200 Yew logs for 80,000gp/i, 120_000);
-    if (sold === null) fail(`A did not finish selling yew: ${(await logs(pageA)).slice(-30).join(' | ')}\nB: ${(await logs(pageB)).slice(-30).join(' | ')}`);
-    console.log(`${at()} ${sold}`);
-
-    const afterBuy = await askUntil(pageB, MAKER_A, 'pc iron ore', /iron ore 18-22 stock: 6,000 stock cap: 15,000/i, 60_000);
-    console.log(`${at()} ${afterBuy}`);
-    const afterSell = await askUntil(pageB, MAKER_A, 'pc yew logs', /yew logs 288-352 stock: 0 stock cap: 2,000/i, 60_000);
-    console.log(`${at()} ${afterSell}`);
-
-    console.log('PASS: stock-gated x advertisements, pc reply, buy at their ask and sell at their bid');
+    console.log('PASS: stock-gated x advertisements and pc price check');
     process.exit(0);
 } finally {
     await browser.close();

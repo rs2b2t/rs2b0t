@@ -1088,7 +1088,7 @@ export const CASES: readonly Case[] = [
         status: 'documented',
         budgetMin: 10,
         env: { BUDGET_S: '600' },
-        note: 'one MarketMaker advertises only stock-backed sells and below-cap buys (18-22, buy-x, x-sell), answers pc with stock and cap; a second MarketMaker advertises crossed prices and the first clears its cheaper ask and higher bid at the other side prices'
+        note: 'one MarketMaker advertises only stock-backed sells and below-cap buys (18-22, buy-x, x-sell) and answers pc with stock and cap'
     },
     {
         id: 'marketmaker-short-float-live',
