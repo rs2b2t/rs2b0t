@@ -5,6 +5,7 @@ import { Skills } from '../../../../skills/Skills.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Quests } from '../../../../ui/questlog/Quests.js';
 import { SV_ITEM, SV_LOC, SV_TILE, type ShiloItem } from './areas.js';
+import { CrumpledMemo, readScroll } from './ahzarhoon.js';
 import { SHILO_QUEST } from './journal.js';
 import { driveUntil, heldId, here, promptLoc, settleScene, useOnLoc } from './scene.js';
 
@@ -186,12 +187,34 @@ export function craftBoneBeads(log: (m: string) => void): Promise<boolean> {
     }, log);
 }
 
-/** Refused until the crumpled scroll has been read, whatever the Crafting level. */
-export function craftDeadBeads(log: (m: string) => void): Promise<boolean> {
-    return useItemOnItem({
-        source: SV_ITEM.BRONZE_WIRE, target: SV_ITEM.BONE_BEADS, want: SV_ITEM.DEAD_BEADS, gate: 16,
-        what: 'the beads were not wired (the crumpled scroll read)'
-    }, log);
+const UNREAD = /instructions on this/i;
+const DEAD_BEADS_CRAFT: Craft = {
+    source: SV_ITEM.BRONZE_WIRE, target: SV_ITEM.BONE_BEADS, want: SV_ITEM.DEAD_BEADS, gate: 16,
+    what: 'the beads were not wired (the crumpled scroll read)'
+};
+
+/** Refused until the crumpled scroll has been read, whatever the Crafting level; a refusal reads a held scroll and wires once more. */
+export async function craftDeadBeads(log: (m: string) => void): Promise<boolean> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const mark = GameMessages.mark();
+        if (await useItemOnItem(DEAD_BEADS_CRAFT, log)) {
+            return true;
+        }
+        if (!GameMessages.sawSince(mark, UNREAD)) {
+            return false;
+        }
+        CrumpledMemo.read = false;
+        if (attempt > 0 || heldId(SV_ITEM.CRUMPLED_SCROLL.id) === 0) {
+            CrumpledMemo.refused = true;
+            log('the wire wants the crumpled scroll read; fetching it from the bank or the old sacks');
+            return false;
+        }
+        log('the wire wants the crumpled scroll read; reading it again');
+        if (!(await readScroll(SV_ITEM.CRUMPLED_SCROLL.id)(log))) {
+            return false;
+        }
+    }
+    return false;
 }
 
 /** Refused until the carved doors have been searched, whatever the Crafting level. */

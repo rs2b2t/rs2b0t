@@ -7,11 +7,13 @@ import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Skills } from '../../../../skills/Skills.js';
+import { Quests } from '../../../../ui/questlog/Quests.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { formatTile } from '../../engine/trace.js';
 import { BOW_IDS, drawGear, meleeCarried, usableBows, wearGear } from '../upass/supplies.js';
 import { UP_ITEM, inPassCavern, pastGridTile, upassArea } from '../upass/areas.js';
+import { UPASS } from '../upass/journal.js';
 import {
     RG_ITEM,
     RG_MIXES,
@@ -25,8 +27,22 @@ import {
     type RegicideItem
 } from './areas.js';
 import {
+    activeKit,
+    barrelInPlay,
+    clothDone,
+    drawBankedChain,
+    forestOwes,
+    grindKit,
+    quicklimeDone,
+    rabbitDone,
+    spentItems,
+    spentStep,
+    sulphurDone
+} from './chain.js';
+import {
     catchRabbit,
     cookRabbit,
+    cookRabbitOnFire,
     distilNaphtha,
     fillTar,
     fuseBomb,
@@ -40,20 +56,11 @@ import {
     weaveCloth
 } from './bomb.js';
 import { feedLazyGuard, fireCatapult, meetArianwyn, reportToIorwerth, reportToLathas } from './finish.js';
+import { LetterState, letterStep } from './letter.js';
+import { CatapultState } from './rabbit.js';
 import { managePack, type PackPlan } from './pack.js';
 import { pocketAt, travelTirannwn } from './pockets.js';
-import {
-    askIorwerth,
-    askTracker,
-    briefFromLathas,
-    enterCamp,
-    followTracks,
-    killSoldier,
-    meetScouts,
-    MESSENGER_WAIT_MS,
-    shouldRetreat,
-    takeSummons
-} from './isafdar.js';
+import { askIorwerth, askTracker, briefFromLathas, enterCamp, followTracks, killSoldier, MESSENGER_WINDOW_MS, MessengerState, meetScouts, messengerGate, shouldRetreat, takeSummons } from './isafdar.js';
 import { RG_FLAG, RG_STAGE, readRegicideProgress } from './journal.js';
 import { bridgeGearPending, eastOfChasm, enterTirannwn, leaveTirannwn, onShelf } from './pass.js';
 import { COAL_TARGET, FOOD_TARGET, KEEP_IDS, KIT, RETURN_KIT, STILL_FOOD, bowCarried, fromBank, kitShortfall, sourceCoal, sourceKit, type Supply } from './supplies.js';
@@ -83,17 +90,22 @@ function outfit(snap: QuestSnapshot, area: RegicideArea): QuestStep | null {
 }
 
 // Why: past the Arandar palisade there's one shop and no bank, and the way back in is the Underground Pass walked end to end, so a pack short of the kit stops on the mainland and says what's missing.
-function readyForTirannwn(snap: QuestSnapshot, kit: readonly Supply[]): QuestStep | null {
+function readyForTirannwn(snap: QuestSnapshot, kit: readonly Supply[], bridgeRoom = false): QuestStep | null {
     const missing = kitShortfall(snap, kit);
     // Why: The route crosses aggressive soldiers, elf warriors, and a grizzly bear with no equipment source beyond the gate.
     if (!meleeCarried(snap)) {
         missing.push('a melee weapon (the soldiers and the elf warriors), have none');
+    }
+    if (bridgeRoom && snap.freeSlots !== undefined && snap.freeSlots < BRIDGE_SLOTS) {
+        missing.push(`${BRIDGE_SLOTS} free pack slots (Koftik's damp cloth and the wrapped arrow at the bridge), have ${snap.freeSlots}`);
     }
     return missing.length === 0 ? null : waitStep(`not equipped for Tirannwn: ${missing.join('; ')}`);
 }
 
 // Why: the fire arrow is built inside the pass with Koftik's damp cloth in hand, and `make_clotharrow` tests `inv_itemspace` before it deletes the cloth. 2 spare slots is the cloth and the arrow it becomes; a pack that crosses full reads "You don't have space to do that." at the bridge with no bank within an hour's walk.
 const FIRE_ARROW_SLOTS = 3;
+/** Koftik's damp cloth and the arrow it wraps, on a walk in that carries no bomb. */
+const BRIDGE_SLOTS = 2;
 
 // Why: the walk back is planned. `sourceKit` only adds, so a pack that finished the still crosses carrying leftover coal and food with no room for the fire arrow. The leftovers have to be banked on the way past, which a kit list can't say and a plan can.
 const returnRun = (snap: QuestSnapshot): PackPlan => ({
@@ -101,7 +113,8 @@ const returnRun = (snap: QuestSnapshot): PackPlan => ({
     allow: [...BOW_IDS],
     caps: [...RETURN_KIT.filter(supply => supply.item !== RG_ITEM.SHORTBOW && supply.item !== RG_ITEM.SHARK),
         ...rationLoadout(FOOD_TARGET, item => carried(snap, item) + banked(snap, item))],
-    freeNeeded: FIRE_ARROW_SLOTS
+    freeNeeded: FIRE_ARROW_SLOTS,
+    shed: spentItems(snap, []).map(item => item.id)
 });
 
 const BRIDGE_ITEMS = [
@@ -133,13 +146,13 @@ function bridgeRoom(snap: QuestSnapshot): QuestStep | null {
 /** Into Tirannwn the only way it opens before the deed is done: the pass, and the Well of Voyage. */
 function crossIn(snap: QuestSnapshot): QuestStep {
     const carryingBomb = held(snap, RG_ITEM.BARREL_FUSED) > 0 || held(snap, RG_ITEM.BARREL_LID) > 0;
-    const kit = carryingBomb ? RETURN_KIT : KIT.filter(supply => supply.item !== RG_ITEM.BALL_OF_WOOL || !clothDone(snap));
+    // Why: a walk back in for what the forest still owes leaves out the kit lines whose job is done, and banks them with the spent papers before the kit is drawn.
+    const kit = carryingBomb ? RETURN_KIT : activeKit(snap, KIT);
     const area = regicideArea(snap.tile);
+    const onMainland = area === 'mainland';
     // Why: shaped only on the mainland: from inside the pass a bank step aims the walk at Ardougne, the wrong side of every crossing already made.
-    if (area === 'mainland') {
-        const shaped = (carryingBomb ? managePack(snap, returnRun(snap)) : makeKitRoom(snap, 1))
-            ?? wearGear(snap, 'weapon')
-            ?? sourceKit(snap, kit);
+    if (onMainland) {
+        const shaped = (carryingBomb ? managePack(snap, returnRun(snap)) : spentStep(snap, KIT)) ?? sourceKit(snap, kit);
         if (shaped) {
             return shaped;
         }
@@ -156,7 +169,7 @@ function crossIn(snap: QuestSnapshot): QuestStep {
         if (item === RG_ITEM.SHARK) return !reachedMainCavern && !returningPastWell;
         return true;
     });
-    return readyForTirannwn(snap, required)
+    return readyForTirannwn(snap, required, onMainland && !carryingBomb)
         ?? (atBridge ? bridgeRoom(snap) : null)
         ?? custom('walk the Underground Pass to the Well of Voyage', enterTirannwn);
 }
@@ -166,37 +179,6 @@ function inTirannwn(snap: QuestSnapshot, area: RegicideArea, step: QuestStep): Q
 }
 
 // The bomb
-
-/** True once the barrel is somewhere along the naphtha chain, so a second one is not fetched. */
-function barrelInPlay(snap: QuestSnapshot): boolean {
-    return held(snap, RG_ITEM.BARREL_TAR) > 0
-        || held(snap, RG_ITEM.BARREL_NAPHTHA) > 0
-        || countHeld(snap, RG_MIXES) > 0
-        || held(snap, RG_ITEM.BARREL_LID) > 0
-        || held(snap, RG_ITEM.BARREL_FUSED) > 0;
-}
-
-function quicklimeDone(snap: QuestSnapshot): boolean {
-    return held(snap, RG_ITEM.QUICKLIME_DUST) > 0
-        || held(snap, RG_ITEM.MIX_QUICKLIME) > 0
-        || held(snap, RG_ITEM.BARREL_LID) > 0
-        || held(snap, RG_ITEM.BARREL_FUSED) > 0;
-}
-
-function sulphurDone(snap: QuestSnapshot): boolean {
-    return held(snap, RG_ITEM.SULPHUR_DUST) > 0
-        || held(snap, RG_ITEM.MIX_SULPHUR) > 0
-        || held(snap, RG_ITEM.BARREL_LID) > 0
-        || held(snap, RG_ITEM.BARREL_FUSED) > 0;
-}
-
-function clothDone(snap: QuestSnapshot): boolean {
-    return held(snap, RG_ITEM.CLOTH) > 0 || held(snap, RG_ITEM.BARREL_FUSED) > 0;
-}
-
-function rabbitDone(snap: QuestSnapshot): boolean {
-    return held(snap, RG_ITEM.RAW_RABBIT) > 0 || held(snap, RG_ITEM.COOKED_RABBIT) > 0;
-}
 
 // Why: every raw ingredient is inside Tirannwn and the still that turns tar into naphtha is in Rimmington, so the gathering finishes in one pass through the forest; the way back in is the Underground Pass, and nobody wants to walk it twice for a forgotten ball of wool.
 
@@ -259,7 +241,7 @@ function mainlandLeg(snap: QuestSnapshot): QuestStep {
         return custom('cook the rabbit on the Ardougne range', cookRabbit);
     }
     if (!quicklimeDone(snap)) {
-        if (held(snap, RG_ITEM.QUICKLIME) > 0) return custom('grind the quicklime into a pot', grindQuicklime);
+        if (held(snap, RG_ITEM.QUICKLIME) > 0) return grindKit(snap) ?? custom('grind the quicklime into a pot', grindQuicklime);
         if (held(snap, RG_ITEM.LIMESTONE) > 0) return custom('burn the limestone to quicklime', heatQuicklime);
         return fromBank(snap, RG_ITEM.QUICKLIME_DUST, 1)
             ?? fromBank(snap, RG_ITEM.QUICKLIME, 1)
@@ -295,8 +277,15 @@ function bombLeg(snap: QuestSnapshot, area: RegicideArea): QuestStep {
             return crossIn(snap);
         }
         // Why: `regicide_cross_over3` clears `^regicide_given_rabbit` whenever it's taken inside mapsquare 34_49 and the walk from the Isafdar entry to the catapult takes that crossing, so the rabbit is handed over beside the catapult, never before setting out.
-        return held(snap, RG_ITEM.COOKED_RABBIT) > 0
-            ? custom('give the cooked rabbit to the catapult guard', feedLazyGuard)
+        if (held(snap, RG_ITEM.COOKED_RABBIT) > 0) {
+            return custom('give the cooked rabbit to the catapult guard', feedLazyGuard);
+        }
+        if (held(snap, RG_ITEM.RAW_RABBIT) > 0) {
+            return custom("cook the rabbit on the elf camp's fire for the catapult guard", cookRabbitOnFire);
+        }
+        // Why: the same crossing forgets a rabbit fed on an earlier visit, and the bit is never sent to the client, so a refused bomb is the sign to catch another.
+        return CatapultState.refused
+            ? custom('catch another rabbit: the catapult guard refused the bomb', catchRabbit)
             : custom('fire the barrel bomb over the trees', fireCatapult);
     }
     if (area === 'tirannwn') {
@@ -307,6 +296,14 @@ function bombLeg(snap: QuestSnapshot, area: RegicideArea): QuestStep {
         return custom('leave Tirannwn through the Arandar palisade', log => leaveTirannwn(RG_TILE.ARDOUGNE_BANK, RG_STAGE.SPOKEN_IORWERTH2, log));
     }
     if (area === 'mainland') {
+        const chain = drawBankedChain(snap);
+        if (chain) {
+            return chain;
+        }
+        // Why: what the forest still owes, lost or never gathered, is gathered there; the bank is read first so a banked chain is drawn rather than walked for.
+        if (forestOwes(snap)) {
+            return snap.bankKnown ? crossIn(snap) : { kind: 'scanBank', bank: RG_TILE.ARDOUGNE_BANK };
+        }
         return mainlandLeg(snap);
     }
     return crossIn(snap);
@@ -320,10 +317,14 @@ function stageStep(snap: QuestSnapshot, area: RegicideArea, stage: number): Ques
     }
     switch (stage) {
         case RG_STAGE.NOT_STARTED: {
-            const step = custom("wait for the King's messenger", log => takeSummons(log, step.waitMs));
-            step.waitMs = MESSENGER_WAIT_MS;
-            step.timeoutReason = "King's messenger timed out. If the summons hasn't arrived, log back in after completing Underground Pass to start the messenger timer.";
-            return outfit(snap, area) ?? step;
+            const gate = messengerGate(Quests.status(UPASS), Skills.level('agility'), Skills.level('crafting'));
+            if (gate) {
+                return waitStep(gate);
+            }
+            if (MessengerState.missed) {
+                return waitStep(`the King's messenger did not come in ${MESSENGER_WINDOW_MS / 60_000} minutes: his timer is armed only at a login with Underground Pass complete, so log out and back in to bring him`);
+            }
+            return outfit(snap, area) ?? custom("wait for the King's messenger", takeSummons);
         }
         case RG_STAGE.RECEIVED_MESSAGE:
             return outfit(snap, area) ?? custom('take the commission from King Lathas', briefFromLathas);
@@ -363,13 +364,13 @@ function stageStep(snap: QuestSnapshot, area: RegicideArea, stage: number): Ques
             if (area === 'pit' || area === 'voyage' || (snap.tile && inPassCavern(snap.tile))) {
                 return custom('return to Tirannwn before crossing Arandar', enterTirannwn);
             }
-            return area === 'tirannwn'
+            return letterStep(snap, area, stage) ?? (area === 'tirannwn'
                 ? custom('leave Tirannwn through the Arandar palisade', log => leaveTirannwn(RG_TILE.ARDOUGNE_BANK, stage, log))
-                : custom('take the Ardougne road past Arianwyn', meetArianwyn);
+                : custom('take the Ardougne road past Arianwyn', meetArianwyn));
         case RG_STAGE.SPOKEN_ARIANWYN:
-            return area === 'tirannwn'
+            return letterStep(snap, area, stage) ?? (area === 'tirannwn'
                 ? custom('leave Tirannwn through the Arandar palisade', log => leaveTirannwn(RG_TILE.ARDOUGNE_BANK, stage, log))
-                : custom('hand King Lathas the letter', reportToLathas);
+                : custom('hand King Lathas the letter', reportToLathas));
         default:
             return waitStep(`Regicide stage ${stage} is not implemented`);
     }
@@ -390,6 +391,13 @@ export function decide(snap: QuestSnapshot): QuestStep {
         return waitStep('Regicide journal stage unavailable');
     }
     return stageStep(snap, area, snap.stage);
+}
+
+/** Forget what the last session saw: the missed messenger, the refused letter and the refused bomb. */
+export function resetRegicideSession(): void {
+    MessengerState.missed = false;
+    LetterState.refused = false;
+    CatapultState.refused = false;
 }
 
 export const regicide: QuestModule = {
@@ -414,6 +422,7 @@ export const regicide: QuestModule = {
     },
     fullBankFallback: { id: RG_ITEM.ROPE.id, qty: 2 },
     ownsInventory: true,
+    onStart: resetRegicideSession,
     readProgress: readRegicideProgress,
     autoRetaliate: snap => regicideArea(snap.tile) !== 'tirannwn'
         || (snap.stage !== undefined && snap.stage !== RG_STAGE.SPOKEN_TRACKER2)

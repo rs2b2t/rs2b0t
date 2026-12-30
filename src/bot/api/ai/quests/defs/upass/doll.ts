@@ -11,13 +11,14 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import { Reachability } from '../../../../../event/webwalk/geometry/Reachability.js';
 import type { Npc } from '../../../../model/Npc.js';
 import Tile from '../../../../../geometry/Tile.js';
-import { driveBoxes, findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
+import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
 import type { CustomStepProgress, QuestSnapshot } from '../../engine/types.js';
 import { UP_AMULETS, UP_ITEM, UP_LOC, UP_NPC, UP_TILE, countHeld, insideIbanTemple, upassArea, type UpassItem } from './areas.js';
 import { locById, walkTo } from './bridge.js';
 import { askKlank } from './cavern.js';
 import { recoverForFight, waitForFight } from './health.js';
 import { BOW_IDS } from './supplies.js';
+import { throwIntoWell } from './well.js';
 
 /** Rub an element into the doll. */
 async function rubIntoDoll(element: UpassItem, log: (m: string) => void): Promise<boolean> {
@@ -386,6 +387,8 @@ export async function openIbanDoor(log: (m: string) => void, progress?: CustomSt
     return false;
 }
 
+// Why: Iban's bolts land on the floor between the doors' landing and the well, so a throw that waits there for a verdict loses hitpoints by the tick; the well leg is bounded and watched.
+
 /** The doll into the pit of the damned. */
 export async function throwDoll(log: (m: string) => void): Promise<boolean> {
     if (!insideIbanTemple(Game.tile())) {
@@ -393,38 +396,5 @@ export async function throwDoll(log: (m: string) => void): Promise<boolean> {
         log(`not in the temple to throw the doll — standing at (${at?.x},${at?.z})`);
         return false;
     }
-    // Why: no walk first. The temple floor isn't in the collision pack, so any radius approach reports unreachable from where you stand; a use-on-loc leaves the pathing to the server, which can see the floor.
-    const altar = await findSceneTarget(() => locById(UP_LOC.IBAN_ALTAR, null, 16));
-    if (!altar) {
-        log('missing the well of the damned');
-        return false;
-    }
-    const mark = GameMessages.mark();
-    const deadline = performance.now() + 30_000;
-    while (performance.now() < deadline && insideIbanTemple(Game.tile())) {
-        const doll = Inventory.first(UP_ITEM.DOLL.id);
-        if (!doll || !(await doll.useOn(altar))) {
-            log(doll ? 'the doll would not go on the well' : 'missing the doll of Iban');
-            return false;
-        }
-        let last = Game.tile();
-        let moved = Game.tick();
-        const done = await driveBoxes(() => {
-            const tile = Game.tile();
-            const area = upassArea(tile);
-            if (area === 'mainland' || (area === 'area2' && !Inventory.contains(UP_ITEM.DOLL.id))) return true;
-            if (!tile || !insideIbanTemple(tile)) return false;
-            if (!last || !Tile.from(tile).equals(last)) {
-                last = tile;
-                moved = Game.tick();
-            }
-            return Game.tick() - moved >= 3 && Inventory.contains(UP_ITEM.DOLL.id)
-                && !GameMessages.sawSince(mark, /^You throw the doll of Iban into the pit/i);
-        }, deadline - performance.now(), [], log);
-        if (!done) break;
-        if (!insideIbanTemple(Game.tile())) return upassArea(Game.tile()) === 'area2';
-    }
-    const said = GameMessages.since(mark).map(m => m.text).filter(t => !t.startsWith('get ')).slice(-3).join(' / ');
-    log(`could not confirm the doll throw, heard ${said || 'nothing'}`);
-    return false;
+    return throwIntoWell(log);
 }

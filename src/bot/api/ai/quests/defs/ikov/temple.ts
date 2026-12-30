@@ -18,9 +18,10 @@ import {
     LAVA_BRIDGE_ZONE,
     WINELDA_STOP,
     inGuardianTemple,
+    nearSideOfLava,
     onWineldaLedge
 } from './areas.js';
-import { escapePocket } from './dungeon.js';
+import { escapePocket, wearFearPendant } from './dungeon.js';
 
 const WALK_MS = 300_000;
 
@@ -36,27 +37,32 @@ function templeWalk(dest: Tile, radius: number, log: (m: string) => void): Promi
 
 // Why: her teleport lands 5 ticks after the conversation closes, so a leg that acts at once is still on the ledge, where the shiny key is a McGrubor round trip away.
 
-/** Wait out Winelda's ferry, and ask her again if it never came. */
+/** Wait out Winelda's ferry, or walk back to her for another one from the near side. */
 async function ensureAcrossTheLava(log: (m: string) => void): Promise<boolean> {
-    const onLedge = (): boolean => {
+    const across = (): boolean => {
         const t = Game.tile();
-        return t !== null && onWineldaLedge(t);
+        return t !== null && !nearSideOfLava(t);
     };
-    if (!onLedge()) {
+    if (across()) {
         return true;
     }
-    if (await Execution.delayUntil(() => !onLedge(), 12_000)) {
+    const here = Game.tile();
+    if (here && onWineldaLedge(here) && (await Execution.delayUntil(across, 12_000))) {
         await settleScene();
         return true;
     }
-    log('ikov: still on the ledge — asking Winelda for the ferry again');
+    log('ikov: still on the near side of the lava — asking Winelda for the ferry again');
+    // Why: the walk to her passes the Chamber of Fear's north gate, which opens northbound only to a worn pendant of Lucien (`open_ikov_northgate`).
+    if (!(await wearFearPendant(log))) {
+        return false;
+    }
     if (!(await templeWalk(IKOV_TILE.WINELDA, 2, log))) {
         return false;
     }
     if (!(await talkStrict(WINELDA_STOP.npc, WINELDA_STOP.prefer, log))) {
         return false;
     }
-    const crossed = await Execution.delayUntil(() => !onLedge(), 15_000);
+    const crossed = await Execution.delayUntil(across, 15_000);
     if (crossed) {
         await settleScene();
     }
