@@ -1,3 +1,6 @@
+import { gemByCutId } from './GemCutterLogic.js';
+import { CRUSHED_GEMSTONE_ID } from './GemCutterLogic.js';
+import { withdrawOp } from '../../api/bank/Bank.js';
 import { TaskBot, type Task } from '../../api/bot/Bot.js';
 import { actions, reader } from '../../adapter/ClientAdapter.js';
 import { Execution } from '../../api/execution/Execution.js';
@@ -146,6 +149,10 @@ export default class GemCutter extends TaskBot {
     }
 
     /** Why: bank requests are handled in send order, so the deposit-alls, the Withdraw-Alls and the close can all go without a wait between them. */
+    fastBankEnabled(): boolean {
+        return this.fastBank;
+    }
+
     async fastBankTrip(): Promise<boolean> {
         if (!this.fastBank || !Bank.ready() || !await selectNoteMode(false)) {
             return false;
@@ -390,7 +397,15 @@ class BankTrip implements Task {
             return;
         }
 
-        if (await this.bot.fastBankTrip()) {
+        const chisels = Inventory.countById(CHISEL_ID);
+        if (chisels && this.bot.countEligibleUncuts()) {
+            await Bank.close();
+            return;
+        }
+        const fast = !this.confirmNext;
+        this.confirmNext = false;
+        if (fast && Inventory.used() === 28 && chisels === 1 && this.bot.fastBankEnabled() && await this.exchangeLoad()) return;
+        if (fast && await this.bot.fastBankTrip()) {
             this.bot.countTrip();
             this.bot.log(`banked @ ${bank.name} (instant)`);
             return;
@@ -457,5 +472,28 @@ class BankTrip implements Task {
             const pending = this.bot.targets().map(g => `${g.name} ${this.bot.emptyStreak(g)}/${EMPTY_CONFIRMATIONS}`).join(', ');
             this.bot.log(`bank had no eligible uncut gems — rechecking before quitting (${pending})`);
         }
+    }
+    private confirmNext = false;
+    private async exchangeLoad(): Promise<boolean> {
+        const pack = Inventory.items();
+        const finished = pack.find(item => item.id !== CHISEL_ID);
+        if (!finished || !gemByCutId(finished.id) && finished.id !== CRUSHED_GEMSTONE_ID) return false;
+        if (pack.some(item => item.id !== CHISEL_ID && item.id !== finished.id)) return false;
+        const deposit = finished.actions().find(op => /^deposit[ -]*all$/i.test(op));
+        const next = this.bot.targets().find(gem => Bank.countById(gem.uncutId) > 0);
+        const row = next && Bank.items().find(item => item.id === next.uncutId);
+        const withdraw = row && withdrawOp(row.ops, 'all');
+        if (!deposit || !row || !withdraw || row.count < 27 || !await selectNoteMode(false)) return false;
+
+        // Why: the bank processes the deposit before Withdraw All, so both clicks can share the close acknowledgement.
+        if (!await finished.interact(deposit)) return false;
+        const sent = await Bank.withdrawById(row.id, withdraw);
+        const closed = await Bank.close();
+        this.confirmNext = !sent || !closed || !await Execution.delayUntil(
+            () => Inventory.countById(row.id) === 27 && Inventory.countById(CHISEL_ID) === 1, 2000
+        );
+        if (this.confirmNext) this.bot.log('Gem exchange unconfirmed, checking the next trip one step at a time');
+        else this.bot.countTrip();
+        return true;
     }
 }
