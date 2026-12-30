@@ -71,8 +71,8 @@ test('reclaims decayed parts through the lost-cannon dialogue before packing any
     const cannon = deployed(2);
     cannon.message('Your cannon has decayed!');
     const held = new Set(['Cannon barrels', 'Cannon furnace']);
-    spyOn(Inventory, 'count').mockImplementation(name => Number(held.has(name)));
-    spyOn(Inventory, 'contains').mockImplementation(name => held.has(name));
+    spyOn(Inventory, 'count').mockImplementation(name => Number(typeof name === 'string' && held.has(name)));
+    spyOn(Inventory, 'contains').mockImplementation(name => typeof name === 'string' && held.has(name));
     spyOn(Inventory, 'used').mockReturnValue(2);
     spyOn(Bank, 'count').mockReturnValue(100);
     spyOn(Bank, 'close').mockResolvedValue(true);
@@ -97,7 +97,7 @@ test('reclaims decayed parts through the lost-cannon dialogue before packing any
 test('observed assembly consumes each installed part without triggering a bank trip', () => {
     const cannon = deployed(1);
     const held = new Set(['Cannon barrels', 'Cannon furnace', 'Cannonball']);
-    spyOn(Inventory, 'count').mockImplementation(name => Number(held.has(name)));
+    spyOn(Inventory, 'count').mockImplementation(name => Number(typeof name === 'string' && held.has(name)));
     spyOn(reader, 'locs').mockReturnValue([{ id: 8, tile: origin, name: 'Cannon stand', ops: ['Pick-up'], typecode: 8 << 14, distance: 1 }]);
     expect(cannon.needsBank()).toBe(false);
     expect(cannon.partsNeeded()).toEqual(['Cannon barrels', 'Cannon furnace']);
@@ -124,9 +124,9 @@ test('sets up on a clear tile and assembles each partial cannon using its next i
     let stage = 0;
     const used: string[] = [];
     spyOn(reader, 'locs').mockImplementation(() => stage ? [{ id: ids[stage - 1], tile: origin, name: 'Cannon', ops: ['Pick-up'], typecode: 1, distance: 1 }] : []);
-    spyOn(Inventory, 'count').mockImplementation(name => Number(name === 'Cannonball' || cannonParts.slice(stage).includes(name)));
+    spyOn(Inventory, 'count').mockImplementation(name => Number(name === 'Cannonball' || cannonParts.slice(stage).includes(String(name))));
     spyOn(Inventory, 'first').mockImplementation(name => {
-        if (!Inventory.count(name)) return null;
+        if (typeof name !== 'string' || !Inventory.count(name)) return null;
         const item = new InvItem({ id: stage + 6, slot: 0, comId: 1, ops: [], name, count: 1 });
         spyOn(item, 'interact').mockImplementation(option => {
             expect([name, option]).toEqual(['Cannon base', 'Set-up']);

@@ -21,7 +21,7 @@ import { ArmAutocast } from '../../api/tasks/ArmAutocast.js';
 import { castsAvailable, runeWithdrawList, spellButtonCom } from '../../api/combat/CombatStyleLogic.js';
 import { SPELL_DB } from '../../data/spelldb.js';
 import { STAFFS } from '../../api/combat/equipment.js';
-import { isFoodItem } from '../../api/combat/food.js';
+import { isEdibleFood, isFoodItem } from '../../api/combat/food.js';
 import { eatSelectedFood, shouldEatNow } from '../../api/combat/eating.js';
 import { sweepPlan } from './AmmoLogic.js';
 import type { GroundItem } from '../../api/grounditems/GroundItems.js';
@@ -398,7 +398,7 @@ function atCentre(): boolean {
 }
 
 function foodCount(): number {
-    return Inventory.items().filter(i => isFoodItem(i.name, FOOD_NAME)).length;
+    return Inventory.items().filter(i => isEdibleFood(i, FOOD_NAME)).length;
 }
 
 function hasFood(): boolean {
@@ -501,7 +501,7 @@ async function equipPackProjectiles(): Promise<boolean> {
 }
 
 function eatOnce(bot: RockCrab): Promise<boolean> {
-    const food = Inventory.items().find(i => isFoodItem(i.name, FOOD_NAME));
+    const food = Inventory.items().find(i => isEdibleFood(i, FOOD_NAME));
     return eatSelectedFood(bot, food, 'heal');
 }
 

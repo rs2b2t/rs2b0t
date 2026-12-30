@@ -32,7 +32,7 @@ async function run(sapphires: number) {
     spyOn(Bank, 'loaded').mockReturnValue(false);
     spyOn(Bank, 'depositAllMatching').mockResolvedValue(undefined);
     spyOn(Bank, 'countById').mockImplementation(id => id === 1623 ? sapphires : 0);
-    const withdraw = spyOn(Bank, 'withdrawXById').mockResolvedValue(false);
+    const withdraw = spyOn(Bank, 'withdrawLoad').mockResolvedValue(false);
     const close = spyOn(Bank, 'close').mockImplementation(async () => { open = false; return true; });
     const stop = spyOn(ScriptRunner, 'stop').mockImplementation(() => {});
     spyOn(Execution, 'delayUntil').mockImplementation(async predicate => predicate());
@@ -55,7 +55,7 @@ test('an empty bank closes on the same trip without the 15-second retry loop', a
 
 test('a failed withdrawal from a stocked bank leaves the gem eligible for retry', async () => {
     const { withdraw, stop, close } = await run(100);
-    expect(withdraw).toHaveBeenCalledWith(1623, 27);
+    expect(withdraw).toHaveBeenCalledWith(1623);
     expect(close).toHaveBeenCalledTimes(1);
     expect(stop).not.toHaveBeenCalled();
     expect(bot.targets().map(gem => gem.name)).toEqual(['Sapphire']);

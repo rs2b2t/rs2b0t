@@ -63,7 +63,13 @@ function prepareStorage(app) {
             }
             const origin = new URL(serverUrl).origin;
             require('./profile-keys.cjs').registerProfileKeys(ipcMain, require('electron').safeStorage, directory, origin);
-            const og = storageBridge(store, frame => validFrame(frame, origin));
+            const local = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(serverUrl).hostname);
+            if (local) {
+                const peers = require('./quest-peers.cjs').questPeers(join(directory, 'Quest Peers'));
+                app.on('quit', peers.close);
+                ipcMain.handle('rs2b0t-quest-peers', (event, message) => validFrame(event.senderFrame, origin) ? peers.exchange(message) : []);
+            }
+            const og = storageBridge(store, frame => validFrame(frame, origin), local);
             const nextOrigin = nextgenOrigin(origin);
             let next;
             ipcMain.on('rs2b0t-storage', (event, method, ...args) => {
@@ -89,7 +95,7 @@ function prepareStorage(app) {
 
 module.exports = { prepareStorage };
 
-function storageBridge(store, valid) {
+function storageBridge(store, valid, questPeers = false) {
     const clients = new Map();
     const tracked = new WeakSet();
     function register(event) {
@@ -147,7 +153,7 @@ function storageBridge(store, valid) {
         request(event, method, args) {
             if (!methods.has(method)) throw new Error('Invalid storage request');
             register(event);
-            const value = method === 'snapshot' ? { getItems: true } : store[method](...args);
+            const value = method === 'snapshot' ? { getItems: true, questPeers } : store[method](...args);
             return { value, snapshot: reads.has(method) ? undefined : refresh(event.senderFrame) };
         }
     };

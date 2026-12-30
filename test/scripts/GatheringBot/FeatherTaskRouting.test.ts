@@ -24,6 +24,16 @@ test('preserves Guild feather buying without selecting Shilo supplies', () => {
     expect(selected).toEqual([guild]);
 });
 
+test.each(['Harpoon — sharks', 'Lobster cage — lobster'])('keeps buying feathers on schedule with %s', name => {
+    const { bot, state } = shiloFixture('Fishing Guild');
+    bot['fishMethod'] = FISHING_METHODS.find(method => method.name === name) ?? null;
+    state.pack.delete('Raw trout');
+    const guild = new BuyGuildFeathers(bot);
+    expect(guild.validate()).toBe(true);
+    bot.noteGuildFeatherTrip();
+    expect(guild.validate()).toBe(false);
+});
+
 test.each(['Harpoon', 'Cage'])('does not buy unwanted feathers while using %s with scheduled trips disabled', op => {
     const { bot, state } = shiloFixture('Fishing Guild');
     bot['fishMethod'] = FISHING_METHODS.find(method => method.op === op) ?? null;

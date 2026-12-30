@@ -1,5 +1,7 @@
+import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Skills } from '../../../../skills/Skills.js';
+import { Sustain } from '../../../../sustain/Sustain.js';
 import { Game } from '../../../../game/Game.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
@@ -9,7 +11,7 @@ import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { driveDialog, talkThrough } from '../../exec/primitives.js';
 import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
-import { FILLIMAN, inGrotto, NATURE_SPIRIT, NS_ID, NS_LOC, NS_TILE } from './areas.js';
+import { FILLIMAN, inCamp, inGrotto, NATURE_SPIRIT, NS_ID, NS_LOC, NS_TILE } from './areas.js';
 
 const inside = (): boolean => inGrotto(Game.tile());
 
@@ -72,7 +74,7 @@ export async function leaveGrotto(log: (m: string) => void): Promise<boolean> {
     if (!(await door.interact('Exit'))) {
         return false;
     }
-    return Execution.delayUntil(() => !inside(), 15_000);
+    return driveUntil(() => !inside(), [], log, 15_000);
 }
 
 // Why: searching the grotto pool npc_adds the spirit and he despawns on a timer, so an empty grotto means search.
@@ -148,7 +150,28 @@ export async function rechargePrayer(log: (m: string) => void): Promise<boolean>
     return Execution.delayUntil(() => Skills.effective('prayer') > before, 6000);
 }
 
-/** The quest ends inside the pocket; the retreat to a bank has to start outside it. */
+// Why: Allow for two 5 HP hits if the bridge jump needs a retry.
+const BRIDGE_HP = 11;
+
 export async function exitAfterQuest(log: (m: string) => void): Promise<boolean> {
-    return leaveGrotto(log);
+    if (!(await leaveGrotto(log))) return false;
+    if (!inCamp(Game.tile())) return true;
+    const target = Math.min(BRIDGE_HP, Skills.level('hitpoints'));
+    let hp = Skills.effective('hitpoints');
+    while (hp > 0 && hp < target) {
+        if (EventSignal.pending()) return false;
+        await Sustain.run();
+        const changed = () => EventSignal.pending() || Game.inCombat() || !inCamp(Game.tile()) || Skills.effective('hitpoints') !== hp;
+        if (!changed()) {
+            log(`resting at ${hp} HP before the camp bridge`);
+            await Execution.delayUntil(changed, 90_000);
+        }
+        const next = Skills.effective('hitpoints');
+        if (EventSignal.pending() || next <= 0) return false;
+        if (Game.inCombat() || !inCamp(Game.tile())) return true;
+        if (next <= hp) return false;
+        Execution.noteProgress();
+        hp = next;
+    }
+    return hp > 0 && !EventSignal.pending();
 }

@@ -1,7 +1,7 @@
 import { actions, reader } from '../adapter/ClientAdapter.js';
 import { BotHost } from './BotHost.js';
 import { Credentials } from './Credentials.js';
-import { LoginBackoff } from './LoginBackoff.js';
+import { LoginBackoff, RATE_LIMIT_FIRST_MS } from './LoginBackoff.js';
 import type {
     LoginCoordination,
     LoginQueueStatus
@@ -51,8 +51,9 @@ export class AutoReloginImpl {
     private wePaused = false;
     private attempts = 0;
     private nextAttemptAt = 0;
+    private nextQueueLogAt = 0;
     private backoff = new LoginBackoff();
-    private rateLimitedAttempt = 0;
+    private delayedAttempt = 0;
     private coordination: LoginCoordination | null = null;
 
     private reconnectOnce = false;
@@ -125,7 +126,7 @@ export class AutoReloginImpl {
         this.cancelQueuedLogin();
         this.attempts = 0;
         this.nextAttemptAt = 0;
-        this.rateLimitedAttempt = 0;
+        this.delayedAttempt = 0;
         this.backoff.reset();
     }
 
@@ -151,10 +152,17 @@ export class AutoReloginImpl {
         }
     }
 
+    allowNativeRetry(): boolean {
+        if (this.shuttingDown) return false;
+        if (!this.coordination || this.coordination.requestPermit()) return true;
+        this.cancelQueuedLogin();
+        return false;
+    }
+
     loginNow(): boolean {
         if (this.shuttingDown) return false;
         const c = Credentials.get();
-        if (!c || reader.ingame()) {
+        if (!c || reader.ingame() || reader.loginBusy()) {
             return false;
         }
         if (this.coordination !== null) {
@@ -170,7 +178,12 @@ export class AutoReloginImpl {
     }
 
     private cancelQueuedLogin(): void {
+        this.nextQueueLogAt = 0;
         this.coordination?.leaveQueue();
+    }
+
+    isPausedForReconnect(): boolean {
+        return this.wePaused;
     }
 
     private scriptActive(): boolean {
@@ -204,7 +217,7 @@ export class AutoReloginImpl {
                 this.wePaused = false;
                 this.attempts = 0;
                 this.backoff.reset();
-                this.rateLimitedAttempt = 0;
+                this.delayedAttempt = 0;
             }
 
             this.wasIngame = true;
@@ -216,11 +229,16 @@ export class AutoReloginImpl {
         // Why: mid-reconnect must not keep logging in once the script is stopped and the checkbox is off, which read as "cannot turn off autologin" in Multibox.
         const wantLogin = c !== null && (this.reconnectOnce || this.autoLogin || this.scriptActive());
 
+        const loginMessage = reader.loginMessage();
+        const rateLimited = loginMessage.startsWith('Login attempts exceeded') || loginMessage.startsWith('Login limit exceeded');
+        const alreadyOnline = loginMessage.startsWith('Your account is already logged in');
+        const updating = loginMessage.startsWith('The server is being updated');
         if (this.wasIngame) {
             this.wasIngame = false;
             if (wantLogin) {
                 this.reconnecting = true;
-                this.attempts = 0;
+                this.attempts = rateLimited || alreadyOnline || updating ? 1 : 0;
+                this.delayedAttempt = 0;
                 this.nextAttemptAt = performance.now() + FIRST_RETRY_MS;
                 if (ScriptRunner.state === 'running') {
                     ScriptRunner.pause();
@@ -242,32 +260,23 @@ export class AutoReloginImpl {
             return;
         }
 
-        const loginMessage = reader.loginMessage();
-        const rateLimited = loginMessage.startsWith('Login attempts exceeded') || loginMessage.startsWith('Login limit exceeded');
-        if (this.attempts > 0 && this.rateLimitedAttempt !== this.attempts && rateLimited) {
-            this.rateLimitedAttempt = this.attempts;
-            const holdMs = this.backoff.next();
+        if (this.attempts > 0 && this.delayedAttempt !== this.attempts && (rateLimited || alreadyOnline || updating)) {
+            this.delayedAttempt = this.attempts;
+            const holdMs = rateLimited ? this.backoff.next() : 60_000;
             this.nextAttemptAt = performance.now() + holdMs;
-            this.coordination?.holdFor(holdMs);
-            this.log('warn', `auto-login: rate limited by server — holding off ${Math.round(holdMs / 1000)}s`);
+            this.cancelQueuedLogin();
+            if (!alreadyOnline) this.coordination?.holdFor(Math.min(holdMs, RATE_LIMIT_FIRST_MS));
+            this.log('warn', `auto-login: ${loginMessage.split('\n')[0]} Waiting ${Math.round(holdMs / 1000)}s`);
         }
 
-        if (performance.now() < this.nextAttemptAt) {
-            return;
-        }
+        if (performance.now() < this.nextAttemptAt || reader.loginBusy()) return;
 
         if (this.attempts >= MAX_ATTEMPTS) {
-            if (this.probe) {
-                this.cancelQueuedLogin();
-                this.attempts = 0;
-                this.rateLimitedAttempt = 0;
-                this.nextAttemptAt = performance.now() + 300000;
-                this.log('warn', 'NextGen login failed 15 times. Waiting five minutes before retrying.');
-                return;
-            }
-            this.log('error', `auto-login: giving up after ${MAX_ATTEMPTS} attempts`);
-            this.reconnecting = false;
+            this.log('warn', `auto-login: ${MAX_ATTEMPTS} attempts failed, retrying in 5 minutes`);
             this.cancelQueuedLogin();
+            this.attempts = 0;
+            this.delayedAttempt = 0;
+            this.nextAttemptAt = performance.now() + 300_000;
             return;
         }
 
@@ -276,15 +285,16 @@ export class AutoReloginImpl {
             return;
         }
 
-        if (this.coordination !== null) {
-            const wasQueued = this.loginQueueStatus() !== null;
-            if (!this.coordination.requestPermit()) {
-                if (!wasQueued) {
-                    this.log('info', 'auto-login: queued by multibox login coordinator');
-                }
-                return;
+        if (this.coordination && !this.coordination.requestPermit()) {
+            const now = performance.now();
+            if (now >= this.nextQueueLogAt) {
+                const queue = this.loginQueueStatus();
+                this.log('info', `auto-login: queued by multibox login coordinator${queue ? ` (${queue.position} of ${queue.total})` : ''}`);
+                this.nextQueueLogAt = now + 30_000;
             }
+            return;
         }
+        this.nextQueueLogAt = 0;
 
         if (!actions.login(c.username, c.password)) {
             this.nextAttemptAt = performance.now() + BUSY_RETRY_MS;

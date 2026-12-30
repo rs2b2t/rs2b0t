@@ -7,9 +7,9 @@ export type FailureIncident = (QuestIncident & { kind?: 'quest' }) | (ActivityFa
     Pick<QuestIncident, 'occurrence' | 'status'> & { script: string });
 type ReportIdentity = { profile: string; build: string; runtime?: string };
 export type ReportState = 'active' | 'in-progress' | 'closed' | 'archived';
-export type ReportAction = 'start' | 'resolve' | 'archive' | 'reopen';
-export type AgentReview = { phase: 'reviewing' | 'verifying' | 'reviewed' | 'interrupted'; at: string };
-type ReportDates = { agentReview?: AgentReview; workflow?: ReportState; workflowVersion?: number; reopenedAt?: string; firstSeen: string; updatedAt: string; resolvedAt?: string; review?: { checkedAt: string; result: string } };
+export type ReportAction = 'start' | 'resolve' | 'archive' | 'reopen' | 'loaded' | 'clear-archive';
+export type AgentReview = { phase: 'reviewing' | 'verifying' | 'reviewed' | 'resolved' | 'interrupted'; at: string };
+type ReportDates = { repairLoadedAt?: string; agentReview?: AgentReview; workflow?: ReportState; workflowVersion?: number; reopenedAt?: string; firstSeen: string; updatedAt: string; resolvedAt?: string; review?: { checkedAt: string; result: string } };
 export type QuestReport = QuestIncident & ReportIdentity & ReportDates;
 export type FailureReport = FailureIncident & ReportIdentity & ReportDates;
 export type ReportRevision = Pick<FailureReport, 'occurrence' | 'updatedAt' | 'status' | 'workflowVersion'>;
@@ -31,14 +31,21 @@ export function reportRevision({ occurrence, updatedAt, status, workflowVersion 
     return { occurrence, updatedAt, status, workflowVersion };
 }
 
+export function matchesRevision(current: FailureReport, revision: ReportRevision): boolean {
+    return current.occurrence === revision.occurrence && current.updatedAt === revision.updatedAt && current.status === revision.status &&
+        (current.workflowVersion ?? 0) === (revision.workflowVersion ?? 0);
+}
+
 export function transitionReport(current: FailureReport, revision: ReportRevision, action: ReportAction, now: string): FailureReport | undefined {
-    if (current.occurrence !== revision.occurrence || current.updatedAt !== revision.updatedAt || current.status !== revision.status ||
-        (current.workflowVersion ?? 0) !== (revision.workflowVersion ?? 0)) return;
+    if (!matchesRevision(current, revision)) return;
     const state = reportState(current);
     const next = { ...current, workflowVersion: (current.workflowVersion ?? 0) + 1 };
     switch (action) {
         case 'start':
             if (state === 'active') return { ...next, workflow: 'in-progress' };
+            break;
+        case 'loaded':
+            if (unresolved(current) && !current.repairLoadedAt) return { ...next, repairLoadedAt: now };
             break;
         case 'resolve':
             if (unresolved(current)) return { ...next, workflow: 'closed', resolvedAt: now };
@@ -47,7 +54,7 @@ export function transitionReport(current: FailureReport, revision: ReportRevisio
             if (state === 'closed') return { ...next, workflow: 'archived' };
             break;
         case 'reopen':
-            if (state !== 'active') return { ...next, workflow: 'active', resolvedAt: undefined, reopenedAt: now };
+            if (state !== 'active') return { ...next, workflow: 'active', resolvedAt: undefined, repairLoadedAt: undefined, agentReview: undefined, reopenedAt: now };
     }
 }
 
@@ -222,13 +229,22 @@ async function syncQuestReports(): Promise<void> {
     }
 }
 
+export async function exportAllReports(): Promise<FailureReport[]> {
+    if (!usesProxy()) return localReports().map(r => ({ ...r, workflow: reportState(r) }));
+    return fetchExport('export-all');
+}
+
 export async function exportUnresolvedReports(): Promise<FailureReport[]> {
     if (!usesProxy()) return localReports().filter(unresolved);
+    return fetchExport('export-unresolved');
+}
+
+async function fetchExport(action: 'export-all' | 'export-unresolved'): Promise<FailureReport[]> {
     await syncQuestReports();
-    const res = await fetch(reportPath + '?action=export-unresolved', { headers, cache: 'no-store' });
-    if (!res.ok) throw Error('Could not export unresolved reports');
+    const res = await fetch(reportPath + '?action=' + action, { headers, cache: 'no-store' });
+    if (!res.ok) throw Error('Could not export failure reports');
     const { reports } = await res.json();
-    if (!Array.isArray(reports) || !reports.every(r => isQuestReport(r) && unresolved(r))) throw Error('Incomplete failure export');
+    if (!Array.isArray(reports) || !reports.every(r => isQuestReport(r) && (action === 'export-all' || unresolved(r)))) throw Error('Incomplete failure export');
     return reports;
 }
 
@@ -258,6 +274,13 @@ export async function updateQuestReports(action: ReportAction, reports: ReportRe
         try {
             for (const revision of reports) {
                 const current = localReport(revision.occurrence);
+                if (action === 'clear-archive') {
+                    if (current && reportState(current) === 'archived' && matchesRevision(current, revision)) {
+                        localStorage.removeItem(prefix + current.occurrence);
+                        count++;
+                    }
+                    continue;
+                }
                 const next = current && transitionReport(current, revision, action, now);
                 if (!next) continue;
                 localStorage.setItem(prefix + next.occurrence, JSON.stringify(next));
@@ -295,10 +318,10 @@ export function subscribeQuestReports(callback: () => void): () => void {
 
 type RepairTarget = { profile: string; script: string };
 type PendingRepair = ReportRevision & { source: string; build: string; runtime?: string };
-type ReloadRepair = (sources: ReadonlySet<string>) => Promise<{ source: string; build: string; runtime: string }>;
+type ReloadRepair = (repairs: readonly PendingRepair[]) => Promise<{ source: string; build: string; runtime: string }>;
 
 export async function checkFailureRepairs(current: () => RepairTarget | null, reload: ReloadRepair,
-    pending: (target: RepairTarget) => Promise<PendingRepair[]>, resolve: (reports: ReportRevision[]) => Promise<number>): Promise<void> {
+    pending: (target: RepairTarget) => Promise<PendingRepair[]>, acknowledge: (reports: ReportRevision[]) => Promise<number>): Promise<void> {
     const target = current();
     if (!target) return;
     const repairs = await pending(target);
@@ -307,10 +330,10 @@ export async function checkFailureRepairs(current: () => RepairTarget | null, re
         return next?.profile === target.profile && next?.script === target.script;
     };
     if (!repairs.length || !matches()) return;
-    const installed = await reload(new Set(repairs.map(r => r.source)));
+    const installed = await reload(repairs);
     const loaded = repairs.filter(r => installed.source && r.source === installed.source &&
         (r.build !== installed.build || (r.runtime && r.runtime !== installed.runtime)));
-    if (loaded.length && matches()) await resolve(loaded);
+    if (loaded.length && matches()) await acknowledge(loaded);
 }
 
 export function watchFailureRepairs(current: () => RepairTarget | null, reload: ReloadRepair): void {
@@ -322,7 +345,7 @@ export function watchFailureRepairs(current: () => RepairTarget | null, reload: 
     }
     async function check() {
         try {
-            await checkFailureRepairs(current, reload, pending, resolveQuestReports);
+            await checkFailureRepairs(current, reload, pending, reports => updateQuestReports('loaded', reports));
         } catch (error) {
             console.warn('Automatic failure reload will retry', error);
         } finally {

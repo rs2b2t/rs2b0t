@@ -81,7 +81,6 @@ export interface TickManipProfile {
     nativeCycleTicks: number | null;
     /** Farmer willows 6-tick phase machine (tree / cut / drop). */
     farmerWillowCycle: boolean;
-    /** Roll-anchored knife+shortbow 3-tick fly fishing. */
     threeTickFlyCycle: boolean;
     /** Interleave cook+eat during fishing (Tannerfishing). */
     cookEatInterleave: boolean;
@@ -202,7 +201,7 @@ export function threeTickFlyProfile(): TickManipProfile {
     return {
         ...OFF_PROFILE('fish'),
         method: 'three-tick-fly',
-        label: '3-tick fly (knife + shortbow)',
+        label: '3-tick fishing (knife + log)',
         useKnifeDelay: true,
         timedReclick: true,
         threeTickFlyCycle: true,
@@ -279,7 +278,7 @@ function methodLabel(skill: TickManipSkill, method: TickManipMethod): string {
         return 'Off';
     }
     if (skill === 'fish') {
-        if (method === 'three-tick-fly') return '3-tick fly (knife + shortbow)';
+        if (method === 'three-tick-fly') return '3-tick fishing (knife + log)';
         return FISH_TICK_MANIP_OPTIONS.find(o => parseFishTickManip(o) === method) ?? method;
     }
     if (skill === 'mine') {

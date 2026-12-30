@@ -20,12 +20,12 @@ for (const kind of ['dragons', 'kbd'] as const) {
         state.pack.push(...Array.from({ length: 5 }, (_, i) => ({ ...state.pack[0], slot: 23 + i })));
         const valuables = state.pack.filter(i => i.count > 1).map(i => ({ ...i }));
         expect(Inventory.used()).toBe(28);
-        const deposit = spyOn(Bank, 'deposit');
+        const deposit = spyOn(Bank, 'depositXById');
         const opts = { withdrawFood: true, runeCasts: 0, runeBuffer: 0, escapeStock: 0, healTo: 0, leave: async () => true };
         await bankRoutine(bot, site, opts);
         expect(Equipment.contains(SHIELD)).toBe(true);
         expect(state.bank.find(i => i.name === bot.foodName())?.count).toBe(1);
-        expect(deposit).toHaveBeenCalledWith(bot.foodName(), 'Deposit-1');
+        expect(deposit).toHaveBeenCalledWith(state.pack[0].id, 1);
         await bankRoutine(bot, site, opts);
         expect(Equipment.contains(SHIELD)).toBe(true);
         expect(deposit).toHaveBeenCalledTimes(1);
@@ -37,13 +37,13 @@ for (const kind of ['dragons', 'kbd'] as const) {
         test(`${kind} retries full-pack shield preparation after ${failure}`, async () => {
             const { bot, state, site } = await safetyScenario(kind);
             state.pack.push(...Array.from({ length: 5 }, (_, i) => ({ ...state.pack[0], slot: 23 + i })));
-            const deposit = spyOn(Bank, 'deposit');
+            const deposit = spyOn(Bank, 'depositXById');
             const originalDeposit = deposit.getMockImplementation()!;
             const withdrawal = spyOn(Bank, 'withdraw');
             const originalWithdrawal = withdrawal.getMockImplementation()!;
-            if (failure === 'refused') deposit.mockReturnValue(false);
-            if (failure === 'unconfirmed') deposit.mockReturnValue(true);
-            if (failure === 'closed') deposit.mockImplementation(() => { state.open = false; return true; });
+            if (failure === 'refused') deposit.mockResolvedValue(false);
+            if (failure === 'unconfirmed') deposit.mockResolvedValue(true);
+            if (failure === 'closed') deposit.mockImplementation(async () => { state.open = false; return true; });
             if (failure === 'withdrawal') withdrawal.mockReturnValue(false);
             const opts = { withdrawFood: true, runeCasts: 0, runeBuffer: 0, escapeStock: 0, healTo: 0, leave: async () => true };
             await bankRoutine(bot, site, opts);

@@ -3,23 +3,12 @@ import { SHADES_SETTINGS } from './ShadesOfMortton/settings.js';
 import AutoGatherer, { SETTINGS as AUTO_GATHERER_SETTINGS } from './AutoGatherer/AutoGatherer.js';
 import AccountLeveler, { SETTINGS as ACCOUNT_LEVELER_SETTINGS } from './AccountLeveler/AccountLeveler.js';
 import { AGILITY_SETTINGS } from './AgilityBot/AgilityBot.js';
-import { FISHING_LOCATION_OPTIONS } from '../data/fishingLocations.js';
-import { FISHING_METHOD_OPTIONS } from '../data/fishingMethods.js';
-import {
-    AFTER_COOK_OPTIONS,
-    BURNT_POLICY_OPTIONS,
-    COOK_FISH_OPTIONS,
-    COOK_MODE_OPTIONS
-} from './GatheringBot/FishCookLogic.js';
-import {
-    FISH_TICK_MANIP_OPTIONS,
-    TICK_MANIP_UNSHIPPED_HELP,
-    tickManipUiOptions
-} from './GatheringBot/TickManipLogic.js';
+import { FISHER_SETTINGS } from './GatheringBot/FisherSettings.js';
 import { MINER_SETTINGS } from './GatheringBot/MinerSettings.js';
 import EdgevilleMonkeyBars, { EDGEVILLE_MONKEYBARS_SETTINGS } from './EdgevilleMonkeyBars/EdgevilleMonkeyBars.js';
 import type { ScriptMeta } from '../runtime/ScriptRegistry.js';
 import AgilityBot from './AgilityBot/AgilityBot.js';
+import ArdyMassacre, { SETTINGS as MASSACRE_SETTINGS } from './ArdyMassacre/ArdyMassacre.js';
 import ArdyFighter, { SETTINGS as ARDY_SETTINGS } from './ArdyFighter/ArdyFighter.js';
 import AutoFighter, { SETTINGS as AUTOFIGHTER_SETTINGS } from './AutoFighter/AutoFighter.js';
 import ArdyThiever, { SETTINGS as ARDYTHIEVER_SETTINGS } from './ArdyThiever/ArdyThiever.js';
@@ -29,11 +18,10 @@ import ChickenKiller, { SETTINGS as CHICKEN_SETTINGS } from './ChickenKiller/Chi
 import CowKiller, { SETTINGS as COWKILLER_SETTINGS } from './ChickenKiller/CowKiller.js';
 import ClueSolver, { SETTINGS as CLUESOLVER_SETTINGS } from './ClueSolver/ClueSolver.js';
 import CookBot, { SETTINGS as COOKBOT_SETTINGS } from './CookBot/CookBot.js';
-import GatheringBot, { FEATHER_BUYOUT_GP, FEATHER_RESTOCK_MINUTES, GATHERING_SETTINGS } from './GatheringBot/GatheringBot.js';
+import GatheringBot from './GatheringBot/GatheringBot.js';
 import Woodcutter, { WOODCUTTER_SETTINGS } from './GatheringBot/Woodcutter.js';
 import TickWoodcutter from './TickWoodcutter/TickWoodcutter.js';
 import { TICK_WOODCUTTER_SETTINGS } from './TickWoodcutter/settings.js';
-import { FORGETFUL_BANK_SETTING, TOOL_ACQUIRE_SETTING } from '../api/acquisition/ToolAcquire.js';
 import AIOQuester, { AIO_SETTINGS } from './AIOQuester/AIOQuester.js';
 import MossGiant, { SETTINGS as MOSSGIANT_SETTINGS } from './MossGiant/MossGiant.js';
 import BrimhavenMossGiants, { SETTINGS as BRIMHAVEN_MOSS_GIANTS_SETTINGS } from './BrimhavenMossGiants/BrimhavenMossGiants.js';
@@ -63,6 +51,7 @@ import LeatherCrafter, { CRAFTER_SETTINGS } from './LeatherCrafter/LeatherCrafte
 import Firemaker, { FIREMAKER_SETTINGS } from './Firemaker/Firemaker.js';
 import SmithingBot, { SETTINGS as SMITHING_SETTINGS } from './SmithingBot/SmithingBot.js';
 import BankFletcher, { SETTINGS as BANKFLETCHER_SETTINGS } from './BankFletcher/BankFletcher.js';
+import GeneralStoreJunkSeller from './GeneralStoreJunkSeller/GeneralStoreJunkSeller.js';
 import BankSorter, { BANKSORTER_SETTINGS } from './BankSorter/BankSorter.js';
 import DartFletcher, { DART_FLETCHER_SETTINGS } from './DartFletcher/DartFletcher.js';
 import BoneBurier, { BONE_BURIER_SETTINGS } from './BoneBurier/BoneBurier.js';
@@ -307,6 +296,15 @@ builtins.push({
 });
 
 builtins.push({
+    name: 'ArdyMassacre',
+    description: 'Camp a Knight, Paladin or Hero spawn or patrol East Ardougne market, prioritizing NPCs being pickpocketed. Equip banked melee gear, stock food and super potions, collect selected loot and solve clues.',
+    category: 'Combat',
+    tags: ['ardougne', 'melee', 'market', 'clues'],
+    settingsSchema: MASSACRE_SETTINGS,
+    create: () => new ArdyMassacre()
+});
+
+builtins.push({
     name: 'ArdyFighter',
     description: 'Fights East Ardougne market guards, feeds itself from the Baker\'s stall, loots rares, banks them at the south bank, solves clue drops (needs melee stats that beat the 60s guard respawn — ~str 80 unarmed)',
     category: 'Combat',
@@ -428,149 +426,10 @@ builtins.push({
 
 builtins.push({
     name: 'Fisher',
-    description:
-        'Fishes a chosen method at the spot that offers it; banks the catch, optionally cooks at a nearby range, or drops it. Change Cook mode to reveal fish filter, burnt policy, and (for bank-raw-then-cook) the N quantity. Optional Buy/repair buys missing gear from the nearest fishing shop (Harry at Catherby, Gerrant for feathers/fly rod) and can buy bait/feathers up to Bait qty.',
+    description: 'Fish at a camp or a chosen tile. Bank, cook or drop catches. Fly fishing and harpooning support 3-tick fishing with a knife and log.',
     category: 'Fishing',
     tags: ['gathering', 'drop', 'banking', 'cooking'],
-    settingsSchema: {
-        fishMethod: {
-            type: 'string',
-            default: FISHING_METHOD_OPTIONS[0],
-            options: FISHING_METHOD_OPTIONS,
-            label: 'Fishing method',
-            help:
-                'What to fish — picks the right spot (each spot offers a PAIR of ops) and the correct op of the two, e.g. small net (shrimp) vs big net (mackerel).'
-        },
-        baitQty: {
-            type: 'number',
-            default: 1000,
-            min: 1,
-            label: 'Bait / feathers qty',
-            group: 'Tools',
-            showIf: {
-                key: 'fishMethod',
-                anyOf: [
-                    'Bait rod — sardine/herring',
-                    'Fly fishing — trout/salmon',
-                    'Bait rod — pike',
-                    'Oily rod — lava eel'
-                ]
-            },
-            help:
-                'Shown when the method needs bait or feathers. Restock withdraws up to this many from the bank; with Buy/repair, buys up to this many from Harry (bait) or Gerrant (feathers) when bank+inv are short. No upper limit. Ignored for cage/net/harpoon methods.'
-        },
-        leashRadius: {
-            type: 'number',
-            default: 18,
-            min: 2,
-            max: 64,
-            label: 'Leash radius (tiles)',
-            help:
-                'How far from the camp/start anchor to prefer fishing spots. Only Location Use Closest / Use Start Position / Use Custom Position use this as-is. Named camps floor to 64 (Fishing Guild / Catherby piers are huge). The bot still hunts past the leash when spots hop along the pier. Freeform locations do not mob-flee (expert / may-die).'
-        },
-        tickManip: {
-            type: 'string',
-            default: 'Off',
-            options: tickManipUiOptions(FISH_TICK_MANIP_OPTIONS),
-            label: 'Tick manip',
-            group: 'Tick manip',
-            help: TICK_MANIP_UNSHIPPED_HELP
-        },
-        threeTickFly: {
-            type: 'boolean',
-            default: false,
-            label: '3-tick fly fishing (knife + shortbow)',
-            group: 'Tick manip',
-            help: 'Roll-anchored fly fishing: knife the log on the roll, Make-1 shortbow + Lure on the next tick, then roll again 3 ticks after the last roll. Needs a Knife and one Logs; power/drop mode is allowed.'
-        },
-        guildFeatherMinutes: {
-            type: 'number',
-            default: 0,
-            min: 0,
-            max: 120,
-            label: 'Feather supply trip every (minutes)',
-            showIf: { key: 'location', anyOf: ['Fishing Guild', 'Shilo Village'] },
-            help: `In the Fishing Guild, buys Roachey's feathers with up to ${FEATHER_BUYOUT_GP.toLocaleString('en-US')}gp; a full shelf restocks in ${FEATHER_RESTOCK_MINUTES} minutes. In Shilo, banks the catch, buys Fernahei's feathers first, then affordable water vials from Obli, banks the vials and returns to fishing. 0 disables scheduled trips; running out of feathers still triggers a paced supply trip.`
-        },
-        location: {
-            type: 'string',
-            default: 'Auto',
-            options: FISHING_LOCATION_OPTIONS,
-            label: 'Location / full inventory',
-            help:
-                'Fishing camp + full-pack behaviour. Auto = snap to a camp in your map square, otherwise stay at your start tile. Use Closest = nearest camp by distance. Use Start Position = freeform around your start tile + nearest bank. Use Custom Position = freeform around the custom tile. Named camps pin pier + bank (and range for Catherby cook). Power-fish via Bank=false (always drop; cook is disabled). Legacy None also power-fishes.'
-        },
-        customLocation: GATHERING_SETTINGS.customLocation,
-        bank: GATHERING_SETTINGS.bank,
-        bankLocation: GATHERING_SETTINGS.bankLocation,
-        cookMode: {
-            type: 'string',
-            default: 'Off',
-            options: [...COOK_MODE_OPTIONS],
-            label: 'Cook mode',
-            group: 'Cooking',
-            help:
-                'More options appear below when you leave Off. Off = bank or drop raw only (see Location). Cook then bank = fish a full pack, cook it, bank cooked — reveals Fish to cook + Burnt fish. Bank raw then cook = fish+bank raw until the bank holds N of the cook filter, then withdraw/cook/bank — also reveals Bank N raw before cook + After cook cycle. Needs a Range near the bank (Catherby preset works well). Cook requires Location not None.'
-        },
-        cookFish: {
-            type: 'string',
-            default: 'All raw',
-            options: [...COOK_FISH_OPTIONS],
-            label: 'Fish to cook',
-            group: 'Cooking',
-            showIf: { key: 'cookMode', anyOf: ['Cook then bank', 'Bank raw then cook'] },
-            help:
-                'Shown when Cook mode is on. Which raw fish to cook; other raw species are banked as-is (e.g. cook Swordfish, bank Tuna raw). Choose Custom to reveal a free-text filter.'
-        },
-        cookFishCustom: {
-            type: 'string',
-            default: '',
-            label: 'Custom cook filter',
-            group: 'Cooking',
-            showIf: { key: 'cookFish', anyOf: ['Custom'] },
-            help:
-                'Shown when Fish to cook is Custom. Contains-match against raw names, e.g. "swordfish" or "Raw tuna". Empty = all raw.'
-        },
-        burntPolicy: {
-            type: 'string',
-            default: 'Drop',
-            options: [...BURNT_POLICY_OPTIONS],
-            label: 'Burnt fish',
-            group: 'Cooking',
-            showIf: { key: 'cookMode', anyOf: ['Cook then bank', 'Bank raw then cook'] },
-            help: 'Shown when Cook mode is on. Drop (default) or bank burnt fish after cooking.'
-        },
-        bankRawBeforeCook: {
-            type: 'number',
-            default: 56,
-            min: 1,
-            label: 'Bank N raw before cook',
-            group: 'Cooking',
-            showIf: { key: 'cookMode', anyOf: ['Bank raw then cook'] },
-            help:
-                'Shown only for Bank raw then cook. Live bank total of the cook-filter raw (after each deposit). When the bank holds ≥ N, withdraw a load and cook. Type any amount (no artificial max).'
-        },
-        afterCookCycle: {
-            type: 'string',
-            default: 'Stop',
-            options: [...AFTER_COOK_OPTIONS],
-            label: 'After cook cycle',
-            group: 'Cooking',
-            showIf: { key: 'cookMode', anyOf: ['Bank raw then cook'] },
-            help:
-                'Shown only for Bank raw then cook. Stop = end the script after one cook cycle of the accumulated batch. Continue = keep fishing/banking/cooking in increments of N.'
-        },
-        muleMode: GATHERING_SETTINGS.muleMode,
-        mulePartner: GATHERING_SETTINGS.mulePartner,
-        toolAcquire: TOOL_ACQUIRE_SETTING,
-        forgetfulBank: FORGETFUL_BANK_SETTING,
-        // Required so harness can set purgePackOnStart=false for cook seed packs.
-        purgePackOnStart: GATHERING_SETTINGS.purgePackOnStart,
-        packJunk: GATHERING_SETTINGS.packJunk,
-        withdrawCoins: GATHERING_SETTINGS.withdrawCoins,
-        bankTeleport: GATHERING_SETTINGS.bankTeleport,
-        teleCasts: GATHERING_SETTINGS.teleCasts
-    },
+    settingsSchema: FISHER_SETTINGS,
     create: () => new GatheringBot()
 });
 
@@ -594,11 +453,19 @@ builtins.push({
 
 builtins.push({
     name: 'BankSorter',
-    description: 'Walks to a bank and rewrites the slot order into categories, coins first and junk last, then stops. Optionally reports, and drops, quest items a finished quest no longer needs',
+    description: 'Sorts the bank and reports disposable items by ID. Optional cleanup drops listed quest leftovers after completion, low-tier shade remains after Shades of Mortton, rotten food and burnt food.',
     category: 'Utility',
     tags: ['bank', 'sort', 'tidy', 'quest'],
     settingsSchema: BANKSORTER_SETTINGS,
     create: () => new BankSorter()
+});
+
+builtins.push({
+    name: 'GeneralStoreJunkSeller',
+    description: 'Sells banked unstrung bows below yew and plain gold rings, necklaces and amulets at a nearby general store. Banks the proceeds and any unsold notes, then stops.',
+    category: 'Utility',
+    tags: ['banking', 'junk', 'general store', 'bows', 'jewellery'],
+    create: () => new GeneralStoreJunkSeller()
 });
 
 builtins.push({
@@ -649,7 +516,7 @@ builtins.push({
 builtins.push({
     name: 'PotionMaker',
     description:
-        'Brews up to 14 potions per bank trip. Select a herb and secondary from the dropdowns or enter their names with Custom.',
+        'Select a potion to brew up to 14 per bank trip. The recipe determines both ingredients.',
     category: 'Herblore',
     tags: ['herblore', 'potion', 'banking', 'members', 'afk'],
     settingsSchema: POTION_MAKER_SETTINGS,
