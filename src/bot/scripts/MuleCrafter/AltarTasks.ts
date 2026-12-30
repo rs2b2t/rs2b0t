@@ -91,11 +91,11 @@ export class ExitAltarTask implements Task {
 export function crafterCanEnter(bot: MuleCrafterContext): boolean {
     return bot.mode() === 'Crafter'
         && (bot.essenceCount() > 0 || (bot.muleModeActive() && bot.meetingPoint() === 'Altar (inside)'))
-        && Inventory.contains(bot.cfg().talisman);
+        && Inventory.contains(bot.cfg().talismanId);
 }
 
 export function muleCanEnter(bot: MuleCrafterContext): boolean {
     return bot.mode() === 'Mule'
         && bot.essenceCount() > 0
-        && Inventory.contains(bot.cfg().talisman);
+        && Inventory.contains(bot.cfg().talismanId);
 }

@@ -1,11 +1,25 @@
 import { describe, expect, test } from 'bun:test';
 
-import type { QuestJunkFinding } from '#/bot/api/bank/bankQuestJunk.js';
+import { findQuestJunk, type QuestJunkFinding } from '#/bot/api/bank/bankQuestJunk.js';
 import { droppableOf, questCategories, reportLine, summaryLine } from '#/bot/scripts/BankSorter/BankSorterLogic.js';
 
 function finding(name: string, droppable: boolean, id = 1): QuestJunkFinding {
     return { id, name, quest: 'A Quest', status: droppable ? 'complete' : 'inProgress', droppable };
 }
+
+test('mixed bank junk reports exact IDs and keeps unfinished quest items out of the drop load', () => {
+    const found = findQuestJunk([{ id: 2959 }, { id: 2313 }, { id: 423 }, { id: 759 }], q => q === 'Biohazard' ? 'complete' : 'inProgress');
+    expect(droppableOf(found, false)).toEqual([]);
+    expect(droppableOf(found, true).map(f => f.id).sort((a, b) => a - b)).toEqual([423, 2959]);
+    const categories = questCategories(found);
+    expect(categories.get(2959)).toBe('junk');
+    expect(categories.get(2313)).toBe('questLive');
+    expect(categories.get(423)).toBe('questObsolete');
+    expect(categories.has(759)).toBe(false);
+    expect(reportLine(found)).toContain('Rotten food #2959');
+    expect(reportLine(found)).toContain("Pie dish (The Knight's Sword, inProgress) #2313 keep");
+    expect(reportLine(found)).toContain('Key (Biohazard, complete) #423 drop');
+});
 
 describe('droppableOf', () => {
     test('it keeps only droppable findings when arming is on', () => {

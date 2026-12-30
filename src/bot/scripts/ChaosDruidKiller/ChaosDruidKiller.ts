@@ -1,5 +1,5 @@
 import { TaskBot, type Task } from '../../api/bot/Bot.js';
-import { foodCount as countFood, isFoodItem, foodHealAmount, shouldEatToUseFood } from '../../api/combat/food.js';
+import { foodCount as countFood, isEdibleFood, foodHealAmount, shouldEatToUseFood } from '../../api/combat/food.js';
 import { Execution } from '../../api/execution/Execution.js';
 import { Game, waitForPlayerTile } from '../../api/game/Game.js';
 import { Bank } from '../../api/bank/Bank.js';
@@ -327,7 +327,7 @@ export default class ChaosDruidKiller extends TaskBot {
         if (Bank.isOpen()) {
             return null;
         }
-        return Inventory.items().find(item => isFoodItem(item.name, this.foodName)) ?? null;
+        return Inventory.items().find(item => isEdibleFood(item, this.foodName)) ?? null;
     }
 
     observeLifecycle(): void {
@@ -696,7 +696,7 @@ export default class ChaosDruidKiller extends TaskBot {
         // Why: every trip is normalised rather than carrying leftovers above the configured amount.
         const shortfall = chaosDruidFoodShortfall(this.foodWithdraw, 0);
         if (shortfall > 0 && (!(await Bank.waitReady()) || !(await Bank.backpackReady()))) return false;
-        const expected = Math.min(shortfall, Bank.count(this.foodName) + Inventory.count(this.foodName));
+        const expected = Math.min(shortfall, Bank.count(this.foodName) + Inventory.count(this.foodName, 'unnoted'));
         await Bank.depositInventory();
 
         if (shortfall > 0) {

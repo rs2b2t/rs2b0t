@@ -8,7 +8,7 @@ const records = [
         requirements: {},
         items: [
             { name: 'Egg', qty: 1, kind: 'acquirable' },
-            { name: 'Pot of flour', qty: 1, kind: 'acquirable' },
+            { name: 'Pot of flour', id: 1933, qty: 1, kind: 'acquirable' },
             { name: 'Bucket of milk', qty: 1, kind: 'acquirable' }
         ]
     },
@@ -175,7 +175,7 @@ const records = [
         items: [
             { name: 'Iron chainbody', qty: 1, kind: 'acquirable' },
             { name: 'Bronze med helm', qty: 1, kind: 'acquirable' },
-            { name: 'Cabbage', qty: 1, kind: 'acquirable' }
+            { name: 'Cabbage', id: 1965, qty: 1, kind: 'acquirable' }
         ]
     },
     {

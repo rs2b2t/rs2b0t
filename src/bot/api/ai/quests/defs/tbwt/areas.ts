@@ -169,12 +169,14 @@ export const TB_POTION_IDS: readonly number[] = TB_POTIONS.map(p => p.id);
 /** Bows, best first, with the Ranged level each needs to be wielded. */
 export const TB_BOWS: readonly { name: string; ranged: number }[] = BOW_TIERS.map(({ name, level }) => ({ name, ranged: level }));
 
-// Why: Any arrow works with any bow in this revision; prefer tested adamant arrows because 200 rune arrows exceed the reward value.
-
-/** Arrows, in the order this quest spends them. */
-export const TB_ARROWS: readonly string[] = [
-    'Adamant arrow', 'Rune arrow', 'Mithril arrow', 'Steel arrow', 'Iron arrow', 'Bronze arrow'
-];
+export const TB_ARROWS = [
+    { name: 'Adamant arrow', minBowLevel: 30 },
+    { name: 'Rune arrow', minBowLevel: 40 },
+    { name: 'Mithril arrow', minBowLevel: 20 },
+    { name: 'Steel arrow', minBowLevel: 5 },
+    { name: 'Iron arrow', minBowLevel: 1 },
+    { name: 'Bronze arrow', minBowLevel: 1 }
+] as const;
 
 export const TB_ARMOUR: readonly string[] = [TB_NAME.BODY, TB_NAME.LEGS, TB_NAME.HELM];
 export const TB_ARMOUR_SLOTS = ['torso', 'legs', 'hat'] as const;
@@ -185,6 +187,7 @@ export const COIN_TARGET = 500;
 
 export const TB_TILE = {
     ARDOUGNE_BANK: new Tile(2616, 3332, 0),
+    HICKTON: new Tile(2821, 3442, 0),
     /** Timfraku sits on the first floor of the chief's hut; the ladder is at (2782,3087). */
     TIMFRAKU: new Tile(2780, 3087, 1),
     TAMAYU: new Tile(2844, 3042, 0),
@@ -219,6 +222,7 @@ export const TB_NPC = {
     JOGRE: 'Jogre',
     ZAMBO: 'Zambo',
     JIMINUA: 'Jiminua',
+    HICKTON: 'Hickton',
     FISHING_SPOT: 'Fishing spot'
 } as const;
 

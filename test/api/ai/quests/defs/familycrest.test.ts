@@ -370,6 +370,20 @@ describe('Family Crest perfect-gold leg', () => {
         expect(step.kind).toBe('buy');
         expect(step.kind === 'buy' && step.item).toBe('Ruby');
         expect(step.kind === 'buy' && step.shop.npc).toBe('Gem merchant');
+        expect(step.kind === 'buy' && step.qty).toBe(1);
+    });
+
+    test('after the Ardougne stock runs out, prepare the total rubies needed and resume from the bank', () => {
+        for (const owned of [0, 1]) {
+            const state = snap({
+                stage: FC_STAGE.SPOKEN_BOOT, tile: { x: 2669, z: 3304, level: 0 },
+                invIds: [[446, 2], [1592, 1], [1597, 1], [995, 50000], [1603, owned]], inv: [['Coins', 50000]]
+            });
+            expect(decide({ ...state, noProgress: 2 })).toMatchObject({ kind: 'wait', prepareItems: [{ item: 'Ruby', count: 2 }] });
+            expect(decide({ ...state, bankIds: new Map([[1603, 2 - owned]]) })).toMatchObject({
+                kind: 'withdraw', items: [{ id: 1603, qty: 2 - owned }]
+            });
+        }
     });
 
     test('withdraws banked uncut rubies before relying on shop stock', () => {

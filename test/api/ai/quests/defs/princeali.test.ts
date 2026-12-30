@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 
-import { PA_ITEM } from '#/bot/api/ai/quests/defs/princeali/areas.js';
+import { PA_ITEM, PA_TILE } from '#/bot/api/ai/quests/defs/princeali/areas.js';
 import { PRINCE_STAGE } from '#/bot/api/ai/quests/defs/princeali/journal.js';
 import { decide, princeali } from '#/bot/api/ai/quests/defs/princeali/index.js';
+import { questPreparationRequest } from '#/bot/api/ai/quests/engine/preparationPolicy.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import { resolveSustainPolicy, selectSustainConsumable } from '#/bot/scripts/AIOQuester/AIOQuesterLogic.js';
 
 const I = PA_ITEM;
 const S = PRINCE_STAGE;
@@ -229,6 +231,48 @@ describe('stages 30 through 50', () => {
     test('30 short of beer buys more rather than talking to Joe empty-handed', () => {
         const step = decide(snap(S.PREP_FINISHED, [...PURSE, ...DISGUISE, [I.PRINCE_KEY.id, 1], [I.ROPE.id, 1]]));
         expect(step.kind === 'talk' && step.stop.npc).toBe('Bartender');
+    });
+});
+
+describe('jail supplies', () => {
+    const respawn = snap(S.GUARD_DRUNK, [
+        [1275, 1], [552, 1], [954, 2], [995, 913], [2418, 1], [2424, 1],
+        [1935, 1], [590, 1], [1735, 1], [2419, 1], [1013, 1]
+    ], [[995, 4037143], [1917, 11], [1891, 3], [2309, 3], [1901, 2], [315, 98], [333, 252], [329, 179]], {
+        tile: { x: 3222, z: 3216, level: 0 }, freeSlots: 16
+    });
+
+    test('draws banked food before returning from Lumbridge with the intact jailbreak kit', () => {
+        expect(decide(respawn)).toMatchObject({ kind: 'withdraw', items: [{ id: 329, name: 'Salmon', qty: 8 }] });
+        const invIds = new Map(respawn.invIds).set(329, 7);
+        expect(decide({ ...respawn, invIds }).kind).toBe('custom');
+    });
+
+    test('the host can eat the banked salmon at low HP with lobster configured', () => {
+        const { foods } = resolveSustainPolicy('Lobster', princeali.sustain);
+        const salmon = { name: 'Salmon', actions: () => ['Eat'] };
+        expect(selectSustainConsumable([salmon], foods, 4, 10)?.action).toBe('Eat');
+    });
+
+    test('fills the available slots from mixed stock in one bank trip', () => {
+        const bankIds = new Map([[329, 1], [333, 252]]);
+        expect(decide({ ...respawn, bankIds, freeSlots: 3 })).toMatchObject({
+            kind: 'withdraw', items: [{ id: 329, qty: 1 }, { id: 333, qty: 2 }]
+        });
+        expect(decide({ ...respawn, freeSlots: 0 }).kind).toBe('custom');
+    });
+
+    test('stocks up before Joe but never leaves the jail to refill during the rescue', () => {
+        const beforeJoe = { ...kitted(S.PREP_FINISHED), tile: PA_TILE.LEELA, bankIds: respawn.bankIds };
+        expect(decide(beforeJoe).kind).toBe('withdraw');
+        expect(decide({ ...respawn, tile: PA_TILE.JOE }).kind).toBe('custom');
+        expect(decide({ ...kitted(S.TIED_KELI), tile: PA_TILE.CELL, bankIds: respawn.bankIds }).kind).toBe('custom');
+    });
+
+    test('skips the detour above guard aggression level or without banked food', () => {
+        expect(decide({ ...respawn, combatLevel: 51 }).kind).toBe('custom');
+        expect(decide({ ...respawn, bankIds: new Map() }).kind).toBe('custom');
+        expect(questPreparationRequest(princeali, 'Lobster', 'inProgress')?.food).toBeUndefined();
     });
 });
 

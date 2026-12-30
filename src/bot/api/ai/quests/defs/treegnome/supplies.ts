@@ -1,3 +1,4 @@
+import { foodForms } from '../../../../combat/food.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
@@ -6,6 +7,7 @@ import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { FOOD_FLOAT, QuestFood } from '../../food.js';
 import { questWornGear } from '../../gear.js';
+import { PROTECT_LEVEL } from '../../prayer.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { selectTieredGear } from '../../tieredGear.js';
 import { chopStopped, chopTree, treeStands } from '../../exec/chop.js';
@@ -71,7 +73,11 @@ export function topUpFood(snap: QuestSnapshot): QuestStep | null {
     }
     const stock = snap.bank?.get(key) ?? 0;
     if (stock === 0) {
-        return null;
+        const belowLevel = snap.prayerLevel !== undefined && snap.prayerLevel < PROTECT_LEVEL.melee;
+        if (!belowLevel && snap.prayer !== 0) return null;
+        const forms = [...foodForms(name), ...foodForms('Cake')];
+        if (forms.some(form => (snap.inv.get(form) ?? 0) > 0)) return null;
+        return { kind: 'wait', reason: 'restock food for the Khazard warlord', prepareFood: { item: name, count: FOOD_TARGET } };
     }
     const want = Math.min(FOOD_TARGET - (snap.inv.get(key) ?? 0), stock);
     return { kind: 'withdraw', items: [{ name, qty: want }], bank: TG_TILE.BANK };
