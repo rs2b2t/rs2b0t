@@ -154,7 +154,7 @@ describe('the live legs', () => {
     });
 
     test('only a low account opens the door past the suits', async () => {
-        restore.push(stubProps(Inventory, { contains: item => RAW.includes(item), first: () => null }));
+        restore.push(stubProps(Inventory, { contains: item => typeof item === 'string' && RAW.includes(item), first: () => null }));
         const dip = async (combat: number): Promise<number> => {
             openings = 0;
             npcs = [];

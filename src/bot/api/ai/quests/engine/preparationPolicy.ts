@@ -1,8 +1,12 @@
+import { HD_STAGE } from '../defs/horror/areas.js';
 import { isBossFood } from '../defs/horror/food.js';
+import { HD_FLAG } from '../defs/horror/journal.js';
+import { NAIL_SMITHING, NAILS_NEEDED } from '../defs/horror/supplies.js';
 import { questPickaxes } from '../pickaxe.js';
 import { Skills } from '../../../skills/Skills.js';
 import { IKOV_BOWS, IKOV_OBJ } from '../defs/ikov/areas.js';
 import { PASS_ARROW_TARGET } from '../defs/upass/areas.js';
+import { canBuyPassSupplies } from '../defs/upass/supplies.js';
 import { IKOV_STAGE } from '../defs/ikov/journal.js';
 import { FOOD_OPTIONS, foodHealAmount } from '../../../combat/food.js';
 import { FOOD_FLOAT, QUEST_RATIONS, rationLoadout } from '../food.js';
@@ -14,6 +18,7 @@ import type { QuestPreparationRequest } from './preparationTypes.js';
 import type { QuestModule, QuestProgress, QuestSnapshot } from './types.js';
 import { FOOD_TARGET as TB_FOOD_TARGET, TB_MAIN } from '../defs/tbwt/areas.js';
 import { TOURIST_TRAP_FOOD_TARGET } from '../defs/touristtrapSupplies.js';
+import { SOA_STAGE } from '../defs/shieldofarrav/journal.js';
 import { DP_FLAG } from '../defs/deathplateau/journal.js';
 
 type Supply = { item: string; count: number };
@@ -40,7 +45,7 @@ const FOOD_COUNTS: Readonly<Record<string, number>> = {
     regicide: 8, viking: 8, hero: 8, legends: 9
 };
 const PASS_FOOD: Readonly<Record<string, string>> = { upass: 'Lobster', regicide: 'Shark' };
-const MIXED_FOOD_KITS = new Set(['upass', 'regicide', 'legends', 'ikov', 'elemental_workshop', 'crest', 'horror']);
+const MIXED_FOOD_KITS = new Set(['upass', 'regicide', 'legends', 'ikov', 'elemental_workshop', 'crest', 'horror', 'itwatchtower']);
 const MATERIAL_FOOD: Readonly<Record<string, readonly string[]>> = {
     squire: ['redberry pie', 'half a redberry pie'], death: ['bread', 'trout'], crest: ['tuna', 'bass', 'salmon', 'shrimps', 'swordfish'],
     tbwt: ['banana', 'sliced banana', 'raw karambwan', 'karambwan', 'cooked karambwan', 'poorly cooked karambwan'],
@@ -64,7 +69,6 @@ function allowedFood(id: string, name: string): boolean {
 
 export function questFoodRequest(module: QuestModule, configured: string | null, stock: ReadonlyMap<string, number> = new Map()): QuestPreparationRequest['food'] {
     const id = module.record.id;
-    if (id === 'waterfall') return undefined;
     if (id === 'desertrescue' && !configured?.trim()) return undefined;
     const count = id === 'desertrescue' ? TOURIST_TRAP_FOOD_TARGET : FOOD_COUNTS[id] ?? module.food ?? (module.sustain ? FOOD_FLOAT : 0);
     if (count <= 0) return undefined;
@@ -76,8 +80,9 @@ export function questFoodRequest(module: QuestModule, configured: string | null,
         ?? (mixedKit ? 'Lobster' : module.sustain?.foods.find(name => allowed.includes(name)) ?? 'Trout');
     const stocked = allowed.filter(name => (stock.get(name.toLowerCase()) ?? 0) > 0)
         .sort((a, b) => foodHealAmount(b) - foodHealAmount(a));
-    const item = stocked.find(name => (stock.get(name.toLowerCase()) ?? 0) >= count)
-        ?? stocked.find(name => FISH_RECIPES.some(recipe => recipe.food === name)) ?? fallback;
+    const full = stocked.find(name => (stock.get(name.toLowerCase()) ?? 0) >= count);
+    if (id === 'waterfall' && !full) return undefined;
+    const item = full ?? stocked.find(name => FISH_RECIPES.some(recipe => recipe.food === name)) ?? fallback;
     return { item, count };
 }
 
@@ -92,6 +97,7 @@ export function questPreparationRequest(
     if (status === 'unknown' || status === 'complete') return null;
     const id = module.record.id;
     if (id === 'desertrescue' && status === 'inProgress') return null;
+    if (id === 'blackarmgang' && (progress?.stage === SOA_STAGE.PHOENIX_JOINED || progress?.stage === SOA_STAGE.BLACKARM_JOINED)) return null;
     const levels = new Map<string, number>();
     const skill = (name: string, level: number): void => { levels.set(name, Math.max(levels.get(name) ?? 0, level)); };
     const count = (name: string): number => stock.get(name.toLowerCase()) ?? 0;
@@ -104,6 +110,7 @@ export function questPreparationRequest(
         const required = module.record.items.filter(item => item.kind === 'mustHave' && ordinaryItem(item.name))
             .map(item => ({ item: item.name, count: item.qty }));
         for (const supply of [...SUPPLIES[id] ?? [], ...required]) {
+            if (id === 'upass' && supply.item === 'Bucket' && !has('Bucket') && canBuyPassSupplies(count)) continue;
             if (id === 'tbwt' && supply.item.startsWith('Agility potion')) continue;
             if (supply.item === 'Bronze pickaxe') {
                 const mining = Math.max(1, Skills.effective('mining'));
@@ -157,6 +164,10 @@ export function questPreparationRequest(
             }
         }
     }
+    if (id === 'horror' && count('Nails') < NAILS_NEEDED
+        && (status === 'notStarted' || (progress?.stage === HD_STAGE.STARTED && !progress.flags.has(HD_FLAG.BRIDGE)))) {
+        skill('smithing', NAIL_SMITHING);
+    }
     if (id === 'ikov' && (status === 'notStarted' || (progress && progress.stage < IKOV_STAGE.KILLED_WARRIOR))) {
         const bow = IKOV_BOWS.find(({ id, name }) => stockIds ? (stockIds.get(id) ?? 0) > 0 : has(name));
         if (bow) {
@@ -176,7 +187,7 @@ export function questPreparationRequest(
         const doses = [1, 2, 3, 4].reduce((total, dose) => total + count(`Agility potion(${dose})`) * dose, 0);
         if (doses < 4) items.push({ item: 'Agility potion(3)', count: count('Agility potion(3)') + Math.ceil((4 - doses) / 3) });
     }
-    const food = questFoodRequest(module, foodName, stock);
+    const food = id === 'waterfall' || id === 'haunted' || id === 'prince' ? undefined : questFoodRequest(module, foodName, stock);
     if (food && MIXED_FOOD_KITS.has(id) && count(food.item) < food.count) {
         const portions = rationLoadout(food.count, item => allowedFood(id, item.name) ? count(item.name) : 0);
         const [best, ...rest] = portions;

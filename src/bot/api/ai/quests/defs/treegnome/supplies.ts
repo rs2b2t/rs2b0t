@@ -1,3 +1,4 @@
+import { foodForms } from '../../../../combat/food.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
@@ -6,9 +7,11 @@ import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { drawQuestRations, FOOD_FLOAT, QUEST_RATIONS, QuestFood } from '../../food.js';
 import { questWornGear } from '../../gear.js';
+import { PROTECT_LEVEL } from '../../prayer.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { STRIKE_RUNES, strikeSpell } from '../../strike.js';
 import { selectTieredGear } from '../../tieredGear.js';
+import { chopStopped, chopTree, treeStands } from '../../exec/chop.js';
 import { settleScene } from '../../exec/prompts.js';
 import { LOGS_WANTED, TG_ITEM, TG_NPC, TG_TILE } from './areas.js';
 
@@ -71,7 +74,11 @@ export function topUpFood(snap: QuestSnapshot): QuestStep | null {
     }
     const stock = snap.bank?.get(key) ?? 0;
     if (stock === 0) {
-        return null;
+        const belowLevel = snap.prayerLevel !== undefined && snap.prayerLevel < PROTECT_LEVEL.melee;
+        if (!belowLevel && snap.prayer !== 0) return null;
+        const forms = [...foodForms(name), ...foodForms('Cake')];
+        if (forms.some(form => (snap.inv.get(form) ?? 0) > 0)) return null;
+        return { kind: 'wait', reason: 'restock food for the Khazard warlord', prepareFood: { item: name, count: FOOD_TARGET } };
     }
     const want = Math.min(FOOD_TARGET - (snap.inv.get(key) ?? 0), stock);
     return { kind: 'withdraw', items: [{ name, qty: want }], bank: TG_TILE.BANK };
@@ -110,7 +117,10 @@ export async function chopLogs(log: (m: string) => void): Promise<boolean> {
     await settleScene();
     let stumped = 0;
     while (Inventory.countById(TG_ITEM.LOGS.id) < LOGS_WANTED) {
-        const tree = Locs.query().name('Tree').action('Chop down').within(CHOP_RADIUS).nearest();
+        if (chopStopped(log)) {
+            return false;
+        }
+        const tree = Locs.query().name('Tree').action('Chop down').where(treeStands).within(CHOP_RADIUS).nearest();
         if (!tree) {
             // Why: a felled tree is a stump for a few seconds, and the cluster is small enough that all of it can be down at once.
             if (++stumped >= STUMP_PATIENCE) {
@@ -122,10 +132,7 @@ export async function chopLogs(log: (m: string) => void): Promise<boolean> {
         }
         stumped = 0;
         const before = Inventory.countById(TG_ITEM.LOGS.id);
-        if (!(await tree.interact('Chop down'))) {
-            return false;
-        }
-        await Execution.delayUntil(() => Inventory.countById(TG_ITEM.LOGS.id) > before, CHOP_MS);
+        await chopTree(tree, () => Inventory.countById(TG_ITEM.LOGS.id) > before, CHOP_MS);
         await Sustain.run();
     }
     return true;

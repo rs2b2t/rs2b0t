@@ -153,9 +153,6 @@ async function catchTaverleyScorpion(log: (m: string) => void): Promise<boolean>
     if (!(await cageScorpion('a', log))) {
         return false;
     }
-    if (!(await crossSecretWall(false, log))) {
-        return false;
-    }
     if (!(await leaveDeepDungeon(log))) {
         return false;
     }

@@ -3,23 +3,28 @@ import { findSceneTarget } from '../../exec/prompts.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
+import { Quests } from '../../../../ui/questlog/Quests.js';
 import { Game } from '../../../../game/Game.js';
+import { foodForms } from '../../../../combat/food.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { Locs } from '../../../../locs/Locs.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
 import { Traversal } from '../../../../walking/Traversal.js';
+import { DirectNavigator } from '../../../../../event/webwalk/DirectNavigator.js';
 import Tile from '../../../../../geometry/Tile.js';
+import { spilloverStep } from '../../engine/provisioning.js';
 import { bankedId, cachedBankId, heldId, wornId } from '../../engine/snapshotItems.js';
 import { hasFlag } from '../../engine/types.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { questRecord } from '../../data/quests.js';
-import { QuestFood } from '../../food.js';
+import { FOOD_FLOAT, QUEST_FOOD_ITEMS, QuestFood, carriedRations, questFoodNames, rationLoadout } from '../../food.js';
+import { questPickaxe } from '../../pickaxe.js';
 import { steelBarsForNails } from '../../nails.js';
 import { afterDialogueAction, gotoNpc, openDialogue, talkStrict, talkThrough, type NpcStop } from '../../exec/primitives.js';
 import { DS_ID, DS_ITEM, DS_LOC, DS_NPC, SHIP_PRICE, SHIP_REPAIR, WORMBRAIN_PRICE } from './areas.js';
-import { DRAGON_STAGE, describeJournal, readDragonProgress } from './journal.js';
+import { DRAGON_STAGE, describeJournal, journalRead, readDragonProgress } from './journal.js';
 import { MazeRun, heldById, inMaze, leaveMaze, lootChest, mazeSceneLoaded } from './maze.js';
 import { SUPPLY_GATHERS, SUPPLY_TOOLS, inPlankGraveyard, smithNails } from './supplies.js';
 
@@ -143,6 +148,27 @@ export async function talkOziach(log: (m: string) => void): Promise<boolean> {
     }
     // decide() re-runs this step until the journal agrees, so a partial pass costs one more conversation.
     return answered.size === OZIACH_GOALS.length;
+}
+
+export async function unlockDragonShield(log: (m: string) => void): Promise<boolean> {
+    const status = Quests.status('Dragon Slayer');
+    if (status === 'notStarted') {
+        const points = dragonslayer.record.requirements.minQuestPoints ?? 0;
+        if (Quests.points() < points) {
+            log(`Need ${points} quest points to unlock the Dragonfire shield.`);
+            return false;
+        }
+        if (!await gotoNpc(GUILDMASTER, [], log) || !await talkStrict(GUILDMASTER.npc, GUILDMASTER.prefer, log)) return false;
+        return talkOziach(log);
+    }
+    if (status !== 'inProgress') return true;
+    const progress = await readDragonProgress();
+    if (!progress || journalRead.cached) return true;
+    if (progress.stage === DRAGON_STAGE.SPOKEN_GUILDMASTER
+        || (progress.stage === DRAGON_STAGE.SPOKEN_OZIACH && hasFlag(progress, 'needs-briefing'))) {
+        return talkOziach(log);
+    }
+    return true;
 }
 
 const walk = (to: Tile, log: (m: string) => void, radius = 2): Promise<boolean> =>
@@ -539,24 +565,41 @@ async function killElvarg(log: (m: string) => void): Promise<boolean> {
         await Execution.delayTicks(2);
         return false;
     }
-    const elvarg = await findSceneTarget(() => Npcs.query().name('Elvarg').action('Attack').within(16).nearest(), 3);
+    const find = () => Npcs.query().name('Elvarg').action('Attack').within(16).nearest();
+    const elvarg = await findSceneTarget(find, 3);
     if (!elvarg) {
         log('no Elvarg in the lair yet');
         return false;
     }
+    const from = Game.tile();
     log('attacking Elvarg');
     if (!(await elvarg.interact('Attack'))) {
         return false;
     }
-    await Execution.delayUntil(() => Game.inCombat() || !elvarg.valid(), 4000);
+    if (await Execution.delayUntil(() => Game.inCombat() || !elvarg.valid() || EventSignal.pending(), 4000)) return false;
+    const gates = [DS_LOC.ELVARG_GATE, DS_LOC.ELVARG_GATE_INSIDE];
+    if (!from || !gates.some(gate => gate.equals(from) || gate.translate(1, 0).equals(from))) return false;
+    const here = Game.tile();
+    if (!here || !Tile.from(from).equals(here)) return false;
+    const target = find();
+    if (!target || target.index !== elvarg.index || target.targetsAnotherPlayer() || EventSignal.pending()) return false;
+    const centre = target.networkTile();
+    const stand = centre.translate(-Math.floor(target.size / 2) - 1, 0);
+    if (stand.x <= here.x) return false;
+    for (const spot of [stand, stand.translate(0, -1), stand.translate(0, 1)]) {
+        const current = Game.tile();
+        const live = find();
+        if (!current || !Tile.from(here).equals(current) || Game.inCombat() || EventSignal.pending()
+            || !live || live.index !== target.index || live.targetsAnotherPlayer() || !live.networkTile().equals(centre)) break;
+        if (inElvargLair(spot) && await DirectNavigator.walk(spot)) await Execution.delayTicks(2);
+    }
     return false;
 }
 
 // Why: Crandor has no bank and no boat after the kill, so the wall is the way home.
 // Why: both gate leaves are angle 0, so check_axis_locactive reads the lair's own column as "entering" and the lock only guards the way in.
 
-/** Get off the island once Elvarg is dead. */
-async function leaveCrandor(log: (m: string) => void): Promise<boolean> {
+async function leaveCrandorLeg(log: (m: string) => void): Promise<boolean> {
     const here = Game.tile();
     if (!here || !onCrandor(here)) {
         return true;
@@ -587,6 +630,14 @@ async function leaveCrandor(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     return Execution.delayUntil(() => !onCrandor(Game.tile()), 8000);
+}
+
+async function leaveCrandor(log: (m: string) => void): Promise<boolean> {
+    for (let leg = 0; leg < 2 && onCrandor(Game.tile()); leg++) {
+        if (EventSignal.pending() || !(await leaveCrandorLeg(log))) return false;
+    }
+    const here = Game.tile();
+    return !!here && !onCrandor(here) && !EventSignal.pending();
 }
 
 /** Ask Ned in Draynor for a second voyage; true once he agreed. */
@@ -714,10 +765,27 @@ function bankedPieces(snap: QuestSnapshot): { name: string; qty: number; id: num
     return want.map(id => ({ name: id === DS_ID.MAP ? DS_ITEM.MAP : DS_ITEM.MAP_PART, qty: 1, id }));
 }
 
+function mazeFood(snap: QuestSnapshot): QuestStep | null {
+    if (inMaze(snap.tile)) return null;
+    const foods = questFoodNames(DRAGON_FOODS).flatMap(foodForms);
+    const held = foods.reduce((sum, name) => sum + (snap.inv.get(name) ?? 0), 0);
+    const missing = Math.max(0, FOOD_FLOAT - held);
+    if ((snap.freeSlots ?? 28) < missing + 1) {
+        const tools = (dragonslayer.tools ?? []).filter(name => name !== 'iron ore' && name !== 'coal');
+        return spilloverStep(snap, [...tools, ...foods]) ?? waitStep('need room for maze food and a key');
+    }
+    if (!missing) return null;
+    if (!snap.bankKnown) return { kind: 'scanBank' };
+    const portions = rationLoadout(missing, item => foods.includes(item.name.toLowerCase())
+        ? snap.bankIds?.get(item.id) ?? snap.bank?.get(item.name.toLowerCase()) ?? 0 : 0);
+    if (portions.length) return { kind: 'withdraw', items: portions.map(({ item, qty }) => ({ ...item, qty })) };
+    return { kind: 'wait', reason: "restock food for Melzar's Maze", prepareFood: { item: QuestFood.name || 'Lobster', count: FOOD_FLOAT } };
+}
+
 /** The next leg toward the Crandor map while none is owned: Melzar's Maze, the Oracle's chest, Wormbrain, then the join. */
 function mapPieces(snap: QuestSnapshot): QuestStep {
     if (!anywhere(snap, DS_ID.MAP_MELZAR)) {
-        return custom("Melzar's Maze", log => maze.step(log));
+        return mazeFood(snap) ?? custom("Melzar's Maze", log => maze.step(log));
     }
     if (!anywhere(snap, DS_ID.MAP_ORACLE)) {
         // Why: asking her sets dragon_oracle to 2, which is what prints the rhyme, and going through her door sets it to 3, which stops printing it.
@@ -790,6 +858,8 @@ function hireNed(snap: QuestSnapshot): QuestStep {
 
 // Why: Elvarg is level 83 with no bank on the island, and by now the shield is worn and the shopping spent, so the pack has the slots.
 const ELVARG_FOOD = 18;
+const TRAVEL_FOOD = 3;
+const DRAGON_FOODS = ['Shark', 'Lobster', 'Swordfish', 'Tuna', 'Salmon', 'Trout'];
 
 /** Port Sarim to Karamja is 30gp each way; this covers the round trip and slack. */
 const KARAMJA_FARE = 100;
@@ -879,6 +949,14 @@ function hullErrand(snap: QuestSnapshot): QuestStep | null {
                 }
                 if ((s.inv.get('coal') ?? 0) < bars * 2 && Skills.effective('mining') < 30) {
                     return waitStep('Mining 30 is required for coal; train Mining or obtain coal, steel bars or Nails');
+                }
+                const ore = Math.max(0, bars - (s.inv.get('iron ore') ?? 0)) + Math.max(0, bars * 2 - (s.inv.get('coal') ?? 0));
+                const room = ore + (questPickaxe(s, { carriedOnly: true }) ? 0 : 1);
+                if (ore && (s.freeSlots ?? 28) < room && carriedRations(s) > TRAVEL_FOOD) {
+                    return {
+                        kind: 'deposit', keep: [], keepIds: [...s.invIds?.keys() ?? []], room,
+                        roomKeep: { foods: QUEST_FOOD_ITEMS.map(item => item.id), foodFloor: TRAVEL_FOOD }
+                    };
                 }
             }
             return custom(
@@ -990,8 +1068,12 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (snap.tile && !onCrandor(snap.tile) && !passageOpen) {
         return sailAgain(snap, snap.tile);
     }
-    // Why: off the island at this stage means she killed us; the re-stock includes boat fare since the navigator prunes Pay-fare crossings it can't afford.
-    if (!onCrandor(snap.tile)) {
+    const foods = questFoodNames(DRAGON_FOODS);
+    const hasFood = foods.flatMap(foodForms).some(name => (snap.inv.get(name) ?? 0) > 0);
+    const returningThroughWall = snap.tile && DS_LOC.SECRET_WALL_KARAMJA_STAND.equals(snap.tile)
+        && snap.wornIds?.has(DS_ID.SHIELD) && hasFood;
+    // Why: a mainland respawn needs boat fare, but opening the wall lands us one step from Crandor.
+    if (!onCrandor(snap.tile) && !returningThroughWall) {
         const gear = gearUp(snap);
         if (gear) {
             return gear;
@@ -1005,25 +1087,35 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (!passageOpen) {
         return custom('open the secret passage out of Crandor', unlockShortcut);
     }
-    return custom('kill Elvarg', killElvarg);
+    if (hasFood) {
+        return custom('kill Elvarg', killElvarg);
+    }
+    if (onCrandor(snap.tile)) return custom('leave Crandor for food', leaveCrandorLeg);
+    if (!snap.bankKnown) return { kind: 'scanBank' };
+    for (const name of foods) {
+        const qty = Math.min(ELVARG_FOOD, snap.bank?.get(name.toLowerCase()) ?? 0);
+        if (qty > 0) return { kind: 'withdraw', items: [{ name, qty }] };
+    }
+    return { kind: 'wait', reason: 'restock food for Elvarg', prepareFood: { item: QuestFood.name || 'Lobster', count: ELVARG_FOOD } };
 }
 
 export const dragonslayer: QuestModule = {
     record: questRecord('dragon'),
+    travelArea: tile => tile.level === 0 && (tile.x >> 6) === 42 && (tile.z >> 6) === 52 ? 'legendsGuildRoad' : 'unknown',
     pray: { protect: 'melee', potions: 2 },
     // Port Sarim, Falador, Varrock, the wilderness, Karamja: no one bank is near enough to walk back to.
     bank: 'nearest',
     grind: ['Giant rat', 'Ghost', 'Skeleton', 'Zombie', 'Melzar the mad', 'Lesser demon', 'Elvarg'],
     // Why: the nails leg keeps coins, pickaxe, hammer and maze key and mines 18 slots of ore on top; 6 food made that 28 and every pickup failed silently.
-    food: 3,
+    food: TRAVEL_FOOD,
     tools: [
         'coins', 'maze key', 'key', 'map part', 'crandor map', 'plank', 'nails', 'hammer',
         'dragonfire shield', "wizard's mind bomb", 'unfired bowl', 'lobster pot', 'silk',
         // Food too: the maze, Crandor and the lair are one-way, with no bank trip from inside.
-        'shark', 'lobster', 'swordfish', 'tuna', 'salmon', 'trout',
+        ...DRAGON_FOODS.map(name => name.toLowerCase()),
         ...SUPPLY_TOOLS
     ],
-    sustain: { foods: ['Shark', 'Lobster', 'Swordfish', 'Tuna', 'Salmon', 'Trout'], eatBelowHp: 0.65 },
+    sustain: { foods: DRAGON_FOODS, eatBelowHp: 0.65 },
     // No coin float. Each spending leg fetches its own money; a restored balance would put a bank trip between purchases.
     coinFloat: 0,
     exit: leaveCrandor,

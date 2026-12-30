@@ -4,6 +4,7 @@ import type { WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import { TG_ITEM, TG_TILE } from '#/bot/api/ai/quests/defs/treegnome/areas.js';
 import { TG_STAGE } from '#/bot/api/ai/quests/defs/treegnome/journal.js';
 import { decide, treegnome } from '#/bot/api/ai/quests/defs/treegnome/index.js';
+import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { QuestLoadout } from '#/bot/api/ai/quests/gear.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 
@@ -159,6 +160,40 @@ describe('Tree Gnome Village decide', () => {
         expect(name(decide(snap({ stage: TG_STAGE.RETURNED_FIRST_ORB })))).toBe('kill the Khazard warlord for the last two orbs');
     });
 
+    test('requests food after a warlord retreat when the bank only has raw fish', () => {
+        const original = QuestFood.name;
+        try {
+            QuestFood.name = 'Lobster';
+            const atBank = snap({
+                stage: TG_STAGE.RETURNED_FIRST_ORB, inv: ['Coins', 'Steel axe'], invIds: [995, 1353],
+                bank: ['Raw bass', 'Raw shark', 'Raw salmon'], bankIds: [363, 383, 331]
+            });
+            const restock = { kind: 'wait', prepareFood: { item: 'Lobster', count: 8 } };
+            expect(decide({ ...atBank, prayerLevel: 43, prayer: 0 })).toMatchObject(restock);
+            expect(decide({ ...atBank, prayerLevel: 42, prayer: 42 })).toMatchObject(restock);
+            const fight = 'kill the Khazard warlord for the last two orbs';
+            expect(name(decide({ ...atBank, prayerLevel: 43, prayer: 1 }))).toBe(fight);
+            const lastBite = snap({ stage: TG_STAGE.RETURNED_FIRST_ORB, inv: ['Slice of cake'], invIds: [1895] });
+            expect(name(decide({ ...lastBite, prayerLevel: 43, prayer: 0 }))).toBe(fight);
+        } finally {
+            QuestFood.name = original;
+        }
+    });
+
+    test.each([TG_STAGE.RETURNED_FIRST_ORB, TG_STAGE.DEFEATED_WARLORD])('restocks after retreating from the warlord at stage %i', stage => {
+        const original = QuestFood.name;
+        try {
+            QuestFood.name = 'Cake';
+            const bank = Array(8).fill('Cake');
+            expect(decide(snap({ stage, bank }))).toEqual({
+                kind: 'withdraw', items: [{ name: 'Cake', qty: 8 }], bank: TG_TILE.BANK
+            });
+            expect(name(decide(snap({ stage, bank, inv: bank })))).toBe('kill the Khazard warlord for the last two orbs');
+        } finally {
+            QuestFood.name = original;
+        }
+    });
+
     test('tells the two orbs from the one by id', () => {
         const wrongOrb = decide(snap({ stage: TG_STAGE.DEFEATED_WARLORD, invIds: [TG_ITEM.ORB.id] }));
 
@@ -247,7 +282,7 @@ describe('an account the warlord would kill in melee', () => {
 
     test('is one under 40 in Attack or Hitpoints, or in Defence without Protect from Melee', () => {
         const casts = (levels: Partial<QuestSnapshot>): boolean =>
-            name(decide(low({ stage: TG_STAGE.RETURNED_FIRST_ORB, ...runes }, { attack: 40, defence: 40, hitpoints: 40, ...levels })))!.startsWith('cast');
+            name(decide(low({ stage: TG_STAGE.RETURNED_FIRST_ORB, ...runes }, { attack: 40, defence: 40, hitpoints: 40, ...levels })))?.startsWith('cast') ?? false;
 
         expect(casts({})).toBe(false);
         expect(casts({ attack: 39 })).toBe(true);

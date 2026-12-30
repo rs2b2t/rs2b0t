@@ -14,7 +14,7 @@ const throwerNear = (): boolean => Npcs.query().name(THROWER).within(THROWER_RAN
 // Why: the prayer follows the threat, so it is up only while something is shooting and the bar is still full for the next crossing.
 
 /** Run a leg with Protect from Missiles tracking the throwers. */
-export function guarded(name: string, run: (log: (m: string) => void) => Promise<boolean>): QuestStep {
+export function guarded(name: string, run: (log: (m: string) => void) => Promise<boolean>): Extract<QuestStep, { kind: 'custom' }> {
     return {
         kind: 'custom',
         name,
