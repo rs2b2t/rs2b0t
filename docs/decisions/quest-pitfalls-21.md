@@ -79,11 +79,9 @@ mentions.
   30 ticks a fire, 90 seconds of immunity, not a permanent one. The eight poison spiders in
   the coffin corridor have `wanderrange=10`, which covers both sides of the wall crossing and
   most of the walk back east, so the dose only sticks once the dusty-key gate is shut.
-- **One shop on the map sells the cure.** `3doseantipoison` is stocked by `generalshop7` in
-  Musa Point and nowhere else, which puts a ferry each way between a Taverley leg and its
-  antipoison. That is too expensive to make a provisioning requirement: a quest that parks
-  when the bank has no potion is worse than one that walks the corridor uncured, so the trip
-  is best-effort and the leg carries on without it.
+- **Only Jiminua stocks the cure.** The Taverley leg draws a banked dose first, then buys
+  `3doseantipoison` at Jiminua's Jungle Store (`junglestore`) if the bank has none.
+  The Musa Point general store (`generalshop7`) has no baseline stock.
 
 ## See also
 

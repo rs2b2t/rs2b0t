@@ -77,8 +77,10 @@ the west buys them when it packs for the dungeon.
 draws it once, then latches it the same way as food: a 10gp gate while a gather is still
 outstanding must not emit `withdraw Coins`. Death, complete, and skip clear the latch.
 
-Cook's Assistant and Sheep Shearer set `coinFloat: 0`. Neither spends anything, so a default
-float would still send the first provision trip to the bank for money the quest never uses.
+Cook's Assistant and Sheep Shearer set `coinFloat: 0`. The first spends nothing, and the second
+only buys its wool when it starts nearer to East Ardougne than to the sheep, where the purchase
+draws its own coins. A default float would still send the first provision trip to the bank for
+money the quest does not use.
 
 Two rules that are easy to get wrong:
 

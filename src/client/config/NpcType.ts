@@ -1,3 +1,4 @@
+import { readVariants } from './variants.js';
 import { getIndexedDefinition, loadDefinitionIndex } from '#/client/config/configArchive.js';
 import LruCache from '#/client/datastruct/LruCache.js';
 
@@ -42,6 +43,9 @@ export default class NpcType {
     contrast: number = 0;
     headicon: number = -1;
     turnspeed: number = 32;
+    multivarbit = -1;
+    multivarp = -1;
+    multinpc: number[] = [];
 
     static init(config: JagFile): void {
         loadDefinitionIndex(this, config, 'npc', 20);
@@ -135,6 +139,8 @@ export default class NpcType {
                 this.headicon = dat.g2();
             } else if (code === 103) {
                 this.turnspeed = dat.g2();
+            } else if (code === 106) {
+                ({ multivarbit: this.multivarbit, multivarp: this.multivarp, variants: this.multinpc } = readVariants(dat, true));
             } else if (NpcType.STRICT) {
                 throw new Error(`NpcType ${this.id}: unknown config opcode ${code}`);
             }

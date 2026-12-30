@@ -1,6 +1,6 @@
 import { Execution } from '../../../execution/Execution.js';
 import { Reachability } from '../../../../event/webwalk/geometry/Reachability.js';
-import type Tile from '../../../../geometry/Tile.js';
+import Tile from '../../../../geometry/Tile.js';
 import { findSceneTarget } from '../../../walking/Reach.js';
 import { Traversal } from '../../../walking/Traversal.js';
 import { ChatDialog } from '../../../ui/dialogue/ChatDialog.js';
@@ -16,6 +16,21 @@ export interface WoolSites {
     wheelStand: Tile;
     shearsSpawn: Tile;
     spinLabel: string;
+}
+
+const WOOL_SHOP = { npc: 'Aemad', anchor: new Tile(2613, 3293, 0) };
+
+// Why: Aemad keeps 30 balls at 2 to 3 gp each, and shearing and spinning 20 takes minutes; from Lumbridge the way to Ardougne and back costs more than that.
+// Why: `noProgress` tells that the last purchase brought nothing, and then the sheep are the way.
+
+/** Buy the balls in East Ardougne when it is nearer than the sheep; null otherwise. */
+export function buyWool(snap: QuestSnapshot, need: number, pen: Tile): Extract<QuestStep, { kind: 'buy' }> | null {
+    const here = snap.tile;
+    if (!here || here.z >= 6400 || snap.noProgress > 0 || need <= 0 || (snap.inv.get('wool') ?? 0) > 0) {
+        return null;
+    }
+    const away = (to: Tile): number => Math.max(Math.abs(here.x - to.x), Math.abs(here.z - to.z));
+    return away(WOOL_SHOP.anchor) < away(pen) ? { kind: 'buy', item: 'Ball of wool', qty: need, shop: WOOL_SHOP, estGp: need * 5 } : null;
 }
 
 async function shearOne(pen: Tile, log: (m: string) => void): Promise<boolean> {

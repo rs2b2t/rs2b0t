@@ -16,7 +16,7 @@ export type RosterCommand =
     | { kind: 'copy'; script: string; source: string; start?: boolean }
     | { kind: 'travel'; destination: string }
     | { kind: 'world'; world: WorldNumber }
-    | { kind: 'start' | 'stop' | 'reload' | 'quest' };
+    | { kind: 'start' | 'stop' | 'reload' | 'quest' | 'rescue' };
 
 export interface RosterResult {
     username: string;
@@ -235,6 +235,19 @@ export class RosterActions {
         const skip = (message: string): RosterResult => ({ username, state: 'skipped', message });
         const profile = this.profiles().find(p => p.username === username);
         if (!profile) return skip('Profile is no longer available.');
+        if (command.kind === 'rescue') {
+            const slot = profile.slot;
+            if (!slot?.ready || slot.switchingWorld !== null) return skip('Load this profile and finish switching worlds first.');
+            const client = this.hooks.client(profile);
+            if (!client) return skip('Client script controls are unavailable.');
+            if (slot.scriptState === 'running' && slot.scriptName === 'AIOQuester') {
+                if (!client.recoverQuestPairs) return skip('Reload this client to enable quest partner recovery.');
+                return done(client.recoverQuestPairs());
+            }
+            if (active(slot.scriptState) || client.selectedScript() !== 'AIOQuester') return skip('Only running or idle questers can join.');
+            await this.withClient(profile, client, () => client.configureScript('AIOQuester', null, true));
+            return done('Started the saved quest queue with partner recovery.');
+        }
         if (command.kind === 'quest') {
             const slot = profile.slot ?? this.hooks.load?.(profile);
             if (!slot) return skip('Could not load this profile. Check whether another WALL has it open.');

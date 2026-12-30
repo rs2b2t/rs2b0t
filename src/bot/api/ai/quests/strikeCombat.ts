@@ -16,6 +16,8 @@ import { Sustain } from '../../sustain/Sustain.js';
 import { Traversal } from '../../walking/Traversal.js';
 import { strikeSpell } from './strike.js';
 
+const AMMO_SLOT = 13;
+
 export const ARENA_COVER = new Tile(2594, 3167, 0);
 const ARENA_CORNER = new Tile(2594, 3169, 0);
 /** Where the beast is called from and waited for, then round the north of the rock to the cover. */
@@ -60,7 +62,7 @@ export function castFromCover(spot: Tile, target: Npc): boolean {
 const castableStrike = (): string | null =>
     strikeSpell(Skills.effective('magic'), rune => Inventory.count(rune), Equipment.items().flatMap(item => item.name ? [item.name] : []));
 
-export async function readyStrikes(log: (m: string) => void): Promise<boolean> {
+export async function readyStrikes(log: (m: string) => void, freeSlot?: () => Promise<boolean>): Promise<boolean> {
     Game.setAutoRetaliate(false);
     if (!(await Execution.delayUntilTicks(() => !Game.autoRetaliateOn(), 5))) return false;
     if (Autocast.armed()) {
@@ -69,8 +71,12 @@ export async function readyStrikes(log: (m: string) => void): Promise<boolean> {
         if (!(await Execution.delayUntilTicks(() => !Autocast.armed(), 5))) return false;
     }
     for (const item of Equipment.items()) {
-        if (!item.name || /staff|amulet|cape|leather gloves|leather boots|robe|wizard/i.test(item.name)) continue;
-        if (!(await Equipment.unequip(item.name))) { log(`need room to remove ${item.name} before casting`); return false; }
+        if (item.slot === AMMO_SLOT || !item.name || /staff|amulet|cape|leather gloves|leather boots|robe|wizard/i.test(item.name)) continue;
+        const room = !freeSlot || !Inventory.isFull() || await freeSlot();
+        if (!room || !(await Equipment.unequip(item.name))) {
+            log(`need room to remove ${item.name} before casting`);
+            return false;
+        }
     }
     return castableStrike() !== null;
 }

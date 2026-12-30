@@ -16,6 +16,7 @@ export interface Purchasable {
     name: string;
     qty: number;
     alternative?: string;
+    restockTicks?: number;
     /** Stockists in order of preference; the first with stock wins. */
     sources: readonly ShopSource[];
 }
@@ -34,6 +35,7 @@ export async function buyFromAny(item: Purchasable, log: (m: string) => void): P
             item: item.name,
             alternative: item.alternative,
             qty: item.qty,
+            restockTicks: item.restockTicks,
             shop: { npc: source.npc, anchor: source.anchor },
             estGp: source.gp
         }, [], log);

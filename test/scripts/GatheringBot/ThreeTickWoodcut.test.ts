@@ -3,7 +3,9 @@ import { actions, reader } from '#/bot/adapter/ClientAdapter.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
 import { Game } from '#/bot/api/game/Game.js';
+import { Loc } from '#/bot/api/locs/Locs.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
 import Tile from '#/bot/geometry/Tile.js';
 import { BotHost } from '#/bot/runtime/BotHost.js';
 import { SettingsBag } from '#/bot/runtime/Settings.js';
@@ -47,6 +49,55 @@ test('a noted log does not prevent Woodcutter from sourcing a usable carrier', (
         expect(cycle.carrier()?.id).toBe(1511);
     } finally {
         cycle.stop();
+        bot.disposeSubscriptions();
+    }
+});
+
+test('Woodcutter returns from Falador West bank before targeting a visible oak inside the camp', async () => {
+    const bot = new Woodcutter();
+    const camp = new Tile(2976, 3290);
+    let here = new Tile(2945, 3368);
+    let oak = new Tile(2926, 3344);
+    let tick = 4509;
+    let onTick = () => {};
+    spyOn(BotHost, 'addTickListener').mockImplementation(callback => { onTick = callback; return () => {}; });
+    spyOn(Execution, 'delayUntil').mockImplementation(async cond => cond());
+    spyOn(performance, 'now').mockImplementation(() => tick * 600);
+    spyOn(Game, 'ingame').mockReturnValue(true);
+    spyOn(Game, 'sceneReady').mockReturnValue(true);
+    spyOn(Game, 'tick').mockImplementation(() => tick);
+    spyOn(Game, 'tile').mockImplementation(() => here);
+    spyOn(Skills, 'level').mockImplementation(skill => skill === 'attack' ? 1 : 60);
+    spyOn(reader, 'selfAnim').mockReturnValue(-1);
+    spyOn(reader, 'inventory').mockReturnValue(['Rune axe', 'Knife', 'Oak logs'].map((name, slot) => ({
+        id: [1359, 946, 1521][slot], name, count: 1, slot, comId: 3214, ops: ['Drop']
+    })));
+    spyOn(reader, 'locs').mockImplementation(() => [{ id: 1281, typecode: 0, width: 3, name: 'Oak', ops: ['Chop down'],
+        tile: oak, distance: here.distanceTo(oak) }]);
+    const chop = spyOn(Loc.prototype, 'interact').mockReturnValue(true);
+    spyOn(reader, 'locReachable').mockReturnValue(true);
+    spyOn(actions, 'flushOut').mockReturnValue(true);
+    const batch = spyOn(actions, 'woodcutBatchRaw').mockReturnValue(true);
+    const walk = spyOn(Traversal, 'walkResilient').mockResolvedValue(true);
+    bot.settings = new SettingsBag({ location: 'S Falador Oaks', treeName: 'Oak', bank: true, purgePackOnStart: false,
+        toolAcquire: 'Off', bankTeleport: 'Off', withdrawCoins: 0, tickManip: THREE_TICK_WOODCUT });
+    try {
+        await bot.onStart();
+        for (; tick <= 4812 && !walk.mock.calls.length; tick++) {
+            onTick();
+            await bot.loop();
+        }
+        expect(chop, bot.stallDetails()).not.toHaveBeenCalled();
+        expect(walk).toHaveBeenCalledWith(camp, expect.objectContaining({ radius: 8 }));
+        here = camp;
+        oak = camp.translate(-3, -1);
+        for (let i = 0; i < 2; i++, tick++) {
+            onTick();
+            await bot.loop();
+        }
+        expect(batch).toHaveBeenCalledTimes(1);
+    } finally {
+        bot.onStop();
         bot.disposeSubscriptions();
     }
 });
@@ -132,6 +183,7 @@ test.each([1, 70])('Woodcutter banks a full yew haul and takes one usable log at
         });
     });
     spyOn(Bank, 'withdrawX').mockImplementation(async (name, count) => {
+        if (typeof name !== 'string') return false;
         expect(open).toBe(true);
         expect(count).toBe(1);
         banked.set(name, banked.get(name)! - count);
