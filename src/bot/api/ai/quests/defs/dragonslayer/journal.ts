@@ -1,5 +1,5 @@
 import { Modals } from '../../../../ui/widgets/Modals.js';
-import { normalizeJournal as normalize } from '../../journalText.js';
+import { journalFlags, normalizeJournal as normalize } from '../../journalText.js';
 import { Quests } from '../../../../ui/questlog/Quests.js';
 import type { QuestProgress } from '../../engine/types.js';
 
@@ -29,16 +29,6 @@ const FLAG_LINES: readonly [string, string][] = [
     ['i have found the secret passage', 'secret-passage']
 ];
 
-function readFlags(text: string): Set<string> {
-    const flags = new Set<string>();
-    for (const [needle, flag] of FLAG_LINES) {
-        if (text.includes(needle)) {
-            flags.add(flag);
-        }
-    }
-    return flags;
-}
-
 function readStage(text: string): number | undefined {
     // Each entry keeps the earlier history, so match the newest marker first.
     if (text.includes('quest complete!')) return DRAGON_STAGE.COMPLETE;
@@ -59,7 +49,7 @@ function readStage(text: string): number | undefined {
 export function parseDragonJournal(lines: readonly string[] | string): QuestProgress | undefined {
     const text = normalize(lines);
     const stage = readStage(text);
-    return stage === undefined ? undefined : { stage, flags: readFlags(text) };
+    return stage === undefined ? undefined : { stage, flags: journalFlags(text, FLAG_LINES) };
 }
 
 // Why: the journal modal doesn't always open (leftover dialogue, level change, unrefreshed tab), so the last good read stands in until the next success.

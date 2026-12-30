@@ -6,7 +6,7 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import { talkStrict, type NpcStop } from '../../exec/primitives.js';
 import { wornId as worn } from '../../engine/snapshotItems.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
-import { selectTieredGear } from '../../tieredGear.js';
+import { ARMOUR_SLOTS, selectTieredGear } from '../../tieredGear.js';
 import { questRecord } from '../../data/quests.js';
 import { BIO_ITEM } from '../biohazard/areas.js';
 import { DEATH_ITEM } from '../deathplateau/areas.js';
@@ -86,10 +86,7 @@ const FIGHT_BOUNCER = custom(`fight ${FA_FIGHT.bouncer.what}`, log =>
 // Why: chainbody outranks platebody because rune plate wants Dragon Slayer complete and refuses in silence.
 const KIT_SLOTS = [
     ['scimitar', 'longsword', 'battleaxe', 'mace', 'sword'],
-    ['chainbody', 'platebody'],
-    ['platelegs', 'plateskirt'],
-    ['full helm', 'med helm'],
-    ['kiteshield', 'sq shield']
+    ...ARMOUR_SLOTS
 ] as const;
 
 /** Every word `KIT_SLOTS` can pick, so the spillover deposit never banks the kit. */

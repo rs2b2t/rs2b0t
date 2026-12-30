@@ -1,11 +1,10 @@
+import { readQuestJournal } from '../journalReader.js';
 import { customStep, talkTo, waitForJournal, waitStep } from '../engine/questSteps.js';
-import { Modals } from '../../../ui/widgets/Modals.js';
 import { findSceneTarget } from '../exec/prompts.js';
 import { Execution } from '../../../execution/Execution.js';
 import { Game } from '../../../game/Game.js';
 import Tile from '../../../../geometry/Tile.js';
 import { Inventory } from '../../../inventory/Inventory.js';
-import { Quests } from '../../../ui/questlog/Quests.js';
 import { GroundItems } from '../../../grounditems/GroundItems.js';
 import { Locs } from '../../../locs/Locs.js';
 import { Npcs } from '../../../npcs/Npcs.js';
@@ -40,17 +39,8 @@ export function parseDruidicRitualJournal(lines: readonly string[] | string): nu
     return undefined;
 }
 
-async function readDruidicRitualStage(): Promise<number | undefined> {
-    const status = Quests.status('Druidic Ritual');
-    if (status === 'complete') return DRUIDIC_RITUAL_STAGE.COMPLETE;
-    if (status === 'notStarted') return DRUIDIC_RITUAL_STAGE.NOT_STARTED;
-    if (status !== 'inProgress') return undefined;
-
-    // Why: druidquest is a server-only varp, so the rendered journal is the stage oracle.
-    const lines = await Quests.journal('Druidic Ritual');
-    const stage = parseDruidicRitualJournal(lines);
-    await Modals.closeIfOpen();
-    return stage;
+function readDruidicRitualStage(): Promise<number | undefined> {
+    return readQuestJournal('Druidic Ritual', DRUIDIC_RITUAL_STAGE, parseDruidicRitualJournal, stage => stage);
 }
 
 const KAQEMEEX: NpcStop = {

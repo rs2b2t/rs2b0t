@@ -2,97 +2,29 @@ import { withdrawTo } from '../../api/bank/withdrawTo.js';
 import { Bank } from '../../api/bank/Bank.js';
 import { Execution } from '../../api/execution/Execution.js';
 import { EventSignal } from '../../api/execution/EventSignal.js';
-import { Equipment, gearKey } from '../../api/equipment/Equipment.js';
+import { gearKey } from '../../api/equipment/Equipment.js';
 import { Game } from '../../api/game/Game.js';
 import { Inventory } from '../../api/inventory/Inventory.js';
 import { Skills } from '../../api/skills/Skills.js';
 import { Traversal } from '../../api/walking/Traversal.js';
 import { Navigator } from '../../event/webwalk/Navigator.js';
 import type { DangerZoneRect } from '../../event/webwalk/data/dangerZones.js';
-import { depositAllExcept } from '../../api/bank/Banking.js';
-import { runeWithdrawList } from '../../api/combat/CombatStyleLogic.js';
 import { isEdibleFood, foodForms } from '../../api/combat/food.js';
 import { BOAT_FARE, cfg, PIER_TILE } from './config.js';
-import {
-    castsLeft,
-    equippedProjectileCount,
-    foodCount,
-    hpFrac,
-    keepNames,
-    primaryFoodCount,
-    rangeLoadout,
-    rangeProjectile,
-    equipPackProjectiles,
-    walkToField,
-    wieldedNames
-} from './shared.js';
+import { depositLoot, topUpFood as topUp, withdrawFoodTo, withdrawStyleSupplies as restock } from '../../api/combat/giants/bank.js';
+import { foodCount, hpFrac, keepNames, walkToField } from './shared.js';
 import { Phase, getPhase } from './phase.js';
 import type { Task } from '../../api/bot/Bot.js';
 import type BrimhavenMossGiants from './BrimhavenMossGiants.js';
 
 export { withdrawTo };
 
-/** Pull weapon + style supplies (runes / projectiles) out of the bank. */
-export async function withdrawStyleSupplies(bot: BrimhavenMossGiants): Promise<void> {
-    // darts are the projectile stack rather than a durable weapon, restocked below
-    const needWeapon =
-        cfg.style !== 'melee' &&
-        cfg.weapon !== '' &&
-        !(cfg.style === 'range' && rangeLoadout().thrown) &&
-        !Equipment.contains(cfg.weapon) &&
-        Inventory.first(gearKey(cfg.weapon), 'unnoted') === null;
-    if (needWeapon) {
-        bot.setStatus(`withdrawing ${cfg.weapon}`);
-        if ((await withdrawTo(gearKey(cfg.weapon), 1)) > 0) {
-            await Equipment.equip(cfg.weapon);
-            bot.log(`withdrew and wielded ${cfg.weapon}`);
-        } else {
-            bot.log(`WARNING: no '${cfg.weapon}' in the bank — carrying on with current gear.`);
-        }
-    }
-    if (cfg.style === 'mage') {
-        bot.setStatus('withdrawing runes');
-        for (const { rune, count } of runeWithdrawList(cfg.spell, wieldedNames(), cfg.runesWithdraw)) {
-            if (Inventory.count(rune) < count) {
-                const got = await withdrawTo(rune, count);
-                bot.log(`withdrew ${got} ${rune} (${Inventory.count(rune)}/${count})`);
-            }
-        }
-        if (castsLeft() < 1) {
-            bot.noteSupplyEmpty(true);
-            bot.log(`WARNING: bank can't supply a single '${cfg.spell}' cast — deposit runes to resume.`);
-        } else {
-            bot.noteSupplyEmpty(false);
-        }
-    } else if (cfg.style === 'range') {
-        const projectile = rangeProjectile();
-        bot.setStatus(`withdrawing ${projectile}`);
-        const got = await withdrawTo(projectile, cfg.ammoWithdraw);
-        if (got > 0) {
-            // bank modal blocks equip, same pattern as the RockCrab dart restock
-            if (!(await Bank.close()) || !(await equipPackProjectiles())) {
-                bot.log(`WARNING: withdrew ${projectile}, but could not equip the stack — will retry from the pack`);
-            }
-            bot.log(`withdrew ${got} ${projectile} — ${equippedProjectileCount()} equipped`);
-            bot.noteSupplyEmpty(false);
-        } else if (equippedProjectileCount() === 0 && Inventory.count(projectile) === 0) {
-            bot.noteSupplyEmpty(true);
-            bot.log(`WARNING: no '${projectile}' in the bank — deposit projectiles to resume.`);
-        }
-    }
+export function withdrawStyleSupplies(bot: BrimhavenMossGiants): Promise<void> {
+    return restock(bot, cfg, { equip: 'now', weaponKey: gearKey });
 }
 
-/** Top the food stack up to cfg.foodWithdraw (the "correct amount" for a trip). */
-export async function topUpFood(bot: BrimhavenMossGiants): Promise<void> {
-    bot.setStatus(`withdrawing ${cfg.foodName}`);
-    for (let guard = 0; guard < 12 && primaryFoodCount() < cfg.foodWithdraw && !Inventory.isFull(); guard++) {
-        const need = cfg.foodWithdraw - primaryFoodCount();
-        const before = primaryFoodCount();
-        await Bank.withdraw(cfg.foodName, need >= 10 ? 'Withdraw-10' : need >= 5 ? 'Withdraw-5' : 'Withdraw-1');
-        if (!(await Execution.delayUntil(() => primaryFoodCount() > before, 2500))) {
-            break;
-        }
-    }
+export function topUpFood(bot: BrimhavenMossGiants): Promise<void> {
+    return topUp(bot, cfg);
 }
 
 /** Food we can eat at the bank; mirrors the API foodForms but also accepts partial cake/pizza/pie forms so healing never stalls mid-cake. */
@@ -141,15 +73,7 @@ export async function healAtBank(bot: BrimhavenMossGiants): Promise<void> {
 
 /** Walk to the bank, deposit loot, restock, grab boat coins, then sail back. */
 export async function bankRoutine(bot: BrimhavenMossGiants, withdrawFood: boolean): Promise<void> {
-    if (!(await Traversal.walkResilient(cfg.bankTile, { radius: 3, attempts: 6, timeoutMs: 240_000, log: m => bot.log(`  ${m}`) }))) {
-        bot.log('walk to the bank failed — will retry');
-        return;
-    }
-    if (!(await Bank.openNearest('Bank booth', 'Use-quickly', m => bot.log(`  ${m}`)))) {
-        bot.log('could not open the bank — will retry');
-        return;
-    }
-    await Bank.depositAllMatching(depositAllExcept(keepNames()), m => bot.log(`  ${m}`));
+    if (!(await depositLoot(bot, cfg.bankTile, keepNames))) return;
     // The bank's item list fills a beat after it opens, so withdrawals before that read 0.
     if (!(await Bank.waitReady(5000))) {
         bot.log('bank item list never loaded — will retry next bank trip');
@@ -167,15 +91,7 @@ export async function bankRoutine(bot: BrimhavenMossGiants, withdrawFood: boolea
                 bot.log('could not reopen the bank to top off food — carrying what we have');
             }
         }
-        // 3) top back up to the correct amount for the trip back to Brimhaven.
-        await topUpFood(bot);
-
-        if (primaryFoodCount() === 0) {
-            bot.noteBankEmpty(true);
-            bot.log(`WARNING: no '${cfg.foodName}' in the bank — carrying on without food. Deposit food (or fix the name) to resume eating.`);
-        } else {
-            bot.noteBankEmpty(false);
-        }
+        await withdrawFoodTo(bot, cfg);
     }
 
     await withdrawStyleSupplies(bot);
@@ -261,7 +177,7 @@ export class Banking implements Task {
         }
         this.bot.setStatus('banking — restocking');
         this.bot.log(
-            `banking (food ${foodCount()}${cfg.style === 'mage' ? `, casts ${castsLeft()}` : ''}${cfg.style === 'range' ? `, projectiles ${equippedProjectileCount() + Inventory.count(rangeProjectile())}` : ''})`
+            `banking (food ${foodCount()}${cfg.style === 'mage' ? `, casts ${cfg.castsLeft()}` : ''}${cfg.style === 'range' ? `, projectiles ${cfg.ammoLeft()}` : ''})`
         );
         await bankRoutine(this.bot, true);
     }

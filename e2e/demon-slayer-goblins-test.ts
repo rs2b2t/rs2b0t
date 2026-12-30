@@ -3,11 +3,11 @@
 
 //   bun e2e/demon-slayer-goblins-test.ts http://127.0.0.1:8990 6
 //   bun e2e/demon-slayer-goblins-test.ts http://127.0.0.1:8990 6 --expect-wizards
-import { createHash } from 'node:crypto';
 import { chromium, type Page } from 'playwright-core';
 
 import { positionalArgs, startFromLibrary } from './lib/harness.js';
-import { cheatQuiet, getServerVarQuiet, mainlandAccount, relog } from './tutorial/harness.js';
+import { attestServedBundle, command, dismissDebugOverlay, fail, setTickRate } from './lib/liveFixture.js';
+import { getServerVarQuiet, mainlandAccount, relog } from './tutorial/harness.js';
 
 const args = process.argv.slice(2);
 const expectWizards = args.includes('--expect-wizards');
@@ -152,10 +152,6 @@ interface RunObservations {
     minimumEffectiveHp: number;
 }
 
-function fail(message: string): never {
-    throw new Error(`FAIL: ${message}`);
-}
-
 function assertArguments(): void {
     if (positional.length > 2) fail(`unexpected arguments: ${positional.slice(2).join(' ')}`);
     if (!Number.isFinite(budgetMinutes) || budgetMinutes <= 0) fail(`invalid budget '${positional[1] ?? ''}'`);
@@ -166,44 +162,6 @@ function assertArguments(): void {
     if (url.port === '8081') {
         fail("refusing port 8081: that is reserved for the user's live multibox session");
     }
-}
-
-async function attestServedBundle(): Promise<string> {
-    const local = Bun.file('out/botclient.js');
-    if (!(await local.exists())) fail('out/botclient.js is missing; build this worktree before running the harness');
-    const response = await fetch(new URL('/bot/botclient.js', base));
-    if (!response.ok) fail(`served bot bundle returned HTTP ${response.status}`);
-    const hash = (data: ArrayBuffer | Uint8Array): string => createHash('sha256').update(new Uint8Array(data)).digest('hex');
-    const localHash = hash(await local.arrayBuffer());
-    const servedHash = hash(await response.arrayBuffer());
-    if (servedHash !== localHash) fail(`served bundle ${servedHash} != worktree bundle ${localHash}`);
-    console.log(`BUNDLE ATTESTATION PASS: sha256=${localHash}`);
-    return localHash;
-}
-
-async function command(page: Page, value: string, waitMs = 700): Promise<void> {
-    if (!(await cheatQuiet(page, value))) fail(`could not send ::${value}`);
-    if (waitMs > 700) await page.waitForTimeout(waitMs - 700);
-}
-
-async function dismissDebugOverlay(page: Page): Promise<void> {
-    for (let attempt = 0; attempt < 6; attempt++) {
-        const message = await page.evaluate(() => (globalThis as never as BrowserGlobal).rs2b0t.client.tutComMessage);
-        if (message === null) return;
-        await page.locator('#canvas').click({ position: { x: 380, y: 250 } });
-        await page.waitForTimeout(300);
-    }
-    const message = await page.evaluate(() => (globalThis as never as BrowserGlobal).rs2b0t.client.tutComMessage);
-    if (message !== null) fail(`could not dismiss debug overlay '${message}'`);
-}
-
-async function enforceDoubleTickRate(page: Page): Promise<void> {
-    await command(page, `speed ${SERVER_TICK_MS}`);
-    const confirmed = await page.evaluate(expected => {
-        const { reader } = (globalThis as never as BrowserGlobal).__rs2b0t;
-        return reader.chat(8).some(line => line.text.includes(`World speed was changed to ${expected}ms`));
-    }, SERVER_TICK_MS);
-    if (!confirmed) fail(`server did not confirm the ${SERVER_TICK_MS}ms tick rate`);
 }
 
 function countId(items: readonly ItemView[], id: number): number {
@@ -293,7 +251,7 @@ async function createFixture(page: Page, username: string): Promise<Snapshot> {
     await command(page, `tele ${START_TELE}`, 1400);
     await relog(page, username);
     await dismissDebugOverlay(page);
-    await enforceDoubleTickRate(page);
+    await setTickRate(page, SERVER_TICK_MS, 8);
     await page.waitForTimeout(1200);
 
     const tutorial = await getServerVarQuiet(page, 'tutorial');
@@ -486,7 +444,7 @@ async function stopRunner(page: Page): Promise<void> {
 }
 
 assertArguments();
-const bundleSha256 = await attestServedBundle();
+const bundleSha256 = await attestServedBundle(base);
 const username = `d188${expectWizards ? 'w' : 'g'}${Date.now().toString(36).slice(-5)}`;
 const screenshotPath = expectWizards ? baselineScreenshot : fixedScreenshot;
 const proofPath = expectWizards ? baselineProof : fixedProof;

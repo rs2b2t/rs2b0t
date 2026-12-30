@@ -1,3 +1,4 @@
+import { wearAvailable } from '../../exec/legs.js';
 import { findSceneTarget } from '../../exec/prompts.js';
 import type { WorldTile } from '../../../../../adapter/ClientAdapter.js';
 import { foodForms, shouldEatFood } from '../../../../combat/food.js';
@@ -126,17 +127,7 @@ export async function unequipAll(log: (m: string) => void): Promise<boolean> {
 
 /** Wear what the armour planner picked, remembering anything the account may not hold. */
 export async function wearArmour(names: readonly string[], log: (m: string) => void): Promise<boolean> {
-    for (const name of names) {
-        if (Equipment.contains(name)) {
-            continue;
-        }
-        if (!(await Equipment.equip(name))) {
-            log(`cannot wear ${name} — level or quest requirement; leaving it behind`);
-            unwearable.add(name.toLowerCase());
-        }
-        await Execution.delayTicks(1);
-    }
-    return true;
+    return wearAvailable(names, log, unwearable, 1);
 }
 
 /** The ration to eat for a slot: the one that heals least of those held, or null when the pack holds none. */

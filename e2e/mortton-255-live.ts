@@ -9,16 +9,15 @@
 //   HEADED=1 bun e2e/mortton-255-live.ts --stage 47 --until 65 --minutes 60 --tick 200
 //   HEADED=1 bun e2e/mortton-255-live.ts --stage 65 --until 85 --minutes 45 --tick 200
 import { parseQuestArgs, type QuestArgs } from './lib/questArgs.js';
-import { printQuestLogs, teleportToQuestStart } from './lib/questHarness.js';
+import { openQuestPage, printQuestLogs, teleportToQuestStart, questSupplies } from './lib/questHarness.js';
 import type { Page } from 'playwright-core';
 
-import { deployIsolatedClient, fail, launchBrowser, logBotConsole } from './lib/harness.js';
+import { deployIsolatedClient, fail, launchBrowser } from './lib/harness.js';
 import {
     cheatQuiet,
     clearChatDialogs,
     clearMainModal,
     getServerVarQuiet,
-    mainlandAccount,
     relog,
     seedItemsToBank,
     startScript,
@@ -68,8 +67,7 @@ const PYRES = { x: 3506, z: 3276, level: 0 };
  * in the world, and banking one would hide whether the bot can find it.
  */
 const BANK_SEED: BankSeedItem[] = [
-    { debugName: 'coins', displayName: 'Coins', qty: 2_000_000 },
-    { debugName: 'lobster', displayName: 'Lobster', qty: 100 },
+    ...questSupplies(100),
     { debugName: 'rune_scimitar', displayName: 'Rune scimitar', qty: 1 },
     { debugName: 'rune_full_helm', displayName: 'Rune full helm', qty: 1 },
     // Why: rune platebody wants Dragon Slayer complete, and the refusal is a bare false.
@@ -174,25 +172,7 @@ process.on('exit', () => client?.cleanup());
 
 const browser = await launchBrowser({ swiftshader: true });
 try {
-    const page = await browser.newPage();
-    const t0 = Date.now();
-    logBotConsole(page, t0);
-
-    await mainlandAccount(page, args.base, args.user, clientPage);
-    console.log(`mainland-ready as '${args.user}'`);
-
-    const registered = await page.evaluate(() => {
-        const g = globalThis as never as {
-            rs2b0t: { registry: { get(n: string): { settingsSchema?: { quests?: { options?: string[] } } } | undefined } };
-        };
-        return (g.rs2b0t.registry.get('AIOQuester')?.settingsSchema?.quests?.options ?? []).includes('mortton');
-    });
-    if (!registered) {
-        fail(`the client at ${clientPage} has no Shades of Mort'ton — this run's deploy did not land`);
-    }
-
-    await cheatQuiet(page, `speed ${args.tickMs}`);
-    console.log(`tick rate: ${args.tickMs}ms`);
+    const { page, t0 } = await openQuestPage(browser, args, { clientPage, registration: { id: 'mortton', name: "Shades of Mort'ton" } });
 
     if (args.teleports) {
         await page.evaluate(() => sessionStorage.setItem('rs2b0t:set:Global:navTeleports', 'true'));

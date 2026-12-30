@@ -1,3 +1,4 @@
+import { readQuestJournal } from '../journalReader.js';
 import { customStep, journalStep, talkTo, waitStep } from '../engine/questSteps.js';
 import { normalizeJournal as normalize } from '../journalText.js';
 // docs/QUESTS.md
@@ -8,7 +9,6 @@ import { Execution } from '../../../execution/Execution.js';
 import { Game } from '../../../game/Game.js';
 import { Locs, type Loc } from '../../../locs/Locs.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
-import { Quests } from '../../../ui/questlog/Quests.js';
 import { questRecord } from '../data/quests.js';
 import { hasFlag, type QuestModule, type QuestProgress, type QuestSnapshot, type QuestStep } from '../engine/types.js';
 import type { NpcStop } from '../exec/primitives.js';
@@ -128,20 +128,11 @@ export function parseTribalTotemJournal(lines: readonly string[] | string): Ques
     return undefined;
 }
 
-async function readTribalTotemProgress(): Promise<QuestProgress | undefined> {
-    const status = Quests.status(QUEST);
-    if (status === 'complete') {
-        return { stage: TOTEM_STAGE.COMPLETE, flags: new Set(['combo']) };
-    }
-    if (status === 'notStarted') {
-        return { stage: TOTEM_STAGE.NOT_STARTED, flags: new Set() };
-    }
-    if (status !== 'inProgress') {
-        return undefined;
-    }
-    const progress = parseTribalTotemJournal(await Quests.journal(QUEST));
-    await Modals.closeIfOpen();
-    return progress;
+function readTribalTotemProgress(): Promise<QuestProgress | undefined> {
+    return readQuestJournal(QUEST, TOTEM_STAGE, parseTribalTotemJournal, stage => ({
+        stage,
+        flags: stage === TOTEM_STAGE.COMPLETE ? new Set(['combo']) : new Set<string>()
+    }));
 }
 
 function locById(id: number, within = 6): Loc | null {

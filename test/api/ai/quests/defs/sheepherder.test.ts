@@ -11,46 +11,27 @@ import {
 } from '#/bot/api/ai/quests/defs/sheepherder/areas.js';
 import { decide, sheepherder } from '#/bot/api/ai/quests/defs/sheepherder/index.js';
 import { SH_STAGE } from '#/bot/api/ai/quests/defs/sheepherder/journal.js';
-import type { QuestProgress, QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
+import { progressSnapshot, type ProgressSnapshotOptions } from './progress-snapshot.fixture.js';
+import { customName, talkTarget as talkTo } from '../../../../lib/questSteps.js';
 
-interface Options {
-    journal?: QuestSnapshot['journal'];
-    stage?: number;
+interface SnapshotOptions extends Omit<ProgressSnapshotOptions, 'inv'> {
     flags?: string[];
     inv?: [string, number][];
-    invIds?: number[];
     wornIds?: number[];
-    progress?: QuestProgress | undefined;
 }
 
 const DRESSED = [JACKET_OBJ, TROUSERS_OBJ, PROD_OBJ];
 
-function snap(options: Options = {}): QuestSnapshot {
-    const progress = 'progress' in options
-        ? options.progress
-        : { stage: options.stage ?? SH_STAGE.DISPOSING, flags: new Set(options.flags ?? []) };
-    const invIds = new Map<number, number>();
-    for (const id of options.invIds ?? [FEED_OBJ]) {
-        invIds.set(id, (invIds.get(id) ?? 0) + 1);
-    }
+function snap(options: SnapshotOptions = {}): QuestSnapshot {
+    const { inv, invIds = [FEED_OBJ], ...rest } = options;
     return {
-        journal: options.journal ?? 'inProgress',
-        inv: new Map(options.inv ?? [['coins', 1000]]),
-        invIds,
-        worn: new Set(),
+        ...progressSnapshot({ ...rest, invIds }, options.stage ?? SH_STAGE.DISPOSING, options.flags),
+        inv: new Map(inv ?? [['coins', 1000]]),
         wornIds: new Set(options.wornIds ?? DRESSED),
-        noProgress: 0,
-        bankCoins: 2_000_000,
-        stage: progress?.stage,
-        progress,
-        bank: new Map(),
-        bankKnown: true,
         freeSlots: 24
     };
 }
-
-const customName = (step: QuestStep): string | null => (step.kind === 'custom' ? step.name : null);
-const talkTo = (step: QuestStep): string | null => (step.kind === 'talk' ? step.stop.npc : null);
 
 describe('Sheep Herder decide', () => {
     test('waits while the quest list is still loading', () => {

@@ -5,6 +5,7 @@
 import type { Page } from 'playwright-core';
 
 import { deployIsolatedClient, fail, launchBrowser, parseArgs, setSettings } from './lib/harness.js';
+import { depositPack, type PackApi } from './lib/packFixture.js';
 import { cheatQuiet, mainlandAccount, relog, startScript, teleTo } from './tutorial/harness.js';
 
 const { base, minutes } = parseArgs(process.argv.slice(2), { base: 'http://localhost:8888', minutes: 8 });
@@ -20,25 +21,10 @@ const SEED = [
     { debugName: 'stake', id: 1549 }
 ] as const;
 
-interface Api {
-    __rs2b0t: {
-        Inventory: { items(): Array<{ id: number; name: string | null }>; used(): number };
-        Bank: {
-            isOpen(): boolean;
-            openNearest(name: string, op: string): Promise<boolean>;
-            close(): Promise<boolean>;
-            depositAllMatching(match: (name: string) => boolean): Promise<void>;
-        };
-        LoopingBot: new () => { loop(): Promise<void | number> };
-        registerScript(meta: { name: string; create: () => unknown }): unknown;
-    };
-    rs2b0t: {
-        runner: { state: string; start(meta: unknown): void; stop(reason: string): void; ctx?: { log?: { msg: string }[] } };
-        registry: { get(name: string): unknown };
-    };
-}
-
-const packIds = (page: Page): Promise<number[]> => page.evaluate(() => (globalThis as never as Api).__rs2b0t.Inventory.items().map(i => i.id));
+const packIds = (page: Page): Promise<number[]> => page.evaluate(() => {
+    const g: PackApi = globalThis as typeof globalThis & PackApi;
+    return g.__rs2b0t.Inventory.items().map(i => i.id);
+});
 
 /** Why: leftovers go into the pack with give and then into the booth so BankSorter reads bank contents. */
 async function seedGive(page: Page, debugName: string, id: number): Promise<void> {
@@ -50,38 +36,6 @@ async function seedGive(page: Page, debugName: string, id: number): Promise<void
         }
     }
     fail(`could not give ${debugName} (id ${id})`);
-}
-
-async function depositPack(page: Page): Promise<void> {
-    const name = `BsqjDeposit_${Date.now()}`;
-    await page.evaluate(scriptName => {
-        const g = globalThis as never as Api;
-        const api = g.__rs2b0t;
-        class Seed extends api.LoopingBot {
-            override async loop(): Promise<void> {
-                try {
-                    await api.Bank.openNearest('Bank booth', 'Use-quickly');
-                    if (api.Bank.isOpen()) {
-                        await api.Bank.depositAllMatching(() => true);
-                        await api.Bank.close();
-                    }
-                } finally {
-                    g.rs2b0t.runner.stop('harness stop');
-                }
-            }
-        }
-        g.rs2b0t.runner.start(api.registerScript({ name: scriptName, create: () => new Seed() }));
-    }, name);
-    const t0 = Date.now();
-    while (Date.now() - t0 < 45_000) {
-        if ((await page.evaluate(() => (globalThis as never as Api).rs2b0t.runner.state)) === 'idle') {
-            break;
-        }
-        await page.waitForTimeout(200);
-    }
-    if ((await page.evaluate(() => (globalThis as never as Api).__rs2b0t.Inventory.used())) > 0) {
-        fail(`pack still held ${JSON.stringify(await packIds(page))} after deposit`);
-    }
 }
 
 interface RunnerSnap {
@@ -115,7 +69,9 @@ try {
     for (const item of SEED) {
         await seedGive(page, item.debugName, item.id);
     }
-    await depositPack(page);
+    await depositPack(page, 'Bsqj', async () => {
+        fail(`pack still held ${JSON.stringify(await packIds(page))} after deposit`);
+    });
     console.log("banked Silverlight key, Rat's tail and Stake");
 
     await setSettings(page, 'BankSorter', { sortBank: false, reportQuestJunk: true, dropQuestJunk: false });

@@ -1,5 +1,5 @@
+import { readQuestJournal } from '../journalReader.js';
 import { customStep, journalStep, talkTo, waitStep } from '../engine/questSteps.js';
-import { Modals } from '../../../ui/widgets/Modals.js';
 import { normalizeJournal as normalize } from '../journalText.js';
 // docs/QUESTS.md
 import { DirectNavigator } from '../../../../event/webwalk/DirectNavigator.js';
@@ -9,7 +9,6 @@ import { Game } from '../../../game/Game.js';
 import { GroundItems, type GroundItem } from '../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../inventory/Inventory.js';
 import { Locs, type Loc } from '../../../locs/Locs.js';
-import { Quests } from '../../../ui/questlog/Quests.js';
 import { Traversal } from '../../../walking/Traversal.js';
 import { questRecord } from '../data/quests.js';
 import { hasFlag, type QuestModule, type QuestProgress, type QuestSnapshot, type QuestStep } from '../engine/types.js';
@@ -116,20 +115,11 @@ export function parseClockTowerJournal(lines: readonly string[] | string): Quest
     return undefined;
 }
 
-export async function readClockTowerProgress(): Promise<QuestProgress | undefined> {
-    const status = Quests.status(QUEST);
-    if (status === 'complete') {
-        return { stage: COG_STAGE.COMPLETE, flags: allPlaced() };
-    }
-    if (status === 'notStarted') {
-        return { stage: COG_STAGE.NOT_STARTED, flags: new Set() };
-    }
-    if (status !== 'inProgress') {
-        return undefined;
-    }
-    const progress = parseClockTowerJournal(await Quests.journal(QUEST));
-    await Modals.closeIfOpen();
-    return progress;
+export function readClockTowerProgress(): Promise<QuestProgress | undefined> {
+    return readQuestJournal(QUEST, COG_STAGE, parseClockTowerJournal, stage => ({
+        stage,
+        flags: stage === COG_STAGE.COMPLETE ? allPlaced() : new Set<string>()
+    }));
 }
 
 function inWhiteRoom(t: { x: number; z: number }): boolean {

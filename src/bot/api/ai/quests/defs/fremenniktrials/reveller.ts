@@ -93,7 +93,7 @@ async function swapKeg(log: (m: string) => void): Promise<boolean> {
             return false;
         }
         const tinderbox = Inventory.first('Tinderbox');
-        const cracker = Inventory.items().find(i => i.id === FT_ID.FIRECRACKER);
+        const cracker = Inventory.first(FT_ID.FIRECRACKER);
         if (!tinderbox || !cracker) {
             log('no tinderbox or strange object to light');
             return false;
@@ -129,8 +129,8 @@ async function swapKeg(log: (m: string) => void): Promise<boolean> {
         log('the keg swap only works inside the longhall');
         return false;
     }
-    const keg = Inventory.items().find(i => i.id === FT_ID.BEER_KEG);
-    const lowAlcohol = Inventory.items().find(i => i.id === FT_ID.LOW_ALCOHOL_KEG);
+    const keg = Inventory.first(FT_ID.BEER_KEG);
+    const lowAlcohol = Inventory.first(FT_ID.LOW_ALCOHOL_KEG);
     if (!keg || !lowAlcohol) {
         return false;
     }

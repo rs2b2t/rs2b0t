@@ -5,19 +5,18 @@
 //   HEADED=1 bun e2e/grand-tree-247-live.ts --stage 0 --until 160 --minutes 90 --tick 300
 //   HEADED=1 bun e2e/grand-tree-247-live.ts --stage 130 --until 140 --minutes 25 --tick 300
 
-import { printQuestLogs } from './lib/questHarness.js';
+import { openQuestPage, printQuestLogs, startQuest, questSupplies } from './lib/questHarness.js';
+import { questQueue } from './lib/questWatch.js';
 import { parseQuestArgs } from './lib/questArgs.js';
 import type { Page } from 'playwright-core';
 
-import { deploySharedBundles, fail, launchBrowser, logBotConsole } from './lib/harness.js';
+import { deploySharedBundles, fail, launchBrowser } from './lib/harness.js';
 import {
     cheatQuiet,
     clearChatDialogs,
     getServerVarQuiet,
-    mainlandAccount,
     relog,
     seedItemsToBank,
-    startScript,
     teleTo,
     type BankSeedItem
 } from './tutorial/harness.js';
@@ -68,8 +67,7 @@ const KARAMJA_PACK = ['give coins 2000', 'give lobster 10'];
  * is handed over or found in the world, so none of them is seeded.
  */
 const BANK_SEED: BankSeedItem[] = [
-    { debugName: 'coins', displayName: 'Coins', qty: 2_000_000 },
-    { debugName: 'lobster', displayName: 'Lobster', qty: 40 },
+    ...questSupplies(40),
     { debugName: 'rune_scimitar', displayName: 'Rune scimitar', qty: 1 },
     { debugName: 'rune_chainbody', displayName: 'Rune chainbody', qty: 1 },
     { debugName: 'rune_platelegs', displayName: 'Rune platelegs', qty: 1 },
@@ -134,15 +132,7 @@ if (args.deploy) {
 
 const browser = await launchBrowser({ swiftshader: true });
 try {
-    const page = await browser.newPage();
-    const t0 = Date.now();
-    logBotConsole(page, t0);
-
-    await mainlandAccount(page, args.base, args.user);
-    console.log(`mainland-ready as '${args.user}'`);
-
-    await cheatQuiet(page, `speed ${args.tickMs}`);
-    console.log(`tick rate: ${args.tickMs}ms`);
+    const { page, t0 } = await openQuestPage(browser, args);
 
     await setStats(page, args.stats);
     console.log(`stats: ${args.stats} across the board`);
@@ -205,25 +195,17 @@ try {
         }
     }
 
-    await page.evaluate(id => sessionStorage.setItem('rs2b0t:set:AIOQuester:quests', id), QUEST_ID);
-    await page.evaluate(f => sessionStorage.setItem('rs2b0t:set:AIOQuester:food', f), args.food);
-    await startScript(page, 'AIOQuester');
+    await startQuest(page, QUEST_ID, args.food);
     console.log(`started AIOQuester — watching for ${QUEST_ID} >= ${args.until}`);
 
     const deadline = Date.now() + args.minutes * 60_000;
     let lastLogTime = 0;
     let reached = args.stage;
-    let queueChecked = false;
+    const checkQueue = questQueue(QUEST);
     while (Date.now() < deadline) {
         const last = await snapshot(page);
         // Why: reject a shared bundle replaced by another session during boot.
-        const queue = last.logs.find(l => l.msg.startsWith('AIOQuester — queue:'));
-        if (!queueChecked && queue) {
-            queueChecked = true;
-            if (!queue.msg.includes(QUEST)) {
-                fail(`the loaded bundle has no ${QUEST} — another session redeployed over it (${queue.msg})`);
-            }
-        }
+        checkQueue(last.logs);
         const stage = (await getServerVarQuiet(page, QUEST_ID)) ?? -1;
         reached = Math.max(reached, stage);
         const t = Math.round((Date.now() - t0) / 1000);

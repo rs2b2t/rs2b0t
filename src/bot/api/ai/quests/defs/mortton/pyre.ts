@@ -48,9 +48,9 @@ export async function makePyreLogs(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     const oil = [SM_ID.SACRED_OIL4, SM_ID.SACRED_OIL3, SM_ID.SACRED_OIL2]
-        .map(id => Inventory.items().find(i => i.id === id))
-        .find(item => item !== undefined);
-    const logs = Inventory.items().find(i => i.id === SM_ID.LOGS);
+        .map(id => Inventory.first(id))
+        .find(item => item !== null);
+    const logs = Inventory.first(SM_ID.LOGS);
     if (!oil || !logs) {
         log('no sacred oil vial or no logs in the pack');
         return false;
@@ -77,7 +77,7 @@ export async function stackPyre(log: (m: string) => void): Promise<boolean> {
     if (ownedPyre()) return true;
     if (!(await atPyres(log))) return false;
     const pyre = emptyPyre();
-    const logs = Inventory.items().find(item => item.id === SM_ID.PYRE_LOGS);
+    const logs = Inventory.first(SM_ID.PYRE_LOGS);
     if (!pyre || !logs) {
         log('need an empty funeral pyre and replacement pyre logs');
         return false;
@@ -93,7 +93,7 @@ export async function stackPyre(log: (m: string) => void): Promise<boolean> {
 export async function layRemains(log: (m: string) => void): Promise<boolean> {
     if (bodiedPyre()) return true;
     const pyre = loadedPyre();
-    const remains = Inventory.items().find(item => item.id === SM_ID.REMAINS);
+    const remains = Inventory.first(SM_ID.REMAINS);
     if (!pyre || !remains) {
         log('need our stacked funeral pyre and Loar remains');
         return false;

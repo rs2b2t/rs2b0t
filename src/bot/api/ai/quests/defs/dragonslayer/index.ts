@@ -271,8 +271,8 @@ async function oracleChest(log: (m: string) => void): Promise<boolean> {
 }
 
 async function combineMap(log: (m: string) => void): Promise<boolean> {
-    const first = Inventory.items().find(i => i.id === DS_ID.MAP_MELZAR);
-    const second = Inventory.items().find(i => i.id === DS_ID.MAP_WORMBRAIN);
+    const first = Inventory.first(DS_ID.MAP_MELZAR);
+    const second = Inventory.first(DS_ID.MAP_WORMBRAIN);
     if (!first || !second) {
         return false;
     }
@@ -338,7 +338,7 @@ async function repairShip(log: (m: string) => void): Promise<boolean> {
     const findHole = () => Locs.query().name('Hole').within(8).nearest();
     // Why: locs read blank for about a tick after the teleport into the hold, and nothing on the ship is walkable, so wait the snapshot out.
     const hole = await findSceneTarget(findHole);
-    const plank = Inventory.items().find(i => i.id === DS_ID.PLANK);
+    const plank = Inventory.first(DS_ID.PLANK);
     if (!hole) {
         log('no hole in the hold yet');
         return false;

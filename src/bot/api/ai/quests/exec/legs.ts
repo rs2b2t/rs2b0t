@@ -1,16 +1,18 @@
 // docs/reference/quest-primitives.md
 import { reader } from '../../../../adapter/ClientAdapter.js';
 import { ChatDialog } from '../../../ui/dialogue/ChatDialog.js';
+import { Equipment } from '../../../equipment/Equipment.js';
 import { Execution } from '../../../execution/Execution.js';
 import { Game } from '../../../game/Game.js';
-import { Inventory, type InvItem } from '../../../inventory/Inventory.js';
-import { Locs } from '../../../locs/Locs.js';
+import { Inventory } from '../../../inventory/Inventory.js';
+import { Locs, type Loc } from '../../../locs/Locs.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
 import { Reach } from '../../../walking/Reach.js';
 import { Traversal } from '../../../walking/Traversal.js';
 import type Tile from '../../../../geometry/Tile.js';
-import type { NpcStop } from './primitives.js';
-import { driveChoice, promptLoc, settleScene } from './prompts.js';
+import type { JungleHerb } from '../data/jungleHerbs.js';
+import { talkStrict, type NpcStop } from './primitives.js';
+import { driveChoice, heldId, promptLoc, settleScene } from './prompts.js';
 
 const CLIMB_MS = 12_000;
 const WALK_MS = 120_000;
@@ -112,21 +114,18 @@ export async function combineById(
     productId: number,
     log: (m: string) => void
 ): Promise<boolean> {
-    const held = (id: number): number =>
-        Inventory.items().filter(item => item.id === id).reduce((sum, item) => sum + item.count, 0);
-    if (held(productId) > 0) {
+    if (heldId(productId) > 0) {
         return true;
     }
-    const find = (id: number): InvItem | null => Inventory.items().find(item => item.id === id) ?? null;
     for (const [useId, ontoId] of [[aId, bId], [bId, aId]]) {
-        const source = find(useId);
-        const target = find(ontoId);
+        const source = Inventory.first(useId);
+        const target = Inventory.first(ontoId);
         if (!source || !target) {
             log(`cannot combine ${aId} with ${bId} — one of them is not in the pack`);
             return false;
         }
         if (await source.useOn(target)) {
-            if (await Execution.delayUntil(() => held(productId) > 0, 8_000)) {
+            if (await Execution.delayUntil(() => heldId(productId) > 0, 8_000)) {
                 return true;
             }
         }
@@ -186,3 +185,68 @@ export async function talkUntil(
     return expect();
 }
 
+export function identifyHerb(herb: JungleHerb): (log: (m: string) => void) => Promise<boolean> {
+    return async log => {
+        if (heldId(herb.id) > 0) {
+            return true;
+        }
+        const unid = Inventory.first(herb.unidId);
+        if (!unid) {
+            log(`no unidentified ${herb.name} in the pack`);
+            return false;
+        }
+        if (!(await unid.interact('Identify'))) {
+            return false;
+        }
+        return Execution.delayUntil(() => heldId(herb.id) > 0, 6000);
+    };
+}
+
+export function locById(ids: readonly number[] | number, op: string | null, within = 10): Loc | null {
+    const wanted = new Set(typeof ids === 'number' ? [ids] : ids);
+    const base = Locs.query().where(loc => wanted.has(loc.id));
+    return (op === null ? base : base.action(op)).within(within).nearest();
+}
+
+export async function walkTo(to: Tile, radius: number, log: (m: string) => void): Promise<boolean> {
+    const here = Game.tile();
+    if (here && here.level === to.level && to.distanceTo(here) <= radius) {
+        return true;
+    }
+    return Traversal.walkResilient(to, { radius, attempts: 3, timeoutMs: 180_000, log });
+}
+
+export async function talkAt(
+    npc: string,
+    near: Tile,
+    prefer: string[],
+    log: (m: string) => void,
+    radius = 2
+): Promise<boolean> {
+    if (!(await walkTo(near, radius, log))) {
+        return false;
+    }
+    await settleScene();
+    if ((await Reach.npcDialog({ name: npc, near, log })) !== 'done') {
+        log(`no dialogue with ${npc} near (${near.x},${near.z})`);
+        return false;
+    }
+    return talkStrict(npc, prefer, log);
+}
+
+export async function wearAvailable(
+    names: readonly string[],
+    log: (m: string) => void,
+    unwearable?: Set<string>,
+    delayTicks = 0
+): Promise<boolean> {
+    for (const name of names) {
+        if (Equipment.contains(name)) continue;
+        if (!(await Equipment.equip(name))) {
+            log(`cannot wear ${name}, moving on without it`);
+            unwearable?.add(name.toLowerCase());
+        }
+        if (delayTicks) await Execution.delayTicks(delayTicks);
+    }
+    return true;
+}

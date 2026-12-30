@@ -4,7 +4,7 @@
 
 //   HEADED=1 bun e2e/shield-of-arrav-pair-232-live.ts --certs 2 --tick 300 --minutes 90
 //   HEADED=1 bun e2e/shield-of-arrav-pair-232-live.ts --certs 6 --tick 300 --minutes 150
-import { setQuestStats } from './lib/questHarness.js';
+import { setQuestStats, questSupplies } from './lib/questHarness.js';
 
 import type { Page } from 'playwright-core';
 
@@ -16,8 +16,7 @@ import {
     mainlandAccount,
     seedItemsToBank,
     startScript,
-    teleTo,
-    type BankSeedItem
+    teleTo
 } from './tutorial/harness.js';
 
 interface Args {
@@ -63,10 +62,7 @@ const QUEST = 'Shield of Arrav';
 const VARROCK_WEST_BANK = { x: 3185, z: 3440, level: 0 };
 
 /** Coins and food only, every quest item has a source in the world. */
-const BANK_SEED: BankSeedItem[] = [
-    { debugName: 'coins', displayName: 'Coins', qty: 2_000_000 },
-    { debugName: 'lobster', displayName: 'Lobster', qty: 40 }
-];
+const BANK_SEED = questSupplies(40);
 
 interface Snapshot {
     pos: { x: number; z: number; level: number } | null;

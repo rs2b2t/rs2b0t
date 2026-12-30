@@ -1,5 +1,5 @@
 import { questProgressAt, readQuestJournal } from '../../journalReader.js';
-import { normalizeJournal as normalize } from '../../journalText.js';
+import { matchJournal, normalizeJournal as normalize } from '../../journalText.js';
 import type { QuestProgress } from '../../engine/types.js';
 
 // Why: these are the `%regicide_quest` values themselves, so `--stage N` in the harness and the module's stage are one scale.
@@ -65,18 +65,7 @@ const FLAG_LINES: readonly [string, string][] = [
  * Why: `%regicide_quest` and `%regicide_bits` are both `scope=perm` with no `transmit`, so the journal scroll is the only client-visible record of either.
  */
 export function parseRegicideJournal(lines: readonly string[] | string): QuestProgress | undefined {
-    const text = normalize(lines);
-    const hit = STAGE_LINES.find(([needle]) => text.includes(needle));
-    if (hit === undefined) {
-        return undefined;
-    }
-    const flags = new Set<string>();
-    for (const [needle, flag] of FLAG_LINES) {
-        if (text.includes(needle)) {
-            flags.add(flag);
-        }
-    }
-    return { stage: hit[1], flags };
+    return matchJournal(normalize(lines), STAGE_LINES, FLAG_LINES);
 }
 
 export function readRegicideProgress(): Promise<QuestProgress | undefined> {

@@ -198,8 +198,8 @@ export async function makeFireArrow(log: (m: string) => void): Promise<boolean> 
         return true;
     }
     if (heldId(UP_ITEM.UNLIT_ARROW.id) === 0) {
-        const cloth = Inventory.items().find(item => item.id === UP_ITEM.DAMP_CLOTH.id);
-        const arrow = Inventory.items().find(item => item.id === UP_ITEM.BRONZE_ARROW.id);
+        const cloth = Inventory.first(UP_ITEM.DAMP_CLOTH.id);
+        const arrow = Inventory.first(UP_ITEM.BRONZE_ARROW.id);
         if (!cloth || !arrow) {
             log(`missing ${cloth ? 'a bronze arrow' : 'the damp cloth'} for the fire arrow`);
             return false;
@@ -212,8 +212,8 @@ export async function makeFireArrow(log: (m: string) => void): Promise<boolean> 
             return false;
         }
     }
-    const unlit = Inventory.items().find(item => item.id === UP_ITEM.UNLIT_ARROW.id);
-    const tinderbox = Inventory.items().find(item => item.id === UP_ITEM.TINDERBOX.id);
+    const unlit = Inventory.first(UP_ITEM.UNLIT_ARROW.id);
+    const tinderbox = Inventory.first(UP_ITEM.TINDERBOX.id);
     if (!unlit || !tinderbox) {
         log(`missing ${unlit ? 'the tinderbox' : 'the unlit arrow'} to light the fire arrow`);
         return false;

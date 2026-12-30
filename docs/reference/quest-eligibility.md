@@ -11,24 +11,16 @@ levels, prerequisite quests) and [`ItemChecker`](../../src/bot/api/ai/quests/Ite
 Items are `mustHave` or `acquirable`, the difference between "you cannot start this"
 and "the bot will go and get it". `AIOQuester` consumes eligibility to choose what to run.
 
-### Bot-proven floors (polish goal)
+## Combat readiness
 
-`data/quests.ts` lists **server / wiki gates** only (e.g. Elemental Workshop mining
-20). Many quests still need combat, food, or gear the server does not gate.
+[`data/quests.ts`](../../src/bot/api/ai/quests/data/quests.ts) lists the server requirements.
+A character can meet those requirements and still die in combat. On first activation,
+the engine logs any message from the module's optional `warnReadiness()` hook.
+The warning leaves the quest in the queue.
 
-**Polish iteration goal for every quest with non-required combat (or similar):**
-
-1. Green mid-quest loop (often max stats + ideal kit), proves the script path.
-2. Realistic bank-seed + **official skill mins**, then probe **bare-minimum** for
-   non-required stats (combat, etc.) via headed harness, lower until red, keep
-   the lowest green profile in module constants.
-3. Record failed floors too (so we do not re-probe known deaths forever).
-4. Later: **power-level tactics** (safespot / kite / skip-fight vs melee) chosen
-   from the same snapshot skills, so low accounts still clear without grinding.
-
-Optional `warnReadiness(): string | null` runs **once** when a quest becomes the
-active runner. Soft advisory if the account is below a proven floor (or if no
-low floor is proven yet), not a queue block.
+The lowest combat profile that completed a run depends on the gear and supplies
+used in that run. [Elemental Workshop results](quest-harness-recipes-4.md) include
+both a successful profile and a death at lower stats.
 
 Elemental Workshop reference constants
 ([`supplies.ts`](../../src/bot/api/ai/quests/defs/elementalworkshop/supplies.ts)):
@@ -36,12 +28,11 @@ Elemental Workshop reference constants
 | Constant | Role |
 |---|---|
 | `EW_OFFICIAL_SKILLS` | Server gates (20 mining / smithing / crafting) |
-| `EW_PROVEN_COMBAT_FLOOR` | Lowest green headed combat (**50/50/40/50**, bank seed) |
-| `EW_FAILED_COMBAT` | Known red (40/40/25/40 died on Water elemental) |
-| `EW_PROBE_COMBAT` | Next lower search (45/45/30/45) |
-
-Harness recipes and bank seeding: [Testing](../reference/seeding-test-accounts.md).
+| `EW_PROVEN_COMBAT_FLOOR` | Lowest profile that cleared with a bank seed (50/50/40/50) |
+| `EW_FAILED_COMBAT` | Died to the Water elemental (40/40/25/40) |
+| `EW_PROBE_COMBAT` | Untested profile (45/45/30/45) |
 
 ## See also
 
+- [Seeding test accounts](seeding-test-accounts.md)
 - [Quest engine](quest-engine.md)

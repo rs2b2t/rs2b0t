@@ -11,9 +11,6 @@ import { HECKEL, heldLiquor, scanBank, sourceKnife, sourceLiquor, withdraw } fro
 
 const PINEAPPLE_PRICE = 5;
 
-const invById = (id: number): ReturnType<typeof Inventory.items>[number] | undefined =>
-    Inventory.items().find(item => item.id === id);
-
 // Why: the knife opens a two-object chat; "Slice the pineapple." yields 4 rings and only "Dice the pineapple." makes the chunks the parrot wants.
 
 /** Cut an uncut pineapple into chunks. */
@@ -24,8 +21,8 @@ async function dicePineapple(log: (m: string) => void): Promise<boolean> {
     await Modals.closeIfOpen();
     // Why: The first tick can already be in flight when the journal closes, so the server can cancel the knife prompt.
     await Execution.delayTicks(2);
-    const knife = invById(ER_ITEM.KNIFE.id);
-    const fruit = invById(ER_ITEM.PINEAPPLE.id);
+    const knife = Inventory.first(ER_ITEM.KNIFE.id);
+    const fruit = Inventory.first(ER_ITEM.PINEAPPLE.id);
     if (!knife || !fruit) {
         log('dice: no Knife or no Pineapple in the pack');
         return false;
@@ -75,7 +72,7 @@ async function catchParrot(log: (m: string) => void): Promise<boolean> {
             }
             await Execution.delayTicks(2);
         }
-        const chunks = invById(ER_ITEM.PINEAPPLE_CHUNKS.id);
+        const chunks = Inventory.first(ER_ITEM.PINEAPPLE_CHUNKS.id);
         const liquor = Inventory.items().find(item => /^(vodka|gin|brandy|whisky)$/i.test(item.name ?? ''));
         if (!chunks || !liquor) {
             log('no Pineapple chunks or no liquor in the pack');

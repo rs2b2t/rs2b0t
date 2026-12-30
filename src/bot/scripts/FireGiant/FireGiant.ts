@@ -1,7 +1,11 @@
-import { configuredLootNames } from '../../api/bank/bankRules.js';
-import { RANGED_WEAPONS, rangeLoadoutOf } from '../../api/combat/ranged.js';
-import { CUSTOM_RANGED_SETTINGS, rangedItem } from '../../api/combat/rangedSettings.js';
-import { TaskBot, type Task } from '../../api/bot/Bot.js';
+import { GiantBot } from '../../api/combat/giants/GiantBot.js';
+import { wieldedNames } from '../../api/combat/CombatSupplies.js';
+import { GiantKit } from '../../api/combat/giants/GiantKit.js';
+import { depositLoot, withdrawFoodTo, withdrawStyleSupplies } from '../../api/combat/giants/bank.js';
+import { HEALING_SETTINGS, LOOT_SETTINGS, RANGED_SETTINGS, SHOW_MAGE, SHOW_MELEE, STYLE_SETTINGS } from '../../api/combat/giants/settings.js';
+import { ArmAutocast, BuryBones, GearEquip, PanicBank, SetAttackStyle } from '../../api/combat/giants/tasks.js';
+import { Parked } from '../../api/combat/hunting/HuntingBot.js';
+import type { Task } from '../../api/bot/Bot.js';
 import { EventSignal } from '../../api/execution/EventSignal.js';
 import { Execution } from '../../api/execution/Execution.js';
 import { buryOneInFight } from '../../api/combat/fightUpkeep.js';
@@ -15,19 +19,10 @@ import { ChatDialog } from '../../api/ui/dialogue/ChatDialog.js';
 import { Equipment } from '../../api/equipment/Equipment.js';
 import { Inventory } from '../../api/inventory/Inventory.js';
 import { Skills } from '../../api/skills/Skills.js';
-import { Paint } from '../../paint/Paint.js';
-import { fmtDuration } from '../../paint/paintLogic.js';
-import { COMBAT_STYLE_OPTIONS, RANGE_STYLE_OPTIONS, parseCombatStyle, parseRangeStyle, type MeleeCombatStyle } from '../../api/combat/CombatStyle.js';
-import { Autocast } from '../../api/magic/Autocast.js';
-import { ArmAutocast } from '../../api/tasks/ArmAutocast.js';
-import { castsAvailable, runeWithdrawList } from '../../api/combat/CombatStyleLogic.js';
-import { SPELL_DB } from '../../data/spelldb.js';
+import { runeWithdrawList } from '../../api/combat/CombatStyleLogic.js';
 import { DROP_DB } from '../../data/dropdb.js';
-import { STAFFS } from '../../api/combat/equipment.js';
-import { foodCount as foodCountIn, isEdibleFood } from '../../api/combat/food.js';
-import { eatSelectedFood, shouldEatNow } from '../../api/combat/eating.js';
 import { combatKeepNames } from '../../api/combat/keepList.js';
-import { depositAllExcept, matchesCommonBankLoot } from '../../api/bank/Banking.js';
+import { matchesCommonBankLoot } from '../../api/bank/Banking.js';
 import { GroundItems, type GroundItem } from '../../api/grounditems/GroundItems.js';
 import { Npcs, type Npc } from '../../api/npcs/Npcs.js';
 import { findSceneTarget } from '../../api/walking/Reach.js';
@@ -43,8 +38,6 @@ import {
     LEDGE_DOOR, LEDGE_LOC, LEDGE_OP, legFor, RAFT_LOC, RAFT_OP, RAFT_STAND,
     attackRangeFor, lootWaitMs, mustResupply, packForcesBank, pickOrder, ROCK_LOC, sameRoom, takenByAnother, ROPE, ROPE_THROW_STAND, TREE_LOC, TREE_STAND, type EscapeTele
 } from './FireGiantLogic.js';
-import { scriptFood } from '../../api/loadout/loadoutPlan.js';
-import { LOADOUT_SETTING } from '../../api/loadout/loadoutSetting.js';
 
 const TARGET = 'Fire giant';
 const FIELD_RADIUS = 10;
@@ -58,41 +51,24 @@ const EMPTY_SAFESPOT_MS = 3 * 60_000;
 const LOOT_BURST_MAX = 8;
 const LOOT_SKIP_MS = 30_000;
 
-const ASSERT_BATCH = 5;
-const ASSERT_RETRY_MS = 60_000;
-
-const XP_SKILLS = ['attack', 'strength', 'defence', 'hitpoints', 'ranged', 'magic', 'prayer'];
-
-const SHOW_MAGE = { key: 'combatStyle', anyOf: ['mage'] };
-const SHOW_RANGE = { key: 'combatStyle', anyOf: ['range'] };
-const SHOW_MELEE = { key: 'combatStyle', anyOf: ['melee'] };
 const SHOW_SAFESPOT = { key: 'combatStyle', anyOf: ['mage', 'range'] };
 
 const DROPS: string[] = DROP_DB[TARGET] ?? [];
 const DEFAULT_LOOT = DROPS;
 
 export const SETTINGS: SettingsSchema = {
-    combatStyle: { type: 'string', default: 'melee', options: ['melee', 'mage', 'range'], label: 'Combat style' },
+    combatStyle: STYLE_SETTINGS.combatStyle,
     useSpecial: { type: 'boolean', default: true, label: 'Use special attacks', group: 'Combat', showIf: { key: 'combatStyle', anyOf: ['melee', 'range'] }, help: 'Spend special energy with the equipped weapon. A magic shortbow needs two arrows in the quiver.' },
-    meleeStyle: { type: 'string', default: 'strength', options: COMBAT_STYLE_OPTIONS, label: 'Melee style', group: 'Combat', showIf: SHOW_MELEE, help: 'which melee stat to train; re-applied each login since com_mode is not saved' },
-    staff: { type: 'string', default: 'Staff of air', options: STAFFS, label: 'Staff', group: 'Combat', showIf: SHOW_MAGE, help: 'wielded staff, withdrawn from bank when missing' },
-    spell: { type: 'string', default: 'Wind Strike', options: Object.keys(SPELL_DB), label: 'Autocast spell', group: 'Combat', showIf: SHOW_MAGE },
-    runesWithdraw: { type: 'number', default: 150, min: 1, max: 2000, label: 'Casts of runes per bank trip', group: 'Combat', showIf: SHOW_MAGE },
+    meleeStyle: STYLE_SETTINGS.meleeStyle,
+    staff: STYLE_SETTINGS.staff,
+    spell: STYLE_SETTINGS.spell,
+    runesWithdraw: { ...STYLE_SETTINGS.runesWithdraw, max: 2000 },
     runeBuffer: { type: 'number', default: 500, min: 0, max: 2000, label: 'Spare runes per type', group: 'Combat', showIf: SHOW_MAGE, help: 'withdrawn on top of the cast budget. Looted runes (fire giants drop chaos) let the trip cast past its planned count and drain whichever rune is scarcest — if that rune is also the escape teleport\'s, the bot cannot leave. Runes stack, so this costs no extra slots' },
-    bow: { type: 'string', default: 'Maple shortbow', options: [...RANGED_WEAPONS, 'Other'], label: 'Ranged weapon', group: 'Combat', showIf: SHOW_RANGE, help: 'bows use the selected ammo; darts are both the weapon and the projectile stack' },
-    rangeStyle: { type: 'string', default: 'rapid', options: RANGE_STYLE_OPTIONS, label: 'Ranged style', group: 'Combat', showIf: SHOW_RANGE },
-    ammo: { type: 'string', default: 'Iron arrow', options: ['Bronze arrow', 'Iron arrow', 'Steel arrow', 'Mithril arrow', 'Adamant arrow', 'Rune arrow', 'Other'], label: 'Ammo', group: 'Combat', showIf: SHOW_RANGE },
-    ...CUSTOM_RANGED_SETTINGS,
-    ammoWithdraw: { type: 'number', default: 500, min: 1, max: 5000, label: 'Ammo per bank trip', group: 'Combat', showIf: SHOW_RANGE },
-
-    loadout: { ...LOADOUT_SETTING, group: 'Food & healing' },
-    foodWithdraw: { type: 'number', default: 20, min: 1, max: 27, label: 'Food to withdraw per bank run', group: 'Food & healing' },
-
-    panicHp: { type: 'number', default: 25, min: 1, max: 98, label: 'Panic-to-bank below HP%', group: 'Food & healing', help: 'retreat to the bank when HP drops this low (out of food, or damage outpacing eating)' },
-
+    ...RANGED_SETTINGS,
+    ammoWithdraw: { ...RANGED_SETTINGS.ammoWithdraw, label: 'Ammo per bank trip' },
+    ...HEALING_SETTINGS,
     loot: { type: 'string[]', default: DEFAULT_LOOT, options: DROPS, label: 'Loot to pick up (drop table)', group: 'Banking & loot', help: 'the fire giant drop table; ticked drops get grabbed. Everything picked up is banked — the bank keeps only food/runes/ammo/weapon plus the amulet, rope, and escape runes.' },
-    bankCommonJunk: { type: 'boolean', default: true, label: 'Also grab shared gems/junk', group: 'Banking & loot' },
-    buryBones: { type: 'boolean', default: false, label: 'Bury big bones', group: 'Banking & loot', help: 'bury Big bones for Prayer xp instead of banking them (always looted when on)' },
+    ...LOOT_SETTINGS,
     safespotTile: { type: 'tile', default: DEFAULT_SAFESPOT, label: 'Safespot tile (west room)', group: 'Location', showIf: SHOW_SAFESPOT, help: 'preferred spot in the west room — sees two giants. If one reaches it the bot drops to the fallback tile for a minute' },
     safespotFallbackTile: { type: 'tile', default: DEFAULT_SAFESPOT_FALLBACK, label: 'Safespot fallback tile', group: 'Location', showIf: SHOW_SAFESPOT, help: 'retreat tile used for a minute whenever a giant reaches the main safespot; must be somewhere no giant can path to' },
     meleeTile: { type: 'tile', default: DEFAULT_MELEE_TILE, label: 'Melee anchor tile (centre room)', group: 'Location', showIf: SHOW_MELEE, help: 'centre of the east chamber — 7 giants within 6 tiles' },
@@ -101,25 +77,10 @@ export const SETTINGS: SettingsSchema = {
     bankTile: { type: 'tile', default: ESCAPE_TELES.Camelot.bank, label: 'Bank stand tile', group: 'Location', help: 'left at the Seers default, this follows the escape teleport' }
 };
 
-let STYLE: 'melee' | 'mage' | 'range' = 'melee';
-let MELEE_STYLE: MeleeCombatStyle = 'strength';
-let RANGE_MODE = 1;
-let WEAPON = '';
-let SPELL = 'Wind Strike';
-let AMMO = 'Iron arrow';
-let FOOD_NAME = 'Lobster';
-
-let PANIC_HP = 0.25;
-let RUNES_WITHDRAW = 150;
+const kit = new GiantKit();
 let RUNE_BUFFER = 500;
-let AMMO_WITHDRAW = 500;
-let FOOD_WITHDRAW = 20;
-let LOOT_SET = new Set<string>();
-let BANK_COMMON = true;
-let BURY_BONES = false;
 let SAFESPOT = DEFAULT_SAFESPOT;
 let SAFESPOT_FALLBACK = DEFAULT_SAFESPOT_FALLBACK;
-let engagedIdx: number | null = null;
 let retreated = false;
 let lastHp = -1;
 let MELEE_TILE = DEFAULT_MELEE_TILE;
@@ -128,64 +89,18 @@ let TELE: EscapeTele = ESCAPE_TELES.Camelot;
 let TELE_STOCK = 2;
 let USE_BARREL = true;
 
-function wieldedNames(): string[] {
-    return Equipment.items().map(i => i.name ?? '');
-}
-function hpFrac(): number {
-    return Skills.hpFraction();
-}
-function foodCount(): number {
-    return foodCountIn(Inventory.items(), FOOD_NAME);
-}
-function hasFood(): boolean {
-    return foodCount() > 0;
-}
-
-function needEat(): boolean {
-    return shouldEatNow(FOOD_NAME, foodCount());
-}
-
-function castsLeft(): number {
-    return castsAvailable(SPELL, wieldedNames(), rune => Inventory.count(rune));
-}
-function quiverCount(): number {
-    return Equipment.items().find(i => (i.name ?? '').toLowerCase() === AMMO.toLowerCase())?.count ?? 0;
-}
-async function equipProjectiles(): Promise<boolean> {
-    if (Bank.isOpen() && !(await Bank.close())) return false;
-    const item = Inventory.first(AMMO);
-    const op = item?.actions().find(action => /wield|wear|equip/i.test(action));
-    if (!item || !op) return false;
-    const before = quiverCount();
-    if (!(await item.interact(op))) return false;
-    return Execution.delayUntil(() => quiverCount() > before, 3000);
-}
-
-function ammoLeft(): number {
-    return quiverCount() + Inventory.count(AMMO);
-}
-function needStyleSupplies(): boolean {
-    if (STYLE === 'mage') {
-        return castsLeft() < 1;
-    }
-    if (STYLE === 'range') {
-        return ammoLeft() === 0;
-    }
-    return false;
-}
-
 /** Out of the consumables the grind runs on, only the bank fixes this. */
 function needsResupply(bot: FireGiant): boolean {
     return mustResupply({
-        hasFood: hasFood(),
+        hasFood: kit.hasFood(),
         bankKnownEmpty: bot.bankKnownEmpty(),
-        needSupplies: needStyleSupplies(),
+        needSupplies: kit.needStyleSupplies(),
         supplyKnownEmpty: bot.supplyKnownEmpty()
     });
 }
 
 function usesSafespot(): boolean {
-    return STYLE === 'mage' || STYLE === 'range';
+    return kit.style === 'mage' || kit.style === 'range';
 }
 function activeSafespot(): Tile {
     return retreated ? SAFESPOT_FALLBACK : SAFESPOT;
@@ -222,7 +137,7 @@ function inField(tile: Tile): boolean {
 function atSafespot(): boolean {
     const here = Game.tile();
     const spot = activeSafespot();
-    return here !== null && spot.x === here.x && spot.z === here.z && spot.level === here.level;
+    return here !== null && spot.equals(here);
 }
 function inDungeon(): boolean {
     const here = Game.tile();
@@ -244,16 +159,21 @@ function sameRoomAsAnchor(tile: Tile): boolean {
 }
 
 function inAttackRange(giant: Npc): boolean {
-    return !usesSafespot() || giant.distance() <= attackRangeFor(STYLE, WEAPON);
+    return !usesSafespot() || giant.distance() <= attackRangeFor(kit.style, kit.weapon);
 }
 
-function fieldGiants(): Npc[] {
+function compareGiants(a: Npc, b: Npc): number {
+    const rank = (g: Npc) => ({ targetsMe: g.targetsMe(), x: g.tile().x, distance: g.distance() });
+    return pickOrder(rank(a), rank(b), usesSafespot());
+}
+
+function fieldGiants(bot: FireGiant): Npc[] {
     return Npcs.query()
         .name(TARGET)
         .where(n => !(n.health === 0 && n.snap.totalHealth > 0)
             && inField(n.tile())
             && !takenByAnother({
-                isOurs: n.index === engagedIdx,
+                isOurs: n.index === bot.targetIdx,
                 inCombat: n.snap.inCombat,
                 targetsMe: n.targetsMe(),
                 targetsAnother: n.targetsAnotherPlayer()
@@ -271,17 +191,17 @@ function lootKey(g: { name: string | null; tile(): Tile }): string {
 }
 
 function usingArrows(): boolean {
-    return STYLE === 'range' && / arrow$/i.test(AMMO);
+    return kit.style === 'range' && / arrow$/i.test(kit.projectile);
 }
 
-function findLoot(arrowsOnly = false) {
+function findLoot(bot: FireGiant, arrowsOnly = false) {
     const now = performance.now();
     return GroundItems.query()
         .where(g => {
             const name = (g.name ?? '').toLowerCase();
-            const arrows = usingArrows() && name === AMMO.toLowerCase();
-            if (arrows && engagedIdx !== null) return false;
-            const wanted = arrowsOnly ? arrows : LOOT_SET.has(name) || (BANK_COMMON && matchesCommonBankLoot(g.name ?? ''));
+            const arrows = usingArrows() && name === kit.projectile.toLowerCase();
+            if (arrows && bot.targetIdx !== null) return false;
+            const wanted = arrowsOnly ? arrows : kit.lootSet.has(name) || (kit.bankCommon && matchesCommonBankLoot(g.name ?? ''));
             // Someone else's kills in the next chamber are not ours to collect, and the
             // rooms overlap inside FIELD_RADIUS so distance will not keep us out of them
             return wanted && sameRoomAsAnchor(g.tile()) && (lootSkip.get(lootKey(g)) ?? 0) < now;
@@ -295,7 +215,7 @@ function findLoot(arrowsOnly = false) {
 
 /** Inventory names held back from the deposit. */
 function keepNames(): string[] {
-    return combatKeepNames({ food: FOOD_NAME, style: STYLE, ammo: AMMO, weapon: WEAPON, extra: [AMULET, ROPE] });
+    return combatKeepNames({ food: kit.foodName, style: kit.style, ammo: kit.projectile, weapon: kit.weapon, extra: [AMULET, ROPE] });
 }
 
 // Why: the drop table overlaps the trip kit (lobster, law runes and arrows all drop), so a wanted name is loot only when the bank run would deposit it instead of carrying it back out.
@@ -304,27 +224,22 @@ function keepNames(): string[] {
 
 /** Pack slots holding wanted loot that a bank run would deposit. */
 function bankableLootSlots(): number {
-    const kit = new Set(keepNames().map(n => n.toLowerCase()));
+    const kept = new Set(keepNames().map(n => n.toLowerCase()));
     for (const { rune } of TELE.runes) {
-        kit.add(rune.toLowerCase());
+        kept.add(rune.toLowerCase());
     }
-    if (STYLE === 'mage') {
-        for (const { rune } of runeWithdrawList(SPELL, wieldedNames(), 1)) {
-            kit.add(rune.toLowerCase());
+    if (kit.style === 'mage') {
+        for (const { rune } of runeWithdrawList(kit.spell, wieldedNames(), 1)) {
+            kept.add(rune.toLowerCase());
         }
     }
     return Inventory.items().filter(i => {
         const name = (i.name ?? '').toLowerCase();
-        if (name.length === 0 || kit.has(name) || (BURY_BONES && name === 'big bones')) {
+        if (name.length === 0 || kept.has(name) || (kit.buryBones && name === 'big bones')) {
             return false;
         }
-        return LOOT_SET.has(name) || (BANK_COMMON && matchesCommonBankLoot(i.name ?? ''));
+        return kit.lootSet.has(name) || (kit.bankCommon && matchesCommonBankLoot(i.name ?? ''));
     }).length;
-}
-
-function eatOnce(bot: FireGiant): Promise<boolean> {
-    const food = Inventory.items().find(i => isEdibleFood(i, FOOD_NAME));
-    return eatSelectedFood(bot, food, 'heal');
 }
 
 async function quickReturnToSafespot(bot: FireGiant): Promise<boolean> {
@@ -372,10 +287,10 @@ async function lootBurst(bot: FireGiant, recoverArrows = false): Promise<void> {
         if (EventSignal.pending() || bot.died || Inventory.isFull()) {
             return;
         }
-        if (needEat()) {
+        if (kit.needEat()) {
             return;
         }
-        const drop = (recoverArrows ? findLoot(true) : null) ?? findLoot();
+        const drop = (recoverArrows ? findLoot(bot, true) : null) ?? findLoot(bot);
         if (!drop) {
             return;
         }
@@ -417,85 +332,13 @@ async function useRopeOn(locName: string): Promise<boolean> {
     return Boolean(await rope.useOn(target));
 }
 
-class Parked implements Task {
-    constructor(private bot: FireGiant) {}
-    validate(): boolean {
-        return this.bot.parked;
-    }
-    async execute(): Promise<void> {
-        await Execution.delayTicks(10);
-    }
-}
-
 class Eat implements Task {
     constructor(private bot: FireGiant) {}
     validate(): boolean {
-        return needEat();
+        return kit.needEat();
     }
     async execute(): Promise<void> {
-        await eatOnce(this.bot);
-    }
-}
-
-class GearEquip implements Task {
-    private fails = 0;
-    constructor(private bot: FireGiant) {}
-    private needWeapon(): boolean {
-        return !(STYLE === 'range' && rangeLoadoutOf(WEAPON, AMMO).thrown)
-            && WEAPON !== '' && !Equipment.contains(WEAPON) && Inventory.first(WEAPON) !== null;
-    }
-    private needQuiver(): boolean {
-        return STYLE === 'range' && Inventory.count(AMMO) > 0;
-    }
-    validate(): boolean {
-        return STYLE !== 'melee' && this.fails < 5 && (this.needWeapon() || this.needQuiver());
-    }
-    async execute(): Promise<void> {
-        if (this.needWeapon()) {
-            this.bot.setStatus(`wielding ${WEAPON}`);
-            if (await Equipment.equip(WEAPON)) {
-                this.bot.log(`wielded ${WEAPON}`);
-                if (!needStyleSupplies()) this.bot.noteSupplyEmpty(false);
-                this.fails = 0;
-            } else {
-                this.fails++;
-            }
-            return;
-        }
-        this.bot.setStatus(`equipping ${AMMO}`);
-        if (await equipProjectiles()) {
-            this.bot.log(`equipped ${AMMO}`);
-            this.fails = 0;
-        } else {
-            this.fails++;
-        }
-    }
-}
-
-class SetAttackStyle implements Task {
-    private fails = 0;
-    private retryAt = 0;
-    constructor(private bot: FireGiant) {}
-    private selected(): boolean {
-        return STYLE === 'range' ? Game.combatMode() === RANGE_MODE : Game.hasCombatStyle(MELEE_STYLE);
-    }
-    validate(): boolean {
-        return STYLE !== 'mage' && !this.selected() && Date.now() >= this.retryAt;
-    }
-    async execute(): Promise<void> {
-        this.bot.setStatus('setting combat style');
-        if (STYLE === 'range') {
-            Game.setCombatMode(RANGE_MODE);
-        } else {
-            Game.setCombatStyle(MELEE_STYLE);
-        }
-        if (await Execution.delayUntil(() => this.selected(), 3000)) {
-            this.fails = 0;
-        } else if (++this.fails >= ASSERT_BATCH) {
-            this.fails = 0;
-            this.retryAt = Date.now() + ASSERT_RETRY_MS;
-            this.bot.log(`could not set the ${STYLE} attack style (combat tab not ready?) — retrying in ${ASSERT_RETRY_MS / 1000}s`);
-        }
+        await kit.eatOnce(this.bot, 'heal');
     }
 }
 
@@ -585,25 +428,13 @@ async function leaveDungeon(bot: FireGiant): Promise<boolean> {
     return exitViaBarrel(bot);
 }
 
-async function bankRoutine(bot: FireGiant, withdrawFood: boolean): Promise<void> {
+async function bankRoutine(bot: FireGiant): Promise<void> {
     if (!(await leaveDungeon(bot))) {
         return;
     }
-    if (!(await Traversal.walkResilient(BANK_TILE, { radius: 3, attempts: 6, timeoutMs: 240_000, log: m => bot.log(`  ${m}`) }))) {
-        bot.log('walk to the bank failed — will retry');
-        return;
-    }
-    if (!(await Bank.openNearest('Bank booth', 'Use-quickly', m => bot.log(`  ${m}`)))) {
-        bot.log('could not open the bank — will retry');
-        return;
-    }
-    await Bank.depositAllMatching(depositAllExcept(keepNames()), m => bot.log(`  ${m}`));
-
-    if (withdrawFood) {
-        await withdrawFoodTo(bot);
-    }
-
-    await withdrawStyleSupplies(bot);
+    if (!(await depositLoot(bot, BANK_TILE, keepNames))) return;
+    await withdrawFoodTo(bot, kit);
+    await withdrawStyleSupplies(bot, kit, { equip: 'later', runeBuffer: RUNE_BUFFER });
     await withdrawEscapeRunes(bot);
     await withdrawEntryKit(bot);
 
@@ -612,13 +443,13 @@ async function bankRoutine(bot: FireGiant, withdrawFood: boolean): Promise<void>
     // Why: the trip back is long, so healing happens at the booth and the first giant never meets a half-health bot.
     // Why: eating is an inventory op, so the booth has to come down first or the Eat click lands on the bank panel
     // Why: the food is topped back up afterwards, so eating here does not come out of the trip's supplies
-    if (withdrawFood && hpFrac() < BANK_HEAL_TO && hasFood()) {
+    if (Skills.hpFraction() < BANK_HEAL_TO && kit.hasFood()) {
         if (await Bank.close()) {
             await healUp(bot);
             if (!(await Bank.openNearest('Bank booth', 'Use-quickly', m => bot.log(`  ${m}`)))) {
                 bot.log('could not reopen the bank to top off food — carrying what we have');
             } else {
-                await withdrawFoodTo(bot);
+                await withdrawFoodTo(bot, kit);
             }
         }
     }
@@ -631,36 +462,18 @@ async function bankRoutine(bot: FireGiant, withdrawFood: boolean): Promise<void>
     bot.setStatus('restocked — heading back to the waterfall');
 }
 
-async function withdrawFoodTo(bot: FireGiant): Promise<void> {
-    bot.setStatus(`withdrawing ${FOOD_NAME}`);
-    for (let guard = 0; guard < 12 && foodCount() < FOOD_WITHDRAW && !Inventory.isFull(); guard++) {
-        const need = FOOD_WITHDRAW - foodCount();
-        const before = foodCount();
-        await Bank.withdraw(FOOD_NAME, need >= 10 ? 'Withdraw-10' : need >= 5 ? 'Withdraw-5' : 'Withdraw-1');
-        if (!(await Execution.delayUntil(() => foodCount() > before, 2500))) {
-            break;
-        }
-    }
-    if (foodCount() === 0) {
-        bot.noteBankEmpty(true);
-        bot.log(`WARNING: no '${FOOD_NAME}' in the bank — carrying on without food. Deposit food (or fix the name) to resume eating.`);
-    } else {
-        bot.noteBankEmpty(false);
-    }
-}
-
 async function healUp(bot: FireGiant): Promise<boolean> {
-    if (hpFrac() >= BANK_HEAL_TO || !hasFood()) {
+    if (Skills.hpFraction() >= BANK_HEAL_TO || !kit.hasFood()) {
         return false;
     }
     bot.setStatus('eating up before the trip back');
-    const from = Math.round(hpFrac() * 100);
-    for (let i = 0; i < 24 && hpFrac() < BANK_HEAL_TO && hasFood(); i++) {
-        if (!(await eatOnce(bot))) {
+    const from = Math.round(Skills.hpFraction() * 100);
+    for (let i = 0; i < 24 && Skills.hpFraction() < BANK_HEAL_TO && kit.hasFood(); i++) {
+        if (!(await kit.eatOnce(bot, 'heal'))) {
             break;
         }
     }
-    bot.log(`healed ${from}% -> ${Math.round(hpFrac() * 100)}% before heading back`);
+    bot.log(`healed ${from}% -> ${Math.round(Skills.hpFraction() * 100)}% before heading back`);
     return true;
 }
 
@@ -709,86 +522,6 @@ async function withdrawEntryKit(bot: FireGiant): Promise<void> {
     }
 }
 
-async function withdrawStyleSupplies(bot: FireGiant): Promise<void> {
-    if (STYLE !== 'melee' && !(STYLE === 'range' && rangeLoadoutOf(WEAPON, AMMO).thrown)
-        && WEAPON !== '' && !Equipment.contains(WEAPON) && Inventory.first(WEAPON) === null) {
-        bot.setStatus(`withdrawing ${WEAPON}`);
-        if ((await withdrawTo(WEAPON, 1)) > 0) {
-            bot.log(`withdrew ${WEAPON}`);
-        } else {
-            bot.log(`WARNING: no '${WEAPON}' in the bank — carrying on with current gear.`);
-        }
-    }
-    if (STYLE === 'mage') {
-        bot.setStatus('withdrawing runes');
-        // Why: fire giants drop chaos runes, so looted runes let the trip outrun its cast budget and the spell fires until the scarcest rune runs dry.
-        // Why: when that rune is also the escape teleport's, as Camelot burns air like most of the standard book, the bot ends up unable to leave.
-        // Why: runes stack, so a spare few hundred costs one slot.
-        for (const { rune, count } of runeWithdrawList(SPELL, wieldedNames(), RUNES_WITHDRAW)) {
-            const target = count + RUNE_BUFFER;
-            if (Inventory.count(rune) < target) {
-                const got = await withdrawTo(rune, target);
-                bot.log(`withdrew ${got} ${rune} (${Inventory.count(rune)}/${target})`);
-            }
-        }
-        if (castsLeft() < 1) {
-            bot.noteSupplyEmpty(true);
-            bot.log(`WARNING: bank can't supply a single '${SPELL}' cast — deposit runes to resume.`);
-        } else {
-            bot.noteSupplyEmpty(false);
-        }
-    } else if (STYLE === 'range') {
-        bot.setStatus(`withdrawing ${AMMO}`);
-        const got = await withdrawTo(AMMO, AMMO_WITHDRAW);
-        if (got > 0) {
-            bot.log(`withdrew ${got} ${AMMO}`);
-            bot.noteSupplyEmpty(false);
-        } else if (ammoLeft() === 0) {
-            // an empty bank is only a problem when the quiver is empty too
-            bot.noteSupplyEmpty(true);
-            bot.log(`WARNING: no '${AMMO}' in the bank — deposit ammo to resume.`);
-        }
-    }
-}
-
-class PanicBank implements Task {
-    constructor(private bot: FireGiant) {}
-    validate(): boolean {
-        return hpFrac() < PANIC_HP && !hasFood();
-    }
-    async execute(): Promise<void> {
-        if (EventSignal.pending()) {
-            return;
-        }
-        this.bot.setStatus('panic — retreating to the bank');
-        this.bot.log(`panic at ${Math.round(hpFrac() * 100)}% hp — banking for food`);
-        await bankRoutine(this.bot, true);
-    }
-}
-
-class BuryBones implements Task {
-    constructor(private bot: FireGiant) {}
-    validate(): boolean {
-        return BURY_BONES && Inventory.contains('Big bones');
-    }
-    async execute(): Promise<void> {
-        const bones = Inventory.first('Big bones');
-        if (!bones) {
-            return;
-        }
-        this.bot.setStatus('burying big bones');
-        const before = Inventory.used();
-        if (!(await bones.interact('Bury'))) {
-            this.bot.log(`no Bury op on big bones? ops=[${bones.actions().join(', ')}]`);
-            await Execution.delayTicks(2);
-            return;
-        }
-        if (await Execution.delayUntil(() => Inventory.used() < before, 3000)) {
-            this.bot.countBurial();
-        }
-    }
-}
-
 class BankRun implements Task {
     constructor(private bot: FireGiant) {}
     validate(): boolean {
@@ -799,20 +532,20 @@ class BankRun implements Task {
             return;
         }
         this.bot.setStatus('banking — restocking');
-        this.bot.log(`banking (food ${foodCount()}${STYLE === 'mage' ? `, casts ${castsLeft()}` : ''}${STYLE === 'range' ? `, ammo ${Inventory.count(AMMO)}` : ''})`);
-        await bankRoutine(this.bot, true);
+        this.bot.log(`banking (food ${kit.foodCount()}${kit.style === 'mage' ? `, casts ${kit.castsLeft()}` : ''}${kit.style === 'range' ? `, ammo ${Inventory.count(kit.projectile)}` : ''})`);
+        await bankRoutine(this.bot);
     }
 }
 
 class LootCorpse implements Task {
     constructor(private bot: FireGiant) {}
     validate(): boolean {
-        return inDungeon() && !Inventory.isFull() && findLoot() !== null;
+        return inDungeon() && !Inventory.isFull() && findLoot(this.bot) !== null;
     }
     async execute(): Promise<void> {
         await lootBurst(this.bot);
         // Why: leaving the walk back to ReturnToSafespot lets it cancel a pickup still in flight, so the loot stays on the floor and the two tasks trade places.
-        if (usesSafespot() && !atSafespot() && hpFrac() >= PANIC_HP) {
+        if (usesSafespot() && !atSafespot() && Skills.hpFraction() >= kit.panicHp) {
             await quickReturnToSafespot(this.bot);
         }
     }
@@ -821,7 +554,7 @@ class LootCorpse implements Task {
 class ReturnToSafespot implements Task {
     constructor(private bot: FireGiant) {}
     validate(): boolean {
-        return inDungeon() && usesSafespot() && !atSafespot() && hpFrac() >= PANIC_HP;
+        return inDungeon() && usesSafespot() && !atSafespot() && Skills.hpFraction() >= kit.panicHp;
     }
     async execute(): Promise<void> {
         this.bot.setStatus('returning to the safespot');
@@ -955,7 +688,6 @@ class WalkToSpot implements Task {
 }
 
 class Fight implements Task {
-    private targetIdx: number | null = null;
     private engagedAt = 0;
     private engagedHealth = -1;
     private skip = new Map<number, number>();
@@ -963,6 +695,12 @@ class Fight implements Task {
     private emptySince: number | null = null;
     private lastEmptyPoll = 0;
     constructor(private bot: FireGiant, private readonly useSpecial: boolean) {}
+
+    private hold(giant: Npc): void {
+        this.bot.targetIdx = giant.index;
+        this.engagedAt = performance.now();
+        this.engagedHealth = -1;
+    }
 
     private async waitForGiants(now: number): Promise<void> {
         this.bot.setStatus('waiting for a free fire giant');
@@ -996,18 +734,18 @@ class Fight implements Task {
             }
         }
         if (!sendAttack) return true;
-        if (this.bot.died || EventSignal.pending() || needEat() || (usesSafespot() && !atSafespot())) return false;
-        const current = fieldGiants().find(n => n.index === giant.index && !n.targetsAnotherPlayer() && inAttackRange(n));
+        if (this.bot.died || EventSignal.pending() || kit.needEat() || (usesSafespot() && !atSafespot())) return false;
+        const current = fieldGiants(this.bot).find(n => n.index === giant.index && !n.targetsAnotherPlayer() && inAttackRange(n));
         return current ? current.interact('Attack') : false;
     }
     validate(): boolean {
-        if (!inDungeon() || hpFrac() < PANIC_HP) {
+        if (!inDungeon() || Skills.hpFraction() < kit.panicHp) {
             return false;
         }
         if (usesSafespot() && !atSafespot()) {
             return false;
         }
-        return usesSafespot() || fieldGiants().length > 0;
+        return usesSafespot() || fieldGiants(this.bot).length > 0;
     }
     async execute(): Promise<void> {
         this.bot.setStatus('fighting fire giants');
@@ -1016,21 +754,21 @@ class Fight implements Task {
             if (EventSignal.pending() || this.bot.died || ChatDialog.canContinue()) {
                 return;
             }
-            const giants = fieldGiants();
+            const giants = fieldGiants(this.bot);
             if (giants.length) this.emptySince = null;
-            const killed = this.targetIdx !== null && !giants.some(g => g.index === this.targetIdx);
+            const killed = this.bot.targetIdx !== null && !giants.some(g => g.index === this.bot.targetIdx);
             const recoverArrows = killed && usingArrows() && !Inventory.isFull();
             // Hand back to the loop so BankRun can restock, this inner cycle
             // owns the bot for up to two minutes, long enough to die foodless.
-            if (needsResupply(this.bot) && !(recoverArrows && hasFood())) {
+            if (needsResupply(this.bot) && !(recoverArrows && kit.hasFood())) {
                 this.bot.log('out of supplies mid-fight — yielding to the bank run');
                 return;
             }
-            if (needEat()) {
-                await eatOnce(this.bot);
+            if (kit.needEat()) {
+                await kit.eatOnce(this.bot, 'heal');
                 continue;
             }
-            if (hpFrac() < PANIC_HP) {
+            if (Skills.hpFraction() < kit.panicHp) {
                 return;
             }
             if (checkRetreat(this.bot)) {
@@ -1043,15 +781,13 @@ class Fight implements Task {
             if (killed) {
                 this.bot.countKill();
                 this.bot.log(`fire giant down — ${this.bot.kills()} kills`);
-                this.targetIdx = null;
                 this.bot.targetIdx = null;
-                engagedIdx = null;
                 clearRetreat(this.bot);
                 if (recoverArrows) {
                     await lootBurst(this.bot, true);
-                    if (EventSignal.pending() || this.bot.died || hpFrac() < PANIC_HP) return;
+                    if (EventSignal.pending() || this.bot.died || Skills.hpFraction() < kit.panicHp) return;
                     if (!atSafespot() && !(await quickReturnToSafespot(this.bot))) return;
-                    if (Inventory.count(AMMO) > 0 && !(await equipProjectiles())) return;
+                    if (Inventory.count(kit.projectile) > 0 && !(await kit.equipProjectiles('merge'))) return;
                     continue;
                 }
             }
@@ -1062,35 +798,29 @@ class Fight implements Task {
                 }
                 continue;
             }
-            if (!Inventory.isFull() && findLoot() !== null) {
+            if (!Inventory.isFull() && findLoot(this.bot) !== null) {
                 await lootBurst(this.bot);
                 continue;
             }
 
             // Why: with no target held, the giant already on us is the fight the engine will accept, so it takes the hold. Several can face us at once, so the shared pick order decides between them, as in the re-pick below.
             // Why: faceEntity flickers and several giants can face us at once, so a held target is never traded on it. The stall re-pick below, which also prefers the giant on us, owns later switches.
-            const attacker = this.targetIdx === null ? giants.filter(g => g.targetsMe() && inAttackRange(g)).sort((a, b) => pickOrder({ targetsMe: a.targetsMe(), x: a.tile().x, distance: a.distance() }, { targetsMe: b.targetsMe(), x: b.tile().x, distance: b.distance() }, usesSafespot()))[0] : undefined;
+            const attacker = this.bot.targetIdx === null ? giants.filter(g => g.targetsMe() && inAttackRange(g)).sort(compareGiants)[0] : undefined;
             if (attacker) {
                 this.skip.delete(attacker.index);
                 if (!(await this.attack(attacker))) return;
                 this.bot.log(`fire giant ${attacker.index} is on us — switching to it`);
-                this.targetIdx = attacker.index;
-                this.bot.targetIdx = attacker.index;
-                engagedIdx = attacker.index;
-                this.engagedAt = performance.now();
-                this.engagedHealth = -1;
+                this.hold(attacker);
             }
 
             // Why: you stay in combat with a giant until one of you dies, so re-clicking a live target is noise.
             // Why: Game.inCombat() reads our own combat bar, which never lights up while safespotting, so the target is held instead.
             // Why: the hold breaks early on a random event, a hit landing on us, or the giant's health changing, which proves we are connecting and resets the clock.
-            const live = this.targetIdx === null ? undefined : giants.find(g => g.index === this.targetIdx);
+            const live = this.bot.targetIdx === null ? undefined : giants.find(g => g.index === this.bot.targetIdx);
             if (live && live.targetsAnotherPlayer()) {
                 this.bot.log(`giant ${live.index} was taken by another player — finding another`);
                 this.skip.set(live.index, performance.now() + TAKEN_SKIP_MS);
-                this.targetIdx = null;
                 this.bot.targetIdx = null;
-                engagedIdx = null;
                 continue;
             }
             if (live) {
@@ -1102,7 +832,7 @@ class Fight implements Task {
                     await this.attack(live, true);
                     // Why: this loop owns the bot for the fight, so a sibling BuryBones task only runs in whatever gaps the loop leaves.
                     // Why: this hold is the idle stretch while the giant is worn down, so the tick is free here.
-                    if (BURY_BONES && (await buryOneInFight('Big bones'))) {
+                    if (kit.buryBones && (await buryOneInFight('Big bones'))) {
                         this.bot.countBurial();
                         continue;
                     }
@@ -1114,10 +844,10 @@ class Fight implements Task {
             const now = performance.now();
             if (live && usesSafespot() && !live.targetsMe() && !live.inCombat && !live.snap.totalHealth) {
                 this.skip.set(live.index, now + TAKEN_SKIP_MS);
-                this.targetIdx = this.bot.targetIdx = engagedIdx = null;
+                this.bot.targetIdx = null;
             }
             const candidates = giants.filter(g => inAttackRange(g) && (!usesSafespot() || (this.skip.get(g.index) ?? 0) < now));
-            const target = candidates.sort((a, b) => pickOrder({ targetsMe: a.targetsMe(), x: a.tile().x, distance: a.distance() }, { targetsMe: b.targetsMe(), x: b.tile().x, distance: b.distance() }, usesSafespot()))[0];
+            const target = candidates.sort(compareGiants)[0];
             if (!target) {
                 if (!giants.length) {
                     if (usesSafespot()) await this.waitForGiants(now);
@@ -1128,18 +858,14 @@ class Fight implements Task {
             }
 
             const tierBefore = retreated;
-            if (target.index !== this.targetIdx) {
+            if (target.index !== this.bot.targetIdx) {
                 this.bot.log(`engaging fire giant ${target.index} at ${target.tile().x},${target.tile().z} (d=${target.distance()})`);
             } else {
                 this.bot.log(`giant ${target.index} stalled — re-issuing the attack`);
             }
             if (!(await this.attack(target))) return;
-            this.targetIdx = target.index;
-            this.bot.targetIdx = target.index;
-            engagedIdx = target.index;
-            this.engagedAt = performance.now();
-            this.engagedHealth = -1;
-            await Execution.delayUntil(() => (usesSafespot() && !atSafespot()) || !fieldGiants().some(g => g.index === target.index), 1200);
+            this.hold(target);
+            await Execution.delayUntil(() => (usesSafespot() && !atSafespot()) || !fieldGiants(this.bot).some(g => g.index === target.index), 1200);
             if (usesSafespot() && !atSafespot()) {
                 // Why: a tier switch moves us one tile on purpose, so it is not the giant dragging us and the target is kept.
                 if (retreated !== tierBefore) {
@@ -1148,71 +874,22 @@ class Fight implements Task {
                 }
                 this.skip.set(target.index, now + 8000);
                 this.bot.log(`giant ${target.index} pulled us off the safespot — skipping it for 8s`);
-                this.targetIdx = null;
                 this.bot.targetIdx = null;
-                engagedIdx = null;
                 continue;
             }
         }
     }
 }
 
-export default class FireGiant extends TaskBot {
-    override loopDelay = 600;
-
-    private status = 'starting';
-    private killsTotal = 0;
-    private looted = 0;
-    private buriedTotal = 0;
-    private bankTrips = 0;
-    private startedAt = Date.now();
-    private xpAtStart = 0;
-    private lootCounts = new Map<string, number>();
-    private supplyEmpty = false;
-    private bankEmpty = false;
-
-    died = false;
-    parked = false;
-    targetIdx: number | null = null;
-    private parkReason = '';
-
-    parkFor(reason: string): void {
-        if (this.parked) {
-            return;
-        }
-        this.parked = true;
-        this.parkReason = reason;
-        this.setStatus('parked');
-        this.log(`PARKED: ${reason}`);
-    }
-
+export default class FireGiant extends GiantBot {
     override async onStart(): Promise<void> {
         await waitForPlayerTile();
 
-        STYLE = (this.settings.str('combatStyle', 'melee') as 'melee' | 'mage' | 'range');
-        MELEE_STYLE = parseCombatStyle(this.settings.str('meleeStyle', 'strength'));
-        RANGE_MODE = parseRangeStyle(this.settings.str('rangeStyle', 'rapid'));
-        SPELL = this.settings.str('spell', 'Wind Strike');
-        AMMO = STYLE === 'range' ? rangedItem(this.settings, 'ammo', 'Iron arrow') : '';
-        WEAPON = STYLE === 'mage' ? this.settings.str('staff', 'Staff of air')
-            : STYLE === 'range' ? rangedItem(this.settings, 'bow', 'Maple shortbow') : '';
-        if (STYLE === 'range') AMMO = rangeLoadoutOf(WEAPON, AMMO).projectile;
-        FOOD_NAME = scriptFood(this.settings, 'Lobster');
-
-        PANIC_HP = this.settings.num('panicHp', 25) / 100;
-        RUNES_WITHDRAW = this.settings.num('runesWithdraw', 150);
+        kit.configure(this.settings, DEFAULT_LOOT);
         RUNE_BUFFER = this.settings.num('runeBuffer', 500);
-        AMMO_WITHDRAW = this.settings.num('ammoWithdraw', 500);
-        FOOD_WITHDRAW = this.settings.num('foodWithdraw', 20);
-        LOOT_SET = new Set(configuredLootNames(this.settings.list('loot', DEFAULT_LOOT)));
-        BANK_COMMON = this.settings.bool('bankCommonJunk', true);
-        BURY_BONES = this.settings.bool('buryBones', false);
-        if (BURY_BONES) {
-            LOOT_SET.add('big bones');
-        }
         SAFESPOT = this.settings.tile('safespotTile', DEFAULT_SAFESPOT);
         SAFESPOT_FALLBACK = this.settings.tile('safespotFallbackTile', DEFAULT_SAFESPOT_FALLBACK);
-        engagedIdx = null;
+        this.targetIdx = null;
         retreated = false;
         lastHp = -1;
         MELEE_TILE = this.settings.tile('meleeTile', DEFAULT_MELEE_TILE);
@@ -1232,32 +909,25 @@ export default class FireGiant extends TaskBot {
             }
         });
 
-        this.startedAt = Date.now();
-        this.xpAtStart = XP_SKILLS.reduce((n, sk) => n + Skills.xp(sk), 0);
+        this.beginHunt();
 
-        this.log(`FireGiant — style ${STYLE}${STYLE !== 'melee' ? ` w/ ${WEAPON}` : ''}${STYLE === 'mage' ? ` (${SPELL})` : ''}, food '${FOOD_NAME}' (smart-eat, panic<${Math.round(PANIC_HP * 100)}%), spot ${anchor()}, escape ${TELE.name} tele, bank ${BANK_TILE}${BURY_BONES ? ', burying big bones' : ''}`);
+        this.log(`FireGiant — style ${kit.style}${kit.style !== 'melee' ? ` w/ ${kit.weapon}` : ''}${kit.style === 'mage' ? ` (${kit.spell})` : ''}, food '${kit.foodName}' (smart-eat, panic<${Math.round(kit.panicHp * 100)}%), spot ${anchor()}, escape ${TELE.name} tele, bank ${BANK_TILE}${kit.buryBones ? ', burying big bones' : ''}`);
 
         this.add(
             new Parked(this),
             new ContinueDialog(),
             new Eat(this),
-            new GearEquip(this),
-            new SetAttackStyle(this),
-            new ArmAutocast(this, {
-                enabled: () => STYLE === 'mage',
-                castsLeft,
-                spell: () => SPELL,
-                staff: () => WEAPON,
-                warning: () => `WARNING: could not arm autocast for '${SPELL}' — retrying in ${ASSERT_RETRY_MS / 1000}s (check spell/level/staff).`
-            }),
-            new PanicBank(this),
-            new BuryBones(this),
+            new GearEquip(this, kit, 'merge'),
+            new SetAttackStyle(this, kit),
+            new ArmAutocast(this, kit),
+            new PanicBank(this, kit, bankRoutine),
+            new BuryBones(this, kit),
             new BankRun(this),
             new LootCorpse(this),
             new EnterDungeon(this),
             new WalkToSpot(this),
             new ReturnToSafespot(this),
-            new Fight(this, STYLE !== 'mage' && this.settings.bool('useSpecial', true))
+            new Fight(this, kit.style !== 'mage' && this.settings.bool('useSpecial', true))
         );
 
         checkPrereqs(this);
@@ -1265,8 +935,8 @@ export default class FireGiant extends TaskBot {
 
     override failureEvidence(): Record<string, unknown> {
         return {
-            action: this.status, target: this.targetIdx, style: STYLE, weapon: WEAPON, ammo: ammoLeft(),
-            food: foodCount(), giants: fieldGiants().map(g => ({
+            action: this.status, target: this.targetIdx, style: kit.style, weapon: kit.weapon, ammo: kit.ammoLeft(),
+            food: kit.foodCount(), giants: fieldGiants(this).map(g => ({
                 index: g.index, tile: g.tile(), inRange: inAttackRange(g), inCombat: g.inCombat, targetsMe: g.targetsMe()
             }))
         };
@@ -1279,94 +949,9 @@ export default class FireGiant extends TaskBot {
         return [TARGET.toLowerCase()];
     }
 
-    setStatus(s: string): void {
-        this.status = s;
-    }
-    countKill(): void {
-        this.killsTotal++;
-    }
-    kills(): number {
-        return this.killsTotal;
-    }
-    countLoot(name?: string | null): void {
-        this.looted++;
-        if (name) {
-            this.lootCounts.set(name, (this.lootCounts.get(name) ?? 0) + 1);
-        }
-    }
-    countBurial(): void {
-        this.buriedTotal++;
-    }
-    countBankTrip(): void {
-        this.bankTrips++;
-    }
-    noteSupplyEmpty(v: boolean): void {
-        this.supplyEmpty = v;
-    }
-    supplyKnownEmpty(): boolean {
-        return this.supplyEmpty;
-    }
-    noteBankEmpty(v: boolean): void {
-        this.bankEmpty = v;
-    }
-    bankKnownEmpty(): boolean {
-        return this.bankEmpty;
-    }
-
-    private outlineTarget(ctx: CanvasRenderingContext2D): void {
-        if (this.targetIdx === null) {
-            return;
-        }
-        const box = reader.npcBox(this.targetIdx);
-        if (!box) {
-            return;
-        }
-        ctx.save();
-        ctx.strokeStyle = 'rgba(255, 224, 64, 0.55)';
-        ctx.lineWidth = 1.5;
-        ctx.lineJoin = 'round';
-        const edge = (a: number, b: number): void => {
-            ctx.beginPath();
-            ctx.moveTo(box[a].x, box[a].y);
-            ctx.lineTo(box[b].x, box[b].y);
-            ctx.stroke();
-        };
-        for (let i = 0; i < 4; i++) {
-            edge(i, (i + 1) % 4);
-            edge(4 + i, 4 + ((i + 1) % 4));
-            edge(i, 4 + i);
-        }
-        ctx.restore();
-    }
-
     override onPaint(ctx: CanvasRenderingContext2D): void {
         this.outlineTarget(ctx);
-        const p = Paint.begin(ctx, { dock: 'chatbox', accent: '#e08b5a' });
-        p.title(`FireGiant — ${this.status}`);
-        if (this.parked) {
-            p.text(this.parkReason, '#e0705a');
-        }
-
-        const tab = p.tabs('fg', ['Overview', 'Loot']);
-        if (tab === 'Overview') {
-            const mins = (Date.now() - this.startedAt) / 60_000;
-            const xpGained = XP_SKILLS.reduce((n, s) => n + Skills.xp(s), 0) - this.xpAtStart;
-            const xph = mins > 0.5 ? `${((xpGained / mins) * 60 / 1000).toFixed(1)}k` : '—';
-            p.row(`Runtime: ${fmtDuration(mins)}`, `Kills: ${this.killsTotal}`, `XP/hr: ${xph}`);
-            p.row(`Style: ${STYLE}`, STYLE === 'mage' ? `Casts: ${castsLeft()}${Autocast.armed() ? '' : ' (OFF)'}` : STYLE === 'range' ? `Ammo: ${ammoLeft()}` : `Food: ${foodCount()}`, `Bank trips: ${this.bankTrips}`);
-            p.bar('HP', hpFrac());
-        } else {
-            p.row(`Looted: ${this.looted}`, ...(BURY_BONES ? [`Buried: ${this.buriedTotal}`] : []), `Bank trips: ${this.bankTrips}`);
-            const top = [...this.lootCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
-            if (top.length === 0) {
-                p.text('nothing yet', '#8a919a');
-            }
-            for (let i = 0; i < top.length; i += 2) {
-                p.row(...top.slice(i, i + 2).map(([name, n]) => `${name} × ${n}`));
-            }
-        }
-
-        p.gap();
+        const p = this.paintGiant(ctx, kit, { name: 'FireGiant', tabId: 'fg', accent: '#e08b5a', ammoLabel: 'Ammo' });
         ScriptRunner.paintControls(p);
         p.end();
     }

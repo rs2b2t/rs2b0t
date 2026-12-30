@@ -151,7 +151,7 @@ export async function giveRelicPart(id: number, log: (m: string) => void): Promi
     if (!(await climbToWizard(WATCHTOWER_STAGE.GIVEN_FINGERNAILS, log))) {
         return false;
     }
-    const part = Inventory.items().find(item => item.id === id);
+    const part = Inventory.first(id);
     if (!part) {
         log(`relic part ${id} is not in the pack`);
         return false;
@@ -189,7 +189,7 @@ export async function showCrystalsToWizard(log: (m: string) => void): Promise<bo
     if (!(await climbToWizard(WATCHTOWER_STAGE.MADE_POTION, log))) {
         return false;
     }
-    const crystal = Inventory.items().find(item => item.id === WT_ITEM.CRYSTAL1.id);
+    const crystal = Inventory.first(WT_ITEM.CRYSTAL1.id);
     const wizard = Npcs.query().name(WT_NPC.WIZARD).nearest();
     if (!crystal || !wizard || !(await crystal.useOn(wizard))) {
         return false;
@@ -213,7 +213,7 @@ export async function pullLever(log: (m: string) => void): Promise<boolean> {
 }
 
 export async function readSpellScroll(log: (m: string) => void): Promise<boolean> {
-    const scroll = Inventory.items().find(item => item.id === WT_ITEM.WATCHTOWER_SPELL.id);
+    const scroll = Inventory.first(WT_ITEM.WATCHTOWER_SPELL.id);
     if (!scroll) {
         return true;
     }

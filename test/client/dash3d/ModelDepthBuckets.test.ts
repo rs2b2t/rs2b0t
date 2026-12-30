@@ -147,3 +147,17 @@ for (const priority of [0, 10, 11]) {
         }
     });
 }
+
+test('a failed priority face does not pull the next face ahead of its depth group', () => {
+    const model = triangles(4);
+    model.facePriority = Int32Array.of(10, 10, 1, 11);
+    model.pointZ!.set([20, 20, 20, 1, 1, 1, 9, 9, 9, 7, 7, 7]);
+    model.calcBoundingCylinder();
+    const faces: number[] = [];
+    model['render3'] = face => {
+        faces.push(face);
+        if (face === 0) throw new Error('invalid face');
+    };
+    model.objRender(0, 0, 0, 0, 0, 0, 512);
+    expect(faces).toEqual([0, 2, 1, 3]);
+});

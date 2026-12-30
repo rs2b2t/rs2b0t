@@ -1,4 +1,4 @@
-import { normalizeJournal as normalize } from '../../journalText.js';
+import { matchJournal, normalizeJournal as normalize } from '../../journalText.js';
 // docs/reference/quest-engine.md#quest-state
 import { actions, reader } from '../../../../../adapter/ClientAdapter.js';
 import { Execution } from '../../../../execution/Execution.js';
@@ -31,16 +31,7 @@ const STAGE_LINES: readonly [string, number][] = [
 ];
 
 export function parsePrinceJournal(lines: readonly string[] | string): QuestProgress | undefined {
-    const text = normalize(lines);
-    if (text.length === 0) {
-        return undefined;
-    }
-    for (const [needle, stage] of STAGE_LINES) {
-        if (text.includes(needle)) {
-            return { stage, flags: new Set() };
-        }
-    }
-    return undefined;
+    return matchJournal(normalize(lines), STAGE_LINES);
 }
 
 export async function readPrinceProgress(): Promise<QuestProgress | undefined> {

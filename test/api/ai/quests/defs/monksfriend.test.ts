@@ -1,4 +1,4 @@
-import { customName, itemCounts, nameCounts } from '../../../../lib/questSteps.js';
+import { customName } from '../../../../lib/questSteps.js';
 import { describe, expect, test } from 'bun:test';
 
 import {
@@ -9,6 +9,7 @@ import {
     parseMonksFriendJournal
 } from '#/bot/api/ai/quests/defs/monksfriend.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import { progressSnapshot, type ProgressSnapshotOptions } from './progress-snapshot.fixture.js';
 
 // Pages built from content/scripts/quests/quest_drunkmonk/scripts/drunkmonk_journal.rs2.
 const NOT_STARTED =
@@ -45,30 +46,8 @@ const COMPLETE =
     + '||@str@I found Brother Cedric in the forest south of Ardougne. I|@str@sobered him up and I helped him fix his cart.||'
     + '@str@I had a party with the Monks. There were party balloons|@str@and we danced the night away!||@red@QUEST COMPLETE!';
 
-interface SnapshotOptions {
-    journal?: QuestSnapshot['journal'];
-    stage?: number | undefined;
-    inv?: string[];
-    invIds?: number[];
-    bank?: string[];
-    bankKnown?: boolean;
-}
-
-function snap(options: SnapshotOptions = {}): QuestSnapshot {
-    const stage = 'stage' in options ? options.stage : MF_STAGE.NOT_STARTED;
-    return {
-        journal: options.journal ?? 'inProgress',
-        inv: nameCounts(options.inv ?? []),
-        invIds: itemCounts(options.invIds ?? []),
-        worn: new Set(),
-        noProgress: 0,
-        bankCoins: 2_000_000,
-        stage,
-        progress: stage === undefined ? undefined : { stage, flags: new Set() },
-        bank: nameCounts(options.bank ?? []),
-        bankKnown: options.bankKnown ?? true,
-        freeSlots: 28
-    };
+function snap(options: ProgressSnapshotOptions = {}): QuestSnapshot {
+    return progressSnapshot(options, 'stage' in options ? options.stage : MF_STAGE.NOT_STARTED);
 }
 
 function talkTo(step: QuestStep): string | null {

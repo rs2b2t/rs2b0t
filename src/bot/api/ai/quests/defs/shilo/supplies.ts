@@ -1,4 +1,5 @@
 import { customStep, waitStep } from '../../engine/questSteps.js';
+import { heldId as carriedId } from '../../exec/prompts.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { WILDERNESS_ZONES } from '../../../../../event/webwalk/wilderness.js';
@@ -68,10 +69,6 @@ async function buyKit(wanted: readonly { item: ShiloItem; qty: number }[], log: 
     }
     await Shop.close();
     return bought > 0;
-}
-
-function carriedId(id: number): number {
-    return Inventory.items().filter(entry => entry.id === id).reduce((sum, entry) => sum + entry.count, 0);
 }
 
 /** The engine's `buy` step falls back to a bank trip when short of coin and Karamja has none, so the purse is filled at Ardougne before crossing. */
@@ -158,8 +155,8 @@ export function sourceLitCandle(snap: QuestSnapshot, need: readonly ShiloItem[] 
 }
 
 export async function lightCandle(log: (m: string) => void): Promise<boolean> {
-    const candle = Inventory.items().find(item => item.id === SV_ITEM.CANDLE.id);
-    const tinderbox = Inventory.items().find(item => item.id === SV_ITEM.TINDERBOX.id);
+    const candle = Inventory.first(SV_ITEM.CANDLE.id);
+    const tinderbox = Inventory.first(SV_ITEM.TINDERBOX.id);
     if (!candle || !tinderbox) {
         log('no candle or tinderbox to light with');
         return false;
@@ -192,7 +189,7 @@ async function smithBronzeWire(log: (m: string) => void): Promise<boolean> {
     if (!(await Traversal.walkResilient(SV_TILE.ANVIL, { radius: 2, attempts: 3, timeoutMs: 120_000, log }))) {
         return false;
     }
-    const bar = Inventory.items().find(item => item.id === SV_ITEM.BRONZE_BAR.id);
+    const bar = Inventory.first(SV_ITEM.BRONZE_BAR.id);
     const anvil = Locs.query().name('Anvil').within(8).nearest();
     if (!bar || !anvil) {
         log('no bronze bar in the pack, or no anvil in range at Tai Bwo Wannai');
@@ -232,7 +229,7 @@ export function sourceBones(snap: QuestSnapshot, want: number): QuestStep | null
 }
 
 export async function gatherBones(want: number, log: (m: string) => void): Promise<boolean> {
-    const carried = (): number => Inventory.items().filter(item => item.id === SV_ITEM.BONES.id).reduce((n, i) => n + i.count, 0);
+    const carried = () => carriedId(SV_ITEM.BONES.id);
     for (const spawn of BONE_SPAWNS) {
         if (carried() >= want) {
             return true;

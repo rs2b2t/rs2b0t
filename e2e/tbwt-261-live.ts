@@ -9,29 +9,22 @@
 //   HEADED=1 bun e2e/tbwt-261-live.ts --stage 3 --lubufu 31 --tiadeche 4 --tamayu 3 --flags 480   # the killing hunt
 //   HEADED=1 bun e2e/tbwt-261-live.ts --stage 3 --lubufu 31 --tiadeche 4 --tamayu 4 --at 2764,2976,0   # Tinsay
 //   HEADED=1 bun e2e/tbwt-261-live.ts --stage 3 --lubufu 31 --tiadeche 4 --no-spear --at 2844,3042,0   # the Jogre spear hunt
-import { parseQuestArgs, type QuestArgs } from './lib/questArgs.js';
-import { printQuestLogs, teleportToQuestStart } from './lib/questHarness.js';
+import type { WorldTile as Tile } from '../src/bot/adapter/ClientAdapter.js';
+import { parseQuestArgs, parseQuestTile, type QuestArgs } from './lib/questArgs.js';
+import { openQuestPage, printQuestLogs, questSnapshot, setCombatQuestStats, teleportToQuestStart } from './lib/questHarness.js';
+import { questQueue } from './lib/questWatch.js';
 
-import type { Page } from 'playwright-core';
-
-import { deploySharedBundles, fail, launchBrowser, logBotConsole } from './lib/harness.js';
+import { deploySharedBundles, fail, launchBrowser } from './lib/harness.js';
 import {
     cheatQuiet,
     clearChatDialogs,
     clearMainModal,
     getServerVarQuiet,
-    mainlandAccount,
     relog,
     seedItemsToBank,
     startScript,
     type BankSeedItem
 } from './tutorial/harness.js';
-
-interface Tile {
-    x: number;
-    z: number;
-    level: number;
-}
 
 interface Args extends QuestArgs {
     lubufu: number;
@@ -46,14 +39,6 @@ interface Args extends QuestArgs {
     packed: boolean;
     /** Seed no spear at all, so the Tamayu leg has to hunt Jogres for one. */
     noSpear: boolean;
-}
-
-function parseTile(s: string): Tile {
-    const [x, z, level] = s.split(',').map(Number);
-    if ([x, z, level].some(n => !Number.isFinite(n))) {
-        throw new Error(`bad tile '${s}' — want x,z,level`);
-    }
-    return { x: x!, z: z!, level: level! };
 }
 
 const args = parseQuestArgs<Args>(process.argv.slice(2), {
@@ -86,7 +71,7 @@ const args = parseQuestArgs<Args>(process.argv.slice(2), {
         '--tamayu': value => ({ tamayu: Number(value) }),
         '--flags': value => ({ flags: Number(value) }),
         '--skills': value => ({ skills: Number(value) }),
-        '--at': value => ({ at: parseTile(value) })
+        '--at': value => ({ at: parseQuestTile(value) })
     }
 });
 
@@ -97,13 +82,6 @@ const TAI_BWO_WANNAI: Tile = { x: 2780, z: 3087, level: 0 };
 const JUNGLE_POTION_COMPLETE = 12;
 /** `^tbwt_complete`, the value the quest ends on. */
 const TBWT_COMPLETE = 6;
-
-/** `::setstat` writes the level directly, so unlike `::advancestat` it pops no level-up dialog to swallow the next command. */
-const SKILLS = [
-    'attack', 'strength', 'defence', 'hitpoints', 'ranged', 'prayer', 'magic',
-    'agility', 'thieving', 'herblore', 'crafting', 'mining', 'smithing',
-    'fishing', 'cooking', 'firemaking', 'woodcutting', 'runecraft', 'fletching'
-];
 
 /**
  * Coins, food, the ranged kit, and the items no shop on Karamja sells.
@@ -157,61 +135,15 @@ function startTile(): Tile {
     return args.stage === 0 ? ARDOUGNE_WEST_BANK : TAI_BWO_WANNAI;
 }
 
-interface Snapshot {
-    pos: Tile | null;
-    status: string;
-    qp: number;
-    runner: string;
-    modal: { main: number; chat: number };
-    logs: { time: number; level: string; msg: string }[];
-}
-
-async function snapshot(page: Page): Promise<Snapshot> {
-    return page.evaluate(quest => {
-        const g = globalThis as never as {
-            __rs2b0t: {
-                reader: {
-                    worldTile(): { x: number; z: number; level: number } | null;
-                    modals(): { main: number; chat: number };
-                };
-                Quests: { status(n: string): string; points(): number };
-            };
-            rs2b0t: { runner: { state: string; ctx?: { log?: { time: number; level: string; msg: string }[] } } };
-        };
-        const ring = g.rs2b0t.runner.ctx?.log ?? [];
-        return {
-            pos: g.__rs2b0t.reader.worldTile(),
-            status: g.__rs2b0t.Quests.status(quest),
-            qp: g.__rs2b0t.Quests.points(),
-            runner: g.rs2b0t.runner.state,
-            // A main modal nobody closed refuses every talk in silence and blanks every journal read.
-            modal: g.__rs2b0t.reader.modals(),
-            logs: ring.slice(-80).map(l => ({ time: l.time, level: l.level, msg: l.msg }))
-        };
-    }, QUEST);
-}
-
 if (args.deploy) {
     deploySharedBundles(args.base);
 }
 
 const browser = await launchBrowser({ swiftshader: true });
 try {
-    const page = await browser.newPage();
-    const t0 = Date.now();
-    logBotConsole(page, t0);
+    const { page, t0 } = await openQuestPage(browser, args, { showSpeed: true });
 
-    await mainlandAccount(page, args.base, args.user);
-    console.log(`mainland-ready as '${args.user}'`);
-
-    await cheatQuiet(page, `speed ${args.tickMs}`);
-    console.log(`tick rate: ${args.tickMs}ms (${(600 / args.tickMs).toFixed(1)}x)`);
-
-    for (const skill of SKILLS) {
-        await cheatQuiet(page, `setstat ${skill} ${args.skills}`);
-    }
-    await clearChatDialogs(page, 'post-setstat dialog(s)');
-    console.log(`skills → ${args.skills}`);
+    await setCombatQuestStats(page, args.skills);
 
     const seed = bankSeed();
     console.log(`seeding ${seed.length} item type(s) into the Ardougne west bank`);
@@ -277,18 +209,12 @@ try {
     const deadline = Date.now() + args.minutes * 60_000;
     let lastLogTime = 0;
     let reached = args.stage;
-    let queueChecked = false;
+    const checkQueue = questQueue(QUEST, () => `the deployed bundle has no ${QUEST} — another worktree deployed over it; rerun this harness`);
     while (Date.now() < deadline) {
-        const last = await snapshot(page);
+        const last = await questSnapshot(page, QUEST, true);
         // Why: one engine serves every worktree, so a concurrent session's deploy replaces this
         // bundle inside the boot window, and the queue line is the first place it shows.
-        const queue = last.logs.find(l => l.msg.startsWith('AIOQuester — queue:'));
-        if (!queueChecked && queue) {
-            queueChecked = true;
-            if (!queue.msg.includes(QUEST)) {
-                fail(`the deployed bundle has no ${QUEST} — another worktree deployed over it; rerun this harness`);
-            }
-        }
+        checkQueue(last.logs);
         const stage = (await getServerVarQuiet(page, 'tbwt_main')) ?? -1;
         reached = Math.max(reached, stage);
         const t = Math.round((Date.now() - t0) / 1000);
@@ -296,7 +222,7 @@ try {
             `  t=${t}s pos=${last.pos ? `${last.pos.x},${last.pos.z},${last.pos.level}` : '?'}`
             + ` tbwt=${stage} tiadeche=${await getServerVarQuiet(page, 'tbwt_tiadeche')}`
             + ` journal=${last.status} qp=${last.qp} runner=${last.runner}`
-            + (last.modal.main === -1 ? '' : ` MAIN-MODAL=${last.modal.main}`)
+            + (last.modal && last.modal.main !== -1 ? ` MAIN-MODAL=${last.modal.main}` : '')
         );
         lastLogTime = printQuestLogs(last.logs, lastLogTime, t0);
 

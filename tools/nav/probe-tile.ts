@@ -1,38 +1,11 @@
-import { readCollisionPack } from '../lib/readCollisionPack.js';
-import doorsJson from '../../src/bot/event/webwalk/data/doors.json';
-import transportsJson from '../../src/bot/event/webwalk/data/transports.json';
-import stairsJson from '../../src/bot/event/webwalk/data/stairEdges.json';
-import { PathFinder, type DoorEdgeData, type NavPoint } from '../../src/bot/event/webwalk/PathFinder.js';
+import type { NavPoint } from '#/bot/event/webwalk/PathFinder.js';
+import { rawFinder, flood, nodeId } from './probe.js';
 import { WT_CAVES, WT_NIGHTSHADE, WT_TILE } from '../../src/bot/api/ai/quests/defs/watchtower/areas.js';
 import { ARDOUGNE_ADVENTURER, MAGIC_GUILD, OGRE_HERBLORE } from '../../src/bot/api/ai/quests/defs/watchtower/supplies.js';
 
 const SHOPS = { adventurer: ARDOUGNE_ADVENTURER, magicGuild: MAGIC_GUILD, ogreHerblore: OGRE_HERBLORE };
 
-const finder = new PathFinder(readCollisionPack('out/collision.lcnav.gz'));
-finder.addEdges(doorsJson as DoorEdgeData[], transportsJson as never, stairsJson);
-
-const DX = [0, 1, 0, -1, 1, 1, -1, -1];
-const DZ = [1, 0, -1, 0, 1, -1, -1, 1];
-const nodeId = (x: number, z: number, l: number) => (l << 28) | (x << 14) | z;
-const edges: Map<number, { to: number }[]> = (finder as unknown as { edges: Map<number, { to: number }[]> }).edges;
-
-function flood(p: NavPoint): Set<number> {
-    const seen = new Set<number>();
-    const stack = [nodeId(p.x, p.z, p.level)];
-    seen.add(stack[0]);
-    while (stack.length) {
-        const cur = stack.pop()!;
-        const x = (cur >> 14) & 0x3fff, z = cur & 0x3fff, level = (cur >> 28) & 0x3;
-        const mask = finder.exitMask(x, z, level);
-        for (let d = 0; d < 8; d++) {
-            if ((mask & (1 << d)) === 0) continue;
-            const n = nodeId(x + DX[d], z + DZ[d], level);
-            if (!seen.has(n)) { seen.add(n); stack.push(n); }
-        }
-        for (const e of edges.get(cur) ?? []) if (!seen.has(e.to)) { seen.add(e.to); stack.push(e.to); }
-    }
-    return seen;
-}
+const finder = rawFinder();
 
 const REGIONS: [string, NavPoint][] = [
     ['MAIN', { x: 2612, z: 3092, level: 0 }],
@@ -45,7 +18,7 @@ const REGIONS: [string, NavPoint][] = [
     // Each skavid cave is its own sealed room; nothing walks between them.
     ...WT_CAVES.map(cave => [`cave${cave.index}`, cave.landing as NavPoint] as [string, NavPoint])
 ];
-const comps = REGIONS.map(([name, seed]) => ({ name, seed, set: flood(seed) }));
+const comps = REGIONS.map(([name, seed]) => ({ name, seed, set: flood(finder, seed) }));
 const regionOf = (p: NavPoint): string => comps.find(c => c.set.has(nodeId(p.x, p.z, p.level)))?.name ?? '???';
 
 const stands: [string, NavPoint][] = [];

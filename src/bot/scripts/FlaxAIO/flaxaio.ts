@@ -8,7 +8,7 @@ import { ScriptRunner } from '../../runtime/ScriptRunner.js';
 import type { SettingsSchema } from '../../runtime/Settings.js';
 import { fmtDuration } from '../../paint/paintLogic.js';
 import { BankTask } from './banking.js';
-import { EscapeFlaxTrap, GoToFieldTask, PickTask } from './picking.js';
+import { EscapeFlaxTrap, GoToFieldTask, PickTask } from '../../api/acquisition/flaxTasks.js';
 import { AscendTask, DescendTask, SpinTask } from './spinning.js';
 
 // Why: these are Seers-village layout constants rather than player choices. A future "location" preset would swap the set at once.

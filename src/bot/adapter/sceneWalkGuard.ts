@@ -1,4 +1,4 @@
-import { MiniMenuAction } from '#/client/shell/MiniMenuAction.js';
+import { MiniMenuAction, NPC_OPS, PLAYER_OPS, LOC_OPS, OBJ_OPS } from '#/client/shell/MiniMenuAction.js';
 import { LocShape } from '#/client/dash3d/LocShape.js';
 import type { RawClient } from './RawClient.js';
 
@@ -24,19 +24,19 @@ export function walkAllowed(lx: number, lz: number, interaction: boolean): boole
 }
 
 const locOps = new Set<number>([
-    MiniMenuAction.OP_LOC1, MiniMenuAction.OP_LOC2, MiniMenuAction.OP_LOC3, MiniMenuAction.OP_LOC4, MiniMenuAction.OP_LOC5,
+    ...LOC_OPS,
     MiniMenuAction.USEHELD_ONLOC, MiniMenuAction.TGT_LOC
 ]);
 const objOps = new Set<number>([
-    MiniMenuAction.OP_OBJ1, MiniMenuAction.OP_OBJ2, MiniMenuAction.OP_OBJ3, MiniMenuAction.OP_OBJ4, MiniMenuAction.OP_OBJ5,
+    ...OBJ_OPS,
     MiniMenuAction.USEHELD_ONOBJ, MiniMenuAction.TGT_OBJ
 ]);
 const npcOps = new Set<number>([
-    MiniMenuAction.OP_NPC1, MiniMenuAction.OP_NPC2, MiniMenuAction.OP_NPC3, MiniMenuAction.OP_NPC4, MiniMenuAction.OP_NPC5,
+    ...NPC_OPS,
     MiniMenuAction.USEHELD_ONNPC, MiniMenuAction.TGT_NPC
 ]);
 const playerOps = new Set<number>([
-    MiniMenuAction.OP_PLAYER1, MiniMenuAction.OP_PLAYER2, MiniMenuAction.OP_PLAYER3, MiniMenuAction.OP_PLAYER4, MiniMenuAction.OP_PLAYER5,
+    ...PLAYER_OPS,
     MiniMenuAction.USEHELD_ONPLAYER, MiniMenuAction.TGT_PLAYER
 ]);
 

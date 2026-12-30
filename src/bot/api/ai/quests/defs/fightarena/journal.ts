@@ -1,6 +1,5 @@
-import { Modals } from '../../../../ui/widgets/Modals.js';
+import { readQuestJournal } from '../../journalReader.js';
 import { normalizeJournal } from '../../journalText.js';
-import { Quests } from '../../../../ui/questlog/Quests.js';
 
 export const FIGHT_ARENA_QUEST = 'Fight Arena';
 
@@ -62,23 +61,7 @@ export function resetFightArenaStage(): void {
 
 /** The stage, read from the quest list colour and the journal scroll. */
 export async function readFightArenaStage(): Promise<number | undefined> {
-    const status = Quests.status(FIGHT_ARENA_QUEST);
-    if (status === 'complete') {
-        lastRead = FA_STAGE.COMPLETE;
-        return FA_STAGE.COMPLETE;
-    }
-    if (status === 'notStarted') {
-        lastRead = FA_STAGE.NOT_STARTED;
-        return FA_STAGE.NOT_STARTED;
-    }
-    if (status !== 'inProgress') {
-        return lastRead;
-    }
-    const stage = parseFightArenaJournal(await Quests.journal(FIGHT_ARENA_QUEST));
-    await Modals.closeIfOpen();
-    if (stage !== undefined) {
-        lastRead = stage;
-        return stage;
-    }
+    const result = await readQuestJournal(FIGHT_ARENA_QUEST, FA_STAGE, parseFightArenaJournal, stage => stage);
+    if (result !== undefined) lastRead = result;
     return lastRead;
 }

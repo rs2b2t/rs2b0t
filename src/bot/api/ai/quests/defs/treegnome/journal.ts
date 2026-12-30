@@ -1,5 +1,5 @@
 import { questProgressAt, readQuestJournal } from '../../journalReader.js';
-import { normalizeJournal as normalize } from '../../journalText.js';
+import { matchJournal, normalizeJournal as normalize } from '../../journalText.js';
 import type { QuestProgress } from '../../engine/types.js';
 
 /** `quest_tree.constant`, plus `^tree_complete` from `general/configs/quest.constant`. */
@@ -33,9 +33,7 @@ const STAGE_LINES: readonly [string, number][] = [
 ];
 
 export function parseTreeGnomeJournal(lines: readonly string[] | string): QuestProgress | undefined {
-    const text = normalize(lines);
-    const hit = STAGE_LINES.find(([needle]) => text.includes(needle));
-    return hit === undefined ? undefined : { stage: hit[1], flags: new Set() };
+    return matchJournal(normalize(lines), STAGE_LINES);
 }
 
 export function readTreeGnomeProgress(): Promise<QuestProgress | undefined> {

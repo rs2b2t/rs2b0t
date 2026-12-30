@@ -1,9 +1,6 @@
 import { Game } from '../../../../game/Game.js';
-import { Locs, type Loc } from '../../../../locs/Locs.js';
-import { Reach } from '../../../../walking/Reach.js';
-import { Traversal } from '../../../../walking/Traversal.js';
 import type Tile from '../../../../../geometry/Tile.js';
-import { talkStrict } from '../../exec/primitives.js';
+import { locById, talkAt, walkTo } from '../../exec/legs.js';
 import { driveUntil, promptLoc, settleScene } from '../../exec/prompts.js';
 import { BIO_ITEM, BIO_LOC, BIO_NPC, BIO_TILE, bioArea, type BioArea } from './areas.js';
 import { wear } from './gear.js';
@@ -15,19 +12,7 @@ export function area(): BioArea {
     return bioArea(Game.tile());
 }
 
-export function locById(ids: readonly number[] | number, op: string | null, within = 10): Loc | null {
-    const wanted = new Set(typeof ids === 'number' ? [ids] : ids);
-    const base = Locs.query().where(loc => wanted.has(loc.id));
-    return (op === null ? base : base.action(op)).within(within).nearest();
-}
-
-export async function walkTo(to: Tile, radius: number, log: (m: string) => void): Promise<boolean> {
-    const here = Game.tile();
-    if (here && here.level === to.level && to.distanceTo(here) <= radius) {
-        return true;
-    }
-    return Traversal.walkResilient(to, { radius, attempts: 3, timeoutMs: 180_000, log });
-}
+export { locById, talkAt, walkTo };
 
 // Why: Both wall crossings require completing an `if_close`/`mes`/`p_delay` chain before `p_teleport` runs.
 async function arrive(
@@ -41,24 +26,6 @@ async function arrive(
         await settleScene();
     }
     return landed;
-}
-
-export async function talkAt(
-    npc: string,
-    near: Tile,
-    prefer: string[],
-    log: (m: string) => void,
-    radius = 2
-): Promise<boolean> {
-    if (!(await walkTo(near, radius, log))) {
-        return false;
-    }
-    await settleScene();
-    if ((await Reach.npcDialog({ name: npc, near, log })) !== 'done') {
-        log(`no dialogue with ${npc} near (${near.x},${near.z})`);
-        return false;
-    }
-    return talkStrict(npc, prefer, log);
 }
 
 // Why: Omart's answer is 5 `if_close`/`mes`/`p_delay` beats before the crossing choice, each leaving the chat modal shut, which `talkStrict` reads as the end and returns on, so the arrival poll drives the choice.

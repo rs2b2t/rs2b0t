@@ -1,5 +1,5 @@
+import { questProgressAt, readQuestJournal } from '../journalReader.js';
 import { customStep as custom, journalStep, waitStep } from '../engine/questSteps.js';
-import { Modals } from '../../../ui/widgets/Modals.js';
 import { normalizeJournal as normalize } from '../journalText.js';
 // docs/QUESTS.md
 import Tile from '../../../../geometry/Tile.js';
@@ -122,20 +122,8 @@ export function parseHazeelJournal(lines: readonly string[] | string): QuestProg
     return { stage: hit[1], flags: new Set(hit[2] ? [EVIL] : []) };
 }
 
-export async function readHazeelProgress(): Promise<QuestProgress | undefined> {
-    const status = Quests.status(QUEST);
-    if (status === 'complete') {
-        return { stage: HC_STAGE.COMPLETE, flags: new Set() };
-    }
-    if (status === 'notStarted') {
-        return { stage: HC_STAGE.NOT_STARTED, flags: new Set() };
-    }
-    if (status !== 'inProgress') {
-        return undefined;
-    }
-    const progress = parseHazeelJournal(await Quests.journal(QUEST));
-    await Modals.closeIfOpen();
-    return progress;
+export function readHazeelProgress(): Promise<QuestProgress | undefined> {
+    return readQuestJournal(QUEST, HC_STAGE, parseHazeelJournal, questProgressAt);
 }
 
 // Why: both boxes are the walkable components from the baked collision pack, since the 4 sewer islands and the mansion cellar share the mapsquare.

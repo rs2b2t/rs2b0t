@@ -43,3 +43,9 @@ export function parseQuestArgs<T extends QuestArgs & { food?: string; stats?: nu
     }
     return args;
 }
+
+export function parseQuestTile(value: string) {
+    const [x, z, level] = value.split(',').map(Number);
+    if ([x, z, level].some(n => !Number.isFinite(n))) throw new Error(`bad tile '${value}', want x,z,level`);
+    return { x, z, level };
+}

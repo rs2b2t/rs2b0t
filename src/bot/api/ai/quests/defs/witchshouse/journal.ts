@@ -1,5 +1,5 @@
 import { questProgressAt, readQuestJournal } from '../../journalReader.js';
-import { normalizeJournal } from '../../journalText.js';
+import { matchJournal, normalizeJournal } from '../../journalText.js';
 import type { QuestProgress } from '../../engine/types.js';
 import { WITCHS_HOUSE_QUEST } from './areas.js';
 
@@ -34,9 +34,7 @@ const STAGES: readonly [string, number][] = [
  * @see Server content ball_journal.rs2
  */
 export function parseWitchsHouseJournal(lines: readonly string[] | string): QuestProgress | undefined {
-    const text = normalize(lines);
-    const hit = STAGES.find(([needle]) => text.includes(needle));
-    return hit ? { stage: hit[1], flags: new Set<string>() } : undefined;
+    return matchJournal(normalize(lines), STAGES);
 }
 
 // Why: `witch.rs2` can reset the varp from 3 to 1, so do not retain a later cached stage.

@@ -1,3 +1,4 @@
+import { heldId } from './prompts.js';
 import { afterDialogueAction } from './primitives.js';
 // Default AIOQuester "need quest money" route: pickpocket Men, heal with Kebabs.
 // Why: the anchors match the Waterfall and Goblin Diplomacy funding legs, the Al Kharid Man stands next to the kebab shop, and the Varrock Man is used only to afford the 10 gp toll.
@@ -28,6 +29,17 @@ const FUNDING_STALL_MS = 120_000;
 const FUNDING_REGEN_WAIT_MS = 60_000;
 const KEBAB = 'Kebab';
 
+type Log = (m: string) => void;
+
+interface FundingPlan {
+    label: string;
+    coins: () => number;
+    restoreHealth: (canBuyKebabs: boolean, log: Log) => Promise<boolean>;
+    retryRefused?: boolean;
+    inArea?: typeof inAlKharidRegion;
+    tollPaid?: typeof eastOfAlKharidGate;
+}
+
 export function inAlKharidFundingArea(tile: ReturnType<typeof Game.tile>): boolean {
     // Town proper around the Man + kebab shop; Shantay Pass (z 3116 to 3124) is excluded.
     return tile !== null
@@ -46,7 +58,7 @@ function fundingMan(anchor: Tile) {
         .nearest();
 }
 
-async function reachFundingMan(anchor: Tile, log: (m: string) => void): Promise<boolean> {
+async function reachFundingMan(anchor: Tile, log: Log): Promise<boolean> {
     if (EventSignal.pending()) return false;
     if (!(await Traversal.walkResilient(anchor, { radius: 6, attempts: 4, timeoutMs: 180_000, log }))) {
         return false;
@@ -67,7 +79,7 @@ async function clearFundingDialog(): Promise<boolean> {
     return !EventSignal.pending();
 }
 
-async function pickpocketFundingMan(anchor: Tile, log: (m: string) => void): Promise<boolean> {
+async function pickpocketFundingMan(anchor: Tile, log: Log, { coins, retryRefused }: FundingPlan): Promise<boolean> {
     if (EventSignal.pending()) return false;
     let man = fundingMan(anchor);
     if (!man) {
@@ -76,15 +88,16 @@ async function pickpocketFundingMan(anchor: Tile, log: (m: string) => void): Pro
     }
     if (!man || EventSignal.pending()) return false;
 
-    const coinsBefore = Inventory.count('Coins');
+    const coinsBefore = coins();
     const xpBefore = Skills.xp('thieving');
     const hpBefore = Skills.effective('hitpoints');
     if (!(await man.interact('Pickpocket'))) {
+        if (!retryRefused) return false;
         await Execution.delayTicks(2);
         return true;
     }
     const resolved = await Execution.delayUntil(
-        () => Inventory.count('Coins') > coinsBefore
+        () => coins() > coinsBefore
             || Skills.xp('thieving') > xpBefore
             || Skills.effective('hitpoints') < hpBefore
             || ChatDialog.canContinue()
@@ -106,7 +119,7 @@ async function pickpocketFundingMan(anchor: Tile, log: (m: string) => void): Pro
 }
 
 /** Buy one Kebab from the Al Kharid seller (exact "Yes please." dialogue). */
-async function buyKebab(log: (m: string) => void): Promise<boolean> {
+async function buyKebab(log: Log, count: () => number): Promise<boolean> {
     if (EventSignal.pending()) return false;
     if (!(await Traversal.walkResilient(KEBAB_SELLER, { radius: 2, attempts: 3, timeoutMs: 60_000, log }))) {
         return false;
@@ -116,11 +129,11 @@ async function buyKebab(log: (m: string) => void): Promise<boolean> {
         log(`no talkable Kebab seller near (${KEBAB_SELLER.x},${KEBAB_SELLER.z})`);
         return false;
     }
-    const before = Inventory.count(KEBAB);
+    const before = count();
     if (!(await seller.interact('Talk-to'))) return false;
     for (let step = 0; step < 40; step++) {
         if (EventSignal.pending()) return false;
-        if (Inventory.count(KEBAB) > before) return true;
+        if (count() > before) return true;
         if (ChatDialog.canContinue()) {
             await afterDialogueAction(await ChatDialog.continue(), 1);
             continue;
@@ -142,22 +155,24 @@ async function buyKebab(log: (m: string) => void): Promise<boolean> {
     return false;
 }
 
-async function eatFundingKebab(): Promise<boolean> {
-    const kebab = Inventory.items().find(i => i.name?.toLowerCase() === KEBAB.toLowerCase());
+export async function buyAndEatKebab(log: Log, id?: number): Promise<boolean> {
+    const count = () => id === undefined ? Inventory.count(KEBAB) : heldId(id);
+    if (!(await buyKebab(log, count))) return false;
+    const kebab = Inventory.first(id ?? KEBAB);
     if (!kebab) return false;
-    const before = Inventory.count(KEBAB);
+    const before = count();
     if (!(await kebab.interact('Eat'))) return false;
-    return Execution.delayUntil(() => Inventory.count(KEBAB) < before, 5000);
+    return Execution.delayUntil(() => count() < before, 5000);
 }
 
-async function restoreFundingHealth(canBuyKebabs: boolean, log: (m: string) => void): Promise<boolean> {
+async function restoreFundingHealth(canBuyKebabs: boolean, log: Log): Promise<boolean> {
     while (Skills.effective('hitpoints') < SAFE_PICKPOCKET_HP) {
         if (EventSignal.pending()) return false;
         await Sustain.run();
         if (EventSignal.pending()) return false;
         if (Skills.effective('hitpoints') >= SAFE_PICKPOCKET_HP) continue;
         if (canBuyKebabs && Inventory.count('Coins') > 0) {
-            if (!(await buyKebab(log)) || !(await eatFundingKebab())) return false;
+            if (!(await buyAndEatKebab(log))) return false;
             continue;
         }
         log(`waiting up to ${FUNDING_REGEN_WAIT_MS / 1000}s for ${SAFE_PICKPOCKET_HP} HP before another Man pickpocket`);
@@ -173,26 +188,28 @@ async function restoreFundingHealth(canBuyKebabs: boolean, log: (m: string) => v
     return true;
 }
 
-async function farmFundingCoins(
+export async function farmFundingCoins(
     anchor: Tile,
     target: number,
-    canBuyKebabs: boolean,
-    log: (m: string) => void,
-    label: string
+    log: Log,
+    plan: FundingPlan,
+    thievingTarget?: number
 ): Promise<boolean> {
+    const { coins, restoreHealth, label } = plan;
+    const canBuyKebabs = anchor.equals(AL_KHARID_FUNDING_MAN);
     if (!(await reachFundingMan(anchor, log))) return false;
-    let reportedHundreds = Math.floor(Inventory.count('Coins') / 100);
+    let reportedHundreds = Math.floor(coins() / 100);
     let lastEvidenceAt = performance.now();
-    while (Inventory.count('Coins') < target) {
+    while (coins() < target || (thievingTarget !== undefined && Skills.level('thieving') < thievingTarget)) {
         if (EventSignal.pending()) return false;
-        const coinsBefore = Inventory.count('Coins');
+        const coinsBefore = coins();
         const xpBefore = Skills.xp('thieving');
         const hpBefore = Skills.effective('hitpoints');
-        if (!(await restoreFundingHealth(canBuyKebabs, log))) return false;
-        if (!(await pickpocketFundingMan(anchor, log))) return false;
+        if (!(await restoreHealth(canBuyKebabs, log))) return false;
+        if (!(await pickpocketFundingMan(anchor, log, plan))) return false;
         if (EventSignal.pending()) return false;
         if (
-            Inventory.count('Coins') !== coinsBefore
+            coins() !== coinsBefore
             || Skills.xp('thieving') !== xpBefore
             || Skills.effective('hitpoints') !== hpBefore
         ) {
@@ -201,10 +218,10 @@ async function farmFundingCoins(
             log(`no cash, Thieving XP, or Hitpoints change for ${FUNDING_STALL_MS / 1000}s at the verified Man`);
             return false;
         }
-        const hundreds = Math.floor(Inventory.count('Coins') / 100);
+        const hundreds = Math.floor(coins() / 100);
         if (hundreds > reportedHundreds) {
             reportedHundreds = hundreds;
-            log(`${label} funding: ${Inventory.count('Coins')}/${target} gp`);
+            log(`${label} funding: ${coins()}/${target} gp`);
         }
     }
     return true;
@@ -225,42 +242,64 @@ export function eastOfAlKharidGate(tile: ReturnType<typeof Game.tile>): boolean 
  */
 export async function fundQuestCoins(
     target: number,
-    log: (m: string) => void,
+    log: Log,
     opts?: { label?: string }
 ): Promise<boolean> {
     if (EventSignal.pending()) return false;
     if (target <= 0) return true;
     if (Inventory.count('Coins') >= target) return true;
 
-    const label = opts?.label ?? 'quest';
-    const here = Game.tile();
+    return fundAtAlKharid(target, log, {
+        label: opts?.label ?? 'quest',
+        coins: () => Inventory.count('Coins'),
+        restoreHealth: restoreFundingHealth,
+        retryRefused: true,
+        inArea: inAlKharidFundingArea,
+        tollPaid: eastOfAlKharidGate
+    });
+}
 
-    if (!inAlKharidFundingArea(here)) {
-        // Only farm the Varrock Man when we still need the toll to get east.
-        if (!eastOfAlKharidGate(here) && Inventory.count('Coins') < AL_KHARID_ENTRY_CASH) {
-            log(`earning ${AL_KHARID_ENTRY_CASH} gp (Al Kharid toll + food reserve) from a Varrock Man`);
-            if (!(await farmFundingCoins(VARROCK_FUNDING_MAN, AL_KHARID_ENTRY_CASH, false, log, label))) {
-                return false;
-            }
+function inAlKharidRegion(tile: ReturnType<typeof Game.tile>): boolean {
+    return tile !== null
+        && tile.level === 0
+        && tile.x >= 3230
+        && tile.x <= 3330
+        && tile.z >= 3120
+        && tile.z <= 3227;
+}
+
+export async function fundAtAlKharid(
+    minimum: number,
+    log: Log,
+    plan: FundingPlan,
+    returnTrip?: { bank: Tile; target: number }
+): Promise<boolean> {
+    const { coins, inArea = inAlKharidRegion } = plan;
+    const here = Game.tile();
+    const nearby = inArea(here);
+    if (coins() >= minimum && !(nearby && returnTrip)) return true;
+    if (!nearby) {
+        if (!plan.tollPaid?.(here) && coins() < AL_KHARID_ENTRY_CASH) {
+            log(`earning ${AL_KHARID_ENTRY_CASH} gp for the Al Kharid toll and a food reserve`);
+            if (!(await farmFundingCoins(VARROCK_FUNDING_MAN, AL_KHARID_ENTRY_CASH, log, plan))) return false;
         }
-        if (Inventory.count('Coins') >= target) return true;
-        if (!(await Traversal.walkResilient(AL_KHARID_FUNDING_MAN, {
-            radius: 6,
-            attempts: 4,
-            timeoutMs: 240_000,
-            log
-        }))) {
-            return false;
-        }
+        if (coins() >= minimum) return true;
         if (EventSignal.pending()) return false;
-        if (!inAlKharidFundingArea(Game.tile())) {
-            log('did not reach the Al Kharid Man/Kebab funding area');
+        if (!(await Traversal.walkResilient(AL_KHARID_FUNDING_MAN, { radius: 6, attempts: 4, timeoutMs: 240_000, log }))) return false;
+        if (EventSignal.pending()) return false;
+        if (!inArea(Game.tile())) {
+            log('did not cross the Al Kharid toll gate into the verified Man/Kebab area');
             return false;
         }
     }
-
+    const target = returnTrip?.target ?? minimum;
     log(`pickpocketing the Al Kharid Man to ${target} gp, buying Kebabs below ${SAFE_PICKPOCKET_HP} HP`);
-    return farmFundingCoins(AL_KHARID_FUNDING_MAN, target, true, log, label);
+    if (!(await farmFundingCoins(AL_KHARID_FUNDING_MAN, target, log, plan))) return false;
+    if (!returnTrip) return true;
+    if (!(await Traversal.walkResilient(returnTrip.bank, { radius: 3, attempts: 4, timeoutMs: 300_000, log }))) return false;
+    if (coins() >= minimum) return true;
+    log(`returned from self-funding with ${coins()} gp, below the required ${minimum}`);
+    return false;
 }
 
 /** Decide-time step: earn coins when bank has none and the pack is short. */

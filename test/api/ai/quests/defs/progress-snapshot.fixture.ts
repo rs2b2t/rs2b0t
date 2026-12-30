@@ -1,5 +1,5 @@
 import { itemCounts, nameCounts } from '../../../../lib/questSteps.js';
-import type { QuestProgress, QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
+import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 
 export interface ProgressSnapshotOptions {
     journal?: QuestSnapshot['journal'];
@@ -11,8 +11,9 @@ export interface ProgressSnapshotOptions {
     bankKnown?: boolean;
 }
 
-export function progressSnapshot(options: ProgressSnapshotOptions, defaultProgress: () => QuestProgress): QuestSnapshot {
-    const progress = 'progress' in options ? options.progress : defaultProgress();
+export function progressSnapshot(options: ProgressSnapshotOptions, stage: number | undefined, flags?: string[]): QuestSnapshot {
+    const fallback = stage === undefined ? undefined : { stage, flags: new Set(flags) };
+    const progress = 'progress' in options ? options.progress : fallback;
     return {
         journal: options.journal ?? 'inProgress',
         inv: nameCounts(options.inv ?? []),

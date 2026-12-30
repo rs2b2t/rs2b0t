@@ -3,16 +3,12 @@
 // instead of reporting a complete supply. That is the failure in review on PR #878.
 // Usage: bun e2e/muledepot-short-supply-test.ts [--base URL] [--minutes N] [bank]
 
-import type { BrowserContext, Page } from 'playwright-core';
-import { launchBrowser, parseArgs, cheatQuiet, fail, stopScript, setSettings } from './lib/harness.js';
-import { mainlandAccount, maxmeAndClearDialogs, seedItemsToBank, startScript, teleTo, type BankSeedItem } from './tutorial/harness.js';
+import { launchBrowser, parseArgs, fail } from './lib/harness.js';
+import { depotSetup, openDepotPage, sampleDepot, stopDepot, tail, type ShortSample as Sample } from './lib/muleDepot.js';
 
 const { base, minutes, rest } = parseArgs(process.argv.slice(2), { base: process.env.BASE ?? 'http://localhost:8888' });
 const budgetMin = minutes > 0 ? minutes : 4;
 const BANK = rest[0] || 'Seers';
-
-/** Seers' bank stand, which is the script's default. */
-const SEERS: { x: number; z: number; level: number } = { x: 2725, z: 3491, level: 0 };
 
 /** Two stackable lines fit in one trade, so this is exactly one batch. */
 const TRADE_SLOTS = 2;
@@ -24,125 +20,21 @@ const TRADE_SLOTS = 2;
 const AIR = { debug: 'airrune', display: 'Air rune', qty: 100 };
 const MIND = { debug: 'mindrune', display: 'Mind rune', qty: 100 };
 
-
-type Abi = {
-    __rs2b0t: {
-        Inventory: { items(): { name: string | null; id: number; count: number }[] };
-    };
-    rs2b0t: {
-        runner: { state: string; ctx?: { log?: { msg: string }[] } };
-    };
-};
-
 const stamp = Date.now().toString(36).slice(-5);
 const SUPPLIER = `mush${stamp}`;
 const CLIENT = `mucs${stamp}`;
 
-async function clearInv(page: Page): Promise<void> {
-    for (let i = 0; i < 6; i++) {
-        if (!(await cheatQuiet(page, '~clearinv'))) {
-            return;
-        }
-        await page.waitForTimeout(700);
-        const held = await page.evaluate(() =>
-            (globalThis as never as Abi).__rs2b0t.Inventory.items().filter(i => i.name).length
-        );
-        if (held === 0) {
-            return;
-        }
-    }
-}
-
-interface Sample {
-    state: string;
-    transfers: number;
-    screenFailures: number;
-    listed: number;
-    lastLog: string;
-    stopReason: string;
-}
-
-function sample(page: Page, displays: readonly string[]): Promise<Sample> {
-    return page.evaluate(names => {
-        const g = globalThis as never as Abi;
-        const items = g.__rs2b0t.Inventory.items();
-        const logs = (g.rs2b0t.runner.ctx?.log ?? []).map(l => l.msg);
-        const units = (wanted: string): number =>
-            items.filter(i => (i.name ?? '').toLowerCase() === wanted.toLowerCase())
-                .reduce((s, i) => s + Math.max(1, i.count), 0);
-        const peak = (re: RegExp): number => {
-            let top = 0;
-            for (const m of logs) {
-                const hit = re.exec(m);
-                if (hit?.[1]) {
-                    top = Math.max(top, Number(hit[1]));
-                }
-            }
-            return top;
-        };
-        return {
-            state: g.rs2b0t.runner.state,
-            transfers: peak(/transfer success #(\d+)/),
-            screenFailures: peak(/trade screen failure #(\d+)/),
-            listed: names.reduce((s, n) => s + units(n), 0),
-            lastLog: logs.slice(-3).map(m => m.slice(0, 60)).join(' // '),
-            stopReason: logs.filter(m => /Stopping\.|crashed|supplied \d+ batch/i.test(m)).slice(-1)[0] ?? ''
-        };
-    }, [...displays]);
-}
-
-/** The last N script log lines, for when the dashboard truncation hides the sequence. */
-function tail(page: Page, n = 25): Promise<string[]> {
-    return page.evaluate(k => ((globalThis as never as Abi).rs2b0t.runner.ctx?.log ?? [])
-        .slice(-k)
-        .map(l => l.msg), n);
-}
-
-async function setup(page: Page, user: string, designation: 'Supplier' | 'Client', accounts: string, seed: boolean): Promise<void> {
-    page.on('pageerror', e => console.log(`[${user}] pageerror: ${e}`));
-    await mainlandAccount(page, base, user);
-    await maxmeAndClearDialogs(page);
-    await clearInv(page);
-    if (seed) {
-        // Only Air is seeded. Mind is deliberately absent, which is the review's repro.
-        const items: BankSeedItem[] = [{ debugName: AIR.debug, displayName: AIR.display, qty: AIR.qty }];
-        await seedItemsToBank(page, items, SEERS);
-    }
-    await setSettings(page, 'MuleDepot', {
-        mode: 'Supply',
-        designation,
-        bank: BANK,
-        accounts,
-        loadout: `${AIR.qty} ${AIR.display}, ${MIND.qty} ${MIND.display}`,
-        loadoutMode: 'csv',
-        tradeSlots: TRADE_SLOTS
-    });
-    if (!(await teleTo(page, SEERS, 8, 30_000))) {
-        fail(`${user}: could not reach ${BANK}`);
-    }
-    await page.waitForTimeout(1200);
-    await startScript(page, 'MuleDepot');
-    console.log(`  ${user} (${designation}) ready`);
-}
-
-// ── main ─────────────────────────────────────────────────────────────────────
-
 const browser = await launchBrowser();
 try {
-    const openPage = async (context: BrowserContext): Promise<Page> => {
-        const page = await context.newPage();
-        page.setDefaultTimeout(120_000);
-        page.setDefaultNavigationTimeout(120_000);
-        return page;
-    };
-
-    const supPage = await openPage(await browser.newContext());
-    const cliPage = await openPage(await browser.newContext());
+    const supPage = await openDepotPage(browser);
+    const cliPage = await openDepotPage(browser);
 
     console.log(`bringing up 1 supplier + 1 client at ${BANK}`);
     console.log(`loadout "${AIR.qty} ${AIR.display}, ${MIND.qty} ${MIND.display}"; bank seeded with ${AIR.qty} ${AIR.display} and no ${MIND.display}`);
-    await setup(supPage, SUPPLIER, 'Supplier', CLIENT, true);
-    await setup(cliPage, CLIENT, 'Client', SUPPLIER, false);
+    const setup = depotSetup(base, BANK, { loadout: `${AIR.qty} ${AIR.display}, ${MIND.qty} ${MIND.display}`, tradeSlots: TRADE_SLOTS });
+    const seed = [{ debugName: AIR.debug, displayName: AIR.display, qty: AIR.qty }];
+    await setup(supPage, SUPPLIER, 'Supplier', CLIENT, seed);
+    await setup(cliPage, CLIENT, 'Client', SUPPLIER);
 
     const startedAt = Date.now();
     const deadline = startedAt + budgetMin * 60_000;
@@ -151,8 +43,8 @@ try {
     let cs: Sample = ss;
 
     while (Date.now() < deadline) {
-        ss = await sample(supPage, displays);
-        cs = await sample(cliPage, displays);
+        ss = await sampleDepot(supPage, displays, 'short');
+        cs = await sampleDepot(cliPage, displays, 'short');
         const mins = Math.round((Date.now() - startedAt) / 6000) / 10;
         console.log(`── t=${mins}min | supplier listed=${ss.listed} transfers=${ss.transfers} ${ss.state} · ${ss.lastLog}`);
         console.log(`   client   listed=${cs.listed} received=${cs.transfers} ${cs.state} · ${cs.lastLog}`);
@@ -169,8 +61,7 @@ try {
     }
 
     // Sample before stopping, so the harness's own stop never reads as the script's result.
-    await stopScript(supPage);
-    await stopScript(cliPage);
+    await stopDepot(supPage, cliPage);
 
     console.log('\nsupplier log tail:');
     for (const line of await tail(supPage)) {

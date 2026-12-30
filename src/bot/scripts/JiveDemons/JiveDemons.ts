@@ -1,12 +1,11 @@
 import { configuredLootNames } from '../../api/bank/bankRules.js';
-import { Bank } from '../../api/bank/Bank.js';
 import type { Task } from '../../api/bot/Bot.js';
 import { HuntingBot, Parked } from '../../api/combat/hunting/HuntingBot.js';
 import { RANGE_STYLE_OPTIONS, parseRangeStyle } from '../../api/combat/CombatStyle.js';
-import { castsAvailable } from '../../api/combat/CombatStyleLogic.js';
+import { CombatSupplies } from '../../api/combat/CombatSupplies.js';
+import { AcquireKey, Eat, PanicBank, siteKeyState } from '../../api/combat/hunting/tasks.js';
 import { ARROWS, BOWS, STAFFS } from '../../api/combat/equipment.js';
-import { foodCount as foodCountIn, isEdibleFood } from '../../api/combat/food.js';
-import { eatSelectedFood, shouldEatNow } from '../../api/combat/eating.js';
+import { isEdibleFood } from '../../api/combat/food.js';
 import { Equipment, gearKey } from '../../api/equipment/Equipment.js';
 import { EventSignal } from '../../api/execution/EventSignal.js';
 import { Execution } from '../../api/execution/Execution.js';
@@ -29,9 +28,9 @@ import { fmtDuration } from '../../paint/paintLogic.js';
 import { ScriptRunner } from '../../runtime/ScriptRunner.js';
 import type { SettingsBag, SettingsSchema } from '../../runtime/Settings.js';
 import { Fight, HoldSafespot, Retreat, WalkToSpot, anchorFor, type CombatHost } from '../../api/combat/hunting/combat.js';
-import { keyStatus, lootHalts, siteTileOf, wantsDrop, type Style } from '../../api/combat/hunting/logic.js';
+import { lootHalts, siteTileOf, wantsDrop, type Style } from '../../api/combat/hunting/logic.js';
 import type { DragonSite } from '../../api/combat/hunting/sites.js';
-import { acquireKey, bankRoutine, enterLair, escapeRunesFor, inCell, leaveCell, type BankOpts, type KeyState } from '../../api/combat/hunting/supply.js';
+import { bankRoutine, enterLair, escapeRunesFor, type BankOpts, type KeyState } from '../../api/combat/hunting/supply.js';
 import { LOOT_GUARD, guarded } from '../../api/combat/hunting/guarded.js';
 import { Quests } from '../../api/ui/questlog/Quests.js';
 import { CAGED_GREATER_DEMONS, SITE_OPTIONS, TAVERLEY_BLACK_DEMON, siteFor } from './sites.js';
@@ -94,9 +93,7 @@ let SITE: DragonSite = TAVERLEY_BLACK_DEMON;
 let STYLE: Style = 'range';
 let RANGE_MODE = 1;
 let WEAPON = '';
-let SPELL = 'Fire Strike';
-let AMMO = 'Iron arrow';
-let FOOD_NAME = 'Lobster';
+const kit = new CombatSupplies();
 let ESCAPE_LABEL = escapeRunesFor(TAVERLEY_BLACK_DEMON.escapeTeleportId).label;
 let LEAVE_WALK = false;
 
@@ -113,41 +110,17 @@ let LOOT_SET = new Set<string>();
 let BANK_COMMON = true;
 let VERBOSE = false;
 
-function wieldedNames(): string[] {
-    return Equipment.items().map(i => i.name ?? '');
-}
 function hpFrac(): number {
     return Skills.hpFraction();
-}
-function foodCount(): number {
-    return foodCountIn(Inventory.items(), FOOD_NAME);
-}
-function hasFood(): boolean {
-    return foodCount() > 0;
-}
-
-/** Below the eat threshold with food in the pack. The fight loop reads a refused eat as an empty pack, so the food half of this is load-bearing. */
-function needEat(): boolean {
-    return shouldEatNow(FOOD_NAME, foodCount());
-}
-
-function castsLeft(): number {
-    return castsAvailable(SPELL, wieldedNames(), rune => Inventory.count(rune));
-}
-function quiverCount(): number {
-    return Equipment.items().find(i => (i.name ?? '').toLowerCase() === AMMO.toLowerCase())?.count ?? 0;
-}
-function ammoLeft(): number {
-    return quiverCount() + Inventory.count(AMMO);
 }
 function needStyleSupplies(): boolean {
     if (SITE === CAGED_GREATER_DEMONS && !Equipment.contains(WEAPON) && Inventory.first(gearKey(WEAPON), 'unnoted') === null) {
         return true;
     }
     if (STYLE === 'mage') {
-        return castsLeft() < 1;
+        return kit.castsLeft() < 1;
     }
-    return STYLE === 'range' && ammoLeft() === 0;
+    return STYLE === 'range' && kit.ammoLeft() === 0;
 }
 
 // Why: every optional field falls back to a supply.ts module default, so a knob left out of this object is one the panel offers and the run ignores.
@@ -164,7 +137,7 @@ async function bankTrip(bot: JiveDemons): Promise<void> {
     const before = bot.bankTrips;
     await bankRoutine(bot, SITE, bankOpts());
     if (bot.bankTrips > before) {
-        bot.noteTrip(hasFood(), !needStyleSupplies());
+        bot.noteTrip(kit.hasFood(), !needStyleSupplies());
     }
 }
 
@@ -207,15 +180,10 @@ function slotAction(drop: GroundItem | null): SlotAction {
     if (drop === null || !Inventory.isFull() || lootStacksIntoPack(drop.name)) {
         return 'none';
     }
-    if (foodCount() <= FOOD_RESERVE) {
+    if (kit.foodCount() <= FOOD_RESERVE) {
         return 'none';
     }
     return hpFrac() < 1 ? 'eat' : 'drop';
-}
-
-function eatOnce(bot: JiveDemons): Promise<boolean> {
-    const food = Inventory.items().find(i => isEdibleFood(i, FOOD_NAME));
-    return eatSelectedFood(bot, food, 'bite');
 }
 
 async function lootOnce(bot: JiveDemons): Promise<boolean> {
@@ -248,7 +216,7 @@ function tooHurtToLoot(): boolean {
 /** Clear the drop pile in one pass rather than one item per task hop. */
 async function lootBurst(bot: JiveDemons): Promise<void> {
     for (let i = 0; i < LOOT_BURST_MAX; i++) {
-        if (EventSignal.pending() || bot.died || Inventory.isFull() || needEat() || tooHurtToLoot() || findLoot() === null) {
+        if (EventSignal.pending() || bot.died || Inventory.isFull() || kit.needEat() || tooHurtToLoot() || findLoot() === null) {
             return;
         }
         await lootOnce(bot);
@@ -259,16 +227,16 @@ async function freeSlot(bot: JiveDemons): Promise<void> {
     const drop = findLoot();
     const action = slotAction(drop);
     const want = drop?.name ?? 'loot';
-    bot.vlog(`slot check: ${Inventory.used()} used, ${FOOD_NAME} x${foodCount()} (reserve ${FOOD_RESERVE}), hp ${Math.round(hpFrac() * 100)}%, ground '${want}' -> ${action}`);
+    bot.vlog(`slot check: ${Inventory.used()} used, ${kit.foodName} x${kit.foodCount()} (reserve ${FOOD_RESERVE}), hp ${Math.round(hpFrac() * 100)}%, ground '${want}' -> ${action}`);
     if (action === 'eat') {
-        bot.log(`pack full. Eating ${FOOD_NAME} to make room for ${want}`);
-        await eatOnce(bot);
+        bot.log(`pack full. Eating ${kit.foodName} to make room for ${want}`);
+        await bot.eatOnce();
         return;
     }
     if (action !== 'drop') {
         return;
     }
-    const food = Inventory.items().find(i => isEdibleFood(i, FOOD_NAME));
+    const food = Inventory.items().find(i => isEdibleFood(i, kit.foodName));
     if (!food) {
         return;
     }
@@ -280,22 +248,12 @@ async function freeSlot(bot: JiveDemons): Promise<void> {
     }
 }
 
-class Eat implements Task {
-    constructor(private readonly bot: JiveDemons) {}
-    validate(): boolean {
-        return needEat();
-    }
-    async execute(): Promise<void> {
-        await eatOnce(this.bot);
-    }
-}
-
 class GearEquip implements Task {
     private fails = 0;
     private retryAt = 0;
     constructor(private readonly bot: JiveDemons) {}
     private missing(): string | null {
-        const wear = [WEAPON, STYLE === 'range' ? AMMO : ''];
+        const wear = [WEAPON, STYLE === 'range' ? kit.ammo : ''];
         return wear.find(n => n !== '' && !Equipment.contains(n) && Inventory.first(gearKey(n), 'unnoted') !== null) ?? null;
     }
     validate(): boolean {
@@ -340,21 +298,6 @@ class SetAttackStyle implements Task {
     }
 }
 
-class PanicBank implements Task {
-    constructor(private readonly bot: JiveDemons) {}
-    validate(): boolean {
-        return !this.bot.parked && !this.bot.bankKnownEmpty() && hpFrac() < PANIC_HP && !hasFood();
-    }
-    async execute(): Promise<void> {
-        if (EventSignal.pending()) {
-            return;
-        }
-        this.bot.setStatus('panicking, retreating to the bank');
-        this.bot.log(`panic at ${Math.round(hpFrac() * 100)}% hp with no food. Banking.`);
-        await bankTrip(this.bot);
-    }
-}
-
 class FreeSlot implements Task {
     constructor(private readonly bot: JiveDemons) {}
     validate(): boolean {
@@ -371,21 +314,21 @@ class BankRun implements Task {
         if (this.bot.parked) {
             return false;
         }
-        if (!hasFood() && !this.bot.bankKnownEmpty()) {
+        if (!kit.hasFood() && !this.bot.bankKnownEmpty()) {
             return true;
         }
         if (needStyleSupplies() && !this.bot.supplyKnownEmpty()) {
             return true;
         }
         // Why: food is a resource the run spends and FreeSlot turns it into room, so a pack full of food is no reason to walk to Falador.
-        return Inventory.isFull() && foodCount() <= FOOD_RESERVE;
+        return Inventory.isFull() && kit.foodCount() <= FOOD_RESERVE;
     }
     async execute(): Promise<void> {
         if (EventSignal.pending()) {
             return;
         }
         this.bot.setStatus('banking, restocking');
-        this.bot.log(`banking (food ${foodCount()}${STYLE === 'mage' ? `, casts ${castsLeft()}` : `, ammo ${ammoLeft()}`})`);
+        this.bot.log(`banking (food ${kit.foodCount()}${STYLE === 'mage' ? `, casts ${kit.castsLeft()}` : `, ammo ${kit.ammoLeft()}`})`);
         await bankTrip(this.bot);
     }
 }
@@ -397,31 +340,6 @@ class LootCorpse implements Task {
     }
     async execute(): Promise<void> {
         await lootBurst(this.bot);
-    }
-}
-
-// Why: fetchFromVelrak returns got && out, so a key that arrives behind a cell door that will not open ends the retry loop with the bot sealed in a dead end, and nothing in supply.ts walks it back out.
-
-class AcquireKey implements Task {
-    constructor(private readonly bot: JiveDemons) {}
-    validate(): boolean {
-        const item = SITE.keyItem;
-        if (item === null || this.bot.parked) {
-            return false;
-        }
-        return inCell() || keyStatus(Inventory.countById(item.id), Bank.countById(item.id)) !== 'held';
-    }
-    async execute(): Promise<void> {
-        if (inCell()) {
-            this.bot.setStatus('leaving the jail cell');
-            if (!(await leaveCell(this.bot))) {
-                this.bot.log('the cell door would not open from the inside. Retrying.');
-                return;
-            }
-            this.bot.log('out of the cell');
-        }
-        this.bot.keyState = await acquireKey(this.bot, SITE);
-        this.bot.vlog(`key state: ${this.bot.keyState}`);
     }
 }
 
@@ -460,10 +378,10 @@ export default class JiveDemons extends HuntingBot implements CombatHost {
         };
         STYLE = this.settings.str('combatStyle', 'range') === 'mage' ? 'mage' : 'range';
         RANGE_MODE = parseRangeStyle(this.settings.str('rangeStyle', 'rapid'));
-        SPELL = this.settings.str('spell', 'Fire Strike');
-        AMMO = this.settings.str('ammo', 'Iron arrow');
+        kit.spell = this.settings.str('spell', 'Fire Strike');
+        kit.ammo = this.settings.str('ammo', 'Iron arrow');
         WEAPON = STYLE === 'mage' ? this.settings.str('staff', 'Staff of fire') : this.settings.str('bow', 'Maple shortbow');
-        FOOD_NAME = scriptFood(this.settings, 'Lobster');
+        kit.foodName = scriptFood(this.settings, 'Lobster');
         LEAVE_WALK = this.settings.str('leaveVia', 'teleport') === 'walk';
         ESCAPE_LABEL = LEAVE_WALK ? 'walk out' : escapeRunesFor(SITE.escapeTeleportId).label;
 
@@ -479,7 +397,7 @@ export default class JiveDemons extends HuntingBot implements CombatHost {
         LOOT_SET = new Set(configuredLootNames(this.settings.list('loot', DEFAULT_LOOT)));
         // Why: fired arrows land where the demon dies and sit on no drop table, so the 500 a trip withdraws come home only if the loot set names them.
         if (STYLE === 'range') {
-            LOOT_SET.add(AMMO.toLowerCase());
+            LOOT_SET.add(kit.ammo.toLowerCase());
         }
         BANK_COMMON = this.settings.bool('bankCommonJunk', true);
         VERBOSE = this.settings.str('logDetail', 'Normal') === 'Verbose';
@@ -487,15 +405,15 @@ export default class JiveDemons extends HuntingBot implements CombatHost {
         if (this.caged && Game.autoRetaliateOn()) Game.setAutoRetaliate(false);
         this.beginHunt();
         lootSkip.clear();
-        this.keyState = SITE.keyItem === null ? 'held' : keyStatus(Inventory.countById(SITE.keyItem.id), Bank.countById(SITE.keyItem.id));
+        this.keyState = siteKeyState(SITE);
 
-        this.log(`${this.scriptName}: ${SITE.label}, style ${STYLE} w/ ${WEAPON}${STYLE === 'mage' ? ` (${SPELL})` : ''}, food '${FOOD_NAME}' (retreat<${Math.round(RETREAT_HP * 100)}%, panic<${Math.round(PANIC_HP * 100)}%), escape ${ESCAPE_LABEL}, bank ${SITE.bank}`);
+        this.log(`${this.scriptName}: ${SITE.label}, style ${STYLE} w/ ${WEAPON}${STYLE === 'mage' ? ` (${kit.spell})` : ''}, food '${kit.foodName}' (retreat<${Math.round(RETREAT_HP * 100)}%, panic<${Math.round(PANIC_HP * 100)}%), escape ${ESCAPE_LABEL}, bank ${SITE.bank}`);
         this.vlog(`safespots [${SITE.safespots.join(' ')}]${this.caged ? '' : `, loot [${[...LOOT_SET].join(', ')}]`}`);
 
         // Why: waitFed, Fight.idle and every walkResilient in the shared engine pump Sustain, and with no hook set all of them stand in the fight without taking a bite.
         Sustain.set(async () => {
-            if (needEat()) {
-                await eatOnce(this);
+            if (kit.needEat()) {
+                await this.eatOnce();
             }
         });
 
@@ -520,15 +438,15 @@ export default class JiveDemons extends HuntingBot implements CombatHost {
             new SetAttackStyle(this),
             new ArmAutocast(this, {
                 enabled: () => STYLE === 'mage',
-                castsLeft,
-                spell: () => SPELL,
+                castsLeft: () => kit.castsLeft(),
+                spell: () => kit.spell,
                 staff: () => WEAPON
             }),
-            new PanicBank(this),
+            new PanicBank(this, bankTrip),
             ...(this.caged ? [] : [new FreeSlot(this)]),
             new BankRun(this),
             ...(this.caged ? [] : [new LootCorpse(this)]),
-            new AcquireKey(this),
+            new AcquireKey(this, SITE),
             new EnterLair(this),
             new WalkToSpot(this, SITE),
             new HoldSafespot(this, SITE),
@@ -557,7 +475,7 @@ export default class JiveDemons extends HuntingBot implements CombatHost {
         return STYLE;
     }
     foodName(): string {
-        return FOOD_NAME;
+        return kit.foodName;
     }
     foodWithdraw(): number {
         return FOOD_WITHDRAW;
@@ -566,10 +484,10 @@ export default class JiveDemons extends HuntingBot implements CombatHost {
         return WEAPON;
     }
     ammoName(): string {
-        return AMMO;
+        return kit.ammo;
     }
     spellName(): string {
-        return SPELL;
+        return kit.spell;
     }
     keepExtra(): string[] {
         return [];
@@ -587,13 +505,13 @@ export default class JiveDemons extends HuntingBot implements CombatHost {
         return RETREAT_HP;
     }
     hasFood(): boolean {
-        return hasFood();
+        return kit.hasFood();
     }
     needEat(): boolean {
-        return needEat();
+        return kit.needEat();
     }
     eatOnce(): Promise<boolean> {
-        return eatOnce(this);
+        return kit.eatOnce(this, 'bite');
     }
     /** Demons drop ashes, so the fight loop never has a bone to bury. */
     buryBones(): boolean {
@@ -606,9 +524,9 @@ export default class JiveDemons extends HuntingBot implements CombatHost {
 
     /** What the last bank trip came back with. */
     noteTrip(food: boolean, supplies: boolean): void {
-        this.recordTrip(food, supplies, FOOD_NAME, 'walk back to the demons');
+        this.recordTrip(food, supplies, kit.foodName, 'walk back to the demons');
         if (this.caged && !supplies) {
-            this.parkFor(`Restock ${WEAPON} and ${STYLE === 'mage' ? 'runes for ' + SPELL : AMMO} at the bank before restarting.`);
+            this.parkFor(`Restock ${WEAPON} and ${STYLE === 'mage' ? 'runes for ' + kit.spell : kit.ammo} at the bank before restarting.`);
         }
     }
 
@@ -627,7 +545,7 @@ export default class JiveDemons extends HuntingBot implements CombatHost {
             p.statGrid([[{ text: `Site: ${SITE.label}` }]], 1);
             p.statGrid([
                 [{ text: `Style: ${STYLE}` }, { text: `Weapon: ${WEAPON}` }],
-                [{ text: `Food: ${FOOD_NAME}` }, { text: `Escape: ${ESCAPE_LABEL}` }]
+                [{ text: `Food: ${kit.foodName}` }, { text: `Escape: ${ESCAPE_LABEL}` }]
             ]);
         } else if (section === 'Overview') {
             p.statGrid([
@@ -637,10 +555,10 @@ export default class JiveDemons extends HuntingBot implements CombatHost {
             ]);
             p.bar('HP', this.hpFraction());
         } else if (section === 'Combat') {
-            const supply = STYLE === 'mage' ? `Casts: ${castsLeft()}` : `Ammo: ${ammoLeft()}`;
+            const supply = STYLE === 'mage' ? `Casts: ${kit.castsLeft()}` : `Ammo: ${kit.ammoLeft()}`;
             p.statGrid([
                 [{ text: `Style: ${STYLE}` }, { text: `Weapon: ${WEAPON}` }],
-                [{ text: supply }, { text: `Food: ${foodCount()}` }]
+                [{ text: supply }, { text: `Food: ${kit.foodCount()}` }]
             ]);
         } else if (section === 'Levels') {
             this.paintLevels(p, mins);

@@ -1,17 +1,17 @@
-import { Execution } from '../../api/execution/Execution.js';
-import { Game } from '../../api/game/Game.js';
-import { Traversal } from '../../api/walking/Traversal.js';
+import { Execution } from '../execution/Execution.js';
+import { Game } from '../game/Game.js';
+import { Traversal } from '../walking/Traversal.js';
 import { Reachability } from '../../event/webwalk/geometry/Reachability.js';
 import { actions, reader } from '../../adapter/ClientAdapter.js';
 import Tile from '../../geometry/Tile.js';
-import type FlaxAIO from './flaxaio.js';
+import type { AbstractBot } from '../bot/Bot.js';
 
-export function nearestStand(bot: FlaxAIO): Tile {
+export function nearestStand(stand: Tile, span: number): Tile {
     const me = Game.tile();
-    const z = bot.bankStand().z;
-    const level = bot.bankStand().level;
+    const z = stand.z;
+    const level = stand.level;
     const row: Tile[] = [];
-    for (let x = bot.bankStand().x - bot.bankStandSpan(); x <= bot.bankStand().x + bot.bankStandSpan(); x++) {
+    for (let x = stand.x - span; x <= stand.x + span; x++) {
         row.push(new Tile(x, z, level));
     }
     // Why: prefer a stand we can already reach, falling back to the full row if the nav graph sees none of them.
@@ -49,7 +49,7 @@ async function walkLocal(dest: Tile, radius: number): Promise<boolean> {
     return fin !== null && dest.distanceTo(fin) <= radius;
 }
 
-export async function travelTo(bot: FlaxAIO, dest: Tile, radius: number): Promise<boolean> {
+export async function travelTo(bot: Pick<AbstractBot, 'log'>, dest: Tile, radius: number): Promise<boolean> {
     if (reader.toLocal(dest.x, dest.z) !== null && await walkLocal(dest, radius)) {
         return true;
     }

@@ -124,7 +124,7 @@ export async function talkVillager(
         return false;
     }
     const npc = villager(cured, afflicted);
-    const serum = Inventory.items().find(i => i.id === vialId);
+    const serum = Inventory.first(vialId);
     if (!npc || !serum) {
         log(`no ${cured} beside (${anchor.x},${anchor.z}) or no serum to use`);
         return false;
@@ -168,7 +168,7 @@ export async function takeDiary(log: (m: string) => void): Promise<boolean> {
 
 /** Read the diary to its last page. */
 export async function readDiary(log: (m: string) => void): Promise<boolean> {
-    const diary = Inventory.items().find(i => i.id === SM_ID.DIARY);
+    const diary = Inventory.first(SM_ID.DIARY);
     if (!diary) {
         log('no diary in the pack to read');
         return false;
@@ -224,7 +224,7 @@ export async function searchTable(log: (m: string) => void): Promise<boolean> {
 
 /** Identify one held unidentified tarromin. */
 export async function identifyTarromin(log: (m: string) => void): Promise<boolean> {
-    const unid = Inventory.items().find(i => i.id === SM_ID.UNID_TARROMIN);
+    const unid = Inventory.first(SM_ID.UNID_TARROMIN);
     if (!unid) {
         log('no unidentified tarromin in the pack');
         return false;
@@ -262,8 +262,8 @@ export async function takeVial(log: (m: string) => void): Promise<boolean> {
 
 /** Combine two held items and wait for the product. */
 async function combine(a: number, b: number, product: number, what: string, log: (m: string) => void): Promise<boolean> {
-    const first = Inventory.items().find(i => i.id === a);
-    const second = Inventory.items().find(i => i.id === b);
+    const first = Inventory.first(a);
+    const second = Inventory.first(b);
     if (!first || !second) {
         log(`${what}: the pack is missing an ingredient`);
         return false;
@@ -390,7 +390,7 @@ export async function dropDown(wants: readonly { id: number; keep: number }[], l
     for (const want of wants) {
         while (Inventory.countById(want.id) > want.keep) {
             const before = Inventory.countById(want.id);
-            const item = Inventory.items().find(i => i.id === want.id);
+            const item = Inventory.first(want.id);
             if (!item || !(await item.interact('Drop'))) {
                 log(`${itemName(want.id)} would not drop`);
                 return false;

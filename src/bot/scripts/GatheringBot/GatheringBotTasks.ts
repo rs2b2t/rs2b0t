@@ -12,7 +12,7 @@ import { Bank, withdrawOp } from '../../api/bank/Bank.js';
 import { bankTile } from '../../api/bank/BankLocations.js';
 import { ChatDialog } from '../../api/ui/dialogue/ChatDialog.js';
 import { Equipment } from '../../api/equipment/Equipment.js';
-import { Inventory } from '../../api/inventory/Inventory.js';
+import { Inventory, type InvItem } from '../../api/inventory/Inventory.js';
 import { Skills } from '../../api/skills/Skills.js';
 import { Locs } from '../../api/locs/Locs.js';
 import { Npcs } from '../../api/npcs/Npcs.js';
@@ -818,20 +818,7 @@ export class ClearPackJunk implements Task {
         }
 
         this.bot.setStatus('dropping junk');
-        let dropped = 0;
-        for (let guard = 0; guard < 28; guard++) {
-            const item = this.bot.packJunkItems()[0];
-            if (!item) {
-                break;
-            }
-            const before = Inventory.used();
-            await item.interact('Drop');
-            if (await Execution.delayUntilTicks(() => Inventory.used() < before, 5)) {
-                dropped += before - Inventory.used();
-            } else {
-                break;
-            }
-        }
+        const dropped = await dropStacks(() => this.bot.packJunkItems()[0]);
         if (dropped > 0) {
             this.bot.log(`drop: cleared ${dropped} random/common junk stack(s) (pack space)`);
         }
@@ -884,25 +871,28 @@ export class DropProduct implements Task {
     }
 }
 
-/** Drop cooked fish above `keep` (Tannerfishing food buffer). */
-async function dropExcessCooked(bot: GatheringBot, keep = 3): Promise<void> {
+async function dropStacks(next: () => InvItem | undefined, onStall: 'stop' | 'retry' = 'stop'): Promise<number> {
+    const limit = onStall === 'retry' ? 30 : 28;
     let dropped = 0;
-    for (let guard = 0; guard < 28; guard++) {
-        if (bot.cookedFishCount() <= keep) {
-            break;
-        }
-        const item = Inventory.items().find(i => isCookedFishName(i.name));
-        if (!item) {
-            break;
-        }
+    for (let guard = 0; guard < limit; guard++) {
+        const item = next();
+        if (!item) break;
         const before = Inventory.used();
         await item.interact('Drop');
         if (await Execution.delayUntilTicks(() => Inventory.used() < before, 5)) {
             dropped += before - Inventory.used();
-        } else {
+        } else if (onStall === 'stop') {
             break;
         }
     }
+    return dropped;
+}
+
+/** Drop cooked fish above `keep` (Tannerfishing food buffer). */
+async function dropExcessCooked(bot: GatheringBot, keep = 3): Promise<void> {
+    const dropped = await dropStacks(() =>
+        bot.cookedFishCount() <= keep ? undefined : Inventory.items().find(i => isCookedFishName(i.name))
+    );
     if (dropped > 0) {
         bot.log(`tick: dropped ${dropped} excess cooked (keep ${keep})`);
     }
@@ -910,20 +900,7 @@ async function dropExcessCooked(bot: GatheringBot, keep = 3): Promise<void> {
 
 /** Drop arrow shafts / unstrung bows from knife Make-X so knife-delay cannot soft-lock. */
 async function dropFletchByproducts(bot: GatheringBot): Promise<void> {
-    let dropped = 0;
-    for (let guard = 0; guard < 28; guard++) {
-        const item = Inventory.items().find(i => isFletchByproductName(i.name));
-        if (!item) {
-            break;
-        }
-        const before = Inventory.used();
-        await item.interact('Drop');
-        if (await Execution.delayUntilTicks(() => Inventory.used() < before, 5)) {
-            dropped += before - Inventory.used();
-        } else {
-            break;
-        }
-    }
+    const dropped = await dropStacks(() => Inventory.items().find(i => isFletchByproductName(i.name)));
     if (dropped > 0) {
         bot.log(`tick: dropped ${dropped} fletch byproduct(s)`);
     }
@@ -1449,7 +1426,6 @@ export class FishBankCooked implements Task {
     }
 
     async execute(): Promise<void> {
-
         if (this.bot.getBurntPolicy() === 'drop' && this.bot.burntFishCount() > 0) {
             await dropBurnt(this.bot);
         }
@@ -1461,15 +1437,12 @@ export class FishBankCooked implements Task {
 
         if (hasDeposit) {
             this.bot.setStatus('bank: cooked fish');
-            let deposited = false;
-            if (await this.bot.openScriptBank(log)) {
+            const opened = await this.bot.openScriptBank(log);
+            if (opened) {
                 await Bank.depositAllMatching(deposit);
                 if (this.bot.getCookMode() === 'bank-raw-then-cook' && await this.bot.waitBankReady(log)) {
                     this.bot.refreshBankRawTotal();
                 }
-                deposited = true;
-                this.bot.countTrip(cooked);
-                this.bot.log(`bank: deposited ${cooked} cooked (burnt=${this.bot.getBurntPolicy()})`);
             } else {
                 // Long cook→bank legs (Sinclair→Seers) sometimes fail openScriptBank once;
                 // fall back to nearest booth so we do not soft-lock cookingLoad forever.
@@ -1485,36 +1458,20 @@ export class FishBankCooked implements Task {
                         }
                     }
                 });
-                if (nearestOk) {
-                    deposited = true;
-                    this.bot.countTrip(cooked);
-                    this.bot.log(
-                        `bank: deposited ${cooked} cooked via nearest (burnt=${this.bot.getBurntPolicy()})`
-                    );
-                } else {
+                if (!nearestOk) {
                     this.bot.log('bank: could not open for cooked — will retry');
                     return;
                 }
             }
-            if (!deposited) {
-                return;
-            }
+            this.bot.countTrip(cooked);
+            this.bot.log(`bank: deposited ${cooked} cooked${opened ? '' : ' via nearest'} (burnt=${this.bot.getBurntPolicy()})`);
         } else {
             this.bot.log('cook: load finished, nothing to bank');
         }
 
-
         if (this.bot.getCookMode() === 'bank-raw-then-cook') {
             this.bot.finishCookCycle();
-            if (this.bot.isCookBatchReady()) {
-
-                return;
-            }
-            if (this.bot.getAfterCook() === 'stop') {
-
-                return;
-            }
-
+            if (this.bot.isCookBatchReady() || this.bot.getAfterCook() === 'stop') return;
         } else {
             this.bot.endCookingLoad();
         }
@@ -1548,6 +1505,12 @@ export class FishWithdrawCookBatch implements Task {
         if (!(await this.bot.waitBankReady(log))) return;
         this.bot.refreshBankRawTotal();
 
+        const finishBatch = async (): Promise<void> => {
+            this.bot.finishCookCycle();
+            if (!this.bot.isCookBatchReady() && this.bot.getAfterCook() === 'continue') {
+                await this.bot.walkHomeIfNeeded(log);
+            }
+        };
 
         const rawItem = Bank.items().find(i => i.name !== null && this.bot.isCookableRaw(i.name));
         if (!rawItem || rawItem.name === null) {
@@ -1556,11 +1519,7 @@ export class FishWithdrawCookBatch implements Task {
             );
 
             this.bot.forceBankRawEmpty();
-            this.bot.finishCookCycle();
-            if (!this.bot.isCookBatchReady() && this.bot.getAfterCook() === 'continue') {
-                await this.bot.walkHomeIfNeeded(log);
-            }
-            return;
+            return finishBatch();
         }
         const bankName = rawItem.name;
         const allOp = withdrawOp(rawItem.ops, 'all');
@@ -1579,7 +1538,6 @@ export class FishWithdrawCookBatch implements Task {
             }
         }
 
-
         if (!(await Bank.waitReady(2400, log))) return;
         this.bot.refreshBankRawTotal();
 
@@ -1590,13 +1548,8 @@ export class FishWithdrawCookBatch implements Task {
             if (this.bot.getBankRawInBank() === 0 || !Bank.items().some(i => i.name !== null && this.bot.isCookableRaw(i.name))) {
                 this.bot.forceBankRawEmpty();
             }
-            this.bot.finishCookCycle();
-            if (!this.bot.isCookBatchReady() && this.bot.getAfterCook() === 'continue') {
-                await this.bot.walkHomeIfNeeded(log);
-            }
-            return;
+            return finishBatch();
         }
-
 
         this.bot.beginCookingLoad();
         this.bot.log(
@@ -1607,18 +1560,7 @@ export class FishWithdrawCookBatch implements Task {
 
 async function dropBurnt(bot: GatheringBot): Promise<void> {
     bot.setStatus('cook: dropping burnt');
-    let dropped = 0;
-    for (let guard = 0; guard < 30; guard++) {
-        const item = Inventory.items().find(i => isBurntFishName(i.name));
-        if (!item) {
-            break;
-        }
-        const before = Inventory.used();
-        await item.interact('Drop');
-        if (await Execution.delayUntilTicks(() => Inventory.used() < before, 5)) {
-            dropped += before - Inventory.used();
-        }
-    }
+    const dropped = await dropStacks(() => Inventory.items().find(i => isBurntFishName(i.name)), 'retry');
     if (dropped > 0) {
         bot.log(`cook: dropped ${dropped} burnt (session ${bot.burntTotal()})`);
     }
@@ -1916,6 +1858,10 @@ export class RestockFishingGear implements Task {
                 : `restock: missing ${missing.join(', ') || this.bot.gearLabel()}`
         );
         const log = (m: string) => this.bot.log(`  ${m}`);
+        const returnToCamp = async (): Promise<void> => {
+            this.bot.setStatus('restock: returning to camp');
+            await this.bot.walkHomeIfNeeded(log);
+        };
         const kitFallback = async (): Promise<boolean> => {
             if (!this.bot.threeTickFishingMode() || this.bot.hasGear()) {
                 return false;
@@ -1927,8 +1873,7 @@ export class RestockFishingGear implements Task {
             if (!(await this.bot.acquireThreeTickKit(log))) {
                 return false;
             }
-            this.bot.setStatus('restock: returning to camp');
-            await this.bot.walkHomeIfNeeded(log);
+            await returnToCamp();
             return true;
         };
 
@@ -1958,13 +1903,7 @@ export class RestockFishingGear implements Task {
                 const ok = await this.bot.executeFishingGearShopCart(preCart, log, {
                     bankPrepared: true
                 });
-                // Always leave the shop toward camp after any successful buy,
-                // partial carts used to soft-lock on Gerrant's tile.
-                if (ok) {
-                    this.bot.setStatus('restock: returning to camp');
-                    await this.bot.walkHomeIfNeeded(log);
-                    return;
-                }
+                if (ok) return returnToCamp();
                 // Shop failed, fall through to bank path for a normal retry.
             }
         }
@@ -2004,22 +1943,7 @@ export class RestockFishingGear implements Task {
                         this.bot.fishingAcquireOpts()
                     );
                     if (cart.length > 0) {
-                        const cartCost = buyPlansCost(cart);
-                        // Why: coins kept through the deposit already cover the cart, so a second bank open is skipped and the walk goes straight to Gerrant or Harry.
-                        // Why: otherwise executeBuyPlans funds at vendor.bankStand itself.
-                        const invFunded = Inventory.count(COINS) >= cartCost;
-                        if (Bank.isOpen()) {
-                            await this.bot.closeScriptBank(log, { allowForgetful: false });
-                        }
-                        const ok = await this.bot.executeFishingGearShopCart(cart, log, {
-                            bankPrepared: invFunded
-                        });
-                        if (ok) {
-                            // Full or partial cart, leave the shop toward camp either way.
-                            this.bot.setStatus('restock: returning to camp');
-                            await this.bot.walkHomeIfNeeded(log);
-                            return;
-                        }
+                        if (await this.bot.buyFishingCartFromBank(cart, log)) return returnToCamp();
                     } else {
                         this.bot.log(
                             `restock: acquire on but cannot fund/shop ${still.join(' / ')} — need coins or stock`
@@ -2043,31 +1967,7 @@ export class RestockFishingGear implements Task {
             return;
         }
 
-        for (const step of plan) {
-            const before = Inventory.count(step.name);
-            const item = Bank.items().find(i => (i.name ?? '').toLowerCase() === step.name.toLowerCase());
-            if (!item) {
-                continue;
-            }
-            if (step.qty === 1) {
-                const one = withdrawOp(item.ops, '1') ?? 'Withdraw-1';
-                this.bot.log(`restock: withdraw 1× ${step.name}`);
-                await Bank.withdraw(step.name, one);
-            } else if (step.qty >= 50) {
-                const all = withdrawOp(item.ops, 'all');
-                if (all && Bank.count(step.name) <= step.qty) {
-                    this.bot.log(`restock: withdraw all ${step.name} (${Bank.count(step.name)})`);
-                    await Bank.withdraw(step.name, all);
-                } else {
-                    this.bot.log(`restock: withdraw ${step.qty}× ${step.name}`);
-                    await Bank.withdrawX(step.name, step.qty);
-                }
-            } else {
-                this.bot.log(`restock: withdraw ${step.qty}× ${step.name}`);
-                await Bank.withdrawX(step.name, step.qty);
-            }
-            await Execution.delayUntilTicks(() => Inventory.count(step.name) > before, 7);
-        }
+        await this.bot.withdrawRestock(plan, 'fishing');
 
         if (!this.bot.hasGear()) {
             const still = this.bot.missingGearNames();
@@ -2078,21 +1978,7 @@ export class RestockFishingGear implements Task {
                     this.bot.acquireWorldWithBank(),
                     this.bot.fishingAcquireOpts()
                 );
-                if (cart.length > 0) {
-                    const cartCost = buyPlansCost(cart);
-                    const invFunded = Inventory.count(COINS) >= cartCost;
-                    if (Bank.isOpen()) {
-                        await this.bot.closeScriptBank(log, { allowForgetful: false });
-                    }
-                    const ok = await this.bot.executeFishingGearShopCart(cart, log, {
-                        bankPrepared: invFunded
-                    });
-                    if (ok) {
-                        this.bot.setStatus('restock: returning to camp');
-                        await this.bot.walkHomeIfNeeded(log);
-                        return;
-                    }
-                }
+                if (cart.length > 0 && await this.bot.buyFishingCartFromBank(cart, log)) return returnToCamp();
             }
             if (power) {
                 this.bot.stopMissingGear('incomplete after withdraw', still);
@@ -2108,14 +1994,34 @@ export class RestockFishingGear implements Task {
             await this.bot.closeScriptBank(log);
         }
         this.bot.log(`restock: gear ok (${this.bot.gearLabel()})`);
-        this.bot.setStatus('restock: returning to camp');
-        await this.bot.walkHomeIfNeeded(log);
+        await returnToCamp();
     }
 }
 
 export class RestockGatherTool implements Task {
     readonly label = 'Restock gather tool';
     constructor(private bot: GatheringBot) {}
+
+    private async acquireMissing(log: (m: string) => void, missingFromBank?: readonly string[]): Promise<boolean> {
+        if (!this.bot.toolAcquireEnabled() || !this.bot.acquireReady()) return false;
+        const plan = planGatherToolAcquire(this.bot.toolReqsList(), this.bot.acquireWorldWithBank(), { upgrade: false });
+        if (!plan) {
+            if (missingFromBank) {
+                this.bot.log(
+                    `restock: acquire on but cannot fund/shop ${missingFromBank.join(' / ')} — need coins or materials`
+                );
+                this.bot.markAcquireBackoff(50);
+            }
+            return false;
+        }
+        const bankPrepared = this.bot.acquireMaterialsHeld(plan);
+        if (Bank.isOpen()) {
+            await this.bot.closeScriptBank(log, { allowForgetful: false });
+        }
+        if (!(await this.bot.executeToolAcquirePlan(plan, log, { bankPrepared }))) return false;
+        await this.bot.walkHomeIfNeeded(log);
+        return true;
+    }
 
     validate(): boolean {
         if (this.bot.isFishing() || this.bot.hasGear()) {
@@ -2215,29 +2121,7 @@ export class RestockGatherTool implements Task {
         if (plan.length === 0) {
             const still = this.bot.missingGearNames();
             if (still.length > 0) {
-                if (this.bot.toolAcquireEnabled() && this.bot.acquireReady()) {
-                    const buy = planGatherToolAcquire(this.bot.toolReqsList(), this.bot.acquireWorldWithBank(), {
-                        upgrade: false
-                    });
-                    if (buy) {
-                        // After deposit-except-gear, smith bars/hammer (or shop GP)
-                        // stay in pack when gearKeep includes them, hand off prepared.
-                        const bankPrepared = this.bot.acquireMaterialsHeld(buy);
-                        if (Bank.isOpen()) {
-                            await this.bot.closeScriptBank(log, { allowForgetful: false });
-                        }
-                        const ok = await this.bot.executeToolAcquirePlan(buy, log, { bankPrepared });
-                        if (ok) {
-                            await this.bot.walkHomeIfNeeded(log);
-                            return;
-                        }
-                    } else {
-                        this.bot.log(
-                            `restock: acquire on but cannot fund/shop ${still.join(' / ')} — need coins or materials`
-                        );
-                        this.bot.markAcquireBackoff(50);
-                    }
-                }
+                if (await this.acquireMissing(log, still)) return;
                 if (power || this.bot.strictDesertCampBanking()) {
                     this.bot.stopMissingGear('bank has no required tools', still);
                     return;
@@ -2261,22 +2145,7 @@ export class RestockGatherTool implements Task {
             return;
         }
 
-        for (const step of plan) {
-            const before = Inventory.count(step.name);
-            const item = Bank.items().find(i => (i.name ?? '').toLowerCase() === step.name.toLowerCase());
-            if (!item) {
-                continue;
-            }
-            if (step.qty === 1) {
-                const one = withdrawOp(item.ops, '1') ?? 'Withdraw-1';
-                this.bot.log(`restock: withdraw 1× ${step.name}`);
-                await Bank.withdraw(step.name, one);
-            } else {
-                this.bot.log(`restock: withdraw ${step.qty}× ${step.name}`);
-                await Bank.withdrawX(step.name, step.qty);
-            }
-            await Execution.delayUntilTicks(() => Inventory.count(step.name) > before, 7);
-        }
+        await this.bot.withdrawRestock(plan, 'tools');
 
         // Same open: unequip/deposit surplus, close once, then Wield offline.
         await this.bot.prepareWornSurplusForDeposit(log);
@@ -2294,22 +2163,7 @@ export class RestockGatherTool implements Task {
 
         if (!this.bot.hasGear()) {
             const still = this.bot.missingGearNames();
-            if (this.bot.toolAcquireEnabled() && this.bot.acquireReady()) {
-                const buy = planGatherToolAcquire(this.bot.toolReqsList(), this.bot.acquireWorldWithBank(), {
-                    upgrade: false
-                });
-                if (buy) {
-                    const bankPrepared = this.bot.acquireMaterialsHeld(buy);
-                    if (Bank.isOpen()) {
-                        await this.bot.closeScriptBank(log, { allowForgetful: false });
-                    }
-                    const ok = await this.bot.executeToolAcquirePlan(buy, log, { bankPrepared });
-                    if (ok) {
-                        await this.bot.walkHomeIfNeeded(log);
-                        return;
-                    }
-                }
-            }
+            if (await this.acquireMissing(log)) return;
             if (power || this.bot.strictDesertCampBanking()) {
                 this.bot.stopMissingGear('incomplete after withdraw', still);
                 return;
@@ -2595,6 +2449,27 @@ export class Gather implements Task {
         });
     }
 
+    private async endFishing(index: number): Promise<void> {
+        this.activeFishIndex = null;
+        const live = this.spotByIndex(index);
+        if (live && WHIRLPOOL_IDS.has(live.id)) {
+            await this.fleeWhirlpool(live.tile());
+        }
+    }
+
+    private async finishAnimation(targetAvailable: () => boolean): Promise<void> {
+        await Execution.delayUntilTicks(
+            () =>
+                !Game.animating() ||
+                targetAvailable() ||
+                EventSignal.pending() ||
+                Inventory.isFull() ||
+                combatBreaksGather(Game.inCombat(), this.bot.allowCombatGather()) ||
+                ChatDialog.canContinue(),
+            5
+        );
+    }
+
     // Why: JS evaluates call args eagerly, so shouldYieldGathering(... findRock() ...) rescans every Loc on every delayUntil poll even when the pack is full.
 
     /** Short-circuits cheap checks before scene queries. */
@@ -2611,11 +2486,22 @@ export class Gather implements Task {
         });
     }
 
-    private async fleeGas(key: string, tile: Tile): Promise<void> {
+    private async handleMineHazard(tile: Tile): Promise<boolean> {
+        if (this.gasAt(tile)) {
+            await this.fleeGas(tile);
+        } else if (this.entAt(tile)) {
+            await this.abortEnt(tile);
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    private async fleeGas(tile: Tile): Promise<void> {
         this.activeMineTile = null;
         this.bot.log(`mine: smoking rock @ ${tile} — backing off`);
         this.bot.setStatus('mine: smoking rock');
-        this.bot.cooldown(key, GAS_ROCK_TICKS + 10);
+        this.bot.cooldown(keyOf(tile), GAS_ROCK_TICKS + 10);
         DirectNavigator.walk(this.bot.getAnchor());
         await Execution.delayTicks(2);
     }
@@ -2631,10 +2517,10 @@ export class Gather implements Task {
     /**
      * Why: leaving the animation wait does not cancel p_opnpc; send a new action to stop Ent swings.
      */
-    private async abortEnt(key: string, tile: Tile): Promise<void> {
+    private async abortEnt(tile: Tile): Promise<void> {
         this.bot.log(`gather: ent @ ${tile} — switching tree`);
         this.bot.setStatus('gather: ent');
-        this.bot.cooldown(key, ENT_LIFE_TICKS + 10);
+        this.bot.cooldown(keyOf(tile), ENT_LIFE_TICKS + 10);
 
         const neighbour = this.findRock();
         const here = Game.tile();
@@ -2772,7 +2658,7 @@ export class Gather implements Task {
         return false;
     }
 
-    private async reclickFish(index: number, _startTile: Tile): Promise<boolean> {
+    private async reclickFish(index: number): Promise<boolean> {
         const live = this.spotByIndex(index);
         if (!live || WHIRLPOOL_IDS.has(live.id)) {
             return false;
@@ -2803,17 +2689,7 @@ export class Gather implements Task {
             // No target. Short finishing-cast wait, waking if a spot reappears.
             if (Game.animating()) {
                 this.bot.setStatus('fish: finishing cast (no spot)');
-                await Execution.delayUntilTicks(
-                    () =>
-                        !Game.animating() ||
-                        this.findFishSpot() !== null ||
-                        EventSignal.pending() ||
-                        Inventory.isFull() ||
-                        combatBreaksGather(Game.inCombat(), this.bot.allowCombatGather()) ||
-                        ChatDialog.canContinue(),
-                    5
-                );
-                return;
+                return this.finishAnimation(() => this.findFishSpot() !== null);
             }
             const here = Game.tile();
             const distance = here && this.bot.getAnchor().distanceTo(here);
@@ -2923,7 +2799,7 @@ export class Gather implements Task {
             this.activeFishIndex = index;
             this.bot.setFishingTickTarget(index);
             if (Inventory.used() > before) {
-                if (await this.afterRollTickManip(() => this.reclickFish(index, startTile))) {
+                if (await this.afterRollTickManip(() => this.reclickFish(index))) {
                     return;
                 }
             }
@@ -2932,26 +2808,12 @@ export class Gather implements Task {
         this.bot.setFishingTickTarget(index);
 
         for (let guard = 0; guard < 200; guard++) {
-            if (this.fishingBroken(index, startTile)) {
-                this.activeFishIndex = null;
-                const live = this.spotByIndex(index);
-                if (live && WHIRLPOOL_IDS.has(live.id)) {
-                    await this.fleeWhirlpool(live.tile());
-                }
-                return;
-            }
+            if (this.fishingBroken(index, startTile)) return this.endFishing(index);
             const mark = Inventory.used();
             await Execution.delayUntilTicks(() => Inventory.used() > mark || !Game.animating() || this.fishingBroken(index, startTile), 14);
-            if (this.fishingBroken(index, startTile)) {
-                this.activeFishIndex = null;
-                const live = this.spotByIndex(index);
-                if (live && WHIRLPOOL_IDS.has(live.id)) {
-                    await this.fleeWhirlpool(live.tile());
-                }
-                return;
-            }
+            if (this.fishingBroken(index, startTile)) return this.endFishing(index);
             if (Inventory.used() > mark) {
-                if (await this.afterRollTickManip(() => this.reclickFish(index, startTile))) {
+                if (await this.afterRollTickManip(() => this.reclickFish(index))) {
                     return;
                 }
                 continue;
@@ -2964,6 +2826,15 @@ export class Gather implements Task {
         this.activeFishIndex = null;
     }
 
+    private async homeOnGatherMiss(activity: 'gather' | 'farmer'): Promise<boolean> {
+        const here = Game.tile();
+        const anchor = this.bot.getAnchor();
+        if (!here || !shouldSoftHomeFromGatherMiss(anchor.distanceTo(here), this.bot.leashRadius())) return false;
+        this.bot.setStatus(`${activity}: returning to camp`);
+        await this.bot.walkHomeIfNeeded(m => this.bot.log(`  ${m}`));
+        return true;
+    }
+
     private async executeMine(): Promise<void> {
         // Farmer willows 6-tick machine (#160), dedicated phase loop.
         if (this.bot.tickManipProfile().farmerWillowCycle) {
@@ -2972,14 +2843,14 @@ export class Gather implements Task {
         }
 
         if (this.activeMineTile && Game.animating() && this.entAt(this.activeMineTile)) {
-            await this.abortEnt(keyOf(this.activeMineTile), this.activeMineTile);
+            await this.abortEnt(this.activeMineTile);
             return;
         }
 
         let target = this.activeMineTile ? this.findRock(this.activeMineTile) : null;
         if (!target) {
             if (this.activeMineTile && this.entAt(this.activeMineTile)) {
-                await this.abortEnt(keyOf(this.activeMineTile), this.activeMineTile);
+                await this.abortEnt(this.activeMineTile);
                 return;
             }
             this.activeMineTile = null;
@@ -2989,30 +2860,9 @@ export class Gather implements Task {
             // Keep-alive when near anchor with no matching loc, surface why we idle.
             if (Game.animating()) {
                 this.bot.setStatus(`${this.bot.actionName()}: finishing`);
-                await Execution.delayUntilTicks(
-                    () =>
-                        !Game.animating() ||
-                        this.findRock() !== null ||
-                        EventSignal.pending() ||
-                        Inventory.isFull() ||
-                        combatBreaksGather(Game.inCombat(), this.bot.allowCombatGather()) ||
-                        ChatDialog.canContinue(),
-                    5
-                );
-                return;
+                return this.finishAnimation(() => this.findRock() !== null);
             }
-            // Same post-bank / off-camp miss as fishing: soft-home only when clearly
-            // off-camp, not the tight 8-tile disk (hunt thrash on freeform).
-            const here = Game.tile();
-            const anchor = this.bot.getAnchor();
-            if (
-                here &&
-                shouldSoftHomeFromGatherMiss(anchor.distanceTo(here), this.bot.leashRadius())
-            ) {
-                this.bot.setStatus('gather: returning to camp');
-                await this.bot.walkHomeIfNeeded(m => this.bot.log(`  ${m}`));
-                return;
-            }
+            if (await this.homeOnGatherMiss('gather')) return;
             const kind = this.bot.woodcutting() ? 'trees' : 'rocks';
             this.bot.setStatus(`gather: no ${this.bot.targetName()} in leash`);
             this.bot.log(
@@ -3044,9 +2894,6 @@ export class Gather implements Task {
             }
         }
         const key = keyOf(tile);
-        // Track whether this session produced ore/logs, successful deplete must not
-        // soft-cooldown the tile (iron respawn ~6t < old 8t cooldown → far path thrash).
-        let gotProduct = false;
 
         if (!Game.animating() || !this.activeMineTile?.equals(tile)) {
             this.bot.setStatus(`${this.bot.actionName()} ${this.bot.targetName()} at ${tile}`);
@@ -3061,18 +2908,8 @@ export class Gather implements Task {
 
             await Execution.delayUntilTicks(() => Inventory.used() > before || Game.animating() || this.shouldYieldMine(tile), 20);
             await Sustain.run();
-            if (this.gasAt(tile)) {
-                this.activeMineTile = null;
-                await this.fleeGas(key, tile);
-                return;
-            }
-            if (this.entAt(tile)) {
-                await this.abortEnt(key, tile);
-                return;
-            }
-            if (Inventory.used() > before) {
-                gotProduct = true;
-            }
+            if (await this.handleMineHazard(tile)) return;
+            const gotProduct = Inventory.used() > before;
             if (Inventory.used() === before && !Game.animating()) {
                 this.activeMineTile = null;
                 if (ChatDialog.canContinue()) {
@@ -3083,39 +2920,21 @@ export class Gather implements Task {
                 }
                 return;
             }
-            if (gotProduct) {
-                if (await this.afterRollTickManip(() => this.reclickMine(tile))) {
-                    return;
-                }
-            }
+            if (gotProduct && await this.afterRollTickManip(() => this.reclickMine(tile))) return;
         }
 
         for (let guard = 0; guard < 200; guard++) {
             await Sustain.run();
             if (this.shouldYieldMine(tile)) {
                 this.activeMineTile = null;
-                if (this.gasAt(tile)) {
-                    this.activeMineTile = null;
-                    await this.fleeGas(key, tile);
-                } else if (this.entAt(tile)) {
-                    await this.abortEnt(key, tile);
-                }
+                await this.handleMineHazard(tile);
                 return;
             }
             const mark = Inventory.used();
             await Execution.delayUntilTicks(() => Inventory.used() > mark || !Game.animating() || this.shouldYieldMine(tile), 14);
             await Sustain.run();
-            if (this.gasAt(tile)) {
-                this.activeMineTile = null;
-                await this.fleeGas(key, tile);
-                return;
-            }
-            if (this.entAt(tile)) {
-                await this.abortEnt(key, tile);
-                return;
-            }
+            if (await this.handleMineHazard(tile)) return;
             if (Inventory.used() > mark) {
-                gotProduct = true;
                 if (await this.afterRollTickManip(() => this.reclickMine(tile))) {
                     return;
                 }
@@ -3141,7 +2960,7 @@ export class Gather implements Task {
             return;
         }
         if (this.activeMineTile && Game.animating() && this.entAt(this.activeMineTile)) {
-            await this.abortEnt(keyOf(this.activeMineTile), this.activeMineTile);
+            await this.abortEnt(this.activeMineTile);
             return;
         }
 
@@ -3157,16 +2976,7 @@ export class Gather implements Task {
         if (phase === 'click-tree') {
             const tree = this.findRock();
             if (!tree) {
-                const here = Game.tile();
-                const anchor = this.bot.getAnchor();
-                if (
-                    here &&
-                    shouldSoftHomeFromGatherMiss(anchor.distanceTo(here), this.bot.leashRadius())
-                ) {
-                    this.bot.setStatus('farmer: returning to camp');
-                    await this.bot.walkHomeIfNeeded(m => this.bot.log(`  ${m}`));
-                    return;
-                }
+                if (await this.homeOnGatherMiss('farmer')) return;
                 this.bot.setStatus('farmer: no tree in leash');
                 await Execution.delayTicks(2);
                 return;
@@ -3193,7 +3003,7 @@ export class Gather implements Task {
                 3
             );
             if (this.entAt(tile)) {
-                await this.abortEnt(keyOf(tile), tile);
+                await this.abortEnt(tile);
                 return;
             }
             if (Inventory.used() > before) {
@@ -3286,7 +3096,7 @@ export class Gather implements Task {
             7
         );
         if (this.activeMineTile && this.entAt(this.activeMineTile)) {
-            await this.abortEnt(keyOf(this.activeMineTile), this.activeMineTile);
+            await this.abortEnt(this.activeMineTile);
         }
     }
 }

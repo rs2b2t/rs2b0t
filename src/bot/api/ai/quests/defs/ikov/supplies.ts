@@ -100,8 +100,8 @@ async function fletchBow(log: (m: string) => void): Promise<boolean> {
     for (let attempt = 0; attempt < 3 && !ChatDialog.isMakeMenu(); attempt++) {
         await Modals.closeIfOpen();
         await Execution.delayTicks(2);
-        const knife = Inventory.items().find(i => i.id === IKOV_OBJ.KNIFE);
-        const logs = Inventory.items().find(i => i.id === IKOV_OBJ.YEW_LOGS);
+        const knife = Inventory.first(IKOV_OBJ.KNIFE);
+        const logs = Inventory.first(IKOV_OBJ.YEW_LOGS);
         if (!knife || !logs) {
             log('ikov: the pack is short a knife or yew logs');
             return false;
@@ -124,8 +124,8 @@ async function fletchBow(log: (m: string) => void): Promise<boolean> {
 }
 
 async function stringBow(log: (m: string) => void): Promise<boolean> {
-    const string = Inventory.items().find(i => i.id === IKOV_OBJ.BOW_STRING);
-    const stave = Inventory.items().find(i => i.id === IKOV_OBJ.UNSTRUNG_YEW_SHORTBOW);
+    const string = Inventory.first(IKOV_OBJ.BOW_STRING);
+    const stave = Inventory.first(IKOV_OBJ.UNSTRUNG_YEW_SHORTBOW);
     if (!string || !stave) {
         log('ikov: the pack is short a bow string or a yew stave');
         return false;
@@ -140,8 +140,8 @@ async function lightCandle(log: (m: string) => void): Promise<boolean> {
     if (heldId(IKOV_OBJ.LIT_CANDLE) > 0) {
         return true;
     }
-    const tinderbox = Inventory.items().find(i => i.id === IKOV_OBJ.TINDERBOX);
-    const candle = Inventory.items().find(i => i.id === IKOV_OBJ.UNLIT_CANDLE);
+    const tinderbox = Inventory.first(IKOV_OBJ.TINDERBOX);
+    const candle = Inventory.first(IKOV_OBJ.UNLIT_CANDLE);
     if (!tinderbox || !candle) {
         log(`ikov: the pack is short ${!tinderbox ? 'a tinderbox' : 'a candle'} for the dark stairs`);
         return false;

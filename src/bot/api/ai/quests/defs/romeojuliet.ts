@@ -1,9 +1,8 @@
+import { readQuestJournal } from '../journalReader.js';
 import { customStep, waitForJournal, waitStep } from '../engine/questSteps.js';
-import { Modals } from '../../../ui/widgets/Modals.js';
 import { normalizeJournal as journalText } from '../journalText.js';
 import { Execution } from '../../../execution/Execution.js';
 import { Inventory } from '../../../inventory/Inventory.js';
-import { Quests } from '../../../ui/questlog/Quests.js';
 import { GroundItems } from '../../../grounditems/GroundItems.js';
 import { Traversal } from '../../../walking/Traversal.js';
 import Tile from '../../../../geometry/Tile.js';
@@ -85,17 +84,8 @@ export function parseRomeoJulietJournal(lines: readonly string[] | string): numb
     return undefined;
 }
 
-async function readRomeoJulietStage(): Promise<number | undefined> {
-    const status = Quests.status('Romeo & Juliet');
-    if (status === 'complete') return ROMEO_JULIET_STAGE.COMPLETE;
-    if (status === 'notStarted') return ROMEO_JULIET_STAGE.NOT_STARTED;
-    if (status !== 'inProgress') return undefined;
-
-    // rjquest never reaches the client as a varp; the server renders the journal from it, which makes it the oracle.
-    const lines = await Quests.journal('Romeo & Juliet');
-    const stage = parseRomeoJulietJournal(lines);
-    await Modals.closeIfOpen();
-    return stage;
+function readRomeoJulietStage(): Promise<number | undefined> {
+    return readQuestJournal('Romeo & Juliet', ROMEO_JULIET_STAGE, parseRomeoJulietJournal, stage => stage);
 }
 
 function held(snap: QuestSnapshot, item: ExactItem): boolean {

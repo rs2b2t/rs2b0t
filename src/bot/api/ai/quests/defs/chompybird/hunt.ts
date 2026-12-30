@@ -106,7 +106,7 @@ async function fillBellows(log: (m: string) => void): Promise<boolean> {
         .where(l => l.tile().distanceTo(CB_TILE.BUBBLE) <= 1)
         .within(6)
         .nearest());
-    const bellows = Inventory.items().find(i => i.id === id);
+    const bellows = Inventory.first(id);
     if (!bubbles || !bellows) {
         log(`no usable Swamp bubbles beside (${CB_TILE.SWAMP.x},${CB_TILE.SWAMP.z})`);
         return false;
@@ -134,7 +134,7 @@ async function inflateOne(pick: number, log: (m: string) => void): Promise<boole
     await settleScene();
     const toads = Npcs.query().name(CB_NPC.TOAD).within(12).results();
     const toad = toads[pick % Math.max(1, toads.length)];
-    const bellows = Inventory.items().find(i => i.id === id);
+    const bellows = Inventory.first(id);
     if (!toad || !bellows) {
         log('no Swamp toad in reach of the pool');
         return false;
@@ -173,7 +173,7 @@ async function dropBait(log: (m: string) => void): Promise<boolean> {
         log('not standing inside the bait clearing — the toad would be refused');
         return false;
     }
-    const toad = Inventory.items().find(i => i.id === CB_ID.TOAD);
+    const toad = Inventory.first(CB_ID.TOAD);
     if (!toad) {
         return false;
     }

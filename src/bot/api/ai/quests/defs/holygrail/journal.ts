@@ -1,5 +1,5 @@
 import { questProgressAt, readQuestJournal, type JournalCache } from '../../journalReader.js';
-import { normalizeJournal as normalize } from '../../journalText.js';
+import { matchJournal, normalizeJournal as normalize } from '../../journalText.js';
 import type { QuestProgress } from '../../engine/types.js';
 import { GRAIL_NAME } from './areas.js';
 
@@ -32,12 +32,7 @@ const STAGES: readonly [string, number][] = [
 // Why: no flags; beating the titan never moves the varp or prints a line, so the crossing is read from where you stand and everything else is an item.
 
 export function parseHolyGrailJournal(lines: readonly string[] | string): QuestProgress | undefined {
-    const text = normalize(lines);
-    if (text.length === 0) {
-        return undefined;
-    }
-    const hit = STAGES.find(([needle]) => text.includes(needle));
-    return hit ? { stage: hit[1], flags: new Set<string>() } : undefined;
+    return matchJournal(normalize(lines), STAGES);
 }
 
 /** A failed read doesn't mean the quest went backwards. */

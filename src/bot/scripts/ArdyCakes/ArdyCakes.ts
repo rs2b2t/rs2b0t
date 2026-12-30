@@ -1,3 +1,4 @@
+import { EatFood } from '../../api/thieving/EatFood.js';
 import { TaskBot, type Task } from '../../api/bot/Bot.js';
 import { Execution } from '../../api/execution/Execution.js';
 import { Game, waitForPlayerTile } from '../../api/game/Game.js';
@@ -91,17 +92,8 @@ export default class ArdyCakes extends TaskBot {
             foodWithdraw: () => 10,
             enabled: () => SOLVE_CLUES
         });
-        Sustain.set(async () => {
-            if (needEat()) {
-                const food = Inventory.items().find(i => matchesAny(i.name, CAKE_ITEMS));
-                if (food) {
-                    const before = Skills.effective('hitpoints');
-                    if (await food.interact('Eat')) {
-                        await Execution.delayUntil(() => Skills.effective('hitpoints') > before, 3000);
-                    }
-                }
-            }
-        });
+        const eat = new EatFood(this, needEat);
+        Sustain.set(() => eat.sustain());
 
         this.startedAt = Date.now();
         this.xpAtStart = Skills.xp('thieving');
@@ -113,22 +105,16 @@ export default class ArdyCakes extends TaskBot {
 
         this.log(`ArdyCakes starting — stand ${STAND}, bank ${BANK_STAND}, ${RESPONSE.toLowerCase()} mode`);
 
-        this.on('chat.message', e => {
-            if (/oh dear.*you are dead/i.test(e.text)) {
-                this.died = true;
-            }
-        });
-
         this.add(
             new ContinueDialog(),
             new DeathRecovery(this, {
                 anchor: STAND,
                 radius: 6,
-                onDeath: () => { this.setStatus('died — recovering'); this.solveClue?.noteDeath(); this.log('died! recovering'); },
+                onDeath: () => { this.died = true; this.setStatus('died — recovering'); this.solveClue?.noteDeath(); this.log('died! recovering'); },
                 onRecovered: () => { this.died = false; }
             }),
             ...(RESPONSE === 'Fight' ? [new FightBack(this)] : [new Flee(this)]),
-            new EatCake(this),
+            eat,
             this.solveClue!,
             new BankRun(this),
             new StealCakes(this),
@@ -239,24 +225,6 @@ class FightBack implements Task {
     }
 }
 
-class EatCake implements Task {
-    constructor(private bot: ArdyCakes) {}
-    validate(): boolean { return needEat(); }
-    async execute(): Promise<void> {
-        for (let bite = 0; bite < 28; bite++) {
-            if (this.bot.died || ChatDialog.canContinue() || EventSignal.pending()) { return; }
-            if (!needEat()) { return; }
-            const food = Inventory.items().find(i => matchesAny(i.name, CAKE_ITEMS));
-            if (!food) { return; }
-            this.bot.setStatus(`eating ${food.name} (${Math.round(Skills.hpFraction() * 100)}% hp)`);
-            const before = Skills.effective('hitpoints');
-            if (!(await food.interact('Eat'))) { return; }
-            await Execution.delayUntil(() => Skills.effective('hitpoints') > before || carriedCakes() === 0, 3000);
-            if (Skills.effective('hitpoints') > before) { this.bot.countEat(); }
-        }
-    }
-}
-
 class BankRun implements Task {
     constructor(private bot: ArdyCakes) {}
     validate(): boolean { return nearMarket() && !Game.inCombat() && Inventory.isFull(); }
@@ -290,7 +258,7 @@ class StealCakes implements Task {
         const result = await stealCakes({
             fillTo: 28,
             abort: () => this.bot.died || EventSignal.pending() || ChatDialog.canContinue(),
-            shouldEat: () => needEat(),
+            shouldEat: needEat,
             lockedOutUntil: () => this.bot.lockedOutUntil(),
             setStatus: s => this.bot.setStatus(s),
             log: m => this.bot.log(m),

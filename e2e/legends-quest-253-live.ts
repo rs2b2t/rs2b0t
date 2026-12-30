@@ -7,17 +7,15 @@
 //   HEADED=1 bun e2e/legends-quest-253-live.ts --stage 7 --until 8 --nobits      # the recovery a resume needs
 //   HEADED=1 bun e2e/legends-quest-253-live.ts --stage 8 --until 10 --prayer 99  # the trance at its worst odds
 import { parseQuestArgs, type QuestArgs } from './lib/questArgs.js';
-import { teleportToQuestStart } from './lib/questHarness.js';
+import { openQuestPage, startQuest, teleportToQuestStart } from './lib/questHarness.js';
 import type { Page } from 'playwright-core';
-import { deployIsolatedClient, fail, launchBrowser, logBotConsole } from './lib/harness.js';
+import { deployIsolatedClient, fail, launchBrowser } from './lib/harness.js';
 import {
     cheatQuiet,
     clearChatDialogs,
     getServerVarQuiet,
-    mainlandAccount,
     relog,
     seedItemsToBank,
-    startScript,
     type BankSeedItem
 } from './tutorial/harness.js';
 
@@ -221,25 +219,7 @@ process.on('exit', () => client?.cleanup());
 
 const browser = await launchBrowser({ swiftshader: true });
 try {
-    const page = await browser.newPage();
-    const t0 = Date.now();
-    logBotConsole(page, t0);
-
-    await mainlandAccount(page, args.base, args.user, clientPage);
-    console.log(`mainland-ready as '${args.user}'`);
-
-    const registered = await page.evaluate(() => {
-        const g = globalThis as never as {
-            rs2b0t: { registry: { get(n: string): { settingsSchema?: { quests?: { options?: string[] } } } | undefined } };
-        };
-        return (g.rs2b0t.registry.get('AIOQuester')?.settingsSchema?.quests?.options ?? []).includes('legends');
-    });
-    if (!registered) {
-        fail(`the client at ${clientPage} has no Legends Quest — this run's deploy did not land`);
-    }
-
-    await cheatQuiet(page, `speed ${args.tickMs}`);
-    console.log(`tick rate: ${args.tickMs}ms`);
+    const { page, t0 } = await openQuestPage(browser, args, { clientPage, registration: { id: 'legends', name: QUEST } });
 
     // Why: `setstat` is a built-in branch with no level-up cascade, so unlike ~maxme it leaves the player undelayed and the next command lands.
     for (const stat of STATS) {
@@ -302,9 +282,7 @@ try {
     await teleportToQuestStart(page, start);
     console.log(`start tile → ${start.x},${start.z},${start.level}`);
 
-    await page.evaluate(() => sessionStorage.setItem('rs2b0t:set:AIOQuester:quests', 'legends'));
-    await page.evaluate(() => sessionStorage.setItem('rs2b0t:set:AIOQuester:food', 'Shark'));
-    await startScript(page, 'AIOQuester');
+    await startQuest(page, 'legends', 'Shark');
     console.log(`started AIOQuester — watching for legendsquest >= ${args.until}`);
 
     const deadline = Date.now() + args.minutes * 60_000;

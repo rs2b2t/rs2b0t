@@ -27,7 +27,7 @@ export const FC_OFFICIAL_SKILLS = {
 } as const;
 
 // Why: the hellhounds (lvl 122) at the perfect-gold rocks aggro at any reachable combat level, and Chronozon (lvl 170, att 173 / str 172) is in the wilderness where the not-too-strong check doesn't apply.
-// Why: only max stats have cleared a headed run; lower this once a realistic profile does (docs/QUESTS.md polish goal).
+// Why: only the max-stat profile has completed a headed run.
 const FC_PROVEN_COMBAT_FLOOR = {
     attack: 99,
     strength: 99,

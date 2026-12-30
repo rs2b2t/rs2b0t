@@ -4,20 +4,18 @@
 //   HEADED=1 bun e2e/piratestreasure-231-live.ts --stage 0 --until 4 --minutes 120
 //   HEADED=1 bun e2e/piratestreasure-231-live.ts --stage 1 --employed 2 --crate-rum 2 --until 2
 import { parseQuestArgs } from './lib/questArgs.js';
-import { printQuestLogs, questSnapshot, setQuestStats, teleportToQuestStart } from './lib/questHarness.js';
+import { openQuestPage, setQuestStats, startQuest, teleportToQuestStart, questSupplies } from './lib/questHarness.js';
+import { watchQuest } from './lib/questWatch.js';
 
 import type { Page } from 'playwright-core';
 
-import { deploySharedBundles, fail, launchBrowser, logBotConsole } from './lib/harness.js';
+import { deploySharedBundles, fail, launchBrowser } from './lib/harness.js';
 import {
     cheatQuiet,
     clearChatDialogs,
     getServerVarQuiet,
-    mainlandAccount,
     relog,
-    seedItemsToBank,
-    startScript,
-    type BankSeedItem
+    seedItemsToBank
 } from './tutorial/harness.js';
 
 const args = parseQuestArgs(process.argv.slice(2), {
@@ -48,10 +46,7 @@ const DRAYNOR_BANK = { x: 3093, z: 3243, level: 0 };
  * Coins and food only. The rum, the white apron and the spade all have sources in
  * the world, and banking one would hide whether the bot can find it.
  */
-const BANK_SEED: BankSeedItem[] = [
-    { debugName: 'coins', displayName: 'Coins', qty: 2_000_000 },
-    { debugName: 'lobster', displayName: 'Lobster', qty: 40 }
-];
+const BANK_SEED = questSupplies(40);
 
 /** Every seeded state starts at Draynor bank, the nearest booth to Port Sarim. */
 const START = DRAYNOR_BANK;
@@ -71,15 +66,7 @@ if (args.deploy) {
 
 const browser = await launchBrowser({ swiftshader: true });
 try {
-    const page = await browser.newPage();
-    const t0 = Date.now();
-    logBotConsole(page, t0);
-
-    await mainlandAccount(page, args.base, args.user);
-    console.log(`mainland-ready as '${args.user}'`);
-
-    await cheatQuiet(page, `speed ${args.tickMs}`);
-    console.log(`tick rate: ${args.tickMs}ms`);
+    const { page, t0 } = await openQuestPage(browser, args);
 
     await setQuestStats(page, args.stats);
     console.log(`stats: ${args.stats} across the board`);
@@ -100,42 +87,21 @@ try {
     await teleportToQuestStart(page, START);
     console.log(`start tile → ${START.x},${START.z},${START.level}`);
 
-    await page.evaluate(() => sessionStorage.setItem('rs2b0t:set:AIOQuester:quests', 'hunt'));
-    await page.evaluate(f => sessionStorage.setItem('rs2b0t:set:AIOQuester:food', f), args.food);
-    await startScript(page, 'AIOQuester');
+    await startQuest(page, 'hunt', args.food);
     console.log(`started AIOQuester — watching for hunt >= ${args.until}`);
 
-    const deadline = Date.now() + args.minutes * 60_000;
-    let lastLogTime = 0;
-    let reached = 0;
-    while (Date.now() < deadline) {
-        const last = await questSnapshot(page, QUEST);
-        const stage = (await getServerVarQuiet(page, 'hunt')) ?? -1;
-        const employed = (await getServerVarQuiet(page, 'hunt_store_employed')) ?? -1;
-        const crateRum = (await getServerVarQuiet(page, 'crate_rum')) ?? -1;
-        const bananas = (await getServerVarQuiet(page, 'crate_bananas')) ?? -1;
-        reached = Math.max(reached, stage);
-        const t = Math.round((Date.now() - t0) / 1000);
-        console.log(
-            `  t=${t}s pos=${last.pos ? `${last.pos.x},${last.pos.z},${last.pos.level}` : '?'}`
-            + ` hunt=${stage} employed=${employed} rum=${crateRum} bananas=${bananas}`
-            + ` journal=${last.status} qp=${last.qp} runner=${last.runner}`
-        );
-        lastLogTime = printQuestLogs(last.logs, lastLogTime);
-
-        // A full run waits for the journal to go green, not the varp: the
-        // quest-complete recolour and the QP award land a tick behind %hunt.
-        const done = args.until >= 4 ? last.status === 'complete' : stage >= args.until;
-        if (done) {
-            console.log(`PASS (hunt=${stage}, journal=${last.status}, QP=${last.qp}, ${Math.round(t / 60)}min)`);
-            process.exit(0);
+    await watchQuest(page, args, t0, {
+        quest: QUEST,
+        counter: 'hunt',
+        complete: 4,
+        async read() {
+            const stage = (await getServerVarQuiet(page, 'hunt')) ?? -1;
+            const employed = (await getServerVarQuiet(page, 'hunt_store_employed')) ?? -1;
+            const crateRum = (await getServerVarQuiet(page, 'crate_rum')) ?? -1;
+            const bananas = (await getServerVarQuiet(page, 'crate_bananas')) ?? -1;
+            return { stage, progress: `hunt=${stage} employed=${employed} rum=${crateRum} bananas=${bananas}` };
         }
-        if (last.runner === 'stopped') {
-            fail(`script stopped at hunt=${stage} (journal=${last.status})`);
-        }
-        await page.waitForTimeout(10_000);
-    }
-    fail(`hunt reached ${reached}, wanted ${args.until}, within ${args.minutes}min`);
+    });
 } finally {
     await browser.close();
 }

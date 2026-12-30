@@ -5,7 +5,7 @@
 //   HEADED=1 bun e2e/shield-of-arrav-232-live.ts --gang phoenix --phoenix 0 --until 9 --tick 300 --minutes 45
 //   HEADED=1 bun e2e/shield-of-arrav-232-live.ts --gang blackarm --blackarm 2 --until 3 --tick 300 --minutes 30
 //   HEADED=1 bun e2e/shield-of-arrav-232-live.ts --gang phoenix --phoenix 9 --keep-half --tick 300 --minutes 12
-import { setQuestStats, teleportToQuestStart } from './lib/questHarness.js';
+import { setQuestStats, teleportToQuestStart, questSupplies } from './lib/questHarness.js';
 import type { Page } from 'playwright-core';
 
 import { deployIsolatedClient, fail, launchBrowser, logBotConsole } from './lib/harness.js';
@@ -16,8 +16,7 @@ import {
     mainlandAccount,
     relog,
     seedItemsToBank,
-    startScript,
-    type BankSeedItem
+    startScript
 } from './tutorial/harness.js';
 
 interface Args {
@@ -82,10 +81,7 @@ const VARROCK_WEST_BANK = { x: 3185, z: 3440, level: 0 };
  * both shield halves all have sources in the world, and banking one would hide
  * whether the bot can find it.
  */
-const BANK_SEED: BankSeedItem[] = [
-    { debugName: 'coins', displayName: 'Coins', qty: 2_000_000 },
-    { debugName: 'lobster', displayName: 'Lobster', qty: 40 }
-];
+const BANK_SEED = questSupplies(40);
 
 /** Object ids: Broken shield names both halves, so the pack is read by id. */
 const SHIELD_PHOENIX = 763;

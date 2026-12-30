@@ -22,10 +22,10 @@ import { Npcs, type Npc } from '../../api/npcs/Npcs.js';
 import { ARDOUGNE_PICKPOCKET_TARGETS } from '../../data/pickpocketTargets.js';
 import { chooseTarget, isHostileAttacker, requiredThieving, targetSpot } from '../../api/thieving/targets.js';
 import type { SettingsSchema } from '../../runtime/Settings.js';
-import { countMatching, matchesAny, shouldBank, shouldEat, shouldPanic, slotsMatching } from '../../api/inventory/packRules.js';
-import { foodHealAmount } from '../../api/combat/food.js';
+import { matchesAny, shouldBank, shouldPanic, slotsMatching } from '../../api/inventory/packRules.js';
+import { EatFood, needEat } from '../../api/thieving/EatFood.js';
 import { CAKE_ITEMS, STAND } from '../../api/thieving/cakeStallData.js';
-import { stealCakes } from '../../api/thieving/CakeStall.js';
+import { carriedCakes as foodCount, stealCakes } from '../../api/thieving/CakeStall.js';
 import { SolveClue } from '../../api/ai/clues/SolveClue.js';
 import { paintClueProgress } from '../../api/ai/clues/cluePaint.js';
 import { Sustain } from '../../api/sustain/Sustain.js';
@@ -70,21 +70,6 @@ let BANK_AT = 12;
 let BANK_COMMON = true;
 let SOLVE_CLUES = true;
 
-function foodCount(): number {
-    return countMatching(Inventory.items(), FOOD);
-}
-function needEat(): boolean {
-    const item = Inventory.items().find(i => matchesAny(i.name, FOOD));
-    if (!item || foodCount() <= 0) {
-        return false;
-    }
-    return shouldEat(
-        Skills.effective('hitpoints'),
-        Skills.level('hitpoints'),
-        foodHealAmount(item.name ?? FOOD[0] ?? 'Cake'),
-        foodCount()
-    );
-}
 function lootSlots(): number {
     return slotsMatching(Inventory.items(), LOOT);
 }
@@ -141,17 +126,8 @@ export default class ArdyThiever extends TaskBot {
             foodWithdraw: () => FOOD_TARGET,
             enabled: () => SOLVE_CLUES
         });
-        Sustain.set(async () => {
-            if (needEat()) {
-                const food = Inventory.items().find(i => matchesAny(i.name, FOOD));
-                if (food) {
-                    const before = Skills.effective('hitpoints');
-                    if (await food.interact('Eat')) {
-                        await Execution.delayUntil(() => Skills.effective('hitpoints') > before, 3000);
-                    }
-                }
-            }
-        });
+        const eat = new EatFood(this);
+        Sustain.set(() => eat.sustain());
 
         this.startedAt = Date.now();
         this.xpAtStart = Skills.xp('thieving');
@@ -165,9 +141,6 @@ export default class ArdyThiever extends TaskBot {
         this.log(`ArdyThiever starting — target '${TARGET}' at ${ANCHOR} r${LEASH} (Thieving ${need}+), ${RESPONSE.toLowerCase()} mode, stall via shared driver, bank ${BANK_STAND}`);
 
         this.on('chat.message', e => {
-            if (/oh dear.*you are dead/i.test(e.text)) {
-                this.died = true;
-            }
             if (/been stunned|fail to pick/i.test(e.text)) {
                 this.stunnedUntilTick = Game.tick() + STUN_COMBAT_TICKS;
             }
@@ -180,11 +153,11 @@ export default class ArdyThiever extends TaskBot {
             new DeathRecovery(this, {
                 anchor: ANCHOR,
                 radius: 6,
-                onDeath: () => { this.setStatus('died — recovering'); this.solveClue?.noteDeath(); this.log('died! recovering'); },
+                onDeath: () => { this.died = true; this.setStatus('died — recovering'); this.solveClue?.noteDeath(); this.log('died! recovering'); },
                 onRecovered: () => { this.died = false; }
             }),
             ...(RESPONSE === 'Fight' ? [] : [new Flee(this)]),
-            new EatFood(this),
+            eat,
             new PanicRetreat(this),
             ...(RESPONSE === 'Fight' ? [new FightBack(this)] : []),
             this.solveClue!,
@@ -367,30 +340,6 @@ class LootDrops implements Task {
     }
 }
 
-class EatFood implements Task {
-    constructor(private bot: ArdyThiever) {}
-    // Runs above Pickpocket so low-HP bites use stun downtime (can't thieve anyway).
-    validate(): boolean { return needEat(); }
-    async execute(): Promise<void> {
-        for (let bite = 0; bite < 28; bite++) {
-            if (this.bot.died || ChatDialog.canContinue() || EventSignal.pending()) { return; }
-            if (!needEat()) { return; }
-            const food = Inventory.items().find(i => matchesAny(i.name, FOOD));
-            if (!food) { return; }
-            const hpPct = Math.round(Skills.hpFraction() * 100);
-            this.bot.setStatus(
-                this.bot.stunned()
-                    ? `eating ${food.name} while stunned (${hpPct}% hp)`
-                    : `eating ${food.name} (${hpPct}% hp)`
-            );
-            const before = Skills.effective('hitpoints');
-            if (!(await food.interact('Eat'))) { return; }
-            await Execution.delayUntil(() => Skills.effective('hitpoints') > before || foodCount() === 0, 3000);
-            if (Skills.effective('hitpoints') > before) { this.bot.countEat(); }
-        }
-    }
-}
-
 class PanicRetreat implements Task {
     constructor(private bot: ArdyThiever) {}
     validate(): boolean { return shouldPanic(Skills.hpFraction(), PANIC_AT, foodCount()); }
@@ -445,7 +394,7 @@ class RestockCakes implements Task {
         await stealCakes({
             fillTo: FOOD_TARGET,
             abort: () => EventSignal.pending() || this.bot.died || ChatDialog.canContinue() || this.bot.inRealCombat(),
-            shouldEat: () => needEat(),
+            shouldEat: needEat,
             setStatus: s => this.bot.setStatus(s),
             log: m => this.bot.log(m),
             onSteal: () => this.bot.countSteal()

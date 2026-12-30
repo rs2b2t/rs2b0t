@@ -14,8 +14,6 @@ Base: `d0b479573835787290760edf86682cb09950ffb7`.
 | `bun test test/scripts/JiveChests` | 36 passed, 95 assertions |
 | `bun run typecheck` | Passed |
 | `bun run lint` | Passed |
-| `bun run lint:prose` | Passed; 15 existing warnings in unrelated files |
-| `bun run lint:prose:extras` | Passed; no findings |
 | `bun tools/gen-scriptdocs.ts --check` | Passed |
 | `git diff --check` | Passed |
 

@@ -14,8 +14,17 @@ export function fail(msg: string): never {
 
 const DEPLOYED = ['navworker.js', 'navworker.js.map'];
 
-export function deploySharedBundles(base: string): void {
+export function deploySharedBundles(base: string, { navworkerMap = true } = {}): void {
     const engine = process.env.ENGINE_DIR ?? `${homedir()}/code/rs2b2t-engine`;
+    deployBundles(base, engine, navworkerMap ? DEPLOYED : ['navworker.js']);
+}
+
+export function deploySoloBundle(base: string): void {
+    const engine = process.env.ENGINE_DIR ?? `${homedir()}/code/lostcity-dev/engine`;
+    deployBundles(base, engine, []);
+}
+
+function deployBundles(base: string, engine: string, files: readonly string[]): void {
     const botDir = `${engine}/public/bot`;
     if (!existsSync(botDir)) {
         fail(`deploy: ${botDir} not found — set ENGINE_DIR to the engine serving ${base}`);
@@ -24,11 +33,12 @@ export function deploySharedBundles(base: string): void {
     if (build.exitCode !== 0) {
         fail(`deploy: build:bot failed\n${build.stderr.toString()}`);
     }
-    const copy = Bun.spawnSync(['sh', 'tools/copy-wall-client.sh', botDir, ...DEPLOYED.map(file => `out/${file}`)]);
+    const copy = Bun.spawnSync(['sh', 'tools/copy-wall-client.sh', botDir, ...files.map(file => `out/${file}`)]);
     if (copy.exitCode !== 0) {
-        fail(`deploy: could not copy the bundles into ${botDir}`);
+        fail(`deploy: could not copy the bundle${files.length ? 's' : ''} into ${botDir}`);
     }
-    console.log(`deploy: fresh ${DEPLOYED.join(', ')} -> ${botDir}`);
+    const copied = files.length > 1 ? files.join(', ') : ['botclient.js', ...files].join(' + ');
+    console.log(`deploy: fresh ${copied} -> ${botDir}`);
 }
 
 export function logBotConsole(page: Page, t0: number): void {
@@ -329,20 +339,22 @@ export async function stopScript(page: Page): Promise<void> {
     await page.waitForTimeout(400);
 }
 
-export async function setSettings(page: Page, script: string, map: Record<string, string | number | boolean>): Promise<void> {
-    await page.evaluate(
-        ([name, entries]) => {
-            for (const [k, v] of Object.entries(entries)) {
-                sessionStorage.setItem(`rs2b0t:set:${name}:${k}`, String(v));
-                try {
-                    localStorage.setItem(`rs2b0t:set:${name}:${k}`, String(v));
-                } catch {
-                    /* private mode */
-                }
+export async function writeStorage(page: Page, entries: Record<string, string>): Promise<void> {
+    await page.evaluate(map => {
+        for (const [k, v] of Object.entries(map)) {
+            sessionStorage.setItem(k, v);
+            try {
+                localStorage.setItem(k, v);
+            } catch {
+                continue;
             }
-        },
-        [script, map] as const
-    );
+        }
+    }, entries);
+}
+
+export async function setSettings(page: Page, script: string, map: Record<string, string | number | boolean>): Promise<void> {
+    const entries = Object.entries(map).map(([key, value]) => [`rs2b0t:set:${script}:${key}`, String(value)]);
+    await writeStorage(page, Object.fromEntries(entries));
 }
 
 export async function startFromLibrary(page: Page, category: string, script: string): Promise<void> {

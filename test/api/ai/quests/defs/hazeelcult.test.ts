@@ -3,7 +3,8 @@ import { describe, expect, test } from 'bun:test';
 
 import { ARMOUR_OBJ, HC_STAGE, atCaveMouth, decide, hazeelcult, inHideout, parseHazeelJournal } from '#/bot/api/ai/quests/defs/hazeelcult.js';
 import { QUEST_DEFS } from '#/bot/api/ai/quests/defs/index.js';
-import type { QuestProgress, QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
+import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
+import { progressSnapshot, type ProgressSnapshotOptions } from './progress-snapshot.fixture.js';
 
 const NOT_STARTED =
     '@dbl@I can start this quest by talking to @dre@Sir Ceril Carnillean@dbl@ at the house due @dre@West@dbl@ of @dre@Ardougne Zoo';
@@ -61,35 +62,17 @@ const EVIL_BRIEFED = FOUND_CLIVET
     + '@str@Then I managed to take the sewer rafts to the cult hideout.|'
     + '@dre@Alomone@dbl@ told me to find a @dre@spell scroll@dbl@ that is hidden somewhere within the @dre@Carnillean household|';
 
-interface SnapshotOptions {
-    journal?: QuestSnapshot['journal'];
-    stage?: number;
+interface SnapshotOptions extends ProgressSnapshotOptions {
     evil?: boolean;
-    invIds?: number[];
     wornIds?: number[];
     bankIds?: number[];
-    bankKnown?: boolean;
-    progress?: QuestProgress | undefined;
 }
 
 function snap(options: SnapshotOptions = {}): QuestSnapshot {
-    const progress = 'progress' in options
-        ? options.progress
-        : { stage: options.stage ?? HC_STAGE.STARTED, flags: new Set(options.evil ? ['evil'] : []) };
     return {
-        journal: options.journal ?? 'inProgress',
-        inv: new Map(),
-        invIds: itemCounts(options.invIds ?? []),
-        worn: new Set(),
+        ...progressSnapshot(options, options.stage ?? HC_STAGE.STARTED, options.evil ? ['evil'] : []),
         wornIds: new Set(options.wornIds ?? []),
-        noProgress: 0,
-        bankCoins: 2_000_000,
-        stage: progress?.stage,
-        progress,
-        bank: new Map(),
-        bankIds: itemCounts(options.bankIds ?? []),
-        bankKnown: options.bankKnown ?? true,
-        freeSlots: 28
+        bankIds: itemCounts(options.bankIds ?? [])
     };
 }
 

@@ -229,7 +229,7 @@ export async function crossTeleportDoor(door: DoorCrossing): Promise<boolean> {
     const said = GameMessages.mark();
     // Why: a key door's `oploc1` answers "This <name> is locked" and only its `oplocu` opens, so the crossing is a use-item on the loc.
     if (door.useItem !== undefined) {
-        const key = Inventory.items().find(item => item.id === door.useItem);
+        const key = Inventory.first(door.useItem);
         if (!key) {
             log(`no key ${door.useItem} in the pack for ${name.toLowerCase()} ${id}`);
             return false;
@@ -312,6 +312,12 @@ export async function promptLoc(step: LocPrompt, log: (m: string) => void): Prom
     return answered;
 }
 
+export async function promptTransition(step: LocPrompt, log: (m: string) => void): Promise<boolean> {
+    if (!(await promptLoc(step, log))) return false;
+    await settleScene();
+    return true;
+}
+
 // Why: quest item chains run through `oplocu`, which no op-based step can express.
 
 /**
@@ -337,7 +343,7 @@ export async function useOnLoc(
         .where(l => loc.id === undefined || l.id === loc.id)
         .within(loc.within ?? 12)
         .nearest());
-    const item = Inventory.items().find(entry => entry.id === itemId);
+    const item = Inventory.first(itemId);
     if (!target || !item) {
         log(`no '${loc.name}'${loc.id === undefined ? '' : ` id ${loc.id}`} or no ${itemName(itemId)} to use on it near (${loc.near.x},${loc.near.z})`);
         return false;
@@ -346,4 +352,23 @@ export async function useOnLoc(
         return false;
     }
     return driveUntil(expect, prefer, log);
+}
+
+export function produceAt(stand: Tile, locName: string, itemId: number, productId: number) {
+    return async (log: (m: string) => void): Promise<boolean> => {
+        const done = () => Inventory.countById(productId) > 0;
+        if (done()) return true;
+        if (!(await Traversal.walkResilient(stand, { radius: 0, attempts: 4, timeoutMs: 300_000, log }))) {
+            log(`could not stand on (${stand.x},${stand.z}) to use the ${locName}`);
+            return false;
+        }
+        const loc = await findSceneTarget(() => Locs.query().name(locName).within(6).nearest());
+        const item = Inventory.first(itemId);
+        if (!loc || !item) {
+            log(`no ${locName} in reach, or nothing to use on it`);
+            return false;
+        }
+        if (!(await item.useOn(loc))) return false;
+        return Execution.delayUntil(done, 12_000);
+    };
 }

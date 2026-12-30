@@ -83,7 +83,7 @@ export async function searchBookcase(log: (m: string) => void): Promise<boolean>
 }
 
 export async function readBatteredBook(log: (m: string) => void): Promise<boolean> {
-    const book = Inventory.items().find(i => i.id === EW_ITEM.BATTERED_BOOK.id);
+    const book = Inventory.first(EW_ITEM.BATTERED_BOOK.id);
     if (!book) {
         log('no Battered book to Read');
         return false;
@@ -98,7 +98,7 @@ export async function readBatteredBook(log: (m: string) => void): Promise<boolea
 }
 
 function findHeldSlashTool(): ReturnType<typeof Inventory.items>[number] | undefined {
-    return Inventory.items().find(i => i.id === EW_ITEM.KNIFE.id)
+    return Inventory.first(EW_ITEM.KNIFE.id)
         ?? Inventory.items().find(i => isSlashName(i.name));
 }
 
@@ -106,7 +106,7 @@ export async function slashBookForKey(log: (m: string) => void): Promise<boolean
     if (heldId(EW_ITEM.BATTERED_KEY.id) > 0) {
         return true;
     }
-    const book = Inventory.items().find(i => i.id === EW_ITEM.BATTERED_BOOK.id);
+    const book = Inventory.first(EW_ITEM.BATTERED_BOOK.id);
     if (!book) {
         log('need the Battered book to cut the spine');
         return false;
@@ -143,7 +143,7 @@ async function crossSmithyWall(log: (m: string) => void): Promise<boolean> {
         return false;
     }
 
-    const key = Inventory.items().find(i => i.id === EW_ITEM.BATTERED_KEY.id);
+    const key = Inventory.first(EW_ITEM.BATTERED_KEY.id);
     if (!key) return false;
     const wall = await findSceneTarget(() => Locs.query().name('Odd looking wall').withinOf(SMITHY, 1).nearest());
     if (!wall) {
@@ -769,7 +769,7 @@ export async function smeltElementalBar(log: (m: string) => void): Promise<boole
         const before = heldId(EW_ITEM.ELEMENTAL_METAL.id);
         const mark = GameMessages.mark();
         log('placing Elemental ore and Coal into the Furnace');
-        const ore = Inventory.items().find(i => i.id === EW_ITEM.ELEMENTAL_ORE.id);
+        const ore = Inventory.first(EW_ITEM.ELEMENTAL_ORE.id);
         const furnace = Locs.query().name('Furnace').within(10).nearest();
         if (!ore || !furnace) {
             return 'fail';

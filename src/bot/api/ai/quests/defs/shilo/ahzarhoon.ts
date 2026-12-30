@@ -14,7 +14,7 @@ import { GameMessages } from '../../../../chatbox/gameMessages.js';
 import type { CustomStepProgress } from '../../engine/types.js';
 import { SV_ITEM, SV_LOC, SV_TILE } from './areas.js';
 import { AH_ZA_RHOON_FINDS, type AhZaRhoonFind } from './finds.js';
-import { clearBoxes, driveUntil, heldId, here, locNear, promptLoc, settleScene, useOnLoc, type LocPrompt } from './scene.js';
+import { clearBoxes, driveUntil, heldId, here, locNear, promptLoc, promptTransition, useOnLoc, type LocPrompt } from './scene.js';
 import { foodNames } from './supplies.js';
 
 const YES_CRAWL = ["Yes, I'll give it a go!"];
@@ -110,7 +110,7 @@ export async function enterFissure(log: (m: string) => void): Promise<boolean> {
     if (!(await ensureFissure(log))) {
         return false;
     }
-    const ok = await promptLoc(
+    return promptTransition(
         {
             name: SV_LOC.FISSURE,
             op: 'Search',
@@ -120,10 +120,6 @@ export async function enterFissure(log: (m: string) => void): Promise<boolean> {
         },
         log
     );
-    if (ok) {
-        await settleScene();
-    }
-    return ok;
 }
 
 /** The south room is 2 crossings from the surface, and a death or restart puts us back on Karamja. */
@@ -140,14 +136,10 @@ export async function crossCaveIn(to: 'ahZaRhoonNorth' | 'ahZaRhoonSouth', log: 
         return true;
     }
     const near = to === 'ahZaRhoonSouth' ? SV_TILE.CAVE_IN_NORTH : SV_TILE.CAVE_IN_SOUTH;
-    const ok = await promptLoc(
+    return promptTransition(
         { name: SV_LOC.CAVE_IN, op: 'Search', near, prefer: YES_WRIGGLE, expect: () => here() === to },
         log
     );
-    if (ok) {
-        await settleScene();
-    }
-    return ok;
 }
 
 export async function takeTatteredScroll(log: (m: string) => void): Promise<boolean> {
@@ -243,7 +235,7 @@ async function searchForFind(find: AhZaRhoonFind, spot: Omit<LocPrompt, 'expect'
 /** Read a scroll, setting the tomb and necklace bits. */
 export function readScroll(itemId: number): (log: (m: string) => void) => Promise<boolean> {
     return async log => {
-        const scroll = Inventory.items().find(item => item.id === itemId);
+        const scroll = Inventory.first(itemId);
         if (!scroll) {
             log(`no ${itemName(itemId)} in the pack to read`);
             return false;
@@ -295,7 +287,7 @@ export async function leaveAhZaRhoon(log: (m: string) => void, progress: CustomS
         return false;
     }
     if (!(await recoverBeforeWaterfall(log, progress))) return false;
-    const ok = await promptLoc(
+    return promptTransition(
         {
             name: SV_LOC.WATERFALL_ROCKS,
             op: 'Search',
@@ -305,10 +297,6 @@ export async function leaveAhZaRhoon(log: (m: string) => void, progress: CustomS
         },
         log
     );
-    if (ok) {
-        await settleScene();
-    }
-    return ok;
 }
 
 /** Zadimus only rests on the sacred ground behind Trufitus's hut. */
@@ -324,7 +312,7 @@ export async function buryZadimus(log: (m: string) => void): Promise<boolean> {
         log('not standing on the sacred ground yet');
         return false;
     }
-    const corpse = Inventory.items().find(item => item.id === SV_ITEM.ZADIMUS_CORPSE.id);
+    const corpse = Inventory.first(SV_ITEM.ZADIMUS_CORPSE.id);
     if (!corpse) {
         log('no Zadimus corpse to bury');
         return false;

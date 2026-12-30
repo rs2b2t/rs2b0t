@@ -5,45 +5,26 @@
 //   HEADED=1 bun e2e/dwarf-cannon-254-live.ts --stage 0 --minutes 90
 //   HEADED=1 bun e2e/dwarf-cannon-254-live.ts --stage 1 --multi 0 --until 2 --minutes 25
 //   HEADED=1 bun e2e/dwarf-cannon-254-live.ts --stage 4 --multi 2016 --at 2620,9797,0 --until 11 --minutes 40
-import { parseQuestArgs, type QuestArgs } from './lib/questArgs.js';
-import { teleportToQuestStart } from './lib/questHarness.js';
-import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
+import type { WorldTile as Tile } from '../src/bot/adapter/ClientAdapter.js';
+import { parseQuestArgs, parseQuestTile, type QuestArgs } from './lib/questArgs.js';
+import { openQuestPage, prepareRuneLoadout, setCombatQuestStats, startQuest, teleportToQuestStart, questSupplies } from './lib/questHarness.js';
+import { watchQuest } from './lib/questWatch.js';
 
-import type { Page } from 'playwright-core';
-
-import { fail, launchBrowser, logBotConsole } from './lib/harness.js';
-import { applyNavPaintSettings } from './lib/navLiveHarness.js';
+import { deploySharedBundles, fail, launchBrowser } from './lib/harness.js';
 import {
     cheatQuiet,
     clearChatDialogs,
     getServerVarQuiet,
-    mainlandAccount,
     relog,
     seedItemsToBank,
-    startScript,
     type BankSeedItem
 } from './tutorial/harness.js';
-
-interface Tile {
-    x: number;
-    z: number;
-    level: number;
-}
 
 interface Args extends QuestArgs {
     multi: number;
     skills: number;
     at: Tile | null;
     paint: boolean;
-}
-
-function parseTile(s: string): Tile {
-    const [x, z, level] = s.split(',').map(Number);
-    if ([x, z, level].some(n => !Number.isFinite(n))) {
-        throw new Error(`bad tile '${s}' — want x,z,level`);
-    }
-    return { x: x!, z: z!, level: level! };
 }
 
 const args = parseQuestArgs<Args>(process.argv.slice(2), {
@@ -63,7 +44,7 @@ const args = parseQuestArgs<Args>(process.argv.slice(2), {
     values: {
         '--multi': value => ({ multi: Number(value) }),
         '--skills': value => ({ skills: Number(value) }),
-        '--at': value => ({ at: parseTile(value) })
+        '--at': value => ({ at: parseQuestTile(value) })
     }
 });
 
@@ -72,22 +53,13 @@ const QUEST = 'Dwarf Cannon';
 const MCANNON_COMPLETE = 11;
 const FALADOR_WEST_BANK: Tile = { x: 2946, z: 3369, level: 0 };
 
-/** Every skill the quest or the fights touch.
- *  Why: `::setstat` writes the level directly, so unlike `::advancestat` it pops no level-up dialog to swallow the next typed command. */
-const SKILLS = [
-    'attack', 'strength', 'defence', 'hitpoints', 'ranged', 'prayer', 'magic',
-    'agility', 'thieving', 'herblore', 'crafting', 'mining', 'smithing',
-    'fishing', 'cooking', 'firemaking', 'woodcutting', 'runecraft', 'fletching'
-];
-
 /**
  * Coins, food and a melee kit. Nothing the quest hands out is seeded: the
  * railings, the toolkit, the notes and the mould all come from an NPC, and a
  * seeded copy would hide a dialogue that never fired.
  */
 const BANK_SEED: BankSeedItem[] = [
-    { debugName: 'coins', displayName: 'Coins', qty: 2_000_000 },
-    { debugName: 'lobster', displayName: 'Lobster', qty: 40 },
+    ...questSupplies(40),
     { debugName: 'rune_scimitar', displayName: 'Rune scimitar', qty: 1 },
     // Rune chainbody, never platebody: the platebody wants Dragon Slayer as well
     // as Defence 40, and the refusal is a silent false.
@@ -97,74 +69,15 @@ const BANK_SEED: BankSeedItem[] = [
     { debugName: 'rune_kiteshield', displayName: 'Rune kiteshield', qty: 1 }
 ];
 
-interface Snapshot {
-    pos: Tile | null;
-    status: string;
-    qp: number;
-    runner: string;
-    logs: { time: number; level: string; msg: string }[];
-}
-
-async function snapshot(page: Page): Promise<Snapshot> {
-    return page.evaluate(quest => {
-        const g = globalThis as never as {
-            __rs2b0t: {
-                reader: { worldTile(): { x: number; z: number; level: number } | null };
-                Quests: { status(n: string): string; points(): number };
-            };
-            rs2b0t: { runner: { state: string; ctx?: { log?: { time: number; level: string; msg: string }[] } } };
-        };
-        const ring = g.rs2b0t.runner.ctx?.log ?? [];
-        return {
-            pos: g.__rs2b0t.reader.worldTile(),
-            status: g.__rs2b0t.Quests.status(quest),
-            qp: g.__rs2b0t.Quests.points(),
-            runner: g.rs2b0t.runner.state,
-            logs: ring.slice(-80).map(l => ({ time: l.time, level: l.level, msg: l.msg }))
-        };
-    }, QUEST);
-}
-
-/** A live run loads the deployed bundle, never the working tree.
- *  Why: navworker is a second artifact embedding the transport graph, so a nav-data change is invisible to pathfinding until it is copied across too. */
-function deployBundle(): void {
-    const engine = process.env.ENGINE_DIR ?? `${homedir()}/code/rs2b2t-engine`;
-    const botDir = `${engine}/public/bot`;
-    if (!existsSync(botDir)) {
-        fail(`deploy: ${botDir} not found — set ENGINE_DIR to the engine serving ${args.base}`);
-    }
-    const build = Bun.spawnSync(['bun', 'run', 'build:bot'], { stdout: 'pipe', stderr: 'pipe' });
-    if (build.exitCode !== 0) {
-        fail(`deploy: build:bot failed\n${build.stderr.toString()}`);
-    }
-    const copy = Bun.spawnSync(['sh', 'tools/copy-wall-client.sh', botDir, 'out/navworker.js']);
-    if (copy.exitCode !== 0) {
-        fail(`deploy: could not copy the bundle into ${botDir}`);
-    }
-    console.log(`deploy: fresh botclient.js + navworker.js -> ${botDir}`);
-}
-
 if (args.deploy) {
-    deployBundle();
+    deploySharedBundles(args.base, { navworkerMap: false });
 }
 
 const browser = await launchBrowser({ swiftshader: true });
 try {
-    const page = await browser.newPage();
-    const t0 = Date.now();
-    logBotConsole(page, t0);
+    const { page, t0 } = await openQuestPage(browser, args, { showSpeed: true });
 
-    await mainlandAccount(page, args.base, args.user);
-    console.log(`mainland-ready as '${args.user}'`);
-
-    await cheatQuiet(page, `speed ${args.tickMs}`);
-    console.log(`tick rate: ${args.tickMs}ms (${(600 / args.tickMs).toFixed(1)}x)`);
-
-    for (const skill of SKILLS) {
-        await cheatQuiet(page, `setstat ${skill} ${args.skills}`);
-    }
-    await clearChatDialogs(page, 'post-setstat dialog(s)');
-    console.log(`skills → ${args.skills}`);
+    await setCombatQuestStats(page, args.skills);
 
     console.log(`seeding ${BANK_SEED.length} item type(s) into the Falador bank`);
     await seedItemsToBank(page, BANK_SEED, FALADOR_WEST_BANK);
@@ -191,74 +104,12 @@ try {
     await teleportToQuestStart(page, start);
     console.log(`start tile → ${start.x},${start.z},${start.level}`);
 
-    if (args.paint) {
-        await applyNavPaintSettings(page, {
-            paint: true,
-            cameraFollow: true,
-            sceneExpand: true,
-            clientSeg: true,
-            clientColor: 'cyan',
-            pathColor: 'red',
-            teleports: false
-        });
-        console.log('nav path paint: on');
-    }
+    await prepareRuneLoadout(page, 8, args.paint);
 
-    // Gear is declared, never inferred, the quest wears whatever this says.
-    await page.evaluate(() => {
-        const g = globalThis as never as { __rs2b0t: { Loadouts: { save(l: unknown[]): void } } };
-        g.__rs2b0t.Loadouts.save([{
-            name: 'quest',
-            worn: {
-                righthand: 'Rune scimitar',
-                torso: 'Rune chainbody',
-                legs: 'Rune platelegs',
-                hat: 'Rune full helm',
-                lefthand: 'Rune kiteshield'
-            },
-            carry: [{ item: 'Lobster', qty: 8 }]
-        }]);
-    });
-    console.log('seeded the quest loadout');
-
-    await page.evaluate(() => sessionStorage.setItem('rs2b0t:set:AIOQuester:quests', 'mcannon'));
-    await startScript(page, 'AIOQuester');
+    await startQuest(page, 'mcannon');
     console.log(`started AIOQuester — watching for mcannon >= ${args.until}`);
 
-    const deadline = Date.now() + args.minutes * 60_000;
-    let lastLogTime = 0;
-    let reached = args.stage;
-    while (Date.now() < deadline) {
-        const last = await snapshot(page);
-        const stage = (await getServerVarQuiet(page, 'mcannon')) ?? -1;
-        reached = Math.max(reached, stage);
-        const t = Math.round((Date.now() - t0) / 1000);
-        console.log(
-            `  t=${t}s pos=${last.pos ? `${last.pos.x},${last.pos.z},${last.pos.level}` : '?'}`
-            + ` mcannon=${stage} journal=${last.status} qp=${last.qp} runner=${last.runner}`
-        );
-        for (const l of last.logs) {
-            // Relative stamps: the gaps are where the run spends time.
-            if (l.time > lastLogTime) {
-                const at = ((l.time - t0) / 1000).toFixed(1).padStart(6);
-                console.log(`      ·${at}s [${l.level}] ${l.msg}`);
-            }
-        }
-        if (last.logs.length > 0) { lastLogTime = Math.max(lastLogTime, ...last.logs.map(l => l.time)); }
-
-        // A full run waits for the journal to go green, not the varp: the
-        // quest-complete recolour and the QP award land a tick behind it.
-        const done = args.until >= MCANNON_COMPLETE ? last.status === 'complete' : stage >= args.until;
-        if (done) {
-            console.log(`PASS (mcannon=${stage}, journal=${last.status}, QP=${last.qp}, ${Math.round(t / 60)}min)`);
-            process.exit(0);
-        }
-        if (last.runner === 'stopped') {
-            fail(`script stopped at mcannon=${stage} (journal=${last.status})`);
-        }
-        await page.waitForTimeout(10_000);
-    }
-    fail(`mcannon reached ${reached}, wanted ${args.until}, within ${args.minutes}min`);
+    await watchQuest(page, args, t0, { quest: QUEST, counter: 'mcannon', complete: MCANNON_COMPLETE, initial: args.stage, timestamps: true });
 } finally {
     await browser.close();
 }

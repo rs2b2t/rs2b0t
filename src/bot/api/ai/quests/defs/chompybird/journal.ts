@@ -1,5 +1,5 @@
 import { questProgressAt, readQuestJournal, type JournalCache } from '../../journalReader.js';
-import { normalizeJournal as normalize } from '../../journalText.js';
+import { matchJournal, normalizeJournal as normalize } from '../../journalText.js';
 import type { QuestProgress } from '../../engine/types.js';
 import { CB_QUEST, CB_STAGE } from './areas.js';
 
@@ -21,9 +21,7 @@ const MARKERS: readonly [string, number][] = [
 ];
 
 export function parseChompyJournal(lines: readonly string[] | string): QuestProgress | undefined {
-    const text = normalize(lines);
-    const hit = MARKERS.find(([needle]) => text.includes(needle));
-    return hit ? { stage: hit[1], flags: new Set<string>() } : undefined;
+    return matchJournal(normalize(lines), MARKERS);
 }
 
 /** A failed read doesn't mean the quest went backwards. */

@@ -46,10 +46,8 @@ interface SnapshotOptions extends ProgressSnapshotOptions {
 }
 
 function snap(options: SnapshotOptions = {}): QuestSnapshot {
-    return progressSnapshot(options, () => ({
-        stage: options.stage ?? COG_STAGE.STARTED,
-        flags: new Set((options.placed ?? []).map(c => `placed-${c}`))
-    }));
+    const flags = options.placed?.map(c => `placed-${c}`);
+    return progressSnapshot(options, options.stage ?? COG_STAGE.STARTED, flags);
 }
 
 describe('Clock Tower journal parsing', () => {

@@ -1,3 +1,4 @@
+import { readQuestJournal } from '../journalReader.js';
 import { liveQuestPickaxe, questPickaxe, questPickaxes } from '../pickaxe.js';
 import { customStep, waitForJournal, waitStep } from '../engine/questSteps.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
@@ -79,16 +80,8 @@ export function parseDoricJournal(lines: readonly string[] | string): number | u
     return undefined;
 }
 
-async function readDoricStage(): Promise<number | undefined> {
-    const status = Quests.status("Doric's Quest");
-    if (status === 'complete') return DORIC_STAGE.COMPLETE;
-    if (status === 'notStarted') return DORIC_STAGE.NOT_STARTED;
-    if (status !== 'inProgress') return undefined;
-
-    const lines = await Quests.journal("Doric's Quest");
-    const stage = parseDoricJournal(lines);
-    await Modals.closeIfOpen();
-    return stage;
+function readDoricStage(): Promise<number | undefined> {
+    return readQuestJournal("Doric's Quest", DORIC_STAGE, parseDoricJournal, stage => stage);
 }
 
 function heldCount(snap: QuestSnapshot, item: Material): number {
@@ -315,7 +308,7 @@ async function acquireBronzePickaxe(log: (message: string) => void): Promise<boo
 async function dropOneCopper(log: (message: string) => void): Promise<boolean> {
     const before = Inventory.countById(DORIC_ITEM.COPPER.id);
     if (before <= DORIC_ITEM.COPPER.qty) return true;
-    const ore = Inventory.items().find(item => item.id === DORIC_ITEM.COPPER.id);
+    const ore = Inventory.first(DORIC_ITEM.COPPER.id);
     if (!ore || !(await ore.interact('Drop'))) {
         log('training: could not drop surplus Copper ore');
         return false;

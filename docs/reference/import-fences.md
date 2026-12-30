@@ -60,9 +60,6 @@ Gitignore semantics forbid re-including a file whose parent directory is exclude
 erroring. `\#/client/*/*` matches files two levels deep and never the directory itself,
 so the negations survive.
 
-Why: a one-line prefix would otherwise be the obvious simplification, and it silently
-breaks every exemption rather than failing loudly.
-
 ## The fence was inert until 2026-08-11
 
 Every pattern began with `#` (`#/client/*`, `#3rdparty/*`, …), and ESLint compiles

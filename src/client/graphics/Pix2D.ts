@@ -15,6 +15,23 @@ export default class Pix2D extends Linkable2 {
     static maxX: number = 0;
     static maxY: number = 0;
 
+    protected static clipSprite(x: number, y: number, sprite: { wi: number; hi: number; xof: number; yof: number }) {
+        x = (x | 0) + sprite.xof;
+        y = (y | 0) + sprite.yof;
+        const left = Math.max(x, Pix2D.clipMinX);
+        const top = Math.max(y, Pix2D.clipMinY);
+        const w = Math.min(x + sprite.wi, Pix2D.clipMaxX) - left;
+        const h = Math.min(y + sprite.hi, Pix2D.clipMaxY) - top;
+        if (w <= 0 || h <= 0) return null;
+        return {
+            w, h,
+            srcOff: (top - y) * sprite.wi + left - x,
+            dstOff: top * Pix2D.width + left,
+            srcStep: sprite.wi - w,
+            dstStep: Pix2D.width - w
+        };
+    }
+
     static setPixels(pixels: Int32Array, width: number, height: number): void {
         this.pixels = pixels;
         this.width = width;

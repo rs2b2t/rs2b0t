@@ -1,3 +1,4 @@
+import { wearAvailable } from '../../exec/legs.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
@@ -74,7 +75,7 @@ export async function searchChest(log: (m: string) => void): Promise<boolean> {
 }
 
 async function equipById(id: number, log: (m: string) => void): Promise<boolean> {
-    const item = Inventory.items().find(entry => entry.id === id);
+    const item = Inventory.first(id);
     if (!item) {
         return false;
     }
@@ -105,17 +106,7 @@ export const unwearable = new Set<string>();
 
 /** Wear a melee kit, shedding whatever the account is not allowed to hold. */
 export async function wearKit(names: readonly string[], log: (m: string) => void): Promise<boolean> {
-    for (const name of names) {
-        if (Equipment.contains(name)) {
-            continue;
-        }
-        if (!(await Equipment.equip(name))) {
-            log(`cannot wear ${name} — level or quest requirement; leaving it behind`);
-            unwearable.add(name.toLowerCase());
-        }
-        await Execution.delayTicks(1);
-    }
-    return true;
+    return wearAvailable(names, log, unwearable, 1);
 }
 
 /** Put the account's own head and body back on before a fight. */
@@ -189,7 +180,7 @@ export async function unlockJeremy(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     const door = await findSceneTarget(() => Locs.query().where(l => l.id === FA_LOC.JEREMY_DOOR).within(6).nearest());
-    const keys = Inventory.items().find(item => item.id === FA_OBJ.KEYS);
+    const keys = Inventory.first(FA_OBJ.KEYS);
     if (!door || !keys) {
         log('no Jeremy gate in reach, or no cell keys held');
         return false;

@@ -6,18 +6,17 @@
 //   HEADED=1 bun e2e/upass-265-live.ts --stage 0 --until 2 --minutes 30 --tick 200
 //   HEADED=1 bun e2e/upass-265-live.ts --stage 2 --until 3 --minutes 25 --tick 200
 import { parseQuestArgs } from './lib/questArgs.js';
-import { questSnapshot, setQuestStats } from './lib/questHarness.js';
+import { openQuestPage, questSnapshot, setQuestStats, startQuest, questSupplies } from './lib/questHarness.js';
+import { questQueue } from './lib/questWatch.js';
 import type { Page } from 'playwright-core';
 
-import { deployIsolatedClient, fail, launchBrowser, logBotConsole } from './lib/harness.js';
+import { deployIsolatedClient, fail, launchBrowser } from './lib/harness.js';
 import {
     cheatQuiet,
     clearChatDialogs,
     getServerVarQuiet,
-    mainlandAccount,
     relog,
     seedItemsToBank,
-    startScript,
     teleTo,
     type BankSeedItem
 } from './tutorial/harness.js';
@@ -62,8 +61,7 @@ function ibanmultiFor(stage: number): number {
  * gap rather than hidden. A pack short of any of them stops at the cave mouth and says which.
  */
 const BANK_SEED: BankSeedItem[] = [
-    { debugName: 'coins', displayName: 'Coins', qty: 2_000_000 },
-    { debugName: 'lobster', displayName: 'Lobster', qty: 40 },
+    ...questSupplies(40),
     { debugName: 'shortbow', displayName: 'Shortbow', qty: 1 },
     { debugName: 'bronze_arrow', displayName: 'Bronze arrow', qty: 10 },
     { debugName: 'tinderbox', displayName: 'Tinderbox', qty: 1 },
@@ -158,15 +156,7 @@ process.on('exit', () => client?.cleanup());
 
 const browser = await launchBrowser({ swiftshader: true });
 try {
-    const page = await browser.newPage();
-    const t0 = Date.now();
-    logBotConsole(page, t0);
-
-    await mainlandAccount(page, args.base, args.user, clientPage);
-    console.log(`mainland-ready as '${args.user}'`);
-
-    await cheatQuiet(page, `speed ${args.tickMs}`);
-    console.log(`tick rate: ${args.tickMs}ms`);
+    const { page, t0 } = await openQuestPage(browser, args, { clientPage });
 
     await setQuestStats(page, args.stats);
     console.log(`stats: ${args.stats} across the board`);
@@ -236,26 +226,18 @@ try {
         await seedPack(page, args.stage);
     }
 
-    await page.evaluate(() => sessionStorage.setItem('rs2b0t:set:AIOQuester:quests', 'upass'));
-    await page.evaluate(f => sessionStorage.setItem('rs2b0t:set:AIOQuester:food', f), args.food);
-    await startScript(page, 'AIOQuester');
+    await startQuest(page, 'upass', args.food);
     console.log(`started AIOQuester — watching for %upass to reach ${args.until}`);
 
     const deadline = Date.now() + args.minutes * 60_000;
     let lastLogTime = 0;
     let reached = args.stage;
-    let queueChecked = false;
+    const checkQueue = questQueue(QUEST);
     while (Date.now() < deadline) {
         const last = await questSnapshot(page, QUEST);
         // Why: reject a shared bundle replaced by another session during boot.
-        const queue = last.logs.find(l => l.msg.startsWith('AIOQuester — queue:'));
-        if (!queueChecked && queue) {
-            queueChecked = true;
-            if (!queue.msg.includes(QUEST)) {
-                fail(`the loaded bundle has no ${QUEST} — another session redeployed over it (${queue.msg})`);
-            }
-            console.log(`queue confirmed: ${queue.msg}`);
-        }
+        const queue = checkQueue(last.logs);
+        if (queue) console.log(`queue confirmed: ${queue}`);
         for (const line of last.logs) {
             if (line.time > lastLogTime) {
                 lastLogTime = line.time;

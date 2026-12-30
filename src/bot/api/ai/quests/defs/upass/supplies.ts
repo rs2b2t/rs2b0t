@@ -1,3 +1,4 @@
+import { wearAvailable } from '../../exec/legs.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
 import { QuestLoadout, questWornGear } from '../../gear.js';
 import Tile from '../../../../../geometry/Tile.js';
@@ -323,16 +324,7 @@ export function wearGear(snap: QuestSnapshot, slots: 'all' | 'weapon' = 'all'): 
     return {
         kind: 'custom',
         name: `wear ${names.join(', ')}`,
-        run: async log => {
-            for (const name of names) {
-                if (Equipment.contains(name) || (await Equipment.equip(name))) {
-                    continue;
-                }
-                log(`cannot wear ${name}, level or quest requirement; leaving it behind`);
-                unwearable.add(name.toLowerCase());
-            }
-            return true;
-        }
+        run: log => wearAvailable(names, log, unwearable)
     };
 }
 

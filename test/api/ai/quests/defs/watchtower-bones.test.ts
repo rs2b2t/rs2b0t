@@ -317,16 +317,36 @@ function stockedBank(rows: [number, number][]) {
     return { state, bank, pack };
 }
 
+async function withWatchdog(
+    state: ReturnType<typeof fixture>,
+    now: () => number,
+    check: (intercept: () => ReturnType<typeof Supervisor.intercept>) => Promise<void>
+) {
+    const previousFood = QuestFood.name;
+    const clock = spyOn(performance, 'now').mockImplementation(now);
+    spyOn(reader, 'worldTile').mockImplementation(() => state.tile);
+    spyOn(RandomEvents, 'detect').mockReturnValue(null);
+    const bot = new class extends AbstractBot { loop(): void {} }();
+    const previous = Scheduler.active;
+    const ctx = new ScriptContext();
+    Scheduler.active = ctx;
+    Supervisor.resetProgress();
+    try {
+        await check(() => Supervisor.intercept(ctx, bot));
+    } finally {
+        QuestFood.name = previousFood;
+        Scheduler.active = previous;
+        clock.mockRestore();
+        Supervisor.resetProgress();
+    }
+}
+
 test.each([true, false])('watchdog after a shield trip when the bank has ten of the expected twelve rations (shield worn=%p)', async worn => {
     const { state, bank, pack } = stockedBank([[315, 10], [1590, 1]]);
     bank.set('shrimps', 12);
-    const previousFood = QuestFood.name;
     const booth = state.tile;
     state.shield = false;
     let now = 1_000_000;
-    const clock = spyOn(performance, 'now').mockImplementation(() => now);
-    spyOn(reader, 'worldTile').mockImplementation(() => state.tile);
-    spyOn(RandomEvents, 'detect').mockReturnValue(null);
     spyOn(Skills, 'effective').mockReturnValue(59);
     spyOn(Quests, 'status').mockReturnValue('complete');
     spyOn(Bank, 'backpackReady').mockResolvedValue(true);
@@ -355,28 +375,18 @@ test.each([true, false])('watchdog after a shield trip when the bank has ten of 
         state.bankOpen = true;
         return true;
     });
-    const bot = new class extends AbstractBot { loop(): void {} }();
-    const previous = Scheduler.active;
-    const ctx = new ScriptContext();
-    Scheduler.active = ctx;
-    Supervisor.resetProgress();
-    try {
+    await withWatchdog(state, () => now, async intercept => {
         QuestFood.name = 'Shrimps';
-        expect(Supervisor.intercept(ctx, bot)).toBeNull();
+        expect(intercept()).toBeNull();
         expect(await hunt(bank)).toBe(false);
         expect(now).toBe(1_615_563);
         expect(state).toMatchObject({ tile: booth, shield: worn, kills: 0, bankOpen: true });
         if (worn) {
-            expect(Supervisor.intercept(ctx, bot)).toBeNull();
+            expect(intercept()).toBeNull();
             now += 600_001;
         }
-        expect(Supervisor.intercept(ctx, bot)?.label).toBe('watchdog recovery');
-    } finally {
-        QuestFood.name = previousFood;
-        Scheduler.active = previous;
-        clock.mockRestore();
-        Supervisor.resetProgress();
-    }
+        expect(intercept()?.label).toBe('watchdog recovery');
+    });
 });
 
 test('fills the dragon pack across food families when only ten shrimps and partial cakes are banked', async () => {
@@ -529,9 +539,6 @@ test.each([
     state.tile = bank;
     state.drop = outcome !== 'foodless retreat';
     let now = 1_000_000;
-    const clock = spyOn(performance, 'now').mockImplementation(() => now);
-    spyOn(reader, 'worldTile').mockImplementation(() => state.tile);
-    spyOn(RandomEvents, 'detect').mockReturnValue(null);
     spyOn(supply, 'enterLair').mockImplementation(async () => {
         now += 298_000;
         state.tile = walkToDrop ? new Tile(2911, 9809) : new Tile(2900, 9808);
@@ -588,27 +595,18 @@ test.each([
         state.bankOpen = true;
         return true;
     });
-    const bot = new class extends AbstractBot { loop(): void {} }();
-    const previous = Scheduler.active;
-    const ctx = new ScriptContext();
-    Scheduler.active = ctx;
-    Supervisor.resetProgress();
-    try {
-        expect(Supervisor.intercept(ctx, bot)).toBeNull();
+    await withWatchdog(state, () => now, async intercept => {
+        expect(intercept()).toBeNull();
         now += 7_000;
         const collected = await hunt();
         expect(state).toMatchObject({ kills: 0, left: true, bankOpen: true, tile: bank });
         if (outcome !== 'missed pickup' && outcome !== 'missed walking pickup') {
-            expect(Supervisor.intercept(ctx, bot)).toBeNull();
+            expect(intercept()).toBeNull();
             now += 600_001;
         }
         expect(collected).toBe(outcome === 'pickup' || outcome === 'walking pickup');
-        expect(Supervisor.intercept(ctx, bot)?.label).toBe('watchdog recovery');
-    } finally {
-        Scheduler.active = previous;
-        clock.mockRestore();
-        Supervisor.resetProgress();
-    }
+        expect(intercept()?.label).toBe('watchdog recovery');
+    });
 });
 
 test.each([true, false])('watchdog after a 15-minute hunt back at Falador (ate inside the lair=%p)', async ateInside => {
@@ -616,9 +614,6 @@ test.each([true, false])('watchdog after a 15-minute hunt back at Falador (ate i
     const bank = new Tile(2945, 3368);
     state.tile = bank;
     let now = 1_000_000;
-    const clock = spyOn(performance, 'now').mockImplementation(() => now);
-    spyOn(reader, 'worldTile').mockImplementation(() => state.tile);
-    spyOn(RandomEvents, 'detect').mockReturnValue(null);
     spyOn(supply, 'enterLair').mockImplementation(async () => {
         now += 298_000;
         state.food = 11;
@@ -638,26 +633,17 @@ test.each([true, false])('watchdog after a 15-minute hunt back at Falador (ate i
         state.bankOpen = true;
         return true;
     });
-    const bot = new class extends AbstractBot { loop(): void {} }();
-    const previous = Scheduler.active;
-    const ctx = new ScriptContext();
-    Scheduler.active = ctx;
-    Supervisor.resetProgress();
-    try {
-        expect(Supervisor.intercept(ctx, bot)).toBeNull();
+    await withWatchdog(state, () => now, async intercept => {
+        expect(intercept()).toBeNull();
         expect(await hunt()).toBe(false);
         expect(state).toMatchObject({ tile: bank, bankOpen: true, food: 0, bones: 0, left: true });
         expect(now).toBe(1_900_000);
         if (ateInside) {
-            expect(Supervisor.intercept(ctx, bot)).toBeNull();
+            expect(intercept()).toBeNull();
             now += 600_001;
         }
-        expect(Supervisor.intercept(ctx, bot)?.label).toBe('watchdog recovery');
-    } finally {
-        Scheduler.active = previous;
-        clock.mockRestore();
-        Supervisor.resetProgress();
-    }
+        expect(intercept()?.label).toBe('watchdog recovery');
+    });
 });
 
 test.each([true, false])('watchdog after a walk stops three tiles short of the Dusty key gate (retry reaches gate=%p)', async reachesGate => {
@@ -668,9 +654,6 @@ test.each([true, false])('watchdog after a walk stops three tiles short of the D
     state.food = 20;
     state.drop = true;
     let now = 1_000_000;
-    const clock = spyOn(performance, 'now').mockImplementation(() => now);
-    spyOn(reader, 'worldTile').mockImplementation(() => state.tile);
-    spyOn(RandomEvents, 'detect').mockReturnValue(null);
     spyOn(reader, 'locs').mockReturnValue([{ id: 2623, name: 'Gate', typecode: 0, ops: ['Open'], tile: gate, distance: 0 }]);
     spyOn(Traversal, 'walkResilient').mockImplementation(async dest => {
         if (gate.equals(dest) && state.tile.equals(bank)) {
@@ -694,23 +677,14 @@ test.each([true, false])('watchdog after a walk stops three tiles short of the D
         state.bankOpen = true;
         return true;
     });
-    const bot = new class extends AbstractBot { loop(): void {} }();
-    const previous = Scheduler.active;
-    const ctx = new ScriptContext();
-    Scheduler.active = ctx;
-    Supervisor.resetProgress();
-    try {
-        expect(Supervisor.intercept(ctx, bot)).toBeNull();
+    await withWatchdog(state, () => now, async intercept => {
+        expect(intercept()).toBeNull();
         const collected = await hunt();
         expect(state).toMatchObject({ tile: bank, bankOpen: true, food: 0 });
-        expect(Supervisor.intercept(ctx, bot)?.label).toBe(reachesGate ? undefined : 'watchdog recovery');
+        expect(intercept()?.label).toBe(reachesGate ? undefined : 'watchdog recovery');
         expect(collected).toBe(reachesGate);
         expect(state.bones).toBe(reachesGate ? 1 : 0);
-    } finally {
-        Scheduler.active = previous;
-        clock.mockRestore();
-        Supervisor.resetProgress();
-    }
+    });
 });
 
 test('yields after displacement from the Dusty key gate before returning to the same bank tile', async () => {
@@ -720,9 +694,6 @@ test('yields after displacement from the Dusty key gate before returning to the 
     const surface = new Tile(2550, 3434);
     state.tile = bank;
     let now = 1_000_000;
-    const clock = spyOn(performance, 'now').mockImplementation(() => now);
-    spyOn(reader, 'worldTile').mockImplementation(() => state.tile);
-    spyOn(RandomEvents, 'detect').mockReturnValue(null);
     spyOn(reader, 'locs').mockReturnValue([{ id: 2623, name: 'Gate', typecode: 0, ops: ['Open'], tile: gate, distance: 0 }]);
     spyOn(InvItem.prototype, 'useOn').mockImplementation(function (this: InvItem) {
         if (this.id !== 1590 || !state.tile.equals(gate)) return false;
@@ -745,26 +716,17 @@ test('yields after displacement from the Dusty key gate before returning to the 
         state.bankOpen = true;
         return true;
     });
-    const bot = new class extends AbstractBot { loop(): void {} }();
-    const previous = Scheduler.active;
-    const ctx = new ScriptContext();
-    Scheduler.active = ctx;
-    Supervisor.resetProgress();
-    try {
-        expect(Supervisor.intercept(ctx, bot)).toBeNull();
+    await withWatchdog(state, () => now, async intercept => {
+        expect(intercept()).toBeNull();
         expect(await hunt()).toBe(false);
-        expect(Supervisor.intercept(ctx, bot)).toBeNull();
+        expect(intercept()).toBeNull();
         expect(state).toMatchObject({ tile: surface, kills: 0, food: 12, bankOpen: false });
         expect(await hunt()).toBe(true);
         expect(state).toMatchObject({ tile: bank, kills: 0, bones: 0, food: 0, bankOpen: true });
-        expect(Supervisor.intercept(ctx, bot)).toBeNull();
+        expect(intercept()).toBeNull();
         now += 600_001;
-        expect(Supervisor.intercept(ctx, bot)?.label).toBe('watchdog recovery');
-    } finally {
-        Scheduler.active = previous;
-        clock.mockRestore();
-        Supervisor.resetProgress();
-    }
+        expect(intercept()?.label).toBe('watchdog recovery');
+    });
 });
 
 test('a low-food retreat with a failed bank deposit earns no watchdog progress', async () => {

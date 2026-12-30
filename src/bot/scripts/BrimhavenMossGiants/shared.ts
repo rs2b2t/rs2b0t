@@ -1,5 +1,5 @@
-import { Equipment } from '../../api/equipment/Equipment.js';
-import { Execution } from '../../api/execution/Execution.js';
+import { eatForHealthOrSpace } from '../../api/combat/giants/moss.js';
+import { shouldEatNow as shouldEatFood } from '../../api/combat/eating.js';
 import { Game } from '../../api/game/Game.js';
 import { GroundItems } from '../../api/grounditems/GroundItems.js';
 import { Inventory } from '../../api/inventory/Inventory.js';
@@ -7,9 +7,7 @@ import { Npcs, type Npc } from '../../api/npcs/Npcs.js';
 import { Skills } from '../../api/skills/Skills.js';
 import { Traversal } from '../../api/walking/Traversal.js';
 import { combatKeepNames } from '../../api/combat/keepList.js';
-import { castsAvailable } from '../../api/combat/CombatStyleLogic.js';
-import { isEdibleFood, foodCount as foodCountIn, foodHealAmount, shouldEatToUseFood } from '../../api/combat/food.js';
-import { rangeLoadoutOf, rangeSupplyEmpty } from '../../api/combat/ranged.js';
+import { isEdibleFood } from '../../api/combat/food.js';
 import Tile from '../../geometry/Tile.js';
 import { cfg, FIELD_RADIUS, HUNT_RADIUS, TARGET } from './config.js';
 import type BrimhavenMossGiants from './BrimhavenMossGiants.js';
@@ -20,17 +18,13 @@ export function hpFrac(): number {
     return Skills.hpFraction();
 }
 
-export function primaryFoodCount(): number {
-    return foodCountIn(Inventory.items(), cfg.foodName);
-}
-
 export function cakeCount(): number {
     return cfg.cake ? Inventory.items().filter(i => (i.name ?? '').toLowerCase() === 'slice of cake').length : 0;
 }
 
 export function foodCount(): number {
     // Cake counts as food for "do we have anything to eat" / loot-space checks.
-    return primaryFoodCount() + cakeCount();
+    return cfg.foodCount() + cakeCount();
 }
 
 export function hasFood(): boolean {
@@ -38,15 +32,7 @@ export function hasFood(): boolean {
 }
 
 export function needEat(): boolean {
-    if (!hasFood()) {
-        return false;
-    }
-    const hp = Skills.effective('hitpoints');
-    const maxHp = Skills.level('hitpoints');
-    if (primaryFoodCount() > 0 && shouldEatToUseFood({ hp, maxHp, heal: foodHealAmount(cfg.foodName), foodCount: primaryFoodCount() })) {
-        return true;
-    }
-    return cakeCount() > 0 && shouldEatToUseFood({ hp, maxHp, heal: foodHealAmount('slice of cake'), foodCount: cakeCount() });
+    return cfg.needEat() || shouldEatFood('slice of cake', cakeCount());
 }
 
 /** Full pack, food and loot on the ground: free a slot instead of banking early. */
@@ -58,85 +44,30 @@ export function shouldEatNow(): boolean {
     return needEat() || needEatForLoot();
 }
 
-export async function eatOnce(bot: BrimhavenMossGiants, forLoot = false): Promise<boolean> {
-    const hp = Skills.effective('hitpoints');
-    const maxHp = Skills.level('hitpoints');
+export function eatOnce(bot: BrimhavenMossGiants, forLoot = false): Promise<boolean> {
     const primary = Inventory.items().find(i => isEdibleFood(i, cfg.foodName));
-    const cake = cfg.cake ? Inventory.items().find(i => (i.name ?? '').toLowerCase() === 'slice of cake') : null;
-    // Prefer the selected food when a full heal fits; otherwise fall back to cake or any food (e.g. to free a slot).
-    let food: ReturnType<typeof Inventory.items>[number] | null = null;
-    if (primary && shouldEatToUseFood({ hp, maxHp, heal: foodHealAmount(cfg.foodName), foodCount: primaryFoodCount() })) {
-        food = primary;
-    } else if (cake) {
-        food = cake;
-    } else if (primary) {
-        food = primary;
-    }
-    if (!food) {
-        return false;
-    }
-    bot.setStatus(
-        forLoot
-            ? `eating ${food.name} for a free slot`
-            : `eating ${food.name} (${Math.round(hpFrac() * 100)}% hp)`
-    );
-    const beforeHp = Skills.effective('hitpoints');
-    const beforeUsed = Inventory.used();
-    await food.interact('Eat');
-    // HP may not rise when already full; a free inventory slot is the space-eat signal.
-    return Execution.delayUntil(
-        () => Skills.effective('hitpoints') > beforeHp || Inventory.used() < beforeUsed,
-        3000
-    );
-}
-
-// ── Style / supply checks ───────────────────────────────────────────────────
-
-export function wieldedNames(): string[] {
-    return Equipment.items().map(i => i.name ?? '');
+    const cake = cfg.cake ? Inventory.items().find(i => (i.name ?? '').toLowerCase() === 'slice of cake') : undefined;
+    return eatForHealthOrSpace(bot, primary && cfg.needEat() ? primary : cake ?? primary, forLoot);
 }
 
 export function castsLeft(): number {
-    return castsAvailable(cfg.spell, wieldedNames(), rune => Inventory.count(rune));
+    return cfg.castsLeft();
 }
 
 export function rangeLoadout() {
-    return rangeLoadoutOf(cfg.weapon, cfg.ammo);
+    return cfg.ranged;
 }
 
 export function rangeProjectile(): string {
-    return rangeLoadout().projectile;
+    return cfg.projectile;
 }
 
 export function equippedProjectileCount(): number {
-    const projectile = rangeProjectile().toLowerCase();
-    return Equipment.items().find(i => (i.name ?? '').toLowerCase() === projectile)?.count ?? 0;
+    return cfg.equippedCount();
 }
 
 export function needStyleSupplies(): boolean {
-    if (cfg.style === 'mage') {
-        return castsLeft() < 1;
-    }
-    if (cfg.style === 'range') {
-        const projectile = rangeProjectile();
-        return rangeSupplyEmpty(equippedProjectileCount(), Inventory.count(projectile), 0);
-    }
-    return false;
-}
-
-export async function equipPackProjectiles(): Promise<boolean> {
-    const projectile = rangeProjectile();
-    const item = Inventory.first(projectile);
-    if (!item) {
-        return true;
-    }
-    const op = item.actions().find(o => /wield|wear|equip/i.test(o));
-    if (!op) {
-        return false;
-    }
-    const before = Inventory.count(projectile);
-    await item.interact(op);
-    return Execution.delayUntil(() => Inventory.count(projectile) < before, 3000);
+    return cfg.needStyleSupplies();
 }
 
 // ── Field / target queries ──────────────────────────────────────────────────

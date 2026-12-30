@@ -31,7 +31,7 @@ function reachableLoc(locIds: readonly number[]): Loc | null {
 
 async function useHeldOnLoc(itemId: number, locIds: readonly number[], expect: () => boolean, log: (m: string) => void): Promise<boolean> {
     const target = await findSceneTarget(() => reachableLoc(locIds));
-    const item = Inventory.items().find(entry => entry.id === itemId);
+    const item = Inventory.first(itemId);
     if (!target || !item) {
         log(`nothing to use ${itemName(itemId)} on within reach`);
         return false;
@@ -121,8 +121,8 @@ export async function takeSulphur(log: (m: string) => void): Promise<boolean> {
 // Why: `[opheldu,regicide_sulphar]` and `[opheldu,regicide_quicklime]` are declared on the lump, so the pestle is the item used and the lump the target. The client can't tell which way round a pair was declared, so a refusal sends the other direction.
 
 async function grind(fromId: number, toId: number, log: (m: string) => void): Promise<boolean> {
-    const pestle = Inventory.items().find(item => item.id === RG_ITEM.PESTLE.id);
-    const lump = Inventory.items().find(item => item.id === fromId);
+    const pestle = Inventory.first(RG_ITEM.PESTLE.id);
+    const lump = Inventory.first(fromId);
     if (!pestle || !lump) {
         log(`missing ${pestle ? 'the lump' : 'the pestle and mortar'} to grind ${fromId}`);
         return false;
@@ -419,7 +419,7 @@ export async function mixBomb(log: (m: string) => void): Promise<boolean> {
         if (heldId(RG_ITEM.BARREL_LID.id) > 0) {
             return true;
         }
-        const powder = Inventory.items().find(item => item.id === dust.id);
+        const powder = Inventory.first(dust.id);
         const barrel = Inventory.items().find(
             item => item.id === RG_ITEM.BARREL_NAPHTHA.id || item.id === RG_ITEM.MIX_QUICKLIME.id || item.id === RG_ITEM.MIX_SULPHUR.id
         );
@@ -446,8 +446,8 @@ export async function mixBomb(log: (m: string) => void): Promise<boolean> {
 
 /** The woven cloth stuffed through the barrel's hole as a fuse. */
 export async function fuseBomb(log: (m: string) => void): Promise<boolean> {
-    const cloth = Inventory.items().find(item => item.id === RG_ITEM.CLOTH.id);
-    const barrel = Inventory.items().find(item => item.id === RG_ITEM.BARREL_LID.id);
+    const cloth = Inventory.first(RG_ITEM.CLOTH.id);
+    const barrel = Inventory.first(RG_ITEM.BARREL_LID.id);
     if (!cloth || !barrel) {
         log(`missing ${cloth ? 'the sealed barrel' : 'the cloth'} for the fuse`);
         return false;

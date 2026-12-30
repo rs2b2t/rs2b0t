@@ -2,38 +2,36 @@
 
 # Quest harness method
 
-What every quest harness does, independent of which quest it drives.
+## Choosing a starting state
 
-## Building one
+An inventory seed exercises the quest with supplies already in hand. A bank seed
+also tests withdrawals and loadout selection. For a bank run, clear open dialogs
+before depositing the `bank:obj:qty` items and start with an empty pack. The
+[seeding helper](seeding-test-accounts.md) handles noted items for bulk stock.
+A full run checks journal completion and a clean stop.
 
-1. Use `bank:obj:qty` seeds; the shared helper deposits noted items for bulk stock.
-2. Ideal smoke → realistic bank-seed → **lower non-required stats until red**;
-   keep proven floor + failed floor + next probe in the module; `warnReadiness`.
-3. Leave the pack empty after bank seed so provisioning runs.
-4. Drain dialogs before opening the bank to deposit fixture items.
-5. Assert journal complete + clean stop.
-6. Later: power-level tactics (safespot vs melee) from the same skill snapshot.
+For an individual stage, [the Shilo harness](../../e2e/shilo-solo-test.ts) accepts
+`--stage` and `--bits` for quest state and `--tele` for the starting tile. A tool
+added to the fixture can hide a missing acquisition step, as in
+[Watch Tower](../decisions/quest-pitfalls-habits.md#watch-tower).
 
-## Facts a harness is built on
+## Death and timing
 
-- **`::death` is a clean kill** (`~damage_self(999)`): respawn is Lumbridge `(3221,3218)`,
-  and `move_priciest_item_on_hero_to_death` keeps *one* of each of the three priciest items,
-  so a coin stack comes back as a single coin. Use it to drive death recovery through a death
-  rather than seeding a post-death pose.
-- **A stage test seeds only what that stage produces, never its tools.** See
-  [Quests](../how-to/add-a-quest.md), every Watch Tower stage-10 test handed the bot
-  a pickaxe, so all of them passed while the quest could not mine.
-  [`e2e/shilo-solo-test.ts`](../../e2e/shilo-solo-test.ts) is the current worked
-  example: `--stage`/`--bits` jump the quest varps, `--tele` drops the account beside
-  the leg under test, and `--speed 300` runs the engine at 2× ticks.
-- **Measure throughput per tick, never per hour.** A dev world does not tick at 600ms
-  and `--speed` changes it again, so an actions/hour figure read off a sim is fiction.
-  [`e2e/roguespurse-test.ts`](../../e2e/roguespurse-test.ts) reports herbs/**tick**
-  from the `host.tickCount` delta, which is comparable to the engine's own limits
-  (5 user events per tick) and to a 600ms world.
-- **A live harness runs the built bundle, not the working tree.** Deploy
-  `botclient.js`, `botclient.js.map`, `navworker.js` and `navworker.js.map` together;
-  a client-only deploy leaves the navigator on the old edges.
+`::death` applies `~damage_self(999)` and respawns the account at Lumbridge
+`(3221,3218)`. The engine keeps one of each of the three most valuable items.
+A stack of coins comes back as a single coin.
+
+At `--speed 300`, the engine runs twice as many ticks per second as a 600 ms
+world. [Rogue's Purse](../../e2e/roguespurse-test.ts) uses the change in
+`host.tickCount` to compare herbs per tick across speeds. The engine accepts
+up to five user events per tick.
+
+## Deployment
+
+The engine serves `public/bot/` to every session. Deploy `botclient.js`,
+`navworker.js` and their source maps together so the client and navigator
+use the same build. A concurrent deploy during startup can change which
+bundle loads. The AIOQuester queue log shows which quest actually started.
 
 ## See also
 

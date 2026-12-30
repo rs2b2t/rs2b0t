@@ -5,7 +5,8 @@ import { MURDER_OBJ, SUSPECTS, suspectOrder } from '#/bot/api/ai/quests/defs/mur
 import { decide, murder, sourcePot } from '#/bot/api/ai/quests/defs/murder/index.js';
 import { MURDER_STAGE, POISON_PROVED, THREAD_FOUND, parseMurderJournal } from '#/bot/api/ai/quests/defs/murder/journal.js';
 import { accused, heldThread } from '#/bot/api/ai/quests/defs/murder/state.js';
-import type { QuestProgress, QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
+import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
+import { progressSnapshot, type ProgressSnapshotOptions } from './progress-snapshot.fixture.js';
 
 const NOT_STARTED =
     '@dbl@I can start this quest by speaking to one of the @dre@Guards@dbl@ at|'
@@ -42,33 +43,15 @@ const COMPLETE =
     + '@str@fair reward for my help in solving the crime.||'
     + '@red@QUEST COMPLETE!';
 
-interface SnapshotOptions {
-    journal?: QuestSnapshot['journal'];
+interface SnapshotOptions extends ProgressSnapshotOptions {
     flags?: string[];
-    stage?: number;
-    invIds?: number[];
     bankIds?: number[];
-    bankKnown?: boolean;
-    progress?: QuestProgress | undefined;
 }
 
 function snap(options: SnapshotOptions = {}): QuestSnapshot {
-    const progress = 'progress' in options
-        ? options.progress
-        : { stage: options.stage ?? MURDER_STAGE.STARTED, flags: new Set(options.flags ?? []) };
     return {
-        journal: options.journal ?? 'inProgress',
-        inv: new Map(),
-        invIds: itemCounts(options.invIds ?? []),
-        worn: new Set(),
-        noProgress: 0,
-        bankCoins: 2_000_000,
-        stage: progress?.stage,
-        progress,
-        bank: new Map(),
-        bankIds: itemCounts(options.bankIds ?? []),
-        bankKnown: options.bankKnown ?? true,
-        freeSlots: 28
+        ...progressSnapshot(options, options.stage ?? MURDER_STAGE.STARTED, options.flags),
+        bankIds: itemCounts(options.bankIds ?? [])
     };
 }
 

@@ -6,54 +6,30 @@ import { TG_STAGE } from '#/bot/api/ai/quests/defs/treegnome/journal.js';
 import { decide, treegnome } from '#/bot/api/ai/quests/defs/treegnome/index.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import { QuestLoadout } from '#/bot/api/ai/quests/gear.js';
-import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
+import { progressSnapshot, type ProgressSnapshotOptions } from './progress-snapshot.fixture.js';
+import { customName as name, itemCounts, talkTarget as talker } from '../../../../lib/questSteps.js';
 
 // Why: `QuestLoadout` is one module-level singleton, so a neighbouring suite's declared kit decides this one's gear step.
 beforeEach(() => {
     QuestLoadout.current = null;
 });
 
-interface Options {
-    journal?: QuestSnapshot['journal'];
-    stage?: number;
-    inv?: string[];
-    invIds?: number[];
-    bank?: string[];
+interface SnapshotOptions extends ProgressSnapshotOptions {
     bankIds?: number[];
-    bankKnown?: boolean;
     tile?: WorldTile;
 }
 
-function tally<T>(values: T[]): Map<T, number> {
-    const out = new Map<T, number>();
-    for (const value of values) {
-        out.set(value, (out.get(value) ?? 0) + 1);
-    }
-    return out;
-}
-
-function snap(options: Options = {}): QuestSnapshot {
-    const stage = options.stage ?? TG_STAGE.STARTED;
+function snap(options: SnapshotOptions = {}): QuestSnapshot {
     return {
-        journal: options.journal ?? 'inProgress',
-        inv: tally((options.inv ?? []).map(n => n.toLowerCase())),
-        invIds: tally(options.invIds ?? []),
-        worn: new Set(),
+        ...progressSnapshot(options, options.stage ?? TG_STAGE.STARTED),
         wornIds: new Set(),
-        noProgress: 0,
-        bankCoins: 2_000_000,
-        stage,
-        progress: { stage, flags: new Set() },
-        bank: tally((options.bank ?? []).map(n => n.toLowerCase())),
-        bankIds: tally(options.bankIds ?? []),
-        bankKnown: options.bankKnown ?? true,
+        bankIds: itemCounts(options.bankIds ?? []),
         tile: options.tile ?? { ...TG_TILE.BANK },
         freeSlots: 20
     };
 }
 
-const name = (step: QuestStep): string | null => (step.kind === 'custom' ? step.name : null);
-const talker = (step: QuestStep): string | null => (step.kind === 'talk' ? step.stop.npc : null);
 
 const logs = (count: number): number[] => Array.from({ length: count }, () => TG_ITEM.LOGS.id);
 

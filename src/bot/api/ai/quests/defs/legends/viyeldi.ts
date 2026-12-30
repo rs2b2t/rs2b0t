@@ -8,7 +8,7 @@ import Tile from '../../../../../geometry/Tile.js';
 import { HEROES, LQ_ID, LQ_LOC, LQ_LOC_ID, LQ_NPC, LQ_TILE, legendsArea } from './areas.js';
 import { fight } from './fight.js';
 import { legendsPocket, type LegendsPocket } from './pockets.js';
-import { findSceneTarget, clearBoxes, driveBoxes, driveUntil, heldId, locNear, modalText, offerTo, promptLoc, settleScene, useOnLoc } from './scene.js';
+import { findSceneTarget, clearBoxes, driveBoxes, driveUntil, heldId, locNear, modalText, offerTo, promptLoc, promptTransition, settleScene, useOnLoc } from './scene.js';
 import { climbOutOfTrials, leaveOctagram, leaveShamanCave, pocket } from './trials.js';
 
 interface Ledge {
@@ -298,7 +298,7 @@ export async function crossBarrier(log: (m: string) => void): Promise<boolean> {
     if (!(await Traversal.walkResilient(LQ_TILE.BARRIER_NORTH, { radius: 1, attempts: 4, timeoutMs: 90_000, log }))) {
         return false;
     }
-    const ok = await promptLoc(
+    return promptTransition(
         {
             name: LQ_LOC.BARRIER,
             op: 'Walk-through',
@@ -309,10 +309,6 @@ export async function crossBarrier(log: (m: string) => void): Promise<boolean> {
         },
         log
     );
-    if (ok) {
-        await settleScene();
-    }
-    return ok;
 }
 
 /** Walk back north through the shimmering field. */
@@ -320,7 +316,7 @@ export async function recrossBarrier(log: (m: string) => void): Promise<boolean>
     if (pocket() !== 'viyeldiSource') {
         return true;
     }
-    const ok = await promptLoc(
+    return promptTransition(
         {
             name: LQ_LOC.BARRIER,
             op: 'Walk-through',
@@ -331,10 +327,6 @@ export async function recrossBarrier(log: (m: string) => void): Promise<boolean>
         },
         log
     );
-    if (ok) {
-        await settleScene();
-    }
-    return ok;
 }
 
 const ECHNED_PREFER = [
@@ -422,7 +414,7 @@ export async function banishSourceDemon(log: (m: string) => void): Promise<boole
         // Why: the push opens a conversation and its only polite exit is "I have to be going...", which `npc_del`s the spirit, so the rude answers are the ones that leave him standing there to be cast at.
         // Why: he spawns within 3 tiles of whoever pushed the boulder, so no walk is wanted either; walking off would close the chat and take him with it.
         await driveUntil(() => modalText() === '', ECHNED_STAY, log, 30_000);
-        const scroll = Inventory.items().find(item => item.id === LQ_ID.HOLY_FORCE);
+        const scroll = Inventory.first(LQ_ID.HOLY_FORCE);
         if (!scroll) {
             log('no Holy Force spell in the pack');
             return false;

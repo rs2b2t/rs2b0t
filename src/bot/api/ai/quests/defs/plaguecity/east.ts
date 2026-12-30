@@ -2,9 +2,7 @@ import { Execution } from '../../../../execution/Execution.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs } from '../../../../locs/Locs.js';
-import { Reach } from '../../../../walking/Reach.js';
-import type Tile from '../../../../../geometry/Tile.js';
-import { talkStrict } from '../../exec/primitives.js';
+import { talkAt } from '../../exec/legs.js';
 import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
 import { PC_ITEM, PC_LOC, PC_NPC, PC_TILE, type PlagueItem } from './areas.js';
 import { locById, walkTo } from './travel.js';
@@ -14,23 +12,7 @@ const START_PREFER = ["What's happened to her?", 'Can I help find her?'];
 /** How many pours the garden takes from a standing start. */
 const POURS = 4;
 
-export async function talkAt(
-    npc: string,
-    near: Tile,
-    prefer: string[],
-    log: (m: string) => void,
-    radius = 2
-): Promise<boolean> {
-    if (!(await walkTo(near, radius, log))) {
-        return false;
-    }
-    await settleScene();
-    if ((await Reach.npcDialog({ name: npc, near, log })) !== 'done') {
-        log(`no dialogue with ${npc} near (${near.x},${near.z})`);
-        return false;
-    }
-    return talkStrict(npc, prefer, log);
-}
+export { talkAt };
 
 export const startQuest = (log: (m: string) => void): Promise<boolean> =>
     talkAt(PC_NPC.EDMOND, PC_TILE.EDMOND, START_PREFER, log);
@@ -56,7 +38,7 @@ export async function fillBuckets(log: (m: string) => void): Promise<boolean> {
     while (heldId(PC_ITEM.BUCKET.id) > 0 && filled < POURS) {
         const before = heldId(PC_ITEM.BUCKET_WATER.id);
         const fountain = Locs.query().name('Fountain').within(8).nearest();
-        const bucket = Inventory.items().find(item => item.id === PC_ITEM.BUCKET.id);
+        const bucket = Inventory.first(PC_ITEM.BUCKET.id);
         if (!fountain || !bucket) {
             break;
         }
@@ -81,7 +63,7 @@ export async function pourWater(log: (m: string) => void): Promise<boolean> {
     while (heldId(PC_ITEM.BUCKET_WATER.id) > 0 && poured < POURS) {
         const before = heldId(PC_ITEM.BUCKET_WATER.id);
         const patch = locById(PC_LOC.MUD_PATCH, null, 6);
-        const water = Inventory.items().find(item => item.id === PC_ITEM.BUCKET_WATER.id);
+        const water = Inventory.first(PC_ITEM.BUCKET_WATER.id);
         if (!patch || !water) {
             log('no Mud patch or no Bucket of water in the garden');
             break;
@@ -139,7 +121,7 @@ export async function searchCupboard(log: (m: string) => void): Promise<boolean>
 }
 
 export async function readScroll(log: (m: string) => void): Promise<boolean> {
-    const scroll = Inventory.items().find(item => item.id === PC_ITEM.ARDOUGNE_SCROLL.id);
+    const scroll = Inventory.first(PC_ITEM.ARDOUGNE_SCROLL.id);
     if (!scroll) {
         return true;
     }
@@ -156,7 +138,7 @@ export async function tieRope(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     const pipe = await findSceneTarget(() => locById(PC_LOC.SEWER_PIPE, null, 8));
-    const rope = Inventory.items().find(item => item.id === PC_ITEM.ROPE.id);
+    const rope = Inventory.first(PC_ITEM.ROPE.id);
     if (!pipe || !rope) {
         log(`no ${pipe ? 'Rope' : 'Sewer pipe'} for the grill`);
         return false;

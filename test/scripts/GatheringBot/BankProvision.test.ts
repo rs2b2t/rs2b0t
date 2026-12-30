@@ -1,4 +1,5 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
+import { COINS, GERRANT_VENDOR, HARRY_VENDOR, type FishingGearBuyPlan } from '#/bot/api/acquisition/ToolAcquire.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
 import { Banking } from '#/bot/api/bank/Banking.js';
 import { Equipment } from '#/bot/api/equipment/Equipment.js';
@@ -49,6 +50,23 @@ function fixture() {
     const stop = spyOn(ScriptRunner, 'stop').mockImplementation(() => {});
     return { bot, pack, state, open, scriptOpen, deposit, withdraw, stop, task: new StartupProvision(bot) };
 }
+
+test('only fishing gear restocks withdraw all when a large order covers the stock', async () => {
+    const { bot, withdraw } = fixture();
+    const plan = [{ name: 'Feather', qty: 50 }];
+    spyOn(Bank, 'items').mockReturnValue([
+        { id: 314, slot: 0, name: 'feather', count: 50, ops: ['Withdraw All'], comId: 5382 }
+    ]);
+    const stock = spyOn(Bank, 'count').mockReturnValue(50);
+    const exact = spyOn(Bank, 'withdrawX').mockResolvedValue(true);
+    await bot.withdrawRestock(plan, 'fishing');
+    expect(withdraw.mock.calls).toEqual([['Feather', 'Withdraw All']]);
+    await bot.withdrawRestock(plan, 'bait');
+    await bot.withdrawRestock(plan, 'tools');
+    stock.mockReturnValue(51);
+    await bot.withdrawRestock(plan, 'fishing');
+    expect(exact.mock.calls).toEqual(Array(3).fill(['Feather', 50]));
+});
 
 test('startup uses an accessible bank before attempting the camp bank route', async () => {
     const { bot, open, scriptOpen, pack } = fixture();
@@ -187,6 +205,18 @@ test('trip provisioning handles a synchronized empty bank as missing stock', asy
     await bot.withdrawTripProvisionsAtBank();
     expect(coins).toHaveBeenCalledTimes(1);
     expect(withdraw).toHaveBeenCalledTimes(3);
+});
+
+test('a fishing cart rejects mixed vendors and funds short purchases at the vendor bank', async () => {
+    const { bot, pack } = fixture();
+    const open = spyOn(bot, 'openBankAt').mockResolvedValue(false);
+    const rod: FishingGearBuyPlan = { kind: 'buy', name: 'Fly fishing rod', qty: 1, cost: 5, vendor: GERRANT_VENDOR, equip: false, reason: 'restock' };
+    pack.set(COINS, rod.cost - 1);
+    expect(await bot.buyFishingCartFromBank([rod, { ...rod, vendor: HARRY_VENDOR }], () => {})).toBe(false);
+    expect(open).not.toHaveBeenCalled();
+    expect(await bot.buyFishingCartFromBank([rod], () => {})).toBe(false);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open.mock.calls[0][0]).toEqual(GERRANT_VENDOR.bankStand);
 });
 
 test('normal banking resumes as soon as the bank confirms closure', async () => {

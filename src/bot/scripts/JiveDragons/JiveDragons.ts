@@ -12,15 +12,15 @@ import type { Task } from '../../api/bot/Bot.js';
 import { HuntingBot, Parked } from '../../api/combat/hunting/HuntingBot.js';
 import { EMPTY_VIAL, SUPER_SET, plannedPotions, potionToSip, rangingPlan, type PotionPlan } from '../../api/combat/boostPotions.js';
 import { COMBAT_STYLE_OPTIONS, RANGE_STYLE_OPTIONS, parseCombatStyle, parseRangeStyle, type MeleeCombatStyle } from '../../api/combat/CombatStyle.js';
-import { castsAvailable } from '../../api/combat/CombatStyleLogic.js';
+import { CombatSupplies } from '../../api/combat/CombatSupplies.js';
+import { AcquireKey, Eat, PanicBank, siteKeyState } from '../../api/combat/hunting/tasks.js';
 import { dragonMeleeStyle } from '../../api/combat/dragonStyle.js';
 import { Special } from '../../api/combat/Special.js';
 import { Prayer } from '../../api/prayer/Prayer.js';
 import { Npcs, type Npc } from '../../api/npcs/Npcs.js';
 import { ARROWS, BOWS, MELEE_WEAPONS, STAFFS } from '../../api/combat/equipment.js';
 import { bestMeleeWeapon, knownMeleeWeapon } from '../../api/combat/meleeWeapons.js';
-import { foodCount as foodCountIn, isEdibleFood, isFoodItem } from '../../api/combat/food.js';
-import { eatSelectedFood, shouldEatNow } from '../../api/combat/eating.js';
+import { isEdibleFood, isFoodItem } from '../../api/combat/food.js';
 import { Equipment, gearKey } from '../../api/equipment/Equipment.js';
 import { EventSignal } from '../../api/execution/EventSignal.js';
 import { Execution } from '../../api/execution/Execution.js';
@@ -47,9 +47,9 @@ import { ScriptRunner } from '../../runtime/ScriptRunner.js';
 import WildernessDragonHunt, { SETTINGS as WILDERNESS_SETTINGS } from './wildernessHunt.js';
 import { SettingsStore, SettingsBag, type SettingsSchema } from '../../runtime/Settings.js';
 import { Fight, HoldSafespot, Retreat, WalkToSpot, anchorFor, chasesTarget, type CombatHost } from '../../api/combat/hunting/combat.js';
-import { ANTIFIRE_MARGIN_TICKS, ANTIFIRE_TICKS, POTION_PROTECTS, SHIELD_ABSORBS, antifireDue, antifireLapsed, keepDoses, keyStatus, lootHalts, lootReach, siteTileOf, chaseMode, prayerFor, prayerSipDue, styleGate, wantsDrop, type Style } from '../../api/combat/hunting/logic.js';
+import { ANTIFIRE_MARGIN_TICKS, ANTIFIRE_TICKS, POTION_PROTECTS, SHIELD_ABSORBS, antifireDue, antifireLapsed, keepDoses, lootHalts, lootReach, siteTileOf, chaseMode, prayerFor, prayerSipDue, styleGate, wantsDrop, type Style } from '../../api/combat/hunting/logic.js';
 import { BRIMHAVEN_IRON, BRIMHAVEN_STEEL, ENCLAVE_TARGET_OPTIONS, GUTANOTH_BLUE, HEROES_BLUE, MAX_STANDS, SITE_OPTIONS, STAND_SITE_KEYS, TAVERLEY_BLACK, TAVERLEY_BLUE, enclaveTargets, huntNames, needsShield, siteFor, standFor, type DragonSite } from '../../api/combat/hunting/sites.js';
-import { ANTIFIRE_DOSES, ANTIPOISON_DOSES, PRAYER_DOSES, prayerPlan, COINS, POISONED, acquireKey, antifirePlan, antipoisonPlan, bankRoutine, doseToDrink, enterLair, escapeRunesFor, feePrepaid, inCell, leaveCell, leaveLair, type BankOpts, type KeyState } from '../../api/combat/hunting/supply.js';
+import { ANTIFIRE_DOSES, ANTIPOISON_DOSES, PRAYER_DOSES, prayerPlan, COINS, POISONED, antifirePlan, antipoisonPlan, bankRoutine, doseToDrink, enterLair, escapeRunesFor, feePrepaid, leaveLair, type BankOpts, type KeyState } from '../../api/combat/hunting/supply.js';
 
 import { KBD_LAIR } from '../../api/combat/hunting/sites.js';
 import { guarded, LOOT_GUARD } from '../../api/combat/hunting/guarded.js';
@@ -243,9 +243,7 @@ const unusableWeapons = new Set<string>();
 function meleeWeaponHeld(): string | null {
     return knownMeleeWeapon(Equipment.items().map(i => i.name ?? '')) ?? knownMeleeWeapon(Inventory.items().map(i => i.name ?? ''));
 }
-let SPELL = 'Fire Strike';
-let AMMO = 'Iron arrow';
-let FOOD_NAME = 'Lobster';
+const kit = new CombatSupplies();
 let ESCAPE_LABEL = escapeRunesFor(TAVERLEY_BLUE.escapeTeleportId).label;
 let LEAVE_WALK = false;
 let BURY_BONES = false;
@@ -272,9 +270,6 @@ let POTIONS: PotionPlan[] = [];
 let PRAYER: string | null = null;
 let PRAYER_WANT = 0;
 
-function wieldedNames(): string[] {
-    return Equipment.items().map(i => i.name ?? '');
-}
 function isKbd(): boolean {
     return SITE.key === KBD_LAIR.key;
 }
@@ -285,36 +280,15 @@ function hasAntipoison(): boolean {
 function hpFrac(): number {
     return Skills.hpFraction();
 }
-function foodCount(): number {
-    return foodCountIn(Inventory.items(), FOOD_NAME);
-}
-function hasFood(): boolean {
-    return foodCount() > 0;
-}
-
-/** Below the eat threshold with food in the pack. The fight loop reads a refused eat as an empty pack, so the food half of this is load-bearing. */
-function needEat(): boolean {
-    return shouldEatNow(FOOD_NAME, foodCount());
-}
-
-function castsLeft(): number {
-    return castsAvailable(SPELL, wieldedNames(), rune => Inventory.count(rune));
-}
-function quiverCount(): number {
-    return Equipment.items().find(i => (i.name ?? '').toLowerCase() === AMMO.toLowerCase())?.count ?? 0;
-}
-function ammoLeft(): number {
-    return quiverCount() + Inventory.count(AMMO);
-}
 function needStyleSupplies(): boolean {
     if (STYLE === 'mage') {
-        return castsLeft() < 1;
+        return kit.castsLeft() < 1;
     }
     // Why: a melee run with its weapon in the bank walked in and fought with its fists, since nothing on the bank list was about the weapon.
     if (STYLE === 'melee') {
         return WEAPON === '' || (!Equipment.contains(WEAPON) && Inventory.first(gearKey(WEAPON), 'unnoted') === null);
     }
-    return STYLE === 'range' && ammoLeft() === 0;
+    return STYLE === 'range' && kit.ammoLeft() === 0;
 }
 
 // Why: every optional field falls back to a supply.ts module default, so a knob left out of this object is one the panel offers and the run ignores.
@@ -349,7 +323,7 @@ async function bankTrip(bot: JiveDragons): Promise<void> {
             return;
         }
         bot.kbdBankAudit = false;
-        bot.noteTrip(hasFood(), !needStyleSupplies());
+        bot.noteTrip(kit.hasFood(), !needStyleSupplies());
     }
 }
 
@@ -509,7 +483,7 @@ function burialAvailable(bot: JiveDragons): boolean {
 
 function findLoot(bot: JiveDragons): GroundItem | null {
     const now = performance.now();
-    const stacksOnly = Inventory.isFull() && foodCount() <= slotFoodReserve();
+    const stacksOnly = Inventory.isFull() && kit.foodCount() <= slotFoodReserve();
     const guards = isKbd() && STYLE === 'mage' ? Npcs.query().name(SITE.target).within(12 + LOOT_GUARD).results()
         .map(npc => ({ tile: npc.tile(), size: npc.size })) : [];
     const priority = (g: GroundItem): number => !BURY_BONES ? 0 : g.name?.toLowerCase() === SITE.bones.toLowerCase() ? 0 : g.name?.toLowerCase() === 'dragonhide' ? 1 : 2;
@@ -544,7 +518,7 @@ function recoverableFood(bot: JiveDragons): boolean {
 }
 
 function lootReady(bot: JiveDragons): boolean {
-    return !EventSignal.pending() && !bot.died && !bot.fight?.blocksLoot() && (STYLE !== 'range' || !needStyleSupplies()) && !needEat() && !tooHurtToLoot();
+    return !EventSignal.pending() && !bot.died && !bot.fight?.blocksLoot() && (STYLE !== 'range' || !needStyleSupplies()) && !kit.needEat() && !tooHurtToLoot();
 }
 
 function lootCanProgress(bot: JiveDragons): boolean {
@@ -637,15 +611,10 @@ function slotAction(drop: GroundItem | null): SlotAction {
     if (drop === null || !Inventory.isFull() || lootStacksIntoPack(drop.name)) {
         return 'none';
     }
-    if (foodCount() <= slotFoodReserve()) {
+    if (kit.foodCount() <= slotFoodReserve()) {
         return 'none';
     }
     return hpFrac() < 1 ? 'eat' : 'drop';
-}
-
-function eatOnce(bot: JiveDragons): Promise<boolean> {
-    const food = Inventory.items().find(i => isEdibleFood(i, FOOD_NAME));
-    return eatSelectedFood(bot, food, 'bite');
 }
 
 // Why: a Take click walks on the scene's own collision and never opens a door, so a drop behind one dies silently on the click and the skip list swallows the pile behind it. The Heroes' Guild dragon drops inside its pen, on the far side of the gate.
@@ -733,11 +702,11 @@ async function freeSlot(bot: JiveDragons): Promise<void> {
     const drop = findLoot(bot);
     const action = slotAction(drop);
     const want = drop?.name ?? 'loot';
-    bot.vlog(`slot check: ${Inventory.used()} used, ${FOOD_NAME} x${foodCount()} (reserve ${FOOD_RESERVE}), hp ${Math.round(hpFrac() * 100)}%, ground '${want}' -> ${action}`);
+    bot.vlog(`slot check: ${Inventory.used()} used, ${kit.foodName} x${kit.foodCount()} (reserve ${FOOD_RESERVE}), hp ${Math.round(hpFrac() * 100)}%, ground '${want}' -> ${action}`);
     if (action === 'eat') {
         const run = bot.lootRun ??= { food: [] };
-        bot.log(`pack full. Eating ${FOOD_NAME} to make room for ${want}`);
-        if (await eatOnce(bot)) {
+        bot.log(`pack full. Eating ${kit.foodName} to make room for ${want}`);
+        if (await bot.eatOnce()) {
             run.spentFood = true;
         }
         return;
@@ -748,7 +717,7 @@ async function freeSlot(bot: JiveDragons): Promise<void> {
     if (!(await returnFromLoot(bot)) || !lootReady(bot) || slotAction(findLoot(bot)) !== 'drop') {
         return;
     }
-    const food = Inventory.items().find(i => isEdibleFood(i, FOOD_NAME));
+    const food = Inventory.items().find(i => isEdibleFood(i, kit.foodName));
     if (!food) {
         return;
     }
@@ -873,27 +842,17 @@ class SipPrayer implements Task {
     }
 }
 
-class Eat implements Task {
-    constructor(private readonly bot: JiveDragons) {}
-    validate(): boolean {
-        return needEat();
-    }
-    async execute(): Promise<void> {
-        await eatOnce(this.bot);
-    }
-}
-
 class GearEquip implements Task {
     private fails = 0;
     private retryAt = 0;
     constructor(private readonly bot: JiveDragons) {}
     mergeDue(): boolean {
-        return !this.bot.solveClue?.ownsEquipment() && STYLE === 'range' && Equipment.contains(AMMO) && Inventory.first(AMMO) !== null
-            && (hasFood() || recoverableFood(this.bot)) && !needEat() && !tooHurtToLoot() && !this.bot.died && !EventSignal.pending();
+        return !this.bot.solveClue?.ownsEquipment() && STYLE === 'range' && Equipment.contains(kit.ammo) && Inventory.first(kit.ammo) !== null
+            && (kit.hasFood() || recoverableFood(this.bot)) && !kit.needEat() && !tooHurtToLoot() && !this.bot.died && !EventSignal.pending();
     }
     private missing(): string | null {
-        const wear = [...(needsShield(SITE, STYLE) ? [SHIELD] : []), WEAPON, STYLE === 'range' ? AMMO : ''];
-        return wear.find(n => n !== '' && !Equipment.contains(n) && Inventory.first(gearKey(n), 'unnoted') !== null) ?? (this.mergeDue() ? AMMO : null);
+        const wear = [...(needsShield(SITE, STYLE) ? [SHIELD] : []), WEAPON, STYLE === 'range' ? kit.ammo : ''];
+        return wear.find(n => n !== '' && !Equipment.contains(n) && Inventory.first(gearKey(n), 'unnoted') !== null) ?? (this.mergeDue() ? kit.ammo : null);
     }
     validate(): boolean {
         return !this.bot.solveClue?.ownsEquipment() && Date.now() >= this.retryAt && this.missing() !== null;
@@ -905,14 +864,14 @@ class GearEquip implements Task {
         }
         this.bot.setStatus(`equipping ${item}`);
         let equipped = false;
-        if (STYLE === 'range' && item === AMMO && Equipment.contains(AMMO)) {
+        if (STYLE === 'range' && item === kit.ammo && Equipment.contains(kit.ammo)) {
             if (!Bank.isOpen() || await Bank.close()) {
-                const ammo = Inventory.first(AMMO);
+                const ammo = Inventory.first(kit.ammo);
                 const op = ammo?.actions().find(action => /wield|wear|equip/i.test(action));
-                const before = Inventory.count(AMMO);
-                const worn = quiverCount();
+                const before = Inventory.count(kit.ammo);
+                const worn = kit.equippedCount();
                 if (ammo && op && this.mergeDue() && await ammo.interact(op)) {
-                    equipped = await Execution.delayUntil(() => Inventory.count(AMMO) < before && quiverCount() > worn, 3000);
+                    equipped = await Execution.delayUntil(() => Inventory.count(kit.ammo) < before && kit.equippedCount() > worn, 3000);
                 }
             }
         } else {
@@ -1039,21 +998,6 @@ class SipPotion implements Task {
     }
 }
 
-class PanicBank implements Task {
-    constructor(private readonly bot: JiveDragons) {}
-    validate(): boolean {
-        return !this.bot.solveClue?.ownsEquipment() && !this.bot.parked && !this.bot.bankKnownEmpty() && hpFrac() < PANIC_HP && !hasFood();
-    }
-    async execute(): Promise<void> {
-        if (EventSignal.pending()) {
-            return;
-        }
-        this.bot.setStatus('panicking, retreating to the bank');
-        this.bot.log(`panic at ${Math.round(hpFrac() * 100)}% hp with no food. Banking.`);
-        await bankTrip(this.bot);
-    }
-}
-
 class BuryBones implements Task {
     private fails = 0;
     constructor(private readonly bot: JiveDragons) {
@@ -1104,7 +1048,7 @@ class BankRun implements Task {
             return true;
         }
         const returning = this.bot.lootRun !== null && (Inventory.isFull() || this.bot.lootRun.spentFood === true || recoverableFood(this.bot));
-        if (!hasFood() && !this.bot.bankKnownEmpty() && !(STYLE !== 'melee' && SITE.rangedThreat !== true && returning && lootCanProgress(this.bot))) {
+        if (!kit.hasFood() && !this.bot.bankKnownEmpty() && !(STYLE !== 'melee' && SITE.rangedThreat !== true && returning && lootCanProgress(this.bot))) {
             return true;
         }
         if (needStyleSupplies() && !this.bot.supplyKnownEmpty()) {
@@ -1115,14 +1059,14 @@ class BankRun implements Task {
             return true;
         }
         // Why: food is a resource the run spends and FreeSlot turns it into room, so a pack full of food is no reason to walk to Falador.
-        return Inventory.isFull() && foodCount() <= slotFoodReserve() && !lootCanProgress(this.bot);
+        return Inventory.isFull() && kit.foodCount() <= slotFoodReserve() && !lootCanProgress(this.bot);
     }
     async execute(): Promise<void> {
         if (EventSignal.pending()) {
             return;
         }
         this.bot.setStatus('banking, restocking');
-        this.bot.log(`banking (food ${foodCount()}${STYLE === 'mage' ? `, casts ${castsLeft()}` : ''}${STYLE === 'range' ? `, ammo ${ammoLeft()}` : ''}${SITE.coins === undefined ? '' : `, coins ${Inventory.count(COINS)}`})`);
+        this.bot.log(`banking (food ${kit.foodCount()}${STYLE === 'mage' ? `, casts ${kit.castsLeft()}` : ''}${STYLE === 'range' ? `, ammo ${kit.ammoLeft()}` : ''}${SITE.coins === undefined ? '' : `, coins ${Inventory.count(COINS)}`})`);
         await bankTrip(this.bot);
     }
 }
@@ -1174,31 +1118,6 @@ class LootCorpse implements Task {
     }
     async execute(): Promise<void> {
         await lootBurst(this.bot);
-    }
-}
-
-// Why: fetchFromVelrak returns got && out, so a key that arrives behind a cell door that will not open ends the retry loop with the bot sealed in a dead end, and nothing in supply.ts walks it back out.
-
-class AcquireKey implements Task {
-    constructor(private readonly bot: JiveDragons) {}
-    validate(): boolean {
-        const item = SITE.keyItem;
-        if (item === null || this.bot.parked) {
-            return false;
-        }
-        return inCell() || keyStatus(Inventory.countById(item.id), Bank.countById(item.id)) !== 'held';
-    }
-    async execute(): Promise<void> {
-        if (inCell()) {
-            this.bot.setStatus('leaving the jail cell');
-            if (!(await leaveCell(this.bot))) {
-                this.bot.log('the cell door would not open from the inside. Retrying.');
-                return;
-            }
-            this.bot.log('out of the cell');
-        }
-        this.bot.keyState = await acquireKey(this.bot, SITE);
-        this.bot.vlog(`key state: ${this.bot.keyState}`);
     }
 }
 
@@ -1281,8 +1200,8 @@ export default class JiveDragons extends HuntingBot implements CombatHost {
         this.roaming = this.settings.bool('rotateSpawns', false);
         MELEE_STYLE = parseCombatStyle(this.settings.str('meleeStyle', 'strength'));
         RANGE_MODE = parseRangeStyle(this.settings.str('rangeStyle', 'rapid'));
-        SPELL = this.settings.str('spell', 'Fire Strike');
-        AMMO = this.settings.str('ammo', 'Iron arrow');
+        kit.spell = this.settings.str('spell', 'Fire Strike');
+        kit.ammo = this.settings.str('ammo', 'Iron arrow');
         WEAPON = STYLE === 'mage' ? this.settings.str('staff', 'Staff of fire')
             : STYLE === 'range' ? this.settings.str('bow', 'Maple shortbow')
                 : this.settings.str('weapon', BEST_WEAPON);
@@ -1314,7 +1233,7 @@ export default class JiveDragons extends HuntingBot implements CombatHost {
         LOOT_SET = new Set(configuredLootNames(this.settings.list(lootSetting, lootDefault)));
         // Why: fired arrows land where the dragon dies and sit on no drop table, so the 500 a trip withdraws come home only if the loot set names them.
         if (STYLE === 'range') {
-            LOOT_SET.add(AMMO.toLowerCase());
+            LOOT_SET.add(kit.ammo.toLowerCase());
         }
         BANK_COMMON = this.settings.bool('bankCommonJunk', true);
         VERBOSE = this.settings.str('logDetail', 'Normal') === 'Verbose';
@@ -1336,7 +1255,7 @@ export default class JiveDragons extends HuntingBot implements CombatHost {
         this.beginHunt();
         lootSkip.clear();
         this.lootRun = null;
-        this.keyState = SITE.keyItem === null ? 'held' : keyStatus(Inventory.countById(SITE.keyItem.id), Bank.countById(SITE.keyItem.id));
+        this.keyState = siteKeyState(SITE);
 
         this.solveClue = new SolveClue({
             log: m => this.log(m),
@@ -1347,13 +1266,13 @@ export default class JiveDragons extends HuntingBot implements CombatHost {
                 }
                 this.setStatus(s);
             },
-            isFood: n => isFoodItem(n, FOOD_NAME),
+            isFood: n => isFoodItem(n, kit.foodName),
             pickFood: target => this.pickFood(target),
-            foodName: () => FOOD_NAME,
+            foodName: () => kit.foodName,
             foodWithdraw: () => FOOD_WITHDRAW,
             hardFoodTarget: 12,
             weaponName: () => WEAPON,
-            rangedLoadout: () => STYLE === 'range' ? { weapon: WEAPON, ammo: AMMO, quantity: AMMO_WITHDRAW, mode: RANGE_MODE } : undefined,
+            rangedLoadout: () => STYLE === 'range' ? { weapon: WEAPON, ammo: kit.ammo, quantity: AMMO_WITHDRAW, mode: RANGE_MODE } : undefined,
             enabled: () => SOLVE_CLUES && !this.fight?.blocksLoot() && this.lootRun === null,
             prepareInitialBank: async () => {
                 this.clueRestock = true;
@@ -1374,7 +1293,7 @@ export default class JiveDragons extends HuntingBot implements CombatHost {
             this.parkFor(gate);
         }
 
-        this.log(`JiveDragons: ${SITE.label}, style ${STYLE}${WEAPON === '' ? '' : ` w/ ${WEAPON}`}${STYLE === 'mage' ? ` (${SPELL})` : ''}, food '${FOOD_NAME}' (retreat<${Math.round(RETREAT_HP * 100)}%, panic<${Math.round(PANIC_HP * 100)}%), escape ${ESCAPE_LABEL}, clues ${SOLVE_CLUES ? 'on' : 'off'}${BURY_BONES ? `, burying ${SITE.bones}` : ''}, bank ${SITE.bank}`);
+        this.log(`JiveDragons: ${SITE.label}, style ${STYLE}${WEAPON === '' ? '' : ` w/ ${WEAPON}`}${STYLE === 'mage' ? ` (${kit.spell})` : ''}, food '${kit.foodName}' (retreat<${Math.round(RETREAT_HP * 100)}%, panic<${Math.round(PANIC_HP * 100)}%), escape ${ESCAPE_LABEL}, clues ${SOLVE_CLUES ? 'on' : 'off'}${BURY_BONES ? `, burying ${SITE.bones}` : ''}, bank ${SITE.bank}`);
         this.vlog(`safespots [${SITE.safespots.join(' ')}], melee anchor ${SITE.meleeAnchor}, loot [${[...LOOT_SET].join(', ')}]`);
         if (PRAYER !== null) {
             this.log(Prayer.max() >= 43
@@ -1385,8 +1304,8 @@ export default class JiveDragons extends HuntingBot implements CombatHost {
         // Why: waitFed, Fight.idle and every walkResilient in this script pump Sustain, and with no hook set all of them stood in dragonfire without taking a bite.
         const cure = new CurePoison(this);
         Sustain.set(async () => {
-            if (needEat()) {
-                await eatOnce(this);
+            if (kit.needEat()) {
+                await this.eatOnce();
             }
             if (isKbd() && cure.validate()) await cure.execute();
             if (ANTIFIRE_WANT > 0 && antifireHeld() > 0 && antifire.due()) {
@@ -1432,19 +1351,19 @@ export default class JiveDragons extends HuntingBot implements CombatHost {
             new SetRetaliate(this),
             new ArmAutocast(this, {
                 enabled: () => !this.solveClue?.ownsEquipment() && STYLE === 'mage',
-                castsLeft,
-                spell: () => SPELL,
+                castsLeft: () => kit.castsLeft(),
+                spell: () => kit.spell,
                 staff: () => WEAPON
             }),
             new SipPotion(this),
-            new PanicBank(this),
+            new PanicBank(this, bankTrip),
             new BuryBones(this),
             this.solveClue,
             new FreeSlot(this),
             new BankRun(this),
             new LootCorpse(this),
             new SwitchStand(this),
-            new AcquireKey(this),
+            new AcquireKey(this, SITE),
             new EnterLair(this),
             new WalkToSpot(this, SITE),
             new HoldSafespot(this, SITE),
@@ -1481,16 +1400,16 @@ export default class JiveDragons extends HuntingBot implements CombatHost {
         return STYLE;
     }
     replaceMissingShield(): Promise<boolean> {
-        return replaceMissingDragonShield(SITE.bank, FOOD_NAME, m => this.log(m), reason => this.parkFor(reason));
+        return replaceMissingDragonShield(SITE.bank, kit.foodName, m => this.log(m), reason => this.parkFor(reason));
     }
     shieldReady(): boolean {
         return (!needsShield(SITE, STYLE) || Equipment.contains(SHIELD)) && (!isKbd() || STYLE !== 'melee' || wearingHuntArmour());
     }
     pickFood(target = FOOD_WITHDRAW): void {
-        FOOD_NAME = huntFood(this.settings, SITE.food ?? 'Lobster', target);
+        kit.foodName = huntFood(this.settings, SITE.food ?? 'Lobster', target);
     }
     foodName(): string {
-        return FOOD_NAME;
+        return kit.foodName;
     }
     foodWithdraw(): number {
         return FOOD_WITHDRAW;
@@ -1514,10 +1433,10 @@ export default class JiveDragons extends HuntingBot implements CombatHost {
         return WEAPON;
     }
     ammoName(): string {
-        return AMMO;
+        return kit.ammo;
     }
     spellName(): string {
-        return SPELL;
+        return kit.spell;
     }
     keepExtra(): string[] {
         return [...keepDoses(potionKeepNames(), ANTIPOISON_DOSES, ANTIPOISON_WANT > 0), ...(ANTIFIRE_WANT > 0 ? ANTIFIRE_DOSES : []), ...(PRAYER_WANT > 0 ? PRAYER_DOSES : []), ...(AXE === '' ? [] : [AXE])];
@@ -1535,13 +1454,13 @@ export default class JiveDragons extends HuntingBot implements CombatHost {
         return RETREAT_HP;
     }
     hasFood(): boolean {
-        return hasFood();
+        return kit.hasFood();
     }
     needEat(): boolean {
-        return needEat();
+        return kit.needEat();
     }
     eatOnce(): Promise<boolean> {
-        return eatOnce(this);
+        return kit.eatOnce(this, 'bite');
     }
     meleeStyle(target?: string | null): MeleeCombatStyle {
         const active = target ?? Npcs.all().find(n => n.index === this.targetIdx)?.name;
@@ -1583,7 +1502,7 @@ export default class JiveDragons extends HuntingBot implements CombatHost {
     /** What the last bank trip came back with. */
     noteTrip(food: boolean, supplies: boolean): void {
         this.clueRestock = false;
-        this.recordTrip(food, supplies, FOOD_NAME, 'walk back to the dragons');
+        this.recordTrip(food, supplies, kit.foodName, 'walk back to the dragons');
     }
 
     override onPaint(ctx: CanvasRenderingContext2D): void {
@@ -1604,7 +1523,7 @@ export default class JiveDragons extends HuntingBot implements CombatHost {
             p.statGrid([[{ text: `Site: ${SITE.label}` }]], 1);
             if (controls < 2) p.statGrid([[{ text: `Style: ${STYLE}` }, { text: `Weapon: ${WEAPON}` }]]);
             if (controls === 0) p.statGrid([
-                [{ text: `Food: ${FOOD_NAME}` }, { text: `Escape: ${ESCAPE_LABEL}` }],
+                [{ text: `Food: ${kit.foodName}` }, { text: `Escape: ${ESCAPE_LABEL}` }],
                 [{ text: `Bury bones: ${BURY_BONES ? 'on' : 'off'}` }, { text: `Clues: ${SOLVE_CLUES ? 'on' : 'off'}` }]
             ]);
             if (stands.length > 1) {
@@ -1628,8 +1547,8 @@ export default class JiveDragons extends HuntingBot implements CombatHost {
             ]);
             p.bar('HP', this.hpFraction());
         } else if (section === 'Combat') {
-            const supply = STYLE === 'mage' ? `Casts: ${castsLeft()}`
-                : STYLE === 'range' ? `Ammo: ${ammoLeft()}`
+            const supply = STYLE === 'mage' ? `Casts: ${kit.castsLeft()}`
+                : STYLE === 'range' ? `Ammo: ${kit.ammoLeft()}`
                     : `Shield: ${Equipment.contains(SHIELD) ? 'on' : 'off!'}`;
             const spec = USE_SPECIAL && STYLE === 'melee' ? `${Math.round(Special.energy() / 10)}% (${this.specials})` : 'off';
             const boost = (plan: PotionPlan): { text: string } => {
@@ -1639,7 +1558,7 @@ export default class JiveDragons extends HuntingBot implements CombatHost {
             p.statGrid([
                 [{ text: `Style: ${STYLE}` }, { text: `Weapon: ${WEAPON}` }],
                 [{ text: supply }, { text: `Spec: ${spec}` }],
-                [{ text: `Food: ${foodCount()}` }, { text: `Sips: ${this.sips}` }],
+                [{ text: `Food: ${kit.foodCount()}` }, { text: `Sips: ${this.sips}` }],
                 ...(POTIONS.length > 0 ? [POTIONS.map(boost)] : []),
                 ...(ANTIFIRE_WANT > 0 ? [[{ text: `Antifire: ${antifire.ticksLeft() > 0 ? `${Math.round(antifire.ticksLeft() * 0.6)}s` : 'lapsed'}` }, { text: `Doses: ${antifireHeld()}` }]] : [])
             ]);

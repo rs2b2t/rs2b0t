@@ -5,31 +5,20 @@
 //   HEADED=1 bun e2e/trollstronghold-264-live.ts --stage 0 --paint    # draw the route
 //   HEADED=1 bun e2e/trollstronghold-264-live.ts --stage 20 --until 30 --minutes 45
 //   HEADED=1 bun e2e/trollstronghold-264-live.ts --stage 30 --at 2852,10105,0 --pack --minutes 25
-import { parseQuestArgs, type QuestArgs } from './lib/questArgs.js';
-import { teleportToQuestStart } from './lib/questHarness.js';
-import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
+import type { WorldTile as Tile } from '../src/bot/adapter/ClientAdapter.js';
+import { parseQuestArgs, parseQuestTile, type QuestArgs } from './lib/questArgs.js';
+import { openQuestPage, prepareRuneLoadout, setCombatQuestStats, startQuest, teleportToQuestStart, questSupplies } from './lib/questHarness.js';
+import { watchQuest } from './lib/questWatch.js';
 
-import type { Page } from 'playwright-core';
-
-import { fail, launchBrowser, logBotConsole } from './lib/harness.js';
-import { applyNavPaintSettings } from './lib/navLiveHarness.js';
+import { deploySharedBundles, fail, launchBrowser } from './lib/harness.js';
 import {
     cheatQuiet,
     clearChatDialogs,
     getServerVarQuiet,
-    mainlandAccount,
     relog,
     seedItemsToBank,
-    startScript,
     type BankSeedItem
 } from './tutorial/harness.js';
-
-interface Tile {
-    x: number;
-    z: number;
-    level: number;
-}
 
 interface Args extends QuestArgs {
     skills: number;
@@ -38,14 +27,6 @@ interface Args extends QuestArgs {
     pack: boolean;
     paint: boolean;
     lowPrayer: boolean;
-}
-
-function parseTile(s: string): Tile {
-    const [x, z, level] = s.split(',').map(Number);
-    if ([x, z, level].some(n => !Number.isFinite(n))) {
-        throw new Error(`bad tile '${s}' — want x,z,level`);
-    }
-    return { x: x!, z: z!, level: level! };
 }
 
 const args = parseQuestArgs<Args>(process.argv.slice(2), {
@@ -70,7 +51,7 @@ const args = parseQuestArgs<Args>(process.argv.slice(2), {
     },
     values: {
         '--skills': value => ({ skills: Number(value) }),
-        '--at': value => ({ at: parseTile(value) })
+        '--at': value => ({ at: parseQuestTile(value) })
     }
 });
 
@@ -82,21 +63,12 @@ const DEATH_PLATEAU_COMPLETE = 80;
  *  Why: Tenzing's front door reads these rather than the stage varp, with the stage complete and the map bits clear, `death_sherpa_door` only ever knocks and the boots are unreachable. */
 const DEATH_PLATEAU_MAP = 8;
 
-/** Every skill the quest or the fights touch.
- *  Why: `::setstat` writes the level directly, so unlike `::advancestat` it pops no level-up dialog to swallow the next typed command. */
-const SKILLS = [
-    'attack', 'strength', 'defence', 'hitpoints', 'ranged', 'prayer', 'magic',
-    'agility', 'thieving', 'herblore', 'crafting', 'mining', 'smithing',
-    'fishing', 'cooking', 'firemaking', 'woodcutting', 'runecraft', 'fletching'
-];
-
 /**
  * Coins, food and a melee kit. Climbing boots stay out: the bot has to buy them
  * from Tenzing, and seeding a pair would hide whether it can.
  */
 const BANK_SEED: BankSeedItem[] = [
-    { debugName: 'coins', displayName: 'Coins', qty: 2_000_000 },
-    { debugName: 'lobster', displayName: 'Lobster', qty: 60 },
+    ...questSupplies(60),
     { debugName: 'rune_scimitar', displayName: 'Rune scimitar', qty: 1 },
     { debugName: 'rune_chainbody', displayName: 'Rune chainbody', qty: 1 },
     { debugName: '4doseprayerrestore', displayName: 'Prayer potion(4)', qty: 4 },
@@ -113,74 +85,15 @@ const PACK_SEED = [
     'give coins 500'
 ];
 
-interface Snapshot {
-    pos: Tile | null;
-    status: string;
-    qp: number;
-    runner: string;
-    logs: { time: number; level: string; msg: string }[];
-}
-
-async function snapshot(page: Page): Promise<Snapshot> {
-    return page.evaluate(quest => {
-        const g = globalThis as never as {
-            __rs2b0t: {
-                reader: { worldTile(): { x: number; z: number; level: number } | null };
-                Quests: { status(n: string): string; points(): number };
-            };
-            rs2b0t: { runner: { state: string; ctx?: { log?: { time: number; level: string; msg: string }[] } } };
-        };
-        const ring = g.rs2b0t.runner.ctx?.log ?? [];
-        return {
-            pos: g.__rs2b0t.reader.worldTile(),
-            status: g.__rs2b0t.Quests.status(quest),
-            qp: g.__rs2b0t.Quests.points(),
-            runner: g.rs2b0t.runner.state,
-            logs: ring.slice(-80).map(l => ({ time: l.time, level: l.level, msg: l.msg }))
-        };
-    }, QUEST);
-}
-
-/** A live run loads the deployed bundle, never the working tree.
- *  Why: navworker is a second artifact embedding the transport graph, so a nav-data change is invisible to pathfinding until it is copied across too. */
-function deployBundle(): void {
-    const engine = process.env.ENGINE_DIR ?? `${homedir()}/code/rs2b2t-engine`;
-    const botDir = `${engine}/public/bot`;
-    if (!existsSync(botDir)) {
-        fail(`deploy: ${botDir} not found — set ENGINE_DIR to the engine serving ${args.base}`);
-    }
-    const build = Bun.spawnSync(['bun', 'run', 'build:bot'], { stdout: 'pipe', stderr: 'pipe' });
-    if (build.exitCode !== 0) {
-        fail(`deploy: build:bot failed\n${build.stderr.toString()}`);
-    }
-    const copy = Bun.spawnSync(['sh', 'tools/copy-wall-client.sh', botDir, 'out/navworker.js']);
-    if (copy.exitCode !== 0) {
-        fail(`deploy: could not copy the bundle into ${botDir}`);
-    }
-    console.log(`deploy: fresh botclient.js + navworker.js -> ${botDir}`);
-}
-
 if (args.deploy) {
-    deployBundle();
+    deploySharedBundles(args.base, { navworkerMap: false });
 }
 
 const browser = await launchBrowser({ swiftshader: true });
 try {
-    const page = await browser.newPage();
-    const t0 = Date.now();
-    logBotConsole(page, t0);
+    const { page, t0 } = await openQuestPage(browser, args, { showSpeed: true });
 
-    await mainlandAccount(page, args.base, args.user);
-    console.log(`mainland-ready as '${args.user}'`);
-
-    await cheatQuiet(page, `speed ${args.tickMs}`);
-    console.log(`tick rate: ${args.tickMs}ms (${(600 / args.tickMs).toFixed(1)}x)`);
-
-    for (const skill of SKILLS) {
-        await cheatQuiet(page, `setstat ${skill} ${args.skills}`);
-    }
-    await clearChatDialogs(page, 'post-setstat dialog(s)');
-    console.log(`skills → ${args.skills}`);
+    await setCombatQuestStats(page, args.skills);
 
     console.log(`seeding ${BANK_SEED.length} item type(s) into the Falador bank`);
     await seedItemsToBank(page, BANK_SEED, FALADOR_BANK);
@@ -228,76 +141,22 @@ try {
     await teleportToQuestStart(page, start);
     console.log(`start tile → ${start.x},${start.z},${start.level}`);
 
-    if (args.paint) {
-        // Global settings bag: the planned route in red, the client's own leg in
-        // cyan, with hop labels. Worth having on for any headed watch.
-        await applyNavPaintSettings(page, {
-            paint: true,
-            cameraFollow: true,
-            sceneExpand: true,
-            clientSeg: true,
-            clientColor: 'cyan',
-            pathColor: 'red',
-            teleports: false
-        });
-        console.log('nav path paint: on');
-    }
+    await prepareRuneLoadout(page, 16, args.paint);
 
-    // Gear is declared, never inferred, the quest wears whatever this says.
-    await page.evaluate(() => {
-        const g = globalThis as never as { __rs2b0t: { Loadouts: { save(l: unknown[]): void } } };
-        g.__rs2b0t.Loadouts.save([{
-            name: 'quest',
-            worn: {
-                righthand: 'Rune scimitar',
-                torso: 'Rune chainbody',
-                legs: 'Rune platelegs',
-                hat: 'Rune full helm',
-                lefthand: 'Rune kiteshield'
-            },
-            carry: [{ item: 'Lobster', qty: 16 }]
-        }]);
-    });
-    console.log('seeded the quest loadout');
-
-    await page.evaluate(() => sessionStorage.setItem('rs2b0t:set:AIOQuester:quests', 'troll'));
-    await startScript(page, 'AIOQuester');
+    await startQuest(page, 'troll');
     console.log(`started AIOQuester — watching for troll_quest >= ${args.until}`);
 
-    const deadline = Date.now() + args.minutes * 60_000;
-    let lastLogTime = 0;
-    let reached = args.stage;
-    while (Date.now() < deadline) {
-        const last = await snapshot(page);
-        const stage = (await getServerVarQuiet(page, 'troll_quest')) ?? -1;
-        reached = Math.max(reached, stage);
-        const t = Math.round((Date.now() - t0) / 1000);
-        console.log(
-            `  t=${t}s pos=${last.pos ? `${last.pos.x},${last.pos.z},${last.pos.level}` : '?'}`
-            + ` troll=${stage} journal=${last.status} qp=${last.qp} runner=${last.runner}`
-        );
-        for (const l of last.logs) {
-            // Relative stamps: the gaps are where the run spends time.
-            if (l.time > lastLogTime) {
-                const at = ((l.time - t0) / 1000).toFixed(1).padStart(6);
-                console.log(`      ·${at}s [${l.level}] ${l.msg}`);
-            }
+    await watchQuest(page, args, t0, {
+        quest: QUEST,
+        counter: 'troll_quest',
+        complete: 50,
+        initial: args.stage,
+        timestamps: true,
+        async read() {
+            const stage = (await getServerVarQuiet(page, 'troll_quest')) ?? -1;
+            return { stage, progress: `troll=${stage}` };
         }
-        if (last.logs.length > 0) { lastLogTime = Math.max(lastLogTime, ...last.logs.map(l => l.time)); }
-
-        // A full run waits for the journal to go green, not the varp: the
-        // quest-complete recolour and the QP award land a tick behind the varp.
-        const done = args.until >= 50 ? last.status === 'complete' : stage >= args.until;
-        if (done) {
-            console.log(`PASS (troll_quest=${stage}, journal=${last.status}, QP=${last.qp}, ${Math.round(t / 60)}min)`);
-            process.exit(0);
-        }
-        if (last.runner === 'stopped') {
-            fail(`script stopped at troll_quest=${stage} (journal=${last.status})`);
-        }
-        await page.waitForTimeout(10_000);
-    }
-    fail(`troll_quest reached ${reached}, wanted ${args.until}, within ${args.minutes}min`);
+    });
 } finally {
     await browser.close();
 }
