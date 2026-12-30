@@ -6,14 +6,15 @@ import type { QuestSnapshot, QuestStep } from './types.js';
 /** Food a room pass leaves in the pack when the step names no floor of its own. */
 export const ROOM_FOOD_FLOOR = 5;
 
+export const BANK_SLOTS = 288;
 const PACK_SLOTS = 28;
 const COINS_ID = 995;
+const GENIE_LAMP_ID = 2528;
 
 /** Starts the log line of a withdrawal that failed for want of pack room, as against an item the bank lacks. */
 export const NO_ROOM = 'no room in the pack';
 
-// Why: the bank refuses a bloated toad, so a deposit that counts it as junk asks for the same deposit forever.
-export const UNBANKABLE_IDS: ReadonlySet<number> = new Set([CB_ID.TOAD]);
+export const UNBANKABLE_IDS: ReadonlySet<number> = new Set([CB_ID.TOAD, GENIE_LAMP_ID]);
 
 /** What a room pass may bank of the items a step keeps. */
 export interface RoomKeep {

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { planNext, scimitarFor, enabledSkills, emptyMemory } from '#/bot/scripts/AccountLeveler/planner.js';
+import { combatLevel } from '#/bot/scripts/AccountLeveler/combatProgression.js';
 import type { LevelerSnapshot } from '#/bot/scripts/AccountLeveler/types.js';
 import { configuredLootNames } from '#/bot/api/bank/bankRules.js';
 import { itemName } from '#/bot/data/itemName.js';
@@ -65,14 +66,30 @@ test('cooking can source trout when the only fishing kit is a fly rod and feathe
     ] });
 });
 
-test('fletching can gather oaks outside Draynor with no supplies for Seers travel', () => {
+test.each([
+    { defence: 39, combat: 50, supplies: false, location: 'S Falador Oaks' },
+    { defence: 39, combat: 50, supplies: true, location: 'Seers Oaks' },
+    { defence: 40, combat: 51, supplies: false, location: 'Draynor Oaks' }
+])('fletching picks $location at combat $combat with Seers supplies=$supplies', ({ defence, combat, supplies, location }) => {
+    const s = trained();
+    Object.assign(s.levels, { defence, woodcutting: 41, fletching: 25 });
+    s.stock = { 'rune axe': 1, knife: 1 };
+    if (supplies) Object.assign(s.stock, { coins: 200, shrimps: 12 });
+    expect(combatLevel(s.levels)).toBe(combat);
+    const result = planNext(s, { ...emptyMemory(), objective: 'fletching' }, () => 0.99);
+    expect(result).toMatchObject({ kind: 'activity', plan: {
+        script: 'Woodcutter', settings: { location, treeName: 'Oak' }, output: { item: 'Oak logs', count: 1000 }
+    } });
+});
+
+test('fletching uses Draynor Oaks despite a saved crowd cooldown', () => {
     const s = trained();
     s.levels.fletching = 25;
     const memory = emptyMemory();
     memory.cooldowns['crowd:3105,3245,0'] = s.now + 1800000;
     const result = planNext(s, memory, () => 0);
     expect(result).toMatchObject({ kind: 'activity', queue: [
-        { script: 'Woodcutter', settings: { location: 'S Falador Oaks', treeName: 'Oak' } },
+        { script: 'Woodcutter', settings: { location: 'Draynor Oaks', treeName: 'Oak' } },
         { script: 'BankFletcher', settings: { material: 'Oak logs' } }
     ] });
 });

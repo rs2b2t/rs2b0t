@@ -44,12 +44,12 @@ describe('gatherWool', () => {
 });
 
 describe('sheepshearer keeps its own sites and its own labels', () => {
-    test('gatherBalls still returns the same step kinds and the Falador label', async () => {
+    test('gatherBalls still returns the same step kinds and the Lumbridge Castle label', async () => {
         const { gatherBalls } = await import('#/bot/api/ai/quests/defs/sheepshearer.js');
         expect(gatherBalls(snap(), 20).kind).toBe('grabGround');
         expect(gatherBalls(snap([['shears', 1]]), 20).kind).toBe('custom');
         const spin = gatherBalls(snap([['shears', 1], ['wool', 20]]), 20);
-        expect(spin.kind === 'custom' && spin.name).toBe('spin wool at Falador');
+        expect(spin.kind === 'custom' && spin.name).toBe('spin wool at Lumbridge Castle');
     });
 
     test('its shears spawn is still the free one at 3152,3306', async () => {

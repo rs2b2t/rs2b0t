@@ -1,4 +1,5 @@
 // docs/decisions/quest-pitfalls-25.md
+import { ITEMS_BY_ID } from '../../../../../data/itemIndex.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 
@@ -75,7 +76,13 @@ export function rangedArmourStep(snap: QuestSnapshot): QuestStep | null {
     }
     const missing = wanted.filter(name => (snap.inv.get(name.toLowerCase()) ?? 0) === 0);
     if (missing.length > 0) {
-        return { kind: 'withdraw', items: missing.map(name => ({ name, qty: 1 })) };
+        const items = missing.map(name => {
+            for (const [id, count] of snap.bankIds ?? []) {
+                if (count > 0 && ITEMS_BY_ID.get(id)?.name === name) return { name, id, qty: 1 };
+            }
+            return { name, qty: 1 };
+        });
+        return { kind: 'withdraw', items };
     }
     return {
         kind: 'custom',

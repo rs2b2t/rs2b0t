@@ -18,10 +18,75 @@ function snapshot(stage: number, flags: string[] = [], inventory = [item(379, 8)
 }
 const name = (snap: QuestSnapshot) => { const step = decide(snap); return step.kind === 'custom' ? step.name : step.kind; };
 
-test('a consumed rope is not replenished while delivering the tooth on Grew island', () => {
+test('draw food before the first trip to Og when no quest gear needs withdrawing', () => {
+    const snap = snapshot(2, [], [item(I.FINGERNAILS.id)]);
+    snap.bank = new Map([['shark', 40710]]);
+    snap.bankIds = new Map([[385, 40710]]);
+    expect(decide(snap)).toMatchObject({ kind: 'withdraw', items: [{ id: 385, qty: 8 }] });
+});
+
+test('restock at zero food before leaving Og for the chest or resuming after death', () => {
+    const kept = [item(I.FINGERNAILS.id), item(I.TOBAN_KEY.id)];
+    const snap = snapshot(2, ['spoken-og'], kept);
+    snap.bank = new Map([['shark', 40710]]);
+    snap.bankIds = new Map([[385, 40710]]);
+    for (const tile of [{ x: 2504, z: 3115, level: 0 }, { x: 3223, z: 3219, level: 0 }]) {
+        expect(decide({ ...snap, tile })).toMatchObject({ kind: 'withdraw', items: [{ id: 385, qty: 8 }] });
+    }
+
+    const stocked = snapshot(2, ['spoken-og'], [...kept, item(385, 5)]);
+    expect(name({ ...stocked, bank: snap.bank, bankIds: snap.bankIds })).toBe("take the stolen gold from Toban's chest");
+    expect(name({ ...snap, tile: { x: 2576, z: 3027, level: 0 } })).toBe("take the stolen gold from Toban's chest");
+});
+
+test('after respawn, draw food before returning to Toban even without banked dragon bones', () => {
+    const flags = ['helped-og', 'spoken-og'];
+    const kept = [{ id: 946, name: 'Knife', count: 1 }, item(I.FINGERNAILS.id), item(I.TOBAN_KEY.id)];
+    const snap = snapshot(2, flags, kept);
+    snap.tile = { x: 3222, z: 3216, level: 0 };
+    snap.bank = new Map([['bread', 277], ['cake', 728]]);
+    snap.bankIds = new Map([[2309, 277], [1891, 728]]);
+    expect(decide(snap)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Bread', qty: 8 }] });
+
+    const stocked = snapshot(2, flags, [...kept, item(2309, 5)]);
+    expect(name({ ...stocked, bank: snap.bank, bankIds: snap.bankIds })).toBe('talk to Toban');
+    expect(name({ ...snap, tile: { x: 2576, z: 3027, level: 0 } })).toBe('talk to Toban');
+});
+
+test.each([false, true])('restock at zero food before the Grew trip (rope held %p)', rope => {
+    const flags = ['helped-og', 'helped-toban', 'spoken-og', 'spoken-toban'];
+    const pack = [item(1275), item(1844), item(1845)];
+    if (rope) pack.push(item(I.ROPE.id));
+    const snap = snapshot(2, flags, pack);
+    snap.tile = rope ? { x: 2613, z: 3294, level: 0 } : { x: 3222, z: 3217, level: 0 };
+    snap.bank = new Map([['shark', 41407]]);
+    snap.bankIds = new Map([[385, 41407]]);
+    expect(decide(snap)).toMatchObject({ kind: 'withdraw', items: [{ id: 385, qty: 8 }] });
+
+    const stocked = snapshot(2, flags, [...pack, item(385, 5)]);
+    expect(decide({ ...stocked, bank: snap.bank, bankIds: snap.bankIds })).toMatchObject(
+        rope ? { kind: 'custom', name: 'talk to Grew' } : { kind: 'buy', item: 'Rope' }
+    );
+});
+
+test('leave camp and restock before attempting Gorad without food', () => {
+    const flags = ['helped-og', 'spoken-grew', 'helped-toban', 'spoken-og', 'spoken-toban'];
+    const snap = snapshot(2, flags, [item(1275)]);
+    const camp = { x: 2577, z: 3023, level: 0 };
+    expect(name({ ...snap, tile: camp, bankKnown: false })).toBe("leave Toban's camp");
+    expect(name({ ...snap, bankKnown: false })).toBe('scanBank');
+    expect(decide(snap)).toMatchObject({ kind: 'wait', prepareFood: { count: 8 } });
+    snap.bank = new Map([['shark', 12]]);
+    snap.bankIds = new Map([[385, 12]]);
+    expect(decide(snap)).toMatchObject({ kind: 'withdraw', items: [{ id: 385, qty: 8 }] });
+    expect(name({ ...snapshot(2, flags, [item(385, 5)]), tile: camp })).toBe("knock out one of Gorad's teeth");
+});
+
+test('deliver the tooth on Grew island without banking for rope or food', () => {
     const snap = snapshot(2, ['helped-og', 'helped-toban', 'spoken-grew'], [item(I.OGRE_TOOTH.id)]);
     snap.tile = { x: 2513, z: 3084, level: 0 };
-    snap.bankIds = new Map([[I.ROPE.id, 100]]);
+    snap.bank = new Map([['rope', 100], ['shark', 100]]);
+    snap.bankIds = new Map([[I.ROPE.id, 100], [385, 100]]);
     expect(name(snap)).toBe('talk to Grew');
 });
 

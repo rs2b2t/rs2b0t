@@ -660,7 +660,7 @@ export async function descendToWinch(log: (m: string) => void): Promise<boolean>
 }
 
 /** The trials ascent, from the winch back to the shaman cave. */
-export async function climbOutOfTrials(log: (m: string) => void): Promise<boolean> {
+export async function climbOutOfTrials(log: (m: string) => void, beforeTrials?: () => Promise<boolean>): Promise<boolean> {
     const at = pocket();
     if (at === null || at === 'shamanCave' || at === 'octagram') {
         return true;
@@ -674,8 +674,9 @@ export async function climbOutOfTrials(log: (m: string) => void): Promise<boolea
     if (pocket() === 'gemRoom' && !(await crossMarkedWall(true, log))) {
         return false;
     }
-    if (pocket() === 'wallRoom' && !(await jumpJaggedWall(true, log))) {
-        return false;
+    if (pocket() === 'wallRoom') {
+        if (beforeTrials && !(await beforeTrials())) return false;
+        if (!(await jumpJaggedWall(true, log))) return false;
     }
     if (pocket() === 'trials' && !(await openInnerGate(true, log))) {
         return false;
