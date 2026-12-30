@@ -50,6 +50,7 @@ async function setup(foodWithdraw = 10) {
         }
     });
     spyOn(Bank, 'withdrawX').mockImplementation(async (name, count) => {
+        if (typeof name !== 'string') return false;
         const qty = Math.min(count, stock.get(name) ?? 0, Inventory.free());
         stock.set(name, (stock.get(name) ?? 0) - qty);
         if (qty > 0) pack.set(name, (pack.get(name) ?? 0) + qty);

@@ -2,9 +2,12 @@ import { reader, type WorldTile } from '../../adapter/ClientAdapter.js';
 import { BotHost } from '../BotHost.js';
 import { EventSignal } from '../../api/execution/EventSignal.js';
 import { Execution } from '../../api/execution/Execution.js';
+import { Sustain } from '../../api/sustain/Sustain.js';
 import { fleeCandidates, stepOffCandidates } from './eventEvade.js';
 import { Game } from '../../api/game/Game.js';
+import { chebyshev } from '../../event/webwalk/geometry/followMath.js';
 import { Reachability } from '../../event/webwalk/geometry/Reachability.js';
+import { Navigator } from '../../event/webwalk/Navigator.js';
 import { DirectNavigator } from '../../event/webwalk/DirectNavigator.js';
 import { Traversal } from '../../api/walking/Traversal.js';
 import { ENT_LIFE_TICKS, ENT_NPC_IDS } from '../../data/woodcuttingLocations.js';
@@ -45,9 +48,10 @@ export function eventNpcTargetsAnotherPlayer(npc: { faceEntity: number }, selfSl
 }
 
 const idRange = (lo: number, hi: number): number[] => Array.from({ length: hi - lo + 1 }, (_, i) => lo + i);
+const ANGRY_PLANT_ID = 408;
 const HOSTILE_EVENT_NPC_IDS = new Set<number>([
     ...idRange(391, 396), // River troll  (macro_rivertrollguardian_1..6)
-    408,
+    ANGRY_PLANT_ID,
     411,                  // Swarm        (macro_swarm)
     ...idRange(413, 418), // Rock Golem   (macro_golemguardian_1..6)
     ...idRange(419, 424), // Zombie       (macro_zombie1..6)
@@ -532,6 +536,18 @@ class RandomEventsImpl {
         return false;
     }
 
+    private async waitWithSustain(done: () => boolean, timeoutMs: number): Promise<boolean> {
+        const deadline = performance.now() + timeoutMs;
+        let ready = done();
+        while (!ready && performance.now() < deadline) {
+            await Sustain.run();
+            const remaining = deadline - performance.now();
+            if (remaining <= 0) break;
+            ready = await Execution.delayUntil(done, Math.min(600, remaining));
+        }
+        return ready;
+    }
+
     private async handlePick(name: string, log: (msg: string) => void): Promise<boolean> {
         const deadline = performance.now() + PICK_WAIT_MS;
         let announced = false;
@@ -559,7 +575,7 @@ class RandomEventsImpl {
                 const before = Inventory.count('Strange fruit');
                 const sinceText = reader.chat(1)[0]?.text ?? '';
                 await plant.interact(op);
-                await Execution.delayUntil(
+                await this.waitWithSustain(
                     () => Inventory.count('Strange fruit') > before
                         || plantChanged()
                         || this.plantNotOurs(sinceText),
@@ -578,10 +594,22 @@ class RandomEventsImpl {
                     continue;
                 }
             }
-            await Execution.delayUntil(plantChanged, 2400);
+            await this.waitWithSustain(plantChanged, 2400);
         }
         log(`random event: ${name} — fruit never ripened in this pass; will retry`);
         return true;
+    }
+
+    private async escapeTile(me: WorldTile, threat: WorldTile): Promise<WorldTile | undefined> {
+        const candidates = fleeCandidates(me, threat, 12);
+        const local = candidates.find(t => Reachability.canReach(t, { maxSteps: 1500 }));
+        if (local && chebyshev(local, threat) > HOSTILE_ENGAGE_DISTANCE) return local;
+
+        const exit = candidates.find(t => Reachability.walkable(t));
+        if (!exit || (local && chebyshev(exit, threat) <= HOSTILE_ENGAGE_DISTANCE)) return local;
+        const path = await Navigator.findPath(me, exit, { ...Traversal.pureWalk, maxExpansions: 1500, timeoutMs: 600 });
+        if (path.ok && path.cost <= 32 && path.hops.length === 1 && path.hops[0].kind === 'door') return exit;
+        return local;
     }
 
     private async handleEvade(name: string, log: (msg: string) => void): Promise<boolean> {
@@ -594,19 +622,39 @@ class RandomEventsImpl {
         }
 
         log(`random event: ${name} attacking — evading (it despawns once we're away)`);
-        const flee = fleeCandidates(me, threat.tile(), 12).find(t => Reachability.canReach(t, { maxSteps: 1500 }));
-        if (!flee) {
-            log('random event: nowhere reachable to evade to — waiting in place');
-            await Execution.delayTicks(10);
-            return false;
+        const current = () => reader.npcs().find(n => n.index === threat.index && n.id === threat.id);
+        let attacker = threat.snap;
+        let deadline = Infinity;
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const here = Game.tile();
+            if (!here) return false;
+            const from = attacker.tile;
+            const flee = await this.escapeTile(here, from);
+            const timeoutMs = Math.min(20_000, deadline - performance.now());
+            if (timeoutMs <= 0) return false;
+            if (!flee || !await Traversal.walkTo(flee, { ...Traversal.pureWalk, radius: 2, timeoutMs, log })) {
+                log('random event: unable to escape, waiting in place');
+                await this.waitWithSustain(() => !current(), Math.min(6000, deadline - performance.now()));
+                return false;
+            }
+
+            deadline = Math.min(deadline, performance.now() + 45_000);
+            const ready = await this.waitWithSustain(() => {
+                const npc = current();
+                return !npc || (npc.distance <= 2 && chebyshev(npc.tile, from) > 0 && reader.takingDamage());
+            }, deadline - performance.now());
+            const pursuer = current();
+            if (ready && pursuer) {
+                log(`random event: ${name} caught up during evade`);
+                attacker = pursuer;
+                continue;
+            }
+            log(pursuer ? `random event: ${name} still around after evade` : `random event: ${name} despawned`);
+            if (pursuer?.id === ANGRY_PLANT_ID) return true;
+            await Traversal.walkTo(me, { ...Traversal.pureWalk, radius: 3, timeoutMs: 20_000, log });
+            return true;
         }
-
-        await Traversal.walkTo(flee, { radius: 2, timeoutMs: 20_000, log });
-        const gone = await Execution.delayUntil(() => !reader.npcs().some(n => (n.name?.toLowerCase() ?? '') === name), 45_000);
-        log(gone ? `random event: ${name} despawned` : `random event: ${name} still around after evade`);
-
-        await Traversal.walkTo(me, { radius: 3, timeoutMs: 20_000, log });
-        return true;
+        return false;
     }
 
     // Why: with our own tile as the threat every candidate sits the same distance away, so the sort is a no-op and the first reachable compass tile can land beside the hazard we are leaving.
@@ -749,4 +797,4 @@ class RandomEventsImpl {
  */
 export const RandomEvents = new RandomEventsImpl();
 
-EventSignal.setProvider(() => RandomEvents.pending());
+EventSignal.setProvider(includeHandling => (includeHandling && RandomEvents.handling) || RandomEvents.pending());

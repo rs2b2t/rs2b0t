@@ -13,6 +13,7 @@ export { foodHealAmount } from '../../api/combat/food.js';
 
 export const FOOD_DEFAULT = 'Lobster';
 export const FOOD_DEFAULT_COUNT = 10;
+export const PICKUP_MARGIN = 4;
 /** Cap coins carried on shop runs so a death loses at most this. */
 export const SHOP_COIN_CAP = 5000;
 export const SECONDARY_OPTIONS = SECONDARY_SOURCES.map(s => s.name);

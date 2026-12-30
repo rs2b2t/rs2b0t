@@ -15,13 +15,14 @@ import { Paint } from '../../paint/Paint.js';
 import { Skills } from '../../api/skills/Skills.js';
 import { buyWithRestockWait, Shop } from '../../api/shop/Shop.js';
 import { fmtDuration } from '../../paint/paintLogic.js';
-import { foodCount as foodCountIn, foodForms } from '../../api/combat/food.js';
+import { foodCount as foodCountIn, isEdibleFood, foodForms } from '../../api/combat/food.js';
 import { GroundItems } from '../../api/grounditems/GroundItems.js';
 import { ScriptRunner } from '../../runtime/ScriptRunner.js';
 import type { SettingsSchema } from '../../runtime/Settings.js';
 import {
     FOOD_DEFAULT,
     FOOD_DEFAULT_COUNT,
+    PICKUP_MARGIN,
     SECONDARIES,
     SECONDARY_OPTIONS,
     SHIELD_NAME,
@@ -261,12 +262,12 @@ class Eat implements Task {
             // same gate as Loot, or a bot at the bank would burn its stack.
             collecting:
                 (def.mode === 'loot' || def.mode === 'loot_process')
-                && this.bot.near(this.bot.site().anchor, def.searchRadius + 4)
+                && this.bot.near(this.bot.site().anchor, def.searchRadius + PICKUP_MARGIN)
         });
     }
     async execute(): Promise<void> {
         const { food } = this.bot.cfg();
-        const item = Inventory.items().find(i => foodForms(food).includes((i.name ?? '').toLowerCase()));
+        const item = Inventory.items().find(i => isEdibleFood(i, food));
         if (!item) {
             return;
         }
@@ -552,7 +553,7 @@ class Loot implements Task {
         if (Inventory.isFull()) {
             return false;
         }
-        if (!this.bot.near(this.bot.site().anchor, def.searchRadius + 4)) {
+        if (!this.bot.near(this.bot.site().anchor, def.searchRadius + PICKUP_MARGIN)) {
             return false;
         }
         return this.find() !== null;

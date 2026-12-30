@@ -97,18 +97,17 @@ Settings exports the unlocked vault plus each account's box storage (selected sc
 
 ## Login coordination
 
-The production server permits four attempts for one client UID then rejects the fifth,
-until that UID has been idle for 15 seconds. Every attempt refreshes that server-side
-TTL, so the cooldown runs from the latest permit, not the first.
+The wall spaces logins one second apart. It waits 16 seconds after four attempts
+and 65 seconds after 28 attempts. Both timers run from the latest permit because
+the server refreshes its device and address counters with each attempt.
 
-```ts
-const LOGIN_BATCH_SIZE = 4;
-const LOGIN_ATTEMPT_SPACING_MS = 1000;
-const LOGIN_BATCH_COOLDOWN_MS = 16000;
-```
+A server throttle pauses the wall for at least 65 seconds. An account that's still
+logged in waits 60 seconds without holding up other accounts. Native reconnects
+and retries also need a permit. A socket that hasn't opened in 15 seconds closes.
 
-A denied but due request keeps its FIFO place across polls, giving the canvas a live
-`N bots in front`. Granting or removing a slot compacts the queue immediately.
+Clients queue in arrival order. When a permit is available and the first client
+has stopped polling, the next client can take its place after ten seconds.
+The suspended client can rejoin at the back.
 
 ## Resource telemetry
 
