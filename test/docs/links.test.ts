@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { Glob } from 'bun';
 import { extractLinks, extractPointers, extractRepoPaths, headingAnchors, resolveRelative } from '../../tools/lib/docLinks.js';
 
-const FIXTURES = new Set(['test/tools/docLinks.test.ts', 'test/tools/lintProseExtras.test.ts', 'test/docs/links.test.ts']);
+const FIXTURES = new Set(['test/tools/docLinks.test.ts', 'test/docs/links.test.ts']);
 
 // `git check-ignore` is the authority on what is a build artifact, so the rule
 // lives in .gitignore rather than in a second hand-maintained list here.

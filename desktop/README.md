@@ -6,7 +6,7 @@ Runs the bot client as a standalone desktop window instead of a browser tab. A t
 shell over the page served by your engine, so the client's same-origin WebSocket and
 asset fetches work unchanged. No client code changes.
 
-Why: `webPreferences.backgroundThrottling: false`, the Chromium switches in `main.cjs`
+`webPreferences.backgroundThrottling: false`, the Chromium switches in `main.cjs`
 and a power-save blocker disable the throttling a backgrounded browser tab imposes. A
 hidden tab drops the game loop to ~1 fps and starves the bot, then replays at 2–5× on
 refocus. Measured here: ~51 fps while hidden.

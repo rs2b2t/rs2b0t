@@ -32,7 +32,6 @@ export const EW_OFFICIAL_SKILLS = {
 
 // Why: lowest non-required combat profile that has completed a full headed harness on a realistic bank seed at the official skill minimums.
 // Why: headed runs so far: max combat on an inventory seed passed (mid-quest loop); Att/Str 40, Def 25, HP 40 on a bank seed died to the Water elemental; Att/Str 50, Def 40, HP 50 on a bank seed passed (about 270s, 2026-08-01).
-// Why: the polish goal is to push this down and branch tactics by power level, so update it when a headed run moves the floor.
 export const EW_PROVEN_COMBAT_FLOOR = {
     attack: 50,
     strength: 50,
@@ -61,7 +60,6 @@ export const EW_TESTED_COMBAT = EW_PROVEN_COMBAT_FLOOR;
 /** @deprecated Prefer EW_PROVEN_COMBAT_FLOOR for "safe"; EW_PROBE_COMBAT for search. */
 export const EW_RECOMMENDED_COMBAT = EW_PROVEN_COMBAT_FLOOR;
 
-/** One-shot advisory when the account is below the proven combat floor (or only max is proven). Soft; doesn't block the queue. See docs/QUESTS.md polish goal. */
 export function warnElementalWorkshopReadiness(): string | null {
     const have = {
         attack: Skills.level('attack'),

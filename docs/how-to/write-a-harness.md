@@ -15,9 +15,8 @@ rs2b0t.registry   // the script registry
 rs2b0t.actions
 ```
 
-Read arguments through `parseArgs` or `positionalArgs`, never `process.argv[N]` directly.
-Why: `e2e/runner.ts` appends `--no-deploy` to every harness, so raw indexing reads a flag as
-the engine base and the harness dies before it reaches the engine.
+`e2e/runner.ts` appends `--no-deploy`. Use `parseArgs` or `positionalArgs` to
+keep that flag out of the engine URL.
 
 [`e2e/lib/harness.ts`](../../e2e/lib/harness.ts) holds the shared parts:
 

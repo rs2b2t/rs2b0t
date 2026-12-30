@@ -2,31 +2,18 @@
 
 # Add a quest
 
-1. Add the record to [`data/quests.ts`](../../src/bot/api/ai/quests/data/quests.ts), id, name, quest points, requirements, items.
-2. Write `defs/<quest>.ts`: anchors as `Tile` constants, `NpcStop`s with `prefer`
-   lists, `gather` functions for anything the bot must fetch, and a `decide()` that
-   reads only the snapshot.
-3. Register it in [`defs/index.ts`](../../src/bot/api/ai/quests/defs/index.ts).
-4. Add a unit test for `decide()`. It is a pure function, so every branch is
-   testable without a client. See [`test/api/ai/quests/`](../../test/api/ai/quests/).
-5. Polish non-required stats: ideal smoke first, then realistic bank-seed, then
-   **lower combat (etc.) until red**, store proven floor + failed floor + next
-   probe in the module; wire `warnReadiness`; update [Testing](../TESTING.md) when
-   a headed run moves the floor. Later add power-level tactics (safespots, …).
-6. Prefer bank-first realistic harnesses (`bank:` seeds) before
-   claiming the quest is done, inv+max only proves the mid-quest loop.
+1. Add the ID, name, quest points, requirements and items to [`data/quests.ts`](../../src/bot/api/ai/quests/data/quests.ts).
+2. Write a [quest module](../reference/quest-module-shape.md) in `defs/`. Its `decide()` function chooses the next step from the current snapshot.
+3. Register the module in [`defs/index.ts`](../../src/bot/api/ai/quests/defs/index.ts).
+4. Test `decide()` with [snapshots](../../test/api/ai/quests/). A [bank-seeded run](../reference/quest-harness-method.md) also exercises provisioning.
 
-Start from [`defs/cooksassistant.ts`](../../src/bot/api/ai/quests/defs/cooksassistant.ts) for
-the simple shape, [`defs/priestperil.ts`](../../src/bot/api/ai/quests/defs/priestperil.ts)
-for one with level changes, gated doors, and a long item chain, or
-[`defs/watchtower/`](../../src/bot/api/ai/quests/defs/watchtower/) for one large enough to need a
-directory.
-
-Watch Tower is also the reference for a quest whose map is **sealed pockets**. Nine
+[Cook's Assistant](../../src/bot/api/ai/quests/defs/cooksassistant.ts) is a small example.
+[Priest in Peril](../../src/bot/api/ai/quests/defs/priestperil.ts) covers level changes and gated doors.
+[Watch Tower](../../src/bot/api/ai/quests/defs/watchtower/) handles [areas connected by scripted crossings](../decisions/quest-pitfalls.md#sealed-pockets-and-the-baked-graph).
 
 ## See also
 
 - [Quest engine](../reference/quest-engine.md)
 - [Exec primitives](../reference/quest-primitives.md)
 - [Stranded walk-out](../reference/quest-stranded.md), for a quest with places no walk leaves
-- [Quest pitfalls](../decisions/quest-pitfalls.md), the lessons each quest paid for
+- [Quest pitfalls](../decisions/quest-pitfalls.md)

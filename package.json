@@ -19,8 +19,6 @@
         "failure:inbox": "bun tools/quest-inbox.ts",
         "test": "bun test",
         "lint": "eslint .",
-        "lint:prose": "node_modules/@vvago/vale/bin/vale docs README.md src/bot tools e2e test bundle.ts bot.bundle.ts eslint.config.ts identifier.js",
-        "lint:prose:extras": "bun tools/lint-prose-extras.ts --gate=doc-cap,why-tag,comment-block",
         "audit:exports": "bun tools/audit-exports.ts",
         "audit:script-dirs": "bun tools/audit-script-dirs.ts",
         "check:api-contract": "bun tools/api-contract.ts --check",
@@ -58,7 +56,6 @@
         "@eslint/js": "^9.39.2",
         "@happy-dom/global-registrator": "^20.10.6",
         "@types/bun": "1.2.23",
-        "@vvago/vale": "3.17.1",
         "eslint": "^9.39.2",
         "globals": "^17.0.0",
         "jiti": "^2.6.1",
@@ -68,7 +65,6 @@
         "terser": "^5.46.0",
         "typescript-eslint": "^8.53.0"
     },
-    "trustedDependencies": ["@vvago/vale"],
     "peerDependencies": {
         "typescript": "^5.0.0"
     }

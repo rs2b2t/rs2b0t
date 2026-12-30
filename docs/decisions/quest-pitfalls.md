@@ -2,22 +2,16 @@
 
 # Quest pitfalls: the map
 
-Lessons each quest paid for in live runs. Stated once so the next module does not
-re-pay them.
-
 ## Sealed pockets and the baked graph
 
-areas, Grew's island, Toban's camp, the lower city, the city-guard pocket, each skavid
-cave, the shaman enclave, the wizard's floor, are reachable only through a scripted
-crossing that teleports the player, so nothing routes into them by walking. Two rules
-fall out of that, and both were found the hard way:
+Watch Tower uses scripted crossings to reach Grew's island, Toban's camp, the lower
+city, the city guard, the skavid caves, the shaman enclave and the wizard's floor.
+When a step needs a mainland tile, the bot first has to take the exit from its
+current area. Retrying a walk inside a one-way cave leaves it at the same dead end.
 
-- **Every branch escapes the current pocket before it acts.** A step that assumes it is
-  standing on the mainland will send the walker at a tile on the wrong side of a one-way
-  cave, and it will spend three passes proving it unreachable.
 - **A stand tile next to an unwalkable loc is not automatically reachable.**
   [`tools/nav/probe-tile.ts`](../../tools/nav/probe-tile.ts) pathfinds to every tile a quest
-  module names, from each of its regions, and is worth running before any live attempt.
+  module names from each of its regions.
   `findPath` snapping to within five tiles is a weaker claim than
   `walkResilient(radius: 2)` arriving, a wide blocker whose only open side faces
   away satisfies the first and never the second.
