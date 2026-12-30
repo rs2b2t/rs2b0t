@@ -8,6 +8,7 @@ import { gatheringTool } from '../AccountLeveler/equipment.js';
 import { RUNE_AXE_ID, SEERS_MARKET_STAND } from '../AccountLeveler/market.js';
 import { shoppingReserve } from '../AccountLeveler/offers.js';
 import { combatPlan, foodFor } from '../AccountLeveler/combat.js';
+import { pickpocketPlan } from '../AccountLeveler/thievingRecovery.js';
 import { stockOf, type ActivityPlan, type LevelerSnapshot, type Requirement, type SessionMemory } from '../AccountLeveler/types.js';
 import { ARENA_ENTRANCE, TICKET_NAME, TRIP_COINS } from '../BrimhavenAgility/BrimhavenAgilityLogic.js';
 
@@ -16,6 +17,25 @@ const GLASS_RECIPES = new Map<string, string[]>([
     ['molten glass', ['Bucket of sand', 'Soda ash']],
     ['soda ash', ['Seaweed']]
 ]);
+
+/** Coins the account is sent out to earn at most; a level 1 thief takes about two hours over them. */
+const COIN_RUN_LIMIT = 30_000;
+
+/** Coins to earn before the target is chosen again, about two hundred pockets at each level. */
+function coinLeg(thieving: number): number {
+    return thieving < 10 ? 500 : thieving < 25 ? 2000 : 5000;
+}
+
+/** Pickpocketing towards `count` Coins, or null when that takes too long. */
+export function coinRun(s: LevelerSnapshot, count: number): ActivityPlan | null {
+    const held = stockOf(s, 'Coins');
+    if (count - held > COIN_RUN_LIMIT) return null;
+    return { ...pickpocketPlan(s, 'thieving'), id: 'quest-coins', label: 'Pickpocket quest coins',
+        output: { item: 'Coins', count: Math.min(count, held + coinLeg(s.levels.thieving)) } };
+}
+
+/** What a Rune axe is worth to a shop; the Seers Market quotes no less. */
+
 
 export function questSupplyProducer(s: LevelerSnapshot, need: Requirement, memory: SessionMemory, random: () => number, reserved: readonly Requirement[]): ActivityPlan | null {
     const ingredients = GLASS_RECIPES.get(need.item.toLowerCase());
@@ -40,6 +60,7 @@ export function questSupplyProducer(s: LevelerSnapshot, need: Requirement, memor
             return { id: 'quest-rubies', label: 'Buy rubies at Seers Market', objective: 'supplies', script: '',
                 settings: { reserve }, travel: SEERS_MARKET_STAND, needs: [], output: { item: 'Ruby', id: FC_ID.RUBY, count: need.count } };
         }
+        case 'coins': return coinRun(s, need.count);
         case 'rune axe':
             if (!s.seersWorld || need.count !== 1) return null;
             return { id: 'quest-rune-axe', label: 'Buy a Rune axe at Seers Market', objective: 'supplies', script: '',

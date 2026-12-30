@@ -116,7 +116,7 @@ export function loadoutStep(snap: QuestSnapshot, wantAxe = true): QuestStep | nu
 
 // Why: Bugs only sells the pair while the quest sits at stage 5, so every later leg relies on the account's own knife and chisel.
 
-/** A knife and a chisel from the bank. Null when both are held, or when the bank has neither. */
+/** A knife and a chisel from the bank. Null when both are held, or when the bank lacks one the pack is short of. */
 export function toolStep(snap: QuestSnapshot): QuestStep | null {
     const missing = [
         { name: CB_NAME.KNIFE, id: CB_ID.KNIFE },

@@ -12,6 +12,7 @@ import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.j
 import { formatTile } from '../../engine/trace.js';
 import { BOW_IDS, drawGear, meleeCarried, usableBows, wearGear } from '../upass/supplies.js';
 import { UP_ITEM, inPassCavern, pastGridTile, upassArea } from '../upass/areas.js';
+import { armAgain } from '../../shopGear.js';
 import {
     RG_ITEM,
     RG_MIXES,
@@ -74,12 +75,17 @@ function makeKitRoom(snap: QuestSnapshot, slots: number): QuestStep | null {
     return junk ? { kind: 'deposit', keep: QUEST_RATIONS, keepIds: KEEP_IDS, fullBankKeep: PASS_LEFTOVERS, bank: RG_TILE.ARDOUGNE_BANK } : null;
 }
 
+/** A melee weapon from the pack, the bank or a shop, or null once one is carried. */
+function rearm(snap: QuestSnapshot): QuestStep | null {
+    return wearGear(snap, 'weapon') ?? (meleeCarried(snap) ? null : armAgain(snap, RG_TILE.ARDOUGNE_BANK));
+}
+
 /** Everything Tirannwn consumes, drawn and worn while a bank is still reachable. */
 function outfit(snap: QuestSnapshot, area: RegicideArea): QuestStep | null {
     if (area !== 'mainland') {
         return null;
     }
-    return makeKitRoom(snap, SLOTS_NEEDED) ?? wearGear(snap, 'weapon') ?? sourceKit(snap);
+    return makeKitRoom(snap, SLOTS_NEEDED) ?? rearm(snap) ?? sourceKit(snap);
 }
 
 // Why: past the Arandar palisade there's one shop and no bank, and the way back in is the Underground Pass walked end to end, so a pack short of the kit stops on the mainland and says what's missing.
@@ -139,7 +145,7 @@ function crossIn(snap: QuestSnapshot): QuestStep {
     if (area === 'mainland') {
         const shaped = (carryingBomb ? managePack(snap, returnRun(snap)) : makeKitRoom(snap, 1))
             ?? wearGear(snap, 'weapon')
-            ?? sourceKit(snap, kit);
+            ?? sourceKit(snap, kit) ?? rearm(snap);
         if (shaped) {
             return shaped;
         }

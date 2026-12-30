@@ -1,4 +1,4 @@
-import { customStep, waitStep } from '../../engine/questSteps.js';
+import { customStep, fightStep, waitStep } from '../../engine/questSteps.js';
 import { CANT_REACH, GameMessages } from '../../../../chatbox/gameMessages.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
@@ -10,6 +10,7 @@ import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { bankedId, heldId, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
+import { earnQuestCoinsStep } from '../../exec/fundCoins.js';
 import { promptLoc } from '../../exec/prompts.js';
 import { BARAEK, RELDO, SOA_ID, SOA_LOC, SOA_TILE, STRAVEN_HANDIN, STRAVEN_JOIN } from './areas.js';
 import { ArravConfig } from './config.js';
@@ -205,7 +206,12 @@ export function phoenixStep(snap: QuestSnapshot): QuestStep {
 
         case SOA_STAGE.SENT_TO_BARAEK:
             if (heldId(snap, SOA_ID.COINS) < BRIBE_GP) {
-                return { kind: 'withdraw', items: [{ name: 'Coins', qty: COIN_FLOAT, id: SOA_ID.COINS }] };
+                if (!snap.bankKnown) {
+                    return { kind: 'scanBank' };
+                }
+                return heldId(snap, SOA_ID.COINS) + snap.bankCoins >= BRIBE_GP
+                    ? { kind: 'withdraw', items: [{ name: 'Coins', qty: Math.min(COIN_FLOAT, snap.bankCoins), id: SOA_ID.COINS }] }
+                    : earnQuestCoinsStep(BRIBE_GP, 'Shield of Arrav');
             }
             return say(BARAEK, 'bribe Baraek for the hideout');
 
@@ -217,7 +223,7 @@ export function phoenixStep(snap: QuestSnapshot): QuestStep {
             if (heldId(snap, SOA_ID.REPORT) > 0 || flags.has('report-held')) {
                 return customStep('hand the report to Straven', handInReport);
             }
-            return customStep('kill Jonny the beard for the report', killJonny);
+            return fightStep('kill Jonny the beard for the report', killJonny);
 
         case SOA_STAGE.PHOENIX_JOINED: {
             // Why: `[oploc1,phoenixopenchest]` and `~obj_gettotal` both count the bank, so a banked half or key is never re-issued and only a withdraw gets it back.

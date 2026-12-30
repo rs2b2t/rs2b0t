@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { holdProtection, PRAYER_FLOOR, PROTECTION_NAME, prayerUpkeepAction, QuestPrayerState } from '#/bot/api/ai/quests/prayer.js';
+import { flasksHeld, holdProtection, PRAYER_FLOOR, PRAYER_POTION_IDS, PROTECTION_NAME, prayerFlaskDraw, prayerUpkeepAction, QuestPrayerState } from '#/bot/api/ai/quests/prayer.js';
 
 const base = {
     inCombat: true,
@@ -14,6 +14,22 @@ describe('PROTECTION_NAME', () => {
         expect(PROTECTION_NAME.melee).toBe('Protect from Melee');
         expect(PROTECTION_NAME.magic).toBe('Protect from Magic');
         expect(PROTECTION_NAME.missiles).toBe('Protect from Missiles');
+    });
+});
+
+describe('the prayer float', () => {
+    const [four, three, two, one] = PRAYER_POTION_IDS as [number, number, number, number];
+
+    test('counts a flask whatever is left in it', () => {
+        expect(flasksHeld(new Map([[four, 1], [two, 2], [995, 50]]))).toBe(3);
+        expect(flasksHeld(undefined)).toBe(0);
+    });
+
+    test('is drawn fullest first, and from the smaller flasks when the bank has no others', () => {
+        expect(prayerFlaskDraw(new Map([[one, 5], [four, 1], [three, 1]]), 3)).toEqual([
+            { name: 'Prayer potion(4)', id: four, qty: 1 }, { name: 'Prayer potion(3)', id: three, qty: 1 }, { name: 'Prayer potion(1)', id: one, qty: 1 }
+        ]);
+        expect(prayerFlaskDraw(new Map(), 2)).toEqual([]);
     });
 });
 

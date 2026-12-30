@@ -143,12 +143,9 @@ describe('big chompy bird hunting decide', () => {
         expect(s.kind === 'withdraw' && s.items[0]?.id).toBe(CB_ID.BELLOWS_EMPTY);
     });
 
-    test('a refused chest and an empty bank park with a reason', () => {
+    test('a chest that refused is searched again once the pair is gone', () => {
         ChestState.refused = true;
-        expect(step({ stage: CB_STAGE.KIDS_PLAY_WITH_TOAD })).toEqual({
-            kind: 'wait',
-            reason: 'no ogre bellows in the chest or the bank'
-        });
+        expect(named(step({ stage: CB_STAGE.KIDS_PLAY_WITH_TOAD }))).toBe('take the ogre bellows from the chest');
     });
 
     test('bellows in the pack inflate a toad', () => {

@@ -1,4 +1,4 @@
-import { customStep, journalStep, waitStep } from '../engine/questSteps.js';
+import { customStep, journalStep, needCoins, waitStep } from '../engine/questSteps.js';
 import { Modals } from '../../../ui/widgets/Modals.js';
 import { normalizeJournal as normalize } from '../journalText.js';
 import { Execution } from '../../../execution/Execution.js';
@@ -287,7 +287,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
             return { kind: 'withdraw', items, bank: ARDOUGNE_BANK };
         }
         if ((snap.inv.get('coins') ?? 0) < 60) {
-            return waitStep('need 60 Coins for the outbound and return boat fares');
+            return needCoins(60, 'need 60 Coins for the outbound and return boat fares');
         }
     }
     if (stage === JP_STAGE.NOT_STARTED) {

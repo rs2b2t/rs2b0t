@@ -114,11 +114,14 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         const bankKey = fromBank(snap, EW_ITEM.BATTERED_KEY);
         if (bankKey) return bankKey;
     }
-    if (needsKey && stage < EW_STAGE.ENTERED) return keyFromBook(snap);
+    if (needsKey && (stage < EW_STAGE.ENTERED || !hasFlag(snap.progress, EW_FLAG.FURNACE))) return keyFromBook(snap);
 
     if (held(snap, EW_ITEM.ELEMENTAL_METAL.id) > 0) {
         if (area !== 'workshop') {
-            if (held(snap, EW_ITEM.BATTERED_BOOK.id) === 0 || held(snap, EW_ITEM.HAMMER.id) === 0) {
+            if (held(snap, EW_ITEM.BATTERED_BOOK.id) === 0) {
+                return fromBank(snap, EW_ITEM.BATTERED_BOOK) ?? custom('search Seers bookcase for the Battered book', searchBookcase);
+            }
+            if (held(snap, EW_ITEM.HAMMER.id) === 0) {
                 const load = surfaceLoadout(snap, false, false);
                 if (load) {
                     return load;

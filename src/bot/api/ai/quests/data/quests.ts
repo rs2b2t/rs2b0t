@@ -367,7 +367,8 @@ const records = [
     },
     {
         id: 'grail', name: 'Holy Grail', questPoints: 2,
-        requirements: { quests: ['arthur'] },
+        // Why: the titan falls only to Excalibur, which wants 20 Attack to wield.
+        requirements: { skills: [{ skill: 'attack', level: 20 }], quests: ['arthur'] },
         items: [
             { name: 'Excalibur', qty: 1, kind: 'acquirable' }
         ]
@@ -590,6 +591,8 @@ const records = [
         name: 'Underground Pass',
         questPoints: 5,
         requirements: {
+            // Why: 2 of the railings on the way to the unicorn refuse a pick below 50.
+            skills: [{ skill: 'thieving', level: 50 }],
             quests: ['biohazard']
         },
         // Why: the plank only crosses the double spring trap and the module walks that with the journal held open, so requiring one would block a quest that doesn't need it.

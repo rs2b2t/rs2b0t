@@ -194,8 +194,9 @@ export function phoenixArmbandStep(snap: QuestSnapshot, stage: number): QuestSte
             }
             return customStep('give Straven the candlestick', handInCandlestick);
 
+        // Why: `straven.rs2` gives a spare for the asking once the first one is neither held nor banked.
         case HERO_STAGE.PHOENIX_ARMBAND:
-            return customStep('ask Straven for a replacement armband', handInCandlestick);
+            return customStep('ask Straven for a spare armband', handInCandlestick);
 
         default:
             return null;

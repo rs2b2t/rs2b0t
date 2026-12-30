@@ -109,7 +109,7 @@ describe('Dragon Slayer record', () => {
     test('lists nothing the quest consumes, so a resumed session re-provisions nothing', () => {
         // Why: the engine walks record.items on every session start and after every death, and the door and the hull eat six of what the record used to list.
         const plan = planProvisioning(dragonslayer.record.items, new Map([['coins', 1]]), new Map());
-        expect(plan.gather).toEqual([]);
+        expect(plan.missing).toEqual([]);
         expect(plan.satisfied).toBe(true);
     });
 });

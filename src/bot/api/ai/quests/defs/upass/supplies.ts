@@ -10,7 +10,8 @@ import { BOW_TIERS } from '../../../../../data/bows.js';
 import { nearestSpade } from '../fishingcontest/areas.js';
 import { KHAZARD_SHOP } from '../seaslug/areas.js';
 import { PASS_ARROW_TARGET, UP_ITEM, UP_TILE, banked, carried, held, type UpassItem } from './areas.js';
-import { FOOD_FLOAT, QUEST_FOOD_ITEMS, carriedRations, drawQuestRations } from '../../food.js';
+import { FOOD_FLOAT, QUEST_FOOD_ITEMS, carriedRations, drawQuestRations, needRations } from '../../food.js';
+import { needCoins } from '../../engine/questSteps.js';
 
 export { PASS_ARROW_TARGET as ARROW_TARGET } from './areas.js';
 // Why: the grid crossing and the orb corridor alone cost 8 lobsters, and the traps below are timer damage you walk into. Koftik, the paladins and Nilhoof give a dozen food between them, but as separate stacks that each take a slot, so the float covers the trapped stretches.
@@ -124,7 +125,7 @@ export const KEEP_IDS: readonly number[] = [
     ...QUEST_FOOD_ITEMS.map(item => item.id), ...BOW_IDS
 ];
 
-// Why: the buy step tops the purse up itself, so a buy emitted with no coins walks to a counter it can't pay and retries there; falling through reaches the shortfall stop.
+// Why: the buy step tops the purse up itself, so a buy emitted with no coins walks to a counter it can't pay and retries there; asking for the price has the coins earned first.
 
 /** True when pack and bank between them cover the asking price. */
 function canAfford(snap: QuestSnapshot, gp: number): boolean {
@@ -137,7 +138,7 @@ export function ropeShop(snap: QuestSnapshot, aemad: typeof AEMAD) {
     return stalled || KHAZARD_SHOP.anchor.distanceTo(snap.tile) <= 3 ? KHAZARD_SHOP : aemad;
 }
 
-/** Buy the shortfall. Null when nothing is missing, or when there are no coins to pay with. */
+/** Buy the shortfall, or ask for its price first. Null when nothing is missing. */
 function buyAt(
     snap: QuestSnapshot,
     item: UpassItem,
@@ -147,11 +148,13 @@ function buyAt(
 ): QuestStep | null {
     const missing = qty - carried(snap, item);
     const gp = missing * unitGp;
-    if (missing <= 0 || !canAfford(snap, gp)) {
+    if (missing <= 0) {
         return null;
     }
     if (item.id === UP_ITEM.ROPE.id) shop = ropeShop(snap, shop);
-    return { kind: 'buy', item: item.name, qty: missing, shop, estGp: gp, bank: UP_TILE.ARDOUGNE_BANK };
+    return canAfford(snap, gp)
+        ? { kind: 'buy', item: item.name, qty: missing, shop, estGp: gp, bank: UP_TILE.ARDOUGNE_BANK }
+        : needCoins(gp, `need ~${gp} gp for ${missing} ${item.name}`);
 }
 
 /** Withdraw whichever bow the bank holds, else buy one. Null once a bow is worn or carried. */
@@ -176,6 +179,7 @@ export function sourceKit(snap: QuestSnapshot, reentry = false): QuestStep | nul
         if (item.id === UP_ITEM.LOBSTER.id) {
             const food = drawQuestRations(snap, qty, UP_TILE.ARDOUGNE_BANK);
             if (food) return food;
+            if (carriedRations(snap) < qty) return needRations(qty, `need ${qty} food for the pass`);
             continue;
         }
         const step = fromBank(snap, item, qty);

@@ -1,16 +1,16 @@
 import { itemName } from '#/bot/data/itemName.js';
-import { waitStep } from '../../engine/questSteps.js';
+import { needCoins } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import type Tile from '../../../../../geometry/Tile.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Traversal } from '../../../../walking/Traversal.js';
-import { weaponOf } from '../../../../loadout/loadoutPlan.js';
 import { openDialogue } from '../../exec/primitives.js';
 import { driveUntil } from '../../exec/prompts.js';
 import { questFoodNames } from '../../food.js';
-import { QuestLoadout, questWornGear } from '../../gear.js';
+import { questWornGear } from '../../gear.js';
+import { armAgain } from '../../shopGear.js';
 import {
     bankedName as banked,
     cachedBankId as bankedId,
@@ -120,7 +120,7 @@ export function gatherCoins(snap: QuestSnapshot, need: number): QuestStep | null
     }
     const available = banked(snap, 'Coins');
     if (available + heldCount(snap, 'Coins') < need) {
-        return waitStep(`need ${need} gp and the bank cannot cover it`);
+        return needCoins(need, `need ${need} gp and the bank cannot cover it`);
     }
     return withdrawStep([{ name: 'Coins', qty: Math.min(available, Math.max(need, COIN_LUMP)) }]);
 }
@@ -203,11 +203,7 @@ export function combatKit(snap: QuestSnapshot): QuestStep | null {
     if (toWear.length > 0) {
         return wearAll(toWear);
     }
-    const weapon = weaponOf(QuestLoadout.current);
-    if (snap.worn.size === 0 && weapon === null) {
-        return waitStep('no loadout gear and nothing worn — the Draugen hits back');
-    }
-    return null;
+    return armAgain(snap);
 }
 
 const WALK = { radius: 2, attempts: 4, timeoutMs: 300_000 } as const;

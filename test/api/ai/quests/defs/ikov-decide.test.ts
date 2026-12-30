@@ -296,7 +296,9 @@ describe('Temple of Ikov decide', () => {
         });
         state.ranged = 50;
         expect(decide(state, 1)).toEqual({ kind: 'withdraw', items: [{ name: 'Magic shortbow', id: 861, qty: 1 }] });
-        expect(decide({ ...state, ranged: 40 }, 1)).toEqual({ kind: 'wait', reason: 'need Ranged 50 to wield Magic shortbow' });
+        expect(decide({ ...state, ranged: 40 }, 1)).toEqual({
+            kind: 'wait', reason: 'need Ranged 50 to wield Magic shortbow', prepareSkills: [{ skill: 'ranged', level: 50 }]
+        });
         state.wornIds = new Set([861]);
         expect(label(decide(state, 1))).toBe('custom:shoot the Fire Warrior of Lesarkus');
     });

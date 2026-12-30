@@ -113,7 +113,7 @@ holding must be *undone*, bank it, not retried.
 ## Provisioning
 
 Assembling a pack, emptying it between quests and drawing the coin and food floats is its own
-page: [Quest provisioning](quest-provisioning.md).
+page: [Quest provisioning](quest-provisioning.md). So is [where a missing item comes from](quest-sourcing.md).
 
 ## The queue and the watchdog
 
@@ -131,8 +131,8 @@ Combat XP also counts as progress. A cooperative fight can yield between hits
 without spending its failure budget. After 60 seconds in combat with no XP gain,
 unchanged steps count toward parking again.
 
-A step that keeps failing must eventually park. A failing step that never parks is
-the worst outcome available: the bot looks busy forever.
+A step that keeps failing must give way: a bot that looks busy forever is the worst
+outcome available. Recovery, loops and later tries are on [Stuck quests](quest-stuck.md).
 
 A lost `fight` step parks at once, and a quest that keeps losing one fight is held out of the
 queue for hours: see the [death guard](quest-death-guard.md).

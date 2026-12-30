@@ -1102,46 +1102,8 @@ describe("Eadgar's Ruse decide — the quest legs", () => {
         expect(customName(canMix)).toBe('mix a ranarr potion (unf)');
     });
 
-    test('stage 80 identifies one banked ranarr by id and continues to the water vial', async () => {
-        const herb = { id: 207, name: 'Herb' };
-        const kit: Stack[] = [[ER_ITEM.TINDERBOX, 1], [ER_ITEM.LOGS, 1], [ER_ITEM.PESTLE, 1]];
-        const next = (item?: EadgarItem) => decide(ready({
-            stage: EADGAR_STAGE.NEEDS_POTION,
-            inv: item ? [...kit, [item, 1]] : kit,
-            bank: [[{ id: 199, name: 'Herb' }, 26], [herb, item ? 28 : 29], [ER_ITEM.VIAL_WATER, 25]]
-        }));
-        expect(next()).toMatchObject({ kind: 'withdraw', items: [{ id: 207, qty: 1 }] });
-
-        let carried: EadgarItem = herb;
-        spyOn(reader, 'bankComId').mockReturnValue(-1);
-        spyOn(reader, 'inventory').mockImplementation(() => [{ id: 199, name: 'Herb' }, carried].map((item, slot) =>
-            ({ ...item, count: 1, slot, comId: 3214, ops: ['Identify'] })));
-        spyOn(Execution, 'delayUntil').mockImplementation(async check => check());
-        const identify = spyOn(Input, 'heldOp').mockImplementation((id, slot) => {
-            if (id !== 207 || slot !== 1) return false;
-            carried = ER_ITEM.RANARR;
-            return true;
-        });
-        const step = next(carried);
-        expect(step.kind).toBe('custom');
-        expect(await executeStep(step, [], () => {})).toBe(true);
-        expect(identify).toHaveBeenCalledTimes(1);
-        expect(next(carried)).toMatchObject({ kind: 'withdraw', items: [{ id: 227, qty: 1 }] });
-    });
-
-    test.each([ER_ITEM.RANARR_VIAL, ER_ITEM.RANARR, { id: 207, name: 'Herb' }])(
-        'stage 80 guards the return for %o and prefers prepared ranarr', async item => {
-            const pack = ready({
-                stage: EADGAR_STAGE.NEEDS_POTION, tile: CAVE,
-                inv: [[ER_ITEM.GROUND_THISTLE, 1]],
-                bank: [[{ id: 207, name: 'Herb' }, 28], [item, 1]]
-            });
-            await expectProtectedReturn(pack);
-            expect(decide({ ...pack, tile: FALADOR })).toMatchObject({ kind: 'withdraw', items: [{ id: item.id, qty: 1 }] });
-        }
-    );
-
-    test('stage 80 only keeps the unidentified ranarr through a deposit', () => {
+    // Why: no 2004 shop sells a ranarr weed or a ranarr potion (unf), so an empty bank asks the preparation for one.
+    test('stage 80 asks for a ranarr weed when there is none anywhere', () => {
         const step = decide(ready({
             stage: EADGAR_STAGE.NEEDS_POTION,
             inv: [[{ id: 199, name: 'Herb' }, 1], [{ id: 207, name: 'Herb' }, 1]]

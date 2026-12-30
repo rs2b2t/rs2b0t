@@ -1,7 +1,7 @@
 import { QUEST_RATIONS } from '../../food.js';
 import { questPickaxe } from '../../pickaxe.js';
 import { planItemFromBank } from '../../engine/provisioning.js';
-import { prepareItem, waitStep } from '../../engine/questSteps.js';
+import { prepareItem, needLevels } from '../../engine/questSteps.js';
 import { UNBANKABLE_IDS } from '../../engine/room.js';
 import {
     bankedName as bankCountByName,
@@ -15,6 +15,7 @@ import { Skills } from '../../../../skills/Skills.js';
 import { itemName } from '../../../../../data/itemName.js';
 import { EW_ITEM, COAL_ROCKS, PICKAXES, PICKAXE_SPAWN, SEERS_BANK, type EwItem } from './areas.js';
 import { MELEE_WEAPONS, bestBanked, bestHeld, packWeapon, wieldedWeapon } from '../../weapons.js';
+import { armAgain } from '../../shopGear.js';
 
 export { banked, held, heldName, owned };
 
@@ -230,7 +231,7 @@ function gatherCoal(snap: QuestSnapshot): QuestStep | null {
         return { kind: 'deposit', keep: keep.map(item => item.name), keepIds, bank: SEERS_BANK, exactKeep: true };
     }
     if (inBank > 0) return withdraw([{ ...EW_ITEM.COAL, qty: Math.min(short, inBank) }]);
-    if (mining < 30) return waitStep(`need Mining 30 to mine Coal, or ${short} Coal in the bank`);
+    if (mining < 30) return needLevels({ mining: 30 }, `need Mining 30 to mine Coal, or ${short} Coal in the bank`);
     if (!best?.carried) {
         return best
             ? withdraw([{ name: best.name, id: best.id, qty: 1 }])
@@ -361,7 +362,8 @@ export function surfaceLoadout(snap: QuestSnapshot, needBellowsFix: boolean, nee
         return prepareItem(EW_ITEM.THREAD.name, THREAD_NEED);
     }
     if (needSmelt && !hasWeapon(snap) && !bestBankWeapon(snap)) {
-        return waitStep('need a melee weapon in the bank for the Earth elemental');
+        const weapon = armAgain(snap, SEERS_BANK);
+        if (weapon) return weapon;
     }
     if (!hasHeldSlashTool(snap) && !hasSlashTool(snap)
         && banked(snap, EW_ITEM.KNIFE.id) === 0 && !bestBankWeapon(snap)) {

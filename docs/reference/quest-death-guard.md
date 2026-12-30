@@ -1,11 +1,11 @@
-<!-- Quest death guard: the escape teleport a fight step carries, and the near-death caps that park a quest. -->
+<!-- Quest death guard: the escape teleport a fight step carries, the near-death caps that park a quest, and what follows a death. -->
 
 # Quest death guard
 
 A [`fight` step](quest-fight-step.md) leaves a fight it is losing. The death guard is what
 happens next: how the account gets out, and how often a quest may lose the same fight before
 the engine stops sending the account back. Both are opt-in. They act only on `fight` steps, and no quest
-returns one yet.
+returns one yet. What [follows a death](#after-a-death) holds for every quest.
 
 ```ts
 return { kind: 'fight', npc: 'Brute', anchor: CAMP, escape: 'unsafe' };
@@ -89,11 +89,46 @@ quest is not picked, not even as the fallback when every other quest is parked. 
 two hours from the last near-death, doubled for each near-death past the cap, up to a day.
 When the hold ends the quest is an ordinary parked quest again.
 
-Deaths keep their own session cap too: with automatic recovery on, the third death in a quest
-still blocks it.
+## After a death
+
+`DeathWitness` notes where the account lies and what it has on it in the four ticks it spends at 0
+hitpoints. The pack and the floats are drawn anew after each death. The rest depends on how many
+there were at this stage:
+
+| Death | What follows |
+|---|---|
+| first | it goes back for the pile when that is safe, and puts its gear on again |
+| second | it draws more food, half the quest's count and six at most, and fills every armour slot |
+| third | the quest is [set aside](quest-stuck.md#set-aside) for 45 minutes and then tried once more |
+
+A stage or flag seen for the first time starts the count again.
+
+### The dropped pile
+
+The server (`death.rs2`) keeps the three items with the highest price, one of each. The rest lies where the
+account died for 200 ticks, and what can be traded is open to everybody from the first. A stack of
+coins is never kept. [`engine/deathPile.ts`](../../src/bot/api/ai/quests/engine/deathPile.ts)
+goes back only when all of these hold:
+
+- it is the first death at this stage, outside the Wilderness, on a tile a walk leaves;
+- the path from the respawn is 160 tiles or less, about 80 ticks at a run;
+- the pile holds a quest item or another untradeable one, or is worth 500 coins.
+
+It takes quest items first and the rest by value, and leaves when half its hitpoints are gone.
+
+### Before a fight
+
+A `fight` step, or a custom one built with `fightStep`, is where a pack is lost. With a bank within
+64 tiles, [`engine/fightStash.ts`](../../src/bot/api/ai/quests/engine/fightStash.ts) first banks:
+
+- the coins, down to a purse of 200, when there are more than the float;
+- each untradeable item whose absence leaves `decide()` as it is and that `needIds` does not name.
+
+They are drawn again once no fight is ahead.
 
 ## See also
 
 - [Quest fight step](quest-fight-step.md)
 - [Quest fight model](quest-fight-model.md)
+- [Stuck quests](quest-stuck.md)
 - [Quest engine](quest-engine.md)

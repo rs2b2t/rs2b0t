@@ -26,6 +26,12 @@ function gang(): ArravGang {
     return cachedGang;
 }
 
+/** Why: `straven.rs2` and `katrine.rs2` never take a joined character back, so a journal under way with one gang outranks the setting. */
+function journalGang(stage: number): ArravGang | null {
+    if (stage >= SOA_STAGE.TRAMP_TOLD) return 'blackarm';
+    return stage >= SOA_STAGE.KILL_JONNY ? 'phoenix' : null;
+}
+
 /** Test seam: the gang is memoised for the process, and a test that changes the setting has to clear it. */
 export function resetGangCache(): void {
     cachedGang = null;
@@ -37,7 +43,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
 }
 
 function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
-    const mine = gang();
+    const mine = journalGang(stage) ?? gang();
     if (ArravConfig.awaitingReplacement) {
         return { kind: 'wait', cooperative: true, reason: ArravConfig.partner ? `waiting for ${ArravConfig.partner} to accept help` : 'waiting for a replacement to finish the certificate trade' };
     }

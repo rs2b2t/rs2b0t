@@ -415,9 +415,13 @@ async function closeStill(): Promise<boolean> {
 
 /** Both powders into the naphtha, which seals the barrel into a bomb. */
 export async function mixBomb(log: (m: string) => void): Promise<boolean> {
-    for (const dust of [RG_ITEM.QUICKLIME_DUST, RG_ITEM.SULPHUR_DUST]) {
+    for (const [dust, mix] of [[RG_ITEM.QUICKLIME_DUST, RG_ITEM.MIX_QUICKLIME], [RG_ITEM.SULPHUR_DUST, RG_ITEM.MIX_SULPHUR]] as const) {
         if (heldId(RG_ITEM.BARREL_LID.id) > 0) {
             return true;
+        }
+        // Why: a run cut short after the first powder comes back with it in the barrel and none in the pack.
+        if (heldId(mix.id) > 0) {
+            continue;
         }
         const powder = Inventory.items().find(item => item.id === dust.id);
         const barrel = Inventory.items().find(

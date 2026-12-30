@@ -6,7 +6,8 @@ import { Game } from '#/bot/api/game/Game.js';
 import { GroundItems } from '#/bot/api/grounditems/GroundItems.js';
 import { Inventory } from '#/bot/api/inventory/Inventory.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
-import { executeStep } from '#/bot/api/ai/quests/exec/steps.js';
+import { awaitSpawn, executeStep } from '#/bot/api/ai/quests/exec/steps.js';
+import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { groundItemQuery } from '../../../../lib/groundItemQuery.js';
 import { stubProps } from '../../../../lib/stubSingletons.js';
 
@@ -86,6 +87,36 @@ async function grab(waitIfMissing = false): Promise<boolean> {
         () => {}
     );
 }
+
+describe('awaitSpawn', () => {
+    /** Runs a wait and returns how long it was ready to stand there, or null when it left at once. */
+    async function stand({ pending = false, attacked = false } = {}): Promise<{ limitMs: number; met: boolean } | null> {
+        let wait: { limitMs: number; met: boolean } | null = null;
+        const restores = [
+            stubProps(EventSignal, { pending: () => pending }),
+            stubProps(Game, { inCombat: () => attacked }),
+            stubProps(Execution, { delayUntil: async (condition, limitMs) => { wait = { limitMs: limitMs ?? 0, met: condition() }; return wait.met; } })
+        ];
+        await awaitSpawn({ item: 'Egg', anchor: ANCHOR });
+        for (const restore of restores) restore();
+        return wait;
+    }
+
+    test('stands by an emptied spawn for its respawn, and goes on as the item, an attack or an interruption comes', async () => {
+        here = { x: ANCHOR.x, z: ANCHOR.z, level: 0 };
+        expect(await stand()).toEqual({ limitMs: 62_000, met: false });
+        expect((await stand({ pending: true }))?.met).toBe(true);
+        expect((await stand({ attacked: true }))?.met).toBe(true);
+        ground = [eggOnGround()];
+        expect((await stand())?.met).toBe(true);
+    });
+
+    test('does not wait where the spawn is out of sight', async () => {
+        expect(await stand()).toBeNull();
+        here = { x: ANCHOR.x, z: ANCHOR.z, level: 1 };
+        expect(await stand()).toBeNull();
+    });
+});
 
 describe('grabGround', () => {
     test('Takes a visible egg without walking', async () => {

@@ -1,4 +1,4 @@
-import { customStep as custom, prepareItem, talkTo, waitForJournal, waitStep } from '../../engine/questSteps.js';
+import { customStep as custom, prepareItem, talkTo, waitForJournal, waitStep, blockedStep, fightStep, needCoins } from '../../engine/questSteps.js';
 import { actions, type WorldTile } from '../../../../../adapter/ClientAdapter.js';
 import { approxRunTilesBeforeEmpty } from '../../../../../event/webwalk/geometry/edgeCosts.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
@@ -24,9 +24,10 @@ import { hasFlag, type CustomStepProgress, type QuestModule, type QuestSnapshot,
 import { talkChoosingBy } from '../../exec/primitives.js';
 import { DEFAULT_ATTACK_TICKS, foeByNpc, foeMaxHit } from '../../fight/melee.js';
 import { bitesIn, foodPoolHeal, PRAYER_DRAIN_TICKS } from '../../fight/model.js';
-import { QuestFood, questFoodNames } from '../../food.js';
-import { QuestLoadout, questWornGear } from '../../gear.js';
-import { weaponOf } from '../../../../loadout/loadoutPlan.js';
+import { QuestFood, questFoodNames, needRations } from '../../food.js';
+import { questWornGear } from '../../gear.js';
+import { armAgain } from '../../shopGear.js';
+import { packWeapon, wieldedWeapon } from '../../weapons.js';
 import {
     BOOT_COST,
     COIN_FLOAT,
@@ -218,7 +219,9 @@ function potionsHeld(snap: QuestSnapshot): number {
 }
 
 function keepSet(snap: QuestSnapshot, foods: string[]): string[] {
+    const spare = wieldedWeapon(snap) ? null : packWeapon(snap);
     return [
+        ...(spare ? [spare.name] : []),
         ...PRAYER_POTIONS,
         ITEM.COINS,
         ITEM.CLIMBING_BOOTS,
@@ -260,7 +263,7 @@ const wearOrShed = (name: string): QuestStep => wearAll([name]);
 /** Wear the climbing boots. */
 function wearBoots(): QuestStep {
     if (unwearable.has(ITEM.CLIMBING_BOOTS.toLowerCase())) {
-        return waitStep('the server will not let these Climbing boots on — Death Plateau is not actually complete');
+        return blockedStep('the server will not let these Climbing boots on — Death Plateau is not actually complete');
     }
     return wearOrShed(ITEM.CLIMBING_BOOTS);
 }
@@ -314,15 +317,12 @@ export function prepare(snap: QuestSnapshot, zone: TrollZone = 'mainland', foodH
         fromBank.push({ name: ITEM.CLIMBING_BOOTS, qty: 1 });
     }
     // A loadout names what you want; the bank may not have it.
-    const missing: string[] = [];
     for (const name of plannedGear(snap)) {
         if (held(snap, name)) {
             continue;
         }
         if (banked(snap, name) > 0) {
             fromBank.push({ name, qty: 1 });
-        } else {
-            missing.push(name);
         }
     }
     // Optional. The quest is winnable on food alone.
@@ -364,7 +364,7 @@ export function prepare(snap: QuestSnapshot, zone: TrollZone = 'mainland', foodH
 
     if (!bootsReady) {
         if (heldCount(snap, ITEM.COINS) < BOOT_COST) {
-            return waitStep(`need ${BOOT_COST} gp for Climbing boots — bank has none`);
+            return needCoins(BOOT_COST, `need ${BOOT_COST} gp for Climbing boots — bank has none`);
         }
         return custom('buy Climbing boots from Tenzing (12gp)', buyBoots);
     }
@@ -380,7 +380,7 @@ export function prepare(snap: QuestSnapshot, zone: TrollZone = 'mainland', foodH
         return prepareItem('Trout', Math.ceil(foodHp / foodHealAmount('Trout')));
     }
     if (have === 0 || (huntingGeneral && !ready)) {
-        const step = waitStep(`no combat food in the bank (tried ${foods.join(', ')})`);
+        const step = needRations(FOOD_TARGET, `no combat food in the bank (tried ${foods.join(', ')})`);
         if (stage === TROLL_STAGE.STARTED || huntingGeneral) {
             const preferred = QuestFood.name || 'Trout';
             const item = questFoodRequest(trollstronghold, preferred, snap.bank)?.item ?? preferred;
@@ -389,14 +389,7 @@ export function prepare(snap: QuestSnapshot, zone: TrollZone = 'mainland', foodH
         return step;
     }
     // Missing armour is survivable; a missing weapon is not worth walking up for.
-    const weapon = weaponOf(QuestLoadout.current);
-    if (weapon !== null && missing.some(name => name.toLowerCase() === weapon.toLowerCase())) {
-        return waitStep(`loadout weapon '${weapon}' is not in the bank`);
-    }
-    if (!wearingSlot(snap, GEAR_SLOTS[0]!.kinds)) {
-        return waitStep('no melee weapon — put one in your loadout, or bank one');
-    }
-    return null;
+    return armAgain(snap, FALADOR_WEST_BANK);
 }
 
 // Custom steps
@@ -893,7 +886,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
         return waitStep('Troll Stronghold journal stage unavailable');
     }
     if (stage === TROLL_STAGE.NOT_STARTED && Quests.status('Death Plateau') !== 'complete') {
-        return waitStep('Death Plateau must be complete before Troll Stronghold');
+        return blockedStep('Death Plateau must be complete before Troll Stronghold');
     }
 
     const zone = trollZone(snap.tile);
@@ -902,7 +895,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
         return prepare(snap, 'mainland', DAD_FOOD_HP) ?? talkTo(DENULTH_START);
     }
     if (stage === TROLL_STAGE.STARTED) {
-        return prepare(snap, zone, DAD_FOOD_HP) ?? custom('defeat Dad in the troll arena', fightDad);
+        return prepare(snap, zone, DAD_FOOD_HP) ?? fightStep('defeat Dad in the troll arena', fightDad);
     }
     if (stage === TROLL_STAGE.DEFEATED_DAD) {
         const hasKey = held(snap, ITEM.PRISON_KEY);
@@ -916,7 +909,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
         }
         return hasKey
             ? custom('unlock the troll prison', enterPrison)
-            : custom('kill a Troll General for the Prison key', huntGeneral);
+            : fightStep('kill a Troll General for the Prison key', huntGeneral);
     }
     if (stage === TROLL_STAGE.ENTERED_PRISON) {
         // A resume can land here from anywhere, a death sends you to Lumbridge, and the prison needs the boots on.

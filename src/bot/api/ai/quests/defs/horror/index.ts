@@ -1,4 +1,4 @@
-import { customStep as custom, decideJournalStage, talkTo } from '../../engine/questSteps.js';
+import { customStep as custom, decideJournalStage, talkTo, fightStep } from '../../engine/questSteps.js';
 import { VARROCK_ANVIL_STAND } from '../../../../acquisition/ToolAcquire.js';
 import { nearAltar } from '../../../../altar/Altars.js';
 import { Execution } from '../../../../execution/Execution.js';
@@ -179,9 +179,9 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
         case HD_STAGE.FIXING_LIGHTHOUSE:
             return repairTheLight(snap);
         case HD_STAGE.REPAIRED_LIGHTHOUSE:
-            return reachTheCavern(snap, custom('kill the dagannoth junior', fightJunior), true);
+            return reachTheCavern(snap, fightStep('kill the dagannoth junior', fightJunior), true);
         case HD_STAGE.DEFEATED_DAGJR:
-            return reachTheCavern(snap, custom('kill the Dagannoth mother', fightMother), false);
+            return reachTheCavern(snap, fightStep('kill the Dagannoth mother', fightMother), false);
         default:
             return { kind: 'done' };
     }

@@ -1,4 +1,4 @@
-import { customStep, waitStep } from '../../engine/questSteps.js';
+import { customStep, needCoins } from '../../engine/questSteps.js';
 import { chopStopped, chopTree, treeStands } from '../../exec/chop.js';
 import { findSceneTarget } from '../../exec/prompts.js';
 import { foodForms, foodHealAmount } from '../../../../combat/food.js';
@@ -292,7 +292,7 @@ export function prepare(snap: QuestSnapshot, zone: EadgarZone, scarecrowSlots = 
     }
     if (!bootsReady) {
         if (held(snap, ER_ITEM.COINS) < BOOT_COST) {
-            return waitStep(`need ${BOOT_COST} gp for Climbing boots, the bank has none`);
+            return needCoins(BOOT_COST, `need ${BOOT_COST} gp for Climbing boots, the bank has none`);
         }
         return customStep('buy Climbing boots from Tenzing (12gp)', buyBoots);
     }

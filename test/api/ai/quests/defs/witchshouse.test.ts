@@ -79,9 +79,15 @@ describe('witchshouse gets into the house before anything else', () => {
     });
 
     test('the gloves are withdrawn when neither worn nor held', () => {
-        const step = decide(snap({ stage: WH_STAGE.STARTED, ids: [WH_OBJ.DOOR_KEY] }));
+        const step = decide(snap({ stage: WH_STAGE.STARTED, ids: [WH_OBJ.DOOR_KEY], bankIds: [WH_OBJ.GLOVES] }));
         expect(step.kind).toBe('withdraw');
         expect(step).toMatchObject({ items: [{ name: 'Leather gloves', qty: 1, id: WH_OBJ.GLOVES }] });
+    });
+
+    test('gloves lost with none in the bank are bought again', () => {
+        const step = decide(snap({ stage: WH_STAGE.STARTED, ids: [WH_OBJ.DOOR_KEY] }));
+        expect(step).toMatchObject({ kind: 'buy', item: 'Leather gloves', shop: { npc: 'Thessalia' } });
+        expect(decide(snap({ stage: WH_STAGE.STARTED, ids: [WH_OBJ.DOOR_KEY], bankKnown: false })).kind).toBe('scanBank');
     });
 
     test('held gloves are equipped, because the iron gate reads the worn slot', () => {

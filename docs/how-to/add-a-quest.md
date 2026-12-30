@@ -9,11 +9,17 @@
 3. Register it in [`defs/index.ts`](../../src/bot/api/ai/quests/defs/index.ts).
 4. Add a unit test for `decide()`. It is a pure function, so every branch is
    testable without a client. See [`test/api/ai/quests/`](../../test/api/ai/quests/).
-5. Polish non-required stats: ideal smoke first, then realistic bank-seed, then
+5. Add the quest's journal stages to `QUEST_STAGES` in
+   [`quest-stages.fixture.ts`](../../test/api/ai/quests/regression/quest-stages.fixture.ts), one
+   line. The regression suite then runs `decide()` at each stage with the pack lost and the bank
+   stocked, unread or empty, with no coins, with a pack full of junk and at the lowest levels
+   the quest allows. It fails on a step the account cannot do, so ask for a missing item with a
+   [sourcing helper](../reference/quest-sourcing.md#steps-a-module-can-return), not with `waitStep`.
+6. Polish non-required stats: ideal smoke first, then realistic bank-seed, then
    **lower combat (etc.) until red**, store proven floor + failed floor + next
    probe in the module; wire `warnReadiness`; update [Testing](../TESTING.md) when
    a headed run moves the floor. Later add power-level tactics (safespots, …).
-6. Prefer bank-first realistic harnesses (`bank:` seeds) before
+7. Prefer bank-first realistic harnesses (`bank:` seeds) before
    claiming the quest is done, inv+max only proves the mid-quest loop.
 
 Start from [`defs/cooksassistant.ts`](../../src/bot/api/ai/quests/defs/cooksassistant.ts) for
@@ -27,6 +33,8 @@ Watch Tower is also the reference for a quest whose map is **sealed pockets**. N
 ## See also
 
 - [Quest engine](../reference/quest-engine.md)
+- [Sourcing](../reference/quest-sourcing.md)
+- [Stuck quests](../reference/quest-stuck.md)
 - [Exec primitives](../reference/quest-primitives.md)
 - [Stranded walk-out](../reference/quest-stranded.md), for a quest with places no walk leaves
 - [Quest pitfalls](../decisions/quest-pitfalls.md), the lessons each quest paid for

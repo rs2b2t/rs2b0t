@@ -1,6 +1,6 @@
 // docs/QUESTS.md
 import { foodHealAmount } from '../../../../combat/food.js';
-import { waitStep } from '../../engine/questSteps.js';
+import { QuestFood, needRations } from '../../food.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { ANTIPOISON_DOSES, ANTIPOISON_GP, ANTIPOISON_SHOP, SC_ITEM } from './areas.js';
 
@@ -43,7 +43,7 @@ function foodDraw(snap: QuestSnapshot, foods: readonly string[], short: number):
 
 /**
  * What the pack still needs before the Taverley leg: the food floor from the bank, then an antipoison dose from the bank, else from the Karamja store.
- * Null once both are held, or below ground. No food anywhere waits, so the engine parks the quest rather than run the leg hungry.
+ * Null once both are held, or below ground. With no food anywhere it asks for some rather than run the leg hungry.
  */
 export function taverleySupplies(snap: QuestSnapshot, foods: readonly string[]): QuestStep | null {
     if ((snap.tile?.z ?? 0) >= UNDERGROUND_Z) {
@@ -60,7 +60,8 @@ export function taverleySupplies(snap: QuestSnapshot, foods: readonly string[]):
     if (short > 0) {
         const draw = foodDraw(snap, foods, short);
         if (draw === null) {
-            return waitStep(`no food in the bank for the Taverley leg: ${TAVERLEY_FOOD_HP} hitpoints of it are needed past the poison spiders`);
+            return needRations(Math.ceil(TAVERLEY_FOOD_HP / foodHealAmount(QuestFood.name ?? 'Trout')),
+                `no food in the bank for the Taverley leg: ${TAVERLEY_FOOD_HP} hitpoints of it are needed past the poison spiders`);
         }
         return { kind: 'withdraw', items: [draw] };
     }

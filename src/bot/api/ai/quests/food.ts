@@ -27,8 +27,17 @@ export function carriedRations(snap: QuestSnapshot): number {
     return QUEST_FOOD_ITEMS.reduce((total, item) => total + (snap.invIds?.get(item.id) ?? 0), 0);
 }
 
+/** Slots extra food leaves free, for what the quest picks up on the way. */
+const SPARE_SLOTS = 3;
+
+/** The food a quest sets out with: its own count, and as much of the extra as there is room for once `toDraw` other items are in the pack. */
+export function foodTarget(base: number, held: number, freeSlots: number, toDraw = 0): number {
+    return base + Math.max(0, Math.min(QuestFood.extra, freeSlots + held - base - toDraw - SPARE_SLOTS));
+}
+
 export function drawQuestRations(snap: QuestSnapshot, target: number, bank: Tile): QuestStep | null {
-    const missing = target - carriedRations(snap);
+    const carried = carriedRations(snap);
+    const missing = foodTarget(target, carried, snap.freeSlots ?? 0) - carried;
     if (missing <= 0) return null;
     if (!snap.bankKnown) return { kind: 'scanBank', bank };
     for (const item of QUEST_FOOD_ITEMS) {
@@ -38,7 +47,16 @@ export function drawQuestRations(snap: QuestSnapshot, target: number, bank: Tile
     return null;
 }
 
-export const QuestFood = { name: 'Trout' as string | null };
+export const QuestFood = {
+    name: 'Trout' as string | null,
+    /** Rations on top of a quest's own count, set by the engine after two deaths at one stage; the bank gives them if it has them. */
+    extra: 0
+};
+
+/** Asks for `count` of the configured food, pack and bank together, when the bank has nothing a fight could be eaten through. */
+export function needRations(count: number, reason: string): Extract<QuestStep, { kind: 'wait' }> {
+    return { kind: 'wait', reason, prepareFood: { item: QuestFood.name?.trim() || 'Trout', count } };
+}
 
 export function questFoodNames(fallbacks: readonly string[], configured = QuestFood.name): string[] {
     const names = new Map<string, string>();

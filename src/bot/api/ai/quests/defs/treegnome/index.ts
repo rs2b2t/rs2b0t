@@ -1,4 +1,4 @@
-import { customStep as custom, decideJournalStage, talkTo, waitStep } from '../../engine/questSteps.js';
+import { customStep as custom, decideJournalStage, fightStep, talkTo, waitStep } from '../../engine/questSteps.js';
 import { questRecord } from '../../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import type { NpcStop } from '../../exec/primitives.js';
@@ -30,7 +30,7 @@ const MONTAI: NpcStop = {
 
 const LEAVE = custom('walk out of the Khazard stronghold', leaveStronghold);
 const TAKE_ORB = custom("search the Khazard chest for the gnomes' orb", takeTheOrb);
-const KILL_WARLORD = custom('kill the Khazard warlord for the last two orbs', killTheWarlord);
+const KILL_WARLORD = fightStep('kill the Khazard warlord for the last two orbs', killTheWarlord);
 
 function logsLeg(snap: QuestSnapshot): QuestStep {
     if (held(snap, TG_ITEM.LOGS) >= LOGS_WANTED) {

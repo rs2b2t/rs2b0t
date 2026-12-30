@@ -7,7 +7,7 @@ import { NO_PROGRESS_WARN } from '../../engine/watchdog.js';
 import { gatherBalls } from '../sheepshearer.js';
 import { RG_ITEM, RG_TILE, banked, carried, type RegicideItem } from './areas.js';
 import { RG_STAGE } from './journal.js';
-import { FOOD_FLOAT, QUEST_FOOD_ITEMS, carriedRations, drawQuestRations } from '../../food.js';
+import { FOOD_FLOAT, QUEST_FOOD_ITEMS, carriedRations, drawQuestRations, needRations } from '../../food.js';
 import { PASS_ARROW_TARGET, upassArea } from '../upass/areas.js';
 import { BOW_IDS, bowCarried, ropeShop, usableBows } from '../upass/supplies.js';
 import { ITEM_DB } from '../../../../../data/itemdb.js';
@@ -162,6 +162,7 @@ export function sourceKit(snap: QuestSnapshot, kit: readonly Supply[] = KIT): Qu
             }
             const food = drawQuestRations(snap, supply.qty, RG_TILE.ARDOUGNE_BANK);
             if (food) return food;
+            if (carriedRations(snap) < (supply.min ?? supply.qty)) return needRations(supply.qty, `need food for ${supply.reason}`);
             continue;
         }
         if (supply.item.id === RG_ITEM.PICKAXE.id) {

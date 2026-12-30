@@ -1,4 +1,5 @@
-import { customStep, waitStep } from '../../engine/questSteps.js';
+import { waitStep } from '../../engine/questSteps.js';
+import { customStep, needCoins } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { WILDERNESS_ZONES } from '../../../../../event/webwalk/wilderness.js';
@@ -15,7 +16,7 @@ import {
     wornId as worn
 } from '../../engine/snapshotItems.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
-import { QuestFood, questFoodNames } from '../../food.js';
+import { questFoodNames, needRations } from '../../food.js';
 import { QuestLoadout } from '../../gear.js';
 import { BONE_SPAWNS, SV_ITEM, SV_NPC, SV_TILE, type ShiloItem } from './areas.js';
 
@@ -84,7 +85,7 @@ export function sourceCoins(snap: QuestSnapshot, want: number): QuestStep | null
     }
     const available = banked(snap, SV_ITEM.COINS.id);
     if (available <= 0) {
-        return waitStep(`need ${want} gp for the Karamja crossing and Jiminua's shop`);
+        return needCoins(want, `need ${want} gp for the Karamja crossing and Jiminua's shop`);
     }
     return withdrawFrom([{ name: SV_ITEM.COINS.name, id: SV_ITEM.COINS.id, qty: Math.min(want, available) }]);
 }
@@ -132,10 +133,7 @@ export function sourceFood(snap: QuestSnapshot, want: number, reservedSlots = 0)
     }
     const stocked = foodNames().find(name => bankedByName(snap, name) > 0);
     if (!stocked) {
-        return {
-            kind: 'wait', reason: `bank has no food: none of ${foodNames().join(', ')}`,
-            prepareFood: { item: QuestFood.name?.trim() || FOOD_FALLBACKS[0], count: want }
-        };
+        return needRations(want, `bank has no food: none of ${foodNames().join(', ')}`);
     }
     const draw = Math.min(want - carried, bankedByName(snap, stocked));
     const room = roomForItems(snap, draw + reservedSlots);

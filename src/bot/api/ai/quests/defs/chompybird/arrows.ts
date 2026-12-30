@@ -1,4 +1,4 @@
-import { customStep, waitStep } from '../../engine/questSteps.js';
+import { customStep, fightStep, waitStep } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { GroundItem, GroundItems } from '../../../../grounditems/GroundItems.js';
@@ -120,7 +120,7 @@ export function arrowStep(snap: QuestSnapshot): QuestStep | null {
     if (flighted > 0) {
         return bones > 0
             ? useOn(CB_NAME.CHISEL, CB_NAME.WOLF_BONES, CB_NAME.ARROWTIPS)
-            : customStep('kill a wolf for bones', killWolfForBones);
+            : fightStep('kill a wolf for bones', killWolfForBones);
     }
     // Why: flighting spends 4 feathers per shaft and caps at 6 arrows, so build the shafts up first; feathering 3 at a time wastes 12 of the 25 Fycie sells.
     const batch = Math.min(6, remaining);

@@ -1,5 +1,5 @@
 // docs/reference/quest-kits-and-room.md#banked-draws
-import { ITEMS_BY_ID } from '../../../../data/itemIndex.js';
+import { itemName } from '../../../../data/itemName.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from './types.js';
 
 /** How many times one run draws the same item back before it leaves it banked. */
@@ -10,10 +10,6 @@ export const BANKED_DRAW_KIT = 'banked quest items';
 
 const COINS_ID = 995;
 const RUNE_IDS = { first: 554, last: 566 };
-
-function nameOf(id: number): string {
-    return ITEMS_BY_ID.get(id)?.name ?? '';
-}
 
 function same(a: string | undefined, b: string): boolean {
     return a !== undefined && b !== '' && a.toLowerCase() === b.toLowerCase();
@@ -102,7 +98,7 @@ export function drawBankedQuestItems(
     const toolIds = module.toolIds ?? [];
     if (toolIds.length === 0 || !snap.bankKnown) return null;
     if (decided.kind === 'done' || decided.kind === 'deposit' || decided.kind === 'withdraw' || decided.kind === 'scanBank') return null;
-    const names = options.names ?? nameOf;
+    const names = options.names ?? itemName;
     const foods = new Set([...module.sustain?.foods ?? [], ...options.foods ?? []].map(food => food.toLowerCase()));
     const spent = new Set(module.spent?.(snap) ?? []);
     // Why: coins, runes and food are stock a kit counts out, not quest state.

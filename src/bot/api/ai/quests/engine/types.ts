@@ -75,6 +75,8 @@ export interface QuestSnapshot {
     combatLevel?: number;
     freeSlots?: number;
     combatXp?: number;
+    /** Experience in all skills together, which only the loop watch reads. */
+    totalXp?: number;
 }
 
 export { heldId, bankedId } from './snapshotItems.js';
@@ -109,6 +111,36 @@ export interface CustomStepProgress {
     interruptedHealHp?: number;
 }
 
+/** A leg the quest runs itself. */
+export interface CustomStep extends CustomStepProgress {
+    waitMs?: number;
+    timeoutReason?: string;
+    kind: 'custom';
+    name: string;
+    cooperative?: boolean;
+    handoffAt?: Tile;
+    /** Ids the leg needs in the pack. */
+    needIds?: readonly number[];
+    /** The leg ends in a fight that can kill, so the engine banks what it does not need first. */
+    fight?: boolean;
+    run: (log: (m: string) => void) => Promise<boolean>;
+}
+
+/** Nothing to do this pass, or something only the host's preparation can bring. */
+interface WaitStep {
+    bankLoadout?: boolean;
+    minCombat?: number;
+    kind: 'wait';
+    reason: string;
+    /** A partner bot moves the quest on. */
+    cooperative?: boolean;
+    prepareFood?: QuestPreparationRequest['food'];
+    prepareItems?: QuestPreparationRequest['items'];
+    prepareSkills?: QuestPreparationRequest['skills'];
+    /** No source is left, so the quest is set aside at once instead of waited on. */
+    blocked?: boolean;
+}
+
 export type QuestStep =
     | { kind: 'talk'; stop: NpcStop }
     | { kind: 'grabGround'; item: string; anchor: Tile; waitIfMissing?: boolean }
@@ -121,9 +153,9 @@ export type QuestStep =
     | { kind: 'deposit'; keep: string[]; caps?: readonly { id: number; qty: number }[]; keepIds?: readonly number[]; fullBankTools?: readonly number[]; fullBankKeep?: readonly number[]; fullBankFallback?: { id: number; qty: number }; onBankShortfall?: (slots: number) => void; bank?: Tile; leaveOpen?: boolean; exactKeep?: boolean; shed?: readonly number[]; room?: number; roomKeep?: RoomKeep; reason?: string }
     | { kind: 'mineRock'; rock: string; item: string; qty: number; anchor: Tile }
     | { kind: 'buy'; item: string; alternative?: string; qty: number; shop: { npc: string; anchor: Tile }; estGp: number; bank?: Tile; restockTicks?: number }
-    | (CustomStepProgress & { kind: 'custom'; name: string; cooperative?: boolean; handoffAt?: Tile; needIds?: readonly number[]; waitMs?: number; timeoutReason?: string; run: (log: (m: string) => void) => Promise<boolean> })
+    | CustomStep
     | FightStep
-    | { kind: 'wait'; reason: string; cooperative?: boolean; bankLoadout?: boolean; minCombat?: number; prepareFood?: QuestPreparationRequest['food']; prepareItems?: QuestPreparationRequest['items'] }
+    | WaitStep
     | { kind: 'done' };
 
 export type ProtectionKind = 'melee' | 'magic' | 'missiles';

@@ -73,17 +73,18 @@ describe('hetty gathers — startedOr gate + shape', () => {
         expect(gatherOnion(snap('inProgress')).kind).toBe('pickLoc');
         expect(gatherRatsTail(snap('inProgress')).kind).toBe('custom');
     });
-    test('eye of newt: buy when funded, park when broke', () => {
+    test('eye of newt: buy when funded, earn the coins when broke', () => {
         expect(gatherEyeOfNewt(snap('inProgress', [], 50)).kind).toBe('buy');
-        const broke = gatherEyeOfNewt(snap('inProgress'));
-        expect(broke.kind === 'wait' && broke.reason).toMatch(/gp for Eye of newt/);
+        const broke = gatherEyeOfNewt({ ...snap('inProgress'), bankKnown: true });
+        expect(broke.kind === 'custom' && broke.name).toMatch(/earn 20 gp/);
+        expect(gatherEyeOfNewt(snap('inProgress')).kind).toBe('scanBank');
     });
     test('burnt meat: raw meat first (buy), then the burn custom once meat is held', () => {
         expect(gatherBurntMeat(snap('inProgress', [], 50)).kind).toBe('buy');
         expect(gatherBurntMeat(snap('inProgress', [['raw beef', 2]])).kind).toBe('custom');
         expect(gatherBurntMeat(snap('inProgress', [['cooked meat', 1]])).kind).toBe('custom');
-        const broke = gatherBurntMeat(snap('inProgress'));
-        expect(broke.kind === 'wait' && broke.reason).toMatch(/gp for Raw beef/);
+        const broke = gatherBurntMeat({ ...snap('inProgress'), bankKnown: true });
+        expect(broke.kind === 'custom' && broke.name).toMatch(/earn 20 gp/);
     });
 });
 

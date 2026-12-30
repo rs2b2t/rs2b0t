@@ -1,5 +1,5 @@
 import { afterEach, expect, test, describe } from 'bun:test';
-import { decide, GOBLIN_DIPLOMACY_COIN_TARGET, GOBLIN_DIPLOMACY_QUEST_COIN_RESERVE, goblindiplomacy, goblinMailGatherStep } from '#/bot/api/ai/quests/defs/goblindiplomacy.js';
+import { decide, GOBLIN_STAGE, parseGoblinJournal, GOBLIN_DIPLOMACY_COIN_TARGET, GOBLIN_DIPLOMACY_QUEST_COIN_RESERVE, goblindiplomacy, goblinMailGatherStep } from '#/bot/api/ai/quests/defs/goblindiplomacy.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 
@@ -53,6 +53,39 @@ describe('goblindiplomacy decide', () => {
 
     test('bare in-progress re-entry falls back to the generals (total)', () => {
         expect(npcOf(decide(snap('inProgress')))).toBe('General Wartface');
+    });
+});
+
+describe('goblindiplomacy resumed part way', () => {
+    const at = (stage: number, inv: [string, number][] = [], bank: [string, number][] = []): QuestSnapshot =>
+        ({ ...snap('inProgress', [['coins', 200], ...inv]), stage, bankKnown: true, bank: new Map(bank), freeSlots: 20 });
+
+    test('the newest journal line names the stage', () => {
+        const page = [
+            '@str@I should bring the goblins some orange goblin armour|',
+            '@dbl@I should bring them some @dre@blue goblin armour'
+        ];
+        expect(parseGoblinJournal(page)).toBe(GOBLIN_STAGE.GAVE_ORANGE);
+        expect(parseGoblinJournal(page.slice(0, 1))).toBe(GOBLIN_STAGE.WILL_BRING);
+        expect(parseGoblinJournal([])).toBeUndefined();
+    });
+
+    test('lost mail and dye are sourced again instead of talking on', () => {
+        expect(decide({ ...at(GOBLIN_STAGE.WILL_BRING), bankKnown: false }).kind).toBe('scanBank');
+        expect(decide(at(GOBLIN_STAGE.WILL_BRING, [], [['goblin mail', 5]]))).toMatchObject({ kind: 'withdraw', items: [{ name: 'Goblin mail', qty: 3 }] });
+        expect(customName(decide(at(GOBLIN_STAGE.WILL_BRING, [['goblin mail', 3]])))).toBe('make orange dye');
+        expect(customName(decide(at(GOBLIN_STAGE.GAVE_ORANGE, [['goblin mail', 2]])))).toBe('make blue dye');
+    });
+
+    test('armour already handed over is neither dyed nor sourced again', () => {
+        expect(useProduct(decide(at(GOBLIN_STAGE.GAVE_ORANGE, [['goblin mail', 2], ['orange dye', 1], ['blue dye', 1]])))).toBe('Blue goblin mail');
+        expect(npcOf(decide(at(GOBLIN_STAGE.GAVE_BLUE, [['goblin mail', 1], ['blue dye', 1]])))).toBe('General Wartface');
+        expect(npcOf(decide(at(GOBLIN_STAGE.GAVE_BROWN)))).toBe('General Wartface');
+    });
+
+    test('dyed mail in the bank is drawn rather than made again', () => {
+        const step = decide(at(GOBLIN_STAGE.WILL_BRING, [['goblin mail', 2]], [['orange goblin mail', 1]]));
+        expect(step).toMatchObject({ kind: 'withdraw', items: [{ name: 'Orange goblin mail', qty: 1 }] });
     });
 });
 
