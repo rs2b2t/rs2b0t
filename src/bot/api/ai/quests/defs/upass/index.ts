@@ -157,6 +157,7 @@ function unicornLeg(snap: QuestSnapshot, area: UpassArea): QuestStep {
         if (back.distanceTo(snap.tile) <= 2) {
             return custom('return through the unicorn tunnel', returnThroughUnicornTunnel);
         }
+        // Why: the crushed cage is searched bare-handed, and the way to it is open only once the boulder is down.
         if (UP_TILE.UNICORN_CAGE.distanceTo(snap.tile) <= 24 && Reachability.canReach(UP_TILE.UNICORN_CAGE, flood)) {
             return custom('search the crushed cage for the unicorn horn', takeUnicornHorn);
         }

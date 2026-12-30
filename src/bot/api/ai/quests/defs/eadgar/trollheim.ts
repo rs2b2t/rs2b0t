@@ -1,3 +1,4 @@
+import { returnForSupplies } from './supplies.js';
 import { itemName } from '#/bot/data/itemName.js';
 import { customStep, prepareItem } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
@@ -13,7 +14,7 @@ import { TILE as TROLL_TILE } from '../trollstronghold/areas.js';
 import { freeEadgarCell } from '../trollstronghold/index.js';
 import { ER_ITEM, ER_LOC, ER_NPC, ER_TILE, THISTLE_SPOTS, UNID_RANARR, banked, held } from './areas.js';
 import { markEadgarFreed, resetEadgarRescue } from './journal.js';
-import { AEMAD, returnForSupplies, scanBank, sourceLogs, sourcePestle, sourceTinderbox, take } from './supplies.js';
+import { AEMAD, scanBank, sourceLogs, sourcePestle, sourceTinderbox, take } from './supplies.js';
 
 /** `fire` from the firemaking script, Eadgar's cooking pot also displays as "Fire". */
 const FIRE_LOC = 2732;

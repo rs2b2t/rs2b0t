@@ -127,29 +127,21 @@ function napkinStep(snap: QuestSnapshot, food: string | null): QuestStep | null 
 }
 
 // Why: the whistles are the way in and the way home, and the door only drops them for a character carrying the napkin, so every leg that needs one has to check the cloth first.
-// Why: Galahad only replaces a lost napkin at stages 4 and 7, so past that a missing one parks with a reason.
 
 /** The door drops two at a time. */
 const WHISTLE_PAIR = 2;
 
-/** Withdraw the napkin if needed, then fetch whistles; null once `want` are in the pack. */
+/** Get the napkin back if it is gone, then fetch whistles; null once `want` are in the pack. */
 function whistleStep(snap: QuestSnapshot, want: number, food: string | null): QuestStep | null {
     if (held(snap, ITEM.WHISTLE) >= want) {
         return null;
     }
-    if (held(snap, ITEM.NAPKIN) === 0) {
-        if (banked(snap, ITEM.NAPKIN) > 0) {
-            return { kind: 'withdraw', items: [{ name: ITEM.NAPKIN, qty: 1 }] };
-        }
-        return waitStep('no Holy table napkin, and Galahad replaces one only before Sir Percival is the errand');
-    }
-    // Why: a full pack takes nothing off the floor, so what the quest can spare is banked before the walk; the last slots come from food at the door.
+    const napkin = napkinStep(snap, food);
+    if (napkin) return napkin;
     const keep = mainlandKeep(food);
     const spare = [...snap.inv.keys()].some(name => !keep.some(kept => name.includes(kept)));
-    if (spare && (snap.freeSlots ?? 28) < WHISTLE_PAIR - held(snap, ITEM.WHISTLE)) {
-        return { kind: 'deposit', keep };
-    }
-    return custom('collect Magic whistles from Draynor Manor', log => draynorWhistles(WHISTLE_PAIR, log));
+    if (spare && (snap.freeSlots ?? 28) < want - held(snap, ITEM.WHISTLE)) return { kind: 'deposit', keep };
+    return custom('collect Magic whistles from Draynor Manor', log => draynorWhistles(want, log));
 }
 
 /** Stages 4 and 7 are the same errand: arm, fetch 2 whistles, cross, and see the Fisher King. */

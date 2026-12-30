@@ -207,6 +207,11 @@ describe('Digsite decide — the find and the permit', () => {
             .toBe('custom:show the Zarosian talisman to the expert');
     });
 
+    test('a banked invitation letter is drawn before any more digging', () => {
+        expect(decide(snap({ stage: DIG_STAGE.IMPRESS_EXPERT, invIds: [DIG_ID.COINS], bankIds: [DIG_ID.EXPERT_SCROLL] })))
+            .toMatchObject({ kind: 'withdraw', items: [{ id: DIG_ID.EXPERT_SCROLL, qty: 1 }] });
+    });
+
     test('the invitation letter goes to a workman', () => {
         expect(label(decide(snap({ stage: DIG_STAGE.IMPRESS_EXPERT, invIds: [DIG_ID.COINS, DIG_ID.EXPERT_SCROLL] }))))
             .toBe('custom:show the invitation letter to a workman');

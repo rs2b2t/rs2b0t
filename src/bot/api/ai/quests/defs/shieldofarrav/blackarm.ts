@@ -179,7 +179,12 @@ export function blackarmStep(snap: QuestSnapshot): QuestStep {
     const stage = snap.progress?.stage ?? snap.stage ?? SOA_STAGE.NOT_STARTED;
 
     switch (stage) {
+        // Why: the Tramp sends on anyone who has not joined the Phoenix Gang, so a run that asked Reldo first starts here too.
         case SOA_STAGE.NOT_STARTED:
+        case SOA_STAGE.TOLD_OF_BOOK:
+        case SOA_STAGE.READ_BOOK:
+        case SOA_STAGE.SENT_TO_BARAEK:
+        case SOA_STAGE.FIND_STRAVEN:
             return say(TRAMP, 'ask the Tramp about the alley');
 
         case SOA_STAGE.TRAMP_TOLD:

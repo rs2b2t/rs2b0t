@@ -19,6 +19,12 @@ describe('black arm leg', () => {
             .toMatchObject({ kind: 'custom', name: 'ask the Tramp about the alley' });
     });
 
+    test('a run that asked Reldo first still starts at the Tramp', () => {
+        for (const stage of [SOA_STAGE.TOLD_OF_BOOK, SOA_STAGE.READ_BOOK, SOA_STAGE.SENT_TO_BARAEK, SOA_STAGE.FIND_STRAVEN]) {
+            expect(blackarmStep(at(stage))).toMatchObject({ kind: 'custom', name: 'ask the Tramp about the alley' });
+        }
+    });
+
     test('after the Tramp, Katrine is approached', () => {
         expect(blackarmStep(at(SOA_STAGE.TRAMP_TOLD)))
             .toMatchObject({ kind: 'custom', name: 'ask Katrine to join the Black Arm Gang' });

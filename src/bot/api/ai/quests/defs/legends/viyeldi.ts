@@ -252,6 +252,23 @@ export async function forgeHeartCrystal(log: (m: string) => void): Promise<boole
     return heldId(LQ_ID.HEART_CRYSTAL) > 0;
 }
 
+// Why: the furnace remembers the 3 sections, so a search of it once they are in makes another heart crystal.
+
+/** Take another heart crystal out of the lava furnace. */
+export async function reclaimHeartCrystal(log: (m: string) => void): Promise<boolean> {
+    if (!(await descendLedges(log))) {
+        return false;
+    }
+    return promptLoc({
+        name: LQ_LOC.FURNACE,
+        op: 'Search',
+        near: LQ_TILE.LAVA_FURNACE,
+        within: 8,
+        id: LQ_LOC_ID.FURNACE,
+        expect: () => heldId(LQ_ID.HEART_CRYSTAL) > 0
+    }, log);
+}
+
 /** Charge the heart on the dragon's eye, which is what makes it glow. */
 export async function chargeHeartCrystal(log: (m: string) => void): Promise<boolean> {
     if (heldId(LQ_ID.HEART_CRYSTAL_GLOW) > 0) {
