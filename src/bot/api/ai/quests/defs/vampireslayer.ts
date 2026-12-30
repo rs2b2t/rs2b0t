@@ -12,7 +12,7 @@ import { Npcs } from '../../../npcs/Npcs.js';
 import { Prayer } from '../../../prayer/Prayer.js';
 import { Traversal } from '../../../walking/Traversal.js';
 import { questRecord } from '../data/quests.js';
-import { bankedName as banked, hasName as held, heldName as heldCount, wornName as worn } from '../engine/snapshotItems.js';
+import { bankedId, bankedName as banked, hasName as held, heldId, heldName as heldCount, wornName as worn } from '../engine/snapshotItems.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { talkThrough, type NpcStop } from '../exec/primitives.js';
 import { GARLIC, MORGAN_STAIRS_TOP, takeGarlic } from '../exec/garlic.js';
@@ -63,6 +63,7 @@ const ITEM = {
     KEBAB: 'Kebab'
 } as const;
 
+const BEER_ID = 1917;
 const COUNT_DRAYNOR_ID = 757;
 const COFFIN_CLOSED_ID = 2614;
 
@@ -152,7 +153,7 @@ function scanBank(): QuestStep {
     return { kind: 'scanBank', bank: DRAYNOR_BANK };
 }
 
-function withdraw(items: { name: string; qty: number }[]): QuestStep {
+function withdraw(items: { name: string; id?: number; qty: number }[]): QuestStep {
     return { kind: 'withdraw', items, bank: DRAYNOR_BANK };
 }
 
@@ -228,13 +229,13 @@ async function leaveMorganUpper(log: (message: string) => void): Promise<boolean
 }
 
 async function buyBeer(log: (message: string) => void): Promise<boolean> {
-    if (Inventory.contains(ITEM.BEER)) return true;
+    if (Inventory.contains(BEER_ID)) return true;
     if (!(await Traversal.walkResilient(JOLLY_BOAR, { radius: 3, attempts: 3, timeoutMs: 180_000, log }))) {
         return false;
     }
-    const before = Inventory.count(ITEM.BEER);
+    const before = Inventory.count(BEER_ID);
     if (!(await talkThrough('Bartender', ["I'll have a beer please."], log))) return false;
-    return Execution.delayUntil(() => Inventory.count(ITEM.BEER) > before, 6000);
+    return Execution.delayUntil(() => Inventory.count(BEER_ID) > before, 6000);
 }
 
 async function eatFood(): Promise<boolean> {
@@ -385,9 +386,11 @@ function stageTwo(snap: QuestSnapshot, area: VampireSlayerArea): QuestStep {
         if (banked(snap, ITEM.STAKE) > 0) {
             return makeSpace(snap, 1) ?? withdraw([{ name: ITEM.STAKE, qty: 1 }]);
         }
-        if (held(snap, ITEM.BEER)) return talkTo(HARLOW_STAKE);
-        if (banked(snap, ITEM.BEER) > 0) {
-            return makeSpace(snap, 1) ?? withdraw([{ name: ITEM.BEER, qty: 1 }]);
+        const heldBeer = snap.invIds ? heldId(snap, BEER_ID) : heldCount(snap, ITEM.BEER);
+        if (heldBeer > 0) return talkTo(HARLOW_STAKE);
+        const bankedBeer = snap.bankIds ? bankedId(snap, BEER_ID) : banked(snap, ITEM.BEER);
+        if (bankedBeer > 0) {
+            return makeSpace(snap, 1) ?? withdraw([{ name: ITEM.BEER, id: BEER_ID, qty: 1 }]);
         }
         const coins = sourceCoins(snap);
         return coins ?? customStep('buy Dr Harlow a Beer', buyBeer);
@@ -494,6 +497,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
 
 export const vampireslayer: QuestModule = {
     record: questRecord('vampire'),
+    travelArea: tile => DRAYNOR_BANK.distanceTo(tile) <= 2 ? 'draynorBank' : 'unknown',
     pray: { protect: 'melee', potions: 2 },
     bank: DRAYNOR_BANK,
     grind: ['Count Draynor'],

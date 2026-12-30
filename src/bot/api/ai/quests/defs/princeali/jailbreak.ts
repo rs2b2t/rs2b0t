@@ -6,10 +6,10 @@ import { Reachability } from '../../../../../event/webwalk/geometry/Reachability
 import { Traversal } from '../../../../walking/Traversal.js';
 import { Locs } from '../../../../locs/Locs.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
-import { talkStrict } from '../../exec/primitives.js';
-import { driveUntil, heldId, settleScene } from '../../exec/prompts.js';
+import { gotoNpc, talkStrict } from '../../exec/primitives.js';
+import { driveUntil, settleScene, heldId } from '../../exec/prompts.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
-import { BARTENDER, JOE_BEER, NED_ROPE, PA_ITEM, PA_LOC, PA_NPC, PA_TILE } from './areas.js';
+import { BARTENDER, JOE_BEER, KELI_PRINT, NED_ROPE, PA_ITEM, PA_LOC, PA_NPC, PA_TILE } from './areas.js';
 import { DOOR_OUTSIDE, enterHouse, guardRations, needsCover, talkInHouse } from './guards.js';
 import { PRINCE_STAGE } from './journal.js';
 import { fromBank, held, heldItem, nedStep } from './supplies.js';
@@ -84,16 +84,16 @@ export function decideJailbreak(snap: QuestSnapshot): QuestStep {
         missingKit(snap)
         // Why: with Lady Keli in the cupboard every tick counts, she is back after 100, so food is drawn before the tie or not at all.
         ?? (stageOf(snap) === PRINCE_STAGE.GUARD_DRUNK ? guardRations(snap) : null)
-        ?? customStep('tie Lady Keli, unlock the cell and free the prince', log => breakOut(log, low))
+        ?? customStep('tie Lady Keli, unlock the cell and free the prince', log => breakOut(stageOf(snap), log, low))
     );
 }
 
-async function tieKeli(log: (m: string) => void, low: boolean): Promise<boolean> {
+async function tieKeli(stage: number, log: (m: string) => void, low: boolean): Promise<boolean> {
     if (!low) {
-        return ropeKeli(log, TIE_MS, false);
+        return ropeKeli(stage, log, TIE_MS, false);
     }
     for (let i = 0; i < LOW_TIE_TRIES && !EventSignal.pending(); i++) {
-        if (await ropeKeli(log, LOW_TIE_MS, true)) {
+        if (await ropeKeli(stage, log, LOW_TIE_MS, true)) {
             return true;
         }
         if (heldId(PA_ITEM.ROPE.id) === 0) {
@@ -103,8 +103,25 @@ async function tieKeli(log: (m: string) => void, low: boolean): Promise<boolean>
     return false;
 }
 
-async function ropeKeli(log: (m: string) => void, tieMs: number, low: boolean): Promise<boolean> {
-    const keli = Npcs.query().name(PA_NPC.KELI).within(KELI_BLOCK_RADIUS).nearest();
+async function ropeKeli(stage: number, log: (m: string) => void, tieMs: number, low: boolean): Promise<boolean> {
+    const find = () => Npcs.query().name(PA_NPC.KELI).within(KELI_BLOCK_RADIUS).nearest();
+    const here = Game.tile();
+    if (stage >= PRINCE_STAGE.TIED_KELI && (!here || PA_TILE.DOOR_STAND.distanceTo(here) > 6)) {
+        if (!(await Traversal.walkResilient(PA_TILE.DOOR_STAND, { radius: 2, attempts: 4, timeoutMs: 90_000, log }))) {
+            return false;
+        }
+        await settleScene();
+    }
+    let keli = find();
+    if (!keli && stage < PRINCE_STAGE.TIED_KELI) {
+        // Why: the cell door refuses everyone who has not tied her themself, so a Keli missing at this stage is out of view or on another player's rope.
+        await gotoNpc(KELI_PRINT, [], log);
+        keli = find();
+        if (!keli) {
+            log('tieKeli: Lady Keli did not come back to her hall');
+            return false;
+        }
+    }
     if (!keli) {
         return true;
     }
@@ -124,8 +141,7 @@ async function ropeKeli(log: (m: string) => void, tieMs: number, low: boolean): 
     if (!target || !(await rope.useOn(target))) {
         return false;
     }
-    const gone = (): boolean => Npcs.query().name(PA_NPC.KELI).within(KELI_BLOCK_RADIUS).nearest() === null;
-    return driveUntil(gone, [], log, tieMs);
+    return driveUntil(() => find() === null, [], log, tieMs);
 }
 
 function inCell(): boolean {
@@ -134,6 +150,10 @@ function inCell(): boolean {
 }
 
 async function unlockCell(log: (m: string) => void): Promise<boolean> {
+    const inCell = (): boolean => {
+        const here = Game.tile();
+        return here !== null && here.z <= PA_TILE.CELL.z && PA_TILE.CELL.distanceTo(here) <= 1;
+    };
     if (inCell()) {
         return true;
     }
@@ -153,11 +173,11 @@ async function unlockCell(log: (m: string) => void): Promise<boolean> {
     return Execution.delayUntil(inCell, 6000);
 }
 
-async function breakOut(log: (m: string) => void, low: boolean): Promise<boolean> {
+export async function breakOut(stage: number, log: (m: string) => void, low = false): Promise<boolean> {
     if (low && !inCell() && !(await enterHouse(log))) {
         return false;
     }
-    if (!(await tieKeli(log, low))) {
+    if (!(await tieKeli(stage, log, low))) {
         return false;
     }
     if (!(await unlockCell(log))) {

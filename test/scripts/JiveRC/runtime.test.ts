@@ -37,7 +37,7 @@ let noted: boolean;
 let deposits: string[];
 
 const item = (id: number, name: string, count = 1): InvItemSnapshot =>
-    ({ id, name, count, slot: 0, comId: 3214, ops: ['Drop'] });
+    ({ id, name, count, noted: [1437, 1455, 1463].includes(id), slot: 0, comId: 3214, ops: ['Drop'] });
 const task = (name: string): Task => bot.registered.find(t => t.constructor.name === name)!;
 const essence = (n: number): InvItemSnapshot[] => Array.from({ length: n }, (_, slot) => ({ ...item(1436, 'Rune essence'), slot }));
 
@@ -103,8 +103,9 @@ beforeEach(() => {
     });
     spyOn(Bank, 'isOpen').mockImplementation(() => bankOpen);
     spyOn(Bank, 'loaded').mockImplementation(() => bankOpen);
+    spyOn(Bank, 'backpackReady').mockImplementation(async () => bankOpen);
     spyOn(Bank, 'setNoteMode').mockImplementation(async value => { noted = value; });
-    spyOn(Bank, 'count').mockImplementation(name => name === 'Rune essence' ? 1000 : 0);
+    spyOn(Bank, 'countById').mockImplementation(id => id === 1436 ? 1000 : 0);
     spyOn(Bank, 'depositAllMatching').mockImplementation(async match => {
         pack = pack.filter(i => {
             if (!match(i.name!, i.id)) return true;
@@ -112,9 +113,9 @@ beforeEach(() => {
             return false;
         });
     });
-    spyOn(Bank, 'withdrawX').mockImplementation(async (name, count) => {
-        if (!bankOpen || name !== 'Rune essence') return false;
-        pack.push(...(noted ? [item(1437, name, count)] : essence(count)));
+    spyOn(Bank, 'withdrawX').mockImplementation(async (name, count, form) => {
+        if (!bankOpen || name !== 1436) return false;
+        pack.push(...(form === 'noted' ? [item(1437, 'Rune essence', count)] : essence(count)));
         pack.forEach((i, slot) => { i.slot = slot; });
         return true;
     });
@@ -135,10 +136,11 @@ async function start(mode = 'Master', stayInAltar = false, rune = 'Cosmic runes'
 test.each([
     ['Solo', 'Nature runes'], ['Solo', 'Law runes'], ['Master', 'Law runes'], ['Runner', 'Law runes']
 ])('%s on %s clears random-event junk from a full pack before resuming', async (mode, rune) => {
+    if (mode === 'Master') pack = [item(1458, 'Law talisman')];
     await start(mode, false, rune);
     const keep = [
         item(1437, 'Rune essence', 1000), item(995, 'Coins', 5000), item(1436, 'Rune essence'),
-        item(1, bot.cfg().talisman), item(2, bot.cfg().rune, 500), item(772, 'Dramen staff'),
+        item(bot.cfg().talismanId, bot.cfg().talisman), item(2, bot.cfg().rune, 500), item(772, 'Dramen staff'),
         item(6199, 'Strange box'), item(2528, 'Lamp'), item(2714, 'Casket'), item(1617, 'Uncut diamond')
     ];
     const junk = [item(1971, 'Kebab'), item(1917, 'Beer'), item(1969, 'Spinach roll'), item(464, 'Strange fruit'), item(405, 'Casket')];
@@ -161,6 +163,7 @@ test.each([
 
 test('a cosmic master starts at Runecrafting 27 and keeps its talisman and entry staff', async () => {
     spyOn(Skills, 'level').mockReturnValue(27);
+    pack = [item(1454, 'Cosmic talisman')];
     await start();
     expect(bot.cfg().rune).toBe('Cosmic rune');
     expect(bot.keepList(true)).toContain('cosmic talisman');
@@ -195,13 +198,14 @@ test('cosmic startup accepts the western bank path but rejects the Lumbridge cel
 
 test('the cosmic master enters from Zanaris instead of treating it as an altar', async () => {
     tile = RUINS;
-    pack = essence(25);
+    pack = [item(1454, 'Cosmic talisman'), ...essence(25)];
     await start();
     expect(task('EnterAltar').validate()).toBe(true);
 });
 
 test('an empty cosmic master waits at the ruins instead of trying to portal out of Zanaris', async () => {
     tile = RUINS;
+    pack = [item(1454, 'Cosmic talisman')];
     await start();
     expect(task('ExitTemple').validate()).toBe(false);
     expect(task('WaitForRunner').validate()).toBe(true);
@@ -393,10 +397,10 @@ test('solo crafts two full loads without partners and banks the product between 
 });
 
 test('solo withdraws a missing talisman before filling its inventory', async () => {
-    spyOn(Bank, 'count').mockImplementation(name => name === 'Cosmic talisman' ? 1 : name === 'Rune essence' ? 1000 : 0);
+    spyOn(Bank, 'countById').mockImplementation(id => id === 1454 ? 1 : id === 1436 ? 1000 : 0);
     spyOn(Bank, 'withdrawX').mockImplementation(async (name, count) => {
-        if (name === 'Cosmic talisman') { pack.push(item(1454, name)); return true; }
-        if (name === 'Rune essence') { pack.push(...essence(count)); return true; }
+        if (name === 1454) { pack.push(item(1454, 'Cosmic talisman')); return true; }
+        if (name === 1436) { pack.push(...essence(count)); return true; }
         return false;
     });
     await startSolo();
@@ -526,7 +530,7 @@ test.each(['talisman', 'essence', 'altar'])('delegated Law returns %s failure to
     tile = new Tile(3093, 3243, 0);
     const stop = spyOn(ScriptRunner, 'stop').mockImplementation(() => {});
     spyOn(Bank, 'openBooth').mockImplementation(async () => { bankOpen = true; return true; });
-    spyOn(Bank, 'count').mockReturnValue(0);
+    spyOn(Bank, 'countById').mockReturnValue(0);
     pack = failure === 'talisman' ? [] : [item(1458, 'Law talisman')];
     if (failure === 'altar') pack.push(...essence(27));
     const reasons: string[] = [];
@@ -538,6 +542,21 @@ test.each(['talisman', 'essence', 'altar'])('delegated Law returns %s failure to
         : failure === 'essence' ? 'JiveRC: out of Rune essence in the bank (three reads)'
             : 'JiveRC: the talisman didn\'t teleport into the altar']);
     expect(stop).not.toHaveBeenCalled();
+});
+
+test.each([
+    { banked: 300_000, settings: {}, expected: 1000 },
+    { banked: 420, settings: {}, expected: 420 },
+    { banked: 300_000, settings: { withdrawEss: 250 }, expected: 250 },
+    { banked: 300_000, settings: { withdrawEss: 0 }, expected: 300_000 }
+])('solo Nature restock with %o', async ({ banked, settings, expected }) => {
+    tile = new Tile(2655, 3283, 0);
+    pack = [item(1462, 'Nature talisman'), item(995, 'Coins', 10000)];
+    spyOn(Bank, 'openBooth').mockImplementation(async () => { bankOpen = true; return true; });
+    spyOn(Bank, 'countById').mockImplementation(id => id === 1436 ? banked : 0);
+    await startSolo('Nature runes', settings);
+    await step();
+    expect(Inventory.countById(1437)).toBe(expected);
 });
 
 test('solo Nature tops up coins without withdrawing a second stack of notes', async () => {
@@ -570,12 +589,13 @@ test('solo Nature frees a slot for its banked talisman when started with a full 
     tile = new Tile(2655, 3283, 0);
     pack = essence(28);
     spyOn(Bank, 'openBooth').mockImplementation(async () => { bankOpen = true; return true; });
-    spyOn(Bank, 'count').mockImplementation(name => name === 'Nature talisman' ? 1 : 10000);
-    spyOn(Bank, 'withdrawX').mockImplementation(async (name, count) => {
+    spyOn(Bank, 'count').mockReturnValue(10000);
+    spyOn(Bank, 'countById').mockImplementation(id => id === 1462 ? 1 : 10000);
+    spyOn(Bank, 'withdrawX').mockImplementation(async (name, count, form) => {
         if (Inventory.free() === 0) return false;
-        if (name === 'Nature talisman') pack.push(item(1462, name));
+        if (name === 1462) pack.push(item(1462, 'Nature talisman'));
         else if (name === 'Coins') pack.push(item(995, name, count));
-        else if (name === 'Rune essence') pack.push(...(noted ? [item(1437, name, count)] : essence(count)));
+        else if (name === 1436) pack.push(...(form === 'noted' ? [item(1437, 'Rune essence', count)] : essence(count)));
         else return false;
         return true;
     });
@@ -583,6 +603,114 @@ test('solo Nature frees a slot for its banked talisman when started with a full 
     await step();
     expect(Inventory.contains('Nature talisman')).toBe(true);
     expect(Inventory.countById(1436)).toBe(0);
-    expect(Inventory.countById(1437)).toBe(10000);
+    expect(Inventory.countById(1437)).toBe(1000);
+    expect(Bank.withdrawX).toHaveBeenCalledWith(1436, 1000, 'noted');
     expect(task('UnNoteEssence').validate()).toBe(true);
+});
+
+test('solo Nature exchanges a carried talisman note before heading to the altar', async () => {
+    tile = new Tile(2655, 3283, 0);
+    pack = [item(1463, 'Nature talisman'), item(1437, 'Rune essence', 500), item(995, 'Coins', 10000), ...essence(25)];
+    spyOn(Bank, 'openBooth').mockImplementation(async () => { bankOpen = true; return true; });
+    spyOn(Bank, 'countById').mockImplementation(id => id === 1462 && deposits.includes('Nature talisman') ? 1 : 0);
+    spyOn(Bank, 'withdrawX').mockImplementation(async name => {
+        if (name !== 1462 || noted || !deposits.includes('Nature talisman')) return false;
+        pack.push(item(1462, 'Nature talisman'));
+        return true;
+    });
+    await startSolo('Nature runes');
+    expect(await step()).toBe('BankRestock');
+    expect(Inventory.countById(1463)).toBe(0);
+    expect(Inventory.countById(1462)).toBe(1);
+    expect(Inventory.countById(1437)).toBe(500);
+    expect(walks).toEqual([]);
+});
+
+test('solo stays at the bank if the talisman lands noted', async () => {
+    tile = new Tile(2655, 3283, 0);
+    pack = [item(1437, 'Rune essence', 500), item(995, 'Coins', 10000)];
+    spyOn(Bank, 'openBooth').mockImplementation(async () => { bankOpen = true; return true; });
+    spyOn(Bank, 'countById').mockReturnValue(1);
+    spyOn(Bank, 'withdrawX').mockImplementation(async () => { pack.push(item(1463, 'Nature talisman')); return true; });
+    await startSolo('Nature runes');
+    expect(await step()).toBe('BankRestock');
+    expect(task('BankRestock').validate()).toBe(true);
+    expect(walks).toEqual([]);
+});
+
+test.each(['Master', 'Runner'])('%s rejects a noted-only talisman before traveling inside', async mode => {
+    tile = new Tile(2655, 3283, 0);
+    pack = [item(1463, 'Nature talisman'), ...essence(25)];
+    const reasons: string[] = [];
+    bot.bindFinish(reason => { reasons.push(reason); });
+    await start(mode, true, 'Nature runes');
+    expect(reasons[0]).toMatch(/unnoted Nature talisman/);
+    expect(walks).toEqual([]);
+});
+
+test('altar entry selects the usable talisman even when its note comes first', async () => {
+    pack = [item(1455, 'Cosmic talisman'), item(1454, 'Cosmic talisman'), ...essence(25)];
+    await startSolo();
+    expect(await step()).toBe('EnterAltar');
+    expect(bot.inTemple()).toBe(true);
+});
+
+test('master declines noted essence even when mixed into a craftable offer', async () => {
+    pack = [item(1454, 'Cosmic talisman')];
+    await start();
+    spyOn(Trade, 'active').mockReturnValue(true);
+    spyOn(Trade, 'onOfferScreen').mockReturnValue(true);
+    spyOn(Trade, 'onConfirmScreen').mockReturnValue(false);
+    spyOn(Trade, 'partner').mockReturnValue('partner');
+    spyOn(Trade, 'theirOffer').mockReturnValue([item(1437, 'Rune essence', 25), item(1436, 'Rune essence')]);
+    const accept = spyOn(Trade, 'accept').mockResolvedValue(true);
+    const decline = spyOn(Trade, 'decline').mockResolvedValue();
+    await step();
+    expect(accept).not.toHaveBeenCalled();
+    expect(decline).toHaveBeenCalledTimes(1);
+});
+
+test('a runner never drops a noted stack as litter', async () => {
+    pack = [item(1437, 'Rune essence', 500), { ...item(380, 'Lobster', 200), noted: true }];
+    await start('Runner', false, 'Nature runes');
+    expect(task('DropLitter').validate()).toBe(false);
+});
+
+test('a late bank side panel cannot make a carried talisman look missing', async () => {
+    const reasons: string[] = [];
+    bot.bindFinish(reason => { reasons.push(reason); });
+    spyOn(Bank, 'backpackReady').mockResolvedValue(false);
+    await startSolo();
+    await step();
+    expect(reasons).toEqual([]);
+    expect(Bank.withdrawX).not.toHaveBeenCalled();
+});
+
+test('solo waits for the deposited note to appear in bank stock', async () => {
+    const reasons: string[] = [];
+    bot.bindFinish(reason => { reasons.push(reason); });
+    pack = [item(1455, 'Cosmic talisman')];
+    spyOn(Bank, 'countById').mockImplementation(id => id === 1436 ? 1000 : 0);
+    await startSolo();
+    await step();
+    expect(deposits).toContain('Cosmic talisman');
+    expect(reasons).toEqual([]);
+    expect(task('BankRestock').validate()).toBe(true);
+});
+
+test('an outside master cannot travel without the correct talisman ID', async () => {
+    tile = new Tile(2655, 3283, 0);
+    pack = [item(9999, 'Nature talisman')];
+    const reasons: string[] = [];
+    bot.bindFinish(reason => { reasons.push(reason); });
+    await start('Master', false, 'Nature runes');
+    expect(reasons[0]).toMatch(/unnoted Nature talisman/);
+    expect(bot.registered).toHaveLength(0);
+});
+
+test('solo uses the real talisman ID when its name is unavailable', async () => {
+    pack = [{ ...item(1454, 'Cosmic talisman'), name: null }, ...essence(25)];
+    await startSolo();
+    expect(await step()).toBe('EnterAltar');
+    expect(bot.inTemple()).toBe(true);
 });

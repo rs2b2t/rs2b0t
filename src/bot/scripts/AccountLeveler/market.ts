@@ -10,8 +10,10 @@ import { Players } from '../../api/players/Players.js';
 import { namesMatch } from '../../api/trade/PartnerTrade.js';
 import { Trade, type TradeItem } from '../../api/trade/Trade.js';
 import { Traversal } from '../../api/walking/Traversal.js';
+import { WalkExecutor } from '../../event/webwalk/WalkExecutor.js';
 import { levelerTravelZones } from './travel.js';
-import { marketLotSize, marketOrderQuantity } from './marketLots.js';
+import { ScriptRunner } from '../../runtime/ScriptRunner.js';
+import { purchaseLotSize } from './marketLots.js';
 import { SHOPPING_RESERVE } from './shopping.js';
 import Tile from '../../geometry/Tile.js';
 
@@ -35,6 +37,7 @@ interface MarketRequest {
     world: number;
     reserve?: number;
     maxUnitPrice?: number;
+    onWalkInterrupted?: () => void;
     log?: (message: string) => void;
 }
 
@@ -75,14 +78,20 @@ export function atMarket(here = Game.tile()): boolean {
     return here !== null && SEERS_MARKET_STAND.distanceTo(here) <= 5;
 }
 
-async function fundQuote(price: number, reserve: number, log?: MarketRequest['log']): Promise<MarketMiss | undefined> {
+async function fundQuote(quote: MarketQuote, lotSize: number, reserve: number, log?: MarketRequest['log']): Promise<MarketMiss | { reorder: number } | undefined> {
+    const price = quote.quantity * quote.unit;
     if (!safe() || !atMarket() || Trade.active()) return 'retry';
     const held = Inventory.countById(COINS);
     if (held === price) return;
     if (!(await Bank.openNearest('Bank booth', 'Use-quickly', log))) return 'retry';
     try {
         if (!safe() || !atMarket()) return 'retry';
-        if (Bank.count('Coins') + held - reserve < price) return 'unavailable';
+        const available = Bank.count('Coins') + held - reserve;
+        if (available < price) {
+            log?.(`Seers Market quoted ${price} GP, only ${Math.max(0, available)} GP available`);
+            const lots = Math.floor(available / (quote.unit * lotSize));
+            return lots > 0 ? { reorder: lots * lotSize } : 'unavailable';
+        }
         if (held < price) {
             log?.(`Withdrawing ${price - held} coins at Seers bank for the quoted total of ${price}`);
             if (!(await Bank.withdrawX('Coins', price - held))) return 'retry';
@@ -179,10 +188,16 @@ async function openMarketOrder(item: string, wanted: number, lotSize: number, re
                 queuedBehind = '';
                 askAt = elapsed + 20_000;
             } else if (quote && ready && !queuedBehind && elapsed >= requestAt) {
-                const miss = await fundQuote(quote.quantity * quote.unit, reserve, log);
-                if (miss) return miss;
-                if (await Trade.request(MAKER)) requested = true;
-                requestAt = elapsed + 15_000;
+                const funding = await fundQuote(quote, lotSize, reserve, log);
+                if (typeof funding === 'string') return funding;
+                if (funding) {
+                    wanted = funding.reorder;
+                    quote = undefined;
+                    askAt = elapsed;
+                } else {
+                    if (await Trade.request(MAKER)) requested = true;
+                    requestAt = elapsed + 15_000;
+                }
             }
         }
         await Execution.delay(POLL_MS);
@@ -209,8 +224,9 @@ export async function buyMarketItem(request: MarketRequest & { id: number; quant
     if (!row) return 'retry';
     const item = displayName(catalog, id);
     const noted = catalog.notedOf.get(id);
-    const lotSize = request.exactQuantity ? request.quantity : marketLotSize(row.name, request.quantity);
-    const wanted = request.exactQuantity ? request.quantity : marketOrderQuantity(row.name, request.quantity);
+    const leveler = ScriptRunner.meta?.name === 'AccountLeveler' && ScriptRunner.ctx?.aborted === false;
+    const lotSize = request.exactQuantity && !leveler ? request.quantity : purchaseLotSize(row.name, request.quantity, leveler);
+    const wanted = Math.ceil(request.quantity / lotSize) * lotSize;
     const quantity = noted === undefined && !row.stackable ? Math.min(wanted, Inventory.free()) : wanted;
     if (quantity < lotSize) return 'unavailable';
     const ids = noted === undefined ? [id] : [id, noted];
@@ -218,8 +234,12 @@ export async function buyMarketItem(request: MarketRequest & { id: number; quant
     const before = held();
     if (Inventory.countById(COINS) !== 0) return 'retry';
     request.log?.(`Checking the price of ${quantity} ${item} at Seers bank`);
-    if (!(await Traversal.walkResilient(SEERS_MARKET_STAND, { radius: 3, attempts: 2, timeoutMs: 120_000, avoidZones: levelerTravelZones(), log: request.log })) || !safe()) return 'retry';
-    if (!atMarket()) return 'retry';
+    const arrived = await Traversal.walkResilient(SEERS_MARKET_STAND, {
+        radius: 3, attempts: 2, timeoutMs: 120_000, avoidZones: levelerTravelZones(), log: request.log,
+        interruptDuringEventHandling: !!request.onWalkInterrupted
+    });
+    if (!arrived && WalkExecutor.lastOutcome === 'interrupted') request.onWalkInterrupted?.();
+    if (!arrived || !safe() || !atMarket()) return 'retry';
     if (!Players.query().name(MAKER).within(5).first()) return 'unavailable';
     try {
         const order = await openMarketOrder(item, quantity, lotSize, request.reserve ?? SHOPPING_RESERVE, request.maxUnitPrice ?? Infinity, request.log);

@@ -1,9 +1,21 @@
 import { describe, expect, test } from 'bun:test';
 
-import { DS_ID, DS_NPC } from '#/bot/api/ai/quests/defs/dragonslayer/areas.js';
+import { reader, type WorldTile } from '#/bot/adapter/ClientAdapter.js';
+import { DS_ID, DS_LOC, DS_NPC } from '#/bot/api/ai/quests/defs/dragonslayer/areas.js';
 import { DRAGON_STAGE } from '#/bot/api/ai/quests/defs/dragonslayer/journal.js';
-import { decide, onCrandorSurface, sailAgainLeg } from '#/bot/api/ai/quests/defs/dragonslayer/index.js';
+import { decide, dragonslayer, onCrandorSurface, sailAgainLeg } from '#/bot/api/ai/quests/defs/dragonslayer/index.js';
+import { QuestEngine } from '#/bot/api/ai/quests/engine/QuestEngine.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import { QuestFood } from '#/bot/api/ai/quests/food.js';
+import { Banking } from '#/bot/api/bank/Banking.js';
+import { foodHealAmount } from '#/bot/api/combat/food.js';
+import { Equipment } from '#/bot/api/equipment/Equipment.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Sustain } from '#/bot/api/sustain/Sustain.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { Navigator } from '#/bot/event/webwalk/Navigator.js';
+import { Input } from '#/bot/input/Input.js';
+import { stubProps } from '../../../lib/stubSingletons.js';
 
 const DRAYNOR = { x: DS_NPC.NED.x, z: DS_NPC.NED.z, level: 0 };
 
@@ -77,6 +89,129 @@ describe('a map lost after the pieces were joined', () => {
     });
 });
 
+describe('Elvarg with the secret passage open', () => {
+    const lair = { x: 2853, z: 9636, level: 0 };
+    const exhausted = snap(DRAGON_STAGE.SAILED_TO_CRANDOR, ['secret-passage'],
+        [[995, 1000], [2347, 1], [1542, 1], [1275, 1]], [], {
+            tile: lair, freeSlots: 24, wornIds: new Set([1161, 1329, 1121, 1540, 1073]),
+            inv: new Map([['coins', 1000], ['hammer', 1], ['maze key', 1], ['rune pickaxe', 1]])
+        });
+
+    test.each(['opens', 'stays shut'])('after Elvarg, delays the bank search until the wall opens (wall %s)', async wall => {
+        const engine = new QuestEngine({
+            log() {}, verbose: () => false, foodItem: () => 'Shrimps', pickedIds: () => new Set(['dragon']),
+            skipPending: () => false, consumeSkip: () => false, consumeDeath: () => false, noteState() {}, finish() {}
+        });
+        const outside = { x: 2846, z: 9636, level: 0 };
+        let tile: WorldTile = DS_LOC.ELVARG_GATE_INSIDE;
+        let hp = 6;
+        let food = 6;
+        const changes = [-4, -2, 1, -4];
+        const probes: WorldTile[] = [];
+        const restore = [
+            stubProps(reader, {
+                worldTile: () => tile, inCombat: () => true, toLocal: () => ({ lx: 1, lz: 1 }),
+                locs: () => [{
+                    name: tile.x === 2847 ? 'Gate' : 'Wall', tile, distance: 0, ops: ['Open'], id: 1, typecode: 1
+                }]
+            }),
+            stubProps(Input, { interactLoc: () => {
+                if (tile.x === 2847) tile = outside;
+                else if (DS_LOC.CRANDOR_SECRET_DOOR.equals(tile) && wall === 'opens') tile = DS_LOC.SECRET_WALL_KARAMJA_STAND;
+                return true;
+            } }),
+            stubProps(Execution, { delayUntil: async check => check() }),
+            stubProps(Sustain, { hook: async () => {
+                if (!food || hp <= 0) return;
+                food--;
+                hp += foodHealAmount('Shrimps');
+            } }),
+            stubProps(Traversal, { walkTo: async to => { tile = to; return true; } }),
+            stubProps(Navigator, { findPath: async from => {
+                probes.push(from);
+                if (changes.length) {
+                    hp += changes.shift()!;
+                    return { ok: false, reason: 'path request timed out', expanded: 0 };
+                }
+                return { ok: true, cost: 500, expanded: 1, waypoints: [], hops: [] };
+            } }),
+            stubProps(Banking, { open: async () => hp > 0 })
+        ];
+        try {
+            if (wall === 'stays shut') {
+                expect(await dragonslayer.exit?.(() => {})).toBe(false);
+                expect(tile).toEqual(DS_LOC.CRANDOR_SECRET_DOOR);
+                return;
+            }
+            const banked = await engine['retreatToBank'](dragonslayer, 'dragon', []);
+            expect(changes).toHaveLength(0);
+            expect(hp).toBeGreaterThan(0);
+            expect(food).toBeLessThan(5);
+            expect(probes[0]).toEqual(DS_LOC.SECRET_WALL_KARAMJA_STAND);
+            expect(banked).toBe(true);
+        } finally {
+            restore.reverse().forEach(fn => fn());
+        }
+    });
+
+    test('out of food in combat, leaves through the gate and wall before withdrawing food', async () => {
+        let tile = lair;
+        const steps = [];
+        const restore = [
+            stubProps(QuestFood, { name: 'Trout' }),
+            stubProps(Equipment, { contains: () => true }),
+            stubProps(reader, {
+                worldTile: () => tile, inCombat: () => true, toLocal: () => ({ lx: 1, lz: 1 }),
+                locs: () => [{
+                    name: tile.x === 2847 ? 'Gate' : 'Wall', tile, distance: 0, ops: ['Open'], id: 1, typecode: 1
+                }]
+            }),
+            stubProps(Traversal, { walkResilient: async to => { tile = to; return true; } }),
+            stubProps(Input, { interactLoc: () => {
+                tile = tile.x === 2847 ? DS_LOC.ELVARG_GATE_STAND : DS_LOC.SECRET_WALL_KARAMJA_STAND;
+                return true;
+            } }),
+            stubProps(Execution, { delayTicks: async () => {}, delayUntil: async check => check() })
+        ];
+        try {
+            for (let i = 0; i < 2; i++) {
+                const step = decide({ ...exhausted, tile });
+                if (step.kind !== 'custom') throw new Error(step.kind);
+                steps.push([await step.run(() => {}), tile.x, tile.z]);
+            }
+            expect(steps).toEqual([[true, 2846, 9637], [true, 2836, 9599]]);
+            expect(decide({ ...exhausted, tile, bank: new Map([['trout', 30]]) }))
+                .toMatchObject({ kind: 'withdraw', items: [{ name: 'Trout', qty: 18 }] });
+        } finally {
+            restore.reverse().forEach(fn => fn());
+        }
+    });
+
+    test('a shielded player with food returns through the open wall without boat fare', () => {
+        const ready = snap(DRAGON_STAGE.SAILED_TO_CRANDOR, ['secret-passage'],
+            [[1542, 1], [379, 18], [2347, 1], [1275, 1]], [], {
+                tile: { x: 2836, z: 9599, level: 0 }, freeSlots: 7, wornIds: new Set([1161, 1329, 1121, 1540, 1073]),
+                inv: new Map([['maze key', 1], ['lobster', 18], ['hammer', 1], ['rune pickaxe', 1]])
+            });
+        expect(decide(ready)).toMatchObject({ kind: 'custom', name: 'kill Elvarg' });
+        expect(decide({ ...ready, wornIds: new Set<number>() })).toMatchObject({ kind: 'talk', stop: { npc: 'Duke Horacio' } });
+        expect(decide({ ...ready, tile: DRAYNOR })).toMatchObject({ kind: 'withdraw', items: [{ name: 'Coins', qty: 1100 }] });
+    });
+
+    test('does not re-enter from Karamja without food', () => {
+        const outside = { ...exhausted, tile: DS_LOC.SECRET_WALL_KARAMJA_STAND };
+        expect(decide({ ...outside, bankKnown: false }).kind).toBe('scanBank');
+        expect(decide(outside)).toMatchObject({ kind: 'wait', prepareFood: { count: 18 } });
+        expect(decide({ ...outside, bank: new Map([['lobster', 12]]) }))
+            .toMatchObject({ kind: 'withdraw', items: [{ name: 'Lobster', qty: 12 }] });
+    });
+
+    test('a remaining lobster keeps the fight active', () => {
+        expect(decide({ ...exhausted, inv: new Map([['lobster', 1]]), invIds: new Map([[379, 1]]) }))
+            .toMatchObject({ kind: 'custom', name: 'kill Elvarg' });
+    });
+});
+
 describe('stage 9 off Crandor with the secret wall shut', () => {
     const SAILED = DRAGON_STAGE.SAILED_TO_CRANDOR;
     const ready = { wornIds: new Set<number>([DS_ID.SHIELD]) };
@@ -87,7 +222,7 @@ describe('stage 9 off Crandor with the secret wall shut', () => {
     });
 
     test('with the passage found, the old route through the wall stands', () => {
-        const step = decide(snap(SAILED, ['secret-passage'], [], [], { ...ready, inv: new Map([['coins', 5000]]) }));
+        const step = decide(snap(SAILED, ['secret-passage'], [], [], { ...ready, inv: new Map([['coins', 5000], ['trout', 18]]) }));
         expect(step.kind === 'custom' && step.name).toBe('kill Elvarg');
     });
 
