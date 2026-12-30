@@ -1,4 +1,3 @@
-import { SHOP_DB } from '../../data/shopdb.js';
 import { marketLotSize } from './marketLots.js';
 import { purchaseBudget, supplyOffer } from './offers.js';
 import { requirementKey, stockOf, type ActivityPlan, type LevelerSnapshot, type Requirement } from './types.js';
@@ -43,8 +42,7 @@ export function runeReserveOrder(s: LevelerSnapshot, queue: readonly ActivityPla
             if (needs.length || cooldowns['rune-reserves:' + item] > s.now) continue;
             const count = marketLotSize(item, target - owned);
             const id = s.marketItem?.({ item, count });
-            const unit = SHOP_DB.magicguildshop.items.find(entry => entry.name === item)?.cost;
-            if (id !== undefined && unit && allowance >= unit * count) {
+            if (id !== undefined && allowance >= count) {
                 return { needs: [], budget: allowance, reserve: gold - allowance, market: { item, id, count } };
             }
             continue;

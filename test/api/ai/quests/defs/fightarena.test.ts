@@ -209,6 +209,22 @@ describe('Fight Arena decide', () => {
 });
 
 describe('Strike supplies before entering the arena', () => {
+    test('with the brew and no food, checks stock and leaves room to remove the disguise', () => {
+        const state = snap({
+            stage: FA_STAGE.SPOKEN_DRUNKGUARD, tile: FA_TILE.BARMAN, bankKnown: false,
+            wornIds: [FA_OBJ.HELMET, FA_OBJ.ARMOUR], invIds: [FA_OBJ.BREW]
+        });
+        expect(decide(state)).toMatchObject({ kind: 'scanBank', bank: FA_TILE.YANILLE_BANK });
+        state.bankKnown = true;
+        state.bankIds = new Map([[373, 5], [379, 4]]);
+        state.freeSlots = 6;
+        expect(decide(state)).toMatchObject({ kind: 'withdraw', items: [{ id: 373, qty: 4 }] });
+        state.invIds = new Map([[FA_OBJ.BREW, 1], [373, 4]]);
+        state.inv.set('swordfish', 4);
+        state.freeSlots = 2;
+        expect(name(decide(state))).toBe('custom:enter the arena building');
+    });
+
     test('an empty pack scans the bank before buying runes', () => {
         const state = snap({ stage: FA_STAGE.STARTED, bankKnown: false, tile: FA_TILE.YANILLE_BANK });
         state.inv.clear();
