@@ -1089,7 +1089,7 @@ export const CASES: readonly Case[] = [
         documentedIn: 'docs/how-to/market-prices.md',
         budgetMin: 10,
         env: { BUDGET_S: '600' },
-        note: 'one MarketMaker advertises only stock-backed sells and below-cap buys (18-22, buy-x, x-sell) and answers pc with stock and cap'
+        note: 'one MarketMaker advertises only stock-backed sells and below-cap buys (18-22, buy-na, na-sell) and answers pc with stock and cap'
     },
     {
         id: 'marketmaker-short-float-live',

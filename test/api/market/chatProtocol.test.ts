@@ -267,8 +267,8 @@ describe('formatting', () => {
     });
 
     test('price list marks one-sided quotes with x', () => {
-        expect(formatPriceList([{ name: 'Iron ore', buy: 18 }], 'both')).toEqual(['Iron ore 18-x']);
-        expect(formatPriceList([{ name: 'Iron ore', sell: 22 }], 'both')).toEqual(['Iron ore x-22']);
+        expect(formatPriceList([{ name: 'Iron ore', buy: 18 }], 'both')).toEqual(['Iron ore 18-na']);
+        expect(formatPriceList([{ name: 'Iron ore', sell: 22 }], 'both')).toEqual(['Iron ore na-22']);
         expect(formatPriceList([{ name: 'Iron ore', buy: 18, sell: 22 }], 'both')).toEqual(['Iron ore 18-22']);
     });
 

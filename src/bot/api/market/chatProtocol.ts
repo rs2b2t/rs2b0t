@@ -168,10 +168,10 @@ export function formatPriceList(
             return [`${e.name} ${formatGp(e.buy)}-${formatGp(e.sell)}`];
         }
         if (e.buy != null) {
-            return [`${e.name} ${formatGp(e.buy)}-x`];
+            return [`${e.name} ${formatGp(e.buy)}-na`];
         }
         if (e.sell != null) {
-            return [`${e.name} x-${formatGp(e.sell)}`];
+            return [`${e.name} na-${formatGp(e.sell)}`];
         }
         return [];
     });

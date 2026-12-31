@@ -665,14 +665,14 @@ test('advertising marks one-sided rows with x and omits ineligible sides', async
     bot['advertCycle'] = 0;
     bot['advertiseCursor'] = 0;
     bot.advertiseNow();
-    expect(said).toEqual(['Trading: Crystal key x-101, Rune full helm 100-x']);
+    expect(said).toEqual(['Trading: Crystal key na-101, Rune full helm 100-na']);
 
     state.bank.set(989, 50);
     await bot.refreshLedger();
     said.length = 0;
     bot['advertCycle'] = 0;
     bot.advertiseNow();
-    expect(said).toEqual(['Trading: Crystal key 100-101, Rune full helm 100-x']);
+    expect(said).toEqual(['Trading: Crystal key 100-101, Rune full helm 100-na']);
 });
 
 test('advertising also mentions the pc price check command', async () => {

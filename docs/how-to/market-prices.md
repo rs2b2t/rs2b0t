@@ -46,6 +46,6 @@ To return to saved prices, stop MarketMaker, uncheck **Dynamic pricing** in **Ed
 
 ## Stock-gated ads and price checks
 
-Advertisements show only sides the shop can trade: selling when stock is held, buying while below the stock cap. One-sided quotes use `18-x` or `x-22`. Customers can ask `pc iron ore` for the quote, current stock and stock cap.
+Advertisements show only sides the shop can trade: selling when stock is held, buying while below the stock cap. One-sided quotes use `18-na` or `na-22`. Customers can ask `pc iron ore` for the quote, current stock and stock cap.
 
 The live check runs `ENGINE_DIR=/path/to/engine bun e2e/marketmaker-features-live.ts --base http://localhost:8888`.

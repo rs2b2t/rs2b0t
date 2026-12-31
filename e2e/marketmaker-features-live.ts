@@ -134,7 +134,7 @@ try {
     const ad = await waitForLine(pageB, MAKER_A, /^trading:/i, 120_000);
     if (ad === null) fail(`no advertisement from ${MAKER_A}: ${(await logs(pageA)).slice(-10).join(' | ')}`);
     console.log(`${at()} advert: ${ad}`);
-    for (const want of ['iron ore 18-22', 'lobster 135-x', 'coal x-50', 'yew logs 288-352']) {
+    for (const want of ['iron ore 18-22', 'lobster 135-na', 'coal na-50', 'yew logs 288-352']) {
         assert(ad.toLowerCase().includes(want), `advert missing '${want}': ${ad}`);
     }
 
