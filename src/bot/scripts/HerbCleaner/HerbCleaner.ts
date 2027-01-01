@@ -100,10 +100,13 @@ export default class HerbCleaner extends TaskBot {
     }
 
     private refreshEligible(): void {
+        // Why: the pack and a Withdraw-All load are finite, so the highest tier the level allows is cleaned first.
         this.eligible = eligibleHerbs(
             Skills.level('herblore'),
             this.settings.list('herbs', [])
-        ).filter(h => !this.deniedKeys.has(h.key));
+        )
+            .filter(h => !this.deniedKeys.has(h.key))
+            .sort((a, b) => b.level - a.level);
     }
 
     setStatus(s: string): void {

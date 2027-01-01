@@ -22,11 +22,11 @@ export function herbByUnidId(id: number): HerbDef | null {
     return HERBS.find(h => h.unidId === id) ?? null;
 }
 
-// Why: the pack and a Withdraw-All load are finite, so the highest tier the level allows is cleaned first.
+// Why: the list comes back lowest-level first, so cheap identify XP precedes expensive.
 
-/** The herbs the player can clean this run, highest level first: those Herblore allows, restricted to `selected` when non-empty. */
+/** The herbs the player can clean this run: those Herblore allows, restricted to `selected` when non-empty. */
 export function eligibleHerbs(herbloreLevel: number, selected: readonly string[]): HerbDef[] {
-    return eligibleItems(HERBS, herbloreLevel, selected).sort((a, b) => b.level - a.level);
+    return eligibleItems(HERBS, herbloreLevel, selected);
 }
 
 /** Chat refusal from the engine when Herblore is below the herb's level, or the world is non-members. */
