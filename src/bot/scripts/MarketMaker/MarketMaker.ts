@@ -9,7 +9,7 @@ import { Inventory } from '../../api/inventory/Inventory.js';
 import { Trade } from '../../api/trade/Trade.js';
 import { Traversal } from '../../api/walking/Traversal.js';
 import { PriceBooks } from '../../api/market/bookStore.js';
-import { clientName, displayName, liveCatalog, notedId, unnotedId, type Catalog } from '../../api/market/catalog.js';
+import { clientName, displayName, liveCatalog, notedId, resolveByName, unnotedId, type Catalog } from '../../api/market/catalog.js';
 import {
     CHAT_LIMIT,
     formatAmbiguous,
@@ -17,6 +17,7 @@ import {
     formatPriceList,
     HELP_LINES,
     parseCommand,
+    PRICE_CHECK_LINE,
     truncateChat
 } from '../../api/market/chatProtocol.js';
 import { Ledger } from '../../api/market/ledger.js';
@@ -36,6 +37,7 @@ import { discoverPrices, learnedBook, SIGNAL_KEY, STALE_MS, type MarketSignals }
 import { Supervisor } from '../../runtime/Supervisor.js';
 import { SettingsStore, type SettingsSchema } from '../../runtime/Settings.js';
 import {
+    advertisedRows,
     advertiseDue,
     decideBeat,
     Desk,
@@ -51,10 +53,12 @@ import {
     settleRuns,
     freshChatLines,
     listedRows,
+    netWorth,
     RateLimiter,
     resolveQuote,
     tradeIsStalled,
     sideSignature,
+    worthChangePerHour,
     type Deal,
     type Window } from './marketMakerLogic.js';
 
@@ -105,7 +109,6 @@ const TRADE_GONE_MS = 3_000;
 const OPEN_WAIT_MS = 10_000;
 /** Backoff after a failed bank trip to prevent immediate revalidation. */
 const BANK_BACKOFF_MS = 30_000;
-
 export const MARKET_MAKER_SETTINGS: SettingsSchema = {
     priceBook: {
         type: 'string',
@@ -223,6 +226,7 @@ export default class MarketMaker extends TaskBot {
     private sortOwed = false;
     private advertiseCursor = 0;
     private advertCycle = 0;
+    private startWorth = 0;
 
     private status = 'starting';
     private startedAt = Date.now();
@@ -279,6 +283,7 @@ export default class MarketMaker extends TaskBot {
             ScriptRunner.fail('bank unreadable');
             return;
         }
+        this.startWorth = this.currentWorth();
         if (this.settings.bool('discoverPrices')) {
             this.baseBook = this.book;
             this.refreshPrices(true);
@@ -371,7 +376,10 @@ export default class MarketMaker extends TaskBot {
         const now = Date.now();
         for (const line of this.freshChat()) {
             const from = bareName(line.username);
-            if (from.length === 0 || sameName(from, me) || this.blocked(from)) {
+            if (from.length === 0 || sameName(from, me)) {
+                continue;
+            }
+            if (this.blocked(from)) {
                 continue;
             }
             if (line.type === TRADE_REQUEST_TYPE) {
@@ -578,6 +586,16 @@ export default class MarketMaker extends TaskBot {
         return Inventory.countById(this.coinId);
     }
 
+    currentWorth(): number {
+        const book = this.activeBook();
+        const cash = this.packCoins() + this.ledger.held(this.coinId);
+        return netWorth(book, cash, id => id === this.coinId ? 0 : this.ledger.held(id) + this.packCount(id));
+    }
+
+    startNetWorth(): number {
+        return this.startWorth;
+    }
+
     /** What the bot can hand over and pay with now: the pack, plus whatever is already on our own side. */
     // Why: an item in the offer has left the pack view, so counting the pack alone makes the bot appraise itself as empty the moment it puts something up, owe nothing, and wait out the window.
     deskState(): DeskState {
@@ -621,6 +639,9 @@ export default class MarketMaker extends TaskBot {
                 return;
             case 'selling':
                 this.listPrices('sell');
+                return;
+            case 'priceCheck':
+                this.priceCheck(cmd.query);
                 return;
             case 'help':
                 this.explain();
@@ -696,13 +717,51 @@ export default class MarketMaker extends TaskBot {
             this.say(empty === 'no-book' ? 'Nothing listed right now.' : 'I am out of stock right now.');
             return;
         }
-        const entries = rows.map(r => {
+        const advertised = new Map(advertisedRows({ book, stocked: id => this.stocked(id) }).map(r => [r.id, r]));
+        const entries = rows.flatMap(r => {
+            const shown = advertised.get(r.id);
+            if (!shown) return [];
             const { buy, sell } = resolvePrices(book, r);
-            return { name: displayName(this.cat, r.id), buy, sell };
+            return [{
+                name: displayName(this.cat, r.id),
+                buy: shown.buy !== undefined ? buy : null,
+                sell: shown.sell !== undefined ? sell : null
+            }];
         });
         for (const line of formatPriceList(entries, side)) {
             this.say(line);
         }
+    }
+
+    private priceCheck(query: string): void {
+        const book = this.activeBook();
+        const matches = resolveByName(this.cat, query).filter(item => {
+            const row = book.rows.find(entry => entry.id === item.id);
+            return row !== undefined && rowValid(book, row) && (row.buying || row.selling);
+        });
+        if (matches.length === 0) {
+            this.say(`I don't trade '${query}'.`);
+            return;
+        }
+        if (matches.length > 1) {
+            this.say(formatAmbiguous(matches.map(item => ({
+                id: item.id,
+                name: displayName(this.cat, item.id, item.name),
+                base: item.name,
+                word: this.cat.aliases.get(item.id)?.words[0] ?? null
+            }))));
+            return;
+        }
+        const item = matches[0]!;
+        const row = book.rows.find(entry => entry.id === item.id)!;
+        const { buy, sell } = resolvePrices(book, row);
+        const [quote] = formatPriceList([{
+            name: displayName(this.cat, item.id, item.name),
+            buy: row.buying ? buy : null,
+            sell: row.selling ? sell : null
+        }], 'both');
+        if (quote === undefined) return;
+        this.say(`${quote} stock: ${formatGp(this.stocked(item.id))} stock cap: ${formatGp(row.cap)}`);
     }
 
     private wantToBuy(from: string, want: number | 'all', query: string, qtyImplied: boolean): void {
@@ -923,25 +982,34 @@ export default class MarketMaker extends TaskBot {
 
     advertiseNow(): void {
         const book = this.activeBook();
-        const rows = book.rows.filter(r => rowValid(book, r) && (r.buying || r.selling));
+        const rows = advertisedRows({ book, stocked: id => this.stocked(id) });
         if (rows.length === 0) {
+            // Why: an empty advert must still consume its turn, or Advertise stays due every tick and
+            // starves Listen, leaving an expired unopened trade waiting forever.
+            this.lastAdvertiseAt = Date.now();
             return;
         }
         const slice: typeof rows = [];
         for (let i = 0; i < Math.min(ADVERTISE_ITEMS, rows.length); i++) {
-            slice.push(rows[(this.advertiseCursor + i) % rows.length]);
+            slice.push(rows[(this.advertiseCursor + i) % rows.length]!);
         }
         this.advertiseCursor = (this.advertiseCursor + slice.length) % rows.length;
 
         const entries = slice.map(r => {
-            const { buy, sell } = resolvePrices(book, r);
-            return { name: displayName(this.cat, r.id), buy, sell };
+            const row = book.rows.find(entry => entry.id === r.id)!;
+            const { buy, sell } = resolvePrices(book, row);
+            return {
+                name: displayName(this.cat, r.id),
+                buy: r.buy !== undefined ? buy : null,
+                sell: r.sell !== undefined ? sell : null
+            };
         });
         // Why: a price list alone never tells a passer-by how to trade at all, so every other line is the how-to.
         this.advertCycle++;
         if (this.advertCycle % 2 === 0) {
             this.say(HELP_LINES[0]);
             this.say(HELP_LINES[1]);
+            this.say(PRICE_CHECK_LINE);
         } else {
             const [first] = formatPriceList(entries, 'both');
             if (first !== undefined) {
@@ -1002,9 +1070,12 @@ export default class MarketMaker extends TaskBot {
         p.row(`Runtime: ${fmtDuration(mins)}`, `Book: ${this.book?.name ?? '-'}`, `Spread: ${this.book?.margin ?? 0}%`);
         p.row(`Sold: ${this.sold}`, `Bought: ${this.bought}`, `Refused: ${this.refused}`);
         p.row(`GP in: ${formatGp(this.gpIn)}`, `GP out: ${formatGp(this.gpOut)}`, `Net: ${t.net >= 0 ? '+' : ''}${formatGp(t.net)}`);
+        const worth = this.currentWorth();
+        const change = worthChangePerHour(this.startWorth, worth, Date.now() - this.startedAt);
+        const signed = (value: number): string => `${value >= 0 ? '+' : '-'}${formatGp(Math.abs(value))}`;
+        p.row(`Net worth: ${formatGp(worth)}`, `Change/hr: ${change === null ? '-' : signed(change)}`, `Deals: ${t.count}`);
         p.row(
-            `Per hour: ${mins > 1 ? `${formatGp(Math.round(t.net / (mins / 60)))}` : '-'}`,
-            `Deals: ${t.count}`,
+            `Per hour: ${mins > 1 ? signed(Math.round(t.net / (mins / 60))) : '-'}`,
             `Serving: ${w?.customer ?? 'nobody'}`
         );
         p.gap(2);

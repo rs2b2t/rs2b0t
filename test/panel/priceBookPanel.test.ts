@@ -610,3 +610,60 @@ describe('transferring books', () => {
         expect(PriceBooks.all()).toEqual(before);
     });
 });
+
+
+describe('value cap column', () => {
+    const valueText = (panel: PriceBookPanel, id: number): string =>
+        panel.root.querySelector(`[data-item="${id}"] [data-role="value-cap"]`)?.textContent ?? '';
+
+    test('shows n/a without a cap or buy price and updates from buy and cap edits', () => {
+        const panel = openPanel();
+        expect(panel.root.querySelector('.rs2b0t-pricebook-head')?.textContent).toContain('Value cap');
+        expect(panel.root.querySelector<HTMLButtonElement>('.rs2b0t-pricebook-head button[title="sort by value cap"]')).not.toBeNull();
+        expect(valueText(panel, 440)).toBe('n/a');
+
+        const cap = panel.root.querySelector<HTMLInputElement>('[data-item="440"] [data-role="cap"]')!;
+        cap.value = '500';
+        cap.dispatchEvent(new Event('change'));
+        expect(valueText(panel, 440)).toBe('45K');
+
+        const buy = panel.root.querySelector<HTMLInputElement>('[data-item="440"] [data-role="buy"]')!;
+        buy.value = '80';
+        buy.dispatchEvent(new Event('change'));
+        expect(valueText(panel, 440)).toBe('40K');
+
+        const zero = panel.root.querySelector<HTMLInputElement>('[data-item="440"] [data-role="buy"]')!;
+        zero.value = '0';
+        zero.dispatchEvent(new Event('change'));
+        expect(valueText(panel, 440)).toBe('n/a');
+
+        const clearBuy = panel.root.querySelector<HTMLButtonElement>('[data-item="440"] [data-action="clear-buy"]')!;
+        clearBuy.click();
+        expect(valueText(panel, 440)).toBe('45K');
+        panel.close();
+    });
+
+    test('is read-only text, not an editable control', () => {
+        const panel = openPanel();
+        const cell = panel.root.querySelector('[data-item="440"] [data-role="value-cap"]')!;
+        expect(cell.tagName).toBe('SPAN');
+        expect(cell.querySelector('input, button, select')).toBeNull();
+        panel.close();
+    });
+});
+
+
+
+test('value cap header sorts the rows', () => {
+    const panel = openPanel();
+    const rows = PriceBooks.byName('seers')!;
+    PriceBooks.save([{ ...rows, rows: rows.rows.map((row, i) => ({ ...row, cap: i % 2 === 0 ? 10 : 0, mid: (i + 1) * 10 })) }]);
+    panel.open('seers');
+    const button = panel.root.querySelector<HTMLButtonElement>('.rs2b0t-pricebook-head button[title="sort by value cap"]')!;
+    button.click();
+    const sorted = Array.from(panel.root.querySelectorAll<HTMLElement>('.rs2b0t-pricebook-row[data-item]'))
+        .map(row => Number(row.dataset.item));
+    expect(sorted.slice(0, 3)).toEqual([1127, 561, 440]);
+    expect(sorted.slice(3).every(id => panel.root.querySelector(`[data-item="${id}"] [data-role="value-cap"]`)?.textContent === 'n/a')).toBe(true);
+    panel.close();
+});

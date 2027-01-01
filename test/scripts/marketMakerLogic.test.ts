@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 
 import {
+    advertisedRows,
     advertiseDue,
     decideBeat,
     Desk,
+    netWorth,
+    worthChangePerHour,
     freshChatLines,
     listedRows,
     dealLine,
@@ -690,15 +693,11 @@ describe('listedRows', () => {
     const rows = (side: 'both' | 'buy' | 'sell', stock: Record<number, number>) =>
         listedRows({ book: BOOK, side, stocked: id => stock[id] ?? 0 });
 
-    test('a row the shop holds none of is not listed', () => {
-        expect(rows('both', { 440: 900 }).rows.map(r => r.id)).toEqual([440]);
-    });
-
-    // Why: the operator chose to gate the buy side too, so the shop stops advertising what it wants while empty.
-    test('the gate applies to the buy side as well as the sell side', () => {
-        expect(rows('buy', { 440: 900 }).rows.map(r => r.id)).toEqual([440]);
-        expect(rows('buy', { 1515: 12 }).rows.map(r => r.id)).toEqual([1515]);
-        expect(rows('buy', {}).rows).toEqual([]);
+    test('a selling row needs stock while a buying row needs cap room', () => {
+        expect(rows('both', { 440: 900 }).rows.map(r => r.id)).toEqual([440, 1515]);
+        expect(rows('buy', { 440: 900 }).rows.map(r => r.id)).toEqual([440, 1515]);
+        expect(rows('buy', { 440: 5_000, 1515: 2_000 }).rows.map(r => r.id)).toEqual([]);
+        expect(rows('sell', {}).rows).toEqual([]);
     });
 
     test('each side still filters on which way the row trades', () => {
@@ -710,13 +709,70 @@ describe('listedRows', () => {
 
     // Why: a shop that has sold out reads as broken unless it says so, and the two causes need different answers.
     test('an empty book and an empty shelf are told apart', () => {
-        expect(rows('both', {}).empty).toBe('no-stock');
+        expect(listedRows({ book: { ...BOOK, rows: [BOOK.rows[1]!] }, side: 'both', stocked: () => 2_000 }).empty).toBe('no-stock');
         expect(listedRows({ book: { ...BOOK, rows: [] }, side: 'both', stocked: () => 0 }).empty).toBe('no-book');
         expect(rows('both', { 440: 1 }).empty).toBeNull();
     });
 
     test('bank stock counts, so a row the shop would fetch is still listed', () => {
         expect(rows('sell', { 851: 40 }).rows.map(r => r.id)).toEqual([851]);
+    });
+});
+
+describe('advertisedRows', () => {
+    const BOOK: PriceBook = {
+        name: 'shelf',
+        margin: 20,
+        maxTradeValue: 500_000,
+        rows: [
+            { id: 440, mid: 20, cap: 1_000, buying: true, selling: true },
+            { id: 1515, mid: 320, cap: 2_000, buying: true, selling: false },
+            { id: 851, mid: 640, cap: 500, buying: false, selling: true }
+        ]
+    };
+    const rows = (stock: Record<number, number>) =>
+        advertisedRows({ book: BOOK, stocked: id => stock[id] ?? 0 });
+
+    test('in-stock rows advertise the sell side and below-cap rows advertise the buy side', () => {
+        expect(rows({ 440: 900 })).toEqual([
+            { id: 440, buy: 18, sell: 22 },
+            { id: 1515, buy: 288 }
+        ]);
+    });
+
+    test('at cap drops the buy side, and zero stock drops the sell side', () => {
+        expect(rows({ 440: 1_000 })).toEqual([
+            { id: 440, sell: 22 },
+            { id: 1515, buy: 288 }
+        ]);
+        expect(rows({ 440: 0 })).toEqual([
+            { id: 440, buy: 18 },
+            { id: 1515, buy: 288 }
+        ]);
+        expect(rows({})).toEqual([{ id: 440, buy: 18 }, { id: 1515, buy: 288 }]);
+    });
+});
+
+describe('net worth approximation', () => {
+    const BOOK: PriceBook = {
+        name: 'book',
+        margin: 20,
+        maxTradeValue: 1_000_000,
+        rows: [
+            { id: 440, mid: 20, cap: 1_000, buying: true, selling: true },
+            { id: 1515, mid: 320, cap: 2_000, buying: true, selling: true }
+        ]
+    };
+    test('sums cash and stock at mid', () => {
+        expect(netWorth(BOOK, 1_000, id => id === 440 ? 5 : id === 1515 ? 2 : 0)).toBe(1_740);
+        expect(netWorth(BOOK, 500, () => 0)).toBe(500);
+        expect(netWorth(BOOK, -10, id => id === 440 ? -4 : 0)).toBe(0);
+    });
+
+    test('change per hour uses elapsed wall clock and handles zero elapsed', () => {
+        expect(worthChangePerHour(1_000, 1_500, 30 * 60_000)).toBe(1_000);
+        expect(worthChangePerHour(1_500, 1_000, 2 * 3_600_000)).toBe(-250);
+        expect(worthChangePerHour(1_000, 2_000, 0)).toBeNull();
     });
 });
 

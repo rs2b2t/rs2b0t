@@ -2,7 +2,7 @@ import type { SellIntent } from '../../api/market/appraise.js';
 import { displayName, resolveByName, type Catalog } from '../../api/market/catalog.js';
 import type { Candidate } from '../../api/market/chatProtocol.js';
 import type { PriceBook, PriceRow } from '../../api/market/priceBook.js';
-import { rowValid, tradeRow } from '../../api/market/prices.js';
+import { resolvePrices, rowValid, tradeRow } from '../../api/market/prices.js';
 import { resolveSet, setVariants, type MarketSet } from '../../api/market/sets.js';
 import { salePrice, saleQuantity, saleStock } from '../../api/market/saleIntent.js';
 
@@ -437,11 +437,49 @@ export function listedRows(input: {
     const listed = book.rows.filter(
         r => rowValid(book, r) && (side === 'buy' ? r.buying : side === 'sell' ? r.selling : r.buying || r.selling)
     );
-    const rows = listed.filter(r => stocked(r.id) > 0);
+    const rows = listed.filter(r => {
+        const held = stocked(r.id);
+        if (side === 'buy') return r.buying && held < r.cap;
+        if (side === 'sell') return r.selling && held > 0;
+        return (r.buying && held < r.cap) || (r.selling && held > 0);
+    });
     if (rows.length > 0) {
         return { rows, empty: null };
     }
     return { rows, empty: listed.length === 0 ? 'no-book' : 'no-stock' };
+}
+
+/** Prices a row advertises, after applying the stock/cap gates for each side. */
+export function advertisedRows(input: {
+    book: PriceBook;
+    stocked: (id: number) => number;
+}): { id: number; buy?: number; sell?: number }[] {
+    const out: { id: number; buy?: number; sell?: number }[] = [];
+    for (const row of input.book.rows) {
+        if (!rowValid(input.book, row)) continue;
+        const held = input.stocked(row.id);
+        const { buy, sell } = resolvePrices(input.book, row);
+        const entry: { id: number; buy?: number; sell?: number } = { id: row.id };
+        if (row.buying && held < row.cap) entry.buy = buy;
+        if (row.selling && held > 0) entry.sell = sell;
+        if (entry.buy !== undefined || entry.sell !== undefined) out.push(entry);
+    }
+    return out;
+}
+
+/** Approximate liquidation value: carried and banked cash plus stock at book mid. */
+export function netWorth(book: PriceBook, cash: number, quantity: (id: number) => number): number {
+    let total = Math.max(0, Math.trunc(cash));
+    for (const row of book.rows) {
+        if (!Number.isSafeInteger(row.mid) || row.mid <= 0) continue;
+        const qty = Math.max(0, Math.trunc(quantity(row.id)));
+        if (qty > 0) total += row.mid * qty;
+    }
+    return total;
+}
+
+export function worthChangePerHour(start: number, current: number, elapsedMs: number): number | null {
+    return elapsedMs > 0 ? Math.round((current - start) * 3_600_000 / elapsedMs) : null;
 }
 
 /** One settled trade, kept so the paint can show what the shop has been doing. */

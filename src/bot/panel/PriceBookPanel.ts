@@ -6,7 +6,7 @@ import { CATEGORIES, shelves, type Category } from '../api/market/categories.js'
 import { el } from './dom.js';
 import { itemIconDataUrl } from './itemIcon.js';
 import { ItemIconRetry } from './ItemIconRetry.js';
-import { addRow, addRows, displayRows, dropRow, formatPrice, nextSort, parseAmount, parsePrice, pickerRows, setField, setMargin, setMaxTradeValue, setSide, viewRows, type DisplayRow, type SortDir, type SortKey } from './priceBookPanelLogic.js';
+import { addRow, addRows, displayRows, dropRow, formatPrice, nextSort, parseAmount, parsePrice, pickerRows, setField, setMargin, setMaxTradeValue, setSide, valueCap, viewRows, type DisplayRow, type SortDir, type SortKey } from './priceBookPanelLogic.js';
 
 const PICKER_LIMIT = 60;
 
@@ -594,6 +594,7 @@ export class PriceBookPanel {
             { label: 'Buy', key: 'buy' },
             { label: 'Sell', key: 'sell' },
             { label: 'Cap', key: 'cap' },
+            { label: 'Value cap', key: 'valueCap' },
             { label: 'B' },
             { label: 'S' },
             { label: '' }
@@ -708,6 +709,7 @@ export class PriceBookPanel {
         line.appendChild(this.priceCell(row, 'buy', row.pinnedBuy));
         line.appendChild(this.priceCell(row, 'sell', row.pinnedSell));
         line.appendChild(this.priceCell(row, 'cap'));
+        line.appendChild(this.valueCapCell(row));
 
         line.appendChild(this.sideToggle(row, 'buying'));
         line.appendChild(this.sideToggle(row, 'selling'));
@@ -755,6 +757,18 @@ export class PriceBookPanel {
                 }
             });
             cell.appendChild(clear);
+        }
+        return cell;
+    }
+
+    /** Read-only calculated column: buy price times stock cap, n/a when either is missing. */
+    private valueCapCell(row: DisplayRow): HTMLElement {
+        const cell = el('span', 'rs2b0t-pricebook-cell rs2b0t-pricebook-value-cap');
+        cell.dataset.role = 'value-cap';
+        const value = valueCap(row);
+        cell.textContent = value === null ? 'n/a' : formatPrice(value);
+        if (value !== null) {
+            cell.title = `${row.buy} x ${row.cap} = ${value}gp`;
         }
         return cell;
     }
