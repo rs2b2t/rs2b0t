@@ -211,7 +211,7 @@ function questAtBank(quest: QuestModule, slots: number, stock: InvItemSnapshot[]
     spyOn(Quests, 'status').mockImplementation(name => name === quest.record.name ? 'notStarted' : 'complete');
     if (quest.readProgress) spyOn(quest, 'readProgress').mockImplementation(async () => ({stage: 0, flags: new Set<string>()}));
     else if (quest.readStage) spyOn(quest, 'readStage').mockImplementation(async () => 0);
-    spyOn(Game, 'autoRetaliateOn').mockReturnValue(true);
+    spyOn(Game, 'autoRetaliateOn').mockReturnValue(quest.autoRetaliate !== false);
     spyOn(reader, 'varp').mockReturnValue(0);
     spyOn(reader, 'bankSnapshotReady').mockImplementation(() => state.bank.open);
     const rows = [{...item(995, 'Coins', 0), count: 817879}, ...stock, {...item(385, 'Shark', stock.length + 1), count: 37}];

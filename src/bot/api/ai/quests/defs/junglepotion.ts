@@ -313,6 +313,8 @@ export const junglepotion: QuestModule = {
     record: questRecord('junglepotion'),
     bank: ARDOUGNE_BANK,
     ownsInventory: true,
+    // Why: nothing here has to be killed, and the cave's Jogres open on anyone below combat 107; with the option on, an account that stands still beside one turns to fight its 60 hitpoints.
+    autoRetaliate: false,
     readProgress: readJungleProgress,
     decide
 };

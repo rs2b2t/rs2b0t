@@ -121,6 +121,19 @@ for (const id of ['blackknight', 'squire', 'arena', 'ball', 'horror']) {
     });
 }
 
+// Why: these three only walk past what attacks them, so an account too weak for a Jogre or a Head Thief must not turn to fight one.
+for (const id of ['junglepotion', 'drunkmonk', 'itexam']) {
+    test(`${id} walks past its attackers without fighting back, and the next quest gets retaliation again`, async () => {
+        const { state } = fixture();
+        state.retaliate = true;
+        expect(await prepareQuestRetaliation(defById(id)!, snap())).toBe(true);
+        expect(state.retaliate).toBe(false);
+        expect(await prepareQuestRetaliation(runemysteries, snap())).toBe(true);
+        expect(state.retaliate).toBe(true);
+        expect(state.toggles).toEqual([false, true]);
+    });
+}
+
 for (const [id, safe] of [
     ['grandtree', snap(2472, 9865)],
     ['crest', snap(3086, 9958)],
