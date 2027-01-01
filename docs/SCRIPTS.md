@@ -889,6 +889,7 @@ Select a potion to brew up to 14 per bank trip. The recipe determines both ingre
 | Setting | Type | Default | Notes |
 |---|---|---|---|
 | `potion` | string | `"Attack potion"` | Potion — one of: Attack potion (level 3), Antipoison (level 5), Strength potion (level 12), Restore potion (level 22), Energy potion (level 26), Defence potion (level 30), Agility potion (level 34), Prayer potion (level 38), Super attack (level 45), Superantipoison (level 48), Fishing potion (level 50), Super energy (level 52), Super strength (level 55), Weapon poison (level 60), Super restore (level 63), Super defence (level 66), Antifire potion (level 69), Ranging potion (level 72), Magic potion (level 76), Zamorak potion (level 78) |
+| `fastBank` | boolean | `true` | Instant bank leg |
 
 ### RoguesPurse
 

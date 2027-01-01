@@ -1,10 +1,11 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
-import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { actions, reader } from '#/bot/adapter/ClientAdapter.js';
 import { Bank } from '#/bot/api/bank/Bank.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
 import { Game } from '#/bot/api/game/Game.js';
 import { InvItem } from '#/bot/api/inventory/Inventory.js';
+import { Input } from '#/bot/input/Input.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { ChatDialog } from '#/bot/api/ui/dialogue/ChatDialog.js';
 import { Quests } from '#/bot/api/ui/questlog/Quests.js';
@@ -22,7 +23,7 @@ afterEach(() => {
     SettingsStore.clear('PotionMaker', 'potion');
 });
 
-async function fixture(settings: Record<string, unknown> = { potion: 'Attack potion' }) {
+async function fixture(settings: Record<string, unknown> = {}) {
     const state = { open: false, closeFails: 0, withdrawFails: 0, ready: true, stops: [] as string[], withdrawals: [] as number[] };
     const pack = new Map<number, number>();
     const pending: (() => void)[] = [];
@@ -35,6 +36,7 @@ async function fixture(settings: Record<string, unknown> = { potion: 'Attack pot
     spyOn(Game, 'tile').mockReturnValue({ x: 3253, z: 3420, level: 0 });
     spyOn(Skills, 'level').mockReturnValue(99);
     spyOn(Skills, 'xp').mockReturnValue(0);
+    const varp = spyOn(reader, 'varp').mockReturnValue(0);
     spyOn(reader, 'inventory').mockImplementation(() => [...pack]
         .flatMap(([id, count]) => Array<number>(count).fill(id))
         .map((id, slot) => ({ id, name: String(id), count: 1, slot, comId: 3214, ops: [] })));
@@ -82,10 +84,10 @@ async function fixture(settings: Record<string, unknown> = { potion: 'Attack pot
     spyOn(Execution, 'delayTicks').mockResolvedValue(undefined);
     spyOn(ScriptRunner, 'stop').mockImplementation(reason => { state.stops.push(reason); });
     const bot = new PotionMaker();
-    bot.settings = new SettingsBag(settings);
+    bot.settings = new SettingsBag({ potion: 'Attack potion', fastBank: false, ...settings });
     bot.bindLog(() => {});
     await bot.onStart();
-    return { bot, state, pack, stock, mix, bursts, limits };
+    return { bot, state, pack, stock, mix, bursts, limits, varp };
 }
 
 test('failed close after restocking is retried with a loaded pack', async () => {
@@ -434,11 +436,11 @@ test('finishes a stranded Kwuarm potion and banks the spare herbs when water run
 });
 
 test('the only saved choice is the potion, and Super energy brews from clean Avantoe', async () => {
-    expect(Object.keys(POTION_MAKER_SETTINGS)).toEqual(['potion']);
+    expect(Object.keys(POTION_MAKER_SETTINGS)).toEqual(['potion', 'fastBank']);
     expect(POTION_MAKER_SETTINGS.potion.options).toContain('Super energy');
     SettingsStore.save('PotionMaker', 'potion', 'Super energy');
     sessionStorage.clear();
-    const { bot, state, stock } = await fixture(SettingsStore.resolve('PotionMaker', POTION_MAKER_SETTINGS));
+    const { bot, state, stock } = await fixture({ ...SettingsStore.resolve('PotionMaker', POTION_MAKER_SETTINGS), fastBank: false });
     stock.set(261, 14);
     stock.set(2970, 14);
     for (let i = 0; i < 10 && !state.stops.length; i++) await bot.loop();
@@ -460,15 +462,137 @@ test('an old custom selection opens on the matching potion until a new choice is
     SettingsStore.save('PotionMaker', 'herb', 'Custom');
     SettingsStore.save('PotionMaker', 'herbCustom', 'ranarr');
     SettingsStore.save('PotionMaker', 'secondary', 'Snape grass');
-    expect(SettingsStore.resolve('PotionMaker', POTION_MAKER_SETTINGS)).toEqual({ potion: 'Prayer potion' });
+    expect(SettingsStore.resolve('PotionMaker', POTION_MAKER_SETTINGS)).toEqual({ potion: 'Prayer potion', fastBank: true });
     SettingsStore.save('PotionMaker', 'potion', 'Super energy');
-    expect(SettingsStore.resolve('PotionMaker', POTION_MAKER_SETTINGS)).toEqual({ potion: 'Super energy' });
+    expect(SettingsStore.resolve('PotionMaker', POTION_MAKER_SETTINGS)).toEqual({ potion: 'Super energy', fastBank: true });
     SettingsStore.clear('PotionMaker', 'potion');
-    expect(SettingsStore.resolve('PotionMaker', POTION_MAKER_SETTINGS)).toEqual({ potion: 'Attack potion' });
+    expect(SettingsStore.resolve('PotionMaker', POTION_MAKER_SETTINGS)).toEqual({ potion: 'Attack potion', fastBank: true });
 });
 
 test('child activities can still override the schema defaults with a known ingredient pair', async () => {
     const { bot } = await fixture({ potion: POTION_MAKER_SETTINGS.potion.default, herb: 'Toadflax', secondary: "Toad's legs" });
     expect(bot.herbDef()?.unfId).toBe(3002);
     expect(bot.secondaryDef()?.id).toBe(2152);
+});
+
+
+const X_OPS = ['Withdraw-1', 'Withdraw-5', 'Withdraw-10', 'Withdraw-All', 'Withdraw-X'];
+
+function bankRow(id: number, name: string, count: number, slot: number) {
+    return { id, name, count, slot, comId: 5382, ops: X_OPS };
+}
+
+function wireFastClicks(pack: Map<number, number>, take: number) {
+    spyOn(reader, 'countDialogOpen').mockReturnValue(true);
+    spyOn(actions, 'answerCountDialog').mockReturnValue(true);
+    spyOn(actions, 'closeModal').mockImplementation(() => true);
+    return spyOn(Input, 'invButton').mockImplementation((id, _slot, _comId, op) => {
+        if (op === 1) {
+            pack.clear();
+            return true;
+        }
+        if (op === 5) {
+            pack.set(id, (pack.get(id) ?? 0) + take);
+        }
+        return true;
+    });
+}
+
+test('the instant bank leg deposits the pack and takes vials and herbs in one pass', async () => {
+    const { bot, state, pack } = await fixture({ potion: 'Attack potion', fastBank: true });
+    spyOn(Bank, 'items').mockReturnValue([bankRow(VIAL, 'Vial of water', 28, 0), bankRow(GUAM, 'Guam leaf', 28, 1)]);
+    const side = [{ id: 89, name: 'Attack potion(3)', count: 14, slot: 0, comId: 3214, ops: ['Deposit-All'] }];
+    spyOn(reader, 'bankSideItems').mockReturnValue(side as never);
+    wireFastClicks(pack, 14);
+
+    await bot.loop();
+
+    expect(state.withdrawals).toEqual([]);
+    expect(pack.get(VIAL)).toBe(14);
+    expect(pack.get(GUAM)).toBe(14);
+    expect(state.stops).toEqual([]);
+});
+
+test('the instant bank leg takes a banked unfinished batch in one draw', async () => {
+    const { bot, state, pack } = await fixture({ potion: 'Attack potion', fastBank: true });
+    spyOn(Bank, 'items').mockReturnValue([bankRow(UNFINISHED, 'Unfinished potion', 14, 0)]);
+    spyOn(reader, 'bankSideItems').mockReturnValue([]);
+    wireFastClicks(pack, 14);
+
+    await bot.loop();
+
+    expect(state.withdrawals).toEqual([]);
+    expect(pack.get(UNFINISHED)).toBe(14);
+    expect(state.stops).toEqual([]);
+});
+
+test('a fast leg without a Withdraw-X op falls back to the confirmed restock', async () => {
+    const { bot, state, pack } = await fixture({ potion: 'Attack potion', fastBank: true });
+    spyOn(Bank, 'items').mockReturnValue([
+        { ...bankRow(VIAL, 'Vial of water', 28, 0), ops: ['Withdraw-1', 'Withdraw-5', 'Withdraw-10', 'Withdraw-All'] },
+        { ...bankRow(GUAM, 'Guam leaf', 28, 1), ops: ['Withdraw-1', 'Withdraw-5', 'Withdraw-10', 'Withdraw-All'] }
+    ]);
+    spyOn(reader, 'bankSideItems').mockReturnValue([]);
+
+    await bot.loop();
+
+    expect(state.withdrawals).toEqual([VIAL, GUAM]);
+    expect(pack.get(VIAL)).toBe(14);
+    expect(pack.get(GUAM)).toBe(14);
+});
+
+test('the instant secondary draw tops a partially stocked pack up to the batch target', async () => {
+    const { bot, state, pack } = await fixture({ potion: 'Attack potion', fastBank: true });
+    state.open = true;
+    pack.set(UNFINISHED, 14);
+    pack.set(EYE, 5);
+    spyOn(Bank, 'items').mockReturnValue([bankRow(EYE, 'Eye of newt', 28, 0)]);
+    spyOn(reader, 'countDialogOpen').mockReturnValue(true);
+    const answer = spyOn(actions, 'answerCountDialog').mockImplementation(count => {
+        expect(count).toBe(9);
+        pack.set(EYE, 14);
+        return true;
+    });
+    spyOn(actions, 'closeModal').mockImplementation(() => { state.open = false; return true; });
+    const click = spyOn(Input, 'invButton').mockReturnValue(true);
+
+    expect(await bot.fastSecondary()).toBe(true);
+
+    expect(click).toHaveBeenCalledWith(EYE, 0, 5382, 5);
+    expect(answer).toHaveBeenCalledWith(9);
+    expect(pack.get(EYE)).toBe(14);
+    expect(state.open).toBe(false);
+});
+
+test('fastSecondary requires the Withdraw-X count to increase', async () => {
+    const { bot, state, pack } = await fixture({ potion: 'Attack potion', fastBank: true });
+    state.open = true;
+    pack.set(UNFINISHED, 14);
+    pack.set(EYE, 5);
+    pack.set(VIAL, 9);
+    spyOn(Bank, 'items').mockReturnValue([bankRow(EYE, 'Eye of newt', 28, 0)]);
+    spyOn(reader, 'countDialogOpen').mockReturnValue(true);
+    spyOn(actions, 'answerCountDialog').mockReturnValue(true);
+    const close = spyOn(actions, 'closeModal').mockImplementation(() => { state.open = false; return true; });
+    const click = spyOn(Input, 'invButton').mockReturnValue(true);
+
+    expect(await bot.fastSecondary()).toBe(false);
+    expect(pack.get(EYE)).toBe(5);
+    expect(state.open).toBe(true);
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(close).not.toHaveBeenCalled();
+});
+
+test('fastSecondary checks unnoted bank mode before the direct click', async () => {
+    const { bot, state, pack, varp } = await fixture({ potion: 'Attack potion', fastBank: true });
+    state.open = true;
+    pack.set(UNFINISHED, 14);
+    spyOn(Bank, 'items').mockReturnValue([bankRow(EYE, 'Eye of newt', 28, 0)]);
+    varp.mockReturnValue(1);
+    const button = spyOn(actions, 'ifButton').mockReturnValue(false);
+    const click = spyOn(Input, 'invButton').mockReturnValue(true);
+
+    expect(await bot.fastSecondary()).toBe(false);
+    expect(button).toHaveBeenCalledWith(5387);
+    expect(click).not.toHaveBeenCalled();
 });
