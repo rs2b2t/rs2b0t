@@ -984,6 +984,9 @@ export default class MarketMaker extends TaskBot {
         const book = this.activeBook();
         const rows = advertisedRows({ book, stocked: id => this.stocked(id) });
         if (rows.length === 0) {
+            // Why: an empty advert must still consume its turn, or Advertise stays due every tick and
+            // starves Listen, leaving an expired unopened trade waiting forever.
+            this.lastAdvertiseAt = Date.now();
             return;
         }
         const slice: typeof rows = [];

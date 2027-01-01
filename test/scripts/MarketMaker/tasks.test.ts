@@ -651,7 +651,7 @@ test('Dynamic pricing defaults off, leaving saved book prices fixed', async () =
     }
 });
 
-test('advertising marks one-sided rows with x and omits ineligible sides', async () => {
+test('advertising marks one-sided rows with na and omits ineligible sides', async () => {
     const { bot, state } = await fixture({}, [[989, 100], [1163, 0]]);
     bot['book'] = {
         name: 'Keys', margin: 0, maxTradeValue: 1_000_000,
@@ -673,6 +673,20 @@ test('advertising marks one-sided rows with x and omits ineligible sides', async
     bot['advertCycle'] = 0;
     bot.advertiseNow();
     expect(said).toEqual(['Trading: Crystal key 100-101, Rune full helm 100-na']);
+});
+
+test('an empty advertisement still advances the timer so Listen clears expired windows', async () => {
+    const { bot, tick } = await fixture({ engagementTimeoutSeconds: 15 }, [[1163, 0]]);
+    bot['book'] = {
+        name: 'Keys', margin: 0, maxTradeValue: 1_000_000,
+        rows: [{ id: 1163, mid: 100, cap: 100, buying: false, selling: true }]
+    };
+    bot.counter().open('Alice', Date.now() - 30_000);
+    bot['lastAdvertiseAt'] = Date.now() - 120_000;
+    await tick();
+    expect(bot.advertiseIsDue()).toBe(false);
+    await tick();
+    expect(bot.counter().current()).toBeNull();
 });
 
 test('advertising also mentions the pc price check command', async () => {
