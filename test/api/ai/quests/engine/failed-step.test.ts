@@ -2495,7 +2495,7 @@ for (const { quest, stage, start, arrival, elapsed } of [
         quest.readProgress = () => stage === undefined ? undefined : { stage, flags: new Set<string>() };
         restores.push(() => { quest.readProgress = original; });
         const spies = [
-            spyOn(Game, 'autoRetaliateOn').mockImplementation(() => quest !== horror && (quest !== grandtree || here.level === 2)),
+            spyOn(Game, 'autoRetaliateOn').mockImplementation(() => quest.autoRetaliate !== false && (quest !== grandtree || here.level === 2)),
             spyOn(Game, 'tile').mockImplementation(() => here),
             spyOn(Quests, 'status').mockImplementation(name => name === quest.record.name ? 'inProgress' : 'complete'),
             spyOn(quest, 'decide').mockReturnValue({ kind: 'custom', name: 'travel', run: async () => {
