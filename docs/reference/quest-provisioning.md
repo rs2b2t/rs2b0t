@@ -67,6 +67,10 @@ Near the Ardougne bank and stall, Waterfall finishes stocking eight foods. Durin
 refills at three or fewer. Cake healing waits through eating cooldowns and verifies consumed
 portions; the hostile crate uses a bounded health target while the safe ledge requires full HP.
 
+An account east of White Wolf Mountain buys the eighteen puzzle runes at Betty's before it
+sails, at the start and after a death alike; her shop stands beside the ship. One that starts in
+the west buys them when it packs for the dungeon.
+
 ## The coin float
 
 `COIN_FLOAT` (1000) is walking-around money unless a module names another figure. The engine

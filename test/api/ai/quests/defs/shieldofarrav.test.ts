@@ -1,12 +1,13 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 
 import { QUESTS } from '#/bot/api/ai/quests/data/quests.js';
 import { QUEST_DEFS, defById } from '#/bot/api/ai/quests/defs/index.js';
 import { SOA_ID } from '#/bot/api/ai/quests/defs/shieldofarrav/areas.js';
-import { ArravConfig } from '#/bot/api/ai/quests/defs/shieldofarrav/config.js';
+import { ArravConfig, resolveGang } from '#/bot/api/ai/quests/defs/shieldofarrav/config.js';
 import { decide, resetGangCache, shieldofarrav } from '#/bot/api/ai/quests/defs/shieldofarrav/index.js';
 import { SOA_STAGE } from '#/bot/api/ai/quests/defs/shieldofarrav/journal.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
+import { Game } from '#/bot/api/game/Game.js';
 
 const VARROCK = { x: 3210, z: 3490, level: 0 };
 
@@ -200,6 +201,38 @@ describe('shield of arrav decide', () => {
             bankIds: new Map([[SOA_ID.CERTIFICATE, 1]])
         }));
         expect(step).toMatchObject({ kind: 'withdraw' });
+    });
+
+    // Why: King Roald tells anybody who has joined neither gang that the name on the certificate isn't theirs.
+    for (const [gang, stage, name] of [
+        ['phoenix', SOA_STAGE.NOT_STARTED, 'ask Reldo for a quest'],
+        ['phoenix', SOA_STAGE.KILL_JONNY, 'kill Jonny the beard for the report'],
+        ['blackarm', SOA_STAGE.TRAMP_TOLD, 'ask Katrine to join the Black Arm Gang']
+    ] as const) {
+        test(`a certificate is kept until the ${gang} path has joined its gang, stage ${stage}`, () => {
+            withGang(gang);
+            const certificate = new Map([[SOA_ID.CERTIFICATE, 1]]);
+            expect(decide(snap({ stage, invIds: certificate }))).toMatchObject({ kind: 'custom', name });
+            expect(decide(snap({ stage, bankIds: certificate }))).toMatchObject({ kind: 'custom', name });
+        });
+    }
+
+    test('chance leaves the gang to Phoenix when a certificate is all the help there is', () => {
+        const name = [...'abcdefgh'].find(candidate => resolveGang('random', candidate) === 'blackarm')!;
+        const named = spyOn(Game, 'myName').mockReturnValue(name);
+        const withCertificate = (stage: number) => snap({ stage, bankIds: new Map([[SOA_ID.CERTIFICATE, 1]]) });
+        try {
+            expect(decide(snap())).toMatchObject({ name: 'ask the Tramp about the alley' });
+            expect(decide(withCertificate(SOA_STAGE.NOT_STARTED))).toMatchObject({ name: 'ask Reldo for a quest' });
+            expect(decide(withCertificate(SOA_STAGE.TRAMP_TOLD))).toMatchObject({ name: 'ask Katrine to join the Black Arm Gang' });
+            ArravConfig.partner = 'Someone';
+            expect(decide(withCertificate(SOA_STAGE.NOT_STARTED))).toMatchObject({ name: 'ask the Tramp about the alley' });
+            ArravConfig.partner = '';
+            withGang('blackarm');
+            expect(decide(withCertificate(SOA_STAGE.NOT_STARTED))).toMatchObject({ name: 'ask the Tramp about the alley' });
+        } finally {
+            named.mockRestore();
+        }
     });
 
     test('a configured partner keeps the gang leg running', () => {

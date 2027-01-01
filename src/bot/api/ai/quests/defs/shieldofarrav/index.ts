@@ -26,6 +26,14 @@ function gang(): ArravGang {
     return cachedGang;
 }
 
+// Why: Katrine's task needs a key that only a Phoenix partner can hand over, and Phoenix takes an account that has nobody.
+function certificateAlone(snap: QuestSnapshot, stage: number): boolean {
+    return ArravConfig.gang === 'random'
+        && ArravConfig.partner.trim().length === 0
+        && stage < SOA_STAGE.TRAMP_TOLD
+        && certsHeld(snap) + certsBanked(snap) > 0;
+}
+
 /** Test seam: the gang is memoised for the process, and a test that changes the setting has to clear it. */
 export function resetGangCache(): void {
     cachedGang = null;
@@ -37,7 +45,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
 }
 
 function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
-    const mine = gang();
+    const mine = certificateAlone(snap, stage) ? 'phoenix' : gang();
     if (ArravConfig.awaitingReplacement) {
         return { kind: 'wait', cooperative: true, reason: ArravConfig.partner ? `waiting for ${ArravConfig.partner} to accept help` : 'waiting for a replacement to finish the certificate trade' };
     }

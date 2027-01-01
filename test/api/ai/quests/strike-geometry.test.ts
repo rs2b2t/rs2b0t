@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { ARENA_COVER, DEMON_COVER, EXPERIMENT_COVER, EXPERIMENT_TRAP } from '#/bot/api/ai/quests/strikeCombat.js';
+import { ARENA_COVER, ARENA_LURE, DEMON_COVER, EXPERIMENT_COVER, EXPERIMENT_TRAP, arenaDrawn } from '#/bot/api/ai/quests/strikeCombat.js';
 import { hasLineOfSightLocal } from '#/bot/event/webwalk/geometry/lineOfSight.js';
 import CollisionEngine from '#/bot/event/webwalk/rsmod/CollisionEngine.js';
 import { canTravel } from '#/bot/event/webwalk/rsmod/StepValidator.js';
@@ -41,7 +41,8 @@ describe.skipIf(!present)('quest Strike packed geometry', () => {
         const next = naive(collision, 0, src.x, src.z, dest.x, dest.z, size, size, 1, 1, 0, CollisionType.NORMAL)[0];
         const dx = Math.sign(((next >> 14) & 0x3fff) - src.x);
         const dz = Math.sign((next & 0x3fff) - src.z);
-        for (const [x, z] of [[dx, dz], [dx, 0], [0, dz]]) {
+        // Why: the engine's takeStep tries the diagonal for a body of one tile only.
+        for (const [x, z] of size === 1 ? [[dx, dz], [dx, 0], [0, dz]] : [[dx, 0], [0, dz]]) {
             if ((x || z) && canTravel(collision, 0, src.x, src.z, x, z, size, 0, CollisionType.NORMAL)) return { x: src.x + x, z: src.z + z };
         }
         return src;
@@ -56,6 +57,32 @@ describe.skipIf(!present)('quest Strike packed geometry', () => {
                 expect(Math.max(npc.x - ARENA_COVER.x, npc.z - ARENA_COVER.z, ARENA_COVER.z - npc.z - 1), `from ${x},${z} at ${npc.x},${npc.z}`).toBeGreaterThan(1);
             }
             expect(sight(ARENA_COVER, npc, 2)).toBe(true);
+        }
+    });
+    test('the lure brings a beast from anywhere on the floor round to the east of the rock', () => {
+        const beside = (npc: Point, at: Point) => Math.max(npc.x - at.x, at.x - npc.x - 1, npc.z - at.z, at.z - npc.z - 1) <= 1;
+        const floor = [{ x: 2606, z: 3160 }];
+        for (const at of floor) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const next = { x: at.x + dx!, z: at.z + dz! };
+            // The beasts stroll no farther than 15 tiles from their gates on 2607.
+            if (next.x < 2592 || next.x > 2606 || next.z < 3152 || next.z > 3170 || floor.some(tile => tile.x === next.x && tile.z === next.z)) continue;
+            if (canTravel(collision, 0, at.x, at.z, dx!, dz!, 2, 0, CollisionType.NORMAL)) floor.push(next);
+        }
+        expect(floor.length).toBeGreaterThan(150);
+        for (const start of floor) for (const pause of [0, 1, 2, 3]) {
+            let npc = start;
+            let at: Point = ARENA_COVER;
+            const tick = () => { if (!beside(npc, at)) npc = step(npc, at, 2); };
+            for (const [i, to] of [ARENA_LURE[1]!, ...ARENA_LURE].entries()) {
+                while (at.x !== to.x || at.z !== to.z) {
+                    for (let run = 0; run < 2; run++) at = { x: at.x + Math.sign(to.x - at.x), z: at.z + Math.sign(to.z - at.z) };
+                    tick();
+                }
+                for (let wait = 0; wait < (i === 1 ? 40 : pause) && !(i === 1 && arenaDrawn(npc)); wait++) tick();
+            }
+            for (let wait = 0; wait < 30; wait++) tick();
+            expect(beside(npc, ARENA_COVER), `from ${start.x},${start.z} it stands at ${npc.x},${npc.z}`).toBe(false);
+            expect(sight(ARENA_COVER, npc, 2), `from ${start.x},${start.z} it stands at ${npc.x},${npc.z}`).toBe(true);
         }
     });
     test('the demon cannot follow into the root passage', () => {

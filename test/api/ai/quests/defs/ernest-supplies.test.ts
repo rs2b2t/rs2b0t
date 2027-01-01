@@ -48,14 +48,38 @@ describe('Ernest kit()', () => {
         expect(kit(snap({ food: 6, bank: [['lobster', 40]] }))).toBeNull();
     });
 
-    // Why: nothing in the manor is aggressive and the quest is free, so the trip carries the spade and nothing to eat.
-    test('draws the spade and never the food, however much of it the bank holds', () => {
-        const step = kit(snap({ food: 1, invIds: [], bankIds: [[EC_ID.SPADE, 1]], bank: [['lobster', 40]] }));
-        expect(step?.kind).toBe('withdraw');
-        expect(step?.kind === 'withdraw' && step.items).toEqual([{ name: 'Spade', qty: 1, id: EC_ID.SPADE }]);
+    // Why: the undead trees at the front door and the closet skeleton go for any low-level account, and the engine draws no food for a quest that owns its inventory.
+    test('draws the spade and eight food in one visit', () => {
+        const step = kit(snap({ food: 0, invIds: [], bankIds: [[EC_ID.SPADE, 1]], bank: [['lobster', 40]] }));
+        expect(step?.kind === 'withdraw' && step.items).toEqual([
+            { name: 'Spade', qty: 1, id: EC_ID.SPADE },
+            { name: 'Lobster', qty: 8 }
+        ]);
     });
 
-    test('asks for nothing once the spade is held, however empty the pack is of food', () => {
-        expect(kit(snap({ food: 0, bank: [['lobster', 40]] }))).toBeNull();
+    test('draws food again when the last of it was eaten before the tube was out', () => {
+        const step = kit(snap({ food: 0, bank: [['lobster', 3]] }));
+        expect(step?.kind === 'withdraw' && step.items).toEqual([{ name: 'Lobster', qty: 3 }]);
+    });
+
+    test('one eaten fish does not send the account back to the bank', () => {
+        expect(kit(snap({ food: 7, bank: [['lobster', 40]] }))).toBeNull();
+    });
+
+    test('reads the bank once for food before it goes in without any', () => {
+        expect(kit(snap({ food: 0, bankKnown: false }))?.kind).toBe('scanBank');
+        expect(kit(snap({ food: 0 }))).toBeNull();
+    });
+
+    test('leaves room in a crowded pack for the key and the parts', () => {
+        const crowded = (freeSlots: number) => kit({ ...snap({ food: 0, bank: [['lobster', 40]] }), freeSlots });
+        expect(crowded(9)).toMatchObject({ items: [{ name: 'Lobster', qty: 2 }] });
+        expect(crowded(7)).toBeNull();
+    });
+
+    test('needs no more food once the tube is out of the closet', () => {
+        const tube: [number, number][] = [[EC_ID.SPADE, 1], [EC_ID.RUBBER_TUBE, 1]];
+        expect(kit(snap({ food: 0, invIds: tube, bank: [['lobster', 40]] }))).toBeNull();
+        expect(kit(snap({ food: 0, invIds: tube, bankKnown: false }))).toBeNull();
     });
 });

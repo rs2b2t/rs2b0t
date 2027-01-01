@@ -54,6 +54,8 @@ function decideStage(snap: QuestSnapshot, stage: number): QuestStep {
 }
 
 export const ernest: QuestModule = {
+    // Why: nothing here has to be killed, and with the option on an account that stands still for a bite fights whatever hits it and walks after it.
+    autoRetaliate: false,
     record: questRecord('haunted'),
     bank: EC_TILE.DRAYNOR_BANK,
     // Why: the record lists the 3 parts as acquirable, and the engine would call a gather fn, skipping decide(), while any is missing, fetching the oil can before Veronica is spoken to.

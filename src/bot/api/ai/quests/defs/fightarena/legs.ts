@@ -274,8 +274,6 @@ export async function fightWithRelease(
     return (await runFight(fight, log)) === 'won';
 }
 
-const FLEE_EAT_AT = 25;
-
 // Why: General Khazard is attacking throughout this, and auto-retaliate walks the character back off the route to swing at him.
 
 /** Leave the arena and the building while Khazard chases. */
@@ -287,9 +285,7 @@ export async function fleeArena(log: (m: string) => void): Promise<boolean> {
             await Prayer.set(PROTECT_MELEE, true);
         }
         if (pocketOf(Game.tile()) === 'arena') {
-            if (Skills.effective('hitpoints') <= Skills.level('hitpoints') - FLEE_EAT_AT) {
-                await Sustain.run();
-            }
+            await Sustain.run();
             if (!(await openLocById(FA_LOC.DOOR2, FA_TILE.DOOR2_INSIDE, log))) {
                 return false;
             }

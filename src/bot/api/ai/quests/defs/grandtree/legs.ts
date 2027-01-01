@@ -73,13 +73,29 @@ export async function startQuest(log: Log): Promise<boolean> {
 // Why: a chain that broke after the teleport also leaves you 1 tile east of the cell, so this leg never short-circuits on the goal state.
 // Why: a stage-70 pass that starts there walks back to Glough, who jails you again and runs the chain from the top.
 
+// Why: the King lets you out, says nothing for three ticks, and only his second page after that sets the stage; ending on "outside with no chat open" shut his talk in that silence, and Glough jailed you again.
+const FREED_QUIET_MS = 5_000;
+
+/** True once `outside` has held with no chat open for longer than the King's silence. */
+export function heardOut(outside: () => boolean, talking: () => boolean, now: () => number = () => performance.now()): () => boolean {
+    let quiet: number | null = null;
+    return () => {
+        if (!outside() || talking()) {
+            quiet = null;
+            return false;
+        }
+        quiet ??= now();
+        return now() - quiet >= FREED_QUIET_MS;
+    };
+}
+
 /** Confront Glough with his journal and get out of the cage. */
 export async function jailedByGlough(log: Log): Promise<boolean> {
-    const released = (): boolean => {
+    const outside = (): boolean => {
         const t = here();
-        return t !== null && t.level === 3 && t.z === GT_TILE.jail.z && t.x > GT_TILE.jail.x
-            && !ChatDialog.isOpen() && !ChatDialog.canContinue();
+        return t !== null && t.level === 3 && t.z === GT_TILE.jail.z && t.x > GT_TILE.jail.x;
     };
+    const released = heardOut(outside, () => ChatDialog.isOpen() || ChatDialog.canContinue());
     const inCell = (): boolean => {
         const t = here();
         return t !== null && t.level === 3 && GT_TILE.jail.distanceTo(t) === 0;

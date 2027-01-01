@@ -66,6 +66,9 @@ function of the current snapshot. Safespot fights, stealth routes, mining under
 attack, and escape routes declare their exceptions. Lost City enables retaliation
 for zombie axe collection and disables it for the Tree Spirit; Watchtower restores
 retaliation after its dragon-bone hunt so Gorad's dialogue-triggered fight works.
+A quest that only passes its attackers turns it off, as Ernest the Chicken and Waterfall
+do: with the option on, a character that stands still under attack, for a bite or a wait,
+starts to fight and walks after its attacker.
 
 The engine waits up to five game ticks for a changed setting to be confirmed.
 A rejected or unconfirmed change fails the step before its action runs. Custom

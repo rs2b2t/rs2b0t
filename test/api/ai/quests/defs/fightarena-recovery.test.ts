@@ -88,9 +88,10 @@ test('the ogre fight reaches cover and casts with a full pack and equipped arrow
     ].map(item => ({ ...item, comId: 1688, ops: ['Remove'] }));
     const removals: number[] = [];
     const casts: string[] = [];
-    npcs = () => casts.length < 2 ? [ogre] : [];
+    // Why: the first cast calls the ogre round to the rock, and the two after it are the fight.
+    npcs = () => casts.length < 3 ? [{ ...ogre, faceEntity: casts.length > 0 ? 32769 : -1 }] : [];
     restore.push(
-        stubProps(reader, { inventory: () => pack, equipment: () => worn }),
+        stubProps(reader, { inventory: () => pack, equipment: () => worn, selfSlot: () => 1 }),
         stubProps(Input, { invButton: id => { removals.push(id); return !Inventory.isFull(); } }),
         stubProps(Skills, { effective: () => 30 }),
         stubProps(Reachability, { lineOfSight: () => true }),
@@ -107,7 +108,7 @@ test('the ogre fight reaches cover and casts with a full pack and equipped arrow
     expect(won, log.join('\n')).toBe(true);
     expect(removals).toEqual([]);
     expect(here).toEqual(ARENA_COVER);
-    expect(casts).toEqual(['Fire Strike', 'Fire Strike']);
+    expect(casts).toEqual(['Fire Strike', 'Fire Strike', 'Fire Strike']);
 });
 
 test('a beast returning to its cage during a fight requests release instead of repeating the lure', async () => {
