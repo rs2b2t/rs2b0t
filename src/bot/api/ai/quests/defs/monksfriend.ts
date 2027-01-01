@@ -311,8 +311,10 @@ export const monksfriend: QuestModule = {
     record: questRecord('drunkmonk'),
     bank: ARDOUGNE_BANK,
     hops: HOPS,
-    // Why: the cave thieves are `huntmode=cowardly`, so at quest-ready stats nothing attacks; the float is traversal upkeep.
+    // Why: the cave thieves are `huntmode=cowardly`, so they leave an account above combat 52 alone; the food is for one they don't.
     food: 6,
+    // Why: nothing here has to be killed, and the Head Thief stands beside the blanket; with the option on, a low account that stands still there turns to fight him.
+    autoRetaliate: false,
     tools: [BLANKET.toLowerCase(), 'jug', 'logs', 'axe', 'coins'],
     readStage: readMonksFriendStage,
     decide

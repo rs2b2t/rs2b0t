@@ -345,6 +345,8 @@ export const digsite: QuestModule = {
     bank: DIG_TILE.VARROCK_BANK,
     // Why: 9 of the 10 items are stolen, panned, dug or mixed at the stage that needs them, which the engine's up-front provisioning can't express.
     ownsInventory: true,
+    // Why: nothing here has to be killed, and the skeletons around the stone tablet open on anyone below combat 51.
+    autoRetaliate: false,
     fullBankKeep: DIG_FULL_BANK_KEEP,
     fullBankFallback: { id: DIG_ID.ROPE, qty: ROPE_TARGET },
     fullBankTools: [DIG_ID.CHISEL, DIG_ID.PESTLE, DIG_ID.TINDERBOX],
