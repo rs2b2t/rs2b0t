@@ -35,6 +35,8 @@ const PRAYERS: Record<string, PrayerDef> = {
 
 export const PROTECT_FROM_MAGIC = 'Protect from Magic';
 
+export const PROTECT_FROM_MELEE = 'Protect from Melee';
+
 function def(name: string): PrayerDef | null {
     return PRAYERS[name.trim().toLowerCase()] ?? null;
 }
@@ -42,6 +44,12 @@ function def(name: string): PrayerDef | null {
 export function togglePrayer(name: string): boolean {
     const d = def(name);
     return !!d && actions.ifButton(d.com);
+}
+
+/** Press a prayer's button and return at once; the server's varp says a tick later whether it took. */
+export function pressPrayer(name: string): boolean {
+    const d = def(name);
+    return d !== null && actions.ifButton(d.com);
 }
 
 /**

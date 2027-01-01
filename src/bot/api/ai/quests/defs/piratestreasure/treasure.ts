@@ -1,14 +1,16 @@
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import { reader } from '../../../../../adapter/ClientAdapter.js';
 import { Execution } from '../../../../execution/Execution.js';
-import { Game } from '../../../../game/Game.js';
 import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
+import { runOpenFight } from '../../exec/openFight.js';
 import { driveChoice, promptLoc, settleScene, useOnLoc } from '../../exec/prompts.js';
+import type { FightStyle } from '../../fight/style.js';
 import { PT_ID, PT_LOC, PT_TILE } from './areas.js';
+import { GARDENER } from './supplies.js';
 
 const held = (id: number): number => Inventory.countById(id);
 
@@ -80,38 +82,25 @@ export async function readMessage(log: (m: string) => void): Promise<boolean> {
 
 const DUG = /you dig a hole in the ground/i;
 const GARDENER_RANGE = 10;
+/** Ticks for an account of level 1 with no weapon, and half as many again. */
+const GARDENER_TICKS = 500;
 
 /** Clear the gardener if he is inside the dig's refusal radius. */
-async function clearGardener(log: (m: string) => void): Promise<void> {
-    const near = () => Npcs.query().where(n => n.id === PT_ID.GARDENER).within(GARDENER_RANGE).nearest();
-    const first = near();
-    if (!first) {
+async function clearGardener(style: FightStyle, log: (m: string) => void): Promise<void> {
+    if (!Npcs.query().where(n => n.id === PT_ID.GARDENER).within(GARDENER_RANGE).nearest()) {
         log('no gardener within the dig radius');
         return;
     }
-    log(`gardener ${first.distance()} tiles off — clearing him before the dig`);
-    Game.setCombatStyle('strength');
-    for (let attempt = 0; attempt < 6; attempt++) {
-        const gardener = near();
-        if (!gardener) {
-            log('gardener down');
-            return;
-        }
-        await Sustain.run();
-        if (await gardener.interact('Attack')) {
-            await Execution.delayUntil(() => near() === null, 20_000);
-        } else {
-            await Execution.delayTicks(2);
-        }
+    if (!(await runOpenFight(GARDENER, style, { anchor: PT_TILE.DIG_SITE, radius: GARDENER_RANGE, guard: GARDENER_TICKS }, log))) {
+        log('the gardener would not go down, digging anyway');
     }
-    log('the gardener would not go down — digging anyway');
 }
 
 // Why: `dig.rs2` aborts on `npc_find(coord, falador_gardener, 10, 0)` and his `maxrange` keeps him permanently inside that radius, so he cannot be waited out.
 // Why: proximity is a hint that saves a wasted click; the dig message is the oracle and the pair is retried.
 
 /** Dig at the X in Falador park. */
-export async function digTreasure(log: (m: string) => void): Promise<boolean> {
+export async function digTreasure(style: FightStyle, log: (m: string) => void): Promise<boolean> {
     if (held(PT_ID.SPADE) === 0) {
         log('no spade in the pack — cannot dig');
         return false;
@@ -123,7 +112,7 @@ export async function digTreasure(log: (m: string) => void): Promise<boolean> {
             return false;
         }
         await settleScene();
-        await clearGardener(log);
+        await clearGardener(style, log);
         // Why: the attack walks you to the gardener and `spade.rs2` only fires within 1 tile of the X, so digging where the fight ended answers "Nothing interesting happens."
         if (!(await Traversal.walkResilient(PT_TILE.DIG_SITE, { radius: 0, attempts: 3, timeoutMs: 60_000, log }))) {
             log('could not get back onto the dig tile after the gardener');

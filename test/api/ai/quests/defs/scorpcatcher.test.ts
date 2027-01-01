@@ -94,6 +94,19 @@ describe('Scorpion Catcher decide', () => {
         expect(step.kind === 'withdraw' && step.items[0]?.id).toBe(SC_ID.DUSTY_KEY);
     });
 
+    test('an account the Jailer would beat packs Strike runes above ground, and carries on below it', () => {
+        const LOW = { attack: 20, strength: 20, defence: 20, hitpoints: 23, prayerLevel: 31, prayer: 31, magic: 13 };
+        const above = { ...snap({ invIds: [CAGE_ID.B] }), ...LOW };
+        above.inv = new Map([['shark', 5], ['antipoison(3)', 1]]);
+        above.tile = { x: 2884, z: 3398, level: 0 };
+        expect(decide(above)).toMatchObject({ kind: 'buy' });
+        expect(decide({ ...above, tile: { x: 2930, z: 9700, level: 0 } }).kind).toBe('custom');
+        const armed = { ...above, inv: new Map([...above.inv, ['mind rune', 100], ['air rune', 200], ['fire rune', 300]]) };
+        expect(decide(armed).kind).toBe('custom');
+        const keyed = { ...above, invIds: new Map([...above.invIds!, [SC_ID.JAIL_KEY, 1]]) };
+        expect(decide(keyed).kind).toBe('custom');
+    });
+
     test('below ground a banked dusty key is left, and Velrak gives another', () => {
         const below = snap({ invIds: [CAGE_ID.B], bankIds: [SC_ID.DUSTY_KEY] });
         below.tile = { x: 2930, z: 9690, level: 0 };

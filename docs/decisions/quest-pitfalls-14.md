@@ -26,10 +26,11 @@ cost either a read of the content scripts or a live run.
   catch → Tamayu → Tinsay → Tiadeche's manual is the only order that closes.
 - **Melee cannot kill the monkey while the quest is live.** `opnpc2,monkey` measures
   `~player_attackrange` and dodges anything at range 1, in silence apart from a chat
-  line. The kit is a bow from the start rather than a swap for one kill. Which bow is
-  free: `player_ranged_check_ammo` only asks whether the quiver holds the `arrows`
-  category, so every arrow fires from every bow, and the module draws the best bow the
-  account's Ranged level can wield out of whatever the bank holds.
+  line. Arrows and spells hit it, and it never strikes back. Which bow is free:
+  `player_ranged_check_ammo` only asks whether the quiver holds the `arrows` category, so
+  every arrow fires from every bow, and the module draws the best bow the account's
+  Ranged level can wield out of whatever the bank holds. An account with no such bow or
+  no arrows packs Strikes instead, 36 of them at Magic 1.
 - **Tamayu's spear test is a category test, and it re-runs on every hand-over.**
   `tbwt_tamayu` clears `received_acceptable_spear`, `received_poisoned_spear` and
   `received_kp_spear` at the top of each `oc_category(last_useitem) = weapon_spear`
@@ -38,10 +39,18 @@ cost either a read of the content scripts or a live run.
   with the Karambwan paste on it. Bronze sets no strength bit at any dose of poison, and
   a (p) spear cannot take the paste at all, `make_tbwt_poisoned_weapon` reads a
   `tbwt_weapon_poisoned` param that only the unpoisoned tiers carry.
-- **Nothing on Karamja sells a spear, and the Jogres drop one.** Their table is
-  `iron_spear` at 4 in 129 (and `bronze_spear` at 30, which is no use), and their patch
-  is already on this quest's route for the marinade bones. A bank with no spear in it is
-  a hunt of up to forty Jogres, not a park.
+- **Nothing on Karamja sells a spear, and two of its foes drop one.** A Jogre leaves an
+  `iron_spear` 4 times in 129 (and a `bronze_spear` 30 times, which is no use). The
+  level 28 Hobgoblins south of the Holy Lake leave an iron or a steel one 4 times in 128
+  with half the hitpoints and half the hit, so a bank with no spear in it is a hunt of
+  about thirty Hobgoblins, not a park.
+- **Those Hobgoblins hunt from the south shore.** Up to combat 56 an account that nets
+  Karambwanji at (2801, 3010) has them on it. The shoal at (2791, 3019) is netted from
+  the north shore with the lake between, and is nearer to the village and to Lubufu.
+- **Jogre bones are burnt out of the Jogres' reach.** The fire holds the account still
+  for up to fifty ticks, and eight Jogres hunt from two tiles there, so the bones are
+  carried to the river bank at (2909, 3059) first. It lies past the leash of all eight,
+  and an account that would lose to a Jogre by hand shoots one from the same tile.
 - **The agility potion is four doses, not one bottle.** `~set_tbwt_tamayu_agility_count`
   adds `$doses` per hand-over and the hunt needs four, so a (2) and a (2) do what a (4)
   does. Only the fourth writes "I have increased his agility" on the journal page, so a

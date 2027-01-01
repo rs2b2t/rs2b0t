@@ -8,6 +8,9 @@ import { Equipment } from '../../../../equipment/Equipment.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { questRecord } from '../../data/quests.js';
 import { heldId as held } from '../../engine/snapshotItems.js';
+import { rationStep, wearing } from '../../fight/plan.js';
+import { kitStep } from '../../kit.js';
+import { PROTECT_LEVEL } from '../../prayer.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { talkStrict } from '../../exec/primitives.js';
 import {
@@ -20,7 +23,8 @@ import {
     LUCIEN_START,
     pastSouthGate,
     ROOTS_WANTED,
-    WINELDA_STOP
+    WINELDA_STOP,
+    inTemple
 } from './areas.js';
 import {
     arrowsSecured,
@@ -34,7 +38,7 @@ import {
     wearFearPendant,
     wearingBoots
 } from './dungeon.js';
-import { fightFireWarrior, killLucien } from './fight.js';
+import { fightFireWarrior, killLucien, LUCIEN, warriorPlan } from './fight.js';
 import { IKOV_GEAR_NAMES, RANGED_ARMOUR_NAMES, rangedArmourStep } from './gear.js';
 import { IKOV_STAGE, readIkovStage } from './journal.js';
 import { heldOrBanked, HOB_ARRIVAL_RADIUS, restockStep, suppliesStep } from './supplies.js';
@@ -62,9 +66,8 @@ const IKOV_TOOLS = [
     ...IKOV_GEAR_NAMES
 ];
 
-/** Lobster target and refill threshold for the Fire Warrior leg. */
-const WARRIOR_FOOD = 8;
-const WARRIOR_FOOD_FLOOR = 2;
+/** Food drawn for the ice cavern once the pack is out of it. */
+const CAVERN_FOOD = 12;
 
 // Why: the lava bridge weighs the pack, and stackables are free, so the trim is about the non-stackables the surface legs leave behind, the yew shortbow (3lb) and the iron axe most of all.
 const BRIDGE_KEEP = ['coins', 'pendant', 'boots of lightness', 'ice arrows', 'lever', ...IKOV_FOODS.map(name => name.toLowerCase())];
@@ -162,8 +165,10 @@ function warriorStep(snap: QuestSnapshot): QuestStep {
         const withdraw = withdrawFor(snap, [{ ...bow, qty: 1 }]);
         if (withdraw) return withdraw;
     }
-    // Why: the ice-chest circuit is 4 minutes of damage that eats the engine's one-shot float, so the bot reaches the Fire Warrior's door on an empty pack unless this leg refills it.
-    const food = restockStep(snap, WARRIOR_FOOD, WARRIOR_FOOD_FLOOR);
+    const food = rationStep(wearing(snap, [bow.name]), warriorPlan(snap), IKOV_FOODS);
+    if (food?.kind === 'wait' && !food.prepareFood) {
+        return { ...food, reason: `${food.reason}; Protect from Magic stops all he does from Prayer ${PROTECT_LEVEL.magic}` };
+    }
     if (food) {
         return food;
     }
@@ -194,11 +199,10 @@ async function talkToWinelda(log: (m: string) => void): Promise<boolean> {
     return talkStrict(WINELDA_STOP.npc, WINELDA_STOP.prefer, log);
 }
 
-async function finishForArmadyl(log: (m: string) => void): Promise<boolean> {
-    if (!(await leaveTheFarSide(log))) {
-        return false;
-    }
-    return killLucien(log);
+// Why: he has 17 hitpoints, so an account that beats him as it stands walks past the bank its sword is in.
+function lucienStep(snap: QuestSnapshot): QuestStep {
+    const food = rationStep(snap, LUCIEN, IKOV_FOODS);
+    return food ? kitStep(snap) ?? food : customStep('banish Lucien', killLucien);
 }
 
 export function decide(snap: QuestSnapshot, fletchingLevel?: number): QuestStep {
@@ -216,7 +220,7 @@ export function decide(snap: QuestSnapshot, fletchingLevel?: number): QuestStep 
         return talkTo(LUCIEN_START);
     }
     if (stage >= IKOV_STAGE.HELPING_ARMADYL) {
-        return customStep('leave the temple and banish Lucien', finishForArmadyl);
+        return snap.tile && inTemple(snap.tile) ? customStep('leave the temple', leaveTheFarSide) : lucienStep(snap);
     }
 
     if (stage >= IKOV_STAGE.PAID_WINELDA) {
@@ -286,7 +290,7 @@ export function decide(snap: QuestSnapshot, fletchingLevel?: number): QuestStep 
             return customStep('unlock the south gate', unlockSouthGate);
         }
         // Why: past the lever the ice cavern needs no crossing, so this is the first leg that can wear anything, and 9 level-61 ice spiders stand on the circuit.
-        const armour = rangedArmourStep(snap);
+        const armour = rangedArmourStep(snap) ?? restockStep(snap, CAVERN_FOOD, 1);
         if (armour) {
             return armour;
         }
@@ -311,6 +315,7 @@ export const ikov: QuestModule = {
     // Why: Winelda's 20 unstackable roots plus coins and the pendant leave 7 slots for the float.
     food: 6,
     grind: ['Hobgoblin', 'Fire Warrior of Lesarkus', 'Lucien'],
+    pray: { protect: 'melee', optional: true },
     tools: IKOV_TOOLS,
     fullBankTools: snap => {
         if (snap.journal === 'notStarted') return FULL_BANK_TOOLS;

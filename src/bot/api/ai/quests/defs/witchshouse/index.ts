@@ -1,8 +1,8 @@
 import { customStep as custom, talkTo, waitForJournal, waitStep } from '../../engine/questSteps.js';
-import { prepareStrikes, STRIKE_CASTS, STRIKE_RUNES } from '../../strike.js';
+import { strikeCasts, STRIKE_RUNES, strikesFor, strikesLeft } from '../../strike.js';
 import { questRecord } from '../../data/quests.js';
 import { bankedId, heldId, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
-import { FALADOR_WEST_BANK, BOY, EXPERIMENT_NAMES, FIRE_STAVES, SHOP_GP, THESSALIA, WH_NAME, WH_OBJ, WYDIN, ZAFF, inGarden, inShed } from './areas.js';
+import { FALADOR_WEST_BANK, BOY, EXPERIMENT_NAMES, FIRE_STAVES, SHOP_GP, THESSALIA, WH_NAME, WH_OBJ, WYDIN, ZAFF, inGarden, inShed, EXPERIMENT_IDS } from './areas.js';
 import { fountainKey, killExperiment, takeBall, leaveGarden, WH_FOOD_RESERVE, WH_FOODS } from './garden.js';
 import { diaryWanted, dropStaleMagnet, fetchDiary, fetchMagnet, readDiary, takeDoorKey, unlockBackDoor } from './house.js';
 import { WH_STAGE, readWitchsHouseProgress } from './journal.js';
@@ -12,6 +12,7 @@ export { WH_OBJ, WH_TILE, inGarden, inShed } from './areas.js';
 export { DiaryState, resetDiaryState } from './house.js';
 
 const STAFF_GP = 2000;
+const FORMS = EXPERIMENT_IDS.map(npc => ({ npc }));
 const KEEP = ['door key', 'key', 'magnet', 'cheese', 'ball', 'diary', 'leather gloves', 'coins', ...STRIKE_RUNES, ...FIRE_STAVES.map(staff => staff.name.toLowerCase())];
 
 function fireStaff(snap: QuestSnapshot): QuestStep | null {
@@ -23,7 +24,7 @@ function fireStaff(snap: QuestSnapshot): QuestStep | null {
     const banked = usable.find(staff => bankedId(snap, staff.id) > 0);
     if (banked) return { kind: 'withdraw', items: [{ name: banked.name, id: banked.id, qty: 1 }], bank: FALADOR_WEST_BANK };
     const fireRunes = (snap.inv.get('fire rune') ?? 0) + (snap.bankKnown ? snap.bank?.get('fire rune') ?? 0 : 0);
-    if (fireRunes >= 3 * STRIKE_CASTS) return null;
+    if (fireRunes >= 3 * (strikeCasts(snap, FORMS) ?? Infinity)) return null;
     if (!snap.bankKnown) return { kind: 'scanBank', bank: FALADOR_WEST_BANK };
     const short = STAFF_GP - (snap.inv.get('coins') ?? 0);
     if (short > 0) {
@@ -50,7 +51,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (staff) return staff;
 
     if (stage < WH_STAGE.DEFEATED && !inGarden(snap.tile) && !inShed(snap.tile)) {
-        const runes = prepareStrikes(snap, KEEP, [...snap.worn]);
+        const runes = strikesFor(snap, FORMS, KEEP);
         if (runes) return runes;
     }
 
@@ -95,6 +96,9 @@ export function decide(snap: QuestSnapshot): QuestStep {
         return custom('lure the mouse and fit the magnet', unlockBackDoor);
     }
 
+    if ((inGarden(snap.tile) || inShed(snap.tile)) && !strikesLeft(snap)) {
+        return custom('leave the garden for more Strike runes', leaveGarden);
+    }
     if (heldId(snap, WH_OBJ.SHED_KEY) > 0 || inShed(snap.tile)) {
         return custom('unlock the shed and kill the experiment', killExperiment);
     }
@@ -126,9 +130,8 @@ export const witchshouse: QuestModule = {
     autoRetaliate: false,
     record: questRecord('ball'),
     bank: FALADOR_WEST_BANK,
-    pray: { protect: 'melee', potions: 2 },
     food: WH_FOOD_RESERVE,
-    foodReady: snap => (snap.progress?.stage ?? snap.stage ?? 0) >= WH_STAGE.DEFEATED || (fireStaff(snap) === null && prepareStrikes(snap, [], [...snap.worn]) === null),
+    foodReady: snap => (snap.progress?.stage ?? snap.stage ?? 0) >= WH_STAGE.DEFEATED || (fireStaff(snap) === null && strikesFor(snap, FORMS) === null),
     grind: [...EXPERIMENT_NAMES],
     tools: KEEP,
     readProgress: readWitchsHouseProgress,

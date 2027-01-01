@@ -14,6 +14,7 @@ import Tile from '../../../../geometry/Tile.js';
 import { questRecord } from '../data/quests.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import type { NpcStop } from '../exec/primitives.js';
+import { weaponStep } from '../kit.js';
 
 interface ImpBead {
     name: string;
@@ -88,7 +89,8 @@ const SEARCH_STEP_MIN = 8;
 const SEARCH_STEP_MAX = 20;
 /** Headings tried before giving up and returning to the stand. */
 const SEARCH_ROLLS = 6;
-const KILL_MS = 30_000;
+/** An imp costs a new account most of a minute; one that dies, teleports or turns to somebody else ends its fight sooner. */
+const KILL_MS = 120_000;
 const TAKE_MS = 6000;
 /** The strip-to-tower walk is cost 625 across 2 ship hops. */
 const FAR_WALK_MS = 420_000;
@@ -413,7 +415,9 @@ export function gatherBead(snap: QuestSnapshot): QuestStep {
             items: [{ name: 'Coins', qty: Math.min(COIN_RESERVE - coins, snap.bankCoins) }]
         };
     }
-    return customStep(`kill imps for ${missing.map(bead => bead.name).join(', ')}`, farmBeads);
+    // Why: a kill in fifty or so has the last bead, so the weapon comes along on the way out, and nobody turns back from the strip for it.
+    const weapon = onKaramja(snap.tile) || (snap.tile && inField(snap.tile)) ? null : weaponStep(snap);
+    return weapon ?? customStep(`kill imps for ${missing.map(bead => bead.name).join(', ')}`, farmBeads);
 }
 
 export function decide(snap: QuestSnapshot): QuestStep {

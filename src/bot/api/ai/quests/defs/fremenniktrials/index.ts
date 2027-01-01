@@ -3,6 +3,7 @@ import { Skills } from '../../../../skills/Skills.js';
 import { questRecord } from '../../data/quests.js';
 import { hasFlag, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
 import { ASKELADDEN, BRUNDT, FT_ID, FT_TILE, THORVALD } from './areas.js';
+import { PACKED_FOODS } from '../../food.js';
 import { bardStep } from './bard.js';
 import { draugenArea, hunterStep } from './hunter.js';
 import { merchantStep } from './merchant.js';
@@ -10,7 +11,8 @@ import { navigatorStep } from './navigator.js';
 import { revellerStep } from './reveller.js';
 import { seerStep } from './seer.js';
 import { FT_STAGE, readFremennikProgress } from './journal.js';
-import { PROTECT_MELEE_LEVEL, battlegroundStep, leaveLoftStep, warriorStep } from './warrior.js';
+import { PROTECT_LEVEL, sparedFrom } from '../../prayer.js';
+import { KOSCHEI_BY_FOOD, battlegroundStep, leaveLoftStep, warriorStep } from './warrior.js';
 
 export { parseFremennikJournal, readFremennikProgress, FT_STAGE } from './journal.js';
 export { riddleAnswer } from './seer.js';
@@ -73,11 +75,13 @@ function readiness(): string | null {
     if (gaps.length > 0) {
         return `The Fremennik Trials needs ${gaps.join(', ')}`;
     }
-    if (Skills.level('prayer') < PROTECT_MELEE_LEVEL) {
-        return `The Fremennik Trials wants Prayer ${PROTECT_MELEE_LEVEL} — Koschei's first three forms kill an unarmed character without Protect from Melee`;
+    if (Skills.level('prayer') < PROTECT_LEVEL.melee && !beatsKoschei()) {
+        return `The Fremennik Trials wants Prayer ${PROTECT_LEVEL.melee}, or Attack, Strength and Defence ${KOSCHEI_BY_FOOD} — Koschei's first three forms are fought unarmed`;
     }
     return 'The Fremennik Trials fights a level 69 Draugen and needs a raw shark — bank one, or the bot buys it from Rufus in Canifis';
 }
+
+const beatsKoschei = sparedFrom(KOSCHEI_BY_FOOD);
 
 export const fremenniktrials: QuestModule = {
     record: questRecord('viking'),
@@ -87,14 +91,14 @@ export const fremenniktrials: QuestModule = {
         if (ASKELADDEN([]).anchor.distanceTo(tile) <= 2) return 'askeladden';
         return draugenArea(tile);
     },
-    pray: { protect: 'melee', potions: 2 },
+    pray: { protect: 'melee', optional: beatsKoschei },
     bank: FT_TILE.SEERS_BANK,
     // Why: 2 trials are walked with an empty pack and one with a full combat kit, so the module owns every banking decision.
     ownsInventory: true,
     grind: ['The Draugen', 'Koschei the deathless'],
     tools: ['coins', 'knife', 'axe', 'tinderbox', 'raw shark'],
     fullBankTools: [590, FT_ID.KNIFE, 1351, FT_ID.CABBAGE, FT_ID.POTATO, FT_ID.ONION, FT_ID.RAW_SHARK],
-    sustain: { foods: ['Lobster', 'Swordfish', 'Tuna'], eatBelowHp: 0.5 },
+    sustain: { foods: PACKED_FOODS, eatBelowHp: 0.5 },
     readProgress: readFremennikProgress,
     warnReadiness: readiness,
     decide

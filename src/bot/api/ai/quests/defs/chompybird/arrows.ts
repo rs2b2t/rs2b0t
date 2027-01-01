@@ -1,16 +1,16 @@
 import { customStep, waitStep } from '../../engine/questSteps.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
-import { GroundItem, GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Locs } from '../../../../locs/Locs.js';
-import { Npcs } from '../../../../npcs/Npcs.js';
 import type Tile from '../../../../../geometry/Tile.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
-import { findSceneTarget, settleScene } from '../../exec/prompts.js';
-import { CB_ID, CB_LOC, CB_NAME, CB_NPC, CB_TILE } from './areas.js';
+import { findSceneTarget } from '../../exec/prompts.js';
+import { fightStyle } from '../../fight/style.js';
+import { CB_ID, CB_LOC, CB_NAME, CB_TILE } from './areas.js';
 import { ARROW_TARGET, heldId } from './supplies.js';
+import { killWolf, WOLF_FIGHT, wolfSupplies } from './wolves.js';
 
 const held = (id: number): number => Inventory.countById(id);
 
@@ -20,19 +20,6 @@ export async function walkTo(tile: Tile, radius: number, log: (m: string) => voi
         return true;
     }
     return Traversal.walkResilient(tile, { radius, attempts: 3, timeoutMs: 180_000, log });
-}
-
-const groundBones = (): GroundItem | null => GroundItems.query().name(CB_NAME.WOLF_BONES).within(14).nearest();
-
-async function takeBones(before: number): Promise<boolean> {
-    const bones = groundBones();
-    if (!bones) {
-        return false;
-    }
-    if (!(await bones.interact('Take'))) {
-        return false;
-    }
-    return Execution.delayUntil(() => held(CB_ID.WOLF_BONES) > before, 8000);
 }
 
 // Why: the achey trees stand in a loose grove, so the query is the search and the anchor is only where the walk starts.
@@ -52,41 +39,6 @@ async function chopAchey(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     return Execution.delayUntil(() => held(CB_ID.ACHEY_LOGS) > before, 40_000);
-}
-
-// Why: a wolf isn't aggressive to a quest-ready account, so you have to start the fight.
-
-/** Kill one wolf and pick its bones up. */
-async function killWolfForBones(log: (m: string) => void): Promise<boolean> {
-    const before = held(CB_ID.WOLF_BONES);
-    if (await takeBones(before)) {
-        return true;
-    }
-    if (!(await walkTo(CB_TILE.WOLVES, 6, log))) {
-        return false;
-    }
-    const wolf = await findSceneTarget(() => Npcs.query().name(CB_NPC.WOLF).action('Attack').within(14).nearest());
-    if (!wolf) {
-        log('no Wolf in reach of the Feldip pack');
-        return false;
-    }
-    const index = wolf.index;
-    if (!(await wolf.interact('Attack'))) {
-        return false;
-    }
-    if (!(await Execution.delayUntil(() => Game.inCombat(), 8000))) {
-        return false;
-    }
-    if (!(await Execution.delayUntil(() => !Npcs.all().some(n => n.index === index), 120_000))) {
-        log('the wolf outlasted its fight window');
-        return false;
-    }
-    await settleScene();
-    if (!(await takeBones(before))) {
-        log('the wolf left no bones in reach');
-        return false;
-    }
-    return true;
 }
 
 const useOn = (item: string, target: string, product: string): QuestStep =>
@@ -120,7 +72,7 @@ export function arrowStep(snap: QuestSnapshot): QuestStep | null {
     if (flighted > 0) {
         return bones > 0
             ? useOn(CB_NAME.CHISEL, CB_NAME.WOLF_BONES, CB_NAME.ARROWTIPS)
-            : customStep('kill a wolf for bones', killWolfForBones);
+            : wolfSupplies(snap) ?? customStep('kill a wolf for bones', log => killWolf(fightStyle(snap, WOLF_FIGHT), log));
     }
     // Why: flighting spends 4 feathers per shaft and caps at 6 arrows, so build the shafts up first; feathering 3 at a time wastes 12 of the 25 Fycie sells.
     const batch = Math.min(6, remaining);

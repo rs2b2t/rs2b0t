@@ -8,7 +8,6 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { findSceneTarget, driveUntil, heldId, settleScene } from '../../exec/prompts.js';
 import { TG_ITEM, TG_LOC, TG_TILE, inChestFloor, inKhazardHall, inLadderRoom, inStronghold } from './areas.js';
-import { clearCommander } from './combat.js';
 
 const CHEST_FLOOR_LADDER = new Tile(2503, 3253, 1);
 
@@ -84,10 +83,12 @@ export async function fireBallista(log: (m: string) => void): Promise<boolean> {
     return answerCoordinates(log);
 }
 
+// Why: a commander only swings once the wall or the chest sets it on the account, so the raid is run past them with auto-retaliate off and not fought through.
 async function climbCrumbledWall(log: (m: string) => void): Promise<boolean> {
     if (!(await Traversal.walkResilient(TG_TILE.WALL_STAND, { ...WALK, radius: 1, log }))) {
         return false;
     }
+    Game.setAutoRetaliate(false);
     const wall = await findSceneTarget(() => locById(TG_LOC.CRUMBLED_WALL, 4));
     if (!wall) {
         log(`no Crumbled wall at (${TG_TILE.WALL_STAND.x},${TG_TILE.WALL_STAND.z + 1})`);
@@ -104,7 +105,7 @@ async function climbCrumbledWall(log: (m: string) => void): Promise<boolean> {
         return false;
     }
     await settleScene();
-    return clearCommander(log);
+    return true;
 }
 
 // Why: the diagonal door is not a baked edge, so the last tile is a scene step the pathfinder never sees.
@@ -163,7 +164,7 @@ export async function takeTheOrb(log: (m: string) => void): Promise<boolean> {
     if (heldId(TG_ITEM.ORB.id) > 0) {
         return true;
     }
-    if (!(await reachChestFloor(log)) || !(await clearCommander(log))) {
+    if (!(await reachChestFloor(log))) {
         return false;
     }
     if (!(await Traversal.walkResilient(TG_TILE.CHEST_STAND, { ...WALK, log }))) {

@@ -15,6 +15,7 @@ import { questRecord } from '../data/quests.js';
 import { hasFlag, type QuestModule, type QuestProgress, type QuestSnapshot, type QuestStep } from '../engine/types.js';
 import { isUnderground, walkWithHops, type LadderHop, type NpcStop } from '../exec/primitives.js';
 import { driveUntil, heldId, settleScene, useOnLoc } from '../exec/prompts.js';
+import { PACKED_FOODS, roadRations } from '../food.js';
 
 type Colour = 'black' | 'red' | 'blue' | 'white';
 
@@ -81,6 +82,9 @@ const SECRET_WALL_STAND = new Tile(2576, 9631, 0);
 const WELL_STAND = new Tile(2611, 3254, 0);
 const BUCKET_SPAWN = new Tile(2616, 3255, 0);
 const BANK = new Tile(2655, 3283, 0);
+
+/** Hitpoints under which the two ogres that hunt by the red cog can kill an account that takes no food. */
+const OGRE_BAR = 20;
 
 // Why: `crossHops` picks the nearest stand by raw distance, and from the red cog that's the sealed blue-room ladder, which loops "unreachable" forever, so the cog-room ladders are left out.
 const HOPS: LadderHop[] = [
@@ -456,10 +460,14 @@ export function gatherWater(snap: QuestSnapshot): QuestStep {
     return { kind: 'useOn', item: BUCKET, targetKind: 'loc', target: 'Well', anchor: WELL_STAND, product: WATER };
 }
 
+// Why: the cog rooms are sealed, so the food comes out above ground.
+const rations = (snap: QuestSnapshot): QuestStep | null =>
+    snap.tile && isUnderground(snap.tile) ? null : roadRations(snap, BANK, OGRE_BAR);
+
 export function decide(snap: QuestSnapshot): QuestStep {
     const journal = journalStep(snap.journal);
     if (journal) return journal;
-    if (snap.journal === 'notStarted') { return talkTo(KOJO); }
+    if (snap.journal === 'notStarted') { return rations(snap) ?? talkTo(KOJO); }
 
     const progress = snap.progress;
     if (progress === undefined) { return waitStep('Clock Tower journal stage unavailable'); }
@@ -475,6 +483,9 @@ export function decide(snap: QuestSnapshot): QuestStep {
     const next = FETCH_ORDER.find(colour => !hasFlag(progress, `placed-${colour}`));
     if (next === undefined) { return talkTo(KOJO); }
 
+    const food = hasFlag(progress, 'placed-red') ? null : rations(snap);
+    if (food) { return food; }
+
     if (next === 'black' && !snap.inv.has(WATER.toLowerCase())) {
         return gatherWater(snap);
     }
@@ -485,6 +496,8 @@ export const clocktower: QuestModule = {
     record: questRecord('cog'),
     bank: BANK,
     hops: HOPS,
+    food: 0,
+    sustain: { foods: PACKED_FOODS, eatBelowHp: 0.5 },
     tools: ['cog', 'rat poison', 'bucket', 'bucket of water'],
     readProgress: readClockTowerProgress,
     decide

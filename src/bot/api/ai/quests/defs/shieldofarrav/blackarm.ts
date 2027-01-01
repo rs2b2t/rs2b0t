@@ -1,34 +1,30 @@
 import { customStep, waitStep } from '../../engine/questSteps.js';
 import { GameMessages } from '../../../../chatbox/gameMessages.js';
-import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Game } from '../../../../game/Game.js';
 import { GroundItems } from '../../../../grounditems/GroundItems.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
-import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
-import { Sustain } from '../../../../sustain/Sustain.js';
+import { Npcs } from '../../../../npcs/Npcs.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { Modals } from '../../../../ui/widgets/Modals.js';
 import type Tile from '../../../../../geometry/Tile.js';
 import { bankedId, heldId, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
+import { runOpenFight } from '../../exec/openFight.js';
 import { promptLoc, settleScene, useOnLoc } from '../../exec/prompts.js';
+import { styleNow, type FightStyle } from '../../fight/style.js';
 import { KATRINE_HANDIN, KATRINE_JOIN, SOA_ID, SOA_LOC, SOA_TILE, TRAMP, inStoreGround, inWeaponStore } from './areas.js';
+import { gangSupplies, WEAPONSMASTER, WEAPONSMASTER_NPC } from './fights.js';
 import { climb, enterBlackArmUpper, leaveBlackArmUpper, leaveWeaponStore, openContainer, walkAndTalk } from './hideout.js';
 import { SOA_STAGE } from './journal.js';
 import { modalSaid } from './state.js';
 
-const WEAPONSMASTER_NPC = 643;
-const KILL_MS = 90_000;
 /** `opobj3,phoenix_crossbow` refuses inside 10 tiles of the Weaponsmaster, gang member or not. */
 const MASTER_BLOCK = 10;
+const MASTER_TICKS = 900;
 
 // Why: the cupboard's lines land as a main modal from `~objbox` / `~mesbox`; the door's "You unlock" is a plain mes and reaches the chat.
 const CUPBOARD_BARE = /the cupboard is bare/i;
 const UNLOCKED = /you unlock the door/i;
-
-function weaponsmaster(): Npc | null {
-    return Npcs.query().where(n => n.id === WEAPONSMASTER_NPC).nearest();
-}
 
 /** Unlock the store with the key use-on; plain Open always reports it locked. */
 async function unlockStore(log: (m: string) => void): Promise<boolean> {
@@ -55,30 +51,10 @@ async function unlockStore(log: (m: string) => void): Promise<boolean> {
 }
 
 /** Not aggressive, so nothing happens until we attack; his respawn is 700 ticks, which covers both takes. */
-async function clearWeaponsmaster(log: (m: string) => void): Promise<boolean> {
-    const target = weaponsmaster();
-    if (!target || target.distance() > MASTER_BLOCK) {
-        return true;
-    }
-    Game.setCombatStyle('strength');
-    if (!(await target.interact('Attack'))) {
-        return false;
-    }
-    const deadline = performance.now() + KILL_MS;
-    while (performance.now() < deadline) {
-        await Sustain.run();
-        if (EventSignal.pending()) {
-            return false;
-        }
-        const live = weaponsmaster();
-        if (!live || live.distance() > MASTER_BLOCK) {
-            log('the Weaponsmaster is down');
-            return true;
-        }
-        await Execution.delayTicks(1);
-    }
-    log(`the Weaponsmaster outlived ${KILL_MS / 1000}s of combat`);
-    return false;
+async function clearWeaponsmaster(style: FightStyle, log: (m: string) => void): Promise<boolean> {
+    const target = Npcs.query().where(n => n.id === WEAPONSMASTER_NPC).nearest();
+    return !target || target.distance() > MASTER_BLOCK
+        || runOpenFight(WEAPONSMASTER, style, { anchor: SOA_TILE.STORE_LADDER_TOP, radius: MASTER_BLOCK, guard: MASTER_TICKS }, log);
 }
 
 async function takeCrossbow(spawn: Tile, log: (m: string) => void): Promise<boolean> {
@@ -99,7 +75,7 @@ async function takeCrossbow(spawn: Tile, log: (m: string) => void): Promise<bool
     return Inventory.countById(SOA_ID.CROSSBOW) > before;
 }
 
-export async function raidWeaponStore(log: (m: string) => void): Promise<boolean> {
+export async function raidWeaponStore(log: (m: string) => void, style: FightStyle = 'melee'): Promise<boolean> {
     if (Inventory.countById(SOA_ID.CROSSBOW) >= 2) {
         return leaveWeaponStore(log);
     }
@@ -111,7 +87,7 @@ export async function raidWeaponStore(log: (m: string) => void): Promise<boolean
             return false;
         }
     }
-    if (!(await clearWeaponsmaster(log))) {
+    if (!(await clearWeaponsmaster(style, log))) {
         return false;
     }
     for (const spawn of [SOA_TILE.CROSSBOW_WEST, SOA_TILE.CROSSBOW_EAST]) {
@@ -122,7 +98,7 @@ export async function raidWeaponStore(log: (m: string) => void): Promise<boolean
             // Why: one spawn may still be on its 100-tick respawn, so this is a retry.
             log(`crossbow at (${spawn.x},${spawn.z}) not taken this pass`);
         }
-        await clearWeaponsmaster(log);
+        await clearWeaponsmaster(style, log);
     }
     if (Inventory.countById(SOA_ID.CROSSBOW) < 2) {
         return false;
@@ -194,7 +170,8 @@ export function blackarmStep(snap: QuestSnapshot): QuestStep {
                 return say(KATRINE_HANDIN, 'hand the crossbows to Katrine');
             }
             if (heldId(snap, SOA_ID.STORE_KEY) > 0) {
-                return customStep('steal two crossbows from the weapon store', raidWeaponStore);
+                return gangSupplies(snap, WEAPONSMASTER)
+                    ?? customStep('steal two crossbows from the weapon store', log => raidWeaponStore(log, styleNow(snap, WEAPONSMASTER)));
             }
             // Why: a key traded over on an earlier run gets banked with everything else, and an unread bank can still hold it.
             if (bankedId(snap, SOA_ID.STORE_KEY) > 0) {

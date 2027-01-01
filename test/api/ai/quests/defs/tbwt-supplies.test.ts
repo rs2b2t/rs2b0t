@@ -28,6 +28,7 @@ import {
     outstandingSupplies,
     potionsInBank,
     prepare,
+    rangedKit,
     spearInBank,
     spearWanted
 } from '#/bot/api/ai/quests/defs/tbwt/supplies.js';
@@ -134,10 +135,9 @@ describe('tbwt flexible armour', () => {
         expect(step).toBeNull();
     });
 
-    test('waits rather than departing with empty armor slots', () => {
+    test('goes without armour when the account owns none', () => {
         spyOn(Skills, 'level').mockReturnValue(30);
-        const step = prepare(snap({ ...ready, worn: ['Maple shortbow', 'Adamant arrow'] }));
-        expect(step?.kind).toBe('wait');
+        expect(prepare(snap({ ...ready, worn: ['Maple shortbow', 'Adamant arrow'] }))).toBeNull();
     });
 });
 
@@ -188,7 +188,7 @@ describe('tbwt spear choice', () => {
         expect(spearInBank(snap({ bankIds: [[1237, 1], [1249, 1], [3170, 1], [3176, 1]] }))).toBeNull();
     });
 
-    // Why: an empty bank is not a dead end, the Jogres on this quest's own route drop spears.
+    // Why: an empty bank is not a dead end, the Hobgoblins on this quest's own route drop spears.
     test('a bank with no spear parks nothing, so the hunt can run', () => {
         const step = prepare(snap({
             ...DRESSED,
@@ -304,15 +304,15 @@ describe('tbwt ranged kit', () => {
         expect(decide({ ...state, worn })).toMatchObject({ kind: 'custom', name: 'shoot a monkey for its corpse' });
     });
 
-    test('the monkey hunt waits if the only arrows are too strong for a Shortbow', () => {
+    test('the monkey hunt takes Strikes if the only arrows are too strong for a Shortbow', () => {
         const state = snap({
             ...sandwich, worn: [...TB_ARMOUR, 'Rune arrow'],
             bank: [['Steel arrow', 801]],
             inv: DRESSED.inv, invIds: [[401, 1]]
         });
-        expect(decide(state)).toMatchObject({ kind: 'wait', reason: expect.stringContaining('Shortbow') });
+        expect(decide(state)).toMatchObject({ kind: 'buy', item: 'Mind rune' });
         state.worn.add('shortbow');
-        expect(decide(state)).toMatchObject({ kind: 'wait', reason: expect.stringContaining('Shortbow') });
+        expect(decide(state)).toMatchObject({ kind: 'buy', item: 'Mind rune' });
     });
 
     test('the monkey hunt draws a stronger bow when only Rune arrows are available', () => {
@@ -402,13 +402,20 @@ describe('tbwt ranged kit', () => {
         const state = snap({ ...DRESSED, ...sandwich, tinsay: TB_TINSAY.FETCH_BONES,
             invIds: [[TB_ID.PESTLE, 1], [TB_ID.TINDERBOX, 1], [TB_ID.RAW_KARAMBWANJI, 1], [1333, 1]],
             inv: [...DRESSED.inv!, ['rune scimitar', 1]] });
-        expect(prepare({ ...state, attack: 40 })).toMatchObject({ kind: 'custom', name: 'wear Rune scimitar' });
+        expect(prepare({ ...state, attack: 40 })).toEqual({ kind: 'equip', item: 'Rune scimitar' });
     });
 
-    test('the monkey hunt names the missing ranged requirement', () => {
-        const step = prepare(snap({ ...sandwich, ranged: 20, bank: [['Magic shortbow', 1]], inv: [['lobster', 6], ['coins', 500]] }));
-        expect(step?.kind).toBe('wait');
-        expect(step?.kind === 'wait' && step.reason).toContain('Ranged 20');
+    test('an account that can draw none of its bows packs Strikes for the monkey', () => {
+        const pack: Options = { ...sandwich, ranged: 20, invIds: [[TB_ID.SEAWEED, 1]], inv: [['lobster', 6], ['coins', 500]] };
+        const runes: [string, number][] = [['Mind rune', 100], ['Air rune', 100]];
+        const step = prepare(snap({ ...pack, bank: [['Magic shortbow', 1], ['Steel arrow', 200], ...runes] }));
+        expect(step).toMatchObject({ kind: 'withdraw', items: [{ name: 'Mind rune', qty: 36 }, { name: 'Air rune', qty: 36 }] });
+        expect(prepare(snap({ ...pack, inv: [...pack.inv!, ['mind rune', 36], ['air rune', 36]] }))).toBeNull();
+    });
+
+    test('a bow without arrows is no kit either', () => {
+        expect(rangedKit(snap({ bank: bows }))).toBeNull();
+        expect(rangedKit(snap({ bank: bows.concat([['Steel arrow', 200]]) }))).toEqual(['Magic shortbow', 'Steel arrow']);
     });
 });
 
@@ -426,7 +433,7 @@ describe('tbwt prepare', () => {
     test.each([
         { configured: 'Cake', item: 'Cake' },
         { configured: 'Banana', item: 'Trout' }
-    ])('restocks $item before resuming the Jogre spear hunt with $configured configured', ({ configured, item }) => {
+    ])('restocks $item before resuming the spear hunt with $configured configured', ({ configured, item }) => {
         const state = snap({
             lubufu: 31, tiadeche: 4, tamayu: 3, tinsay: 0, agility: true,
             worn: ['Steel full helm', 'Adamant dagger', 'Adamant platebody', 'Adamant platelegs'],
@@ -444,7 +451,7 @@ describe('tbwt prepare', () => {
             const bank = new Map(state.bank).set(item.toLowerCase(), 6);
             expect(decide({ ...state, bank })).toMatchObject({ kind: 'withdraw', items: [{ name: item, qty: 6 }] });
             state.inv.set(item.toLowerCase(), 6);
-            expect(decide(state)).toMatchObject({ kind: 'custom', name: 'hunt Jogres for a spear' });
+            expect(decide(state)).toMatchObject({ kind: 'custom', name: 'hunt Hobgoblins for a spear' });
         } finally { QuestFood.name = previous; }
     });
 
@@ -488,6 +495,12 @@ describe('tbwt prepare', () => {
         expect(prepare(snap({ ...DRESSED, invIds: stockedIds,
             inv: [['coins', 500], ['lobster', 2]], bank: [['Lobster', 4]],
             lubufu: TB_LUBUFU.COMPLETE, freeSlots: 4 }))).toBeNull();
+    });
+
+    test('food over the ration is no reason to cross back once the catches are made', () => {
+        const step = prepare(snap({ ...DRESSED, inv: [['coins', 500], ['lobster', 12]], invIds: [[TB_ID.KNIFE, 1]],
+            lubufu: TB_LUBUFU.COMPLETE, tiadeche: TB_TIADECHE.REQUEST_MANUAL, tamayu: TB_TAMAYU.COMPLETE, tinsay: TB_TINSAY.FETCH_RUM, freeSlots: 10 }));
+        expect(step).toBeNull();
     });
 
     test('makes room before the first Karambwanji catch from a full pack', () => {

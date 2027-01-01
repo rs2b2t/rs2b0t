@@ -369,7 +369,5 @@ export const tribaltotem: QuestModule = {
     tools: ['address label', 'totem', 'coins'],
     fullBankKeep: [BIO_ITEM.MOURNER_KEY.id, BIO_ITEM.DOCTOR_GOWN.id, 1127, 1079],
     readProgress: readTribalTotemProgress,
-    warnReadiness: () =>
-        'Tribal Totem was proven at 70 across the board; the mansion guard dogs are level 44 and hunt cowardly, so they leave a grown account alone and nothing here is fought',
     decide
 };

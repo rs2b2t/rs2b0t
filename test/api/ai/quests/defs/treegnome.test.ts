@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 
 import type { WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import { TG_ITEM, TG_TILE } from '#/bot/api/ai/quests/defs/treegnome/areas.js';
@@ -11,7 +11,11 @@ import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.
 // Why: `QuestLoadout` is one module-level singleton, so a neighbouring suite's declared kit decides this one's gear step.
 beforeEach(() => {
     QuestLoadout.current = null;
+    QuestFood.name = 'Lobster';
 });
+
+const configuredFood = QuestFood.name;
+afterEach(() => { QuestFood.name = configuredFood; });
 
 interface Options {
     journal?: QuestSnapshot['journal'];
@@ -136,38 +140,30 @@ describe('Tree Gnome Village decide', () => {
         expect(name(decide(snap({ stage: TG_STAGE.RETURNED_FIRST_ORB })))).toBe('kill the Khazard warlord for the last two orbs');
     });
 
-    test('requests food after a warlord retreat when the bank only has raw fish', () => {
-        const original = QuestFood.name;
-        try {
-            QuestFood.name = 'Lobster';
-            const atBank = snap({
-                stage: TG_STAGE.RETURNED_FIRST_ORB, inv: ['Coins', 'Steel axe'], invIds: [995, 1353],
-                bank: ['Raw bass', 'Raw shark', 'Raw salmon'], bankIds: [363, 383, 331]
-            });
-            const restock = { kind: 'wait', prepareFood: { item: 'Lobster', count: 8 } };
-            expect(decide({ ...atBank, prayerLevel: 43, prayer: 0 })).toMatchObject(restock);
-            expect(decide({ ...atBank, prayerLevel: 42, prayer: 42 })).toMatchObject(restock);
-            const fight = 'kill the Khazard warlord for the last two orbs';
-            expect(name(decide({ ...atBank, prayerLevel: 43, prayer: 1 }))).toBe(fight);
-            const lastBite = snap({ stage: TG_STAGE.RETURNED_FIRST_ORB, inv: ['Slice of cake'], invIds: [1895] });
-            expect(name(decide({ ...lastBite, prayerLevel: 43, prayer: 0 }))).toBe(fight);
-        } finally {
-            QuestFood.name = original;
-        }
+    test('an account that would lose to the warlord by hand shoots him from past his leash', () => {
+        const runes = new Map([['mind rune', 500], ['air rune', 1000], ['fire rune', 1000]]);
+        const at = (level: number, magic: number): QuestSnapshot => ({
+            ...snap({ stage: TG_STAGE.RETURNED_FIRST_ORB }), inv: runes,
+            attack: level, strength: level, defence: level, hitpoints: Math.max(10, level), prayerLevel: 1, prayer: 1, magic
+        });
+        expect(name(decide(at(1, 1)))).toBe('shoot the Khazard warlord for the last two orbs');
+        expect(name(decide(at(1, 13)))).toBe('shoot the Khazard warlord for the last two orbs');
+        expect(name(decide({ ...at(70, 13), prayerLevel: 70, prayer: 70 }))).toBe('kill the Khazard warlord for the last two orbs');
     });
 
-    test.each([TG_STAGE.RETURNED_FIRST_ORB, TG_STAGE.DEFEATED_WARLORD])('restocks after retreating from the warlord at stage %i', stage => {
-        const original = QuestFood.name;
-        try {
-            QuestFood.name = 'Cake';
-            const bank = Array(8).fill('Cake');
-            expect(decide(snap({ stage, bank }))).toEqual({
-                kind: 'withdraw', items: [{ name: 'Cake', qty: 8 }], bank: TG_TILE.BANK
-            });
-            expect(name(decide(snap({ stage, bank, inv: bank })))).toBe('kill the Khazard warlord for the last two orbs');
-        } finally {
-            QuestFood.name = original;
-        }
+    test('packs more runes for him at Magic 1 than at 13', () => {
+        const wanted = (magic: number): number => {
+            const step = decide({ ...snap({ stage: TG_STAGE.RETURNED_FIRST_ORB }), attack: 1, strength: 1, defence: 1, hitpoints: 10, prayerLevel: 1, prayer: 1, magic });
+            return step.kind === 'buy' && /mind rune/i.test(step.item) ? step.qty : 0;
+        };
+        expect(wanted(13)).toBeGreaterThan(70);
+        expect(wanted(1)).toBeGreaterThan(400);
+    });
+
+    test('runs past the commanders with auto-retaliate off', () => {
+        const retaliates = treegnome.autoRetaliate as (snap: QuestSnapshot) => boolean;
+        expect(retaliates(snap({ tile: { ...TG_TILE.HALL_LANDING } }))).toBe(false);
+        expect(retaliates(snap())).toBe(true);
     });
 
     test('tells the two orbs from the one by id', () => {

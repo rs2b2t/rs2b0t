@@ -12,6 +12,7 @@ import { driveDialog, type NpcStop } from '../exec/primitives.js';
 import { hasName as has, wornName as worn } from '../engine/snapshotItems.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { questRecord } from '../data/quests.js';
+import { PACKED_FOODS, roadRations } from '../food.js';
 import { Quests } from '../../../ui/questlog/Quests.js';
 
 const SIR_AMIK: NpcStop = { npc: 'Sir Amik Varze', anchor: new Tile(2962, 3338, 2), leash: 6, prefer: ['I seek a quest!', 'I laugh in the face of danger!'] };
@@ -20,9 +21,14 @@ const BRONZE_MED_HELM = 'Bronze med helm';
 const CABBAGE = 1965;
 const cabbage = () => Inventory.items().find(item => item.id === CABBAGE && !item.noted);
 
+const FALADOR_WEST_BANK = new Tile(2946, 3369, 0);
 const GRILL = new Tile(3025, 3507, 0);
 const HOLE = new Tile(3031, 3508, 1);
 const CABBAGE_FIELD = new Tile(3053, 3295, 0);
+
+/** On any floor of the fortress or at its door, where the bank is the longer way. */
+const atFortress = (tile: QuestSnapshot['tile']): boolean =>
+    !!tile && tile.x >= 3005 && tile.x <= 3040 && tile.z >= 3500 && tile.z <= 3525;
 
 function sourceItem(snap: QuestSnapshot, item: string): QuestStep {
     if (!snap.bankKnown) return { kind: 'scanBank' };
@@ -52,6 +58,9 @@ export function decide(snap: QuestSnapshot): QuestStep {
     if (journal) return journal;
     if (snap.journal === 'notStarted' || snap.stage === 3) return talkTo(SIR_AMIK);
     if (snap.stage === undefined) return waitStep('fortress journal stage unavailable');
+    // Why: level 33 knights hunt accounts up to combat 66 on all three floors, and two of the doors set every knight near them on whoever opens them. The trip to the grill and back costs about ten blows of up to 4.
+    const rations = atFortress(snap.tile) ? null : roadRations(snap, FALADOR_WEST_BANK);
+    if (rations) return rations;
     for (const item of [IRON_CHAINBODY, BRONZE_MED_HELM]) {
         if (!worn(snap, item)) return has(snap, item) ? { kind: 'equip', item } : sourceItem(snap, item);
     }
@@ -96,7 +105,8 @@ async function pickCabbage(log: (m: string) => void): Promise<boolean> {
 export const blackknight: QuestModule = {
     autoRetaliate: false,
     record: questRecord('blackknight'),
-    bank: new Tile(2946, 3369, 0),
+    bank: FALADOR_WEST_BANK,
+    sustain: { foods: PACKED_FOODS, eatBelowHp: 0.5 },
     readStage,
     grind: ['black knight', 'aggressive black knight'],
     gather: {

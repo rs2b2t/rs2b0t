@@ -54,6 +54,9 @@ export const NS_ID = {
     COINS: 995
 } as const;
 
+/** The two forms of a ghast; a charge of the pouch turns the hidden one into the one that can be fought. */
+export const NS_NPC = { HIDDEN_GHAST: 1052, GHAST: 1053 } as const;
+
 export const NS_NAME = {
     GHOSTSPEAK: 'Ghostspeak amulet',
     POUCH: 'Druid pouch',
@@ -76,9 +79,7 @@ export const NS_NAME = {
 export const NS_LOC = {
     LOG: 'Rotting log',
     FUNGI_LOG: 'Fungi on log',
-    BRANCH: 'Rotting branch',
     BUDDING_BRANCH: 'Budding branch',
-    BUSH: 'A small bush',
     PEAR_BUSH: 'A golden pear bush',
     GROTTO_DOOR: 'Grotto',
     GROTTO_TREE: 'Grotto tree',
@@ -105,6 +106,16 @@ export const NS_TILE = {
     /** The Saradomin altar on Paterdomus's ground floor, the temple this quest already walks through. */
     TEMPLE_ALTAR: new Tile(3416, 3488, 0),
     GHAST_HUNT: new Tile(3424, 3337, 0),
+    /** Among the ghasts by the gate, less than half as far from the bank as those by the camp. */
+    GATE_HUNT: new Tile(3434, 3446, 0),
+    /** Beside the pear tree by the stones to the camp. */
+    CAMP_PEAR: new Tile(3431, 3328, 0),
+    /** Beside two pear trees inside the gate, out of every ghast's reach. */
+    GATE_PEARS: new Tile(3445, 3448, 0),
+    /** The shore the stones to the camp are jumped from, south of the swamp and out of every ghast's reach. */
+    STONES: new Tile(3440, 3327, 0),
+    /** Beside the Rotting log inside the gate, out of every ghast's reach. */
+    GATE_LOG: new Tile(3441, 3454, 0),
     URHNEY: new Tile(3235, 3154, 0),
     DOMMIK: new Tile(3322, 3194, 0),
     BOB: new Tile(3232, 3203, 0),

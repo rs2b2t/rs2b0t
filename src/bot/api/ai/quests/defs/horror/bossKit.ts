@@ -1,20 +1,18 @@
 import { ITEM_BONUS_DB } from '../../../../../data/itembonusdb.js';
 import { ITEMS_BY_ID } from '../../../../../data/itemIndex.js';
-import { nearestAltar } from '../../../../altar/Altars.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
-import { Game } from '../../../../game/Game.js';
-import { Prayer } from '../../../../prayer/Prayer.js';
-import { Reach } from '../../../../walking/Reach.js';
 import { customStep, waitStep } from '../../engine/questSteps.js';
 import { BANK_SLOTS, ROOM_FOOD_FLOOR } from '../../engine/room.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
+import { restorePrayer } from '../../exec/altar.js';
 import { FOOD_FLOAT } from '../../food.js';
+import { PRAYER_POTION_IDS } from '../../prayer.js';
 import { BOSS_FOOD, fightFood } from './food.js';
 import { ZAFF } from '../witchshouse/areas.js';
 import { BETTY, HD_ID, HD_STAGE } from './areas.js';
 import { leaveForSupplies } from './dungeon.js';
-import { countDoses, dosesFor, PRAYER_DOSES, MELEE_PRAYER_LEVEL, MISSILES_PRAYER_LEVEL } from './prayer.js';
-import { prayerKit, TRAVEL_FOOD } from './supplies.js';
+import { MISSILES_PRAYER_LEVEL, fightPrayerNeed } from './prayer.js';
+import { TRAVEL_FOOD } from './supplies.js';
 
 const STAFF = [1381, 1387, 1383, 1385, 1389, 1379, 772];
 const BATTLESTAFF = [1397, 1393, 1395, 1399, 1391, 3053];
@@ -25,7 +23,7 @@ const AMULETS = [1727, 1478, 616, 1704, 1706, 1708, 1710, 1712, 1731];
 
 const CAVERN_ITEMS = [HD_ID.KEY, HD_ID.COINS,
     HD_ID.DAGGER, HD_ID.ARROW, HD_ID.LAW_RUNE, HD_ID.DEATH_RUNE, HD_ID.CHAOS_RUNE, HD_ID.FIRE_RUNE,
-    HD_ID.EARTH_RUNE, HD_ID.AIR_RUNE, HD_ID.WATER_RUNE, 558, ...BOSS_FOOD.map(f => f.id), ...PRAYER_DOSES.map(p => p.id)];
+    HD_ID.EARTH_RUNE, HD_ID.AIR_RUNE, HD_ID.WATER_RUNE, HD_ID.MIND_RUNE, ...BOSS_FOOD.map(f => f.id), ...PRAYER_POTION_IDS];
 const LAMP_ITEMS = [HD_ID.TINDERBOX, HD_ID.MOLTEN_GLASS, HD_ID.SWAMP_TAR];
 const SINGLE_ITEMS: readonly number[] = [HD_ID.KEY, HD_ID.DAGGER, ...LAMP_ITEMS];
 
@@ -92,27 +90,21 @@ function castingGear(snap: QuestSnapshot, inside: boolean): QuestStep | null {
     return null;
 }
 
-async function restorePrayer(log: (message: string) => void): Promise<boolean> {
-    const here = Game.tile();
-    const altar = here && await nearestAltar(here);
-    return !!altar && await Reach.locOp({ name: altar.loc, near: altar.tile, op: 'Pray-at', expect: () => Prayer.full(), log }) === 'done';
-}
 
 function kitSlots(step: QuestStep | null): number {
     return step?.kind === 'withdraw' ? step.items.reduce((n, item) => n + item.qty, 0) : Number(step?.kind === 'buy');
 }
 
-export function bossKit(snap: QuestSnapshot, junior: boolean, inside: boolean): QuestStep | null {
-    if ((snap.magic ?? 0) < 13) return waitStep('the cavern fight requires Magic 13 for Fire Strike');
+/** What the fights in the cavern take besides runes: the levels, a full bar from outside, food and casting gear. */
+export function bossKit(snap: QuestSnapshot, inside: boolean): QuestStep | null {
+    const magic = snap.magic ?? 0;
+    if (magic < 13) return waitStep('the cavern fight requires Magic 13 for Fire Strike');
     const level = snap.prayerLevel ?? 0;
-    const required = junior ? MELEE_PRAYER_LEVEL : MISSILES_PRAYER_LEVEL;
-    if (level < required) return waitStep(`the cavern fight requires Prayer ${required}`);
+    if (level < MISSILES_PRAYER_LEVEL) return waitStep(`the cavern fight requires Prayer ${MISSILES_PRAYER_LEVEL}`);
     if (snap.prayer === undefined) return waitStep('waiting for prayer points');
     if (!inside && !snap.bankKnown) return { kind: 'scanBank' };
-    const refill = dosesFor(level, snap.prayer, level);
-    if (refill && !inside) return customStep('restore full prayer at an altar', restorePrayer);
-    if (inside && countDoses(snap.invIds) < refill) return exitForKit();
-    const potions = prayerKit(snap, junior, level);
+    if (!inside && snap.prayer < level) return customStep('restore full prayer at an altar', restorePrayer);
+    if (inside && snap.prayer < fightPrayerNeed(magic)) return exitForKit();
     let target = FOOD_FLOAT;
     if (snap.bankIds?.size === BANK_SLOTS && !roomDeposit(snap)) {
         const held = BOSS_FOOD.reduce((n, item) => n + (snap.invIds?.get(item.id) ?? 0), 0);
@@ -124,11 +116,11 @@ export function bossKit(snap: QuestSnapshot, junior: boolean, inside: boolean): 
             }
         } else {
             const spentDagger = inside && !snap.invIds?.has(HD_ID.DAGGER);
-            const available = capacity - kitSlots(potions) - Number(spentDagger);
+            const available = capacity - Number(spentDagger);
             if (available >= ROOM_FOOD_FLOOR) target = Math.min(FOOD_FLOAT, available);
         }
     }
-    const step = fightFood(snap, inside, target) ?? castingGear(snap, inside) ?? potions;
+    const step = fightFood(snap, inside, target) ?? castingGear(snap, inside);
     if (inside && step && step.kind !== 'custom' && !(step.kind === 'wait' && !step.prepareItems && !step.prepareFood)) return exitForKit();
     if (step?.kind === 'deposit' && snap.bankIds?.size === BANK_SLOTS && step.caps?.some(cap => !snap.bankIds?.has(cap.id))) {
         return makeRoom(snap, inside);

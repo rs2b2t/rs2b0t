@@ -8,13 +8,11 @@ import {
     inCutscene,
     KARAMBWAN_BAIT,
     KARAMBWANJI_WANTED,
-    SPEAR_HUNT_KILLS,
     TB_ID,
     TB_LUBUFU,
     TB_MAIN,
     TB_NPC,
     TB_POTIONS,
-    TB_SPEAR_DROPS,
     TB_TAMAYU,
     TB_TIADECHE,
     TB_TILE,
@@ -44,13 +42,13 @@ import {
     fishKarambwan,
     fishKarambwanji,
     grind,
-    killFor,
     loadVessel,
     makeSandwich,
     pasteBones,
     pickBanana,
     poisonSpear
 } from './crafting.js';
+import { huntJogre, huntSpear, shootMonkey } from './hunts.js';
 import { TB_FLAG, readTbwtProgress } from './journal.js';
 import {
     bareSpearHeld,
@@ -59,6 +57,7 @@ import {
     kpSpearHeld,
     lubufuStage,
     prepare,
+    rangedKit,
     readiness,
     tamayuStage,
     tiadecheStage,
@@ -131,7 +130,7 @@ function karambwanSpear(snap: QuestSnapshot): QuestStep | null {
         const spear = bareSpearHeld(snap);
         if (!spear) {
             const market = heldId(snap, TB_ID.RUM) ? null : TamayuMarket.offer?.();
-            return market ?? custom('hunt Jogres for a spear', killFor(TB_NPC.JOGRE, TB_TILE.JOGRES, TB_SPEAR_DROPS, 'a spear', SPEAR_HUNT_KILLS));
+            return market ?? custom('hunt Hobgoblins for a spear', huntSpear(snap));
         }
         return custom(`smear the Karambwan paste over the ${spear.name.toLowerCase()}`, poisonSpear(spear));
     }
@@ -200,7 +199,7 @@ function sandwichLeg(snap: QuestSnapshot): QuestStep {
     }
     if (heldId(snap, TB_ID.MONKEY_SKIN) === 0) {
         if (heldId(snap, TB_ID.MONKEY_CORPSE) === 0) {
-            return custom('shoot a monkey for its corpse', killFor(TB_NPC.MONKEY, TB_TILE.MONKEYS, [TB_ID.MONKEY_CORPSE], 'Monkey corpse'));
+            return custom('shoot a monkey for its corpse', shootMonkey(rangedKit(snap) === null));
         }
         return custom('ask Tamayu to skin the monkey', giveTamayu(TB_ID.MONKEY_CORPSE));
     }
@@ -224,7 +223,7 @@ function bonesLeg(snap: QuestSnapshot): QuestStep {
         return custom('grind the Karambwanji into paste', grind(TB_ID.RAW_KARAMBWANJI, TB_ID.KARAMBWANJI_PASTE));
     }
     if (heldId(snap, TB_ID.JOGRE_BONES) === 0) {
-        return custom('kill a Jogre for its bones', killFor(TB_NPC.JOGRE, TB_TILE.JOGRES, [TB_ID.JOGRE_BONES], 'Jogre bones'));
+        return custom('kill a Jogre for its bones', huntJogre(snap));
     }
     return custom('burn the Jogre bones', burnJogreBones);
 }

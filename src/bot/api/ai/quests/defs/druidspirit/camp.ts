@@ -164,7 +164,6 @@ export async function askToHelp(log: (m: string) => void): Promise<boolean> {
     return Execution.delayUntil(() => heldId(NS_ID.SPELL) > 0, 6000);
 }
 
-const BLOOMABLE: readonly string[] = [NS_LOC.LOG, NS_LOC.BRANCH, NS_LOC.BUSH];
 const PICKABLE: readonly (readonly [string, string])[] = [
     [NS_LOC.FUNGI_LOG, 'Pick'],
     [NS_LOC.BUDDING_BRANCH, 'Take-cutting'],
@@ -184,11 +183,12 @@ export function pickable(within = 10): { name: string; op: string } | null {
 // Why: the bloom affects the 8 tiles around the caster, and every bloomable is blockwalk=no, so standing on one misses it.
 
 // Why: every bloomable is inside Mort Myre and the blessing before this leg is in the mausoleum, from where a scene query sees no swamp.
+// Why: the camp grows nothing, so an account that comes in by the gate blooms the log beside it and spares itself two jumps over the stones.
 
-/** Stand next to something bloomable, never on it. */
-export async function standBeside(log: (m: string) => void, names: readonly string[] = BLOOMABLE): Promise<boolean> {
+/** Stand next to a Rotting log, the one thing the scroll grows a fungus on, never on it. */
+export async function standBeside(log: (m: string) => void): Promise<boolean> {
     if (!inSwamp(Game.tile())) {
-        if (!(await reachCamp(log))) {
+        if (!(await Traversal.walkResilient(NS_TILE.GATE_LOG, { radius: 0, attempts: 4, timeoutMs: 300_000, log }))) {
             return false;
         }
         await settleScene();
@@ -198,15 +198,14 @@ export async function standBeside(log: (m: string) => void, names: readonly stri
         if (!here) {
             return false;
         }
-        return names.some(name => Locs.query().name(name)
-            .where(l => l.tile().distanceTo(here) === 1).nearest() !== null);
+        return Locs.query().name(NS_LOC.LOG).where(l => l.tile().distanceTo(here) === 1).nearest() !== null;
     };
     if (beside()) {
         return true;
     }
-    const target = names.map(name => Locs.query().name(name).within(40).nearest()).find(l => l !== null && l !== undefined);
+    const target = Locs.query().name(NS_LOC.LOG).within(40).nearest();
     if (!target) {
-        log('nothing bloomable within 40 tiles');
+        log('no Rotting log within 40 tiles');
         return false;
     }
     const at = target.tile();
@@ -246,7 +245,7 @@ export async function bloomWithScroll(log: (m: string) => void): Promise<boolean
             await pickHarvest(log);
             continue;
         }
-        if (!(await standBeside(log, [NS_LOC.LOG]))) {
+        if (!(await standBeside(log))) {
             return false;
         }
         const scroll = Inventory.items().find(i => i.id === NS_ID.SPELL);

@@ -18,6 +18,9 @@ provisioning, the queue, the watchdog and execution.
 | [Exec primitives](reference/quest-primitives.md) | the shared step executors |
 | [Fight model](reference/quest-fight-model.md) | pricing a fight from content stats before it starts |
 | [Fight step](reference/quest-fight-step.md) | the shared fight loop, when it leaves a fight, and the prayer hold |
+| [Prayer flicking](reference/prayer-flicking.md) | Protect from Melee up only for the ticks a foe swings on |
+| [Covers](reference/quest-covers.md) | tiles a foe cannot get beside, checked against its own steps, and casting from them |
+| [Fight survey](reference/quest-fight-survey.md) | the lowest levels that win each quest fight, and the levels the bot asks for |
 | [Death guard](reference/quest-death-guard.md) | the escape teleport a fight carries, and the near-death caps that park a quest |
 | [Eligibility](reference/quest-eligibility.md) | requirement gating, official reqs vs bot-proven floors |
 | [Why quest state is not read from varps](decisions/quest-state-not-varps.md) | what the client cannot see, and what to read instead |

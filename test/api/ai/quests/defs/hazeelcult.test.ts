@@ -1,9 +1,16 @@
 import { customName, itemCounts } from '../../../../lib/questSteps.js';
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 
+import { reader } from '#/bot/adapter/ClientAdapter.js';
 import { ARMOUR_OBJ, HC_STAGE, atCaveMouth, decide, hazeelcult, inHideout, parseHazeelJournal } from '#/bot/api/ai/quests/defs/hazeelcult.js';
 import { QUEST_DEFS } from '#/bot/api/ai/quests/defs/index.js';
-import type { QuestProgress, QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
+import type { QuestProgress, QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import * as openFight from '#/bot/api/ai/quests/exec/openFight.js';
+import { QuestFood } from '#/bot/api/ai/quests/food.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Game } from '#/bot/api/game/Game.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
+import Tile from '#/bot/geometry/Tile.js';
 
 const NOT_STARTED =
     '@dbl@I can start this quest by talking to @dre@Sir Ceril Carnillean@dbl@ at the house due @dre@West@dbl@ of @dre@Ardougne Zoo';
@@ -195,6 +202,68 @@ describe('Hazeel Cult decide', () => {
 
         expect(step.kind).toBe('wait');
         expect(step.kind === 'wait' && step.reason).toContain('joined the cult');
+    });
+});
+
+describe('Alomone', () => {
+    const food = QuestFood.name;
+    const BRONZE_SWORD = 1277;
+
+    beforeEach(() => { QuestFood.name = 'Lobster'; });
+    afterEach(() => {
+        QuestFood.name = food;
+        mock.restore();
+    });
+
+    /** An account outside the mansion with a sword on and nothing in the pack. */
+    function account(level: number, over: Partial<QuestSnapshot> = {}): QuestSnapshot {
+        return {
+            ...snap({ stage: HC_STAGE.REFUSED_CULT, wornIds: [BRONZE_SWORD] }), tile: { x: 2565, z: 3269, level: 0 },
+            bank: new Map([['lobster', 100], ['mind rune', 500], ['air rune', 500], ['water rune', 500], ['earth rune', 500], ['fire rune', 500]]),
+            attack: level, strength: level, defence: level, hitpoints: Math.max(10, level + 3), magic: 1, prayer: 1, prayerLevel: 1, ...over
+        };
+    }
+    const drawn = (step: QuestStep): string => step.kind === 'withdraw' ? step.items.map(({ name, qty }) => `${qty} ${name}`).join(', ') : customName(step) ?? step.kind;
+    const HUNT = 'take the Carnillean armour from the cult hideout';
+
+    test('takes nothing from level 20, or with Protect from Melee', () => {
+        expect(drawn(decide(account(20)))).toBe(HUNT);
+        expect(drawn(decide(account(5, { prayer: 43, prayerLevel: 43 })))).toBe(HUNT);
+    });
+
+    test('is packed for before the first leg of the quest, by hand on food or with Strikes', () => {
+        for (const stage of [HC_STAGE.NOT_STARTED, HC_STAGE.STARTED, HC_STAGE.REFUSED_CULT]) {
+            const at = { stage, progress: { stage, flags: new Set<string>() } };
+            expect(drawn(decide(account(10, at)))).toMatch(/^\d Lobster$/);
+            expect(drawn(decide(account(1, at)))).toBe('87 Mind rune, 87 Air rune');
+        }
+    });
+
+    test('nobody is sent to a bank from inside the hideout or off a sewer island', () => {
+        for (const tile of [{ x: 2606, z: 9690, level: 0 }, { x: 2578, z: 9687, level: 0 }]) {
+            expect(drawn(decide(account(1, { tile })))).toBe(HUNT);
+        }
+    });
+
+    test.each([
+        { what: 'by hand', snapshot: () => account(20), style: 'melee' },
+        { what: 'with the Strikes it packed', snapshot: () => account(1, { inv: new Map([['mind rune', 87], ['air rune', 87]]) }), style: 'cast' }
+    ])('is killed $what, and the armour he drops is taken', async ({ snapshot, style }) => {
+        const styles: string[] = [];
+        spyOn(Game, 'tile').mockReturnValue(new Tile(2606, 9692, 0));
+        spyOn(Game, 'setCombatStyle').mockReturnValue(true);
+        spyOn(Execution, 'delayUntilTicks').mockImplementation(async check => check());
+        const walk = spyOn(Traversal, 'walkResilient').mockResolvedValue(true);
+        spyOn(reader, 'groundItems').mockReturnValue([]);
+        spyOn(reader, 'inventory').mockReturnValue([]);
+        spyOn(reader, 'npcs').mockReturnValue([{ id: 891, index: 3, name: 'Alomone', tile: new Tile(2609, 9670, 0), distance: 4, level: 13, size: 1, ops: ['Talk-to', 'Attack'], anim: -1, inCombat: false, health: 0, totalHealth: 0, faceEntity: -1 }] as never);
+        spyOn(openFight, 'runOpenFight').mockImplementation(async (_fight, as) => { styles.push(as); return true; });
+        const take = spyOn(openFight, 'takeDrop').mockResolvedValue(true);
+        const step = decide(snapshot());
+        expect(step.kind === 'custom' && await step.run(() => {})).toBe(true);
+        expect(walk.mock.calls[0]![0]).toMatchObject({ x: 2605, z: 9669 });
+        expect(styles).toEqual([style]);
+        expect(take.mock.calls[0]![0]).toBe(ARMOUR_OBJ);
     });
 });
 

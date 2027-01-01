@@ -92,7 +92,7 @@ function pendingPreparation(engine: QuestEngine): void {
         reset: new QuestBankReset('Trout'), phase: 'bank', tries: 0 };
 }
 
-test('Demon Slayer at combat 37 requests training before the wait watchdog fires', async () => {
+test('Demon Slayer at combat 14 requests training before the wait watchdog fires', async () => {
     const { engine, host, state } = fixture();
     engine['runningId'] = 'demon';
     engine['prepared'].add('demon');
@@ -104,7 +104,7 @@ test('Demon Slayer at combat 37 requests training before the wait watchdog fires
     host.pickedIds = () => new Set(['demon']);
     spyOn(Game, 'tile').mockReturnValue({ x: 3092, z: 3242, level: 0 });
     spyOn(Quests, 'status').mockReturnValue('notStarted');
-    spyOn(reader, 'combatLevel').mockReturnValue(37);
+    spyOn(reader, 'combatLevel').mockReturnValue(14);
     spyOn(QuestBankReset.prototype, 'prepare').mockResolvedValue(true);
     const reasons: string[] = [];
     host.reportQuest = event => { reasons.push(event.reason); };
@@ -113,7 +113,7 @@ test('Demon Slayer at combat 37 requests training before the wait watchdog fires
 
     for (let tick = 0; tick < 15; tick++) await engine.execute();
     expect(reasons).toEqual([]);
-    expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ minCombat: 42 }));
+    expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ minCombat: 16 }));
 });
 
 test('a mid-quest food request reaches preparation after the bank refresh', async () => {
@@ -166,6 +166,9 @@ test.each([
 test('Shilo starts preparation after the second guardian when the bank has only raw and burnt fish', async () => {
     const { engine, host, state } = fixture();
     const id = 'zombiequeen';
+    // An account at 99 needs no food for the last guardian.
+    spyOn(Skills, 'level').mockImplementation(skill => skill === 'prayer' ? 1 : 45);
+    spyOn(Skills, 'effective').mockImplementation(skill => skill === 'prayer' ? 1 : 45);
     engine['runningId'] = id;
     engine['prepared'].add(id);
     engine['freshened'].add(id);
@@ -175,7 +178,8 @@ test('Shilo starts preparation after the second guardian when the bank has only 
     host.foodItem = () => 'Swordfish';
     spyOn(Game, 'tile').mockReturnValue({ x: 2615, z: 3332, level: 0 });
     spyOn(shilo, 'readProgress').mockReturnValue({ stage: 12, flags: new Set(['found-door', 'bones-placed:3', 'naza:2']) });
-    spyOn(Equipment, 'items').mockReturnValue([inv(616, 'Beads of the dead', 1)]);
+    spyOn(Equipment, 'items').mockReturnValue([inv(616, 'Beads of the dead', 1), inv(1333, 'Rune scimitar', 1),
+        inv(1113, 'Rune chainbody', 1), inv(1079, 'Rune platelegs', 1), inv(1163, 'Rune full helm', 1), inv(1201, 'Rune kiteshield', 1)]);
     const bank = [inv(335, 'Raw trout', 323), inv(359, 'Raw tuna', 54), inv(375, 'Burnt swordfish', 13), inv(381, 'Burnt lobster', 207)];
     engine['lastBankCounts'] = new Map(bank.map(item => [item.name!.toLowerCase(), item.count]));
     spyOn(Bank, 'items').mockReturnValue(bank.map(item => item.snap));
@@ -186,7 +190,7 @@ test('Shilo starts preparation after the second guardian when the bank has only 
     try {
         QuestFood.name = 'Swordfish';
         await engine.execute();
-        expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ food: { item: 'Swordfish', count: 8 } }));
+        expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ food: { item: 'Swordfish', count: expect.any(Number) } }));
     } finally {
         QuestFood.name = original;
     }

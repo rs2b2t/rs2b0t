@@ -9,8 +9,11 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import { weaponOf } from '../../../../loadout/loadoutPlan.js';
 import { openDialogue } from '../../exec/primitives.js';
 import { driveUntil } from '../../exec/prompts.js';
+import { foeByNpc } from '../../fight/melee.js';
+import { rationStep, type PlannedFight } from '../../fight/plan.js';
 import { questFoodNames } from '../../food.js';
 import { QuestLoadout, questWornGear } from '../../gear.js';
+import { kitStep } from '../../kit.js';
 import {
     bankedName as banked,
     cachedBankId as bankedId,
@@ -26,19 +29,10 @@ export { banked, held, heldCount, heldId, worn };
 
 const COMBAT_FOODS = ['Lobster', 'Swordfish', 'Tuna', 'Salmon', 'Trout'] as const;
 
-export function foodNames(): string[] {
-    return questFoodNames(COMBAT_FOODS);
-}
+export const DRAUGEN_NPC = 1279;
 
-function foodHeld(snap: QuestSnapshot): number {
-    return foodNames().reduce((total, name) => total + heldCount(snap, name), 0);
-}
-
-function foodInBank(snap: QuestSnapshot): string | null {
-    return foodNames().find(name => banked(snap, name) > 0) ?? null;
-}
-
-const FOOD_TARGET = 8;
+/** The Draugen, which lives 1000 ticks from the reading that wakes it. */
+export const DRAUGEN: PlannedFight = { foe: foeByNpc(DRAUGEN_NPC)!, flick: true, lasts: 1000 };
 
 export const scanBank = (): QuestStep => ({ kind: 'scanBank', bank: FT_TILE.SEERS_BANK });
 
@@ -125,51 +119,7 @@ export function gatherCoins(snap: QuestSnapshot, need: number): QuestStep | null
     return withdrawStep([{ name: 'Coins', qty: Math.min(available, Math.max(need, COIN_LUMP)) }]);
 }
 
-const TIERS = ['rune', 'adamant', 'mithril', 'black', 'steel', 'iron', 'bronze'] as const;
-
-// Why: the Draugen's melee defences are all 100, so only the tier matters.
-// Why: chainbody leads the body slot because rune platebody also wants Dragon Slayer, and `Equipment.equip` refuses it silently.
-const GEAR_SLOTS: readonly (readonly string[])[] = [
-    ['2h sword', 'longsword', 'scimitar', 'battleaxe', 'warhammer', 'mace', 'sword'],
-    ['chainbody', 'platebody'],
-    ['platelegs', 'plateskirt'],
-    ['full helm', 'med helm'],
-    ['kiteshield', 'sq shield']
-];
-
-function wearingSlot(snap: QuestSnapshot, kinds: readonly string[]): boolean {
-    for (const name of snap.worn) {
-        if (kinds.some(kind => name.endsWith(kind))) {
-            return true;
-        }
-    }
-    return false;
-}
-
-function bestInBank(snap: QuestSnapshot, kinds: readonly string[]): string | null {
-    for (const tier of TIERS) {
-        for (const kind of kinds) {
-            const name = `${tier} ${kind}`;
-            if (banked(snap, name) > 0 || held(snap, name)) {
-                return name[0]!.toUpperCase() + name.slice(1);
-            }
-        }
-    }
-    return null;
-}
-
-/** The declared loadout, or the best the bank holds when nothing is declared. */
-export function plannedGear(snap: QuestSnapshot): string[] {
-    const declared = Object.values(questWornGear(snap));
-    const names = declared.length > 0
-        ? declared
-        : GEAR_SLOTS.filter(kinds => !wearingSlot(snap, kinds))
-            .map(kinds => bestInBank(snap, kinds))
-            .filter((name): name is string => name !== null);
-    return names.filter(name => !worn(snap, name));
-}
-
-export function wearAll(names: readonly string[]): QuestStep {
+function wearAll(names: readonly string[]): QuestStep {
     return {
         kind: 'custom',
         name: `wear ${names.join(', ')}`,
@@ -185,29 +135,30 @@ export function wearAll(names: readonly string[]): QuestStep {
     };
 }
 
-/** Dress and feed for the Draugen. Null once the kit is on. Missing armour is survivable, a missing weapon isn't. */
+/** Fetches and puts on what the loadout names; null when none of it that the account owns is off. */
+function wearDeclared(snap: QuestSnapshot, names: readonly string[]): QuestStep | null {
+    const missing = names.filter(name => !worn(snap, name) && (banked(snap, name) > 0 || held(snap, name)));
+    const banking = missing.filter(name => !held(snap, name));
+    if (banking.length > 0) {
+        return withdrawStep(banking.map(name => ({ name, qty: 1 })));
+    }
+    return missing.length > 0 ? wearAll(missing) : null;
+}
+
+/** Dress for the Draugen, in the loadout or the best the account owns and may wear, then pack the food the fight takes. Null once both are done. */
 export function combatKit(snap: QuestSnapshot): QuestStep | null {
     if (!snap.bankKnown) {
         return scanBank();
     }
-    const food = foodInBank(snap);
-    if (foodHeld(snap) < FOOD_TARGET && food !== null) {
-        return withdrawStep([{ name: food, qty: FOOD_TARGET - foodHeld(snap) }]);
+    const declared = Object.values(questWornGear(snap));
+    const gear = declared.length > 0 ? wearDeclared(snap, declared) : kitStep(snap);
+    if (gear) {
+        return gear;
     }
-    const wanted = plannedGear(snap).filter(name => banked(snap, name) > 0 || held(snap, name));
-    const toWithdraw = wanted.filter(name => !held(snap, name));
-    if (toWithdraw.length > 0) {
-        return withdrawStep(toWithdraw.map(name => ({ name, qty: 1 })));
-    }
-    const toWear = wanted.filter(name => held(snap, name));
-    if (toWear.length > 0) {
-        return wearAll(toWear);
-    }
-    const weapon = weaponOf(QuestLoadout.current);
-    if (snap.worn.size === 0 && weapon === null) {
+    if (snap.worn.size === 0 && weaponOf(QuestLoadout.current) === null) {
         return waitStep('no loadout gear and nothing worn — the Draugen hits back');
     }
-    return null;
+    return rationStep(snap, DRAUGEN, questFoodNames(COMBAT_FOODS), FT_TILE.SEERS_BANK);
 }
 
 const WALK = { radius: 2, attempts: 4, timeoutMs: 300_000 } as const;

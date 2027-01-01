@@ -55,14 +55,14 @@ test('Merlin retrieves banked Excalibur instead of repeating the Lady test', () 
     expect(step).toMatchObject({ kind: 'withdraw', items: [{ name: 'Excalibur', qty: 1 }] });
 });
 
-test('Merlin requests prepared Bat bones after Mordred with only quest bread left', () => {
+test('Merlin gets Bat bones from a bat after Mordred when the bank has none', () => {
     const step = decide({
         ...snapshot(4),
         inv: new Map([['bread', 1], ['bucket', 1], ['tinderbox', 1], ['coins', 1000], ['insect repellent', 1]]),
         worn: new Set(['silverlight']),
         bank: new Map([['trout', 297], ['iron scimitar', 93], ['iron platebody', 1]])
     });
-    expect(step).toMatchObject({ kind: 'wait', prepareItems: [{ item: 'Bat bones', count: 1 }] });
+    expect(step).toMatchObject({ kind: 'custom', name: 'kill a Giant bat for bones' });
 });
 
 test('Merlin withdraws one prepared set of Bat bones without fighting again', () => {

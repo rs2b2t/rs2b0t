@@ -62,6 +62,10 @@ function materials(snap: QuestSnapshot, miningLevel: number, smithingLevel: numb
     return talk(THURGO);
 }
 
+// Why: an ice warrior can be on the account from the ladder to the rock and back, and a bar of 24 or less eats at every second blow.
+/** Food for the ice dungeon. */
+const caveRations = (hitpoints = Infinity): number => hitpoints < 12 ? 16 : hitpoints < 25 ? 12 : FOOD_FLOAT;
+
 export function decideAt(snap: QuestSnapshot, miningLevel: number, smithingLevel: number): QuestStep {
     if (snap.journal === 'unknown') {
         return waitForJournal();
@@ -76,13 +80,17 @@ export function decideAt(snap: QuestSnapshot, miningLevel: number, smithingLevel
     const food = QuestFood.name;
     const heldFood = food ? (snap.inv.get(food.toLowerCase()) ?? 0) : 0;
     const bankedFood = food ? (snap.bank?.get(food.toLowerCase()) ?? 0) : 0;
-    const keep = [...(knightssword.tools ?? []), ...(food && heldFood <= FOOD_FLOAT ? [food] : [])];
+    const rations = stage === KS_STAGE.LOOKING_BLURITE ? caveRations(snap.hitpoints) : FOOD_FLOAT;
+    const keep = [...(knightssword.tools ?? []), ...(food && heldFood <= rations ? [food] : [])];
     if ((snap.freeSlots ?? 28) < 8 && !(snap.tile && isUnderground(snap.tile))
         && [...snap.inv.keys()].some(name => !keep.some(item => name.toLowerCase().includes(item.toLowerCase())))) {
         return { kind: 'deposit', keep };
     }
-    const float = kit(snap, food && bankedFood > 0 ? {
-        name: food, held: heldFood, target: Math.min(FOOD_FLOAT, heldFood + bankedFood), low: 4
+    // Why: the ice dungeon is the only leg that costs food, so none is fetched once the ore is out of it.
+    const mined = heldId(snap, KS_ID.BLURITE_ORE) > 0 || heldId(snap, KS_ID.BLURITE_SWORD) > 0;
+    const target = Math.min(rations, heldFood + Math.min(bankedFood, snap.freeSlots ?? 28));
+    const float = kit(snap, food && bankedFood > 0 && !mined ? {
+        name: food, held: heldFood, target, low: Math.min(rations - 4, target)
     } : null);
     if (float) {
         return float;

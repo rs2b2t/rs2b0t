@@ -164,6 +164,33 @@ describe('stage 6, the materials and the sword', () => {
         expect(step).toMatchObject({ kind: 'custom', name: 'mine blurite' });
     });
 
+    test('a small bar takes more food into the ice dungeon', () => {
+        const drawn = (hitpoints: number) => {
+            const step = decideAt({
+                ...snap({ stage: KS_STAGE.LOOKING_BLURITE, invIds: [[KS_ID.IRON_BAR, 2], [BRONZE_PICKAXE, 1]], food: 0 }),
+                bank: new Map([['lobster', 40]]), hitpoints
+            }, MAX_MINING, 15);
+            return step.kind === 'withdraw' && step.items.find(item => item.name === 'Lobster')?.qty;
+        };
+        expect([10, 12, 24, 25, 60].map(drawn)).toEqual([16, 12, 12, 8, 8]);
+    });
+
+    test('goes in with the food a crowded pack has room for', () => {
+        const crowded = {
+            ...snap({ stage: KS_STAGE.LOOKING_BLURITE, invIds: [[KS_ID.IRON_BAR, 2], [BRONZE_PICKAXE, 1]], food: 10 }),
+            bank: new Map([['lobster', 40]]), hitpoints: 10, freeSlots: 0
+        };
+        expect(decideAt(crowded, MAX_MINING, 15)).toMatchObject({ kind: 'custom', name: 'mine blurite' });
+    });
+
+    test('fetches no food for the walk back with the ore', () => {
+        const step = decideAt({
+            ...snap({ stage: KS_STAGE.LOOKING_BLURITE, invIds: [[KS_ID.IRON_BAR, 2], [KS_ID.BLURITE_ORE, 1]], food: 0 }),
+            bank: new Map([['lobster', 40]])
+        }, MAX_MINING, 15);
+        expect(talkTo(step)).toBe('Thurgo');
+    });
+
     test('does not walk back out of the dungeon to re-bank', () => {
         const step = at6({
             invIds: [[KS_ID.IRON_BAR, 2], [BRONZE_PICKAXE, 1]],

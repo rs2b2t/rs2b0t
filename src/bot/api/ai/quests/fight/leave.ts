@@ -13,6 +13,8 @@ export const LEAVE_UNPRICED = 45;
 export const LEAVE_HARD_RATE = 120;
 /** Under this much food a rate over the price leaves the fight. */
 const LEAVE_FOOD_FLOOR = 3;
+/** Why: at the hard rate this much food lasts out the half minute or so a foe's last quarter takes. */
+const LAST_QUARTER_FOOD = 5;
 
 const TICKS_A_MINUTE = 100;
 
@@ -22,10 +24,15 @@ export function overPrice(rate: number, priced: number): boolean {
     return rate > Math.max(LEAVE_OVER_PRICE * priced, priced + LEAVE_OVER_FLOOR);
 }
 
+/** Why: a foe left near its end heals and is fought again from full, so the hard rate alone does not leave its last quarter while the food lasts it out. */
+export function lastQuarter(foeHealth: number, foeTotal: number, food: number): boolean {
+    return foeTotal > 0 && foeHealth * 4 <= foeTotal && food >= LAST_QUARTER_FOOD;
+}
+
 /** Why: an opening burst runs over the price while the account is still healthy, so over the price leaves only when it threatens the account. */
-export function leaveOnRate(rate: number, priced: number, hp: number, maxHp: number, food: number): boolean {
+export function leaveOnRate(rate: number, priced: number, hp: number, maxHp: number, food: number, nearlyDone = false): boolean {
     if (rate <= 0 || !overPrice(rate, priced)) return false;
-    return threatened(rate, hp, maxHp, food);
+    return threatened(nearlyDone ? Math.min(rate, LEAVE_HARD_RATE) : rate, hp, maxHp, food);
 }
 
 /** A rate the bites cannot keep up with, hitpoints under half, or the food nearly gone. */

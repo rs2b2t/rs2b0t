@@ -133,6 +133,14 @@ describe('impcatcher gatherBead', () => {
         expect(step.kind === 'deposit' && step.keepIds).toEqual(expect.arrayContaining([1470, 1472, 1474, 1476]));
     });
 
+    test('the account\'s own weapon comes along from the mainland, and is not gone back for', () => {
+        const armed = (tile: SnapOpts['tile']): QuestSnapshot => ({ ...snap('inProgress', { bankIds: [[1277, 1]], tile }), wornIds: new Set(), attack: 1, defence: 1 });
+        const draw = gatherBead(armed(MAINLAND));
+        expect(draw.kind === 'withdraw' && draw.items).toEqual([{ id: 1277, name: 'Bronze sword', qty: 1 }]);
+        expect(gatherBead(armed(KARAMJA)).kind).toBe('custom');
+        expect(gatherBead({ ...armed(MAINLAND), wornIds: new Set([1277]) }).kind).toBe('custom');
+    });
+
     test('the farm step names the beads still outstanding', () => {
         const step = gatherBead(snap('inProgress', {
             inv: [['black bead', 1], ['red bead', 1]],

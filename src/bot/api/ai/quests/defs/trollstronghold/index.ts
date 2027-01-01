@@ -960,7 +960,7 @@ export const trollstronghold: QuestModule = {
         if ((snap.progress?.stage ?? snap.stage) !== TROLL_STAGE.DEFEATED_DAD || held(snap, ITEM.PRISON_KEY)) return true;
         return !committed(trollZone(snap.tile)) || hasFightFood(snap);
     },
-    pray: { protect: 'melee', potions: 2 },
+    pray: { protect: 'melee', potions: 2, optional: true, steady: true },
     bank: FALADOR_WEST_BANK,
     travelArea: tile => FALADOR_WEST_BANK.distanceTo(tile) <= 2 ? 'faladorWestBank' : 'unknown',
     grind: ['Dad', 'Troll General', 'Twig', 'Berry'],

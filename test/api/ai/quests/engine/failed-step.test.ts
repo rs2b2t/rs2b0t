@@ -1734,17 +1734,18 @@ test.each(['respawn', 'early drop', 'failed pickup', 'empty camp'])('Druidic Rit
     host.reportQuest = event => { incidents.push(event.reason); };
     const pack = [new InvItem(item(2138, 'Raw chicken', 0))];
     const bear = {
-        index: 7, id: 105, name: 'Bear', level: 21, size: 2, anim: -1, tile: new Tile(3160, 3234), distance: 3,
+        index: 7, id: 106, name: 'Bear', level: 19, size: 2, anim: -1, tile: new Tile(2967, 3473), distance: 3,
         ops: [null, 'Attack'], inCombat: false, health: 27, totalHealth: 27, faceEntity: -1
     };
-    const meat = { id: 2136, name: 'Raw bear meat', count: 1, ops: [null, null, 'Take'], tile: new Tile(3159, 3233), distance: 2 };
+    const meat = { id: 2136, name: 'Raw bear meat', count: 1, ops: [null, null, 'Take'], tile: new Tile(2966, 3472), distance: 2 };
     const start = state.now;
     const respawnAt = source === 'empty camp' ? Infinity : start + 98 * 600;
     let dropped = false;
     const hasDrop = () => dropped || source === 'failed pickup' || (source === 'early drop' && state.now >= start + 48 * 600);
     const spies = [
         spyOn(Quests, 'journal').mockResolvedValue(['Sanfew told me for the ritual']),
-        spyOn(Game, 'tile').mockReturnValue(new Tile(3157, 3235)),
+        spyOn(Game, 'tile').mockReturnValue(new Tile(2964, 3474)),
+        spyOn(reader, 'combatLevel').mockReturnValue(99),
         spyOn(Inventory, 'items').mockReturnValue(pack),
         spyOn(Traversal, 'walkResilient').mockResolvedValue(true),
         spyOn(Execution, 'delayTicks').mockImplementation(async ticks => { state.now += ticks * 600; }),
@@ -1788,15 +1789,16 @@ test('Druidic Ritual retries the rat hunt after a long walk and still detects a 
     const reasons: string[] = [];
     host.reportQuest = event => { reasons.push(event.reason); };
     let here = new Tile(2946, 3369);
-    const pack = [item(2136, 'Raw bear meat', 0), item(2138, 'Raw chicken', 1)];
+    const pack = [item(2136, 'Raw bear meat', 0), item(2138, 'Raw chicken', 1), item(2132, 'Raw beef', 2)];
     const spies = [
+        spyOn(reader, 'combatLevel').mockReturnValue(99),
         spyOn(Quests, 'journal').mockResolvedValue(['Sanfew told me for the ritual they would need me to place raw meats in the Cauldron of Thunder.']),
         spyOn(Inventory, 'items').mockReturnValue(pack.map(i => new InvItem(i))),
         spyOn(Game, 'tile').mockImplementation(() => here),
         spyOn(reader, 'groundItems').mockReturnValue([]),
         spyOn(reader, 'npcs').mockReturnValue([]),
         spyOn(Traversal, 'walkResilient').mockImplementationOnce(async () => {
-            here = new Tile(3199, 3176);
+            here = new Tile(2990, 3194);
             state.now += 396_679;
             return true;
         }).mockResolvedValue(true)
@@ -1811,7 +1813,7 @@ test('Druidic Ritual retries the rat hunt after a long walk and still detects a 
     await engine.execute();
     expect(reasons).toEqual([]);
     expect(engine['traces'].get('druid')?.[1]?.step).toBe(step);
-    here = new Tile(3206, 3175);
+    here = new Tile(2997, 3193);
     state.now += 300_001;
     await engine.execute();
     expect(reasons).toEqual(['five minutes without quest, inventory or combat progress']);
@@ -1827,6 +1829,8 @@ test('Druidic Ritual retries at the prison door after a long walk and still dete
     let here = new Tile(2946, 3369);
     const pack = [item(2136, 'Raw bear meat', 0), item(2134, 'Raw rat meat', 1), item(2138, 'Raw chicken', 2), item(2132, 'Raw beef', 3)];
     const spies = [
+        spyOn(reader, 'combatLevel').mockReturnValue(99),
+        spyOn(Game, 'autoRetaliateOn').mockReturnValue(false),
         spyOn(Quests, 'journal').mockResolvedValue(['Sanfew told me for the ritual']),
         spyOn(Inventory, 'items').mockReturnValue(pack.map(i => new InvItem(i))),
         spyOn(Game, 'tile').mockImplementation(() => here),
@@ -2327,7 +2331,7 @@ test('Horror credits the south causeway once so prayer restoration can run after
         spyOn(Game, 'tile').mockImplementation(() => here),
         spyOn(Game, 'autoRetaliateOn').mockReturnValue(false),
         spyOn(Skills, 'level').mockImplementation(skill => skill === 'prayer' ? 44 : 99),
-        spyOn(Skills, 'effective').mockImplementation(skill => skill === 'prayer' ? prayer : skill === 'magic' ? 31 : 99),
+        spyOn(Skills, 'effective').mockImplementation(skill => skill === 'prayer' ? prayer : skill === 'magic' ? 35 : 99),
         spyOn(Inventory, 'items').mockReturnValue(pack.map(i => new InvItem(i))),
         spyOn(reader, 'inventory').mockReturnValue(pack),
         spyOn(Equipment, 'items').mockReturnValue([1731, 1387].map((id, slot) => new InvItem(item(id, itemName(id), slot)))),
@@ -2609,18 +2613,22 @@ test('Priest in Peril credits the long trip to Aubury once and still recovers if
     host.reportQuest = event => { incidents.push(event); };
     const shop = new Tile(3255, 3399);
     let here = new Tile(3439, 9895);
-    const pack = [1925, 995, 1895, ...Array<number>(7).fill(1891), 1275]
+    let pack = [1925, 995, 1895, ...Array<number>(7).fill(1891), 1275]
         .map((obj, slot) => ({ ...item(obj, itemName(obj), slot), count: obj === 995 ? 1000 : 1 }));
     const spies = [
         spyOn(Quests, 'status').mockImplementation(name => name === 'Priest in Peril' ? 'inProgress' : 'complete'),
         spyOn(Game, 'tile').mockImplementation(() => here),
         spyOn(Game, 'autoRetaliateOn').mockReturnValue(true),
-        spyOn(reader, 'inventory').mockReturnValue(pack),
-        spyOn(Inventory, 'items').mockReturnValue(pack.map(i => new InvItem(i))),
-        spyOn(Inventory, 'free').mockReturnValue(28 - pack.length),
+        spyOn(reader, 'inventory').mockImplementation(() => pack),
+        spyOn(Inventory, 'items').mockImplementation(() => pack.map(i => new InvItem(i))),
+        spyOn(Inventory, 'free').mockImplementation(() => 28 - pack.length),
         spyOn(reader, 'locs').mockReturnValue([]),
         spyOn(reader, 'npcs').mockReturnValue([]),
+        spyOn(Bank, 'backpackReady').mockResolvedValue(true),
+        spyOn(Bank, 'depositAllMatching').mockImplementation(async match => { pack = pack.filter(i => !match(i.name ?? '', i.id)); }),
+        spyOn(Bank, 'countById').mockImplementation(id => id === 1275 ? 1 : 0),
         spyOn(Bank, 'withdrawX').mockResolvedValue(false),
+        spyOn(Bank, 'withdrawXById').mockResolvedValue(true),
         spyOn(Bank, 'close').mockImplementation(async () => { state.bankOpen = false; return true; }),
         spyOn(primitives, 'walkWithHops').mockImplementation(async dest => {
             if (here.equals(shop)) return false;
@@ -3470,8 +3478,12 @@ test('Fremennik Trials attempts the shark top-up after two slow bank checks and 
     const pack = [946, 385, 385, 385, 385, 385, 385, 2875, 2875]
         .map((id, slot) => new InvItem(item(id, itemName(id), slot)));
     const withdraw = spyOn(Bank, 'withdrawX').mockResolvedValue(false);
+    const level = (skill: string): number => ({ attack: 40, strength: 40, defence: 40, hitpoints: 43, prayer: 1 })[skill] ?? 99;
     const spies = [
         withdraw,
+        spyOn(Skills, 'level').mockImplementation(level),
+        spyOn(Skills, 'effective').mockImplementation(level),
+        spyOn(Equipment, 'items').mockReturnValue([new InvItem(item(1303, itemName(1303), 3))]),
         spyOn(fremenniktrials, 'readProgress').mockReturnValueOnce(undefined).mockReturnValue({
             stage: 2, flags: new Set(['hunter-started', 'reveller-done', 'bard-done'])
         }),
@@ -3501,11 +3513,11 @@ test('Fremennik Trials attempts the shark top-up after two slow bank checks and 
     state.now += 8_882;
     await engine.execute();
     expect(incidents).toEqual([]);
-    expect(withdraw).toHaveBeenCalledWith('Shark', 2);
+    expect(withdraw).toHaveBeenCalledWith('Shark', 7);
     here = new Tile(2725, 3491);
     state.now += 300_001;
     await engine.execute();
-    expect(incidents).toMatchObject([{ stage: 2, step: 'withdraw Shark×2', reason: 'five minutes without quest, inventory or combat progress' }]);
+    expect(incidents).toMatchObject([{ stage: 2, step: 'withdraw Shark×7', reason: 'five minutes without quest, inventory or combat progress' }]);
 });
 
 test('Fremennik Trials retries the Draugen hunt on entering the hunting grounds and recovers if stalled there', async () => {

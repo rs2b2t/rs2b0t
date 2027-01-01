@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import type { WorldTile } from '#/bot/adapter/ClientAdapter.js';
-import { WH_OBJ, inGarden, inShed } from '#/bot/api/ai/quests/defs/witchshouse/areas.js';
+import { EXPERIMENT_IDS, WH_OBJ, inGarden, inShed } from '#/bot/api/ai/quests/defs/witchshouse/areas.js';
 import { DiaryState, decide, resetDiaryState, witchshouse } from '#/bot/api/ai/quests/defs/witchshouse/index.js';
 import { WH_STAGE } from '#/bot/api/ai/quests/defs/witchshouse/journal.js';
 import { leaveGarden } from '#/bot/api/ai/quests/defs/witchshouse/garden.js';
 import { defById } from '#/bot/api/ai/quests/defs/index.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
+import { castsToKill } from '#/bot/api/ai/quests/fight/casts.js';
 
 interface Options {
     journal?: QuestSnapshot['journal'];
@@ -25,7 +26,7 @@ function snap(options: Options = {}): QuestSnapshot {
     }
     return {
         journal: options.journal ?? (stage === WH_STAGE.NOT_STARTED ? 'notStarted' : 'inProgress'),
-        inv: new Map([['mind rune', 150], ['air rune', 150]]),
+        inv: new Map([['mind rune', 600], ['air rune', 600]]),
         invIds,
         worn: new Set(),
         wornIds: new Set(options.worn ?? []),
@@ -228,9 +229,11 @@ describe('witchshouse recovers a banked shed key', () => {
 });
 
 describe('witchshouse uses a fire staff', () => {
+    /** Fire Strikes the four forms take at Magic 50. */
+    const casts = castsToKill(50, 'Fire Strike', EXPERIMENT_IDS.map(npc => ({ npc })))!;
     const base = (): QuestSnapshot => ({
         ...snap({ stage: WH_STAGE.UNLOCKED_DOOR, ids: [WH_OBJ.DOOR_KEY] }),
-        magic: 50, attack: 50, inv: new Map([['mind rune', 150], ['air rune', 300], ['coins', 2000]])
+        magic: 50, attack: 50, inv: new Map([['mind rune', casts], ['air rune', 2 * casts], ['coins', 2000]])
     });
 
     test('equips a carried staff before checking the bank or buying runes', () => {
@@ -259,28 +262,34 @@ describe('witchshouse uses a fire staff', () => {
 
     test('a fully supplied fight proceeds without staff money or a bank detour', () => {
         const state = { ...base(), bankKnown: false, bankCoins: 0,
-            inv: new Map([['mind rune', 150], ['air rune', 300], ['fire rune', 450]]),
+            inv: new Map([['mind rune', casts], ['air rune', 2 * casts], ['fire rune', 3 * casts]]),
             invIds: new Map([[2409, 1], [2411, 1]]) };
         expect(named(decide(state))).toContain('kill the experiment');
         expect(witchshouse.foodReady?.(state)).toBe(true);
     });
 
-    test.each([[0, 450], [100, 350]])('uses held %i plus banked %i fire runes before buying a staff', (held, banked) => {
+    test.each([0, 100])('uses held %i plus banked fire runes before buying a staff', held => {
+        const banked = 3 * casts - held;
         const state = { ...base(), inv: new Map([...base().inv, ['fire rune', held]]), bank: new Map([['fire rune', banked]]) };
         expect(decide(state)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Fire rune', qty: banked }] });
     });
 
     test('an unaffordable staff does not block buying a small rune shortfall', () => {
         const state = { ...base(), bankCoins: 0,
-            inv: new Map([['mind rune', 150], ['air rune', 300], ['fire rune', 449], ['coins', 1000]]) };
+            inv: new Map([['mind rune', casts], ['air rune', 2 * casts], ['fire rune', 3 * casts - 1], ['coins', 1000]]) };
         expect(decide(state)).toMatchObject({ kind: 'buy', item: 'Fire rune', qty: 1, shop: { npc: 'Betty' } });
     });
 
     test('an equipped staff removes fire rune purchases and still recovers the banked shed key', () => {
         const state = { ...base(), worn: new Set(['staff of fire']), wornIds: new Set([1387]), bankIds: new Map([[2411, 1]]) };
         expect(decide(state)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Key', id: 2411, qty: 1 }] });
-        expect(decide({ ...state, inv: new Map([['mind rune', 150], ['air rune', 100]]) }))
-            .toMatchObject({ kind: 'buy', item: 'Air rune', qty: 200 });
+        expect(decide({ ...state, inv: new Map([['mind rune', casts], ['air rune', casts]]) }))
+            .toMatchObject({ kind: 'buy', item: 'Air rune', qty: casts });
+    });
+
+    test('a pack that casts nothing more leaves the garden for runes instead of facing the forms', () => {
+        const state = { ...base(), tile: { x: 2911, z: 3469, level: 0 }, inv: new Map(), invIds: new Map([[2409, 1], [2411, 1]]) };
+        expect(named(decide(state))).toBe('leave the garden for more Strike runes');
     });
 
     test('does not leave a resumed garden fight to shop but equips an already carried staff', () => {
@@ -330,7 +339,7 @@ describe('witchshouse module wiring', () => {
         expect(witchshouse.readProgress).toBeDefined();
     });
 
-    test('the fight declares the melee protection it needs', () => {
-        expect(witchshouse.pray).toMatchObject({ protect: 'melee' });
+    test('the fight is cast from cover, so it asks for no Prayer', () => {
+        expect(witchshouse.pray).toBeUndefined();
     });
 });

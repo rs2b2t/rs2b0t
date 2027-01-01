@@ -1,19 +1,36 @@
 import { waitStep } from '../../engine/questSteps.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
-import { BIO_ITEM, BIO_TILE, banked, held, owned, type BioItem } from './areas.js';
+import { COVERS } from '../../fight/covers.js';
+import { foeByNpc } from '../../fight/melee.js';
+import { wearing } from '../../fight/plan.js';
+import { fightSupplies, packedStyle, stillShooting, type OpenFight } from '../../fight/style.js';
+import { FOOD_FLOAT, QUEST_RATIONS, rationLoadout } from '../../food.js';
+import { weaponStep } from '../../kit.js';
+import { STRIKE_RUNES } from '../../strike.js';
+import { BIO_ITEM, BIO_TILE, banked, held, owned, SICK_MOURNER_ID, type BioItem } from './areas.js';
 
 /** Slots free before Elena's 4-item hand-back is safe; she drops nothing that will not fit. */
 export const HANDBACK_SLOTS = 6;
 
-/** How much food the module carries into West Ardougne when the bank has any. */
-export const FOOD_CARRY = 5;
+const KEEP_IDS: readonly number[] = Object.values(BIO_ITEM).map(item => item.id);
 
-export const FOOD = { id: 379, name: 'Lobster' } as const satisfies BioItem;
+/** Either of the two mourners the stew made ill, level 13. */
+export const SICK_MOURNER: OpenFight = {
+    melee: { foe: foeByNpc(SICK_MOURNER_ID)!, flick: true },
+    cast: [{ npc: SICK_MOURNER_ID }],
+    cover: COVERS.sickMourner
+};
+/** What rides over the wall, where the pack needs room for the runes. */
+const CROSSING_KIT = [...Object.values(BIO_ITEM).map(item => item.name), ...QUEST_RATIONS].map(name => name.toLowerCase());
 
-const KEEP_IDS: readonly number[] = [
-    ...Object.values(BIO_ITEM).map(item => item.id),
-    FOOD.id
-];
+// Why: he is fought in the doctors' gown, so no chestpiece counts and none is fetched.
+/** The step that packs the sick mourner's fight on the East Ardougne side; West Ardougne has no bank. */
+export const mournerSupplies = (snap: QuestSnapshot): QuestStep | null =>
+    weaponStep(snap) ?? fightSupplies(wearing(snap, [BIO_ITEM.DOCTOR_GOWN.name]), SICK_MOURNER, BIO_TILE.ARDOUGNE_BANK, CROSSING_KIT);
+
+/** Whether the pack as it stands still beats him. */
+export const mournerPacked = (snap: QuestSnapshot): boolean =>
+    packedStyle(snap, SICK_MOURNER) !== null || stillShooting(snap, COVERS.sickMourner);
 
 export function scanBank(): QuestStep {
     return { kind: 'scanBank' };
@@ -61,20 +78,15 @@ export function sourceCoins(snap: QuestSnapshot, floor: number, blocking = true)
     return withdraw([{ name: BIO_ITEM.COINS.name, id: BIO_ITEM.COINS.id, qty: Math.min(PURSE, available) }]);
 }
 
-/** A few lobsters for the mourner, when the bank has them. Never blocks. */
-export function sourceFood(snap: QuestSnapshot): QuestStep | null {
-    if (held(snap, FOOD) > 0 || !snap.bankKnown || banked(snap, FOOD) <= 0) {
-        return null;
-    }
-    return withdraw([{ name: FOOD.name, id: FOOD.id, qty: Math.min(FOOD_CARRY, banked(snap, FOOD)) }]);
-}
-
-/** Bank everything this quest does not need, so Elena's hand-back has somewhere to land. */
+/** Bank everything this quest does not need, so Elena's hand-back has somewhere to land; the mourner's rations stay until his key is won. */
 export function tidy(snap: QuestSnapshot, floor: number): QuestStep | null {
     if ((snap.freeSlots ?? 28) >= floor) {
         return null;
     }
-    return { kind: 'deposit', keep: [], keepIds: KEEP_IDS, bank: BIO_TILE.ARDOUGNE_BANK };
+    const rations = owned(snap, BIO_ITEM.MOURNER_KEY) > 0 ? [] : rationLoadout(FOOD_FLOAT, item => held(snap, item)).map(({ item: { id }, qty }) => ({ id, qty }));
+    return {
+        kind: 'deposit', keep: [...STRIKE_RUNES], keepIds: [...KEEP_IDS, ...rations.map(({ id }) => id)], caps: rations, bank: BIO_TILE.ARDOUGNE_BANK
+    };
 }
 
 export function ownsAll(snap: QuestSnapshot, items: readonly BioItem[]): boolean {

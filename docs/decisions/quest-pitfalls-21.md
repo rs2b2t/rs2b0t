@@ -65,11 +65,11 @@ mentions.
   attack anything under 222. Their fire is a 30 max hit, 50 through a failed defence roll
   and 10 under Protect from Magic, which is the difference between walking that corridor at
   70 Prayer and dying in it.
-- **The prayer comes down at the wall, not at the gate.** Nothing behind the coffin wall
-  breathes, and the catch inside runs for as long as the scorpion takes to be cornered. A
-  guard raised at the gate and dropped at the gate spends that stretch draining points
-  for a room with nothing in it to protect against, so the toggle belongs on the wall
-  crossing, which already knows which side of it the run is standing on.
+- **The prayer follows the dragons, not the corridor.** Nothing behind the coffin wall
+  breathes, and the catch inside runs for as long as the scorpion takes to be cornered.
+  West of the dragons the demons, knights and spiders only swing. A guard raised at the
+  gate and dropped at the gate drains points for all of that and shuts Protect from Melee
+  out, so the walk holds Protect from Magic while a blue dragon is within eight tiles.
 - **`%poison` is not on the wire.** It is `scope=perm` with no transmit, so "am I poisoned"
   has no varp answer. The `"You have been poisoned!"` line `poison_player` opens with is the
   only reading there is, and it fires once on the transition out of zero, a mark taken

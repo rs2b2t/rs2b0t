@@ -1,12 +1,12 @@
 import { customStep as custom, journalStep, talkTo, waitStep } from '../../engine/questSteps.js';
 import { questFoodNames, rationLoadout } from '../../food.js';
 import { foodForms } from '../../../../combat/food.js';
-import { prepareStrikeStaff, prepareStrikes, STRIKE_RUNES, STRIKE_STAVES } from '../../strike.js';
+import { prepareStrikeStaff, STRIKE_RUNES, STRIKE_STAVES, strikeCasts, strikesFor } from '../../strike.js';
+import { MELEE_KIT_WORDS } from '../../kit.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { talkStrict, type NpcStop } from '../../exec/primitives.js';
 import { wornId as worn } from '../../engine/snapshotItems.js';
 import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.js';
-import { selectTieredGear } from '../../tieredGear.js';
 import { questRecord } from '../../data/quests.js';
 import { BIO_ITEM } from '../biohazard/areas.js';
 import { DEATH_ITEM } from '../deathplateau/areas.js';
@@ -26,7 +26,6 @@ import {
     talkAndLand,
     talkById,
     unlockJeremy,
-    unwearable,
     wearKhazard
 } from './legs.js';
 
@@ -81,23 +80,18 @@ const FIGHT_SCORPION = custom(`fight ${FA_FIGHT.scorpion.what}`, log =>
 const FIGHT_BOUNCER = custom(`fight ${FA_FIGHT.bouncer.what}`, log =>
     fightWithRelease(FA_FIGHT.bouncer, FA_NPC.JUSTIN, log));
 
-// Why: the queue keeps its gear banked between quests, so a bot that walks in wearing nothing punches a level-137 dog for 116 hitpoints.
-// Why: Bouncer's damagetype is stab and its defences are flat, so a scimitar is as good as anything and faster than a two-hander.
-// Why: chainbody outranks platebody because rune plate wants Dragon Slayer complete and refuses in silence.
-const KIT_SLOTS = [
-    ['scimitar', 'longsword', 'battleaxe', 'mace', 'sword'],
-    ['chainbody', 'platebody'],
-    ['platelegs', 'plateskirt'],
-    ['full helm', 'med helm'],
-    ['kiteshield', 'sq shield']
+
+const BEASTS = [
+    { npc: FA_NPC.OGRE, down: FA_STAGE.DEFEATED_OGRE },
+    { npc: FA_NPC.SCORPION, down: FA_STAGE.DEFEATED_SCORPION },
+    { npc: FA_NPC.BOUNCER, down: FA_STAGE.DEFEATED_BOUNCER }
 ] as const;
 
-/** Every word `KIT_SLOTS` can pick, so the spillover deposit never banks the kit. */
-export const KIT_KEEP: readonly string[] = KIT_SLOTS.flat();
-
-/** The best melee kit the account owns for the slots it has not filled. */
-export function kitWanted(snap: QuestSnapshot): string[] {
-    return selectTieredGear(snap, KIT_SLOTS, unwearable);
+// Why: `fightarena_door2` lets nobody out between the ogre and Bouncer, so the pack carries the casts for every beast still to come.
+function strikeSupplies(snap: QuestSnapshot, stage: number): QuestStep | null {
+    const foes = BEASTS.filter(({ down }) => stage < down);
+    if (foes.length === 0) return null;
+    return prepareStrikeStaff(snap, SUPPLY_KEEP, strikeCasts(snap, foes) ?? undefined) ?? strikesFor(snap, foes, SUPPLY_KEEP);
 }
 
 // Why: the fights are back to back with no bank between the jail and the escape, so the pack carries every meal the quest gets.
@@ -121,14 +115,9 @@ function outsideStep(snap: QuestSnapshot, stage: number): QuestStep {
         return talkTo(LADY_SERVIL);
     }
     if (stage < FA_STAGE.DEFEATED_BOUNCER) {
-        const staff = prepareStrikeStaff(snap, SUPPLY_KEEP);
-        if (staff) return staff;
-        const runes = prepareStrikes(snap, SUPPLY_KEEP);
-        if (runes) return runes;
-        if (stage >= FA_STAGE.GIVEN_KHALI_BREW || held(snap, FA_OBJ.BREW)) {
-            const food = entryFood(snap);
-            if (food) return food;
-        }
+        const entering = stage >= FA_STAGE.GIVEN_KHALI_BREW || held(snap, FA_OBJ.BREW);
+        const supplies = strikeSupplies(snap, stage) ?? (entering ? entryFood(snap) : null);
+        if (supplies) return supplies;
     }
     if (stage >= FA_STAGE.SENT_JAIL) {
         return KNOCK_FOR_GUARD;
@@ -223,15 +212,14 @@ export const fightarena: QuestModule = {
     autoRetaliate: false,
     record: questRecord('arena'),
     resumeAt: tile => ['arena', 'prisonCell'].includes(pocketOf(tile)),
-    pray: { protect: 'melee', potions: 2 },
     bank: FA_TILE.YANILLE_BANK,
     food: FOOD,
     grind: ['Khazard Ogre', 'Khazard Scorpion', 'Bouncer'],
-    tools: [...SUPPLY_KEEP, 'coins', ...STRIKE_RUNES, ...KIT_KEEP],
+    tools: [...SUPPLY_KEEP, 'coins', ...STRIKE_RUNES, ...MELEE_KIT_WORDS],
     fullBankKeep: AFTER_HORROR_KEEP,
-    foodReady: snap => (snap.stage ?? 0) >= FA_STAGE.DEFEATED_BOUNCER || (prepareStrikeStaff(snap, SUPPLY_KEEP) === null && prepareStrikes(snap) === null),
+    foodReady: snap => strikeSupplies(snap, snap.stage ?? 0) === null,
     readStage: readFightArenaStage,
     sustain: { foods: ARENA_FOODS, eatBelowHp: 0.6 },
-    warnReadiness: () => 'Fight Arena ends on Bouncer — level 137, 116 hitpoints, 120 attack and defence',
+    warnReadiness: () => 'Fight Arena casts Strikes at an ogre, a scorpion and Bouncer from behind the northern rock: 216 hitpoints between them',
     decide
 };

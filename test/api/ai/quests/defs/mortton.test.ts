@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { SM_ID, SM_STAGE } from '#/bot/api/ai/quests/defs/mortton/areas.js';
+import { SM_ID, SM_STAGE, SM_TILE } from '#/bot/api/ai/quests/defs/mortton/areas.js';
 import { decide, mortton } from '#/bot/api/ai/quests/defs/mortton/index.js';
 import { SM_FLAG } from '#/bot/api/ai/quests/defs/mortton/journal.js';
 import { QUEST_DEFS } from '#/bot/api/ai/quests/defs/index.js';
@@ -215,19 +215,14 @@ describe('sourcing', () => {
         expect(s.kind).toBe('withdraw');
     });
 
-    test('a banked melee kit is drawn before the swamp crossing', () => {
-        const bare = snap();
-        bare.bank = new Map([['coins', 2_000_000], ['rune scimitar', 1], ['rune chainbody', 1]]);
-        const s = decide(bare);
-        expect(s.kind).toBe('withdraw');
-        expect(s.kind === 'withdraw' && s.items.map(i => i.name)).toEqual(['Rune scimitar', 'Rune chainbody']);
-    });
-
-    test('a carried kit is worn rather than withdrawn again', () => {
-        const bare = snap();
-        bare.inv = new Map([[FOOD.toLowerCase(), 6], ['rune scimitar', 1]]);
-        bare.bank = new Map([['coins', 2_000_000], ['rune scimitar', 1]]);
-        expect(named(decide(bare))).toBe('wear Rune scimitar');
+    test('a banked melee kit is drawn and put on before the swamp crossing, and not fetched from past it', () => {
+        const kit: [number, number][] = [[1113, 1], [1333, 1]];
+        const levels = { attack: 60, strength: 60, defence: 60, hitpoints: 60 };
+        const held = (ids: [number, number][]) => ({ invIds: new Map([...snap().invIds!, ...ids]) });
+        const varrock = { ...snap({ bankIds: kit }), ...levels, tile: SM_TILE.VARROCK_BANK };
+        expect(decide(varrock)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Rune chainbody' }, { name: 'Rune scimitar' }] });
+        expect(named(decide({ ...varrock, ...held(kit) }))).toBe('wear Rune chainbody, Rune scimitar');
+        expect(named(decide({ ...varrock, tile: MORTTON }))).toBe("take Herbi Flax's diary");
     });
 
     test('no ashes means a trip to the Varrock logs', () => {

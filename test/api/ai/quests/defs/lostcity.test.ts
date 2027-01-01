@@ -1,7 +1,9 @@
 import { customName, nameCounts } from '../../../../lib/questSteps.js';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { decide, lostCityArea, LOST_CITY_FOOD_TARGET, LOST_CITY_STAGE, LOST_CITY_STAFF_TARGET, lostcity, parseLostCityJournal } from '#/bot/api/ai/quests/defs/lostcity.js';
+import { castsToKill } from '#/bot/api/ai/quests/fight/casts.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
+import { strikeSpell } from '#/bot/api/ai/quests/strike.js';
 import type { WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
 
@@ -184,8 +186,23 @@ describe('Lost City stages 0-3', () => {
         const held = decide(snap({ stage: 2, tile: DUNGEON, inv: ['Bronze axe'] }));
         expect(held.kind === 'equip' && held.item).toBe('Bronze axe');
 
-        const equipped = decide(snap({ stage: 2, tile: DUNGEON, worn: ['Bronze axe'] }));
+        const equipped = decide(snap({ stage: 2, tile: DUNGEON, worn: ['Bronze axe'], inv: ['Mind rune', 'Air rune'] }));
         expect(customName(equipped)).toBe('defeat the Tree Spirit');
+
+        const empty = decide(snap({ stage: 2, tile: DUNGEON, worn: ['Bronze axe'] }));
+        expect(customName(empty)).toBe('leave the dungeon for more Strike runes');
+    });
+
+    test('an account the zombies would beat hand to hand shoots them from cover instead', () => {
+        const levels = (level: number, hitpoints: number) => ({ attack: level, strength: level, defence: level, hitpoints });
+        const held = { stage: 2, tile: DUNGEON, inv: [...COMBAT_FOOD, 'Mind rune', 'Air rune'] };
+        const weak = { ...snap(held), ...levels(1, 10) };
+        const strong = { ...snap(held), ...levels(60, 60) };
+        expect(customName(decide(weak))).toBe('shoot Entrana Zombies for an axe');
+        expect(customName(decide(strong))).toBe('get an axe from Entrana Zombies');
+        expect(customName(decide({ ...weak, inv: new Map([['lobster', COMBAT_FOOD.length]]) }))).toBe('get an axe from Entrana Zombies');
+        const retaliates = lostcity.autoRetaliate as (snap: QuestSnapshot) => boolean;
+        expect([retaliates(weak), retaliates(strong)]).toEqual([false, true]);
     });
 
     test('stage 3 cuts a branch in the dungeon and can recover an axe after restart', () => {
@@ -331,6 +348,10 @@ describe('Lost City stages 5-6', () => {
 
 
 describe('Lost City Strike provisions', () => {
+    const casts = (magic: number, zombies = 0): number =>
+        castsToKill(magic, strikeSpell(magic)!, [...Array.from({ length: zombies }, () => ({ npc: 76 })), { npc: 655 }])!;
+    const FIRE = casts(13);
+
     function ready(magic: number, inventory: Record<string, number> = {}, bank: Record<string, number> = {}): QuestSnapshot {
         const state = snap({ stage: 2, magic, inv: ['Knife', ...COMBAT_FOOD], freeSlots: 19 });
         for (const [name, count] of Object.entries(inventory)) state.inv.set(name.toLowerCase(), count);
@@ -339,20 +360,30 @@ describe('Lost City Strike provisions', () => {
     }
 
     for (const [magic, wanted] of [
-        [1, { 'Mind rune': 150, 'Air rune': 150 }],
-        [5, { 'Mind rune': 150, 'Air rune': 150, 'Water rune': 150 }],
-        [9, { 'Mind rune': 150, 'Air rune': 150, 'Earth rune': 300 }],
-        [13, { 'Mind rune': 150, 'Air rune': 300, 'Fire rune': 450 }]
+        [1, { 'Mind rune': 1, 'Air rune': 1 }],
+        [5, { 'Mind rune': 1, 'Air rune': 1, 'Water rune': 1 }],
+        [9, { 'Mind rune': 1, 'Air rune': 1, 'Earth rune': 2 }],
+        [13, { 'Mind rune': 1, 'Air rune': 2, 'Fire rune': 3 }]
     ] as const) test(`provisions the highest Strike batch at Magic ${magic}`, () => {
         const step = decide(ready(magic, {}, {
             'Mind rune': 1000, 'Air rune': 1000, 'Water rune': 1000, 'Earth rune': 1000, 'Fire rune': 1000
         }));
         expect(step.kind).toBe('withdraw');
-        if (step.kind === 'withdraw') expect(Object.fromEntries(step.items.map(item => [item.name, item.qty]))).toEqual(wanted);
+        if (step.kind === 'withdraw') {
+            expect(Object.fromEntries(step.items.map(item => [item.name, item.qty / casts(magic)]))).toEqual(wanted);
+        }
+    });
+
+    test('packs Strikes for the zombies too when bare hands do not win the axe', () => {
+        const state = { ...ready(13, {}, { 'Mind rune': 1000, 'Air rune': 1000, 'Fire rune': 1000 }), attack: 1, strength: 1, defence: 1, hitpoints: 10 };
+        expect(decide(state)).toMatchObject({ kind: 'withdraw', items: [{ name: 'Mind rune', qty: casts(13, 5) }, {}, {}] });
+        expect(decide({ ...state, attack: 60, strength: 60, defence: 60, hitpoints: 60 }))
+            .toMatchObject({ kind: 'withdraw', items: [{ name: 'Mind rune', qty: FIRE }, {}, {}] });
+        expect(decide({ ...state, stage: 3 })).toMatchObject({ kind: 'withdraw' });
     });
 
     test('waits for the bank snapshot before choosing a weaker held spell', () => {
-        const state = ready(13, { 'Mind rune': 150, 'Air rune': 150 });
+        const state = ready(13, { 'Mind rune': FIRE, 'Air rune': FIRE });
         state.bankKnown = false;
         expect(decide(state).kind).toBe('scanBank');
     });
@@ -360,12 +391,12 @@ describe('Lost City Strike provisions', () => {
     test('withdraws available runes before buying the stronger element shortfall', () => {
         const step = decide(ready(13, {}, { 'Mind rune': 150, 'Air rune': 300, 'Fire rune': 3, 'Earth rune': 300 }));
         expect(step.kind === 'withdraw' && step.items).toEqual([
-            { name: 'Mind rune', qty: 150 }, { name: 'Fire rune', qty: 3 }, { name: 'Air rune', qty: 300 }
+            { name: 'Mind rune', qty: FIRE }, { name: 'Fire rune', qty: 3 }, { name: 'Air rune', qty: 2 * FIRE }
         ]);
     });
 
     test('tops up existing rune stacks without requiring free inventory slots', () => {
-        const state = ready(13, { 'Mind rune': 149, 'Air rune': 299, 'Fire rune': 449 }, { 'Mind rune': 1, 'Air rune': 1, 'Fire rune': 1 });
+        const state = ready(13, { 'Mind rune': FIRE - 1, 'Air rune': 2 * FIRE - 1, 'Fire rune': 3 * FIRE - 1 }, { 'Mind rune': 1, 'Air rune': 1, 'Fire rune': 1 });
         state.freeSlots = 0;
         const step = decide(state);
         expect(step.kind === 'withdraw' && step.items).toEqual([
@@ -390,12 +421,12 @@ describe('Lost City Strike provisions', () => {
     });
 
     test('does not sail with an incomplete Strike batch', () => {
-        const step = decide(ready(13, { 'Mind rune': 149, 'Air rune': 149 }));
+        const step = decide(ready(13, { 'Mind rune': FIRE - 1, 'Air rune': FIRE - 1 }));
         expect(step).toMatchObject({ kind: 'buy', item: 'Mind rune', qty: 1 });
     });
 
     test('a complete held Fire Strike batch sails without an unnecessary bank scan', () => {
-        const state = ready(13, { 'Mind rune': 150, 'Air rune': 300, 'Fire rune': 450 });
+        const state = ready(13, { 'Mind rune': FIRE, 'Air rune': 2 * FIRE, 'Fire rune': 3 * FIRE });
         state.bankKnown = false;
         expect(customName(decide(state))).toBe('sail from Port Sarim to Entrana');
     });

@@ -10,8 +10,7 @@
 //     'knife:1,hammer:1,bronze_pickaxe:1,thread:1,leather:1,needle:1,coal:4,lobster:15,steel_scimitar:1' \
 //     max Lobster 'speed 300' '2716,3481'
 
-// Realistic (empty pack, bank tools, min skill gates). Proven combat floor 50/50/40/50;
-// 40/40/25/40 died on Water elemental (see EW_PROVEN_COMBAT_FLOOR / TESTING.md):
+// Realistic (empty pack, bank tools, min skill gates), proven at combat 50/50/40/50:
 //   HEADED=1 bun e2e/aio-quest-test.ts http://localhost:8890 ew2 elemental_workshop 25 \
 //     'bank:knife:1,bank:hammer:1,bank:bronze_pickaxe:1,bank:thread:2,bank:leather:1,bank:needle:1,bank:coal:8,bank:lobster:20,bank:steel_scimitar:1,bank:coins:50000' \
 //     'mining:20,smithing:20,crafting:20,attack:50,strength:50,defence:40,hitpoints:50' \

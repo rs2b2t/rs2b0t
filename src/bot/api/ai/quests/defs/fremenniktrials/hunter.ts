@@ -8,9 +8,11 @@ import Tile from '../../../../../geometry/Tile.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { hasFlag, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
-import { attackable, fight } from '../trollstronghold/combat.js';
+import { fightByHand } from '../../exec/openFight.js';
+import { findSceneTarget } from '../../exec/prompts.js';
+import { attackable } from '../trollstronghold/combat.js';
 import { FT_ID, SIGLI } from './areas.js';
-import { combatKit, fromBank, heldId } from './supplies.js';
+import { combatKit, fromBank, heldId, DRAUGEN, DRAUGEN_NPC } from './supplies.js';
 
 const HERE = /the draugen is here/i;
 const GUIDE = /the talisman guides you (north-west|south-west|north-east|south-east|north|south|east|west)/i;
@@ -28,6 +30,7 @@ const DIRECTION: Record<string, { dx: number; dz: number }> = {
 
 /** Locates per hunt before the step gives the tick budget back. */
 const LOCATES = 20;
+/** Ticks the Draugen is given to come into view before the talisman is asked again. */
 const MISSING_POLLS = 5;
 
 // Why: `draugen_locate` compares the 2 coordinates axis by axis, so each bearing is the sign of dx and the sign of dz, 2 independent bisections.
@@ -205,25 +208,16 @@ async function hunt(log: (m: string) => void): Promise<boolean> {
             }
             continue;
         }
+        if (!(await findSceneTarget(() => attackable(DRAUGEN.foe.name, 12), MISSING_POLLS))) {
+            log('no attackable Draugen in sight, checking the talisman again');
+            continue;
+        }
         log('the Draugen has surfaced — fighting it for the talisman charge');
-        let missing = 0;
-        const won = await fight(
-            {
-                what: 'The Draugen',
-                target: () => {
-                    const npc = attackable('The Draugen', 12);
-                    if (npc) missing = 0;
-                    return npc;
-                },
-                onMissing: async () => ++missing <= MISSING_POLLS,
-                won: () => Inventory.countById(FT_ID.TALISMAN_CHARGED) > 0,
-                protect: 'melee',
-                guard: 600
-            },
-            log
-        );
-        if (won || missing <= MISSING_POLLS) return won;
-        log('no attackable Draugen in sight, checking the talisman again');
+        const here = Game.tile();
+        if (here) {
+            await fightByHand(DRAUGEN, DRAUGEN_NPC, { anchor: Tile.from(here), guard: DRAUGEN.lasts! }, log);
+        }
+        break;
     }
     return Inventory.countById(FT_ID.TALISMAN_CHARGED) > 0;
 }

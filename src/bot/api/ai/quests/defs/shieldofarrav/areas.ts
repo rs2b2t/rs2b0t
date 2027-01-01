@@ -16,6 +16,9 @@ export const SOA_ID = {
     COINS: 995
 } as const;
 
+/** What the quest hands over, by name in lower case, for a deposit that keeps it. */
+export const SOA_KIT = ['coins', 'broken shield', 'certificate', 'key', 'scroll', 'phoenix crossbow', 'book'];
+
 export const SOA_LOC = {
     PHOENIX_DOOR: 2397,
     STORE_DOOR: 2398,

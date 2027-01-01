@@ -94,7 +94,9 @@ not reset the timer. An open trade keeps the pair together.
 
 The preparation suppliers also support whole Cakes from the Ardougne stall,
 Seaweed from its coastal spawn, and Bat bones from Giant bats without burial.
-Tourist Trap prepares eight rations and does not require, buy, or restock waterskins.
+Tourist Trap prepares eight rations and does not require, buy, or restock waterskins,
+except that an account of 20 hitpoints or fewer sets out with three: the heat takes up to
+ten at a time, and the host eats at half.
 Overfilled food loadouts return safely to the bank and restock eight rations.
 Resumed Tourist Trap runs use local supply recovery instead of generic preparation
 banking, preserving the mine exit route and Ana rescue checkpoints. Nature Spirit

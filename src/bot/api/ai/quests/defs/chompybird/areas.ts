@@ -104,8 +104,7 @@ export const CB_NPC = {
     FYCIE: 'Fycie',
     BUGS: 'Bugs',
     TOAD: 'Swamp toad',
-    CHOMPY: 'Chompy bird',
-    WOLF: 'Wolf'
+    CHOMPY: 'Chompy bird'
 } as const;
 
 export const CB_TILE = {

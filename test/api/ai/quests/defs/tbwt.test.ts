@@ -232,11 +232,11 @@ describe('tai bwo wannai trio decide', () => {
                 .toBe('give Tamayu the Karambwan-poisoned spear');
         });
 
-        // Why: no shop on Karamja sells a spear, and Jogres drop one 4 times in 129.
-        test('a pack with the poison and no shaft hunts Jogres for one', () => {
+        // Why: no shop on Karamja sells a spear, and the Hobgoblins by the shoal drop one 4 times in 128.
+        test('a pack with the poison and no shaft hunts Hobgoblins for one', () => {
             const base = { ...past, tamayu: TB_TAMAYU.WATCHED_CUTSCENE, agility: true };
             expect(named(step({ ...base, invIds: [[IRON.id, 0], [TB_ID.KARAMBWAN_POISON_PASTE, 1]] })))
-                .toBe('hunt Jogres for a spear');
+                .toBe('hunt Hobgoblins for a spear');
         });
 
         test('tries the market before hunting and skips shopping with a quest spear or Karamjan rum', () => {
@@ -245,7 +245,7 @@ describe('tai bwo wannai trio decide', () => {
             TamayuMarket.offer = () => ({ kind: 'custom', name: 'market trip', run: async () => true });
             try {
                 expect(named(step({ ...opts, invIds: pack }))).toBe('market trip');
-                expect(named(step({ ...opts, invIds: [...pack, [TB_ID.RUM, 1]] }))).toBe('hunt Jogres for a spear');
+                expect(named(step({ ...opts, invIds: [...pack, [TB_ID.RUM, 1]] }))).toBe('hunt Hobgoblins for a spear');
                 expect(named(step({ ...opts, invIds: [...pack, [STEEL.id, 1]] }))).toContain('steel spear');
             } finally { TamayuMarket.offer = undefined; }
         });

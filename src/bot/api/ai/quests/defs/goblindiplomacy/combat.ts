@@ -10,9 +10,19 @@ import { Npcs, type Npc } from '../../../../npcs/Npcs.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { Reachability } from '../../../../../event/webwalk/geometry/Reachability.js';
+import { foodHealAmount } from '../../../../combat/food.js';
 import type { QuestSnapshot } from '../../engine/types.js';
+import { foeByNpc } from '../../fight/melee.js';
+import { leastFood, type PlannedFight } from '../../fight/plan.js';
+import { FOOD_FLOAT } from '../../food.js';
 
-export const GOBLIN_FARM = new Tile(2958, 3507, 0);
+const VILLAGE = new Tile(2958, 3507, 0);
+/** East of the Lum, among 17 goblins with 5 hitpoints; the village's 16 have 12 and drop mail twice as often. */
+const LUMBRIDGE = new Tile(3250, 3238, 0);
+const FIELD = 18;
+const VILLAGE_GOBLIN: PlannedFight = { foe: foeByNpc(298)! };
+/** Goblins the village takes for three mails, at 10 in 128. */
+const MAIL_RUN = 38;
 const REATTACK_MS = 5000;
 const STALL_MS = 30_000;
 const ENCOUNTER_MS = 60_000;
@@ -30,9 +40,20 @@ export function resetGoblinMailCombat(): void {
     owner = null;
 }
 
+function farmAt(tile: QuestSnapshot['tile']): Tile | undefined {
+    return [VILLAGE, LUMBRIDGE].find(farm => tile && tile.level === farm.level
+        && Math.max(Math.abs(tile.x - farm.x), Math.abs(tile.z - farm.z)) <= FIELD);
+}
+
 export function inGoblinMailField(tile: QuestSnapshot['tile']): boolean {
-    return tile !== null && tile !== undefined && tile.level === GOBLIN_FARM.level
-        && Math.max(Math.abs(tile.x - GOBLIN_FARM.x), Math.abs(tile.z - GOBLIN_FARM.z)) <= 18;
+    return farmAt(tile) !== undefined;
+}
+
+/** The field this account farms: the one it stands in, else the village where a carried pack of food lasts it for all the mail. */
+export function goblinFarm(snap: QuestSnapshot): Tile {
+    const run = Array.from({ length: MAIL_RUN }, () => VILLAGE_GOBLIN);
+    return farmAt(snap.tile)
+        ?? (leastFood(snap, run, foodHealAmount('Trout'), FOOD_FLOAT) === null ? LUMBRIDGE : VILLAGE);
 }
 
 function dead(npc: Npc): boolean {
@@ -63,7 +84,7 @@ function reject(index: number): void {
     targetIndex = null;
 }
 
-export async function farmGoblinMail(log: (message: string) => void): Promise<boolean> {
+export async function farmGoblinMail(log: (message: string) => void, farm = VILLAGE): Promise<boolean> {
     if (owner !== Game.myName() || !inGoblinMailField(Game.tile())) {
         resetGoblinMailCombat();
         owner = Game.myName();
@@ -83,7 +104,7 @@ export async function farmGoblinMail(log: (message: string) => void): Promise<bo
         targetIndex = null;
         const unknown = nearest(available.filter(npc => !Reachability.probeable(npc.tile())
             && (!npc.inCombat || npc.targetsMe())));
-        await Traversal.walkResilient(unknown?.tile() ?? GOBLIN_FARM, { radius: unknown ? 1 : 4, attempts: 2, timeoutMs: 90_000, log });
+        await Traversal.walkResilient(unknown?.tile() ?? farm, { radius: unknown ? 1 : 4, attempts: 2, timeoutMs: 90_000, log });
         await Execution.delayTicks(1);
         return false;
     }

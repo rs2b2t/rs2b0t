@@ -12,6 +12,9 @@ top up and leave.
 | [`melee.ts`](../../src/bot/api/ai/quests/fight/melee.ts) | hit rolls, max hits, one exchange, foes by npc id, worn bonuses |
 | [`model.ts`](../../src/bot/api/ai/quests/fight/model.ts) | the tick simulation, the judge, eat lines, cast plans, food bites |
 | [`chain.ts`](../../src/bot/api/ai/quests/fight/chain.ts) | several foes fought one after the other with one pack |
+| [`plan.ts`](../../src/bot/api/ai/quests/fight/plan.ts) | the least food that wins a fight at the account's levels, and the step that packs it |
+| [`casts.ts`](../../src/bot/api/ai/quests/fight/casts.ts) | the casts that bring down foes shot from cover |
+| [`style.ts`](../../src/bot/api/ai/quests/fight/style.ts) | whether an account takes a foe by hand or with Strikes, and the step that packs for it |
 | [`race.ts`](../../src/bot/api/ai/quests/fight/race.ts) | the fight's own pace while it runs, and fights scripted to be lost |
 
 ## Content formulas
@@ -50,6 +53,7 @@ which, so the caller passes it to `foeByNpc(id, zap)`.
 - with a `prayer` supply at Prayer 43 or over (`PROTECT_LEVEL.melee`), Protect from Melee holds
   while points last, drains a point every 5 ticks, and a dose is drunk at `PRAYER_FLOOR` in combat,
   as `prayerUpkeepAction` does; under that level the supply is left untouched;
+- a `flicked` supply drains a point every 20 ticks instead and drinks at `FLICK_FLOOR`;
 - otherwise the account performs the next action of its phases when its delay is up.
 
 A fight ends won, dead, out of offence, or out of time at `FIGHT_MAX_TICKS` (ten minutes).
@@ -65,6 +69,27 @@ A fight ends won, dead, out of offence, or out of time at `FIGHT_MAX_TICKS` (ten
 A pack with no food fails the third rule, and the reason says that the food is missing rather
 than calling the fight lost.
 
+## Planning the food
+
+A level floor turns away an account that food would carry through, and lets through one that
+packed none. `rationStep` asks the simulation instead. It takes a `PlannedFight` (the foe, how
+long it stays and how fast it heals, what the quest adds to the account's hits, whether it is
+flicked or cast at) and returns the step that packs the fewest bites `judgeFight` accepts:
+
+1. null when the pack already wins, or while a level is unread;
+2. a prayer at an altar, for a flicked fight with the level and under ten points;
+3. a bank draw, the food that heals most without overheal first;
+4. a `wait` with `prepareFood`, for the configured food or a stronger one;
+5. a `wait` that names why no pack of food wins.
+
+An account that wins without a bite and keeps half its hitpoints is asked for no food. A list of
+fights is planned as one row on one pack, each starting on the hitpoints and food the last one left.
+Where the bank lies between them, `rowRations` packs for as many from the front as one pack wins.
+
+`fightStyle` picks between blows and Strikes. A foe with a cover is fought by hand when the eight food
+every quest carries win it, which is sooner, else shot; one without on up to 14 bites, else
+[within its reach](quest-combat.md#within-the-foes-reach). `fightSupplies` packs for its pick.
+
 ## Chains and casts
 
 `fightChain` prices foes in order with one pack. Between foes the account tops up by the same
@@ -77,6 +102,12 @@ With a `casts` supply, `castPlan` asks a `SpellChooser` before each cast, so pas
 
 `fightChain` judges nothing when max HP, or the levels the offence needs, are unread; it
 reports `judged: false`.
+
+`castsToKill` prices a chain shot from [cover](quest-covers.md), where no blow lands back and only
+the runes can run out. It walks the foes' hitpoints down cast by cast on the content's rolls, counts
+what they heal between casts and the Magic levels gained on the way, and adds two standard deviations
+and ten casts. Played out on random rolls, that covers over 95 fights in 100 for every foe tried. A
+foe that heals faster than the spell hurts it returns null, and `strikesFor` turns that into a wait.
 
 ## Helpers for a fight step
 

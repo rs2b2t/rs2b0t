@@ -26,7 +26,7 @@ function snap(o: SnapOpts = {}): QuestSnapshot {
     }
     return {
         journal: o.journal ?? 'inProgress',
-        inv: new Map([...nameCounts(o.inv ?? []), ['mind rune', 150], ['air rune', 150]]),
+        inv: new Map([...nameCounts(o.inv ?? []), ['mind rune', 600], ['air rune', 600]]),
         invIds,
         worn: new Set((o.worn ?? []).map(n => n.toLowerCase())),
         wornIds: new Set(o.wornIds ?? []),

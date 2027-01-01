@@ -12,12 +12,16 @@ import { Traversal } from '../../../../walking/Traversal.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { ITEMS_BY_ID } from '../../../../../data/itemIndex.js';
 import type Tile from '../../../../../geometry/Tile.js';
+import { runFightStep } from '../../exec/fight.js';
 import { driveDialog } from '../../exec/primitives.js';
 import { findSceneTarget } from '../../exec/prompts.js';
 import { FA_LOC, FA_OBJ, FA_TILE, pocketOf, type FaPocket } from './areas.js';
-import { PROTECT_LEVEL, PROTECT_MELEE, runFight, type ArenaFight } from './fights.js';
+import { PROTECT_LEVEL, PROTECTION_NAME } from '../../prayer.js';
+import { castableStrike } from '../../strikeCombat.js';
+import { runFight, type ArenaFight, type FightResult } from './fights.js';
 
 const DISGUISE = new Set<number>([FA_OBJ.HELMET, FA_OBJ.ARMOUR]);
+const MELEE_BUDGET_MS = 900_000;
 
 // Why: equipping the Khazard pieces pushes whatever was worn into the pack, so the combat kit is already carried and the swap back needs no bank.
 
@@ -98,25 +102,6 @@ export async function wearKhazard(log: (m: string) => void): Promise<boolean> {
     return ok;
 }
 
-/** Refusals are silent, `Equipment.equip` returns a bare false, so a re-picked item burns the run. */
-export const unwearable = new Set<string>();
-
-// Why: a step per piece pays a task hand-off each, and the engine re-reads the journal between them.
-
-/** Wear a melee kit, shedding whatever the account is not allowed to hold. */
-export async function wearKit(names: readonly string[], log: (m: string) => void): Promise<boolean> {
-    for (const name of names) {
-        if (Equipment.contains(name)) {
-            continue;
-        }
-        if (!(await Equipment.equip(name))) {
-            log(`cannot wear ${name} — level or quest requirement; leaving it behind`);
-            unwearable.add(name.toLowerCase());
-        }
-        await Execution.delayTicks(1);
-    }
-    return true;
-}
 
 /** Put the account's own head and body back on before a fight. */
 export async function wearCombat(log: (m: string) => void): Promise<boolean> {
@@ -246,6 +231,13 @@ export async function talkAndLand(
     return false;
 }
 
+// Why: a guard turns back whoever tries `fightarena_door2` between the ogre and Bouncer, so an account whose runes ran out in there has its weapon left and nothing else.
+async function fightBeast(fight: ArenaFight, log: (m: string) => void): Promise<FightResult> {
+    if (castableStrike()) return runFight(fight, log);
+    log(`${fight.what}: no Strike to cast, fighting it hand to hand`);
+    return await runFightStep({ kind: 'fight', npc: fight.what, npcId: fight.npcId, anchor: FA_TILE.ARENA_CENTRE, radius: 20, pray: 'melee', budgetMs: MELEE_BUDGET_MS }, log) ? 'won' : 'stuck';
+}
+
 // Why: each beast is caged until a script lets it out and only the entry cutscenes do that, so a bot that walked back in after a death asks a Servil.
 // Why: swinging at an empty arena burns the fight budget and repeats, which wedges the quest.
 
@@ -258,7 +250,7 @@ export async function fightWithRelease(
     const loose = (): boolean => Npcs.query().where(n => n.id === fight.npcId)
         .action('Attack').within(20).where(n => !n.targetsAnotherPlayer()
             && (fight.cover !== undefined || pocketOf(n.networkTile()) === 'arena')).exists();
-    const result = loose() ? await runFight(fight, log) : 'unengaged';
+    const result = loose() ? await fightBeast(fight, log) : 'unengaged';
     if (result !== 'unengaged') {
         return result === 'won';
     }
@@ -271,7 +263,7 @@ export async function fightWithRelease(
         return false;
     }
     await Execution.delayTicks(2);
-    return (await runFight(fight, log)) === 'won';
+    return (await fightBeast(fight, log)) === 'won';
 }
 
 const FLEE_EAT_AT = 25;
@@ -283,8 +275,8 @@ export async function fleeArena(log: (m: string) => void): Promise<boolean> {
     const retaliate = Game.autoRetaliateOn();
     Game.setAutoRetaliate(false);
     try {
-        if (Skills.level('prayer') >= PROTECT_LEVEL && Prayer.points() > 0 && !Prayer.active(PROTECT_MELEE)) {
-            await Prayer.set(PROTECT_MELEE, true);
+        if (Skills.level('prayer') >= PROTECT_LEVEL.melee && Prayer.points() > 0 && !Prayer.active(PROTECTION_NAME.melee)) {
+            await Prayer.set(PROTECTION_NAME.melee, true);
         }
         if (pocketOf(Game.tile()) === 'arena') {
             if (Skills.effective('hitpoints') <= Skills.level('hitpoints') - FLEE_EAT_AT) {
@@ -299,13 +291,13 @@ export async function fleeArena(log: (m: string) => void): Promise<boolean> {
             log('out of the arena');
         }
         if (pocketOf(Game.tile()) === 'building') {
-            return leaveBuilding(log);
+            return await leaveBuilding(log);
         }
         return true;
     } finally {
         Game.setAutoRetaliate(retaliate);
-        if (Prayer.active(PROTECT_MELEE)) {
-            await Prayer.set(PROTECT_MELEE, false);
+        if (Prayer.active(PROTECTION_NAME.melee)) {
+            await Prayer.set(PROTECTION_NAME.melee, false);
         }
     }
 }

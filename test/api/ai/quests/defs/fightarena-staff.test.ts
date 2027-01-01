@@ -1,18 +1,23 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { decide, fightarena } from '#/bot/api/ai/quests/defs/fightarena/index.js';
-import { FA_TILE } from '#/bot/api/ai/quests/defs/fightarena/areas.js';
+import { FA_NPC, FA_TILE } from '#/bot/api/ai/quests/defs/fightarena/areas.js';
 import { FA_STAGE } from '#/bot/api/ai/quests/defs/fightarena/journal.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
+import { castsToKill } from '#/bot/api/ai/quests/fight/casts.js';
 import { Shop } from '#/bot/api/shop/Shop.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 
 const mocks: { mockRestore(): void }[] = [];
 afterEach(() => { mocks.splice(0).forEach(mock => mock.mockRestore()); });
 
+const MAGIC = 42;
+/** Fire Strikes the three beasts take at that level. */
+const CASTS = castsToKill(MAGIC, 'Fire Strike', [FA_NPC.OGRE, FA_NPC.SCORPION, FA_NPC.BOUNCER].map(npc => ({ npc })))!;
+
 const snapshot = (extra: Partial<QuestSnapshot> = {}): QuestSnapshot => ({
     journal: 'inProgress', stage: FA_STAGE.STARTED, tile: FA_TILE.YANILLE_BANK,
-    inv: new Map([['mind rune', 150], ['air rune', 300], ['fire rune', 358], ['coins', 2000]]),
-    worn: new Set(), magic: 42, attack: 61, bank: new Map(), bankKnown: true,
+    inv: new Map([['mind rune', CASTS], ['air rune', 2 * CASTS], ['fire rune', 3 * CASTS - 1], ['coins', 2000]]),
+    worn: new Set(), magic: MAGIC, attack: 61, bank: new Map(), bankKnown: true,
     bankCoins: 10000, freeSlots: 24, noProgress: 0, ...extra
 });
 
@@ -63,8 +68,9 @@ describe('Fight Arena staff supplies', () => {
     });
 
     test.each([
-        { staff: 'Staff of air', casts: 600 }, { staff: 'Staff of water', casts: 300 }, { staff: 'Staff of earth', casts: 200 }
-    ])('recovers an owned alternative without fire runes (%j)', ({ staff, casts }) => {
+        { staff: 'Staff of air', hit: 2 }, { staff: 'Staff of water', hit: 4 }, { staff: 'Staff of earth', hit: 6 }
+    ])('recovers an owned alternative without fire runes (%j)', ({ staff, hit }) => {
+        const casts = Math.ceil(CASTS * 8 / hit);
         const state = snapshot({ bank: new Map([[staff.toLowerCase(), 1]]) });
         expect(decide(state)).toMatchObject({ kind: 'withdraw', items: [{ name: staff, qty: 1 }] });
         state.bank = new Map();
@@ -74,7 +80,7 @@ describe('Fight Arena staff supplies', () => {
         state.inv.delete('fire rune');
         state.worn.add(staff.toLowerCase());
         expect(fightarena.foodReady?.(state)).toBe(false);
-        expect(decide(state)).toMatchObject({ kind: 'buy', item: 'Mind rune', qty: casts - 150 });
+        expect(decide(state)).toMatchObject({ kind: 'buy', item: 'Mind rune', qty: casts - CASTS });
         state.inv.set('mind rune', casts);
         expect(decide(state)).toMatchObject({ kind: 'custom', name: "search the guards' chest" });
         expect(fightarena.foodReady?.(state)).toBe(true);
@@ -105,7 +111,7 @@ describe('Fight Arena staff supplies', () => {
 
     test('uses a full rune budget without a staff shopping trip', () => {
         const state = snapshot({ bankKnown: false });
-        state.inv.set('fire rune', 450);
+        state.inv.set('fire rune', 3 * CASTS);
         expect(decide(state)).toMatchObject({ kind: 'custom' });
         expect(fightarena.foodReady?.(state)).toBe(true);
     });

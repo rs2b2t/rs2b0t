@@ -2,7 +2,7 @@
 
 # Quest pitfalls: Hazeel Cult
 
-Nine, and the first three generalise well past this quest.
+Ten, and the first three generalise well past this quest.
 
 - **`Reach.locOp` walks or acts, never both in one call.** When the loc starts outside the
   scene it runs `closeIn`, arrives, and returns `retry` without clicking. A tour of five
@@ -22,7 +22,7 @@ Nine, and the first three generalise well past this quest.
   first look at the floor is empty and the leg reports a kill it could not collect. Wait
   on the item, not on the NPC.
 
-Six are Hazeel Cult's own:
+Seven are Hazeel Cult's own:
 
 - **Both refusals are the same refusal.** `clivet_hazeel_cultist_fool` is reached from
   "You're crazy, I'd never help you." *and* from "So what would I have to do?" followed by
@@ -43,6 +43,12 @@ Six are Hazeel Cult's own:
   not a ladder. Registering it as a `LadderHop` would be worse than leaving it out,
   `crossHops` picks by distance and would send a character standing anywhere else at a
   stand it cannot reach.
+- **Alomone lets go three tiles from where he spawns.** He is level 13 with 25 hitpoints and hits 2, so an
+  account takes none of its food to him from level 20 or with Prayer 43. One that would need more than eight
+  [shoots him](../reference/quest-covers.md#past-the-leash) from (2605, 9669), at the west end of his room: a
+  hit sends him to the far corner, in sight of that tile, and a Strike lands every six ticks. At Magic 1 he
+  takes 87 of them. The runes or the food are packed before the first leg, as the bank is east of all of it
+  and the hideout has none.
 - **`~obj_gettotal` counts the bank.** `defeat_alomone_hazeel_cultist` re-drops the armour
   on every kill *while no copy exists anywhere*, which makes a lost drop recoverable by
   fighting him again, and makes a banked suit a dead end that no amount of fighting

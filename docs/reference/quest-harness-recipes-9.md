@@ -16,7 +16,7 @@ HEADED=1 bun e2e/tbwt-261-live.ts --stage 3 --lubufu 31 --at 2912,3118,0        
 HEADED=1 bun e2e/tbwt-261-live.ts --stage 3 --lubufu 31 --tiadeche 4 --at 2844,3042,0     # Tamayu's hunt
 HEADED=1 bun e2e/tbwt-261-live.ts --stage 3 --lubufu 31 --tiadeche 4 --tamayu 3 --flags 480  # the killing hunt alone
 HEADED=1 bun e2e/tbwt-261-live.ts --stage 3 --lubufu 31 --tiadeche 4 --tamayu 4 --at 2764,2976,0  # Tinsay
-HEADED=1 bun e2e/tbwt-261-live.ts --stage 3 --lubufu 31 --tiadeche 4 --no-spear --at 2844,3042,0 # the Jogre spear hunt
+HEADED=1 bun e2e/tbwt-261-live.ts --stage 3 --lubufu 31 --tiadeche 4 --no-spear --at 2844,3042,0 # the Hobgoblin spear hunt
 ```
 
 `--flags` is `%tbwt_flags`: bits 3-5 hold Tamayu's agility count, bit 6 that his spear
@@ -49,9 +49,9 @@ Four details govern this harness:
 - **None of the seeded kit is the item the module used to name.** The rack is a yew
   shortbow, a steel spear and two Agility potion(2)s, so a finished run has proved bow,
   spear tier and dose arithmetic are chosen from the bank. `--no-spear` empties the rack
-  and the Tamayu leg hunts Jogres instead, at 4 drops in 129 kills the slowest leg here.
+  and the Tamayu leg hunts Hobgoblins, at 4 drops in 128 kills the slowest leg here.
 - **The kit is ranged.** `opnpc2,monkey` deflects every melee swing while the quest is
-  live, so a seed with a scimitar in it never gets a monkey corpse.
+  live, so a seed with a scimitar and no bow buys Strike runes for the monkey corpse.
 - **The bundle guard earns its keep here.** Five other quest harnesses were deploying
   into the same `public/bot/` while this one was written, and one of them landed inside
   the fifteen seconds this harness spends booting. The queue-line check failed the run

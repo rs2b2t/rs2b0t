@@ -1833,6 +1833,7 @@ export class QuestEngine implements Task {
             tile: Game.tile(),
             prayer: Skills.effective('prayer'),
             attack: Skills.level('attack'),
+            strength: Skills.level('strength'),
             ranged: Skills.level('ranged'),
             magic: Skills.effective('magic'),
             mining: Skills.effective('mining'),

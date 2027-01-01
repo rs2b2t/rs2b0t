@@ -94,6 +94,14 @@ describe('selectSustainConsumable', () => {
         expect(selectSustainConsumable([food('Rock cake')], ['lobster'], 5, 10)).toBeNull();
     });
 
+    test('eats at the floor it is given whether or not the bite fits', () => {
+        const lobster = food('Lobster');
+        expect(selectSustainConsumable([lobster], ['lobster'], 8, 12)).toBeNull();
+        expect(selectSustainConsumable([lobster], ['lobster'], 8, 12, 8)?.item).toBe(lobster);
+        expect(selectSustainConsumable([lobster], ['lobster'], 9, 12, 8)).toBeNull();
+        expect(selectSustainConsumable([food('Cake')], ['lobster'], 9, 12, 9)).toBeNull();
+    });
+
     test('does not apply the emergency overfill floor to an implicit Cake', () => {
         expect(selectSustainConsumable([food('Cake')], ['lobster'], 5, 8)).toBeNull();
         expect(selectSustainConsumable([food('Cake')], ['cake'], 5, 8)?.item.name)
