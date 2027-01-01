@@ -1,11 +1,20 @@
 import { customName } from '../../../../lib/questSteps.js';
 import { describe, expect, test } from 'bun:test';
 
+import { reader } from '#/bot/adapter/ClientAdapter.js';
 import { FC_ID, FC_TILE, inCompound, nearestDwarf, nearestSpade } from '#/bot/api/ai/quests/defs/fishingcontest/areas.js';
 import { decide, fishingcontest } from '#/bot/api/ai/quests/defs/fishingcontest/index.js';
 import { FC_STAGE } from '#/bot/api/ai/quests/defs/fishingcontest/journal.js';
 import { ENTRY_FEE, WORM_TARGET } from '#/bot/api/ai/quests/defs/fishingcontest/supplies.js';
 import type { QuestSnapshot } from '#/bot/api/ai/quests/engine/types.js';
+import { GameMessages } from '#/bot/api/chatbox/gameMessages.js';
+import { EventSignal } from '#/bot/api/execution/EventSignal.js';
+import { Execution } from '#/bot/api/execution/Execution.js';
+import { Inventory, InvItem } from '#/bot/api/inventory/Inventory.js';
+import { Loc } from '#/bot/api/model/Loc.js';
+import { Sustain } from '#/bot/api/sustain/Sustain.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
+import { stubProps } from '../../../../lib/stubSingletons.js';
 
 interface Options {
     journal?: QuestSnapshot['journal'];
@@ -157,6 +166,28 @@ describe('Fishing Contest supplies', () => {
     });
 });
 
+test('an account eats before every dig among the guard dogs', async () => {
+    const order: string[] = [];
+    const worms = (): number => order.filter(entry => entry === 'dig').length;
+    const undo = [
+        stubProps(reader, { locs: () => [{ typecode: 0, id: 2989, name: 'Vine', tile: FC_TILE.VINES, distance: 1, ops: ['Check'] }] }),
+        stubProps(Loc.prototype, { interact: async () => { order.push('dig'); return true; } }),
+        stubProps(Inventory, { items: () => [new InvItem({ id: FC_ID.RED_VINE_WORM, name: 'Red vine worm', count: worms(), slot: 0, comId: 3214, ops: [] })] }),
+        stubProps(Traversal, { walkResilient: async () => true }),
+        stubProps(EventSignal, { pending: () => false }),
+        stubProps(Sustain, { run: async () => { order.push('eat'); } }),
+        stubProps(GameMessages, { mark: () => 0, sawSince: () => false }),
+        stubProps(Execution, { delay: async () => {}, delayTicks: async () => {}, delayUntil: async condition => condition(), delayUntilTicks: async condition => condition() })
+    ];
+    try {
+        const step = decide(snap({ inv: { ...READY, [FC_ID.RED_VINE_WORM]: 0 } }));
+        expect(step.kind === 'custom' && await step.run(() => {})).toBe(true);
+        expect(order).toEqual(Array(WORM_TARGET).fill(['eat', 'dig']).flat());
+    } finally {
+        for (const restore of undo.reverse()) restore();
+    }
+});
+
 describe('Fishing Contest inside the contest', () => {
     test('never fishes the willow spot — it stashes the garlic instead', () => {
         expect(customName(decide(snap({ stage: FC_STAGE.IN_COMP, inv: READY })))).toBe('stash the garlic in the wall pipe');
@@ -265,5 +296,9 @@ describe('Fishing Contest module', () => {
 
     test('banks wherever it happens to be, since the quest spans two kingdoms', () => {
         expect(fishingcontest.bank).toBe('nearest');
+    });
+
+    test('answers no blow, since nothing in the quest has to be killed', () => {
+        expect(fishingcontest.autoRetaliate).toBe(false);
     });
 });

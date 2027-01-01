@@ -3,6 +3,7 @@ import { CANT_REACH, GameMessages } from '../../../../chatbox/gameMessages.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
 import { Locs } from '../../../../locs/Locs.js';
+import { Sustain } from '../../../../sustain/Sustain.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { bankedId, heldId, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
 import { GARLIC, takeGarlic } from '../../exec/garlic.js';
@@ -132,6 +133,8 @@ async function digWorms(target: number, log: (m: string) => void): Promise<boole
         if (EventSignal.pending()) {
             return false;
         }
+        // Why: the wood's level 44 guard dogs hunt accounts of up to combat 88, and a low one that digs on without a bite can die there with its food in the pack.
+        await Sustain.run();
         const vine = Locs.query()
             .where(l => RED_VINE_LOCS.includes(l.id))
             .action('Check')

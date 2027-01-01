@@ -20,7 +20,7 @@ import {
     inKaramja,
     inStronghold
 } from './areas.js';
-import { descendTrapdoor, fightBlackDemon } from './fight.js';
+import { descendTrapdoor, fightBlackDemon, isLow } from './fight.js';
 import { readGrandTreeStage } from './journal.js';
 import {
     anitaKey,
@@ -40,8 +40,6 @@ import {
     talkToCharlie
 } from './legs.js';
 
-/** Lobsters to have in the pack before dropping in on the demon. */
-const DEMON_FOOD = 8;
 
 function foodName(): string | null {
     return QuestFood.name;
@@ -62,10 +60,11 @@ function roomFor(snap: QuestSnapshot, slots: number): QuestStep | null {
     return { kind: 'deposit', keep: keepList() };
 }
 
-function demonKit(snap: QuestSnapshot): QuestStep | null {
+/** Tops the food up, for the demon and for the jungle spiders where the glider lands. */
+function foodFloat(snap: QuestSnapshot): QuestStep | null {
     const food = foodName();
     if (!food) return null;
-    const missing = DEMON_FOOD - (snap.inv.get(food.toLowerCase()) ?? 0);
+    const missing = FOOD_FLOAT - (snap.inv.get(food.toLowerCase()) ?? 0);
     if (missing <= 0) return null;
     if (!snap.bankKnown) return { kind: 'scanBank' };
     const qty = Math.min(missing, snap.bank?.get(food.toLowerCase()) ?? 0);
@@ -153,7 +152,7 @@ export function decideAt(snap: QuestSnapshot, roundsSearched: number): QuestStep
     // Why: the twig legs live on Glough's pillar floor, a 7-tile pocket with no baked way off it, so the kit is bought on the ground before the first climb.
     // Why: a bank step decided in the pocket has no route and burns its budget proving so, so anyone up there still owing gear climbs back down for it.
     if ((stage === GT_STAGE.GIVEN_TWIGS || stage === GT_STAGE.UNLOCKED_TRAPDOOR) && !inCaves(snap.tile)) {
-        const kit = prepareStrikes(snap, keepList()) ?? demonKit(snap) ?? twigPrep(snap);
+        const kit = prepareStrikes(snap, keepList()) ?? foodFloat(snap) ?? twigPrep(snap);
         if (kit) {
             return (snap.tile?.level ?? 0) > 0
                 ? custom("climb down out of Glough's tree for the kit", descendGloughTree)
@@ -172,7 +171,8 @@ export function decideAt(snap: QuestSnapshot, roundsSearched: number): QuestStep
 
     switch (stage) {
         case GT_STAGE.NOT_STARTED:
-            return roomFor(snap, 2) ?? custom('start the quest with King Narnode', startQuest);
+            // Why: no shop near the stronghold sells the runes for the demon, so bought at stage 120 they cost the walk to Port Sarim and back a second time.
+            return prepareStrikes(snap, keepList()) ?? roomFor(snap, 2) ?? custom('start the quest with King Narnode', startQuest);
         case GT_STAGE.STARTED:
             // Why: Hazelmere hands nothing over without the sample, and `~check_narnode_items` replaces a lost one.
             return held(snap, GT_OBJ.BARK) > 0
@@ -193,7 +193,7 @@ export function decideAt(snap: QuestSnapshot, roundsSearched: number): QuestStep
         case GT_STAGE.RELEASED_PRISON:
             return inKaramja(snap.tile)
                 ? custom('get the lumber order from the foreman', foremanOrder)
-                : karamjaFare(snap) ?? custom('take the glider to Karamja', flyToKaramja);
+                : (isLow(snap) ? foodFloat(snap) : null) ?? karamjaFare(snap) ?? custom('take the glider to Karamja', flyToKaramja);
         case GT_STAGE.OBTAINED_LUMBER_ORDER:
             return inStronghold(snap.tile)
                 ? custom('talk to Charlie in the jail', talkToCharlie)
@@ -212,7 +212,7 @@ export function decideAt(snap: QuestSnapshot, roundsSearched: number): QuestStep
                 : custom(`lay twig ${twig + 1} of 4 on its pillar`, placeTwig(twig));
         }
         case GT_STAGE.UNLOCKED_TRAPDOOR:
-            return custom('take the trapdoor and kill the Black Demon', fightBlackDemon);
+            return custom('take the trapdoor and kill the Black Demon', log => fightBlackDemon(isLow(snap), log));
         case GT_STAGE.DEFEATED_BLACK_DEMON:
             // Why: Dialogue closes for seven ticks while the guard arrives and five while he checks the passage.
             return talkTo({ ...NARNODE_UNDER, gapMs: 6000 });
@@ -228,7 +228,8 @@ export function decideAt(snap: QuestSnapshot, roundsSearched: number): QuestStep
 export const decide = (snap: QuestSnapshot): QuestStep => decideAt(snap, rootRoundsSearched());
 
 export const grandtree: QuestModule = {
-    autoRetaliate: snap => !inCaves(snap.tile),
+    // Why: a low account walks past the level 44 jungle spiders of Karamja and Hazelmere's island, and with the option on it would fight them at every stop.
+    autoRetaliate: snap => !inCaves(snap.tile) && !isLow(snap),
     record: questRecord('grandtree'),
     bank: 'nearest',
     hops: GT_HOPS,
