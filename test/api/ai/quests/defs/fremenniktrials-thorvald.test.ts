@@ -2,6 +2,7 @@ import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 
 import { FT_TILE } from '#/bot/api/ai/quests/defs/fremenniktrials/index.js';
 import { reader } from '#/bot/adapter/ClientAdapter.js';
+import Tile from '#/bot/geometry/Tile.js';
 import { FT_ID } from '#/bot/api/ai/quests/defs/fremenniktrials/areas.js';
 import { hunterStep } from '#/bot/api/ai/quests/defs/fremenniktrials/hunter.js';
 import { DRAUGEN_NPC } from '#/bot/api/ai/quests/defs/fremenniktrials/supplies.js';
@@ -130,6 +131,10 @@ describe('the Draugen', () => {
         const talisman = { id: FT_ID.TALISMAN, name: 'Hunters talisman', interact: async () => true };
         spyOn(Game, 'tile').mockReturnValue({ x: 2650, z: 3600, level: 0 });
         spyOn(Inventory, 'items').mockReturnValue([talisman] as never);
+        spyOn(reader, 'npcs').mockReturnValue([{
+            id: DRAUGEN_NPC, index: 1, name: 'The Draugen', tile: new Tile(2650, 3600, 0), distance: 1, ops: ['Attack'],
+            anim: -1, size: 1, level: 69, inCombat: false, health: 60, totalHealth: 60, faceEntity: -1
+        }]);
         spyOn(Inventory, 'countById').mockImplementation(() => charged);
         spyOn(GameMessages, 'mark').mockReturnValue(0);
         spyOn(GameMessages, 'since').mockReturnValue([]);

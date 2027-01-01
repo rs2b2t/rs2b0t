@@ -36,7 +36,9 @@ const praying = { prayer: 43, prayerLevel: 43 };
 const RUNES: [string, number][] = [['mind rune', 171], ['air rune', 171]];
 
 let undo: (() => void)[] = [];
+const configuredFood = QuestFood.name;
 beforeEach(() => { QuestFood.name = 'Trout'; });
+afterEach(() => { QuestFood.name = configuredFood; });
 afterEach(() => {
     for (const restore of undo) restore();
     undo = [];

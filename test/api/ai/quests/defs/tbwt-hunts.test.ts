@@ -37,9 +37,10 @@ function account(level: number, leg: ProgressOptions, { pack = [], ...change }: 
 }
 const armed = { wornIds: new Set([RUNE_SCIMITAR]) };
 
+const configuredFood = QuestFood.name;
 beforeEach(() => { QuestFood.name = 'Lobster'; });
 afterEach(() => {
-    QuestFood.name = null;
+    QuestFood.name = configuredFood;
     mock.restore();
 });
 

@@ -31,9 +31,10 @@ function account(level: number, change: Partial<QuestSnapshot> = {}): QuestSnaps
 const town = { tile: SM_TILE.TOWN };
 const lobsters = (step: ReturnType<typeof shadeSupplies>): number => step?.kind === 'withdraw' ? step.items[0]!.qty : 0;
 
+const configuredFood = QuestFood.name;
 beforeEach(() => { QuestFood.name = 'Lobster'; });
 afterEach(() => {
-    QuestFood.name = null;
+    QuestFood.name = configuredFood;
     mock.restore();
 });
 

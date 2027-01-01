@@ -12,6 +12,9 @@ import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import type { QuestSnapshot, QuestStep } from '#/bot/api/ai/quests/engine/types.js';
 import { heroSnapshot as snap } from './heroquest-snapshot.fixture.js';
 
+const configuredFood = QuestFood.name;
+afterEach(() => { QuestFood.name = configuredFood; });
+
 function name(step: QuestStep | null): string {
     return JSON.stringify(step ?? {});
 }

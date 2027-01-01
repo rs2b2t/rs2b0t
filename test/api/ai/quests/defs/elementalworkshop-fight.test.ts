@@ -39,11 +39,12 @@ function account(level: number, change: Partial<QuestSnapshot> & { pack?: [strin
 const RUNES: [string, number][] = [['mind rune', 100], ['air rune', 200], ['fire rune', 300]];
 
 let undo: (() => void)[] = [];
+const configuredFood = QuestFood.name;
 beforeEach(() => { QuestFood.name = 'Lobster'; });
 afterEach(() => {
     for (const restore of undo) restore();
     undo = [];
-    QuestFood.name = null;
+    QuestFood.name = configuredFood;
 });
 
 describe('what the Earth elemental of the rock takes', () => {

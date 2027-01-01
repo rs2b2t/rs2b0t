@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 
 import type { WorldTile } from '#/bot/adapter/ClientAdapter.js';
 import { TG_ITEM, TG_TILE } from '#/bot/api/ai/quests/defs/treegnome/areas.js';
@@ -13,6 +13,9 @@ beforeEach(() => {
     QuestLoadout.current = null;
     QuestFood.name = 'Lobster';
 });
+
+const configuredFood = QuestFood.name;
+afterEach(() => { QuestFood.name = configuredFood; });
 
 interface Options {
     journal?: QuestSnapshot['journal'];
