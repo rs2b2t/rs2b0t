@@ -114,8 +114,11 @@ function outsideStep(snap: QuestSnapshot, stage: number): QuestStep {
     if (stage <= FA_STAGE.NOT_STARTED || stage >= FA_STAGE.FREED_SERVILS) {
         return talkTo(LADY_SERVIL);
     }
-    const supplies = entryFood(snap) ?? strikeSupplies(snap, stage);
-    if (supplies) return supplies;
+    if (stage < FA_STAGE.DEFEATED_BOUNCER) {
+        const entering = stage >= FA_STAGE.GIVEN_KHALI_BREW || held(snap, FA_OBJ.BREW);
+        const supplies = strikeSupplies(snap, stage) ?? (entering ? entryFood(snap) : null);
+        if (supplies) return supplies;
+    }
     if (stage >= FA_STAGE.SENT_JAIL) {
         return KNOCK_FOR_GUARD;
     }

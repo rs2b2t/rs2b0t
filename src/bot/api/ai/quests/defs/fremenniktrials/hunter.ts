@@ -9,6 +9,8 @@ import { Inventory } from '../../../../inventory/Inventory.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { hasFlag, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
 import { fightByHand } from '../../exec/openFight.js';
+import { findSceneTarget } from '../../exec/prompts.js';
+import { attackable } from '../trollstronghold/combat.js';
 import { FT_ID, SIGLI } from './areas.js';
 import { combatKit, fromBank, heldId, DRAUGEN, DRAUGEN_NPC } from './supplies.js';
 
@@ -28,6 +30,8 @@ const DIRECTION: Record<string, { dx: number; dz: number }> = {
 
 /** Locates per hunt before the step gives the tick budget back. */
 const LOCATES = 20;
+/** Ticks the Draugen is given to come into view before the talisman is asked again. */
+const MISSING_POLLS = 5;
 
 // Why: `draugen_locate` compares the 2 coordinates axis by axis, so each bearing is the sign of dx and the sign of dz, 2 independent bisections.
 // Why: `spawn_draugen_butterfly` rolls (2688,3572), (2720,3616), (2656,3616) or (2720,3680), each scattered up to 20 tiles by `map_findsquare`, and this box is their union.
@@ -202,6 +206,10 @@ async function hunt(log: (m: string) => void): Promise<boolean> {
                 box = around(landed, stalled ? Math.min(LOCAL, aim.distanceTo(at)) : LOCAL);
                 if (stalled) reopenWide = true;
             }
+            continue;
+        }
+        if (!(await findSceneTarget(() => attackable(DRAUGEN.foe.name, 12), MISSING_POLLS))) {
+            log('no attackable Draugen in sight, checking the talisman again');
             continue;
         }
         log('the Draugen has surfaced — fighting it for the talisman charge');

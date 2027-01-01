@@ -412,7 +412,9 @@ async function mineBothOres(log: (m: string) => void): Promise<boolean> {
             .action('Mine')
             .within(6)
             .nearest(), 5);
-        if (rock && await eatForOre(log)) await workRock(rock);
+        if (!rock) continue;
+        if (!(await eatForOre(log))) return false;
+        await workRock(rock);
     }
     return heldId(FC_ID.PERFECT_GOLD_ORE) >= PERFECT_ORE_NEEDED;
 }

@@ -693,6 +693,8 @@ export function decide(snap: QuestSnapshot): QuestStep {
     const hasWax = has(snap, WAX);
 
     if (!hasBones) {
+        if (!snap.bankKnown) return { kind: 'scanBank' };
+        if (bankedName(snap, BAT_BONES) > 0) return { kind: 'withdraw', items: [{ name: BAT_BONES, qty: 1 }] };
         const packed = packedStyle(snap, BAT_FIGHT);
         const supplies = packed ? null : kittedSupplies(snap, BAT_FIGHT, SEERS_BANK, KEEP);
         return supplies ?? customStep('kill a Giant bat for bones', log => killGiantBat(log, packed ?? fightStyle(snap, BAT_FIGHT)));

@@ -153,7 +153,10 @@ const WALK_STEPS = 4096;
 const walledOff = (npc: Npc): boolean =>
     Reachability.probeable(npc.tile()) && !Reachability.canReach(npc.tile(), { adjacentOk: true, maxSteps: WALK_STEPS });
 
-export const packBites = () => Inventory.items().filter(item => !item.noted && item.actions().some(op => /^eat$/i.test(op)));
+// Why: the Lava eel can be eaten, and Heroes' Quest carries it past the Ice Queen to hand it in.
+const LAVA_EEL = 2149;
+
+export const packBites = () => Inventory.items().filter(item => !item.noted && item.id !== LAVA_EEL && item.actions().some(op => /^eat$/i.test(op)));
 
 function packFood(): { bites: number; heal: number } {
     const food = packBites();

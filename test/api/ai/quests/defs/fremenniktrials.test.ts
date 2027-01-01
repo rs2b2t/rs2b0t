@@ -14,7 +14,7 @@ import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
 import Tile from '#/bot/geometry/Tile.js';
 import { Input } from '#/bot/input/Input.js';
-import * as combat from '#/bot/api/ai/quests/defs/trollstronghold/combat.js';
+import * as openFight from '#/bot/api/ai/quests/exec/openFight.js';
 import { FT_ID, FT_TILE, decide, fremenniktrials, riddleAnswer } from '#/bot/api/ai/quests/defs/fremenniktrials/index.js';
 import { FT_STAGE } from '#/bot/api/ai/quests/defs/fremenniktrials/journal.js';
 import { resetBardLatch } from '#/bot/api/ai/quests/defs/fremenniktrials/bard.js';
@@ -628,6 +628,10 @@ describe('what preparation trains', () => {
 });
 
 describe("the Draugen's search box", () => {
+    const draugenAt = (tile: Tile) => ({
+        id: 1279, index: 1, name: 'The Draugen', tile, distance: 1, ops: ['Attack'],
+        anim: -1, size: 1, level: 69, inCombat: false, health: 60, totalHealth: 60, faceEntity: -1
+    });
     const full = { xlo: 2600, xhi: 2760, zlo: 3540, zhi: 3720 };
 
     test.each([
@@ -641,10 +645,7 @@ describe("the Draugen's search box", () => {
         }));
         if (step.kind !== 'custom') throw new Error('expected the Draugen hunt');
         const talisman = new InvItem({ id: 3697, name: "Hunters' talisman", count: 1, slot: 16, comId: 3214, ops: ['Locate'] });
-        const draugen = {
-            id: 1279, index: 1, name: 'The Draugen', tile, distance: 1, ops: ['Attack'],
-            anim: -1, size: 1, level: 69, inCombat: false, health: 60, totalHealth: 60, faceEntity: -1
-        };
+        const draugen = draugenAt(tile);
         let tick = 0;
         let locates = 0;
         let appears = Infinity;
@@ -660,7 +661,7 @@ describe("the Draugen's search box", () => {
                 GameMessages.record('The Draugen is here! Beware!');
                 return true;
             } }),
-            stubProps(reader, { npcs: () => tick >= appears ? [draugen] : [] }),
+            stubProps(reader, { npcs: () => tick >= appears && !charged ? [draugen] : [] }),
             stubProps(Input, { interactNpc: () => { charged = true; return true; } }),
             stubProps(Execution, { delayUntil: async check => check(), delayTicks: async n => { tick += n; } })
         ];
@@ -686,10 +687,11 @@ describe("the Draugen's search box", () => {
         }));
         if (step.kind !== 'custom') throw new Error('expected the Draugen hunt');
         const talisman = new InvItem({ id: FT_ID.TALISMAN, name: "Hunters' talisman", count: 1, slot: 14, comId: 3214, ops: ['Locate'] });
-        const fight = spyOn(combat, 'fight').mockResolvedValue(true);
+        const fight = spyOn(openFight, 'fightByHand').mockResolvedValue(true);
         const restore = [
             stubProps(Game, { tile: () => tile }),
-            stubProps(Inventory, { items: () => [talisman], countById: () => 0 }),
+            stubProps(reader, { npcs: () => [draugenAt(target)] }),
+            stubProps(Inventory, { items: () => [talisman], countById: () => fight.mock.calls.length > 0 ? 1 : 0 }),
             stubProps(talisman, { interact: action => {
                 if (action !== 'Locate') return false;
                 const ns = target.z === tile.z ? '' : target.z > tile.z ? 'north' : 'south';

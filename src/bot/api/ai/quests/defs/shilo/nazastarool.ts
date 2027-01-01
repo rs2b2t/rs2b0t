@@ -2,9 +2,9 @@
 import type { Npc } from '../../../../model/Npc.js';
 import { Npcs } from '../../../../npcs/Npcs.js';
 import { flagValue, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
-import { fightByHand } from '../../exec/openFight.js';
+import { fightByHand, outOfFood } from '../../exec/openFight.js';
 import { foeByNpc } from '../../fight/melee.js';
-import { packWins, rationStep, type PlannedFight } from '../../fight/plan.js';
+import { fightAccount, packWins, rationStep, winsUnfed, type PlannedFight } from '../../fight/plan.js';
 import { QuestLoadout } from '../../gear.js';
 import { SV_ITEM, SV_NPC, SV_TILE } from './areas.js';
 import { foodNames } from './supplies.js';
@@ -48,10 +48,17 @@ export function tombRations(snap: QuestSnapshot): QuestStep | null {
 /** Whether the account may search the dolmen: the next body falls on the food in the pack, or none is left. */
 export const readyForDolmen = (snap: QuestSnapshot): boolean => fallen(snap) >= BODIES.length || packWins(snap, bodiesLeft(snap).slice(0, 1), foodNames());
 
+/** Whether a level the fights are judged by is still unread. */
+export const unjudged = (snap: QuestSnapshot): boolean => fightAccount(snap, BODIES[0]!.foe) === null;
+
+/** Whether the next body falls without a bite of food. */
+export const bodyFallsUnfed = (snap: QuestSnapshot): boolean => winsUnfed(snap, bodiesLeft(snap).slice(0, 1));
+
 /** The body that is up, if any. */
 export const standingBody = (): Npc | null => Npcs.query().name(SV_NPC.NAZASTAROOL).action('Attack').within(BODY_REACH).nearest();
 
-export function fightBody(body: Npc, log: (m: string) => void): Promise<boolean> {
+/** Fights a body, and breaks off once the food is gone unless the account wins without it. */
+export function fightBody(body: Npc, unfed: boolean, log: (m: string) => void): Promise<boolean> {
     const plan = BODIES[Math.max(0, BODY_IDS.indexOf(body.id))]!;
-    return fightByHand(plan, body.id, { anchor: SV_TILE.RASH_DOLMEN, guard: BODY_TICKS, retreat: SV_TILE.TOMB_DOORS_INSIDE }, log);
+    return fightByHand(plan, body.id, { anchor: SV_TILE.RASH_DOLMEN, guard: BODY_TICKS, retreat: SV_TILE.TOMB_DOORS_INSIDE, leave: unfed ? undefined : outOfFood }, log);
 }

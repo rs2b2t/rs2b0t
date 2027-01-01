@@ -1,11 +1,11 @@
 import { customStep, waitForJournal, waitStep } from '../../engine/questSteps.js';
+import { questFoodRequest } from '../../engine/preparationPolicy.js';
 import { Game } from '../../../../game/Game.js';
+import { FOOD_OPTIONS, foodForms, isFoodItem } from '../../../../combat/food.js';
 import { TAVERLEY_BLUE } from '../../../../combat/hunting/sites.js';
-import { clearSpace, fitSupplies, foodCount, WATCHTOWER_FOODS, foodLimit, strikeKeep } from './loadout.js';
-import { drawQuestRations, FOOD_FLOAT, roadRations } from '../../food.js';
-import { dragonBankPending, inDragonLair, leaveDragonLair, refreshDragonBank, dragonBonesStep, shootOn } from './bones.js';
-import { isUnderground } from '../../exec/primitives.js';
-import { fightStyle, kittedSupplies } from '../../fight/style.js';
+import { clearSpace, edibleNames, fitSupplies, foodCount, WATCHTOWER_FOODS } from './loadout.js';
+import { drawQuestRations, FOOD_FLOAT, QuestFood } from '../../food.js';
+import { DRAGON_FOOD_COUNT, dragonBankPending, huntDragonBones, inDragonLair, leaveDragonLair, refreshDragonBank } from './bones.js';
 import { questRecord } from '../../data/quests.js';
 import { flagValue, hasFlag, type QuestModule, type QuestSnapshot, type QuestStep } from '../../engine/types.js';
 import { CRYSTALS, RELIC_PARTS, WT_ITEM, WT_TILE, watchtowerArea, type WatchtowerArea } from './areas.js';
@@ -38,7 +38,6 @@ import {
 } from './tower.js';
 import {
     JANGERBERRY_TARGET,
-    GORAD_FIGHT,
     killGorad,
     leaveGrewIsland,
     leaveTobanCamp,
@@ -72,9 +71,6 @@ const CITY_PURSE = 2000;
 
 // Enough to survive a respawned shaman on the way to the rock.
 const ENCLAVE_FOOD = 8;
-
-/** Hitpoints under which the ogres that hunt along the quest's roads can kill an account that takes no food. */
-const OGRE_BAR = 45;
 
 function escapePocket(area: WatchtowerArea, wanted: WatchtowerArea): QuestStep | null {
     if (area === wanted) {
@@ -118,6 +114,7 @@ function needRope(snap: QuestSnapshot, area: WatchtowerArea): QuestStep | null {
 
 const submittedParts = new Set<number>();
 let wizardNeedsParts = false;
+let lastRetreatXp: number | undefined;
 
 function resetRelicRecovery(): void {
     submittedParts.clear();
@@ -157,10 +154,28 @@ function stageTribes(snap: QuestSnapshot, area: WatchtowerArea): QuestStep {
         if (held(snap, WT_ITEM.DRAGON_BONES.id) > 0 || !hasFlag(progress, 'spoken-toban')) {
             return tribeRations(snap, area) ?? at(area, 'tobanCamp', customStep('talk to Toban', talkToToban));
         }
-        const banked = bankOnly(snap, WT_ITEM.DRAGON_BONES);
-        const bones = banked?.kind === 'wait'
-            ? dragonBonesStep(snap, fightStyle(snap, GORAD_FIGHT) === 'cast' ? GORAD_FIGHT.cast : [])
-            : banked;
+        let bones = bankOnly(snap, WT_ITEM.DRAGON_BONES);
+        if (bones?.kind === 'wait') {
+            const preferred = QuestFood.name || 'Lobster';
+            const stock = (forms: string[]) => forms.reduce((n, form) =>
+                n + (snap.inv.get(form) ?? 0) + (snap.bank?.get(form) ?? 0), 0);
+            const foods = edibleNames();
+            if (stock(foods) < DRAGON_FOOD_COUNT) {
+                const item = questFoodRequest(watchtower, preferred, snap.bank)?.item ?? preferred;
+                return at(area, 'yanille', {
+                    kind: 'wait', reason: 'restock food for the dragon-bone hunt', prepareFood: { item, count: DRAGON_FOOD_COUNT }
+                });
+            }
+            const choice = [preferred, ...WATCHTOWER_FOODS].find(name => stock(foodForms(name)) >= DRAGON_FOOD_COUNT);
+            const food = choice ? FOOD_OPTIONS.find(name => isFoodItem(choice, name)) ?? choice : foods;
+            const foodTarget = lastRetreatXp === undefined ? DRAGON_FOOD_COUNT : 20;
+            const hunt = customStep('kill a blue dragon for Dragon bones', log => huntDragonBones(food, log, () => {
+                if (snap.combatXp === lastRetreatXp) return;
+                lastRetreatXp = snap.combatXp;
+                hunt.progressAt = Date.now();
+            }, foodTarget));
+            bones = hunt;
+        }
         return bones
             ? at(area, 'yanille', bones)
             : at(area, 'tobanCamp', customStep('talk to Toban', talkToToban));
@@ -175,11 +190,12 @@ function stageTribes(snap: QuestSnapshot, area: WatchtowerArea): QuestStep {
                 ? at(area, 'yanille', rope)
                 : at(area, 'grewIsland', customStep('talk to Grew', talkToGrew));
         }
-        const supplies = kittedSupplies(snap, GORAD_FIGHT, WT_TILE.YANILLE_BANK, strikeKeep());
-        const style = fightStyle(snap, GORAD_FIGHT);
-        return supplies
-            ? at(area, 'yanille', supplies)
-            : at(area, 'tobanCamp', customStep("knock out one of Gorad's teeth", log => killGorad(style, log)));
+        if (foodCount(snap) === 0) {
+            return at(area, 'yanille', drawQuestRations(snap, FOOD_FLOAT, WT_TILE.YANILLE_BANK) ?? {
+                kind: 'wait', reason: 'restock food for Gorad', prepareFood: { item: QuestFood.name || 'Lobster', count: FOOD_FLOAT }
+            });
+        }
+        return at(area, 'tobanCamp', customStep("knock out one of Gorad's teeth", killGorad));
     }
 
     const shortOfBerries = owned(snap, WT_ITEM.JANGERBERRIES.id) < JANGERBERRY_TARGET;
@@ -455,7 +471,7 @@ function recoverCrystals(snap: QuestSnapshot, area: WatchtowerArea): QuestStep |
 }
 
 function decideNext(snap: QuestSnapshot): QuestStep {
-    if (inDragonLair(snap.tile)) return shootOn(snap) ?? customStep('leave the dragon lair', leaveDragonLair);
+    if (inDragonLair(snap.tile)) return customStep('leave the dragon lair', leaveDragonLair);
     if (dragonBankPending()) return customStep('refresh the bank after the dragon hunt', refreshDragonBank);
     if (snap.journal === 'complete' || (snap.stage ?? -1) >= WATCHTOWER_STAGE.COMPLETE) {
         if (held(snap, WT_ITEM.WATCHTOWER_SPELL.id) > 0) {
@@ -484,7 +500,7 @@ function decideNext(snap: QuestSnapshot): QuestStep {
         return customStep('climb down from the activated Watchtower', leaveWizardFloor);
     }
 
-    if ((snap.freeSlots ?? 28) < 2 || foodCount(snap) > foodLimit(snap)) {
+    if ((snap.freeSlots ?? 28) < 2 || foodCount(snap) > 8) {
         return at(area, 'yanille', clearSpace(snap));
     }
 
@@ -493,8 +509,6 @@ function decideNext(snap: QuestSnapshot): QuestStep {
         if (kit) {
             return at(area, 'yanille', kit);
         }
-        const rations = area === 'yanille' && !isUnderground(snap.tile!) ? roadRations(snap, WT_TILE.YANILLE_BANK, OGRE_BAR) : null;
-        if (rations) return rations;
     }
 
     switch (snap.stage) {
@@ -554,9 +568,9 @@ export function decide(snap: QuestSnapshot): QuestStep {
 export const watchtower: QuestModule = {
     autoRetaliate: snap => !inDragonLair(snap.tile) && watchtowerArea(snap.tile) !== 'enclave',
     record: questRecord('itwatchtower'),
-    pray: { protect: 'melee', optional: true },
     onStart: () => {
         resetRelicRecovery();
+        lastRetreatXp = undefined;
     },
     bank: WT_TILE.YANILLE_BANK,
     travelArea: tile => {

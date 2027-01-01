@@ -10,7 +10,7 @@ import { resolveSustainPolicy } from '#/bot/scripts/AIOQuester/AIOQuesterLogic.j
 /** The quests whose steps pack a fight or a road with whatever food the bank has. */
 const PACKERS = [
     'arthur', 'biohazard', 'blackarmgang', 'blackknight', 'chompybird', 'cog', 'druid', 'druidspirit', 'elemental_workshop', 'elena', 'hazeelcult', 'hero', 'hunt', 'ikov',
-    'itwatchtower', 'legends', 'mortton', 'priestperil', 'regicide', 'scorpcatcher', 'tbwt', 'tree', 'troll', 'upass', 'viking'
+    'itwatchtower', 'legends', 'mortton', 'priestperil', 'regicide', 'scorpcatcher', 'tbwt', 'tree', 'upass', 'viking'
 ];
 
 afterEach(() => mock.restore());
@@ -27,7 +27,7 @@ test('the loaf for the Beggar is not eaten on the way to him', () => {
     expect(resolveSustainPolicy('Lobster', defById('arthur')!.sustain).foods).not.toContain('bread');
 });
 
-test.each([{ id: 'cog' }, { id: 'druidspirit' }, { id: 'elena' }, { id: 'hazeelcult' }])('no food is made for $id before its fights or its roads ask for any', ({ id }) => {
+test.each([{ id: 'cog' }, { id: 'druidspirit' }, { id: 'elena' }])('no food is made for $id before its fights or its roads ask for any', ({ id }) => {
     expect(questFoodRequest(defById(id)!, 'Lobster')).toBeUndefined();
 });
 

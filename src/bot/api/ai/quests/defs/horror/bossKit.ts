@@ -2,15 +2,17 @@ import { ITEM_BONUS_DB } from '../../../../../data/itembonusdb.js';
 import { ITEMS_BY_ID } from '../../../../../data/itemIndex.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
 import { customStep, waitStep } from '../../engine/questSteps.js';
-import { BANK_SLOTS } from '../../engine/room.js';
+import { BANK_SLOTS, ROOM_FOOD_FLOOR } from '../../engine/room.js';
 import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { restorePrayer } from '../../exec/altar.js';
+import { FOOD_FLOAT } from '../../food.js';
 import { PRAYER_POTION_IDS } from '../../prayer.js';
 import { BOSS_FOOD, fightFood } from './food.js';
 import { ZAFF } from '../witchshouse/areas.js';
 import { BETTY, HD_ID, HD_STAGE } from './areas.js';
 import { leaveForSupplies } from './dungeon.js';
 import { MISSILES_PRAYER_LEVEL, fightPrayerNeed } from './prayer.js';
+import { TRAVEL_FOOD } from './supplies.js';
 
 const STAFF = [1381, 1387, 1383, 1385, 1389, 1379, 772];
 const BATTLESTAFF = [1397, 1393, 1395, 1399, 1391, 3053];
@@ -103,7 +105,22 @@ export function bossKit(snap: QuestSnapshot, inside: boolean): QuestStep | null 
     if (!inside && !snap.bankKnown) return { kind: 'scanBank' };
     if (!inside && snap.prayer < level) return customStep('restore full prayer at an altar', restorePrayer);
     if (inside && snap.prayer < fightPrayerNeed(magic)) return exitForKit();
-    const step = fightFood(snap, inside) ?? castingGear(snap, inside);
+    let target = FOOD_FLOAT;
+    if (snap.bankIds?.size === BANK_SLOTS && !roomDeposit(snap)) {
+        const held = BOSS_FOOD.reduce((n, item) => n + (snap.invIds?.get(item.id) ?? 0), 0);
+        const capacity = held + (snap.freeSlots ?? 28);
+        if (needsLight(snap)) {
+            if (capacity >= TRAVEL_FOOD && capacity < FOOD_FLOAT) {
+                if (held >= TRAVEL_FOOD) return null;
+                return inside ? exitForKit() : fightFood(snap, false, TRAVEL_FOOD);
+            }
+        } else {
+            const spentDagger = inside && !snap.invIds?.has(HD_ID.DAGGER);
+            const available = capacity - Number(spentDagger);
+            if (available >= ROOM_FOOD_FLOOR) target = Math.min(FOOD_FLOAT, available);
+        }
+    }
+    const step = fightFood(snap, inside, target) ?? castingGear(snap, inside);
     if (inside && step && step.kind !== 'custom' && !(step.kind === 'wait' && !step.prepareItems && !step.prepareFood)) return exitForKit();
     if (step?.kind === 'deposit' && snap.bankIds?.size === BANK_SLOTS && step.caps?.some(cap => !snap.bankIds?.has(cap.id))) {
         return makeRoom(snap, inside);

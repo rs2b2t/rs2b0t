@@ -33,7 +33,7 @@ const log = (line: string): void => { lines.push(line); };
 
 const warrior = {
     index: WARRIOR_INDEX, id: IKOV_NPC.FIRE_WARRIOR, name: 'Fire Warrior of Lesarkus',
-    tile: () => ({ x: 2646, z: 9866 }), distance: () => 4,
+    tile: () => ({ x: 2646, z: 9866 }), distance: () => 4, health: 0, snap: { totalHealth: 0 },
     interact: async () => {
         attacks++;
         events.push(`attack ${QuestPrayerState.held}`);

@@ -334,7 +334,7 @@ describe('the fights of the lava eel and the feather by level', () => {
         const pack = new Map([...RUNES, ['lobster', 8]]);
         expect(featherStep(snap(LOW))).toMatchObject({ kind: 'buy' });
         expect(featherStep(snap({ ...LOW, inv: RUNES }))).toMatchObject({ kind: 'grabGround', item: 'Bronze pickaxe' });
-        expect(featherStep(snap({ ...LOW, inv: RUNES, invIds: new Map([[1265, 1]]) }))).toMatchObject({ kind: 'withdraw', items: [{ name: 'Lobster', qty: 8 }] });
+        expect(featherStep(snap({ ...LOW, inv: RUNES, invIds: new Map([[1265, 1]]), bankIds: new Map([[379, 20]]) }))).toMatchObject({ kind: 'withdraw', items: [{ name: 'Lobster', qty: 8 }] });
         expect(name(featherStep(snap({ ...LOW, inv: pack, invIds: new Map([[1265, 1]]) })))).toContain('shoot the Ice Queen');
     });
 

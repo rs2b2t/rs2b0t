@@ -29,7 +29,7 @@ function account(level: number, change: Partial<QuestSnapshot> & { pack?: [strin
         journal: 'inProgress', stage: EW_STAGE.ENTERED, noProgress: 0, bankKnown: true, bank: new Map(), bankIds: new Map(), bankCoins: 0,
         progress: { stage: EW_STAGE.ENTERED, flags: new Set([EW_FLAG.WATER, EW_FLAG.BELLOWS, EW_FLAG.FURNACE]) },
         inv: new Map([...nameCounts(['Bronze pickaxe', 'Hammer', 'Battered book']), ['coal', 4], ...pack]),
-        invIds: new Map([[BRONZE_PICK, 1], [EW_ITEM.HAMMER.id, 1], [EW_ITEM.BATTERED_BOOK.id, 1], [EW_ITEM.COAL.id, 4]]),
+        invIds: new Map([[BRONZE_PICK, 1], [EW_ITEM.HAMMER.id, 1], [EW_ITEM.BATTERED_BOOK.id, 1], [EW_ITEM.BATTERED_KEY.id, 1], [EW_ITEM.COAL.id, 4]]),
         worn: new Set(), wornIds: new Set(),
         attack: level, strength: level, defence: level, hitpoints: Math.max(10, level + 3), mining: 20, magic: 1, prayer: 1, prayerLevel: 1,
         tile: SEERS, freeSlots: 18, ...rest

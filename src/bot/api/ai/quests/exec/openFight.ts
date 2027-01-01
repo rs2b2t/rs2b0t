@@ -2,10 +2,13 @@
 import type Tile from '../../../../geometry/Tile.js';
 import { Execution } from '../../../execution/Execution.js';
 import { GroundItems } from '../../../grounditems/GroundItems.js';
+import { Prayer } from '../../../prayer/Prayer.js';
 import { fightFromCover, pickFromHerd } from '../coverFight.js';
+import type { FightStep } from '../engine/types.js';
 import type { Cover } from '../fight/covers.js';
 import type { PlannedFight } from '../fight/plan.js';
 import { upClose, type FightStyle, type OpenFight } from '../fight/style.js';
+import { PROTECTION_NAME } from '../prayer.js';
 import { runFightStep } from './fight.js';
 import { heldId } from './prompts.js';
 
@@ -17,7 +20,12 @@ export interface FightGround {
     /** Ticks before the fight counts as stuck. */
     guard: number;
     retreat?: Tile;
+    leave?: FightStep['leave'];
 }
+
+/** A reason to leave once the food is gone and no Protect from Melee stands in for it. */
+export const outOfFood: NonNullable<FightStep['leave']> = ({ food }) =>
+    food === 0 && !Prayer.available(PROTECTION_NAME.melee) ? 'out of food without melee protection' : null;
 
 const TICK_MS = 600;
 const DROP_REACH = 12;

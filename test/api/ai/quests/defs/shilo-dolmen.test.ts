@@ -4,7 +4,9 @@ import { SV_TILE, shiloArea } from '#/bot/api/ai/quests/defs/shilo/areas.js';
 import { passGate, workTheDolmen } from '#/bot/api/ai/quests/defs/shilo/rashtomb.js';
 import { Execution } from '#/bot/api/execution/Execution.js';
 import { Game } from '#/bot/api/game/Game.js';
+import { Prayer } from '#/bot/api/prayer/Prayer.js';
 import { Loc } from '#/bot/api/model/Loc.js';
+import { Npc } from '#/bot/api/model/Npc.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import Tile from '#/bot/geometry/Tile.js';
@@ -12,8 +14,8 @@ import Tile from '#/bot/geometry/Tile.js';
 afterEach(() => mock.restore());
 
 test.each([
-    { health: [47, 48, 43, 39, 36, 27, 20, 19, 14, 13, 4, 0], base: 48, lastFoodGone: 5, retreatHp: 27 },
-    { health: [56, 48, 42, 33, 0], base: 56, lastFoodGone: 0, retreatHp: 56 }
+    { health: [48, 48, 43, 39, 36, 27, 20, 19, 14, 13, 4, 0], base: 48, lastFoodGone: 5, retreatHp: 27 },
+    { health: [56, 48, 42, 33, 0], base: 56, lastFoodGone: 0, retreatHp: 48 }
 ])('leaves Nazastarool as soon as food runs out at $retreatHp HP', async ({ health, base, lastFoodGone, retreatHp }) => {
     let sample = 0;
     let tile = SV_TILE.RASH_DOLMEN;
@@ -48,6 +50,8 @@ test.each([
         { id: 1, typecode: 0, name: 'Tomb doors', ops: ['Open'], tile: SV_TILE.TOMB_DOORS_INSIDE, distance: tile.distanceTo(SV_TILE.TOMB_DOORS_INSIDE) },
         { id: 2, typecode: 0, name: 'Rocks', ops: ['Climb'], tile: SV_TILE.RASH_ROCKS_BOTTOM, distance: tile.distanceTo(SV_TILE.RASH_ROCKS_BOTTOM) }
     ]);
+    spyOn(Npc.prototype, 'interact').mockReturnValue(true);
+    spyOn(Prayer, 'available').mockReturnValue(false);
     spyOn(Loc.prototype, 'interact').mockImplementation(op => {
         tile = op === 'Open' ? SV_TILE.TOMB_DOORS : new Tile(2929, 9515);
         return true;

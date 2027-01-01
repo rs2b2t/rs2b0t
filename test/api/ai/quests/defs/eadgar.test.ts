@@ -16,7 +16,6 @@ import { Game } from '#/bot/api/game/Game.js';
 import { Loc } from '#/bot/api/locs/Locs.js';
 import { Npc } from '#/bot/api/npcs/Npcs.js';
 import { Prayer } from '#/bot/api/prayer/Prayer.js';
-import { PrayerFlick } from '#/bot/api/prayer/PrayerFlick.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { Sustain } from '#/bot/api/sustain/Sustain.js';
 import { Quests } from '#/bot/api/ui/questlog/Quests.js';
@@ -104,10 +103,7 @@ const talkedTo = (step: QuestStep): string | null => {
 
 const realStatus = Quests.status;
 
-afterEach(() => {
-    QuestLoadout.current = null;
-    mock.restore();
-});
+afterEach(() => mock.restore());
 
 beforeEach(() => {
     QuestFood.name = 'Lobster';
@@ -755,9 +751,10 @@ describe("Eadgar's Ruse decide — the quest legs", () => {
         spyOn(Prayer, 'points').mockReturnValue(40);
         let active: string | null = null;
         spyOn(Prayer, 'active').mockImplementation(name => active === name);
-        spyOn(PrayerFlick, 'running').mockImplementation(() => active !== null);
-        spyOn(PrayerFlick, 'start').mockImplementation(name => { active = name; });
-        spyOn(PrayerFlick, 'stop').mockImplementation(() => { active = null; });
+        spyOn(Prayer, 'set').mockImplementation(async (name, on) => {
+            active = on ? name : null;
+            return true;
+        });
         return tile;
     }
 
@@ -767,7 +764,7 @@ describe("Eadgar's Ruse decide — the quest legs", () => {
             expect(destination).toMatchObject(target);
             tile.mockReturnValue({ x: 2882, z: 3699, level: 0 });
             await Sustain.run();
-            expect(Prayer.active('Protect from Missiles')).toBe(true);
+            expect(Prayer.active('protect from missiles')).toBe(true);
             return true;
         });
         const host = Sustain.hook;

@@ -80,6 +80,7 @@ export const WT_NPC = {
     OG: 'Og',
     GREW: 'Grew',
     TOBAN: 'Toban',
+    GORAD: 'Gorad',
     CITY_GUARD: 'City guard',
     OGRE_GUARD: 'Ogre guard',
     ENCLAVE_GUARD: 'Enclave guard',

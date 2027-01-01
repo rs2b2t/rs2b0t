@@ -17,7 +17,7 @@ import type { QuestModule, QuestSnapshot, QuestStep } from '../engine/types.js';
 import { walkWithHops, type LadderHop, type NpcStop } from '../exec/primitives.js';
 import { PACKED_FOODS, roadRations } from '../food.js';
 import { meleeKit } from '../kit.js';
-import { FALADOR_WEST_BANK, huntStep, MEAT_NAMES, RITUAL_MEATS, ROUND_KIT, type RitualMeat } from './druidicritual/meats.js';
+import { FALADOR_WEST_BANK, huntedAt, huntStep, MEAT_NAMES, RITUAL_MEATS, ROUND_KIT, type RitualMeat } from './druidicritual/meats.js';
 
 export const DRUIDIC_RITUAL_STAGE = {
     NOT_STARTED: 0,
@@ -286,7 +286,7 @@ export const druidicritual: QuestModule = {
     travelArea: tile => {
         if (FALADOR_WEST_BANK.distanceTo(tile) <= 2) return 'faladorWestBank';
         if (CAULDRON_DOOR_OUTSIDE.distanceTo(tile) <= 1) return 'cauldronDoor';
-        return 'unknown';
+        return huntedAt(tile) ?? 'unknown';
     },
     hops: DRUIDIC_RITUAL_HOPS,
     bank: FALADOR_WEST_BANK,

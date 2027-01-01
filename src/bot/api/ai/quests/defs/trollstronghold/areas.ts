@@ -29,6 +29,8 @@ export const PRAYER_POTIONS = [
 
 export const PRAYER_POTION_TARGET = 2;
 
+export const PRAYER_SIP_AT = 0.5;
+
 export const COMBAT_FOODS = [
     'Shark',
     'Swordfish',
@@ -63,9 +65,7 @@ export const TILE = {
     /** Stand outside Godric's cell door (2832,10078). */
     GODRIC_CELL: new Tile(2833, 10078, 0),
     /** Stand outside Mad Eadgar's cell door (2832,10082). */
-    EADGAR_CELL: new Tile(2833, 10082, 0),
-    /** Up the cell corridor, past the reach of both guards. */
-    CELL_RETREAT: new Tile(2834, 10094, 0)
+    EADGAR_CELL: new Tile(2833, 10082, 0)
 } as const;
 
 // Why: everything past the stile is committed ground, and re-provisioning from up there means climbing back down the secret way.

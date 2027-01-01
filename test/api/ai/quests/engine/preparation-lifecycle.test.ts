@@ -92,7 +92,7 @@ function pendingPreparation(engine: QuestEngine): void {
         reset: new QuestBankReset('Trout'), phase: 'bank', tries: 0 };
 }
 
-test('Demon Slayer at combat 37 requests training before the wait watchdog fires', async () => {
+test('Demon Slayer at combat 14 requests training before the wait watchdog fires', async () => {
     const { engine, host, state } = fixture();
     engine['runningId'] = 'demon';
     engine['prepared'].add('demon');
@@ -104,7 +104,7 @@ test('Demon Slayer at combat 37 requests training before the wait watchdog fires
     host.pickedIds = () => new Set(['demon']);
     spyOn(Game, 'tile').mockReturnValue({ x: 3092, z: 3242, level: 0 });
     spyOn(Quests, 'status').mockReturnValue('notStarted');
-    spyOn(reader, 'combatLevel').mockReturnValue(37);
+    spyOn(reader, 'combatLevel').mockReturnValue(14);
     spyOn(QuestBankReset.prototype, 'prepare').mockResolvedValue(true);
     const reasons: string[] = [];
     host.reportQuest = event => { reasons.push(event.reason); };
@@ -113,7 +113,7 @@ test('Demon Slayer at combat 37 requests training before the wait watchdog fires
 
     for (let tick = 0; tick < 15; tick++) await engine.execute();
     expect(reasons).toEqual([]);
-    expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ minCombat: 42 }));
+    expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ minCombat: 16 }));
 });
 
 test('a mid-quest food request reaches preparation after the bank refresh', async () => {

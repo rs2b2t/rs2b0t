@@ -142,6 +142,8 @@ export interface QuestPrayer {
     potions?: number;
     /** The quest's fights are won without it, always or by an account this holds for, so the level is not trained before the quest starts. */
     optional?: true | (() => boolean);
+    /** Held up through combat instead of flicked, for a quest whose own fight loop reads whether it is up. */
+    steady?: true;
 }
 
 export interface QuestSustain {

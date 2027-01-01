@@ -82,6 +82,8 @@ level and up to 14 lobsters.
 | Imp Catcher: Imp | 2 | 8 | 0 / 4 | no | 1 | 1 | 1 | none | by hand |
 | The Knight's Sword: Ice warrior | 57 | 59 | 6 / 4 | 5 | 32 | 26 | 15 | none | passed |
 
+- Troll Stronghold, Watchtower, Regicide, Dragon Slayer and the Underground Pass do not plan their
+  fights by this model yet: they fight by hand on the food their own kit packs.
 - Flicked, food goes on what the prayer lets through: Melzar, Elvarg, the monk and the blue dragon cast
   or breathe. The others cost none, but near the lowest level the points can run out before they fall.
 - Strikes win from Magic 6 against the Earth elemental, 9 against the Tyras guard and 15 against Dad,
@@ -122,12 +124,10 @@ told at the bank which food, prayer or Magic level would, and waits there.
 | Demon Slayer | nothing | combat 42 | combat 16: the young dark wizards by Delrith hunt up to 14 |
 | Vampire Slayer | nothing | Defence 20 and 30 hitpoints, or Prayer 43 | nothing |
 | Fight Arena, Witch's House | nothing | Prayer 43 | nothing |
-| Dragon Slayer | 32 quest points | Prayer 43 | nothing more |
 | Hero's Quest | 55 quest points, four quests | Prayer 43 | nothing more |
-| Troll Stronghold | Agility 15 | 50s and Prayer 43 advised | nothing more |
 | Horror from the Deep | Agility 35 | Magic 13, Prayer 43 | Magic 13, Prayer 40 |
 | The Fremennik Trials | Woodcutting and Crafting 40, Fletching 25 | Prayer 43 | Prayer 43 under 60s |
-| Underground Pass | Ranged 25 | Prayer 43, and Thieving 50 by its route | Prayer 43 under 50s |
+| Underground Pass | Ranged 25 | Prayer 43, and Thieving 50 by its route | Prayer 43 |
 | Shilo Village | Crafting 20, Agility 32, Smithing 4 | Mining 4 | Prayer 43 under 40s |
 | Legends' Quest | 107 quest points, ten skills | 70s advised | Prayer 43; 55s advised |
 | Observatory Quest | nothing | Crafting 10; 70s advised | nothing |
@@ -138,7 +138,6 @@ told at the bank which food, prayer or Magic level would, and waits there.
 | Tai Bwo Wannai Trio | Cooking and Firemaking 30, Agility 15, Fishing 5 | 70s advised | nothing more |
 | Shades of Mort'ton | Crafting 20, Herblore 15, Firemaking 5 | 70s advised | nothing more |
 | Big Chompy Bird Hunting | Fletching 5, Cooking and Ranged 30 | combat 40 advised | nothing more |
-| Eadgar's Ruse | Herblore 31 | combat 40 advised | nothing more |
 | Tribal Totem | Thieving 21 | 70s advised | nothing more |
 | Dwarf Cannon | nothing | Crafting or Smithing 40 and 30 hitpoints advised | Crafting or Smithing 40 advised |
 | Scorpion Catcher | Prayer 31 | 40s and Prayer 37 advised | Prayer 37 advised |

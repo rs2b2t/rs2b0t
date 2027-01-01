@@ -44,6 +44,8 @@ test.each(['depleted', 'lobster', 'protected'])('Ice Queen retreats on damage on
     spyOn(Prayer, 'max').mockReturnValue(45);
     spyOn(Prayer, 'points').mockReturnValue(supply === 'protected' ? 45 : 0);
     spyOn(Prayer, 'active').mockReturnValue(supply === 'protected');
+    spyOn(Prayer, 'available').mockReturnValue(supply === 'protected');
+    spyOn(Prayer, 'set').mockResolvedValue(supply === 'protected');
     spyOn(Input, 'interactNpc').mockReturnValue(true);
     spyOn(EventSignal, 'pending').mockImplementation(() => hp === 0 || (supply !== 'depleted' && tick >= 31032));
     spyOn(Execution, 'delayTicks').mockImplementation(async n => {
@@ -55,10 +57,10 @@ test.each(['depleted', 'lobster', 'protected'])('Ice Queen retreats on damage on
     if (supply === 'depleted') {
         expect(hp).toBe(37);
         expect(retaliate).toBe(false);
-        expect(walks).toEqual([HERO_TILE.ICE_QUEEN, HERO_TILE.ICE_QUEEN_EXIT]);
+        expect(walks).toEqual([HERO_TILE.ICE_QUEEN_EXIT]);
     } else {
         expect(tick).toBe(31032);
-        expect(walks).toEqual([HERO_TILE.ICE_QUEEN]);
+        expect(walks).toEqual([]);
     }
 });
 

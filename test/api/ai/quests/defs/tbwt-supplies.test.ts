@@ -304,15 +304,15 @@ describe('tbwt ranged kit', () => {
         expect(decide({ ...state, worn })).toMatchObject({ kind: 'custom', name: 'shoot a monkey for its corpse' });
     });
 
-    test('the monkey hunt waits if the only arrows are too strong for a Shortbow', () => {
+    test('the monkey hunt takes Strikes if the only arrows are too strong for a Shortbow', () => {
         const state = snap({
             ...sandwich, worn: [...TB_ARMOUR, 'Rune arrow'],
             bank: [['Steel arrow', 801]],
             inv: DRESSED.inv, invIds: [[401, 1]]
         });
-        expect(decide(state)).toMatchObject({ kind: 'wait', reason: expect.stringContaining('Shortbow') });
+        expect(decide(state)).toMatchObject({ kind: 'buy', item: 'Mind rune' });
         state.worn.add('shortbow');
-        expect(decide(state)).toMatchObject({ kind: 'wait', reason: expect.stringContaining('Shortbow') });
+        expect(decide(state)).toMatchObject({ kind: 'buy', item: 'Mind rune' });
     });
 
     test('the monkey hunt draws a stronger bow when only Rune arrows are available', () => {
@@ -433,7 +433,7 @@ describe('tbwt prepare', () => {
     test.each([
         { configured: 'Cake', item: 'Cake' },
         { configured: 'Banana', item: 'Trout' }
-    ])('restocks $item before resuming the Jogre spear hunt with $configured configured', ({ configured, item }) => {
+    ])('restocks $item before resuming the spear hunt with $configured configured', ({ configured, item }) => {
         const state = snap({
             lubufu: 31, tiadeche: 4, tamayu: 3, tinsay: 0, agility: true,
             worn: ['Steel full helm', 'Adamant dagger', 'Adamant platebody', 'Adamant platelegs'],
@@ -451,7 +451,7 @@ describe('tbwt prepare', () => {
             const bank = new Map(state.bank).set(item.toLowerCase(), 6);
             expect(decide({ ...state, bank })).toMatchObject({ kind: 'withdraw', items: [{ name: item, qty: 6 }] });
             state.inv.set(item.toLowerCase(), 6);
-            expect(decide(state)).toMatchObject({ kind: 'custom', name: 'hunt Jogres for a spear' });
+            expect(decide(state)).toMatchObject({ kind: 'custom', name: 'hunt Hobgoblins for a spear' });
         } finally { QuestFood.name = previous; }
     });
 

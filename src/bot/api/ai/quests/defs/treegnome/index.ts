@@ -4,6 +4,7 @@ import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.j
 import type { NpcStop } from '../../exec/primitives.js';
 import { LOGS_WANTED, TG_ITEM, TG_NPC, TG_TILE, held, inStronghold, type TgItem } from './areas.js';
 import { TG_STAGE, readTreeGnomeProgress } from './journal.js';
+import { winsUnfed } from '../../fight/plan.js';
 import { killTheWarlord, WARLORD_FIGHT } from './combat.js';
 import { fireBallista, leaveStronghold, takeTheOrb } from './stronghold.js';
 import { armForTheWarlord, chopLogs, scanBank, sourceAxe } from './supplies.js';
@@ -38,7 +39,7 @@ function hunt(snap: QuestSnapshot): QuestStep {
     const supplies = fightSupplies(snap, WARLORD_FIGHT, TG_TILE.BANK, TOOLS);
     if (supplies) return supplies;
     const style = fightStyle(snap, WARLORD_FIGHT);
-    return custom(`${style === 'cast' ? 'shoot' : 'kill'} the Khazard warlord for the last two orbs`, log => killTheWarlord(style, log));
+    return custom(`${style === 'cast' ? 'shoot' : 'kill'} the Khazard warlord for the last two orbs`, log => killTheWarlord(style, log, winsUnfed(snap, [WARLORD_FIGHT.melee])));
 }
 
 function logsLeg(snap: QuestSnapshot): QuestStep {

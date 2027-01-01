@@ -1,5 +1,3 @@
-import { travelTirannwn } from './pockets.js';
-import { MESSENGER_WAIT_MS } from './isafdar.js';
 import { QUEST_FOOD_ITEMS, QUEST_RATIONS, carriedRations, rationLoadout } from '../../food.js';
 import { questPickaxes } from '../../pickaxe.js';
 import { dropProtected } from '../../engine/dropGuard.js';
@@ -43,12 +41,22 @@ import {
 } from './bomb.js';
 import { feedLazyGuard, fireCatapult, meetArianwyn, reportToIorwerth, reportToLathas } from './finish.js';
 import { managePack, type PackPlan } from './pack.js';
-import { pocketAt } from './pockets.js';
-import { askIorwerth, askTracker, briefFromLathas, enterCamp, followTracks, meetScouts, takeSummons } from './isafdar.js';
+import { pocketAt, travelTirannwn } from './pockets.js';
+import {
+    askIorwerth,
+    askTracker,
+    briefFromLathas,
+    enterCamp,
+    followTracks,
+    killSoldier,
+    meetScouts,
+    MESSENGER_WAIT_MS,
+    shouldRetreat,
+    takeSummons
+} from './isafdar.js';
 import { RG_FLAG, RG_STAGE, readRegicideProgress } from './journal.js';
 import { bridgeGearPending, eastOfChasm, enterTirannwn, leaveTirannwn, onShelf } from './pass.js';
-import { COAL_TARGET, FOOD_TARGET, KEEP_IDS, KIT, RETURN_KIT, STILL_FOOD, bowCarried, fromBank, kitShortfall, sourceCoal, sourceKit, type Supply, FIRE_ARROW_SLOTS } from './supplies.js';
-import { killSoldier, shouldRetreat, soldierStyle, soldierSupplies } from './soldier.js';
+import { COAL_TARGET, FOOD_TARGET, KEEP_IDS, KIT, RETURN_KIT, STILL_FOOD, bowCarried, fromBank, kitShortfall, sourceCoal, sourceKit, type Supply } from './supplies.js';
 
 function flag(snap: QuestSnapshot, name: string): boolean {
     return snap.progress?.flags.has(name) ?? false;
@@ -71,18 +79,21 @@ function outfit(snap: QuestSnapshot, area: RegicideArea): QuestStep | null {
     if (area !== 'mainland') {
         return null;
     }
-    return makeKitRoom(snap, SLOTS_NEEDED) ?? wearGear(snap, 'weapon') ?? sourceKit(snap) ?? soldierSupplies(snap);
+    return makeKitRoom(snap, SLOTS_NEEDED) ?? wearGear(snap, 'weapon') ?? sourceKit(snap);
 }
 
 // Why: past the Arandar palisade there's one shop and no bank, and the way back in is the Underground Pass walked end to end, so a pack short of the kit stops on the mainland and says what's missing.
 function readyForTirannwn(snap: QuestSnapshot, kit: readonly Supply[]): QuestStep | null {
     const missing = kitShortfall(snap, kit);
-    // Why: grizzly bears and dire wolves hunt along the route, and nothing past the gate sells a weapon.
+    // Why: The route crosses aggressive soldiers, elf warriors, and a grizzly bear with no equipment source beyond the gate.
     if (!meleeCarried(snap)) {
-        missing.push('a melee weapon (the bears and the wolves), have none');
+        missing.push('a melee weapon (the soldiers and the elf warriors), have none');
     }
     return missing.length === 0 ? null : waitStep(`not equipped for Tirannwn: ${missing.join('; ')}`);
 }
+
+// Why: the fire arrow is built inside the pass with Koftik's damp cloth in hand, and `make_clotharrow` tests `inv_itemspace` before it deletes the cloth. 2 spare slots is the cloth and the arrow it becomes; a pack that crosses full reads "You don't have space to do that." at the bridge with no bank within an hour's walk.
+const FIRE_ARROW_SLOTS = 3;
 
 // Why: the walk back is planned. `sourceKit` only adds, so a pack that finished the still crosses carrying leftover coal and food with no room for the fire arrow. The leftovers have to be banked on the way past, which a kit list can't say and a plan can.
 const returnRun = (snap: QuestSnapshot): PackPlan => ({
@@ -128,7 +139,7 @@ function crossIn(snap: QuestSnapshot): QuestStep {
     if (area === 'mainland') {
         const shaped = (carryingBomb ? managePack(snap, returnRun(snap)) : makeKitRoom(snap, 1))
             ?? wearGear(snap, 'weapon')
-            ?? sourceKit(snap, kit) ?? soldierSupplies(snap);
+            ?? sourceKit(snap, kit);
         if (shaped) {
             return shaped;
         }
@@ -337,7 +348,7 @@ function stageStep(snap: QuestSnapshot, area: RegicideArea, stage: number): Ques
         case RG_STAGE.FOUND_FOOTPRINTS:
             return inTirannwn(snap, area, custom('ask the tracker how to follow the tracks', log => askTracker(stage, log)));
         case RG_STAGE.SPOKEN_TRACKER2: {
-            const step = custom('kill the soldier in the dense wood', killSoldier(snap));
+            const step = custom('kill the soldier in the dense wood', log => killSoldier(log, step));
             return inTirannwn(snap, area, step);
         }
         case RG_STAGE.DEFEATED_GUARD:
@@ -406,7 +417,7 @@ export const regicide: QuestModule = {
     readProgress: readRegicideProgress,
     autoRetaliate: snap => regicideArea(snap.tile) !== 'tirannwn'
         || (snap.stage !== undefined && snap.stage !== RG_STAGE.SPOKEN_TRACKER2)
-        || (!shouldRetreat() && soldierStyle(snap) === 'melee'),
+        || !shouldRetreat(),
     // Why: the forest's traps are timer damage taken while crossing a chokepoint, a failed pitfall jump is a flat 15 and the tripwires poison, so the eat threshold is high.
     sustain: { foods: QUEST_RATIONS, eatBelowHp: 0.7 },
     warnReadiness: () =>

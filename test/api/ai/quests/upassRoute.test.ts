@@ -237,7 +237,7 @@ test('eats through repeated paladin hits and picks up the crest after the kill',
         } })
     ];
     try {
-        const pickedUp = await killPaladin('melee', () => {}, new Set());
+        const pickedUp = await killPaladin(() => {});
         expect(Game.tile()).toEqual(shelf);
         expect(pickedUp).toBe(true);
         expect(pack.map(item => item.id)).toEqual([UP_ITEM.BADGE_JERRO.id]);

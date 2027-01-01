@@ -60,9 +60,9 @@ test('a resumed Fight Arena keeps a sealed arena pack and reaches the fight with
 
 test('a mainland Bouncer resume replenishes food as well as Strike runes before knocking', async () => {
     const pack = [
-        { ...item(558, 'Mind rune', 0), count: 121 },
-        { ...item(554, 'Fire rune', 1), count: 363 },
-        { ...item(556, 'Air rune', 2), count: 242 },
+        { ...item(558, 'Mind rune', 0), count: 21 },
+        { ...item(554, 'Fire rune', 1), count: 63 },
+        { ...item(556, 'Air rune', 2), count: 42 },
         { ...item(995, 'Coins', 3), count: 693 }
     ];
     const { engine, state } = fixture(pack);

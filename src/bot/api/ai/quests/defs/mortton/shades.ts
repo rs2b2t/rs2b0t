@@ -64,11 +64,13 @@ const quarry = (): Npc | null => shades().where(npc => npc.targetsMe()).nearest(
     ?? shades().where(npc => Reachability.canReach(npc.tile(), { adjacentOk: true, maxSteps: REACH_STEPS })).nearest();
 
 async function findShade(log: (m: string) => void): Promise<Npc | null> {
-    const near = quarry();
-    if (near) return near;
-    if (!(await Traversal.walkResilient(SM_TILE.TOWN, { radius: 4, attempts: 3, timeoutMs: 180_000, log }))) return null;
-    const shade = await findSceneTarget(quarry, 6);
-    if (!shade) log('no reachable Loar Shadow in the streets yet; they respawn on their own timer');
+    let shade = quarry();
+    for (const site of [SM_TILE.TOWN, SM_TILE.TEMPLE_DOOR]) {
+        if (shade) return shade;
+        if (!(await Traversal.walkResilient(site, { radius: 4, attempts: 3, timeoutMs: 180_000, log }))) return null;
+        shade = await findSceneTarget(quarry, 6);
+    }
+    if (!shade) log('no reachable Loar Shadow in town or by the temple');
     return shade;
 }
 

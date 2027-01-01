@@ -13,6 +13,7 @@ import { Locs } from '#/bot/api/locs/Locs.js';
 import { Skills } from '#/bot/api/skills/Skills.js';
 import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { reader, type NpcSnapshot } from '#/bot/adapter/ClientAdapter.js';
+import { Reachability } from '#/bot/event/webwalk/geometry/Reachability.js';
 import Tile from '#/bot/geometry/Tile.js';
 
 const RUNE_SCIMITAR = 1333;
@@ -111,6 +112,23 @@ describe('the hunt', () => {
         expect(await huntShade(account(50, town))(quiet)).toBe(true);
         expect(fought).toMatchObject([{ npcId: SM_NPC_ID.SHADE, pray: 'melee' }]);
         expect(held).toEqual([SM_ID.REMAINS, SM_ID.REMAINS]);
+    });
+
+    test('looks by the temple when the streets are empty, and nowhere else', async () => {
+        let here: Tile = SM_TILE.RAZMIRE;
+        let out = true;
+        spyOn(Reachability, 'canReach').mockReturnValue(true);
+        spyOn(Execution, 'delayTicks').mockResolvedValue(undefined);
+        const walk = spyOn(Traversal, 'walkResilient').mockImplementation(async dest => { here = Tile.from(dest); return true; });
+        spyOn(reader, 'npcs').mockImplementation(() => out && here.equals(SM_TILE.TEMPLE_DOOR) ? [npc(SM_NPC_ID.SHADOW, 1, 2)] : []);
+        expect(await huntShade(account(50, town))(quiet)).toBe(true);
+        expect(fought).toMatchObject([{ npcId: SM_NPC_ID.SHADOW }]);
+        expect(walk.mock.calls.map(([dest]) => dest)).toEqual([SM_TILE.TOWN, SM_TILE.TEMPLE_DOOR]);
+
+        out = false;
+        expect(await huntShade(account(50, town))(quiet)).toBe(false);
+        expect(fought).toHaveLength(1);
+        expect(walk).toHaveBeenCalledTimes(4);
     });
 
     test('takes remains off the floor before another fight', async () => {

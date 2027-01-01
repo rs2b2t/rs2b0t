@@ -1,6 +1,7 @@
 import { customName, nameCounts } from '../../../../lib/questSteps.js';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { reader } from '#/bot/adapter/ClientAdapter.js';
+import { Traversal } from '#/bot/api/walking/Traversal.js';
 import { QuestFood } from '#/bot/api/ai/quests/food.js';
 import * as openFight from '#/bot/api/ai/quests/exec/openFight.js';
 import { EventSignal } from '#/bot/api/execution/EventSignal.js';
@@ -273,7 +274,9 @@ describe('the round for the four meats', () => {
         { what: 'by hand', snapshot: () => account(50), shots: 0, hands: 1 },
         { what: 'from cover', snapshot: () => account(3, holding({ ...FOOD, ...RUNES, 'raw chicken': [2138, 1], 'raw beef': [2132, 1] })), shots: 1, hands: 0 }
     ])('the bear is killed $what and its meat taken', async ({ snapshot, shots, hands }) => {
-        spyOn(openFight, 'dropOf').mockReturnValue(null as never);
+        spyOn(reader, 'groundItems').mockReturnValue([]);
+        spyOn(reader, 'npcs').mockReturnValue([{ id: 106, index: 1, name: 'Bear', tile: { x: 2966, z: 3472, level: 0 }, distance: 2, ops: ['Attack'], faceEntity: -1 }] as never);
+        spyOn(Traversal, 'walkResilient').mockResolvedValue(true);
         const shoot = spyOn(openFight, 'shootHerd').mockResolvedValue(true);
         const fight = spyOn(openFight, 'fightByHand').mockResolvedValue(true);
         const take = spyOn(openFight, 'takeDrop').mockResolvedValue(true);
@@ -287,7 +290,7 @@ describe('the round for the four meats', () => {
         { from: 'the farm', tile: { x: 3030, z: 3305, level: 0 }, npc: 87, at: { x: 2997, z: 3193 } },
         { from: 'the bear west of Lumbridge', tile: { x: 3161, z: 3241, level: 0 }, npc: 86, at: { x: 3194, z: 3205 } }
     ])('the rats nearest $from are hunted', async ({ tile, npc, at }) => {
-        spyOn(openFight, 'dropOf').mockReturnValue(null as never);
+        spyOn(reader, 'groundItems').mockReturnValue([]);
         spyOn(openFight, 'takeDrop').mockResolvedValue(true);
         const fight = spyOn(openFight, 'fightByHand').mockResolvedValue(true);
         const step = decide(account(50, { ...holding({ 'raw bear meat': [2136, 1], 'raw chicken': [2138, 1], 'raw beef': [2132, 1] }), tile }));

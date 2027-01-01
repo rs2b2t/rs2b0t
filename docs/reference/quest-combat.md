@@ -5,11 +5,9 @@
 ## Strike spells
 
 Fight Arena, Witch's House, The Grand Tree and Lost City cast their boss fights from cover. Tree
-Gnome Village, Troll Stronghold, Hero's Quest and Scorpion Catcher do for an account that would lose
-by hand to the warlord, Dad, a Troll General, the Ice Queen or the Jailer, Big Chompy for one that
-would to a wolf, Watchtower to Gorad or for want of a shield, and Demon Slayer where the dark wizards hunt. The
-Underground Pass does for the paladins and demons when its seven fights would take more food than the
-pack holds. Horror from the Deep does at any level, with the best tier the account casts.
+Gnome Village, Hero's Quest and Scorpion Catcher do for an account that would lose by hand to the
+warlord, the Ice Queen or the Jailer, Big Chompy for one that would to a wolf, and Demon Slayer where
+the dark wizards hunt. Horror from the Deep does at any level, with the best tier the account casts.
 [`casts.ts`](../../src/bot/api/ai/quests/fight/casts.ts) prices the casts from the Magic level and
 the foes still to come, so an account at Magic 1 packs what it needs and one at 60 no more:
 
@@ -21,17 +19,9 @@ the foes still to come, so an account at Magic 1 packs what it needs and one at 
 | the Tree spirit | 190 | 95 | 63 | 48 | 43 | 41 |
 | the Tree spirit and five Entrana zombies | 438 | 219 | 143 | 106 | 94 | 87 |
 | the Khazard Warlord, healing between casts | 411 | 180 | 114 | 84 | 74 | 70 |
-| a Troll General | 777 | 398 | 250 | 170 | 101 | 73 |
 | the Ice Queen | 241 | 118 | 77 | 58 | 51 | 47 |
 | the Jailer | 125 | 62 | 42 | 33 | 30 | 29 |
 | four Feldip wolves | 509 | 247 | 161 | 119 | 107 | 100 |
-| the Jailer, a blue dragon and Gorad | 507 | 259 | 166 | 119 | 98 | 89 |
-| three paladins and three demons of the Underground Pass | 673 | 333 | 221 | 165 | 152 | 144 |
-
-Dad heals ten times as fast as the rest and leaves after 1000 ticks, so he takes Magic 15: 193 casts
-there, 101 at 30. By hand he takes about level 31 under a flicked prayer, as a weaker sword hurts him
-slower than he heals, and level 40 on 15 lobsters without one. An account that beats him by hand and
-would lose to the general takes its armour off for the second. He gives up under 20 hitpoints.
 
 [`strike.ts`](../../src/bot/api/ai/quests/strike.ts) chooses the strongest Strike the Magic level
 permits, withdraws available bank stacks, and buys the missing runes from Betty or Aubury, whoever
@@ -75,7 +65,9 @@ With Protect from Melee flicked neither takes any.
 A quest declaring `pray: { protect, potions }` keeps that protection up through its fights,
 [flicked](prayer-flicking.md) so that it costs no points. Food comes first, then prayer.
 `optional: true` marks a quest whose fights are won without it, so preparation does not train the
-level, and a function there marks one won without it by an account of enough level. Quest fights come
+level, and a function there marks one won without it by an account of enough level. `steady: true`
+holds it up through combat without the flick, for Troll Stronghold, whose loop retreats when the
+prayer reads as down. Quest fights come
 in three shapes and `prayerUpkeep()` is called from each:
 
 | Fight shape | Called from | Quests |

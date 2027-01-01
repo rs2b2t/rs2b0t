@@ -303,7 +303,8 @@ describe('Horror from the Deep — the key and the door', () => {
             pack.delete(1939);
             pack.delete(1775);
             const repaired = state(HD_STAGE.REPAIRED_LIGHTHOUSE, 4);
-            expect(customName(decide({ ...repaired, tile: { x: 2506, z: 3640, level: 2 } }))).toContain('leave the lighthouse');
+            const short = { ...repaired, invIds: new Map(pack).set(385, 3), freeSlots: 5 };
+            expect(customName(decide({ ...short, tile: { x: 2506, z: 3640, level: 2 } }))).toContain('leave the lighthouse');
             expect(decide(repaired)).toMatchObject({ kind: 'withdraw', items: [{ id: 385, qty: 4 }] });
             pack.set(385, 8);
             const gearRoom = decide({ ...repaired, freeSlots: 0 });
@@ -327,16 +328,9 @@ describe('Horror from the Deep — the key and the door', () => {
                 [995, 18998], [2347, 1], [1275, 1]
             ])
         };
-        expect(decide(ready)).toMatchObject({ kind: 'wait', prepareItems: [{ item: 'Prayer potion(3)', count: 4 }] });
-        const banked = { ...ready, bankIds: new Map([[139, 4]]) };
-        const room = decide(banked);
-        expect(room.kind).toBe('deposit');
-        if (room.kind !== 'deposit') return;
-        const invIds = new Map([...ready.invIds].filter(([id]) => room.keepIds?.includes(id)));
-        const cleared = { ...banked, invIds, freeSlots: ready.freeSlots + ready.invIds.size - invIds.size };
-        expect(decide(cleared)).toMatchObject({ kind: 'withdraw', items: [{ id: 139, qty: 4 }] });
-        invIds.set(139, 4);
-        expect(talkTo(decide({ ...cleared, freeSlots: cleared.freeSlots - 4, bankIds: new Map() }))).toBe('Larrissa');
+        expect(decide(ready)).toMatchObject({ kind: 'buy', item: 'Fire rune' });
+        ready.invIds.set(HD_ID.FIRE_RUNE, 300);
+        expect(talkTo(decide(ready))).toBe('Larrissa');
     });
 });
 
@@ -389,8 +383,8 @@ describe('Horror from the Deep — the lighthouse and the cavern', () => {
 
 describe('Dagannoth boss kit', () => {
     const stage = HD_STAGE.DEFEATED_DAGJR;
-    test('a full bank takes one shark to fit two prayer potions and the cavern kit stays ready', async () => {
-        let invIds = new Map([
+    test('a full bank and a full pack of eight sharks are ready for the cavern as they are', async () => {
+        const invIds = new Map([
             [995, 19602], [3848, 1], [1205, 1], [882, 5], [279, 1], [284, 1], [1127, 1], [423, 1],
             [430, 1], [1079, 1], [285, 1], [3105, 1], [1303, 1], [385, 8], [556, 350], [555, 120],
             [557, 120], [554, 130], [560, 80], [562, 80]
@@ -406,25 +400,8 @@ describe('Dagannoth boss kit', () => {
         const noSharks = new Map(bankIds);
         noSharks.delete(385);
         noSharks.set(379, 10);
-        expect(decide({ ...state(1), bankIds: noSharks }).kind).toBe('wait');
-        const room = decide(state(1));
-        expect(room).toMatchObject({ kind: 'deposit', caps: [{ id: 385, qty: 7 }] });
-        if (room.kind !== 'deposit') return;
-        const pack = [...invIds].flatMap(([id, count]) => id === 385
-            ? Array.from({ length: count }, () => item(id, 'Shark', 0))
-            : [{ ...item(id, itemName(id), 0), count }]);
-        try {
-            const bank = mockStartupBank(pack.map((row, slot) => ({ ...row, slot })));
-            spyOn(Execution, 'delayUntil').mockImplementation(async condition => condition());
-            expect(await steps.executeStep({ ...room, bank: new Tile(2722, 3493, 0) }, [], () => {})).toBe(true);
-            expect(bank.pack).toHaveLength(26);
-            invIds = unnotedCounts(bank.pack);
-            expect(invIds.get(385)).toBe(7);
-        } finally {
-            mock.restore();
-        }
-        expect(decide(state(2))).toMatchObject({ kind: 'withdraw', items: [{ id: 139, qty: 2 }] });
-        invIds.set(139, 2);
+        const six = { ...state(3), invIds: new Map(invIds).set(385, 6), bankIds: noSharks };
+        expect(decide({ ...six, tile: { x: 2722, z: 3493, level: 0 } })).toMatchObject({ kind: 'withdraw', items: [{ id: 379, qty: 2 }] });
         expect(customName(decide(state(0)))).toBe('enter the lighthouse');
         expect(customName(decide(state(0, BASEMENT)))).toBe('open the strange wall');
         invIds.delete(1205);

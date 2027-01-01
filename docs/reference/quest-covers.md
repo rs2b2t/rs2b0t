@@ -48,7 +48,8 @@ in sight. The ground comes from `test/fixtures/quest-arenas.json`, which
 | Sick mourners, West Ardougne | 1 | (2549, 3321) level 1 | 94%, and all past the northern one's leash |
 | Entrana zombie | 1 | (2841, 9767) | 39% to 68%, by its spawn |
 
-The rest are starts from which the foe stops out of sight or gets beside the account.
+The rest are starts from which the foe stops out of sight or gets beside the account. Troll Stronghold,
+Watchtower, Regicide and the Underground Pass do not use their stands yet; they fight by hand.
 
 ## The fight
 
@@ -69,7 +70,7 @@ account out of cover. No prayer is raised: nothing lands there, and a press drop
 
 ## A room with more of them
 
-Both tiles the Watchtower quest shoots from lie among other foes, so the test walks those too. None
+Both tiles for the Watchtower quest lie among other foes, so the test walks those too. None
 of the four ogres of Toban's camp gets beside the ledge over Gorad. Two more grown dragons share the
 cave behind Taverley's dusty-key gate, and `waits: true` on `COVERS.blueDragon` keeps the account in
 its pocket until one comes into sight. They hunt from four tiles: the way in and out by (2911, 9811)
@@ -146,5 +147,4 @@ where the account has the level.
 
 ## See also
 
-- [Quest combat](quest-combat.md)
-- [Quest fight model](quest-fight-model.md)
+- [Quest combat](quest-combat.md) and the [quest fight model](quest-fight-model.md)

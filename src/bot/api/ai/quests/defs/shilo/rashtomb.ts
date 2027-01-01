@@ -3,7 +3,8 @@ import { Game } from '../../../../game/Game.js';
 import { Traversal } from '../../../../walking/Traversal.js';
 import { ChatDialog } from '../../../../ui/dialogue/ChatDialog.js';
 import { Equipment } from '../../../../equipment/Equipment.js';
-
+import type { Npc } from '../../../../model/Npc.js';
+import { packBites } from '../../exec/fight.js';
 import { SV_ITEM, SV_LOC, SV_TILE, inDolmenRoom, type ShiloArea } from './areas.js';
 import { fightBody, standingBody } from './nazastarool.js';
 import { findSceneTarget, driveChoice, heldId, here, locNear, promptLoc, settleScene, useOnLoc } from './scene.js';
@@ -244,8 +245,14 @@ export const TOMB_LOW_HP = 0.6;
 
 // Why: searching the dolmen summons the next Nazastarool or, once all 3 are down, yields the remains; one step covers both since the journal can claim kills the engine has reset.
 
+async function fight(body: Npc, unfed: boolean, log: (m: string) => void): Promise<boolean> {
+    if (await fightBody(body, unfed, log)) return true;
+    if (!unfed && packBites().length === 0) await leaveTombChamber(log);
+    return false;
+}
+
 /** Search the dolmen, fighting whatever it summons. */
-export async function workTheDolmen(log: (m: string) => void): Promise<boolean> {
+export async function workTheDolmen(log: (m: string) => void, unfed = false): Promise<boolean> {
     if (heldId(SV_ITEM.RASH_CORPSE.id) > 0) {
         return true;
     }
@@ -254,7 +261,7 @@ export async function workTheDolmen(log: (m: string) => void): Promise<boolean> 
     }
     const up = standingBody();
     if (up) {
-        return fightBody(up, log);
+        return fight(up, unfed, log);
     }
     const searched = await promptLoc(
         {
@@ -268,5 +275,5 @@ export async function workTheDolmen(log: (m: string) => void): Promise<boolean> 
         log
     );
     const body = standingBody();
-    return searched && (body === null || await fightBody(body, log));
+    return searched && (body === null || await fight(body, unfed, log));
 }

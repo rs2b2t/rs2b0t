@@ -1,5 +1,4 @@
 import { QUEST_RATIONS } from '../../food.js';
-import { sparedFrom } from '../../prayer.js';
 import { Reachability } from '../../../../../event/webwalk/geometry/Reachability.js';
 import { customStep as custom, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import { questRecord } from '../../data/quests.js';
@@ -64,7 +63,6 @@ import {
 } from './doll.js';
 import { OUT_OF_CAGES, TO_RAILINGS, outstandingCrossing, takeNextCrossing } from './railings.js';
 import { bowCarried, bowWorn, bridgeDeposit, drawGear, emptyBowWorn, fromBank, kitShortfall, meleeCarried, plannedGearIds, sourceKit, usableBows, wearGear, spareRopes } from './supplies.js';
-import { KALRAG_BY_FOOD, passStyle, passSupplies } from './fights.js';
 
 function flag(snap: QuestSnapshot, name: string): boolean {
     return snap.progress?.flags.has(name) ?? false;
@@ -72,7 +70,7 @@ function flag(snap: QuestSnapshot, name: string): boolean {
 
 /** Everything the pass needs, drawn and worn while a bank is still reachable. */
 function outfit(snap: QuestSnapshot, area: UpassArea, reentry = false): QuestStep | null {
-    return area === 'mainland' ? sourceKit(snap, reentry) ?? wearGear(snap) ?? passSupplies(snap) ?? spareRopes(snap) : null;
+    return area === 'mainland' ? sourceKit(snap, reentry) ?? wearGear(snap) ?? spareRopes(snap) : null;
 }
 
 // Why: Koftik and the cave mouth are inside West Ardougne, which the navigator has no edge into; the wall is only crossed through the Plague City sewer with the kit already packed.
@@ -151,7 +149,7 @@ let ledgeFalls = 0;
 // Why: stages 3 and 4 are one leg because the journal can't tell them apart, both print "I must work my way deeper into these caverns" and differ only in which line is struck through. The horn is what the snapshot can see, so it ends the step.
 function unicornLeg(snap: QuestSnapshot, area: UpassArea): QuestStep {
     if (held(snap, UP_ITEM.UNICORN_HORN) > 0 || badgesHeld(snap) > 0) {
-        return paladinLeg(snap);
+        return paladinLeg();
     }
     if (snap.tile?.level === 0) {
         const flood = { adjacentOk: false, maxSteps: 2000 };
@@ -163,7 +161,7 @@ function unicornLeg(snap: QuestSnapshot, area: UpassArea): QuestStep {
             return custom('search the crushed cage for the unicorn horn', takeUnicornHorn);
         }
     }
-    if (area !== 'area2') return paladinLeg(snap);
+    if (area !== 'area2') return paladinLeg();
     if (held(snap, UP_ITEM.RAILING) === 0) {
         // Why: 6 crossings stand between the well's corridor and that cage, and the engine recognises "the same step" by description alone, so one step for all of them never resets the attempt counter and the watchdog parks it. Each crossing is its own step.
         const next = outstandingCrossing();
@@ -181,8 +179,9 @@ function unicornLeg(snap: QuestSnapshot, area: UpassArea): QuestStep {
 
 // Why: the way back up to the paladins' shelf is the unicorn tunnel at the south end of the second cavern; the mud pile climbs into the orb corridor behind every trap already crossed. The tunnel is one of travelTo's seams, so walking is enough.
 // Why: the crests, the well and the doors are one step, because the well eats the crests and the journal never says so, so a snapshot can't tell "not killed yet" from "already fed".
-function paladinLeg(snap: QuestSnapshot): QuestStep {
-    return custom('take the crests, feed the well and pass the temple doors', log => crossTheTemple(passStyle(snap), log));
+function paladinLeg(): QuestStep {
+    const step = custom('take the crests, feed the well and pass the temple doors', log => crossTheTemple(log, step));
+    return step;
 }
 
 function dwarfLeg(area: UpassArea): QuestStep {
@@ -244,7 +243,7 @@ function dollLeg(snap: QuestSnapshot, area: UpassArea): QuestStep {
     // Why: the collision pack floods the dwarf camp, Iban's tomb, Kalrag and both wall-tunnel exits into one pocket, so take the blood while already down here. Kalrag only gives it with the doll in the pack and the stage still `found`.
     if (inDwarvesCave(area)) {
         if (flag(snap, UP_FLAG.BLOOD_ON_DOLL)) return custom('climb back up out of the dwarves cave', ascendFromDwarves);
-        const step = custom('kill Kalrag with the doll in hand', killKalrag);
+        const step = custom('kill Kalrag with the doll in hand', log => killKalrag(log, step));
         return step;
     }
     if (!flag(snap, UP_FLAG.DOVE_ON_DOLL)) {
@@ -253,9 +252,9 @@ function dollLeg(snap: QuestSnapshot, area: UpassArea): QuestStep {
             : custom('search the soulless cages for the dove', searchCages);
     }
     if (!flag(snap, UP_FLAG.SHADOW_ON_DOLL)) {
-        return amuletsHeld(snap) < 3
-            ? custom('kill a demon for its amulet', log => killDemon(passStyle(snap), log))
-            : custom('open the sealed chest for the shadow', openSealedChest);
+        if (amuletsHeld(snap) >= 3) return custom('open the sealed chest for the shadow', openSealedChest);
+        const step = custom('kill a demon for its amulet', log => killDemon(log, step));
+        return step;
     }
     if (!flag(snap, UP_FLAG.BLOOD_ON_DOLL)) {
         return custom('climb down the wall tunnel to the dwarves', descendToDwarves);
@@ -285,7 +284,7 @@ function reentryStep(snap: QuestSnapshot, area: UpassArea, stage: number): Quest
         if (short) {
             return area === 'mainland' ? outfit(snap, area, true) ?? short : custom('return to East Ardougne for pass supplies', crossToEast);
         }
-        return area === 'mainland' ? passSupplies(snap) ?? spareRopes(snap) ?? custom('cross the wall into West Ardougne', crossToWest)
+        return area === 'mainland' ? spareRopes(snap) ?? custom('cross the wall into West Ardougne', crossToWest)
             : custom('enter the underground pass', enterCave);
     }
     if (area === 'area1') {
@@ -409,7 +408,7 @@ export const upass: QuestModule = {
         return onShelf(tile) ? 'temple-shelf' : 'orb-corridor';
     },
     record: questRecord('upass'),
-    pray: { protect: 'melee', potions: 2, optional: sparedFrom(KALRAG_BY_FOOD) },
+    pray: { protect: 'melee', potions: 2 },
     bank: UP_TILE.ARDOUGNE_BANK,
     fullBankTools: plannedGearIds,
     ownsInventory: true,

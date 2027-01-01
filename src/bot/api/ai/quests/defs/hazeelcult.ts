@@ -499,8 +499,7 @@ export const hazeelcult: QuestModule = {
     hops: HOPS,
     tools: [ARMOUR_NAME.toLowerCase()],
     fullBankKeep: [BIO_ITEM.MOURNER_KEY.id, BIO_ITEM.DOCTOR_GOWN.id, 1127, 1079],
-    // Why: Alomone's fight packs what it takes, and a quest that eats is otherwise given eight rations before it starts.
-    food: 0,
+    food: 6,
     sustain: { foods: PACKED_FOODS, eatBelowHp: 0.5 },
     readProgress: readHazeelProgress,
     // Why: the quest ends in the mansion, but a run killed and resumed mid-fight can finish holding the armour inside the hideout, which has no walking exit.

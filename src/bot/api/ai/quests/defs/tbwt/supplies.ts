@@ -242,7 +242,7 @@ function legSupplies(snap: QuestSnapshot, plan: ReturnType<typeof loadout>): Que
     const buyBow = plan.hunt === 'monkey' && !bow && arrows !== null && (snap.ranged ?? 99) >= SHORTBOW.level;
     const kit = [bow?.[0], arrows].filter((name): name is string => Boolean(name));
     // Why: metal comes off again for a spell, so none is fetched or put on for a hunt that is cast.
-    const casts = fight ? styleNow(snap, fight) === 'cast' : plan.hunt === 'monkey' && !bow;
+    const casts = fight ? styleNow(snap, fight) === 'cast' : plan.hunt === 'monkey' && !bow && !buyBow;
     const armour = casts ? [] : TB_ARMOUR_SLOTS.map(slot => armourChoice(snap, slot));
     const gearMissing = [...kit.filter(name => !worn(snap, name)),
         ...armour.flatMap(piece => piece && !armourWorn(snap, piece) ? [piece.name] : [])];
@@ -270,7 +270,7 @@ function legSupplies(snap: QuestSnapshot, plan: ReturnType<typeof loadout>): Que
         return waitStep(`${plan.phase} needs ${plan.minFree} free inventory slots`);
     }
 
-    if (missing.length === 0 && gearMissing.length === 0 && !coinsLow && !starving && !wantSpear && !wantDoses) {
+    if (missing.length === 0 && gearMissing.length === 0 && !buyBow && !coinsLow && !starving && !wantSpear && !wantDoses) {
         return null;
     }
 

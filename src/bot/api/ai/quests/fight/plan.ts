@@ -137,6 +137,9 @@ export function packWins(snap: QuestSnapshot, plans: readonly PlannedFight[], fo
     return planBouts(boutsOf(snap, plans), foodBites(snap.inv, foods)).ok;
 }
 
+/** Whether the account wins a row of fights without a bite of food; true while a level is unread. */
+export const winsUnfed = (snap: QuestSnapshot, plans: readonly PlannedFight[]): boolean => packWins({ ...snap, inv: new Map() }, plans, []);
+
 function fewest(bouts: readonly Bout[], heal: number, most: number): number | null {
     for (let bites = 0; bites <= most; bites++) {
         if (planBouts(bouts, Array<number>(bites).fill(heal)).ok) return bites;

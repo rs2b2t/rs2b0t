@@ -831,7 +831,7 @@ describe('Elemental Workshop coal gathering', () => {
 
     test('recovers the key before returning with an existing elemental bar without gathering coal', () => {
         const s = gathering({ mining: 20 });
-        s.invIds = new Map([...s.invIds!, [EW_ITEM.ELEMENTAL_METAL.id, 1]]);
+        s.invIds = new Map([...s.invIds!, [EW_ITEM.ELEMENTAL_METAL.id, 1], [EW_ITEM.KNIFE.id, 1]]);
         expect(customName(decide(s))).toBe('slash the Battered book for the key');
         s.invIds = new Map([...s.invIds!, [EW_ITEM.BATTERED_KEY.id, 1]]);
         expect(customName(decide(s))).toBe('re-enter the workshop to smith the shield');

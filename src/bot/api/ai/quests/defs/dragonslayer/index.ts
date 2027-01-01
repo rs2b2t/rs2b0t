@@ -1,5 +1,4 @@
 import { customStep as custom, talkTo, waitForJournal, waitStep } from '../../engine/questSteps.js';
-
 import { findSceneTarget } from '../../exec/prompts.js';
 import { EventSignal } from '../../../../execution/EventSignal.js';
 import { Execution } from '../../../../execution/Execution.js';
@@ -11,8 +10,9 @@ import { Equipment } from '../../../../equipment/Equipment.js';
 import { Inventory } from '../../../../inventory/Inventory.js';
 import { Skills } from '../../../../skills/Skills.js';
 import { Locs } from '../../../../locs/Locs.js';
-
+import { Npcs } from '../../../../npcs/Npcs.js';
 import { Traversal } from '../../../../walking/Traversal.js';
+import { DirectNavigator } from '../../../../../event/webwalk/DirectNavigator.js';
 import Tile from '../../../../../geometry/Tile.js';
 import { spilloverStep } from '../../engine/provisioning.js';
 import { bankedId, cachedBankId, heldId, wornId } from '../../engine/snapshotItems.js';
@@ -21,20 +21,12 @@ import type { QuestModule, QuestSnapshot, QuestStep } from '../../engine/types.j
 import { questRecord } from '../../data/quests.js';
 import { FOOD_FLOAT, QUEST_FOOD_ITEMS, QuestFood, carriedRations, questFoodNames, rationLoadout } from '../../food.js';
 import { questPickaxe } from '../../pickaxe.js';
-import { packBites } from '../../exec/fight.js';
-import { fightByHand } from '../../exec/openFight.js';
-import { startGate } from '../../fight/decide.js';
-import { foeByNpc, foePeakHit } from '../../fight/melee.js';
-import { rationStep, type PlannedFight } from '../../fight/plan.js';
-import { kitStep, meleeKit } from '../../kit.js';
 import { steelBarsForNails } from '../../nails.js';
 import { afterDialogueAction, gotoNpc, openDialogue, talkStrict, talkThrough, type NpcStop } from '../../exec/primitives.js';
 import { DS_ID, DS_ITEM, DS_LOC, DS_NPC, SHIP_PRICE, SHIP_REPAIR, WORMBRAIN_PRICE } from './areas.js';
 import { DRAGON_STAGE, describeJournal, journalRead, readDragonProgress } from './journal.js';
-import { MazeRun, heldById, inMaze, leaveMaze, lootChest, mazeSceneLoaded, MAZE_FIGHTS } from './maze.js';
+import { MazeRun, heldById, inMaze, leaveMaze, lootChest, mazeSceneLoaded } from './maze.js';
 import { SUPPLY_GATHERS, SUPPLY_TOOLS, inPlankGraveyard, smithNails } from './supplies.js';
-
-const ELVARG_FOOD = 18;
 
 const GUILDMASTER: NpcStop = {
     npc: 'Guild master', anchor: DS_NPC.GUILDMASTER.translate(0, -1), leash: 8,
@@ -74,7 +66,6 @@ const NED_AGAIN: NpcStop = {
 };
 
 const ORACLE_DOOR_ITEMS = [DS_ID.MIND_BOMB, DS_ID.UNFIRED_BOWL, DS_ID.LOBSTER_POT, DS_ID.SILK];
-
 
 // Why: oziach.rs2 lines 100/107/124/131/138 each move the quest on: the rune-plate chain sets %dragonquest = spoken_to_oziach, the first piece hands over melzarkey, the second sets %dragon_oracle, the third %dragon_goblin, the shield %dragon_shield.
 // Why: none of those varps are client-readable and the journal can't be read with a dialogue open, so goals are judged on what he says, which is distinct per branch.
@@ -556,22 +547,8 @@ async function reachElvarg(log: (m: string) => void): Promise<boolean> {
     return Execution.delayUntil(() => inElvargLair(Game.tile()), 8000);
 }
 
-const ELVARG_ID = 742;
-/** Ticks before the fight with her counts as stuck. */
-const ELVARG_TICKS = 1500;
-// Why: `elvarg.rs2` breathes on a quarter of her turns beside the account and on all of them from afar, two in five in all; the shield takes 60 off the 70 a breath can do.
-const ELVARG_FIGHT: PlannedFight = { foe: foeByNpc(ELVARG_ID, { max: 10, share: 0.4, lands: 'sure' })!, flick: true };
-
-// Why: a death costs the kit, and the secret wall lets the account out for more food and back in.
-/** Whether the account is on the island with its food gone and two of her hits from dead. */
-const beaten = (): boolean => onCrandor(Game.tile())
-    && startGate(Skills.effective('hitpoints'), Skills.level('hitpoints'), packBites().length, foePeakHit(ELVARG_FIGHT.foe)) === 'refuse';
-
 async function killElvarg(log: (m: string) => void): Promise<boolean> {
-    if (beaten()) {
-        log('no food left against Elvarg: leaving the island for more');
-        return leaveCrandor(log);
-    }
+    // Her breath maxes 70 without the shield and 10 with it worn.
     if (!Equipment.contains(DS_ITEM.SHIELD)) {
         if (!Inventory.contains(DS_ITEM.SHIELD)) {
             log('no anti-dragonbreath shield — she will burn straight through');
@@ -581,8 +558,42 @@ async function killElvarg(log: (m: string) => void): Promise<boolean> {
         await Equipment.equip(DS_ITEM.SHIELD);
         return false;
     }
-    return await reachElvarg(log)
-        && fightByHand(ELVARG_FIGHT, ELVARG_ID, { anchor: DS_NPC.ELVARG, guard: ELVARG_TICKS, retreat: DS_LOC.ELVARG_GATE_INSIDE }, log);
+    if (!(await reachElvarg(log))) {
+        return false;
+    }
+    if (Game.inCombat()) {
+        await Execution.delayTicks(2);
+        return false;
+    }
+    const find = () => Npcs.query().name('Elvarg').action('Attack').within(16).nearest();
+    const elvarg = await findSceneTarget(find, 3);
+    if (!elvarg) {
+        log('no Elvarg in the lair yet');
+        return false;
+    }
+    const from = Game.tile();
+    log('attacking Elvarg');
+    if (!(await elvarg.interact('Attack'))) {
+        return false;
+    }
+    if (await Execution.delayUntil(() => Game.inCombat() || !elvarg.valid() || EventSignal.pending(), 4000)) return false;
+    const gates = [DS_LOC.ELVARG_GATE, DS_LOC.ELVARG_GATE_INSIDE];
+    if (!from || !gates.some(gate => gate.equals(from) || gate.translate(1, 0).equals(from))) return false;
+    const here = Game.tile();
+    if (!here || !Tile.from(from).equals(here)) return false;
+    const target = find();
+    if (!target || target.index !== elvarg.index || target.targetsAnotherPlayer() || EventSignal.pending()) return false;
+    const centre = target.networkTile();
+    const stand = centre.translate(-Math.floor(target.size / 2) - 1, 0);
+    if (stand.x <= here.x) return false;
+    for (const spot of [stand, stand.translate(0, -1), stand.translate(0, 1)]) {
+        const current = Game.tile();
+        const live = find();
+        if (!current || !Tile.from(here).equals(current) || Game.inCombat() || EventSignal.pending()
+            || !live || live.index !== target.index || live.targetsAnotherPlayer() || !live.networkTile().equals(centre)) break;
+        if (inElvargLair(spot) && await DirectNavigator.walk(spot)) await Execution.delayTicks(2);
+    }
+    return false;
 }
 
 // Why: Crandor has no bank and no boat after the kill, so the wall is the way home.
@@ -774,8 +785,7 @@ function mazeFood(snap: QuestSnapshot): QuestStep | null {
 /** The next leg toward the Crandor map while none is owned: Melzar's Maze, the Oracle's chest, Wormbrain, then the join. */
 function mapPieces(snap: QuestSnapshot): QuestStep {
     if (!anywhere(snap, DS_ID.MAP_MELZAR)) {
-        return (inMaze(snap.tile) ? null : mazeFood(snap) ?? kitStep(snap) ?? rationStep(snap, MAZE_FIGHTS, questFoodNames(DRAGON_FOODS)))
-            ?? custom("Melzar's Maze", log => maze.step(log));
+        return mazeFood(snap) ?? custom("Melzar's Maze", log => maze.step(log));
     }
     if (!anywhere(snap, DS_ID.MAP_ORACLE)) {
         // Why: asking her sets dragon_oracle to 2, which is what prints the rhyme, and going through her door sets it to 3, which stops printing it.
@@ -846,6 +856,8 @@ function hireNed(snap: QuestSnapshot): QuestStep {
     return talkTo(NED_HIRE);
 }
 
+// Why: Elvarg is level 83 with no bank on the island, and by now the shield is worn and the shopping spent, so the pack has the slots.
+const ELVARG_FOOD = 18;
 const TRAVEL_FOOD = 3;
 const DRAGON_FOODS = ['Shark', 'Lobster', 'Swordfish', 'Tuna', 'Salmon', 'Trout'];
 
@@ -856,10 +868,6 @@ const KARAMJA_FARE = 100;
 
 /** The last preparation done ashore, or null when the pack is ready. */
 function gearUp(snap: QuestSnapshot): QuestStep | null {
-    const kit = kitStep(snap, meleeKit(snap, 'lefthand'));
-    if (kit) {
-        return kit;
-    }
     if (!snap.wornIds?.has(DS_ID.SHIELD)) {
         if ((snap.invIds?.get(DS_ID.SHIELD) ?? 0) > 0) {
             return { kind: 'equip', item: DS_ITEM.SHIELD };
@@ -869,8 +877,15 @@ function gearUp(snap: QuestSnapshot): QuestStep | null {
         }
         return talkTo(DUKE);
     }
-    // Why: the 3-fish float is sized for walking between banks, which Crandor has none of.
-    return rationStep(snap, ELVARG_FIGHT, questFoodNames(DRAGON_FOODS));
+    // Why: the shield is worn so its slot is free for food, and the 3-fish float is sized for walking between banks, which Crandor has none of.
+    const food = QuestFood.name;
+    if (food) {
+        const want = Math.min(ELVARG_FOOD - (snap.inv.get(food.toLowerCase()) ?? 0), snap.bank?.get(food.toLowerCase()) ?? 0);
+        if (want > 0) {
+            return { kind: 'withdraw', items: [{ name: food, qty: want }] };
+        }
+    }
+    return null;
 }
 
 /** What a leg has to hold before it starts, and where it comes from when neither pack nor bank has it. */
@@ -1087,7 +1102,7 @@ export function decide(snap: QuestSnapshot): QuestStep {
 export const dragonslayer: QuestModule = {
     record: questRecord('dragon'),
     travelArea: tile => tile.level === 0 && (tile.x >> 6) === 42 && (tile.z >> 6) === 52 ? 'legendsGuildRoad' : 'unknown',
-    pray: { protect: 'melee', potions: 2, optional: true },
+    pray: { protect: 'melee', potions: 2 },
     // Port Sarim, Falador, Varrock, the wilderness, Karamja: no one bank is near enough to walk back to.
     bank: 'nearest',
     grind: ['Giant rat', 'Ghost', 'Skeleton', 'Zombie', 'Melzar the mad', 'Lesser demon', 'Elvarg'],

@@ -1,4 +1,3 @@
-import { foodHeld } from './supplies.js';
 import { customStep as step, waitForJournal, waitStep } from '../../engine/questSteps.js';
 import type { WorldTile } from '../../../../../adapter/ClientAdapter.js';
 import { Quests } from '../../../../ui/questlog/Quests.js';
@@ -30,7 +29,7 @@ import {
 } from './cairn.js';
 import { prepareFindsTrip } from './finds.js';
 import { SV_STAGE, readShiloProgress } from './journal.js';
-import { BODIES_BY_FOOD, readyForDolmen, tombRations } from './nazastarool.js';
+import { BODIES_BY_FOOD, bodyFallsUnfed, readyForDolmen, tombRations, unjudged } from './nazastarool.js';
 import {
     TOMB_LOW_HP,
     climbRashRocks,
@@ -49,6 +48,7 @@ import {
     FOOD_FALLBACKS,
     KARAMJA_PURSE,
     banked,
+    foodHeld,
     held,
     owned,
     sourceBones,
@@ -61,11 +61,8 @@ import {
     worn
 } from './supplies.js';
 
-const TOMB_FOOD = FOOD_FLOAT;
-
 /** 3 recesses in the tomb door, one bone each. */
 const TOMB_BONES = 3;
-
 
 // Why: only coins, bones and food come from off the island, and there's no bank here until the quest opens Shilo's, so provisioning only runs on the mainland.
 
@@ -333,8 +330,8 @@ function stageBoss(snap: QuestSnapshot, area: ShiloArea): QuestStep {
         return inTheOpenOrIn(area, 'berviriusTomb', step("lay the remains on Bervirius' dolmen", deliverCorpse));
     }
     const collecting = area === 'rashInner' && hasFlag(snap.progress, 'naza:3');
-    if (!collecting && foodHeld(snap) === 0) {
-        const restock = escapePocket(area) ?? sourceFood(snap, TOMB_FOOD);
+    if (unjudged(snap) && !collecting && foodHeld(snap) === 0) {
+        const restock = escapePocket(area) ?? sourceFood(snap, FOOD_FLOAT);
         if (restock) return restock;
     }
     const wayOut = area.startsWith('rash') && !readyForDolmen(snap) ? escapePocket(area) : null;
@@ -342,7 +339,7 @@ function stageBoss(snap: QuestSnapshot, area: ShiloArea): QuestStep {
         return wayOut;
     }
     if (area === 'rashInner') {
-        return step('search the tomb dolmen', workTheDolmen);
+        return step('search the tomb dolmen', log => workTheDolmen(log, bodyFallsUnfed(snap)));
     }
     if (area === 'rashLedge') {
         return step('climb down to the tomb chamber', log => climbRashRocks('down', log));

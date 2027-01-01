@@ -168,7 +168,7 @@ describe('Holy Grail decide', () => {
             const kit = ['Holy table napkin', 'Magic whistle', 'Magic whistle'];
             const step = decide({ ...armed({ stage: GRAIL_STAGE.SPOKEN_CRONE, inv: kit }), ...levels });
             expect(step.kind === 'wait' && step.reason).toContain('Strength 1 ');
-            const able = decide({ ...armed({ stage: GRAIL_STAGE.SPOKEN_CRONE, inv: kit }), ...levels, strength: 20 });
+            const able = decide({ ...armed({ stage: GRAIL_STAGE.SPOKEN_CRONE, inv: [...kit, 'Lobster'] }), ...levels, strength: 20 });
             expect(custom(able)).toContain('six heads');
         });
 

@@ -208,7 +208,7 @@ export async function prayerUpkeep(): Promise<boolean> {
         return false;
     }
     const inCombat = reader.inCombat();
-    const flick = !QuestPrayerState.steady && (inCombat || held !== null);
+    const flick = !QuestPrayerState.steady && !QuestPrayerState.current?.steady && (inCombat || held !== null);
     if (!flick) {
         PrayerFlick.stop();
     }

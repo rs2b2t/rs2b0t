@@ -1,7 +1,7 @@
 import { customStep, waitStep } from '../../engine/questSteps.js';
 import { kitStep, meleeKit } from '../../kit.js';
 import { MELEE_WEAPONS } from '../../weapons.js';
-import { dropOf, runOpenFight, takeDrop } from '../../exec/openFight.js';
+import { dropOf, outOfFood, runOpenFight, takeDrop, type FightGround } from '../../exec/openFight.js';
 import { COVERS } from '../../fight/covers.js';
 import { foeByNpc } from '../../fight/melee.js';
 import { fightStyle, kittedSupplies, type FightStyle, type OpenFight } from '../../fight/style.js';
@@ -24,7 +24,7 @@ import type { QuestSnapshot, QuestStep } from '../../engine/types.js';
 import { HERO_ID, HERO_NAMED, HERO_NPC, HERO_SHOP, HERO_TILE, onEntrana } from './areas.js';
 import { purchaseStep, type Purchasable } from './shops.js';
 import { anywhere, bankedId, foodName, heldId, wornId, heldFood } from './state.js';
-import { FOOD_FLOAT, QUEST_FOOD_ITEMS } from '../../food.js';
+import { carriedRations, FOOD_FLOAT, QUEST_FOOD_ITEMS, rationLoadout } from '../../food.js';
 import { questPickaxes } from '../../pickaxe.js';
 
 const RUNE_WEAPON: Purchasable = { id: 1303, name: 'Rune longsword', qty: 1, sources: [{ ...HERO_SHOP.SCAVVO, gp: 55_000 }] };
@@ -39,7 +39,11 @@ const ICE_QUEEN_FIGHT: OpenFight = {
     cast: [{ npc: HERO_NPC.ICE_QUEEN }],
     cover: COVERS.iceQueen
 };
-const ICE_QUEEN_GROUND = { anchor: HERO_TILE.ICE_QUEEN, radius: 3, guard: 2000 };
+// Why: the way up passes her ice warriors, so an account with neither food nor prayer leaves while it still has the hitpoints for it.
+const ICE_QUEEN_GROUND: FightGround = {
+    anchor: HERO_TILE.ICE_QUEEN, radius: 3, guard: 2000, retreat: HERO_TILE.ICE_QUEEN_EXIT,
+    leave: reading => reading.race.taken > 0 ? outOfFood(reading) : null
+};
 
 /** Everything Entrana's monks allow: the gloves carry no `armour_*` category, coins and food never did. */
 function entranaKeep(): string[] {
@@ -107,8 +111,14 @@ function iceQueenStep(snap: QuestSnapshot, mining: number): QuestStep {
     if (armed) return armed;
     const pickaxe = pickaxeAt(snap, mining);
     if (pickaxe) return pickaxe;
-    if (heldFood(snap) < FOOD_TARGET) {
-        return { kind: 'withdraw', items: [{ name: foodName(), qty: FOOD_TARGET }] };
+    const missing = FOOD_TARGET - Math.max(heldFood(snap), carriedRations(snap));
+    if (missing > 0) {
+        if (!snap.bankKnown) return { kind: 'scanBank' };
+        const food = rationLoadout(missing, item => bankedId(snap, item.id));
+        if (food.reduce((sum, portion) => sum + portion.qty, 0) < missing) {
+            return { kind: 'wait', reason: 'restock food for the Ice Queen', prepareFood: { item: foodName(), count: FOOD_TARGET } };
+        }
+        return { kind: 'withdraw', items: food.map(({ item, qty }) => ({ ...item, qty })) };
     }
     return customStep(`${style === 'cast' ? 'shoot' : 'kill'} the Ice Queen for her gloves`, log => killIceQueen(style, log));
 }

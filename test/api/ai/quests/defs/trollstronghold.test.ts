@@ -103,8 +103,6 @@ beforeEach(() => {
     QuestLoadout.current = { name: 'quest', worn: { righthand: WEAPON }, carry: [{ item: 'Lobster', qty: 16 }] };
 });
 
-afterEach(() => { QuestLoadout.current = null; });
-
 describe('Troll Stronghold journal stage parsing', () => {
     test.each([
         [

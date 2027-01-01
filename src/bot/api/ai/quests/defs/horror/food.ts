@@ -30,6 +30,6 @@ export function fightFood(snap: QuestSnapshot, inside: boolean, target = FOOD_FL
     for (const { item, qty } of wanted) {
         if (qty > held(item)) return { kind: 'withdraw', items: [{ ...item, qty: qty - held(item) }] };
     }
-    if (wanted.reduce((total, w) => total + w.qty, 0) >= (inside ? GO_ON_WITH : FOOD_FLOAT)) return null;
-    return { kind: 'wait', reason: 'restock food for the Dagannoth Mother', prepareFood: { item: 'Lobster', count: FOOD_FLOAT } };
+    if (wanted.reduce((total, w) => total + w.qty, 0) >= (inside ? Math.min(GO_ON_WITH, target) : target)) return null;
+    return { kind: 'wait', reason: 'restock food for the Dagannoth Mother', prepareFood: { item: 'Lobster', count: target } };
 }
