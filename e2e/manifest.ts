@@ -359,6 +359,16 @@ export const CASES: readonly Case[] = [
         note: 'real Fisher with threeTickFly at a teleported fly-fishing spot; records fishing xp/hr after the first roll, asserts the delay log is never consumed, and keeps power/drop mode on'
     },
     {
+        id: 'fisher-three-tick-methods-live',
+        harness: 'fisher-three-tick-methods-live.ts',
+        covers: { scripts: ['GatheringBot'] },
+        status: 'vetted',
+        provenAt: '691a09aa',
+        args: [],
+        budgetMin: 12,
+        note: 'Fisher with threeTickFly off vs on for fly, pike, lava eel and lobster: compares fishing xp/hr after the first catch, asserts 3-tick batches at a 3-tick median for supported methods, and proves an incompatible cage spot falls back to normal fishing. Proven 45s windows at 99: fly 65,596 to 115,169 xp/hr, pike 38,394 to 38,397 (90s retest 11,999 to 35,998), lava 19,197 to 38,394, supported average 41,062 to 63,987 (1.56x), 26-28 batches at 3-tick median with 0 fallbacks; lobster fallback 0 batches.'
+    },
+    {
         id: 'fisher-shilo-shopping-live',
         harness: 'fisher-shilo-shopping-live.ts',
         covers: { scripts: ['GatheringBot'] },

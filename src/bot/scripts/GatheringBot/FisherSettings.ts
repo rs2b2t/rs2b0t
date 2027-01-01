@@ -24,8 +24,8 @@ export const FISHER_SETTINGS: SettingsSchema = {
     customLocation: { ...shared.customLocation, label: 'Fishing tile', help: 'Fish around this tile.' },
     threeTickFly: {
         type: 'boolean', default: false, label: '3-tick fishing (knife + log)',
-        showIf: { key: 'fishMethod', anyOf: FISHING_METHODS.filter(m => m.threeTickAnim !== undefined).map(m => m.name) },
-        help: 'Uses a knife and one regular log between fishing attempts. Turn on Bank haul to keep catches.'
+        showIf: { key: 'fishMethod', anyOf: FISHING_METHODS.filter(m => m.threeTickCompatible).map(m => m.name) },
+        help: 'Uses a knife and one regular log between fishing attempts, holding the cycle on fly fishing, bait pike, oily-rod lava eels and harpoon tuna/swordfish. The batch drops catches, so banking and cooking pause it.'
     },
     baitQty: {
         type: 'number', default: 1000, min: 1, label: 'Bait or feathers per restock',

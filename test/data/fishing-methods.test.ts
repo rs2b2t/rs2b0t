@@ -67,6 +67,16 @@ test('unknown label falls back to the first method', () => {
     expect(resolveFishMethod('nonsense')).toBe(FISHING_METHODS[0]);
 });
 
+test('every method declares its raw catch products', () => {
+    expect(resolveFishMethod('Fly fishing — trout/salmon').products).toEqual(['Raw trout', 'Raw salmon']);
+    expect(resolveFishMethod('Bait rod — pike').products).toEqual(['Raw pike']);
+    expect(resolveFishMethod('Oily rod — lava eel').products).toEqual(['Raw lava eel']);
+    for (const m of FISHING_METHODS) {
+        expect(m.products.length, m.name).toBeGreaterThan(0);
+        expect(m.products.every(name => name.startsWith('Raw ')), m.name).toBe(true);
+    }
+});
+
 test('every method declares gear pieces with min/restock', () => {
     for (const m of FISHING_METHODS) {
         expect(m.gear.length, m.name).toBeGreaterThan(0);
@@ -132,4 +142,23 @@ test('whirlpool ids cover all four changetype variants', () => {
     expect(WHIRLPOOL_IDS.has(404)).toBe(true);
     expect(WHIRLPOOL_IDS.has(405)).toBe(true);
     expect(WHIRLPOOL_IDS.has(406)).toBe(true);
+});
+
+test('3-tick support matches the server attempt scripts that re-arm at clock+2', () => {
+    const supported = FISHING_METHODS.filter(m => m.threeTickCompatible).map(m => m.name);
+    expect(supported).toEqual([
+        'Fly fishing — trout/salmon',
+        'Bait rod — pike',
+        'Harpoon — tuna/swordfish',
+        'Harpoon — sharks',
+        'Oily rod — lava eel'
+    ]);
+    expect(resolveFishMethod('Fly fishing — trout/salmon').threeTickAnchorAnim).toBe(623);
+    expect(resolveFishMethod('Bait rod — pike').threeTickAnchorAnim).toBe(623);
+    expect(resolveFishMethod('Oily rod — lava eel').threeTickAnchorAnim).toBe(622);
+    expect(resolveFishMethod('Oily rod — lava eel').threeTickAnchorDelay).toBe(3);
+    expect(resolveFishMethod('Harpoon — sharks').threeTickAnchorAnim).toBe(618);
+    for (const name of ['Small net — shrimp/anchovy', 'Bait rod — sardine/herring', 'Big net — mackerel/cod/bass', 'Lobster cage — lobster']) {
+        expect(resolveFishMethod(name).threeTickCompatible, name).toBe(false);
+    }
 });

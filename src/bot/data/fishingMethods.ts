@@ -15,9 +15,20 @@ export interface FishingMethod {
     op: string;
 
     pair: string;
-    threeTickAnim?: number;
 
     gear: FishingGearPiece[];
+
+    /** Raw catches this method produces, so batch drops only clear its own haul. */
+    products: readonly string[];
+
+    /** True when the method's server attempt script re-arms its hidden op chain after the fletch delay. */
+    threeTickCompatible: boolean;
+
+    /** Fresh animation that starts a 3-tick batch; delay 0 sends on the roll, more schedules roll tick. */
+    threeTickAnchorAnim: number;
+
+    /** Ticks from the fresh anchor animation to send the batch (0 = same tick). */
+    threeTickAnchorDelay: number;
 }
 
 export const WHIRLPOOL_IDS: Set<number> = new Set([403, 404, 405, 406]);
@@ -30,60 +41,91 @@ export const FISHING_METHODS: FishingMethod[] = [
         name: 'Small net — shrimp/anchovy',
         op: 'Net',
         pair: 'Bait',
-        gear: [tool('Small fishing net')]
+        gear: [tool('Small fishing net')],
+        products: ['Raw shrimps', 'Raw anchovies'],
+        threeTickCompatible: false,
+        threeTickAnchorAnim: 621,
+        threeTickAnchorDelay: 3
     },
     {
         name: 'Bait rod — sardine/herring',
         op: 'Bait',
         pair: 'Net',
-        gear: [tool('Fishing rod'), bait('Fishing bait')]
+        gear: [tool('Fishing rod'), bait('Fishing bait')],
+        products: ['Raw sardine', 'Raw herring'],
+        threeTickCompatible: false,
+        threeTickAnchorAnim: 622,
+        threeTickAnchorDelay: 4
     },
     {
         name: 'Fly fishing — trout/salmon',
         op: 'Lure',
-        threeTickAnim: 623,
         pair: 'Bait',
-        gear: [tool('Fly fishing rod'), bait('Feather')]
+        gear: [tool('Fly fishing rod'), bait('Feather')],
+        products: ['Raw trout', 'Raw salmon'],
+        threeTickCompatible: true,
+        threeTickAnchorAnim: 623,
+        threeTickAnchorDelay: 0
     },
     {
         name: 'Bait rod — pike',
         op: 'Bait',
         pair: 'Lure',
-        gear: [tool('Fishing rod'), bait('Fishing bait')]
+        gear: [tool('Fishing rod'), bait('Fishing bait')],
+        products: ['Raw pike'],
+        threeTickCompatible: true,
+        threeTickAnchorAnim: 623,
+        threeTickAnchorDelay: 0
     },
     {
         name: 'Big net — mackerel/cod/bass',
         op: 'Net',
         pair: 'Harpoon',
-        gear: [tool('Big fishing net')]
+        gear: [tool('Big fishing net')],
+        products: ['Raw mackerel', 'Raw cod', 'Raw bass'],
+        threeTickCompatible: false,
+        threeTickAnchorAnim: 620,
+        threeTickAnchorDelay: 3
     },
     {
         name: 'Lobster cage — lobster',
         op: 'Cage',
         pair: 'Harpoon',
-        gear: [tool('Lobster pot')]
+        gear: [tool('Lobster pot')],
+        products: ['Raw lobster'],
+        threeTickCompatible: false,
+        threeTickAnchorAnim: 619,
+        threeTickAnchorDelay: 3
     },
     {
         name: 'Harpoon — tuna/swordfish',
         op: 'Harpoon',
-        threeTickAnim: 618,
         pair: 'Cage',
-        gear: [tool('Harpoon')]
+        gear: [tool('Harpoon')],
+        products: ['Raw tuna', 'Raw swordfish'],
+        threeTickCompatible: true,
+        threeTickAnchorAnim: 618,
+        threeTickAnchorDelay: 0
     },
     {
         name: 'Harpoon — sharks',
         op: 'Harpoon',
-        threeTickAnim: 618,
         pair: 'Net',
-        gear: [tool('Harpoon')]
+        gear: [tool('Harpoon')],
+        products: ['Raw shark'],
+        threeTickCompatible: true,
+        threeTickAnchorAnim: 618,
+        threeTickAnchorDelay: 0
     },
     {
-
-
         name: 'Oily rod — lava eel',
         op: 'Bait',
         pair: '',
-        gear: [tool('Oily fishing rod'), bait('Fishing bait')]
+        gear: [tool('Oily fishing rod'), bait('Fishing bait')],
+        products: ['Raw lava eel'],
+        threeTickCompatible: true,
+        threeTickAnchorAnim: 622,
+        threeTickAnchorDelay: 3
     }
 ];
 
