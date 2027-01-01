@@ -51,7 +51,7 @@ try {
     }
 
     // Why: the default run leaves fastBank unset so the script's own default is exercised; FAST_BANK=0 sets it off for the baseline.
-    await setSettings(page, 'PotionMaker', fastBank ? { herb: 'Guam leaf', secondary: 'Eye of newt' } : { herb: 'Guam leaf', secondary: 'Eye of newt', fastBank: false });
+    await setSettings(page, 'PotionMaker', fastBank ? { potion: 'Attack potion' } : { potion: 'Attack potion', fastBank: false });
 
     const xpBefore = await page.evaluate(() => (globalThis as never as Api).__rs2b0t.Skills.xp('herblore'));
     const at = Date.now();
