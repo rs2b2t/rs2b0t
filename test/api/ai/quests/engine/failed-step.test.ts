@@ -1827,6 +1827,8 @@ test('Druidic Ritual retries at the prison door after a long walk and still dete
     let here = new Tile(2946, 3369);
     const pack = [item(2136, 'Raw bear meat', 0), item(2134, 'Raw rat meat', 1), item(2138, 'Raw chicken', 2), item(2132, 'Raw beef', 3)];
     const spies = [
+        // Why: up to combat 50 the quest draws food before it walks to the door.
+        spyOn(reader, 'combatLevel').mockReturnValue(51),
         spyOn(Quests, 'journal').mockResolvedValue(['Sanfew told me for the ritual']),
         spyOn(Inventory, 'items').mockReturnValue(pack.map(i => new InvItem(i))),
         spyOn(Game, 'tile').mockImplementation(() => here),
